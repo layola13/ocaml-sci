@@ -514,6 +514,103 @@ let do_release st fctx inst id =
 let ordering_strength = function
   | Relaxed -> 0 | Acquire -> 1 | Release -> 2 | Acq_rel -> 3 | Seq_cst -> 4
 
+(* unit 177: call arg/param zip walk at top level (was
+   List.iteri closure + List.length params + List.nth params
+   per argument, in both do_call and precheck_calls; check
+   order, idx in messages and the beyond-params branch --
+   check_value_read in do_call, ignored in precheck -- verbatim) *)
+let rec interior_walk st cur depth =
+  if depth > 32 || cur < 0 then false
+  else if mask_of st cur land Cap.mask_borrow_view <> 0 then true
+  else if okind_of st cur = o_param then true
+  else interior_walk st (iparent_of st cur) (depth + 1)
+
+let call_arg_check st fctx inst func callee idx arg p =
+  let const_arg_ok =
+    (match arg.aval with
+     | Const_ref _ ->
+         (arg.acap = Borrow || arg.acap = By_value) &&
+         (p.pcap = Borrow || p.pcap = By_value) &&
+         p.pty = Ptr
+     | _ ->
+         arg.acap = Borrow && p.pcap = By_value && p.pty = Ptr)
+  in
+  if arg.acap <> p.pcap && not const_arg_ok then
+    fail fctx inst Trap.Capability_mismatch
+      (Printf.sprintf "argument %d of '@%s': prefix '%s' does not match parameter '%s' (%s)"
+         (idx + 1) func (cap_text arg.acap) p.pname
+         (cap_text p.pcap))
+      ~reg:p.pname
+      ~hint:"call-site prefixes must match the signature exactly: & borrow, ^ move, * raw" ();
+  (* interior pointers cannot cross the extern/ffi boundary *)
+  if arg.acap <> Borrow && (is_extern callee || is_ffi_wrapper callee) then
+    (match arg.aval with
+     | Reg rname ->
+         (match Hashtbl.find_opt fctx.reg_id rname with
+          | Some rid0 ->
+              (if mask_of st rid0 land Cap.mask_interior_ptr <> 0
+                  && interior_walk st rid0 0 then
+                 fail fctx inst Trap.Interior_ptr_escape
+                   (Printf.sprintf "interior pointer '%s' cannot cross the %s boundary"
+                      rname (if is_extern callee then "extern" else "ffi_wrapper"))
+                   ~reg:rname ())
+          | None -> ())
+     | _ -> ());
+  (match (arg.acap, arg.aval) with
+   | Borrow, Reg rname ->
+       let id = rid fctx inst rname in
+       read_check st fctx inst id;
+       if mask_of st id land Cap.mask_locked_mut <> 0 &&
+          mask_of st id land Cap.mask_borrow_view = 0
+       then
+         fail fctx inst Trap.Borrow_conflict
+           (Printf.sprintf "cannot borrow '%s' for call while mutably borrowed" rname)
+           ~reg:rname ();
+       (* handed across a call boundary: settled in caller *)
+       if mask_of st id land Cap.mask_borrow_view = 0 &&
+          mask_of st id land Cap.mask_interior_ptr = 0 &&
+          has_flag st id f_alloc_root
+       then set_mask st id (Cap.mask_untracked)
+   | Borrow, Const_ref _ -> ()
+   | Borrow, Imm _ | Borrow, Imm_u _ -> ()
+   | Borrow, _ ->
+       fail fctx inst Trap.Capability_mismatch
+         (Printf.sprintf "borrow argument %d of '@%s' must be a register or @const" (idx + 1) func) ();
+   | Move, Reg rname ->
+       move_check st fctx inst (rid fctx inst rname) ~escape_stack:true
+   | Move, Const_ref c ->
+       fail fctx inst Trap.Const_mutation
+         (Printf.sprintf "cannot move @const '%s'" c) ~reg:c ();
+   | Move, _ ->
+       fail fctx inst Trap.Capability_mismatch
+         (Printf.sprintf "move argument %d of '@%s' must be a register" (idx + 1) func) ();
+   | Raw, Reg rname ->
+       ignore (rid fctx inst rname);
+       read_check st fctx inst (rid fctx inst rname)
+   | Raw, Const_ref _ -> ()
+   | Raw, _ -> ()
+   | By_value, v ->
+       check_value_read st fctx inst v;
+       (match v with
+        | Reg rname ->
+            (match Hashtbl.find_opt fctx.reg_id rname with
+             | Some id
+               when mask_of st id land Cap.mask_active <> 0 &&
+                    mask_of st id land Cap.mask_borrow_view = 0 ->
+                 set_mask st id (Cap.mask_untracked)
+             | _ -> ())
+        | _ -> ()))
+
+let rec call_args_walk st fctx inst func callee idx args params =
+  match args, params with
+  | [], _ -> ()
+  | arg :: rest, [] ->
+      check_value_read st fctx inst arg.aval;
+      call_args_walk st fctx inst func callee (idx + 1) rest []
+  | arg :: rest, p :: prest ->
+      call_arg_check st fctx inst func callee idx arg p;
+      call_args_walk st fctx inst func callee (idx + 1) rest prest
+
 let do_call st fctx inst ~dst ~func ~args =
   let callee = find_sig fctx.module_ func in
   let callee =
@@ -535,99 +632,13 @@ let do_call st fctx inst ~dst ~func ~args =
           ~hint:"declare it with @extern, define it, or import its .sai" ()
   in
   let params = callee.params in
-  if (not callee.is_variadic) && List.length args <> List.length params then
+  let n_args = List.length args in
+  let n_params = List.length params in
+  if (not callee.is_variadic) && n_args <> n_params then
     fail fctx inst Trap.Capability_mismatch
       (Printf.sprintf "call to '@%s' has %d arguments, signature declares %d"
-         func (List.length args) (List.length params)) ();
-  List.iteri
-    (fun idx arg ->
-       if idx >= List.length params then
-         check_value_read st fctx inst arg.aval
-       else begin
-         let p = List.nth params idx in
-         let const_arg_ok =
-           (match arg.aval with
-            | Const_ref _ ->
-                (arg.acap = Borrow || arg.acap = By_value) &&
-                (p.pcap = Borrow || p.pcap = By_value) &&
-                p.pty = Ptr
-            | _ ->
-                arg.acap = Borrow && p.pcap = By_value && p.pty = Ptr)
-         in
-         if arg.acap <> p.pcap && not const_arg_ok then
-           fail fctx inst Trap.Capability_mismatch
-             (Printf.sprintf "argument %d of '@%s': prefix '%s' does not match parameter '%s' (%s)"
-                (idx + 1) func (cap_text arg.acap) p.pname
-                (cap_text p.pcap))
-             ~reg:p.pname
-             ~hint:"call-site prefixes must match the signature exactly: & borrow, ^ move, * raw" ();
-         (* interior pointers cannot cross the extern/ffi boundary *)
-         if arg.acap <> Borrow && (is_extern callee || is_ffi_wrapper callee) then
-           (match arg.aval with
-            | Reg rname ->
-                (match Hashtbl.find_opt fctx.reg_id rname with
-                 | Some rid0 ->
-                     (if mask_of st rid0 land Cap.mask_interior_ptr <> 0 then begin
-                        let rec walk cur depth =
-                          if depth > 32 || cur < 0 then false
-                          else if mask_of st cur land Cap.mask_borrow_view <> 0 then true
-                          else if okind_of st cur = o_param then true
-                          else walk (iparent_of st cur) (depth + 1)
-                        in
-                        if walk rid0 0 then
-                          fail fctx inst Trap.Interior_ptr_escape
-                            (Printf.sprintf "interior pointer '%s' cannot cross the %s boundary"
-                               rname (if is_extern callee then "extern" else "ffi_wrapper"))
-                            ~reg:rname ()
-                      end)
-                 | None -> ())
-            | _ -> ());
-         (match (arg.acap, arg.aval) with
-          | Borrow, Reg rname ->
-              let id = rid fctx inst rname in
-              read_check st fctx inst id;
-              if mask_of st id land Cap.mask_locked_mut <> 0 &&
-                 mask_of st id land Cap.mask_borrow_view = 0
-              then
-                fail fctx inst Trap.Borrow_conflict
-                  (Printf.sprintf "cannot borrow '%s' for call while mutably borrowed" rname)
-                  ~reg:rname ();
-              (* handed across a call boundary: settled in caller *)
-              if mask_of st id land Cap.mask_borrow_view = 0 &&
-                 mask_of st id land Cap.mask_interior_ptr = 0 &&
-                 has_flag st id f_alloc_root
-              then set_mask st id (Cap.mask_untracked)
-          | Borrow, Const_ref _ -> ()
-          | Borrow, Imm _ | Borrow, Imm_u _ -> ()
-          | Borrow, _ ->
-              fail fctx inst Trap.Capability_mismatch
-                (Printf.sprintf "borrow argument %d of '@%s' must be a register or @const" (idx + 1) func) ();
-          | Move, Reg rname ->
-              move_check st fctx inst (rid fctx inst rname) ~escape_stack:true
-          | Move, Const_ref c ->
-              fail fctx inst Trap.Const_mutation
-                (Printf.sprintf "cannot move @const '%s'" c) ~reg:c ();
-          | Move, _ ->
-              fail fctx inst Trap.Capability_mismatch
-                (Printf.sprintf "move argument %d of '@%s' must be a register" (idx + 1) func) ();
-          | Raw, Reg rname ->
-              ignore (rid fctx inst rname);
-              read_check st fctx inst (rid fctx inst rname)
-          | Raw, Const_ref _ -> ()
-          | Raw, _ -> ()
-          | By_value, v ->
-              check_value_read st fctx inst v;
-              (match v with
-               | Reg rname ->
-                   (match Hashtbl.find_opt fctx.reg_id rname with
-                    | Some id
-                      when mask_of st id land Cap.mask_active <> 0 &&
-                           mask_of st id land Cap.mask_borrow_view = 0 ->
-                        set_mask st id (Cap.mask_untracked)
-                    | _ -> ())
-               | _ -> ()))
-       end)
-    args;
+         func n_args n_params) ();
+  call_args_walk st fctx inst func callee 0 args params;
   (match dst with
    | Some dname ->
        let did = rid fctx inst dname in
@@ -1187,73 +1198,120 @@ let fail_at_label module_ fsig idx t msg reg ?expected ?actual ?func_name ?is_ff
        ?is_ffi_wrapper:is_ffi ?expected_mask:expected ?actual_mask:actual
        ?upstream_file:up_file ~upstream_line:up_line ~upstream_col:up_col ())
 
+(* unit 177: top-level state walk (was add/add_value/add_base
+   closures + order ref per function; add order verbatim,
+   single-lookup seen check) *)
+type crn_state = {
+  crn_m : module_;
+  crn_seen : (string, unit) Hashtbl.t;
+  mutable crn_order : string list;
+}
+
+let crn_add st name =
+  if name <> "" then
+    match Hashtbl.find_opt st.crn_seen name with
+    | Some () -> ()
+    | None ->
+        Hashtbl.add st.crn_seen name ();
+        st.crn_order <- name :: st.crn_order
+
+let crn_add_value st = function Reg r -> crn_add st r | _ -> ()
+
+let crn_add_base st name =
+  if find_const st.crn_m name = None then crn_add st name
+
+let rec crn_params st = function
+  | [] -> ()
+  | p :: rest -> crn_add st p.pname; crn_params st rest
+
+let rec crn_args st = function
+  | [] -> ()
+  | a :: rest -> crn_add_value st a.aval; crn_args st rest
+
+let rec crn_operands st = function
+  | [] -> ()
+  | name :: rest -> crn_add st name; crn_operands st rest
+
+let rec crn_fill_ids ids i = function
+  | [] -> ()
+  | n :: rest -> Hashtbl.replace ids n i; crn_fill_ids ids (i + 1) rest
+
 let collect_reg_names m fsig lo hi =
   (* unit 106c: presize from the body length (64 buckets rehashed
      repeatedly on multi-thousand-reg bodies) *)
-  let seen = Hashtbl.create (max 64 (min 8192 (hi - lo))) in
-  let order = ref [] in
-  let add name =
-    if name <> "" && not (Hashtbl.mem seen name) then begin
-      Hashtbl.add seen name true;
-      order := name :: !order
-    end
+  let st =
+    { crn_m = m;
+      crn_seen = Hashtbl.create (max 64 (min 8192 (hi - lo)));
+      crn_order = [] }
   in
-  let add_value = function Reg r -> add r | _ -> () in
-  let add_base name =
-    if find_const m name = None then add name
-  in
-  List.iter (fun p -> add p.pname) fsig.params;
+  crn_params st fsig.params;
   for i = lo to hi - 1 do
     match m.insts.(i).body with
-    | Alloc { dst; size; stack = _; arena = _ } -> add dst; add_value size
-    | Load { dst; base; _ } -> add dst; add_base base
-    | Store { base; value; _ } -> add_base base; add_value value
-    | Atomic_load { dst; base; _ } -> add dst; add_base base
-    | Atomic_store { base; value; _ } -> add_base base; add_value value
+    | Alloc { dst; size; stack = _; arena = _ } ->
+        crn_add st dst; crn_add_value st size
+    | Load { dst; base; _ } -> crn_add st dst; crn_add_base st base
+    | Store { base; value; _ } ->
+        crn_add_base st base; crn_add_value st value
+    | Atomic_load { dst; base; _ } ->
+        crn_add st dst; crn_add_base st base
+    | Atomic_store { base; value; _ } ->
+        crn_add_base st base; crn_add_value st value
     | Cmpxchg { dst; ok; base; expected; new_value; _ } ->
-        add dst;
-        (match ok with Some o -> add o | None -> ());
-        add_base base; add_value expected; add_value new_value
-    | Atomic_rmw { dst; base; value; _ } -> add dst; add_base base; add_value value
+        crn_add st dst;
+        (match ok with Some o -> crn_add st o | None -> ());
+        crn_add_base st base; crn_add_value st expected;
+        crn_add_value st new_value
+    | Atomic_rmw { dst; base; value; _ } ->
+        crn_add st dst; crn_add_base st base; crn_add_value st value
     | Borrow { dst; src; _ } ->
-        add dst;
-        if find_const m src = None then add src
-    | Move_inst r -> add_base r
-    | Release r -> add_base r
-    | Assign { dst; src } -> add dst; add_value src
+        crn_add st dst;
+        if find_const m src = None then crn_add st src
+    | Move_inst r -> crn_add_base st r
+    | Release r -> crn_add_base st r
+    | Assign { dst; src } -> crn_add st dst; crn_add_value st src
     | Op { dst; a; b; c; _ } ->
-        add dst; add_value a;
-        Option.iter add_value b; Option.iter add_value c
-    | Ptr_add { dst; base; off } -> add dst; add_base base; add_value off
-    | Br { cond; _ } -> add cond
-    | Br_null { reg; _ } -> add reg
+        crn_add st dst; crn_add_value st a;
+        (match b with Some v -> crn_add_value st v | None -> ());
+        (match c with Some v -> crn_add_value st v | None -> ())
+    | Ptr_add { dst; base; off } ->
+        crn_add st dst; crn_add_base st base; crn_add_value st off
+    | Br { cond; _ } -> crn_add st cond
+    | Br_null { reg; _ } -> crn_add st reg
     | Call { dst; args; _ } ->
-        (match dst with Some d -> add d | None -> ());
-        List.iter (fun a -> add_value a.aval) args
+        (match dst with Some d -> crn_add st d | None -> ());
+        crn_args st args
     | Call_indirect { dst; fn; args; _ } ->
-        (match dst with Some d -> add d | None -> ());
-        add_value fn;
-        List.iter (fun a -> add_value a.aval) args
-    | Try_op { dst; src } -> add dst; add src
-    | Try_bare src -> add src
-    | Return (Some v) -> add_value v
+        (match dst with Some d -> crn_add st d | None -> ());
+        crn_add_value st fn;
+        crn_args st args
+    | Try_op { dst; src } -> crn_add st dst; crn_add st src
+    | Try_bare src -> crn_add st src
+    | Return (Some v) -> crn_add_value st v
     | Return None -> ()
-    | Panic v -> add_value v
+    | Panic v -> crn_add_value st v
     | Panic_msg { code; msg; len } ->
-        add_value code; Option.iter add_value msg; Option.iter add_value len
-    | Raw_cast { dst; src } | Assume_safe { dst; src } | Assume_borrow { dst; src; _ } ->
-        add dst; add src
-    | Transfer { container; value_reg } -> add container; add value_reg
+        crn_add_value st code;
+        (match msg with Some v -> crn_add_value st v | None -> ());
+        (match len with Some v -> crn_add_value st v | None -> ())
+    | Raw_cast { dst; src } | Assume_safe { dst; src }
+    | Assume_borrow { dst; src; _ } ->
+        crn_add st dst; crn_add st src
+    | Transfer { container; value_reg } ->
+        crn_add st container; crn_add st value_reg
     | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
-        add_value dst; add_value src; add_value n
-    | Memset { dst; val_byte; n } -> add_value dst; add_value val_byte; add_value n
-    | Va_op { operands; _ } -> List.iter add operands
-    | Rdtsc dst -> add dst
+        crn_add_value st dst; crn_add_value st src;
+        crn_add_value st n
+    | Memset { dst; val_byte; n } ->
+        crn_add_value st dst; crn_add_value st val_byte;
+        crn_add_value st n
+    | Va_op { operands; _ } -> crn_operands st operands
+    | Rdtsc dst -> crn_add st dst
     | Fence _ | Jmp _ | Early_return | Label _ | Native _ -> ()
   done;
-  let names = Array.of_list (List.rev !order) in
+  let ordered = List.rev st.crn_order in
+  let names = Array.of_list ordered in
   let ids = Hashtbl.create (max 64 (Array.length names)) in
-  Array.iteri (fun i n -> Hashtbl.replace ids n i) names;
+  crn_fill_ids ids 0 ordered;
   (names, ids)
 
 (* unit 106c: const name -> index is module-level; was rebuilt
@@ -1271,6 +1329,85 @@ let const_index_of module_ =
       const_index_cache := Some (module_, tbl);
       tbl
 
+(* unit 177: verify_func pre-pass helpers at top level (was
+   set_released / target-list / label-list / entry-param /
+   pred closures + list allocations per function; pass and
+   trap order verbatim).  block_of_idx binary search over the
+   sorted starts: greatest b with starts.(b) <= idx, exactly
+   the old linear scan's block for idx in [lo, hi). *)
+let set_released reg_id released_anywhere name =
+  match Hashtbl.find_opt reg_id name with
+  | Some id -> released_anywhere.(id) <- true
+  | None -> ()
+
+let rec released_args reg_id released_anywhere = function
+  | [] -> ()
+  | a :: rest ->
+      if a.acap = Move then
+        (match a.aval with
+         | Reg r -> set_released reg_id released_anywhere r
+         | _ -> ());
+      released_args reg_id released_anywhere rest
+
+let region_note labels max_back i name =
+  match Hashtbl.find_opt labels name with
+  | Some head_idx when i > head_idx ->
+      let cur =
+        match Hashtbl.find_opt max_back name with
+        | Some mm -> max mm i
+        | None -> i
+      in
+      Hashtbl.replace max_back name cur
+  | _ -> ()
+
+let rec in_regions i = function
+  | [] -> false
+  | (a, b) :: rest -> (i >= a && i <= b) || in_regions i rest
+
+let check_label module_ fsig labels i l =
+  if not (Hashtbl.mem labels l) then
+    fail_at_label module_ fsig i Trap.Forbidden_syntax
+      (Printf.sprintf "unknown label '%s'" l) l ()
+
+let rec entry_params reg_id entry_state = function
+  | [] -> ()
+  | p :: rest ->
+      let id = Hashtbl.find reg_id p.pname in
+      let (mask, okind, oid) =
+        match p.pcap with
+        | By_value ->
+            if p.pty = Ptr then (Cap.mask_untracked, o_none, 0)
+            else (Cap.mask_active, o_none, 0)
+        | Move -> (Cap.mask_active, o_none, 0)
+        | Borrow ->
+            (Cap.mask_active lor Cap.mask_borrow_view
+             lor Cap.mask_locked_read, o_param, id)
+        | Raw -> (Cap.mask_untracked, o_none, 0)
+      in
+      set_row entry_state id
+        { mask;
+          flags =
+            (if is_scalar p.pty || p.pcap = Borrow
+             then f_ephemeral else 0);
+          okind; oid; iparent = -1; fty = -1 };
+      entry_params reg_id entry_state rest
+
+let block_of_idx starts idx =
+  let lo = ref 0 in
+  let hi = ref (Array.length starts - 1) in
+  while !lo < !hi do
+    let mid = (!lo + !hi + 1) / 2 in
+    if starts.(mid) <= idx then lo := mid else hi := mid - 1
+  done;
+  !lo
+
+let rec pred_note pred_counts preds b = function
+  | [] -> ()
+  | sb :: rest ->
+      pred_counts.(sb) <- pred_counts.(sb) + 1;
+      preds.(sb) <- b :: preds.(sb);
+      pred_note pred_counts preds b rest
+
 let verify_func module_ fsig =
   let tp_ = if prof_on () then Unix.gettimeofday () else 0.0 in
   let (lo, hi) = func_range module_ fsig in
@@ -1280,24 +1417,18 @@ let verify_func module_ fsig =
   let nregs = Array.length reg_names in
   let const_index = const_index_of module_ in
   let released_anywhere = Array.make nregs false in
-  let set_released name =
-    match Hashtbl.find_opt reg_id name with
-    | Some id -> released_anywhere.(id) <- true
-    | None -> ()
-  in
   for i = lo to hi - 1 do
     match module_.insts.(i).body with
-    | Release r -> set_released r
-    | Move_inst r -> set_released r
-    | Return (Some (Reg r)) -> set_released r
-    | Assign { src = Reg r; _ } -> set_released r
-    | Transfer { value_reg; _ } -> set_released value_reg
+    | Release r -> set_released reg_id released_anywhere r
+    | Move_inst r -> set_released reg_id released_anywhere r
+    | Return (Some (Reg r)) ->
+        set_released reg_id released_anywhere r
+    | Assign { src = Reg r; _ } ->
+        set_released reg_id released_anywhere r
+    | Transfer { value_reg; _ } ->
+        set_released reg_id released_anywhere value_reg
     | Call { args; _ } | Call_indirect { args; _ } ->
-        List.iter
-          (fun a ->
-             if a.acap = Move then
-               (match a.aval with Reg r -> set_released r | _ -> ()))
-          args
+        released_args reg_id released_anywhere args
     | _ -> ()
   done;
   let loop_locals = Array.make nregs false in
@@ -1321,25 +1452,15 @@ let verify_func module_ fsig =
    let max_back : (string, int) Hashtbl.t =
      Hashtbl.create (max 16 (min 2048 ((hi - lo) / 8))) in
    for i = lo to hi - 1 do
-     let targets =
-       match module_.insts.(i).body with
-       | Jmp l -> [ l ]
-       | Br { then_label; else_label; _ } -> [ then_label; else_label ]
-       | Br_null { null_label; notnull_label; _ } -> [ null_label; notnull_label ]
-       | _ -> []
-     in
-     List.iter
-       (fun name ->
-          match Hashtbl.find_opt labels name with
-          | Some head_idx when i > head_idx ->
-              let cur =
-                match Hashtbl.find_opt max_back name with
-                | Some mm -> max mm i
-                | None -> i
-              in
-              Hashtbl.replace max_back name cur
-          | _ -> ())
-       targets
+     match module_.insts.(i).body with
+     | Jmp l -> region_note labels max_back i l
+     | Br { then_label; else_label; _ } ->
+         region_note labels max_back i then_label;
+         region_note labels max_back i else_label
+     | Br_null { null_label; notnull_label; _ } ->
+         region_note labels max_back i null_label;
+         region_note labels max_back i notnull_label
+     | _ -> ()
    done;
    Hashtbl.iter
      (fun name b ->
@@ -1350,7 +1471,7 @@ let verify_func module_ fsig =
    for i = lo to hi - 1 do
      match module_.insts.(i).body with
      | Alloc { dst; _ } ->
-         if List.exists (fun (a, b) -> i >= a && i <= b) !regions then
+         if in_regions i !regions then
            (match Hashtbl.find_opt reg_id dst with
             | Some id -> loop_locals.(id) <- true
             | None -> ())
@@ -1370,24 +1491,13 @@ let verify_func module_ fsig =
            fail_at_label module_ fsig i Trap.Fallthrough_forbidden
              "instruction after terminator without an intervening label" "" ());
     (match module_.insts.(i).body with
-     | Jmp l ->
-         if not (Hashtbl.mem labels l) then
-           fail_at_label module_ fsig i Trap.Forbidden_syntax
-             (Printf.sprintf "unknown label '%s'" l) l ()
+     | Jmp l -> check_label module_ fsig labels i l
      | Br { then_label = a; else_label = b; cond = _ } ->
-         List.iter
-           (fun l ->
-              if not (Hashtbl.mem labels l) then
-                fail_at_label module_ fsig i Trap.Forbidden_syntax
-                  (Printf.sprintf "unknown label '%s'" l) l ())
-           [ a; b ]
+         check_label module_ fsig labels i a;
+         check_label module_ fsig labels i b
      | Br_null { null_label = a; notnull_label = b; reg = _ } ->
-         List.iter
-           (fun l ->
-              if not (Hashtbl.mem labels l) then
-                fail_at_label module_ fsig i Trap.Forbidden_syntax
-                  (Printf.sprintf "unknown label '%s'" l) l ())
-           [ a; b ]
+         check_label module_ fsig labels i a;
+         check_label module_ fsig labels i b
      | _ -> ())
   done;
   if hi > lo && not (is_terminator module_.insts.(hi - 1).body) then
@@ -1412,33 +1522,9 @@ let verify_func module_ fsig =
   let block_end b =
     if b + 1 < nblocks then block_starts.(b + 1) else hi
   in
-  let block_of_idx idx =
-    let rec go b =
-      if block_starts.(b) <= idx && idx < block_end b then b else go (b + 1)
-    in
-    go 0
-  in
   (* entry state from params *)
   let entry_state = new_state nregs in
-  List.iter
-    (fun p ->
-       let id = Hashtbl.find reg_id p.pname in
-       let (mask, okind, oid) =
-         match p.pcap with
-         | By_value ->
-             if p.pty = Ptr then (Cap.mask_untracked, o_none, 0)
-             else (Cap.mask_active, o_none, 0)
-         | Move -> (Cap.mask_active, o_none, 0)
-         | Borrow ->
-             (Cap.mask_active lor Cap.mask_borrow_view lor Cap.mask_locked_read,
-              o_param, id)
-         | Raw -> (Cap.mask_untracked, o_none, 0)
-       in
-       set_row entry_state id
-         { mask;
-           flags = (if is_scalar p.pty || p.pcap = Borrow then f_ephemeral else 0);
-           okind; oid; iparent = -1; fty = -1 })
-    fsig.params;
+  entry_params reg_id entry_state fsig.params;
   let in_states : state option array = Array.make nblocks None in
   if nblocks > 0 then in_states.(0) <- Some entry_state;
   (* Predecessor counts + acyclic stability: a block whose
@@ -1453,20 +1539,17 @@ let verify_func module_ fsig =
     let succ_blocks =
       (if stop > start then
          Util.map
-           (fun lname -> block_of_idx (Hashtbl.find labels lname))
+           (fun lname ->
+              block_of_idx block_starts (Hashtbl.find labels lname))
            (successors fctx (stop - 1))
        else [])
       @ (if stop > start && stop < hi &&
             not (is_terminator module_.insts.(stop - 1).body)
-         then [ block_of_idx stop ]
+         then [ block_of_idx block_starts stop ]
          else [])
     in
     succs_of.(b) <- succ_blocks;
-    List.iter
-      (fun sb ->
-         pred_counts.(sb) <- pred_counts.(sb) + 1;
-         preds.(sb) <- b :: preds.(sb))
-      succ_blocks
+    pred_note pred_counts preds b succ_blocks
   done;
   (* Straight-line chains from the entry block: blocks reachable by
      following sole-successor edges where every block has exactly
@@ -1601,7 +1684,7 @@ let verify_func module_ fsig =
              let lname =
                match module_.insts.(stop).body with Label n -> n | _ -> ""
              in
-             [ (block_of_idx stop, stop, lname) ]
+             [ (block_of_idx block_starts stop, stop, lname) ]
            end
            else []
          in
@@ -1609,7 +1692,7 @@ let verify_func module_ fsig =
            Util.map
              (fun lname ->
                 let target_idx = Hashtbl.find labels lname in
-                (block_of_idx target_idx, target_idx, lname))
+                (block_of_idx block_starts target_idx, target_idx, lname))
              succ_labels
            @ fallthrough
          in
@@ -1622,58 +1705,64 @@ let verify_func module_ fsig =
   done;
   hi - lo
 
+(* unit 177: precheck arg/param zip walk at top level (was
+   Array.iter + List.iteri closures + List.length params +
+   List.nth params per argument; trap order/messages
+   verbatim, args beyond params ignored as before) *)
+let precheck_fail inst msg =
+  Trap.raise_report
+    (Trap.make Trap.Capability_mismatch ~message:msg
+       ~file:inst.origin_file ~line:inst.expanded_line
+       ~source_line:inst.source_line ())
+
+let rec precheck_args inst func idx args params =
+  match args, params with
+  | [], _ | _, [] -> ()
+  | arg :: rest, prm :: prest ->
+      let const_ok =
+        (match arg.aval with
+         | Const_ref _ ->
+             (arg.acap = Borrow || arg.acap = By_value) &&
+             (prm.pcap = Borrow || prm.pcap = By_value) &&
+             prm.pty = Ptr
+         | _ ->
+             arg.acap = Borrow && prm.pcap = By_value &&
+             prm.pty = Ptr)
+      in
+      if arg.acap <> prm.pcap && not const_ok then
+        precheck_fail inst
+          (Printf.sprintf
+             "argument %d of '@%s': prefix '%s' does not match parameter '%s' (%s)"
+             (idx + 1) func (cap_text arg.acap) prm.pname
+             (cap_text prm.pcap));
+      precheck_args inst func (idx + 1) rest prest
+
 let precheck_calls module_ =
   (* sci validates call shapes during metadata collection, before
      per-body ownership checks: unknown callees, arg counts and
      capability-prefix mismatches trap here first *)
-  let fail_at inst msg =
-    Trap.raise_report
-      (Trap.make Trap.Capability_mismatch ~message:msg
-         ~file:inst.origin_file ~line:inst.expanded_line
-         ~source_line:inst.source_line ())
-  in
-  Array.iter
-    (fun inst ->
-       match inst.body with
-       | Call { func; args; _ } ->
-           (if Util.starts_with func "sys_" then ()
-            else
-              (match find_sig module_ func with
-               | None ->
-                   fail_at inst
-                     (Printf.sprintf "call to unknown function '@%s'" func)
-               | Some callee ->
-                   if (not callee.is_variadic) &&
-                      List.length args <> List.length callee.params
-                   then
-                     fail_at inst
-                       (Printf.sprintf
-                          "call to '@%s' has %d arguments, signature declares %d"
-                          func (List.length args) (List.length callee.params));
-                   List.iteri
-                     (fun idx arg ->
-                        if idx < List.length callee.params then begin
-                          let prm = List.nth callee.params idx in
-                          let const_ok =
-                            (match arg.aval with
-                             | Const_ref _ ->
-                                 (arg.acap = Borrow || arg.acap = By_value) &&
-                                 (prm.pcap = Borrow || prm.pcap = By_value) &&
-                                 prm.pty = Ptr
-                             | _ ->
-                                 arg.acap = Borrow && prm.pcap = By_value &&
-                                 prm.pty = Ptr)
-                          in
-                          if arg.acap <> prm.pcap && not const_ok then
-                            fail_at inst
-                              (Printf.sprintf
-                                 "argument %d of '@%s': prefix '%s' does not match parameter '%s' (%s)"
-                                 (idx + 1) func (cap_text arg.acap) prm.pname
-                                 (cap_text prm.pcap))
-                        end)
-                     args))
-       | _ -> ())
-    module_.insts
+  for k = 0 to Array.length module_.insts - 1 do
+    let inst = module_.insts.(k) in
+    match inst.body with
+    | Call { func; args; _ } ->
+        if Util.starts_with func "sys_" then ()
+        else
+          (match find_sig module_ func with
+           | None ->
+               precheck_fail inst
+                 (Printf.sprintf "call to unknown function '@%s'" func)
+           | Some callee ->
+               let n_args = List.length args in
+               let n_params = List.length callee.params in
+               if (not callee.is_variadic) && n_args <> n_params
+               then
+                 precheck_fail inst
+                   (Printf.sprintf
+                      "call to '@%s' has %d arguments, signature declares %d"
+                      func n_args n_params);
+               precheck_args inst func 0 args callee.params)
+    | _ -> ()
+  done
 
 (* Fn-size guard, calibrated to the sci policy restated by the user
    (komodo relay 60217): warn above 2_000 flattened instructions in
