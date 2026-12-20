@@ -2474,34 +2474,108 @@ let value_of_text ctx tok ~file ~lineno = parse_value ctx tok ~file ~lineno
 
 (* ---------------- function headers ---------------- *)
 
-let parse_param _ctx frag ~file ~lineno =
-  let frag = Util.trim frag in
+(* unit 166: index form of Util.split_once_outside_quotes
+   (same quote/escape state machine as Util.soq_loop; was two
+   substring copies per call in parse_param / br / br_null) *)
+let rec soq_index s sep n i in_q esc =
+  if i >= n then -1
+  else begin
+    let c = String.unsafe_get s i in
+    if esc then soq_index s sep n (i + 1) in_q false
+    else if c = '\\' && in_q then soq_index s sep n (i + 1) in_q true
+    else if c = '"' then soq_index s sep n (i + 1) (not in_q) esc
+    else if c = sep && not in_q then i
+    else soq_index s sep n (i + 1) in_q esc
+  end
+
+(* unit 166: parse_header '(' scan -- -1 iff no '(' outside
+   quotes (the old split_once_outside_quotes trap condition),
+   else the first '(' overall (the old find-from-0 result,
+   quoted or not); was two substring copies + a find closure *)
+let rec ph_open_scan s n i in_q esc first =
+  if i >= n then -1
+  else begin
+    let c = String.unsafe_get s i in
+    let first = if first < 0 && c = '(' then i else first in
+    if esc then ph_open_scan s n (i + 1) in_q false first
+    else if c = '\\' && in_q then
+      ph_open_scan s n (i + 1) in_q true first
+    else if c = '"' then ph_open_scan s n (i + 1) (not in_q) esc first
+    else if c = '(' && not in_q then first
+    else ph_open_scan s n (i + 1) in_q esc first
+  end
+
+(* unit 166: first split_ws token length + span equality for
+   the @test flag loop (fw_len_scan/fw_eq_span are defined
+   below parse_header; split_ws ws set is space/tab/CR) *)
+let rec ph_tok_len s n i =
+  if i < n then begin
+    let c = String.unsafe_get s i in
+    if c <> ' ' && c <> '\t' && c <> '\r' then ph_tok_len s n (i + 1)
+    else i
+  end
+  else i
+
+let rec ph_span_eq_go s word m i =
+  i >= m
+  || (String.unsafe_get s i = String.unsafe_get word i
+      && ph_span_eq_go s word m (i + 1))
+
+let ph_span_eq s len word =
+  len = String.length word && ph_span_eq_go s word len 0
+
+(* unit 166: header parameter walk at top level (was a
+   List.iteri closure + two refs per header; frags arrive
+   span-trimmed from ca_scan, trap/eval order verbatim) *)
+let rec ph_params ctx frags idx total params variadic ~file ~lineno =
+  match frags with
+  | [] -> (List.rev params, variadic)
+  | frag :: rest ->
+      if frag = "..." then begin
+        if idx <> total - 1 || params = [] then
+          trap_at Trap.Forbidden_syntax ~file ~lineno
+            ~msg:"'...' variadic marker must be last and follow a fixed parameter" ();
+        ph_params ctx rest (idx + 1) total params true ~file ~lineno
+      end
+      else
+        ph_params ctx rest (idx + 1) total
+          (parse_param ctx frag ~file ~lineno :: params) variadic
+          ~file ~lineno
+
+and parse_param _ctx frag ~file ~lineno =
+  (* unit 166: frag arrives trimmed (ca_scan part); the old
+     re-trim was an identity scan.  Name/type are span trims
+     of [rest] (was split_once substring copies + trims). *)
   if frag = "" then
     trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"empty parameter" ();
   let (pcap, rest) = parse_cap_prefix frag in
-  match Util.split_once_outside_quotes rest ':' with
-  | _, None ->
-      trap_at Trap.Forbidden_syntax ~file ~lineno
-        ~msg:"parameter requires ': type'" ();
-  | (nm, Some ty_text) ->
-      let nm = Util.trim nm in
+  let ci = soq_index rest ':' (String.length rest) 0 false false in
+  if ci < 0 then
+    trap_at Trap.Forbidden_syntax ~file ~lineno
+      ~msg:"parameter requires ': type'" ()
+  else begin
+      let nm = trim_span_sub rest 0 ci in
       if not (is_ident_fast nm) then
         trap_at Trap.Forbidden_syntax ~file ~lineno
           ~msg:(Printf.sprintf "invalid parameter name '%s'" nm) ();
-      let ty_text = Util.trim ty_text in
+      let ty_text = trim_span_sub rest (ci + 1) (String.length rest) in
       (match parse_nominal_type ty_text with
        | Ok (ty, nominal) -> { pname = nm; pty = ty; pcap; pnominal = nominal }
        | Error _ ->
            trap_at Trap.Unsupported_type ~file ~lineno
              ~msg:(Printf.sprintf "unsupported parameter type '%s'" ty_text) ())
+  end
 
 let header_kind_of_prefix t =
-  if starts_word t "@ffi_wrapper" then Some (Ffi_wrapper, "@ffi_wrapper")
+  (* unit 166: every prefix starts with '@'; a non-'@' first
+     byte matched nothing in the chain below *)
+  if t = "" || t.[0] <> '@' then None
+  else if starts_word t "@ffi_wrapper" then Some (Ffi_wrapper, "@ffi_wrapper")
   else if starts_word t "@extern" then Some (External, "@extern")
   else if starts_word t "@export" then Some (Exported, "@export")
   else if starts_word t "@test" then Some (Test_func, "@test")
   else if starts_word t "@gpu" then Some (Gpu, "@gpu")
-  else if Util.starts_with t "@" && not (starts_word t "@const") then
+  else if not (starts_word t "@const") then
     Some (Normal, "@")
   else None
 
@@ -2516,22 +2590,23 @@ let parse_header ctx ln ~entry =
   in
   (* colon-less @export lines are contract declarations (.sai
      sidecars), treated like @extern declarations *)
+  (* unit 166: span trims (was sub+trim copy pairs per header;
+     t is trimmed and prefix-matched, so nonempty) *)
   let (kind, require_colon) =
-    if kind = Exported && not (Util.ends_with t ":") then (External, false)
+    if kind = Exported && t.[String.length t - 1] <> ':' then (External, false)
     else (kind, kind <> External)
   in
   let body =
-    let b = String.sub t (String.length prefix) (String.length t - String.length prefix) in
-    let b = Util.trim b in
+    let b = trim_span_sub t (String.length prefix) (String.length t) in
     if require_colon then begin
       let n = String.length b in
       if n = 0 || b.[n - 1] <> ':' then
         trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
           ~msg:"function definition header must end with ':'" ();
-      Util.trim (String.sub b 0 (n - 1))
+      trim_span_sub b 0 (n - 1)
     end
-    else if Util.ends_with b ":" then
-      Util.trim (String.sub b 0 (String.length b - 1))
+    else if b <> "" && b.[String.length b - 1] = ':' then
+      trim_span_sub b 0 (String.length b - 1)
     else b
   in
   let (body, ignored, should_panic) =
@@ -2541,30 +2616,32 @@ let parse_header ctx ln ~entry =
       let changed = ref true in
       while !changed do
         changed := false;
-        let toks = Util.split_ws !rest in
-        (match toks with
-         | "ignored" :: _ when not !ign ->
-             ign := true; changed := true;
-             rest := Util.trim (String.sub !rest 7 (String.length !rest - 7))
-         | "should_panic" :: _ when not !sp ->
-             sp := true; changed := true;
-             rest := Util.trim (String.sub !rest 12 (String.length !rest - 12))
-         | _ -> ())
+        (* unit 166: first split_ws token as a span (rest is
+           trimmed, so the token starts at 0; split_ws ws set
+           is space/tab/CR exactly) *)
+        let r = !rest in
+        let tok_len = ph_tok_len r (String.length r) 0 in
+        if not !ign && ph_span_eq r tok_len "ignored" then begin
+          ign := true; changed := true;
+          rest := trim_span_sub r 7 (String.length r)
+        end
+        else if not !sp && ph_span_eq r tok_len "should_panic" then begin
+          sp := true; changed := true;
+          rest := trim_span_sub r 12 (String.length r)
+        end
       done;
       (!rest, !ign, !sp)
     end
     else (body, false, false)
   in
   let open_idx =
-    match Util.split_once_outside_quotes body '(' with
-    | _, None ->
-        trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-          ~msg:"missing '(' in function header" ();
-    | _, Some _ ->
-        let rec find i = if body.[i] = '(' then i else find (i + 1) in
-        find 0
+    let i = ph_open_scan body (String.length body) 0 false false (-1) in
+    if i < 0 then
+      trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+        ~msg:"missing '(' in function header" ()
+    else i
   in
-  let name_text = Util.trim (String.sub body 0 open_idx) in
+  let name_text = trim_span_sub body 0 open_idx in
   if kind <> Test_func && not (is_ident_fast name_text) then
     trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
       ~msg:(Printf.sprintf "invalid function name '%s'" name_text) ();
@@ -2578,26 +2655,26 @@ let parse_header ctx ln ~entry =
         trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
           ~msg:"unbalanced '(' in function header" ()
   in
-  let params_text = Util.trim (String.sub body (open_idx + 1) (close - open_idx - 1)) in
-  let tail = Util.trim (String.sub body (close + 1) (String.length body - close - 1)) in
+  let params_text = trim_span_sub body (open_idx + 1) close in
+  let tail = trim_span_sub body (close + 1) (String.length body) in
   let (return_cap, return_ty, return_nominal, return_fallible) =
     if tail = "" then (None, Void, None, false)
-    else if not (Util.starts_with tail "->") then
+    else if String.length tail < 2 || tail.[0] <> '-' || tail.[1] <> '>' then
       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
         ~msg:"expected '-> type' in function header" ()
     else begin
-      let rt = Util.trim (String.sub tail 2 (String.length tail - 2)) in
+      let rt = trim_span_sub tail 2 (String.length tail) in
       let (fallible, rt) =
         let n = String.length rt in
         if n > 0 && rt.[n - 1] = '!' then
-          (true, Util.trim (String.sub rt 0 (n - 1)))
+          (true, trim_span_sub rt 0 (n - 1))
         else (false, rt)
       in
       let (rcap_opt, rest) =
         let (c, r) = parse_cap_prefix rt in
         if c = By_value then (None, r) else (Some c, r)
       in
-      let rest = Util.trim rest in
+      (* unit 166: parse_cap_prefix already returns trimmed *)
       if rest <> "" && (rest.[0] = '*' || rest.[0] = '&' || rest.[0] = '^') then
         (rcap_opt, Ptr, None, fallible)
       else
@@ -2611,20 +2688,14 @@ let parse_header ctx ln ~entry =
   let (params, is_variadic) =
     if params_text = "" then ([], false)
     else begin
-      let frags = Util.split_top_level params_text ',' in
-      let params = ref [] and variadic = ref false in
-      List.iteri
-        (fun idx frag ->
-           let frag = Util.trim frag in
-           if frag = "..." then begin
-             if idx <> List.length frags - 1 || !params = [] then
-               trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-                 ~msg:"'...' variadic marker must be last and follow a fixed parameter" ();
-             variadic := true
-           end
-           else params := parse_param ctx frag ~file:ln.file ~lineno:ln.lineno :: !params)
-        frags;
-      (List.rev !params, !variadic)
+      (* unit 166: ca_scan parts are split_top_level ',' +
+         trim exactly (unit 121); top-level walk, no iteri
+         closure / refs / per-'...' List.length *)
+      let frags =
+        ca_scan params_text (String.length params_text) 0 0 false false 0 []
+      in
+      ph_params ctx frags 0 (List.length frags) [] false
+        ~file:ln.file ~lineno:ln.lineno
     end
   in
   ctx.sig_counter <- ctx.sig_counter + 1;
