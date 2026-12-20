@@ -3253,12 +3253,14 @@ type es_state = {
   es_escaped : bool array;
   mutable es_n : int;
   mutable es_aliases : (int * int) list;
+  mutable es_ids : int list; (* unit 172 *)
 }
 
 let es_mark st r =
   let i = id_of st.es_it r in
   if not st.es_escaped.(i) then begin
-    st.es_escaped.(i) <- true; st.es_n <- st.es_n + 1
+    st.es_escaped.(i) <- true; st.es_n <- st.es_n + 1;
+    st.es_ids <- i :: st.es_ids
   end
 
 let es_mark_value st = function Reg r -> es_mark st r | _ -> ()
@@ -3301,7 +3303,8 @@ let escaped_regs_of it insts =
   let n_escaped = ref 0 in
   let aliases = ref [] in
   let st =
-    { es_it = it; es_escaped = escaped; es_n = 0; es_aliases = [] } in
+    { es_it = it; es_escaped = escaped; es_n = 0; es_aliases = [];
+      es_ids = [] } in
   es_walk st insts;
   n_escaped := st.es_n;
   aliases := st.es_aliases;
@@ -3316,17 +3319,22 @@ let escaped_regs_of it insts =
       List.filter
         (fun (a, b) ->
            if escaped.(a) && not escaped.(b) then begin
-             escaped.(b) <- true; incr n_escaped
+             escaped.(b) <- true; incr n_escaped;
+             st.es_ids <- b :: st.es_ids
            end;
            if escaped.(b) && not escaped.(a) then begin
-             escaped.(a) <- true; incr n_escaped
+             escaped.(a) <- true; incr n_escaped;
+             st.es_ids <- a :: st.es_ids
            end;
            not (escaped.(a) && escaped.(b)))
         !aliases;
     if !n_escaped = before then continue := false
   done;
   profile_since 21 prof_t0;
-  escaped
+  (* unit 172: also return escaped ids (each consed once at
+     its false->true transition) so callers clear owning via
+     the list instead of Array.iteri over the intern table *)
+  (escaped, st.es_ids)
 
 (* unit 36 fresh release: an owning register whose every
    definition is a non-arena Alloc, with exactly one release
@@ -3406,6 +3414,35 @@ let rec fr_walk st = function
        | _ -> ());
       fr_walk st rest
 
+(* unit 172: fresh segment scan at top level (was Array.iteri
+   + List.iter closures per segment; stamp/verdict verbatim) *)
+let rec fr_seg_walk it alloc_stamp owning_regs tainted releases
+    defs fresh stamp = function
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Alloc { dst; _ } -> alloc_stamp.(id_of it dst) <- stamp
+       | Release r ->
+           let i = id_of it r in
+           if alloc_stamp.(i) = stamp
+              && owning_regs.(i)
+              && not tainted.(i)
+              && releases.(i) = 1
+              && defs.(i) = 1
+           then fresh.(i) <- true
+       | _ -> ());
+      fr_seg_walk it alloc_stamp owning_regs tainted releases
+        defs fresh stamp rest
+
+let rec fr_segs_walk it alloc_stamp owning_regs tainted releases
+    defs fresh segments si =
+  if si < Array.length segments then begin
+    fr_seg_walk it alloc_stamp owning_regs tainted releases
+      defs fresh (si + 1) segments.(si);
+    fr_segs_walk it alloc_stamp owning_regs tainted releases
+      defs fresh segments (si + 1)
+  end
+
 let fresh_regs_of it segments owning_regs =
   let prof_t0 = Sys.time () in
   let n = intern_size it in
@@ -3420,24 +3457,8 @@ let fresh_regs_of it segments owning_regs =
   (* unit 153: segment stamp instead of a per-segment alloc
      list + List.mem *)
   let alloc_stamp = Array.make n 0 in
-  Array.iteri
-    (fun si seg ->
-       let stamp = si + 1 in
-       List.iter
-         (fun inst ->
-            match inst.body with
-            | Alloc { dst; _ } -> alloc_stamp.(id_of it dst) <- stamp
-            | Release r ->
-                let i = id_of it r in
-                if alloc_stamp.(i) = stamp
-                   && owning_regs.(i)
-                   && not tainted.(i)
-                   && releases.(i) = 1
-                   && defs.(i) = 1
-                then fresh.(i) <- true
-            | _ -> ())
-         seg)
-    segments;
+  fr_segs_walk it alloc_stamp owning_regs tainted releases
+    defs fresh segments 0;
   profile_since 22 prof_t0;
   fresh
 
@@ -4476,9 +4497,8 @@ let rewrite_copies it lay returns_owning (sig_ : func_sig) insts
        the rename for assign/raw/assume_safe consumers *)
     let owning =
       lazy (let o = owning_regs_of it lay returns_owning sig_ insts in
-            Array.iteri
-              (fun i e -> if e then o.(i) <- false)
-              (escaped_regs_of it insts);
+            let (_, esc_ids) = escaped_regs_of it insts in
+            List.iter (fun i -> o.(i) <- false) esc_ids;
             o)
     in
     let changed = ref false in
@@ -8297,9 +8317,8 @@ let emit_wasm (m : module_) : string =
                  Array.copy cached
              | _ -> owning_regs_of it lay returns_owning s insts
            in
-           Array.iteri
-             (fun i e -> if e then owning.(i) <- false)
-             (escaped_regs_of it insts);
+           let (_, esc_ids) = escaped_regs_of it insts in
+           List.iter (fun i -> owning.(i) <- false) esc_ids;
            (* unit 38: fresh releases head-link (inline empty
               path + $release_fresh helper), only validated
               releases count toward the $release helper.
