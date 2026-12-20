@@ -4834,6 +4834,12 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "SLOWLOG"::"LEN"::_, [_;_] -> Resp.Int 0L
  | "SLOWLOG"::"RESET"::_, [_;_] -> Resp.Simple "OK"
  | "SLOWLOG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
+ | "LATENCY"::"LATEST"::_, [_;_] -> Resp.Array (Some [])
+ | "LATENCY"::"HISTOGRAM"::_, [_;_] -> Resp.Array (Some [])
+ | "LATENCY"::"HISTORY"::_, [_;_;_] -> Resp.Array (Some [])
+ | "LATENCY"::"RESET"::_, [_;_] -> Resp.Int 0L
+ | "LATENCY"::"DOCTOR"::_, [_;_] -> Resp.Bulk (Some "No latency events.")
+ | "LATENCY"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
    let params = [ ("maxmemory-policy", !maxmemory_policy);
                   ("lfu-log-factor", string_of_int !lfu_log_factor);
