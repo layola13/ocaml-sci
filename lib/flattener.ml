@@ -1100,10 +1100,6 @@ let rec cm_find_first i = function
       if cm_maybe ln && cm_bracket_kind ln = 1 then Some (i, ln :: rest)
       else cm_find_first (i + 1) rest
 
-let rec cm_take_rev i acc = function
-  | ln :: rest when i > 0 -> cm_take_rev (i - 1) (ln :: acc) rest
-  | _ -> acc
-
 let rec cm_scan_body ln body_rev = function
   | [] ->
       trap_at Trap.Forbidden_syntax ~file:ln.file
@@ -1136,10 +1132,45 @@ let rec cm_eq_body a b =
    compaction: Array.of_list over every line + build).
    Scan/trap/registration order identical: opener parse,
    body scan (nested/unterminated traps), dup check, then
-   continue after [END_MACRO]. *)
-let rec cm_walk ctx acc = function
-  | [] -> List.rev acc
-  | ln :: rest ->
+   continue after [END_MACRO].
+   unit 151: kept runs recorded as (cell, len) segments
+   instead of consing every kept line into an accumulator
+   and reversing at the end (prefix was copied twice:
+   cm_take_rev + final rev).  Assembly copies each kept
+   cell once via an array fill, and the final run -- a
+   suffix of the input list -- is shared as-is. *)
+let cm_assemble segs_rev suffix =
+  let segs = List.rev segs_rev in
+  let total = List.fold_left (fun acc (_, len) -> acc + len) 0 segs in
+  if total = 0 then suffix
+  else begin
+    let arr = Array.make total (List.hd (fst (List.hd segs))) in
+    let pos = ref 0 in
+    List.iter
+      (fun (cell, len) ->
+         let rec fill cell k =
+           if k > 0 then begin
+             arr.(!pos) <- List.hd cell;
+             incr pos;
+             fill (List.tl cell) (k - 1)
+           end
+         in
+         fill cell len)
+      segs;
+    let acc = ref suffix in
+    for i = total - 1 downto 0 do
+      acc := arr.(i) :: !acc
+    done;
+    !acc
+  end
+
+let rec cm_walk ctx segs_rev run_cell run_len = function
+  | [] ->
+      (* a final kept run is a suffix of the input: share it;
+         a macro at the end leaves no suffix to share *)
+      if run_len > 0 then cm_assemble segs_rev run_cell
+      else cm_assemble segs_rev []
+  | ln :: rest as cell ->
       if cm_maybe ln && cm_bracket_kind ln = 1 then begin
         if prof_on then incr cnt_cm_macros;
         match parse_macro_opener ln with
@@ -1165,9 +1196,16 @@ let rec cm_walk ctx acc = function
                    ~msg:(Printf.sprintf "duplicate macro '%s'" name)
                    ()
              | None -> Hashtbl.replace ctx.macros name new_mac);
-            cm_walk ctx acc after
+            let segs_rev =
+              if run_len > 0 then (run_cell, run_len) :: segs_rev
+              else segs_rev
+            in
+            cm_walk ctx segs_rev after 0 after
       end
-      else cm_walk ctx (ln :: acc) rest
+      else
+        cm_walk ctx segs_rev
+          (if run_len = 0 then cell else run_cell)
+          (run_len + 1) rest
 
 let collect_macros ctx lines =
   (* unit 101: no '['-led line -> no macro can open; return the
@@ -1177,12 +1215,12 @@ let collect_macros ctx lines =
      file even when no opener exists) *)
   (* unit 133: locate first opener once (was List.exists
      pre-scan, then walk re-checking bracket_kind over the
-     prefix); no opener -> identity, prefix consed once into
-     the walk accumulator without re-checking *)
+     prefix); no opener -> identity *)
+  (* unit 151: prefix is the initial kept segment, not copied *)
   match cm_find_first 0 lines with
   | None -> lines
   | Some (prefix_len, from_opener) ->
-      cm_walk ctx (cm_take_rev prefix_len [] lines) from_opener
+      cm_walk ctx [] lines prefix_len from_opener
 
 (* ---------------- #def dictionary ---------------- *)
 
