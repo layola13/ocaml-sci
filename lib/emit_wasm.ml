@@ -162,6 +162,15 @@ let wty_of_prim = function
 (* unit 168: top-level (was a map closure per signature) *)
 let param_wty p = wty_of_prim p.pty
 
+(* unit 185: params wty walk at top level (was List.map
+   param_wty per type registration / sig type; order
+   verbatim) *)
+let rec pw_params_walk acc = function
+  | [] -> List.rev acc
+  | p :: rest -> pw_params_walk (wty_of_prim p.pty :: acc) rest
+
+let params_wtys params = pw_params_walk [] params
+
 let result_wtys ty = if ty = Void then [] else [ wty_of_prim ty ]
 
 (* fallible sig: multi-value (status, payload); void payload is i64 0 *)
@@ -197,6 +206,28 @@ type layout = {
   devirt : (wty list * wty list, (string * int) list) Hashtbl.t;
 }
 
+(* unit 185: vtable slot walk at top level (was a List.iter
+   closure + for loop per vtable const; byte order and the
+   unknown-function error verbatim) *)
+let rec cb_vtable_bytes b idx i =
+  if i <= 7 then begin
+    byte b (idx lsr (8 * i));
+    cb_vtable_bytes b idx (i + 1)
+  end
+
+let rec cb_vtable_walk lay_index cname b = function
+  | [] -> ()
+  | (_slot, fname) :: rest ->
+      let idx =
+        match Hashtbl.find_opt lay_index fname with
+        | Some i -> i
+        | None ->
+            error "vtable const %s references unknown function @%s"
+              cname fname
+      in
+      cb_vtable_bytes b idx 0;
+      cb_vtable_walk lay_index cname b rest
+
 let const_bytes lay_index (c : const_decl) : string =
   match c.ckind with
   | Utf8 | Hex | Struct_ -> c.cbytes
@@ -206,17 +237,7 @@ let const_bytes lay_index (c : const_decl) : string =
       String.make count (Char.chr (by land 0xff))
   | VTable ->
       let b = Buffer.create (8 * List.length c.vtable_slots) in
-      List.iter
-        (fun (_slot, fname) ->
-           let idx =
-             match Hashtbl.find_opt lay_index fname with
-             | Some i -> i
-             | None -> error "vtable const %s references unknown function @%s" c.cname fname
-           in
-           for i = 0 to 7 do
-             byte b (idx lsr (8 * i))
-           done)
-        c.vtable_slots;
+      cb_vtable_walk lay_index c.cname b c.vtable_slots;
       Buffer.contents b
 
 let align_up n a = (n + a - 1) / a * a
@@ -1267,6 +1288,26 @@ let unsigned_prim = function U8 | U16 | U32 | U64 -> true | _ -> false
 
 (* call_indirect wasm type: param wtys from argument prims, result
    wty from dst prim (inferred); fallible adds leading i64 status *)
+(* unit 185: indirect arg wty walk at top level (were
+   prim_of/arg_wty closures + List.map per indirect site;
+   wty order verbatim) *)
+let it_prim_of it reg_prim r =
+  match intern_find it r with
+  | Some i when i < Array.length reg_prim ->
+      (match reg_prim.(i) with Some t -> t | None -> I64)
+  | _ -> I64
+
+let rec it_params_walk it reg_prim acc = function
+  | [] -> List.rev acc
+  | arg :: rest ->
+      let w =
+        match arg.aval with
+        | Reg r -> wty_of_prim (it_prim_of it reg_prim r)
+        | Float_lit _ -> WF64
+        | _ -> WI64
+      in
+      it_params_walk it reg_prim (w :: acc) rest
+
 let indirect_type it lay reg_prim dst args carried_sig =
   let fallible =
     match carried_sig with
@@ -1276,21 +1317,10 @@ let indirect_type it lay reg_prim dst args carried_sig =
          | None -> false)
     | None -> false
   in
-  let prim_of r =
-    match intern_find it r with
-    | Some i when i < Array.length reg_prim ->
-        (match reg_prim.(i) with Some t -> t | None -> I64)
-    | _ -> I64
-  in
-  let arg_wty = function
-    | Reg r -> wty_of_prim (prim_of r)
-    | Float_lit _ -> WF64
-    | _ -> WI64
-  in
-  let params = List.map (fun arg -> arg_wty arg.aval) args in
+  let params = it_params_walk it reg_prim [] args in
   let dst_wty =
     match dst with
-    | Some r -> wty_of_prim (prim_of r)
+    | Some r -> wty_of_prim (it_prim_of it reg_prim r)
     | None -> WI64
   in
   let results =
@@ -6317,10 +6347,9 @@ let ei_expand st inst =
            let cont = p ^ "cont" in
            let binds = ei_binds inst p cs.params args in
            let (start, stop) = func_range st.ei_m cs in
-           let callee =
-             List.init (stop - start)
-               (fun i -> st.ei_m.insts.(start + i))
-           in
+           (* unit 185: slice via ro_insts_slice (was a
+              List.init closure per inline site) *)
+           let callee = ro_insts_slice st.ei_m.insts start stop [] in
            if profile_on then
              profile_cnt.(10) <- profile_cnt.(10) + (stop - start);
            (* straight-line shape (no internal branches, at most
@@ -8645,7 +8674,7 @@ let rec ty_register_walk register_type = function
   | [] -> ()
   | s :: rest ->
       ignore
-        (register_type (List.map param_wty s.params)
+        (register_type (params_wtys s.params)
            (sig_result_wtys s));
       ty_register_walk register_type rest
 
@@ -8691,7 +8720,7 @@ let rec sc_site_walk m lay reachable intern_cache raw_reg_prim_of
             returns_owning owning_cache na nr nf rest
         else begin
           let insts =
-            List.init (stop - start) (fun i -> m.insts.(start + i)) in
+            ro_insts_slice m.insts start stop [] in
           let it = intern_of intern_cache s insts in
           let reg_prim = raw_reg_prim_of s insts in
           (* unit 120: reuse compute_returns_owning's owning
@@ -8742,7 +8771,7 @@ let rec em_indirect_walk m lay reachable register_type
         let (start, stop) = func_range m s in
         if em_has_indirect m start stop then begin
           let insts =
-            List.init (stop - start) (fun i -> m.insts.(start + i)) in
+            ro_insts_slice m.insts start stop [] in
           let reg_prim = raw_reg_prim_of s insts in
           it_register_walk lay register_type
             (intern_of intern_cache s insts) reg_prim insts
@@ -8752,7 +8781,7 @@ let rec em_indirect_walk m lay reachable register_type
         intern_cache raw_reg_prim_of rest
 
 let em_sig_type s =
-  (List.map param_wty s.params, sig_result_wtys s)
+  (params_wtys s.params, sig_result_wtys s)
 
 let rec em_uleb_len n acc =
   if n < 128 then acc else em_uleb_len (n lsr 7) (acc + 1)
@@ -8843,7 +8872,7 @@ let rec em_code_defined sec m lay type_index_of returns_owning
   | s :: rest ->
       let (start, stop) = func_range m s in
       let raw =
-        List.init (stop - start) (fun i -> m.insts.(start + i)) in
+        ro_insts_slice m.insts start stop [] in
       Buffer.add_buffer sec
         (emit_function (intern_of intern_cache s raw)
            m lay type_index_of returns_owning
