@@ -460,7 +460,9 @@ let inline_candidates (m : module_) defined =
     inline_budget_env "SA_WASM_INLINE_MAX_INST2" 24 in
   let max_sites2 =
     inline_budget_env "SA_WASM_INLINE_MAX_SITES2" 1 in
-  let sites = Hashtbl.create 64 in
+  (* unit 154: presize by sig count (was 64, rehashing on
+     sa_std-scale modules) *)
+  let sites = Hashtbl.create (max 64 (List.length defined)) in
   Array.iter
     (fun inst ->
        match inst.body with
@@ -470,7 +472,7 @@ let inline_candidates (m : module_) defined =
                | Some n -> n | None -> 0) + 1)
        | _ -> ())
     m.insts;
-  let set = Hashtbl.create 32 in
+  let set = Hashtbl.create (max 32 (List.length defined)) in
   List.iter
     (fun s ->
        if s.fkind <> External && not s.return_fallible
@@ -510,11 +512,15 @@ let inline_candidates (m : module_) defined =
   set
 
 let compute_reachable (m : module_) sig_of defined inline_set =
-  let reach = Hashtbl.create 64 in
+  let reach = Hashtbl.create (max 64 (List.length defined)) in
   (* unit 118: rdtsc use among reachable defined functions,
      collected in the reachability scan (was a separate full
      insts sweep in build_layout) *)
   let uses_rdtsc = ref false in
+  (* unit 154: call_indirect use among reachable defined
+     functions, same fusion (build_layout's has_table check
+     was a third sweep over every reachable range) *)
+  let uses_indirect = ref false in
   let work = ref [] in
   let mark name =
     if Hashtbl.mem sig_of name && not (Hashtbl.mem reach name) then begin
@@ -546,16 +552,18 @@ let compute_reachable (m : module_) sig_of defined inline_set =
           | Call { func; _ } ->
               (* unit 88d: inlined at every direct call site *)
               if not (Hashtbl.mem inline_set func) then mark func
-          | Call_indirect { carried_sig = Some nm; _ } -> mark nm
+          | Call_indirect { carried_sig = Some nm; _ } ->
+              uses_indirect := true; mark nm
+          | Call_indirect _ -> uses_indirect := true
           | Rdtsc _ -> uses_rdtsc := true
           | _ -> ()
         done
     | _ -> ()
   done;
-  (reach, !uses_rdtsc)
+  (reach, !uses_rdtsc, !uses_indirect)
 
 let build_layout (m : module_) : layout =
-  let sig_of = Hashtbl.create 64 in
+  let sig_of = Hashtbl.create (max 64 (List.length m.sigs)) in
   List.iter (fun s -> if not (Hashtbl.mem sig_of s.fname) then Hashtbl.add sig_of s.fname s) m.sigs;
   let externs_all = List.filter (fun s -> s.fkind = External) m.sigs in
   let defined_all = List.filter (fun s -> s.fkind <> External) m.sigs in
@@ -563,7 +571,7 @@ let build_layout (m : module_) : layout =
      unreachable from the DCE roots before assigning function
      indices (see compute_reachable) *)
   let inline_set = inline_candidates m defined_all in
-  let (reachable, uses_rdtsc) =
+  let (reachable, uses_rdtsc, uses_indirect) =
     compute_reachable m sig_of defined_all inline_set in
   let externs =
     List.filter (fun s -> Hashtbl.mem reachable s.fname) externs_all
@@ -731,7 +739,11 @@ let build_layout (m : module_) : layout =
       (fun s -> not (List.mem_assoc s.fname active_aliases))
       intrinsics
   in
-  let func_index = Hashtbl.create 64 in
+  let func_index =
+    Hashtbl.create
+      (max 64
+         (List.length externs + List.length intrinsics
+          + List.length defined)) in
   List.iteri (fun i s -> Hashtbl.replace func_index s.fname i)
     (externs @ intrinsics @ defined);
   List.iter
@@ -750,23 +762,14 @@ let build_layout (m : module_) : layout =
       "sa_coop_run_main"; "sa_sync_once_do";
       "sa_http_server_serve_threaded" ]
   in
+  (* unit 154: uses_indirect collected in compute_reachable's
+     scan over the same reachable defined ranges *)
   let has_table =
-    List.exists (fun s -> List.mem s.fname callback_externs) externs
+    uses_indirect
+    || List.exists (fun s -> List.mem s.fname callback_externs) externs
     || List.exists (fun c -> c.ckind = VTable) m.consts
-    || List.exists
-         (fun s ->
-            Hashtbl.mem reachable s.fname
-            && (let (start, stop) = func_range m s in
-                let found = ref false in
-                for i = start to stop - 1 do
-                  match m.insts.(i).body with
-                  | Call_indirect _ -> found := true
-                  | _ -> ()
-                done;
-                !found))
-         defined
   in
-  let const_addr = Hashtbl.create 64 in
+  let const_addr = Hashtbl.create (max 64 (List.length m.consts)) in
   let cursor = ref 1024 in
   (* unit 37: pack data tight -- only vtable/struct consts keep
      8-byte alignment (i64 slots/fields); byte consts and text
@@ -2749,159 +2752,208 @@ let collect_reg_ids it (sig_ : func_sig) (insts : instruction list) =
    caller to judge.  Arrays are sized at scan-time intern_size;
    consumers bounds-check (arr_mem / uses_of), and registers
    interned later (dvi extra) never occur in insts. *)
+(* unit 155: collect walk at top level (was add/add_id/use/def/
+   use_value closures + 7 refs allocated per call, one call per
+   emitted function); state record + flags array instead *)
+type cud_state = {
+  cud_it : reg_intern;
+  cud_seen : bool array;
+  cud_uses : int array;
+  cud_defined : bool array;
+  mutable cud_order_names : string list;
+  mutable cud_order_ids : int list;
+  mutable cud_release_ids : int list;
+  cud_flags : bool array; (* alloc, cmpxchg_ok, indirect, branch *)
+}
+
+let cud_add_id st r i =
+  if not st.cud_seen.(i) then begin
+    st.cud_seen.(i) <- true;
+    st.cud_order_names <- r :: st.cud_order_names;
+    st.cud_order_ids <- i :: st.cud_order_ids
+  end
+
+let cud_add st r = cud_add_id st r (id_of st.cud_it r)
+
+let cud_use st r =
+  let i = id_of st.cud_it r in
+  cud_add_id st r i;
+  st.cud_uses.(i) <- st.cud_uses.(i) + 1
+
+let cud_def st r =
+  let i = id_of st.cud_it r in
+  cud_add_id st r i;
+  st.cud_defined.(i) <- true
+
+let cud_use_value st = function Reg r -> cud_use st r | _ -> ()
+
+let rec cud_args st = function
+  | [] -> ()
+  | arg :: rest -> cud_use_value st arg.aval; cud_args st rest
+
+let rec cud_walk st = function
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Alloc { dst; size; _ } ->
+           st.cud_flags.(0) <- true; cud_def st dst;
+           cud_use_value st size
+       | Load { dst; base; _ } -> cud_def st dst; cud_use st base
+       | Store { base; value; _ } ->
+           cud_use st base; cud_use_value st value
+       | Atomic_load { dst; base; _ } ->
+           cud_def st dst; cud_use st base
+       | Atomic_store { base; value; _ } ->
+           cud_use st base; cud_use_value st value
+       | Cmpxchg { dst; ok; base; expected; new_value; _ } ->
+           cud_def st dst;
+           (match ok with
+            | Some r -> st.cud_flags.(1) <- true; cud_add st r
+            | None -> ());
+           cud_use st base; cud_use_value st expected;
+           cud_use_value st new_value
+       | Atomic_rmw { dst; base; value; _ } ->
+           cud_def st dst; cud_use st base; cud_use_value st value
+       | Borrow { dst; src; _ } -> cud_def st dst; cud_use st src
+       | Move_inst r -> cud_add st r
+       | Release { reg = r; _ } ->
+           let i = id_of st.cud_it r in
+           cud_add_id st r i;
+           st.cud_release_ids <- i :: st.cud_release_ids
+       | Assign { dst; src } -> cud_def st dst; cud_use_value st src
+       | Op { dst; a; b; c; _ } ->
+           cud_def st dst; cud_use_value st a;
+           (match b with Some v -> cud_use_value st v | None -> ());
+           (match c with Some v -> cud_use_value st v | None -> ())
+       | Ptr_add { dst; base; off } ->
+           cud_def st dst; cud_use st base; cud_use_value st off
+       | Br { cond; _ } -> st.cud_flags.(3) <- true; cud_use st cond
+       | Br_null { reg; _ } -> st.cud_flags.(3) <- true; cud_use st reg
+       | Jmp _ -> st.cud_flags.(3) <- true
+       | Call { dst; args; _ } ->
+           (match dst with Some r -> cud_def st r | None -> ());
+           cud_args st args
+       | Call_indirect { dst; fn; args; _ } ->
+           st.cud_flags.(2) <- true;
+           (match dst with Some r -> cud_def st r | None -> ());
+           cud_use_value st fn;
+           cud_args st args
+       | Try_op { dst; src } -> cud_def st dst; cud_use st src
+       | Try_bare r -> cud_use st r
+       | Panic v -> cud_use_value st v
+       | Panic_msg { code; msg; len } ->
+           cud_use_value st code;
+           (match msg with Some v -> cud_use_value st v | None -> ());
+           (match len with Some v -> cud_use_value st v | None -> ())
+       | Return (Some v) -> cud_use_value st v
+       | Raw_cast { dst; src } | Assume_safe { dst; src } ->
+           cud_def st dst; cud_use st src
+       | Assume_borrow { dst; src; _ } -> cud_def st dst; cud_use st src
+       | Transfer { container; value_reg } ->
+           cud_use st container; cud_use st value_reg
+       | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+           cud_use_value st dst; cud_use_value st src;
+           cud_use_value st n
+       | Memset { dst; val_byte; n } ->
+           cud_use_value st dst; cud_use_value st val_byte;
+           cud_use_value st n
+       | Rdtsc r -> cud_def st r
+       | _ -> ());
+      cud_walk st rest
+
 let collect_uses_defined it (sig_ : func_sig) (insts : instruction list) =
   let n = intern_size it in
-  let seen = Array.make n false in
-  let uses = Array.make n 0 in
-  let defined = Array.make n false in
-  let order = ref [] in
-  let release_ids = ref [] in
-  let has_alloc = ref false in
-  let has_cmpxchg_ok = ref false in
-  let has_indirect = ref false in
-  let has_branch = ref false in
-  let add_id r i =
-    if not seen.(i) then begin
-      seen.(i) <- true;
-      order := (r, i) :: !order
-    end
+  let st =
+    { cud_it = it; cud_seen = Array.make n false;
+      cud_uses = Array.make n 0; cud_defined = Array.make n false;
+      cud_order_names = []; cud_order_ids = []; cud_release_ids = [];
+      cud_flags = Array.make 4 false }
   in
-  let add r = add_id r (id_of it r) in
-  let use r =
-    let i = id_of it r in
-    add_id r i;
-    uses.(i) <- uses.(i) + 1
-  in
-  let def r =
-    let i = id_of it r in
-    add_id r i;
-    defined.(i) <- true
-  in
-  let use_value = function Reg r -> use r | _ -> () in
   List.iter
     (fun p ->
        let i = id_of it p.pname in
-       add_id p.pname i;
-       defined.(i) <- true)
+       cud_add_id st p.pname i;
+       st.cud_defined.(i) <- true)
     sig_.params;
-  List.iter
-    (fun inst ->
-       match inst.body with
-       | Alloc { dst; size; _ } ->
-           has_alloc := true; def dst; use_value size
-       | Load { dst; base; _ } -> def dst; use base
-       | Store { base; value; _ } -> use base; use_value value
-       | Atomic_load { dst; base; _ } -> def dst; use base
-       | Atomic_store { base; value; _ } -> use base; use_value value
+  cud_walk st insts;
+  (List.rev st.cud_order_names, List.rev st.cud_order_ids, st.cud_uses,
+   st.cud_defined, st.cud_flags.(0), st.cud_flags.(1),
+   st.cud_flags.(2), st.cud_flags.(3), st.cud_release_ids)
+
+(* unit 155: intern-ensure walk at top level (was add/add_value
+   closures + List.iter closure per call; called per function
+   from intern_of and rewrite_copies) *)
+let ie_add it r = ignore (intern_id it r)
+
+let ie_add_value it = function Reg r -> ie_add it r | _ -> ()
+
+let rec ie_args it = function
+  | [] -> ()
+  | arg :: rest -> ie_add_value it arg.aval; ie_args it rest
+
+let rec ie_walk it = function
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Alloc { dst; size; _ } -> ie_add it dst; ie_add_value it size
+       | Load { dst; base; _ } -> ie_add it dst; ie_add it base
+       | Store { base; value; _ } ->
+           ie_add it base; ie_add_value it value
+       | Atomic_load { dst; base; _ } -> ie_add it dst; ie_add it base
+       | Atomic_store { base; value; _ } ->
+           ie_add it base; ie_add_value it value
        | Cmpxchg { dst; ok; base; expected; new_value; _ } ->
-           def dst;
-           (match ok with
-            | Some r -> has_cmpxchg_ok := true; add r
-            | None -> ());
-           use base; use_value expected; use_value new_value
+           ie_add it dst;
+           (match ok with Some r -> ie_add it r | None -> ());
+           ie_add it base; ie_add_value it expected;
+           ie_add_value it new_value
        | Atomic_rmw { dst; base; value; _ } ->
-           def dst; use base; use_value value
-       | Borrow { dst; src; _ } -> def dst; use src
-       | Move_inst r -> add r
-       | Release { reg = r; _ } ->
-           let i = id_of it r in
-           add_id r i;
-           release_ids := i :: !release_ids
-       | Assign { dst; src } -> def dst; use_value src
+           ie_add it dst; ie_add it base; ie_add_value it value
+       | Borrow { dst; src; _ } -> ie_add it dst; ie_add it src
+       | Move_inst r | Release { reg = r; _ } -> ie_add it r
+       | Assign { dst; src } -> ie_add it dst; ie_add_value it src
        | Op { dst; a; b; c; _ } ->
-           def dst; use_value a;
-           (match b with Some v -> use_value v | None -> ());
-           (match c with Some v -> use_value v | None -> ())
-       | Ptr_add { dst; base; off } -> def dst; use base; use_value off
-       | Br { cond; _ } -> has_branch := true; use cond
-       | Br_null { reg; _ } -> has_branch := true; use reg
-       | Jmp _ -> has_branch := true
+           ie_add it dst; ie_add_value it a;
+           (match b with Some v -> ie_add_value it v | None -> ());
+           (match c with Some v -> ie_add_value it v | None -> ())
+       | Ptr_add { dst; base; off } ->
+           ie_add it dst; ie_add it base; ie_add_value it off
+       | Br { cond; _ } -> ie_add it cond
+       | Br_null { reg; _ } -> ie_add it reg
        | Call { dst; args; _ } ->
-           (match dst with Some r -> def r | None -> ());
-           List.iter (fun arg -> use_value arg.aval) args
+           (match dst with Some r -> ie_add it r | None -> ());
+           ie_args it args
        | Call_indirect { dst; fn; args; _ } ->
-           has_indirect := true;
-           (match dst with Some r -> def r | None -> ());
-           use_value fn;
-           List.iter (fun arg -> use_value arg.aval) args
-       | Try_op { dst; src } -> def dst; use src
-       | Try_bare r -> use r
-       | Panic v -> use_value v
+           (match dst with Some r -> ie_add it r | None -> ());
+           ie_add_value it fn;
+           ie_args it args
+       | Try_op { dst; src } -> ie_add it dst; ie_add it src
+       | Try_bare r -> ie_add it r
+       | Panic v -> ie_add_value it v
        | Panic_msg { code; msg; len } ->
-           use_value code;
-           (match msg with Some v -> use_value v | None -> ());
-           (match len with Some v -> use_value v | None -> ())
-       | Return (Some v) -> use_value v
+           ie_add_value it code;
+           (match msg with Some v -> ie_add_value it v | None -> ());
+           (match len with Some v -> ie_add_value it v | None -> ())
+       | Return (Some v) -> ie_add_value it v
        | Raw_cast { dst; src } | Assume_safe { dst; src } ->
-           def dst; use src
-       | Assume_borrow { dst; src; _ } -> def dst; use src
-       | Transfer { container; value_reg } -> use container; use value_reg
+           ie_add it dst; ie_add it src
+       | Assume_borrow { dst; src; _ } -> ie_add it dst; ie_add it src
+       | Transfer { container; value_reg } ->
+           ie_add it container; ie_add it value_reg
        | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
-           use_value dst; use_value src; use_value n
+           ie_add_value it dst; ie_add_value it src; ie_add_value it n
        | Memset { dst; val_byte; n } ->
-           use_value dst; use_value val_byte; use_value n
-       | Rdtsc r -> def r
-       | _ -> ())
-    insts;
-  let pairs = List.rev !order in
-  (List.map fst pairs, List.map snd pairs, uses, defined,
-   !has_alloc, !has_cmpxchg_ok, !has_indirect, !has_branch,
-   !release_ids)
+           ie_add_value it dst; ie_add_value it val_byte;
+           ie_add_value it n
+       | Rdtsc r -> ie_add it r
+       | _ -> ());
+      ie_walk it rest
 
 let intern_ensure it (sig_ : func_sig) insts =
   (* unit 114: same register positions as collect_regs, but
      intern directly (no order list / seen table allocation) *)
-  let add r = ignore (intern_id it r) in
-  List.iter (fun p -> add p.pname) sig_.params;
-  let add_value = function Reg r -> add r | _ -> () in
-  List.iter
-    (fun inst ->
-       match inst.body with
-       | Alloc { dst; size; _ } -> add dst; add_value size
-       | Load { dst; base; _ } -> add dst; add base
-       | Store { base; value; _ } -> add base; add_value value
-       | Atomic_load { dst; base; _ } -> add dst; add base
-       | Atomic_store { base; value; _ } -> add base; add_value value
-       | Cmpxchg { dst; ok; base; expected; new_value; _ } ->
-           add dst;
-           (match ok with Some r -> add r | None -> ());
-           add base; add_value expected; add_value new_value
-       | Atomic_rmw { dst; base; value; _ } -> add dst; add base; add_value value
-       | Borrow { dst; src; _ } -> add dst; add src
-       | Move_inst r | Release { reg = r; _ } -> add r
-       | Assign { dst; src } -> add dst; add_value src
-       | Op { dst; a; b; c; _ } ->
-           add dst; add_value a;
-           (match b with Some v -> add_value v | None -> ());
-           (match c with Some v -> add_value v | None -> ())
-       | Ptr_add { dst; base; off } -> add dst; add base; add_value off
-       | Br { cond; _ } -> add cond
-       | Br_null { reg; _ } -> add reg
-       | Call { dst; args; _ } ->
-           (match dst with Some r -> add r | None -> ());
-           List.iter (fun arg -> add_value arg.aval) args
-       | Call_indirect { dst; fn; args; _ } ->
-           (match dst with Some r -> add r | None -> ());
-           add_value fn;
-           List.iter (fun arg -> add_value arg.aval) args
-       | Try_op { dst; src } -> add dst; add src
-       | Try_bare r -> add r
-       | Panic v -> add_value v
-       | Panic_msg { code; msg; len } ->
-           add_value code;
-           (match msg with Some v -> add_value v | None -> ());
-           (match len with Some v -> add_value v | None -> ())
-       | Return (Some v) -> add_value v
-       | Raw_cast { dst; src } | Assume_safe { dst; src } -> add dst; add src
-       | Assume_borrow { dst; src; _ } -> add dst; add src
-       | Transfer { container; value_reg } -> add container; add value_reg
-       | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
-           add_value dst; add_value src; add_value n
-       | Memset { dst; val_byte; n } ->
-           add_value dst; add_value val_byte; add_value n
-       | Rdtsc r -> add r
-       | _ -> ())
-    insts
+  List.iter (fun p -> ie_add it p.pname) sig_.params;
+  ie_walk it insts
 
 
 (* per-function intern cache, shared across phases *)
@@ -3464,6 +3516,52 @@ let compute_returns_owning m lay intern_cache =
      callees, so the cached array then equals a fresh scan
      under the final returns_owning) *)
   let owning_cache = Hashtbl.create 64 in
+  (* unit 155: functions that can never prove returns-owning
+     (Void/float return, or a return shape returns_owning_of
+     rejects outright) still re-ran the owning scan on every
+     dirty round.  Their verdict cannot flip, so evaluate at
+     most once (for the site_count owning cache; a later callee
+     proof drops that cache below and site_count recomputes,
+     exactly as before), and not at all when unreachable or
+     release-free, where site_count never consults the cache.
+     Tick comparisons only order eval/proof events, so fewer
+     increments keep every comparison's outcome. *)
+  let never_provable = Hashtbl.create 64 in
+  let skip_owning = Hashtbl.create 64 in
+  List.iter
+    (fun s ->
+       let bad_shape =
+         if s.return_ty = Void || is_float s.return_ty then true
+         else begin
+           let (start, stop) = func_range m s in
+           let bad = ref false in
+           for i = start to stop - 1 do
+             match m.insts.(i).body with
+             | Return (Some (Reg _)) | Return (Some (Imm 0L))
+             | Return (Some (Imm_u 0L)) | Return None -> ()
+             | Return (Some _) | Early_return -> bad := true
+             | _ -> ()
+           done;
+           !bad
+         end
+       in
+       if bad_shape then begin
+         Hashtbl.add never_provable s.fname ();
+         if not (Hashtbl.mem lay.reachable s.fname) then
+           Hashtbl.add skip_owning s.fname ()
+         else begin
+           let (start, stop) = func_range m s in
+           let has_release = ref false in
+           for i = start to stop - 1 do
+             match m.insts.(i).body with
+             | Release _ -> has_release := true
+             | _ -> ()
+           done;
+           if not !has_release then
+             Hashtbl.add skip_owning s.fname ()
+         end
+       end)
+    lay.defined;
   let changed = ref true in
   let rounds = ref 0 in
   while !changed && !rounds < 16 do
@@ -3471,13 +3569,16 @@ let compute_returns_owning m lay intern_cache =
     changed := false;
     List.iter
       (fun s ->
-         if not (Hashtbl.mem returns_owning s.fname) then begin
+         if not (Hashtbl.mem returns_owning s.fname)
+            && not (Hashtbl.mem skip_owning s.fname) then begin
            let last =
              match Hashtbl.find_opt last_eval_tick s.fname with
              | Some t -> t | None -> -1
            in
            let dirty =
-             last < 0
+             if last >= 0 && Hashtbl.mem never_provable s.fname
+             then false
+             else last < 0
              || List.exists
                   (fun f ->
                      match Hashtbl.find_opt proven_tick f with
@@ -7721,24 +7822,26 @@ let emit_wasm (m : module_) : string =
                profile_cnt.(7) <- profile_cnt.(7) + 1
            end;
            let (start, stop) = func_range m s in
-           let insts = List.init (stop - start) (fun i -> m.insts.(start + i)) in
            (* unit 96b: one scan for alloc/release counts; a
               function with no Release site cannot contribute to
               nr/nf, so skip the owning/escaped/fresh analyses
               (and the raw reg_prim inference) for it entirely *)
-           (* unit 117: ref counters (was a tuple allocated per
-              instruction by fold_left) *)
+           (* unit 154: count over the insts array range directly;
+              the insts list is only built when a Release site
+              exists (was List.init for every reachable function,
+              most of which release nothing) *)
            let na = ref na and n_release = ref 0 in
-           List.iter
-             (fun inst ->
-                match inst.body with
-                | Alloc _ -> incr na
-                | Release _ -> incr n_release
-                | _ -> ())
-             insts;
+           for i = start to stop - 1 do
+             match m.insts.(i).body with
+             | Alloc _ -> incr na
+             | Release _ -> incr n_release
+             | _ -> ()
+           done;
            let (na, n_release) = (!na, !n_release) in
            if n_release = 0 then (na, nr, nf)
            else begin
+           let insts =
+             List.init (stop - start) (fun i -> m.insts.(start + i)) in
            let it = intern_of intern_cache s insts in
            let reg_prim = raw_reg_prim_of s insts in
            (* unit 120: reuse compute_returns_owning's owning
@@ -7842,22 +7945,38 @@ let emit_wasm (m : module_) : string =
     (fun s ->
        if Hashtbl.mem reachable s.fname then begin
          let (start, stop) = func_range m s in
-         let insts = List.init (stop - start) (fun i -> m.insts.(start + i)) in
-         let reg_prim = raw_reg_prim_of s insts in
-         List.iter
-           (fun inst ->
-              match inst.body with
-              | Call_indirect { dst; args; carried_sig; _ } ->
-                  let (params, results, _fallible) =
-                    indirect_type (intern_of intern_cache s insts) lay reg_prim dst args carried_sig
-                  in
-                  ignore (register_type params results);
-                  (* unit 91b: multi-value guard block type *)
-                  if List.length results > 1
-                     && Hashtbl.mem lay.devirt (params, results)
-                  then ignore (register_type [] results)
-              | _ -> ())
-           insts
+         (* unit 154: gate on an actual Call_indirect in the
+            array range -- was insts list + raw reg_prim
+            inference for every reachable function, most of
+            which never call indirectly.  Type registration
+            order (defined order, then inst order) unchanged. *)
+         let has_indirect = ref false in
+         let i = ref start in
+         while not !has_indirect && !i < stop do
+           (match m.insts.(!i).body with
+            | Call_indirect _ -> has_indirect := true
+            | _ -> ());
+           incr i
+         done;
+         if !has_indirect then begin
+           let insts =
+             List.init (stop - start) (fun i -> m.insts.(start + i)) in
+           let reg_prim = raw_reg_prim_of s insts in
+           List.iter
+             (fun inst ->
+                match inst.body with
+                | Call_indirect { dst; args; carried_sig; _ } ->
+                    let (params, results, _fallible) =
+                      indirect_type (intern_of intern_cache s insts) lay reg_prim dst args carried_sig
+                    in
+                    ignore (register_type params results);
+                    (* unit 91b: multi-value guard block type *)
+                    if List.length results > 1
+                       && Hashtbl.mem lay.devirt (params, results)
+                    then ignore (register_type [] results)
+                | _ -> ())
+             insts
+         end
        end)
     lay.defined;
   profile_mark "indirect_types";

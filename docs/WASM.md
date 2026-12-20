@@ -2714,3 +2714,51 @@ si_check -3.1%、963_check -1.4%）。
 test_wasm 76/76，缺口 0。契约项
 仍等裁决。详见
 RESULT-WASM-UNIT153.md。
+
+## unit154 自选热点
+
+定价（本机仍偏慢，墙钟约为
+unit146 两倍）：si classify 43.3
+（assign_call 22.4 最大单项）、963
+collect_macros 23.4、check_forbidden
+14.0、si_build whole 22.7、analyses
+15.7、expand 9.1、site_count 6.4、
+layout 4.5、indirect_types 4.1。
+落地：site_count 数组区间直数
+alloc/release、仅有 Release 才建
+insts list + indirect_types 先门控
+Call_indirect、无则免 insts list 与
+reg_prim 推断（A/B 方向不一致漂移
+披露）；has_table 的 call_indirect
+判定并入 compute_reachable 扫描 +
+sig_of/sites/set/reach/func_index/
+const_addr 预尺寸（累计 si_build
+-1.6%/反序基线慢 1.2% 方向一致、
+963_build -0.5%）。探针 20 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT154.md。
+
+## unit155 自选热点
+
+定价（本机仍偏慢，墙钟约为
+unit146 两倍）：si classify 41.9
+（assign_call 21.5 最大单项）、963
+collect_macros 24.6、check_forbidden
+14.2、si_build whole 21.6、analyses
+16.1、expand 12.3、rewrite_copies
+10.9、returns_owning 8.8、peephole
+8.3。落地：compute_returns_owning
+永不可证门控（Void/float/坏 return
+形至多评估一次 owning，unreachable
+或无 release 完全跳过；si_build
+-3.5%/反序基线慢 2.1% 方向一致）；
+collect_uses_defined/intern_ensure
+闭包顶层化（累计 si_build -2.6%/
+反序基线慢 2.4% 方向一致）。探针
+15 例逐字同。examples186 705,535B
+哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项
+仍等裁决。详见
+RESULT-WASM-UNIT155.md。
