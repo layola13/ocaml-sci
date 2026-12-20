@@ -24297,6 +24297,46 @@ and call_builtin it name args =
       if x = infinity || x = neg_infinity then
         errno_set it 33;
       VFloat y
+  | "tanh" ->
+      (* tanh (inventory107): twenty-second and last
+         libm-family name under muse 73487 (22 names,
+         one per segment; libm family complete here).
+         emit_c already resolved the libc-direct name
+         against libm (libc_externs) but the interpreter
+         rejected it as an unknown extern, and
+         math_present only matched sa_math_* names plus
+         exp/log/sin/floor/log2/hypot/sqrt/frexp/acos/
+         asin/atan/atan2/ceil/cos/cosh/expm1/log10/
+         log1p/pow/sinh/tan (inventory86-106), so a
+         tanh-only program's generated C carried no
+         <math.h> (implicit declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts tanh as math-present.  sa_math_tanh
+         is a different (mirror) name and is unchanged.
+         Semantics measured on the host glibc with a C
+         probe before implementing (errno preset 42,
+         math_errhandling=3, -fno-builtin so the libm
+         entry itself is measured):
+         tanh(+-0)=+-0 signed,
+         tanh(1)=0.76159415595576485, tanh(-1) negated,
+         tanh(0.5)=0.46211715726000974,
+         tanh(2)=0.9640275800758169,
+         tanh(10)=0.99999999587769273,
+         tanh(20)=tanh(100)=tanh(1e10)=tanh(1e100)=
+         tanh(maxfinite)=1 exact (negatives -1),
+         subnormal inputs return themselves (minimum
+         subnormal signed, 1e-320),
+         tanh(+-1e-10)=+-1e-10,
+         tanh(+inf)=1, tanh(-inf)=-1,
+         tanh(nan)=nan, all errno untouched on every
+         probed point.  OCaml tanh forwards to the same
+         host libm; the OCaml nan constant itself
+         differs in payload from C NAN, so NaN payloads
+         are not pinned.  The arm therefore forwards to
+         OCaml tanh and never touches errno.  fenv
+         flags (FE_INEXACT) are not modelled,
+         registered. *)
+      VFloat (tanh (to_float (need 0)))
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->

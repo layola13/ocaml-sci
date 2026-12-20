@@ -31915,6 +31915,134 @@ L_E:
        && out
           = "fails=0 e1=42 einf=33 enan=42 esub=42\n"
      with _ -> false);
+  (* tanh (inventory107): twenty-second and last
+     libm-family name under muse 73487 (22 names, one
+     per segment; libm family complete here).  emit_c
+     already resolved the libc-direct name against
+     libm but the interpreter rejected it as an
+     unknown extern, and math_present only matched
+     sa_math_* names plus exp/log/sin/floor/log2/
+     hypot/sqrt/frexp/acos/asin/atan/atan2/ceil/cos/
+     cosh/expm1/log10/log1p/pow/sinh/tan, so a
+     tanh-only program's generated C carried no
+     <math.h> (implicit declaration, measured under
+     -Werror=implicit-function-declaration); emit_c
+     now counts tanh as math-present.  sa_math_tanh
+     is a different (mirror) name, unchanged.
+     Semantics measured on the host glibc with a C
+     probe before implementing (errno preset 42,
+     -fno-builtin): tanh(+-0)=+-0 signed (reciprocal
+     sign pinned), tanh(1)=0.76159415595576485 within
+     1e-12, tanh(-1) negated, tanh(+-20)=+-1 exact,
+     tanh(+inf)=1, tanh(-inf)=-1 exact,
+     tanh(nan)=nan (relation only, payload not
+     pinned), the minimum subnormal returns itself
+     signed exact, errno untouched everywhere.
+     fenv flags are not modelled, registered. *)
+  let tanh_src = {|@extern tanh(x: f64) -> f64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e1=%d einf=%d enan=%d esub=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r = call @tanh(0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_gt inv, 1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @tanh(-0.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    inv = fdiv 1.0, r
+    ok = fcmp_lt inv, -1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @tanh(1.0)
+    d = fsub r, 0.76159415595576485
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @tanh(-1.0)
+    d = fadd r, 0.76159415595576485
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @tanh(20.0)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @tanh(-20.0)
+    ok = fcmp_eq r, -1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    p = 1.0e999 as f64
+    r = call @tanh(p)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = -inf as f64
+    r = call @tanh(m)
+    ok = fcmp_eq r, -1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    einf = load ep+0 as i32
+    store ep+0, 42 as i32
+    n = -nan as f64
+    r = call @tanh(n)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    enan = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @tanh(4.9406564584124654e-324)
+    ok = fcmp_eq r, 4.9406564584124654e-324
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @tanh(-4.9406564584124654e-324)
+    ok = fcmp_eq r, -4.9406564584124654e-324
+    bad = sub 1, ok
+    fails = add fails, bad
+    esub = load ep+0 as i32
+    q = call @printf(&F, fails, e1, einf, enan, esub)
+    !q
+    !esub
+    !enan
+    !einf
+    !e1
+    !bad
+    !ok
+    !b
+    !a
+    !d
+    !inv
+    !r
+    !n
+    !m
+    !p
+    !fails
+    !ep
+    return 0|} in
+  run_case "tanh" (prelude ^ tanh_src) 0
+    "fails=0 e1=42 einf=42 enan=42 esub=42\n";
+  check "interp tanh"
+    (try
+       let (code, out) = run_str tanh_src in
+       code = 0
+       && out
+          = "fails=0 e1=42 einf=42 enan=42 esub=42\n"
+     with _ -> false);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
