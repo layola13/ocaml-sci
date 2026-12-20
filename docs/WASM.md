@@ -3435,3 +3435,27 @@ examples186 705,535B 哈希不变。
 普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。
 详见 RESULT-WASM-UNIT187.md。
+
+## unit188 自选热点
+
+定价：963 collect_file 12.2、
+collect_macros 11.3、
+check_forbidden 6.5；si
+assign_call 5.2；si_build
+verify 14.9、analyses 9.7、
+peephole 4.6。落地：flattener
+#loc/@const/parse_string 闭包
+顶层化（loc_find_colon/
+const_decode_hex/fl_sigs_walk/
+ps_scan/ps_expand，963_check
+-3.0%）；emit 闭包面顶层化
+（pw_*/sig_fname_*/sig_filter_*、
+ei_guard/cd_find/cri_*/ap_args/
+clear_ids/rc_pass/ti_back_scan/
+peep_fix，累计 963_build -1.8%、
+si 漂移披露）。探针 637 例
+逐字同。examples186 705,535B
+哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。
+契约项仍等裁决。
+详见 RESULT-WASM-UNIT188.md。
