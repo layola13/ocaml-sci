@@ -1049,7 +1049,7 @@ let is_write_command args =
         "LMOVE"; "BLMOVE"; "RPOPLPUSH"; "BRPOPLPUSH";
         "SADD"; "SREM"; "SPOP"; "SMOVE"; "SINTERSTORE"; "SUNIONSTORE";
         "SDIFFSTORE";
-        "ZADD"; "ZREM"; "ZINCRBY"; "ZPOPMIN"; "ZPOPMAX"; "ZMPOP";
+        "ZADD"; "ZREM"; "ZREMRANGEBYRANK"; "ZREMRANGEBYSCORE"; "ZINCRBY"; "ZPOPMIN"; "ZPOPMAX"; "ZMPOP";
         "BZMPOP"; "ZINTERSTORE"; "ZUNIONSTORE"; "ZDIFFSTORE";
         "ZRANGESTORE";
         "GEOADD"; "PFADD"; "PFMERGE";
@@ -4414,6 +4414,12 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ZREVRANGE"::_, _::k::s::e::rest -> (match int_of_string_opt s,int_of_string_opt e with Some si,Some ei->(match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Array (Some []) | Some h->let sorted=Hashtbl.fold (fun m sc a->(sc,m)::a) h [] |> List.sort (fun (a,x) (b,y)->if a<>b then compare b a else compare y x) in let n=List.length sorted in let norm i=if i<0 then n+i else i in let s=max 0 (norm si) and e=min (n-1) (norm ei) in let withscores=List.exists (fun x->String.uppercase_ascii x="WITHSCORES") rest in Resp.Array (Some (List.mapi (fun i v->(i,v)) sorted |> List.filter (fun (i,_)->i>=s&&i<=e) |> List.concat_map (fun (_,(sc,m))->if withscores then [Resp.Bulk (Some m);Resp.Bulk (Some (Printf.sprintf "%g" sc))] else [Resp.Bulk (Some m)]))))|_->Resp.Error "ERR value is not an integer or out of range")
  | "ZREMRANGEBYRANK"::_, _::k::s::e::[] -> (match int_of_string_opt s,int_of_string_opt e with Some si,Some ei->(match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Int 0L | Some h->let sorted=Hashtbl.fold (fun m sc a->(sc,m)::a) h [] |> List.sort (fun (a,x) (b,y)->if a<>b then compare a b else compare x y) in let n=List.length sorted in let norm i=if i<0 then n+i else i in let s=max 0 (norm si) and e=min (n-1) (norm ei) in if s>e then Resp.Int 0L else let victims=List.mapi (fun i v->(i,v)) sorted |> List.filter (fun (i,_)->i>=s&&i<=e) in List.iter (fun (_,(_,m))->Hashtbl.remove h m) victims; if Hashtbl.length h=0 then remove_all k; Resp.Int (Int64.of_int (List.length victims)))|_->Resp.Error "ERR value is not an integer or out of range")
  | "ZREMRANGEBYRANK"::_, _ -> Resp.Error "ERR wrong number of arguments for 'zremrangebyrank' command"
+ | "ZREMRANGEBYSCORE"::_, _::k::lo_s::hi_s::[] ->
+   let bound s=let excl=String.length s>0&&s.[0]='(' in let s=if excl then String.sub s 1 (String.length s-1) else s in let v=match String.lowercase_ascii s with "-inf"->neg_infinity|"+inf"|"inf"->infinity|_->(try float_of_string s with _->nan) in (v,excl) in
+   let (lo,lo_excl)=bound lo_s and (hi,hi_excl)=bound hi_s in
+   if classify_float lo=FP_nan||classify_float hi=FP_nan then Resp.Error "ERR min or max is not a float"
+   else (match Hashtbl.find_opt zsets k with None->if exists k then Resp.Error wrong else Resp.Int 0L | Some h->let victims=Hashtbl.fold (fun m sc a->if (if lo_excl then sc>lo else sc>=lo)&&(if hi_excl then sc<hi else sc<=hi) then m::a else a) h [] in List.iter (Hashtbl.remove h) victims; if Hashtbl.length h=0 then remove_all k; Resp.Int (Int64.of_int (List.length victims)))
+ | "ZREMRANGEBYSCORE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'zremrangebyscore' command"
  | (("ZRANGEBYSCORE"|"ZREVRANGEBYSCORE") as cmd)::_, _::k::b1::b2::rest ->
    (match Hashtbl.find_opt zsets k with
     | None -> if exists k then Resp.Error wrong else Resp.Array (Some [])
