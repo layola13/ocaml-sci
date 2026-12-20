@@ -4916,7 +4916,11 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
         Unix.sleepf (min 60. (Int64.to_float timeout /. 1000.));
       Resp.Int 0L)
  | "WAIT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'wait' command"
- | "WAITAOF"::_, [_;_;_;_] -> Resp.Array (Some [Resp.Int 0L; Resp.Int 0L])
+ | "WAITAOF"::_, [_; numlocal_s; numreplicas_s; timeout_s] ->
+   (match Int64.of_string_opt numlocal_s, Int64.of_string_opt numreplicas_s,
+          Int64.of_string_opt timeout_s with
+    | Some _, Some _, Some _ -> Resp.Array (Some [Resp.Int 0L; Resp.Int 0L])
+    | _ -> Resp.Error "ERR value is not an integer or out of range")
  | "WAITAOF"::_, _ -> Resp.Error "ERR wrong number of arguments for 'waitaof' command"
  | "SYNC"::_, [_] -> Resp.Error "ERR SYNC is not supported in standalone mode"
  | "SYNC"::_, _ -> Resp.Error "ERR wrong number of arguments for 'sync' command"
