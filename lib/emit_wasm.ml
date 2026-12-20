@@ -3029,6 +3029,65 @@ let def_dsts = function
       [ dst ]
   | _ -> []
 
+(* unit 156: owning/escaped/fresh scans at top level (was
+   classify/mark/taint/note_def closures + List.iter closure
+   allocated per call; owning scan runs per function in
+   returns_owning, site_count, rewrite_copies and
+   emit_function); state records instead, arm order and
+   side effects verbatim *)
+type ow_state = {
+  ow_it : reg_intern;
+  ow_lay : layout;
+  ow_returns : (string, bool) Hashtbl.t;
+  ow_seen : bool array;
+  ow_ok : bool array;
+  ow_deps : int list array;
+  ow_cro : (string, bool) Hashtbl.t;
+}
+
+let ow_classify st dst body =
+  let i = id_of st.ow_it dst in
+  st.ow_seen.(i) <- true;
+  match body with
+  | Assign { src = Reg d; _ } ->
+      st.ow_deps.(i) <- id_of st.ow_it d :: st.ow_deps.(i)
+  | Try_op { src = d; _ } ->
+      st.ow_deps.(i) <- id_of st.ow_it d :: st.ow_deps.(i)
+  | Raw_cast { src = d; _ } | Assume_safe { src = d; _ } ->
+      st.ow_deps.(i) <- id_of st.ow_it d :: st.ow_deps.(i)
+  | Alloc { arena; _ } -> if arena then st.ow_ok.(i) <- false
+  | Assign { src = Imm 0L; _ } | Assign { src = Imm_u 0L; _ } -> ()
+  | Call { func; _ } ->
+      if not (call_result_owning_cached st.ow_cro st.ow_lay
+                st.ow_returns func)
+      then st.ow_ok.(i) <- false
+  | Call_indirect { carried_sig = Some nm; _ } ->
+      if not (call_result_owning_cached st.ow_cro st.ow_lay
+                st.ow_returns nm)
+      then st.ow_ok.(i) <- false
+  | Call_indirect { carried_sig = None; _ } -> ()
+  | _ -> st.ow_ok.(i) <- false
+
+let rec ow_walk st = function
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
+       | Borrow { dst; _ } | Assign { dst; _ } | Op { dst; _ }
+       | Ptr_add { dst; _ } | Try_op { dst; _ } | Raw_cast { dst; _ }
+       | Assume_safe { dst; _ } | Assume_borrow { dst; _ }
+       | Atomic_rmw { dst; _ } | Rdtsc dst -> ow_classify st dst inst.body
+       | Cmpxchg { dst; ok; _ } ->
+           ow_classify st dst inst.body;
+           (match ok with
+            | Some r -> ow_classify st r inst.body
+            | None -> ())
+       | Call { dst = Some dst; _ }
+       | Call_indirect { dst = Some dst; _ } ->
+           ow_classify st dst inst.body
+       | _ -> ());
+      ow_walk st rest
+
 let owning_regs_of_raw it lay returns_owning (sig_ : func_sig) insts =
   let prof_t0 = Sys.time () in
   let n = intern_size it in
@@ -3044,46 +3103,10 @@ let owning_regs_of_raw it lay returns_owning (sig_ : func_sig) insts =
   (* unit 153: def_owning inlined into classify (dep patterns
      first, then the only owning-producing shapes; every other
      body is not owning) *)
-  let cro_cache = Hashtbl.create 16 in
-  let classify dst body =
-    let i = id_of it dst in
-    def_seen.(i) <- true;
-    match body with
-    | Assign { src = Reg d; _ } ->
-        def_deps.(i) <- id_of it d :: def_deps.(i)
-    | Try_op { src = d; _ } ->
-        def_deps.(i) <- id_of it d :: def_deps.(i)
-    | Raw_cast { src = d; _ } | Assume_safe { src = d; _ } ->
-        def_deps.(i) <- id_of it d :: def_deps.(i)
-    | Alloc { arena; _ } -> if arena then def_ok.(i) <- false
-    | Assign { src = Imm 0L; _ } | Assign { src = Imm_u 0L; _ } -> ()
-    | Call { func; _ } ->
-        if not (call_result_owning_cached cro_cache lay
-                  returns_owning func)
-        then def_ok.(i) <- false
-    | Call_indirect { carried_sig = Some nm; _ } ->
-        if not (call_result_owning_cached cro_cache lay
-                  returns_owning nm)
-        then def_ok.(i) <- false
-    | Call_indirect { carried_sig = None; _ } -> ()
-    | _ -> def_ok.(i) <- false
-  in
-  List.iter
-    (fun inst ->
-       match inst.body with
-       | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
-       | Borrow { dst; _ } | Assign { dst; _ } | Op { dst; _ }
-       | Ptr_add { dst; _ } | Try_op { dst; _ } | Raw_cast { dst; _ }
-       | Assume_safe { dst; _ } | Assume_borrow { dst; _ }
-       | Atomic_rmw { dst; _ } | Rdtsc dst -> classify dst inst.body
-       | Cmpxchg { dst; ok; _ } ->
-           classify dst inst.body;
-           (match ok with
-            | Some r -> classify r inst.body
-            | None -> ())
-       | Call { dst = Some dst; _ }
-       | Call_indirect { dst = Some dst; _ } -> classify dst inst.body
-       | _ -> ())
+  ow_walk
+    { ow_it = it; ow_lay = lay; ow_returns = returns_owning;
+      ow_seen = def_seen; ow_ok = def_ok; ow_deps = def_deps;
+      ow_cro = Hashtbl.create 16 }
     insts;
   profile_since 19 prof_t0;
   let prof_t0 = Sys.time () in
@@ -3120,41 +3143,63 @@ let owning_regs_of it lay returns_owning sig_ insts =
     r
   end else owning_regs_of_raw it lay returns_owning sig_ insts
 
+type es_state = {
+  es_it : reg_intern;
+  es_escaped : bool array;
+  mutable es_n : int;
+  mutable es_aliases : (int * int) list;
+}
+
+let es_mark st r =
+  let i = id_of st.es_it r in
+  if not st.es_escaped.(i) then begin
+    st.es_escaped.(i) <- true; st.es_n <- st.es_n + 1
+  end
+
+let es_mark_value st = function Reg r -> es_mark st r | _ -> ()
+
+let rec es_args st = function
+  | [] -> ()
+  | arg :: rest ->
+      (match arg.acap with
+       | Borrow -> ()
+       | By_value | Move | Raw -> es_mark_value st arg.aval);
+      es_args st rest
+
+let rec es_walk st = function
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Store { value; _ } -> es_mark_value st value
+       | Atomic_store { value; _ } -> es_mark_value st value
+       | Cmpxchg { expected; new_value; _ } ->
+           es_mark_value st expected; es_mark_value st new_value
+       | Atomic_rmw { value; _ } -> es_mark_value st value
+       | Call { args; _ } | Call_indirect { args; _ } -> es_args st args
+       | Transfer { value_reg; _ } -> es_mark st value_reg
+       | Assign { dst; src = Reg r } ->
+           st.es_aliases <-
+             (id_of st.es_it dst, id_of st.es_it r) :: st.es_aliases
+       | Try_op { dst; src } ->
+           st.es_aliases <-
+             (id_of st.es_it dst, id_of st.es_it src) :: st.es_aliases
+       | Raw_cast { dst; src } | Assume_safe { dst; src }
+       | Assume_borrow { dst; src; _ } | Borrow { dst; src; _ } ->
+           st.es_aliases <-
+             (id_of st.es_it dst, id_of st.es_it src) :: st.es_aliases
+       | _ -> ());
+      es_walk st rest
+
 let escaped_regs_of it insts =
   let prof_t0 = Sys.time () in
   let escaped = Array.make (intern_size it) false in
   let n_escaped = ref 0 in
-  let mark r =
-    let i = id_of it r in
-    if not escaped.(i) then begin escaped.(i) <- true; incr n_escaped end
-  in
-  let mark_value = function Reg r -> mark r | _ -> () in
   let aliases = ref [] in
-  List.iter
-    (fun inst ->
-       match inst.body with
-       | Store { value; _ } -> mark_value value
-       | Atomic_store { value; _ } -> mark_value value
-       | Cmpxchg { expected; new_value; _ } ->
-           mark_value expected; mark_value new_value
-       | Atomic_rmw { value; _ } -> mark_value value
-       | Call { args; _ } | Call_indirect { args; _ } ->
-           List.iter
-             (fun arg ->
-                match arg.acap with
-                | Borrow -> ()
-                | By_value | Move | Raw -> mark_value arg.aval)
-             args
-       | Transfer { value_reg; _ } -> mark value_reg
-       | Assign { dst; src = Reg r } ->
-           aliases := (id_of it dst, id_of it r) :: !aliases
-       | Try_op { dst; src } ->
-           aliases := (id_of it dst, id_of it src) :: !aliases
-       | Raw_cast { dst; src } | Assume_safe { dst; src }
-       | Assume_borrow { dst; src; _ } | Borrow { dst; src; _ } ->
-           aliases := (id_of it dst, id_of it src) :: !aliases
-       | _ -> ())
-    insts;
+  let st =
+    { es_it = it; es_escaped = escaped; es_n = 0; es_aliases = [] } in
+  es_walk st insts;
+  n_escaped := st.es_n;
+  aliases := st.es_aliases;
   (* unit 94d: same pass order / cap / early exit, but alias
      pairs drop out once both sides are escaped *)
   let pass = ref 0 in
@@ -3192,62 +3237,80 @@ let escaped_regs_of it insts =
    already be on an empty list.  A non-empty list falls back to
    the full validated release, so double-release / coalesce
    behaviour is exactly the pre-unit-36 path. *)
+type fr_state = {
+  fr_it : reg_intern;
+  fr_defs : int array;
+  fr_releases : int array;
+  fr_tainted : bool array;
+}
+
+let fr_taint st r = st.fr_tainted.(id_of st.fr_it r) <- true
+
+let fr_taint_value st = function Reg r -> fr_taint st r | _ -> ()
+
+let rec fr_args st = function
+  | [] -> ()
+  | arg :: rest -> fr_taint_value st arg.aval; fr_args st rest
+
+(* unit 107c: defs as state array (1 = all defs so far are
+   non-arena Alloc, 2 = some other def) *)
+let fr_note_def st dst body =
+  let ok =
+    match body with Alloc { arena; _ } -> not arena | _ -> false
+  in
+  let i = id_of st.fr_it dst in
+  match st.fr_defs.(i) with
+  | 1 -> if not ok then st.fr_defs.(i) <- 2
+  | 0 -> st.fr_defs.(i) <- (if ok then 1 else 2)
+  | _ -> ()
+
+let rec fr_walk st = function
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
+       | Borrow { dst; _ } | Assign { dst; _ } | Op { dst; _ }
+       | Ptr_add { dst; _ } | Try_op { dst; _ } | Raw_cast { dst; _ }
+       | Assume_safe { dst; _ } | Assume_borrow { dst; _ }
+       | Atomic_rmw { dst; _ } | Rdtsc dst -> fr_note_def st dst inst.body
+       | Cmpxchg { dst; ok; _ } ->
+           fr_note_def st dst inst.body;
+           (match ok with
+            | Some r -> fr_note_def st r inst.body
+            | None -> ())
+       | Call { dst = Some dst; _ }
+       | Call_indirect { dst = Some dst; _ } ->
+           fr_note_def st dst inst.body
+       | _ -> ());
+      (match inst.body with
+       | Release r ->
+           let i = id_of st.fr_it r in
+           st.fr_releases.(i) <- st.fr_releases.(i) + 1
+       | Assign { dst; src = Reg r } -> fr_taint st dst; fr_taint st r
+       | Borrow { dst; src; _ } | Raw_cast { dst; src }
+       | Assume_safe { dst; src } | Assume_borrow { dst; src; _ }
+       | Try_op { dst; src } -> fr_taint st dst; fr_taint st src
+       | Call { args; _ } | Call_indirect { args; _ } -> fr_args st args
+       | Return (Some v) -> fr_taint_value st v
+       | Store { value; _ } | Atomic_store { value; _ }
+       | Atomic_rmw { value; _ } -> fr_taint_value st value
+       | Cmpxchg { expected; new_value; _ } ->
+           fr_taint_value st expected; fr_taint_value st new_value
+       | Transfer { container; value_reg } ->
+           fr_taint st container; fr_taint st value_reg
+       | _ -> ());
+      fr_walk st rest
+
 let fresh_regs_of it segments owning_regs =
   let prof_t0 = Sys.time () in
   let n = intern_size it in
   let defs = Array.make n 0 in
   let releases = Array.make n 0 in
   let tainted = Array.make n false in
-  let taint r = tainted.(id_of it r) <- true in
-  let taint_value = function Reg r -> taint r | _ -> () in
-  (* unit 107c: defs as state array (1 = all defs so far are
-     non-arena Alloc, 2 = some other def) *)
-  let note_def dst body =
-    let ok =
-      match body with Alloc { arena; _ } -> not arena | _ -> false
-    in
-    let i = id_of it dst in
-    match defs.(i) with
-    | 1 -> if not ok then defs.(i) <- 2
-    | 0 -> defs.(i) <- (if ok then 1 else 2)
-    | _ -> ()
-  in
-  Array.iter
-    (List.iter (fun inst ->
-         (match inst.body with
-          | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
-          | Borrow { dst; _ } | Assign { dst; _ } | Op { dst; _ }
-          | Ptr_add { dst; _ } | Try_op { dst; _ } | Raw_cast { dst; _ }
-          | Assume_safe { dst; _ } | Assume_borrow { dst; _ }
-          | Atomic_rmw { dst; _ } | Rdtsc dst -> note_def dst inst.body
-          | Cmpxchg { dst; ok; _ } ->
-              note_def dst inst.body;
-              (match ok with
-               | Some r -> note_def r inst.body
-               | None -> ())
-          | Call { dst = Some dst; _ }
-          | Call_indirect { dst = Some dst; _ } ->
-              note_def dst inst.body
-          | _ -> ());
-         match inst.body with
-         | Release r ->
-             let i = id_of it r in
-             releases.(i) <- releases.(i) + 1
-         | Assign { dst; src = Reg r } -> taint dst; taint r
-         | Borrow { dst; src; _ } | Raw_cast { dst; src }
-         | Assume_safe { dst; src } | Assume_borrow { dst; src; _ }
-         | Try_op { dst; src } -> taint dst; taint src
-         | Call { args; _ } | Call_indirect { args; _ } ->
-             List.iter (fun arg -> taint_value arg.aval) args
-         | Return (Some v) -> taint_value v
-         | Store { value; _ } | Atomic_store { value; _ }
-         | Atomic_rmw { value; _ } -> taint_value value
-         | Cmpxchg { expected; new_value; _ } ->
-             taint_value expected; taint_value new_value
-         | Transfer { container; value_reg } ->
-             taint container; taint value_reg
-         | _ -> ()))
-    segments;
+  let st =
+    { fr_it = it; fr_defs = defs; fr_releases = releases;
+      fr_tainted = tainted } in
+  Array.iter (fr_walk st) segments;
   let fresh = Array.make n false in
   (* unit 153: segment stamp instead of a per-segment alloc
      list + List.mem *)
@@ -3277,6 +3340,140 @@ let fresh_regs_of it segments owning_regs =
    three traversals in emit_function and site_count).
    Returns (owning with escaped removed, fresh).
    Unit 114: id-indexed arrays throughout. *)
+type of_state = {
+  of_it : reg_intern;
+  of_lay : layout;
+  of_returns : (string, bool) Hashtbl.t;
+  of_seen : bool array;
+  of_ok : bool array;
+  of_deps : int list array;
+  of_cro : (string, bool) Hashtbl.t;
+  of_escaped : bool array;
+  mutable of_n_escaped : int;
+  of_tainted : bool array;
+  mutable of_aliases : (int * int) list;
+  of_fdefs : int array;
+  of_releases : int array;
+  mutable of_cur_dst : int;
+}
+
+let of_classify st i body =
+  st.of_seen.(i) <- true;
+  match body with
+  | Assign { src = Reg d; _ } ->
+      st.of_deps.(i) <- id_of st.of_it d :: st.of_deps.(i)
+  | Try_op { src = d; _ } ->
+      st.of_deps.(i) <- id_of st.of_it d :: st.of_deps.(i)
+  | Raw_cast { src = d; _ } | Assume_safe { src = d; _ } ->
+      st.of_deps.(i) <- id_of st.of_it d :: st.of_deps.(i)
+  | Alloc { arena; _ } -> if arena then st.of_ok.(i) <- false
+  | Assign { src = Imm 0L; _ } | Assign { src = Imm_u 0L; _ } -> ()
+  | Call { func; _ } ->
+      if not (call_result_owning_cached st.of_cro st.of_lay
+                st.of_returns func)
+      then st.of_ok.(i) <- false
+  | Call_indirect { carried_sig = Some nm; _ } ->
+      if not (call_result_owning_cached st.of_cro st.of_lay
+                st.of_returns nm)
+      then st.of_ok.(i) <- false
+  | Call_indirect { carried_sig = None; _ } -> ()
+  | _ -> st.of_ok.(i) <- false
+
+let of_mark_id st i =
+  if not st.of_escaped.(i) then begin
+    st.of_escaped.(i) <- true;
+    st.of_n_escaped <- st.of_n_escaped + 1
+  end
+
+let of_mark_taint_value st = function
+  | Reg r ->
+      let i = id_of st.of_it r in
+      of_mark_id st i; st.of_tainted.(i) <- true
+  | _ -> ()
+
+let of_note_def st i body =
+  let ok =
+    match body with Alloc { arena; _ } -> not arena | _ -> false
+  in
+  match st.of_fdefs.(i) with
+  | 1 -> if not ok then st.of_fdefs.(i) <- 2
+  | 0 -> st.of_fdefs.(i) <- (if ok then 1 else 2)
+  | _ -> ()
+
+let of_def2 st dst body =
+  let i = id_of st.of_it dst in
+  st.of_cur_dst <- i;
+  of_classify st i body; of_note_def st i body
+
+let rec of_args st = function
+  | [] -> ()
+  | arg :: rest ->
+      (match arg.aval with
+       | Reg r ->
+           let i = id_of st.of_it r in
+           (match arg.acap with
+            | Borrow -> ()
+            | By_value | Move | Raw -> of_mark_id st i);
+           st.of_tainted.(i) <- true
+       | _ -> ());
+      of_args st rest
+
+let rec of_walk st = function
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
+       | Borrow { dst; _ } | Assign { dst; _ } | Op { dst; _ }
+       | Ptr_add { dst; _ } | Try_op { dst; _ } | Raw_cast { dst; _ }
+       | Assume_safe { dst; _ } | Assume_borrow { dst; _ }
+       | Atomic_rmw { dst; _ } | Rdtsc dst -> of_def2 st dst inst.body
+       | Cmpxchg { dst; ok; _ } ->
+           of_def2 st dst inst.body;
+           (match ok with
+            | Some r -> of_def2 st r inst.body
+            | None -> ())
+       | Call { dst = Some dst; _ }
+       | Call_indirect { dst = Some dst; _ } -> of_def2 st dst inst.body
+       | _ -> ());
+      (match inst.body with
+       | Store { value; _ } -> of_mark_taint_value st value
+       | Atomic_store { value; _ } -> of_mark_taint_value st value
+       | Cmpxchg { expected; new_value; _ } ->
+           of_mark_taint_value st expected;
+           of_mark_taint_value st new_value
+       | Atomic_rmw { value; _ } -> of_mark_taint_value st value
+       | Call { args; _ } | Call_indirect { args; _ } -> of_args st args
+       | Transfer { container; value_reg } ->
+           let i = id_of st.of_it value_reg in
+           of_mark_id st i;
+           st.of_tainted.(id_of st.of_it container) <- true;
+           st.of_tainted.(i) <- true
+       | Assign { src = Reg r; _ } ->
+           let j = id_of st.of_it r in
+           st.of_aliases <- (st.of_cur_dst, j) :: st.of_aliases;
+           st.of_tainted.(st.of_cur_dst) <- true;
+           st.of_tainted.(j) <- true
+       | Try_op { src; _ } ->
+           let j = id_of st.of_it src in
+           st.of_aliases <- (st.of_cur_dst, j) :: st.of_aliases;
+           st.of_tainted.(st.of_cur_dst) <- true;
+           st.of_tainted.(j) <- true
+       | Raw_cast { src; _ } | Assume_safe { src; _ }
+       | Assume_borrow { src; _ } | Borrow { src; _ } ->
+           let j = id_of st.of_it src in
+           st.of_aliases <- (st.of_cur_dst, j) :: st.of_aliases;
+           st.of_tainted.(st.of_cur_dst) <- true;
+           st.of_tainted.(j) <- true
+       | Release r ->
+           let i = id_of st.of_it r in
+           st.of_releases.(i) <- st.of_releases.(i) + 1
+       | Return (Some v) ->
+           (match v with
+            | Reg r -> st.of_tainted.(id_of st.of_it r) <- true
+            | _ -> ())
+       | _ -> ());
+      of_walk st rest
+
 let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
   if profile_on then profile_cnt.(4) <- profile_cnt.(4) + 1;
   let prof_t0 = Sys.time () in
@@ -3291,118 +3488,21 @@ let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
   let def_seen = Array.make n false in
   let def_ok = Array.make n true in
   let def_deps = Array.make n [] in
-  let cro_cache = Hashtbl.create 16 in
-  let classify i body =
-    def_seen.(i) <- true;
-    match body with
-    | Assign { src = Reg d; _ } ->
-        def_deps.(i) <- id_of it d :: def_deps.(i)
-    | Try_op { src = d; _ } ->
-        def_deps.(i) <- id_of it d :: def_deps.(i)
-    | Raw_cast { src = d; _ } | Assume_safe { src = d; _ } ->
-        def_deps.(i) <- id_of it d :: def_deps.(i)
-    | Alloc { arena; _ } -> if arena then def_ok.(i) <- false
-    | Assign { src = Imm 0L; _ } | Assign { src = Imm_u 0L; _ } -> ()
-    | Call { func; _ } ->
-        if not (call_result_owning_cached cro_cache lay
-                  returns_owning func)
-        then def_ok.(i) <- false
-    | Call_indirect { carried_sig = Some nm; _ } ->
-        if not (call_result_owning_cached cro_cache lay
-                  returns_owning nm)
-        then def_ok.(i) <- false
-    | Call_indirect { carried_sig = None; _ } -> ()
-    | _ -> def_ok.(i) <- false
-  in
   let escaped = Array.make n false in
   let n_escaped = ref 0 in
   let tainted = Array.make n false in
-  let mark_id i =
-    if not escaped.(i) then begin escaped.(i) <- true; incr n_escaped end
-  in
-  let mark_taint_value = function
-    | Reg r ->
-        let i = id_of it r in
-        mark_id i; tainted.(i) <- true
-    | _ -> ()
-  in
   let aliases = ref [] in
   let fdefs = Array.make n 0 in
   let releases = Array.make n 0 in
-  let taint r = tainted.(id_of it r) <- true in
-  let taint_value = function Reg r -> taint r | _ -> () in
-  let taint_id i = tainted.(i) <- true in
-  let note_def i body =
-    let ok =
-      match body with Alloc { arena; _ } -> not arena | _ -> false
-    in
-    match fdefs.(i) with
-    | 1 -> if not ok then fdefs.(i) <- 2
-    | 0 -> fdefs.(i) <- (if ok then 1 else 2)
-    | _ -> ()
-  in
-  let cur_dst = ref (-1) in
-  let def2 dst body =
-    let i = id_of it dst in
-    cur_dst := i;
-    classify i body; note_def i body
-  in
-  List.iter
-    (fun inst ->
-       (match inst.body with
-        | Alloc { dst; _ } | Load { dst; _ } | Atomic_load { dst; _ }
-        | Borrow { dst; _ } | Assign { dst; _ } | Op { dst; _ }
-        | Ptr_add { dst; _ } | Try_op { dst; _ } | Raw_cast { dst; _ }
-        | Assume_safe { dst; _ } | Assume_borrow { dst; _ }
-        | Atomic_rmw { dst; _ } | Rdtsc dst -> def2 dst inst.body
-        | Cmpxchg { dst; ok; _ } ->
-            def2 dst inst.body;
-            (match ok with
-             | Some r -> def2 r inst.body
-             | None -> ())
-        | Call { dst = Some dst; _ }
-        | Call_indirect { dst = Some dst; _ } -> def2 dst inst.body
-        | _ -> ());
-       match inst.body with
-       | Store { value; _ } -> mark_taint_value value
-       | Atomic_store { value; _ } -> mark_taint_value value
-       | Cmpxchg { expected; new_value; _ } ->
-           mark_taint_value expected; mark_taint_value new_value
-       | Atomic_rmw { value; _ } -> mark_taint_value value
-       | Call { args; _ } | Call_indirect { args; _ } ->
-           List.iter
-             (fun arg ->
-                match arg.aval with
-                | Reg r ->
-                    let i = id_of it r in
-                    (match arg.acap with
-                     | Borrow -> ()
-                     | By_value | Move | Raw -> mark_id i);
-                    taint_id i
-                | _ -> ())
-             args
-       | Transfer { container; value_reg } ->
-           let i = id_of it value_reg in
-           mark_id i; taint container; taint_id i
-       | Assign { src = Reg r; _ } ->
-           let j = id_of it r in
-           aliases := (!cur_dst, j) :: !aliases;
-           taint_id !cur_dst; taint_id j
-       | Try_op { src; _ } ->
-           let j = id_of it src in
-           aliases := (!cur_dst, j) :: !aliases;
-           taint_id !cur_dst; taint_id j
-       | Raw_cast { src; _ } | Assume_safe { src; _ }
-       | Assume_borrow { src; _ } | Borrow { src; _ } ->
-           let j = id_of it src in
-           aliases := (!cur_dst, j) :: !aliases;
-           taint_id !cur_dst; taint_id j
-       | Release r ->
-           let i = id_of it r in
-           releases.(i) <- releases.(i) + 1
-       | Return (Some v) -> taint_value v
-       | _ -> ())
-    insts;
+  let st =
+    { of_it = it; of_lay = lay; of_returns = returns_owning;
+      of_seen = def_seen; of_ok = def_ok; of_deps = def_deps;
+      of_cro = Hashtbl.create 16; of_escaped = escaped;
+      of_n_escaped = 0; of_tainted = tainted; of_aliases = [];
+      of_fdefs = fdefs; of_releases = releases; of_cur_dst = -1 } in
+  of_walk st insts;
+  n_escaped := st.of_n_escaped;
+  aliases := st.of_aliases;
   profile_since 19 prof_t0;
   let prof_t0 = Sys.time () in
   let candidates = ref [] in
