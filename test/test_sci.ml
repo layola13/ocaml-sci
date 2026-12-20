@@ -27588,6 +27588,634 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* select (inventory83): census-order next name after
+     link (muse 73199: select, then accept registered
+     only, libm deferred; pselect likewise armless, a
+     different name, not expanded here); emit_c is true
+     libc select but the interpreter rejected it as an
+     unknown extern, and the generated C carried no
+     declaration (implicit, measured on a minimal
+     select-only probe with
+     -Werror=implicit-function-declaration) whenever no
+     sa_net_*/sa_term_* name pulled in a helper chunk's
+     <sys/select.h>; emit_c now self-declares select in
+     the preamble behind a guarded include (compatible
+     beside the chunks').  fd_set is a 128-byte bitmap
+     in the block memory model (fd at byte fd/8 bit
+     fd%8, the glibc layout pinned below: bits 0/9/63/64
+     land in bytes 0/1/7/8 as 1/2/128/1); the program
+     builds and reads it with byte loads/stores, there
+     is no FD_SET macro surface on either end.  timeval
+     is two i64 at +0/+8.  Semantics measured on the
+     host glibc with a C probe before implementing
+     (errno preset 42 throughout; this pin's expected
+     line is both ends' own output, five identical
+     repeats each).  Empty sets with a zero timeval and
+     NULL sets return 0, timeval back 0,0; empty sets
+     with a 40ms timeval and an unready unix dgram read
+     set expire at 0 with the timeval back 0,0 and
+     coarse elapsed in [20ms, 5s) on sa_time_instant_ns.
+     A regular file is read/write ready and not except,
+     an unconnected unix dgram is write ready and not
+     read ready: one call over all three sets returns
+     3 (the file counted in read and write) with the
+     result bitmaps written back bit for bit.  NULL
+     timeval with a ready fd returns 1.  nfds 0 writes
+     nothing back (the set bit survives); nfds equal to
+     the fd excludes it and the word writeback clears
+     its bit; a bit at 100 past a small nfds survives
+     the one-word writeback.  A closed fd in the set is
+     -1/EBADF with the sets untouched and the timeval
+     written back remaining (5s/123us stays 5s, usec
+     only shrinks); nfds -1 is -1/EINVAL likewise.  A
+     negative tv_sec or tv_usec is -1/EINVAL with sets
+     and timeval untouched.  tv_usec 1000000 is
+     normalised, not an error: ready return, remaining
+     total in (0.9s, 1s] with usec normalised; a 5s
+     ready return leaves remaining in (4s, 5s]; a 1e9s
+     ready return leaves sec >= 999999999.  nfds
+     truncates to i32 (2^32+ff+1 selects ff); nfds 2048
+     over a 512-byte zeroed set selects ff.  Except-only
+     on the file and read-only on the dgram return 0
+     with the bit cleared.  A dup alias is selectable.
+     Every fd is closed and both files removed by the
+     pin itself (final double close -1/EBADF), no
+     bind/listen/connect, no external network, total
+     pinned waiting 80ms.  Registered, not pinned: the
+     kernel only examines unopened fds below the
+     process fdtable size (64 fresh; bad 63 EBADF, bad
+     64/100/300/1023 silently ignored with the bit
+     preserved, probe-measured) -- the interpreter
+     mirrors the bound from /proc/self/status FDSize,
+     which host baseline fds may have grown past the
+     standalone C program's, so bad-fd behaviour at or
+     above 64 is host-state dependent; an open fd at or
+     above FD_SETSIZE in a set is loud here where glibc
+     waits on it (Unix.select rejects fd >= 1024);
+     wild set/timeval pointers are loud here where
+     glibc returns -1/EFAULT (pinned loud below); the
+     wait float is capped at 1e9s (Unix.select rejects
+     larger) with the writeback computed from the
+     original timeval; EINTR returns -1/EINTR with the
+     remaining timeval, sets untouched (kernel leaves
+     them undefined, not probe-measured); a set buffer
+     shorter than the writeback range grows zero-filled
+     where C touches adjacent memory. *)
+  let select_src = {|@extern select(nfds: i32, r: ptr, w: ptr, x: ptr, tv: ptr) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern close(fd: i32) -> i32
+@extern dup(fd: i32) -> i32
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern socket(domain: i32, type: i32, protocol: i32) -> i32
+@extern remove(&path: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern sa_time_instant_ns() -> i64
+@extern printf(&fmt: ptr, ...) -> i32
+@const PF = utf8:"/tmp/ocaml_sci_select83_f.txt"
+@const PF2 = utf8:"/tmp/ocaml_sci_select83_g.txt"
+@const HELLO = utf8:"hello"
+@const F = utf8:"lay=%ld,%ld,%ld,%ld pff=%ld pus=%ld w0=%ld r1=%ld tv1=%ld,%ld r2=%ld r3=%ld el3=%ld tv3=%ld,%ld r4=%ld i4=%ld,%ld,%ld,%ld,%ld,%ld r5=%ld i5=%ld r6=%ld i6=%ld r7=%ld i7=%ld r8=%ld i8=%ld,%ld r9=%ld i9=%ld,%ld tv9=%ld r10=%ld i10=%ld tv10=%ld r11=%ld i11=%ld tv11=%ld,%ld r12=%ld tv12=%ld,%ld r13=%ld tv13=%ld r14=%ld tv14=%ld r15=%ld i15=%ld r16=%ld i16=%ld r17=%ld i17=%ld r18=%ld i18=%ld r19=%ld el19=%ld tv19=%ld,%ld r20=%ld c20=%ld r21=%ld tv21=%ld cff=%ld cus=%ld cff2=%ld rm=%ld,%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@zero_words(&p: ptr, words: i64) -> i64:
+L_E:
+    i = 0
+L_LOOP:
+    c = slt i, words
+    br c -> L_BODY, L_DONE
+L_BODY:
+    !c
+    off = mul i, 8
+    q = add p, off
+    store q+0, 0 as i64
+    !q
+    !off
+    i = add i, 1
+    jmp L_LOOP
+L_DONE:
+    !c
+    !i
+    return 0
+@fd_set(&p: ptr, fd: i64) -> i64:
+L_E:
+    byte = sdiv fd, 8
+    rem = srem fd, 8
+    bit = shl 1, rem
+    q = add p, byte
+    v = load q+0 as u8
+    v = or v, bit
+    store q+0, v as u8
+    !q
+    !v
+    !bit
+    !rem
+    !byte
+    return 0
+@fd_isset(&p: ptr, fd: i64) -> i64:
+L_E:
+    byte = sdiv fd, 8
+    rem = srem fd, 8
+    bit = shl 1, rem
+    q = add p, byte
+    v = load q+0 as u8
+    m = and v, bit
+    r = ne m, 0
+    !q
+    !v
+    !m
+    !bit
+    !rem
+    !byte
+    return r
+@tv_set(&p: ptr, sec: i64, usec: i64) -> i64:
+L_E:
+    store p+0, sec as i64
+    store p+8, usec as i64
+    return 0
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    rf = stack_alloc 128
+    wf = stack_alloc 128
+    xf = stack_alloc 128
+    tv = stack_alloc 16
+    big = stack_alloc 512
+    c0 = call @remove(&PF)
+    !c0
+    c0 = call @remove(&PF2)
+    !c0
+    ff = call @open(&PF, 578, 420)
+    pff = slt 2, ff
+    w0 = call @write(ff, &HELLO, 5)
+    us = call @socket(1, 2, 0)
+    pus = slt 2, us
+    mx = ff
+    c = slt mx, us
+    br c -> L_MXUS, L_MXOK
+L_MXUS:
+    !c
+    mx = us
+    jmp L_MXDONE
+L_MXOK:
+    !c
+L_MXDONE:
+    nf = add mx, 1
+    z = call @zero_words(&rf, 16)
+    !z
+    z = call @fd_set(&rf, 0)
+    !z
+    z = call @fd_set(&rf, 9)
+    !z
+    z = call @fd_set(&rf, 63)
+    !z
+    z = call @fd_set(&rf, 64)
+    !z
+    lay0 = load rf+0 as u8
+    lay1 = load rf+1 as u8
+    lay7 = load rf+7 as u8
+    lay8 = load rf+8 as u8
+    z = call @zero_words(&rf, 16)
+    !z
+    z = call @zero_words(&wf, 16)
+    !z
+    z = call @zero_words(&xf, 16)
+    !z
+    z = call @tv_set(&tv, 0, 0)
+    !z
+    store ep+0, 42 as i32
+    r1 = call @select(0, rf, wf, xf, tv)
+    e1 = load ep+0 as i32
+    tv1s = load tv+0 as i64
+    tv1u = load tv+8 as i64
+    z = call @tv_set(&tv, 0, 0)
+    !z
+    store ep+0, 42 as i32
+    r2 = call @select(0, 0, 0, 0, tv)
+    e2 = load ep+0 as i32
+    z = call @tv_set(&tv, 0, 40000)
+    !z
+    t0 = call @sa_time_instant_ns()
+    store ep+0, 42 as i32
+    r3 = call @select(0, rf, 0, 0, tv)
+    e3 = load ep+0 as i32
+    t1 = call @sa_time_instant_ns()
+    el = sub t1, t0
+    elms = sdiv el, 1000000
+    ge = slt 19, elms
+    lt = slt elms, 5000
+    el3 = and ge, lt
+    !el
+    !elms
+    !ge
+    !lt
+    !t0
+    !t1
+    tv3s = load tv+0 as i64
+    tv3u = load tv+8 as i64
+    z = call @zero_words(&rf, 16)
+    !z
+    z = call @zero_words(&wf, 16)
+    !z
+    z = call @zero_words(&xf, 16)
+    !z
+    z = call @fd_set(&rf, ff)
+    !z
+    z = call @fd_set(&rf, us)
+    !z
+    z = call @fd_set(&wf, ff)
+    !z
+    z = call @fd_set(&wf, us)
+    !z
+    z = call @fd_set(&xf, ff)
+    !z
+    z = call @fd_set(&xf, us)
+    !z
+    z = call @tv_set(&tv, 0, 0)
+    !z
+    store ep+0, 42 as i32
+    r4 = call @select(nf, rf, wf, xf, tv)
+    e4 = load ep+0 as i32
+    i4a = call @fd_isset(&rf, ff)
+    i4b = call @fd_isset(&rf, us)
+    i4c = call @fd_isset(&wf, ff)
+    i4d = call @fd_isset(&wf, us)
+    i4e = call @fd_isset(&xf, ff)
+    i4f = call @fd_isset(&xf, us)
+    z = call @zero_words(&rf, 16)
+    !z
+    z = call @fd_set(&rf, ff)
+    !z
+    store ep+0, 42 as i32
+    nf5 = add ff, 1
+    r5 = call @select(nf5, rf, 0, 0, 0)
+    e5 = load ep+0 as i32
+    i5 = call @fd_isset(&rf, ff)
+    !nf5
+    z = call @tv_set(&tv, 0, 0)
+    !z
+    store ep+0, 42 as i32
+    r6 = call @select(0, rf, 0, 0, tv)
+    e6 = load ep+0 as i32
+    i6 = call @fd_isset(&rf, ff)
+    store ep+0, 42 as i32
+    r7 = call @select(ff, rf, 0, 0, tv)
+    e7 = load ep+0 as i32
+    i7 = call @fd_isset(&rf, ff)
+    z = call @zero_words(&rf, 16)
+    !z
+    z = call @fd_set(&rf, ff)
+    !z
+    z = call @fd_set(&rf, 100)
+    !z
+    z = call @tv_set(&tv, 0, 0)
+    !z
+    store ep+0, 42 as i32
+    nf8 = add ff, 1
+    r8 = call @select(nf8, rf, 0, 0, tv)
+    e8 = load ep+0 as i32
+    i8a = call @fd_isset(&rf, ff)
+    i8b = call @fd_isset(&rf, 100)
+    !nf8
+    bad = call @open(&PF2, 578, 420)
+    cb = call @close(bad)
+    !cb
+    z = call @zero_words(&rf, 16)
+    !z
+    z = call @fd_set(&rf, ff)
+    !z
+    z = call @fd_set(&rf, bad)
+    !z
+    z = call @tv_set(&tv, 5, 123)
+    !z
+    store ep+0, 42 as i32
+    mxb = bad
+    c = slt mxb, ff
+    br c -> L_MXBFF, L_MXBOK
+L_MXBFF:
+    !c
+    mxb = ff
+    jmp L_MXBDONE
+L_MXBOK:
+    !c
+L_MXBDONE:
+    nf9 = add mxb, 1
+    r9 = call @select(nf9, rf, 0, 0, tv)
+    e9 = load ep+0 as i32
+    i9a = call @fd_isset(&rf, ff)
+    i9b = call @fd_isset(&rf, bad)
+    tv9s = load tv+0 as i64
+    tv9u = load tv+8 as i64
+    tv9a = eq tv9s, 5
+    tv9b = slt tv9u, 124
+    tv9c = slt -1, tv9u
+    tv9 = and tv9a, tv9b
+    tv9 = and tv9, tv9c
+    !tv9s
+    !tv9u
+    !tv9a
+    !tv9b
+    !tv9c
+    !nf9
+    !mxb
+    !bad
+    z = call @tv_set(&tv, 5, 123)
+    !z
+    store ep+0, 42 as i32
+    r10 = call @select(-1, rf, 0, 0, tv)
+    e10 = load ep+0 as i32
+    i10 = call @fd_isset(&rf, ff)
+    tv10s = load tv+0 as i64
+    tv10u = load tv+8 as i64
+    tv10a = eq tv10s, 5
+    tv10b = slt tv10u, 124
+    tv10 = and tv10a, tv10b
+    !tv10s
+    !tv10u
+    !tv10a
+    !tv10b
+    z = call @zero_words(&rf, 16)
+    !z
+    z = call @fd_set(&rf, ff)
+    !z
+    z = call @tv_set(&tv, -1, 0)
+    !z
+    store ep+0, 42 as i32
+    nf11 = add ff, 1
+    r11 = call @select(nf11, rf, 0, 0, tv)
+    e11 = load ep+0 as i32
+    i11 = call @fd_isset(&rf, ff)
+    tv11s = load tv+0 as i64
+    tv11u = load tv+8 as i64
+    !nf11
+    z = call @tv_set(&tv, 0, -1)
+    !z
+    store ep+0, 42 as i32
+    nf12 = add ff, 1
+    r12 = call @select(nf12, rf, 0, 0, tv)
+    e12 = load ep+0 as i32
+    tv12s = load tv+0 as i64
+    tv12u = load tv+8 as i64
+    !nf12
+    z = call @tv_set(&tv, 0, 1000000)
+    !z
+    store ep+0, 42 as i32
+    nf13 = add ff, 1
+    r13 = call @select(nf13, rf, 0, 0, tv)
+    e13 = load ep+0 as i32
+    tv13s = load tv+0 as i64
+    tv13u = load tv+8 as i64
+    tot = mul tv13s, 1000000
+    tot = add tot, tv13u
+    tv13a = slt 900000, tot
+    tv13b = slt tot, 1000001
+    tv13c = slt tv13u, 1000000
+    tv13 = and tv13a, tv13b
+    tv13 = and tv13, tv13c
+    !tot
+    !tv13s
+    !tv13u
+    !tv13a
+    !tv13b
+    !tv13c
+    !nf13
+    z = call @tv_set(&tv, 5, 0)
+    !z
+    store ep+0, 42 as i32
+    nf14 = add ff, 1
+    r14 = call @select(nf14, rf, 0, 0, tv)
+    e14 = load ep+0 as i32
+    tv14s = load tv+0 as i64
+    tv14u = load tv+8 as i64
+    tot = mul tv14s, 1000000
+    tot = add tot, tv14u
+    tv14a = slt 4000000, tot
+    tv14b = slt tot, 5000001
+    tv14c = slt tv14u, 1000000
+    tv14 = and tv14a, tv14b
+    tv14 = and tv14, tv14c
+    !tot
+    !tv14s
+    !tv14u
+    !tv14a
+    !tv14b
+    !tv14c
+    !nf14
+    z = call @tv_set(&tv, 0, 0)
+    !z
+    store ep+0, 42 as i32
+    nf15 = add ff, 4294967297
+    r15 = call @select(nf15, rf, 0, 0, tv)
+    e15 = load ep+0 as i32
+    i15 = call @fd_isset(&rf, ff)
+    !nf15
+    z = call @zero_words(&big, 64)
+    !z
+    z = call @fd_set(&big, ff)
+    !z
+    z = call @tv_set(&tv, 0, 0)
+    !z
+    store ep+0, 42 as i32
+    r16 = call @select(2048, big, 0, 0, tv)
+    e16 = load ep+0 as i32
+    i16 = call @fd_isset(&big, ff)
+    z = call @zero_words(&xf, 16)
+    !z
+    z = call @fd_set(&xf, ff)
+    !z
+    z = call @tv_set(&tv, 0, 0)
+    !z
+    store ep+0, 42 as i32
+    nf17 = add ff, 1
+    r17 = call @select(nf17, 0, 0, xf, tv)
+    e17 = load ep+0 as i32
+    i17 = call @fd_isset(&xf, ff)
+    !nf17
+    z = call @zero_words(&rf, 16)
+    !z
+    z = call @fd_set(&rf, us)
+    !z
+    z = call @tv_set(&tv, 0, 0)
+    !z
+    store ep+0, 42 as i32
+    nf18 = add us, 1
+    r18 = call @select(nf18, rf, 0, 0, tv)
+    e18 = load ep+0 as i32
+    i18 = call @fd_isset(&rf, us)
+    !nf18
+    z = call @tv_set(&tv, 0, 40000)
+    !z
+    t0 = call @sa_time_instant_ns()
+    store ep+0, 42 as i32
+    nf19 = add us, 1
+    r19 = call @select(nf19, rf, 0, 0, tv)
+    e19 = load ep+0 as i32
+    t1 = call @sa_time_instant_ns()
+    el = sub t1, t0
+    elms = sdiv el, 1000000
+    ge = slt 19, elms
+    lt = slt elms, 5000
+    el19 = and ge, lt
+    !el
+    !elms
+    !ge
+    !lt
+    !t0
+    !t1
+    !nf19
+    tv19s = load tv+0 as i64
+    tv19u = load tv+8 as i64
+    al = call @dup(ff)
+    z = call @zero_words(&rf, 16)
+    !z
+    z = call @fd_set(&rf, al)
+    !z
+    z = call @tv_set(&tv, 0, 0)
+    !z
+    store ep+0, 42 as i32
+    nf20 = add al, 1
+    r20 = call @select(nf20, rf, 0, 0, tv)
+    e20 = load ep+0 as i32
+    !nf20
+    store ep+0, 42 as i32
+    cal = call @close(al)
+    z = call @zero_words(&rf, 16)
+    !z
+    z = call @fd_set(&rf, ff)
+    !z
+    z = call @tv_set(&tv, 1000000000, 0)
+    !z
+    store ep+0, 42 as i32
+    nf21 = add ff, 1
+    r21 = call @select(nf21, rf, 0, 0, tv)
+    e21 = load ep+0 as i32
+    tv21s = load tv+0 as i64
+    tv21 = slt 999999998, tv21s
+    !tv21s
+    !nf21
+    cff = call @close(ff)
+    cus = call @close(us)
+    store ep+0, 42 as i32
+    cff2 = call @close(ff)
+    e22 = load ep+0 as i32
+    rm1 = call @remove(&PF)
+    rm2 = call @remove(&PF2)
+    q = call @printf(&F, lay0, lay1, lay7, lay8, pff, pus, w0, r1, tv1s, tv1u, r2, r3, el3, tv3s, tv3u, r4, i4a, i4b, i4c, i4d, i4e, i4f, r5, i5, r6, i6, r7, i7, r8, i8a, i8b, r9, i9a, i9b, tv9, r10, i10, tv10, r11, i11, tv11s, tv11u, r12, tv12s, tv12u, r13, tv13, r14, tv14, r15, i15, r16, i16, r17, i17, r18, i18, r19, el19, tv19s, tv19u, r20, cal, r21, tv21, cff, cus, cff2, rm1, rm2, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22)
+    !q
+    !ep
+    !rf
+    !wf
+    !xf
+    !tv
+    !big
+    !ff
+    !pff
+    !w0
+    !us
+    !pus
+    !mx
+    !nf
+    !lay0
+    !lay1
+    !lay7
+    !lay8
+    !r1
+    !e1
+    !tv1s
+    !tv1u
+    !r2
+    !e2
+    !r3
+    !e3
+    !el3
+    !tv3s
+    !tv3u
+    !r4
+    !e4
+    !i4a
+    !i4b
+    !i4c
+    !i4d
+    !i4e
+    !i4f
+    !r5
+    !e5
+    !i5
+    !r6
+    !e6
+    !i6
+    !r7
+    !e7
+    !i7
+    !r8
+    !e8
+    !i8a
+    !i8b
+    !r9
+    !e9
+    !i9a
+    !i9b
+    !tv9
+    !r10
+    !e10
+    !i10
+    !tv10
+    !r11
+    !e11
+    !i11
+    !tv11s
+    !tv11u
+    !r12
+    !e12
+    !tv12s
+    !tv12u
+    !r13
+    !e13
+    !tv13
+    !r14
+    !e14
+    !tv14
+    !r15
+    !e15
+    !i15
+    !r16
+    !e16
+    !i16
+    !r17
+    !e17
+    !i17
+    !r18
+    !e18
+    !i18
+    !r19
+    !e19
+    !el19
+    !tv19s
+    !tv19u
+    !r20
+    !e20
+    !r21
+    !e21
+    !tv21
+    !al
+    !cal
+    !cff
+    !cus
+    !cff2
+    !e22
+    !rm1
+    !rm2
+    return 0|} in
+  run_case "select" (prelude ^ select_src) 0
+    "lay=1,2,128,1 pff=1 pus=1 w0=5 r1=0 tv1=0,0 r2=0 r3=0 el3=1 tv3=0,0 r4=3 i4=1,0,1,1,0,0 r5=1 i5=1 r6=0 i6=1 r7=0 i7=0 r8=1 i8=1,1 r9=-1 i9=1,1 tv9=1 r10=-1 i10=1 tv10=1 r11=-1 i11=1 tv11=-1,0 r12=-1 tv12=0,-1 r13=1 tv13=1 r14=1 tv14=1 r15=1 i15=1 r16=1 i16=1 r17=0 i17=0 r18=0 i18=0 r19=0 el19=1 tv19=0,0 r20=1 c20=0 r21=1 tv21=1 cff=0 cus=0 cff2=-1 rm=0,0 e=42,42,42,42,42,42,42,42,9,22,22,22,42,42,42,42,42,42,42,42,42,9\n";
+  expect_run "interp select" select_src 0
+    "lay=1,2,128,1 pff=1 pus=1 w0=5 r1=0 tv1=0,0 r2=0 r3=0 el3=1 tv3=0,0 r4=3 i4=1,0,1,1,0,0 r5=1 i5=1 r6=0 i6=1 r7=0 i7=0 r8=1 i8=1,1 r9=-1 i9=1,1 tv9=1 r10=-1 i10=1 tv10=1 r11=-1 i11=1 tv11=-1,0 r12=-1 tv12=0,-1 r13=1 tv13=1 r14=1 tv14=1 r15=1 i15=1 r16=1 i16=1 r17=0 i17=0 r18=0 i18=0 r19=0 el19=1 tv19=0,0 r20=1 c20=0 r21=1 tv21=1 cff=0 cus=0 cff2=-1 rm=0,0 e=42,42,42,42,42,42,42,42,9,22,22,22,42,42,42,42,42,42,42,42,42,9\n";
+  check "interp select loud"
+    (try
+       ignore
+         (run_str
+            "@extern select(nfds: i32, r: ptr, w: ptr, x: ptr, tv: ptr) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @select(1, 12345, 0, 0, 0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

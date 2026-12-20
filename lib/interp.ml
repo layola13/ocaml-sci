@@ -22698,6 +22698,308 @@ and call_builtin it name args =
        | Error code ->
            errno_set it code;
            VInt (-1L))
+  | "select" ->
+      (* select (inventory83): census-order next name after
+         link (muse 73199: select, then accept, libm
+         deferred; pselect likewise armless, a different
+         name, not expanded here); emit_c is true libc
+         select but the interpreter rejected it as an
+         unknown extern, and the generated C carried no
+         declaration (implicit, measured on a minimal
+         select-only probe) whenever no sa_net_*/sa_term_*
+         name pulled in a helper chunk's <sys/select.h>;
+         emit_c now self-declares select in the preamble
+         (guarded include, compatible beside the chunks').
+         fd_set is a 128-byte bitmap in the block memory
+         model (FD_SETSIZE 1024, fd at byte fd/8 bit fd%8,
+         the glibc layout measured: FD_SET(9) is byte 1
+         value 2, FD_SET(63) byte 7 value 128, FD_SET(64)
+         byte 8 value 1); the SA program builds and reads
+         it with ordinary byte loads/stores -- there is no
+         FD_SET macro surface on either end.  timeval is
+         two i64 LE at +0/+8.  Semantics measured on the
+         host glibc with a C probe before implementing
+         (errno preset 42 throughout): success returns
+         the ready count summed over the three sets (the
+         same fd ready in read and write counts twice),
+         errno untouched, result bits written back over
+         8*ceil(min(nfds, fdtable)/64) bytes (nfds 0
+         writes nothing, bits past that range keep their
+         input values); timeout expiry returns 0 with
+         the timeval written back 0,0; a ready return
+         writes back the remaining time (5s ready at once
+         came back 4,999998), and so do the EBADF and
+         nfds<0 EINVAL errors (5,123 came back 5,122)
+         with the sets untouched.  A negative tv_sec or
+         tv_usec is -1/EINVAL 22 with sets and timeval
+         untouched, checked before nfds and before bad
+         fds; tv_usec >= 1000000 is normalised and waited
+         out (1000000 waited a second), not an error.
+         nfds truncates to i32 like the C declared-ABI
+         cast; nfds above FD_SETSIZE works in glibc
+         (2048 and 100000 measured with a big enough
+         buffer).  The kernel only examines fds below
+         the process fdtable size (64 in a fresh process,
+         growing as higher fds are allocated): a set bit
+         for an unopened fd below that bound is -1/EBADF
+         9 (sets untouched, even beside a ready fd), at
+         or above it the bit is silently ignored and
+         preserved (bad 63 EBADF, bad 64/100/300/1023
+         ignored, measured) -- mirrored here by reading
+         FDSize from /proc/self/status when nfds or a bad
+         fd reaches past 64 (the fdinfo /proc precedent;
+         64 where /proc is unavailable), so the bound is
+         this host process's table, which host baseline
+         fds may have grown past the standalone C
+         program's: registered.  Readiness itself is one
+         Unix.select over the verified-open fds (fstat
+         openness check, the fdopen precedent); passing
+         unverified fds to Unix.select would report
+         ignored bad fds ready, because the kernel never
+         clears their bits.  An open fd at or above
+         FD_SETSIZE in a set raises Runtime_error where
+         glibc waits on it (Unix.select rejects fd >=
+         1024 with EINVAL; measured hi1024), the socket
+         loud safe-side shape; nfds above FD_SETSIZE
+         with only low fds set works.  NULL sets are
+         empty, NULL timeval blocks until ready (all
+         NULL with a zero timeval returns 0).  The wait
+         float is capped at 1e9 seconds (Unix.select
+         rejects larger timeouts with EINVAL, measured
+         1e12; glibc accepts tv_sec up to LONG_MAX and
+         caps internally) while the timeval writeback is
+         computed from the original value minus monotonic
+         elapsed, so only a wait past the cap diverges.
+         EINTR returns -1 with the modelled errno and
+         the remaining timeval, sets untouched (kernel
+         leaves them undefined; not probe-measured).
+         Wild set/timeval pointers raise Runtime_error
+         where glibc returns -1/EFAULT 14, the file_cstr
+         loud shape; a set buffer shorter than the
+         writeback range grows zero-filled (slack model)
+         where C reads and writes adjacent memory.
+         accept stays armless and registered only.
+         Windows has no select declaration in the
+         preamble guard (emit_c), registered. *)
+      let start_ns = monotonic_ns () in
+      let nfds =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 0)))
+      in
+      let ptr_arg idx what =
+        let v = need idx in
+        if is_null v then None
+        else
+          match decode_ptr it v with
+          | Some p -> Some p
+          | None ->
+              raise
+                (Runtime_error ("select: bad " ^ what ^ " pointer"))
+      in
+      let rset = ptr_arg 1 "fd_set" in
+      let wset = ptr_arg 2 "fd_set" in
+      let xset = ptr_arg 3 "fd_set" in
+      let tv_ptr = ptr_arg 4 "timeval" in
+      let tv =
+        match tv_ptr with
+        | None -> None
+        | Some (b, off) ->
+            let bytes = check_bounds it (b, off) 16 in
+            Some
+              ( read_bytes_le bytes off 8,
+                read_bytes_le bytes (Int64.add off 8L) 8 )
+      in
+      let fdsize =
+        lazy
+          (try
+             let ic = open_in "/proc/self/status" in
+             let rec go () =
+               match input_line ic with
+               | line ->
+                   if
+                     String.length line > 7
+                     && String.sub line 0 7 = "FDSize:"
+                   then begin
+                     close_in ic;
+                     int_of_string
+                       (String.trim
+                          (String.sub line 7
+                             (String.length line - 7)))
+                   end
+                   else go ()
+               | exception End_of_file ->
+                   close_in ic;
+                   64
+             in
+             go ()
+           with _ -> 64)
+      in
+      (* remaining timeval writeback: original minus monotonic
+         elapsed, clamped at 0,0; [expired] forces 0,0 *)
+      let write_tv_back expired =
+        match (tv_ptr, tv) with
+        | Some (b, off), Some (sec, usec) ->
+            let (rsec, rusec) =
+              if expired then (0L, 0L)
+              else begin
+                let elapsed_us =
+                  Int64.div
+                    (Int64.sub (monotonic_ns ()) start_ns)
+                    1000L
+                in
+                let sec = Int64.add sec (Int64.div usec 1000000L) in
+                let usec = Int64.rem usec 1000000L in
+                let rsec =
+                  Int64.sub sec (Int64.div elapsed_us 1000000L)
+                in
+                let rusec =
+                  Int64.sub usec (Int64.rem elapsed_us 1000000L)
+                in
+                let (rsec, rusec) =
+                  if rusec < 0L then
+                    (Int64.sub rsec 1L, Int64.add rusec 1000000L)
+                  else (rsec, rusec)
+                in
+                if rsec < 0L then (0L, 0L) else (rsec, rusec)
+              end
+            in
+            let bytes = check_bounds it (b, off) 16 in
+            clear_overlay_range it b off 16;
+            write_bytes_le bytes off 8 rsec;
+            write_bytes_le bytes (Int64.add off 8L) 8 rusec
+        | _ -> ()
+      in
+      let fail code =
+        write_tv_back false;
+        errno_set it code;
+        VInt (-1L)
+      in
+      (match tv with
+       | Some (sec, usec) when sec < 0L || usec < 0L ->
+           (* invalid timeval: sets and timeval untouched *)
+           errno_set it 22;
+           VInt (-1L)
+       | _ when nfds < 0 -> fail 22
+       | _ ->
+           let collect = function
+             | None -> []
+             | Some (b, off) ->
+                 ignore (check_bounds it (b, off) 0);
+                 let bytes = block_bytes it (b, off) in
+                 let avail =
+                   Bytes.length bytes - Int64.to_int off
+                 in
+                 let nbits = min nfds (max 0 avail * 8) in
+                 let acc = ref [] in
+                 for fd = nbits - 1 downto 0 do
+                   let byte =
+                     Char.code
+                       (Bytes.get bytes
+                          (Int64.to_int off + fd / 8))
+                   in
+                   if byte land (1 lsl (fd mod 8)) <> 0 then
+                     acc := fd :: !acc
+                 done;
+                 !acc
+           in
+           let rfds = collect rset in
+           let wfds = collect wset in
+           let xfds = collect xset in
+           let is_open fd =
+             try
+               ignore
+                 (Unix.fstat (Obj.magic fd : Unix.file_descr));
+               true
+             with _ -> false
+           in
+           let all = rfds @ wfds @ xfds in
+           let bad =
+             List.filter (fun fd -> not (is_open fd)) all
+           in
+           let bad_below_table =
+             List.exists
+               (fun fd ->
+                  fd < 64 || fd < Lazy.force fdsize)
+               bad
+           in
+           if bad_below_table then fail 9
+           else if List.exists (fun fd -> fd >= 1024) all
+                   && List.exists
+                        (fun fd -> fd >= 1024 && is_open fd)
+                        all
+           then
+             raise
+               (Runtime_error
+                  "select: unsupported fd >= FD_SETSIZE")
+           else
+             let live fds =
+               List.map
+                 (fun fd -> (Obj.magic fd : Unix.file_descr))
+                 (List.filter is_open fds)
+             in
+             let timeout =
+               match tv with
+               | None -> -1.0
+               | Some (sec, usec) ->
+                   if sec > 1000000000L then 1000000000.0
+                   else
+                     Int64.to_float sec
+                     +. (Int64.to_float usec /. 1000000.0)
+             in
+             (match
+                (try
+                   Ok
+                     (Unix.select (live rfds) (live wfds)
+                        (live xfds) timeout)
+                 with
+                 | Unix.Unix_error (e, _, _) ->
+                     Error (unix_errno_code e)
+                 | _ -> Error 5)
+              with
+              | Error code -> fail code
+              | Ok (rr, ww, xx) ->
+                  let count =
+                    List.length rr + List.length ww
+                    + List.length xx
+                  in
+                  let words =
+                    if nfds = 0 then 0
+                    else if nfds <= 64 then 1
+                    else
+                      min ((nfds + 63) / 64)
+                        (Lazy.force fdsize / 64)
+                  in
+                  let write_set set ready =
+                    match set with
+                    | None -> ()
+                    | Some (b, off) ->
+                        if words > 0 then begin
+                          let bytes =
+                            check_bounds it (b, off) (words * 8)
+                          in
+                          clear_overlay_range it b off (words * 8);
+                          for i = 0 to words * 8 - 1 do
+                            Bytes.set bytes
+                              (Int64.to_int off + i) '\000'
+                          done;
+                          List.iter
+                            (fun fd ->
+                               let fd = (Obj.magic fd : int) in
+                               let idx =
+                                 Int64.to_int off + fd / 8
+                               in
+                               Bytes.set bytes idx
+                                 (Char.chr
+                                    (Char.code
+                                       (Bytes.get bytes idx)
+                                     lor (1 lsl (fd mod 8)))))
+                            ready
+                        end
+                  in
+                  write_set rset rr;
+                  write_set wset ww;
+                  write_set xset xx;
+                  write_tv_back (count = 0 && tv <> None);
+                  VInt (Int64.of_int count)))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in
