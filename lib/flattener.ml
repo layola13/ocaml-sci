@@ -49,6 +49,21 @@ let ws_tab =
       | ' ' | '\012' | '\n' | '\r' | '\t' -> true
       | _ -> false)
 
+(* unit 163: first-byte gate tables for the collect walks
+   (was a 6-arm match per line in cm_maybe / walk_line;
+   sets verbatim: '[' or ws, '@' or ws) *)
+let cm_tab =
+  Array.init 256 (fun i ->
+      match Char.chr i with
+      | '[' | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+      | _ -> false)
+
+let imp_tab =
+  Array.init 256 (fun i ->
+      match Char.chr i with
+      | '@' | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+      | _ -> false)
+
 let rec tt_lo src b a =
   if a < b
      && Array.unsafe_get ws_tab
@@ -520,12 +535,14 @@ let rec collect_file_into ctx acc ~sidecar path =
               (* unit 161: first-byte gate -- a line whose first
                  byte is neither ws nor '@' cannot be an import,
                  skip the tt_lo indent scan entirely *)
-              || (match String.unsafe_get ln.src ln.off with
-                  | '@' | ' ' | '\012' | '\n' | '\r' | '\t' ->
-                      let n = ln.off + ln.len in
-                      let i = tt_lo ln.src n ln.off in
-                      i >= n || String.unsafe_get ln.src i <> '@'
-                  | _ -> true)
+              || (if Array.unsafe_get imp_tab
+                       (Char.code (String.unsafe_get ln.src ln.off))
+                  then begin
+                    let n = ln.off + ln.len in
+                    let i = tt_lo ln.src n ln.off in
+                    i >= n || String.unsafe_get ln.src i <> '@'
+                  end
+                  else true)
            then false
            else if prof_on then begin
              let t0 = Unix.gettimeofday () in
@@ -632,11 +649,8 @@ let fb_state =
 
 (* unit 135: top-level predicates/scan (was is_ws/ident_start/
    ident_char closures + j/k refs allocated per line / ident run;
-   fb_class=1 is ident_start, fb_ident is ident_char, exactly) *)
-let fb_is_ws = function
-  | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-  | _ -> false
-
+   fb_class=1 is ident_start, fb_ident is ident_char, exactly;
+   unit 163: fb_is_ws retired, its one call site uses ws_tab) *)
 let rec fb_ident_end raw n j =
   if j < n
      && Array.unsafe_get fb_ident (Char.code (String.unsafe_get raw j))
@@ -701,7 +715,11 @@ let check_forbidden line =
   let n = line.off + line.len in
   let st = fb_state in
   st.fb_i0 <- line.off;
-  while st.fb_i0 < n && fb_is_ws raw.[st.fb_i0] do st.fb_i0 <- st.fb_i0 + 1 done;
+  (* unit 163: ws_tab (fb_is_ws's set verbatim) + unsafe read *)
+  while st.fb_i0 < n
+        && Array.unsafe_get ws_tab
+             (Char.code (String.unsafe_get raw st.fb_i0))
+  do st.fb_i0 <- st.fb_i0 + 1 done;
   let skip =
     st.fb_i0 >= n
     || (raw.[st.fb_i0] = '/' && st.fb_i0 + 1 < n && raw.[st.fb_i0 + 1] = '/')
@@ -1112,8 +1130,8 @@ let cm_bracket_kind ln =
     let c0 = String.unsafe_get txt ln.off in
     let j =
       if c0 = '[' then ln.off
-      else if c0 = ' ' || c0 = '\012' || c0 = '\n' || c0 = '\r'
-              || c0 = '\t'
+      (* unit 163: ws_tab (same set as the inline match) *)
+      else if Array.unsafe_get ws_tab (Char.code c0)
       then bk_skip txt n ln.off
       else -1
     in
@@ -1138,10 +1156,10 @@ let cm_bracket_kind ln =
    (cm_bracket_kind's own fast path), so most lines skip the
    call entirely *)
 let cm_maybe ln =
+  (* unit 163: cm_tab (same set as the inline match) *)
   ln.len > 0
-  && (match String.unsafe_get ln.src ln.off with
-      | '[' | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-      | _ -> false)
+  && Array.unsafe_get cm_tab
+       (Char.code (String.unsafe_get ln.src ln.off))
 
 let rec cm_find_first i = function
   | [] -> None
@@ -1977,19 +1995,19 @@ let split_ordering_suffix toks = sos_go [] toks
    (was ref loop + push closure).  Split semantics identical to
    unit 113: depth-0 commas, quote/escape state, pre-trimmed
    parts (same ws set). *)
+(* unit 163: ws_tab + unsafe reads (was a 5-arm match +
+   bounds-checked s.[a] per ws byte; table set verbatim) *)
 let rec ca_skip_ws s a b =
   if a <= b
-     && (match s.[a] with
-         | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-         | _ -> false)
+     && Array.unsafe_get ws_tab
+          (Char.code (String.unsafe_get s a))
   then ca_skip_ws s (a + 1) b
   else a
 
 let rec ca_skip_ws_rev s a b =
   if b >= a
-     && (match s.[b] with
-         | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-         | _ -> false)
+     && Array.unsafe_get ws_tab
+          (Char.code (String.unsafe_get s b))
   then ca_skip_ws_rev s a (b - 1)
   else b
 
@@ -2051,8 +2069,14 @@ let ca_trim_span s x b =
   let rb = ca_skip_ws_rev s ra (b - 1) + 1 in
   (ra, if rb < ra then ra else rb)
 
+(* unit 163: fb_ident table + unsafe read (fb_ident is
+   Util.is_ident_char's set exactly: ident_start or digit;
+   was a cross-module call + bounds check per ident byte) *)
 let rec ca_ident_rest s rb i =
-  i >= rb || (Util.is_ident_char s.[i] && ca_ident_rest s rb (i + 1))
+  i >= rb
+  || (Array.unsafe_get fb_ident
+        (Char.code (String.unsafe_get s i))
+      && ca_ident_rest s rb (i + 1))
 
 let ca_build_one_span ctx s start stop ~file ~lineno =
   let a = ca_skip_ws s start (stop - 1) in
