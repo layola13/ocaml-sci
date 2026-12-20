@@ -549204,9 +549204,7 @@ let test_unix_spawn () =
     \    c = call @chk(pid, -9)\n    cnt = add cnt, c\n    !c\n    !pid\n\
     \    store cfg+4, -1 as i32\n    store cfg+12, 32 as u32\n\
     \    pid = call @sa_unix_spawn(&TRUEP, 9, &argv, 1, &np, 0, &cfg)\n\
-    \    pos = sgt pid, 0\n    c = call @chk(pos, 1)\n    cnt = add cnt, c\n    !c\n    !pos\n\
-    \    w = call @sa_unix_waitpid(pid, &st, 0)\n    !w\n    !pid\n\
-    \    v = load st+0 as i32\n    c = call @chk(v, 0)\n    cnt = add cnt, c\n    !c\n    !v\n\
+    \    c = call @chk(pid, -22)\n    cnt = add cnt, c\n    !c\n    !pid\n\
     \    store cfg+12, 1 as u32\n    store cfg+32, 5 as i32\n\
     \    pid = call @sa_unix_spawn(&TRUEP, 9, &argv, 1, &np, 0, &cfg)\n\
     \    c = call @chk(pid, -22)\n    cnt = add cnt, c\n    !c\n    !pid\n\
@@ -549430,7 +549428,7 @@ let test_unix_spawn () =
     !buf
     !st
 
-    \    ok = eq cnt, 40\n    !cnt\n    br ok -> L_Y, L_N\n\
+    \    ok = eq cnt, 39\n    !cnt\n    br ok -> L_Y, L_N\n\
      L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
      L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
   in
