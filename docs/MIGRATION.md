@@ -4493,7 +4493,75 @@ xattr/时间戳不随行（SQLite 原地写全
 句柄 BUSY）。全量 test_sci 862 passed/
 0 failed（基线 860，新增 save128 双侧
 两项）。下一步：sqlite_ 前缀保留名，或
-pg/mysql 真服务器差分。
+pg/mysql 真服务器差分（sqlite_ 前缀保留名
+已由单元129 收口）。
+
+单元129 sqlite_ 前缀保留名（interp+ASM
+同语义，口径先经 python3 sqlite3 3.45.1
+实测）：收口单元103/118 只保留 catalog 与
+stat 两组名的缺口。前七字节折叠为 sqlite_
+的对象名一律保留（裸 sqlite_ 本身、大小写
+混合、sqlite_1/sqlite__x/sqlite_sequence/
+sqlite_stat4 同，IF NOT EXISTS 不豁免）：
+CREATE TABLE（含 CTAS、schema 限定形）、
+CREATE INDEX / VIEW / TRIGGER、ALTER TABLE
+RENAME TO 全部回 SQLITE_ERROR 1 且不注册
+任何对象（事务不因此结束，失败后同事务
+后续语句照常）；sqlite/sqlitex/xsqlite_x
+等近名是普通表。已存在的 sqlite_ 表
+（ANALYZE 建的 sqlite_stat1，或本单元之前
+写出的旧文件里的 legacy 表）是系统表：
+SELECT/DML 照常（含其触发器触发），但
+DROP TABLE（sqlite_stat1 例外、照单元118
+可删）、ALTER 全部形、在其上 CREATE INDEX
+/ TRIGGER 全部回 1；legacy 的 sqlite_ 索引/
+视图/触发器 DROP（含 IF EXISTS）回 1，
+不存在的 sqlite_ 对象 DROP 回 1、IF EXISTS
+为 no-op 回 0，DML/SELECT 回 1（catalog 两名
+照单元103 可读不可写不可删）。不保留的
+位置：列名（含生成列）、SELECT 别名、
+ALTER ADD/RENAME COLUMN 的新列名、
+SAVEPOINT 名、ATTACH 的 schema 名（名为
+sqlite_x 的 schema 里建普通表照常、建
+sqlite_ 表仍拒）、REFERENCES 目标（建表
+放行，FK 常开下父表缺失在 DML 回 1，含
+NULL 行，同 foreign_keys=ON 实测）、视图
+内引用（建视图放行、查询回 1）、PRAGMA
+table_info/index_list/index_info/
+foreign_key_list 参数（不存在回空）。
+ANALYZE/REINDEX sqlite_x（不存在）回 1，
+legacy 对象照常解析。query_only/只读下
+保留名判定先于 READONLY：建/改名/删系统
+对象回 1、普通 DDL 回 8、DROP IF EXISTS
+不存在的 sqlite_ 回 0。prepare 只验形状、
+保留名在 step 回 1（sqlite3_prepare/step
+同），沿既有 DDL 名状态口径。偏离明记：
+引号标识符在本引擎一般不支持（attach/
+pragma 名除外），故 "sqlite_x"/[sqlite_x]/
+`sqlite_x`/'sqlite_x' 以解析错误回 1（与
+SQLite 保留名错误同码，引号普通名亦回 1）；
+CREATE TEMP/TEMPORARY、CTE、AUTOINCREMENT
+（sqlite_sequence 永不生成）不在子集内，
+相关形回 1；名长 15 字节界不变（更长的
+sqlite_ 名以界错误回 1，同码）；EXPLAIN
+DDL 不判名状态，沿 prepare 口径。新增
+reserved129 双侧同语料 211 项检查（列/别名/
+生成列、近名与四表界、全创建形与大小写/
+裸前缀/引号/schema 限定、改名往返与列改名、
+删/DML 不存在形、FK/视图引用、savepoint/
+pragma/maint、prepare/step 与 sqlite3 面、
+query_only 序、事务存活、attach schema 名、
+stat1 全形、文件重开）与 legacy129 双侧
+同语料 59 项检查（本单元之前写出的含
+sqlite_x/sqlite_i/sqlite_v/sqlite_t 的文件
+以稀疏补丁嵌入、双侧各重写后跑：目录/
+DML/触发、删改索引触发器保护、IF NOT
+EXISTS 不豁免、query_only 序、maint 解析）；
+unit74 constraint 语料里 create/drop index
+sqlite_x 两项旧预期随新语义改回 1。
+全量 test_sci 866 passed/0 failed（基线
+862，新增 reserved129 与 legacy129 双侧
+四项）。下一步：pg/mysql 真服务器差分。
 
 ## 已知偏差（与 sci 的语义近似点）
 

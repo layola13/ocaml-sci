@@ -923,8 +923,9 @@ type my_result = {
    like a unit-73 UNIQUE index (NULL/NaN rows exempt),
    at most 8 sets per table (the PK counts as one);
    sets live in the table registration, not the index
-   registry: they take no index bound or name (the
-   sqlite_ prefix is not reserved), a UNIQUE
+   registry: they take no index bound or name (unit 129:
+   the sqlite_ prefix is reserved for object
+   names, not for constraint sets), a UNIQUE
    index on the same columns may stack, and DROP INDEX
    never lifts a constraint.  A non-rowid PRIMARY KEY
    does not imply NOT NULL (SQLite historical
@@ -1706,6 +1707,28 @@ let sq_stat_name s =
   match sq_upper s with
   | "SQLITE_STAT1" | "SQLITE_STAT4" -> true
   | _ -> false
+
+(* unit 129: the sqlite_ prefix is reserved for
+   internal use (python3 sqlite3 3.45.1 measured):
+   CREATE TABLE / INDEX / VIEW / TRIGGER / CTAS
+   and ALTER TABLE RENAME TO refuse any name
+   whose first seven bytes fold to "sqlite_"
+   (the bare prefix included, IF NOT EXISTS does
+   not exempt), and an existing sqlite_ table
+   (sqlite_stat1 created by ANALYZE, or a legacy
+   object in a file written before this unit)
+   may not be dropped (sqlite_stat1 excepted, as
+   unit 118), altered, indexed or given a
+   trigger; a legacy sqlite_ index / view /
+   trigger may not be dropped either.  Column
+   names, aliases, savepoint names, attached
+   schema names and REFERENCES targets are not
+   reserved.  The catalog and stat names above
+   are the special cases units 103/118 already
+   handled; this predicate subsumes both. *)
+let sq_reserved_name s =
+  String.length s >= 7
+  && sq_upper (String.sub s 0 7) = "SQLITE_"
 
 (* unit 97 persistence (interp side): a file-backed db
    (open path other than "" / ":memory:") loads on open
@@ -12503,9 +12526,9 @@ let sq_execute_raw db binds = function
   | Sq_create (if_not_exists, tname, cols, notnull,
                int_type, sets, pk_count, defaults, checks,
                fk_stages, gens, colls) ->
-      (* unit 103: the catalog names are reserved,
+      (* unit 129: sqlite_ names are reserved,
          IF NOT EXISTS does not exempt, as SQLite *)
-      if sq_catalog_name tname || sq_stat_name tname
+      if sq_reserved_name tname
       then raise (Sq_error 1);
       (match sq_table_of db tname with
        | Some _ ->
@@ -12667,6 +12690,12 @@ let sq_execute_raw db binds = function
         raise (Sq_error 1);
       (match sq_table_of db tname with
        | Some dropped ->
+           (* unit 129: an existing sqlite_ table
+              may not be dropped, sqlite_stat1
+              excepted (unit 118) *)
+           if sq_reserved_name tname
+              && sq_upper tname <> "SQLITE_STAT1"
+           then raise (Sq_error 1);
            db.sq_tables <-
              List.filter
                (fun t -> sq_upper t.sq_name <> sq_upper tname)
@@ -12706,15 +12735,16 @@ let sq_execute_raw db binds = function
          then columns, the 8-index bound, and existing
          duplicates for UNIQUE (nothing registers on
          error). *)
-      if sq_catalog_name iname || sq_stat_name iname
+      if sq_reserved_name iname
       then raise (Sq_error 1);
       let t =
         match sq_table_of db tname with
         | Some t -> t
         | None -> raise (Sq_error 1)
       in
-      (* unit 118: sqlite_stat1 may not be indexed *)
-      if sq_upper tname = "SQLITE_STAT1"
+      (* unit 129: a sqlite_ table may not be
+         indexed (sqlite_stat1 included) *)
+      if sq_reserved_name tname
       then raise (Sq_error 1);
       (* unit 93: an index may not take a view name,
          even under IF NOT EXISTS (the ON-view case
@@ -12758,6 +12788,10 @@ let sq_execute_raw db binds = function
   | Sq_drop_index (if_exists, iname) ->
       (match sq_index_of db iname with
        | Some dropped ->
+           (* unit 129: a legacy sqlite_ index may
+              not be dropped *)
+           if sq_reserved_name iname
+           then raise (Sq_error 1);
            db.sq_indexes <-
              List.filter
                (fun ix -> sq_upper ix.sq_ix_name <> sq_upper iname)
@@ -12792,7 +12826,7 @@ let sq_execute_raw db binds = function
          (documented deviation from SQLite, which
          defers the arity check to query time);
          the 32-row bound is query-time only. *)
-      if sq_catalog_name vname || sq_stat_name vname
+      if sq_reserved_name vname
       then raise (Sq_error 1);
       if sq_table_of db vname <> None
          || sq_view_of db vname <> None
@@ -12822,6 +12856,10 @@ let sq_execute_raw db binds = function
       if sq_catalog_name vname then raise (Sq_error 1);
       (match sq_view_of db vname with
        | Some _ ->
+           (* unit 129: a legacy sqlite_ view may
+              not be dropped *)
+           if sq_reserved_name vname
+           then raise (Sq_error 1);
            db.sq_views <-
              List.filter
                (fun v ->
@@ -12845,13 +12883,14 @@ let sq_execute_raw db binds = function
          unit 103: the catalog names are reserved
          here too, and ON the catalog finds no
          real table *)
-      if sq_catalog_name trname || sq_stat_name trname
+      if sq_reserved_name trname
       then raise (Sq_error 1);
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
        | Some t ->
-           (* unit 118: no trigger on sqlite_stat1 *)
-           if sq_upper tname = "SQLITE_STAT1"
+           (* unit 129: no trigger on a sqlite_
+              table (sqlite_stat1 included) *)
+           if sq_reserved_name tname
            then raise (Sq_error 1);
            if List.exists
                 (fun tr ->
@@ -12878,6 +12917,10 @@ let sq_execute_raw db binds = function
            (fun tr -> sq_upper tr.sq_tr_name = sq_upper trname)
            db.sq_triggers
       then begin
+        (* unit 129: a legacy sqlite_ trigger may
+           not be dropped *)
+        if sq_reserved_name trname
+        then raise (Sq_error 1);
         db.sq_triggers <-
           List.filter
             (fun tr ->
@@ -12889,8 +12932,9 @@ let sq_execute_raw db binds = function
       None
   | Sq_alter_add (tname, col, notnull, default, checks,
                   pk_uq, fk_stages, gen, coll) ->
-      (* unit 118: sqlite_stat1 may not be altered *)
-      if sq_stat_name tname then raise (Sq_error 1);
+      (* unit 129: a sqlite_ table may not be
+         altered (sqlite_stat1 included) *)
+      if sq_reserved_name tname then raise (Sq_error 1);
       (* unit 89: validate everything against the
          would-be table before installing it, so any
          error leaves the table unchanged *)
@@ -13015,7 +13059,10 @@ let sq_execute_raw db binds = function
       sq_schema_bump db;
       None
   | Sq_alter_rename_table (tname, new_name) ->
-      if sq_stat_name tname || sq_stat_name new_name
+      (* unit 129: neither from nor to a sqlite_
+         name *)
+      if sq_reserved_name tname
+         || sq_reserved_name new_name
       then raise (Sq_error 1);
       (* unit 90: the new name may not collide with
          any table (itself included, as SQLite) or
@@ -13031,10 +13078,9 @@ let sq_execute_raw db binds = function
       if sq_index_of db new_name <> None then
         raise (Sq_error 1);
       (* unit 93: nor a view name; view definitions
-         referencing the table follow the new name;
-         unit 103: nor a catalog name *)
-      if sq_view_of db new_name <> None
-         || sq_catalog_name new_name then
+         referencing the table follow the new name
+         (a sqlite_ target already errored above) *)
+      if sq_view_of db new_name <> None then
         raise (Sq_error 1);
       let views =
         sq_views_rewritten db (fun text ->
@@ -13087,7 +13133,7 @@ let sq_execute_raw db binds = function
       sq_schema_bump db;
       None
   | Sq_alter_rename_col (tname, old, new_name) ->
-      if sq_stat_name tname then raise (Sq_error 1);
+      if sq_reserved_name tname then raise (Sq_error 1);
       (* unit 90: renaming to its own name (or a case
          variant) is allowed, colliding with another
          column is not; uniqueness sets, defaults,
@@ -13204,7 +13250,7 @@ let sq_execute_raw db binds = function
       sq_schema_bump db;
       None
   | Sq_alter_drop_col (tname, col) ->
-      if sq_stat_name tname then raise (Sq_error 1);
+      if sq_reserved_name tname then raise (Sq_error 1);
       (* unit 90: at least one column must remain; a
          column in a PRIMARY KEY / UNIQUE set (the
          rowid alias included), referenced by a CHECK
@@ -14723,7 +14769,7 @@ let rec sq_validate_prepare db stmt =
    | Sq_explain (_, inner, _) ->
        sq_validate_prepare db inner
    | Sq_ctas (_, tname, _, _)
-     when sq_catalog_name tname || sq_stat_name tname ->
+     when sq_reserved_name tname ->
        raise (Sq_error 1)
    (* unit 118: name resolution at prepare, as
       SQLite; db here is the connection db *)
@@ -15436,7 +15482,7 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
 let sq_execute_core_raw db binds stmt =
   match stmt with
   | Sq_ctas (_, tname, _, _)
-    when sq_catalog_name tname || sq_stat_name tname ->
+    when sq_reserved_name tname ->
       raise (Sq_error 1)
   | Sq_ctas (if_not_exists, tname, _, _)
     when sq_table_of db tname <> None
@@ -15887,7 +15933,7 @@ let sq_ddl_ro_noop db stmt =
   match stmt with
   | Sq_create (ine, tname, cols, _, _, sets, pk_count,
                _, checks, fk_stages, gens, _) ->
-      if sq_catalog_name tname || sq_stat_name tname
+      if sq_reserved_name tname
       then err ();
       if sq_table_of db tname <> None
          || sq_view_of db tname <> None
@@ -15966,17 +16012,21 @@ let sq_ddl_ro_noop db stmt =
          || sq_catalog_name tname
       then err ();
       (match sq_table_of db tname with
-       | Some _ -> false
+       | Some _ ->
+           if sq_reserved_name tname
+              && sq_upper tname <> "SQLITE_STAT1"
+           then err ();
+           false
        | None -> if ie then true else err ())
   | Sq_create_index (_, ine, iname, tname, cols) ->
-      if sq_catalog_name iname || sq_stat_name iname
+      if sq_reserved_name iname
       then err ();
       let t =
         match sq_table_of db tname with
         | Some t -> t
         | None -> err ()
       in
-      if sq_upper tname = "SQLITE_STAT1" then err ();
+      if sq_reserved_name tname then err ();
       if sq_view_of db iname <> None then err ();
       if sq_index_of db iname <> None then begin
         if ine then true else err ()
@@ -15990,10 +16040,12 @@ let sq_ddl_ro_noop db stmt =
       end
   | Sq_drop_index (ie, iname) ->
       (match sq_index_of db iname with
-       | Some _ -> false
+       | Some _ ->
+           if sq_reserved_name iname then err ();
+           false
        | None -> if ie then true else err ())
   | Sq_alter_add (tname, col, _, _, _, pk_uq, _, _, _) ->
-      if sq_stat_name tname then err ();
+      if sq_reserved_name tname then err ();
       let t =
         match sq_table_of db tname with
         | Some t -> t
@@ -16003,7 +16055,8 @@ let sq_ddl_ro_noop db stmt =
       if sq_col_index t col <> None then err ();
       false
   | Sq_alter_rename_table (tname, new_name) ->
-      if sq_stat_name tname || sq_stat_name new_name
+      if sq_reserved_name tname
+         || sq_reserved_name new_name
       then err ();
       (match sq_table_of db tname with
        | Some _ -> ()
@@ -16011,11 +16064,10 @@ let sq_ddl_ro_noop db stmt =
       if sq_table_of db new_name <> None
          || sq_index_of db new_name <> None
          || sq_view_of db new_name <> None
-         || sq_catalog_name new_name
       then err ();
       false
   | Sq_alter_rename_col (tname, old, _) ->
-      if sq_stat_name tname then err ();
+      if sq_reserved_name tname then err ();
       let t =
         match sq_table_of db tname with
         | Some t -> t
@@ -16024,7 +16076,7 @@ let sq_ddl_ro_noop db stmt =
       if sq_col_index t old = None then err ();
       false
   | Sq_alter_drop_col (tname, col) ->
-      if sq_stat_name tname then err ();
+      if sq_reserved_name tname then err ();
       let t =
         match sq_table_of db tname with
         | Some t -> t
@@ -16041,7 +16093,7 @@ let sq_ddl_ro_noop db stmt =
       then err ();
       false
   | Sq_ctas (ine, tname, _, _) ->
-      if sq_catalog_name tname || sq_stat_name tname
+      if sq_reserved_name tname
       then err ();
       if sq_table_of db tname <> None
          || sq_view_of db tname <> None
@@ -16054,7 +16106,7 @@ let sq_ddl_ro_noop db stmt =
         false
       end
   | Sq_create_view (ine, vname, _, _, _) ->
-      if sq_catalog_name vname || sq_stat_name vname
+      if sq_reserved_name vname
       then err ();
       if sq_table_of db vname <> None
          || sq_view_of db vname <> None
@@ -16067,17 +16119,19 @@ let sq_ddl_ro_noop db stmt =
   | Sq_drop_view (ie, vname) ->
       if sq_catalog_name vname then err ();
       (match sq_view_of db vname with
-       | Some _ -> false
+       | Some _ ->
+           if sq_reserved_name vname then err ();
+           false
        | None ->
            if sq_table_of db vname <> None then err ();
            if ie then true else err ())
   | Sq_create_trigger (ine, trname, _, _, tname, _, _) ->
-      if sq_catalog_name trname || sq_stat_name trname
+      if sq_reserved_name trname
       then err ();
       (match sq_table_of db tname with
        | Some _ -> ()
        | None -> err ());
-      if sq_upper tname = "SQLITE_STAT1" then err ();
+      if sq_reserved_name tname then err ();
       if List.exists
            (fun tr ->
               sq_upper tr.sq_tr_name = sq_upper trname)
@@ -16087,10 +16141,12 @@ let sq_ddl_ro_noop db stmt =
       end else false
   | Sq_drop_trigger (ie, trname) ->
       if List.exists
-           (fun tr ->
-              sq_upper tr.sq_tr_name = sq_upper trname)
+           (fun tr -> sq_upper tr.sq_tr_name = sq_upper trname)
            db.sq_triggers
-      then false
+      then begin
+        if sq_reserved_name trname then err ();
+        false
+      end
       else if ie then true else err ()
   | _ -> false
 
@@ -17101,7 +17157,7 @@ let rec sq_route db sql =
           in
           let ctas_taken =
             !write_kind = 2
-            && not (sq_catalog_name !write_target_name)
+            && not (sq_reserved_name !write_target_name)
             && (sq_table_of target_db
                   !write_target_name <> None
                 || sq_view_of target_db
@@ -17483,7 +17539,7 @@ let sq_write_prepare db target_schema borrowed
     match stmt with
     | Sq_ctas (_, tname, _, _)
     | Sq_explain (_, Sq_ctas (_, tname, _, _), _) ->
-        not (sq_catalog_name tname)
+        not (sq_reserved_name tname)
         && (sq_table_of target_db tname <> None
             || sq_view_of target_db tname <> None)
     | _ -> false
