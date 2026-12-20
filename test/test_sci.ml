@@ -25684,6 +25684,26 @@ L_E:
     "null1=1 null2=1 e=25,25\n";
   expect_run "interp getlogin" getlogin_src 0
     "null1=1 null2=1 e=25,25\n";
+  (* exit (inventory74): first name in the census of
+     remaining unimplemented libc-direct externs ranked
+     by SA call surface (the stub_libc_exit call site,
+     C end only until now); emit_c is true libc exit
+     but the interpreter rejected it as an unknown
+     extern.  Dual-end pin: exit(3) stops execution
+     before the print, both ends rc 3 with no stdout.
+     emit_c needs no self-declaration: stdlib.h is in
+     the preamble and exit is in libc_externs. *)
+  let exit_src = {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const EXIT_MSG = utf8:"ok\n"
+@extern exit(code: i32) -> void
+@main() -> i32:
+L_E:
+    call @exit(3)
+    call @sa_print_bytes(&EXIT_MSG, 3)
+    return 0
+|} in
+  run_case "exit" exit_src 3 "";
+  expect_run "interp exit" exit_src 3 "";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

@@ -21860,6 +21860,25 @@ and call_builtin it name args =
            in
            errno_set it code;
            null_ptr)
+  | "exit" ->
+      (* exit (inventory74): first name in the census of
+         remaining unimplemented libc-direct externs,
+         ranked by SA call surface (one call site in the
+         test suite, stub_libc_exit, C end only until now);
+         emit_c resolves against true libc exit but the
+         interpreter rejected it as an unknown extern
+         (loud safe-side mismatch).  Mirror shape is the
+         sys_exit one: raise Exit_exn with the code, so
+         execution stops at the call and run_module
+         reports the code; the C end's OS-level truncation
+         to 8 bits happens at the process boundary there,
+         while the interpreter reports the full code, the
+         same registered divergence as sys_exit.  No
+         atexit registry is modelled (none is reachable
+         from SA externs here) and interpreter stdout is
+         an unbuffered callback, so glibc's flush-on-exit
+         has no observable counterpart. *)
+      raise (Exit_exn (Int64.to_int (to_int64 (need 0))))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in
