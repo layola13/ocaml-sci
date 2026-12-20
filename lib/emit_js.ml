@@ -1235,8 +1235,39 @@ let sanitize s =
     s;
   Buffer.contents b
 
-let reg_name r = "r_" ^ sanitize r
-let fn_name f = "f_" ^ sanitize f
+(* Short generated identifiers (startup parse/size, profiled
+   2026-12-20: identifier bytes were ~150MB of the 461MB
+   full-program artifact and compileSourceTextModule dominated
+   --version).  Registers are per-function locals renamed by
+   index (a..z A..Z a0..), functions/consts/text literals are
+   module globals renamed F/C/T + base36 index.  [main] keeps
+   [f_main] for the runtime entry; exported names are unchanged.
+   Names absent from the rename tables (source-only registers,
+   body-less callees) keep the old [r_]/[f_] spelling, preserving
+   the previous behaviour exactly for those odd cases. *)
+let base36 n =
+  if n = 0 then "0"
+  else begin
+    let digits = "0123456789abcdefghijklmnopqrstuvwxyz" in
+    let b = Buffer.create 4 in
+    let rec go n =
+      if n > 0 then begin
+        go (n / 36);
+        Buffer.add_char b digits.[n mod 36]
+      end
+    in
+    go n;
+    Buffer.contents b
+  end
+
+let local_name i =
+  (* C/F/T are excluded: C<idx>/F<idx>/T<idx> are the module
+     globals, and a local F6 would shadow function F6. *)
+  let letters =
+    "abcdefghijklmnopqrstuvwxyzABDEGHIJKLMNOPQRSUVWXYZ"
+  in
+  let c = String.make 1 letters.[i mod 49] in
+  if i < 49 then c else c ^ string_of_int (i / 49 - 1)
 
 let js_string s =
   let b = Buffer.create (String.length s + 2) in
@@ -30342,8 +30373,23 @@ type ctx = {
      by [emit_function] before each body; a register absent here
      has unknown type (lowering falls back to the 64-bit form). *)
   reg_tys : (string, prim_type) Hashtbl.t;
+  (* Short-name tables: function name -> F<idx>, and the current
+     function's register name -> local short name (refilled by
+     [emit_function]). *)
+  fn_names : (string, string) Hashtbl.t;
+  reg_names : (string, string) Hashtbl.t;
   out : Buffer.t;
 }
+
+let reg_name ctx r =
+  match Hashtbl.find_opt ctx.reg_names r with
+  | Some n -> n
+  | None -> "r_" ^ sanitize r
+
+let fn_name ctx f =
+  match Hashtbl.find_opt ctx.fn_names f with
+  | Some n -> n
+  | None -> "f_" ^ sanitize f
 
 let emit ctx s = Buffer.add_string ctx.out s
 
@@ -30355,7 +30401,7 @@ let value_js ctx = function
   | Reg r ->
       (match Hashtbl.find_opt ctx.const_addr r with
        | Some e -> e
-       | None -> reg_name r)
+       | None -> reg_name ctx r)
   | Const_ref name ->
       (match Hashtbl.find_opt ctx.const_addr name with
        | Some e -> e
@@ -30372,7 +30418,7 @@ let value_js ctx = function
       (match Hashtbl.find_opt ctx.text_addr s with
        | Some e -> e
        | None ->
-           let name = Printf.sprintf "__text%d" ctx.text_count in
+           let name = "T" ^ base36 ctx.text_count in
            ctx.text_count <- ctx.text_count + 1;
            Hashtbl.replace ctx.text_addr s name;
            name)
@@ -30562,7 +30608,7 @@ let op_js ctx dst op a b c target_ty =
              ("build-js: unsupported op " ^ op_kind_name op
               ^ " (SIMD not in the js first segment)"))
   in
-  Printf.sprintf "%s = %s;" (reg_name dst) expr
+  Printf.sprintf "%s = %s;" (reg_name ctx dst) expr
 
 let unsupported body =
   raise
@@ -30694,7 +30740,7 @@ let call_js ctx dst func args =
       else e
     in
     match dst with
-    | Some d -> Printf.sprintf "%s = %s;" (reg_name d) e
+    | Some d -> Printf.sprintf "%s = %s;" (reg_name ctx d) e
     | None -> e ^ ";"
   in
   match find_sig ctx.m func with
@@ -30703,10 +30749,10 @@ let call_js ctx dst func args =
          fallible (see [Return]/[Try_op] lowering). *)
       (match dst with
        | Some d ->
-           Printf.sprintf "%s = %s(%s);" (reg_name d) (fn_name func)
+           Printf.sprintf "%s = %s(%s);" (reg_name ctx d) (fn_name ctx func)
              (String.concat ", " argv)
        | None ->
-           Printf.sprintf "%s(%s);" (fn_name func)
+           Printf.sprintf "%s(%s);" (fn_name ctx func)
              (String.concat ", " argv))
   | _ ->
       (match func with
@@ -35159,43 +35205,43 @@ let inst_js ctx jump body =
   match body with
   | Label _ -> ("", false)
   | Alloc { dst; size; stack = _ } ->
-      (Printf.sprintf "%s = __alloc(%s);" (reg_name dst) (value_js ctx size),
+      (Printf.sprintf "%s = __alloc(%s);" (reg_name ctx dst) (value_js ctx size),
        false)
   | Load { dst; base; offset; ty; is_take = _ } ->
       (Printf.sprintf
          "%s = Array.isArray(%s) ? (%Ld === 0 ? %s[0] : %Ld === 8 ? %s[1] : 0)           : __load(__num(%s) + %Ld, %s);"
-         (reg_name dst) (reg_name base) offset (reg_name base) offset
-         (reg_name base) (reg_name base) offset
+         (reg_name ctx dst) (reg_name ctx base) offset (reg_name ctx base) offset
+         (reg_name ctx base) (reg_name ctx base) offset
          (js_string (prim_type_name ty)),
        false)
   | Store { base; offset; value; ty } ->
       let ty = match ty with Some t -> t | None -> I64 in
       (Printf.sprintf "__store(__num(%s) + %Ld, %s, %s);"
-         (reg_name base) offset (js_string (prim_type_name ty))
+         (reg_name ctx base) offset (js_string (prim_type_name ty))
          (value_js ctx value),
        false)
   | Borrow { dst; src; mut = _ } ->
       (* Borrowing an @const (e.g. [vt = &ONCE_VT]) yields the
          const's address, same as a Reg reference to it. *)
-      (Printf.sprintf "%s = %s;" (reg_name dst) (value_js ctx (Reg src)),
+      (Printf.sprintf "%s = %s;" (reg_name ctx dst) (value_js ctx (Reg src)),
        false)
   | Move_inst _ | Release _ | Transfer _ -> ("", false)
   | Assign { dst; src } ->
-      (Printf.sprintf "%s = %s;" (reg_name dst) (value_js ctx src), false)
+      (Printf.sprintf "%s = %s;" (reg_name ctx dst) (value_js ctx src), false)
   | Op { dst; op; a; b; c; target_ty } ->
       (op_js ctx dst op a b c target_ty, false)
   | Ptr_add { dst; base; off } ->
       (Printf.sprintf "%s = __num(%s) + __num(%s);"
-         (reg_name dst) (reg_name base) (value_js ctx off),
+         (reg_name ctx dst) (reg_name ctx base) (value_js ctx off),
        false)
   | Jmp label -> (jump label, true)
   | Br { cond; then_label; else_label } ->
       (Printf.sprintf "if (%s) { %s } else { %s }"
-         (reg_name cond) (jump then_label) (jump else_label),
+         (reg_name ctx cond) (jump then_label) (jump else_label),
        true)
   | Br_null { reg; null_label; notnull_label } ->
       (Printf.sprintf "if (!%s) { %s } else { %s }"
-         (reg_name reg) (jump null_label) (jump notnull_label),
+         (reg_name ctx reg) (jump null_label) (jump notnull_label),
        true)
   | Call { dst; func; args } -> (call_js ctx dst func args, false)
   | Call_indirect { dst; fn; args; carried_sig = _ } ->
@@ -35208,18 +35254,18 @@ let inst_js ctx jump body =
         Printf.sprintf "__call_indirect(%s,[%s])" (value_js ctx fn) argv
       in
       (match dst with
-       | Some d -> (Printf.sprintf "%s = %s;" (reg_name d) call, false)
+       | Some d -> (Printf.sprintf "%s = %s;" (reg_name ctx d) call, false)
        | None -> (call ^ ";", false))
   | Try_op { dst; src } ->
       (Printf.sprintf
          "if (!Array.isArray(%s)) throw new Error(\"sa-js: '?' on a           non-fallible value\"); if (%s[0] !== 0) return %s; %s = %s[1];"
-         (reg_name src) (reg_name src) (reg_name src) (reg_name dst)
-         (reg_name src),
+         (reg_name ctx src) (reg_name ctx src) (reg_name ctx src) (reg_name ctx dst)
+         (reg_name ctx src),
        false)
   | Try_bare src ->
       (Printf.sprintf
          "if (!Array.isArray(%s)) throw new Error(\"sa-js: '?' on a           non-fallible value\"); if (%s[0] !== 0) return %s;"
-         (reg_name src) (reg_name src) (reg_name src),
+         (reg_name ctx src) (reg_name ctx src) (reg_name ctx src),
        false)
   | Early_return ->
       ((if ctx.cur_fallible then "return [1, 0];" else "return 1;"), true)
@@ -35242,7 +35288,7 @@ let inst_js ctx jump body =
       else (Printf.sprintf "return %s;" (value_js ctx v), true)
   | Raw_cast { dst; src } | Assume_safe { dst; src }
   | Assume_borrow { dst; src; mut = _ } ->
-      (Printf.sprintf "%s = %s;" (reg_name dst) (reg_name src), false)
+      (Printf.sprintf "%s = %s;" (reg_name ctx dst) (reg_name ctx src), false)
   | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
       (Printf.sprintf
          "__mem.copyWithin(__num(%s), __num(%s), __num(%s) + __num(%s));"
@@ -35258,13 +35304,13 @@ let inst_js ctx jump body =
       (* single-threaded JS: atomics are plain memory ops, as in
          the interpreter (108/109/363 corpus class) *)
       (Printf.sprintf "%s = __load(__num(%s) + %Ld, %s);"
-         (reg_name dst) (reg_name base) offset
+         (reg_name ctx dst) (reg_name ctx base) offset
          (js_string (prim_type_name ty)),
        false)
   | Atomic_store { base; offset; value; ordering = _; ty } ->
       let ty = match ty with Some t -> t | None -> I64 in
       (Printf.sprintf "__store(__num(%s) + %Ld, %s, %s);"
-         (reg_name base) offset (js_string (prim_type_name ty))
+         (reg_name ctx base) offset (js_string (prim_type_name ty))
          (value_js ctx value),
        false)
   | Cmpxchg { dst; ok; base; offset; expected; new_value; ty; _ } ->
@@ -35279,14 +35325,14 @@ let inst_js ctx jump body =
       (Printf.sprintf
          "{ const __cur = __load(__num(%s) + %Ld, %s); %s = __cur; \
           if (%s) { __store(__num(%s) + %Ld, %s, %s);%s }%s }"
-         (reg_name base) offset (js_string (prim_type_name ty))
-         (reg_name dst) cmp (reg_name base) offset
+         (reg_name ctx base) offset (js_string (prim_type_name ty))
+         (reg_name ctx dst) cmp (reg_name ctx base) offset
          (js_string (prim_type_name ty)) (value_js ctx new_value)
          (match ok with
-          | Some o -> Printf.sprintf " %s = 1;" (reg_name o)
+          | Some o -> Printf.sprintf " %s = 1;" (reg_name ctx o)
           | None -> "")
          (match ok with
-          | Some o -> Printf.sprintf " else { %s = 0; }" (reg_name o)
+          | Some o -> Printf.sprintf " else { %s = 0; }" (reg_name ctx o)
           | None -> ""),
        false)
   | Atomic_rmw { dst; base; offset; value; rmw_op; ty; _ } ->
@@ -35310,13 +35356,13 @@ let inst_js ctx jump body =
       (Printf.sprintf
          "{ const __cur = __load(__num(%s) + %Ld, %s); \
           __store(__num(%s) + %Ld, %s, %s); %s = __cur; }"
-         (reg_name base) offset (js_string (prim_type_name ty))
-         (reg_name base) offset (js_string (prim_type_name ty)) nv
-         (reg_name dst),
+         (reg_name ctx base) offset (js_string (prim_type_name ty))
+         (reg_name ctx base) offset (js_string (prim_type_name ty)) nv
+         (reg_name ctx dst),
        false)
   | Fence _ -> ("", false)
   | Rdtsc dst ->
-      (Printf.sprintf "%s = __unix_us();" (reg_name dst), false)
+      (Printf.sprintf "%s = __unix_us();" (reg_name ctx dst), false)
   | Native text ->
       (* empty template is a no-op (117); non-empty inline asm
          panics 102, exactly as the interpreter *)
@@ -35475,11 +35521,16 @@ let emit_function ctx sig_ =
              ("build-js: jump to unknown label '" ^ label ^ "' in @"
               ^ sig_.fname))
   in
+  let all_regs = collect_regs sig_ insts in
+  Hashtbl.clear ctx.reg_names;
+  List.iteri
+    (fun i r -> Hashtbl.replace ctx.reg_names r (local_name i))
+    all_regs;
   let params =
-    List.map (fun p -> reg_name p.pname) sig_.params
+    List.map (fun p -> reg_name ctx p.pname) sig_.params
   in
   let regs =
-    collect_regs sig_ insts
+    all_regs
     |> List.filter (fun r ->
            not (List.exists (fun p -> p.pname = r) sig_.params))
   in
@@ -35488,12 +35539,12 @@ let emit_function ctx sig_ =
      and parse time is the dominant startup cost (profiled
      2026-12-20: compileSourceTextModule 55% of --version). *)
   emit ctx
-    (Printf.sprintf "function %s(%s){\n" (fn_name sig_.fname)
+    (Printf.sprintf "function %s(%s){\n" (fn_name ctx sig_.fname)
        (String.concat "," params));
   if regs <> [] then
     emit ctx
       ("let "
-       ^ String.concat "," (List.map (fun r -> reg_name r ^ "=0") regs)
+       ^ String.concat "," (List.map (fun r -> reg_name ctx r ^ "=0") regs)
        ^ ";\n");
   emit ctx "let __pc=0;\nfor(;;){\nswitch(__pc){\n";
   Array.iteri
@@ -35539,9 +35590,16 @@ let emit_js ?(test_mode = false) m ~format =
       text_count = 0;
       cur_fallible = false;
       reg_tys = Hashtbl.create 64;
+      fn_names = Hashtbl.create 1024;
+      reg_names = Hashtbl.create 64;
       out = Buffer.create 8192;
     }
   in
+  List.iteri
+    (fun i s ->
+      if s.fname <> "main" then
+        Hashtbl.replace ctx.fn_names s.fname ("F" ^ base36 i))
+    (List.filter has_body m.sigs);
   (* Pre-scan text literals so their interned addresses exist before
      any function body references them. *)
   Array.iter
@@ -35567,9 +35625,9 @@ let emit_js ?(test_mode = false) m ~format =
      // Narrow values/pointers are JS numbers, i64/u64 are BigInt;\n\
      // pointers are offsets into a 16 MiB linear memory.\n\"use strict\";\n";
   emit ctx runtime;
-  List.iter
-    (fun c ->
-      let name = "__const_" ^ sanitize c.cname in
+  List.iteri
+    (fun ci c ->
+      let name = "C" ^ base36 ci in
       Hashtbl.replace ctx.const_addr c.cname name;
       if c.ckind = VTable then
         (* Slots hold function indices; filled after [__fns] exists. *)
@@ -35601,12 +35659,16 @@ let emit_js ?(test_mode = false) m ~format =
   List.iter (emit_function ctx) bodies;
   emit ctx
     ("__fns = ["
-     ^ String.concat "," (List.map (fun s -> fn_name s.fname) bodies)
+     ^ String.concat "," (List.map (fun s -> fn_name ctx s.fname) bodies)
      ^ "];\n");
   List.iter
     (fun c ->
       if c.ckind = VTable then begin
-        let name = "__const_" ^ sanitize c.cname in
+        let name =
+          match Hashtbl.find_opt ctx.const_addr c.cname with
+          | Some n -> n
+          | None -> "__const_" ^ sanitize c.cname
+        in
         emit ctx
           (Printf.sprintf "%s = __alloc(%d);\n" name
              (8 * max 1 (List.length c.vtable_slots)));
@@ -35639,7 +35701,7 @@ let emit_js ?(test_mode = false) m ~format =
          (fun s ->
            if s.fkind = Exported || s.fname = "main" then
              emit ctx
-               (Printf.sprintf "export { %s as %s };\n" (fn_name s.fname)
+               (Printf.sprintf "export { %s as %s };\n" (fn_name ctx s.fname)
                   (sanitize s.fname)))
          bodies
    | `Cjs ->
@@ -35651,7 +35713,7 @@ let emit_js ?(test_mode = false) m ~format =
                  if s.fkind = Exported || s.fname = "main" then
                    Some
                      (Printf.sprintf "%s: %s" (sanitize s.fname)
-                        (fn_name s.fname))
+                        (fn_name ctx s.fname))
                  else None)
                bodies));
        emit ctx "};\n");
@@ -35679,7 +35741,7 @@ let emit_js ?(test_mode = false) m ~format =
           (Printf.sprintf
              "    { name: %s, fn: %s, shouldPanic: %b, ignored: %b, kind: %s },\n"
              (js_string (test_display_name s))
-             (fn_name s.fname) s.should_panic s.ignored
+             (fn_name ctx s.fname) s.should_panic s.ignored
              (if s.return_ty = Sa_types.Void then "\"void\""
               else if s.return_fallible then "\"fallible\""
               else "\"int\"")))
