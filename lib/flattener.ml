@@ -336,6 +336,13 @@ let rec env_cache_find name v = function
   | (n, ov, xs) :: _ when n = name && ov = v -> Some xs
   | _ :: rest -> env_cache_find name v rest
 
+(* unit 190: nonempty walk at top level (was a filter closure
+   per cache miss; order verbatim) *)
+let rec env_nonempty acc = function
+  | [] -> List.rev acc
+  | "" :: rest -> env_nonempty acc rest
+  | x :: rest -> env_nonempty (x :: acc) rest
+
 let env_list name =
   let v = Sys.getenv_opt name in
   match env_cache_find name v !env_list_cache with
@@ -344,7 +351,7 @@ let env_list name =
       let xs =
         match v with
         | None -> []
-        | Some v -> Util.filter (fun s -> s <> "") (Util.split_on_char ':' v)
+        | Some v -> env_nonempty [] (Util.split_on_char ':' v)
       in
       env_list_cache := (name, v, xs) :: !env_list_cache;
       xs
@@ -2140,6 +2147,12 @@ let parse_ty tok ~file ~lineno =
       trap_at Trap.Unsupported_type ~file ~lineno
         ~msg:(Printf.sprintf "unsupported type '%s'" (Util.trim tok)) ()
 
+(* unit 190: option form at top level (was an Option.map closure
+   on every store/op/atomic line carrying [as TYPE]) *)
+let parse_ty_opt ~file ~lineno = function
+  | None -> None
+  | Some t -> Some (parse_ty t ~file ~lineno)
+
 (* Split trailing "as TYPE" from an operand token sequence.
    unit 138: scans at top level (was find_rev/drop_last2/go
    closures on every store/op line) *)
@@ -2946,7 +2959,7 @@ let parse_store_like ctx rhs ~kind ~file ~lineno =
   let (vtoks, ty_opt) = split_as_type toks in
   let vtext = String.concat " " vtoks in
   let value = value_of_text ctx vtext ~file ~lineno in
-  let ty = Option.map (fun t -> parse_ty t ~file ~lineno) ty_opt in
+  let ty = parse_ty_opt ~file ~lineno ty_opt in
   (base, offset, value, ty)
 
 (* unit 132: top-level span compares (was per-assignment-line
@@ -3134,7 +3147,7 @@ let classify_assignment ctx ln lhs rhs =
             arity dispatch matches the list directly instead of
             List.length/List.nth per operand.  Present operands
             still evaluate in order before an arity trap. *)
-         let target_ty = Option.map (fun t -> parse_ty t ~file ~lineno) ty_opt in
+         let target_ty = parse_ty_opt ~file ~lineno ty_opt in
          if op_is_unary op then
            (match arg_spans with
             | a :: _ ->
@@ -3290,7 +3303,7 @@ let classify_assignment ctx ln lhs rhs =
     let ordering =
       match ords with [ o ] -> (match parse_ordering o with Some x -> x | None -> Seq_cst) | _ -> Seq_cst
     in
-    let ty = Option.map (fun t -> parse_ty t ~file ~lineno) ty_opt in
+    let ty = parse_ty_opt ~file ~lineno ty_opt in
     append_inst ctx ln (Atomic_rmw { dst; base; offset; value; rmw_op; ordering; ty })
   end
   else if fw_eq_span rhs 0 fw_len "cmpxchg" then begin
@@ -3320,11 +3333,11 @@ let classify_assignment ctx ln lhs rhs =
     let (succ, fail) =
       match ords with
       | [ a; b ] ->
-          (Option.map (fun x -> x) (parse_ordering a), parse_ordering b)
+          (parse_ordering a, parse_ordering b)
       | [ a ] -> (parse_ordering a, None)
       | _ -> (None, None)
     in
-    let ty = Option.map (fun t -> parse_ty t ~file ~lineno) ty_opt in
+    let ty = parse_ty_opt ~file ~lineno ty_opt in
     (* sci atomic.zig cmpxchgFailureAllowed, with its defaults:
        no ordering -> (seq_cst, acquire); one ordering X ->
        (X, acquire); two -> (success, failure) as written *)
@@ -3501,7 +3514,7 @@ let classify_direct ctx ln t =
     let toks0 = Util.split_ws rest2 in
     let (toks1, ords) = split_ordering_suffix toks0 in
     let (vtoks, ty_opt) = split_as_type toks1 in
-    let ty = Option.map (fun t -> parse_ty t ~file ~lineno) ty_opt in
+    let ty = parse_ty_opt ~file ~lineno ty_opt in
     let value = value_of_text ctx (String.concat " " vtoks) ~file ~lineno in
     let ordering =
       match ords with [ o ] -> (match parse_ordering o with Some x -> x | None -> Seq_cst) | _ -> Seq_cst
@@ -4700,6 +4713,98 @@ let rec me_lines_walk ln acc = function
   | [] -> List.rev acc
   | text :: rest -> me_lines_walk ln (line_of_text ln text :: acc) rest
 
+(* unit 190: [REP] walks + macro-builtin helpers at top level
+   (were Util.map/concat_map/filter_map closures per iteration
+   and emit_synth/unquote/escape/hex/read closures per EXPAND;
+   substitution, exclude order, escape bytes and trap points
+   verbatim) *)
+let rec rep_subst_walk istr acc = function
+  | [] -> List.rev acc
+  | bl :: rest ->
+      rep_subst_walk istr
+        (line_of_text bl (subst_params_map (line_text bl) [ ("i", istr) ])
+         :: acc)
+        rest
+
+let rec rep_exclude_names istr acc = function
+  | [] -> acc
+  | nm :: rest ->
+      rep_exclude_names istr
+        (if Util.contains nm "%" then
+           subst_params_map nm [ ("i", istr) ] :: acc
+         else acc)
+        rest
+
+let rec rep_exclude_walk istr acc = function
+  | [] -> List.rev acc
+  | bl :: rest ->
+      rep_exclude_walk istr
+        (rep_exclude_names istr acc (raw_lhs_names (trimmed_text bl)))
+        rest
+
+let rec rep_texts_walk acc = function
+  | [] -> List.rev acc
+  | bl :: rest -> rep_texts_walk (line_text bl :: acc) rest
+
+let rec rep_lines_walk acc xs ys =
+  match (xs, ys) with
+  | [], [] -> List.rev acc
+  | x :: xr, y :: yr -> rep_lines_walk (line_of_text x y :: acc) xr yr
+  | _ -> invalid_arg "Util.map2"
+
+let mb_emit_synth ctx ln text = classify_line ctx (line_of_text ln text)
+
+let mb_unquote_arg ln txt =
+  let txt = Util.trim txt in
+  if Util.starts_with txt "\"" then
+    decode_string_literal ~file:ln.file ~lineno:ln.lineno txt
+  else txt
+
+let rec mb_escape_scan b content n i =
+  if i < n then begin
+    (match String.unsafe_get content i with
+     | '"' -> Buffer.add_string b "\\\""
+     | '\\' -> Buffer.add_string b "\\\\"
+     | '\n' -> Buffer.add_string b "\\n"
+     | '\r' -> Buffer.add_string b "\\r"
+     | '\t' -> Buffer.add_string b "\\t"
+     | c when Char.code c < 32 || Char.code c > 126 ->
+         Buffer.add_string b (Printf.sprintf "\\x%02x" (Char.code c))
+     | c -> Buffer.add_char b c);
+    mb_escape_scan b content n (i + 1)
+  end
+
+let mb_escape_sa_string content =
+  let b = Buffer.create (String.length content + 8) in
+  mb_escape_scan b content (String.length content) 0;
+  Buffer.contents b
+
+let rec mb_hex_scan b content n i =
+  if i < n then begin
+    Buffer.add_string b
+      (Printf.sprintf "\\x%02x"
+         (Char.code (String.unsafe_get content i)));
+    mb_hex_scan b content n (i + 1)
+  end
+
+let mb_hex_escape_bytes content =
+  let b = Buffer.create (String.length content * 4) in
+  mb_hex_scan b content (String.length content) 0;
+  Buffer.contents b
+
+let mb_read_all_file ln path =
+  try
+    let ic = open_in_bin path in
+    let content = Util.read_channel_capped ic path in
+    close_in ic;
+    content
+  with Sys_error msg ->
+    trap_at Trap.Import_resolution_failed ~file:ln.file ~lineno:ln.lineno
+      ~msg ()
+  | _ ->
+    trap_at Trap.Import_resolution_failed ~file:ln.file ~lineno:ln.lineno
+      ~msg:(Printf.sprintf "cannot read include file '%s'" path) ()
+
 let rec emit_lines ctx ~depth lines =
   let prev_depth = ctx.macro_depth in
   ctx.macro_depth <- depth;
@@ -4755,36 +4860,15 @@ let rec emit_lines ctx ~depth lines =
              trap_at Trap.Macro_recursion_limit ~file:ln.file ~lineno:ln.lineno
                ~msg:"[REP n] expansion exceeds 10000000 expanded-line budget" ();
            for iter = 0 to count - 1 do
-             let subst_lines =
-               Util.map
-                 (fun bl ->
-                    line_of_text bl (subst_params_map (line_text bl) [ ("i", string_of_int iter) ]))
-                 body
-             in
-             let renamed =
-               Util.map
-                 (fun bl -> bl)
-                 subst_lines
-             in
+             let istr = string_of_int iter in
+             let subst_lines = rep_subst_walk istr [] body in
              let renamed_texts =
                hygiene_rename ctx
-                 ~exclude:
-                   (Util.concat_map
-                      (fun bl ->
-                         let t = trimmed_text bl in
-                         let lhs_list = raw_lhs_names t
-                         in
-                         Util.filter_map
-                           (fun nm ->
-                              if Util.contains nm "%" then
-                                Some (subst_params_map nm [ ("i", string_of_int iter) ])
-                              else None)
-                           lhs_list)
-                      renamed)
-                 (Util.map line_text renamed)
+                 ~exclude:(rep_exclude_walk istr [] subst_lines)
+                 (rep_texts_walk [] subst_lines)
              in
              let renamed_lines =
-               Util.map2 line_of_text subst_lines renamed_texts
+               rep_lines_walk [] subst_lines renamed_texts
              in
              emit_lines ctx ~depth:(depth + 1) renamed_lines
            done;
@@ -4847,53 +4931,6 @@ let rec emit_lines ctx ~depth lines =
            in
            ignore arg_toks;
            let effective_name = if name = "CFG!" then "CFG" else name in
-           let emit_synth text =
-             classify_line ctx (line_of_text ln text)
-           in
-           let unquote_arg (txt : string) =
-             let txt = Util.trim txt in
-             if Util.starts_with txt "\"" then
-               decode_string_literal ~file:ln.file ~lineno:ln.lineno txt
-             else txt
-           in
-           let escape_sa_string content =
-             let b = Buffer.create (String.length content + 8) in
-             String.iter
-               (fun c ->
-                  match c with
-                  | '"' -> Buffer.add_string b "\\\""
-                  | '\\' -> Buffer.add_string b "\\\\"
-                  | '\n' -> Buffer.add_string b "\\n"
-                  | '\r' -> Buffer.add_string b "\\r"
-                  | '\t' -> Buffer.add_string b "\\t"
-                  | c when Char.code c < 32 || Char.code c > 126 ->
-                      Buffer.add_string b
-                        (Printf.sprintf "\\x%02x" (Char.code c))
-                  | c -> Buffer.add_char b c)
-               content;
-             Buffer.contents b
-           in
-           let hex_escape_bytes content =
-             let b = Buffer.create (String.length content * 4) in
-             String.iter
-               (fun c ->
-                  Buffer.add_string b (Printf.sprintf "\\x%02x" (Char.code c)))
-               content;
-             Buffer.contents b
-           in
-           let read_all_file path =
-             try
-               let ic = open_in_bin path in
-               let content = Util.read_channel_capped ic path in
-               close_in ic;
-               content
-             with Sys_error msg ->
-               trap_at Trap.Import_resolution_failed ~file:ln.file ~lineno:ln.lineno
-                 ~msg ()
-             | _ ->
-               trap_at Trap.Import_resolution_failed ~file:ln.file ~lineno:ln.lineno
-                 ~msg:(Printf.sprintf "cannot read include file '%s'" path) ()
-           in
            let handled =
              match name with
              | "LINE!" | "COLUMN!" ->
@@ -4912,7 +4949,7 @@ let rec emit_lines ctx ~depth lines =
                            | None -> ln.lineno)
                         else col
                       in
-                      emit_synth (Printf.sprintf "%s = add 0, %d" out_reg value);
+                      mb_emit_synth ctx ln (Printf.sprintf "%s = add 0, %d" out_reg value);
                       true
                   | _ ->
                       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
@@ -4925,12 +4962,12 @@ let rec emit_lines ctx ~depth lines =
                           (if name = "FILE!" then "SOURCE_FILE" else "MODULE_PATH")
                           ln.lineno (List.length ctx.consts_rev)
                       in
-                      emit_synth
+                      mb_emit_synth ctx ln
                         (Printf.sprintf "@const %s = utf8:\"%s\"" cname
-                           (escape_sa_string ln.file));
+                           (mb_escape_sa_string ln.file));
                       if name = "FILE!" then
-                        emit_synth (Printf.sprintf "%s = add 0, 0" out_reg);
-                      emit_synth (Printf.sprintf "%s = ^%s" out_reg cname);
+                        mb_emit_synth ctx ln (Printf.sprintf "%s = add 0, 0" out_reg);
+                      mb_emit_synth ctx ln (Printf.sprintf "%s = ^%s" out_reg cname);
                       true
                   | _ ->
                       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
@@ -4938,16 +4975,16 @@ let rec emit_lines ctx ~depth lines =
              | "ENV!" | "OPTION_ENV!" ->
                  (match args with
                   | [ out_reg; key_text ] ->
-                      let key = unquote_arg key_text in
+                      let key = mb_unquote_arg ln key_text in
                       (match Sys.getenv_opt key with
                        | None ->
                            if name = "ENV!" then
                              trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
                                ~msg:(Printf.sprintf "ENV! variable '%s' is not set" key) ()
                            else begin
-                             emit_synth
+                             mb_emit_synth ctx ln
                                (Printf.sprintf "store %s+Option_tag, Option_NONE as u64" out_reg);
-                             emit_synth
+                             mb_emit_synth ctx ln
                                (Printf.sprintf "store %s+Option_value, 0 as u64" out_reg);
                              true
                            end
@@ -4956,13 +4993,13 @@ let rec emit_lines ctx ~depth lines =
                              Printf.sprintf "__ENV_LIT_%d_%d" ln.lineno
                                (List.length ctx.consts_rev)
                            in
-                           emit_synth
+                           mb_emit_synth ctx ln
                              (Printf.sprintf "@const %s = hex:%s" cname
-                                (hex_escape_bytes value));
+                                (mb_hex_escape_bytes value));
                            if name = "ENV!" then begin
-                             emit_synth
+                             mb_emit_synth ctx ln
                                (Printf.sprintf "store %s+Slice_ptr, &%s as ptr" out_reg cname);
-                             emit_synth
+                             mb_emit_synth ctx ln
                                (Printf.sprintf "store %s+Slice_len, %d as u64" out_reg
                                   (String.length value))
                            end
@@ -4971,16 +5008,16 @@ let rec emit_lines ctx ~depth lines =
                                Printf.sprintf "__ENV_SLICE_%d_%d" ln.lineno
                                  (List.length ctx.consts_rev)
                              in
-                             emit_synth
+                             mb_emit_synth ctx ln
                                (Printf.sprintf "%s = stack_alloc Slice_SIZE" slice_reg);
-                             emit_synth
+                             mb_emit_synth ctx ln
                                (Printf.sprintf "store %s+Slice_ptr, &%s as ptr" slice_reg cname);
-                             emit_synth
+                             mb_emit_synth ctx ln
                                (Printf.sprintf "store %s+Slice_len, %d as u64" slice_reg
                                   (String.length value));
-                             emit_synth
+                             mb_emit_synth ctx ln
                                (Printf.sprintf "store %s+Option_tag, Option_SOME as u64" out_reg);
-                             emit_synth
+                             mb_emit_synth ctx ln
                                (Printf.sprintf "store %s+Option_value, %s as ptr" out_reg slice_reg)
                            end;
                            true)
@@ -4990,7 +5027,7 @@ let rec emit_lines ctx ~depth lines =
              | "INCLUDE!" ->
                  (match args with
                   | [ path_text ] ->
-                      let raw = unquote_arg path_text in
+                      let raw = mb_unquote_arg ln path_text in
                       let resolved =
                         if Util.starts_with raw "/" then raw
                         else Filename.concat (dirname ln.file) raw
@@ -5032,7 +5069,7 @@ let rec emit_lines ctx ~depth lines =
              | "INCLUDE_STR!" | "INCLUDE_BYTES!" ->
                  (match args with
                   | [ path_text ] ->
-                      let raw = unquote_arg path_text in
+                      let raw = mb_unquote_arg ln path_text in
                       let resolved =
                         if Util.starts_with raw "/" then raw
                         else Filename.concat (dirname ln.file) raw
@@ -5040,14 +5077,14 @@ let rec emit_lines ctx ~depth lines =
                       let content =
                         let rec try_ancestors dir depth =
                           let cand = Filename.concat dir raw in
-                          if Sys.file_exists cand then read_all_file cand
-                          else if depth <= 0 then read_all_file resolved
+                          if Sys.file_exists cand then mb_read_all_file ln cand
+                          else if depth <= 0 then mb_read_all_file ln resolved
                           else
                             let parent = dirname dir in
-                            if parent = dir then read_all_file resolved
+                            if parent = dir then mb_read_all_file ln resolved
                             else try_ancestors parent (depth - 1)
                         in
-                        if Sys.file_exists resolved then read_all_file resolved
+                        if Sys.file_exists resolved then mb_read_all_file ln resolved
                         else try_ancestors (dirname ln.file) 8
                       in
                       let cname =
@@ -5055,13 +5092,13 @@ let rec emit_lines ctx ~depth lines =
                           (List.length ctx.consts_rev)
                       in
                       if name = "INCLUDE_STR!" then
-                        emit_synth
+                        mb_emit_synth ctx ln
                           (Printf.sprintf "@const %s = utf8:\"%s\"" cname
-                             (escape_sa_string content))
+                             (mb_escape_sa_string content))
                       else
-                        emit_synth
+                        mb_emit_synth ctx ln
                           (Printf.sprintf "@const %s = hex:%s" cname
-                             (hex_escape_bytes content));
+                             (mb_hex_escape_bytes content));
                       true
                   | _ ->
                       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
