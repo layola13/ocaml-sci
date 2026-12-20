@@ -2762,3 +2762,27 @@ collect_uses_defined/intern_ensure
 test_wasm 76/76，缺口 0。契约项
 仍等裁决。详见
 RESULT-WASM-UNIT155.md。
+
+## unit156 自选热点
+
+定价（本机仍偏慢，墙钟约为
+unit146 两倍）：si classify 41.1
+（assign_call 21.0 最大单项）、963
+collect_macros 23.2、check_forbidden
+13.8、si_build whole 22.2、analyses
+18.6、returns_owning 9.1、expand
+8.7、peephole 8.0、rewrite_copies
+7.5、owning_scan 7.1。落地：
+intern_ensure 门控（无 inline 展开
+时跳过 rewrite_copies 每函数全量
+重走；si_build -2.3%/反序基线慢
+3.6% 方向一致；首版元组求值序
+bug 被 hash 探针抓住已修）；
+owning/escaped/fresh 四扫描闭包
+顶层化（累计 si_build -2.1%/反序
+基线慢 1.8% 方向一致）。探针
+18 例逐字同。examples186 705,535B
+哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项
+仍等裁决。详见
+RESULT-WASM-UNIT156.md。
