@@ -21751,6 +21751,67 @@ and call_builtin it name args =
        | Error code ->
            errno_set it code;
            VInt (-1L))
+  | "readlink" ->
+      (* readlink (inventory72): next libc-direct name in
+         muse's call-surface order after chdir; emit_c is
+         true glibc but the interpreter rejected it as an
+         unknown extern (loud safe-side mismatch).  glibc
+         shape, measured on the host glibc 2.39, in check
+         order: the kernel bufsiz is an int, so size is
+         truncated to int32 first and a non-positive result
+         (0, negative, 2^31, 2^32) fails -1/EINVAL (22)
+         before the path is even looked at, buf untouched;
+         a wrapped size like 2^32+1 is a cap of 1.  Then
+         the path resolves: a regular file or directory
+         fails -1/EINVAL (22), a missing path and the
+         empty string -1/ENOENT (2), over PATH_MAX
+         -1/ENAMETOOLONG (36), buf untouched on every
+         failure.  Success writes min(target length, cap)
+         bytes with NO terminating NUL (the byte past the
+         written span is untouched, interior pointers
+         included), returns the byte count, and leaves
+         errno untouched; a dangling link reads fine.
+         NULL/wild path or buf return -1/EFAULT (14) in
+         glibc (kernel-validated copy, measured); here
+         they follow the file_cstr/decode loud trap (null
+         string and null buf Runtime_error, wild block
+         Panic in block_bytes),
+         the same safe-side divergence as chdir/getcwd.
+         The buf is only decoded after the path resolves,
+         so a failing path never touches it, as glibc. *)
+      let size = to_int64 (need 2) in
+      let cap = Int64.to_int32 size in
+      if Int32.compare cap 0l <= 0 then begin
+        errno_set it 22;
+        VInt (-1L)
+      end
+      else
+        let path = file_cstr it "readlink" (need 0) in
+        (match
+           (try Ok (Unix.readlink path)
+            with
+            | Unix.Unix_error (e, _, _) ->
+                Error (unix_errno_code e)
+            | _ -> Error 5)
+         with
+         | Error code ->
+             errno_set it code;
+             VInt (-1L)
+         | Ok target ->
+             let n =
+               min (String.length target) (Int32.to_int cap)
+             in
+             (match decode_ptr it (need 1) with
+              | Some (b, off) ->
+                  let bytes = check_bounds it (b, off) n in
+                  clear_overlay_range it b off n;
+                  Bytes.blit_string target 0 bytes
+                    (Int64.to_int off) n;
+                  VInt (Int64.of_int n)
+              | None ->
+                  raise
+                    (Runtime_error
+                       "readlink expects a pointer")))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in

@@ -25432,6 +25432,216 @@ L_E:
     "root=3 tmp=2 up=2 dot=1 bad=1 file=1 empty=1 unchanged=1 restore=2 e=42,42,42,2,20,2\n";
   expect_run "interp chdir" chdir_src 0
     "root=3 tmp=2 up=2 dot=1 bad=1 file=1 empty=1 unchanged=1 restore=2 e=42,42,42,2,20,2\n";
+  (* readlink (inventory72): next libc-direct name in muse's
+     call-surface order; emit_c is true glibc but the
+     interpreter rejected it as an unknown extern.  The
+     link target string is environment-shaped, so the pin
+     is relational on /bin (a symlink on this host),
+     measured on host glibc 2.39: full read returns the
+     target length with errno (preset 42) untouched; an
+     exact-size read returns the same length and bytes
+     with the guard byte past the span untouched (no NUL
+     is written); a truncated read returns size, prefix
+     bytes equal, guard untouched; size 1 returns 1;
+     size 0 and a wrapped-negative size (2^32-1, kernel
+     int bufsiz) fail -1/EINVAL with buf untouched; a
+     wrapped size 2^32+1 is a cap of 1; a regular file
+     and a directory fail -1/EINVAL, a missing path and
+     the empty string -1/ENOENT; an interior buf works.
+     NULL/wild path or buf (-1/EFAULT in glibc, loud trap
+     here) are not pinned.  emit_c also self-declares
+     readlink in the preamble beside getcwd/chdir:
+     without it the call was implicit (measured), and the
+     env helper chunk's own declaration only appears with
+     an sa_env_* name. *)
+  let readlink_src = {|@extern readlink(path: ptr, buf: ptr, size: u64) -> i64
+@extern strncmp(a: ptr, b: ptr, n: u64) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"full=%ld exact=%ld trunc=%ld size1=%ld size0=%ld neg=%ld wrap=%ld file=%ld dir=%ld missing=%ld empty=%ld inner=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@const BIN = utf8:"/bin"
+@const PFILE = utf8:"/etc/passwd"
+@const TMPD = utf8:"/tmp"
+@const BAD = utf8:"/nonexistent-xyz-72"
+@const EMPTY = utf8:""
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    buf = stack_alloc 4096
+    buf2 = stack_alloc 4096
+    store ep+0, 42 as i32
+    n = call @readlink(&BIN, buf, 4096)
+    e1 = load ep+0 as i32
+    q1 = slt 0, n
+    b0 = load buf+0 as u8
+    q2 = eq b0, 0
+    q3 = eq q2, 0
+    full = add q1, q3
+    !q1
+    !q2
+    !q3
+    !b0
+    gp = ptr_add buf2, n
+    store gp+0, 88 as u8
+    store ep+0, 42 as i32
+    r2 = call @readlink(&BIN, buf2, n)
+    e2 = load ep+0 as i32
+    q4 = eq r2, n
+    gv = load gp+0 as u8
+    q5 = eq gv, 88
+    c2 = call @strncmp(buf2, buf, n)
+    q6 = eq c2, 0
+    exact = add q4, q5
+    exact = add exact, q6
+    !q4
+    !q5
+    !q6
+    !gv
+    !c2
+    !gp
+    n1 = sub n, 1
+    gp2 = ptr_add buf2, n1
+    store gp2+0, 89 as u8
+    r3 = call @readlink(&BIN, buf2, n1)
+    q7 = eq r3, n1
+    gv2 = load gp2+0 as u8
+    q8 = eq gv2, 89
+    c3 = call @strncmp(buf2, buf, n1)
+    q9 = eq c3, 0
+    trunc = add q7, q8
+    trunc = add trunc, q9
+    !q7
+    !q8
+    !q9
+    !gv2
+    !c3
+    !gp2
+    r4 = call @readlink(&BIN, buf2, 1)
+    q10 = eq r4, 1
+    d4 = load buf2+0 as u8
+    d0 = load buf+0 as u8
+    q11 = eq d4, d0
+    size1 = add q10, q11
+    !q10
+    !q11
+    !d4
+    !d0
+    store buf2+0, 90 as u8
+    store ep+0, 42 as i32
+    r5 = call @readlink(&BIN, buf2, 0)
+    e5 = load ep+0 as i32
+    q12 = eq r5, -1
+    d5 = load buf2+0 as u8
+    q13 = eq d5, 90
+    size0 = add q12, q13
+    !q12
+    !q13
+    !d5
+    store ep+0, 42 as i32
+    r6 = call @readlink(&BIN, buf2, 4294967295)
+    e6 = load ep+0 as i32
+    neg = eq r6, -1
+    store ep+0, 42 as i32
+    r7 = call @readlink(&BIN, buf2, 4294967297)
+    e7 = load ep+0 as i32
+    q14 = eq r7, 1
+    d7 = load buf2+0 as u8
+    d0b = load buf+0 as u8
+    q15 = eq d7, d0b
+    wrap = add q14, q15
+    !q14
+    !q15
+    !d7
+    !d0b
+    store buf2+0, 91 as u8
+    store ep+0, 42 as i32
+    r8 = call @readlink(&PFILE, buf2, 4096)
+    e8 = load ep+0 as i32
+    q16 = eq r8, -1
+    d8 = load buf2+0 as u8
+    q17 = eq d8, 91
+    file = add q16, q17
+    !q16
+    !q17
+    !d8
+    store ep+0, 42 as i32
+    r9 = call @readlink(&TMPD, buf2, 4096)
+    e9 = load ep+0 as i32
+    dir = eq r9, -1
+    store ep+0, 42 as i32
+    r10 = call @readlink(&BAD, buf2, 4096)
+    e10 = load ep+0 as i32
+    missing = eq r10, -1
+    store ep+0, 42 as i32
+    r11 = call @readlink(&EMPTY, buf2, 4096)
+    e11 = load ep+0 as i32
+    empty = eq r11, -1
+    buf3 = stack_alloc 4096
+    store buf3+0, 92 as u8
+    innerp = ptr_add buf3, 8
+    store ep+0, 42 as i32
+    r12 = call @readlink(&BIN, innerp, 4088)
+    e12 = load ep+0 as i32
+    q18 = eq r12, n
+    d12 = load buf3+0 as u8
+    q19 = eq d12, 92
+    c12 = call @strncmp(innerp, buf, n)
+    q20 = eq c12, 0
+    inner = add q18, q19
+    inner = add inner, q20
+    !q18
+    !q19
+    !q20
+    !d12
+    !c12
+    q = call @printf(&F, full, exact, trunc, size1, size0, neg, wrap, file, dir, missing, empty, inner, e1, e2, e5, e6, e7, e8, e9, e10, e11, e12)
+    !q
+    !full
+    !exact
+    !trunc
+    !size1
+    !size0
+    !neg
+    !wrap
+    !file
+    !dir
+    !missing
+    !empty
+    !inner
+    !e1
+    !e2
+    !e5
+    !e6
+    !e7
+    !e8
+    !e9
+    !e10
+    !e11
+    !e12
+    !r2
+    !r3
+    !r4
+    !r5
+    !r6
+    !r7
+    !r8
+    !r9
+    !r10
+    !r11
+    !r12
+    !innerp
+    !buf3
+    !n1
+    !n
+    !buf2
+    !buf
+    !ep
+    return 0
+|} in
+  run_case "readlink" (prelude ^ readlink_src) 0
+    "full=2 exact=3 trunc=3 size1=2 size0=2 neg=1 wrap=2 file=2 dir=1 missing=1 empty=1 inner=3 e=42,42,22,22,42,22,22,2,2,42\n";
+  expect_run "interp readlink" readlink_src 0
+    "full=2 exact=3 trunc=3 size1=2 size0=2 neg=1 wrap=2 file=2 dir=1 missing=1 empty=1 inner=3 e=42,42,22,22,42,22,22,2,2,42\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

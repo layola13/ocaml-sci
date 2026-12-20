@@ -2947,24 +2947,26 @@ let emit_c (m : module_) : string =
   emit "#include <process.h>";
   emit "#endif";
   (* fileno/fdopen/getline/getdelim/mkstemp/__errno_location,
-     getcwd (inventory70) and chdir (inventory71) are POSIX
-     names with no ISO C declaration: self-declare when the
-     program uses them (a compatible redeclaration where
-     libc already declares them; freopen is C89 and needs
-     none; windows has _errno/_getcwd/_chdir instead,
+     getcwd (inventory70), chdir (inventory71) and readlink
+     (inventory72) are POSIX names with no ISO C
+     declaration: self-declare when the program uses them
+     (a compatible redeclaration where libc already
+     declares them; freopen is C89 and needs none; windows
+     has _errno/_getcwd/_chdir and no readlink instead,
      registered).  Without the getcwd declaration the call
      is implicit, truncating the returned pointer to int
-     (measured segfault); chdir's implicit declaration is
-     measured too.  The env helper chunk's own identical
-     declarations only appear when an sa_env_* name is
-     declared. *)
+     (measured segfault); chdir's and readlink's implicit
+     declarations are measured too.  The env helper
+     chunk's own identical declarations only appear when
+     an sa_env_* name is declared. *)
   if
     List.exists
       (fun s ->
          s.fname = "fileno" || s.fname = "fdopen"
          || s.fname = "getline" || s.fname = "getdelim"
          || s.fname = "mkstemp" || s.fname = "__errno_location"
-         || s.fname = "getcwd" || s.fname = "chdir")
+         || s.fname = "getcwd" || s.fname = "chdir"
+         || s.fname = "readlink")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -2984,6 +2986,8 @@ let emit_c (m : module_) : string =
       emit "extern char *getcwd(char *, size_t);";
     if List.exists (fun s -> s.fname = "chdir") externs then
       emit "extern int chdir(const char *);";
+    if List.exists (fun s -> s.fname = "readlink") externs then
+      emit "extern long readlink(const char *, char *, size_t);";
     emit "#endif"
   end;
   let math_present =
