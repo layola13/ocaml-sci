@@ -1245,7 +1245,7 @@ let inst_reads_writes inst =
    | Atomic_rmw { dst; base; value; _ } -> w dst; r base; rv value
    | Borrow { dst; src; _ } -> w dst; r src
    | Move_inst x -> r x
-   | Release x -> r x
+   | Release { reg = x; _ } -> r x
    | Assign { dst; src; _ } -> w dst; rv src
    | Op { dst; a; b; c; _ } ->
        w dst; rv a; Option.iter rv b; Option.iter rv c
@@ -1951,7 +1951,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
     (match inst.body with
      | Call _ | Call_indirect _ | Alloc { stack = false; _ } ->
          scan_reload_hint ctx insts (!i + 1) hi
-     | Release r when is_alloc_root r ->
+     | Release { reg = r; _ } when is_alloc_root r ->
          scan_reload_hint ctx insts (!i + 1) hi
      | _ -> ());
     let fused =
