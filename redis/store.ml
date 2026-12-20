@@ -4893,6 +4893,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "CLUSTER"::_, _ -> Resp.Error "ERR wrong number of arguments for 'cluster' command"
  | ("READONLY"|"READWRITE")::_, [_] -> Resp.Error "ERR This instance has cluster support disabled"
  | (("READONLY"|"READWRITE") as cmd)::_, _ -> Resp.Error ("ERR wrong number of arguments for '" ^ String.lowercase_ascii cmd ^ "' command")
+ | "ASKING"::_, [_] -> Resp.Simple "OK"
+ | "ASKING"::_, _ -> Resp.Error "ERR wrong number of arguments for 'asking' command"
  | "BGSAVE"::_, [_] -> Resp.Simple "Background saving started"
  | "BGSAVE"::_, [_; opt] when String.uppercase_ascii opt = "SCHEDULE" -> Resp.Simple "Background saving scheduled"
  | "BGSAVE"::_, _ -> Resp.Error "ERR syntax error"
