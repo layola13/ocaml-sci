@@ -3870,18 +3870,29 @@ let use_counts it (insts : instruction list) =
 (* branch target segments of one instruction (unit 22 audit /
    structured regions); unknown labels resolve to [] here and
    error loudly at emission *)
-let branch_targets segment_of_label (inst : instruction) : int list =
-  let seg label =
-    match Hashtbl.find_opt segment_of_label label with
-    | Some i -> [ i ]
-    | None -> []
-  in
+(* unit 160: cons-accumulating form (was a fresh list + @ per
+   branch instruction under List.concat_map, plus a seg closure
+   per call).  Targets are pushed in reverse so List.rev of the
+   segment accumulator is exactly the old concat_map order,
+   duplicates included. *)
+let bt_cons segment_of_label label acc =
+  match Hashtbl.find_opt segment_of_label label with
+  | Some i -> i :: acc
+  | None -> acc
+
+let branch_targets_acc segment_of_label acc (inst : instruction) =
   match inst.body with
-  | Jmp label -> seg label
-  | Br { then_label; else_label; _ } -> seg then_label @ seg else_label
+  | Jmp label -> bt_cons segment_of_label label acc
+  | Br { then_label; else_label; _ } ->
+      bt_cons segment_of_label then_label
+        (bt_cons segment_of_label else_label acc)
   | Br_null { null_label; notnull_label; _ } ->
-      seg null_label @ seg notnull_label
-  | _ -> []
+      bt_cons segment_of_label null_label
+        (bt_cons segment_of_label notnull_label acc)
+  | _ -> acc
+
+let segment_targets segment_of_label seg =
+  List.rev (List.fold_left (branch_targets_acc segment_of_label) [] seg)
 
 (* unit 22 audit: classify loop headers of one function.
    A header h (target of a branch from segment >= h, extent
@@ -3895,7 +3906,7 @@ let audit_loops segment_of_label segments =
   let targets =
     Array.map
       (fun seg ->
-         List.concat_map (branch_targets segment_of_label) seg)
+         segment_targets segment_of_label seg)
       segments
   in
   let back_edges = ref 0 in
@@ -5506,19 +5517,59 @@ let peephole_once (n_params : int) (s : string) : string =
       done;
       !w
     in
-    (* unit 28 local compaction: classify each extra local *)
+    (* unit 28 local compaction: classify each extra local.
+       unit 160: this scan, the unit 34 innermost-construct
+       scan and the unit 37 const0-eligibility scan were three
+       full passes over the decoded arrays (two with a list
+       construct stack consed per block/loop/if); fused into
+       one pass with an array stack.  Per-instruction read
+       order is preserved exactly: innermost and const0
+       eligibility see the stack/seen state before instruction
+       k updates it. *)
     let n_extra = Array.length extra_tys in
     let gets = Array.make (n_params + n_extra) false in
     let sets = Array.make (n_params + n_extra) false in
     let tees = Array.make (n_params + n_extra) false in
+    let innermost = Array.make m 0 in
+    let const0_elig = Array.make m false in
+    let seen_ref = Array.make (n_params + n_extra) false in
+    let cstack = Array.make (m + 1) 0 in
+    let csp = ref 0 in
+    let loop_depth = ref 0 in
     for k = 0 to m - 1 do
+      let op = ops.(k) in
       let idx = operands.(k) in
       if idx < n_params + n_extra then
-        match ops.(k) with
-        | 0x20 -> gets.(idx) <- true
-        | 0x21 -> sets.(idx) <- true
-        | 0x22 -> tees.(idx) <- true
-        | _ -> ()
+        (match op with
+         | 0x20 -> gets.(idx) <- true
+         | 0x21 -> sets.(idx) <- true
+         | 0x22 -> tees.(idx) <- true
+         | _ -> ());
+      innermost.(k) <- (if !csp = 0 then 0 else cstack.(!csp - 1));
+      (if (op = 0x41 || op = 0x42) && idx = 0
+          && !loop_depth = 0 && k + 1 < m then
+         let op2 = ops.(k + 1) in
+         let tgt = operands.(k + 1) in
+         if (op2 = 0x21 || op2 = 0x22)
+            && tgt >= n_params && tgt < n_params + n_extra
+            && not seen_ref.(tgt)
+         then const0_elig.(k) <- true);
+      (match op with
+       | 0x20 | 0x21 | 0x22 ->
+           if idx >= 0 && idx < n_params + n_extra then
+             seen_ref.(idx) <- true
+       | _ -> ());
+      match op with
+      | 0x02 | 0x03 | 0x04 ->
+          cstack.(!csp) <- op;
+          incr csp;
+          if op = 0x03 then incr loop_depth
+      | 0x0b ->
+          if !csp > 0 then begin
+            decr csp;
+            if cstack.(!csp) = 0x03 then decr loop_depth
+          end
+      | _ -> ()
     done;
     (* remap.(idx) = new index, or -1 when the local drops out;
        params always keep their index *)
@@ -5595,53 +5646,6 @@ let peephole_once (n_params : int) (s : string) : string =
       end
       else raise Exit (* tee of a dropped local: cannot happen *)
     in
-    (* unit 34: innermost enclosing construct per instruction
-       (0 = function body), for br-0-to-end deletion *)
-    let innermost = Array.make m 0 in
-    let cstack = ref [] in
-    for k = 0 to m - 1 do
-      innermost.(k) <- (match !cstack with [] -> 0 | c :: _ -> c);
-      match ops.(k) with
-      | 0x02 | 0x03 | 0x04 -> cstack := ops.(k) :: !cstack
-      | 0x0b ->
-          (match !cstack with _ :: t -> cstack := t | [] -> ())
-      | _ -> ()
-    done;
-    (* unit 37: const 0; local.set/tee x eligibility (see
-       pre-94c comment): zero-init local, no prior reference,
-       not inside a loop *)
-    let const0_elig = Array.make m false in
-    let seen_ref = Array.make (n_params + n_extra) false in
-    let loop_depth = ref 0 in
-    let cstack2 = ref [] in
-    for k = 0 to m - 1 do
-      let op = ops.(k) in
-      (if (op = 0x41 || op = 0x42) && operands.(k) = 0
-          && !loop_depth = 0 && k + 1 < m then
-         let op2 = ops.(k + 1) in
-         let tgt = operands.(k + 1) in
-         if (op2 = 0x21 || op2 = 0x22)
-            && tgt >= n_params && tgt < n_params + n_extra
-            && not seen_ref.(tgt)
-         then const0_elig.(k) <- true);
-      (match op with
-       | 0x20 | 0x21 | 0x22 ->
-           let idx2 = operands.(k) in
-           if idx2 >= 0 && idx2 < n_params + n_extra then
-             seen_ref.(idx2) <- true
-       | _ -> ());
-      match op with
-      | 0x02 | 0x03 | 0x04 ->
-          cstack2 := op :: !cstack2;
-          if op = 0x03 then incr loop_depth
-      | 0x0b ->
-          (match !cstack2 with
-           | c :: t ->
-               cstack2 := t;
-               if c = 0x03 then decr loop_depth
-           | [] -> ())
-      | _ -> ()
-    done;
     (* unit 34: const;const;binop/cmp folding (no div/rem: trap
        semantics; shifts mask like the hardware) *)
     let const_fold k =
@@ -5988,43 +5992,35 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
      the events in the original order, so the marking sequence
      (in-pass visibility, unit 93c early exit, 4-pass cap) is
      identical. *)
-  let fb_has_seed =
-    List.exists
-      (fun inst ->
-         match inst.body with
-         | Call { dst = Some _; func; _ } ->
-             (match Hashtbl.find_opt lay.sig_of func with
-              | Some cs -> cs.return_fallible
-              | None -> false)
-         | Call_indirect { dst = Some _; carried_sig = Some nm; _ } ->
-             (match Hashtbl.find_opt lay.sig_of nm with
-              | Some cs -> cs.return_fallible
-              | None -> false)
-         | _ -> false)
-      insts
-  in
-  if fb_has_seed then begin
-    let fb_events = ref [] in
-    List.iter
-      (fun inst ->
-         match inst.body with
-         | Call { dst = Some r; func; _ } ->
-             (match Hashtbl.find_opt lay.sig_of func with
-              | Some cs when cs.return_fallible ->
-                  fb_events := (r, None) :: !fb_events
-              | _ -> ())
-         | Call_indirect { dst = Some r; carried_sig = Some nm; _ } ->
-             (match Hashtbl.find_opt lay.sig_of nm with
-              | Some cs when cs.return_fallible ->
-                  fb_events := (r, None) :: !fb_events
-              | _ -> ())
-         | Assign { dst; src = Reg r } ->
-             fb_events := (dst, Some r) :: !fb_events
-         | Borrow { dst; src; _ } | Raw_cast { dst; src }
-         | Assume_safe { dst; src } | Assume_borrow { dst; src; _ } ->
-             fb_events := (dst, Some src) :: !fb_events
-         | _ -> ())
-      insts;
+  (* unit 160: seed test fused into the event pass (was a full
+     List.exists scan first, re-doing every sig_of lookup);
+     events buffer unconditionally and are dropped when no
+     seed turned up, so the replay below is unchanged *)
+  let fb_has_seed = ref false in
+  let fb_events = ref [] in
+  List.iter
+    (fun inst ->
+       match inst.body with
+       | Call { dst = Some r; func; _ } ->
+           (match Hashtbl.find_opt lay.sig_of func with
+            | Some cs when cs.return_fallible ->
+                fb_has_seed := true;
+                fb_events := (r, None) :: !fb_events
+            | _ -> ())
+       | Call_indirect { dst = Some r; carried_sig = Some nm; _ } ->
+           (match Hashtbl.find_opt lay.sig_of nm with
+            | Some cs when cs.return_fallible ->
+                fb_has_seed := true;
+                fb_events := (r, None) :: !fb_events
+            | _ -> ())
+       | Assign { dst; src = Reg r } ->
+           fb_events := (dst, Some r) :: !fb_events
+       | Borrow { dst; src; _ } | Raw_cast { dst; src }
+       | Assume_safe { dst; src } | Assume_borrow { dst; src; _ } ->
+           fb_events := (dst, Some src) :: !fb_events
+       | _ -> ())
+    insts;
+  if !fb_has_seed then begin
     let events =
       Array.of_list
         (List.rev_map
@@ -6227,7 +6223,7 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
      everything else stays a single-segment dispatch unit *)
   let targets =
     Array.map
-      (fun seg -> List.concat_map (branch_targets segment_of_label) seg)
+      (fun seg -> segment_targets segment_of_label seg)
       segments
   in
   (* unit 158: branch-target index shared by unit formation,
