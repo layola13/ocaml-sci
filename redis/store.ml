@@ -5641,6 +5641,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
          Resp.Bulk (Some "entries-read");
          (match entries_read with Some er -> Resp.Int er | None -> Resp.Bulk None);
          Resp.Bulk (Some "lag"); lag])) gs))
+ | "XINFO"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["XINFO <subcommand> [<arg> ...]. Subcommands are:";"CONSUMERS <key> <groupname>\n    Return the list of consumers for a consumer group.";"GROUPS <key>\n    Return the list of consumer groups for a stream.";"HELP\n    Return this help.";"STREAM <key> [FULL [COUNT <count>]]\n    Return information about a stream."]))
+ | "XINFO"::"HELP"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments for 'help'. Try XINFO HELP."
  | "XINFO"::_, _ -> Resp.Array (Some [])
  | "XGROUP"::"CREATE"::_, _::_::k::g::id::rest ->
    (* XGROUP CREATE key group id|$ [MKSTREAM] [ENTRIESREAD entries_read] *)
