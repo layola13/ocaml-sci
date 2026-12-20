@@ -24374,6 +24374,97 @@ L_E:
   expect_run "interp strchr" strchr_src 0
     "first=0 mid=2 miss=1 nul=6 e=42\n\
      emiss=1 enul=0 trunc=1 neg=0\n";
+  (* strncmp (inventory65): next libc-direct name in muse's
+     call-surface order; emit_c is true glibc but the
+     interpreter rejected it as an unknown extern.  glibc
+     shape pinned both ends with exact unsigned-char
+     differences (measured on host glibc 2.39): full equal,
+     prefix shorter than n (-100), n truncating before/after
+     the differing byte, first-byte difference signs, n=0
+     returning 0 without dereferencing (NULL/NULL and
+     NULL/string included), empty vs empty/non-empty, high
+     bytes comparing unsigned (0x80-'a'=31, 0xff-0x01=254),
+     a no-NUL @const block against a NUL-carrying one (slack
+     virtual terminator: equal, and 0-'d' against "abcd"),
+     embedded NUL stopping the compare, errno untouched. *)
+  let strncmp_src = {|@extern strncmp(a: ptr, b: ptr, n: u64) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const ABC = utf8:"abc"
+@const ABCD = utf8:"abcd"
+@const ABCE = utf8:"abce"
+@const ABD = utf8:"abd"
+@const XYZ = utf8:"xyz"
+@const E = utf8:""
+@const A = utf8:"a"
+@const HI = utf8:"\x80"
+@const FF = utf8:"\xff"
+@const ONE = utf8:"\x01"
+@const ANZ = utf8:"a\x00z"
+@const ANY = utf8:"a\x00y"
+@const ABCNZ = utf8:"abc\x00z"
+@const F1 = utf8:"eq=%d pref=%d teq=%d tne=%d neg=%d pos=%d e=%d\n"
+@const F2 = utf8:"n0=%d nn0=%d nx0=%d ee=%d en=%d ne=%d hi=%d hi2=%d ff=%d\n"
+@const F3 = utf8:"nonul_vs_nul=%d nonul_vs_d=%d embnul=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    store ep+0, 42 as i32
+    r1 = call @strncmp(&ABC, &ABC, 10)
+    r2 = call @strncmp(&ABC, &ABCD, 10)
+    r3 = call @strncmp(&ABCD, &ABCE, 3)
+    r4 = call @strncmp(&ABCD, &ABCE, 4)
+    r5 = call @strncmp(&ABC, &ABD, 3)
+    r6 = call @strncmp(&ABD, &ABC, 3)
+    e = load ep+0 as i32
+    q = call @printf(&F1, r1, r2, r3, r4, r5, r6, e)
+    !q
+    !r1
+    !r2
+    !r3
+    !r4
+    !r5
+    !r6
+    !e
+    s1 = call @strncmp(&ABC, &XYZ, 0)
+    s2 = call @strncmp(0, 0, 0)
+    s3 = call @strncmp(0, &XYZ, 0)
+    s4 = call @strncmp(&E, &E, 5)
+    s5 = call @strncmp(&E, &A, 5)
+    s6 = call @strncmp(&A, &E, 5)
+    s7 = call @strncmp(&HI, &A, 1)
+    s8 = call @strncmp(&A, &HI, 1)
+    s9 = call @strncmp(&FF, &ONE, 1)
+    q = call @printf(&F2, s1, s2, s3, s4, s5, s6, s7, s8, s9)
+    !q
+    !s1
+    !s2
+    !s3
+    !s4
+    !s5
+    !s6
+    !s7
+    !s8
+    !s9
+    t1 = call @strncmp(&ABC, &ABCNZ, 10)
+    t2 = call @strncmp(&ABC, &ABCD, 10)
+    t3 = call @strncmp(&ANZ, &ANY, 3)
+    q = call @printf(&F3, t1, t2, t3)
+    !q
+    !t1
+    !t2
+    !t3
+    !ep
+    return 0
+|} in
+  run_case "strncmp" (prelude ^ strncmp_src) 0
+    "eq=0 pref=-100 teq=0 tne=-1 neg=-1 pos=1 e=42\n\
+     n0=0 nn0=0 nx0=0 ee=0 en=-97 ne=97 hi=31 hi2=-31 ff=254\n\
+     nonul_vs_nul=0 nonul_vs_d=-100 embnul=0\n";
+  expect_run "interp strncmp" strncmp_src 0
+    "eq=0 pref=-100 teq=0 tne=-1 neg=-1 pos=1 e=42\n\
+     n0=0 nn0=0 nx0=0 ee=0 en=-97 ne=97 hi=31 hi2=-31 ff=254\n\
+     nonul_vs_nul=0 nonul_vs_d=-100 embnul=0\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

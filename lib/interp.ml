@@ -20979,6 +20979,67 @@ and call_builtin it name args =
              VPtr (b, Int64.of_int (max start (Bytes.length bytes)))
            else null_ptr
        | _ -> raise (Runtime_error "strchr expects a pointer"))
+  | "strncmp" ->
+      (* strncmp (inventory65): next libc-direct name in muse's
+         call-surface order after strchr; emit_c is true glibc
+         but the interpreter rejected it as an unknown extern
+         (loud safe-side mismatch).  glibc shape, measured on
+         the host glibc 2.39: at most n bytes compared, stop
+         after a NUL byte (equal NULs end equal), bytes compare
+         as unsigned char and the result is their exact
+         difference (0x80-'a'=31, 0xff-0x01=254, prefix
+         "abc"/"abcd"=-100), n=0 returns 0 without
+         dereferencing either side (NULL/NULL included),
+         errno untouched.  n is size_t, so its raw bits
+         compare unsigned (a negative i64 is a huge bound and
+         the NUL/slack stop still ends the loop).  Illegal
+         pointers with n>0 follow strlen/strchr's loud trap
+         (block_bytes Panic 105 for null/invalid, Runtime_error
+         for non-pointers, Panic 105 for a negative offset).
+         A block with no NUL before its end follows the slack
+         model (bytes past a live block read as zero, as in
+         strchr's virtual terminator; @const blocks carry no
+         trailing NUL), so "abc" vs "abc\000z" compares equal
+         and "abc" vs "abcd" differs by 0-'d'. *)
+      let av = need 0 in
+      let bv = need 1 in
+      let nv = to_int64 (need 2) in
+      if nv = 0L then VInt 0L
+      else
+        (match (av, bv) with
+         | VPtr (ab, aoff), VPtr (bb, boff) ->
+             let abytes = block_bytes it (ab, aoff) in
+             let bbytes = block_bytes it (bb, boff) in
+             if Int64.compare aoff 0L < 0 || Int64.compare boff 0L < 0
+             then
+               raise
+                 (Panic_exn (105, "null or invalid pointer dereference"));
+             let byte_at bytes idx =
+               if Int64.compare idx 0L < 0 then
+                 raise
+                   (Panic_exn (105, "null or invalid pointer dereference"))
+               else if
+                 Int64.compare idx (Int64.of_int (Bytes.length bytes)) < 0
+               then Char.code (Bytes.get bytes (Int64.to_int idx))
+               else 0
+             in
+             let r = ref 0 in
+             let i = ref 0L in
+             let done_ = ref false in
+             while
+               (not !done_) && Int64.unsigned_compare !i nv < 0
+             do
+               let x = byte_at abytes (Int64.add aoff !i) in
+               let y = byte_at bbytes (Int64.add boff !i) in
+               if x <> y then begin
+                 r := x - y;
+                 done_ := true
+               end
+               else if x = 0 then done_ := true
+               else i := Int64.add !i 1L
+             done;
+             VInt (Int64.of_int !r)
+         | _ -> raise (Runtime_error "strncmp expects pointers"))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in
