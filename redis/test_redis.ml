@@ -3512,4 +3512,9 @@ check "debug-get-unknown" ((ignore(Store.exec ["SET";"dg1";"hello"]);
   && (match Store.exec ["DEBUG";"get"] with Resp.Error _ -> true | _ -> false)
   && Store.exec ["GET";"dg1"] = Resp.Bulk (Some "hello")
   && (match Store.exec ["DEBUG";"HELP"] with Resp.Array (Some xs) -> List.length xs=31 && not (List.exists (function Resp.Bulk (Some t) -> String.length t>=4 && String.sub t 0 4="GET\n" | _ -> false) xs) | _ -> false)));
+check "debug-list-unknown" ((ignore(Store.exec ["DEL";"dl1"]);ignore(Store.exec ["RPUSH";"dl1";"a";"b"]);
+  (match Store.exec ["DEBUG";"LIST";"dl1"] with Resp.Error e -> e="ERR unknown subcommand or wrong number of arguments" | _ -> false)
+  && (match Store.exec ["DEBUG";"list"] with Resp.Error _ -> true | _ -> false)
+  && Store.exec ["LRANGE";"dl1";"0";"-1"] = Resp.Array (Some [Resp.Bulk (Some "a");Resp.Bulk (Some "b")])
+  && (match Store.exec ["DEBUG";"HELP"] with Resp.Array (Some xs) -> List.length xs=31 && not (List.exists (function Resp.Bulk (Some t) -> String.length t>=5 && String.sub t 0 5="LIST\n" | _ -> false) xs) | _ -> false)));
 print_endline "redis tests OK"
