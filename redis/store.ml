@@ -4946,7 +4946,21 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
  | "MODULE"::"LIST"::_, [_;_] -> Resp.Array (Some [])
- | "MODULE"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["MODULE <subcommand> [<arg> ...]. Subcommands are:";"LIST\n    Return a list of loaded modules.";"LOAD <path> [<arg> ...]\n    Load a module.";"UNLOAD <name>\n    Unload a module.";"HELP\n    Print this help."]))
+ | "MODULE"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["MODULE <subcommand> [<arg> ...]. Subcommands are:";"LIST\n    Return a list of loaded modules.";"LOAD <path> [<arg> ...]\n    Load a module.";"LOADEX <path> [CONFIG <name> <value> ...] [ARGS <arg> ...]\n    Load a module with configuration and arguments.";"UNLOAD <name>\n    Unload a module.";"HELP\n    Print this help."]))
+ | "MODULE"::"LOADEX"::_, _::_::_path::rest ->
+   let load_err = Resp.Error "ERR Error loading the extension. Please check the server logs." in
+   let rec parse_config pairs = function
+     | [] -> if pairs > 0 then load_err else Resp.Error "ERR syntax error"
+     | opt :: args when String.uppercase_ascii opt = "ARGS" ->
+       if pairs > 0 && args <> [] then load_err else Resp.Error "ERR syntax error"
+     | _name :: _value :: tl -> parse_config (pairs + 1) tl
+     | _ -> Resp.Error "ERR syntax error" in
+   (match rest with
+    | [] -> load_err
+    | opt :: args when String.uppercase_ascii opt = "CONFIG" -> parse_config 0 args
+    | opt :: args when String.uppercase_ascii opt = "ARGS" ->
+      if args <> [] then load_err else Resp.Error "ERR syntax error"
+    | _ -> Resp.Error "ERR syntax error")
  | "MODULE"::"LOAD"::_, _::_::_::_ -> Resp.Error "ERR Error loading the extension. Please check the server logs."
  | "MODULE"::"UNLOAD"::_, [_;_;_] -> Resp.Error "ERR no such module with that name"
  | "MODULE"::_, [_] -> Resp.Error "ERR wrong number of arguments for 'module' command"
