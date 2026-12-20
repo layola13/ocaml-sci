@@ -585,7 +585,31 @@ type my_result = {
    uncorrelated one still caches at first actual
    evaluation.  A view that grows past the 32-row
    materialization bound mid-statement errors 1
-   (the documented view bound).
+   (the documented view bound).  Unit 143: a plain
+   UPDATE SET scalar joins the same timing (kind 3):
+   correlated ones re-evaluate per candidate row
+   before that row's BEFORE UPDATE trigger (seeing
+   earlier rows' BEFORE/AFTER and FOREIGN KEY
+   cascade effects, not the current row's BEFORE or
+   AFTER effects; the RETURNING item of the same row
+   does see its BEFORE effects), uncorrelated ones
+   cache at first actual SET evaluation, and a view /
+   catalog / attach-borrowed inner table refreshes
+   exactly as a plain one reads live rows; the item
+   and aggregate argument may reference the target
+   row as in RETURNING.  UPDATE/DELETE WHERE
+   subqueries keep the candidate-scan snapshot
+   (measured: the WHERE judges every row before any
+   row change or trigger), and IN/EXISTS have no
+   SET-expression form.  The UPSERT DO UPDATE SET
+   (and WHERE) likewise evaluate before the
+   candidate's BEFORE UPDATE trigger, after its
+   BEFORE INSERT: the BEFORE UPDATE fires inside
+   the real apply once the SET values are computed,
+   and a body that modifies the old row leaves its
+   non-SET columns standing while a body that
+   deletes it skips the update, RETURNING and AFTER
+   UPDATE, as a plain UPDATE.
    Unit 84 adds INSERT OR IGNORE / OR
    REPLACE (and the REPLACE verb, = OR REPLACE; OR
    ABORT is plain INSERT, OR FAIL / OR ROLLBACK are
@@ -7739,7 +7763,8 @@ let sq_coll_resolver
 
 (* Unit 141 RETURNING / UPSERT scalar subqueries.
    sq141_ctx is installed only while a RETURNING item
-   (kind 1) or an UPSERT SET / WHERE (kind 2) is being
+   (kind 1), an UPSERT SET / WHERE (kind 2) or, unit
+   143, a plain UPDATE SET (kind 3, branch 0) is being
    evaluated: the target table, the cache branch
    (0 RETURNING append / UPDATE / DELETE, 1 RETURNING
    DO UPDATE, 2 UPSERT SET, 3 UPSERT WHERE) and, for
@@ -7773,6 +7798,17 @@ let sq141_pending
     : (sqlite_db * (int, sqlite_cell) Hashtbl.t
        * sqlite_table * sqlite_returning
        * (sqlite_cell list * int) list) list ref = ref []
+
+(* Unit 143: true only while the real (post-BEFORE
+   INSERT) execution of an INSERT candidate runs, so
+   sq_upsert_apply fires the candidate's BEFORE
+   UPDATE trigger itself, after its WHERE / SET
+   subqueries evaluate; the trial execution that
+   judges the BEFORE INSERT events and a triggerless
+   direct apply leave it false.  The batch layer
+   saves/restores it around both executions, so a
+   nested body candidate manages its own. *)
+let sq143_bu_live = ref false
 let sq_with_141 ctx f =
   let old = !sq141_ctx in
   sq141_ctx := Some ctx;
@@ -9911,13 +9947,17 @@ let rec sq_parsed_scalars = function
       (a1 @ a2, b1 @ b2)
   | Sq_ctas (_, _, _, inner) -> sq_parsed_scalars inner
   | Sq_update (tname, sets, where, returning) ->
-      (List.map (fun sc -> (sc, `Normal (Some [ tname ])))
+      (* unit 143: SET scalars reference the target
+         row as RETURNING scalars do; WHERE scalars
+         keep the unit-94 normal context *)
+      (List.map (fun sc -> (sc, `Returning tname))
          (List.concat_map
             (fun (_, e) ->
                match e with
                | Some e -> sq_expr_scalars e
-               | None -> []) sets
-          @ sq_where_scalars where)
+               | None -> []) sets)
+       @ List.map (fun sc -> (sc, `Normal (Some [ tname ])))
+           (sq_where_scalars where)
        @ List.map (fun sc -> (sc, `Returning tname))
            (sq_returning_scalars returning), [])
   | Sq_delete (tname, where, returning) ->
@@ -10225,13 +10265,13 @@ let rec sq_materialize db binds = function
         (all, sq_materialize db binds lb,
          sq_materialize db binds rb, order, limit, offset)
   | Sq_update (tname, sets, where, returning) ->
+      (* unit 143: SET scalars evaluate per candidate
+         row under the kind-3 context (uncorrelated
+         ones cached at first actual evaluation), as
+         RETURNING / UPSERT scalars; the WHERE keeps
+         the candidate-scan snapshot *)
       Sq_update
-        (tname,
-         List.map
-           (fun (c, e) ->
-              (c, Option.map
-                    (sq_expr_materialize db binds) e))
-           sets,
+        (tname, sets,
          sq_where_materialize db binds where,
          sq_returning_materialize db binds returning)
   | Sq_delete (tname, where, returning) ->
@@ -10997,38 +11037,147 @@ let sq_upsert_apply db binds t up new_rows =
                                            col))))
                            assigns))
              in
-             let new_old =
-               List.fold_left
-                 (fun row (col, v) ->
-                    sq_row_set row
-                      (Option.get (sq_col_index t col)) v)
-                 old vals
+             let apply_vals base =
+               let row =
+                 List.fold_left
+                   (fun row (col, v) ->
+                      sq_row_set row
+                        (Option.get (sq_col_index t col))
+                        v)
+                   base vals
+               in
+               let row =
+                 match t.sq_rowid with
+                 | None -> row
+                 | Some i ->
+                     sq_row_set row i
+                       (sq_rowid_cell (List.nth row i))
+               in
+               sq_gen_row t row
              in
-             let new_old =
-               match t.sq_rowid with
-               | None -> new_old
-               | Some i ->
-                   sq_row_set new_old i
-                     (sq_rowid_cell (List.nth new_old i))
+             let tentative = apply_vals old in
+             (* unit 143: in the real execution the
+                BEFORE UPDATE trigger fires here, after
+                the WHERE / SET evaluation and before
+                the updated-row constraints, as SQLite;
+                the working rows sync to the live table
+                first so a body sees the evolving state,
+                then the old row relocates in whatever
+                the body left (a body-modified non-SET
+                column survives, a deleted old row skips
+                the update / RETURNING / AFTER UPDATE,
+                as a plain UPDATE).  The trial execution
+                records the event only; the batch layer
+                fires BEFORE INSERT from the trial and
+                this firing is the real one *)
+             let located =
+               if !sq143_bu_live
+                  && List.exists
+                       (fun tr ->
+                          sq_upper tr.sq_tr_table
+                          = sq_upper t.sq_name
+                          && tr.sq_tr_timing = 0
+                          && tr.sq_tr_event = 1)
+                       db.sq_triggers
+               then begin
+                 t.sq_rows <- !cur;
+                 !sq_c138_fire_hook db t.sq_name 0 1
+                   (Some old) (Some tentative);
+                 let rows =
+                   match sq_table_of db t.sq_name with
+                   | Some t' -> t'.sq_rows
+                   | None -> []
+                 in
+                 cur := rows;
+                 let set_idx =
+                   List.map
+                     (fun (col, _) ->
+                        Option.get (sq_col_index t col))
+                     assigns
+                 in
+                 let indexed =
+                   List.mapi (fun i r -> (i, r)) rows
+                 in
+                 match t.sq_rowid with
+                 | Some ri ->
+                     List.find_opt
+                       (fun (_, row) ->
+                          sq_c138_cell_eq
+                            (List.nth row ri)
+                            (List.nth old ri))
+                       indexed
+                 | None ->
+                     (match
+                        List.find_opt
+                          (fun (_, row) ->
+                             sq_c138_row_eq row old)
+                          indexed
+                      with
+                      | Some _ as hit -> hit
+                      | None ->
+                          let eq_outside row =
+                            List.length row
+                            = List.length old
+                            && List.for_all2
+                                 (fun (j, a) b ->
+                                    List.mem j set_idx
+                                    || sq_c138_cell_eq a b)
+                                 (List.mapi
+                                    (fun j a -> (j, a))
+                                    old)
+                                 row
+                          in
+                          (match
+                             List.find_opt
+                               (fun (_, row) ->
+                                  eq_outside row)
+                               indexed
+                           with
+                           | Some _ as hit -> hit
+                           | None ->
+                               (match
+                                  List.nth_opt indexed idx
+                                with
+                                | Some (i, row)
+                                  when List.length row
+                                       = List.length old
+                                       && List.exists2
+                                            sq_c138_cell_eq
+                                            row old ->
+                                    Some (i, row)
+                                | _ -> None)))
+               end else Some (idx, old)
              in
-             let new_old = sq_gen_row t new_old in
-             if notnull_bad new_old then raise (Sq_error 1);
-             sq_check_row t new_old;
-             List.iteri
-               (fun j row ->
-                  if j <> idx
-                     && sq_row_conflicts sets new_old row
-                  then raise (Sq_error 1))
-               !cur;
-             (* unit 137: the DO UPDATE fires BEFORE/AFTER
-                UPDATE even when nothing changes *)
-             ignore
-               (sq_c137_record 1 (Some old) (Some new_old) 3);
-             cur :=
-               List.mapi
-                 (fun j row -> if j = idx then new_old else row)
-                 !cur;
-             ret := (new_old, 1) :: !ret
+             (match located with
+              | None -> ()
+              | Some (idx, base) ->
+                  let new_old = apply_vals base in
+                  if notnull_bad new_old then
+                    raise (Sq_error 1);
+                  sq_check_row t new_old;
+                  List.iteri
+                    (fun j row ->
+                       if j <> idx
+                          && sq_row_conflicts sets new_old
+                               row
+                       then raise (Sq_error 1))
+                    !cur;
+                  (* unit 137: the DO UPDATE fires
+                     BEFORE/AFTER UPDATE even when
+                     nothing changes; unit 143: the
+                     BEFORE half fired above in the real
+                     execution, so the recorded entry
+                     carries the AFTER half (the trial
+                     entry is discarded) *)
+                  ignore
+                    (sq_c137_record 1 (Some old)
+                       (Some new_old) 2);
+                  cur :=
+                    List.mapi
+                      (fun j row ->
+                         if j = idx then new_old else row)
+                      !cur;
+                  ret := (new_old, 1) :: !ret)
            end
        | None, _ ->
            if List.exists (sq_row_conflicts sets cand) !cur
@@ -14669,29 +14818,41 @@ let sq_execute_raw db binds = function
              with
              | None -> ()
              | Some (idx, old_row) ->
+                 (* unit 143: SET scalars evaluate here,
+                    per candidate and before its BEFORE
+                    UPDATE trigger, under the kind-3
+                    context (live plain inner rows, view /
+                    catalog / borrowed refresh, uncorrelated
+                    cache at first actual evaluation) *)
                  let vals =
-                   sq_with_resolver
-                     (sq_resolver_table t) (fun () ->
-                       List.map
-                         (fun (col, e) ->
-                            (Option.get
-                               (sq_col_index t col),
-                             match e with
-                             | Some e ->
-                                 sq_expr_eval (Some db)
-                                   binds
-                                   (fun (_, c) ->
-                                      List.nth old_row
+                   sq_with_141
+                     { sq141_kind = 3;
+                       sq141_target = t;
+                       sq141_branch = 0;
+                       sq141_work = None }
+                     (fun () ->
+                        sq_with_resolver
+                          (sq_resolver_table t) (fun () ->
+                            List.map
+                              (fun (col, e) ->
+                                 (Option.get
+                                    (sq_col_index t col),
+                                  match e with
+                                  | Some e ->
+                                      sq_expr_eval
+                                        (Some db) binds
+                                        (fun (_, c) ->
+                                           List.nth old_row
+                                             (Option.get
+                                                (sq_col_index
+                                                   t c)))
+                                        e
+                                  | None ->
+                                      sq_default_cell t
                                         (Option.get
-                                           (sq_col_index
-                                              t c)))
-                                   e
-                             | None ->
-                                 sq_default_cell t
-                                   (Option.get
-                                      (sq_col_index t
-                                         col))))
-                         sets)
+                                           (sq_col_index t
+                                              col))))
+                              sets))
                  in
                  let tentative =
                    List.fold_left
@@ -17797,14 +17958,21 @@ and sq_execute db binds stmt =
          let cache0 = !sq141_cache in
          let sub_cache0 = !sq141_sub_cache in
          let trial_error = ref None in
+         (* unit 143: the trial never fires BEFORE
+            UPDATE; the re-execution below does, inside
+            the apply after WHERE / SET evaluation *)
+         let bu_saved = !sq143_bu_live in
+         sq143_bu_live := false;
          let result =
            try sq_execute_core db binds stmt
            with e ->
              sq_fk_trial_skip := false;
+             sq143_bu_live := bu_saved;
              trial_error := Some e;
              None
          in
          sq_fk_trial_skip := false;
+         sq143_bu_live := bu_saved;
          let rec1 = !(sq_c137_rec.(stmt_depth)) in
          let new_rows = rows_of db.sq_tables in
          let preview_evs () =
@@ -17865,6 +18033,19 @@ and sq_execute db binds stmt =
               else if !trial_error <> None then
                 preview_evs ()
               else events 0 old_rows new_rows)
+         in
+         (* unit 143: an UPSERT candidate's BEFORE
+            UPDATE is not fired from the trial events;
+            it fires in the re-execution, after the
+            WHERE / SET subqueries evaluate (a BEFORE
+            INSERT body may also change the outcome so
+            no update happens at all) *)
+         let before_evs =
+           if is_upsert_update then
+             List.filter
+               (fun (event, _, _) -> event = 0)
+               before_evs
+           else before_evs
          in
          let after_evs =
            if !trial_error <> None then []
@@ -17971,7 +18152,17 @@ and sq_execute db binds stmt =
            let old_rows2 = rows_of db.sq_tables in
            sq141_cache := cache0;
            sq141_sub_cache := sub_cache0;
-           let result = sq_execute_core db binds stmt in
+           (* unit 143: the real execution fires BEFORE
+              UPDATE inside the apply *)
+           let bu_saved = !sq143_bu_live in
+           sq143_bu_live := true;
+           let result =
+             try sq_execute_core db binds stmt
+             with e ->
+               sq143_bu_live := bu_saved;
+               raise e
+           in
+           sq143_bu_live := bu_saved;
            let rec2 = !(sq_c137_rec.(stmt_depth)) in
            let new_rows2 = rows_of db.sq_tables in
            let after_evs =

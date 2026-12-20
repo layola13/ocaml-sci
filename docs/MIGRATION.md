@@ -5378,6 +5378,93 @@ OF、RAISE、UPDATE OR、OR FAIL/ROLLBACK、
 pg/mysql 真服务器差分，或 UPDATE SET 相关
 标量 plain/视图两侧一致性收口。
 
+## sqlite UPDATE SET 标量一致性与 UPSERT SET 时机（单元 143，interp 与 ASM 同语义）
+
+单元 142 明记的两项剩余偏离收口。口径依据
+python3 sqlite3 3.45.1 实测：plain UPDATE
+SET 相关标量逐候选行对演进中状态重求值，
+见先前行 BEFORE/AFTER 触发器效果与 FK
+级联、不见本行 BEFORE/AFTER（AFTER 改内层
+表时相关 10/101/102；BEFORE 改内层表时
+SET 同为 10/101/102 而同句 RETURNING 相关
+标量见本行 BEFORE 为 101/102/103；FK
+UPDATE 级联下相关 sum(pid) 为 6/16/26）；
+无相关标量在首次实际 SET 求值时求值并
+整句缓存（自表 max 全行 30、CASE 未取分支
+不预热 0/101/101、WHERE 跳过行不预热）；
+视图内层表与 plain 表完全同口径。SET 标量
+项可引用目标行（t.col、无限定外层独有列、
+聚合参数外层引用 sum(w+t.id) 为
+603/606/609），内层表即目标表时无限定列
+属内层。UPDATE/DELETE WHERE 子查询仍
+候选扫描快照（相关标量/IN/EXISTS 不见
+触发器交错效果，实测全行命中），本单元
+不动；SET 表达式位置无 IN/EXISTS 子查询
+形（本引擎仅 WHERE 条件位置有，CASE 内
+EXISTS/IN 子查询回 1，诚实有界）。UPSERT
+顺序实测为 BEFORE INSERT → WHERE/SET
+求值 → BEFORE UPDATE → 落行/FK →
+RETURNING → AFTER UPDATE：SET 相关标量
+见本候选 BI 与先前候选 BU/AU、不见本行
+BU（BI/BU/AU 分别 +1/+10/+100 时 SET
+101/212、RETURNING 111/222）；WHERE 假
+时只 fire BI 不 fire BU；BI 删冲突行则
+转 append 且 fire AFTER INSERT；BU 删旧行
+则无 RETURNING/AFTER UPDATE；BU 在更新
+行 NOT NULL/CHECK/unique 判定之前 fire。
+实现：interp plain UPDATE SET 标量走新增
+kind-3 上下文（与 RETURNING 同引用规则、
+plain 内层读演进、视图/目录/attach 借入
+逐行刷新、无相关分支 0 缓存），UPSERT
+真实执行在 WHERE/SET 求值后于 apply 内
+fire BEFORE UPDATE 并重定位旧行（试执行
+不 fire、记录事件只剩 AFTER）；ASM SET
+标量解析为 kind 3 骑同一 live 槽/刷新/缓存
+路径，候选循环 BEFORE 相位只 fire INSERT
+事件，真实 apply 内 fire BEFORE UPDATE
+（sa_sqlite_143_bu_live 区分试执行）后
+刷新 FK 快照、重定位旧行（rowid 别名/
+精确行/SET 列外相等/原位共享格四层）。
+界：视图物化至多 32 行不变，语句中途
+长过 32 行时相关 SET 求值报错 1 且整句
+原子，无相关已缓存可成功；每 db 至多
+4 表、每表至多 8 列 32 行、格至多 31B、
+SQL 至多 511B 等既有界不变；第二聚合、
+聚合旁裸列、excluded 引用、未知表/列等
+错误形仍回 1。既有语料期望一处变化：
+viewsub142 中 BEFORE UPDATE 改视图基表
+的 UPSERT SET 相关标量期望由旧时机
+a=101/102 改为实测真语义 a=10/101
+（RETURNING m=101/102 不变，长度 51→50）。
+新增 updset143 双侧同语料 459 项检查
+（plain/视图/目录/借入 UPDATE SET 相关
+与无相关缓存、BEFORE/AFTER 交错、CASE/
+跳过行不预热、多赋值、目标行引用形、
+自表/视图 over 目标、FK 级联、触发器体
+嵌套 SET 标量、prepare/bind/step/reset、
+exec 丢弃、错误界、WHERE 快照对照、
+事务回滚、32 行界原子性、attach 内存
+aux 双向、UPSERT BI/BU/AU 顺序与
+WHERE/DO NOTHING/append 不预热、BI 删
+冲突行、BU 删旧行、BU 错误与 NOT NULL
+回滚）与跨后端相位 10 项（write/read/
+read2 分别 33/24/20 项检查，main+aux
+文件库，视图/触发器持久化、双向写读，
+magics SCDB110U、载荷 94256 不变）。
+剩余偏离：FK 父表 UPSERT 改键既有缺口
+不变；同名表跨 schema 同句引用回 1；
+第二聚合/裸列/SET 表达式 EXISTS/IN 等
+界、recursive_triggers（触发器体改同表
+仍递归，与 SQLite 默认关不同）、UPDATE
+OF、RAISE、UPDATE OR、OR FAIL/ROLLBACK、
+记录事件 64 条、FK 常开/失败回 1 等既有
+偏离不变；pg/mysql 真服务器差分未做。
+全量 test_sci 1183 passed / 0 failed
+（基线 1171/0；新增
+updset143 双侧 2 项与跨后端相位 10 项，
+既有期望一处随真语义变化，见上）。
+下一步：pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
