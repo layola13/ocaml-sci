@@ -1032,6 +1032,9 @@ let client_list_hook : (string list -> Resp.value) ref =
   ref (fun _ -> Resp.Bulk (Some ""))
 let client_kill_hook : (int option -> string list -> Resp.value) ref =
   ref (fun _ _ -> Resp.Error "ERR syntax error")
+(* DEBUG CLOSECLIENT [id]: defined with the conn registry below. *)
+let debug_closeclient_hook : (int option -> string list -> Resp.value) ref =
+  ref (fun _ _ -> Resp.Error "ERR No such client")
 (* Writes anywhere (global exec, exec_conn, EXEC) and lazy expiry
    notify through tracking_notify_hook (defined near [expiry] above). *)
 (* Keys a command reads/writes, for tracking.  None = all keys (flush).
@@ -5482,8 +5485,9 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
      | _ -> Resp.Error "ERR syntax error")
  | "DEBUG"::"CHANGE-REPL-ID"::_, [_;_] ->
     change_repl_id (); Resp.Simple "OK"
- | "DEBUG"::"CLOSECLIENT"::_, [_;_] -> Resp.Simple "OK"
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"CHANGE-REPL-ID\n    Change the replication ID (the old ID becomes master_replid2).";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <dbid> [full]\n    Return hash table statistics for a database.";"HTSTATS-KEY <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD [MERGE|NOFLUSH|NOSAVE ...]\n    Save the dataset to disk and reload it (NOSAVE loads the existing file, NOFLUSH keeps current keys, MERGE lets file keys overwrite).";"RESTART [grace <ms>]\n    Restart the server by re-executing it with the same arguments, after an optional grace delay in milliseconds.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
+ | "DEBUG"::"CLOSECLIENT"::_, _::_::rest ->
+    !debug_closeclient_hook None rest
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"CHANGE-REPL-ID\n    Change the replication ID (the old ID becomes master_replid2).";"CLOSECLIENT [id]\n    Close the client connection; with no id, close the current client.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <dbid> [full]\n    Return hash table statistics for a database.";"HTSTATS-KEY <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD [MERGE|NOFLUSH|NOSAVE ...]\n    Save the dataset to disk and reload it (NOSAVE loads the existing file, NOFLUSH keeps current keys, MERGE lets file keys overwrite).";"RESTART [grace <ms>]\n    Restart the server by re-executing it with the same arguments, after an optional grace delay in milliseconds.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
@@ -7018,6 +7022,29 @@ let client_kill self_id args =
        List.iter close_conn victims;
        Resp.Int (Int64.of_int (List.length victims)))
 let () = client_kill_hook := client_kill
+let debug_closeclient self_id args =
+  (* DEBUG CLOSECLIENT [id]: close the named client connection, or
+     the current one when no id is given (Redis freeClientAsync: the
+     OK reply is flushed first, then the server loop closes the
+     socket because the conn is marked killed).  Unknown id is
+     "ERR No such client"; a non-integer id is the usual integer
+     error.  The embedded global path has no current client, so a
+     bare CLOSECLIENT there has nothing to close. *)
+  let close_by_id id =
+    match Hashtbl.find_opt conns id with
+    | Some c -> close_conn c; Resp.Simple "OK"
+    | None -> Resp.Error "ERR No such client" in
+  match args with
+  | [] ->
+    (match self_id with
+     | Some id -> close_by_id id
+     | None -> Resp.Error "ERR No such client")
+  | [id_s] ->
+    (match int_of_string_opt id_s with
+     | Some id -> close_by_id id
+     | None -> Resp.Error "ERR value is not an integer or out of range")
+  | _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
+let () = debug_closeclient_hook := debug_closeclient
 
 
 (* CLIENT TRACKING ON|OFF [REDIRECT id] [PREFIX prefix ...] [BCAST]
@@ -7224,6 +7251,7 @@ let rec exec_conn_inner c args=
       | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"LIST"::_ -> (match args with _::_::rest -> client_list rest | _ -> client_list [])
  |"CLIENT"::"KILL"::_ -> (match args with _::_::rest -> client_kill (Some c.pc.pc_id) rest | _ -> Resp.Error "ERR syntax error")
+ |"DEBUG"::"CLOSECLIENT"::_ -> (match args with _::_::rest -> debug_closeclient (Some c.pc.pc_id) rest | _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments")
  |"CLIENT"::"PAUSE"::_ -> (match args with _::_::rest -> client_pause (Some c.pc.pc_id) rest | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"UNPAUSE"::_ -> (match args with _::_::rest -> client_unpause rest | _ -> Resp.Error "ERR syntax error")
  |"CLIENT"::"TRACKING"::_ -> (match args with _::_::rest -> client_tracking c rest | _ -> Resp.Error "ERR syntax error")
