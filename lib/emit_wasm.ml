@@ -5409,10 +5409,16 @@ let emit_segment ctx b seg_idx uses seg =
    outside the current unit dispatch; an unclaimed branch into
    the unit interior raises Region_fail (dispatch cannot land
    there), and the candidate region is abandoned. *)
+(* unit 184: tail walk (was List.rev allocation per call) *)
+let rec seg_last = function
+  | [] -> None
+  | [ last ] -> Some last
+  | _ :: rest -> seg_last rest
+
 let seg_can_fallthrough seg =
-  match List.rev seg with
-  | [] -> true
-  | last :: _ ->
+  match seg_last seg with
+  | None -> true
+  | Some last ->
       (match last.body with
        | Jmp _ | Br _ | Br_null _ | Return _ | Panic _ | Panic_msg _
        | Early_return -> false
@@ -6553,6 +6559,118 @@ let rec unit_segs_fill a units k =
     unit_segs_fill a units (k + 1)
   end
 
+(* unit 184: unit formation / dispatch walks at top level
+   (was form_units/emit_unit closures + acc/i refs and
+   dispatch for loops per function needing units; trial
+   order, ctx resets and byte order verbatim) *)
+type ef_state = {
+  ef_ctx : fctx;
+  ef_body : Buffer.t;
+  ef_uses : int array;
+  ef_segments : instruction list array;
+  ef_targets : int list array;
+  ef_ti : target_info;
+  ef_nseg : int;
+}
+
+let rec ef_units_walk st acc h =
+  if h >= st.ef_nseg then Array.of_list (List.rev acc)
+  else begin
+    let back = st.ef_ti.ti_src_max.(h) in
+    let accepted =
+      if back >= h then begin
+        if not (ti_single_entry st.ef_ti h back) then false
+        else
+          try
+            st.ef_ctx.unit_lo := h;
+            st.ef_ctx.unit_hi := back + 1;
+            st.ef_ctx.structured := true;
+            st.ef_ctx.nest := 0;
+            st.ef_ctx.handlers := [];
+            st.ef_ctx.cur_unit := 0;
+            emit_range st.ef_ctx (Buffer.create 256) st.ef_uses
+              st.ef_segments st.ef_targets st.ef_ti h (back + 1);
+            true
+          with Region_fail -> false
+      end
+      else false
+    in
+    if accepted then
+      ef_units_walk st ((h, back + 1, true) :: acc) (back + 1)
+    else ef_units_walk st ((h, h + 1, false) :: acc) (h + 1)
+  end
+
+let ef_form_units st =
+  let prof_t0 = Sys.time () in
+  let units = ef_units_walk st [] 0 in
+  let n_units = Array.length units in
+  st.ef_ctx.n_units := n_units;
+  st.ef_ctx.unit_of_seg :=
+    (* unit 158: units partition [0,n_segments) in order *)
+    (let a = Array.make st.ef_nseg 0 in
+     unit_segs_fill a units 0;
+     a);
+  profile_since 4 prof_t0;
+  st.ef_ctx.nest := 0;
+  st.ef_ctx.handlers := [];
+  units
+
+let ef_emit_unit st units u =
+  let (lo, hi, is_structured) = units.(u) in
+  st.ef_ctx.cur_unit := u;
+  st.ef_ctx.unit_lo := lo;
+  st.ef_ctx.unit_hi := hi;
+  st.ef_ctx.structured := is_structured;
+  st.ef_ctx.nest := 0;
+  st.ef_ctx.handlers := [];
+  if is_structured then
+    emit_range st.ef_ctx st.ef_body st.ef_uses st.ef_segments
+      st.ef_targets st.ef_ti lo hi
+  else emit_segment st.ef_ctx st.ef_body lo st.ef_uses st.ef_segments.(lo)
+
+let rec ef_blocks body k =
+  if k >= 0 then begin
+    byte body 0x02 (* block *);
+    byte body 0x40;
+    ef_blocks body (k - 1)
+  end
+
+let rec ef_br_table body i n =
+  if i < n then begin uleb_int body i; ef_br_table body (i + 1) n end
+
+let rec ef_units_emit st units u n =
+  if u < n then begin
+    byte st.ef_body 0x0b (* end block unit u *);
+    ef_emit_unit st units u;
+    ef_units_emit st units (u + 1) n
+  end
+
+(* dispatch loop over units; when the last unit is a region,
+   wrap in a block so region exit fallthrough reaches the
+   epilogue instead of redispatching on a stale pc *)
+let ef_dispatch st units pc_local =
+  let n_units = Array.length units in
+  let (_, _, last_structured) = units.(n_units - 1) in
+  if last_structured then begin
+    byte st.ef_body 0x02 (* block done *);
+    byte st.ef_body 0x40
+  end;
+  byte st.ef_body 0x03 (* loop *);
+  byte st.ef_body 0x40;
+  ef_blocks st.ef_body (n_units - 1);
+  get_local st.ef_body pc_local;
+  byte st.ef_body 0x0e (* br_table *);
+  vec_len st.ef_body n_units;
+  ef_br_table st.ef_body 0 n_units;
+  uleb_int st.ef_body (n_units - 1);
+  ef_units_emit st units 0 n_units;
+  if last_structured then begin
+    byte st.ef_body 0x0c (* br done *);
+    uleb_int st.ef_body 1
+  end;
+  byte st.ef_body 0x0b (* end loop *);
+  if last_structured then byte st.ef_body 0x0b (* end block done *)
+
 let emit_function it m lay type_index_of returns_owning alloc_helper
     release_helper fresh_helper (sig_ : func_sig) : Buffer.t =
   let prof_t0 = Sys.time () in
@@ -6743,116 +6861,23 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
   ctx.no_dispatch := false;
   ctx.nest := 0;
   ctx.handlers := [];
-  let form_units () =
-    let prof_t0 = Sys.time () in
-    let units =
-      let acc = ref [] in
-      let i = ref 0 in
-      while !i < n_segments do
-        let h = !i in
-        let back = ti.ti_src_max.(h) in
-        let accepted =
-          if back >= h then begin
-            if not (ti_single_entry ti h back) then false
-            else
-              try
-                ctx.unit_lo := h;
-                ctx.unit_hi := back + 1;
-                ctx.structured := true;
-                ctx.nest := 0;
-                ctx.handlers := [];
-                ctx.cur_unit := 0;
-                emit_range ctx (Buffer.create 256) uses segments targets
-                  ti h (back + 1);
-                true
-              with Region_fail -> false
-          end
-          else false
-        in
-        if accepted then begin
-          acc := (h, back + 1, true) :: !acc;
-          i := back + 1
-        end
-        else begin
-          acc := (h, h + 1, false) :: !acc;
-          incr i
-        end
-      done;
-      Array.of_list (List.rev !acc)
-    in
-    let n_units = Array.length units in
-    ctx.n_units := n_units;
-    ctx.unit_of_seg :=
-      (* unit 158: units partition [0,n_segments) in order, so
-         fill each range once (was Array.iteri over all units
-         per segment) *)
-      (let a = Array.make n_segments 0 in
-       unit_segs_fill a units 0;
-       a);
-    profile_since 4 prof_t0;
-    ctx.nest := 0;
-    ctx.handlers := [];
-    let emit_unit u =
-      let (lo, hi, is_structured) = units.(u) in
-      ctx.cur_unit := u;
-      ctx.unit_lo := lo;
-      ctx.unit_hi := hi;
-      ctx.structured := is_structured;
-      ctx.nest := 0;
-      ctx.handlers := [];
-      if is_structured then emit_range ctx body uses segments targets ti lo hi
-      else emit_segment ctx body lo uses segments.(lo)
-    in
-    (units, n_units, emit_unit)
-  in
   (match whole with
    | Some scratch -> Buffer.add_buffer body scratch
-  | None ->
-  if n_segments = 1 && not has_branch then
-    emit_segment ctx body 0 uses segments.(0)
-  else begin
-  let (units, n_units, emit_unit) = form_units () in
-  if n_units = 1 then
-    (* one structured region covers the function: no dispatch *)
-    emit_unit 0
-  else begin
-    (* dispatch loop over units; when the last unit is a region,
-       wrap in a block so region exit fallthrough reaches the
-       epilogue instead of redispatching on a stale pc *)
-    let (_, _, last_structured) = units.(n_units - 1) in
-    if last_structured then begin
-      byte body 0x02 (* block done *);
-      byte body 0x40
-    end;
-    byte body 0x03 (* loop *);
-    byte body 0x40;
-    for i = n_units - 1 downto 0 do
-      byte body 0x02 (* block *);
-      byte body 0x40;
-      ignore i
-    done;
-    get_local body pc_local;
-    byte body 0x0e (* br_table *);
-    vec_len body n_units;
-    for i = 0 to n_units - 1 do
-      uleb_int body i
-    done;
-    uleb_int body (n_units - 1);
-    for u = 0 to n_units - 1 do
-      byte body 0x0b (* end block unit u *);
-      emit_unit u
-      (* no tail goto: fallthrough crosses the next block end
-         straight into unit u+1 (unit 21); a unit ending in a
-         dispatching terminator never reaches here *)
-    done;
-    if last_structured then begin
-      byte body 0x0c (* br done *);
-      uleb_int body 1
-    end;
-    byte body 0x0b (* end loop *);
-    if last_structured then byte body 0x0b (* end block done *)
-  end
-  end);
+   | None ->
+       if n_segments = 1 && not has_branch then
+         emit_segment ctx body 0 uses segments.(0)
+       else begin
+         let st =
+           { ef_ctx = ctx; ef_body = body; ef_uses = uses;
+             ef_segments = segments; ef_targets = targets;
+             ef_ti = ti; ef_nseg = n_segments }
+         in
+         let units = ef_form_units st in
+         if Array.length units = 1 then
+           (* one structured region covers the function *)
+           ef_emit_unit st units 0
+         else ef_dispatch st units pc_local
+       end);
   (* fallthrough epilogue: default result *)
   if sig_.return_fallible then i64_const body 0L;
   (match result_wtys sig_.return_ty with
@@ -6879,13 +6904,26 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
    emitted once with a synthetic ctx (param + scratch locals),
    appended after the defined functions; not exported, table
    slots stay null (only direct calls reach them) *)
+(* unit 184: helper locals walks at top level (was List.map
+   fst + List.iter closure per helper ctx; intern order and
+   local_index fill order verbatim) *)
+let rec hc_intern intern = function
+  | [] -> ()
+  | (r, _) :: rest -> ignore (intern_id intern r); hc_intern intern rest
+
+let rec hc_fill intern local_index = function
+  | [] -> ()
+  | (r, i) :: rest ->
+      local_index.(id_of intern r) <- i;
+      hc_fill intern local_index rest
+
 let helper_ctx m lay type_index_of sig_ locals tmp_local tmp32_local
     aux_local =
   let intern = intern_create 4 in
-  intern_add_regs intern (List.map fst locals);
+  hc_intern intern locals;
   let n = intern_size intern in
   let local_index = Array.make n (-1) in
-  List.iter (fun (r, i) -> local_index.(id_of intern r) <- i) locals;
+  hc_fill intern local_index locals;
   { m; lay; sig_; intern; local_index; reg_prim = Array.make n None;
     pc_local = 0; tmp_local; tmp32_local; aux_local;
     status_index = Array.make n (-1); fallible_regs = Array.make n false;
