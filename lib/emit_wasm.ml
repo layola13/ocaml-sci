@@ -8369,6 +8369,91 @@ let rec it_register_walk lay register_type it reg_prim = function
        | _ -> ());
       it_register_walk lay register_type it reg_prim rest
 
+(* unit 178: type registration walk at top level (was
+   sig_type + List.iter closures over externs @ intrinsics
+   @ defined; registration order identical) *)
+let rec ty_register_walk register_type = function
+  | [] -> ()
+  | s :: rest ->
+      ignore
+        (register_type (List.map param_wty s.params)
+           (sig_result_wtys s));
+      ty_register_walk register_type rest
+
+(* unit 178: site_count alloc/release range count at top
+   level (was for loop + refs per reachable function) *)
+let rec sc_count_range m i stop na n_release =
+  if i >= stop then (na, n_release)
+  else
+    (match m.insts.(i).body with
+     | Alloc _ -> sc_count_range m (i + 1) stop (na + 1) n_release
+     | Release _ ->
+         sc_count_range m (i + 1) stop na (n_release + 1)
+     | _ -> sc_count_range m (i + 1) stop na n_release)
+
+(* unit 178: site_count fold at top level (was List.fold_left
+   closure over defined; per-function order, profile counts,
+   owning cache reuse and candidate classification
+   transcribed exactly) *)
+let rec sc_site_walk m lay reachable intern_cache raw_reg_prim_of
+    returns_owning owning_cache na nr nf = function
+  | [] -> (na, nr, nf)
+  | s :: rest ->
+      if not (Hashtbl.mem reachable s.fname) then
+        sc_site_walk m lay reachable intern_cache raw_reg_prim_of
+          returns_owning owning_cache na nr nf rest
+      else begin
+        if profile_on then begin
+          profile_cnt.(6) <- profile_cnt.(6) + 1;
+          if na < 2 || nr < 2 || nf < 1 then
+            profile_cnt.(7) <- profile_cnt.(7) + 1
+        end;
+        let (start, stop) = func_range m s in
+        (* unit 96b: one scan for alloc/release counts; a
+           function with no Release site cannot contribute to
+           nr/nf, so skip the owning/escaped/fresh analyses
+           (and the raw reg_prim inference) for it entirely.
+           Unit 154: count over the insts array range directly;
+           the insts list is only built when a Release site
+           exists *)
+        let (na, n_release) = sc_count_range m start stop na 0 in
+        if n_release = 0 then
+          sc_site_walk m lay reachable intern_cache raw_reg_prim_of
+            returns_owning owning_cache na nr nf rest
+        else begin
+          let insts =
+            List.init (stop - start) (fun i -> m.insts.(start + i)) in
+          let it = intern_of intern_cache s insts in
+          let reg_prim = raw_reg_prim_of s insts in
+          (* unit 120: reuse compute_returns_owning's owning
+             array when still exact (copy: escaped clearing
+             below mutates) *)
+          let owning =
+            match Hashtbl.find_opt owning_cache s.fname with
+            | Some cached when Array.length cached = intern_size it ->
+                Array.copy cached
+            | _ -> owning_regs_of it lay returns_owning s insts
+          in
+          let (_, esc_ids) = escaped_regs_of it insts in
+          List.iter (fun i -> owning.(i) <- false) esc_ids;
+          (* unit 150: collect owning non-float release
+             candidates first; segments+fresh only classify
+             them, so a function with none skips the segment
+             build and fresh_regs_of entirely *)
+          let cand = sc_cand_walk it reg_prim owning [] insts in
+          let (nr, nf) =
+            match cand with
+            | [] -> (nr, nf)
+            | cand ->
+                let segments = sc_seg_walk [] [] insts in
+                let fresh = fresh_regs_of it segments owning in
+                sc_count_fresh fresh nr nf cand
+          in
+          sc_site_walk m lay reachable intern_cache raw_reg_prim_of
+            returns_owning owning_cache na nr nf rest
+        end
+      end
+
 let emit_wasm (m : module_) : string =
   loop_audit := (0, 0, 0, 0, 0, 0, 0);
   copy_audit := (0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -8398,11 +8483,12 @@ let emit_wasm (m : module_) : string =
   let sig_type s =
     (List.map param_wty s.params, sig_result_wtys s)
   in
-  List.iter
-    (fun s ->
-       let (p, r) = sig_type s in
-       ignore (register_type p r))
-    (lay.externs @ lay.intrinsics @ lay.defined);
+  (* unit 178: type registration walk at top level (was
+     List.iter closure over an appended list;
+     externs/intrinsics/defined order identical) *)
+  ty_register_walk register_type lay.externs;
+  ty_register_walk register_type lay.intrinsics;
+  ty_register_walk register_type lay.defined;
   (* unit 20: shared alloc/release helpers when a body would be
      inlined at >= 2 reachable sites (one site stays inline: the
      helper body plus call overhead would grow the module) *)
@@ -8419,77 +8505,8 @@ let emit_wasm (m : module_) : string =
         tbl
   in
   let (alloc_sites, release_sites, fresh_sites) =
-    List.fold_left
-      (fun (na, nr, nf) s ->
-         if not (Hashtbl.mem reachable s.fname) then (na, nr, nf)
-         else begin
-           if profile_on then begin
-             profile_cnt.(6) <- profile_cnt.(6) + 1;
-             if na < 2 || nr < 2 || nf < 1 then
-               profile_cnt.(7) <- profile_cnt.(7) + 1
-           end;
-           let (start, stop) = func_range m s in
-           (* unit 96b: one scan for alloc/release counts; a
-              function with no Release site cannot contribute to
-              nr/nf, so skip the owning/escaped/fresh analyses
-              (and the raw reg_prim inference) for it entirely *)
-           (* unit 154: count over the insts array range directly;
-              the insts list is only built when a Release site
-              exists (was List.init for every reachable function,
-              most of which release nothing) *)
-           let na = ref na and n_release = ref 0 in
-           for i = start to stop - 1 do
-             match m.insts.(i).body with
-             | Alloc _ -> incr na
-             | Release _ -> incr n_release
-             | _ -> ()
-           done;
-           let (na, n_release) = (!na, !n_release) in
-           if n_release = 0 then (na, nr, nf)
-           else begin
-           let insts =
-             List.init (stop - start) (fun i -> m.insts.(start + i)) in
-           let it = intern_of intern_cache s insts in
-           let reg_prim = raw_reg_prim_of s insts in
-           (* unit 120: reuse compute_returns_owning's owning
-              array when still exact (copy: escaped clearing
-              below mutates) *)
-           let owning =
-             match Hashtbl.find_opt owning_cache s.fname with
-             | Some cached when Array.length cached = intern_size it ->
-                 Array.copy cached
-             | _ -> owning_regs_of it lay returns_owning s insts
-           in
-           let (_, esc_ids) = escaped_regs_of it insts in
-           List.iter (fun i -> owning.(i) <- false) esc_ids;
-           (* unit 38: fresh releases head-link (inline empty
-              path + $release_fresh helper), only validated
-              releases count toward the $release helper.
-              unit 113: the fused owning_fresh_of scan measured
-              slower here (site_count 7.6->13.0ms interleaved;
-              many small functions, fresh usually skipped by the
-              owning-empty guard), so site_count keeps the
-              separate analyses; emit_function uses the fusion. *)
-           (* unit 150: collect owning non-float release candidates
-              first; segments+fresh are only consulted to classify
-              them, so a function with none (incl. owning-empty)
-              skips the segment build (cons+rev per segment) and
-              fresh_regs_of entirely.  Candidate nonempty implies
-              owning nonempty, so fresh_regs_of sees the same
-              inputs as the old owning-empty guard path. *)
-           let cand = sc_cand_walk it reg_prim owning [] insts in
-           let (nr, nf) =
-             match cand with
-             | [] -> (nr, nf)
-             | cand ->
-                 let segments = sc_seg_walk [] [] insts in
-                 let fresh = fresh_regs_of it segments owning in
-                 sc_count_fresh fresh nr nf cand
-           in
-           (na, nr, nf)
-           end
-         end)
-      (0, 0, 0) lay.defined
+    sc_site_walk m lay reachable intern_cache raw_reg_prim_of
+      returns_owning owning_cache 0 0 0 lay.defined
   in
   profile_mark "site_count";
   let helper_base =
