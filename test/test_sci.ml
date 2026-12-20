@@ -27249,6 +27249,345 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* link (inventory82): census-order next name after
+     socket (muse 73199: link, then select/accept
+     registered only, libm deferred; symlink likewise
+     armless, a different name, not expanded here);
+     emit_c is true libc link but the interpreter
+     rejected it as an unknown extern, and the
+     generated C carried no declaration (implicit,
+     measured on a minimal link-only probe with
+     -Werror=implicit-function-declaration) whenever no
+     sa_fs_* name pulled in the fs helper chunk's own
+     identical declaration; emit_c now self-declares
+     link in the preamble (compatible beside the
+     chunk's).  Semantics measured on the host glibc
+     with a C probe before implementing (errno preset
+     42 throughout; this pin's expected line is the
+     pre-fix C end's own output).  Success returns 0,
+     errno untouched, same inode, nlink 2 both names,
+     content read through the new name and appended
+     through it read back through the original, and
+     the new name still reads hello! after the
+     original is removed.  Failures -1 with modelled
+     errno: existing destination (file, itself,
+     directory, dangling symlink) EEXIST; missing
+     source (no destination created), missing
+     destination parent, either empty string and a
+     trailing-slash new destination ENOENT; directory
+     source (plain, trailing slash, "." under /tmp)
+     EPERM; through-a-file on either side and a
+     trailing-slash file source ENOTDIR; /tmp to
+     /dev/shm EXDEV (no destination created; the two
+     are different filesystems on this host, measured
+     st_dev 90 vs 87).  A symlink source is not
+     dereferenced: the new name is a hard link to the
+     symlink itself (is_symlink, nlink 2, a different
+     inode from the target file), dangling source
+     alike.  Relative source and destination under a
+     chdir to /tmp succeed, cwd restored.  Every
+     created file, link and directory is removed by
+     the pin itself, nothing left in /tmp or /dev/shm.
+     Registered, not pinned: NULL is -1/EFAULT in
+     glibc but the file_cstr loud trap here (pinned
+     loud below), the rmdir divergence shape; a
+     self-loop symlink source and a fifo source
+     succeed in glibc (same syscall), ENAMETOOLONG
+     past PATH_MAX likewise. *)
+  let link_src = {|@extern link(old: ptr, new: ptr) -> i32
+@extern remove(&path: ptr) -> i32
+@extern rmdir(path: ptr) -> i32
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, f: ptr) -> i32
+@extern fgets(buf: ptr, n: i32, f: ptr) -> ptr
+@extern chdir(path: ptr) -> i32
+@extern getcwd(buf: ptr, size: u64) -> ptr
+@extern sa_fs_make_dir(p: ptr, plen: u64) -> i32
+@extern sa_fs_symlink(t: ptr, tlen: u64, l: ptr, llen: u64) -> i32
+@extern sa_fs_metadata(p: ptr, plen: u64) -> i64
+@extern sa_fs_metadata_nlink(h: u64) -> i64
+@extern sa_fs_metadata_ino(h: u64) -> i64
+@extern sa_fs_metadata_is_symlink(h: u64) -> i64
+@extern sa_fs_metadata_free(h: u64) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PF = utf8:"/tmp/ocaml_sci_link82_f.txt"
+@const PH = utf8:"/tmp/ocaml_sci_link82_h.txt"
+@const PG = utf8:"/tmp/ocaml_sci_link82_g.txt"
+@const PMISS = utf8:"/tmp/ocaml_sci_link82_miss"
+@const PD = utf8:"/tmp/ocaml_sci_link82_d"
+@const PDS = utf8:"/tmp/ocaml_sci_link82_d/"
+@const PSYM = utf8:"/tmp/ocaml_sci_link82_sym"
+@const PDANG = utf8:"/tmp/ocaml_sci_link82_dang"
+@const PTHRU = utf8:"/tmp/ocaml_sci_link82_f.txt/x"
+@const PDTHRU = utf8:"/tmp/ocaml_sci_link82_h.txt/x"
+@const PFS = utf8:"/tmp/ocaml_sci_link82_f.txt/"
+@const PGS = utf8:"/tmp/ocaml_sci_link82_g.txt/"
+@const PNODIR = utf8:"/tmp/ocaml_sci_link82_nodir/g.txt"
+@const PX = utf8:"/dev/shm/ocaml_sci_link82_x.txt"
+@const PRELS = utf8:"ocaml_sci_link82_f.txt"
+@const PREL = utf8:"ocaml_sci_link82_rel.txt"
+@const PTMP = utf8:"/tmp"
+@const EMPTY = utf8:""
+@const DOT = utf8:"."
+@const MW = utf8:"w"
+@const MR = utf8:"r"
+@const MA = utf8:"a"
+@const HELLO = utf8:"hello"
+@const BANG = utf8:"!"
+@const F = utf8:"mk=%ld r1=%ld nl=%ld,%ld same=%ld rd=%s rd2=%s r2=%ld r3=%ld r4=%ld r5=%ld gnull=%ld r6=%ld r7=%ld r8=%ld r9=%ld r10=%ld r11=%ld r12=%ld r13=%ld r14=%ld sl=%ld,%ld r15=%ld symdst=%ld,%ld neq=%ld r16=%ld dangdst=%ld r17=%ld r18=%ld xnull=%ld r19=%ld r20=%ld r21=%ld restore=%ld rm1=%ld rd3=%s rm2=%ld rm3=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    saved = stack_alloc 4096
+    buf = stack_alloc 64
+    gs = call @getcwd(saved, 4096)
+    c0 = call @remove(&PF)
+    !c0
+    c0 = call @remove(&PH)
+    !c0
+    c0 = call @remove(&PG)
+    !c0
+    c0 = call @remove(&PSYM)
+    !c0
+    c0 = call @remove(&PDANG)
+    !c0
+    c0 = call @remove(&PX)
+    !c0
+    c0 = call @rmdir(&PD)
+    !c0
+    mk = call @sa_fs_make_dir(&PD, 23)
+    f = call @fopen(&PF, &MW)
+    w0 = call @fputs(&HELLO, f)
+    !w0
+    cf = call @fclose(f)
+    !cf
+    !f
+    store ep+0, 42 as i32
+    r1 = call @link(&PF, &PH)
+    e1 = load ep+0 as i32
+    h1 = call @sa_fs_metadata(&PF, 27)
+    nl1 = call @sa_fs_metadata_nlink(h1)
+    ino1 = call @sa_fs_metadata_ino(h1)
+    fr = call @sa_fs_metadata_free(h1)
+    !fr
+    !h1
+    h2 = call @sa_fs_metadata(&PH, 27)
+    nl2 = call @sa_fs_metadata_nlink(h2)
+    ino2 = call @sa_fs_metadata_ino(h2)
+    fr = call @sa_fs_metadata_free(h2)
+    !fr
+    !h2
+    same = eq ino1, ino2
+    !ino2
+    fh = call @fopen(&PH, &MR)
+    gp = call @fgets(buf, 64, fh)
+    !gp
+    cf = call @fclose(fh)
+    !cf
+    !fh
+    fa = call @fopen(&PH, &MA)
+    w0 = call @fputs(&BANG, fa)
+    !w0
+    cf = call @fclose(fa)
+    !cf
+    !fa
+    buf2 = stack_alloc 64
+    ff = call @fopen(&PF, &MR)
+    gp = call @fgets(buf2, 64, ff)
+    !gp
+    cf = call @fclose(ff)
+    !cf
+    !ff
+    store ep+0, 42 as i32
+    r2 = call @link(&PF, &PH)
+    e2 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r3 = call @link(&PF, &PF)
+    e3 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r4 = call @link(&PF, &PD)
+    e4 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r5 = call @link(&PMISS, &PG)
+    e5 = load ep+0 as i32
+    fg = call @fopen(&PG, &MR)
+    gnull = eq fg, 0
+    !fg
+    store ep+0, 42 as i32
+    r6 = call @link(&PF, &PNODIR)
+    e6 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r7 = call @link(&PD, &PG)
+    e7 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r8 = call @link(&EMPTY, &PG)
+    e8 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r9 = call @link(&PF, &EMPTY)
+    e9 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r10 = call @link(&PTHRU, &PG)
+    e10 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r11 = call @link(&PF, &PDTHRU)
+    e11 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r12 = call @link(&PFS, &PG)
+    e12 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r13 = call @link(&PF, &PGS)
+    e13 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r14 = call @link(&PDS, &PG)
+    e14 = load ep+0 as i32
+    sl1 = call @sa_fs_symlink(&PF, 27, &PSYM, 25)
+    store ep+0, 42 as i32
+    r15 = call @link(&PSYM, &PG)
+    e15 = load ep+0 as i32
+    h3 = call @sa_fs_metadata(&PG, 27)
+    symdst = call @sa_fs_metadata_is_symlink(h3)
+    nl3 = call @sa_fs_metadata_nlink(h3)
+    ino3 = call @sa_fs_metadata_ino(h3)
+    fr = call @sa_fs_metadata_free(h3)
+    !fr
+    !h3
+    neq = ne ino3, ino1
+    !ino3
+    c0 = call @remove(&PG)
+    !c0
+    c0 = call @remove(&PSYM)
+    !c0
+    sl2 = call @sa_fs_symlink(&PMISS, 26, &PDANG, 26)
+    store ep+0, 42 as i32
+    r16 = call @link(&PDANG, &PG)
+    e16 = load ep+0 as i32
+    h4 = call @sa_fs_metadata(&PG, 27)
+    dangdst = call @sa_fs_metadata_is_symlink(h4)
+    fr = call @sa_fs_metadata_free(h4)
+    !fr
+    !h4
+    store ep+0, 42 as i32
+    r17 = call @link(&PF, &PDANG)
+    e17 = load ep+0 as i32
+    c0 = call @remove(&PG)
+    !c0
+    c0 = call @remove(&PDANG)
+    !c0
+    store ep+0, 42 as i32
+    r18 = call @link(&PF, &PX)
+    e18 = load ep+0 as i32
+    fx = call @fopen(&PX, &MR)
+    xnull = eq fx, 0
+    !fx
+    cd1 = call @chdir(&PTMP)
+    !cd1
+    c0 = call @remove(&PREL)
+    !c0
+    store ep+0, 42 as i32
+    r19 = call @link(&PRELS, &PREL)
+    e19 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r20 = call @link(&PREL, &PREL)
+    e20 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r21 = call @link(&DOT, &PG)
+    e21 = load ep+0 as i32
+    c0 = call @remove(&PREL)
+    !c0
+    restore = call @chdir(saved)
+    rm1 = call @remove(&PF)
+    buf3 = stack_alloc 64
+    fh2 = call @fopen(&PH, &MR)
+    gp = call @fgets(buf3, 64, fh2)
+    !gp
+    cf = call @fclose(fh2)
+    !cf
+    !fh2
+    rm2 = call @remove(&PH)
+    rm3 = call @rmdir(&PD)
+    q = call @printf(&F, mk, r1, nl1, nl2, same, buf, buf2, r2, r3, r4, r5, gnull, r6, r7, r8, r9, r10, r11, r12, r13, r14, sl1, sl2, r15, symdst, nl3, neq, r16, dangdst, r17, r18, xnull, r19, r20, r21, restore, rm1, buf3, rm2, rm3, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21)
+    !q
+    !mk
+    !r1
+    !nl1
+    !nl2
+    !same
+    !ino1
+    !r2
+    !r3
+    !r4
+    !r5
+    !gnull
+    !r6
+    !r7
+    !r8
+    !r9
+    !r10
+    !r11
+    !r12
+    !r13
+    !r14
+    !sl1
+    !sl2
+    !r15
+    !symdst
+    !nl3
+    !neq
+    !r16
+    !dangdst
+    !r17
+    !r18
+    !xnull
+    !r19
+    !r20
+    !r21
+    !restore
+    !rm1
+    !rm2
+    !rm3
+    !e1
+    !e2
+    !e3
+    !e4
+    !e5
+    !e6
+    !e7
+    !e8
+    !e9
+    !e10
+    !e11
+    !e12
+    !e13
+    !e14
+    !e15
+    !e16
+    !e17
+    !e18
+    !e19
+    !e20
+    !e21
+    !buf
+    !buf2
+    !buf3
+    !gs
+    !saved
+    !ep
+    return 0|} in
+  run_case "link" (prelude ^ link_src) 0
+    "mk=0 r1=0 nl=2,2 same=1 rd=hello rd2=hello! r2=-1 r3=-1 r4=-1 r5=-1 gnull=1 r6=-1 r7=-1 r8=-1 r9=-1 r10=-1 r11=-1 r12=-1 r13=-1 r14=-1 sl=0,0 r15=0 symdst=1,2 neq=1 r16=0 dangdst=1 r17=-1 r18=-1 xnull=1 r19=0 r20=-1 r21=-1 restore=0 rm1=0 rd3=hello! rm2=0 rm3=0 e=42,17,17,17,2,2,1,2,2,20,20,20,2,1,42,42,17,18,42,17,1\n";
+  expect_run "interp link" link_src 0
+    "mk=0 r1=0 nl=2,2 same=1 rd=hello rd2=hello! r2=-1 r3=-1 r4=-1 r5=-1 gnull=1 r6=-1 r7=-1 r8=-1 r9=-1 r10=-1 r11=-1 r12=-1 r13=-1 r14=-1 sl=0,0 r15=0 symdst=1,2 neq=1 r16=0 dangdst=1 r17=-1 r18=-1 xnull=1 r19=0 r20=-1 r21=-1 restore=0 rm1=0 rd3=hello! rm2=0 rm3=0 e=42,17,17,17,2,2,1,2,2,20,20,20,2,1,42,42,17,18,42,17,1\n";
+  check "interp link loud"
+    (try
+       ignore
+         (run_str
+            "@extern link(old: ptr, new: ptr) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @link(0, 0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

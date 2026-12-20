@@ -2951,20 +2951,20 @@ let emit_c (m : module_) : string =
      (inventory72), getlogin (inventory73), read
      (inventory75), write (inventory76), close
      (inventory77), open (inventory78), dup
-     (inventory79), rmdir (inventory80) and socket
-     (inventory81) are POSIX
+     (inventory79), rmdir (inventory80), socket
+     (inventory81) and link (inventory82) are POSIX
      names with no ISO C declaration: self-declare when
      the program uses them
      (a compatible redeclaration where libc already
      declares them; freopen is C89 and needs none; windows
      has _errno/_getcwd/_chdir/_rmdir and no
-     readlink/getlogin/read/write/close/open/dup/socket
+     readlink/getlogin/read/write/close/open/dup/socket/link
      instead,
      registered).  Without the getcwd declaration the call
      is implicit, truncating the returned pointer to int
      (measured segfault); chdir's, readlink's, getlogin's
      read's, write's, close's, open's, dup's, rmdir's
-     and socket's
+     socket's and link's
      implicit declarations are measured too.  open is
      variadic, so its self-declaration carries the ...
      tail and both
@@ -2990,7 +2990,7 @@ let emit_c (m : module_) : string =
          || s.fname = "read" || s.fname = "write"
          || s.fname = "close" || s.fname = "open"
          || s.fname = "dup" || s.fname = "rmdir"
-         || s.fname = "socket")
+         || s.fname = "socket" || s.fname = "link")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3028,6 +3028,8 @@ let emit_c (m : module_) : string =
       emit "extern int rmdir(const char *);";
     if List.exists (fun s -> s.fname = "socket") externs then
       emit "extern int socket(int, int, int);";
+    if List.exists (fun s -> s.fname = "link") externs then
+      emit "extern int link(const char *, const char *);";
     emit "#endif"
   end;
   let math_present =

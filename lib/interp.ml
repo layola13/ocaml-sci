@@ -22646,6 +22646,58 @@ and call_builtin it name args =
          | _ ->
              errno_set it 5;
              VInt (-1L))
+  | "link" ->
+      (* link (inventory82): census-order next name after
+         socket (muse 73199: link, then select/accept,
+         libm deferred); emit_c is true libc link but the
+         interpreter rejected it as an unknown extern.
+         One Unix.link on the two file_cstr paths, the
+         rename shape: success creates a hard link (same
+         inode, nlink 2, content shared both ways, the
+         name outlives removing the original), returns 0
+         and leaves errno untouched (absolute and
+         relative spellings alike); failure returns -1
+         with the modelled errno from the syscall via
+         unix_errno_code -- EEXIST (17) for an existing
+         destination (file, the source itself, a
+         directory, a dangling symlink), ENOENT (2) for
+         a missing source, a missing destination parent,
+         either empty string and a trailing-slash new
+         destination, EPERM (1) for a directory source
+         (plain, trailing slash and "." alike),
+         ENOTDIR (20) for a path through a regular file
+         on either side and a trailing-slash file
+         source, EXDEV (18) across filesystems (/tmp to
+         /dev/shm measured), ENAMETOOLONG (36) past
+         PATH_MAX, EACCES/EMLINK/ENOSPC/EROFS likewise --
+         all measured on the host glibc.  A symlink
+         source is not dereferenced on Linux: the new
+         name is a hard link to the symlink itself
+         (is_symlink, its own inode, nlink 2), dangling
+         and self-loop sources alike (measured; the
+         same syscall here, pinned for the live and
+         dangling shapes).  NULL and wild paths return
+         -1/EFAULT (14) in glibc (kernel-validated copy,
+         measured); here they follow the file_cstr loud
+         trap (null string Runtime_error, wild block
+         Panic in block_bytes), the same safe-side
+         divergence as rmdir/chdir.  symlink/select/
+         accept stay armless and registered only.
+         Windows has no link declaration in the preamble
+         guard (emit_c), registered. *)
+      let oldp = file_cstr it "link" (need 0) in
+      let newp = file_cstr it "link" (need 1) in
+      (match
+         (try Unix.link oldp newp; Ok ()
+          with
+          | Unix.Unix_error (e, _, _) ->
+              Error (unix_errno_code e)
+          | _ -> Error 5)
+       with
+       | Ok () -> VInt 0L
+       | Error code ->
+           errno_set it code;
+           VInt (-1L))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in
