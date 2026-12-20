@@ -3000,3 +3000,27 @@ classify_direct !/^/?/panic 前缀
 test_wasm 76/76，缺口 0。契约项
 仍等裁决。详见
 RESULT-WASM-UNIT165.md。
+
+## unit166 自选热点
+
+定价：963 collect_macros 12.3、
+collect_file 11.2、check_forbidden
+6.9；si classify 17.0（assign_call
+5.0、process 9.5 referee）；si_build
+whole 9.8、analyses 9.2。
+落地：parse_header/parse_param
+span 化——soq_index/ph_open_scan
+索引扫描、头部 trim_span_sub、
+参数 ca_scan+顶层 ph_params 走、
+@test 首 token span、'@' 首字节门
+（si_check -4.2% 方向一致，余漂移
+披露）；classify_direct br/br_null
+span 化、panic/transfer/memcpy/
+memset/wipe/va parts 改 ca_scan、
+字节检与冗余 trim 去除（累计
+A/B 漂移披露，结构性消除）。
+探针 208 例逐字同。examples186
+705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT166.md。
