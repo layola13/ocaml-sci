@@ -22560,6 +22560,75 @@ and call_builtin it name args =
        | _ ->
            errno_set it 5;
            VInt (-1L))
+  | "dup2" ->
+      (* dup2 (inventory114): rank 7 in the muse 74375
+         order of the remaining names (ococ call
+         frequency 68, after stat); emit_c is true libc
+         dup2 but the interpreter rejected it as an
+         unknown extern, and no preamble header
+         declared it (implicit, measured; the proc and
+         tui helper chunks' own declarations only
+         arrive with their sa_* names); emit_c now
+         self-declares it beside dup.  Semantics
+         measured on the host glibc 2.39 (errno preset
+         42, -fno-builtin): success returns newfd,
+         errno untouched, atomically closing newfd's
+         old description first; the alias shares the
+         open file description (offset and status
+         flags are the kernel's, a write via one alias
+         advances the other's offset) and FD_CLOEXEC
+         is cleared on newfd even when both ends had
+         it set.  dup2(fd, fd) on an open fd returns
+         fd, errno untouched, description unchanged;
+         on a closed or invalid number it is -1/EBADF
+         (9) -- OCaml's Unix.dup2 short-circuits the
+         same-number case without validating (measured:
+         dup2 9999 9999 succeeds), so the same-number
+         case is validated with Unix.fstat here, whose
+         EBADF is the modelled errno.  Failure leaves
+         newfd untouched: bad or negative oldfd is
+         -1/EBADF with newfd still usable on its old
+         description; negative newfd and newfd past
+         the fd limit are likewise -1/EBADF (measured
+         -1 and 1<<20 under RLIMIT_NOFILE 4096), as
+         are EMFILE/EINTR via unix_errno_code.  Both
+         numbers truncate to i32 first (the dup shape).
+         ~cloexec:false is explicit: glibc clears
+         FD_CLOEXEC on newfd (measured), OCaml's
+         default would set it.  The result is a raw
+         fd, registered in no table (the open/dup/
+         socket shape); close's stale-handle scan keys
+         on the number being closed, so closing an
+         alias leaves a stream holding the other number
+         untouched.  dup2 onto 0/1/2 replaces the host
+         stream description raw: writes to the new 1
+         bypass the stdout capture callback keying
+         only in that the capture route is the number
+         itself (the dup alias shape, registered, not
+         pinned); dup2 onto a stream's fileno number
+         replaces its description under the FILE, both
+         ends kernel-shaped, registered not pinned.
+         Windows has _dup2, no dup2, registered. *)
+      let oldnum =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 0)))
+      in
+      let newnum =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 1)))
+      in
+      let oldfd : Unix.file_descr = Obj.magic oldnum in
+      let newfd : Unix.file_descr = Obj.magic newnum in
+      (try
+         if oldnum = newnum then
+           ignore (Unix.fstat oldfd)
+         else Unix.dup2 ~cloexec:false oldfd newfd;
+         VInt (Int64.of_int newnum)
+       with
+       | Unix.Unix_error (e, _, _) ->
+           errno_set_unix it e;
+           VInt (-1L)
+       | _ ->
+           errno_set it 5;
+           VInt (-1L))
   | "pipe" ->
       (* pipe (inventory110): rank 3 in the muse 74375
          order of the remaining names (ococ call

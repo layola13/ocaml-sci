@@ -33386,6 +33386,244 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* dup2 (inventory114): rank 7 in the muse 74375
+     order (ococ call frequency 68, after stat);
+     emit_c is true libc dup2 but the interpreter
+     rejected it as an unknown extern, and the C end
+     compiled implicit without an sa_proc_*/tui name
+     (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares dup2
+     beside dup, and the proc/tui helper chunks'
+     identical declarations beside it are
+     compatible).  Measured on host glibc 2.39
+     (errno preset 42, -fno-builtin): success
+     returns newfd with errno untouched, atomically
+     closing newfd's old description, the alias
+     sharing the open file description (offset
+     shared) with FD_CLOEXEC cleared; dup2(fd,fd)
+     open returns fd untouched, closed/invalid is
+     -1/EBADF (OCaml Unix.dup2 short-circuits the
+     same-number case unvalidated, so the arm
+     fstat-validates it); failure leaves newfd on
+     its old description (bad/negative oldfd,
+     negative or past-limit newfd all -1/EBADF).
+     The pin covers onto-open, shared offset,
+     same-open, same-bad, bad-old with newfd still
+     readable, negative/huge newfd, negative oldfd,
+     onto-closed, i32-truncated oldfd, and double
+     close; dup2 onto 0/1/2 or a stream fileno is
+     registered in the arm, not pinned. *)
+  let dup2_src = {|@extern dup2(oldfd: i32, newfd: i32) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern read(fd: i32, buf: ptr, count: u64) -> i64
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern close(fd: i32) -> i32
+@extern remove(&path: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PA = utf8:"/tmp/ocaml_sci_dup2_114_a.txt"
+@const DEVNULL = utf8:"/dev/null"
+@const DATA = utf8:"abcdefgh"
+@const IJ = utf8:"IJ"
+@const K = utf8:"K"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    buf = stack_alloc 64
+    r0 = call @remove(&PA)
+    !r0
+    fd = call @open(&PA, 578, 384)
+    ok = sgt fd, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    w = call @write(fd, &DATA, 8)
+    ok = eq w, 8
+    bad = sub 1, ok
+    fails = add fails, bad
+    tgt = call @open(&DEVNULL, 0)
+    ok = sgt tgt, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @dup2(fd, tgt)
+    e1 = load ep+0 as i32
+    ok = eq r, tgt
+    bad = sub 1, ok
+    fails = add fails, bad
+    w2 = call @write(tgt, &IJ, 2)
+    ok = eq w2, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    rd = call @read(fd, buf, 4)
+    ok = eq rd, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @dup2(fd, fd)
+    e2 = load ep+0 as i32
+    ok = eq r2, fd
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r3 = call @dup2(9999, 9999)
+    e3 = load ep+0 as i32
+    ok = eq r3, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    tgt2 = call @open(&PA, 0)
+    ok = sgt tgt2, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r4 = call @dup2(9999, tgt2)
+    e4 = load ep+0 as i32
+    ok = eq r4, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = call @read(tgt2, buf, 4)
+    ok = eq n, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    b0 = load buf+0 as u8
+    ok = eq b0, 97
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r5 = call @dup2(fd, -1)
+    e5 = load ep+0 as i32
+    ok = eq r5, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r6 = call @dup2(fd, 1048576)
+    e6 = load ep+0 as i32
+    ok = eq r6, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r7 = call @dup2(-1, tgt2)
+    e7 = load ep+0 as i32
+    ok = eq r7, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @open(&DEVNULL, 0)
+    ok = sgt c, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    cc = call @close(c)
+    ok = eq cc, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r8 = call @dup2(fd, c)
+    e8 = load ep+0 as i32
+    ok = eq r8, c
+    bad = sub 1, ok
+    fails = add fails, bad
+    w3 = call @write(c, &K, 1)
+    ok = eq w3, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    big = add fd, 4294967296
+    tgt3 = call @open(&DEVNULL, 0)
+    ok = sgt tgt3, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r9 = call @dup2(big, tgt3)
+    e9 = load ep+0 as i32
+    ok = eq r9, tgt3
+    bad = sub 1, ok
+    fails = add fails, bad
+    rd2 = call @read(tgt3, buf, 4)
+    ok = eq rd2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cl0 = call @close(tgt)
+    ok = eq cl0, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cl1 = call @close(tgt2)
+    ok = eq cl1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cl2 = call @close(c)
+    ok = eq cl2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cl3 = call @close(tgt3)
+    ok = eq cl3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cl4 = call @close(fd)
+    ok = eq cl4, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r10 = call @close(tgt)
+    e10 = load ep+0 as i32
+    ok = eq r10, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    rm = call @remove(&PA)
+    ok = eq rm, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10)
+    !fd
+    !w
+    !tgt
+    !r
+    !e1
+    !w2
+    !rd
+    !r2
+    !e2
+    !r3
+    !e3
+    !tgt2
+    !r4
+    !e4
+    !n
+    !b0
+    !r5
+    !e5
+    !r6
+    !e6
+    !r7
+    !e7
+    !c
+    !cc
+    !r8
+    !e8
+    !w3
+    !big
+    !tgt3
+    !r9
+    !e9
+    !rd2
+    !cl0
+    !cl1
+    !cl2
+    !cl3
+    !cl4
+    !r10
+    !e10
+    !rm
+    !q
+    !ok
+    !bad
+    !fails
+    !buf
+    !ep
+    return 0|} in
+  run_case "dup2" (prelude ^ dup2_src) 0
+    "fails=0 e=42,42,9,9,9,9,9,42,42,9\n";
+  expect_run "interp dup2" dup2_src 0
+    "fails=0 e=42,42,9,9,9,9,9,42,42,9\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

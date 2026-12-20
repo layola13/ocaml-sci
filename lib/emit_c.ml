@@ -3002,7 +3002,7 @@ let emit_c (m : module_) : string =
          || s.fname = "setsid" || s.fname = "gettimeofday"
          || s.fname = "mkdir" || s.fname = "pipe"
          || s.fname = "waitpid" || s.fname = "kill"
-         || s.fname = "stat")
+         || s.fname = "stat" || s.fname = "dup2")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3036,6 +3036,15 @@ let emit_c (m : module_) : string =
       emit "extern int open(const char *, int, ...);";
     if List.exists (fun s -> s.fname = "dup") externs then
       emit "extern int dup(int);";
+    if List.exists (fun s -> s.fname = "dup2") externs then
+      (* dup2 (inventory114): POSIX name with no ISO C
+         declaration; without this a dup2-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         proc and tui helper chunks' identical
+         declarations beside it are compatible.
+         Windows has _dup2, no dup2, registered. *)
+      emit "extern int dup2(int, int);";
     if List.exists (fun s -> s.fname = "pipe") externs then
       (* pipe (inventory110): POSIX name with no ISO C
          declaration; without this a pipe-only
