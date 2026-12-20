@@ -28586,6 +28586,128 @@ L_E:
          (match Unix.waitpid [] pid with
           | (_, Unix.WEXITED 0) -> true
           | _ -> false));
+  (* exp (inventory86): first libm-family name under muse
+     73487 (22 names, one per segment; the other 21 stay
+     unimplemented).  emit_c already resolved the
+     libc-direct name against libm but the interpreter
+     rejected it as an unknown extern, and math_present
+     only matched sa_math_* names, so an exp-only
+     program's generated C carried no <math.h> (implicit
+     declaration, measured under
+     -Werror=implicit-function-declaration); emit_c now
+     counts exp as math-present.  Semantics measured on
+     the host glibc with a C probe before implementing
+     (errno preset 42): exp(0)=exp(-0)=1 exact, exp(1)
+     and exp(-2) within 1e-12 of e / e^-2 (tolerance pin,
+     no false ulp precision; OCaml exp bit-matched glibc
+     on every probed finite/inf point, same host libm),
+     exp(+inf)=+inf, exp(-inf)=0, exp(nan)=nan (relation
+     only, payload not pinned), all errno untouched;
+     overflow exp(1000)=+inf and underflow-to-zero
+     exp(-1000)=0 set errno ERANGE 34; the nonzero
+     subnormal exp(-745) leaves errno untouched.  fenv
+     flags are not modelled, registered. *)
+  let exp_src = {|@extern exp(x: f64) -> f64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e0=%d e1=%d eover=%d eunder=%d esub=%d enan=%d einf=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r = call @exp(0.0)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    e0 = load ep+0 as i32
+    r = call @exp(-0.0)
+    ok = fcmp_eq r, 1.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @exp(1.0)
+    d = fsub r, 2.718281828459045
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @exp(-2.0)
+    d = fsub r, 0.1353352832366127
+    a = fcmp_lt d, 0.000000000001
+    b = fcmp_gt d, -0.000000000001
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @exp(1000.0)
+    ok = fcmp_gt r, 1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    eover = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @exp(-1000.0)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    eunder = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @exp(-745.0)
+    a = fcmp_gt r, 0.0
+    b = fcmp_lt r, 1.0e-320
+    ok = and a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    esub = load ep+0 as i32
+    store ep+0, 42 as i32
+    n = -nan as f64
+    r = call @exp(n)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    enan = load ep+0 as i32
+    store ep+0, 42 as i32
+    p = 1.0e999 as f64
+    r = call @exp(p)
+    ok = fcmp_gt r, 1.0e308
+    bad = sub 1, ok
+    fails = add fails, bad
+    einf = load ep+0 as i32
+    m = -inf as f64
+    r = call @exp(m)
+    ok = fcmp_eq r, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e0, e1, eover, eunder, esub, enan, einf)
+    !q
+    !einf
+    !enan
+    !esub
+    !eunder
+    !eover
+    !e1
+    !e0
+    !bad
+    !ok
+    !b
+    !a
+    !d
+    !r
+    !n
+    !p
+    !m
+    !fails
+    !ep
+    return 0|} in
+  run_case "exp" (prelude ^ exp_src) 0
+    "fails=0 e0=42 e1=42 eover=34 eunder=34 esub=42 enan=42 einf=42\n";
+  check "interp exp"
+    (try
+       let (code, out) = run_str exp_src in
+       code = 0
+       && out
+          = "fails=0 e0=42 e1=42 eover=34 eunder=34 esub=42 enan=42 einf=42\n"
+     with _ -> false);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

@@ -3067,14 +3067,20 @@ let emit_c (m : module_) : string =
     List.exists
       (fun s ->
          List.mem_assoc s.fname math_direct_externs
-         || s.fname = "sa_math_hypot" || s.fname = "sa_math_log2")
+         || s.fname = "sa_math_hypot" || s.fname = "sa_math_log2"
+         (* libm-direct names implemented segment by segment
+            (muse 73487): exp first (inventory86); without
+            this an exp-only program's generated C had no
+            <math.h> and exp was implicitly declared *)
+         || s.fname = "exp")
       externs
   in
   if math_present then begin
     emit "#include <math.h>";
     emit
-      "/* sa_math_* resolve against libm (hypot/log2 mirror the \
-       interpreter algorithm in core): link this file with -lm */"
+      "/* math names resolve against libm (sa_math_hypot/log2 \
+       mirror the interpreter algorithm in core): link this \
+       file with -lm */"
   end;
   let mem_direct_present =
     List.exists

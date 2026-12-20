@@ -23352,6 +23352,41 @@ and call_builtin it name args =
   | "sa_math_cosh" -> VFloat (cosh (to_float (need 0)))
   | "sa_math_tanh" -> VFloat (tanh (to_float (need 0)))
   | "sa_math_exp" -> VFloat (exp (to_float (need 0)))
+  | "exp" ->
+      (* exp (inventory86): first libm-family name under
+         muse 73487 (22 names, one per segment; the other
+         21 stay unimplemented here).  emit_c already
+         resolved the libc-direct name against libm
+         (libc_externs) but the interpreter rejected it as
+         an unknown extern, and math_present only matched
+         sa_math_* names, so an exp-only program's
+         generated C carried no <math.h> (implicit
+         declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts exp as math-present.  Semantics
+         measured on the host glibc with a C probe before
+         implementing (errno preset 42,
+         math_errhandling=3): exp(0)=exp(-0)=1, exp(1)=e,
+         exp(+inf)=+inf, exp(-inf)=0, exp(nan)=nan, all
+         errno untouched; finite overflow (exp(1000))
+         returns +inf with errno ERANGE 34; underflow to
+         zero (exp(-1000)) returns 0 with ERANGE; a
+         nonzero subnormal result (exp(-745), the minimum
+         subnormal) leaves errno untouched.  OCaml exp
+         bit-matched glibc exp on every probed finite/inf
+         point (same host libm); NaN payloads are not
+         pinned (the OCaml nan constant itself differs in
+         payload from C NAN).  The arm therefore forwards
+         to OCaml exp and models errno exactly where
+         glibc sets it: finite input whose result is +inf
+         (overflow) or 0 (underflow to zero).  fenv flags
+         (FE_OVERFLOW/FE_UNDERFLOW/FE_INEXACT) are not
+         modelled, registered. *)
+      let x = to_float (need 0) in
+      let y = exp x in
+      if Float.is_finite x && (y = infinity || y = 0.0) then
+        errno_set it 34;
+      VFloat y
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->
