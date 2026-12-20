@@ -148,6 +148,27 @@ let serve port =
     (* Flush everyone: a publish may have queued output for clients that
        were not readable/writable at select time. *)
     List.iter flush !clients;
+    (* DEBUG RESTART: replies are flushed above; after the grace
+       delay, re-exec this executable with the original argv, as
+       Redis restartServer does (same PID, fresh image).  Sockets
+       are close-on-exec, so clients see the connection drop and the
+       new image rebinds the port. *)
+    (match Store.take_restart_request () with
+     | Some grace_ms ->
+       if grace_ms > 0 then Unix.sleepf (float_of_int grace_ms /. 1000.);
+       Stdlib.flush stdout; Stdlib.flush stderr;
+       (* Close every socket before exec, as Redis restartServer
+          closes all fds above stderr: OCaml sockets are not
+          close-on-exec, so without this the new image would inherit
+          the listening socket (port still bound) and live client
+          connections. *)
+       List.iter (fun c -> try Unix.close c.fd with _ -> ()) !clients;
+       (try Unix.close sock with _ -> ());
+       (try Unix.execv Sys.executable_name Sys.argv
+        with e ->
+          prerr_endline ("DEBUG RESTART: exec failed: " ^ Printexc.to_string e);
+          exit 1)
+     | None -> ());
     (* CLIENT KILL: close killed connections after flushing replies. *)
     List.iter
       (fun c -> if Store.conn_killed c.conn then close_client c)

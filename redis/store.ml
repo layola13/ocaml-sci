@@ -78,6 +78,14 @@ let config_appendfilename = ref "appendonly.aof"
 let config_appendonly = ref "no"
 let config_dbfilename = ref "dump.rdb"
 let loadaof_active = ref false
+(* DEBUG RESTART [grace <ms>]: the store only records the request
+   (grace delay in milliseconds, as in Redis restartServer's delay);
+   the server loop performs the actual execve of the current
+   executable with the original argv after flushing the OK reply,
+   mirroring Redis.  take_restart_request consumes the request. *)
+let restart_request : int option ref = ref None
+let take_restart_request () =
+  let r = !restart_request in restart_request := None; r
 let lfu_enabled () =
   let pol = !maxmemory_policy in
   String.length pol >= 4 && String.sub pol (String.length pol - 4) 4 = "-lfu"
@@ -5320,7 +5328,6 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
        st.Gc.fragments st.Gc.minor_words st.Gc.promoted_words
        st.Gc.major_words st.Gc.minor_collections st.Gc.major_collections
        st.Gc.compactions st.Gc.stack_size))
- | "DEBUG"::"OBJECT-COUNT"::_, [_;_] -> Resp.Int (Int64.of_int (Hashtbl.length tbl + Hashtbl.length hashes + Hashtbl.length lists + Hashtbl.length sets + Hashtbl.length zsets + Hashtbl.length streams))
  | "DEBUG"::"LOADAOF"::_, [_;_] ->
    (* DEBUG LOADAOF: replay the AOF (dir/appendfilename) into the
       dataset, executing each RESP command in order.  A missing
@@ -5425,8 +5432,21 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
     (* DEBUG LOG <message>: write the message to the server log
        (stderr here) and reply OK, as in Redis. *)
     prerr_endline ("DEBUG LOG: " ^ msg); flush stderr; Resp.Simple "OK"
- | "DEBUG"::"RESTART"::_, [_;_] -> Resp.Simple "OK"
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <dbid> [full]\n    Return hash table statistics for a database.";"HTSTATS-KEY <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OBJECT-COUNT\n    Return the total number of objects in the dataset.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD [MERGE|NOFLUSH|NOSAVE ...]\n    Save the dataset to disk and reload it (NOSAVE loads the existing file, NOFLUSH keeps current keys, MERGE lets file keys overwrite).";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
+ | "DEBUG"::"RESTART"::_, args ->
+    (* DEBUG RESTART [grace <ms>]: record a restart request for the
+       server loop, which execve()s this executable with the original
+       argv after flushing this reply (Redis restartServer semantics;
+       the new image reloads whatever persistence it is configured
+       with).  Embedded callers that never run the server loop can
+       poll take_restart_request. *)
+    (match args with
+     | [_; _] -> restart_request := Some 0; Resp.Simple "OK"
+     | [_; _; opt; ms] when String.uppercase_ascii opt = "GRACE" ->
+       (match int_of_string_opt ms with
+        | Some n when n >= 0 -> restart_request := Some n; Resp.Simple "OK"
+        | _ -> Resp.Error "ERR value is not an integer or out of range")
+     | _ -> Resp.Error "ERR syntax error")
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <dbid> [full]\n    Return hash table statistics for a database.";"HTSTATS-KEY <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD [MERGE|NOFLUSH|NOSAVE ...]\n    Save the dataset to disk and reload it (NOSAVE loads the existing file, NOFLUSH keeps current keys, MERGE lets file keys overwrite).";"RESTART [grace <ms>]\n    Restart the server by re-executing it with the same arguments, after an optional grace delay in milliseconds.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
