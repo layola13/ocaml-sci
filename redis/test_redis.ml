@@ -3293,4 +3293,4 @@ check "debug-help-panic" ((match Store.exec ["DEBUG";"HELP"] with Resp.Array (So
 check "debug-oom" ((match Unix.fork () with 0 -> (ignore (Store.exec ["DEBUG";"OOM"]); exit 42) | pid -> (match snd (Unix.waitpid [] pid) with Unix.WSIGNALED s -> s = Sys.sigabrt | _ -> false)) && (match Store.exec ["DEBUG";"OOM";"x"] with Resp.Error _->true|_->false) && (match Store.exec ["debug";"oom";"x"] with Resp.Error _->true|_->false));
 check "debug-help-oom" ((match Store.exec ["DEBUG";"HELP"] with Resp.Array (Some l)->List.length l=20 && List.exists (function Resp.Bulk (Some t)->String.length t>=3 && String.sub t 0 3="OOM"|_->false) l|_->false));
 check "debug-string-unknown" ((ignore(Store.exec ["SET";"ds1";"hello"]);match Store.exec ["DEBUG";"STRING";"ds1"] with Resp.Error _->true|_->false));
-print_endline "redis tests OK"
+check "debug-assert" ((match Store.exec ["DEBUG";"ASSERT";"x"] with Resp.Error _->true|_->false));print_endline "redis tests OK"
