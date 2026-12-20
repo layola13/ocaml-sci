@@ -7818,24 +7818,26 @@ let emit_wasm (m : module_) : string =
                profile_cnt.(7) <- profile_cnt.(7) + 1
            end;
            let (start, stop) = func_range m s in
-           let insts = List.init (stop - start) (fun i -> m.insts.(start + i)) in
            (* unit 96b: one scan for alloc/release counts; a
               function with no Release site cannot contribute to
               nr/nf, so skip the owning/escaped/fresh analyses
               (and the raw reg_prim inference) for it entirely *)
-           (* unit 117: ref counters (was a tuple allocated per
-              instruction by fold_left) *)
+           (* unit 154: count over the insts array range directly;
+              the insts list is only built when a Release site
+              exists (was List.init for every reachable function,
+              most of which release nothing) *)
            let na = ref na and n_release = ref 0 in
-           List.iter
-             (fun inst ->
-                match inst.body with
-                | Alloc _ -> incr na
-                | Release _ -> incr n_release
-                | _ -> ())
-             insts;
+           for i = start to stop - 1 do
+             match m.insts.(i).body with
+             | Alloc _ -> incr na
+             | Release _ -> incr n_release
+             | _ -> ()
+           done;
            let (na, n_release) = (!na, !n_release) in
            if n_release = 0 then (na, nr, nf)
            else begin
+           let insts =
+             List.init (stop - start) (fun i -> m.insts.(start + i)) in
            let it = intern_of intern_cache s insts in
            let reg_prim = raw_reg_prim_of s insts in
            (* unit 120: reuse compute_returns_owning's owning
@@ -7939,22 +7941,38 @@ let emit_wasm (m : module_) : string =
     (fun s ->
        if Hashtbl.mem reachable s.fname then begin
          let (start, stop) = func_range m s in
-         let insts = List.init (stop - start) (fun i -> m.insts.(start + i)) in
-         let reg_prim = raw_reg_prim_of s insts in
-         List.iter
-           (fun inst ->
-              match inst.body with
-              | Call_indirect { dst; args; carried_sig; _ } ->
-                  let (params, results, _fallible) =
-                    indirect_type (intern_of intern_cache s insts) lay reg_prim dst args carried_sig
-                  in
-                  ignore (register_type params results);
-                  (* unit 91b: multi-value guard block type *)
-                  if List.length results > 1
-                     && Hashtbl.mem lay.devirt (params, results)
-                  then ignore (register_type [] results)
-              | _ -> ())
-           insts
+         (* unit 154: gate on an actual Call_indirect in the
+            array range -- was insts list + raw reg_prim
+            inference for every reachable function, most of
+            which never call indirectly.  Type registration
+            order (defined order, then inst order) unchanged. *)
+         let has_indirect = ref false in
+         let i = ref start in
+         while not !has_indirect && !i < stop do
+           (match m.insts.(!i).body with
+            | Call_indirect _ -> has_indirect := true
+            | _ -> ());
+           incr i
+         done;
+         if !has_indirect then begin
+           let insts =
+             List.init (stop - start) (fun i -> m.insts.(start + i)) in
+           let reg_prim = raw_reg_prim_of s insts in
+           List.iter
+             (fun inst ->
+                match inst.body with
+                | Call_indirect { dst; args; carried_sig; _ } ->
+                    let (params, results, _fallible) =
+                      indirect_type (intern_of intern_cache s insts) lay reg_prim dst args carried_sig
+                    in
+                    ignore (register_type params results);
+                    (* unit 91b: multi-value guard block type *)
+                    if List.length results > 1
+                       && Hashtbl.mem lay.devirt (params, results)
+                    then ignore (register_type [] results)
+                | _ -> ())
+             insts
+         end
        end)
     lay.defined;
   profile_mark "indirect_types";
