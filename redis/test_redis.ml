@@ -3263,4 +3263,4 @@ check "debug-digest" (
   (match before with Resp.Bulk (Some h) -> String.length h = 40 | _ -> false)
   && before <> after1 && after1 <> after2 && restored = before
   && (match Store.exec ["DEBUG";"DIGEST";"x"] with Resp.Error _ -> true | _ -> false));
-print_endline "redis tests OK"
+check "debug-sdslen" ((ignore(Store.exec ["SET";"sds1";"hello"]);match Store.exec ["DEBUG";"SDSLEN";"sds1"] with Resp.Array (Some l)->List.length l=10|_->false));print_endline "redis tests OK"
