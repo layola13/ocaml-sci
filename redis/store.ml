@@ -4814,7 +4814,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "UNLINK"::_, _ -> Resp.Error "ERR wrong number of arguments for 'unlink' command"
  | "TOUCH"::_, _::(_::_ as ks) -> Resp.Int (Int64.of_int (List.fold_left (fun a k -> ignore (expired k); if exists k then a+1 else a) 0 ks))
  | "TOUCH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'touch' command"
- | "DUMP"::_, _::k::_ -> Resp.Bulk (Hashtbl.find_opt tbl k)
+ | "DUMP"::_, _::k::[] -> Resp.Bulk (Hashtbl.find_opt tbl k)
+ | "DUMP"::_, _ -> Resp.Error "ERR wrong number of arguments for 'dump' command"
  | "RESTORE"::_, _::k::_::v::_ -> Hashtbl.replace tbl k v; Resp.Simple "OK"
  | (("BZPOPMIN"|"BZPOPMAX") as cmd)::_, _::ks ->
    let ks,timeout_s = match List.rev ks with t::r->List.rev r,t|[]->[],"0" in
