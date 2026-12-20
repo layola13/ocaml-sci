@@ -3003,7 +3003,8 @@ let emit_c (m : module_) : string =
          || s.fname = "mkdir" || s.fname = "pipe"
          || s.fname = "waitpid" || s.fname = "kill"
          || s.fname = "stat" || s.fname = "dup2"
-         || s.fname = "getpid" || s.fname = "chmod")
+         || s.fname = "getpid" || s.fname = "chmod"
+         || s.fname = "unlink")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3064,6 +3065,15 @@ let emit_c (m : module_) : string =
          beside it is compatible.  Windows has
          _chmod, registered. *)
       emit "extern int chmod(const char *, unsigned int);";
+    if List.exists (fun s -> s.fname = "unlink") externs then
+      (* unlink (inventory117): POSIX name with no ISO
+         C declaration; without this an unlink-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         fs helper chunk's identical declaration
+         beside it is compatible.  Windows has
+         _unlink, registered. *)
+      emit "extern int unlink(const char *);";
     if List.exists (fun s -> s.fname = "pipe") externs then
       (* pipe (inventory110): POSIX name with no ISO C
          declaration; without this a pipe-only

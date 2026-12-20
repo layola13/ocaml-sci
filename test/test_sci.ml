@@ -33954,6 +33954,133 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* unlink (inventory117): rank 10 in the muse 74375
+     order (ococ call frequency 41, after chmod);
+     emit_c is true libc unlink but the interpreter
+     rejected it as an unknown extern, and the C end
+     compiled implicit without an sa_fs_* name
+     (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares unlink
+     beside chmod, and the fs helper chunk's
+     identical declaration beside it is compatible).
+     Measured on host glibc 2.39 (errno preset 42,
+     -fno-builtin): success removes the name, returns
+     0, errno untouched, including a symlink (link
+     goes, target stays; dangling unlinks fine) and
+     a still-open file; missing and empty paths fail
+     -1/ENOENT (2); an empty directory, "." and "/"
+     fail -1/EISDIR (21) with no rmdir fallback
+     (unlike remove); a path through a regular file
+     -1/ENOTDIR (20); NULL/wild -1/EFAULT (14) in
+     glibc but the file_cstr loud trap here (the
+     rmdir shape).  The pin creates and removes its
+     own file and directory under /tmp. *)
+  let unlink_src = {|@extern unlink(path: ptr) -> i32
+@extern mkdir(path: ptr, mode: u32) -> i32
+@extern rmdir(path: ptr) -> i32
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PF = utf8:"/tmp/ocaml_sci_unlink117_f.txt"
+@const PD = utf8:"/tmp/ocaml_sci_unlink117_d"
+@const PTHRU = utf8:"/tmp/ocaml_sci_unlink117_f.txt/sub"
+@const EMPTY = utf8:""
+@const MW = utf8:"w"
+@const F = utf8:"fails=%ld clean=%ld e=%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    c0 = call @unlink(&PF)
+    c0 = call @rmdir(&PD)
+    f = call @fopen(&PF, &MW)
+    cf = call @fclose(f)
+    ok = eq cf, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r1 = call @unlink(&PF)
+    e1 = load ep+0 as i32
+    ok = eq r1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @unlink(&PF)
+    e2 = load ep+0 as i32
+    ok = eq r2, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    rd = call @mkdir(&PD, 493)
+    ok = eq rd, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r3 = call @unlink(&PD)
+    e3 = load ep+0 as i32
+    ok = eq r3, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r4 = call @unlink(&EMPTY)
+    e4 = load ep+0 as i32
+    ok = eq r4, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    f = call @fopen(&PF, &MW)
+    cf = call @fclose(f)
+    store ep+0, 42 as i32
+    r5 = call @unlink(&PTHRU)
+    e5 = load ep+0 as i32
+    ok = eq r5, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r6 = call @unlink(&PF)
+    e6 = load ep+0 as i32
+    ok = eq r6, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    clean1 = call @rmdir(&PD)
+    q = call @printf(&F, fails, clean1, e1, e2, e3, e4, e5, e6)
+    !q
+    !clean1
+    !e6
+    !r6
+    !e5
+    !r5
+    !e4
+    !r4
+    !e3
+    !r3
+    !rd
+    !e2
+    !r2
+    !e1
+    !r1
+    !cf
+    !f
+    !c0
+    !bad
+    !ok
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "unlink" (prelude ^ unlink_src) 0
+    "fails=0 clean=0 e=42,2,21,2,20,42\n";
+  expect_run "interp unlink" unlink_src 0
+    "fails=0 clean=0 e=42,2,21,2,20,42\n";
+  check "interp unlink loud"
+    (try
+       ignore
+         (run_str
+            "@extern unlink(path: ptr) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @unlink(0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

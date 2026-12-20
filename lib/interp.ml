@@ -22715,6 +22715,57 @@ and call_builtin it name args =
        | Error code ->
            errno_set it code;
            VInt (-1L))
+  | "unlink" ->
+      (* unlink (inventory117): rank 10 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 41, after chmod); emit_c is true
+         libc unlink but the interpreter rejected it
+         as an unknown extern, and no preamble header
+         declared it (implicit, measured; the fs
+         helper chunk's own declaration only arrives
+         with an sa_fs_* name); emit_c now
+         self-declares it beside chmod.  One
+         Unix.unlink on the file_cstr path, the rmdir
+         shape -- the fs family carries no
+         host-authority/policy gate in the
+         interpreter, so none is added here.  Unlike
+         remove there is no rmdir fallback: semantics
+         measured on the host glibc 2.39 (errno
+         preset 42, -fno-builtin): success removes
+         the name, returns 0 and leaves errno
+         untouched, including for a symlink (the link
+         goes, the target stays; a dangling symlink
+         unlinks fine) and for a file still open (the
+         descriptor stays usable); a missing path and
+         the empty string fail -1/ENOENT (2); an
+         empty directory, "." and "/" fail
+         -1/EISDIR (21), no fallback; a path through
+         a regular file fails -1/ENOTDIR (20);
+         ENAMETOOLONG (36) past PATH_MAX,
+         EACCES/ELOOP/EROFS likewise -- all the
+         syscall's own errno via unix_errno_code, and
+         one Unix.unlink is the same syscall, so the
+         shape mirrors by construction.  NULL and
+         wild paths return -1/EFAULT (14) in glibc
+         (kernel-validated copy, measured); here
+         they follow the file_cstr loud trap (null
+         string Runtime_error, wild block Panic in
+         block_bytes), the same safe-side divergence
+         as rmdir/chmod.  Windows has _unlink in the
+         fs helper chunk but no preamble declaration
+         (emit_c guard), registered. *)
+      let path = file_cstr it "unlink" (need 0) in
+      (match
+         (try Unix.unlink path; Ok ()
+          with
+          | Unix.Unix_error (e, _, _) ->
+              Error (unix_errno_code e)
+          | _ -> Error 5)
+       with
+       | Ok () -> VInt 0L
+       | Error code ->
+           errno_set it code;
+           VInt (-1L))
   | "pipe" ->
       (* pipe (inventory110): rank 3 in the muse 74375
          order of the remaining names (ococ call
