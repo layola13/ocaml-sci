@@ -4499,6 +4499,52 @@ let rec rc_find it owning dst r skipped = function
            then Some (List.rev skipped, prev, rest)
            else None)
 
+(* unit 178: rewrite_copies pass walk at top level (was
+   List.iter closure + changed/out refs per pass; drop /
+   rename / dead outcomes and out cons order identical) *)
+let rec rc_pass_walk it owning uses released wty_id changed out =
+  function
+  | [] -> (changed, out)
+  | inst :: rest ->
+      let (dropped, changed, out) =
+        match inst.body with
+        | Assign { dst; src = Reg r }
+        | Raw_cast { dst; src = r }
+        | Assume_safe { dst; src = r } ->
+            if dst = r then (true, true, out)
+            else
+              (* producer may sit behind release/move of
+                 unrelated registers (the acc2 / !acc /
+                 acc = acc2 pattern); release/move of dst
+                 itself would free the new value, so those
+                 block the rename *)
+              (match rc_find it owning dst r [] out with
+               | Some (skipped, prev, rest_out)
+                 when (let ir = id_of it r in
+                       uses.(ir) = 1 && not released.(ir)
+                       && wty_id (id_of it dst) = wty_id ir) ->
+                   (true, true,
+                    skipped
+                    @ ({ prev with
+                         body = rename_producer prev.body dst }
+                       :: rest_out))
+               | _ -> (false, changed, out))
+        | _ -> (false, changed, out)
+      in
+      if dropped then
+        rc_pass_walk it owning uses released wty_id changed out rest
+      else
+        (match inst.body with
+         | Assign { dst; _ } | Borrow { dst; _ }
+         | Raw_cast { dst; _ } | Assume_safe { dst; _ }
+         | Assume_borrow { dst; _ }
+           when (let i = id_of it dst in
+                 uses.(i) = 0 && not released.(i)) ->
+             rc_pass_walk it owning uses released wty_id true out rest
+         | _ ->
+             rc_pass_walk it owning uses released wty_id changed
+               (inst :: out) rest)
+
 let rewrite_copies it lay returns_owning (sig_ : func_sig) insts
     did_expand =
   (* unit 114: expanded insts may carry __inl names not in the
@@ -4528,54 +4574,14 @@ let rewrite_copies it lay returns_owning (sig_ : func_sig) insts
             List.iter (fun i -> o.(i) <- false) esc_ids;
             o)
     in
-    let changed = ref false in
-    let out = ref [] in
     (* unit 152: copy/dead classification inlined (was
        copy_of/dead_copy_dst calls returning an option+tuple
-       per instruction per pass); branch outcomes identical *)
-    List.iter
-      (fun inst ->
-         let dropped =
-           match inst.body with
-           | Assign { dst; src = Reg r }
-           | Raw_cast { dst; src = r }
-           | Assume_safe { dst; src = r } ->
-               if dst = r then begin
-                 changed := true;
-                 true
-               end
-               else
-                 (* producer may sit behind release/move of
-                    unrelated registers (the acc2 / !acc /
-                    acc = acc2 pattern); release/move of dst
-                    itself would free the new value, so those
-                    block the rename *)
-                 (match rc_find it owning dst r [] !out with
-                  | Some (skipped, prev, rest)
-                    when (let ir = id_of it r in
-                          uses.(ir) = 1 && not released.(ir)
-                          && wty_id (id_of it dst) = wty_id ir) ->
-                      out :=
-                        skipped
-                        @ ({ prev with
-                             body = rename_producer prev.body dst }
-                           :: rest);
-                      changed := true;
-                      true
-                  | _ -> false)
-           | _ -> false
-         in
-         if not dropped then
-           match inst.body with
-           | Assign { dst; _ } | Borrow { dst; _ }
-           | Raw_cast { dst; _ } | Assume_safe { dst; _ }
-           | Assume_borrow { dst; _ }
-             when (let i = id_of it dst in
-                   uses.(i) = 0 && not released.(i)) ->
-               changed := true
-           | _ -> out := inst :: !out)
-      insts;
-    if !changed then pass (List.rev !out) else insts
+       per instruction per pass); branch outcomes identical.
+       Unit 178: pass walk at top level (rc_pass_walk, was
+       List.iter closure + changed/out refs per pass) *)
+    let (changed, out) =
+      rc_pass_walk it owning uses released wty_id false [] insts in
+    if changed then pass (List.rev out) else insts
   in
   pass insts
 
@@ -6017,6 +6023,15 @@ let inline_mem lay func =
   && lay.inline_first.(Char.code func.[0])
   && Hashtbl.mem lay.inline_set func
 
+(* unit 178: inline-site existence scan at top level (was
+   List.exists closure per function; same first hit) *)
+let rec ei_exists lay = function
+  | [] -> false
+  | inst :: rest ->
+      (match inst.body with
+       | Call { func; _ } -> inline_mem lay func || ei_exists lay rest
+       | _ -> ei_exists lay rest)
+
 let expand_inline_calls m lay (insts : instruction list) =
   if profile_on then profile_cnt.(8) <- profile_cnt.(8) + 1;
   let counter = ref 0 in
@@ -6098,12 +6113,7 @@ let expand_inline_calls m lay (insts : instruction list) =
      with none, every register name is already in the raw
      intern and rewrite_copies skips its intern_ensure
      re-walk (hash add per register occurrence) *)
-  if List.exists
-       (fun inst ->
-          match inst.body with
-          | Call { func; _ } -> inline_mem lay func
-          | _ -> false)
-       insts
+  if ei_exists lay insts
   then begin
     let expanded = List.concat_map expand insts in
     (expanded, !expanded_any)
