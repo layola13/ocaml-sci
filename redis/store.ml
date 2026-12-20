@@ -4843,7 +4843,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "LATENCY"::"HISTORY"::_, [_;_;_] -> Resp.Array (Some [])
  | "LATENCY"::"RESET"::_, _::_::_ -> Resp.Int 0L
  | "LATENCY"::"DOCTOR"::_, [_;_] -> Resp.Bulk (Some "No latency events.")
- | "LATENCY"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["LATENCY <subcommand> [<arg> ...]. Subcommands are:";"DOCTOR\n    Return a latency problems report.";"HELP\n    Return this help.";"HISTOGRAM [<event> ...]\n    Return a histogram of latencies for the specified events.";"HISTORY <event>\n    Return timestamp-latency samples for the event.";"LATEST\n    Return the latest latency samples for all events.";"RESET [<event> ...]\n    Reset latency data of one or more events."]))
+ | "LATENCY"::"GRAPH"::_, [_;_;_] -> Resp.Error "ERR No latency samples available for this event."
+ | "LATENCY"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["LATENCY <subcommand> [<arg> ...]. Subcommands are:";"DOCTOR\n    Return a latency problems report.";"HELP\n    Return this help.";"GRAPH <event>\n    Return a latency graph for the event.";"HISTOGRAM [<event> ...]\n    Return a histogram of latencies for the specified events.";"HISTORY <event>\n    Return timestamp-latency samples for the event.";"LATEST\n    Return the latest latency samples for all events.";"RESET [<event> ...]\n    Reset latency data of one or more events."]))
  | "LATENCY"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
    let params = [ ("maxmemory-policy", !maxmemory_policy);
