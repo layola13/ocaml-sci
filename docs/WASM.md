@@ -2786,3 +2786,26 @@ owning/escaped/fresh 四扫描闭包
 test_wasm 76/76，缺口 0。契约项
 仍等裁决。详见
 RESULT-WASM-UNIT156.md。
+
+## unit157 自选热点
+
+定价（本机速度恢复，约为
+unit147–156 两倍）：si classify
+23.7（assign_call 11.2 最大单项）、
+963 collect_macros 12.0（4725 宏）、
+collect_file 11.0、check_forbidden
+7.2、si_build whole 10.4、analyses
+9.0、returns_owning 4.5、peephole
+4.3。落地：已证缺席的注册表写入
+replace 改 add（宏/const/sig/seen/
+visiting/hygiene 免二次哈希；#def
+同值重定义保留旧值；漂移盖过
+收益，结构性消除披露）；
+infer_reg_prims 三趟 walk 顶层化
++ owning deps all 顶层化（累计
+si_build -2.5%/反序基线慢 0.7%
+方向一致）。探针 23 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT157.md。
