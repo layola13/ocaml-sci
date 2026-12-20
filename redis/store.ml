@@ -76,6 +76,7 @@ let lfu_decay_time = ref 1 (* minutes; 0 disables decay *)
 let config_dir = ref "."
 let config_appendfilename = ref "appendonly.aof"
 let config_appendonly = ref "no"
+let config_dbfilename = ref "dump.rdb"
 let loadaof_active = ref false
 let lfu_enabled () =
   let pol = !maxmemory_policy in
@@ -4960,6 +4961,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    let params = [ ("dir", !config_dir);
                   ("appendfilename", !config_appendfilename);
                   ("appendonly", !config_appendonly);
+                  ("dbfilename", !config_dbfilename);
                   ("maxmemory-policy", !maxmemory_policy);
                   ("lfu-log-factor", string_of_int !lfu_log_factor);
                   ("lfu-decay-time", string_of_int !lfu_decay_time) ] in
@@ -4981,6 +4983,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
        (match String.lowercase_ascii name with
         | "dir" -> config_dir := value; pairs r
         | "appendfilename" -> config_appendfilename := value; pairs r
+        | "dbfilename" -> config_dbfilename := value; pairs r
         | "appendonly" ->
           let v = String.lowercase_ascii value in
           if v = "yes" || v = "no"
@@ -5101,43 +5104,122 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
       done;
       Resp.Simple "OK"
     | _ -> Resp.Error "ERR value is not an integer or out of range")
- | "DEBUG"::"RELOAD"::_, [_;_] ->
-   (* DEBUG RELOAD: save the whole dataset (all 16 DBs) to a temp
-      file, empty every DB, then load it back from disk, as Redis
-      does with its RDB.  The on-disk form here is OCaml Marshal of
-      the DB snapshots, not RDB (honest partial alignment: the
-      save/empty/load round-trip and its observable result match,
-      the file format does not).  A failure before the clear leaves
-      the dataset untouched; a failure while loading restores the
-      in-memory backup and reports the error. *)
+ | "DEBUG"::"RELOAD"::opts, _::_::_ ->
+   (* DEBUG RELOAD [MERGE|NOFLUSH|NOSAVE ...]: as in Redis, save the
+      dataset to dir/dbfilename (unless NOSAVE), empty it (unless
+      NOFLUSH) and load the file back; NOFLUSH without MERGE fails on
+      a duplicate key, MERGE lets file keys overwrite current ones.
+      The on-disk form here is OCaml Marshal of the DB snapshots, not
+      RDB (honest partial alignment: save/empty/load/merge and its
+      observable result match, the file format does not).  Unlike
+      Redis, which flushes before loading and dies on a bad file or
+      duplicate, a failure here leaves the dataset untouched. *)
+   if List.exists (fun o -> not (List.mem o ["MERGE"; "NOFLUSH"; "NOSAVE"])) opts
+   then Resp.Error "ERR DEBUG RELOAD only supports the MERGE, NOFLUSH and NOSAVE options."
+   else
+   let flush = not (List.mem "NOFLUSH" opts) in
+   let save = not (List.mem "NOSAVE" opts) in
+   let merge = List.mem "MERGE" opts in
    let backup_db = !active_db in
    db_snapshots.(backup_db) <- Some (snapshot_current ());
-   let backup = Array.copy db_snapshots in
-   let path = Filename.temp_file "kit-debug-reload" ".dump" in
+   let path =
+     if Filename.is_relative !config_dbfilename
+     then Filename.concat !config_dir !config_dbfilename
+     else !config_dbfilename in
+   let copy_snapshot s = {
+     s_tbl = Hashtbl.copy s.s_tbl; s_hashes = Hashtbl.copy s.s_hashes;
+     s_lists = Hashtbl.copy s.s_lists; s_sets = Hashtbl.copy s.s_sets;
+     s_zsets = Hashtbl.copy s.s_zsets; s_hlls = Hashtbl.copy s.s_hlls;
+     s_streams = Hashtbl.copy s.s_streams;
+     s_stream_meta = Hashtbl.copy s.s_stream_meta;
+     s_expiry = Hashtbl.copy s.s_expiry; s_hexpiry = Hashtbl.copy s.s_hexpiry;
+     s_groups = Hashtbl.copy s.s_groups; s_pel_meta = Hashtbl.copy s.s_pel_meta;
+     s_group_last = Hashtbl.copy s.s_group_last;
+     s_group_entries_read = Hashtbl.copy s.s_group_entries_read;
+     s_consumers = Hashtbl.copy s.s_consumers;
+     s_key_access = Hashtbl.copy s.s_key_access;
+     s_key_freq = Hashtbl.copy s.s_key_freq } in
+   let snapshot_keys s =
+     let acc = Hashtbl.create 64 in
+     let add k _ = Hashtbl.replace acc k () in
+     Hashtbl.iter add s.s_tbl; Hashtbl.iter add s.s_hashes;
+     Hashtbl.iter add s.s_lists; Hashtbl.iter add s.s_sets;
+     Hashtbl.iter add s.s_zsets; Hashtbl.iter add s.s_hlls;
+     Hashtbl.iter add s.s_streams;
+     Hashtbl.fold (fun k () a -> k :: a) acc [] in
+   let merge_into dst src =
+     List.iter (fun k ->
+       snapshot_purge dst k;
+       (match Hashtbl.find_opt src.s_tbl k with
+        | Some v -> Hashtbl.replace dst.s_tbl k v | None -> ());
+       (match Hashtbl.find_opt src.s_hashes k with
+        | Some v -> Hashtbl.replace dst.s_hashes k v | None -> ());
+       (match Hashtbl.find_opt src.s_lists k with
+        | Some v -> Hashtbl.replace dst.s_lists k v | None -> ());
+       (match Hashtbl.find_opt src.s_sets k with
+        | Some v -> Hashtbl.replace dst.s_sets k v | None -> ());
+       (match Hashtbl.find_opt src.s_zsets k with
+        | Some v -> Hashtbl.replace dst.s_zsets k v | None -> ());
+       (match Hashtbl.find_opt src.s_hlls k with
+        | Some v -> Hashtbl.replace dst.s_hlls k v | None -> ());
+       (match Hashtbl.find_opt src.s_streams k with
+        | Some v -> Hashtbl.replace dst.s_streams k v | None -> ());
+       (match Hashtbl.find_opt src.s_stream_meta k with
+        | Some v -> Hashtbl.replace dst.s_stream_meta k v | None -> ());
+       (match Hashtbl.find_opt src.s_expiry k with
+        | Some v -> Hashtbl.replace dst.s_expiry k v | None -> ());
+       Hashtbl.iter (fun (kk, f) v ->
+         if kk = k then Hashtbl.replace dst.s_hexpiry (kk, f) v) src.s_hexpiry;
+       Hashtbl.iter (fun (kk, g) v ->
+         if kk = k then Hashtbl.replace dst.s_groups (kk, g) v) src.s_groups;
+       Hashtbl.iter (fun (kk, g, id) v ->
+         if kk = k then Hashtbl.replace dst.s_pel_meta (kk, g, id) v)
+         src.s_pel_meta;
+       Hashtbl.iter (fun (kk, g) v ->
+         if kk = k then Hashtbl.replace dst.s_group_last (kk, g) v)
+         src.s_group_last;
+       Hashtbl.iter (fun (kk, g) v ->
+         if kk = k then Hashtbl.replace dst.s_group_entries_read (kk, g) v)
+         src.s_group_entries_read;
+       Hashtbl.iter (fun (kk, g, cn) v ->
+         if kk = k then Hashtbl.replace dst.s_consumers (kk, g, cn) v)
+         src.s_consumers;
+       (match Hashtbl.find_opt src.s_key_access k with
+        | Some v -> Hashtbl.replace dst.s_key_access k v | None -> ());
+       (match Hashtbl.find_opt src.s_key_freq k with
+        | Some v -> Hashtbl.replace dst.s_key_freq k v | None -> ()))
+       (snapshot_keys src) in
    (try
-      let oc = open_out_bin path in
-      Fun.protect ~finally:(fun () -> close_out oc)
-        (fun () -> Marshal.to_channel oc db_snapshots []);
-      Array.fill db_snapshots 0 (Array.length db_snapshots) None;
-      clear_current ();
+      if save then begin
+        let oc = open_out_bin path in
+        Fun.protect ~finally:(fun () -> close_out oc)
+          (fun () -> Marshal.to_channel oc db_snapshots [])
+      end;
       let ic = open_in_bin path in
       let loaded : db_snapshot option array =
         Fun.protect ~finally:(fun () -> close_in ic)
           (fun () -> Marshal.from_channel ic) in
-      Array.blit loaded 0 db_snapshots 0 (Array.length db_snapshots);
+      if Array.length loaded <> 16 then failwith "bad snapshot file";
+      let result =
+        if flush then loaded
+        else Array.init 16 (fun i ->
+          let dst = match db_snapshots.(i) with
+            | Some s -> copy_snapshot s | None -> empty_snapshot () in
+          (match loaded.(i) with
+           | None -> ()
+           | Some src ->
+             if not merge
+                && List.exists (snapshot_exists dst) (snapshot_keys src)
+             then failwith "duplicate key (use MERGE to allow overwriting)";
+             merge_into dst src);
+          Some dst) in
+      Array.blit result 0 db_snapshots 0 16;
       active_db := backup_db;
       (match db_snapshots.(backup_db) with
        | Some snap -> restore_snapshot snap
        | None -> clear_current ());
-      (try Sys.remove path with _ -> ());
       Resp.Simple "OK"
     with e ->
-      Array.blit backup 0 db_snapshots 0 (Array.length db_snapshots);
-      active_db := backup_db;
-      (match db_snapshots.(backup_db) with
-       | Some snap -> restore_snapshot snap
-       | None -> clear_current ());
-      (try Sys.remove path with _ -> ());
       Resp.Error ("ERR DEBUG RELOAD failed: " ^ Printexc.to_string e))
  | "DEBUG"::"HTSTATS"::_, [_;_;dbid_s] | "DEBUG"::"HTSTATS"::_, [_;_;dbid_s;("FULL"|"full")] ->
      (* DEBUG HTSTATS <dbid> [full]: stats for a database's main hash
@@ -5343,8 +5425,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
     (* DEBUG LOG <message>: write the message to the server log
        (stderr here) and reply OK, as in Redis. *)
     prerr_endline ("DEBUG LOG: " ^ msg); flush stderr; Resp.Simple "OK"
- | "DEBUG"::"RELOAD-AOF"::_, [_;_] -> Resp.Simple "OK"
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <dbid> [full]\n    Return hash table statistics for a database.";"HTSTATS-KEY <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OBJECT-COUNT\n    Return the total number of objects in the dataset.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD\n    Save the dataset to disk and reload it.";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"ASSERT\n    Crash the server with an assertion failure.";"DIGEST\n    Return the SHA1 digest of the whole dataset.";"DIGEST-VALUE <key>\n    Return the SHA1 digest of the value of a key.";"ERROR <message>\n    Return an error reply with the given message.";"HELP\n    Return this help.";"HTSTATS <dbid> [full]\n    Return hash table statistics for a database.";"HTSTATS-KEY <key> [full]\n    Return hash table statistics for a hash, set or zset key.";"LISTPACK <key>\n    Return the listpack encoding of a hash, list, set or zset key.";"LOADAOF\n    Load the append only file into the dataset.";"LOG <message>\n    Write a message to the server log.";"MALLOC\n    Return memory allocator statistics.";"OBJECT <key>\n    Return object information.";"OBJECT-COUNT\n    Return the total number of objects in the dataset.";"OOM\n    Crash the server simulating an out of memory error.";"PANIC\n    Crash the server simulating a panic.";"POPULATE <count> [<prefix>] [<size>]\n    Create <count> string keys named <prefix>:<i> with random values.";"PROTOCOL <type>\n    Return a sample reply of the given RESP type.";"QUICKLIST <key>\n    Return the elements of a list key.";"RELOAD [MERGE|NOFLUSH|NOSAVE ...]\n    Save the dataset to disk and reload it (NOSAVE loads the existing file, NOFLUSH keeps current keys, MERGE lets file keys overwrite).";"SDSLEN <key>\n    Return SDS length information.";"SEGFAULT\n    Crash the server with a segmentation fault.";"SLEEP <seconds>\n    Sleep for the given number of seconds.";"ZIPMAP <key>\n    Return the zipmap encoding of a hash key."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"

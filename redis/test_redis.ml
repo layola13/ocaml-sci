@@ -3301,4 +3301,40 @@ check "debug-listpack-errors" ((ignore(Store.exec ["SET";"lp5";"x"]);(match Stor
 check "debug-help-listpack" ((match Store.exec ["DEBUG";"HELP"] with Resp.Array (Some l)->List.length l=24 && List.exists (function Resp.Bulk (Some t)->String.length t>=8 && String.sub t 0 8="LISTPACK"|_->false) l|_->false));check "debug-log" (Store.exec ["DEBUG";"LOG";"hello-log"]=Resp.Simple "OK" && Store.exec ["debug";"log";"second"]=Resp.Simple "OK" && (match Store.exec ["DEBUG";"LOG"] with Resp.Error _->true|_->false) && (match Store.exec ["DEBUG";"LOG";"a";"b"] with Resp.Error _->true|_->false));
 check "debug-sds-unknown" ((ignore(Store.exec ["SET";"sdsx";"v"]);match Store.exec ["DEBUG";"SDS";"sdsx"] with Resp.Error _->true|_->false));
 check "debug-help-log" ((match Store.exec ["DEBUG";"HELP"] with Resp.Array (Some l)->List.length l=24 && List.exists (function Resp.Bulk (Some t)->String.length t>=3 && String.sub t 0 3="LOG"|_->false) l|_->false));
-check "debug-client-unknown" (match Store.exec ["DEBUG";"CLIENT"] with Resp.Error _->true|_->false);check "debug-help-htstats-key" ((match Store.exec ["DEBUG";"HELP"] with Resp.Array (Some l)->List.length l=24 && List.exists (function Resp.Bulk (Some t)->String.length t>=11 && String.sub t 0 11="HTSTATS-KEY"|_->false) l|_->false));check "debug-reload-aof" (Store.exec ["DEBUG";"RELOAD-AOF"]=Resp.Simple "OK");print_endline "redis tests OK"
+check "debug-client-unknown" (match Store.exec ["DEBUG";"CLIENT"] with Resp.Error _->true|_->false);check "debug-help-htstats-key" ((match Store.exec ["DEBUG";"HELP"] with Resp.Array (Some l)->List.length l=24 && List.exists (function Resp.Bulk (Some t)->String.length t>=11 && String.sub t 0 11="HTSTATS-KEY"|_->false) l|_->false));check "debug-reload-aof-unknown" (match Store.exec ["DEBUG";"RELOAD-AOF"] with Resp.Error _->true|_->false);
+check "debug-reload-options" (
+  let dir = Filename.temp_file "kit-reload" "" in
+  Sys.remove dir; Unix.mkdir dir 0o755;
+  ignore (Store.exec ["SELECT";"0"]);
+  ignore (Store.exec ["CONFIG";"SET";"dir";dir;"dbfilename";"test.rdb"]);
+  List.iter (fun k -> ignore (Store.exec ["DEL";k])) ["rlo:a";"rlo:h";"rlo:extra"];
+  ignore (Store.exec ["SET";"rlo:a";"fileval"]);
+  ignore (Store.exec ["HSET";"rlo:h";"f";"hv"]);
+  let ok_save = Store.exec ["DEBUG";"RELOAD"] = Resp.Simple "OK"
+    && Sys.file_exists (Filename.concat dir "test.rdb") in
+  ignore (Store.exec ["SET";"rlo:a";"changed"]);
+  ignore (Store.exec ["SET";"rlo:extra";"x"]);
+  let ok_nosave = Store.exec ["DEBUG";"RELOAD";"NOSAVE"] = Resp.Simple "OK"
+    && Store.exec ["GET";"rlo:a"] = Resp.Bulk (Some "fileval")
+    && Store.exec ["GET";"rlo:extra"] = Resp.Bulk None
+    && Store.exec ["HGET";"rlo:h";"f"] = Resp.Bulk (Some "hv") in
+  ignore (Store.exec ["SET";"rlo:a";"changed2"]);
+  ignore (Store.exec ["SET";"rlo:extra";"keep"]);
+  let ok_dup = (match Store.exec ["DEBUG";"RELOAD";"NOSAVE";"NOFLUSH"] with Resp.Error _->true|_->false)
+    && Store.exec ["GET";"rlo:a"] = Resp.Bulk (Some "changed2")
+    && Store.exec ["GET";"rlo:extra"] = Resp.Bulk (Some "keep") in
+  let ok_merge = Store.exec ["debug";"reload";"nosave";"noflush";"merge"] = Resp.Simple "OK"
+    && Store.exec ["GET";"rlo:a"] = Resp.Bulk (Some "fileval")
+    && Store.exec ["GET";"rlo:extra"] = Resp.Bulk (Some "keep") in
+  let ok_badopt = Store.exec ["DEBUG";"RELOAD";"BOGUS"]
+    = Resp.Error "ERR DEBUG RELOAD only supports the MERGE, NOFLUSH and NOSAVE options." in
+  ignore (Store.exec ["CONFIG";"SET";"dbfilename";"missing.rdb"]);
+  let ok_missing = (match Store.exec ["DEBUG";"RELOAD";"NOSAVE"] with Resp.Error _->true|_->false)
+    && Store.exec ["GET";"rlo:a"] = Resp.Bulk (Some "fileval") in
+  let ok_cfg = Store.exec ["CONFIG";"GET";"dbfilename"]
+    = Resp.Array (Some [Resp.Bulk (Some "dbfilename"); Resp.Bulk (Some "missing.rdb")]) in
+  ignore (Store.exec ["CONFIG";"SET";"dir";".";"dbfilename";"dump.rdb"]);
+  List.iter (fun k -> ignore (Store.exec ["DEL";k])) ["rlo:a";"rlo:h";"rlo:extra"];
+  Sys.remove (Filename.concat dir "test.rdb"); Unix.rmdir dir;
+  ok_save && ok_nosave && ok_dup && ok_merge && ok_badopt && ok_missing && ok_cfg);
+print_endline "redis tests OK"
