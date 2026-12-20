@@ -4200,11 +4200,14 @@ let rec rc_find it owning dst r skipped = function
            then Some (List.rev skipped, prev, rest)
            else None)
 
-let rewrite_copies it lay returns_owning (sig_ : func_sig) insts =
+let rewrite_copies it lay returns_owning (sig_ : func_sig) insts
+    did_expand =
   (* unit 114: expanded insts may carry __inl names not in the
      raw intern; register them once (passes only rename a
-     producer dst to an existing copy dst) *)
-  intern_ensure it sig_ insts;
+     producer dst to an existing copy dst).  Unit 156: with no
+     expansion the raw intern is already complete, skip the
+     re-walk *)
+  if did_expand then intern_ensure it sig_ insts;
   let rec pass insts =
     profile_cnt.(0) <- profile_cnt.(0) + 1;
     let (uses, released) = use_counts it insts in
@@ -5672,6 +5675,7 @@ let peephole_body (n_params : int) (s : string) : string =
 let expand_inline_calls m lay (insts : instruction list) =
   if profile_on then profile_cnt.(8) <- profile_cnt.(8) + 1;
   let counter = ref 0 in
+  let expanded_any = ref false in
   let expand inst =
     match inst.body with
     | Call { dst; func; args }
@@ -5684,6 +5688,7 @@ let expand_inline_calls m lay (insts : instruction list) =
                         | Float_lit _ -> false | _ -> true)
                      args ->
              incr counter;
+             expanded_any := true;
              if profile_on then profile_cnt.(9) <- profile_cnt.(9) + 1;
              let p = Printf.sprintf "__inl%d_" !counter in
              let f r = p ^ r in
@@ -5744,26 +5749,34 @@ let expand_inline_calls m lay (insts : instruction list) =
   (* unit 119b: no inline-candidate call site -> identity,
      skip the concat_map rebuild (si/963 have zero sites;
      expand_inline was 1.5ms of pure list copying there) *)
+  (* unit 156: report whether any site actually expanded;
+     with none, every register name is already in the raw
+     intern and rewrite_copies skips its intern_ensure
+     re-walk (hash add per register occurrence) *)
   if List.exists
        (fun inst ->
           match inst.body with
           | Call { func; _ } -> Hashtbl.mem lay.inline_set func
           | _ -> false)
        insts
-  then List.concat_map expand insts
-  else insts
+  then begin
+    let expanded = List.concat_map expand insts in
+    (expanded, !expanded_any)
+  end
+  else (insts, false)
 
 let emit_function it m lay type_index_of returns_owning alloc_helper
     release_helper fresh_helper (sig_ : func_sig) : Buffer.t =
   let prof_t0 = Sys.time () in
   let (start, stop) = func_range m sig_ in
-  let expanded =
+  let (expanded, did_expand) =
     expand_inline_calls m lay
       (List.init (stop - start) (fun i -> m.insts.(start + i)))
   in
   profile_since 8 prof_t0;
   let prof_t0 = Sys.time () in
-  let insts = rewrite_copies it lay returns_owning sig_ expanded in
+  let insts =
+    rewrite_copies it lay returns_owning sig_ expanded did_expand in
   profile_since 9 prof_t0;
   profile_since 0 prof_t0;
   let prof_t0 = Sys.time () in
