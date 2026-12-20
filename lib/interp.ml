@@ -22447,6 +22447,57 @@ and call_builtin it name args =
               | _ ->
                   errno_set it 5;
                   VInt (-1L)))
+  | "dup" ->
+      (* dup (inventory79): fifth and last fd-family name
+         in the muse 73044 pricing order
+         write->close->open->dup; emit_c is true libc dup
+         but the interpreter rejected it as an unknown
+         extern.  One Unix.dup on the truncated i32 fd:
+         success returns the lowest free host fd (kernel
+         allocation, relational pins only), errno
+         untouched; the alias shares the open file
+         description with the source -- file offset and
+         status flags are the kernel's, so a write via
+         one alias advances the other's offset exactly
+         as in C, and FD_CLOEXEC is cleared on the new
+         fd by the kernel (not observable without fcntl
+         or exec).  Failure is -1 with the modelled
+         errno from the syscall (EBADF 9 on invalid,
+         negative or truncated-to-invalid fds, EMFILE
+         and EINTR likewise via unix_errno_code).
+         The alias is a raw fd, not registered in
+         fs_files or any other table.  Interaction with
+         close's stale-handle scan (inventory77): the
+         scan keys on the number being closed, so
+         closing the alias leaves a stream holding the
+         source number untouched, and closing the source
+         number invalidates that stream to the -1
+         sentinel while the alias stays valid for
+         read/write -- both the kernel shape, pinned
+         below.  dup(0/1/2) works; an alias of 1 or 2 is
+         a raw fd, so write to the alias goes to the
+         real host stream and bypasses the stdout/stderr
+         capture callbacks (the write arm keys capture
+         on the numbers 1 and 2 only), where the C end
+         writes its real stdout -- same destination,
+         different capture visibility, registered; an
+         alias of 0 likewise reads the host stdin raw,
+         bypassing the scanf pushback slot.  Leaking the
+         alias leaks a host fd in this process, as in C. *)
+      let fdnum =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 0)))
+      in
+      let fd : Unix.file_descr = Obj.magic fdnum in
+      (try
+         let nfd = Unix.dup fd in
+         VInt (Int64.of_int (Obj.magic nfd : int))
+       with
+       | Unix.Unix_error (e, _, _) ->
+           errno_set_unix it e;
+           VInt (-1L)
+       | _ ->
+           errno_set it 5;
+           VInt (-1L))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in

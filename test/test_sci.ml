@@ -26464,6 +26464,238 @@ L_E:
           "@extern open(path: ptr, flags: i32, ...) -> i32\n\
            @main() -> i32:\nL_E:\n    fd = call @open(0, 0)\n\
            \    !fd\n    return 0\n");
+  (* dup (inventory79): fifth and last fd-family name in
+     the muse 73044 pricing order write->close->open->dup,
+     completing read/write/close/open/dup; emit_c is true
+     libc dup but the interpreter rejected it as an
+     unknown extern, and the C end compiled implicit (no
+     preamble declaration -- measured with
+     -Werror=implicit-function-declaration; emit_c now
+     self-declares dup beside read/write/close/open).
+     An O_RDWR file fd takes 8 bytes, dup returns a
+     distinct lowest-free alias with errno at the preset
+     42; writing 2 bytes via the alias advances the
+     shared offset, so reading the source without any
+     rewind is EOF (a copied offset would read the 2
+     bytes back).  Closing the source leaves the alias
+     writable and at EOF; double-closing the source is
+     -1/EBADF; a fresh open reuses the closed source
+     number (relational eq) and reads all 11 bytes.
+     Lowest-free for dup itself: with two read fds open,
+     closing the lower and dup-ing the upper reuses the
+     lower number; closing that alias leaves the upper
+     fd readable, and double-closing the alias is
+     -1/EBADF.  Stream interaction with close's
+     invalidation scan: closing a dup alias of a tmpfile
+     stream's fd leaves the stream readable after
+     rewind (the scan keys on the alias number, the
+     stream holds the source number), while closing the
+     source number invalidates the stream (fread 0,
+     ferror set, fclose -1/EBADF) and the second alias
+     stays writable at the shared offset.  Invalid,
+     negative and 2^32-truncated-to-invalid fds fail
+     -1/EBADF; a 2^32-plus-alias argument truncates to
+     the alias and dups it successfully.  Every opened
+     or dup-ed fd is closed (the final alias double
+     close pinned -1/EBADF) and the temp file removed,
+     so the suite process leaks nothing.  dup(1)/dup(2)
+     aliases write the real host stream, bypassing
+     capture (the write arm keys on 1/2 only) --
+     registered in the arm, not pinned, since the C end
+     output would land in the captured line. *)
+  let dup_src = {|@extern dup(fd: i32) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern read(fd: i32, buf: ptr, count: u64) -> i64
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern close(fd: i32) -> i32
+@extern remove(&path: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@extern tmpfile() -> ptr
+@extern fileno(stream: ptr) -> i32
+@extern fread(buf: ptr, size: u64, n: u64, stream: ptr) -> u64
+@extern ferror(stream: ptr) -> i32
+@extern fclose(stream: ptr) -> i32
+@extern rewind(stream: ptr) -> void
+@extern setvbuf(stream: ptr, buf: ptr, mode: i32, size: u64) -> i32
+@const PA = utf8:"/tmp/ocaml_sci_dup79_a.txt"
+@const DATA = utf8:"abcdefgh"
+@const IJ = utf8:"IJ"
+@const K = utf8:"K"
+@const ABCD = utf8:"abcd"
+@const Z = utf8:"Z"
+@const F = utf8:"fdp=%ld w=%ld alp=%ld distinct=%ld wal=%ld rd0=%ld c1=%ld wal2=%ld ral=%ld c2=%ld reuse=%ld n=%ld b0=%ld b10=%ld cf2=%ld reuseA=%ld cal2=%ld nB=%ld bb0=%ld cB=%ld cal2b=%ld tfn=%ld wtf=%ld ctal=%ld fr=%ld fb0=%ld cto=%ld fr2=%ld fe=%ld fc=%ld wtal=%ld rtal=%ld ctal2=%ld ctal2b=%ld bad=%ld neg=%ld wrap=%ld alwp=%ld distinctw=%ld calw=%ld cal=%ld calb=%ld rm=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    buf = stack_alloc 64
+    r0 = call @remove(&PA)
+    !r0
+    store ep+0, 42 as i32
+    fd = call @open(&PA, 578, 384)
+    e0 = load ep+0 as i32
+    fdp = slt 2, fd
+    w = call @write(fd, &DATA, 8)
+    store ep+0, 42 as i32
+    al = call @dup(fd)
+    e1 = load ep+0 as i32
+    alp = slt 2, al
+    distinct = eq al, fd
+    distinct = sub 1, distinct
+    wal = call @write(al, &IJ, 2)
+    rd0 = call @read(fd, buf, 4)
+    store ep+0, 42 as i32
+    c1 = call @close(fd)
+    e2 = load ep+0 as i32
+    wal2 = call @write(al, &K, 1)
+    ral = call @read(al, buf, 4)
+    store ep+0, 42 as i32
+    c2 = call @close(fd)
+    e3 = load ep+0 as i32
+    fd2 = call @open(&PA, 0)
+    reuse = eq fd2, fd
+    n = call @read(fd2, buf, 11)
+    b0 = load buf+0 as u8
+    b10 = load buf+10 as u8
+    cf2 = call @close(fd2)
+    fdA = call @open(&PA, 0)
+    fdB = call @open(&PA, 0)
+    cA = call @close(fdA)
+    !cA
+    store ep+0, 42 as i32
+    al2 = call @dup(fdB)
+    e4 = load ep+0 as i32
+    reuseA = eq al2, fdA
+    cal2 = call @close(al2)
+    nB = call @read(fdB, buf, 4)
+    bb0 = load buf+0 as u8
+    cB = call @close(fdB)
+    store ep+0, 42 as i32
+    cal2b = call @close(al2)
+    e5 = load ep+0 as i32
+    tf = call @tmpfile()
+    tfn = eq tf, 0
+    sv = call @setvbuf(tf, 0, 2, 0)
+    !sv
+    tfd = call @fileno(tf)
+    wtf = call @write(tfd, &ABCD, 4)
+    store ep+0, 42 as i32
+    tal = call @dup(tfd)
+    e6 = load ep+0 as i32
+    ctal = call @close(tal)
+    call @rewind(tf)
+    fr = call @fread(buf, 1, 4, tf)
+    fb0 = load buf+0 as u8
+    tal2 = call @dup(tfd)
+    cto = call @close(tfd)
+    fr2 = call @fread(buf, 1, 4, tf)
+    fe = call @ferror(tf)
+    store ep+0, 42 as i32
+    fc = call @fclose(tf)
+    e7 = load ep+0 as i32
+    !tf
+    wtal = call @write(tal2, &Z, 1)
+    rtal = call @read(tal2, buf, 4)
+    ctal2 = call @close(tal2)
+    ctal2b = call @close(tal2)
+    store ep+0, 42 as i32
+    bad = call @dup(9999)
+    e8 = load ep+0 as i32
+    store ep+0, 42 as i32
+    neg = call @dup(-1)
+    e9 = load ep+0 as i32
+    store ep+0, 42 as i32
+    wrap = call @dup(4294977295)
+    e10 = load ep+0 as i32
+    big = add al, 4294967296
+    store ep+0, 42 as i32
+    alw = call @dup(big)
+    e11 = load ep+0 as i32
+    alwp = slt 2, alw
+    distinctw = eq alw, al
+    distinctw = sub 1, distinctw
+    calw = call @close(alw)
+    cal = call @close(al)
+    store ep+0, 42 as i32
+    calb = call @close(al)
+    e12 = load ep+0 as i32
+    rm = call @remove(&PA)
+    q = call @printf(&F, fdp, w, alp, distinct, wal, rd0, c1, wal2, ral, c2, reuse, n, b0, b10, cf2, reuseA, cal2, nB, bb0, cB, cal2b, tfn, wtf, ctal, fr, fb0, cto, fr2, fe, fc, wtal, rtal, ctal2, ctal2b, bad, neg, wrap, alwp, distinctw, calw, cal, calb, rm, e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12)
+    !q
+    !fd
+    !fdp
+    !w
+    !al
+    !alp
+    !distinct
+    !wal
+    !rd0
+    !c1
+    !wal2
+    !ral
+    !c2
+    !fd2
+    !reuse
+    !n
+    !b0
+    !b10
+    !cf2
+    !fdA
+    !fdB
+    !al2
+    !reuseA
+    !cal2
+    !nB
+    !bb0
+    !cB
+    !cal2b
+    !tfn
+    !tfd
+    !wtf
+    !tal
+    !ctal
+    !fr
+    !fb0
+    !tal2
+    !cto
+    !fr2
+    !fe
+    !fc
+    !wtal
+    !rtal
+    !ctal2
+    !ctal2b
+    !bad
+    !neg
+    !wrap
+    !big
+    !alw
+    !alwp
+    !distinctw
+    !calw
+    !cal
+    !calb
+    !rm
+    !e0
+    !e1
+    !e2
+    !e3
+    !e4
+    !e5
+    !e6
+    !e7
+    !e8
+    !e9
+    !e10
+    !e11
+    !e12
+    !buf
+    !ep
+    return 0|} in
+  run_case "dup" (prelude ^ dup_src) 0
+    "fdp=1 w=8 alp=1 distinct=1 wal=2 rd0=0 c1=0 wal2=1 ral=0 c2=-1 reuse=1 n=11 b0=97 b10=75 cf2=0 reuseA=1 cal2=0 nB=4 bb0=97 cB=0 cal2b=-1 tfn=0 wtf=4 ctal=0 fr=4 fb0=97 cto=0 fr2=0 fe=1 fc=-1 wtal=1 rtal=0 ctal2=0 ctal2b=-1 bad=-1 neg=-1 wrap=-1 alwp=1 distinctw=1 calw=0 cal=0 calb=-1 rm=0 e=42,42,42,9,42,9,42,9,9,9,9,42,9\n";
+  expect_run "interp dup" dup_src 0
+    "fdp=1 w=8 alp=1 distinct=1 wal=2 rd0=0 c1=0 wal2=1 ral=0 c2=-1 reuse=1 n=11 b0=97 b10=75 cf2=0 reuseA=1 cal2=0 nB=4 bb0=97 cB=0 cal2b=-1 tfn=0 wtf=4 ctal=0 fr=4 fb0=97 cto=0 fr2=0 fe=1 fc=-1 wtal=1 rtal=0 ctal2=0 ctal2b=-1 bad=-1 neg=-1 wrap=-1 alwp=1 distinctw=1 calw=0 cal=0 calb=-1 rm=0 e=42,42,42,9,42,9,42,9,9,9,9,42,9\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

@@ -2960,7 +2960,7 @@ let emit_c (m : module_) : string =
      registered).  Without the getcwd declaration the call
      is implicit, truncating the returned pointer to int
      (measured segfault); chdir's, readlink's, getlogin's
-     read's, write's, close's and open's implicit
+     read's, write's, close's, open's and dup's implicit
      declarations are measured too.  open is variadic, so
      its self-declaration carries the ... tail and both
      the 2- and 3-argument SA declarations call through
@@ -2979,7 +2979,8 @@ let emit_c (m : module_) : string =
          || s.fname = "getcwd" || s.fname = "chdir"
          || s.fname = "readlink" || s.fname = "getlogin"
          || s.fname = "read" || s.fname = "write"
-         || s.fname = "close" || s.fname = "open")
+         || s.fname = "close" || s.fname = "open"
+         || s.fname = "dup")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3011,6 +3012,8 @@ let emit_c (m : module_) : string =
       emit "extern int close(int);";
     if List.exists (fun s -> s.fname = "open") externs then
       emit "extern int open(const char *, int, ...);";
+    if List.exists (fun s -> s.fname = "dup") externs then
+      emit "extern int dup(int);";
     emit "#endif"
   end;
   let math_present =
