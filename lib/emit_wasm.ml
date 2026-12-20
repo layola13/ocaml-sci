@@ -3720,11 +3720,16 @@ let compute_returns_owning m lay intern_cache =
      every function regardless (last < 0), so only functions
      still unproven after their first evaluation need one *)
   let callees_cache = Array.make ndef None in
+  (* unit 171: stamp-array dedup (was List.mem over the
+     growing callee list per call inst); first-sight cons
+     order identical *)
+  let callee_stamp = Array.make ndef 0 in
   let callees i s =
     match callees_cache.(i) with
     | Some cs -> cs
     | None ->
         let cs = ref [] in
+        let mark = i + 1 in
         List.iter
           (fun inst ->
              let callee =
@@ -3737,7 +3742,10 @@ let compute_returns_owning m lay intern_cache =
              | Some f ->
                  (match Hashtbl.find_opt index_of f with
                   | Some ci ->
-                      if not (List.mem ci !cs) then cs := ci :: !cs
+                      if callee_stamp.(ci) <> mark then begin
+                        callee_stamp.(ci) <- mark;
+                        cs := ci :: !cs
+                      end
                   | None -> ())
              | None -> ())
           (insts_of i s);
@@ -3766,36 +3774,35 @@ let compute_returns_owning m lay intern_cache =
      increments keep every comparison's outcome. *)
   let never_provable = Array.make ndef false in
   let skip_owning = Array.make ndef false in
+  (* unit 171: one fused scan for bad_shape + has_release
+     (was two full inst scans + two func_range calls for
+     bad-shape reachable functions; both flags independent,
+     skip verdict identical).  Void/float functions still
+     scan only when reachable (has_release decides skip). *)
   Array.iteri
     (fun i s ->
-       let bad_shape =
-         if s.return_ty = Void || is_float s.return_ty then true
-         else begin
-           let (start, stop) = func_range m s in
-           let bad = ref false in
-           for k = start to stop - 1 do
-             match m.insts.(k).body with
-             | Return (Some (Reg _)) | Return (Some (Imm 0L))
-             | Return (Some (Imm_u 0L)) | Return None -> ()
-             | Return (Some _) | Early_return -> bad := true
-             | _ -> ()
-           done;
-           !bad
-         end
-       in
-       if bad_shape then begin
+       let voidish = s.return_ty = Void || is_float s.return_ty in
+       let reachable = Hashtbl.mem lay.reachable s.fname in
+       if voidish && not reachable then begin
          never_provable.(i) <- true;
-         if not (Hashtbl.mem lay.reachable s.fname) then
-           skip_owning.(i) <- true
-         else begin
-           let (start, stop) = func_range m s in
-           let has_release = ref false in
-           for k = start to stop - 1 do
-             match m.insts.(k).body with
-             | Release _ -> has_release := true
-             | _ -> ()
-           done;
-           if not !has_release then skip_owning.(i) <- true
+         skip_owning.(i) <- true
+       end
+       else begin
+         let (start, stop) = func_range m s in
+         let bad = ref voidish in
+         let has_release = ref false in
+         for k = start to stop - 1 do
+           match m.insts.(k).body with
+           | Return (Some (Reg _)) | Return (Some (Imm 0L))
+           | Return (Some (Imm_u 0L)) | Return None -> ()
+           | Return (Some _) | Early_return -> bad := true
+           | Release _ -> has_release := true
+           | _ -> ()
+         done;
+         if !bad then begin
+           never_provable.(i) <- true;
+           if not reachable || not !has_release then
+             skip_owning.(i) <- true
          end
        end)
     defined;
