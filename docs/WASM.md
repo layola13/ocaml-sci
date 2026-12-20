@@ -2762,3 +2762,72 @@ collect_uses_defined/intern_ensure
 test_wasm 76/76，缺口 0。契约项
 仍等裁决。详见
 RESULT-WASM-UNIT155.md。
+
+## unit156 自选热点
+
+定价（本机仍偏慢，墙钟约为
+unit146 两倍）：si classify 41.1
+（assign_call 21.0 最大单项）、963
+collect_macros 23.2、check_forbidden
+13.8、si_build whole 22.2、analyses
+18.6、returns_owning 9.1、expand
+8.7、peephole 8.0、rewrite_copies
+7.5、owning_scan 7.1。落地：
+intern_ensure 门控（无 inline 展开
+时跳过 rewrite_copies 每函数全量
+重走；si_build -2.3%/反序基线慢
+3.6% 方向一致；首版元组求值序
+bug 被 hash 探针抓住已修）；
+owning/escaped/fresh 四扫描闭包
+顶层化（累计 si_build -2.1%/反序
+基线慢 1.8% 方向一致）。探针
+18 例逐字同。examples186 705,535B
+哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项
+仍等裁决。详见
+RESULT-WASM-UNIT156.md。
+
+## unit157 自选热点
+
+定价（本机速度恢复，约为
+unit147–156 两倍）：si classify
+23.7（assign_call 11.2 最大单项）、
+963 collect_macros 12.0（4725 宏）、
+collect_file 11.0、check_forbidden
+7.2、si_build whole 10.4、analyses
+9.0、returns_owning 4.5、peephole
+4.3。落地：已证缺席的注册表写入
+replace 改 add（宏/const/sig/seen/
+visiting/hygiene 免二次哈希；#def
+同值重定义保留旧值；漂移盖过
+收益，结构性消除披露）；
+infer_reg_prims 三趟 walk 顶层化
++ owning deps all 顶层化（累计
+si_build -2.5%/反序基线慢 0.7%
+方向一致）。探针 23 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT157.md。
+
+## unit158 自选热点
+
+定价：si assign_call 12.2 最大单项、
+963 collect_macros 12.2、
+check_forbidden 7.2、si_build whole
+10.7、analyses 9.8、returns_owning
+4.5、peephole 4.5。落地：
+emit_range/unit 形成 targets 全表
+扫描改 target_info 预计算
+（src_min/max/降序源表，join 闭包
+增量扫描，unit_of_seg 区间填充；
+963_build -2.9%/反序新快 1.2%，
+si whole 未动、扫描非瓶颈披露）；
+compute_returns_owning 轮次状态
+改 defined 索引数组（累计 si_build
++0.5%/反序基线慢 2.7% 方向一致、
+963_build -2.5%）。探针 26 例逐字
+同。examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT158.md。

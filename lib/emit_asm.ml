@@ -1760,7 +1760,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
          emit ctx "    mov edi, 235";
          emit ctx (if ctx.object_mode then "    call sa_oom_die" else "    call .Lsa_oom_die");
          emit_fresh ctx "" "alloc_done" l_done ":"
-     | Alloc { dst; size; stack = true; arena = _ } ->
+     | Alloc { dst; size; stack = true; arena = _; nozero = _ } ->
          (* size guard mirrors interpreter/C: outside [0, 1 GiB]
             panics 107 (exit 235).  Immediate sizes use the
             preallocated stack region when one was assigned
