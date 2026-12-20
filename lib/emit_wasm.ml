@@ -4586,243 +4586,332 @@ let rename_producer body new_dst =
 
 (* unit 27 perf audit: hot-pattern census of one function;
    unit 36 adds fresh-release / call-shape / const-op counters *)
-(* unit 188: audit arg walk at top level (was List.iter closure
-   per call inst; order verbatim) *)
-let rec ap_args addv = function
+(* unit 189: audit_perf walks at top level (was uses_of /
+   operand_regs / select_cand / leaf_small / barrier / go
+   closures + 27 counter refs + Array.iter closure per
+   function; counter increments, scan order, per-segment
+   state resets and trap points verbatim; the never-read
+   allocs accumulator is dropped) *)
+type apf_state = {
+  apf_it : reg_intern;
+  apf_m : module_;
+  apf_lay : layout;
+  apf_segment_of_label : (string, int) Hashtbl.t;
+  apf_segments : instruction list array;
+  apf_uses : int array;
+  apf_owning : bool array;
+  apf_fresh : bool array;
+  mutable apf_last_store : (string * int64 * prim_type) option;
+  mutable apf_loads_seen :
+    (string * int64 * prim_type, unit) Hashtbl.t;
+  mutable apf_imm_def : (string, bool) Hashtbl.t;
+  mutable apf_ac : int;
+  mutable apf_ar : int;
+  mutable apf_rt : int;
+  mutable apf_ro : int;
+  mutable apf_dead : int;
+  mutable apf_adj : int;
+  mutable apf_br : int;
+  mutable apf_brc : int;
+  mutable apf_call : int;
+  mutable apf_load : int;
+  mutable apf_store : int;
+  mutable apf_padd : int;
+  mutable apf_memop : int;
+  mutable apf_rel_fresh : int;
+  mutable apf_call_def : int;
+  mutable apf_call_leaf : int;
+  mutable apf_mul_c : int;
+  mutable apf_div_c : int;
+  mutable apf_ext_call : int;
+  mutable apf_tail_c : int;
+  mutable apf_sl_fwd : int;
+  mutable apf_ll_red : int;
+  mutable apf_sel_c : int;
+  mutable apf_br_const : int;
+  mutable apf_mul_pow2 : int;
+  mutable apf_div_pow2 : int;
+  mutable apf_cmp_imm_left : int;
+}
+
+let apf_uses_of st r =
+  match intern_find st.apf_it r with
+  | Some i when i < Array.length st.apf_uses -> st.apf_uses.(i)
+  | _ -> 0
+
+let apf_addv acc = function Reg r -> r :: acc | _ -> acc
+
+let rec apf_args acc = function
+  | [] -> acc
+  | arg :: rest -> apf_args (apf_addv acc arg.aval) rest
+
+let apf_operand_regs inst =
+  match inst.body with
+  | Alloc { size; _ } -> apf_addv [] size
+  | Load { base; _ } | Atomic_load { base; _ } -> [ base ]
+  | Store { base; value; _ } | Atomic_store { base; value; _ } ->
+      apf_addv [ base ] value
+  | Cmpxchg { base; expected; new_value; _ } ->
+      apf_addv (apf_addv [ base ] expected) new_value
+  | Atomic_rmw { base; value; _ } -> apf_addv [ base ] value
+  | Borrow { src; _ } -> [ src ]
+  | Assign { src; _ } -> apf_addv [] src
+  | Op { a; b; c; _ } ->
+      let acc = apf_addv [] a in
+      let acc =
+        match b with Some v -> apf_addv acc v | None -> acc
+      in
+      (match c with Some v -> apf_addv acc v | None -> acc)
+  | Ptr_add { base; off; _ } -> apf_addv [ base ] off
+  | Br { cond; _ } -> [ cond ]
+  | Br_null { reg; _ } -> [ reg ]
+  | Call { args; _ } -> apf_args [] args
+  | Call_indirect { fn; args; _ } -> apf_args (apf_addv [] fn) args
+  | Try_op { src; _ } -> [ src ]
+  | Try_bare r -> [ r ]
+  | Return (Some v) -> apf_addv [] v
+  | Raw_cast { src; _ } | Assume_safe { src; _ }
+  | Assume_borrow { src; _ } -> [ src ]
+  | Transfer { container; value_reg } -> [ value_reg; container ]
+  | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+      apf_addv (apf_addv (apf_addv [] dst) src) n
+  | Memset { dst; val_byte; n } ->
+      apf_addv (apf_addv (apf_addv [] dst) val_byte) n
+  | _ -> []
+
+let apf_is_pow2 n =
+  n > 0L && Int64.logand n (Int64.sub n 1L) = 0L
+
+let apf_imm_val = function Imm n | Imm_u n -> Some n | _ -> None
+
+let apf_imm = function Imm _ | Imm_u _ -> true | _ -> false
+
+let apf_pow2_imm v =
+  match apf_imm_val v with
+  | Some n -> apf_is_pow2 n
+  | None -> false
+
+(* select candidate: both branch targets are a single assign
+   to the same dst followed by a jump to the same join
+   (release/move noise ignored) *)
+let rec apf_bodies acc = function
+  | [] -> List.rev acc
+  | inst :: rest ->
+      (match inst.body with
+       | Release _ | Move_inst _ -> apf_bodies acc rest
+       | b -> apf_bodies (b :: acc) rest)
+
+let apf_shape st label =
+  match Hashtbl.find_opt st.apf_segment_of_label label with
+  | None -> None
+  | Some i ->
+      (match apf_bodies [] st.apf_segments.(i) with
+       | [ Assign { dst; _ }; Jmp join ] -> Some (dst, join)
+       | _ -> None)
+
+let apf_select_cand st then_label else_label =
+  (* else shape bound first: the original tuple evaluated
+     right-to-left; both shapes are pure lookups *)
+  let else_shape = apf_shape st else_label in
+  let then_shape = apf_shape st then_label in
+  match (then_shape, else_shape) with
+  | Some (d1, j1), Some (d2, j2) -> d1 = d2 && j1 = j2
+  | _ -> false
+
+let rec apf_leaf_go st stop i =
+  i >= stop
+  || (match st.apf_m.insts.(i).body with
+      | Call _ | Call_indirect _ -> false
+      | _ -> apf_leaf_go st stop (i + 1))
+
+let apf_leaf_small st func =
+  match Hashtbl.find_opt st.apf_lay.sig_of func with
+  | Some cs when cs.fkind <> External && not cs.return_fallible ->
+      let (start, stop) = func_range st.apf_m cs in
+      stop - start <= 16 && apf_leaf_go st stop start
+  | _ -> false
+
+let apf_barrier st =
+  st.apf_last_store <- None;
+  Hashtbl.clear st.apf_loads_seen
+
+let rec apf_go st prev = function
   | [] -> ()
-  | arg :: rest -> addv arg.aval; ap_args addv rest
+  | inst :: rest ->
+      (match inst.body with
+       | Alloc { size = Imm _; _ } | Alloc { size = Imm_u _; _ } ->
+           st.apf_ac <- st.apf_ac + 1; apf_barrier st
+       | Alloc _ -> st.apf_ar <- st.apf_ar + 1; apf_barrier st
+       | Release r ->
+           st.apf_rt <- st.apf_rt + 1; apf_barrier st;
+           if st.apf_owning.(id_of st.apf_it r) then
+             st.apf_ro <- st.apf_ro + 1;
+           if st.apf_fresh.(id_of st.apf_it r) then
+             st.apf_rel_fresh <- st.apf_rel_fresh + 1
+       | Call { dst; func; _ } ->
+           st.apf_call <- st.apf_call + 1; apf_barrier st;
+           (match Hashtbl.find_opt st.apf_lay.sig_of func with
+            | Some cs when cs.fkind = External ->
+                st.apf_ext_call <- st.apf_ext_call + 1
+            | Some _ ->
+                st.apf_call_def <- st.apf_call_def + 1;
+                if apf_leaf_small st func then
+                  st.apf_call_leaf <- st.apf_call_leaf + 1
+            | None -> ());
+           (match dst, rest with
+            | Some d, { body = Return (Some (Reg r)); _ } :: _
+              when r = d -> st.apf_tail_c <- st.apf_tail_c + 1
+            | _ -> ())
+       | Call_indirect _ ->
+           st.apf_call <- st.apf_call + 1; apf_barrier st
+       | Op { op; a; b = bop; _ } ->
+           (match op with
+            | Op_mul ->
+                if apf_imm a
+                   || (match bop with
+                       | Some v -> apf_imm v | None -> false)
+                then st.apf_mul_c <- st.apf_mul_c + 1;
+                if apf_pow2_imm a
+                   || (match bop with
+                       | Some v -> apf_pow2_imm v | None -> false)
+                then st.apf_mul_pow2 <- st.apf_mul_pow2 + 1
+            | Op_sdiv | Op_udiv | Op_div | Op_srem | Op_urem
+            | Op_rem ->
+                (match bop with
+                 | Some v when apf_imm v ->
+                     st.apf_div_c <- st.apf_div_c + 1;
+                     (match apf_imm_val v with
+                      | Some n when apf_is_pow2 n ->
+                          st.apf_div_pow2 <- st.apf_div_pow2 + 1
+                      | _ -> ())
+                 | _ -> ())
+            | _ -> ());
+           if op_is_compare op && apf_imm a
+              && (match bop with
+                  | Some (Reg _) -> true | _ -> false)
+           then st.apf_cmp_imm_left <- st.apf_cmp_imm_left + 1
+       | Load { base; offset; ty; _ } ->
+           st.apf_load <- st.apf_load + 1;
+           (match st.apf_last_store with
+            | Some (b, o, t) when b = base && o = offset && t = ty ->
+                st.apf_sl_fwd <- st.apf_sl_fwd + 1
+            | _ ->
+                if Hashtbl.mem st.apf_loads_seen (base, offset, ty)
+                then st.apf_ll_red <- st.apf_ll_red + 1);
+           Hashtbl.replace st.apf_loads_seen (base, offset, ty) ()
+       | Atomic_load _ ->
+           st.apf_load <- st.apf_load + 1; apf_barrier st
+       | Store { base; offset; ty; _ } ->
+           st.apf_store <- st.apf_store + 1;
+           Hashtbl.clear st.apf_loads_seen;
+           st.apf_last_store <-
+             Some (base, offset,
+                   (match ty with Some t -> t | None -> I64))
+       | Atomic_store _ | Atomic_rmw _ | Cmpxchg _ ->
+           st.apf_store <- st.apf_store + 1; apf_barrier st
+       | Ptr_add _ -> st.apf_padd <- st.apf_padd + 1
+       | Memcpy _ | Memmove _ | Memset _ ->
+           st.apf_memop <- st.apf_memop + 1; apf_barrier st
+       | Transfer _ -> apf_barrier st
+       | Assign { dst; src } ->
+           Hashtbl.replace st.apf_imm_def dst
+             (apf_imm_val src <> None)
+       | Br { cond; then_label; else_label } ->
+           st.apf_br <- st.apf_br + 1;
+           if Hashtbl.find_opt st.apf_imm_def cond = Some true
+           then st.apf_br_const <- st.apf_br_const + 1;
+           if apf_select_cand st then_label else_label then
+             st.apf_sel_c <- st.apf_sel_c + 1;
+           if apf_uses_of st cond = 1 then
+             (match prev with
+              | Some p ->
+                  (match p.body with
+                   | Op { dst; op; _ }
+                     when dst = cond && op_is_compare op ->
+                       st.apf_brc <- st.apf_brc + 1
+                   | _ -> ())
+              | None -> ())
+       | _ -> ());
+      (match producer_dst inst.body with
+       | Some dst ->
+           (match inst.body with
+            | Assign _ -> ()
+            | _ -> Hashtbl.replace st.apf_imm_def dst false)
+       | None -> ());
+      (match producer_dst inst.body with
+       | Some dst ->
+           if apf_uses_of st dst = 0 then
+             st.apf_dead <- st.apf_dead + 1
+           else if apf_uses_of st dst = 1 then
+             (match rest with
+              | nxt :: _ ->
+                  if List.mem dst (apf_operand_regs nxt) then
+                    st.apf_adj <- st.apf_adj + 1
+              | [] -> ())
+       | None -> ());
+      apf_go st (Some inst) rest
+
+let rec apf_seg_walk st i =
+  if i < Array.length st.apf_segments then begin
+    (* unit 38 per-segment state: last store (single entry,
+       any other store may alias), loads since the last
+       barrier, and imm-assign definitions for br_const *)
+    st.apf_last_store <- None;
+    st.apf_loads_seen <- Hashtbl.create 8;
+    st.apf_imm_def <- Hashtbl.create 8;
+    apf_go st None st.apf_segments.(i);
+    apf_seg_walk st (i + 1)
+  end
 
 let audit_perf it m lay segment_of_label segments uses owning_regs =
-  let uses_of r =
-    match intern_find it r with
-    | Some i when i < Array.length uses -> uses.(i)
-    | _ -> 0
-  in
-  let operand_regs inst =
-    let acc = ref [] in
-    let add r = acc := r :: !acc in
-    let addv = function Reg r -> add r | _ -> () in
-    (match inst.body with
-     | Alloc { size; _ } -> addv size
-     | Load { base; _ } | Atomic_load { base; _ } -> add base
-     | Store { base; value; _ } | Atomic_store { base; value; _ } ->
-         add base; addv value
-     | Cmpxchg { base; expected; new_value; _ } ->
-         add base; addv expected; addv new_value
-     | Atomic_rmw { base; value; _ } -> add base; addv value
-     | Borrow { src; _ } -> add src
-     | Assign { src; _ } -> addv src
-     | Op { a; b; c; _ } ->
-         addv a;
-         (match b with Some v -> addv v | None -> ());
-         (match c with Some v -> addv v | None -> ())
-     | Ptr_add { base; off; _ } -> add base; addv off
-     | Br { cond; _ } -> add cond
-     | Br_null { reg; _ } -> add reg
-     | Call { args; _ } -> ap_args addv args
-     | Call_indirect { fn; args; _ } ->
-         addv fn; ap_args addv args
-     | Try_op { src; _ } -> add src
-     | Try_bare r -> add r
-     | Return (Some v) -> addv v
-     | Raw_cast { src; _ } | Assume_safe { src; _ }
-     | Assume_borrow { src; _ } -> add src
-     | Transfer { container; value_reg } -> add container; add value_reg
-     | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
-         addv dst; addv src; addv n
-     | Memset { dst; val_byte; n } -> addv dst; addv val_byte; addv n
-     | _ -> ());
-    !acc
-  in
-  let ac = ref 0 and ar = ref 0 and rt = ref 0 and ro = ref 0 in
-  let dead = ref 0 and adj = ref 0 and br = ref 0 and brc = ref 0 in
-  let call = ref 0 and load = ref 0 and store = ref 0 in
-  let padd = ref 0 and memop = ref 0 in
-  let rel_fresh = ref 0 and call_def = ref 0 and call_leaf = ref 0 in
-  let mul_c = ref 0 and div_c = ref 0 and ext_call = ref 0 in
-  let tail_c = ref 0 in
-  (* unit 38 counters *)
-  let sl_fwd = ref 0 and ll_red = ref 0 and sel_c = ref 0 in
-  let br_const = ref 0 and mul_pow2 = ref 0 and div_pow2 = ref 0 in
-  let cmp_imm_left = ref 0 in
-  let is_pow2 n = n > 0L && Int64.logand n (Int64.sub n 1L) = 0L in
-  let imm_val = function Imm n | Imm_u n -> Some n | _ -> None in
-  (* select candidate: both branch targets are a single assign
-     to the same dst followed by a jump to the same join
-     (release/move noise ignored) *)
-  let select_cand then_label else_label =
-    let shape label =
-      match Hashtbl.find_opt segment_of_label label with
-      | None -> None
-      | Some i ->
-          let bodies =
-            List.filter_map
-              (fun inst ->
-                 match inst.body with
-                 | Release _ | Move_inst _ -> None
-                 | b -> Some b)
-              segments.(i)
-          in
-          (match bodies with
-           | [ Assign { dst; _ }; Jmp join ] -> Some (dst, join)
-           | _ -> None)
-    in
-    match (shape then_label, shape else_label) with
-    | Some (d1, j1), Some (d2, j2) -> d1 = d2 && j1 = j2
-    | _ -> false
-  in
   let fresh = fresh_regs_of it segments owning_regs in
-  let leaf_small func =
-    match Hashtbl.find_opt lay.sig_of func with
-    | Some cs when cs.fkind <> External && not cs.return_fallible ->
-        let (start, stop) = func_range m cs in
-        stop - start <= 16
-        && (let rec go i =
-              i >= stop
-              || (match m.insts.(i).body with
-                  | Call _ | Call_indirect _ -> false
-                  | _ -> go (i + 1))
-            in
-            go start)
-    | _ -> false
+  let st =
+    { apf_it = it; apf_m = m; apf_lay = lay;
+      apf_segment_of_label = segment_of_label;
+      apf_segments = segments; apf_uses = uses;
+      apf_owning = owning_regs; apf_fresh = fresh;
+      apf_last_store = None;
+      apf_loads_seen = Hashtbl.create 8;
+      apf_imm_def = Hashtbl.create 8;
+      apf_ac = 0; apf_ar = 0; apf_rt = 0; apf_ro = 0;
+      apf_dead = 0; apf_adj = 0; apf_br = 0; apf_brc = 0;
+      apf_call = 0; apf_load = 0; apf_store = 0;
+      apf_padd = 0; apf_memop = 0;
+      apf_rel_fresh = 0; apf_call_def = 0; apf_call_leaf = 0;
+      apf_mul_c = 0; apf_div_c = 0; apf_ext_call = 0;
+      apf_tail_c = 0;
+      apf_sl_fwd = 0; apf_ll_red = 0; apf_sel_c = 0;
+      apf_br_const = 0; apf_mul_pow2 = 0; apf_div_pow2 = 0;
+      apf_cmp_imm_left = 0 }
   in
-  Array.iter
-    (fun seg ->
-       (* unit 38 per-segment state: last store (single entry,
-          any other store may alias), loads since the last
-          barrier, and imm-assign definitions for br_const *)
-       let last_store = ref None in
-       let loads_seen = Hashtbl.create 8 in
-       let imm_def = Hashtbl.create 8 in
-       let barrier () =
-         last_store := None;
-         Hashtbl.clear loads_seen
-       in
-       let rec go prev allocs = function
-         | [] -> ()
-         | inst :: rest ->
-             (match inst.body with
-              | Alloc { size = Imm _; _ } | Alloc { size = Imm_u _; _ } ->
-                  incr ac; barrier ()
-              | Alloc _ -> incr ar; barrier ()
-              | Release r ->
-                  incr rt; barrier ();
-                  if owning_regs.(id_of it r) then incr ro;
-                  if fresh.(id_of it r) then incr rel_fresh
-              | Call { dst; func; _ } ->
-                  incr call; barrier ();
-                  (match Hashtbl.find_opt lay.sig_of func with
-                   | Some cs when cs.fkind = External -> incr ext_call
-                   | Some _ ->
-                       incr call_def;
-                       if leaf_small func then incr call_leaf
-                   | None -> ());
-                  (match dst, rest with
-                   | Some d, { body = Return (Some (Reg r)); _ } :: _
-                     when r = d -> incr tail_c
-                   | _ -> ())
-              | Call_indirect _ -> incr call; barrier ()
-              | Op { op; a; b = bop; _ } ->
-                  let imm = function
-                    | Imm _ | Imm_u _ -> true | _ -> false
-                  in
-                  (match op with
-                   | Op_mul ->
-                       if imm a || (match bop with
-                                    | Some v -> imm v | None -> false)
-                       then incr mul_c;
-                       let pow2 v =
-                         match imm_val v with
-                         | Some n -> is_pow2 n | None -> false
-                       in
-                       if pow2 a || (match bop with
-                                     | Some v -> pow2 v | None -> false)
-                       then incr mul_pow2
-                   | Op_sdiv | Op_udiv | Op_div | Op_srem | Op_urem
-                   | Op_rem ->
-                       (match bop with
-                        | Some v when imm v ->
-                            incr div_c;
-                            (match imm_val v with
-                             | Some n when is_pow2 n -> incr div_pow2
-                             | _ -> ())
-                        | _ -> ())
-                   | _ -> ());
-                  if op_is_compare op && imm a
-                     && (match bop with
-                         | Some (Reg _) -> true | _ -> false)
-                  then incr cmp_imm_left
-              | Load { base; offset; ty; _ } ->
-                  incr load;
-                  (match !last_store with
-                   | Some (b, o, t) when b = base && o = offset && t = ty ->
-                       incr sl_fwd
-                   | _ ->
-                       if Hashtbl.mem loads_seen (base, offset, ty)
-                       then incr ll_red);
-                  Hashtbl.replace loads_seen (base, offset, ty) ()
-              | Atomic_load _ -> incr load; barrier ()
-              | Store { base; offset; ty; _ } ->
-                  incr store;
-                  Hashtbl.clear loads_seen;
-                  last_store :=
-                    Some (base, offset,
-                          (match ty with Some t -> t | None -> I64))
-              | Atomic_store _ | Atomic_rmw _ | Cmpxchg _ ->
-                  incr store; barrier ()
-              | Ptr_add _ -> incr padd
-              | Memcpy _ | Memmove _ | Memset _ ->
-                  incr memop; barrier ()
-              | Transfer _ -> barrier ()
-              | Assign { dst; src } ->
-                  Hashtbl.replace imm_def dst (imm_val src <> None)
-              | Br { cond; then_label; else_label } ->
-                  incr br;
-                  if Hashtbl.find_opt imm_def cond = Some true
-                  then incr br_const;
-                  if select_cand then_label else_label then incr sel_c;
-                  if uses_of cond = 1 then
-                    (match prev with
-                     | Some p ->
-                         (match p.body with
-                          | Op { dst; op; _ }
-                            when dst = cond && op_is_compare op ->
-                              incr brc
-                          | _ -> ())
-                     | None -> ())
-              | _ -> ());
-             (match producer_dst inst.body with
-              | Some dst ->
-                  (match inst.body with
-                   | Assign _ -> ()
-                   | _ -> Hashtbl.replace imm_def dst false)
-              | None -> ());
-             (match producer_dst inst.body with
-              | Some dst ->
-                  if uses_of dst = 0 then incr dead
-                  else if uses_of dst = 1 then
-                    (match rest with
-                     | nxt :: _ ->
-                         if List.mem dst (operand_regs nxt) then incr adj
-                     | [] -> ())
-              | None -> ());
-             go (Some inst)
-               (match inst.body with
-                | Alloc { dst; _ } -> dst :: allocs
-                | _ -> allocs)
-               rest
-       in
-       go None [] seg)
-    segments;
-  let add idx v = perf_audit.(idx) <- perf_audit.(idx) + v in
-  add 0 !ac; add 1 !ar; add 2 !rt; add 3 !ro; add 4 !dead;
-  add 5 !adj; add 6 !br; add 7 !brc; add 9 !call; add 10 !load;
-  add 11 !store; add 12 !padd; add 13 !memop; add 14 !rel_fresh;
-  add 15 !call_def; add 16 !call_leaf; add 17 !mul_c; add 18 !div_c;
-  add 19 !ext_call; add 20 !tail_c;
-  add 21 !sl_fwd; add 22 !ll_red; add 23 !sel_c;
-  add 24 !br_const; add 25 !mul_pow2; add 26 !div_pow2;
-  add 27 !cmp_imm_left
+  apf_seg_walk st 0;
+  perf_audit.(0) <- perf_audit.(0) + st.apf_ac;
+  perf_audit.(1) <- perf_audit.(1) + st.apf_ar;
+  perf_audit.(2) <- perf_audit.(2) + st.apf_rt;
+  perf_audit.(3) <- perf_audit.(3) + st.apf_ro;
+  perf_audit.(4) <- perf_audit.(4) + st.apf_dead;
+  perf_audit.(5) <- perf_audit.(5) + st.apf_adj;
+  perf_audit.(6) <- perf_audit.(6) + st.apf_br;
+  perf_audit.(7) <- perf_audit.(7) + st.apf_brc;
+  perf_audit.(9) <- perf_audit.(9) + st.apf_call;
+  perf_audit.(10) <- perf_audit.(10) + st.apf_load;
+  perf_audit.(11) <- perf_audit.(11) + st.apf_store;
+  perf_audit.(12) <- perf_audit.(12) + st.apf_padd;
+  perf_audit.(13) <- perf_audit.(13) + st.apf_memop;
+  perf_audit.(14) <- perf_audit.(14) + st.apf_rel_fresh;
+  perf_audit.(15) <- perf_audit.(15) + st.apf_call_def;
+  perf_audit.(16) <- perf_audit.(16) + st.apf_call_leaf;
+  perf_audit.(17) <- perf_audit.(17) + st.apf_mul_c;
+  perf_audit.(18) <- perf_audit.(18) + st.apf_div_c;
+  perf_audit.(19) <- perf_audit.(19) + st.apf_ext_call;
+  perf_audit.(20) <- perf_audit.(20) + st.apf_tail_c;
+  perf_audit.(21) <- perf_audit.(21) + st.apf_sl_fwd;
+  perf_audit.(22) <- perf_audit.(22) + st.apf_ll_red;
+  perf_audit.(23) <- perf_audit.(23) + st.apf_sel_c;
+  perf_audit.(24) <- perf_audit.(24) + st.apf_br_const;
+  perf_audit.(25) <- perf_audit.(25) + st.apf_mul_pow2;
+  perf_audit.(26) <- perf_audit.(26) + st.apf_div_pow2;
+  perf_audit.(27) <- perf_audit.(27) + st.apf_cmp_imm_left
 
 (* unit 23 assign-copy elimination, as an IR rewrite before
    segmentation and every per-function analysis, so provenance /

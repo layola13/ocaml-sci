@@ -3828,6 +3828,91 @@ let const_decode_hex ln lit =
   else
     decode_escape_bytes ~file:ln.file ~lineno:ln.lineno inner
 
+(* unit 189: vtable slot / struct field walks at top level
+   (was Util.filter_map / List.iter closures per @const
+   literal; part order, trap points and buffer bytes
+   verbatim) *)
+let rec vt_slots_walk ln acc = function
+  | [] -> List.rev acc
+  | part :: rest ->
+      let part = Util.trim part in
+      if part = "" then vt_slots_walk ln acc rest
+      else
+        (match Util.split_once_outside_quotes part '=' with
+         | (sname, Some ftext) ->
+             let sname = Util.trim sname in
+             let ftext = Util.trim ftext in
+             let fname =
+               if Util.starts_with ftext "@" then
+                 String.sub ftext 1 (String.length ftext - 1)
+               else ftext
+             in
+             vt_slots_walk ln ((sname, fname) :: acc) rest
+         | _ ->
+             trap_at Trap.Forbidden_syntax ~file:ln.file
+               ~lineno:ln.lineno
+               ~msg:"vtable slot requires name = @function" ())
+
+let rec st_fields_walk ln ob = function
+  | [] -> ()
+  | part :: rest ->
+      let part = Util.trim part in
+      if part <> "" then begin
+        (* name: size = literal *)
+        let (lhs, lit_text) =
+          match Util.split_once_outside_quotes part '=' with
+          | (l, Some rhs) -> (Util.trim l, Util.trim rhs)
+          | _ ->
+              trap_at Trap.Forbidden_syntax ~file:ln.file
+                ~lineno:ln.lineno
+                ~msg:"struct field requires name: size = literal" ()
+        in
+        let size =
+          match Util.split_once_outside_quotes lhs ':' with
+          | (_, Some sz) ->
+              (match parse_int_token (Util.trim sz) with
+               | Some v -> Int64.to_int v
+               | None ->
+                   trap_at Trap.Forbidden_syntax ~file:ln.file
+                     ~lineno:ln.lineno
+                     ~msg:"bad struct field size" ())
+          | _ ->
+              trap_at Trap.Forbidden_syntax ~file:ln.file
+                ~lineno:ln.lineno
+                ~msg:"struct field requires name: size" ()
+        in
+        let field_bytes =
+          if Util.starts_with lit_text "hex:" then
+            const_decode_hex ln lit_text
+          else if Util.starts_with lit_text "utf8:" then
+            decode_string_literal ~file:ln.file ~lineno:ln.lineno
+              (Util.trim
+                 (String.sub lit_text 5 (String.length lit_text - 5)))
+          else
+            trap_at Trap.Unsupported_type ~file:ln.file
+              ~lineno:ln.lineno
+              ~msg:(Printf.sprintf
+                      "unsupported struct field literal '%s'"
+                      lit_text) ()
+        in
+        if String.length field_bytes <> size then
+          trap_at Trap.Forbidden_syntax ~file:ln.file
+            ~lineno:ln.lineno
+            ~msg:"struct field value length does not match declared size" ();
+        let cur = Buffer.length ob in
+        Buffer.add_string ob field_bytes;
+        for _ = Buffer.length ob to cur + size - 1 do
+          Buffer.add_char ob '\000'
+        done;
+        if Buffer.length ob > cur + size then begin
+          (* truncate overshoot: rebuild *)
+          let contents = Buffer.contents ob in
+          Buffer.clear ob;
+          Buffer.add_substring ob contents 0 (cur + size)
+        end
+      end;
+      st_fields_walk ln ob rest
+
 let rec classify_line_go ctx ln t =
   (* unit 116: first-char dispatch.  [t] is trimmed at every call
      site; a leading-whitespace [t] (defensive) takes the original
@@ -3972,25 +4057,7 @@ let rec classify_line_go ctx ln t =
               String.sub lit (open_brace + 1) (close_brace - open_brace - 1)
             in
             let slots =
-              Util.filter_map
-                (fun part ->
-                   let part = Util.trim part in
-                   if part = "" then None
-                   else
-                     (match Util.split_once_outside_quotes part '=' with
-                      | (sname, Some ftext) ->
-                          let sname = Util.trim sname in
-                          let ftext = Util.trim ftext in
-                          let fname =
-                            if Util.starts_with ftext "@" then
-                              String.sub ftext 1 (String.length ftext - 1)
-                            else ftext
-                          in
-                          Some (sname, fname)
-                      | _ ->
-                          trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-                            ~msg:"vtable slot requires name = @function" ()))
-                (Util.split_top_level inner ',')
+              vt_slots_walk ln [] (Util.split_top_level inner ',')
             in
             (VTable, "", slots)
           end
@@ -4013,56 +4080,7 @@ let rec classify_line_go ctx ln t =
               String.sub lit (open_brace + 1) (close_brace - open_brace - 1)
             in
             let ob = Buffer.create 64 in
-            List.iter
-              (fun part ->
-                 let part = Util.trim part in
-                 if part <> "" then begin
-                   (* name: size = literal *)
-                   let (lhs, lit_text) =
-                     match Util.split_once_outside_quotes part '=' with
-                     | (l, Some rhs) -> (Util.trim l, Util.trim rhs)
-                     | _ ->
-                         trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-                           ~msg:"struct field requires name: size = literal" ()
-                   in
-                   let size =
-                     match Util.split_once_outside_quotes lhs ':' with
-                     | (_, Some sz) ->
-                         (match parse_int_token (Util.trim sz) with
-                          | Some v -> Int64.to_int v
-                          | None ->
-                              trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-                                ~msg:"bad struct field size" ())
-                     | _ ->
-                         trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-                           ~msg:"struct field requires name: size" ()
-                   in
-                   let field_bytes =
-                     if Util.starts_with lit_text "hex:" then
-                       const_decode_hex ln lit_text
-                     else if Util.starts_with lit_text "utf8:" then
-                       decode_string_literal ~file:ln.file ~lineno:ln.lineno
-                         (Util.trim (String.sub lit_text 5 (String.length lit_text - 5)))
-                     else
-                       trap_at Trap.Unsupported_type ~file:ln.file ~lineno:ln.lineno
-                         ~msg:(Printf.sprintf "unsupported struct field literal '%s'" lit_text) ()
-                   in
-                   if String.length field_bytes <> size then
-                     trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-                       ~msg:"struct field value length does not match declared size" ();
-                   let cur = Buffer.length ob in
-                   Buffer.add_string ob field_bytes;
-                   for _ = Buffer.length ob to cur + size - 1 do
-                     Buffer.add_char ob '\000'
-                   done;
-                   if Buffer.length ob > cur + size then begin
-                     (* truncate overshoot: rebuild *)
-                     let contents = Buffer.contents ob in
-                     Buffer.clear ob;
-                     Buffer.add_substring ob contents 0 (cur + size)
-                   end
-                 end)
-              (Util.split_top_level inner ',');
+            st_fields_walk ln ob (Util.split_top_level inner ',');
             (Struct_, Buffer.contents ob, [])
           end
           else
@@ -4260,11 +4278,18 @@ let subst_params_sorted text map names_sorted =
   sp_scan text n b map names_sorted 0;
   Buffer.contents b
 
+(* unit 189: parameter-name collection / length comparator
+   at top level (was Util.map fst + sort closure per macro
+   expansion; name order into the sort verbatim) *)
+let sp_len_cmp a b = compare (String.length b) (String.length a)
+
+let rec sp_names_walk acc = function
+  | [] -> List.rev acc
+  | (name, _) :: rest -> sp_names_walk (name :: acc) rest
+
 let subst_params_map text map =
   let names_sorted =
-    List.sort
-      (fun a b -> compare (String.length b) (String.length a))
-      (Util.map fst map)
+    List.sort sp_len_cmp (sp_names_walk [] map)
   in
   subst_params_sorted text map names_sorted
 
