@@ -20938,6 +20938,41 @@ and call_builtin it name args =
            done;
            VInt (Int64.of_int (!i - start))
        | _ -> raise (Runtime_error "strlen expects a pointer"))
+  | "strchr" ->
+      (* strchr (inventory64): first of the libc-direct names
+         muse ordered mirrored by call surface (strchr/
+         strncmp/getenv/atoi/strtod/time/getcwd/chdir/
+         readlink/getlogin); emit_c is true glibc but the
+         interpreter rejected it as an unknown extern (loud
+         safe-side mismatch).  glibc shape: c is converted
+         to char (low byte) before searching, the terminating
+         NUL is part of the string so searching for '\000'
+         hits it, a miss returns NULL, a hit returns a
+         pointer to that byte (offset observable), errno is
+         untouched.  Illegal pointers follow strlen's
+         existing loud trap (block_bytes Panic 105 for
+         null/invalid, Runtime_error for non-pointers).  A
+         block with no NUL before its end is bounded like
+         strlen: no hit within the block returns NULL. *)
+      let pv = need 0 in
+      let target =
+        Char.chr (Int64.to_int (Int64.logand (to_int64 (need 1)) 0xFFL))
+      in
+      (match pv with
+       | VPtr (b, off) ->
+           let bytes = block_bytes it (b, off) in
+           let start = Int64.to_int off in
+           let i = ref start in
+           let found = ref (-1) in
+           while !found < 0 && !i < Bytes.length bytes do
+             let byte = Bytes.get bytes !i in
+             if byte = target then found := !i
+             else if byte = '\000' then i := Bytes.length bytes
+             else incr i
+           done;
+           if !found >= 0 then VPtr (b, Int64.of_int !found)
+           else null_ptr
+       | _ -> raise (Runtime_error "strchr expects a pointer"))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in

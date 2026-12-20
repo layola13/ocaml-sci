@@ -24316,6 +24316,64 @@ L_E:
   expect_run "interp calloc" calloc_src 0
     "null=0 z0=0 z31=0 e=42\n\
      zn=0 zs=0 distinct=1 e=42 ov=1 e2=12 huge=1 e3=12\n";
+  (* strchr (inventory64): first of the libc-direct names muse
+     ordered mirrored by call surface; emit_c is true glibc
+     but the interpreter rejected it as an unknown extern.
+     glibc shape pinned both ends: hit at first/middle byte
+     (offset via pointer subtraction), miss returns NULL,
+     searching for '\0' hits the terminator, empty string
+     misses a plain char but hits '\0' at offset 0, the int
+     argument is converted to char (0x100+'a' finds 'a',
+     -158 finds 'b'), errno untouched. *)
+  let strchr_src = {|@extern strchr(s: ptr, c: i32) -> ptr
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const S = utf8:"banana"
+@const E = utf8:""
+@const F1 = utf8:"first=%d mid=%d miss=%d nul=%d e=%d\n"
+@const F2 = utf8:"emiss=%d enul=%d trunc=%d neg=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    store ep+0, 42 as i32
+    h1 = call @strchr(&S, 98)
+    d1 = sub h1, &S
+    h2 = call @strchr(&S, 110)
+    d2 = sub h2, &S
+    hm = call @strchr(&S, 122)
+    mn = eq hm, 0
+    hn = call @strchr(&S, 0)
+    dn = sub hn, &S
+    e = load ep+0 as i32
+    q = call @printf(&F1, d1, d2, mn, dn, e)
+    !q
+    he = call @strchr(&E, 97)
+    en = eq he, 0
+    hz = call @strchr(&E, 0)
+    dz = sub hz, &E
+    ht = call @strchr(&S, 353)
+    dt = sub ht, &S
+    hg = call @strchr(&S, -158)
+    dg = sub hg, &S
+    q = call @printf(&F2, en, dz, dt, dg)
+    !q
+    !h1
+    !h2
+    !hm
+    !hn
+    !he
+    !hz
+    !ht
+    !hg
+    !ep
+    return 0
+|} in
+  run_case "strchr" (prelude ^ strchr_src) 0
+    "first=0 mid=2 miss=1 nul=6 e=42\n\
+     emiss=1 enul=0 trunc=1 neg=0\n";
+  expect_run "interp strchr" strchr_src 0
+    "first=0 mid=2 miss=1 nul=6 e=42\n\
+     emiss=1 enul=0 trunc=1 neg=0\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
