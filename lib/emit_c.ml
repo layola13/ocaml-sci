@@ -2934,6 +2934,11 @@ let emit_c (m : module_) : string =
   emit "#include <stdlib.h>";
   emit "#include <string.h>";
   emit "#include <stdio.h>";
+  (* time is a libc-direct name (inventory69) whose prototype
+     lives in <time.h>; without it a declared time() call is
+     an implicit declaration (measured), unlike atoi/strtod/
+     getenv (stdlib.h) and strchr/strncmp (string.h) above *)
+  emit "#include <time.h>";
   (* windows _getpid sites (net peer-cred, proc id, multipart/
      task pid macros) need <process.h>; blocks that include it
      themselves are unaffected by the repeat (zigcc-targets

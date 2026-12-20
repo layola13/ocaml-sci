@@ -21612,6 +21612,31 @@ and call_builtin it name args =
                        "strtod endptr expects a pointer or null"));
            VFloat v
        | _ -> raise (Runtime_error "strtod expects a pointer"))
+  | "time" ->
+      (* time (inventory69): next libc-direct name in muse's
+         call-surface order after strtod; emit_c is true glibc
+         but the interpreter rejected it as an unknown extern
+         (loud safe-side mismatch).  glibc shape, measured on
+         the host glibc 2.39: returns the current calendar
+         time as whole seconds since the epoch (time_t is
+         8 bytes), a non-null tloc also receives that same
+         value (interior pointers included, neighbouring
+         bytes untouched), NULL tloc just returns, and errno
+         is untouched on success.  The clock read is the real
+         wall clock, floored to whole seconds, matching
+         sa_time_unix_s.  Illegal pointers follow the strtod
+         loud trap: a non-null non-pointer tloc is a
+         Runtime_error, a wild block or negative offset traps
+         in mem_store (block_bytes Panic 105 / bounds 101);
+         glibc segfaults on a wild tloc (rc 139, measured). *)
+      let now = Int64.of_float (floor (Unix.gettimeofday ())) in
+      (match decode_ptr it (need 0) with
+       | Some _ -> mem_store it (need 0) I64 (VInt now)
+       | None ->
+           if not (is_null (need 0)) then
+             raise
+               (Runtime_error "time expects a pointer or null"));
+      VInt now
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in

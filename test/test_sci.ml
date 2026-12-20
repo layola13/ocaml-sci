@@ -24990,6 +24990,104 @@ L_E:
     "rng9 bits=2 off=11 e=34\n" ^
     "rng10 bits=-9223372036854775808 off=2 e=42\n" ^
     "nullend bits=4612811918334230528 e=42\n");
+  (* time (inventory69): next libc-direct name in muse's
+     call-surface order; emit_c is true glibc but the
+     interpreter rejected it as an unknown extern.  Wall
+     clock values cannot pin literally, so the pin is
+     relational, measured on host glibc 2.39: return is
+     whole epoch seconds inside a sane window, a non-null
+     tloc (interior pointer included) receives exactly the
+     returned value with neighbouring bytes untouched, NULL
+     tloc just returns, successive calls are non-decreasing,
+     errno (preset 42) untouched throughout.  A wild tloc
+     segfaults in glibc (rc 139) and follows the loud trap
+     here; not pinned.  emit_c also gains <time.h> in the
+     preamble: time was the one libc-direct name whose
+     prototype no preamble header declared (implicit
+     declaration, measured). *)
+  let time_src = {|@extern time(t: ptr) -> i64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"range=%ld store_eq=%ld mono=%ld mono2=%ld guard=%ld e=%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    store ep+0, 42 as i32
+    slot = stack_alloc 8
+    store slot+0, -7 as i64
+    a = call @time(slot)
+    s = load slot+0 as i64
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    b = call @time(0)
+    e2 = load ep+0 as i32
+    buf = stack_alloc 24
+    store buf+0, 111 as i64
+    store buf+8, -7 as i64
+    store buf+16, 222 as i64
+    inner = ptr_add buf, 8
+    store ep+0, 42 as i32
+    c = call @time(inner)
+    s2 = load buf+8 as i64
+    pre = load buf+0 as i64
+    post = load buf+16 as i64
+    e3 = load ep+0 as i32
+    lo = sgt a, 1735689600
+    hi = slt a, 4102444800
+    range = add lo, hi
+    !lo
+    !hi
+    eq1 = eq a, s
+    eq2 = eq c, s2
+    store_eq = add eq1, eq2
+    !eq1
+    !eq2
+    d1 = sub b, a
+    m1 = sge d1, 0
+    m2 = sle d1, 60
+    mono = add m1, m2
+    !d1
+    !m1
+    !m2
+    d2 = sub c, b
+    m3 = sge d2, 0
+    m4 = sle d2, 60
+    mono2 = add m3, m4
+    !d2
+    !m3
+    !m4
+    g1 = eq pre, 111
+    g2 = eq post, 222
+    guard = add g1, g2
+    !g1
+    !g2
+    q = call @printf(&F, range, store_eq, mono, mono2, guard, e1, e2, e3)
+    !q
+    !range
+    !store_eq
+    !mono
+    !mono2
+    !guard
+    !e1
+    !e2
+    !e3
+    !pre
+    !post
+    !s2
+    !c
+    !inner
+    !buf
+    !b
+    !s
+    !a
+    !slot
+    !ep
+    return 0
+|} in
+  run_case "time" (prelude ^ time_src) 0
+    "range=2 store_eq=2 mono=2 mono2=2 guard=2 e=42,42,42\n";
+  expect_run "interp time" time_src 0
+    "range=2 store_eq=2 mono=2 mono2=2 guard=2 e=42,42,42\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
