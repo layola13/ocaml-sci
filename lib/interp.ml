@@ -22600,6 +22600,62 @@ and call_builtin it name args =
        | Error code ->
            errno_set it code;
            VInt (-1L))
+  | "mkdir" ->
+      (* mkdir (inventory109): rank 2 in the muse 74375
+         order of the remaining names (ococ call
+         frequency 310, after gettimeofday); emit_c is
+         true libc mkdir but the interpreter rejected it
+         as an unknown extern, and no preamble header
+         declared it (implicit, measured); emit_c now
+         self-declares it beside rmdir.  One Unix.mkdir
+         on the file_cstr path, the rmdir shape -- the
+         fs family carries no host-authority/policy gate
+         in the interpreter (rmdir/link/chdir/open all
+         pass straight to the syscall), so none is added
+         here.  Mode truncates to i32 like the C
+         declared-ABI cast (unsigned int; the OCaml stub
+         cast restores the bits).  Semantics measured on
+         the host glibc (errno preset 42, -fno-builtin):
+         success creates the directory, returns 0 and
+         leaves errno untouched; the created mode is
+         mode & ~umask (0777 under umask 022 -> 0755,
+         under 077 -> 0700, under 0 -> 0777; 0700 ->
+         0700, 0 -> 0), the sticky bit is preserved
+         (01755 -> 01755 before setgid inheritance),
+         the setuid bit is dropped (04755 -> 0755),
+         higher bits are dropped; a second mkdir, an
+         existing file, a symlink to a directory, a
+         dangling symlink, "." and "/" all fail
+         -1/EEXIST (17); a missing parent and the empty
+         string fail -1/ENOENT (2); a path through a
+         regular file fails -1/ENOTDIR (20); a
+         trailing-slash new directory succeeds;
+         ENAMETOOLONG (36) past PATH_MAX,
+         EACCES/ELOOP/EROFS/ENOSPC likewise -- all the
+         syscall's own errno via unix_errno_code.
+         NULL and wild paths return -1/EFAULT (14) in
+         glibc (kernel-validated copy, measured); here
+         they follow the file_cstr loud trap (null
+         string Runtime_error, wild block Panic in
+         block_bytes), the same safe-side divergence as
+         rmdir/chdir.  Windows has _mkdir (mode ignored)
+         in the fs helper chunk but no preamble
+         declaration (emit_c guard), registered. *)
+      let path = file_cstr it "mkdir" (need 0) in
+      let mode =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 1)))
+      in
+      (match
+         (try Unix.mkdir path mode; Ok ()
+          with
+          | Unix.Unix_error (e, _, _) ->
+              Error (unix_errno_code e)
+          | _ -> Error 5)
+       with
+       | Ok () -> VInt 0L
+       | Error code ->
+           errno_set it code;
+           VInt (-1L))
   | "socket" ->
       (* socket (inventory81): census-order next name
          after rmdir (muse 73199: socket, then

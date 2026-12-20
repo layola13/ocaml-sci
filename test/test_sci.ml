@@ -32209,6 +32209,300 @@ L_E:
     "fails=0 e=42,42,42\n";
   expect_run "interp gettimeofday" gettimeofday_src 0
     "fails=0 e=42,42,42\n";
+  (* mkdir (inventory109): rank 2 in the muse 74375
+     order (ococ call frequency 310, after
+     gettimeofday); emit_c is true libc mkdir but the
+     interpreter rejected it as an unknown extern, and
+     the C end compiled implicit without an sa_fs_*
+     name (measured with
+     -Werror=implicit-function-declaration on a minimal
+     probe; emit_c now self-declares mkdir beside
+     rmdir, and the fs helper chunk's own identical
+     declaration beside it is compatible).  Measured
+     on host glibc (errno preset 42, -fno-builtin):
+     success returns 0, errno untouched, directory
+     created with mode & ~umask (0777/0700/0 pinned
+     relationally via sa_fs_metadata, since the host
+     umask is not the pin's to set: owner bits kept
+     for 0777, no group/other bits for 0700, no perm
+     bits for 0), sticky bit preserved (01755),
+     setuid bit dropped (04755); existing directory,
+     existing file and "." fail -1/EEXIST, missing
+     parent and empty string -1/ENOENT, path through
+     a regular file -1/ENOTDIR, trailing-slash new
+     directory succeeds, relative path under a chdir
+     to /tmp succeeds, cwd restored.  Every created
+     directory and file is removed by the pin itself
+     (clean codes printed), so nothing is left in
+     /tmp.  A symlink/dangling-symlink destination
+     fails -1/EEXIST in glibc (measured; no symlink
+     creation pinned here, same syscall).  NULL is
+     -1/EFAULT in glibc but the file_cstr loud trap
+     here (pinned loud below), the rmdir divergence
+     shape. *)
+  let mkdir_src = {|@extern mkdir(path: ptr, mode: u32) -> i32
+@extern rmdir(path: ptr) -> i32
+@extern remove(&path: ptr) -> i32
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern chdir(path: ptr) -> i32
+@extern getcwd(buf: ptr, size: u64) -> ptr
+@extern sa_fs_metadata(p: ptr, plen: u64) -> i64
+@extern sa_fs_metadata_is_directory(h: u64) -> i64
+@extern sa_fs_metadata_mode(h: u64) -> i64
+@extern sa_fs_metadata_free(h: u64) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PD1 = utf8:"/tmp/ocaml_sci_mkdir109_d1"
+@const PD2 = utf8:"/tmp/ocaml_sci_mkdir109_d2"
+@const PD3 = utf8:"/tmp/ocaml_sci_mkdir109_d3"
+@const PD4 = utf8:"/tmp/ocaml_sci_mkdir109_d4"
+@const PD4S = utf8:"/tmp/ocaml_sci_mkdir109_d4/"
+@const PD5 = utf8:"/tmp/ocaml_sci_mkdir109_d5"
+@const PD6 = utf8:"/tmp/ocaml_sci_mkdir109_d6"
+@const PF = utf8:"/tmp/ocaml_sci_mkdir109_f.txt"
+@const PTHRU = utf8:"/tmp/ocaml_sci_mkdir109_f.txt/sub"
+@const PMISS = utf8:"/tmp/ocaml_sci_mkdir109_miss/sub"
+@const PREL = utf8:"ocaml_sci_mkdir109_rel"
+@const PTMP = utf8:"/tmp"
+@const EMPTY = utf8:""
+@const DOT = utf8:"."
+@const MW = utf8:"w"
+@const F = utf8:"fails=%ld clean=%ld,%ld,%ld,%ld,%ld,%ld,%ld restore=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    saved = stack_alloc 4096
+    gs = call @getcwd(saved, 4096)
+    c0 = call @rmdir(&PD1)
+    c0 = call @rmdir(&PD2)
+    c0 = call @rmdir(&PD3)
+    c0 = call @rmdir(&PD4)
+    c0 = call @rmdir(&PD5)
+    c0 = call @rmdir(&PD6)
+    c0 = call @remove(&PF)
+    store ep+0, 42 as i32
+    r1 = call @mkdir(&PD1, 511)
+    e1 = load ep+0 as i32
+    ok = eq r1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&PD1, 26)
+    isdir = call @sa_fs_metadata_is_directory(h)
+    perm = call @sa_fs_metadata_mode(h)
+    fr = call @sa_fs_metadata_free(h)
+    ok = eq isdir, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = and perm, 448
+    ok = eq m, 448
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @mkdir(&PD1, 511)
+    e2 = load ep+0 as i32
+    ok = eq r2, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r3 = call @mkdir(&PD2, 448)
+    e3 = load ep+0 as i32
+    ok = eq r3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&PD2, 26)
+    isdir = call @sa_fs_metadata_is_directory(h)
+    perm = call @sa_fs_metadata_mode(h)
+    fr = call @sa_fs_metadata_free(h)
+    ok = eq isdir, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = and perm, 63
+    ok = eq m, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = and perm, 448
+    ok = eq m, 448
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r4 = call @mkdir(&PD3, 0)
+    e4 = load ep+0 as i32
+    ok = eq r4, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&PD3, 26)
+    isdir = call @sa_fs_metadata_is_directory(h)
+    perm = call @sa_fs_metadata_mode(h)
+    fr = call @sa_fs_metadata_free(h)
+    ok = eq isdir, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = and perm, 511
+    ok = eq m, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r5 = call @mkdir(&PMISS, 493)
+    e5 = load ep+0 as i32
+    ok = eq r5, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r6 = call @mkdir(&EMPTY, 493)
+    e6 = load ep+0 as i32
+    ok = eq r6, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r7 = call @mkdir(&DOT, 493)
+    e7 = load ep+0 as i32
+    ok = eq r7, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    f = call @fopen(&PF, &MW)
+    cf = call @fclose(f)
+    store ep+0, 42 as i32
+    r8 = call @mkdir(&PF, 493)
+    e8 = load ep+0 as i32
+    ok = eq r8, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r9 = call @mkdir(&PTHRU, 493)
+    e9 = load ep+0 as i32
+    ok = eq r9, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r10 = call @mkdir(&PD4S, 493)
+    e10 = load ep+0 as i32
+    ok = eq r10, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&PD4, 26)
+    isdir = call @sa_fs_metadata_is_directory(h)
+    perm = call @sa_fs_metadata_mode(h)
+    fr = call @sa_fs_metadata_free(h)
+    ok = eq isdir, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r11 = call @mkdir(&PD5, 1005)
+    e11 = load ep+0 as i32
+    ok = eq r11, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&PD5, 26)
+    isdir = call @sa_fs_metadata_is_directory(h)
+    perm = call @sa_fs_metadata_mode(h)
+    fr = call @sa_fs_metadata_free(h)
+    m = and perm, 512
+    ok = eq m, 512
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r12 = call @mkdir(&PD6, 2541)
+    e12 = load ep+0 as i32
+    ok = eq r12, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&PD6, 26)
+    isdir = call @sa_fs_metadata_is_directory(h)
+    perm = call @sa_fs_metadata_mode(h)
+    fr = call @sa_fs_metadata_free(h)
+    m = and perm, 2048
+    ok = eq m, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cd1 = call @chdir(&PTMP)
+    c0 = call @remove(&PREL)
+    store ep+0, 42 as i32
+    r13 = call @mkdir(&PREL, 493)
+    e13 = load ep+0 as i32
+    ok = eq r13, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cr = call @rmdir(&PREL)
+    ok = eq cr, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    restore = call @chdir(saved)
+    clean1 = call @rmdir(&PD1)
+    clean2 = call @rmdir(&PD2)
+    clean3 = call @rmdir(&PD3)
+    clean4 = call @rmdir(&PD4)
+    clean5 = call @rmdir(&PD5)
+    clean6 = call @rmdir(&PD6)
+    clean7 = call @remove(&PF)
+    q = call @printf(&F, fails, clean1, clean2, clean3, clean4, clean5, clean6, clean7, restore, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13)
+    !q
+    !clean7
+    !clean6
+    !clean5
+    !clean4
+    !clean3
+    !clean2
+    !clean1
+    !restore
+    !cr
+    !e13
+    !r13
+    !cd1
+    !e12
+    !r12
+    !e11
+    !r11
+    !e10
+    !r10
+    !e9
+    !r9
+    !e8
+    !r8
+    !cf
+    !f
+    !e7
+    !r7
+    !e6
+    !r6
+    !e5
+    !r5
+    !e4
+    !r4
+    !e3
+    !r3
+    !e2
+    !r2
+    !m
+    !fr
+    !perm
+    !isdir
+    !h
+    !bad
+    !ok
+    !e1
+    !r1
+    !c0
+    !gs
+    !saved
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "mkdir" (prelude ^ mkdir_src) 0
+    "fails=0 clean=0,0,0,0,0,0,0 restore=0 e=42,17,42,42,2,2,17,17,20,42,42,42,42\n";
+  expect_run "interp mkdir" mkdir_src 0
+    "fails=0 clean=0,0,0,0,0,0,0 restore=0 e=42,17,42,42,2,2,17,17,20,42,42,42,42\n";
+  check "interp mkdir loud"
+    (try
+       ignore
+         (run_str
+            "@extern mkdir(path: ptr, mode: u32) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @mkdir(0, 493)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

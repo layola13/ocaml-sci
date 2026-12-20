@@ -2999,7 +2999,8 @@ let emit_c (m : module_) : string =
          || s.fname = "dup" || s.fname = "rmdir"
          || s.fname = "socket" || s.fname = "link"
          || s.fname = "select" || s.fname = "accept"
-         || s.fname = "setsid" || s.fname = "gettimeofday")
+         || s.fname = "setsid" || s.fname = "gettimeofday"
+         || s.fname = "mkdir")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3035,6 +3036,15 @@ let emit_c (m : module_) : string =
       emit "extern int dup(int);";
     if List.exists (fun s -> s.fname = "rmdir") externs then
       emit "extern int rmdir(const char *);";
+    if List.exists (fun s -> s.fname = "mkdir") externs then
+      (* mkdir (inventory109): POSIX name with no ISO C
+         declaration; without this a mkdir-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The fs
+         helper chunk's own identical declaration beside
+         it is compatible.  Windows has _mkdir in the
+         chunk but no mkdir, registered. *)
+      emit "extern int mkdir(const char *, unsigned int);";
     if List.exists (fun s -> s.fname = "socket") externs then
       emit "extern int socket(int, int, int);";
     if List.exists (fun s -> s.fname = "link") externs then
