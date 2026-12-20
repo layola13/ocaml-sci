@@ -4895,6 +4895,10 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | (("READONLY"|"READWRITE") as cmd)::_, _ -> Resp.Error ("ERR wrong number of arguments for '" ^ String.lowercase_ascii cmd ^ "' command")
  | "ASKING"::_, [_] -> Resp.Simple "OK"
  | "ASKING"::_, _ -> Resp.Error "ERR wrong number of arguments for 'asking' command"
+ | "REPLICAOF"::_, [_;_;_] -> Resp.Simple "OK"
+ | "REPLICAOF"::_, _ -> Resp.Error "ERR wrong number of arguments for 'replicaof' command"
+ | "SLAVEOF"::_, [_;_;_] -> Resp.Simple "OK"
+ | "SLAVEOF"::_, _ -> Resp.Error "ERR wrong number of arguments for 'slaveof' command"
  | "BGSAVE"::_, [_] -> Resp.Simple "Background saving started"
  | "BGSAVE"::_, [_; opt] when String.uppercase_ascii opt = "SCHEDULE" -> Resp.Simple "Background saving scheduled"
  | "BGSAVE"::_, _ -> Resp.Error "ERR syntax error"
