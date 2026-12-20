@@ -22,6 +22,24 @@ let is_extern s = s.fkind = External
 let is_test s = s.fkind = Test_func
 let has_body s = s.fkind <> External
 
+(* unit 190: header params walk at top level (was a List.iter
+   closure + first ref per header; bytes verbatim) *)
+let rec wh_params_walk b first = function
+  | [] -> ()
+  | p :: rest ->
+      if not first then Buffer.add_string b ", ";
+      Buffer.add_string b (cap_text p.pcap);
+      Buffer.add_string b p.pname;
+      Buffer.add_string b ": ";
+      (match p.pnominal with
+       | Some nm ->
+           Buffer.add_string b nm;
+           Buffer.add_char b '(';
+           Buffer.add_string b (prim_type_name p.pty);
+           Buffer.add_char b ')'
+       | None -> Buffer.add_string b (prim_type_name p.pty));
+      wh_params_walk b false rest
+
 let write_header s =
   let b = Buffer.create 64 in
   Buffer.add_string b (func_kind_prefix s.fkind);
@@ -31,22 +49,7 @@ let write_header s =
    end);
   Buffer.add_string b s.fname;
   Buffer.add_char b '(';
-  let first = ref true in
-  List.iter
-    (fun p ->
-       if not !first then Buffer.add_string b ", ";
-       first := false;
-       Buffer.add_string b (cap_text p.pcap);
-       Buffer.add_string b p.pname;
-       Buffer.add_string b ": ";
-       (match p.pnominal with
-        | Some nm ->
-            Buffer.add_string b nm;
-            Buffer.add_char b '(';
-            Buffer.add_string b (prim_type_name p.pty);
-            Buffer.add_char b ')'
-        | None -> Buffer.add_string b (prim_type_name p.pty)))
-    s.params;
+  wh_params_walk b true s.params;
   if s.is_variadic then begin
     if s.params <> [] then Buffer.add_string b ", ";
     Buffer.add_string b "..."
@@ -344,18 +347,28 @@ let sig_index_cache :
     option ref =
   ref None
 
+(* unit 190: index walks at top level (were List.iter closures
+   per cache miss; first definition wins, order verbatim) *)
+let rec mi_sigs_walk sigs = function
+  | [] -> ()
+  | x :: rest ->
+      if not (Hashtbl.mem sigs x.fname) then Hashtbl.add sigs x.fname x;
+      mi_sigs_walk sigs rest
+
+let rec mi_consts_walk consts = function
+  | [] -> ()
+  | x :: rest ->
+      if not (Hashtbl.mem consts x.cname) then Hashtbl.add consts x.cname x;
+      mi_consts_walk consts rest
+
 let module_indexes m =
   match !sig_index_cache with
   | Some (m', sigs, consts) when m' == m -> (sigs, consts)
   | _ ->
       let sigs = Hashtbl.create 64 in
-      List.iter
-        (fun s -> if not (Hashtbl.mem sigs s.fname) then Hashtbl.add sigs s.fname s)
-        m.sigs;
+      mi_sigs_walk sigs m.sigs;
       let consts = Hashtbl.create 64 in
-      List.iter
-        (fun c -> if not (Hashtbl.mem consts c.cname) then Hashtbl.add consts c.cname c)
-        m.consts;
+      mi_consts_walk consts m.consts;
       sig_index_cache := Some (m, sigs, consts);
       (sigs, consts)
 
@@ -363,13 +376,17 @@ let find_sig m name = Hashtbl.find_opt (fst (module_indexes m)) name
 
 let find_const m name = Hashtbl.find_opt (snd (module_indexes m)) name
 
+(* unit 190: next-entry walk at top level (was a fold_left
+   closure per func_range call; minimum verbatim) *)
+let rec fr_next_walk entry acc = function
+  | [] -> acc
+  | o :: rest ->
+      fr_next_walk entry
+        (if o.entry > entry && o.entry < acc then o.entry else acc)
+        rest
+
 let func_range m s =
-  let next =
-    List.fold_left
-      (fun acc o ->
-         if o.entry > s.entry && o.entry < acc then o.entry else acc)
-      (Array.length m.insts) m.sigs
-  in
+  let next = fr_next_walk s.entry (Array.length m.insts) m.sigs in
   (* externs share the entry point with the following body; an extern
      sig itself has an empty range *)
   if s.fkind = External then (s.entry, s.entry) else (s.entry, next)

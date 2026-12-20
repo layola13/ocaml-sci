@@ -777,6 +777,13 @@ let compute_reachable (m : module_) sig_of defined inline_set =
   done;
   (reach, !uses_rdtsc, !uses_indirect)
 
+
+(* unit 190: const rank comparator at top level (was rank +
+   sort closures per module; stable order verbatim) *)
+let bl_const_rank c = match c.ckind with VTable -> 0 | Struct_ -> 1 | _ -> 2
+
+let bl_const_rank_cmp a b = compare (bl_const_rank a) (bl_const_rank b)
+
 let build_layout (m : module_) : layout =
   let sig_of = Hashtbl.create (max 64 (List.length m.sigs)) in
   (* unit 168: single lookup per sig (was mem + add); one
@@ -1029,10 +1036,7 @@ let build_layout (m : module_) : layout =
   (* aligned kinds first (vtable bytes are a multiple of 8, so
      struct follows gap-free), then byte consts and texts: the
      whole data area is one segment *)
-  let consts_ordered =
-    let rank c = match c.ckind with VTable -> 0 | Struct_ -> 1 | _ -> 2 in
-    List.stable_sort (fun a b -> compare (rank a) (rank b)) m.consts
-  in
+  let consts_ordered = List.stable_sort bl_const_rank_cmp m.consts in
   let cursor =
     bl_const_layout func_index const_addr 1024 consts_ordered in
   (* text literals interned after @const bytes, same data segments *)
@@ -7295,6 +7299,18 @@ let emit_fresh_helper m lay type_index_of sig_ : Buffer.t =
    fmt_into tail order (full length stored first, copy
    min(cap, len), OOB out traps before any partial write;
    the host throws RangeError there instead). *)
+(* unit 190: esc_html SWAR special-byte step at top level (was
+   a List.iter closure per special_mask call; emitted bytes
+   verbatim) *)
+let ei_esc_special_one b c =
+  get_local b 10;
+  i64_const b (Int64.mul (Int64.of_int c) 0x0101010101010101L);
+  byte b 0x85 (* xor *); set_local b 14;
+  get_local b 14; i64_const b 0x0101010101010101L; byte b 0x7d;
+  get_local b 14; i64_const b (-1L); byte b 0x85; byte b 0x83;
+  i64_const b 0x8080808080808080L; byte b 0x83;
+  get_local b 15; byte b 0x84; set_local b 15
+
 let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
     (s : func_sig) : Buffer.t =
   let b = Buffer.create 256 in
@@ -8427,16 +8443,11 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
           found=15): found <> 0 iff word 10 holds a special *)
        let special_mask () =
          k 0; set 15;
-         List.iter
-           (fun c ->
-              get 10;
-              k64 (Int64.mul (Int64.of_int c) 0x0101010101010101L);
-              op 0x85 (* xor *); set 14;
-              get 14; k64 0x0101010101010101L; op 0x7d;
-              get 14; k (-1); op 0x85; op 0x83;
-              k64 0x8080808080808080L; op 0x83;
-              get 15; op 0x84; set 15)
-           [ 60; 62; 38; 34; 39 ]
+         ei_esc_special_one b 60;
+         ei_esc_special_one b 62;
+         ei_esc_special_one b 38;
+         ei_esc_special_one b 34;
+         ei_esc_special_one b 39
        in
        let esc c =
          k 0; set 11;
