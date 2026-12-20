@@ -4537,7 +4537,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ZINCRBY"::_, _ -> Resp.Error "ERR wrong number of arguments for 'zincrby' command"
  | "INCRBYFLOAT"::_, _::k::d::[] -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (match (try Some (float_of_string d) with _->None), (match Hashtbl.find_opt tbl k with None->Some 0.|Some v->try Some (float_of_string v) with _->None) with Some delta, Some cur->let nv=cur+.delta in if classify_float nv=FP_infinite||classify_float nv=FP_nan then Resp.Error "ERR increment would produce NaN or Infinity" else let s=Printf.sprintf "%g" nv in Hashtbl.replace tbl k s; Resp.Bulk (Some s) | _->Resp.Error "ERR value is not a valid float")
  | "INCRBYFLOAT"::_, _ -> Resp.Error "ERR wrong number of arguments for 'incrbyfloat' command"
- | (("SUNION"|"SINTER"|"SDIFF") as cmd)::_, _::ks ->
+ | (("SUNION"|"SINTER"|"SDIFF") as cmd)::_, _::(_::_ as ks) ->
    List.iter (fun k -> ignore (expired k)) ks;
    if List.exists (fun k -> exists k && not (Hashtbl.mem sets k)) ks then Resp.Error wrong
    else
@@ -4548,6 +4548,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
        | "SDIFF", k::rest -> List.filter (fun v -> not (List.exists (fun k2 -> List.mem v (members k2)) rest)) (members k)
        | _ -> [] in
      Resp.Array (Some (List.map (fun v -> Resp.Bulk (Some v)) result))
+ | ((("SUNION"|"SINTER"|"SDIFF") as cmd))::_, _ -> Resp.Error ("ERR wrong number of arguments for '" ^ String.lowercase_ascii cmd ^ "' command")
  | (("SUNIONSTORE"|"SINTERSTORE"|"SDIFFSTORE") as cmd)::_, _::dest::ks ->
    List.iter (fun k -> ignore (expired k)) ks;
    if ks=[] then Resp.Error "ERR syntax error"
