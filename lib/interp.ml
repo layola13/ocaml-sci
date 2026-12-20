@@ -22878,6 +22878,186 @@ and call_builtin it name args =
          | _ -> errno_set it 9);
         VInt 0L
       end
+  | "bind" ->
+      (* bind (inventory120): rank 13 in the muse 74375
+         order of the remaining names (ococ call
+         frequency 26, after isatty); emit_c is true
+         libc bind but the interpreter rejected it as
+         an unknown extern, and no preamble header
+         declared it (implicit, measured; the net
+         helper chunk's <sys/socket.h> only arrives
+         with an sa_net_* name); emit_c now
+         self-declares it beside accept.  Semantics
+         measured on the host glibc 2.39 (errno preset
+         42, -fno-builtin): success returns 0, errno
+         untouched.  The fd is validated before the
+         address is touched: a bad/negative fd fails
+         -1/EBADF (9) and a regular file -1/ENOTSOCK
+         (88) even with a NULL address or a negative
+         length (an fstat kind pre-check here; the
+         kernel rechecks in Unix.bind, the check/use
+         window class registered elsewhere).
+         addrlen truncates to i32: negative, below 2
+         or above 128 (sockaddr_storage) fails
+         -1/EINVAL (22); a NULL address with a valid
+         length fails -1/EFAULT (14), a wild address
+         likewise in glibc and loudly here (the
+         accept shape).  The raw sockaddr bytes are
+         then parsed by family (u16 LE): unix (1)
+         takes the pathname up to the first NUL or
+         the length, a leading NUL is an abstract
+         name of exactly addrlen-2 bytes, addrlen 2
+         alone autobinds, and an all-zero path is the
+         abstract name of zero bytes (a second such
+         bind is EADDRINUSE 98, measured); a pathname
+         or abstract name of 108+ bytes binds in
+         glibc but OCaml's Unix.bind rejects it
+         ENAMETOOLONG, so it raises Runtime_error
+         here, loud safe side (the socket shape).
+         inet (2) needs addrlen >= 16, inet6 (10)
+         >= 24 (scope bytes past 24 are read by the
+         kernel but not recovered here, the accept
+         registered shape), shorter is EINVAL; port
+         is big-endian, address bytes as written.
+         Family 0 binds any:0 only on an inet socket
+         with an all-zero address (measured; nonzero
+         bytes EAFNOSUPPORT 97, unix socket EINVAL,
+         inet6 socket 97) and an unknown family is
+         EINVAL on a unix socket, 97 otherwise --
+         the socket domain is read back with
+         getsockname to shape those two.  Everything
+         else is one Unix.bind on the constructed
+         sockaddr, so rebind (unix EADDRINUSE 98,
+         inet EINVAL 22), address-in-use 98,
+         nonlocal inet EADDRNOTAVAIL 99, missing
+         unix parent ENOENT 2 and family mismatch
+         (unix socket/inet address EINVAL, inet
+         socket/unix address 97) are the kernel's own
+         errno via unix_errno_code.  The fd is a raw
+         host number (the socket shape), registered
+         in no table.  Windows has bind in winsock
+         only, no preamble declaration, registered. *)
+      let i32 v = Int32.to_int (Int64.to_int32 (to_int64 v)) in
+      let fdnum = i32 (need 0) in
+      let fd : Unix.file_descr = Obj.magic fdnum in
+      let len = i32 (need 2) in
+      let fail code =
+        errno_set it code;
+        VInt (-1L)
+      in
+      let fd_state =
+        try
+          let st = Unix.fstat fd in
+          if st.Unix.st_kind = Unix.S_SOCK then `Sock
+          else `Notsock
+        with _ -> `Badfd
+      in
+      (match fd_state with
+       | `Badfd -> fail 9
+       | `Notsock -> fail 88
+       | `Sock ->
+           if len < 2 || len > 128 then fail 22
+           else if is_null (need 1) then fail 14
+           else
+             let (b, off) =
+               match decode_ptr it (need 1) with
+               | Some p -> p
+               | None ->
+                   raise
+                     (Runtime_error "bind: bad sockaddr pointer")
+             in
+             let bytes = check_bounds it (b, off) len in
+             let base = Int64.to_int off in
+             let byte i = Char.code (Bytes.get bytes (base + i)) in
+             let family = byte 0 lor (byte 1 lsl 8) in
+             let domain =
+               try
+                 match Unix.getsockname fd with
+                 | Unix.ADDR_UNIX _ -> `Unix
+                 | Unix.ADDR_INET (a, _) ->
+                     if String.contains (Unix.string_of_inet_addr a) ':'
+                     then `Inet6
+                     else `Inet
+               with _ -> `Inet
+             in
+             let do_bind sockaddr =
+               try
+                 Unix.bind fd sockaddr;
+                 VInt 0L
+               with
+               | Unix.Unix_error (e, _, _) ->
+                   errno_set_unix it e;
+                   VInt (-1L)
+               | _ -> fail 5
+             in
+             if family = 1 then begin
+               let raw =
+                 Bytes.sub_string bytes (base + 2) (len - 2)
+               in
+               if len = 2 then do_bind (Unix.ADDR_UNIX "")
+               else if raw.[0] = '\000' then begin
+                 if String.length raw >= 108 then
+                   raise
+                     (Runtime_error
+                        "bind: abstract name too long");
+                 do_bind (Unix.ADDR_UNIX raw)
+               end
+               else begin
+                 let path =
+                   match String.index_opt raw '\000' with
+                   | Some i -> String.sub raw 0 i
+                   | None -> raw
+                 in
+                 if String.length path >= 108 then
+                   raise
+                     (Runtime_error "bind: pathname too long");
+                 do_bind (Unix.ADDR_UNIX path)
+               end
+             end
+             else if family = 2 then
+               if len < 16 then fail 22
+               else
+                 let port = (byte 2 lsl 8) lor byte 3 in
+                 let ip =
+                   Printf.sprintf "%d.%d.%d.%d" (byte 4) (byte 5)
+                     (byte 6) (byte 7)
+                 in
+                 do_bind
+                   (Unix.ADDR_INET
+                      (Unix.inet_addr_of_string ip, port))
+             else if family = 10 then
+               if len < 24 then fail 22
+               else
+                 let port = (byte 2 lsl 8) lor byte 3 in
+                 let seg i =
+                   (byte (8 + (2 * i)) lsl 8)
+                   lor byte (9 + (2 * i))
+                 in
+                 let ip =
+                   String.concat ":"
+                     (List.init 8
+                        (fun i -> Printf.sprintf "%x" (seg i)))
+                 in
+                 do_bind
+                   (Unix.ADDR_INET
+                      (Unix.inet_addr_of_string ip, port))
+             else if family = 0 then
+               (match domain with
+                | `Unix -> fail 22
+                | `Inet6 -> fail 97
+                | `Inet ->
+                    let all_zero = ref true in
+                    for i = 2 to len - 1 do
+                      if byte i <> 0 then all_zero := false
+                    done;
+                    if !all_zero then
+                      do_bind
+                        (Unix.ADDR_INET (Unix.inet_addr_any, 0))
+                    else fail 97)
+             else
+               (match domain with
+                | `Unix -> fail 22
+                | `Inet | `Inet6 -> fail 97))
   | "pipe" ->
       (* pipe (inventory110): rank 3 in the muse 74375
          order of the remaining names (ococ call

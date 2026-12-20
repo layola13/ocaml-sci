@@ -34352,6 +34352,174 @@ L_E:
     "fails=0 e=42,9,25,25,25,9,9\n";
   expect_run "interp isatty" isatty_src 0
     "fails=0 e=42,9,25,25,25,9,9\n";
+  (* bind (inventory120): rank 13 in the muse 74375
+     order (ococ freq 26, after isatty); emit_c was
+     true libc bind but the interpreter rejected it
+     as an unknown extern, and the C end compiled
+     implicit without an sa_net_* name (measured
+     with -Werror=implicit-function-declaration on
+     a minimal probe; emit_c now self-declares bind
+     beside accept with a guarded <sys/socket.h>).
+     Measured on host glibc 2.39 (errno preset 42,
+     -fno-builtin): success 0, errno untouched; fd
+     validated before the address (bad fd EBADF 9,
+     regular file ENOTSOCK 88, even with NULL
+     address); addrlen negative/below 2/above 128
+     EINVAL 22, NULL address EFAULT 14; inet needs
+     16 bytes, inet6 24; unix pathname/abstract/
+     autobind shapes, rebind unix EADDRINUSE 98
+     and inet EINVAL 22.  The pin binds an inet
+     stream socket to 127.0.0.1 port 0, rebinds it
+     (EINVAL), probes bad fd (EBADF), /dev/null
+     (ENOTSOCK), NULL address (EFAULT), negative
+     and short lengths (EINVAL), then binds a unix
+     abstract name and a second socket to the same
+     name (EADDRINUSE), errno preset before each
+     call and read back after, all fds closed. *)
+  let bind_src = {|@extern bind(fd: i32, addr: ptr, len: i32) -> i32
+@extern socket(domain: i32, type: i32, protocol: i32) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern close(fd: i32) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const NULLP = utf8:"/dev/null"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    sa = alloc 128
+    memset sa, 0, 128
+    store sa+0, 2 as i32
+    store sa+4, 16777343 as i32
+    s = call @socket(2, 1, 0)
+    store ep+0, 42 as i32
+    r = call @bind(s, sa, 16)
+    e1 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e1, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @bind(s, sa, 16)
+    e2 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e2, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(s)
+    !c
+    !s
+    store ep+0, 42 as i32
+    r = call @bind(9999, 0, 16)
+    e3 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e3, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    fd = call @open(&NULLP, 0)
+    store ep+0, 42 as i32
+    r = call @bind(fd, sa, 16)
+    e4 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e4, 88
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    !fd
+    s = call @socket(2, 1, 0)
+    store ep+0, 42 as i32
+    r = call @bind(s, 0, 16)
+    e5 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e5, 14
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @bind(s, sa, -1)
+    e6 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e6, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @bind(s, sa, 8)
+    e7 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e7, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(s)
+    !c
+    !s
+    memset sa, 0, 128
+    store sa+0, 1 as i32
+    store sa+3, 3561900286738852194 as i64
+    store sa+11, 12338 as i16
+    u = call @socket(1, 1, 0)
+    store ep+0, 42 as i32
+    r = call @bind(u, sa, 13)
+    e8 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e8, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    u2 = call @socket(1, 1, 0)
+    store ep+0, 42 as i32
+    r = call @bind(u2, sa, 13)
+    e9 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e9, 98
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(u2)
+    !c
+    !u2
+    c = call @close(u)
+    !c
+    !u
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8, e9)
+    !q
+    !e9
+    !e8
+    !e7
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !r
+    !bad
+    !ok
+    !sa
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "bind" (prelude ^ bind_src) 0
+    "fails=0 e=42,22,9,88,14,22,22,42,98\n";
+  expect_run "interp bind" bind_src 0
+    "fails=0 e=42,22,9,88,14,22,22,42,98\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

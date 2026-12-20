@@ -3005,7 +3005,7 @@ let emit_c (m : module_) : string =
          || s.fname = "stat" || s.fname = "dup2"
          || s.fname = "getpid" || s.fname = "chmod"
          || s.fname = "unlink" || s.fname = "fork"
-         || s.fname = "isatty")
+         || s.fname = "isatty" || s.fname = "bind")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3093,6 +3093,25 @@ let emit_c (m : module_) : string =
          beside it is compatible.  Windows has
          _isatty, registered. *)
       emit "extern int isatty(int);";
+    if List.exists (fun s -> s.fname = "bind") externs then begin
+      (* bind (inventory120): POSIX name with no ISO C
+         declaration; without this a bind-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         prototype needs struct sockaddr, so it
+         carries a guarded <sys/socket.h> include
+         (the accept shape); the net helper chunk's
+         header beside it is compatible.  Windows has
+         bind in winsock only, registered. *)
+      emit "#if defined(__has_include)";
+      emit "# if __has_include(<sys/socket.h>)";
+      emit "#  include <sys/socket.h>";
+      emit "# endif";
+      emit "#endif";
+      emit
+        "extern int bind(int, const struct sockaddr *, \
+         unsigned int);"
+    end;
     if List.exists (fun s -> s.fname = "pipe") externs then
       (* pipe (inventory110): POSIX name with no ISO C
          declaration; without this a pipe-only
