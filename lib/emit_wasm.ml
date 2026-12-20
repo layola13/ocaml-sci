@@ -3624,24 +3624,37 @@ let compute_returns_owning m lay intern_cache =
      was proven owning since its last evaluation -- its verdict
      depends on returns_owning only through those callees, so it
      cannot flip.  Insts lists are cached across rounds. *)
-  let insts_cache = Hashtbl.create 64 in
-  let insts_of s =
-    match Hashtbl.find_opt insts_cache s.fname with
+  (* unit 158: per-function state in index arrays over defined
+     order (was: ~6 Hashtbl lookups per function per round --
+     returns_owning/skip/last_eval/never_provable/callees/
+     proven_tick -- plus hash-keyed insts/owning caches).
+     Callees map to defined indices; a callee outside defined
+     is never proven (proofs only add defined functions), so
+     dropping it from the dirty test is exact.  proven_tick 0
+     means unproven (ticks start at 1); last_eval -1 means
+     never evaluated.  Tick increment points unchanged. *)
+  let defined = Array.of_list lay.defined in
+  let ndef = Array.length defined in
+  let index_of = Hashtbl.create (max 16 (ndef * 2)) in
+  Array.iteri (fun i s -> Hashtbl.add index_of s.fname i) defined;
+  let insts_cache = Array.make ndef None in
+  let insts_of i s =
+    match insts_cache.(i) with
     | Some insts -> insts
     | None ->
         let (start, stop) = func_range m s in
         let insts =
-          List.init (stop - start) (fun i -> m.insts.(start + i))
+          List.init (stop - start) (fun k -> m.insts.(start + k))
         in
-        Hashtbl.add insts_cache s.fname insts;
+        insts_cache.(i) <- Some insts;
         insts
   in
   (* unit 119d: callee lists built lazily -- round 1 evaluates
      every function regardless (last < 0), so only functions
      still unproven after their first evaluation need one *)
-  let callees_of = Hashtbl.create 64 in
-  let callees s =
-    match Hashtbl.find_opt callees_of s.fname with
+  let callees_cache = Array.make ndef None in
+  let callees i s =
+    match callees_cache.(i) with
     | Some cs -> cs
     | None ->
         let cs = ref [] in
@@ -3654,21 +3667,26 @@ let compute_returns_owning m lay intern_cache =
                | _ -> None
              in
              match callee with
-             | Some f -> if not (List.mem f !cs) then cs := f :: !cs
+             | Some f ->
+                 (match Hashtbl.find_opt index_of f with
+                  | Some ci ->
+                      if not (List.mem ci !cs) then cs := ci :: !cs
+                  | None -> ())
              | None -> ())
-          (insts_of s);
-        Hashtbl.add callees_of s.fname !cs;
+          (insts_of i s);
+        callees_cache.(i) <- Some !cs;
         !cs
   in
   let tick = ref 0 in
-  let proven_tick = Hashtbl.create 16 in
-  let last_eval_tick = Hashtbl.create 64 in
+  let proven = Array.make ndef false in
+  let proven_tick = Array.make ndef 0 in
+  let last_eval_tick = Array.make ndef (-1) in
   (* unit 120: last owning array per function, for site_count
      reuse below when no callee was proven after that
      evaluation (owning depends on returns_owning only through
      callees, so the cached array then equals a fresh scan
      under the final returns_owning) *)
-  let owning_cache = Hashtbl.create 64 in
+  let owning_cache = Array.make ndef None in
   (* unit 155: functions that can never prove returns-owning
      (Void/float return, or a return shape returns_owning_of
      rejects outright) still re-ran the owning scan on every
@@ -3679,17 +3697,17 @@ let compute_returns_owning m lay intern_cache =
      release-free, where site_count never consults the cache.
      Tick comparisons only order eval/proof events, so fewer
      increments keep every comparison's outcome. *)
-  let never_provable = Hashtbl.create 64 in
-  let skip_owning = Hashtbl.create 64 in
-  List.iter
-    (fun s ->
+  let never_provable = Array.make ndef false in
+  let skip_owning = Array.make ndef false in
+  Array.iteri
+    (fun i s ->
        let bad_shape =
          if s.return_ty = Void || is_float s.return_ty then true
          else begin
            let (start, stop) = func_range m s in
            let bad = ref false in
-           for i = start to stop - 1 do
-             match m.insts.(i).body with
+           for k = start to stop - 1 do
+             match m.insts.(k).body with
              | Return (Some (Reg _)) | Return (Some (Imm 0L))
              | Return (Some (Imm_u 0L)) | Return None -> ()
              | Return (Some _) | Early_return -> bad := true
@@ -3699,79 +3717,74 @@ let compute_returns_owning m lay intern_cache =
          end
        in
        if bad_shape then begin
-         Hashtbl.add never_provable s.fname ();
+         never_provable.(i) <- true;
          if not (Hashtbl.mem lay.reachable s.fname) then
-           Hashtbl.add skip_owning s.fname ()
+           skip_owning.(i) <- true
          else begin
            let (start, stop) = func_range m s in
            let has_release = ref false in
-           for i = start to stop - 1 do
-             match m.insts.(i).body with
+           for k = start to stop - 1 do
+             match m.insts.(k).body with
              | Release _ -> has_release := true
              | _ -> ()
            done;
-           if not !has_release then
-             Hashtbl.add skip_owning s.fname ()
+           if not !has_release then skip_owning.(i) <- true
          end
        end)
-    lay.defined;
+    defined;
   let changed = ref true in
   let rounds = ref 0 in
   while !changed && !rounds < 16 do
     incr rounds;
     changed := false;
-    List.iter
-      (fun s ->
-         if not (Hashtbl.mem returns_owning s.fname)
-            && not (Hashtbl.mem skip_owning s.fname) then begin
-           let last =
-             match Hashtbl.find_opt last_eval_tick s.fname with
-             | Some t -> t | None -> -1
-           in
-           let dirty =
-             if last >= 0 && Hashtbl.mem never_provable s.fname
-             then false
-             else last < 0
-             || List.exists
-                  (fun f ->
-                     match Hashtbl.find_opt proven_tick f with
-                     | Some t -> t > last
-                     | None -> false)
-                  (callees s)
-           in
-           if dirty then begin
-             incr tick;
-             Hashtbl.replace last_eval_tick s.fname !tick;
-             let insts = insts_of s in
-             let it = intern_of intern_cache s insts in
-             let owning = owning_regs_of it lay returns_owning s insts in
-             Hashtbl.replace owning_cache s.fname owning;
-             if returns_owning_of it s insts owning then begin
-               Hashtbl.add returns_owning s.fname true;
-               incr tick;
-               Hashtbl.add proven_tick s.fname !tick;
-               changed := true
-             end
-           end
-         end)
-      lay.defined
+    for i = 0 to ndef - 1 do
+      let s = defined.(i) in
+      if not proven.(i) && not skip_owning.(i) then begin
+        let last = last_eval_tick.(i) in
+        let dirty =
+          if last >= 0 && never_provable.(i) then false
+          else last < 0
+          || List.exists
+               (fun ci -> proven_tick.(ci) > last)
+               (callees i s)
+        in
+        if dirty then begin
+          incr tick;
+          last_eval_tick.(i) <- !tick;
+          let insts = insts_of i s in
+          let it = intern_of intern_cache s insts in
+          let owning = owning_regs_of it lay returns_owning s insts in
+          owning_cache.(i) <- Some owning;
+          if returns_owning_of it s insts owning then begin
+            Hashtbl.add returns_owning s.fname true;
+            proven.(i) <- true;
+            incr tick;
+            proven_tick.(i) <- !tick;
+            changed := true
+          end
+        end
+      end
+    done
   done;
   (* unit 120: drop cached owning arrays a later callee proof
      could have grown *)
-  List.iter
-    (fun s ->
-       match Hashtbl.find_opt last_eval_tick s.fname with
-       | None -> ()
-       | Some last ->
-           if List.exists
-                (fun f ->
-                   match Hashtbl.find_opt proven_tick f with
-                   | Some t -> t > last
-                   | None -> false)
-                (callees s)
-           then Hashtbl.remove owning_cache s.fname)
-    lay.defined;
-  (returns_owning, owning_cache)
+  let owning_cache_tbl = Hashtbl.create 64 in
+  for i = 0 to ndef - 1 do
+    let s = defined.(i) in
+    let last = last_eval_tick.(i) in
+    if last >= 0 then begin
+      let stale =
+        List.exists
+          (fun ci -> proven_tick.(ci) > last)
+          (callees i s)
+      in
+      if not stale then
+        match owning_cache.(i) with
+        | Some owning -> Hashtbl.add owning_cache_tbl s.fname owning
+        | None -> ()
+    end
+  done;
+  (returns_owning, owning_cache_tbl)
 
 (* operand use counts over a function, excluding release/move
    (no-ops for the interior registers peephole fusion drops);
