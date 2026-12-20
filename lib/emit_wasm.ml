@@ -8226,6 +8226,59 @@ let emit_intrinsic_body (func_index : (string, int) Hashtbl.t)
 
 (* ---------- module assembly ---------- *)
 
+(* unit 173: site_count / indirect_types walks at top level
+   (was List.iter/List.fold_left closures + segment refs per
+   reachable function; candidate cons order, segment split
+   points, fresh counting and type registration order are
+   transcribed exactly) *)
+let rec sc_cand_walk it reg_prim owning acc = function
+  | [] -> acc
+  | inst :: rest ->
+      let acc =
+        match inst.body with
+        | Release r ->
+            let i = id_of it r in
+            if not (is_float (match reg_prim.(i) with
+                              | Some t -> t | None -> I64))
+               && owning.(i)
+            then i :: acc
+            else acc
+        | _ -> acc
+      in
+      sc_cand_walk it reg_prim owning acc rest
+
+let rec sc_seg_walk segs cur = function
+  | [] -> Array.of_list (List.rev (List.rev cur :: segs))
+  | inst :: rest ->
+      (match inst.body with
+       | Label _ ->
+           if cur <> [] then
+             sc_seg_walk (List.rev cur :: segs) [ inst ] rest
+           else sc_seg_walk segs (inst :: cur) rest
+       | _ -> sc_seg_walk segs (inst :: cur) rest)
+
+let rec sc_count_fresh fresh nr nf = function
+  | [] -> (nr, nf)
+  | i :: rest ->
+      if fresh.(i) then sc_count_fresh fresh nr (nf + 1) rest
+      else sc_count_fresh fresh (nr + 1) nf rest
+
+let rec it_register_walk lay register_type it reg_prim = function
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Call_indirect { dst; args; carried_sig; _ } ->
+           let (params, results, _fallible) =
+             indirect_type it lay reg_prim dst args carried_sig
+           in
+           ignore (register_type params results);
+           (* unit 91b: multi-value guard block type *)
+           if List.length results > 1
+              && Hashtbl.mem lay.devirt (params, results)
+           then ignore (register_type [] results)
+       | _ -> ());
+      it_register_walk lay register_type it reg_prim rest
+
 let emit_wasm (m : module_) : string =
   loop_audit := (0, 0, 0, 0, 0, 0, 0);
   copy_audit := (0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -8334,41 +8387,14 @@ let emit_wasm (m : module_) : string =
               fresh_regs_of entirely.  Candidate nonempty implies
               owning nonempty, so fresh_regs_of sees the same
               inputs as the old owning-empty guard path. *)
-           let cand = ref [] in
-           List.iter
-             (fun inst ->
-                match inst.body with
-                | Release r ->
-                    let i = id_of it r in
-                    if not (is_float (match reg_prim.(i) with
-                                      | Some t -> t | None -> I64))
-                       && owning.(i)
-                    then cand := i :: !cand
-                | _ -> ())
-             insts;
+           let cand = sc_cand_walk it reg_prim owning [] insts in
            let (nr, nf) =
-             match !cand with
+             match cand with
              | [] -> (nr, nf)
              | cand ->
-                 let segments =
-                   let segs = ref [] and cur = ref [] in
-                   List.iter
-                     (fun inst ->
-                        match inst.body with
-                        | Label _ ->
-                            if !cur <> [] then begin
-                              segs := List.rev !cur :: !segs; cur := []
-                            end;
-                            cur := inst :: !cur
-                        | _ -> cur := inst :: !cur)
-                     insts;
-                   Array.of_list (List.rev (List.rev !cur :: !segs))
-                 in
+                 let segments = sc_seg_walk [] [] insts in
                  let fresh = fresh_regs_of it segments owning in
-                 List.fold_left
-                   (fun (nr, nf) i ->
-                      if fresh.(i) then (nr, nf + 1) else (nr + 1, nf))
-                   (nr, nf) cand
+                 sc_count_fresh fresh nr nf cand
            in
            (na, nr, nf)
            end
@@ -8425,20 +8451,8 @@ let emit_wasm (m : module_) : string =
            let insts =
              List.init (stop - start) (fun i -> m.insts.(start + i)) in
            let reg_prim = raw_reg_prim_of s insts in
-           List.iter
-             (fun inst ->
-                match inst.body with
-                | Call_indirect { dst; args; carried_sig; _ } ->
-                    let (params, results, _fallible) =
-                      indirect_type (intern_of intern_cache s insts) lay reg_prim dst args carried_sig
-                    in
-                    ignore (register_type params results);
-                    (* unit 91b: multi-value guard block type *)
-                    if List.length results > 1
-                       && Hashtbl.mem lay.devirt (params, results)
-                    then ignore (register_type [] results)
-                | _ -> ())
-             insts
+           it_register_walk lay register_type
+             (intern_of intern_cache s insts) reg_prim insts
          end
        end)
     lay.defined;
