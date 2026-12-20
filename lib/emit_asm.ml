@@ -1148,9 +1148,84 @@ let emit_push_stack_args ctx stack_args =
    their own rdi-r9 sequence, overflow of either class goes on
    the stack in argument order, and al carries the vector count.
    Non-variadic calls keep the internal all-GP convention. *)
+
+(* Single-walk call argument emission (compile perf): the old
+   shape walked args three times (two List.length, one List.iteri
+   with a fresh closure) plus a whole-list List.rev when arity
+   exceeded 6.  Pattern matching binds the register args with no
+   allocation; only the stack segment is reversed and counted in
+   one tail-recursive pass.  Emission order is exactly the legacy
+   one -- alignment pad, stack args right-to-left (arg 7 lands at
+   [rsp]), then register args a0..a5 -- so load_op side effects
+   (rax_cache hits, text-label numbering, slot warnings) fire in
+   the same sequence and output is byte-identical.  Returns the
+   post-call rsp cleanup in bytes (0 iff arity <= 6). *)
+let emit_call_args ctx args =
+  match args with
+  | [] -> 0
+  | [a0] -> load_op ctx "rdi" a0.aval; 0
+  | [a0; a1] ->
+      load_op ctx "rdi" a0.aval; load_op ctx "rsi" a1.aval; 0
+  | [a0; a1; a2] ->
+      load_op ctx "rdi" a0.aval; load_op ctx "rsi" a1.aval;
+      load_op ctx "rdx" a2.aval; 0
+  | [a0; a1; a2; a3] ->
+      load_op ctx "rdi" a0.aval; load_op ctx "rsi" a1.aval;
+      load_op ctx "rdx" a2.aval; load_op ctx "rcx" a3.aval; 0
+  | [a0; a1; a2; a3; a4] ->
+      load_op ctx "rdi" a0.aval; load_op ctx "rsi" a1.aval;
+      load_op ctx "rdx" a2.aval; load_op ctx "rcx" a3.aval;
+      load_op ctx "r8" a4.aval; 0
+  | [a0; a1; a2; a3; a4; a5] ->
+      load_op ctx "rdi" a0.aval; load_op ctx "rsi" a1.aval;
+      load_op ctx "rdx" a2.aval; load_op ctx "rcx" a3.aval;
+      load_op ctx "r8" a4.aval; load_op ctx "r9" a5.aval; 0
+  | a0 :: a1 :: a2 :: a3 :: a4 :: a5 :: stack ->
+      let rec rev_count extra acc = function
+        | [] -> (extra, acc)
+        | a :: rest -> rev_count (extra + 1) (a :: acc) rest
+      in
+      let (extra, rev_stack) = rev_count 0 [] stack in
+      (* U0: SysV stack alignment for libc callees in dynamic
+         mode: odd stack-arg count needs an 8-byte pad below the
+         stack args.  Static output is unchanged. *)
+      let pad = if ctx.dynamic && extra mod 2 = 1 then 8 else 0 in
+      if pad > 0 then emit ctx "    sub rsp, 8";
+      let rec push = function
+        | [] -> ()
+        | a :: rest ->
+            (* stack args push straight from their home: a pin, a
+               frame slot (rbp-relative, unaffected by the pushes
+               themselves) or a sign-extended imm32 needs no rax
+               round trip (komodo startup: apply/alloc_st shapes
+               pass many stack args).  rax_cache stays valid --
+               rax is not written on these paths. *)
+            (match a.aval with
+             | Reg r ->
+                 (match pin_of ctx r with
+                  | Some _ -> emit2 ctx "    push " (pin_operand ctx r)
+                  | None ->
+                      emit2 ctx "    push qword ptr " (slot_op ctx r))
+             | _ ->
+                 (match imm32_opt a.aval with
+                  | Some n -> emit_imm64 ctx "    push " n
+                  | None ->
+                      load_op ctx "rax" a.aval;
+                      emit ctx "    push rax"));
+            push rest
+      in
+      push rev_stack;
+      load_op ctx "rdi" a0.aval; load_op ctx "rsi" a1.aval;
+      load_op ctx "rdx" a2.aval; load_op ctx "rcx" a3.aval;
+      load_op ctx "r8" a4.aval; load_op ctx "r9" a5.aval;
+      8 * extra + pad
 let emit_call ctx ~dst ~target_label ~args ~fallible ~ret_ty
     ~variadic_params =
   flush_pins ctx;
+  let cleanup_bytes =
+    match variadic_params with
+    | None -> emit_call_args ctx args
+    | Some _ -> begin
   let arg_is_float i a =
     match variadic_params with
     | None -> false
@@ -1196,10 +1271,12 @@ let emit_call ctx ~dst ~target_label ~args ~fallible ~ret_ty
    | Some _ ->
        emit ctx (Printf.sprintf "    mov eax, %d" (List.length xmm_args))
    | None -> ());
-  emit ctx (Printf.sprintf "    call %s" target_label);
-  let cleanup = List.length stack_args + pad in
-  if cleanup > 0 then
-    emit_imm ctx "    add rsp, " (8 * cleanup);
+  8 * (List.length stack_args + pad)
+  end
+  in
+  emit2 ctx "    call " target_label;
+  if cleanup_bytes > 0 then
+    emit_imm ctx "    add rsp, " cleanup_bytes;
   invalidate_pins ctx;
   (match dst with
    | None -> ctx.rax_cache <- None
@@ -2228,7 +2305,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline m fsig texts
     in
     if not fused then begin
     (match inst.body with
-     | Alloc { dst; size; stack = false; arena = _; nozero } ->
+     | Alloc { dst; size; stack = false; arena; nozero } ->
          (* Flush so GC root scanning sees current slot values,
             but do not invalidate: sa_heap_alloc(_nozero) saves
             rbx/r12/r13 and never writes r14/r15, so every pin
@@ -2256,19 +2333,89 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline m fsig texts
                   && n > 0L && n <= 64L ->
                let n = Int64.to_int n in
                let cls = if n <= 32 then 32 else 64 in
-               Some (n, cls, if cls = 32 then 0 else 1)
+               Some (`Fixed (n, cls, if cls = 32 then 0 else 1))
+           | Reg _
+             when ctx.alloc_inline && not ctx.dynamic ->
+               (* dynamic size: runtime check <=64 picks class
+                  32/64 in r11, size stays in r10 for the header;
+                  >64 (incl. negative-as-u64) falls to the call *)
+               Some `Dyn
            | _ -> None
          in
          let l_done = fresh_id ctx in
          (match bump with
-          | Some (n, cls, idx) ->
+          | Some `Dyn ->
+              let l_slow = fresh_id ctx in
+              let l_cls = fresh_id ctx in
+              let l_zero = fresh_id ctx in
+              load_op ctx "r10" size;
+              emit ctx "    cmp r10, 64";
+              emit_fresh ctx "    ja " "alloc_slow" l_slow "";
+              emit ctx "    cmp qword ptr [rip + sa_heap_mt], 0";
+              emit_fresh ctx "    jne " "alloc_slow" l_slow "";
+              emit ctx "    mov r11d, 32";
+              emit ctx "    cmp r10, 32";
+              emit_fresh ctx "    jbe " "alloc_cls" l_cls "";
+              emit ctx "    mov r11d, 64";
+              emit_fresh ctx "" "alloc_cls" l_cls ":";
+              if not arena then begin
+                emit ctx "    mov rcx, r11";
+                emit ctx "    shr rcx, 5";
+                emit ctx "    lea r8, [rip + sa_heap_freelist-8]";
+                emit ctx "    cmp qword ptr [r8+rcx*8], 0";
+                emit_fresh ctx "    jne " "alloc_slow" l_slow ""
+              end;
+              emit ctx "    mov rcx, qword ptr [rip + sa_heap_cursor]";
+              emit ctx "    add rcx, 15";
+              emit ctx "    and rcx, -16";
+              emit ctx "    lea rdx, [rcx+16]";
+              emit ctx "    add rdx, r11";
+              emit ctx "    cmp rdx, 268435456";
+              emit_fresh ctx "    ja " "alloc_slow" l_slow "";
+              emit ctx "    mov qword ptr [rip + sa_heap_cursor], rdx";
+              emit ctx "    lea rax, [rip + sa_heap]";
+              emit ctx "    lea rax, [rax+rcx+16]";
+              emit ctx "    mov r8, rcx";
+              emit ctx "    shr r8, 4";
+              emit ctx "    lea r9, [rip + sa_heap_meta]";
+              emit ctx "    mov rcx, r11";
+              emit ctx "    shr rcx, 5";
+              emit ctx "    mov byte ptr [r9+r8+1], cl";
+              emit ctx "    mov rcx, 0xA110C00100000000";
+              emit ctx "    or rcx, r11";
+              emit ctx "    mov qword ptr [rax-16], rcx";
+              emit ctx "    mov qword ptr [rax-8], r10";
+              if not nozero then begin
+                emit ctx "    xor ecx, ecx";
+                for k = 0 to 3 do
+                  emit_imm_sfx ctx "    mov qword ptr [rax+" (k * 8)
+                    "], rcx"
+                done;
+                emit ctx "    cmp r11, 32";
+                emit_fresh ctx "    je " "alloc_zero" l_zero "";
+                for k = 4 to 7 do
+                  emit_imm_sfx ctx "    mov qword ptr [rax+" (k * 8)
+                    "], rcx"
+                done;
+                emit_fresh ctx "" "alloc_zero" l_zero ":"
+              end;
+              emit_fresh ctx "    jmp " "alloc_done" l_done "";
+              emit_fresh ctx "" "alloc_slow" l_slow ":"
+          | Some (`Fixed (n, cls, idx)) ->
               let l_slow = fresh_id ctx in
               emit ctx "    cmp qword ptr [rip + sa_heap_mt], 0";
               emit_fresh ctx "    jne " "alloc_slow" l_slow "";
-              emit_imm_sfx ctx
-                "    cmp qword ptr [rip + sa_heap_freelist+" (idx * 8)
-                "], 0";
-              emit_fresh ctx "    jne " "alloc_slow" l_slow "";
+              (* arena blocks are never recycled (release is a
+                 no-op on arena roots), so arena sites skip the
+                 freelist check and always bump: recyclable blocks
+                 stay available for plain alloc, and arena sites
+                 pay no churn tax *)
+              if not arena then begin
+                emit_imm_sfx ctx
+                  "    cmp qword ptr [rip + sa_heap_freelist+" (idx * 8)
+                  "], 0";
+                emit_fresh ctx "    jne " "alloc_slow" l_slow ""
+              end;
               emit ctx "    mov rcx, qword ptr [rip + sa_heap_cursor]";
               emit ctx "    add rcx, 15";
               emit ctx "    and rcx, -16";
@@ -2490,7 +2637,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline m fsig texts
               alloc/release churn no longer reloads hot regs). *)
            flush_pins ctx;
            load_op ctx "rdi" (Reg r);
-           emit ctx (if ctx.object_mode then "    call sa_heap_free" else "    call .Lsa_heap_free");
+           emit ctx (if ctx.object_mode then "    call sa_heap_free_root" else "    call .Lsa_heap_free_root");
            ctx.rax_cache <- None
          end
      | Assign { dst; src } ->
@@ -2566,14 +2713,22 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline m fsig texts
            ~variadic_params
      | Call_indirect { dst; fn; args; _ } ->
          flush_pins ctx;
-         let stack_args = List.filteri (fun i _ -> i >= 6) args in
-         let pad = emit_push_stack_args ctx stack_args in
-         List.iteri
-           (fun i a -> if i < 6 then load_op ctx arg_regs.(i) a.aval)
-           args;
-         load_op ctx "rax" fn;
-         emit ctx "    call rax";
-         let cleanup = List.length stack_args + pad in
+         let cleanup = emit_call_args ctx args in
+         (* apply shape (komodo startup): call straight through
+            the fn home -- pin register or frame slot -- instead
+            of a mov rax round trip.  Arg loads never write pins
+            or slots, and stack-arg pushes are rbp-relative, so
+            the operand is still valid here. *)
+         (match fn with
+          | Reg r ->
+              (match pin_of ctx r with
+               | Some _ -> emit2 ctx "    call " (pin_operand ctx r)
+               | None ->
+                   emit2 ctx "    call qword ptr " (slot_op ctx r));
+              ctx.rax_cache <- None
+          | _ ->
+              load_op ctx "rax" fn;
+              emit ctx "    call rax");
          if cleanup > 0 then
            emit_imm ctx "    add rsp, " (8 * cleanup);
          invalidate_pins ctx;
@@ -2719,7 +2874,13 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline m fsig texts
     end
   done;
   emit2 ctx (ret_label ctx) ":";
-  flush_pins ctx;
+  (* No epilogue pin flush (komodo startup): the frame dies at
+     leave, the caller reads only rax/rdx/xmm0, and no safepoint
+     runs between here and ret, so refreshing dirty pin slots
+     was up to four dead movs on every return.  It was also
+     path-incorrect in principle: the compile-time dirty set is
+     the fallthrough path's, while Try/Early_return jumps arrive
+     with their own pin state. *)
   emit ctx "    leave";
   List.iter (fun (_, pin) -> emit2 ctx "    pop " pin) (List.rev pins);
   if List.length pins mod 2 = 1 then emit ctx "    pop rcx";
@@ -6474,6 +6635,63 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     pop r12
     pop rbx
     pop rcx
+    ret
+# .Lsa_heap_free_root: rdi=ptr from a proven alloc root (Release
+# provenance: single-def heap Alloc or home slot storing alloc
+# roots/0).  Range/alignment/pow2/req checks are already proven,
+# so only null, live magic and meta are rechecked (double free
+# stays a no-op); scratch regs only, no push/pop, pins survive.
+.Lsa_heap_free_root:
+    test rdi, rdi
+    jz .Lsa_hfr_ret
+    cmp qword ptr [rip + sa_heap_mt], 0
+    je .Lsa_hfr_lock_done
+.Lsa_hfr_lock_try:
+    xor eax, eax
+    mov ecx, 1
+    lock cmpxchg [rip + sa_heap_lock], rcx
+    je .Lsa_hfr_lock_done
+    pause
+    jmp .Lsa_hfr_lock_try
+.Lsa_hfr_lock_done:
+    mov rax, [rdi-16]
+    mov rcx, rax
+    shr rcx, 32
+    cmp ecx, 0xA110C001
+    jne .Lsa_hfr_done
+    mov ecx, eax
+    bsr rax, rcx
+    sub rax, 5
+    lea rdx, [rip + sa_heap]
+    mov r8, rdi
+    sub r8, rdx
+    shr r8, 4
+    lea rdx, [rip + sa_heap_meta]
+    lea r9, [rax+1]
+    cmp byte ptr [rdx+r8], r9b
+    jne .Lsa_hfr_done
+    lea r9, [rax+65]
+    mov byte ptr [rdx+r8], r9b
+    mov rax, rcx
+    mov rdx, 0xFEEE000100000000
+    or rax, rdx
+    mov [rdi-16], rax
+    cmp rcx, 134217728
+    ja .Lsa_hfr_done
+    bsr rax, rcx
+    sub rax, 5
+    lea rdx, [rip + sa_heap_freelist]
+    mov rcx, [rdx+rax*8]
+    mov r8, rdi
+    shr r8, 12
+    xor rcx, r8
+    mov [rdi], rcx
+    mov [rdx+rax*8], rdi
+.Lsa_hfr_done:
+    cmp qword ptr [rip + sa_heap_mt], 0
+    je .Lsa_hfr_ret
+    mov qword ptr [rip + sa_heap_lock], 0
+.Lsa_hfr_ret:
     ret
 .Lsa_heap_free:
     test rdi, rdi
@@ -207451,8 +207669,10 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
            e (Printf.sprintf "    .globl %s" n);
            e (Printf.sprintf "%s:" n);
            e (Printf.sprintf "    jmp .L%s" n))
-        [ "sa_heap_alloc"; "sa_heap_alloc_nozero"; "sa_heap_free"; "sa_oom_die" ];
-      e "    .section .note.GNU-stack,\"\",@progbits"    end
+        [ "sa_heap_alloc"; "sa_heap_alloc_nozero"; "sa_heap_free";
+          "sa_heap_free_root"; "sa_oom_die" ];
+      e "    .section .note.GNU-stack,\"\",@progbits"
+    end
   end;
   if prof then pt_builtins := Unix.gettimeofday ();
   if mode = Object then begin
