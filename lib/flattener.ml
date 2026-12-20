@@ -2181,6 +2181,40 @@ let rec ca_scan s n i depth in_q esc start parts =
       ca_scan s n (ca_skip_plain s n (i + 1)) depth in_q false
         start parts
 
+(* unit 175: span form of ca_scan (was: trimmed part strings
+   materialized per op operand, then parse_value re-scanned
+   each).  Same state machine and ca_part trim bounds; an
+   empty part is the empty span (ra, ra), exactly ca_part's
+   "".  Parts stay unbuilt so the op path still parses the
+   trailing type before evaluating operands (trap order). *)
+let ca_part_span s start stop =
+  let a = ca_skip_ws s start (stop - 1) in
+  let b = ca_skip_ws_rev s a (stop - 1) in
+  if b < a then (s, a, a) else (s, a, b + 1)
+
+let rec ca_scan_spans s n i depth in_q esc start parts =
+  if i >= n then List.rev (ca_part_span s start n :: parts)
+  else
+    let c = String.unsafe_get s i in
+    if esc then ca_scan_spans s n (i + 1) depth in_q false start parts
+    else if c = '\\' && in_q then
+      ca_scan_spans s n (i + 1) depth in_q true start parts
+    else if c = '"' then
+      ca_scan_spans s n (i + 1) depth (not in_q) false start parts
+    else if in_q then
+      ca_scan_spans s n (ca_skip_qrun s n (i + 1)) depth in_q false
+        start parts
+    else if c = '(' then
+      ca_scan_spans s n (i + 1) (depth + 1) in_q false start parts
+    else if c = ')' then
+      ca_scan_spans s n (i + 1) (depth - 1) in_q false start parts
+    else if c = ',' && depth = 0 then
+      ca_scan_spans s n (i + 1) depth in_q false (i + 1)
+        (ca_part_span s start i :: parts)
+    else
+      ca_scan_spans s n (ca_skip_plain s n (i + 1)) depth in_q false
+        start parts
+
 (* unit 135: arg builder/split at top level (was build_one_span/
    build_one/present/split/build closures allocated per call plus
    trim_span/go per arg).  Semantics transcribed exactly from
@@ -2198,6 +2232,37 @@ let rec ca_ident_rest s rb i =
   || (Array.unsafe_get fb_ident
         (Char.code (String.unsafe_get s i))
       && ca_ident_rest s rb (i + 1))
+
+(* unit 175: parse_value over a pre-trimmed span (the op
+   operand shape).  Branch order is parse_value's: digit/sign
+   pure-int, pure ident, &/* ident (trim_span_sub bounds),
+   else the materialized token through parse_value itself
+   (quote/cast/float/text shapes, empty-span trap). *)
+let value_of_span ctx s ra rb ~file ~lineno =
+  if rb <= ra then parse_value ctx "" ~file ~lineno
+  else
+    let c0 = String.unsafe_get s ra in
+    if (c0 >= '0' && c0 <= '9') || c0 = '+' || c0 = '-' then
+      (match int_span_value s ra rb ~file ~lineno with
+       | Some v -> v
+       | None -> parse_value ctx (String.sub s ra (rb - ra)) ~file ~lineno)
+    else if Array.unsafe_get fb_class (Char.code c0) = 1
+            && ca_ident_rest s rb (ra + 1) then begin
+      let name = String.sub s ra (rb - ra) in
+      if const_mem ctx name then Const_ref name else Reg name
+    end
+    else if c0 = '&' || c0 = '*' then begin
+      let (a2, b2) = ca_trim_span s (ra + 1) rb in
+      if b2 > a2
+         && Array.unsafe_get fb_class
+              (Char.code (String.unsafe_get s a2)) = 1
+         && ca_ident_rest s b2 (a2 + 1) then begin
+        let name = String.sub s a2 (b2 - a2) in
+        if const_mem ctx name then Const_ref name else Reg name
+      end
+      else parse_value ctx (String.sub s ra (rb - ra)) ~file ~lineno
+    end
+    else parse_value ctx (String.sub s ra (rb - ra)) ~file ~lineno
 
 let ca_build_one_span ctx s start stop ~file ~lineno =
   let a = ca_skip_ws s start (stop - 1) in
@@ -2973,11 +3038,13 @@ let classify_assignment ctx ln lhs rhs =
             ca_scan runs over the arg span in place -- was a
             rest copy plus an arg_text copy per op line; the
             non-clean fallback materializes the rest once,
-            exactly the old string. *)
+            exactly the old string.  unit 175: operands stay
+            spans (ca_scan_spans) and build via value_of_span
+            after target_ty, preserving trap order. *)
          let rn = String.length rhs in
          let lo = tss_lo rhs rn fw_len in
          let hi = tss_hi rhs lo rn in
-         let (arg_toks, ty_opt) =
+         let (arg_spans, ty_opt) =
            if hi <= lo then ([], None)
            else if not (op_rest_clean rhs hi lo) then begin
              let rest = String.sub rhs lo (hi - lo) in
@@ -2985,24 +3052,24 @@ let classify_assignment ctx ln lhs rhs =
              let (toks1, ty_opt) = split_as_type toks0 in
              let arg_text = String.concat " " toks1 in
              ((if arg_text = "" then []
-               else ca_scan arg_text (String.length arg_text)
+               else ca_scan_spans arg_text (String.length arg_text)
                       0 0 false false 0 []),
               ty_opt)
            end
            else begin
              let ty0 = op_rskip rhs lo (hi - 1) + 1 in
              if ty0 = lo then
-               (ca_scan rhs hi lo 0 false false lo [], None)
+               (ca_scan_spans rhs hi lo 0 false false lo [], None)
              else begin
                let kw1 = ty0 - 1 in
                let kw0 = op_rskip rhs lo (kw1 - 1) + 1 in
                if fw_eq_span rhs kw0 (kw1 - kw0) "as"
                   || fw_eq_span rhs kw0 (kw1 - kw0) "to" then
                  ((if kw0 <= lo then []
-                   else ca_scan rhs (kw0 - 1) lo 0 false false lo []),
+                   else ca_scan_spans rhs (kw0 - 1) lo 0 false false lo []),
                   Some (String.sub rhs ty0 (hi - ty0)))
                else
-                 (ca_scan rhs hi lo 0 false false lo [], None)
+                 (ca_scan_spans rhs hi lo 0 false false lo [], None)
              end
            end
          in
@@ -3013,40 +3080,50 @@ let classify_assignment ctx ln lhs rhs =
             still evaluate in order before an arity trap. *)
          let target_ty = Option.map (fun t -> parse_ty t ~file ~lineno) ty_opt in
          if op_is_unary op then
-           (match arg_toks with
+           (match arg_spans with
             | a :: _ ->
-                let a = value_of_text ctx a ~file ~lineno in
+                let a = (let (s, ra, rb) = a in
+                           value_of_span ctx s ra rb ~file ~lineno) in
                 append_inst ctx ln (Op { dst; op; a; b = None; c = None; target_ty })
             | [] ->
                 trap_at Trap.Forbidden_syntax ~file ~lineno
                   ~msg:(Printf.sprintf "unary op '%s' needs an operand" (String.sub rhs 0 fw_len)) ())
          else if op_is_ternary op then
-           (match arg_toks with
+           (match arg_spans with
             | a :: b :: c :: _ ->
-                let a = value_of_text ctx a ~file ~lineno in
-                let b = value_of_text ctx b ~file ~lineno in
-                let c = value_of_text ctx c ~file ~lineno in
+                let a = (let (s, ra, rb) = a in
+                           value_of_span ctx s ra rb ~file ~lineno) in
+                let b = (let (s, ra, rb) = b in
+                           value_of_span ctx s ra rb ~file ~lineno) in
+                let c = (let (s, ra, rb) = c in
+                           value_of_span ctx s ra rb ~file ~lineno) in
                 append_inst ctx ln (Op { dst; op; a; b = Some b; c = Some c; target_ty })
             | a :: b :: [] ->
-                ignore (value_of_text ctx a ~file ~lineno); ignore (value_of_text ctx b ~file ~lineno);
+                ignore (let (s, ra, rb) = a in
+                           value_of_span ctx s ra rb ~file ~lineno); ignore (let (s, ra, rb) = b in
+                           value_of_span ctx s ra rb ~file ~lineno);
                 trap_at Trap.Forbidden_syntax ~file ~lineno
                   ~msg:(Printf.sprintf "op '%s' needs three operands" (String.sub rhs 0 fw_len)) ()
             | a :: [] ->
-                ignore (value_of_text ctx a ~file ~lineno);
+                ignore (let (s, ra, rb) = a in
+                           value_of_span ctx s ra rb ~file ~lineno);
                 trap_at Trap.Forbidden_syntax ~file ~lineno
                   ~msg:(Printf.sprintf "op '%s' needs three operands" (String.sub rhs 0 fw_len)) ()
             | [] ->
                 trap_at Trap.Forbidden_syntax ~file ~lineno
                   ~msg:(Printf.sprintf "op '%s' needs three operands" (String.sub rhs 0 fw_len)) ())
          else
-           (match arg_toks with
+           (match arg_spans with
             | a :: b :: _ ->
-                let a = value_of_text ctx a ~file ~lineno in
-                let b = value_of_text ctx b ~file ~lineno in
+                let a = (let (s, ra, rb) = a in
+                           value_of_span ctx s ra rb ~file ~lineno) in
+                let b = (let (s, ra, rb) = b in
+                           value_of_span ctx s ra rb ~file ~lineno) in
                 append_inst ctx ln (Op { dst; op; a; b = Some b; c = None; target_ty })
             | a :: [] ->
                 (* unary-looking use of a binary op name: treat as assign-like op with zero *)
-                let a = value_of_text ctx a ~file ~lineno in
+                let a = (let (s, ra, rb) = a in
+                           value_of_span ctx s ra rb ~file ~lineno) in
                 append_inst ctx ln
                   (Op { dst; op; a; b = Some (Imm 0L); c = None; target_ty })
             | [] ->
