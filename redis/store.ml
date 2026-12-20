@@ -4502,7 +4502,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    else (match Hashtbl.find_opt zsets k with
      | Some h -> Resp.Array (Some (List.map (fun m->Resp.Bulk (match Hashtbl.find_opt h m with Some f->Some (Printf.sprintf "%g" f)|None->None)) ms))
      | None -> if exists k then Resp.Error wrong else Resp.Array (Some (List.map (fun _->Resp.Bulk None) ms)))
- | "SETNX"::_, _::k::v::_ -> if exists k then Resp.Int 0L else (Hashtbl.replace tbl k v; Resp.Int 1L)
+ | "SETNX"::_, _::k::v::[] -> if exists k then Resp.Int 0L else (Hashtbl.replace tbl k v; Resp.Int 1L)
+ | "SETNX"::_, _ -> Resp.Error "ERR wrong number of arguments for 'setnx' command"
  | "GETDEL"::_, _::k::[] -> if exists k && not (Hashtbl.mem tbl k) then Resp.Error wrong else (match Hashtbl.find_opt tbl k with Some v->remove_all k; Resp.Bulk (Some v)|None->Resp.Bulk None)
  | "GETDEL"::_, _ -> Resp.Error "ERR wrong number of arguments for 'getdel' command"
  | "HSETNX"::_, _::k::f::v::[] -> (match Hashtbl.find_opt hashes k with Some h->if Hashtbl.mem h f then Resp.Int 0L else (Hashtbl.replace h f v; Resp.Int 1L) | None->if exists k then Resp.Error wrong else let h=Hashtbl.create 16 in Hashtbl.replace h f v; Hashtbl.replace hashes k h; Resp.Int 1L)
