@@ -162,6 +162,15 @@ let wty_of_prim = function
 (* unit 168: top-level (was a map closure per signature) *)
 let param_wty p = wty_of_prim p.pty
 
+(* unit 185: params wty walk at top level (was List.map
+   param_wty per type registration / sig type; order
+   verbatim) *)
+let rec pw_params_walk acc = function
+  | [] -> List.rev acc
+  | p :: rest -> pw_params_walk (wty_of_prim p.pty :: acc) rest
+
+let params_wtys params = pw_params_walk [] params
+
 let result_wtys ty = if ty = Void then [] else [ wty_of_prim ty ]
 
 (* fallible sig: multi-value (status, payload); void payload is i64 0 *)
@@ -197,6 +206,28 @@ type layout = {
   devirt : (wty list * wty list, (string * int) list) Hashtbl.t;
 }
 
+(* unit 185: vtable slot walk at top level (was a List.iter
+   closure + for loop per vtable const; byte order and the
+   unknown-function error verbatim) *)
+let rec cb_vtable_bytes b idx i =
+  if i <= 7 then begin
+    byte b (idx lsr (8 * i));
+    cb_vtable_bytes b idx (i + 1)
+  end
+
+let rec cb_vtable_walk lay_index cname b = function
+  | [] -> ()
+  | (_slot, fname) :: rest ->
+      let idx =
+        match Hashtbl.find_opt lay_index fname with
+        | Some i -> i
+        | None ->
+            error "vtable const %s references unknown function @%s"
+              cname fname
+      in
+      cb_vtable_bytes b idx 0;
+      cb_vtable_walk lay_index cname b rest
+
 let const_bytes lay_index (c : const_decl) : string =
   match c.ckind with
   | Utf8 | Hex | Struct_ -> c.cbytes
@@ -206,17 +237,7 @@ let const_bytes lay_index (c : const_decl) : string =
       String.make count (Char.chr (by land 0xff))
   | VTable ->
       let b = Buffer.create (8 * List.length c.vtable_slots) in
-      List.iter
-        (fun (_slot, fname) ->
-           let idx =
-             match Hashtbl.find_opt lay_index fname with
-             | Some i -> i
-             | None -> error "vtable const %s references unknown function @%s" c.cname fname
-           in
-           for i = 0 to 7 do
-             byte b (idx lsr (8 * i))
-           done)
-        c.vtable_slots;
+      cb_vtable_walk lay_index c.cname b c.vtable_slots;
       Buffer.contents b
 
 let align_up n a = (n + a - 1) / a * a
@@ -468,6 +489,39 @@ let rec ic_sites_walk sites insts i =
     ic_sites_walk sites insts (i + 1)
   end
 
+(* unit 183: inline candidate walk at top level (was List.iter
+   + List.for_all params closures + ok ref/for loop per
+   candidate; lso_params/lso_scan are the same predicates,
+   candidate order and budget verdicts verbatim) *)
+let rec ic_candidates_walk m sites set budgets = function
+  | [] -> ()
+  | s :: rest ->
+      let (max_inst, max_sites, max_inst2, max_sites2,
+           max_expanded) = budgets in
+      if s.fkind <> External && not s.return_fallible
+         && not s.is_variadic && not s.should_panic
+         && not (is_float s.return_ty)
+         && s.return_cap <> Some Borrow
+         && lso_params s.params
+      then begin
+        let (start, stop) = func_range m s in
+        let n_sites =
+          match Hashtbl.find_opt sites s.fname with
+          | Some n -> n | None -> 0
+        in
+        if n_sites >= 1
+           && ((stop - start <= max_inst
+                && n_sites <= max_sites)
+               || (max_inst2 > 0
+                   && stop - start <= max_inst2
+                   && n_sites <= max_sites2))
+           && (max_expanded <= 0
+               || (stop - start) * n_sites <= max_expanded)
+           && lso_scan m start stop
+        then Hashtbl.replace set s.fname true
+      end;
+      ic_candidates_walk m sites set budgets rest
+
 let inline_candidates (m : module_) defined =
   (* call-site budget: inlining a 16-inst leaf at hundreds of
      sa_std sites grew examples 644KB -> 1.39MB; cap total
@@ -501,43 +555,147 @@ let inline_candidates (m : module_) defined =
   let sites = Hashtbl.create (max 64 (List.length defined)) in
   ic_sites_walk sites m.insts 0;
   let set = Hashtbl.create (max 32 (List.length defined)) in
-  List.iter
-    (fun s ->
-       if s.fkind <> External && not s.return_fallible
-          && not s.is_variadic && not s.should_panic
-          && not (is_float s.return_ty)
-          && s.return_cap <> Some Borrow
-          && List.for_all
-               (fun p -> not (is_float p.pty) && p.pcap <> Borrow)
-               s.params
-       then begin
-         let (start, stop) = func_range m s in
-         let n_sites =
-           match Hashtbl.find_opt sites s.fname with
-           | Some n -> n | None -> 0
-         in
-         if n_sites >= 1
-            && ((stop - start <= max_inst
-                 && n_sites <= max_sites)
-                || (max_inst2 > 0
-                    && stop - start <= max_inst2
-                    && n_sites <= max_sites2))
-            && (max_expanded <= 0
-                || (stop - start) * n_sites <= max_expanded)
-         then begin
-           let ok = ref true in
-           for i = start to stop - 1 do
-             match m.insts.(i).body with
-             | Call _ | Call_indirect _ | Alloc _ | Transfer _
-             | Try_op _ | Try_bare _ | Early_return | Va_op _
-             | Native _ -> ok := false
-             | _ -> ()
-           done;
-           if !ok then Hashtbl.replace set s.fname true
-         end
-       end)
+  ic_candidates_walk m sites set
+    (max_inst, max_sites, max_inst2, max_sites2, max_expanded)
     defined;
   set
+
+(* unit 183: layout/reachability walks at top level (were
+   List.iter/filter/partition/exists/iteri + Hashtbl.iter
+   closures and cursor/texts refs per module; order in every
+   list and table verbatim) *)
+let rec bl_has_fname name = function
+  | [] -> false
+  | s :: rest -> s.fname = name || bl_has_fname name rest
+
+let rec cr_roots_walk mark has_main = function
+  | [] -> ()
+  | s :: rest ->
+      if s.fname = "main"
+         || (match s.fkind with
+             | Test_func | Ffi_wrapper | Gpu -> true
+             | Exported -> not has_main
+             | Normal | External -> false)
+      then mark s.fname;
+      cr_roots_walk mark has_main rest
+
+let rec cr_vtable_slots mark = function
+  | [] -> ()
+  | (_slot, fname) :: rest ->
+      mark fname; cr_vtable_slots mark rest
+
+let rec cr_vtable_walk mark = function
+  | [] -> ()
+  | c :: rest ->
+      cr_vtable_slots mark c.vtable_slots;
+      cr_vtable_walk mark rest
+
+let rec bl_sig_fill sig_of = function
+  | [] -> ()
+  | s :: rest ->
+      (match Hashtbl.find_opt sig_of s.fname with
+       | Some _ -> ()
+       | None -> Hashtbl.add sig_of s.fname s);
+      bl_sig_fill sig_of rest
+
+let rec bl_partition ext def = function
+  | [] -> (List.rev ext, List.rev def)
+  | s :: rest ->
+      if s.fkind = External then bl_partition (s :: ext) def rest
+      else bl_partition ext (s :: def) rest
+
+let bl_inline_first_entry arr nm _ =
+  if String.length nm > 0 then
+    arr.(Char.code nm.[0]) <- true
+
+let rec bl_filter_reachable reachable acc = function
+  | [] -> List.rev acc
+  | s :: rest ->
+      bl_filter_reachable reachable
+        (if Hashtbl.mem reachable s.fname then s :: acc else acc)
+        rest
+
+let rec bl_func_index_fill func_index i = function
+  | [] -> i
+  | s :: rest ->
+      Hashtbl.replace func_index s.fname i;
+      bl_func_index_fill func_index (i + 1) rest
+
+let rec bl_alias_fill func_index = function
+  | [] -> ()
+  | (alias, base) :: rest ->
+      Hashtbl.replace func_index alias
+        (Hashtbl.find func_index base);
+      bl_alias_fill func_index rest
+
+let rec bl_any_callback callback_externs = function
+  | [] -> false
+  | s :: rest ->
+      List.mem s.fname callback_externs
+      || bl_any_callback callback_externs rest
+
+let rec bl_any_vtable = function
+  | [] -> false
+  | c :: rest -> c.ckind = VTable || bl_any_vtable rest
+
+let rec bl_const_layout func_index const_addr cursor = function
+  | [] -> cursor
+  | c :: rest ->
+      if Hashtbl.mem const_addr c.cname then
+        bl_const_layout func_index const_addr cursor rest
+      else begin
+        let cursor =
+          match c.ckind with
+          | VTable | Struct_ -> align_up cursor 8
+          | Utf8 | Hex | Repeat -> cursor
+        in
+        Hashtbl.add const_addr c.cname cursor;
+        bl_const_layout func_index const_addr
+          (cursor + String.length (const_bytes func_index c))
+          rest
+      end
+
+let rec bl_text_layout text_addr cursor texts = function
+  | [] -> (cursor, texts)
+  | t :: rest ->
+      Hashtbl.add text_addr t cursor;
+      bl_text_layout text_addr (cursor + String.length t)
+        ((cursor, t) :: texts) rest
+
+let rec bl_devirt_slots sig_of func_index reachable devirt
+    devirt_max seen = function
+  | [] -> ()
+  | (_slot, fname) :: rest ->
+      if not (Hashtbl.mem seen fname) then begin
+        Hashtbl.add seen fname true;
+        match (Hashtbl.find_opt sig_of fname,
+               Hashtbl.find_opt func_index fname) with
+        | Some s, Some idx
+          when s.fkind <> External && not s.is_variadic
+               && Hashtbl.mem reachable fname ->
+            let key =
+              (List.map (fun p -> wty_of_prim p.pty) s.params,
+               sig_result_wtys s)
+            in
+            let prev =
+              match Hashtbl.find_opt devirt key with
+              | Some l -> l | None -> []
+            in
+            if List.length prev < devirt_max then
+              Hashtbl.replace devirt key (prev @ [ (fname, idx) ])
+        | _ -> ()
+      end;
+      bl_devirt_slots sig_of func_index reachable devirt
+        devirt_max seen rest
+
+let rec bl_devirt_walk sig_of func_index reachable devirt
+    devirt_max seen = function
+  | [] -> ()
+  | c :: rest ->
+      bl_devirt_slots sig_of func_index reachable devirt
+        devirt_max seen c.vtable_slots;
+      bl_devirt_walk sig_of func_index reachable devirt
+        devirt_max seen rest
 
 let compute_reachable (m : module_) sig_of defined inline_set =
   let reach = Hashtbl.create (max 64 (List.length defined)) in
@@ -556,19 +714,9 @@ let compute_reachable (m : module_) sig_of defined inline_set =
       work := name :: !work
     end
   in
-  let has_main = List.exists (fun s -> s.fname = "main") defined in
-  List.iter
-    (fun s ->
-       if s.fname = "main"
-          || (match s.fkind with
-              | Test_func | Ffi_wrapper | Gpu -> true
-              | Exported -> not has_main
-              | Normal | External -> false)
-       then mark s.fname)
-    defined;
-  List.iter
-    (fun c -> List.iter (fun (_slot, fname) -> mark fname) c.vtable_slots)
-    m.consts;
+  let has_main = bl_has_fname "main" defined in
+  cr_roots_walk mark has_main defined;
+  cr_vtable_walk mark m.consts;
   while !work <> [] do
     let name = List.hd !work in
     work := List.tl !work;
@@ -595,38 +743,24 @@ let build_layout (m : module_) : layout =
   (* unit 168: single lookup per sig (was mem + add); one
      partition pass (was two filters; partition preserves
      order in both halves) *)
-  List.iter
-    (fun s ->
-       match Hashtbl.find_opt sig_of s.fname with
-       | Some _ -> ()
-       | None -> Hashtbl.add sig_of s.fname s)
-    m.sigs;
-  let (externs_all, defined_all) =
-    List.partition (fun s -> s.fkind = External) m.sigs in
+  bl_sig_fill sig_of m.sigs;
+  let (externs_all, defined_all) = bl_partition [] [] m.sigs in
   (* unit 17/28: trim extern imports and defined functions
      unreachable from the DCE roots before assigning function
      indices (see compute_reachable) *)
   let inline_set = inline_candidates m defined_all in
   let inline_first = Array.make 256 false in
-  Hashtbl.iter
-    (fun nm _ ->
-       if String.length nm > 0 then
-         inline_first.(Char.code nm.[0]) <- true)
-    inline_set;
+  Hashtbl.iter (bl_inline_first_entry inline_first) inline_set;
   let (reachable, uses_rdtsc, uses_indirect) =
     compute_reachable m sig_of defined_all inline_set in
-  let externs =
-    List.filter (fun s -> Hashtbl.mem reachable s.fname) externs_all
-  in
-  let defined =
-    List.filter (fun s -> Hashtbl.mem reachable s.fname) defined_all
-  in
+  let externs = bl_filter_reachable reachable [] externs_all in
+  let defined = bl_filter_reachable reachable [] defined_all in
   (* unit 39: rdtsc lowers to the host clock (interp: wall-clock
      microseconds); synthesize the sa_time_unix_ns import when a
      reachable function uses rdtsc and the module did not declare it *)
   let externs =
     if uses_rdtsc
-       && not (List.exists (fun s -> s.fname = "sa_time_unix_ns") externs)
+       && not (bl_has_fname "sa_time_unix_ns" externs)
     then
       externs
       @ [ { fid = -1; fname = "sa_time_unix_ns"; params = [];
@@ -810,12 +944,14 @@ let build_layout (m : module_) : layout =
       (max 64
          (List.length externs + List.length intrinsics
           + List.length defined)) in
-  List.iteri (fun i s -> Hashtbl.replace func_index s.fname i)
-    (externs @ intrinsics @ defined);
-  List.iter
-    (fun (alias, base) ->
-       Hashtbl.replace func_index alias (Hashtbl.find func_index base))
-    active_aliases;
+  let _next_index =
+    bl_func_index_fill func_index
+      (bl_func_index_fill func_index
+         (bl_func_index_fill func_index 0 externs)
+         intrinsics)
+      defined
+  in
+  bl_alias_fill func_index active_aliases;
   (* unit 26: the funcref table (table+element sections and the
      "table" export, ~22B/module) is only materialized when a
      reachable function call_indirects, a vtable const materializes
@@ -832,11 +968,10 @@ let build_layout (m : module_) : layout =
      scan over the same reachable defined ranges *)
   let has_table =
     uses_indirect
-    || List.exists (fun s -> List.mem s.fname callback_externs) externs
-    || List.exists (fun c -> c.ckind = VTable) m.consts
+    || bl_any_callback callback_externs externs
+    || bl_any_vtable m.consts
   in
   let const_addr = Hashtbl.create (max 64 (List.length m.consts)) in
-  let cursor = ref 1024 in
   (* unit 37: pack data tight -- only vtable/struct consts keep
      8-byte alignment (i64 slots/fields); byte consts and text
      literals align 1, so segments merge into one and the
@@ -850,26 +985,13 @@ let build_layout (m : module_) : layout =
     let rank c = match c.ckind with VTable -> 0 | Struct_ -> 1 | _ -> 2 in
     List.stable_sort (fun a b -> compare (rank a) (rank b)) m.consts
   in
-  List.iter
-    (fun c ->
-       if not (Hashtbl.mem const_addr c.cname) then begin
-         (match c.ckind with
-          | VTable | Struct_ -> cursor := align_up !cursor 8
-          | Utf8 | Hex | Repeat -> ());
-         Hashtbl.add const_addr c.cname !cursor;
-         cursor := !cursor + String.length (const_bytes func_index c)
-       end)
-    consts_ordered;
+  let cursor =
+    bl_const_layout func_index const_addr 1024 consts_ordered in
   (* text literals interned after @const bytes, same data segments *)
   let text_addr = Hashtbl.create 16 in
-  let texts = ref [] in
-  List.iter
-    (fun t ->
-       Hashtbl.add text_addr t !cursor;
-       texts := (!cursor, t) :: !texts;
-       cursor := !cursor + String.length t)
-    (collect_texts m);
-  let heap_base = align_up !cursor 16 in
+  let (cursor, texts) =
+    bl_text_layout text_addr cursor [] (collect_texts m) in
+  let heap_base = align_up cursor 16 in
   let memory_pages = max 1 ((heap_base + 65535) / 65536) in
   (* unit 91b: devirt candidates -- defined functions whose index
      materializes in a vtable const slot (the sanctioned way a
@@ -883,33 +1005,10 @@ let build_layout (m : module_) : layout =
   in
   if devirt_max > 0 then begin
     let seen = Hashtbl.create 32 in
-    List.iter
-      (fun c ->
-         List.iter
-           (fun (_slot, fname) ->
-              if not (Hashtbl.mem seen fname) then begin
-                Hashtbl.add seen fname true;
-                match (Hashtbl.find_opt sig_of fname,
-                       Hashtbl.find_opt func_index fname) with
-                | Some s, Some idx
-                  when s.fkind <> External && not s.is_variadic
-                       && Hashtbl.mem reachable fname ->
-                    let key =
-                      (List.map (fun p -> wty_of_prim p.pty) s.params,
-                       sig_result_wtys s)
-                    in
-                    let prev =
-                      match Hashtbl.find_opt devirt key with
-                      | Some l -> l | None -> []
-                    in
-                    if List.length prev < devirt_max then
-                      Hashtbl.replace devirt key (prev @ [ (fname, idx) ])
-                | _ -> ()
-              end)
-           c.vtable_slots)
-      m.consts
+    bl_devirt_walk sig_of func_index reachable devirt
+      devirt_max seen m.consts
   end;
-  { func_index; sig_of; const_addr; text_addr; texts = List.rev !texts;
+  { func_index; sig_of; const_addr; text_addr; texts = List.rev texts;
     heap_base; memory_pages; has_table; defined; defined_all;
     externs; intrinsics; externs_all; reachable; inline_set; inline_first;
     devirt }
@@ -1189,6 +1288,26 @@ let unsigned_prim = function U8 | U16 | U32 | U64 -> true | _ -> false
 
 (* call_indirect wasm type: param wtys from argument prims, result
    wty from dst prim (inferred); fallible adds leading i64 status *)
+(* unit 185: indirect arg wty walk at top level (were
+   prim_of/arg_wty closures + List.map per indirect site;
+   wty order verbatim) *)
+let it_prim_of it reg_prim r =
+  match intern_find it r with
+  | Some i when i < Array.length reg_prim ->
+      (match reg_prim.(i) with Some t -> t | None -> I64)
+  | _ -> I64
+
+let rec it_params_walk it reg_prim acc = function
+  | [] -> List.rev acc
+  | arg :: rest ->
+      let w =
+        match arg.aval with
+        | Reg r -> wty_of_prim (it_prim_of it reg_prim r)
+        | Float_lit _ -> WF64
+        | _ -> WI64
+      in
+      it_params_walk it reg_prim (w :: acc) rest
+
 let indirect_type it lay reg_prim dst args carried_sig =
   let fallible =
     match carried_sig with
@@ -1198,21 +1317,10 @@ let indirect_type it lay reg_prim dst args carried_sig =
          | None -> false)
     | None -> false
   in
-  let prim_of r =
-    match intern_find it r with
-    | Some i when i < Array.length reg_prim ->
-        (match reg_prim.(i) with Some t -> t | None -> I64)
-    | _ -> I64
-  in
-  let arg_wty = function
-    | Reg r -> wty_of_prim (prim_of r)
-    | Float_lit _ -> WF64
-    | _ -> WI64
-  in
-  let params = List.map (fun arg -> arg_wty arg.aval) args in
+  let params = it_params_walk it reg_prim [] args in
   let dst_wty =
     match dst with
-    | Some r -> wty_of_prim (prim_of r)
+    | Some r -> wty_of_prim (it_prim_of it reg_prim r)
     | None -> WI64
   in
   let results =
@@ -5124,187 +5232,198 @@ let emit_consumer_slot ctx b seg_idx is_last consumer dst slot keep_stack =
      address computed inline (no set/get of the interior reg)
    unit 27 adds single-use stack forwarding (above) and dead
    pure-producer elimination *)
-let emit_segment ctx b seg_idx uses seg =
-  let arr = Array.of_list seg in
-  let n = Array.length arr in
-  let uses_of r =
-    match intern_find ctx.intern r with
-    | Some i when i < Array.length uses -> uses.(i)
-    | _ -> 0
+(* unit 184: emit_segment state walk at top level (was
+   uses_of/emit_intervening/eligible/skip_from/chain closures
+   + i/j/k refs allocated per segment/instruction; dead,
+   consumer-scan, br-fuse, chain-forward and gap emission
+   order verbatim) *)
+type eseg_state = {
+  eseg_ctx : fctx;
+  eseg_b : Buffer.t;
+  eseg_seg : int;
+  eseg_uses : int array;
+  eseg_arr : instruction array;
+  eseg_n : int;
+}
+
+let eseg_uses_of st r =
+  match intern_find st.eseg_ctx.intern r with
+  | Some i when i < Array.length st.eseg_uses -> st.eseg_uses.(i)
+  | _ -> 0
+
+let eseg_eligible st r =
+  eseg_uses_of st r = 1
+  && not (reg_mem st.eseg_ctx st.eseg_ctx.owning_regs r)
+  && not (reg_mem st.eseg_ctx st.eseg_ctx.fallible_regs r)
+  && not ((status_of st.eseg_ctx r <> None))
+
+let rec eseg_emit_range st k hi =
+  if k < hi then begin
+    emit_inst st.eseg_ctx st.eseg_b st.eseg_seg false st.eseg_arr.(k);
+    eseg_emit_range st (k + 1) hi
+  end
+
+let rec eseg_gaps st = function
+  | [] -> ()
+  | (lo, hi) :: rest -> eseg_emit_range st lo hi; eseg_gaps st rest
+
+(* consumer index: skip release/move of unrelated registers;
+   an owning release may only be skipped when the producer
+   cannot trap (unit 30) *)
+let rec eseg_consumer_idx st inst dst j =
+  if j < st.eseg_n
+     && (match st.eseg_arr.(j).body with
+         | Move_inst reg -> reg <> dst
+         | Release { reg; _ } ->
+             reg <> dst
+             && (is_float (prim_of_reg st.eseg_ctx reg)
+                 || not (reg_mem st.eseg_ctx st.eseg_ctx.owning_regs reg)
+                 || not (producer_traps inst))
+         | _ -> false)
+  then eseg_consumer_idx st inst dst (j + 1)
+  else j
+
+(* gaps after the first chain link may only skip no-op
+   releases (see unit 30 note in git history) *)
+let rec eseg_skip_from st dst k =
+  if k < st.eseg_n
+     && (match st.eseg_arr.(k).body with
+         | Move_inst reg -> reg <> dst
+         | Release { reg; _ } ->
+             reg <> dst
+             && (is_float (prim_of_reg st.eseg_ctx reg)
+                 || not (reg_mem st.eseg_ctx st.eseg_ctx.owning_regs reg))
+         | _ -> false)
+  then eseg_skip_from st dst (k + 1)
+  else k
+
+let eseg_chain_slot st consumer pdst slot c buf w =
+  ignore (emit_consumer_slot st.eseg_ctx buf st.eseg_seg false
+            consumer pdst slot true);
+  emit_convert buf (wty_of_prim (prim_of_reg st.eseg_ctx c)) w
+
+let rec eseg_chain st pdst slot cidx gaps =
+  let consumer = st.eseg_arr.(cidx) in
+  let extended =
+    match producer_dst consumer.body with
+    | Some c when eseg_eligible st c
+                  && producer_stackable st.eseg_ctx consumer ->
+        let probe = Buffer.create 256 in
+        if not (emit_consumer_slot st.eseg_ctx probe st.eseg_seg false
+                  consumer pdst slot true)
+        then None
+        else begin
+          let k = eseg_skip_from st c (cidx + 1) in
+          if k >= st.eseg_n then None
+          else
+            eseg_chain st c (eseg_chain_slot st consumer pdst slot c) k
+              ((cidx + 1, k) :: gaps)
+        end
+    | _ -> None
   in
-  let i = ref 0 in
-  while !i < n do
-    let inst = arr.(!i) in
-    (* unit 131: producer dst + its use count once per inst
-       (was producer_dst twice and uses_of -- a string hash --
-       up to three times: dead check, consumer scan, br fuse) *)
+  match extended with
+  | Some _ -> extended
+  | None ->
+      let scratch = Buffer.create 256 in
+      if emit_consumer_slot st.eseg_ctx scratch st.eseg_seg
+           (cidx = st.eseg_n - 1) consumer pdst slot false
+      then Some (cidx, scratch, gaps)
+      else None
+
+let eseg_fwd_slot st inst dst buf w =
+  emit_producer_stack st.eseg_ctx buf inst;
+  emit_convert buf (wty_of_prim (prim_of_reg st.eseg_ctx dst)) w
+
+let eseg_cmp_cond st a bop opcode is_float negated =
+  let w = if is_float then WF64 else WI64 in
+  emit_value_as st.eseg_ctx st.eseg_b a w;
+  emit_value_as st.eseg_ctx st.eseg_b bop w;
+  if negated && not is_float then
+    (* integer compare negation is exact; float is not
+       (NaN), keep the eqz *)
+    byte st.eseg_b (cmp_opcode_neg opcode)
+  else begin
+    byte st.eseg_b opcode;
+    if negated then byte st.eseg_b 0x45 (* i32.eqz *)
+  end
+
+let rec eseg_walk st i =
+  if i < st.eseg_n then begin
+    let inst = st.eseg_arr.(i) in
+    (* unit 131: producer dst + its use count once per inst *)
     let dst_opt = producer_dst inst.body in
-    let dst_uses = match dst_opt with Some d -> uses_of d | None -> 0 in
-    (* unit 27 dead pure producer: no operand uses, not owning
-       (no release reads the local), no status side effect *)
+    let dst_uses =
+      match dst_opt with Some d -> eseg_uses_of st d | None -> 0 in
+    (* unit 27 dead pure producer *)
     let dead =
       match dst_opt with
       | Some dst
         when dst_uses = 0
-             && not (reg_mem ctx ctx.owning_regs dst)
-             && not ((status_of ctx dst <> None))
+             && not (reg_mem st.eseg_ctx st.eseg_ctx.owning_regs dst)
+             && not ((status_of st.eseg_ctx dst <> None))
              && not (producer_traps inst)
-             && producer_stackable ctx inst ->
+             && producer_stackable st.eseg_ctx inst ->
           (match inst.body with
            | Call _ | Call_indirect _ | Alloc _ -> false
            | _ -> true)
       | _ -> false
     in
-    if dead then incr i
+    if dead then eseg_walk st (i + 1)
     else begin
-      (* consumer index: next inst, skipping release/move of
-         unrelated registers when the producer cannot trap *)
-      let j = ref (!i + 1) in
-      (match dst_opt with
-       | Some dst when dst_uses = 1 ->
-           (* unit 30: a release that emits no code (float /
-              non-owning) may be skipped even for a trapping
-              producer -- evaluation order is unchanged; an
-              owning release emits validation code and may only
-              be skipped when the producer cannot trap *)
-           while !j < n
-                 && (match arr.(!j).body with
-                     | Move_inst reg -> reg <> dst
-                     | Release { reg; _ } ->
-                         reg <> dst
-                         && (is_float (prim_of_reg ctx reg)
-                             || not (reg_mem ctx ctx.owning_regs reg)
-                             || not (producer_traps inst))
-                     | _ -> false)
-           do incr j done
-       | _ -> ());
-      let next = if !j < n then Some arr.(!j) else None in
-      let emit_intervening () =
-        for k = !i + 1 to !j - 1 do
-          emit_inst ctx b seg_idx false arr.(k)
-        done
+      let j =
+        match dst_opt with
+        | Some dst when dst_uses = 1 -> eseg_consumer_idx st inst dst (i + 1)
+        | _ -> i + 1
       in
+      let next = if j < st.eseg_n then Some st.eseg_arr.(j) else None in
       let fused =
         match inst.body, next with
         | Op { dst; op; a; b = Some bop; _ },
           Some { body = Br { cond; then_label; else_label }; _ }
           when cond = dst && dst_uses = 1 ->
-            (match cmp_opcode ctx op a with
+            (match cmp_opcode st.eseg_ctx op a with
              | Some (opcode, is_float) ->
-                 emit_intervening ();
-                 emit_br2 ctx b seg_idx (!j = n - 1)
-                   (segment_of ctx then_label) (segment_of ctx else_label)
-                   (fun negated ->
-                      let w = if is_float then WF64 else WI64 in
-                      emit_value_as ctx b a w;
-                      emit_value_as ctx b bop w;
-                      if negated && not is_float then
-                        (* integer compare negation is exact;
-                           float is not (NaN), keep the eqz *)
-                        byte b (cmp_opcode_neg opcode)
-                      else begin
-                        byte b opcode;
-                        if negated then byte b 0x45 (* i32.eqz *)
-                      end);
+                 eseg_emit_range st (i + 1) j;
+                 emit_br2 st.eseg_ctx st.eseg_b st.eseg_seg (j = st.eseg_n - 1)
+                   (segment_of st.eseg_ctx then_label)
+                   (segment_of st.eseg_ctx else_label)
+                   (eseg_cmp_cond st a bop opcode is_float);
                  true
              | None -> false)
         | _ -> false
       in
-      if fused then i := !j + 1
+      if fused then eseg_walk st (j + 1)
       else begin
-        (* unit 27 single-use stack forwarding; unit 30 chains
-           it: a consumer whose own dst is single-use forwards
-           into the next consumer in turn (ptr_add -> load -> op),
-           each link emitted at the final consumer's slot so
-           operand order is unchanged *)
-        let eligible r =
-          uses_of r = 1
-          && not (reg_mem ctx ctx.owning_regs r)
-          && not (reg_mem ctx ctx.fallible_regs r)
-          && not ((status_of ctx r <> None))
-        in
-        (* gaps after the first chain link may only skip no-op
-           releases: an owning release there originally ran
-           after the intermediate consumer, and chain emission
-           defers that consumer to the final slot, so freeing
-           first could invalidate its load/call *)
-        let skip_from idx dst =
-          let k = ref idx in
-          while !k < n
-                && (match arr.(!k).body with
-                    | Move_inst reg -> reg <> dst
-                    | Release { reg; _ } ->
-                        reg <> dst
-                        && (is_float (prim_of_reg ctx reg)
-                            || not (reg_mem ctx ctx.owning_regs reg))
-                    | _ -> false)
-          do incr k done;
-          !k
-        in
-        let rec chain _producer pdst slot cidx gaps =
-          let consumer = arr.(cidx) in
-          let extended =
-            match producer_dst consumer.body with
-            | Some c when eligible c && producer_stackable ctx consumer ->
-                let probe = Buffer.create 256 in
-                if not (emit_consumer_slot ctx probe seg_idx false
-                          consumer pdst slot true)
-                then None
-                else begin
-                  let k = skip_from (cidx + 1) c in
-                  if k >= n then None
-                  else begin
-                    let slot2 buf w =
-                      ignore (emit_consumer_slot ctx buf seg_idx false
-                                consumer pdst slot true);
-                      emit_convert buf
-                        (wty_of_prim (prim_of_reg ctx c)) w
-                    in
-                    chain consumer c slot2 k ((cidx + 1, k) :: gaps)
-                  end
-                end
-            | _ -> None
-          in
-          match extended with
-          | Some _ -> extended
-          | None ->
-              let scratch = Buffer.create 256 in
-              if emit_consumer_slot ctx scratch seg_idx (cidx = n - 1)
-                   consumer pdst slot false
-              then Some (cidx, scratch, gaps)
-              else None
-        in
         let forwarded =
           match dst_opt, next with
           | Some dst, Some _consumer
-            when eligible dst && producer_stackable ctx inst ->
-              let slot buf w =
-                emit_producer_stack ctx buf inst;
-                emit_convert buf (wty_of_prim (prim_of_reg ctx dst)) w
-              in
-              (match chain inst dst slot !j [] with
+            when eseg_eligible st dst
+                 && producer_stackable st.eseg_ctx inst ->
+              (match eseg_chain st dst (eseg_fwd_slot st inst dst) j [] with
                | Some (end_idx, scratch, gaps) ->
-                   emit_intervening ();
-                   List.iter
-                     (fun (lo, hi) ->
-                        for k = lo to hi - 1 do
-                          emit_inst ctx b seg_idx false arr.(k)
-                        done)
-                     (List.rev gaps);
-                   Buffer.add_buffer b scratch;
-                   i := end_idx + 1;
+                   eseg_emit_range st (i + 1) j;
+                   eseg_gaps st (List.rev gaps);
+                   Buffer.add_buffer st.eseg_b scratch;
+                   eseg_walk st (end_idx + 1);
                    true
                | None -> false)
           | _ -> false
         in
         if forwarded then ()
         else begin
-          emit_inst ctx b seg_idx (!i = n - 1) inst;
-          incr i
+          emit_inst st.eseg_ctx st.eseg_b st.eseg_seg (i = st.eseg_n - 1) inst;
+          eseg_walk st (i + 1)
         end
       end
     end
-  done
+  end
+
+let emit_segment ctx b seg_idx uses seg =
+  let arr = Array.of_list seg in
+  eseg_walk
+    { eseg_ctx = ctx; eseg_b = b; eseg_seg = seg_idx; eseg_uses = uses;
+      eseg_arr = arr; eseg_n = Array.length arr }
+    0
 
 (* unit 22 structured region emission over segment range
    [lo,hi), entered at lo, exiting by fallthrough to hi.
@@ -5320,10 +5439,16 @@ let emit_segment ctx b seg_idx uses seg =
    outside the current unit dispatch; an unclaimed branch into
    the unit interior raises Region_fail (dispatch cannot land
    there), and the candidate region is abandoned. *)
+(* unit 184: tail walk (was List.rev allocation per call) *)
+let rec seg_last = function
+  | [] -> None
+  | [ last ] -> Some last
+  | _ :: rest -> seg_last rest
+
 let seg_can_fallthrough seg =
-  match List.rev seg with
-  | [] -> true
-  | last :: _ ->
+  match seg_last seg with
+  | None -> true
+  | Some last ->
       (match last.body with
        | Jmp _ | Br _ | Br_null _ | Return _ | Panic _ | Panic_msg _
        | Early_return -> false
@@ -5348,21 +5473,31 @@ type target_info = {
   ti_srcs : int list array;
 }
 
+(* unit 182: fill walk at top level (was Array.iteri +
+   List.iter closures per function); source order verbatim *)
+let rec ti_fill_ts ti j = function
+  | [] -> ()
+  | t :: ts ->
+      if j < ti.ti_src_min.(t) then ti.ti_src_min.(t) <- j;
+      if j > ti.ti_src_max.(t) then ti.ti_src_max.(t) <- j;
+      ti.ti_srcs.(t) <- j :: ti.ti_srcs.(t);
+      ti_fill_ts ti j ts
+
+let rec ti_fill ti targets j =
+  if j < Array.length targets then begin
+    ti_fill_ts ti j targets.(j);
+    ti_fill ti targets (j + 1)
+  end
+
 let target_info_of targets =
   let n = Array.length targets in
-  let ti_src_min = Array.make n n in
-  let ti_src_max = Array.make n (-1) in
-  let ti_srcs = Array.make n [] in
-  Array.iteri
-    (fun j ts ->
-       List.iter
-         (fun t ->
-            if j < ti_src_min.(t) then ti_src_min.(t) <- j;
-            if j > ti_src_max.(t) then ti_src_max.(t) <- j;
-            ti_srcs.(t) <- j :: ti_srcs.(t))
-         ts)
-    targets;
-  { ti_src_min; ti_src_max; ti_srcs }
+  let ti =
+    { ti_src_min = Array.make n n;
+      ti_src_max = Array.make n (-1);
+      ti_srcs = Array.make n [] }
+  in
+  ti_fill ti targets 0;
+  ti
 
 let ti_back_extent ti lo hi =
   let rec go = function
@@ -5392,6 +5527,34 @@ let ti_fwd_ok ti lo bound =
   done;
   !ok
 
+(* unit 182: emit_range forward/join walks at top level
+   (were List.filter/fold_left/iter closures + cur/p refs
+   per region); least fixed point and raise order verbatim *)
+let rec er_fwds lo hi acc = function
+  | [] -> List.sort_uniq compare acc
+  | t :: ts ->
+      er_fwds lo hi (if t > lo + 1 && t < hi then t :: acc else acc) ts
+
+let rec er_fwd_check ti lo = function
+  | [] -> ()
+  | t :: ts ->
+      if not (ti_fwd_ok ti lo t) then raise Region_fail;
+      er_fwd_check ti lo ts
+
+let rec er_max acc = function
+  | [] -> acc
+  | t :: ts -> er_max (max acc t) ts
+
+let rec er_join_targets hi cur = function
+  | [] -> cur
+  | t :: ts ->
+      er_join_targets hi (if t > cur && t <= hi then t else cur) ts
+
+let rec er_join_scan targets hi cur p =
+  if p < cur then
+    er_join_scan targets hi (er_join_targets hi cur targets.(p)) (p + 1)
+  else cur
+
 let rec emit_range ctx b uses segments targets ti lo hi =
   if lo < hi then begin
     let back_extent = ti_back_extent ti lo hi in
@@ -5415,33 +5578,13 @@ let rec emit_range ctx b uses segments targets ti lo hi =
       emit_range ctx b uses segments targets ti e hi
     end
     else begin
-      let fwds =
-        List.sort_uniq compare
-          (List.filter (fun t -> t > lo + 1 && t < hi) targets.(lo))
-      in
+      let fwds = er_fwds lo hi [] targets.(lo) in
       match fwds with
       | [] ->
           emit_segment ctx b lo uses segments.(lo);
           emit_range ctx b uses segments targets ti (lo + 1) hi
       | _ ->
-          List.iter
-            (fun t ->
-               if not (ti_fwd_ok ti lo t) then raise Region_fail)
-            fwds;
-          let rec wrap hi = function
-            | [] ->
-                emit_segment ctx b lo uses segments.(lo);
-                emit_range ctx b uses segments targets ti (lo + 1) hi
-            | t :: rest ->
-                byte b 0x02; byte b 0x40; (* block join *)
-                incr ctx.nest;
-                ctx.handlers := (t, !(ctx.nest) - 1) :: !(ctx.handlers);
-                wrap t rest;
-                ctx.handlers := List.tl !(ctx.handlers);
-                decr ctx.nest;
-                byte b 0x0b (* end block *);
-                emit_range ctx b uses segments targets ti t hi
-          in
+          er_fwd_check ti lo fwds;
           (* unit 92: if/else diamond -- segments skipped by the
              forward branch may themselves branch past the join
              target to a further join j (BODY br ODD / EVEN jmp
@@ -5455,32 +5598,44 @@ let rec emit_range ctx b uses segments targets ti lo hi =
                <= cur once scanned, so each segment is scanned
                once (was: full rescan of (lo,cur) per growth);
                same least fixed point *)
-            let cur = ref (List.fold_left max lo fwds) in
-            let p = ref (lo + 1) in
-            while !p < !cur do
-              List.iter
-                (fun t -> if t > !cur && t <= hi then cur := t)
-                targets.(!p);
-              incr p
-            done;
-            if !cur > List.fold_left max lo fwds
-               && claim_depth ctx !cur = None
-            then Some !cur else None
+            let fwd_max = er_max lo fwds in
+            let cur = er_join_scan targets hi fwd_max (lo + 1) in
+            if cur > fwd_max && claim_depth ctx cur = None
+            then Some cur else None
           in
           (match join with
-           | None -> wrap hi (List.rev fwds)
+           | None -> er_wrap ctx b uses segments targets ti lo hi
+                       (List.rev fwds)
            | Some j ->
                if not (ti_fwd_ok ti lo j) then raise Region_fail;
                byte b 0x02; byte b 0x40; (* block diamond join *)
                incr ctx.nest;
                ctx.handlers := (j, !(ctx.nest) - 1) :: !(ctx.handlers);
-               wrap j (List.rev fwds);
+               er_wrap ctx b uses segments targets ti lo j
+                 (List.rev fwds);
                ctx.handlers := List.tl !(ctx.handlers);
                decr ctx.nest;
                byte b 0x0b (* end block *);
                emit_range ctx b uses segments targets ti j hi)
     end
   end
+
+(* unit 182: join-block wrap recursion at top level (was a
+   local recursive closure per region); handler push/pop and
+   emission order verbatim *)
+and er_wrap ctx b uses segments targets ti lo hi = function
+  | [] ->
+      emit_segment ctx b lo uses segments.(lo);
+      emit_range ctx b uses segments targets ti (lo + 1) hi
+  | t :: rest ->
+      byte b 0x02; byte b 0x40; (* block join *)
+      incr ctx.nest;
+      ctx.handlers := (t, !(ctx.nest) - 1) :: !(ctx.handlers);
+      er_wrap ctx b uses segments targets ti lo t rest;
+      ctx.handlers := List.tl !(ctx.handlers);
+      decr ctx.nest;
+      byte b 0x0b (* end block *);
+      emit_range ctx b uses segments targets ti t hi
 
 (* unit 26 peephole over an emitted function body (locals decl +
    instructions): local.set x; local.get x -> local.tee x, and
@@ -6192,10 +6347,9 @@ let ei_expand st inst =
            let cont = p ^ "cont" in
            let binds = ei_binds inst p cs.params args in
            let (start, stop) = func_range st.ei_m cs in
-           let callee =
-             List.init (stop - start)
-               (fun i -> st.ei_m.insts.(start + i))
-           in
+           (* unit 185: slice via ro_insts_slice (was a
+              List.init closure per inline site) *)
+           let callee = ro_insts_slice st.ei_m.insts start stop [] in
            if profile_on then
              profile_cnt.(10) <- profile_cnt.(10) + (stop - start);
            (* straight-line shape (no internal branches, at most
@@ -6434,6 +6588,118 @@ let rec unit_segs_fill a units k =
     unit_segs_fill a units (k + 1)
   end
 
+(* unit 184: unit formation / dispatch walks at top level
+   (was form_units/emit_unit closures + acc/i refs and
+   dispatch for loops per function needing units; trial
+   order, ctx resets and byte order verbatim) *)
+type ef_state = {
+  ef_ctx : fctx;
+  ef_body : Buffer.t;
+  ef_uses : int array;
+  ef_segments : instruction list array;
+  ef_targets : int list array;
+  ef_ti : target_info;
+  ef_nseg : int;
+}
+
+let rec ef_units_walk st acc h =
+  if h >= st.ef_nseg then Array.of_list (List.rev acc)
+  else begin
+    let back = st.ef_ti.ti_src_max.(h) in
+    let accepted =
+      if back >= h then begin
+        if not (ti_single_entry st.ef_ti h back) then false
+        else
+          try
+            st.ef_ctx.unit_lo := h;
+            st.ef_ctx.unit_hi := back + 1;
+            st.ef_ctx.structured := true;
+            st.ef_ctx.nest := 0;
+            st.ef_ctx.handlers := [];
+            st.ef_ctx.cur_unit := 0;
+            emit_range st.ef_ctx (Buffer.create 256) st.ef_uses
+              st.ef_segments st.ef_targets st.ef_ti h (back + 1);
+            true
+          with Region_fail -> false
+      end
+      else false
+    in
+    if accepted then
+      ef_units_walk st ((h, back + 1, true) :: acc) (back + 1)
+    else ef_units_walk st ((h, h + 1, false) :: acc) (h + 1)
+  end
+
+let ef_form_units st =
+  let prof_t0 = Sys.time () in
+  let units = ef_units_walk st [] 0 in
+  let n_units = Array.length units in
+  st.ef_ctx.n_units := n_units;
+  st.ef_ctx.unit_of_seg :=
+    (* unit 158: units partition [0,n_segments) in order *)
+    (let a = Array.make st.ef_nseg 0 in
+     unit_segs_fill a units 0;
+     a);
+  profile_since 4 prof_t0;
+  st.ef_ctx.nest := 0;
+  st.ef_ctx.handlers := [];
+  units
+
+let ef_emit_unit st units u =
+  let (lo, hi, is_structured) = units.(u) in
+  st.ef_ctx.cur_unit := u;
+  st.ef_ctx.unit_lo := lo;
+  st.ef_ctx.unit_hi := hi;
+  st.ef_ctx.structured := is_structured;
+  st.ef_ctx.nest := 0;
+  st.ef_ctx.handlers := [];
+  if is_structured then
+    emit_range st.ef_ctx st.ef_body st.ef_uses st.ef_segments
+      st.ef_targets st.ef_ti lo hi
+  else emit_segment st.ef_ctx st.ef_body lo st.ef_uses st.ef_segments.(lo)
+
+let rec ef_blocks body k =
+  if k >= 0 then begin
+    byte body 0x02 (* block *);
+    byte body 0x40;
+    ef_blocks body (k - 1)
+  end
+
+let rec ef_br_table body i n =
+  if i < n then begin uleb_int body i; ef_br_table body (i + 1) n end
+
+let rec ef_units_emit st units u n =
+  if u < n then begin
+    byte st.ef_body 0x0b (* end block unit u *);
+    ef_emit_unit st units u;
+    ef_units_emit st units (u + 1) n
+  end
+
+(* dispatch loop over units; when the last unit is a region,
+   wrap in a block so region exit fallthrough reaches the
+   epilogue instead of redispatching on a stale pc *)
+let ef_dispatch st units pc_local =
+  let n_units = Array.length units in
+  let (_, _, last_structured) = units.(n_units - 1) in
+  if last_structured then begin
+    byte st.ef_body 0x02 (* block done *);
+    byte st.ef_body 0x40
+  end;
+  byte st.ef_body 0x03 (* loop *);
+  byte st.ef_body 0x40;
+  ef_blocks st.ef_body (n_units - 1);
+  get_local st.ef_body pc_local;
+  byte st.ef_body 0x0e (* br_table *);
+  vec_len st.ef_body n_units;
+  ef_br_table st.ef_body 0 n_units;
+  uleb_int st.ef_body (n_units - 1);
+  ef_units_emit st units 0 n_units;
+  if last_structured then begin
+    byte st.ef_body 0x0c (* br done *);
+    uleb_int st.ef_body 1
+  end;
+  byte st.ef_body 0x0b (* end loop *);
+  if last_structured then byte st.ef_body 0x0b (* end block done *)
+
 let emit_function it m lay type_index_of returns_owning alloc_helper
     release_helper fresh_helper (sig_ : func_sig) : Buffer.t =
   let prof_t0 = Sys.time () in
@@ -6624,116 +6890,23 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
   ctx.no_dispatch := false;
   ctx.nest := 0;
   ctx.handlers := [];
-  let form_units () =
-    let prof_t0 = Sys.time () in
-    let units =
-      let acc = ref [] in
-      let i = ref 0 in
-      while !i < n_segments do
-        let h = !i in
-        let back = ti.ti_src_max.(h) in
-        let accepted =
-          if back >= h then begin
-            if not (ti_single_entry ti h back) then false
-            else
-              try
-                ctx.unit_lo := h;
-                ctx.unit_hi := back + 1;
-                ctx.structured := true;
-                ctx.nest := 0;
-                ctx.handlers := [];
-                ctx.cur_unit := 0;
-                emit_range ctx (Buffer.create 256) uses segments targets
-                  ti h (back + 1);
-                true
-              with Region_fail -> false
-          end
-          else false
-        in
-        if accepted then begin
-          acc := (h, back + 1, true) :: !acc;
-          i := back + 1
-        end
-        else begin
-          acc := (h, h + 1, false) :: !acc;
-          incr i
-        end
-      done;
-      Array.of_list (List.rev !acc)
-    in
-    let n_units = Array.length units in
-    ctx.n_units := n_units;
-    ctx.unit_of_seg :=
-      (* unit 158: units partition [0,n_segments) in order, so
-         fill each range once (was Array.iteri over all units
-         per segment) *)
-      (let a = Array.make n_segments 0 in
-       unit_segs_fill a units 0;
-       a);
-    profile_since 4 prof_t0;
-    ctx.nest := 0;
-    ctx.handlers := [];
-    let emit_unit u =
-      let (lo, hi, is_structured) = units.(u) in
-      ctx.cur_unit := u;
-      ctx.unit_lo := lo;
-      ctx.unit_hi := hi;
-      ctx.structured := is_structured;
-      ctx.nest := 0;
-      ctx.handlers := [];
-      if is_structured then emit_range ctx body uses segments targets ti lo hi
-      else emit_segment ctx body lo uses segments.(lo)
-    in
-    (units, n_units, emit_unit)
-  in
   (match whole with
    | Some scratch -> Buffer.add_buffer body scratch
-  | None ->
-  if n_segments = 1 && not has_branch then
-    emit_segment ctx body 0 uses segments.(0)
-  else begin
-  let (units, n_units, emit_unit) = form_units () in
-  if n_units = 1 then
-    (* one structured region covers the function: no dispatch *)
-    emit_unit 0
-  else begin
-    (* dispatch loop over units; when the last unit is a region,
-       wrap in a block so region exit fallthrough reaches the
-       epilogue instead of redispatching on a stale pc *)
-    let (_, _, last_structured) = units.(n_units - 1) in
-    if last_structured then begin
-      byte body 0x02 (* block done *);
-      byte body 0x40
-    end;
-    byte body 0x03 (* loop *);
-    byte body 0x40;
-    for i = n_units - 1 downto 0 do
-      byte body 0x02 (* block *);
-      byte body 0x40;
-      ignore i
-    done;
-    get_local body pc_local;
-    byte body 0x0e (* br_table *);
-    vec_len body n_units;
-    for i = 0 to n_units - 1 do
-      uleb_int body i
-    done;
-    uleb_int body (n_units - 1);
-    for u = 0 to n_units - 1 do
-      byte body 0x0b (* end block unit u *);
-      emit_unit u
-      (* no tail goto: fallthrough crosses the next block end
-         straight into unit u+1 (unit 21); a unit ending in a
-         dispatching terminator never reaches here *)
-    done;
-    if last_structured then begin
-      byte body 0x0c (* br done *);
-      uleb_int body 1
-    end;
-    byte body 0x0b (* end loop *);
-    if last_structured then byte body 0x0b (* end block done *)
-  end
-  end);
+   | None ->
+       if n_segments = 1 && not has_branch then
+         emit_segment ctx body 0 uses segments.(0)
+       else begin
+         let st =
+           { ef_ctx = ctx; ef_body = body; ef_uses = uses;
+             ef_segments = segments; ef_targets = targets;
+             ef_ti = ti; ef_nseg = n_segments }
+         in
+         let units = ef_form_units st in
+         if Array.length units = 1 then
+           (* one structured region covers the function *)
+           ef_emit_unit st units 0
+         else ef_dispatch st units pc_local
+       end);
   (* fallthrough epilogue: default result *)
   if sig_.return_fallible then i64_const body 0L;
   (match result_wtys sig_.return_ty with
@@ -6760,13 +6933,26 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
    emitted once with a synthetic ctx (param + scratch locals),
    appended after the defined functions; not exported, table
    slots stay null (only direct calls reach them) *)
+(* unit 184: helper locals walks at top level (was List.map
+   fst + List.iter closure per helper ctx; intern order and
+   local_index fill order verbatim) *)
+let rec hc_intern intern = function
+  | [] -> ()
+  | (r, _) :: rest -> ignore (intern_id intern r); hc_intern intern rest
+
+let rec hc_fill intern local_index = function
+  | [] -> ()
+  | (r, i) :: rest ->
+      local_index.(id_of intern r) <- i;
+      hc_fill intern local_index rest
+
 let helper_ctx m lay type_index_of sig_ locals tmp_local tmp32_local
     aux_local =
   let intern = intern_create 4 in
-  intern_add_regs intern (List.map fst locals);
+  hc_intern intern locals;
   let n = intern_size intern in
   let local_index = Array.make n (-1) in
-  List.iter (fun (r, i) -> local_index.(id_of intern r) <- i) locals;
+  hc_fill intern local_index locals;
   { m; lay; sig_; intern; local_index; reg_prim = Array.make n None;
     pc_local = 0; tmp_local; tmp32_local; aux_local;
     status_index = Array.make n (-1); fallible_regs = Array.make n false;
@@ -8488,7 +8674,7 @@ let rec ty_register_walk register_type = function
   | [] -> ()
   | s :: rest ->
       ignore
-        (register_type (List.map param_wty s.params)
+        (register_type (params_wtys s.params)
            (sig_result_wtys s));
       ty_register_walk register_type rest
 
@@ -8534,7 +8720,7 @@ let rec sc_site_walk m lay reachable intern_cache raw_reg_prim_of
             returns_owning owning_cache na nr nf rest
         else begin
           let insts =
-            List.init (stop - start) (fun i -> m.insts.(start + i)) in
+            ro_insts_slice m.insts start stop [] in
           let it = intern_of intern_cache s insts in
           let reg_prim = raw_reg_prim_of s insts in
           (* unit 120: reuse compute_returns_owning's owning
@@ -8566,6 +8752,217 @@ let rec sc_site_walk m lay reachable intern_cache raw_reg_prim_of
         end
       end
 
+(* unit 183: module assembly walks at top level (were
+   List.iter/Array.iter/filter_map/fold_left/concat_map
+   closures + refs in emit_wasm's indirect-types scan and
+   section/data emission; registration, section and segment
+   order verbatim) *)
+let rec em_has_indirect m i stop =
+  i < stop
+  && (match m.insts.(i).body with
+      | Call_indirect _ -> true
+      | _ -> em_has_indirect m (i + 1) stop)
+
+let rec em_indirect_walk m lay reachable register_type
+    intern_cache raw_reg_prim_of = function
+  | [] -> ()
+  | s :: rest ->
+      if Hashtbl.mem reachable s.fname then begin
+        let (start, stop) = func_range m s in
+        if em_has_indirect m start stop then begin
+          let insts =
+            ro_insts_slice m.insts start stop [] in
+          let reg_prim = raw_reg_prim_of s insts in
+          it_register_walk lay register_type
+            (intern_of intern_cache s insts) reg_prim insts
+        end
+      end;
+      em_indirect_walk m lay reachable register_type
+        intern_cache raw_reg_prim_of rest
+
+let em_sig_type s =
+  (params_wtys s.params, sig_result_wtys s)
+
+let rec em_uleb_len n acc =
+  if n < 128 then acc else em_uleb_len (n lsr 7) (acc + 1)
+
+let em_entry_bytes type_index_of s =
+  let (p, r) = em_sig_type s in
+  let tidx =
+    match Hashtbl.find_opt type_index_of (p, r) with
+    | Some i -> em_uleb_len i 1
+    | None -> 1
+  in
+  4 + em_uleb_len (String.length s.fname) 1
+  + String.length s.fname + 1 + tidx
+
+let rec em_entry_sum type_index_of acc = function
+  | [] -> acc
+  | s :: rest ->
+      em_entry_sum type_index_of
+        (acc + em_entry_bytes type_index_of s) rest
+
+let rec em_wty_bytes sec = function
+  | [] -> ()
+  | t :: rest -> byte sec (wty_byte t); em_wty_bytes sec rest
+
+let rec em_types_walk sec types i =
+  if i < Array.length types then begin
+    let (params, results) = types.(i) in
+    byte sec 0x60;
+    vec_len sec (List.length params);
+    em_wty_bytes sec params;
+    vec_len sec (List.length results);
+    em_wty_bytes sec results;
+    em_types_walk sec types (i + 1)
+  end
+
+let rec em_imports_walk sec type_index_of = function
+  | [] -> ()
+  | s :: rest ->
+      name sec "env";
+      name sec s.fname;
+      byte sec 0x00;
+      let (p, r) = em_sig_type s in
+      uleb_int sec (Hashtbl.find type_index_of (p, r));
+      em_imports_walk sec type_index_of rest
+
+let rec em_func_section_walk sec type_index_of = function
+  | [] -> ()
+  | s :: rest ->
+      let (p, r) = em_sig_type s in
+      uleb_int sec (Hashtbl.find type_index_of (p, r));
+      em_func_section_walk sec type_index_of rest
+
+let rec em_exports_collect reachable func_index acc = function
+  | [] -> acc
+  | s :: rest ->
+      em_exports_collect reachable func_index
+        (if (s.fname = "main" || s.fkind = Exported)
+            && Hashtbl.mem reachable s.fname
+         then (s.fname, 0x00, Hashtbl.find func_index s.fname)
+              :: acc
+         else acc)
+        rest
+
+let rec em_exports_walk sec = function
+  | [] -> ()
+  | (nm, kind, idx) :: rest ->
+      name sec nm;
+      byte sec kind;
+      uleb_int sec idx;
+      em_exports_walk sec rest
+
+let rec em_element_walk sec func_index = function
+  | [] -> ()
+  | s :: rest ->
+      uleb_int sec (Hashtbl.find func_index s.fname);
+      em_element_walk sec func_index rest
+
+let rec em_code_intrinsics sec func_index = function
+  | [] -> ()
+  | s :: rest ->
+      Buffer.add_buffer sec (emit_intrinsic_body func_index s);
+      em_code_intrinsics sec func_index rest
+
+let rec em_code_defined sec m lay type_index_of returns_owning
+    alloc_helper release_helper fresh_helper intern_cache
+    = function
+  | [] -> ()
+  | s :: rest ->
+      let (start, stop) = func_range m s in
+      let raw =
+        ro_insts_slice m.insts start stop [] in
+      Buffer.add_buffer sec
+        (emit_function (intern_of intern_cache s raw)
+           m lay type_index_of returns_owning
+           alloc_helper release_helper fresh_helper s);
+      em_code_defined sec m lay type_index_of returns_owning
+        alloc_helper release_helper fresh_helper intern_cache rest
+
+let rec em_data_const_segs func_index const_addr acc = function
+  | [] -> acc
+  | c :: rest ->
+      em_data_const_segs func_index const_addr
+        (match Hashtbl.find_opt const_addr c.cname with
+         | Some addr ->
+             let bytes = const_bytes func_index c in
+             if bytes = "" then acc else (addr, bytes) :: acc
+         | None -> acc)
+        rest
+
+let rec em_data_text_segs acc = function
+  | [] -> acc
+  | (addr, t) :: rest ->
+      em_data_text_segs
+        (if t = "" then acc else (addr, t) :: acc) rest
+
+let rec em_sleb_len n acc =
+  let sign = n land 0x40 <> 0 in
+  let rest = n asr 7 in
+  if (rest = 0 && not sign) || (rest = -1 && sign) then acc
+  else em_sleb_len rest (acc + 1)
+
+let rec em_data_merge acc = function
+  | [] -> List.rev acc
+  | (addr, bytes) :: rest ->
+      em_data_merge
+        (match acc with
+         | (paddr, pbytes) :: tl
+           when addr >= paddr + String.length pbytes
+                && addr - (paddr + String.length pbytes)
+                   < 3 + em_sleb_len addr 1
+                     + em_uleb_len (String.length bytes) 1 ->
+             let gap = addr - (paddr + String.length pbytes) in
+             (paddr, pbytes ^ String.make gap '\x00' ^ bytes) :: tl
+         | _ -> (addr, bytes) :: acc)
+        rest
+
+let rec em_zero_run bytes n j =
+  if j < n && bytes.[j] = '\x00'
+  then em_zero_run bytes n (j + 1) else j
+
+let rec em_split_walk addr bytes n start i chunks =
+  if i >= n then
+    List.rev
+      (if n > start
+       then (addr + start, String.sub bytes start (n - start))
+            :: chunks
+       else chunks)
+  else if bytes.[i] = '\x00' then begin
+    let j = em_zero_run bytes n i in
+    let run = j - i in
+    let header =
+      3 + em_sleb_len (addr + j) 1 + em_uleb_len (n - j) 1 in
+    if run > header then
+      em_split_walk addr bytes n j j
+        (if i > start
+         then (addr + start, String.sub bytes start (i - start))
+              :: chunks
+         else chunks)
+    else em_split_walk addr bytes n start j chunks
+  end else em_split_walk addr bytes n start (i + 1) chunks
+
+let rec em_data_split_all acc = function
+  | [] -> List.rev acc
+  | (addr, bytes) :: rest ->
+      em_data_split_all
+        (List.rev_append
+           (em_split_walk addr bytes (String.length bytes) 0 0 [])
+           acc)
+        rest
+
+let rec em_data_walk sec = function
+  | [] -> ()
+  | (addr, bytes) :: rest ->
+      uleb_int sec 0;
+      byte sec 0x41;
+      sleb sec (Int64.of_int addr);
+      byte sec 0x0b;
+      uleb_int sec (String.length bytes);
+      Buffer.add_string sec bytes;
+      em_data_walk sec rest
+
 let emit_wasm (m : module_) : string =
   loop_audit := (0, 0, 0, 0, 0, 0, 0);
   copy_audit := (0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -8591,9 +8988,6 @@ let emit_wasm (m : module_) : string =
         types := (params, results) :: !types;
         Hashtbl.add type_index_of (params, results) i;
         i
-  in
-  let sig_type s =
-    (List.map param_wty s.params, sig_result_wtys s)
   in
   (* unit 178: type registration walk at top level (was
      List.iter closure over an appended list;
@@ -8649,32 +9043,10 @@ let emit_wasm (m : module_) : string =
   if fresh_helper <> None then ignore (register_type [ WI64 ] []);
   (* call_indirect types, typed like emission (float params/results);
      reachable functions only (lay.defined is post-DCE, unit 28) *)
-  List.iter
-    (fun s ->
-       if Hashtbl.mem reachable s.fname then begin
-         let (start, stop) = func_range m s in
-         (* unit 154: gate on an actual Call_indirect in the
-            array range -- was insts list + raw reg_prim
-            inference for every reachable function, most of
-            which never call indirectly.  Type registration
-            order (defined order, then inst order) unchanged. *)
-         let has_indirect = ref false in
-         let i = ref start in
-         while not !has_indirect && !i < stop do
-           (match m.insts.(!i).body with
-            | Call_indirect _ -> has_indirect := true
-            | _ -> ());
-           incr i
-         done;
-         if !has_indirect then begin
-           let insts =
-             List.init (stop - start) (fun i -> m.insts.(start + i)) in
-           let reg_prim = raw_reg_prim_of s insts in
-           it_register_walk lay register_type
-             (intern_of intern_cache s insts) reg_prim insts
-         end
-       end)
-    lay.defined;
+  (* unit 154: gate on an actual Call_indirect in the array
+     range; type registration order unchanged *)
+  em_indirect_walk m lay reachable register_type
+    intern_cache raw_reg_prim_of lay.defined;
   profile_mark "indirect_types";
   let types = Array.of_list (List.rev !types) in
   (* unit 17 audit: SA_WASM_AUDIT=1 prints one stderr line with the
@@ -8683,24 +9055,8 @@ let emit_wasm (m : module_) : string =
   (match Sys.getenv_opt "SA_WASM_AUDIT" with
    | None -> ()
    | Some _ ->
-       let uleb_len n =
-         let rec go n acc = if n < 128 then acc else go (n lsr 7) (acc + 1) in
-         go n 1
-       in
-       let entry_bytes s =
-         let (p, r) = sig_type s in
-         (* trimmed imports may have no registered type; their
-            would-be index byte count is 1 below 128 types *)
-         let tidx =
-           match Hashtbl.find_opt type_index_of (p, r) with
-           | Some i -> uleb_len i
-           | None -> 1
-         in
-         4 (* "env" name *) + uleb_len (String.length s.fname)
-         + String.length s.fname + 1 (* kind *) + tidx
-       in
        let used = lay.externs (* post-trim: reachable only *) in
-       let sum = List.fold_left (fun a s -> a + entry_bytes s) 0 in
+       let sum = em_entry_sum type_index_of 0 in
        let dead_defined =
          List.length lay.defined_all - List.length lay.defined
        in
@@ -8715,38 +9071,21 @@ let emit_wasm (m : module_) : string =
   (* type section *)
   let sec = Buffer.create 256 in
   vec_len sec (Array.length types);
-  Array.iter
-    (fun (params, results) ->
-       byte sec 0x60;
-       vec_len sec (List.length params);
-       List.iter (fun t -> byte sec (wty_byte t)) params;
-       vec_len sec (List.length results);
-       List.iter (fun t -> byte sec (wty_byte t)) results)
-    types;
+  em_types_walk sec types 0;
   section out 1 sec;
   (* import section *)
   if lay.externs <> [] then begin
     let sec = Buffer.create 256 in
     vec_len sec (List.length lay.externs);
-    List.iter
-      (fun s ->
-         name sec "env";
-         name sec s.fname;
-         byte sec 0x00;
-         let (p, r) = sig_type s in
-         uleb_int sec (Hashtbl.find type_index_of (p, r)))
-      lay.externs;
+    em_imports_walk sec type_index_of lay.externs;
     section out 2 sec
   end;
   (* function section *)
   let sec = Buffer.create 256 in
   vec_len sec
     (List.length lay.intrinsics + List.length lay.defined + n_helpers);
-  List.iter
-    (fun s ->
-       let (p, r) = sig_type s in
-       uleb_int sec (Hashtbl.find type_index_of (p, r)))
-    (lay.intrinsics @ lay.defined);
+  em_func_section_walk sec type_index_of lay.intrinsics;
+  em_func_section_walk sec type_index_of lay.defined;
   if alloc_helper <> None then
     uleb_int sec (Hashtbl.find type_index_of ([ WI64 ], [ WI64 ]));
   if release_helper <> None then
@@ -8787,21 +9126,13 @@ let emit_wasm (m : module_) : string =
   let sec = Buffer.create 256 in
   let exports = ref [ ("memory", 0x02, 0); ("heap", 0x03, 0) ] in
   if lay.has_table then exports := !exports @ [ ("table", 0x01, 0) ];
-  List.iter
-    (fun s ->
-       if (s.fname = "main" || s.fkind = Exported)
-          && Hashtbl.mem reachable s.fname then
-         exports :=
-           (s.fname, 0x00, Hashtbl.find lay.func_index s.fname) :: !exports)
-    lay.defined;
-  let exports = List.rev !exports in
+  let exports =
+    List.rev
+      (em_exports_collect reachable lay.func_index !exports
+         lay.defined)
+  in
   vec_len sec (List.length exports);
-  List.iter
-    (fun (nm, kind, idx) ->
-       name sec nm;
-       byte sec kind;
-       uleb_int sec idx)
-    exports;
+  em_exports_walk sec exports;
   section out 7 sec;
   (* element section: only with the table (unit 26) *)
   if lay.has_table then begin
@@ -8815,9 +9146,7 @@ let emit_wasm (m : module_) : string =
          (List.length lay.externs + List.length lay.intrinsics));
     byte sec 0x0b;
     vec_len sec (List.length lay.defined);
-    List.iter
-      (fun s -> uleb_int sec (Hashtbl.find lay.func_index s.fname))
-      lay.defined;
+    em_element_walk sec lay.func_index lay.defined;
     section out 9 sec
   end;
   profile_mark "sections_pre";
@@ -8825,17 +9154,9 @@ let emit_wasm (m : module_) : string =
   let sec = Buffer.create 4096 in
   vec_len sec
     (List.length lay.intrinsics + List.length lay.defined + n_helpers);
-  List.iter
-    (fun s ->
-       Buffer.add_buffer sec (emit_intrinsic_body lay.func_index s))
-    lay.intrinsics;
-  List.iter (fun s ->
-       let (start, stop) = func_range m s in
-       let raw = List.init (stop - start) (fun i -> m.insts.(start + i)) in
-       Buffer.add_buffer sec
-         (emit_function (intern_of intern_cache s raw)
-            m lay type_index_of returns_owning
-            alloc_helper release_helper fresh_helper s))
+  em_code_intrinsics sec lay.func_index lay.intrinsics;
+  em_code_defined sec m lay type_index_of returns_owning
+    alloc_helper release_helper fresh_helper intern_cache
     lay.defined;
   (match lay.defined with
    | dummy :: _ ->
@@ -8851,97 +9172,25 @@ let emit_wasm (m : module_) : string =
   (* data section *)
   let data_segs =
     List.sort (fun (a, _) (b, _) -> compare a b)
-      (List.filter_map
-         (fun c ->
-            match Hashtbl.find_opt lay.const_addr c.cname with
-            | Some addr ->
-                let bytes = const_bytes lay.func_index c in
-                if bytes = "" then None else Some (addr, bytes)
-            | None -> None)
-         m.consts
-       @ List.filter_map
-           (fun (addr, t) -> if t = "" then None else Some (addr, t))
-           lay.texts)
+      (List.rev
+         (em_data_text_segs
+            (em_data_const_segs lay.func_index lay.const_addr []
+               m.consts)
+            lay.texts))
   in
   (* unit 20: merge a segment into the previous one (zero-filling
      the alignment gap) when the gap is smaller than the segment
      header it saves; order preserved, overlaps never merged *)
-  let sleb_len n =
-    let rec go n acc =
-      let sign = n land 0x40 <> 0 in
-      let rest = n asr 7 in
-      if (rest = 0 && not sign) || (rest = -1 && sign) then acc
-      else go rest (acc + 1)
-    in
-    go n 1
-  in
-  let uleb_len n =
-    let rec go n acc = if n < 128 then acc else go (n lsr 7) (acc + 1) in
-    go n 1
-  in
-  let data_segs =
-    List.fold_left
-      (fun acc (addr, bytes) ->
-         match acc with
-         | (paddr, pbytes) :: rest
-           when addr >= paddr + String.length pbytes
-                && addr - (paddr + String.length pbytes)
-                   < 3 + sleb_len addr + uleb_len (String.length bytes) ->
-             let gap = addr - (paddr + String.length pbytes) in
-             (paddr, pbytes ^ String.make gap '\x00' ^ bytes) :: rest
-         | _ -> (addr, bytes) :: acc)
-      [] data_segs
-    |> List.rev
-  in
+  let data_segs = em_data_merge [] data_segs in
   (* unit 111c: memory is zero-initialized, so long zero runs
      inside a segment need no bytes: trim leading/trailing
      zeros and split at interior runs longer than the segment
      header they cost (priced 1,649B of >=8B runs in 111a). *)
-  let data_segs =
-    let split_seg (addr, bytes) =
-      let n = String.length bytes in
-      let chunks = ref [] in
-      let start = ref 0 in
-      let i = ref 0 in
-      while !i < n do
-        if bytes.[!i] = '\x00' then begin
-          let j = ref !i in
-          while !j < n && bytes.[!j] = '\x00' do incr j done;
-          let run = !j - !i in
-          let header =
-            3 + sleb_len (addr + !j) + uleb_len (n - !j)
-          in
-          if run > header then begin
-            if !i > !start then
-              chunks :=
-                (addr + !start,
-                 String.sub bytes !start (!i - !start))
-                :: !chunks;
-            start := !j
-          end;
-          i := !j
-        end else incr i
-      done;
-      if n > !start then
-        chunks :=
-          (addr + !start, String.sub bytes !start (n - !start))
-          :: !chunks;
-      List.rev !chunks
-    in
-    List.concat_map split_seg data_segs
-  in
+  let data_segs = em_data_split_all [] data_segs in
   if data_segs <> [] then begin
     let sec = Buffer.create 1024 in
     vec_len sec (List.length data_segs);
-    List.iter
-      (fun (addr, bytes) ->
-         uleb_int sec 0 (* active, memory 0 *);
-         byte sec 0x41;
-         sleb sec (Int64.of_int addr);
-         byte sec 0x0b;
-         uleb_int sec (String.length bytes);
-         Buffer.add_string sec bytes)
-      data_segs;
+    em_data_walk sec data_segs;
     section out 11 sec
   end;
   (match Sys.getenv_opt "SA_WASM_AUDIT" with

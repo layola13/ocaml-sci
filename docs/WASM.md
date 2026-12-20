@@ -3321,3 +3321,81 @@ emit_args_wty_slot 顶层化（累计漂移
 不变。普查 1942/1942，test_wasm
 76/76，缺口 0。契约项仍等裁决。
 详见 RESULT-WASM-UNIT181.md。
+
+## unit182 自选热点
+
+定价：963 collect_file 12.7、
+collect_macros 10.9；si assign_call
+5.4；si_build whole 9.6、analyses
+9.3、peephole 4.6。落地：devirt
+guard-hit dvi_params 顶层 zip
+（去 args_get 闭包+每参 List.nth，
+噪声披露）；target_info ti_fill +
+emit_range er_fwds/er_fwd_check/
+er_max/er_join_scan/er_wrap 顶层化
+（累计 si_build -1.0% 方向一致，
+check 漂移披露）。探针 515 例
+逐字同。examples186 705,535B 哈希
+不变。普查 1942/1942，test_wasm
+76/76，缺口 0。契约项仍等裁决。
+详见 RESULT-WASM-UNIT182.md。
+
+## unit183 自选热点
+
+定价：963 collect_file 12.1、
+collect_macros 10.6；si assign_call
+5.2；si_build whole 9.3、analyses
+8.9、peephole 4.4、layout 2.2。
+落地：inline_candidates/
+compute_reachable/build_layout 残余
+闭包顶层化（ic_candidates_walk、
+cr_roots/vtable、bl_* layout walks，
+func_index 三段填免 append，漂移
+披露）；emit_wasm 模块装配闭包
+顶层化（em_indirect/types/imports/
+func_section/exports/element/code/
+data segs/merge/split walks，累计
+漂移披露，结构性消除）。探针 537 例
+逐字同，SA_WASM_AUDIT 逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。
+详见 RESULT-WASM-UNIT183.md。
+
+## unit184 自选热点
+
+定价：963 collect_file 12.6、
+collect_macros 12.0；si assign_call
+5.4；si_build whole 9.9、analyses
+9.6、peephole 4.6、verify 16.9。
+落地：emit_segment 闭包顶层化
+（eseg_* walks，si_build -4.4%
+方向一致）；emit_function
+form_units/emit_unit/dispatch
+顶层化（ef_* walks，seg_last 去
+List.rev，helper_ctx hc_*，累计
+漂移披露，结构性消除）。探针 559 例
+逐字同，SA_WASM_AUDIT 逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。
+详见 RESULT-WASM-UNIT184.md。
+
+## unit185 自选热点
+
+定价：963 collect_file 12.6、
+collect_macros 11.8；si assign_call
+5.2；si_build whole 10.4、analyses
+8.8、peephole 4.6、verify 16.7。
+落地：flattener hygiene/normalize/
+sidecar 闭包顶层化（hr_*/np_*
+walks，963_check -2.3%）；emit
+params/vtable/indirect 走查顶层化
+（pw_*/cb_*/it_* walks）+ List.init
+切片复用 ro_insts_slice，累计漂移
+披露，结构性消除。探针 573 例
+逐字同。examples186 705,535B
+哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。
+契约项仍等裁决。
+详见 RESULT-WASM-UNIT185.md。
