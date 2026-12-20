@@ -4657,10 +4657,78 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "CLIENT"::"REPLY"::_, _::_::mode::[] -> (match String.uppercase_ascii mode with "ON" -> global_reply_off:=false; global_reply_skip_next:=false; Resp.Simple "OK" | "OFF" -> global_reply_off:=true; Resp.Simple "OK" | "SKIP" -> global_reply_skip_next:=true; Resp.Simple "OK" | _ -> Resp.Error "ERR syntax error")
  | "CLIENT"::"REPLY"::_, _ -> Resp.Error "ERR syntax error"
  | "CLIENT"::_, _ -> Resp.Simple "OK"
- | "HSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt hashes k with Some h->Hashtbl.fold (fun f v a->Resp.Bulk (Some v)::Resp.Bulk (Some f)::a) h []|None->[]))])
- | "SSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt sets k with Some h->Hashtbl.fold (fun v _ a->Resp.Bulk (Some v)::a) h []|None->[]))])
- | "SCAN"::_, _ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (Hashtbl.fold (fun k _ a->Resp.Bulk (Some k)::a) tbl []))])
- | "ZSCAN"::_, _::k::_ -> Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some (match Hashtbl.find_opt zsets k with Some h->Hashtbl.fold (fun m sc a->Resp.Bulk (Some (Printf.sprintf "%g" sc))::Resp.Bulk (Some m)::a) h []|None->[]))])
+ | (("SCAN"|"HSCAN"|"SSCAN"|"ZSCAN") as cmd)::_, _::rest ->
+   (* Single-shot scan: validate cursor/options, honour MATCH (and TYPE
+      for SCAN), return cursor 0 with every match.  COUNT is validated
+      but, as in Redis, is only a hint, so it does not truncate. *)
+   let arity_err = Resp.Error ("ERR wrong number of arguments for '" ^ String.lowercase_ascii cmd ^ "' command") in
+   let valid_cursor s =
+     s <> "" && (let rec digits i = i = String.length s || (s.[i] >= '0' && s.[i] <= '9' && digits (i+1)) in digits 0)
+     && Int64.of_string_opt s <> None in
+   let parse_opts allow_type opts =
+     let rec go pat typ = function
+       | [] -> Ok (pat, typ)
+       | o :: v :: r ->
+         (match String.uppercase_ascii o with
+          | "MATCH" -> go (Some v) typ r
+          | "COUNT" ->
+            (match int_of_string_opt v with
+             | None -> Error "ERR value is not an integer or out of range"
+             | Some n when n < 1 -> Error "ERR syntax error"
+             | Some _ -> go pat typ r)
+          | "TYPE" when allow_type -> go pat (Some (String.lowercase_ascii v)) r
+          | _ -> Error "ERR syntax error")
+       | [_] -> Error "ERR syntax error" in
+     go None None opts in
+   let type_of k =
+     if Hashtbl.mem tbl k || Hashtbl.mem hlls k then "string"
+     else if Hashtbl.mem hashes k then "hash"
+     else if Hashtbl.mem lists k then "list"
+     else if Hashtbl.mem sets k then "set"
+     else if Hashtbl.mem zsets k then "zset"
+     else if Hashtbl.mem streams k then "stream" else "none" in
+   let matches pat s = match pat with None -> true | Some p -> glob_match p s in
+   let scan_reply items =
+     Resp.Array (Some [Resp.Bulk (Some "0"); Resp.Array (Some items)]) in
+   (match cmd, rest with
+    | "SCAN", cursor :: opts ->
+      if not (valid_cursor cursor) then Resp.Error "ERR invalid cursor"
+      else (match parse_opts true opts with
+        | Error e -> Resp.Error e
+        | Ok (pat, typ) ->
+          let collect h a = Hashtbl.fold (fun k _ a -> if List.mem k a then a else k :: a) h a in
+          let all = collect tbl [] |> collect hashes |> collect lists |> collect sets
+                    |> collect zsets |> collect hlls |> collect streams in
+          scan_reply (List.sort compare all |> List.filter_map (fun k ->
+            if expired k || not (exists k) || not (matches pat k)
+               || (match typ with None -> false | Some t -> type_of k <> t)
+            then None else Some (Resp.Bulk (Some k)))))
+    | "SCAN", [] -> arity_err
+    | _, k :: cursor :: opts ->
+      if not (valid_cursor cursor) then Resp.Error "ERR invalid cursor"
+      else (match parse_opts false opts with
+        | Error e -> Resp.Error e
+        | Ok (pat, _) ->
+          ignore (expired k);
+          (match cmd with
+           | "HSCAN" ->
+             (match Hashtbl.find_opt hashes k with
+              | Some h -> scan_reply (Hashtbl.fold (fun f v a -> if matches pat f then (f, v) :: a else a) h []
+                  |> List.sort compare
+                  |> List.concat_map (fun (f, v) -> [Resp.Bulk (Some f); Resp.Bulk (Some v)]))
+              | None -> if exists k then Resp.Error wrong else scan_reply [])
+           | "SSCAN" ->
+             (match Hashtbl.find_opt sets k with
+              | Some h -> scan_reply (Hashtbl.fold (fun v _ a -> if matches pat v then v :: a else a) h []
+                  |> List.sort compare |> List.map (fun v -> Resp.Bulk (Some v)))
+              | None -> if exists k then Resp.Error wrong else scan_reply [])
+           | _ (* ZSCAN *) ->
+             (match Hashtbl.find_opt zsets k with
+              | Some h -> scan_reply (Hashtbl.fold (fun m sc a -> if matches pat m then (m, sc) :: a else a) h []
+                  |> List.sort compare
+                  |> List.concat_map (fun (m, sc) -> [Resp.Bulk (Some m); Resp.Bulk (Some (Printf.sprintf "%g" sc))]))
+              | None -> if exists k then Resp.Error wrong else scan_reply [])))
+    | _ -> arity_err)
  | "OBJECT"::"IDLETIME"::_, _::_::k::[] -> if expired k || not (exists k) then Resp.Bulk None else Resp.Int (Int64.of_int (max 0 (int_of_float (Unix.gettimeofday () -. (match Hashtbl.find_opt key_access k with Some t -> t | None -> Unix.gettimeofday ())))))
  | "OBJECT"::"REFCOUNT"::_, _::_::k::[] ->
    if expired k || not (exists k) then Resp.Bulk None
@@ -4761,7 +4829,17 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "SCRIPT"::_, _ -> Resp.Error "ERR syntax error"
  | "FCALL"::_, _::rest -> fcall_command ~readonly:false rest
  | "FCALL_RO"::_, _::rest -> fcall_command ~readonly:true rest
- | "SLOWLOG"::_, _ -> Resp.Array (Some [])
+ | "SLOWLOG"::"GET"::_, [_;_;] -> Resp.Array (Some [])
+ | "SLOWLOG"::"GET"::_, [_;_;_] -> Resp.Array (Some [])
+ | "SLOWLOG"::"LEN"::_, [_;_] -> Resp.Int 0L
+ | "SLOWLOG"::"RESET"::_, [_;_] -> Resp.Simple "OK"
+ | "SLOWLOG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
+ | "LATENCY"::"LATEST"::_, [_;_] -> Resp.Array (Some [])
+ | "LATENCY"::"HISTOGRAM"::_, [_;_] -> Resp.Array (Some [])
+ | "LATENCY"::"HISTORY"::_, [_;_;_] -> Resp.Array (Some [])
+ | "LATENCY"::"RESET"::_, [_;_] -> Resp.Int 0L
+ | "LATENCY"::"DOCTOR"::_, [_;_] -> Resp.Bulk (Some "No latency events.")
+ | "LATENCY"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
    let params = [ ("maxmemory-policy", !maxmemory_policy);
                   ("lfu-log-factor", string_of_int !lfu_log_factor);
@@ -4800,9 +4878,11 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
         | _ -> Resp.Error ("ERR Unsupported CONFIG parameter: " ^ name))
      | [ _ ] -> Resp.Error "ERR syntax error" in
    pairs rest
- | "CONFIG"::_, _ -> Resp.Array (Some [])
+ | "CONFIG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "LASTSAVE"::_, [_] -> Resp.Int (Int64.of_float (Unix.gettimeofday()))
  | "LASTSAVE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lastsave' command"
+ | "ROLE"::_, [_] -> Resp.Array (Some [Resp.Bulk (Some "master"); Resp.Int 0L; Resp.Array (Some [])])
+ | "ROLE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'role' command"
  | "BGSAVE"::_, [_] -> Resp.Simple "Background saving started"
  | "BGSAVE"::_, [_; opt] when String.uppercase_ascii opt = "SCHEDULE" -> Resp.Simple "Background saving scheduled"
  | "BGSAVE"::_, _ -> Resp.Error "ERR syntax error"
