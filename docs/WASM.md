@@ -3221,3 +3221,26 @@ fb_rounds，事件序/重放序逐字同）。
 705,535B 哈希不变。普查 1942/1942，
 test_wasm 76/76，缺口 0。契约项仍等
 裁决。详见 RESULT-WASM-UNIT176.md。
+
+## unit177 自选热点
+
+定价（机器约 2× 慢，相对值）：
+963 collect_file 21.0、collect_macros
+20.4；si assign_call 10.1；si_build
+whole 23.5、verify 33.0、analyses
+16.3、returns_owning 13.6。落地：
+referee verify 闭包顶层化
+（do_call/precheck zip 走查去每参
+List.nth/List.length、collect_reg_names
+顶层状态走查、verify_func 前置面
+顶层化、block_of_idx 二分，漂移
+披露）；emit 残余闭包顶层化
+（ow_fix_pass 双 fixpoint、dv_*
+devirt 走查、release_inline_any、
+runs/targets/unit_of_seg 填充、
+cud/ie params，累计 si_build -0.9%
+方向一致）。探针 421 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT177.md。
