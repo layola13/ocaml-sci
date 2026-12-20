@@ -5517,19 +5517,59 @@ let peephole_once (n_params : int) (s : string) : string =
       done;
       !w
     in
-    (* unit 28 local compaction: classify each extra local *)
+    (* unit 28 local compaction: classify each extra local.
+       unit 160: this scan, the unit 34 innermost-construct
+       scan and the unit 37 const0-eligibility scan were three
+       full passes over the decoded arrays (two with a list
+       construct stack consed per block/loop/if); fused into
+       one pass with an array stack.  Per-instruction read
+       order is preserved exactly: innermost and const0
+       eligibility see the stack/seen state before instruction
+       k updates it. *)
     let n_extra = Array.length extra_tys in
     let gets = Array.make (n_params + n_extra) false in
     let sets = Array.make (n_params + n_extra) false in
     let tees = Array.make (n_params + n_extra) false in
+    let innermost = Array.make m 0 in
+    let const0_elig = Array.make m false in
+    let seen_ref = Array.make (n_params + n_extra) false in
+    let cstack = Array.make (m + 1) 0 in
+    let csp = ref 0 in
+    let loop_depth = ref 0 in
     for k = 0 to m - 1 do
+      let op = ops.(k) in
       let idx = operands.(k) in
       if idx < n_params + n_extra then
-        match ops.(k) with
-        | 0x20 -> gets.(idx) <- true
-        | 0x21 -> sets.(idx) <- true
-        | 0x22 -> tees.(idx) <- true
-        | _ -> ()
+        (match op with
+         | 0x20 -> gets.(idx) <- true
+         | 0x21 -> sets.(idx) <- true
+         | 0x22 -> tees.(idx) <- true
+         | _ -> ());
+      innermost.(k) <- (if !csp = 0 then 0 else cstack.(!csp - 1));
+      (if (op = 0x41 || op = 0x42) && idx = 0
+          && !loop_depth = 0 && k + 1 < m then
+         let op2 = ops.(k + 1) in
+         let tgt = operands.(k + 1) in
+         if (op2 = 0x21 || op2 = 0x22)
+            && tgt >= n_params && tgt < n_params + n_extra
+            && not seen_ref.(tgt)
+         then const0_elig.(k) <- true);
+      (match op with
+       | 0x20 | 0x21 | 0x22 ->
+           if idx >= 0 && idx < n_params + n_extra then
+             seen_ref.(idx) <- true
+       | _ -> ());
+      match op with
+      | 0x02 | 0x03 | 0x04 ->
+          cstack.(!csp) <- op;
+          incr csp;
+          if op = 0x03 then incr loop_depth
+      | 0x0b ->
+          if !csp > 0 then begin
+            decr csp;
+            if cstack.(!csp) = 0x03 then decr loop_depth
+          end
+      | _ -> ()
     done;
     (* remap.(idx) = new index, or -1 when the local drops out;
        params always keep their index *)
@@ -5606,53 +5646,6 @@ let peephole_once (n_params : int) (s : string) : string =
       end
       else raise Exit (* tee of a dropped local: cannot happen *)
     in
-    (* unit 34: innermost enclosing construct per instruction
-       (0 = function body), for br-0-to-end deletion *)
-    let innermost = Array.make m 0 in
-    let cstack = ref [] in
-    for k = 0 to m - 1 do
-      innermost.(k) <- (match !cstack with [] -> 0 | c :: _ -> c);
-      match ops.(k) with
-      | 0x02 | 0x03 | 0x04 -> cstack := ops.(k) :: !cstack
-      | 0x0b ->
-          (match !cstack with _ :: t -> cstack := t | [] -> ())
-      | _ -> ()
-    done;
-    (* unit 37: const 0; local.set/tee x eligibility (see
-       pre-94c comment): zero-init local, no prior reference,
-       not inside a loop *)
-    let const0_elig = Array.make m false in
-    let seen_ref = Array.make (n_params + n_extra) false in
-    let loop_depth = ref 0 in
-    let cstack2 = ref [] in
-    for k = 0 to m - 1 do
-      let op = ops.(k) in
-      (if (op = 0x41 || op = 0x42) && operands.(k) = 0
-          && !loop_depth = 0 && k + 1 < m then
-         let op2 = ops.(k + 1) in
-         let tgt = operands.(k + 1) in
-         if (op2 = 0x21 || op2 = 0x22)
-            && tgt >= n_params && tgt < n_params + n_extra
-            && not seen_ref.(tgt)
-         then const0_elig.(k) <- true);
-      (match op with
-       | 0x20 | 0x21 | 0x22 ->
-           let idx2 = operands.(k) in
-           if idx2 >= 0 && idx2 < n_params + n_extra then
-             seen_ref.(idx2) <- true
-       | _ -> ());
-      match op with
-      | 0x02 | 0x03 | 0x04 ->
-          cstack2 := op :: !cstack2;
-          if op = 0x03 then incr loop_depth
-      | 0x0b ->
-          (match !cstack2 with
-           | c :: t ->
-               cstack2 := t;
-               if c = 0x03 then decr loop_depth
-           | [] -> ())
-      | _ -> ()
-    done;
     (* unit 34: const;const;binop/cmp folding (no div/rem: trap
        semantics; shifts mask like the hardware) *)
     let const_fold k =
