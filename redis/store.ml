@@ -4767,6 +4767,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    else Resp.Int (Int64.of_int (match Hashtbl.find_opt key_freq k with
      | Some entry -> lfu_decayed entry
      | None -> 5 (* created before LFU was selected: LFU_INIT_VAL *)))
+ | "OBJECT"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["OBJECT <subcommand> [<arg> ...]. Subcommands are:";"ENCODING <key>\n    Return the kind of internal representation used to store the value associated with a key.";"FREQ <key>\n    Return the access frequency counter of a key.";"HELP\n    Return this help.";"IDLETIME <key>\n    Return the idle time of a key.";"REFCOUNT <key>\n    Return the number of references of the value associated with the specified key."]))
  | "OBJECT"::_, _ -> Resp.Error "ERR syntax error"
  | "MEMORY"::"USAGE"::_, _::_::k::rest ->
    let samples = match rest with
@@ -4843,7 +4844,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "LATENCY"::"HISTORY"::_, [_;_;_] -> Resp.Array (Some [])
  | "LATENCY"::"RESET"::_, _::_::_ -> Resp.Int 0L
  | "LATENCY"::"DOCTOR"::_, [_;_] -> Resp.Bulk (Some "No latency events.")
- | "LATENCY"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["LATENCY <subcommand> [<arg> ...]. Subcommands are:";"DOCTOR\n    Return a latency problems report.";"HELP\n    Return this help.";"HISTOGRAM [<event> ...]\n    Return a histogram of latencies for the specified events.";"HISTORY <event>\n    Return timestamp-latency samples for the event.";"LATEST\n    Return the latest latency samples for all events.";"RESET [<event> ...]\n    Reset latency data of one or more events."]))
+ | "LATENCY"::"GRAPH"::_, [_;_;_] -> Resp.Error "ERR No latency samples available for this event."
+ | "LATENCY"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["LATENCY <subcommand> [<arg> ...]. Subcommands are:";"DOCTOR\n    Return a latency problems report.";"HELP\n    Return this help.";"GRAPH <event>\n    Return a latency graph for the event.";"HISTOGRAM [<event> ...]\n    Return a histogram of latencies for the specified events.";"HISTORY <event>\n    Return timestamp-latency samples for the event.";"LATEST\n    Return the latest latency samples for all events.";"RESET [<event> ...]\n    Reset latency data of one or more events."]))
  | "LATENCY"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "CONFIG"::"GET"::_, _::_::pat::[] ->
    let params = [ ("maxmemory-policy", !maxmemory_policy);
@@ -4883,12 +4885,15 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
         | _ -> Resp.Error ("ERR Unsupported CONFIG parameter: " ^ name))
      | [ _ ] -> Resp.Error "ERR syntax error" in
    pairs rest
+ | "CONFIG"::"RESETSTAT"::_, [_;_] -> Resp.Simple "OK"
+ | "CONFIG"::"REWRITE"::_, [_;_] -> Resp.Simple "OK"
+ | "CONFIG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["CONFIG <subcommand> [<arg> ...]. Subcommands are:";"GET <pattern>\n    Return the value of configuration parameters matching the pattern.";"HELP\n    Return this help.";"RESETSTAT\n    Reset the statistics reported by the INFO command.";"REWRITE\n    Rewrite the configuration file with the current configuration.";"SET <parameter> <value> [<parameter> <value> ...]\n    Set configuration parameters to the given values."]))
  | "CONFIG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "LASTSAVE"::_, [_] -> Resp.Int (Int64.of_float (Unix.gettimeofday()))
  | "LASTSAVE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lastsave' command"
  | "ROLE"::_, [_] -> Resp.Array (Some [Resp.Bulk (Some "master"); Resp.Int 0L; Resp.Array (Some [])])
  | "ROLE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'role' command"
- | "CLUSTER"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["CLUSTER <subcommand> [<arg> ...]. Subcommands are:";"INFO\n    Return info about the cluster.";"NODES\n    Return cluster configuration.";"HELP\n    Print this help."]))
+ | "CLUSTER"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["CLUSTER <subcommand> [<arg> ...]. Subcommands are:";"ADDSLOTS <slot> [<slot> ...]\n    Assign hash slots to the receiving node.";"ADDSLOTSRANGE <start-slot> <end-slot> [<start-slot> <end-slot> ...]\n    Assign hash slot ranges to the receiving node.";"BUMPEPOCH\n    Advance the cluster config epoch.";"COUNT-FAILURE-REPORTS <node-id>\n    Return the number of failure reports for a node.";"COUNTKEYSINSLOT <slot>\n    Return the number of keys in a hash slot.";"DELSLOTS <slot> [<slot> ...]\n    Remove hash slots from the receiving node.";"DELSLOTSRANGE <start-slot> <end-slot> [<start-slot> <end-slot> ...]\n    Remove hash slot ranges from the receiving node.";"FAILOVER [FORCE|TAKEOVER]\n    Manually fail over the cluster master.";"FLUSHSLOTS\n    Remove all hash slots from the receiving node.";"FORGET <node-id>\n    Remove a node from the cluster nodes table.";"GETKEYSINSLOT <slot> <count>\n    Return key names in a hash slot.";"HELP\n    Print this help.";"INFO\n    Return info about the cluster.";"KEYSLOT <key>\n    Return the hash slot of a key.";"LINKS\n    Return cluster link information.";"MEET <ip> <port> [<bus-port>]\n    Connect to another cluster node.";"MYID\n    Return the node id.";"MYSHARDID\n    Return the shard id of the node.";"NODES\n    Return cluster configuration.";"REPLICAS <node-id>\n    List replica nodes of a master.";"REPLICATE <node-id>\n    Reconfigure a node as a replica of a master.";"RESET [HARD|SOFT]\n    Reset the cluster state of a node.";"SAVECONFIG\n    Save the cluster configuration to disk.";"SET-CONFIG-EPOCH <config-epoch>\n    Set the cluster config epoch.";"SETSLOT <slot> IMPORTING|MIGRATING|STABLE|NODE [<node-id>]\n    Bind a hash slot to a node.";"SHARDS\n    Return cluster shard information.";"SLAVES <node-id>\n    List replica nodes of a master.";"SLOTS\n    Return cluster slot information."]))
  | "CLUSTER"::_, _::_::_ -> Resp.Error "ERR This instance has cluster support disabled"
  | "CLUSTER"::_, _ -> Resp.Error "ERR wrong number of arguments for 'cluster' command"
  | ("READONLY"|"READWRITE")::_, [_] -> Resp.Error "ERR This instance has cluster support disabled"
@@ -4936,7 +4941,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "REPLCONF"::_, _::_::_::rest when List.length rest mod 2 = 0 -> Resp.Simple "OK"
  | "REPLCONF"::_, _ -> Resp.Error "ERR wrong number of arguments for 'replconf' command"
  | "DEBUG"::"OBJECT"::_, [_;_;_] -> Resp.Simple "OK"
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some [Resp.Bulk (Some "DEBUG <subcommand>")])
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"HELP\n    Return this help.";"OBJECT <key>\n    Return object information."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
@@ -4949,6 +4954,10 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "SHUTDOWN"::_, [_] -> Resp.Error "ERR SHUTDOWN is not supported in standalone mode"
  | "SHUTDOWN"::_, _::rest when List.for_all (fun o->List.mem (String.uppercase_ascii o) ["NOSAVE";"SAVE";"NOW";"FORCE";"ABORT"]) rest -> Resp.Error "ERR SHUTDOWN is not supported in standalone mode"
  | "SHUTDOWN"::_, _::_::_ -> Resp.Error "ERR syntax error"
+ | "HOTKEYS"::"GET"::_, [_;_] -> Resp.Array (Some [])
+ | "HOTKEYS"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["HOTKEYS <subcommand> [<arg> ...]. Subcommands are:";"GET\n    Return hot keys.";"HELP\n    Return this help.";"RESET\n    Reset hot keys."]))
+ | "HOTKEYS"::"RESET"::_, [_;_] -> Resp.Simple "OK"
+ | "HOTKEYS"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "BGSAVE"::_, [_] -> Resp.Simple "Background saving started"
  | "BGSAVE"::_, [_; opt] when String.uppercase_ascii opt = "SCHEDULE" -> Resp.Simple "Background saving scheduled"
  | "BGSAVE"::_, _ -> Resp.Error "ERR syntax error"
@@ -5632,6 +5641,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
          Resp.Bulk (Some "entries-read");
          (match entries_read with Some er -> Resp.Int er | None -> Resp.Bulk None);
          Resp.Bulk (Some "lag"); lag])) gs))
+ | "XINFO"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["XINFO <subcommand> [<arg> ...]. Subcommands are:";"CONSUMERS <key> <groupname>\n    Return the list of consumers for a consumer group.";"GROUPS <key>\n    Return the list of consumer groups for a stream.";"HELP\n    Return this help.";"STREAM <key> [FULL [COUNT <count>]]\n    Return information about a stream."]))
+ | "XINFO"::"HELP"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments for 'help'. Try XINFO HELP."
  | "XINFO"::_, _ -> Resp.Array (Some [])
  | "XGROUP"::"CREATE"::_, _::_::k::g::id::rest ->
    (* XGROUP CREATE key group id|$ [MKSTREAM] [ENTRIESREAD entries_read] *)
