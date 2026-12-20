@@ -30095,6 +30095,190 @@ L_E:
        code = 0
        && out = "fails=0 e1=42 edom=33 enan=42\n"
      with _ -> false);
+  (* asin (inventory95): tenth libm-family name under
+     muse 73487 (22 names, one per segment; the other 12
+     stay unimplemented).  emit_c already resolved the
+     libc-direct name against libm but the interpreter
+     rejected it as an unknown extern, and math_present
+     only matched sa_math_* names plus exp/log/sin/
+     floor/log2/hypot/sqrt/frexp/acos, so an asin-only
+     program's generated C carried no <math.h>
+     (implicit declaration, measured under
+     -Werror=implicit-function-declaration); emit_c
+     now counts asin as math-present.  sa_math_asin is
+     a different (mirror) name, unchanged.  Semantics
+     measured on the host glibc with a C probe before
+     implementing (errno preset 42, math_errhandling=3,
+     EDOM=33): asin(1)=pi/2, asin(-1)=-pi/2,
+     asin(+-0)=+-0 (sign pinned via 1/r), asin(0.5)=pi/6,
+     asin(-0.5)=-pi/6 and the other exact points below,
+     errno untouched; |x|>1 (1+2^-52, -1-2^-52, 2, -2,
+     +-1e308) and +-inf are nan relation with EDOM 33;
+     asin(nan)=nan relation, errno untouched, payload
+     not pinned.  OCaml asin bit-matched glibc asin on
+     every probed finite point (same host libm).  fenv
+     flags are not modelled, registered. *)
+  let asin_src = {|@extern asin(x: f64) -> f64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e1=%d edom=%d enan=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r = call @asin(1.0)
+    ok = fcmp_eq r, 1.5707963267948966
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(-1.0)
+    ok = fcmp_eq r, -1.5707963267948966
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(0.5)
+    ok = fcmp_eq r, 0.52359877559829893
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(-0.5)
+    ok = fcmp_eq r, -0.52359877559829893
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(0.1)
+    ok = fcmp_eq r, 0.1001674211615598
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(-0.1)
+    ok = fcmp_eq r, -0.1001674211615598
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(0.9)
+    ok = fcmp_eq r, 1.1197695149986342
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(-0.9)
+    ok = fcmp_eq r, -1.1197695149986342
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(0.99)
+    ok = fcmp_eq r, 1.4292568534704693
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(-0.99)
+    ok = fcmp_eq r, -1.4292568534704693
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(0.9999999999999999)
+    ok = fcmp_eq r, 1.5707963118937354
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(-0.9999999999999999)
+    ok = fcmp_eq r, -1.5707963118937354
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(0.7071067811865476)
+    ok = fcmp_eq r, 0.78539816339744839
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(1.0e-10)
+    ok = fcmp_eq r, 1.0e-10
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(-1.0e-10)
+    ok = fcmp_eq r, -1.0e-10
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(4.9406564584124654e-324)
+    ok = fcmp_eq r, 4.9406564584124654e-324
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(-4.9406564584124654e-324)
+    ok = fcmp_eq r, -4.9406564584124654e-324
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(2.2250738585072014e-308)
+    ok = fcmp_eq r, 2.2250738585072014e-308
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(0.25)
+    ok = fcmp_eq r, 0.25268025514207865
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(0.75)
+    ok = fcmp_eq r, 0.848062078981481
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(-0.75)
+    ok = fcmp_eq r, -0.848062078981481
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(0.0)
+    s = fdiv 1.0, r
+    ok = fcmp_gt s, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @asin(-0.0)
+    s = fdiv 1.0, r
+    ok = fcmp_lt s, 0.0
+    bad = sub 1, ok
+    fails = add fails, bad
+    !s
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r = call @asin(1.0000000000000002)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    r = call @asin(-1.0000000000000002)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    r = call @asin(2.0)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    r = call @asin(-2.0)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    r = call @asin(1.0e308)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    r = call @asin(-1.0e308)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    p = 1.0e999 as f64
+    r = call @asin(p)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    m = -inf as f64
+    r = call @asin(m)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    edom = load ep+0 as i32
+    store ep+0, 42 as i32
+    n = -nan as f64
+    r = call @asin(n)
+    ok = fcmp_eq r, r
+    fails = add fails, ok
+    enan = load ep+0 as i32
+    q = call @printf(&F, fails, e1, edom, enan)
+    !q
+    !enan
+    !edom
+    !e1
+    !bad
+    !ok
+    !r
+    !n
+    !m
+    !p
+    !fails
+    !ep
+    return 0|} in
+  run_case "asin" (prelude ^ asin_src) 0
+    "fails=0 e1=42 edom=33 enan=42\n";
+  check "interp asin"
+    (try
+       let (code, out) = run_str asin_src in
+       code = 0
+       && out = "fails=0 e1=42 edom=33 enan=42\n"
+     with _ -> false);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

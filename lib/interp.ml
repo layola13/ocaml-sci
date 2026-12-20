@@ -23736,6 +23736,48 @@ and call_builtin it name args =
       let y = acos x in
       if x > 1.0 || x < -1.0 then errno_set it 33;
       VFloat y
+  | "asin" ->
+      (* asin (inventory95): tenth libm-family name under
+         muse 73487 (22 names, one per segment; the other
+         12 stay unimplemented here).  emit_c already
+         resolved the libc-direct name against libm
+         (libc_externs) but the interpreter rejected it as
+         an unknown extern, and math_present only matched
+         sa_math_* names plus exp/log/sin/floor/log2/
+         hypot/sqrt/frexp/acos (inventory86-94), so an
+         asin-only program's generated C carried no
+         <math.h> (implicit declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts asin as math-present.  sa_math_asin
+         is a different (mirror) name and is unchanged.
+         Semantics measured on the host glibc with a C
+         probe before implementing (errno preset 42,
+         math_errhandling=3, EDOM=33): asin(1)=pi/2,
+         asin(-1)=-pi/2, asin(+-0)=+-0 (sign preserved),
+         asin(0.5)=pi/6, asin(-0.5)=-pi/6, asin(0.1),
+         asin(-0.1), asin(0.9), asin(-0.9), asin(0.99),
+         asin(-0.99), asin(1-2^-53), asin(-1+2^-53),
+         asin(0.7071067811865476), asin(+-1e-10),
+         asin(+-minimum subnormal)=+-minimum subnormal,
+         asin(minimum normal)=minimum normal, asin(0.25),
+         asin(0.75), asin(-0.75), all errno untouched;
+         |x|>1 (1+2^-52, -1-2^-52, 2, -2, +-1e308) and
+         asin(+-inf) are nan with errno EDOM 33;
+         asin(nan)=nan with errno untouched.  OCaml asin
+         bit-matched glibc asin on every probed finite
+         point (the points above; same host libm); NaN
+         payloads are not pinned (the OCaml nan constant
+         itself differs in payload from C NAN, and the
+         domain-error nan sign is not pinned).  The arm
+         therefore forwards to asin and models errno
+         exactly where glibc sets it: x > 1 or x < -1
+         (including +-inf; nan compares false) sets EDOM.
+         fenv flags (FE_INVALID for domain errors,
+         FE_INEXACT) are not modelled, registered. *)
+      let x = to_float (need 0) in
+      let y = asin x in
+      if x > 1.0 || x < -1.0 then errno_set it 33;
+      VFloat y
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->
