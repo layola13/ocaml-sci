@@ -5140,6 +5140,79 @@ interop 为与本单元无关的 ssh 互通抖动，
 上一轮全量该项通过）。下一步：pg/mysql 真服务器
 差分。
 
+
+单元140 BEFORE INSERT NEW rowid -1 收口
+（interp+ASM 同语义，口径先经 python3
+sqlite3 3.45.1 实测；文件格式为自有格式，
+不与 SQLite 互读）：收口单元139 明记的
+偏离——rowid 别名自动赋值（省略列、
+显式 NULL、表达式/参数求值为 NULL、
+DEFAULT VALUES、列清单省略）时 BEFORE
+INSERT 的 NEW 别名格为 -1 而非赋值后
+预览值，WHEN 条件同按 -1 判断
+（new.a=-1 命中、new.a is null 不命中、
+new.a>0 只命中显式正值），生成列在
+BEFORE NEW 中按 -1 重算（g=a+10 时
+BI 见 -1/9、落表 1/11）；显式值（含
+显式 -1/0）照原值，AFTER INSERT、
+RETURNING 与 UPSERT excluded 仍为赋值
+后值，OR IGNORE 被跳过候选仍 firing
+BI 且为 -1，UPSERT DO UPDATE 的
+BU/AU 为旧行实际 id，BEFORE 体插入
+a=100 后外层候选落 101/102 而其 BI
+仍 -1，表含 int64 max 且 BEFORE 体
+删掉该行时 BI 仍 -1、随后落 1。
+修复点：interp 只变换传给 BEFORE
+firing 的事件副本（记录事件保持赋值
+后行以免批差分帧过滤错位），自动
+判定按候选列清单/DEFAULT/解析值
+NULL（含 NaN）且仅当确有 BEFORE
+INSERT 触发器时变换并重算生成列；
+ASM 在记录条目 +808 存 auto 标志
+（c84/c85 赋值分支、plain 预览前与
+无记录兜底按 raw 格判定，record 清
+零），firing 时仅 timing/event 为
+BEFORE INSERT、标志置位且确有该类
+触发器时把 NEW 行拷入按触发深度分
+开的缓冲、别名格设 -1 并重算生成列
+（嵌套体插入不污染外层后续触发器
+的 NEW），生成重算错误整句失败。
+既有期望随真语义更新：ins139 三处
+BI 日志由赋值后值改 -1（多行 VALUES
+b=1,2→-1,-1；体插入 100 后候选
+b=1,102→-1,-1；default values 与
+省略列 b=1,2,3→-1,-1,-1），AI 与
+RETURNING 不变。新增 birid140 双侧
+同语料 200 项检查（省略/NULL/参数
+NULL/default values、显式 -1/0 对照、
+WHEN -1/>0/is null、生成列按 -1
+重算、多行 VALUES 与 INSERT..SELECT、
+RETURNING、prepare/bind null、OR
+IGNORE/REPLACE/UPSERT excluded 赋值
+后值、体插入 100 落 101、int64 max
+体删行落 1）与跨后端相位 10 项
+（write/read/read2 各 17 项检查，
+main+aux attach，双向写读，magics
+SCDB110U、94256 不变）。剩余偏离：
+RETURNING 与 UPSERT SET 标量子查询
+不支持回 1；recursive_triggers
+pragma 不支持、体递归深度界 8；
+UPDATE OF、RAISE、UPDATE OR 形与
+OR FAIL/OR ROLLBACK 回 1 不支持；
+记录事件每语句至多 64 条；无 rowid
+别名表 new.rowid 仍触发报错（SQLite
+给 -1，未扩张到伪列）；FK 常开、
+失败回 1 非 19 等既有偏离不变；
+pg/mysql 真服务器差分未做。全量
+test_sci 1146 passed / 1 failed（基线
+1134/1；新增 birid140 双侧 2 项与跨
+后端相位 10 项，ins139 期望更新后
+双侧通过；唯一失败 tls server asm
+1302 mtls openssl 为已知 tls mtls
+flaky，基线 ssh openssh 互通抖动
+本轮通过）。下一步：pg/mysql 真
+服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

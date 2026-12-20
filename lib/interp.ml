@@ -16982,11 +16982,89 @@ and sq_execute db binds stmt =
          if (before_evs <> [] || after_evs <> [])
             && !sq_trig_depth >= 8
          then raise (Sq_error 1);
+         (* unit 140: BEFORE INSERT sees NEW with the
+            rowid-alias cell -1 when the candidate
+            auto-assigns (omitted / DEFAULT / NULL /
+            NaN), generated cells recomputed from -1,
+            as SQLite measured; the recorded event
+            keeps the assigned row for the batch
+            filter, AFTER / RETURNING / excluded keep
+            the assigned value, and an explicit cell
+            (even -1 itself) is untouched *)
+         let before_fire_evs =
+           let has_bi =
+             List.exists
+               (fun tr ->
+                  sq_upper tr.sq_tr_table
+                  = sq_upper tname
+                  && tr.sq_tr_timing = 0
+                  && tr.sq_tr_event = 0)
+               db.sq_triggers
+           in
+           if not has_bi then before_evs
+           else
+             match stmt, sq_table_of db tname with
+             | Sq_insert (_, _, cols, [ vals ], _, _,
+                          dv),
+               Some t ->
+                 (match t.sq_rowid with
+                  | None -> before_evs
+                  | Some i ->
+                      let idxs =
+                        match cols with
+                        | None ->
+                            List.filter_map
+                              (fun (j, g) ->
+                                 if g = None then Some j
+                                 else None)
+                              (List.mapi
+                                 (fun j g -> (j, g))
+                                 t.sq_gen)
+                        | Some cs ->
+                            List.filter_map
+                              (sq_col_index t) cs
+                      in
+                      let auto =
+                        dv
+                        || (List.length idxs
+                            = List.length vals
+                            && (match
+                              List.find_opt
+                                (fun (j, _) -> j = i)
+                                (List.combine idxs vals)
+                            with
+                            | None -> true
+                            | Some (_, Sq_default) ->
+                                true
+                            | Some (_, v) ->
+                                sq_cell_is_null
+                                  (sq_resolve binds v)))
+                      in
+                      if not auto then before_evs
+                      else
+                        List.map
+                          (fun (event, old_row, new_row) ->
+                             if event <> 0 then
+                               (event, old_row, new_row)
+                             else
+                               match new_row with
+                               | None ->
+                                   (event, old_row, None)
+                               | Some row ->
+                                   (event, old_row,
+                                    Some
+                                      (sq_gen_row t
+                                         (sq_row_set row i
+                                            (Sq_int
+                                               (-1L))))))
+                          before_evs)
+             | _ -> before_evs
+         in
          if before_evs <> [] && has_timing 0 then begin
            restore ();
            record_batch 0 before_evs;
            incr sq_trig_depth;
-           (try sq_trig_fire db tname 0 before_evs
+           (try sq_trig_fire db tname 0 before_fire_evs
             with e ->
               decr sq_trig_depth;
               raise e);
