@@ -3286,4 +3286,4 @@ check "debug-sdslen" ((ignore(Store.exec ["SET";"sds1";"hello"]);match Store.exe
   Sys.remove (Filename.concat dir "test.aof"); Unix.rmdir dir;
   ok1 && ok2);
 check "debug-help-loadaof" ((match Store.exec ["DEBUG";"HELP"] with Resp.Array (Some l)->List.length l=17 && List.exists (function Resp.Bulk (Some t)->String.length t>=7 && String.sub t 0 7="LOADAOF"|_->false) l|_->false));
-print_endline "redis tests OK"
+check "debug-segfault" ((match Store.exec ["DEBUG";"SEGFAULT"] with Resp.Error _->true|_->false));print_endline "redis tests OK"
