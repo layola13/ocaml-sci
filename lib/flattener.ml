@@ -64,6 +64,21 @@ let imp_tab =
       | '@' | ' ' | '\012' | '\n' | '\r' | '\t' -> true
       | _ -> false)
 
+(* unit 165: first-byte gate tables for the materialize and
+   collect_defs walks (was is_ws_c match / fnw_scan indent scan
+   per line; sets verbatim: '@'/'/' or ws, '#' or ws) *)
+let tm_tab =
+  Array.init 256 (fun i ->
+      match Char.chr i with
+      | '@' | '/' | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+      | _ -> false)
+
+let def_tab =
+  Array.init 256 (fun i ->
+      match Char.chr i with
+      | '#' | ' ' | '\012' | '\n' | '\r' | '\t' -> true
+      | _ -> false)
+
 let rec tt_lo src b a =
   if a < b
      && Array.unsafe_get ws_tab
@@ -1456,16 +1471,24 @@ let register_def ctx ln t =
       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
         ~msg:"#def requires NAME = expression" ()
 
+(* unit 165: first-byte gate -- a line whose first byte is
+   neither '#' nor ws has first_non_ws <> '#', exactly *)
+let maybe_def ln =
+  ln.len > 0
+  && Array.unsafe_get def_tab
+       (Char.code (String.unsafe_get ln.src ln.off))
+  && first_non_ws ln = '#'
+
 let collect_defs ctx lines =
   (* unit 101: no '#'-led line -> no #def; identity fast path *)
-  if not (List.exists (fun ln -> first_non_ws ln = '#') lines) then
+  if not (List.exists maybe_def lines) then
     lines
   else begin
     (* unit 112: tail-recursive walk *)
     let rec walk out = function
       | [] -> List.rev out
       | ln :: rest ->
-          if first_non_ws ln = '#' then begin
+          if maybe_def ln then begin
             let t = trim_text ln in
             if starts_word t "#def" then begin
               register_def ctx ln t;
@@ -2625,11 +2648,23 @@ let parse_header ctx ln ~entry =
    ident test is is_ident over [a, b-1) *)
 let is_label_line t =
   let n = String.length t in
-  let a = tt_lo t n 0 in
-  let b = tt_hi t a n in
-  b - a >= 2 && t.[b - 1] = ':'
-  && Array.unsafe_get fb_class (Char.code t.[a]) = 1
-  && ca_ident_rest t (b - 1) (a + 1)
+  (* unit 165: last-byte gate -- a last byte that is neither
+     ':' nor ws is the trimmed end itself and not ':', so the
+     tt_lo/tt_hi scans cannot change the outcome *)
+  if n = 0 then false
+  else begin
+    let cl = String.unsafe_get t (n - 1) in
+    if cl <> ':'
+       && not (Array.unsafe_get ws_tab (Char.code cl))
+    then false
+    else begin
+      let a = tt_lo t n 0 in
+      let b = tt_hi t a n in
+      b - a >= 2 && t.[b - 1] = ':'
+      && Array.unsafe_get fb_class (Char.code t.[a]) = 1
+      && ca_ident_rest t (b - 1) (a + 1)
+    end
+  end
 
 let parse_store_like ctx rhs ~kind ~file ~lineno =
   (* rhs after "store": BASE+OFF, VALUE [as TY] ; atomic_store handled by caller *)
@@ -3110,13 +3145,15 @@ let classify_direct ctx ln t =
       | 6, 'v' -> if fw_eq_span t fw_start fw_len "va_end" then 17 else 0
       | _ -> 0
   in
-  if Util.starts_with t "!" then begin
+  (* unit 165: prefix byte checks (was cross-module
+     Util.starts_with per direct line; [t] may be empty) *)
+  if n_t > 0 && t.[0] = '!' then begin
     let reg = trim_span_sub t 1 (String.length t) in
     if not (is_ident_fast reg) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"release requires a register: !reg" ();
     append_inst ctx ln (Release reg)
   end
-  else if Util.starts_with t "^" then begin
+  else if n_t > 0 && t.[0] = '^' then begin
     let reg = trim_span_sub t 1 (String.length t) in
     if not (is_ident_fast reg) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"move requires a register: ^reg" ();
@@ -3200,7 +3237,7 @@ let classify_direct ctx ln t =
          append_inst ctx ln
            (Call_indirect { dst = None; fn = other; args; carried_sig = carried }))
   end
-  else if Util.starts_with t "?" then begin
+  else if n_t > 0 && t.[0] = '?' then begin
     let src = trim_span_sub t 1 (String.length t) in
     if not (is_ident_fast src) then
       trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"bare ? requires a register" ();
@@ -3218,8 +3255,17 @@ let classify_direct ctx ln t =
     end
   end
   else if kind = 9 ||
-          Util.starts_with t "panic(" || Util.starts_with t "panic_msg(" then begin
-    let is_msg = Util.starts_with t "panic_msg" in
+          (n_t >= 6 && t.[0] = 'p' && t.[1] = 'a' && t.[2] = 'n'
+           && t.[3] = 'i' && t.[4] = 'c' && t.[5] = '(')
+          || (n_t >= 10 && t.[0] = 'p' && t.[1] = 'a' && t.[2] = 'n'
+              && t.[3] = 'i' && t.[4] = 'c' && t.[5] = '_'
+              && t.[6] = 'm' && t.[7] = 's' && t.[8] = 'g'
+              && t.[9] = '(') then begin
+    let is_msg =
+      n_t >= 9 && t.[0] = 'p' && t.[1] = 'a' && t.[2] = 'n'
+      && t.[3] = 'i' && t.[4] = 'c' && t.[5] = '_'
+      && t.[6] = 'm' && t.[7] = 's' && t.[8] = 'g'
+    in
     let rest = trim_span_sub t (if is_msg then 9 else 5) (String.length t) in
     let inner =
       if Util.starts_with rest "(" && Util.ends_with rest ")" then
@@ -4016,8 +4062,11 @@ let target_marker_of ln =
   (* first-byte gate: a non-ws first byte that is not '@'/'/'
      cannot become a marker after trim *)
   if ln.len > 0 then begin
-    let c0 = text.[ln.off] in
-    if not (is_ws_c c0) && c0 <> '@' && c0 <> '/' then None
+    (* unit 165: tm_tab (same set as the is_ws_c match) *)
+    if not
+         (Array.unsafe_get tm_tab
+            (Char.code (String.unsafe_get text ln.off)))
+    then None
     else
   let i = tt_lo text n ln.off in
   if i >= n || (text.[i] <> '@' && text.[i] <> '/') then None
@@ -4582,7 +4631,11 @@ let rec emit_lines ctx ~depth lines =
                 emit_lines ctx ~depth:(depth + 1) new_lines;
                 incr i) end);
     end
-    else if t = "[ELSE]" || t = "[END_IF]" || t = "[END_REP]" || t = "[END_MACRO]" then
+    (* unit 165: '[' gate (was four string compares per
+       ordinary line; all four literals start with '[') *)
+    else if c0 = '['
+            && (t = "[ELSE]" || t = "[END_IF]" || t = "[END_REP]"
+                || t = "[END_MACRO]") then
       trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
         ~msg:(Printf.sprintf "unmatched '%s'" t) ()
     else begin
