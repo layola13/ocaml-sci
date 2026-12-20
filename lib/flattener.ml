@@ -1479,27 +1479,40 @@ let maybe_def ln =
        (Char.code (String.unsafe_get ln.src ln.off))
   && first_non_ws ln = '#'
 
-let collect_defs ctx lines =
-  (* unit 101: no '#'-led line -> no #def; identity fast path *)
-  if not (List.exists maybe_def lines) then
-    lines
-  else begin
-    (* unit 112: tail-recursive walk *)
-    let rec walk out = function
-      | [] -> List.rev out
-      | ln :: rest ->
-          if maybe_def ln then begin
-            let t = trim_text ln in
-            if starts_word t "#def" then begin
-              register_def ctx ln t;
-              walk out rest
-            end
-            else walk (ln :: out) rest
-          end
-          else walk (ln :: out) rest
-    in
-    walk [] lines
-  end
+(* unit 167: segment-sharing walk (was a maybe_def pre-scan
+   over every line, then cons+rev copying the whole list
+   whenever any '#'-led line existed).  Kept runs are
+   (cell, len) segments assembled by cm_assemble (unit 151
+   shape); with no #def the single run is the input list
+   itself, shared.  Registration order/traps identical:
+   maybe_def + starts_word "#def" per '#'-led line, in
+   list order. *)
+let rec cd_walk ctx segs_rev run_cell run_len = function
+  | [] ->
+      if run_len > 0 then cm_assemble segs_rev run_cell
+      else cm_assemble segs_rev []
+  | ln :: rest as cell ->
+      if maybe_def ln then begin
+        let t = trim_text ln in
+        if starts_word t "#def" then begin
+          register_def ctx ln t;
+          let segs_rev =
+            if run_len > 0 then (run_cell, run_len) :: segs_rev
+            else segs_rev
+          in
+          cd_walk ctx segs_rev rest 0 rest
+        end
+        else
+          cd_walk ctx segs_rev
+            (if run_len = 0 then cell else run_cell)
+            (run_len + 1) rest
+      end
+      else
+        cd_walk ctx segs_rev
+          (if run_len = 0 then cell else run_cell)
+          (run_len + 1) rest
+
+let collect_defs ctx lines = cd_walk ctx [] lines 0 lines
 
 (* unit 95: lazy buffer -- most lines fold nothing and now return
    [text] itself with no allocation.  Scan semantics unchanged,
@@ -1558,13 +1571,14 @@ let rec fd_qrun_end text n j =
   else j
 
 let rec fd_dot_end text start j =
-  if j > start && text.[j - 1] = '.' then fd_dot_end text start (j - 1)
+  if j > start && String.unsafe_get text (j - 1) = '.'
+  then fd_dot_end text start (j - 1)
   else j
 
 let rec fd_scan ctx text n i in_q esc buf =
   if i >= n then buf
   else
-    let c = text.[i] in
+    let c = String.unsafe_get text i in
     if esc then begin
       (match buf with Some b -> Buffer.add_char b c | None -> ());
       fd_scan ctx text n (i + 1) in_q false buf
@@ -1585,7 +1599,7 @@ let rec fd_scan ctx text n i in_q esc buf =
          emit span+separator exactly as the miss path did *)
       let buf =
         match
-          if ctx.def_first.(Char.code text.[start]) then
+          if ctx.def_first.(Char.code (String.unsafe_get text start)) then
             Hashtbl.find_opt ctx.defs
               (String.sub text start (endpos - start))
           else None
@@ -1605,7 +1619,8 @@ let rec fd_scan ctx text n i in_q esc buf =
       in
       (match buf with
        | Some b ->
-           Buffer.add_char b (if endpos < n then text.[endpos] else ' ')
+           Buffer.add_char b
+             (if endpos < n then String.unsafe_get text endpos else ' ')
        | None -> ());
       fd_scan ctx text n (endpos + 1) in_q false buf
     end
