@@ -23503,6 +23503,52 @@ and call_builtin it name args =
          non-integral inputs is not modelled,
          registered. *)
       VFloat (Float.floor (to_float (need 0)))
+  | "log2" ->
+      (* log2 (inventory90): fifth libm-family name under
+         muse 73487 (22 names, one per segment; the other
+         17 stay unimplemented here).  emit_c already
+         resolved the libc-direct name against libm
+         (libc_externs) but the interpreter rejected it as
+         an unknown extern, and math_present only matched
+         sa_math_* names plus exp/log/sin/floor
+         (inventory86-89), so a log2-only program's
+         generated C carried no <math.h> (implicit
+         declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts log2 as math-present.  sa_math_log2
+         is a different (mirror) name, defined as
+         log(x)/log(2), and is unchanged.  Semantics
+         measured on the host glibc with a C probe before
+         implementing (errno preset 42,
+         math_errhandling=3, EDOM=33, ERANGE=34):
+         log2(1)=+0, log2(2)=1, log2(0.5)=-1, powers of
+         two exact (8, 1024, 2^-10, 2^53), log2(3),
+         log2(10)=-log2(0.1), log2(e), log2(+inf)=+inf,
+         log2(nan)=nan (sign/payload preserved on the C
+         end), subnormal and other positive inputs finite
+         (minimum subnormal -1074, minimum normal -1022,
+         maximum finite 1024), all errno untouched;
+         log2(0)=log2(-0)=-inf with errno ERANGE 34;
+         log2 of a negative input (log2(-1), log2(-inf))
+         is nan with errno EDOM 33.  OCaml Float.log2
+         bit-matched glibc log2 on every probed non-nan
+         point (1, 2, 0.5, 4, 8, 1024, 2^-10, 3, 10, e,
+         +-0, -1, -inf, +inf, minimum subnormal, 1e-320,
+         minimum normal, maximum finite, 1+2^-52,
+         1-2^-53, 0.1, 123456789, 2^53, 3*2^-1074; same
+         host libm); NaN payloads are not pinned (the
+         OCaml nan constant itself differs in payload
+         from C NAN).  The arm therefore forwards to
+         Float.log2 and models errno exactly where glibc
+         sets it: x = 0 (either sign) sets ERANGE, x < 0
+         (including -inf; nan compares false) sets EDOM.
+         fenv flags (FE_DIVBYZERO/FE_INVALID/FE_INEXACT)
+         are not modelled, registered. *)
+      let x = to_float (need 0) in
+      let y = Float.log2 x in
+      if x = 0.0 then errno_set it 34
+      else if x < 0.0 then errno_set it 33;
+      VFloat y
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->

@@ -3071,12 +3071,14 @@ let emit_c (m : module_) : string =
          (* libm-direct names implemented segment by segment
             (muse 73487): exp first (inventory86), log
             second (inventory87), sin third (inventory88),
-            floor fourth (inventory89); without this an
-            exp-, log-, sin- or floor-only program's
-            generated C had no <math.h> and the name was
-            implicitly declared *)
+            floor fourth (inventory89), log2 fifth
+            (inventory90); without this an exp-, log-,
+            sin-, floor- or log2-only program's generated
+            C had no <math.h> and the name was implicitly
+            declared *)
          || s.fname = "exp" || s.fname = "log"
-         || s.fname = "sin" || s.fname = "floor")
+         || s.fname = "sin" || s.fname = "floor"
+         || s.fname = "log2")
       externs
   in
   if math_present then begin
