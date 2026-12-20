@@ -4612,6 +4612,83 @@ alter/改名/生成列、文件重开与 attach）。
 866，新增 trigcoll130 双侧两项）。
 下一步：pg/mysql 真服务器差分。
 
+单元131 多表持久化重开 insert 回 1 定层
+（interp+ASM 同语义，口径先经 python3
+sqlite3 3.45.1 实测）：单元124 发现的形状
+为四表文件库（t/p/ch/log + 视图）重开后
+insert into t 回 1。最小复现定层：该形状
+触发器 body 写 new.x，而 t 只有 id/v 两列
+（x 是 log 的列，ro124 语料误写；ro125/
+126 同形均写 new.id）。SQLite 同口径：
+CREATE TRIGGER 引用不存在的 NEW 列创建
+成功、insert 时报错且 t/log 状态不变，
+DROP TRIGGER 后 insert 正常；本引擎双侧
+与此逐项一致，非持久化/重开缺陷——同形
+触发器改 new.id 后四表逐表重开 insert、
+触发落 log、FK/视图/索引均正常。修复：
+ro124 语料触发器改 new.id（只读段期望
+不变，触发器仍不触发）；新增 reopen131
+双侧同语料 115 项检查（ro124 四表形重开
+逐表 insert 与触发/FK/视图读回、mode=ro
+重开 insert 回 8 后可写重开 insert 成功、
+无效 NEW 列触发器形创建成功/insert 回 1/
+状态不变/删触发器后 insert 成功、生成列
++collate+user_version 四表重开 insert、
+attach 附加库 insert 后主库重开读回）。
+全量 test_sci 870 passed/0 failed（基线
+868，新增 reopen131 双侧两项）。下一步：
+pg/mysql 真服务器差分。
+
+单元132 105U+GENERATED 同存跨后端互读
+（interp+ASM 同语义，口径先经 python3
+sqlite3 3.45.1 实测生成列+collate 语义；
+文件格式为自有格式，不与 SQLite 互读）：
+收口「105U+GENERATED 同存跨后端」未验证项。
+格式选择双侧同序：扩展三值任一非零写
+SCDB110U（24B 扩展，载荷 94232/带生成列
+102424），否则有非 BINARY collate 状态写
+SCDB105U（载荷随生成列 94208/102400），
+否则有生成列 SCDB104U，否则 SCIDB98U；
+序位与生成登记区、扩展区可同乘。新增
+gencoll132 双侧同语料 120 项检查（同表
+VIRTUAL/STORED 生成列与 NOCASE/RTRIM
+同存、生成列自身 collate+UNIQUE、异表
+同存、显式索引 COLLATE、FK collate PK
+隐式引用、table_info/table_xinfo、重开
+后插入/更新重算/ALTER ADD/DROP 生成列）
+与跨后端相位：110U 生成+collate 双向
+互读并回读（ping-pong）、三值清零降级
+真 105U 生成长（102424B 文件）双向读回
+且重写保持 105U、仅 user_version 非零
+再升级 110U、补丁构造 109U 生成+collate
+（102440B）双侧打开 schema_version 读 0
+后 DDL 升级 110U 并由对侧读回、删表阶梯
+105U→104U→105U→105U 小→98U（每步 DDL
+后清零 schema_version 使魔数显形、交替
+写/读两侧）、旧格式迁移（98U/97A 平表
+加生成+collate、104U 加 collate、105U
+小加生成列，均落 105U 生成长并对侧读回；
+97I interp 迁移为 110U 生成+collate 后
+ASM 读回）、损坏形 11 种（105U 改标
+104U/98U/110U、collate 2bit 值 3、生成
+kind 9、载荷翻转、截断半/尾、110U 扩展
+全零/越 int32/改标 105U）双侧回 26 且
+文件逐字节不动。修复真分叉（ASM 独有，
+interp 原本正确）：唯一集记录 kind 低字节
+为 PK 标记、collate 位在其上（单元105），
+ASM 三处按全字判读——生成列 load 校验把
+collate UNIQUE 集误判 PK 集，含「生成列+
+非 BINARY collate+UNIQUE」的文件 ASM
+打开回 26（interp 正常打开）；table_info/
+table_xinfo 把 collate UNIQUE 列误报
+pk=1；FK 隐式父 PK 解析按全字比 1/2，
+collate PK 被漏判。均改判低字节。偏离
+无新增（生成列/collate/扩展既有偏离
+不变）。全量 test_sci 979 passed/0 failed
+（基线 870，新增 gencoll132 双侧两项与
+跨后端相位 107 项）。下一步：pg/mysql
+真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
