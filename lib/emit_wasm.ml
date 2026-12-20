@@ -2953,6 +2953,14 @@ let rec cud_walk st = function
        | _ -> ());
       cud_walk st rest
 
+let rec cud_params st = function
+  | [] -> ()
+  | p :: rest ->
+      let i = id_of st.cud_it p.pname in
+      cud_add_id st p.pname i;
+      st.cud_defined.(i) <- true;
+      cud_params st rest
+
 let collect_uses_defined it (sig_ : func_sig) (insts : instruction list) =
   let n = intern_size it in
   let st =
@@ -2961,12 +2969,7 @@ let collect_uses_defined it (sig_ : func_sig) (insts : instruction list) =
       cud_order_names = []; cud_order_ids = []; cud_release_ids = [];
       cud_flags = Array.make 4 false }
   in
-  List.iter
-    (fun p ->
-       let i = id_of it p.pname in
-       cud_add_id st p.pname i;
-       st.cud_defined.(i) <- true)
-    sig_.params;
+  cud_params st sig_.params;
   cud_walk st insts;
   (List.rev st.cud_order_names, List.rev st.cud_order_ids, st.cud_uses,
    st.cud_defined, st.cud_flags.(0), st.cud_flags.(1),
@@ -3041,10 +3044,14 @@ let rec ie_walk it = function
        | _ -> ());
       ie_walk it rest
 
+let rec ie_params it = function
+  | [] -> ()
+  | p :: rest -> ie_add it p.pname; ie_params it rest
+
 let intern_ensure it (sig_ : func_sig) insts =
   (* unit 114: same register positions as collect_regs, but
      intern directly (no order list / seen table allocation) *)
-  List.iter (fun p -> ie_add it p.pname) sig_.params;
+  ie_params it sig_.params;
   ie_walk it insts
 
 
@@ -3229,6 +3236,21 @@ let rec alias_pass escaped ids n_escaped acc = function
         (if escaped.(a) && escaped.(b) then acc else (a, b) :: acc)
         rest
 
+(* unit 177: owning fixpoint pass at top level (was Array.iter
+   closure + added ref per pass; candidate order and in-pass
+   visibility verbatim) *)
+let rec ow_fix_pass owning candidates k added =
+  if k >= Array.length candidates then added
+  else begin
+    let (i, deps) = candidates.(k) in
+    let added =
+      if not owning.(i) && owning_deps_all owning deps
+      then begin owning.(i) <- true; true end
+      else added
+    in
+    ow_fix_pass owning candidates (k + 1) added
+  end
+
 let owning_regs_of_raw it lay returns_owning (sig_ : func_sig) insts =
   let prof_t0 = Sys.time () in
   let n = intern_size it in
@@ -3261,14 +3283,8 @@ let owning_regs_of_raw it lay returns_owning (sig_ : func_sig) insts =
   let continue = ref true in
   while !continue && !pass < 16 do
     incr pass;
-    let added = ref false in
-    Array.iter
-      (fun (i, deps) ->
-         if not owning.(i)
-            && owning_deps_all owning deps
-         then begin owning.(i) <- true; added := true end)
-      candidates;
-    if not !added then continue := false
+    if not (ow_fix_pass owning candidates 0 false)
+    then continue := false
   done;
   profile_since 20 prof_t0;
   owning
@@ -3674,14 +3690,8 @@ let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
   let continue = ref true in
   while !continue && !pass < 16 do
     incr pass;
-    let added = ref false in
-    Array.iter
-      (fun (i, deps) ->
-         if not owning.(i)
-            && owning_deps_all owning deps
-         then begin owning.(i) <- true; added := true end)
-      candidates;
-    if not !added then continue := false
+    if not (ow_fix_pass owning candidates 0 false)
+    then continue := false
   done;
   profile_since 20 prof_t0;
   let prof_t0 = Sys.time () in
@@ -6221,6 +6231,87 @@ let rec local_index_fill local_index i = function
       local_index.(id) <- i;
       local_index_fill local_index (i + 1) rest
 
+(* unit 177: emit_function residual closures at top level
+   (devirt extra-reg walks, has_inline_release exists, locals
+   runs pipeline/emit, segment targets fill; orders verbatim,
+   devirt Hashtbl.iter order unchanged) *)
+type dv_state = {
+  dv_m : module_;
+  dv_lay : layout;
+  dv_regs : string list;
+  mutable dv_extra : string list;
+}
+
+let rec dv_add_regs st = function
+  | [] -> ()
+  | r :: rest ->
+      let rn = "__dvi_" ^ r in
+      if not (List.mem rn st.dv_regs)
+         && not (List.mem rn st.dv_extra)
+      then st.dv_extra <- rn :: st.dv_extra;
+      dv_add_regs st rest
+
+let rec dv_cands st = function
+  | [] -> ()
+  | (fname, _idx) :: rest ->
+      (match Hashtbl.find_opt st.dv_lay.sig_of fname with
+       | Some cs when leaf_straightline_ok st.dv_m cs ->
+           let (cs_start, cs_stop) = func_range st.dv_m cs in
+           let callee =
+             ro_insts_slice st.dv_m.insts cs_start cs_stop []
+           in
+           dv_add_regs st (collect_regs cs callee)
+       | _ -> ());
+      dv_cands st rest
+
+let dv_entry st _key cands = dv_cands st cands
+
+let rec id_map it = function
+  | [] -> []
+  | r :: rest -> id_of it r :: id_map it rest
+
+let rec release_inline_any reg_prim owning_regs fresh_regs
+    helper_none = function
+  | [] -> false
+  | i :: rest ->
+      (not (is_float (match reg_prim.(i) with
+                      | Some t -> t | None -> I64))
+       && owning_regs.(i)
+       (* unit 36: a fresh release emits its inline fast
+          path (aux blk local) even when the validated
+          fallback is the shared helper *)
+       && (helper_none || fresh_regs.(i)))
+      || release_inline_any reg_prim owning_regs fresh_regs
+           helper_none rest
+
+let rec runs_emit body = function
+  | [] -> ()
+  | (n, w) :: rest ->
+      uleb_int body n; byte body (wty_byte w);
+      runs_emit body rest
+
+let rec targets_fill segment_of_label segments targets k =
+  if k >= Array.length segments then ()
+  else begin
+    targets.(k) <- segment_targets segment_of_label segments.(k);
+    targets_fill segment_of_label segments targets (k + 1)
+  end
+
+let rec unit_seg_fill a k lo hi =
+  if lo >= hi then ()
+  else begin
+    a.(lo) <- k;
+    unit_seg_fill a k (lo + 1) hi
+  end
+
+let rec unit_segs_fill a units k =
+  if k >= Array.length units then ()
+  else begin
+    let (lo, hi, _) = units.(k) in
+    unit_seg_fill a k lo hi;
+    unit_segs_fill a units (k + 1)
+  end
+
 let emit_function it m lay type_index_of returns_owning alloc_helper
     release_helper fresh_helper (sig_ : func_sig) : Buffer.t =
   let prof_t0 = Sys.time () in
@@ -6283,31 +6374,13 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
     if not has_indirect
     then (regs, reg_ids)
     else begin
-      let extra = ref [] in
-      Hashtbl.iter
-        (fun _key cands ->
-           List.iter
-             (fun (fname, _idx) ->
-                match Hashtbl.find_opt lay.sig_of fname with
-                | Some cs when leaf_straightline_ok m cs ->
-                    let (cs_start, cs_stop) = func_range m cs in
-                    let callee =
-                      List.init (cs_stop - cs_start)
-                        (fun i -> m.insts.(cs_start + i))
-                    in
-                    List.iter
-                      (fun r ->
-                         let rn = "__dvi_" ^ r in
-                         if not (List.mem rn regs)
-                            && not (List.mem rn !extra)
-                         then extra := rn :: !extra)
-                      (collect_regs cs callee)
-                | _ -> ())
-             cands)
-        lay.devirt;
-      let extra = List.rev !extra in
+      let dv =
+        { dv_m = m; dv_lay = lay; dv_regs = regs; dv_extra = [] }
+      in
+      Hashtbl.iter (dv_entry dv) lay.devirt;
+      let extra = List.rev dv.dv_extra in
       intern_add_regs it extra;
-      (regs @ extra, reg_ids @ List.map (id_of it) extra)
+      (regs @ extra, reg_ids @ id_map it extra)
     end
   in
   let local_index = Array.make (intern_size it) (-1) in
@@ -6325,16 +6398,8 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
      collect_uses_defined scan; only has_inline_release (needs
      owning/fresh/reg_prim) is judged here, over release ids *)
   let has_inline_release =
-    List.exists
-      (fun i ->
-         not (is_float (match reg_prim.(i) with
-                        | Some t -> t | None -> I64))
-         && owning_regs.(i)
-         (* unit 36: a fresh release emits its inline fast
-            path (aux blk local) even when the validated
-            fallback is the shared helper *)
-         && (release_helper = None || fresh_regs.(i)))
-      release_ids
+    release_inline_any reg_prim owning_regs fresh_regs
+      (release_helper = None) release_ids
   in
   let n_params = List.length sig_.params in
   let status_base = List.length regs in
@@ -6375,19 +6440,14 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
      unit 20: adjacent same-type locals share one run entry;
      unit 162: extra runs from locals_walk, tail runs pushed
      onto the reversed accumulator in wty order *)
-  let runs =
-    extra_runs_rev
-    |> (fun r -> rle_push r status_count WI64)
-    |> (fun r -> rle_push r 1 WI32 (* pc *))
-    |> (fun r -> if need_tmp then rle_push r 1 WI64 else r)
-    |> (fun r -> if need_tmp32 then rle_push r 1 WI32 else r)
-    |> (fun r -> if need_aux then rle_push r 8 WI64 else r)
-    |> List.rev
-  in
+  let runs = rle_push extra_runs_rev status_count WI64 in
+  let runs = rle_push runs 1 WI32 (* pc *) in
+  let runs = if need_tmp then rle_push runs 1 WI64 else runs in
+  let runs = if need_tmp32 then rle_push runs 1 WI32 else runs in
+  let runs = if need_aux then rle_push runs 8 WI64 else runs in
+  let runs = List.rev runs in
   vec_len body (List.length runs);
-  List.iter
-    (fun (n, w) -> uleb_int body n; byte body (wty_byte w))
-    runs;
+  runs_emit body runs;
   (* unit 21: a single segment with no branches needs no dispatch
      loop at all; straight-line code, return exits, fallthrough
      reaches the epilogue *)
@@ -6403,11 +6463,8 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
      header whose single-entry extent structures cleanly (dry-run
      emission into scratch) becomes one structured region unit,
      everything else stays a single-segment dispatch unit *)
-  let targets =
-    Array.map
-      (fun seg -> segment_targets segment_of_label seg)
-      segments
-  in
+  let targets = Array.make n_segments [] in
+  targets_fill segment_of_label segments targets 0;
   (* unit 158: branch-target index shared by unit formation,
      the whole-function trial and unit emission *)
   let ti = target_info_of targets in
@@ -6489,10 +6546,7 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
          fill each range once (was Array.iteri over all units
          per segment) *)
       (let a = Array.make n_segments 0 in
-       Array.iteri
-         (fun k (lo, hi, _) ->
-            for s = lo to hi - 1 do a.(s) <- k done)
-         units;
+       unit_segs_fill a units 0;
        a);
     profile_since 4 prof_t0;
     ctx.nest := 0;
