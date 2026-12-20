@@ -4933,6 +4933,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "DEBUG"::"OBJECT"::_, [_;_;_] -> Resp.Simple "OK"
  | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some [Resp.Bulk (Some "DEBUG <subcommand>")])
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
+ | "MONITOR"::_, [_] -> Resp.Simple "OK"
+ | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
  | "BGSAVE"::_, [_] -> Resp.Simple "Background saving started"
  | "BGSAVE"::_, [_; opt] when String.uppercase_ascii opt = "SCHEDULE" -> Resp.Simple "Background saving scheduled"
  | "BGSAVE"::_, _ -> Resp.Error "ERR syntax error"
