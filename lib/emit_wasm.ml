@@ -3135,11 +3135,15 @@ type ow_state = {
   ow_ok : bool array;
   ow_deps : int list array;
   ow_cro : (string, bool) Hashtbl.t;
+  mutable ow_seen_ids : int list; (* unit 172 *)
 }
 
 let ow_classify st dst body =
   let i = id_of st.ow_it dst in
-  st.ow_seen.(i) <- true;
+  if not st.ow_seen.(i) then begin
+    st.ow_seen.(i) <- true;
+    st.ow_seen_ids <- i :: st.ow_seen_ids
+  end;
   match body with
   | Assign { src = Reg d; _ } ->
       st.ow_deps.(i) <- id_of st.ow_it d :: st.ow_deps.(i)
@@ -3201,19 +3205,22 @@ let owning_regs_of_raw it lay returns_owning (sig_ : func_sig) insts =
   (* unit 153: def_owning inlined into classify (dep patterns
      first, then the only owning-producing shapes; every other
      body is not owning) *)
-  ow_walk
+  let ow_st =
     { ow_it = it; ow_lay = lay; ow_returns = returns_owning;
       ow_seen = def_seen; ow_ok = def_ok; ow_deps = def_deps;
-      ow_cro = Hashtbl.create 16 }
-    insts;
+      ow_cro = Hashtbl.create 16; ow_seen_ids = [] } in
+  ow_walk ow_st insts;
   profile_since 19 prof_t0;
   let prof_t0 = Sys.time () in
+  (* unit 172: candidates from the seen-id list sorted back to
+     intern order (was Array.iteri over the whole intern table
+     per function; candidate array identical) *)
   let candidates = ref [] in
-  Array.iteri
-    (fun i seen ->
-       if seen && def_ok.(i) && not params.(i) then
+  List.iter
+    (fun i ->
+       if def_ok.(i) && not params.(i) then
          candidates := (i, def_deps.(i)) :: !candidates)
-    def_seen;
+    (List.sort compare ow_st.ow_seen_ids);
   let candidates = Array.of_list (List.rev !candidates) in
   let pass = ref 0 in
   let continue = ref true in
@@ -3453,10 +3460,15 @@ type of_state = {
   of_fdefs : int array;
   of_releases : int array;
   mutable of_cur_dst : int;
+  mutable of_seen_ids : int list; (* unit 172 *)
+  mutable of_escaped_ids : int list; (* unit 172 *)
 }
 
 let of_classify st i body =
-  st.of_seen.(i) <- true;
+  if not st.of_seen.(i) then begin
+    st.of_seen.(i) <- true;
+    st.of_seen_ids <- i :: st.of_seen_ids
+  end;
   match body with
   | Assign { src = Reg d; _ } ->
       st.of_deps.(i) <- id_of st.of_it d :: st.of_deps.(i)
@@ -3480,7 +3492,8 @@ let of_classify st i body =
 let of_mark_id st i =
   if not st.of_escaped.(i) then begin
     st.of_escaped.(i) <- true;
-    st.of_n_escaped <- st.of_n_escaped + 1
+    st.of_n_escaped <- st.of_n_escaped + 1;
+    st.of_escaped_ids <- i :: st.of_escaped_ids
   end
 
 let of_mark_taint_value st = function
@@ -3597,18 +3610,22 @@ let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
       of_seen = def_seen; of_ok = def_ok; of_deps = def_deps;
       of_cro = Hashtbl.create 16; of_escaped = escaped;
       of_n_escaped = 0; of_tainted = tainted; of_aliases = [];
-      of_fdefs = fdefs; of_releases = releases; of_cur_dst = -1 } in
+      of_fdefs = fdefs; of_releases = releases; of_cur_dst = -1;
+      of_seen_ids = []; of_escaped_ids = [] } in
   of_walk st insts;
   n_escaped := st.of_n_escaped;
   aliases := st.of_aliases;
   profile_since 19 prof_t0;
   let prof_t0 = Sys.time () in
+  (* unit 172: seen-id list sorted to intern order (was
+     Array.iteri over the whole intern table; identical
+     candidate array) *)
   let candidates = ref [] in
-  Array.iteri
-    (fun i seen ->
-       if seen && def_ok.(i) && not params.(i) then
+  List.iter
+    (fun i ->
+       if def_ok.(i) && not params.(i) then
          candidates := (i, def_deps.(i)) :: !candidates)
-    def_seen;
+    (List.sort compare st.of_seen_ids);
   let candidates = Array.of_list (List.rev !candidates) in
   let pass = ref 0 in
   let continue = ref true in
@@ -3634,16 +3651,21 @@ let owning_fresh_of it lay returns_owning (sig_ : func_sig) segments insts =
       List.filter
         (fun (a, b) ->
            if escaped.(a) && not escaped.(b) then begin
-             escaped.(b) <- true; incr n_escaped
+             escaped.(b) <- true; incr n_escaped;
+             st.of_escaped_ids <- b :: st.of_escaped_ids
            end;
            if escaped.(b) && not escaped.(a) then begin
-             escaped.(a) <- true; incr n_escaped
+             escaped.(a) <- true; incr n_escaped;
+             st.of_escaped_ids <- a :: st.of_escaped_ids
            end;
            not (escaped.(a) && escaped.(b)))
         !aliases;
     if !n_escaped = before then continue := false
   done;
-  Array.iteri (fun i e -> if e then owning.(i) <- false) escaped;
+  (* unit 172: escaped-id list (was Array.iteri over the whole
+     intern table; each id consed once at its false->true
+     transition, so the cleared set is identical) *)
+  List.iter (fun i -> owning.(i) <- false) st.of_escaped_ids;
   profile_since 21 prof_t0;
   let prof_t0 = Sys.time () in
   let fresh = Array.make n false in
