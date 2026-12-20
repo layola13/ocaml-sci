@@ -105,6 +105,7 @@ type reg_info = {
   mutable uses : int;
   mutable br_uses : int;
   mutable hinted : bool;
+  mutable pin : string;
 }
 
 type fnctx = {
@@ -125,6 +126,8 @@ type fnctx = {
      Invalidated at labels (join points) and after calls that do
      not store a result; see emit_function. *)
   mutable rax_cache : string option;
+  pins : (string * string) list;
+  dirty_pins : (string, unit) Hashtbl.t;
   (* precomputed "[rbp<off>]" per slot and sanitized label prefix:
      slot/label strings are built once per function instead of per
      instruction (compile-time hot path) *)
@@ -272,6 +275,42 @@ let slot_op ctx name =
       emit2 ctx "    # WARNING: unallocated slot for " (name);
       "[rbp0]"
 let status_slot_name r = r ^ "\000status"
+
+let pin_of ctx name =
+  match Hashtbl.find_opt ctx.reg_info name with
+  | Some info when info.pin <> "" -> Some info.pin
+  | _ -> None
+
+(* Register allocation tier 1: hot SA registers pinned in
+   callee-saved rbx/r12-r14, pin authoritative, slot flushed
+   before GC safepoints (call/alloc/release/return) so stack
+   scanning still sees current roots. *)
+let flush_pins ctx =
+  List.iter
+    (fun (name, pin) ->
+       if Hashtbl.mem ctx.dirty_pins name then begin
+         Buffer.add_string ctx.buf "    mov ";
+         Buffer.add_string ctx.buf (slot_op ctx name);
+         Buffer.add_string ctx.buf ", ";
+         Buffer.add_string ctx.buf pin;
+         Buffer.add_char ctx.buf '\n';
+         Hashtbl.remove ctx.dirty_pins name
+       end)
+    ctx.pins
+
+(* Hand-written builtin templates do not all preserve
+   callee-saved registers, so pins are reloaded from their
+   (flushed) slots after every call/alloc/release. *)
+let reload_pins ctx =
+  List.iter
+    (fun (name, pin) ->
+       Buffer.add_string ctx.buf "    mov ";
+       Buffer.add_string ctx.buf pin;
+       Buffer.add_string ctx.buf ", ";
+       Buffer.add_string ctx.buf (slot_op ctx name);
+       Buffer.add_char ctx.buf '\n')
+    ctx.pins
+
 let text_label ctx s =
   match Hashtbl.find_opt ctx.texts s with
   | Some l -> l
@@ -280,12 +319,17 @@ let text_label ctx s =
       Hashtbl.replace ctx.texts s l;
       l
 let emit_mov_slot ctx reg name =
-  let slot = slot_op ctx name in
-  Buffer.add_string ctx.buf "    mov ";
-  Buffer.add_string ctx.buf reg;
-  Buffer.add_string ctx.buf ", ";
-  Buffer.add_string ctx.buf slot;
-  Buffer.add_char ctx.buf '\n'
+  let src =
+    match pin_of ctx name with Some pin -> pin | None -> slot_op ctx name
+  in
+  if reg <> src then begin
+    Buffer.add_string ctx.buf "    mov ";
+    Buffer.add_string ctx.buf reg;
+    Buffer.add_string ctx.buf ", ";
+    Buffer.add_string ctx.buf src;
+    Buffer.add_char ctx.buf '\n'
+  end
+
 let emit_mov_imm ctx reg n =
   Buffer.add_string ctx.buf "    mov ";
   Buffer.add_string ctx.buf reg;
@@ -325,12 +369,18 @@ let load_op ctx reg operand =
 let store_op ctx reg dst =
   if reg = "rax" then ctx.rax_cache <- Some dst
   else if ctx.rax_cache = Some dst then ctx.rax_cache <- None;
-  let slot = slot_op ctx dst in
-  Buffer.add_string ctx.buf "    mov ";
-  Buffer.add_string ctx.buf slot;
-  Buffer.add_string ctx.buf ", ";
-  Buffer.add_string ctx.buf reg;
-  Buffer.add_char ctx.buf '\n'
+  match pin_of ctx dst with
+  | Some pin ->
+      if reg <> pin then emit4 ctx "    mov " pin ", " reg;
+      Hashtbl.replace ctx.dirty_pins dst ()
+  | None ->
+      let slot = slot_op ctx dst in
+      Buffer.add_string ctx.buf "    mov ";
+      Buffer.add_string ctx.buf slot;
+      Buffer.add_string ctx.buf ", ";
+      Buffer.add_string ctx.buf reg;
+      Buffer.add_char ctx.buf '\n'
+
 (* peephole helpers: imm32 folding is only sound when sign-extending
    the imm32 reproduces the full 64-bit value *)
 let imm32_opt = function
@@ -575,8 +625,12 @@ let emit_op ctx dst op a b c target_ty =
         | Some n ->
             emit_imm64_3 ctx "    " mnemonic " rax, " n
         | None ->
-            load_op ctx "rcx" (b_required ());
-            emit3 ctx "    " mnemonic " rax, rcx");
+            (match b_required () with
+             | Reg r ->
+                 emit4 ctx "    " mnemonic " rax, " (match pin_of ctx r with Some pin -> pin | None -> slot_op ctx r)
+             | v ->
+                 load_op ctx "rcx" v;
+                 emit3 ctx "    " mnemonic " rax, rcx"));
        trunc ();
        store_op ctx "rax" dst
    | Op_sdiv | Op_div | Op_udiv | Op_srem | Op_rem | Op_urem ->
@@ -725,8 +779,11 @@ let emit_op ctx dst op a b c target_ty =
        (match imm32_opt (b_required ()) with
         | Some n -> emit_imm64 ctx "    cmp rax, " n
         | None ->
-            load_op ctx "rcx" (b_required ());
-            emit ctx "    cmp rax, rcx");
+            (match b_required () with
+             | Reg r -> emit3 ctx "    cmp rax, " (match pin_of ctx r with Some pin -> pin | None -> slot_op ctx r) ""
+             | v ->
+                 load_op ctx "rcx" v;
+                 emit ctx "    cmp rax, rcx"));
        let cc = compare_cc op unsigned_lhs in
        emit3 ctx "    set" cc " al";
        emit ctx "    movzx rax, al";
@@ -985,6 +1042,7 @@ let emit_push_stack_args ctx stack_args =
    Non-variadic calls keep the internal all-GP convention. *)
 let emit_call ctx ~dst ~target_label ~args ~fallible ~ret_ty
     ~variadic_params =
+  flush_pins ctx;
   let arg_is_float i a =
     match variadic_params with
     | None -> false
@@ -1034,6 +1092,7 @@ let emit_call ctx ~dst ~target_label ~args ~fallible ~ret_ty
   let cleanup = List.length stack_args + pad in
   if cleanup > 0 then
     emit ctx (Printf.sprintf "    add rsp, %d" (8 * cleanup));
+  reload_pins ctx;
   (match dst with
    | None -> ctx.rax_cache <- None
    | Some d ->
@@ -1128,7 +1187,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
     | None ->
         let info =
           { slot = ""; ty = I64; defs = 0; uses = 0; br_uses = 0;
-            hinted = false }
+            hinted = false; pin = "" }
         in
         Hashtbl.replace reg_info name info;
         info
@@ -1493,10 +1552,18 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
              | _ -> F64)
           else if op_is_compare op then I1
           else if op_is_conversion op then
-            (match target_ty with Some t -> t | None -> lhs_ty)
+            (match target_ty with Some t -> t | None -> value_ty_of a)
           else
-            (match lhs_ty with
+            (* Arithmetic is 64-bit wide: never inherit a narrow lhs
+               type.  A u8 load shifted left holds 9 bits; tagging
+               the result u8 made a later lshr mask to 255 and drop
+               the overflow bit (komodo 71754).  Unsigned widens to
+               u64 (keeps udiv/ult/shr unsigned), else i64. *)
+            (match value_ty_of a with
              | U8 | U16 | U32 | U64 -> U64
+             | F32 -> F32
+             | F64 -> F64
+             | Ptr -> Ptr
              | _ -> I64)
         in
         ([ (dst, dedup_types (List.map dst_ty_of (value_tys env a))) ], [])
@@ -1642,8 +1709,38 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
           ~roots:alloc_roots insts lo hi;
         (fun r -> Hashtbl.mem alloc_roots r)
   in
+  let pins =
+    if Sys.getenv_opt "SA_NO_REGALLOC" = Some "1" then []
+    else begin
+      let cands = ref [] in
+      Hashtbl.iter
+        (fun name info ->
+           let score = info.uses + info.br_uses + info.defs in
+           if info.slot <> "" && info.defs >= 1 && score >= 4
+              && not (String.contains name '\000')
+              && (match !fallible_payload with
+                  | Some t -> not (Hashtbl.mem t name)
+                  | None -> true)
+           then cands := (score, name) :: !cands)
+        reg_info;
+      let sorted =
+        List.sort (fun (a, _) (b, _) -> compare b a) !cands
+      in
+      let phys = [ "rbx"; "r12"; "r13"; "r14" ] in
+      let rec take n = function
+        | [] -> []
+        | _ when n = 0 -> []
+        | x :: rest -> x :: take (n - 1) rest
+      in
+      List.map2
+        (fun (_, name) pin ->
+           (info_of name).pin <- pin;
+           (name, pin))
+        (take 4 sorted) (take (min 4 (List.length sorted)) phys)
+    end
+  in
   let ctx =
-    { buf; fsig; cur_tys = Hashtbl.create 16; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; rax_cache = None; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
+    { buf; fsig; cur_tys = Hashtbl.create 16; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; rax_cache = None; pins; dirty_pins = Hashtbl.create 8; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
   in
   (* same value as fn_label fsig, reusing the sanitized name
      already computed for label_prefix *)
@@ -1655,6 +1752,8 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
   emit2 ctx "    .globl " (label);
   emit3 ctx "    .type " label ", @function";
   emit2 ctx label ":";
+  if List.length pins mod 2 = 1 then emit ctx "    push rax";
+  List.iter (fun (_, pin) -> emit2 ctx "    push " pin) pins;
   emit ctx "    push rbp";
   emit ctx "    mov rbp, rsp";
   emit_imm ctx "    sub rsp, " frame_size;
@@ -1736,8 +1835,11 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
                (match imm32_opt bv with
                 | Some n -> emit_imm64 ctx "    cmp rax, " n
                 | None ->
-                    load_op ctx "rcx" bv;
-                    emit ctx "    cmp rax, rcx");
+                    (match bv with
+                     | Reg r -> emit3 ctx "    cmp rax, " (match pin_of ctx r with Some pin -> pin | None -> slot_op ctx r) ""
+                     | _ ->
+                         load_op ctx "rcx" bv;
+                         emit ctx "    cmp rax, rcx"));
                emit_cond_jump (compare_cc op unsigned) then_label else_label (j + 1);
                i := j + 1;
                true
@@ -1747,9 +1849,11 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
     if not fused then begin
     (match inst.body with
      | Alloc { dst; size; stack = false; arena = _; nozero } ->
+         flush_pins ctx;
          (* F4 core allocator: 16B header, [ptr-8]=req size *)
          load_op ctx "rdi" size;
          emit ctx (if nozero then (if ctx.object_mode then "    call sa_heap_alloc_nozero" else "    call .Lsa_heap_alloc_nozero") else if ctx.object_mode then "    call sa_heap_alloc" else "    call .Lsa_heap_alloc");
+         reload_pins ctx;
          emit ctx "    test rax, rax";
          let l_fail = fresh_id ctx in
          emit_fresh ctx "    jz " "alloc_fail" l_fail "";
@@ -1936,8 +2040,10 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
      | Move_inst _ -> ()
      | Release { reg = r; owned } ->
          if owned && is_alloc_root r then begin
+           flush_pins ctx;
            load_op ctx "rdi" (Reg r);
            emit ctx (if ctx.object_mode then "    call sa_heap_free" else "    call .Lsa_heap_free");
+           reload_pins ctx;
            ctx.rax_cache <- None
          end
      | Assign { dst; src } ->
@@ -1951,8 +2057,13 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
          (match imm32_opt src with
           | Some n ->
               if ctx.rax_cache = Some dst then ctx.rax_cache <- None;
-              emit_imm64_3 ctx "    mov qword ptr " (slot_op ctx dst)
-                ", " n
+              (match pin_of ctx dst with
+               | Some pin ->
+                   emit_imm64_3 ctx "    mov " pin ", " n;
+                   Hashtbl.replace ctx.dirty_pins dst ()
+               | None ->
+                   emit_imm64_3 ctx "    mov qword ptr " (slot_op ctx dst)
+                     ", " n)
           | None ->
               load_op ctx "rax" src;
               store_op ctx "rax" dst)
@@ -1969,8 +2080,11 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
                 Buffer.add_string ctx.buf "]\n"
               end
           | None ->
-              load_op ctx "rcx" off;
-              emit ctx "    add rax, rcx");
+              (match off with
+               | Reg r -> emit3 ctx "    add rax, " (match pin_of ctx r with Some pin -> pin | None -> slot_op ctx r) ""
+               | v ->
+                   load_op ctx "rcx" v;
+                   emit ctx "    add rax, rcx"));
          store_op ctx "rax" dst
      | Jmp l ->
          if not (next_label_mem (!i + 1) l) then begin
@@ -1979,10 +2093,14 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
            Buffer.add_char ctx.buf '\n'
          end
      | Br { cond; then_label; else_label } ->
-         emit3 ctx "    cmp qword ptr " (slot_op ctx cond) ", 0";
+         (match pin_of ctx cond with
+          | Some pin -> emit3 ctx "    cmp " pin ", 0"
+          | None -> emit3 ctx "    cmp qword ptr " (slot_op ctx cond) ", 0");
          emit_cond_jump "ne" then_label else_label (!i + 1)
      | Br_null { reg; null_label; notnull_label } ->
-         emit3 ctx "    cmp qword ptr " (slot_op ctx reg) ", 0";
+         (match pin_of ctx reg with
+          | Some pin -> emit3 ctx "    cmp " pin ", 0"
+          | None -> emit3 ctx "    cmp qword ptr " (slot_op ctx reg) ", 0");
          emit_cond_jump "e" null_label notnull_label (!i + 1)
      | Call { dst; func; args } ->
          let (fallible, ret_ty, target_label) = callee_info func in
@@ -1994,6 +2112,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
          emit_call ctx ~dst ~target_label ~args ~fallible ~ret_ty
            ~variadic_params
      | Call_indirect { dst; fn; args; _ } ->
+         flush_pins ctx;
          let stack_args = List.filteri (fun i _ -> i >= 6) args in
          let pad = emit_push_stack_args ctx stack_args in
          List.iteri
@@ -2004,6 +2123,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
          let cleanup = List.length stack_args + pad in
          if cleanup > 0 then
            emit ctx (Printf.sprintf "    add rsp, %d" (8 * cleanup));
+         reload_pins ctx;
          (match dst with
           | Some d -> store_op ctx "rax" d
           | None -> ctx.rax_cache <- None)
@@ -2117,6 +2237,9 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
      | Va_op _ -> emit_error "va_* instructions are not supported by the asm emitter"
      | Label l ->
          ctx.rax_cache <- None;
+         List.iter
+           (fun (name, _) -> Hashtbl.replace ctx.dirty_pins name ())
+           ctx.pins;
          add_local_label ctx l;
          Buffer.add_string ctx.buf ":\n"
      | Native text ->
@@ -2143,7 +2266,10 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
     end
   done;
   emit2 ctx (ret_label ctx) ":";
+  flush_pins ctx;
   emit ctx "    leave";
+  List.iter (fun (_, pin) -> emit2 ctx "    pop " pin) (List.rev pins);
+  if List.length pins mod 2 = 1 then emit ctx "    pop rcx";
   emit ctx "    ret"
 (* Builtin extern names as one raw string (space/newline separated,
    names are [a-z0-9_] only) instead of a 1440-cell string list:
