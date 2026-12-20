@@ -49,6 +49,21 @@ let ws_tab =
       | ' ' | '\012' | '\n' | '\r' | '\t' -> true
       | _ -> false)
 
+(* unit 168: Util.trim gated on the end bytes (ws_tab is
+   Util.trim's ws set verbatim); a token with non-ws ends --
+   the common operand shape -- is returned without the
+   trim_lo/trim_hi scans.  Empty and all-ws inputs take the
+   Util.trim path, so results are identical. *)
+let trim_gate tok =
+  let n = String.length tok in
+  if n > 0
+     && not (Array.unsafe_get ws_tab
+               (Char.code (String.unsafe_get tok 0)))
+     && not (Array.unsafe_get ws_tab
+               (Char.code (String.unsafe_get tok (n - 1))))
+  then tok
+  else Util.trim tok
+
 (* unit 163: first-byte gate tables for the collect walks
    (was a 6-arm match per line in cm_maybe / walk_line;
    sets verbatim: '[' or ws, '@' or ws) *)
@@ -1679,9 +1694,16 @@ let decode_string_literal ~file ~lineno s =
   if n < 2 || s.[0] <> '"' || s.[n - 1] <> '"' then
     trap_at Trap.Forbidden_syntax ~file ~lineno
       ~msg:"expected a quoted string literal" ();
-  let b = Buffer.create n in
-  dsl_scan ~file ~lineno s n b 1;
-  Buffer.contents b
+  (* unit 168: no backslash before the last inner byte =>
+     dsl_scan copies the inner span verbatim (a backslash at
+     n-2 is literal there); skip Buffer + per-byte scan *)
+  match String.index_from_opt s 1 '\\' with
+  | None -> String.sub s 1 (n - 2)
+  | Some i when i >= n - 2 -> String.sub s 1 (n - 2)
+  | Some _ ->
+      let b = Buffer.create n in
+      dsl_scan ~file ~lineno s n b 1;
+      Buffer.contents b
 
 (* Decode an unquoted byte-escape sequence (\xNN, \n, ...) as used
    by [hex:] const literals: [hex:\\x01\\x00]. *)
@@ -1733,7 +1755,7 @@ let rec iip_scan s n hex i any_digit =
     else false
 
 let is_int_pattern s =
-  let s = Util.trim s in
+  let s = trim_gate s in
   let n = String.length s in
   if n = 0 then false
   else begin
@@ -1862,7 +1884,7 @@ let int_span_value s ra rb ~file ~lineno =
   end
 
 let rec parse_value ctx tok ~file ~lineno =
-  let tok = Util.trim tok in
+  let tok = trim_gate tok in
   if tok = "" then
     trap_at Trap.Forbidden_syntax ~file ~lineno ~msg:"empty operand" ();
   (* unit 145: digit/sign-led pure int skips the cast-suffix
@@ -1934,7 +1956,7 @@ and parse_value_atom ctx tok ~file ~lineno =
     (* unit 101: is_int_pattern + parse_int_token fused into one
        scan. Pattern-true but parse-None (leading '_' after the
        sign/0x, e.g. 0x_1) still traps, as before. *)
-    let s = Util.trim tok in
+    let s = trim_gate tok in
     let n = String.length s in
     let int_value =
       if n = 0 then None
@@ -1992,7 +2014,7 @@ let rec pbo_skip_blank tok n i =
   then pbo_skip_blank tok n (i + 1) else i
 
 let parse_base_offset tok ~file ~lineno =
-  let tok = Util.trim tok in
+  let tok = trim_gate tok in
   (* find + or - that follows an identifier *)
   let n = String.length tok in
   let base_end = pbo_ident_end tok n 0 in
