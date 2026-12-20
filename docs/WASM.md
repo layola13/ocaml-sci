@@ -2947,3 +2947,30 @@ ws_tab/fb_ident/fb_class+unsafe
 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT163.md。
+
+## unit164 自选热点
+
+定价：963 collect_macros 12.5、
+collect_file 11.7、check_forbidden
+6.8；si classify 17.6（assign_call
+5.4、process 9.5 referee）；si_build
+whole 10.0、analyses 9.1。
+落地：flattener 剩余 ws/sep/ident
+逐字节扫描表化——sw_skip/
+sw_rest_ws/fnw_scan/pmo_*/tss_lo/
+tss_hi 改 ws_tab、pmo sep/pv sep
+改字节表（963_check -5.3%、
+963_build -1.7%，反序基线慢方向
+一致，si 漂移披露）；is_ident_fast
+替换 19 处 Util.is_ident，
+eval_def_expr/fd_scan/pbo/callee/
+label/op 首字/subst/rename 改
+fb_class/fb_ident/fb_ident_end
+（累计 963_build -5.8%、
+963_check -3.7%、si_build -1.8%，
+反序基线慢方向一致，si_check 平
+漂移披露）。探针 119 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT164.md。
