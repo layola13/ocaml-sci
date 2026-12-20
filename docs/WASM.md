@@ -3166,3 +3166,58 @@ examples186 705,535B 哈希不变。
 普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT173.md。
+
+## unit174 自选热点
+
+定价：963 collect_file 12.5、
+collect_macros 11.4、check_forbidden
+6.4；si classify 25.3（assign_call
+13.0 profile 膨胀、process 10.3
+referee）；si_build whole 10.7、
+analyses 7.7。落地：op 路径 rest
+span 化（ca_scan 直扫 rhs arg span，
+免 rest+arg_text 双拷贝）；load/take
+rest span 化（btext 唯一拷贝）。
+累计漂移披露。探针 352 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT174.md。
+
+## unit175 自选热点
+
+定价（机器约 2× 慢，相对值）：
+963 collect_file 21.2、collect_macros
+20.2；si assign_call 10.0、assign_op
+3.2；si_build whole 22.7、analyses
+16.2。落地：op 操作数 span 化
+（ca_scan_spans + value_of_span，
+trap 序保留，漂移披露）；emit
+owning/escaped/fresh 闭包顶层化
+（mark_params/ow_candidates/
+clear_ids/alias_pass，owning_fresh
+复用 fr_segs_walk，累计 si_build
+-2.5% 方向一致）。探针 380 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT175.md。
+
+## unit176 自选热点
+
+定价（机器约 2× 慢，相对值）：
+963 collect_file 22.0、collect_macros
+21.7；si assign_call 10.3；si_build
+whole 23.4、analyses 16.7、
+returns_owning 13.4。落地：
+compute_returns_owning 闭包面顶层化
+（ro_scan/ro_dirty/ro_callees_walk/
+ro_insts_slice/ro_prescan_scan，
+prescan 双旗早停，漂移披露）；
+emit_function fallible 事件面顶层化
+（fb_event_walk/fb_resolve/fb_replay/
+fb_rounds，事件序/重放序逐字同）。
+探针 391 例逐字同。examples186
+705,535B 哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项仍等
+裁决。详见 RESULT-WASM-UNIT176.md。
