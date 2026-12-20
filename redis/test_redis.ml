@@ -3198,4 +3198,4 @@ check "keys-glob-all-types" (
   && keys_of "keys-test:nomatch*" = []
   && (match Store.exec ["KEYS"] with Resp.Error e -> e="ERR wrong number of arguments for 'keys' command" | _ -> false)
   && (match Store.exec ["KEYS";"*";"x"] with Resp.Error _ -> true | _ -> false));
-check "randomkey-arity" ((match Store.exec ["RANDOMKEY";"x"] with Resp.Error _->true|_->false));print_endline "redis tests OK"
+check "randomkey-arity" ((match Store.exec ["RANDOMKEY";"x"] with Resp.Error _->true|_->false));check "echo-arity" ((match Store.exec ["ECHO";"a";"b"] with Resp.Error _->true|_->false));print_endline "redis tests OK"

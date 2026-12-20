@@ -3938,7 +3938,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "PING"::_, [_] -> Resp.Simple "PONG"
  | "PING"::_, [_; v] -> Resp.Bulk (Some v)
  | "PING"::_, _ -> Resp.Error "ERR wrong number of arguments for 'ping' command"
- | "ECHO"::_, _::v::_ -> Resp.Bulk (Some v)
+ | "ECHO"::_, _::v::[] -> Resp.Bulk (Some v)
+ | "ECHO"::_, _ -> Resp.Error "ERR wrong number of arguments for 'echo' command"
  | "SET"::_, _::k::v::rest ->
    (* SET key value [NX|XX] [GET] [EX s|PX ms|EXAT ts|PXAT ts|KEEPTTL] *)
    let rec parse cond get expire = function
