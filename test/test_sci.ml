@@ -384381,6 +384381,3523 @@ L_BAD:
     return 1
 |}
 
+let sqlite_save128_src = {|
+@const S1 = utf8:"sq128_alink.db"
+@const S2 = utf8:"sq128_alink.db.lock"
+@const S3 = utf8:"sq128_blink.db"
+@const S4 = utf8:"sq128_blink.db.lock"
+@const S5 = utf8:"sq128_blink2.db"
+@const S6 = utf8:"sq128_clink.db"
+@const S7 = utf8:"sq128_clink.db.lock"
+@const S8 = utf8:"sq128_dlink.db"
+@const S9 = utf8:"sq128_dlink.db.lock"
+@const S10 = utf8:"sq128_elink.db"
+@const S11 = utf8:"sq128_ro2.db"
+@const S12 = utf8:"sq128_loop1.db"
+@const S13 = utf8:"sq128_loop2.db"
+@const S14 = utf8:"sq128_self.db"
+@const S15 = utf8:"sq128_dirlink.db"
+@const S16 = utf8:"sq128_dirlink.db.lock"
+@const S17 = utf8:"sq128_v1link.db"
+@const S18 = utf8:"sq128_v1link.db.lock"
+@const S19 = utf8:"sq128_v2link.db"
+@const S20 = utf8:"sq128_v3link.db"
+@const S21 = utf8:"sq128_v4link.db"
+@const S22 = utf8:"sq128_v5link.db"
+@const S23 = utf8:"sq128_vloop.db"
+@const S24 = utf8:"sq128_vdirlink.db"
+@const S25 = utf8:"sq128_attlink.db"
+@const S26 = utf8:"sq128_attlink.db.lock"
+@const S27 = utf8:"sq128_immlink.db"
+@const S28 = utf8:"sq128_immlink.db.lock"
+@const S29 = utf8:"sq128_rwlink.db"
+@const S30 = utf8:"sq128_dir/sq128_link.db"
+@const S31 = utf8:"sq128_dir/sq128_link.db.lock"
+@const S32 = utf8:"sq128_dir/sq128_dangle.db"
+@const S33 = utf8:"sq128_dir"
+@const S34 = utf8:"sq128_a.db"
+@const S35 = utf8:"sq128_a.db.lock"
+@const S36 = utf8:"sq128_b.db"
+@const S37 = utf8:"sq128_b.db.lock"
+@const S38 = utf8:"sq128_c.db"
+@const S39 = utf8:"sq128_c.db.lock"
+@const S40 = utf8:"sq128_d.db"
+@const S41 = utf8:"sq128_d.db.lock"
+@const S42 = utf8:"sq128_e.db"
+@const S43 = utf8:"sq128_e.db.lock"
+@const S44 = utf8:"sq128_f.db"
+@const S45 = utf8:"sq128_f.db.lock"
+@const S46 = utf8:"sq128_g.db"
+@const S47 = utf8:"sq128_g.db.lock"
+@const S48 = utf8:"sq128_h.db"
+@const S49 = utf8:"sq128_h.db.lock"
+@const S50 = utf8:"sq128_ro.db"
+@const S51 = utf8:"sq128_ro.db.lock"
+@const S52 = utf8:"sq128_ro2.db.lock"
+@const S53 = utf8:"sq128_empty.db"
+@const S54 = utf8:"sq128_empty.db.lock"
+@const S55 = utf8:"sq128_loop1.db.lock"
+@const S56 = utf8:"sq128_self.db.lock"
+@const S57 = utf8:"sq128_vsrc.db"
+@const S58 = utf8:"sq128_vsrc.db.lock"
+@const S59 = utf8:"sq128_v1.db"
+@const S60 = utf8:"sq128_v1.db.lock"
+@const S61 = utf8:"sq128_v2.db"
+@const S62 = utf8:"sq128_v2.db.lock"
+@const S63 = utf8:"sq128_v3.db"
+@const S64 = utf8:"sq128_v3.db.lock"
+@const S65 = utf8:"sq128_v4.db"
+@const S66 = utf8:"sq128_v4.db.lock"
+@const S67 = utf8:"sq128_v5.db"
+@const S68 = utf8:"sq128_v5.db.lock"
+@const S69 = utf8:"sq128_v6.db"
+@const S70 = utf8:"sq128_v6.db.lock"
+@const S71 = utf8:"sq128_v7.db"
+@const S72 = utf8:"sq128_v7.db.lock"
+@const S73 = utf8:"sq128_v8.db"
+@const S74 = utf8:"sq128_v8.db.lock"
+@const S75 = utf8:"sq128_att.db"
+@const S76 = utf8:"sq128_att.db.lock"
+@const S77 = utf8:"sq128_imm.db"
+@const S78 = utf8:"sq128_imm.db.lock"
+@const S79 = utf8:"sq128_rw.db"
+@const S80 = utf8:"sq128_rw.db.lock"
+@const S81 = utf8:"sq128_sub_tgt.db"
+@const S82 = utf8:"sq128_sub_tgt.db.lock"
+@const S83 = utf8:"sq128_dir/sq128_in.db"
+@const S84 = utf8:"sq128_dir/sq128_in.db.lock"
+@const S85 = utf8:"sq128_dangle_tgt.db"
+@const S86 = utf8:"sq128_dangle_tgt.db.lock"
+@const S87 = utf8:"create table t(x)"
+@const S88 = utf8:"insert into t values(1)"
+@const S89 = utf8:"insert into t values(420)"
+@const S90 = utf8:"insert into t values(416)"
+@const S91 = utf8:"insert into t values(438)"
+@const S92 = utf8:"insert into t values(493)"
+@const S93 = utf8:"insert into t values(384)"
+@const S94 = utf8:"insert into t values(400)"
+@const S95 = utf8:"insert into t values(11)"
+@const S96 = utf8:"insert into t values(12)"
+@const S97 = utf8:"insert into t values(13)"
+@const S98 = utf8:"select count(*) as n from t"
+@const S99 = utf8:"[{\"n\":10}]"
+@const S100 = utf8:"insert into t values(21)"
+@const S101 = utf8:"[{\"n\":11}]"
+@const S102 = utf8:"insert into t values(22)"
+@const S103 = utf8:"[{\"n\":12}]"
+@const S104 = utf8:"select x from t"
+@const S105 = utf8:"[{\"x\":1}]"
+@const S106 = utf8:"sq128_no_dir/sq128_d.db"
+@const S107 = utf8:"../sq128_c.db"
+@const S108 = utf8:"insert into t values(2)"
+@const S109 = utf8:"select x from t order by x"
+@const S110 = utf8:"[{\"x\":1},{\"x\":2}]"
+@const S111 = utf8:"../sq128_dangle_tgt.db"
+@const S112 = utf8:"create table u(x)"
+@const S113 = utf8:"create table if not exists t(x)"
+@const S114 = utf8:"pragma user_version=5"
+@const S115 = utf8:"vacuum"
+@const S116 = utf8:"vacuum into 'sq128_v6.db'"
+@const S117 = utf8:"insert into t values(3)"
+@const S118 = utf8:"[{\"x\":1},{\"x\":2},{\"x\":3}]"
+@const S119 = utf8:"insert into t values(4)"
+@const S120 = utf8:""
+@const S121 = utf8:"[{\"n\":3}]"
+@const S122 = utf8:"insert into t values(9)"
+@const S123 = utf8:"file:sq128_rwlink.db?mode=rw"
+@const S124 = utf8:"file:sq128_rwlink.db?mode=ro"
+@const S125 = utf8:"file:sq128_rwlink.db?mode=rwc"
+@const S126 = utf8:"file:sq128_immlink.db?immutable=1"
+@const S127 = utf8:"vacuum into 'sq128_v1link.db'"
+@const S128 = utf8:"vacuum into 'sq128_v2link.db'"
+@const S129 = utf8:"x"
+@const S130 = utf8:"vacuum into 'sq128_v3link.db'"
+@const S131 = utf8:"vacuum into 'sq128_v4link.db'"
+@const S132 = utf8:"garbage!!"
+@const S133 = utf8:"vacuum into 'sq128_v5link.db'"
+@const S134 = utf8:"vacuum into 'sq128_vdirlink.db'"
+@const S135 = utf8:"vacuum into 'sq128_vloop.db'"
+@const S136 = utf8:"vacuum into 'sq128_v7.db'"
+@const S137 = utf8:"vacuum into 'sq128_v8.db'"
+@const S138 = utf8:"vacuum into 'sq128_v4.db'"
+@const S139 = utf8:":memory:"
+@const S140 = utf8:"attach 'sq128_attlink.db' as aux"
+@const S141 = utf8:"create table aux.t(x)"
+@const S142 = utf8:"insert into aux.t values(7)"
+@const S143 = utf8:"detach aux"
+@const S144 = utf8:"attach 'sq128_att.db' as aux"
+@const S145 = utf8:"select x from aux.t"
+@const S146 = utf8:"[{\"x\":7}]"
+@const S147 = utf8:"insert into aux.t values(8)"
+@const S148 = utf8:"ok\n"
+@const S149 = utf8:"err\n"
+@extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
+@extern sa_node_plugin_sqlite_close(db: u64) -> i32
+@extern sa_node_plugin_sqlite_exec(db: u64, &sql: ptr, sql_len: u64) -> i32
+@extern sa_node_plugin_sqlite_query_json(db: u64, &sql: ptr, sql_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_std_fs_remove(&path: ptr, path_len: u64) -> i32
+@extern sa_std_fs_exists(&path: ptr, path_len: u64) -> i32
+@extern sa_std_fs_open_write(&path: ptr, path_len: u64, trunc: u64, &out: ptr) -> i32
+@extern sa_std_fs_file_write(fh: u64, &data: ptr, len: u64, &out_len: ptr) -> i32
+@extern sa_std_close(fh: u64) -> i32
+@extern sa_fs_symlink(&target: ptr, target_len: u64, &link: ptr, link_len: u64) -> i32
+@extern sa_fs_set_permissions(&path: ptr, path_len: u64, mode: u64) -> i32
+@extern sa_fs_create_dir(&path: ptr, path_len: u64) -> i32
+@extern sa_fs_remove_dir(&path: ptr, path_len: u64) -> i32
+@extern sa_std_fs_metadata(&path: ptr, path_len: u64, &out: ptr) -> i32
+@extern sa_std_fs_metadata_free(h: u64) -> i32
+@extern sa_fs_metadata_is_symlink(h: u64) -> i64
+@extern sa_fs_metadata_is_file(h: u64) -> i64
+@extern sa_fs_metadata_mode(h: u64) -> i64
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chks(&p: ptr, &e: ptr, len: i64) -> i64:
+L_ENTRY:
+    i = 0
+    jmp L_H
+L_H:
+    done = uge i, len
+    br done -> L_Y, L_B
+L_B:
+    q = add p, i
+    a = load q+0 as u8
+    !q
+    q = add e, i
+    b = load q+0 as u8
+    !q
+    same = eq a, b
+    !a
+    !b
+    br same -> L_NX, L_N
+L_NX:
+    !same
+    !done
+    i = add i, 1
+    jmp L_H
+L_Y:
+    !done
+    !i
+    return 1
+L_N:
+    !same
+    !done
+    !i
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    r = call @sa_std_fs_remove(&S1, 14)
+    !r
+    r = call @sa_std_fs_remove(&S2, 19)
+    !r
+    r = call @sa_std_fs_remove(&S3, 14)
+    !r
+    r = call @sa_std_fs_remove(&S4, 19)
+    !r
+    r = call @sa_std_fs_remove(&S5, 15)
+    !r
+    r = call @sa_std_fs_remove(&S6, 14)
+    !r
+    r = call @sa_std_fs_remove(&S7, 19)
+    !r
+    r = call @sa_std_fs_remove(&S8, 14)
+    !r
+    r = call @sa_std_fs_remove(&S9, 19)
+    !r
+    r = call @sa_std_fs_remove(&S10, 14)
+    !r
+    r = call @sa_std_fs_remove(&S11, 12)
+    !r
+    r = call @sa_std_fs_remove(&S12, 14)
+    !r
+    r = call @sa_std_fs_remove(&S13, 14)
+    !r
+    r = call @sa_std_fs_remove(&S14, 13)
+    !r
+    r = call @sa_std_fs_remove(&S15, 16)
+    !r
+    r = call @sa_std_fs_remove(&S16, 21)
+    !r
+    r = call @sa_std_fs_remove(&S17, 15)
+    !r
+    r = call @sa_std_fs_remove(&S18, 20)
+    !r
+    r = call @sa_std_fs_remove(&S19, 15)
+    !r
+    r = call @sa_std_fs_remove(&S20, 15)
+    !r
+    r = call @sa_std_fs_remove(&S21, 15)
+    !r
+    r = call @sa_std_fs_remove(&S22, 15)
+    !r
+    r = call @sa_std_fs_remove(&S23, 14)
+    !r
+    r = call @sa_std_fs_remove(&S24, 17)
+    !r
+    r = call @sa_std_fs_remove(&S25, 16)
+    !r
+    r = call @sa_std_fs_remove(&S26, 21)
+    !r
+    r = call @sa_std_fs_remove(&S27, 16)
+    !r
+    r = call @sa_std_fs_remove(&S28, 21)
+    !r
+    r = call @sa_std_fs_remove(&S29, 15)
+    !r
+    r = call @sa_std_fs_remove(&S30, 23)
+    !r
+    r = call @sa_std_fs_remove(&S31, 28)
+    !r
+    r = call @sa_std_fs_remove(&S32, 25)
+    !r
+    r = call @sa_fs_set_permissions(&S33, 9, 493)
+    !r
+    r = call @sa_fs_set_permissions(&S34, 10, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S35, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S1, 14, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S2, 19, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S36, 10, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S37, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S3, 14, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S4, 19, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S5, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S38, 10, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S39, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S6, 14, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S7, 19, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S40, 10, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S41, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S8, 14, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S9, 19, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S42, 10, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S43, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S10, 14, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S44, 10, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S45, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S46, 10, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S47, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S48, 10, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S49, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S50, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S51, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S11, 12, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S52, 17, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S53, 14, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S54, 19, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S12, 14, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S13, 14, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S55, 19, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S14, 13, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S56, 18, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S15, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S16, 21, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S57, 13, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S58, 18, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S59, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S60, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S17, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S18, 20, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S61, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S62, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S19, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S63, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S64, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S20, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S65, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S66, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S21, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S67, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S68, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S22, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S69, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S70, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S71, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S72, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S73, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S74, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S23, 14, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S24, 17, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S75, 12, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S76, 17, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S25, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S26, 21, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S77, 12, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S78, 17, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S27, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S28, 21, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S29, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S79, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S80, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S81, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S82, 21, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S83, 21, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S84, 26, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S30, 23, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S31, 28, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S32, 25, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S85, 19, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S86, 24, 420)
+    !r
+    r = call @sa_std_fs_remove(&S34, 10)
+    !r
+    r = call @sa_std_fs_remove(&S35, 15)
+    !r
+    r = call @sa_std_fs_remove(&S1, 14)
+    !r
+    r = call @sa_std_fs_remove(&S2, 19)
+    !r
+    r = call @sa_std_fs_remove(&S36, 10)
+    !r
+    r = call @sa_std_fs_remove(&S37, 15)
+    !r
+    r = call @sa_std_fs_remove(&S3, 14)
+    !r
+    r = call @sa_std_fs_remove(&S4, 19)
+    !r
+    r = call @sa_std_fs_remove(&S5, 15)
+    !r
+    r = call @sa_std_fs_remove(&S38, 10)
+    !r
+    r = call @sa_std_fs_remove(&S39, 15)
+    !r
+    r = call @sa_std_fs_remove(&S6, 14)
+    !r
+    r = call @sa_std_fs_remove(&S7, 19)
+    !r
+    r = call @sa_std_fs_remove(&S40, 10)
+    !r
+    r = call @sa_std_fs_remove(&S41, 15)
+    !r
+    r = call @sa_std_fs_remove(&S8, 14)
+    !r
+    r = call @sa_std_fs_remove(&S9, 19)
+    !r
+    r = call @sa_std_fs_remove(&S42, 10)
+    !r
+    r = call @sa_std_fs_remove(&S43, 15)
+    !r
+    r = call @sa_std_fs_remove(&S10, 14)
+    !r
+    r = call @sa_std_fs_remove(&S44, 10)
+    !r
+    r = call @sa_std_fs_remove(&S45, 15)
+    !r
+    r = call @sa_std_fs_remove(&S46, 10)
+    !r
+    r = call @sa_std_fs_remove(&S47, 15)
+    !r
+    r = call @sa_std_fs_remove(&S48, 10)
+    !r
+    r = call @sa_std_fs_remove(&S49, 15)
+    !r
+    r = call @sa_std_fs_remove(&S50, 11)
+    !r
+    r = call @sa_std_fs_remove(&S51, 16)
+    !r
+    r = call @sa_std_fs_remove(&S11, 12)
+    !r
+    r = call @sa_std_fs_remove(&S52, 17)
+    !r
+    r = call @sa_std_fs_remove(&S53, 14)
+    !r
+    r = call @sa_std_fs_remove(&S54, 19)
+    !r
+    r = call @sa_std_fs_remove(&S12, 14)
+    !r
+    r = call @sa_std_fs_remove(&S13, 14)
+    !r
+    r = call @sa_std_fs_remove(&S55, 19)
+    !r
+    r = call @sa_std_fs_remove(&S14, 13)
+    !r
+    r = call @sa_std_fs_remove(&S56, 18)
+    !r
+    r = call @sa_std_fs_remove(&S15, 16)
+    !r
+    r = call @sa_std_fs_remove(&S16, 21)
+    !r
+    r = call @sa_std_fs_remove(&S57, 13)
+    !r
+    r = call @sa_std_fs_remove(&S58, 18)
+    !r
+    r = call @sa_std_fs_remove(&S59, 11)
+    !r
+    r = call @sa_std_fs_remove(&S60, 16)
+    !r
+    r = call @sa_std_fs_remove(&S17, 15)
+    !r
+    r = call @sa_std_fs_remove(&S18, 20)
+    !r
+    r = call @sa_std_fs_remove(&S61, 11)
+    !r
+    r = call @sa_std_fs_remove(&S62, 16)
+    !r
+    r = call @sa_std_fs_remove(&S19, 15)
+    !r
+    r = call @sa_std_fs_remove(&S63, 11)
+    !r
+    r = call @sa_std_fs_remove(&S64, 16)
+    !r
+    r = call @sa_std_fs_remove(&S20, 15)
+    !r
+    r = call @sa_std_fs_remove(&S65, 11)
+    !r
+    r = call @sa_std_fs_remove(&S66, 16)
+    !r
+    r = call @sa_std_fs_remove(&S21, 15)
+    !r
+    r = call @sa_std_fs_remove(&S67, 11)
+    !r
+    r = call @sa_std_fs_remove(&S68, 16)
+    !r
+    r = call @sa_std_fs_remove(&S22, 15)
+    !r
+    r = call @sa_std_fs_remove(&S69, 11)
+    !r
+    r = call @sa_std_fs_remove(&S70, 16)
+    !r
+    r = call @sa_std_fs_remove(&S71, 11)
+    !r
+    r = call @sa_std_fs_remove(&S72, 16)
+    !r
+    r = call @sa_std_fs_remove(&S73, 11)
+    !r
+    r = call @sa_std_fs_remove(&S74, 16)
+    !r
+    r = call @sa_std_fs_remove(&S23, 14)
+    !r
+    r = call @sa_std_fs_remove(&S24, 17)
+    !r
+    r = call @sa_std_fs_remove(&S75, 12)
+    !r
+    r = call @sa_std_fs_remove(&S76, 17)
+    !r
+    r = call @sa_std_fs_remove(&S25, 16)
+    !r
+    r = call @sa_std_fs_remove(&S26, 21)
+    !r
+    r = call @sa_std_fs_remove(&S77, 12)
+    !r
+    r = call @sa_std_fs_remove(&S78, 17)
+    !r
+    r = call @sa_std_fs_remove(&S27, 16)
+    !r
+    r = call @sa_std_fs_remove(&S28, 21)
+    !r
+    r = call @sa_std_fs_remove(&S29, 15)
+    !r
+    r = call @sa_std_fs_remove(&S79, 11)
+    !r
+    r = call @sa_std_fs_remove(&S80, 16)
+    !r
+    r = call @sa_std_fs_remove(&S81, 16)
+    !r
+    r = call @sa_std_fs_remove(&S82, 21)
+    !r
+    r = call @sa_std_fs_remove(&S83, 21)
+    !r
+    r = call @sa_std_fs_remove(&S84, 26)
+    !r
+    r = call @sa_std_fs_remove(&S30, 23)
+    !r
+    r = call @sa_std_fs_remove(&S31, 28)
+    !r
+    r = call @sa_std_fs_remove(&S32, 25)
+    !r
+    r = call @sa_std_fs_remove(&S85, 19)
+    !r
+    r = call @sa_std_fs_remove(&S86, 24)
+    !r
+    r = call @sa_fs_remove_dir(&S33, 9)
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S34, 10, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S34, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 384)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_node_plugin_sqlite_exec(db, &S87, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S88, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S34, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 384)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    r = call @sa_fs_set_permissions(&S34, 10, 420)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S34, 10, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S89, 25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S34, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 420)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S34, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 420)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_fs_set_permissions(&S34, 10, 416)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S34, 10, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S90, 25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S34, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 416)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S34, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 416)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_fs_set_permissions(&S34, 10, 438)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S34, 10, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S91, 25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S34, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 438)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S34, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 438)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_fs_set_permissions(&S34, 10, 493)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S34, 10, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S92, 25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S34, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 493)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S34, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 493)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_fs_set_permissions(&S34, 10, 384)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S34, 10, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S93, 25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S34, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 384)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S34, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 384)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_fs_set_permissions(&S34, 10, 400)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S34, 10, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S94, 25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S34, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 400)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S34, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 400)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_fs_set_permissions(&S34, 10, 2541)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S34, 10, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S95, 24)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S34, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 493)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_fs_set_permissions(&S34, 10, 1517)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S34, 10, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S96, 24)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S34, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 493)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_fs_set_permissions(&S34, 10, 1005)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S34, 10, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S97, 24)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S34, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 1005)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_fs_set_permissions(&S34, 10, 420)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_symlink(&S34, 10, &S1, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S1, 14, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S98, 27, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot3+0 as u64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot2+0 as ptr
+    c = call @chks(&p, &S99, 10)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S100, 24)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S1, 14, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_symlink(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S34, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_file(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S34, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 420)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_std_fs_exists(&S35, 15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S2, 19)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S34, 10, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S98, 27, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot3+0 as u64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot2+0 as ptr
+    c = call @chks(&p, &S101, 10)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    r = call @sa_fs_symlink(&S1, 14, &S3, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S3, 14, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S102, 24)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S3, 14, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_symlink(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S1, 14, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_symlink(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S34, 10, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S98, 27, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot3+0 as u64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot2+0 as ptr
+    c = call @chks(&p, &S103, 10)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    r = call @sa_fs_symlink(&S38, 10, &S6, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S38, 10)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S6, 14, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_fs_exists(&S38, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S38, 10, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 384)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_node_plugin_sqlite_exec(db, &S87, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S88, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S6, 14, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_symlink(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_std_fs_exists(&S39, 15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S7, 19)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S38, 10, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S104, 15, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot3+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot2+0 as ptr
+    c = call @chks(&p, &S105, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    r = call @sa_fs_symlink(&S106, 23, &S8, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S8, 14, &slot)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S8, 14, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_symlink(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_std_fs_exists(&S9, 19)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_create_dir(&S33, 9)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_symlink(&S33, 9, &S15, 16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S15, 16, &slot)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S15, 16, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_symlink(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S33, 9, &slot)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_fs_symlink(&S13, 14, &S12, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_symlink(&S12, 14, &S13, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S12, 14, &slot)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S12, 14, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_symlink(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_std_fs_exists(&S55, 19)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_symlink(&S14, 13, &S14, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S14, 13, &slot)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_fs_symlink(&S107, 13, &S30, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S30, 23, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S108, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S30, 23, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_symlink(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_std_fs_exists(&S31, 28)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S38, 10, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S109, 26, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot3+0 as u64
+    c = call @chk(v, 17)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot2+0 as ptr
+    c = call @chks(&p, &S110, 17)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    r = call @sa_fs_symlink(&S111, 22, &S32, 25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S32, 25, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S87, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S32, 25, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_symlink(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_std_fs_exists(&S85, 19)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S85, 19, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 384)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S50, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S87, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S88, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    r = call @sa_std_fs_remove(&S51, 16)
+    !r
+    r = call @sa_fs_set_permissions(&S50, 11, 292)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S50, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_fs_exists(&S51, 16)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S104, 15, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot3+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot2+0 as ptr
+    c = call @chks(&p, &S105, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S108, 23)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S112, 17)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S113, 31)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S114, 21)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S115, 6)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S116, 25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S104, 15, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot3+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot2+0 as ptr
+    c = call @chks(&p, &S105, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S50, 11, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 292)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_std_fs_exists(&S51, 16)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S50, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_set_permissions(&S50, 11, 420)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S108, 23)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S50, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S108, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S50, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_set_permissions(&S50, 11, 292)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S117, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S50, 11, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 292)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_fs_set_permissions(&S50, 11, 420)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S50, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S109, 26, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot3+0 as u64
+    c = call @chk(v, 25)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot2+0 as ptr
+    c = call @chks(&p, &S118, 25)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    r = call @sa_fs_set_permissions(&S50, 11, 310)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S50, 11, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S119, 23)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    r = call @sa_fs_set_permissions(&S50, 11, 420)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_open_write(&S53, 14, 1, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    fh = load slot2+0 as u64
+    store slot3+0, 77 as i64
+    r = call @sa_std_fs_file_write(fh, &S120, 0, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(fh)
+    !r
+    !fh
+    r = call @sa_fs_set_permissions(&S53, 14, 256)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S53, 14, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S87, 17)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S53, 14, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 256)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_fs_set_permissions(&S53, 14, 420)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_set_permissions(&S50, 11, 292)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_symlink(&S50, 11, &S11, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S11, 12, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S98, 27, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot3+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot2+0 as ptr
+    c = call @chks(&p, &S121, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S122, 23)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S11, 12, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_symlink(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S50, 11, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 292)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_fs_set_permissions(&S50, 11, 420)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_symlink(&S79, 11, &S29, 15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S123, 28, &slot)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_exists(&S79, 11)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S124, 28, &slot)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_exists(&S79, 11)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S125, 29, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S87, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S29, 15, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_symlink(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_std_fs_exists(&S79, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_symlink(&S77, 12, &S27, 16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S126, 33, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_fs_exists(&S77, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S77, 12, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 384)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_node_plugin_sqlite_exec(db, &S87, 17)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S27, 16, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_symlink(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S57, 13, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S87, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S88, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_symlink(&S59, 11, &S17, 15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S127, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S17, 15, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_symlink(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S59, 11, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 384)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_open_write(&S61, 11, 1, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    fh = load slot2+0 as u64
+    store slot3+0, 77 as i64
+    r = call @sa_std_fs_file_write(fh, &S120, 0, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(fh)
+    !r
+    !fh
+    r = call @sa_fs_set_permissions(&S61, 11, 416)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_symlink(&S61, 11, &S19, 15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S128, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S19, 15, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_symlink(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S61, 11, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 416)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_open_write(&S63, 11, 1, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    fh = load slot2+0 as u64
+    store slot3+0, 77 as i64
+    r = call @sa_std_fs_file_write(fh, &S129, 1, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(fh)
+    !r
+    !fh
+    r = call @sa_fs_set_permissions(&S63, 11, 420)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_symlink(&S63, 11, &S20, 15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S130, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S20, 15, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_symlink(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S63, 11, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 420)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_fs_symlink(&S59, 11, &S21, 15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S131, 29)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S21, 15, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_symlink(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_open_write(&S67, 11, 1, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    fh = load slot2+0 as u64
+    store slot3+0, 77 as i64
+    r = call @sa_std_fs_file_write(fh, &S132, 9, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(fh)
+    !r
+    !fh
+    r = call @sa_fs_symlink(&S67, 11, &S22, 15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S133, 29)
+    c = call @chk(r, 26)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S22, 15, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_symlink(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_fs_symlink(&S33, 9, &S24, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S134, 31)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_symlink(&S23, 14, &S23, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S135, 28)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_open_write(&S71, 11, 1, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    fh = load slot2+0 as u64
+    store slot3+0, 77 as i64
+    r = call @sa_std_fs_file_write(fh, &S120, 0, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(fh)
+    !r
+    !fh
+    r = call @sa_fs_set_permissions(&S71, 11, 416)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S136, 25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S71, 11, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 416)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_open_write(&S73, 11, 1, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    fh = load slot2+0 as u64
+    store slot3+0, 77 as i64
+    r = call @sa_std_fs_file_write(fh, &S120, 0, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(fh)
+    !r
+    !fh
+    r = call @sa_fs_set_permissions(&S73, 11, 292)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S137, 25)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S73, 11, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 292)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_fs_set_permissions(&S73, 11, 420)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_set_permissions(&S73, 11, 310)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S73, 11)
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_open_write(&S73, 11, 1, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    fh = load slot2+0 as u64
+    store slot3+0, 77 as i64
+    r = call @sa_std_fs_file_write(fh, &S120, 0, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(fh)
+    !r
+    !fh
+    r = call @sa_fs_set_permissions(&S73, 11, 310)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S137, 25)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_set_permissions(&S73, 11, 420)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_remove(&S73, 11)
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_open_write(&S73, 11, 1, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    fh = load slot2+0 as u64
+    store slot3+0, 77 as i64
+    r = call @sa_std_fs_file_write(fh, &S120, 0, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_close(fh)
+    !r
+    !fh
+    r = call @sa_fs_set_permissions(&S73, 11, 128)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S137, 25)
+    c = call @chk(r, 14)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_set_permissions(&S73, 11, 420)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S138, 25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S65, 11, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 384)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    r = call @sa_fs_set_permissions(&S57, 13, 416)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S57, 13, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S115, 6)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S57, 13, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_mode(mh)
+    c = call @chk(v, 416)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S19, 15, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S104, 15, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot3+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot2+0 as ptr
+    c = call @chks(&p, &S105, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S139, 8, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_symlink(&S75, 12, &S25, 16)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S140, 32)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S141, 21)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S142, 27)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S143, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S25, 16, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_symlink(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    r = call @sa_std_fs_exists(&S75, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S76, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_fs_exists(&S26, 21)
+    c = call @chk(r, 3)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_set_permissions(&S75, 12, 292)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S139, 8, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S144, 28)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S145, 19, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot3+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot2+0 as ptr
+    c = call @chks(&p, &S146, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S147, 27)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S143, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    r = call @sa_fs_set_permissions(&S75, 12, 420)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S42, 10, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S87, 17)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S88, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_fs_symlink(&S42, 10, &S10, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S10, 14, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db2 = load slot+0 as u64
+    r = call @sa_node_plugin_sqlite_exec(db, &S108, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db2, &S117, 23)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db2)
+    c = call @chk(r, 5)
+    cnt = add cnt, c
+    !c
+    !r
+    !db2
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    store slot2+0, 77 as i64
+    r = call @sa_std_fs_metadata(&S10, 14, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    mh = load slot2+0 as u64
+    v = call @sa_fs_metadata_is_symlink(mh)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_std_fs_metadata_free(mh)
+    !r
+    !mh
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S42, 10, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S109, 26, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot3+0 as u64
+    c = call @chk(v, 17)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot2+0 as ptr
+    c = call @chks(&p, &S110, 17)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    r = call @sa_std_fs_remove(&S1, 14)
+    !r
+    r = call @sa_std_fs_remove(&S2, 19)
+    !r
+    r = call @sa_std_fs_remove(&S3, 14)
+    !r
+    r = call @sa_std_fs_remove(&S4, 19)
+    !r
+    r = call @sa_std_fs_remove(&S5, 15)
+    !r
+    r = call @sa_std_fs_remove(&S6, 14)
+    !r
+    r = call @sa_std_fs_remove(&S7, 19)
+    !r
+    r = call @sa_std_fs_remove(&S8, 14)
+    !r
+    r = call @sa_std_fs_remove(&S9, 19)
+    !r
+    r = call @sa_std_fs_remove(&S10, 14)
+    !r
+    r = call @sa_std_fs_remove(&S11, 12)
+    !r
+    r = call @sa_std_fs_remove(&S12, 14)
+    !r
+    r = call @sa_std_fs_remove(&S13, 14)
+    !r
+    r = call @sa_std_fs_remove(&S14, 13)
+    !r
+    r = call @sa_std_fs_remove(&S15, 16)
+    !r
+    r = call @sa_std_fs_remove(&S16, 21)
+    !r
+    r = call @sa_std_fs_remove(&S17, 15)
+    !r
+    r = call @sa_std_fs_remove(&S18, 20)
+    !r
+    r = call @sa_std_fs_remove(&S19, 15)
+    !r
+    r = call @sa_std_fs_remove(&S20, 15)
+    !r
+    r = call @sa_std_fs_remove(&S21, 15)
+    !r
+    r = call @sa_std_fs_remove(&S22, 15)
+    !r
+    r = call @sa_std_fs_remove(&S23, 14)
+    !r
+    r = call @sa_std_fs_remove(&S24, 17)
+    !r
+    r = call @sa_std_fs_remove(&S25, 16)
+    !r
+    r = call @sa_std_fs_remove(&S26, 21)
+    !r
+    r = call @sa_std_fs_remove(&S27, 16)
+    !r
+    r = call @sa_std_fs_remove(&S28, 21)
+    !r
+    r = call @sa_std_fs_remove(&S29, 15)
+    !r
+    r = call @sa_std_fs_remove(&S30, 23)
+    !r
+    r = call @sa_std_fs_remove(&S31, 28)
+    !r
+    r = call @sa_std_fs_remove(&S32, 25)
+    !r
+    r = call @sa_fs_set_permissions(&S33, 9, 493)
+    !r
+    r = call @sa_fs_set_permissions(&S34, 10, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S35, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S1, 14, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S2, 19, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S36, 10, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S37, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S3, 14, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S4, 19, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S5, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S38, 10, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S39, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S6, 14, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S7, 19, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S40, 10, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S41, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S8, 14, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S9, 19, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S42, 10, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S43, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S10, 14, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S44, 10, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S45, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S46, 10, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S47, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S48, 10, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S49, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S50, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S51, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S11, 12, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S52, 17, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S53, 14, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S54, 19, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S12, 14, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S13, 14, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S55, 19, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S14, 13, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S56, 18, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S15, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S16, 21, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S57, 13, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S58, 18, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S59, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S60, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S17, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S18, 20, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S61, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S62, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S19, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S63, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S64, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S20, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S65, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S66, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S21, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S67, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S68, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S22, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S69, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S70, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S71, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S72, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S73, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S74, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S23, 14, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S24, 17, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S75, 12, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S76, 17, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S25, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S26, 21, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S77, 12, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S78, 17, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S27, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S28, 21, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S29, 15, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S79, 11, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S80, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S81, 16, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S82, 21, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S83, 21, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S84, 26, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S30, 23, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S31, 28, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S32, 25, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S85, 19, 420)
+    !r
+    r = call @sa_fs_set_permissions(&S86, 24, 420)
+    !r
+    r = call @sa_std_fs_remove(&S34, 10)
+    !r
+    r = call @sa_std_fs_remove(&S35, 15)
+    !r
+    r = call @sa_std_fs_remove(&S1, 14)
+    !r
+    r = call @sa_std_fs_remove(&S2, 19)
+    !r
+    r = call @sa_std_fs_remove(&S36, 10)
+    !r
+    r = call @sa_std_fs_remove(&S37, 15)
+    !r
+    r = call @sa_std_fs_remove(&S3, 14)
+    !r
+    r = call @sa_std_fs_remove(&S4, 19)
+    !r
+    r = call @sa_std_fs_remove(&S5, 15)
+    !r
+    r = call @sa_std_fs_remove(&S38, 10)
+    !r
+    r = call @sa_std_fs_remove(&S39, 15)
+    !r
+    r = call @sa_std_fs_remove(&S6, 14)
+    !r
+    r = call @sa_std_fs_remove(&S7, 19)
+    !r
+    r = call @sa_std_fs_remove(&S40, 10)
+    !r
+    r = call @sa_std_fs_remove(&S41, 15)
+    !r
+    r = call @sa_std_fs_remove(&S8, 14)
+    !r
+    r = call @sa_std_fs_remove(&S9, 19)
+    !r
+    r = call @sa_std_fs_remove(&S42, 10)
+    !r
+    r = call @sa_std_fs_remove(&S43, 15)
+    !r
+    r = call @sa_std_fs_remove(&S10, 14)
+    !r
+    r = call @sa_std_fs_remove(&S44, 10)
+    !r
+    r = call @sa_std_fs_remove(&S45, 15)
+    !r
+    r = call @sa_std_fs_remove(&S46, 10)
+    !r
+    r = call @sa_std_fs_remove(&S47, 15)
+    !r
+    r = call @sa_std_fs_remove(&S48, 10)
+    !r
+    r = call @sa_std_fs_remove(&S49, 15)
+    !r
+    r = call @sa_std_fs_remove(&S50, 11)
+    !r
+    r = call @sa_std_fs_remove(&S51, 16)
+    !r
+    r = call @sa_std_fs_remove(&S11, 12)
+    !r
+    r = call @sa_std_fs_remove(&S52, 17)
+    !r
+    r = call @sa_std_fs_remove(&S53, 14)
+    !r
+    r = call @sa_std_fs_remove(&S54, 19)
+    !r
+    r = call @sa_std_fs_remove(&S12, 14)
+    !r
+    r = call @sa_std_fs_remove(&S13, 14)
+    !r
+    r = call @sa_std_fs_remove(&S55, 19)
+    !r
+    r = call @sa_std_fs_remove(&S14, 13)
+    !r
+    r = call @sa_std_fs_remove(&S56, 18)
+    !r
+    r = call @sa_std_fs_remove(&S15, 16)
+    !r
+    r = call @sa_std_fs_remove(&S16, 21)
+    !r
+    r = call @sa_std_fs_remove(&S57, 13)
+    !r
+    r = call @sa_std_fs_remove(&S58, 18)
+    !r
+    r = call @sa_std_fs_remove(&S59, 11)
+    !r
+    r = call @sa_std_fs_remove(&S60, 16)
+    !r
+    r = call @sa_std_fs_remove(&S17, 15)
+    !r
+    r = call @sa_std_fs_remove(&S18, 20)
+    !r
+    r = call @sa_std_fs_remove(&S61, 11)
+    !r
+    r = call @sa_std_fs_remove(&S62, 16)
+    !r
+    r = call @sa_std_fs_remove(&S19, 15)
+    !r
+    r = call @sa_std_fs_remove(&S63, 11)
+    !r
+    r = call @sa_std_fs_remove(&S64, 16)
+    !r
+    r = call @sa_std_fs_remove(&S20, 15)
+    !r
+    r = call @sa_std_fs_remove(&S65, 11)
+    !r
+    r = call @sa_std_fs_remove(&S66, 16)
+    !r
+    r = call @sa_std_fs_remove(&S21, 15)
+    !r
+    r = call @sa_std_fs_remove(&S67, 11)
+    !r
+    r = call @sa_std_fs_remove(&S68, 16)
+    !r
+    r = call @sa_std_fs_remove(&S22, 15)
+    !r
+    r = call @sa_std_fs_remove(&S69, 11)
+    !r
+    r = call @sa_std_fs_remove(&S70, 16)
+    !r
+    r = call @sa_std_fs_remove(&S71, 11)
+    !r
+    r = call @sa_std_fs_remove(&S72, 16)
+    !r
+    r = call @sa_std_fs_remove(&S73, 11)
+    !r
+    r = call @sa_std_fs_remove(&S74, 16)
+    !r
+    r = call @sa_std_fs_remove(&S23, 14)
+    !r
+    r = call @sa_std_fs_remove(&S24, 17)
+    !r
+    r = call @sa_std_fs_remove(&S75, 12)
+    !r
+    r = call @sa_std_fs_remove(&S76, 17)
+    !r
+    r = call @sa_std_fs_remove(&S25, 16)
+    !r
+    r = call @sa_std_fs_remove(&S26, 21)
+    !r
+    r = call @sa_std_fs_remove(&S77, 12)
+    !r
+    r = call @sa_std_fs_remove(&S78, 17)
+    !r
+    r = call @sa_std_fs_remove(&S27, 16)
+    !r
+    r = call @sa_std_fs_remove(&S28, 21)
+    !r
+    r = call @sa_std_fs_remove(&S29, 15)
+    !r
+    r = call @sa_std_fs_remove(&S79, 11)
+    !r
+    r = call @sa_std_fs_remove(&S80, 16)
+    !r
+    r = call @sa_std_fs_remove(&S81, 16)
+    !r
+    r = call @sa_std_fs_remove(&S82, 21)
+    !r
+    r = call @sa_std_fs_remove(&S83, 21)
+    !r
+    r = call @sa_std_fs_remove(&S84, 26)
+    !r
+    r = call @sa_std_fs_remove(&S30, 23)
+    !r
+    r = call @sa_std_fs_remove(&S31, 28)
+    !r
+    r = call @sa_std_fs_remove(&S32, 25)
+    !r
+    r = call @sa_std_fs_remove(&S85, 19)
+    !r
+    r = call @sa_std_fs_remove(&S86, 24)
+    !r
+    r = call @sa_fs_remove_dir(&S33, 9)
+    !r
+    done = eq cnt, 417
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&S148, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&S149, 4)
+    return 1
+|}
+
+
 let sqlite_persist97i_hex =
   "53434944423937490300000000000000010000000000000074030000000000000002000000000000006964010000000000000076010000000000000077020000000000000003000000000000000100000000000000010000000000000003000000000000000100000000000000610200000000000000000000000000f83f0300000000000000010000000000000002000000000000000300000000000000010000000000000062020000000000000000000000000004400300000000000000000000000000000001000000000000000000000000000000020000000000000001000000000000000000000000000000010000000000000001000000000000000100000000000000000000000000000003000000000000000000000000000000010000000000000003000000000000000100000000000000640000000000000000010000000000000001000000000000000000000000000000020000000000000000000000000000000100000000000000770400000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000300000000000000010000000000000001000000000000000000000000000000000000000000000003000000000000006c6f670100000000000000010000000000000078000000000000000001000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000006301000000000000000300000000000000706964010000000000000001000000000000000100000000000000010000000000000001000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000001000000000000000000000000000000010000000000000074010000000000000001000000000000000200000000000000696402000000000000000000000000000000010000000000000002000000000000006978010000000000000074010000000000000001000000000000000100000000000000770100000000000000020000000000000076760100000000000000020000000000000003000000000000006964320300000000000000767632030000000000000000000000000000000100000000000000740000000000000000010000000000000002000000000000000000000000000000000000000000000002000000000000006964000000000000000000000000000000000000000000000000010000000000000076000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000120000000000000073656c6563742069642c762066726f6d207401000000000000000200000000000000747201000000000000007401000000000000000000000000000000010000000000000009000000000000006e65772e69643e313001000000000000001e00000000000000696e7365727420696e746f206c6f672076616c756573286e65772e696429a4656708da55e6fda47eb520488be974"
 
@@ -384538,7 +388055,8 @@ let test_sqlite () =
       ("sqlite ro124", sqlite_ro124_src);
       ("sqlite ro125", sqlite_ro125_src);
       ("sqlite ro126", sqlite_ro126_src);
-    ("sqlite vacuum127", sqlite_vacuum127_src) ];
+    ("sqlite vacuum127", sqlite_vacuum127_src);
+    ("sqlite save128", sqlite_save128_src) ];
 
   (* unit 98 cross-backend persistence phases *)
   let cross_path = "sq98_cross.db" in

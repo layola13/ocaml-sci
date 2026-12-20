@@ -1721,16 +1721,20 @@ let sq_stat_name s =
    "SCIDB97I", explicit binary, MD5 trailer) is kept
    as a read-only migration path: load accepts it and
    the next save rewrites it as SCIDB98U.  Writes go
-   to path.tmp<pid>, fsync, rename over path, mode
-   0600, so a crash mid-save leaves the previous file
-   intact.  An absent file is created empty at open
+   to <resolved>.tmp<pid>, fsync, rename over the
+   resolved target (unit 128: a symlink path writes
+   through to its target, the link itself is never
+   replaced, and an existing target's permission
+   bits are preserved; a new file is 0600), so a
+   crash mid-save leaves the previous file intact.  An absent file is created empty at open
    (an empty file is a valid empty db); a non-empty
    file that fails magic / checksum / structural
    checks makes open fail with SQLITE_NOTADB (26) and
    is left untouched; IO failures are
    SQLITE_CANTOPEN (14).  Unit 99 locking: load and
    save run under an fcntl write lock on the sidecar
-   path.lock (created 0600, left behind), retried for
+   <resolved>.lock (created 0600, left behind),
+   retried for
    the handle's busy_timeout (unit 100, default
    1000ms; open load always the default), then
    SQLITE_BUSY (5); save also
@@ -6662,21 +6666,137 @@ let sq_persist_token (data : string) : int64 =
        (Int64.of_int (String.length data)))
     1099511628211L
 
+(* unit 128: resolve a db path through its final
+   symlink chain (relative targets against the
+   link's directory, at most 40 hops as the kernel)
+   so save / VACUUM INTO write through to the
+   target and never replace the link itself, as
+   SQLite's in-place writes do.  A dangling final
+   link resolves to its (absent) target path; a
+   loop, an over-long resolution, or an lstat
+   failure other than absence is SQLITE_CANTOPEN
+   (14), as SQLite.  Only the final component is
+   resolved here: symlinked parent directories are
+   followed by the OS on every operation, and the
+   tmp / lock sidecars built from the resolved
+   path land beside the target either way. *)
+let sq_persist_resolve path =
+  let rec go hops cur =
+    if String.length cur > 4095 then raise (Sq_error 14);
+    match
+      try Some (Unix.lstat cur)
+      with
+      | Unix.Unix_error (Unix.ENOENT, _, _) -> None
+      | _ -> raise (Sq_error 14)
+    with
+    | None -> cur
+    | Some st ->
+        if st.Unix.st_kind <> Unix.S_LNK then cur
+        else if hops >= 40 then raise (Sq_error 14)
+        else begin
+          let target =
+            try Unix.readlink cur
+            with _ -> raise (Sq_error 14)
+          in
+          if target = "" then raise (Sq_error 14);
+          let next =
+            if target.[0] = '/' then target
+            else
+              match String.rindex_opt cur '/' with
+              | None -> target
+              | Some 0 -> "/" ^ target
+              | Some i ->
+                  String.sub cur 0 i ^ "/" ^ target
+          in
+          go (hops + 1) next
+        end
+  in
+  go 0 path
+
+(* unit 128: permission bits a save / VACUUM INTO
+   preserves on the rewritten file: the existing
+   target's bits masked to 0o1777 (SQLite writes
+   in place, so the bits survive; the kernel
+   clears setuid/setgid on write, measured, while
+   the sticky bit survives), or 0600 for a new
+   file (SQLite creates at 0644 & ~umask,
+   measured; 0600 is this engine's documented
+   new-file mode since unit 97). *)
+let sq_persist_perm resolved =
+  try
+    let st = Unix.stat resolved in
+    if st.Unix.st_kind = Unix.S_REG
+    then st.Unix.st_perm land 0o1777
+    else 0o600
+  with _ -> 0o600
+
+(* unit 128: atomic write of [content] over the
+   resolved target: <resolved>.tmp<pid> (created
+   0600, fchmod to the preserved permission bits
+   before fsync so a pre-existing tmp file cannot
+   widen the result), fsync, rename.  The rename
+   replaces the target inode: hard links to the
+   old file keep the old content and ownership /
+   xattrs / timestamps are not carried over
+   (SQLite writes in place and preserves all of
+   those; documented deviation, the price of the
+   crash-atomic rename). *)
+let sq_persist_write resolved content =
+  let perm = sq_persist_perm resolved in
+  let tmp =
+    resolved ^ ".tmp" ^ string_of_int (Unix.getpid ())
+  in
+  try
+    let fd =
+      Unix.openfile tmp
+        [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ]
+        0o600
+    in
+    (try
+       let bytes = Bytes.of_string content in
+       let rec write_all off =
+         if off < Bytes.length bytes then begin
+           let n =
+             Unix.write fd bytes off
+               (Bytes.length bytes - off)
+           in
+           if n <= 0 then raise (Sq_error 14);
+           write_all (off + n)
+         end
+       in
+       write_all 0;
+       Unix.fchmod fd perm;
+       Unix.fsync fd;
+       Unix.close fd
+     with e ->
+       (try Unix.close fd with _ -> ());
+       raise e);
+    Unix.rename tmp resolved
+  with e ->
+    (try Unix.unlink tmp with _ -> ());
+    (match e with
+     | Sq_error _ -> raise e
+     | _ -> raise (Sq_error 14))
+
 (* Acquire the sidecar write lock, retrying in
    10ms steps up to timeout_ms (unit 100: the
    handle's busy_timeout on save/close, the 1000ms
    default on open load, where no PRAGMA can have
    run yet; 0 tries once); timeout is SQLITE_BUSY
    (5), an uncreatable lock file SQLITE_CANTOPEN
-   (14).  POSIX fcntl locks conflict across
-   processes (the ASM side issues the same fcntl),
-   not within one process; same-process double
-   handles are caught by the token check in
-   sq_persist_save. *)
-let sq_persist_lock path timeout_ms =
+   (14).  Unit 128: the lock file is
+   <resolved>.lock, beside the target, so opening
+   the same file through a symlink and directly
+   (or through two links) shares one lock, as
+   SQLite's locks follow the file.  POSIX fcntl
+   locks conflict across processes (the ASM side
+   issues the same fcntl), not within one process;
+   same-process double handles are caught by the
+   token check in sq_persist_save. *)
+let sq_persist_lock lock_path timeout_ms =
   let fd =
     try
-      Unix.openfile (path ^ ".lock")
+      Unix.openfile lock_path
         [ Unix.O_RDWR; Unix.O_CREAT ] 0o600
     with _ -> raise (Sq_error 14)
   in
@@ -6706,7 +6826,8 @@ let sq_persist_unlock fd =
 let sq_persist_disk_token path =
   try
     let st = Unix.stat path in
-    if st.Unix.st_size > 4194304 then None
+    if st.Unix.st_kind <> Unix.S_REG
+       || st.Unix.st_size > 4194304 then None
     else begin
       let ic = open_in_bin path in
       let data =
@@ -6771,49 +6892,37 @@ let sq_persist_save db =
       if unchanged then ()
       else if db.sq_readonly then raise (Sq_error 8)
       else begin
-        let lock = sq_persist_lock path db.sq_busy in
+        (* unit 128: resolve at save time, so a link
+           repointed since open writes through to
+           its current target when the content token
+           still matches (SQLite pins the inode at
+           open; documented deviation of the
+           path-based save).  A loop is 14 here, a
+           target swapped for other content or a
+           non-regular file fails the token check
+           as BUSY, as any other replacement. *)
+        let resolved = sq_persist_resolve path in
+        let lock =
+          sq_persist_lock (resolved ^ ".lock")
+            db.sq_busy
+        in
         (try
            (* unit 99: refuse to clobber a file another
               handle/process wrote since this handle
               loaded or last saved *)
-           if sq_persist_disk_token path <> db.sq_token
+           if sq_persist_disk_token resolved
+              <> db.sq_token
            then raise (Sq_error 5);
            let content =
              match encoded with
              | Ok content -> content
              | Error code -> raise (Sq_error code)
            in
-           let tmp =
-             path ^ ".tmp"
-             ^ string_of_int (Unix.getpid ())
-           in
-           (try
-              let oc =
-                open_out_gen
-                  [ Open_wronly; Open_creat; Open_trunc;
-                    Open_binary ]
-                  0o600 tmp
-              in
-              (try
-                 output_string oc content;
-                 flush oc;
-                 Unix.fsync
-                   (Unix.descr_of_out_channel oc);
-                 close_out oc
-               with e ->
-                 (try close_out oc with _ -> ());
-                 raise e);
-              Unix.rename tmp path;
-              db.sq_token <-
-                Some (sq_persist_token content);
-              db.sq_state_token <-
-                Some (sq_persist_token content)
-            with Sq_error _ as e ->
-              (try Unix.unlink tmp with _ -> ());
-              raise e
-            | _ ->
-              (try Unix.unlink tmp with _ -> ());
-              raise (Sq_error 14))
+           sq_persist_write resolved content;
+           db.sq_token <-
+             Some (sq_persist_token content);
+           db.sq_state_token <-
+             Some (sq_persist_token content)
          with e ->
            sq_persist_unlock lock;
            raise e);
@@ -6835,30 +6944,56 @@ let sq_persist_save db =
    creating it; [absent_empty] (immutable=1 with no
    mode=ro/rw) opens an absent file as an empty
    read-only db and creates nothing, as SQLite.
-   The returned token is None only there. *)
-let sq_persist_load_locked path create absent_empty =
-  if not (Sys.file_exists path) then begin
-    if absent_empty then
-      ([], [], [], [], 0, 0, 0, None)
-    else if not create then raise (Sq_error 14)
-    else begin
-      (try
-         let oc =
-           open_out_gen
-             [ Open_wronly; Open_creat; Open_append;
-               Open_binary ]
-             0o600 path
-         in
-         close_out oc
-       with _ -> raise (Sq_error 14));
-      ([], [], [], [], 0, 0, 0,
-       Some (sq_persist_token ""))
+   The returned token is None only there.  Unit
+   128: [resolved] is the symlink-resolved target
+   (sq_persist_resolve); a dangling link's target
+   is created empty on a creating open, and even
+   under immutable (measured: SQLite creates the
+   target file through a dangling link, though a
+   plain absent immutable path creates nothing);
+   a non-regular target (directory, fifo, device)
+   is 14, as SQLite for a directory (a device
+   write is an IO error there; 14 here, and never
+   a blocking fifo open). *)
+let sq_persist_load_locked path resolved create
+    absent_empty =
+  let existing =
+    try Some (Unix.stat resolved)
+    with
+    | Unix.Unix_error (Unix.ENOENT, _, _) -> None
+    | _ -> raise (Sq_error 14)
+  in
+  match existing with
+  | Some st when st.Unix.st_kind <> Unix.S_REG ->
+      raise (Sq_error 14)
+  | None -> begin
+      let via_link =
+        try
+          (Unix.lstat path).Unix.st_kind = Unix.S_LNK
+        with _ -> false
+      in
+      if absent_empty && not via_link then
+        ([], [], [], [], 0, 0, 0, None)
+      else if not create && not absent_empty then
+        raise (Sq_error 14)
+      else begin
+        (try
+           let fd =
+             Unix.openfile resolved
+               [ Unix.O_WRONLY; Unix.O_CREAT;
+                 Unix.O_APPEND ]
+               0o600
+           in
+           Unix.close fd
+         with _ -> raise (Sq_error 14));
+        ([], [], [], [], 0, 0, 0,
+         Some (sq_persist_token ""))
+      end
     end
-  end
-  else begin
+  | Some _ -> begin
     let data =
       try
-        let ic = open_in_bin path in
+        let ic = open_in_bin resolved in
         let n = in_channel_length ic in
         if n > 4194304 then begin
           close_in ic;
@@ -6960,30 +7095,69 @@ let sq_persist_load_locked path create absent_empty =
       (t, i, v, tr, 0, 0, 0,
        Some (sq_persist_token data))
     end
-  end
+    end
 
+(* unit 128: an existing regular target the process
+   cannot write (access W_OK fails, e.g. mode 0444
+   or 0466 for the owner, measured) opens
+   read-only, exactly as SQLite's failed RDWR open
+   falls back to read-only: writes then error 8
+   through the unit-111 guard, VACUUM INTO still
+   works, plain VACUUM errors 8, and a later chmod
+   +w does not make the handle writable (nor does
+   chmod -w after a writable open stop its saves,
+   which then preserve the 0444 bits).  Such an
+   open takes no sidecar lock and creates no lock
+   file, like mode=ro.  Returns the load tuple
+   plus the permission-read-only flag. *)
 let sq_persist_load path readonly create absent_empty =
+  let resolved = sq_persist_resolve path in
+  let existing =
+    try Some (Unix.stat resolved)
+    with
+    | Unix.Unix_error (Unix.ENOENT, _, _) -> None
+    | _ -> raise (Sq_error 14)
+  in
+  (match existing with
+   | Some st when st.Unix.st_kind <> Unix.S_REG ->
+       raise (Sq_error 14)
+   | _ -> ());
   if not create && not absent_empty
-     && not (Sys.file_exists path)
-  then raise (Sq_error 14)
-  else if readonly then
+     && existing = None
+  then raise (Sq_error 14);
+  let perm_readonly =
+    match existing with
+    | Some _ ->
+        (try Unix.access resolved [ Unix.W_OK ]; false
+         with _ -> true)
+    | None -> false
+  in
+  let finish (t, i, v, tr, user, app, schema, token) =
+    (t, i, v, tr, user, app, schema, token,
+     perm_readonly)
+  in
+  if readonly || perm_readonly then
     (* unit 111: a read-only open takes no sidecar
        lock and creates no lock file, so it works in
        a read-only directory; saves rename
        atomically, so the unlocked read still sees a
        whole old or new file *)
-    sq_persist_load_locked path create absent_empty
+    finish
+      (sq_persist_load_locked path resolved create
+         absent_empty)
   else begin
     (* unit 100: open load waits the 1000ms default;
        busy_timeout is per-connection and cannot be
        set before open returns *)
-    let lock = sq_persist_lock path 1000 in
+    let lock =
+      sq_persist_lock (resolved ^ ".lock") 1000
+    in
     (try
        let r =
-         sq_persist_load_locked path create
+         sq_persist_load_locked path resolved create
            absent_empty in
        sq_persist_unlock lock;
-       r
+       finish r
      with e ->
        sq_persist_unlock lock;
        raise e)
@@ -11650,8 +11824,12 @@ let sq_vacuum_into db raw =
       then raise (Sq_error 8)
   | Some path ->
   if String.length path > 1024 then raise (Sq_error 14);
+  (* unit 128: classify and write the resolved
+     target, so a symlink INTO writes through and
+     the link survives; a loop is 14 *)
+  let resolved = sq_persist_resolve path in
   let existing =
-    try Some (Unix.stat path)
+    try Some (Unix.stat resolved)
     with
     | Unix.Unix_error (Unix.ENOENT, _, _) -> None
     | _ -> raise (Sq_error 14)
@@ -11659,23 +11837,29 @@ let sq_vacuum_into db raw =
   (match existing with
    | Some st when st.Unix.st_kind <> Unix.S_REG ->
        raise (Sq_error (if mode_ro then 10 else 14))
-   | Some st when st.Unix.st_size >= 2 ->
-       raise
-         (Sq_error
-            (if sq_vacuum_target_valid path
-                  st.Unix.st_size
-             then 1 else 26))
    | Some st ->
-       (* an existing empty / 1-byte target with no
-          write permission bit is read-only, as
-          SQLite (after the classification above) *)
-       if st.Unix.st_perm land 0o222 = 0
+       (* unit 128 (measured): an existing target
+          the process cannot read is 14 before the
+          content classification; a readable
+          empty / 1-byte target it cannot write is
+          read-only 8 after it *)
+       (try Unix.access resolved [ Unix.R_OK ]
+        with _ -> raise (Sq_error 14));
+       if st.Unix.st_size >= 2 then
+         raise
+           (Sq_error
+              (if sq_vacuum_target_valid resolved
+                    st.Unix.st_size
+               then 1 else 26))
+       else if
+         (try Unix.access resolved [ Unix.W_OK ]; false
+          with _ -> true)
        then raise (Sq_error 8)
    | None ->
        if not create then raise (Sq_error 14);
        (try
           let fd =
-            Unix.openfile path
+            Unix.openfile resolved
               [ Unix.O_WRONLY; Unix.O_CREAT;
                 Unix.O_EXCL ]
               0o600
@@ -11683,11 +11867,12 @@ let sq_vacuum_into db raw =
           Unix.close fd
         with
         | Unix.Unix_error (Unix.EEXIST, _, _) ->
-            (* a dangling symlink: creating through
-               it makes the target file, as SQLite *)
+            (* raced creation, or a dangling link
+               whose target appeared: append-open
+               through the resolved path *)
             (try
                let fd =
-                 Unix.openfile path
+                 Unix.openfile resolved
                    [ Unix.O_WRONLY; Unix.O_CREAT;
                      Unix.O_APPEND ]
                    0o600
@@ -11706,28 +11891,7 @@ let sq_vacuum_into db raw =
     with e -> db.sq_schema <- saved; raise e
   in
   db.sq_schema <- saved;
-  let tmp =
-    path ^ ".tmp" ^ string_of_int (Unix.getpid ())
-  in
-  (try
-     let oc =
-       open_out_gen
-         [ Open_wronly; Open_creat; Open_trunc;
-           Open_binary ]
-         0o600 tmp
-     in
-     (try
-        output_string oc content;
-        flush oc;
-        Unix.fsync (Unix.descr_of_out_channel oc);
-        close_out oc
-      with e ->
-        (try close_out oc with _ -> ());
-        raise e);
-     Unix.rename tmp path
-   with _ ->
-     (try Unix.unlink tmp with _ -> ());
-     raise (Sq_error 14))
+  sq_persist_write resolved content
 
 let sq_vacuum_execute db binds schema into =
   match schema with
@@ -11843,13 +12007,15 @@ let sq_attach_execute db binds file name =
     sq_parse_open_path path
   in
   let (tables, indexes, views, triggers,
-       sq_user, sq_app, sq_schema, sq_token) =
+       sq_user, sq_app, sq_schema, sq_token,
+       perm_readonly) =
     match sq_path with
-    | None -> ([], [], [], [], 0, 0, 0, None)
+    | None -> ([], [], [], [], 0, 0, 0, None, false)
     | Some file ->
         sq_persist_load file sq_readonly create
           absent_empty
   in
+  let sq_readonly = sq_readonly || perm_readonly in
   let attached =
     { sq_tables = tables; sq_indexes = indexes;
       sq_views = views; sq_triggers = triggers;
@@ -36729,12 +36895,16 @@ and call_builtin it name args =
               sq_parse_open_path path in
             let (tables, indexes, views, triggers,
                  sq_user, sq_app, sq_schema,
-                 sq_token) =
+                 sq_token, perm_readonly) =
               match sq_path with
-              | None -> ([], [], [], [], 0, 0, 0, None)
+              | None ->
+                  ([], [], [], [], 0, 0, 0, None, false)
               | Some file ->
                   sq_persist_load file sq_readonly
                     create absent_empty
+            in
+            let sq_readonly =
+              sq_readonly || perm_readonly
             in
             let h = !(it.next_handle) in
             incr it.next_handle;

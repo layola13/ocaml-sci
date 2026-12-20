@@ -4424,6 +4424,75 @@ vacuum112 语料 'a'||'b'/upper('x') 两项
 test_sci 860 passed/0 failed（基线
 858，新增 vacuum127 双侧两项）。下一步：save 符号链接
 与权限位、sqlite_ 前缀保留名，或
+pg/mysql 真服务器差分（save 符号链接与
+权限位已由单元128 收口）。
+
+单元128 save 符号链接与权限位（interp+ASM
+同语义，口径先经 python3 sqlite3 3.45.1
+实测）：收口单元97/112「rename 替换符号
+链接、权限位不保留」偏离。路径先解析末端
+符号链接链（相对目标按链接所在目录、至多
+40 跳同内核，悬空链接解析到不存在的目标
+路径，链接环/解析超长回 CANTOPEN 14 同
+实测；父目录链接由 OS 跟随），save、
+plain VACUUM（经 save）、VACUUM INTO、
+ATTACH 的落盘一律写穿到解析目标、链接本身
+永不被替换，tmp 与旁车锁随目标走
+（<目标>.tmp<pid>、<目标>.lock，链接与直开、
+双链接共用一锁，token 校验同目标；旧
+<链接>.lock 不再使用）。既有目标权限位
+保留（0644/0640/0666/0755/0620 等实测形，
+掩码 01777：setuid/setgid 如实测写入时
+清除、sticky 保留），tmp 先 fchmod 到保留
+位再 fsync+rename；新建文件仍 0600
+（SQLite 为 0644&~umask、实测 umask 022
+得 0644、027 得 0640、077 得 0600，明记
+偏离沿单元97）。悬空链接 open 建目标空
+文件 0600 并写穿（相对/绝对/链式/子目录
+../ 形同实测），目标父目录缺失回 14 且
+不建锁文件；链接指向目录、目录本身、
+fifo/设备等非普通文件 open 回 14（SQLite
+目录 14 同实测，/dev/null 写为 IO 错误
+1034、此处 14 明记，且不阻塞 fifo）；
+mode=ro/rw 悬空链接回 14 不建目标（同
+实测），immutable 悬空链接建目标空文件后
+只读（同实测，与普通不存在 immutable 不
+建文件相区别），mode=rwc 建并写穿。只读
+权限位：既有普通文件 open 时 access(W_OK)
+失败（0444、0400、0466 等实测形）即按
+SQLite RDWR 失败回退只读打开——SELECT
+照常、DML/DDL/user_version 写形回
+READONLY 8 且状态不改、无变更 DDL 放行、
+plain VACUUM 回 8、VACUUM INTO 放行、
+不取旁车锁不建 .lock；open 后 chmod +w
+不解除只读、可写 open 后 chmod 0444 仍可
+save 且保留 0444（均同实测，判定在 open
+定格）；空 0400 文件同理，0200/0000 不可
+读 open 回 14。VACUUM INTO 目标分类随
+解析目标：链接到有效库回 1、垃圾回 26、
+目录回 14（mode=ro 10 沿单元127）、环回
+14，悬空链接建目标写穿，链接到空/1B
+目标保留其权限位；既有目标不可读
+（access R_OK 失败，如 0200）分类前回
+14、空/1B 目标不可写回 8（0466 同，
+单元127 的无写位判定改为 access 口径，
+同实测）。偏离明记：rename 换 inode，
+硬链接的另一名字保留旧内容、所有者/
+xattr/时间戳不随行（SQLite 原地写全
+保留）；链接 open 后被改指时 save 按当前
+目标解析、内容 token 相同则写穿新目标
+（SQLite 钉住 open 时 inode），内容不同
+仍 BUSY 5；解析目标路径超 4095B 回 14；
+锁文件本身权限位不保留（新建 0600 沿
+单元99）。新增 save128 双侧同语料 417 项
+检查（权限位全形与特殊位、相对/链式/
+悬空/子目录链接写穿与锁位置、缺父目录/
+目录/环坏形、只读权限位全形与 chmod
+动态、URI 悬空矩阵、VACUUM INTO 链接与
+权限矩阵、ATTACH 悬空与只读、链接陈旧
+句柄 BUSY）。全量 test_sci 862 passed/
+0 failed（基线 860，新增 save128 双侧
+两项）。下一步：sqlite_ 前缀保留名，或
 pg/mysql 真服务器差分。
 
 ## 已知偏差（与 sci 的语义近似点）
