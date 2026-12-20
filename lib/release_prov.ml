@@ -92,7 +92,7 @@ let extend ~single ~roots insts lo hi =
       let releases : (string, int) Hashtbl.t = Hashtbl.create 16 in
       for i = lo to hi - 1 do
         match insts.(i).body with
-        | Release r when Hashtbl.mem roots r ->
+        | Release { reg = r; _ } when Hashtbl.mem roots r ->
             let g = find r in
             Hashtbl.replace releases g
               ((match Hashtbl.find_opt releases g with

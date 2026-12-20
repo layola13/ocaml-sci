@@ -662,6 +662,45 @@ let rec bl_text_layout text_addr cursor texts = function
       bl_text_layout text_addr (cursor + String.length t)
         ((cursor, t) :: texts) rest
 
+(* unit 188: param/fname list walks at top level (were List.map/
+   exists/find_opt/filter closures per layout/intrinsic pass;
+   order and first-hit verbatim) *)
+let rec pw_wtys acc = function
+  | [] -> List.rev acc
+  | p :: rest -> pw_wtys (wty_of_prim p.pty :: acc) rest
+
+let rec pw_ptys acc = function
+  | [] -> List.rev acc
+  | p :: rest -> pw_ptys (p.pty :: acc) rest
+
+let rec sig_fname_exists name = function
+  | [] -> false
+  | s :: rest -> s.fname = name || sig_fname_exists name rest
+
+let rec sig_fname_find name = function
+  | [] -> None
+  | s :: rest -> if s.fname = name then Some s else sig_fname_find name rest
+
+let rec sig_filter_not_num_checked acc = function
+  | [] -> List.rev acc
+  | s :: rest ->
+      sig_filter_not_num_checked
+        (if List.mem s.fname
+              [ "sa_num_add_checked"; "sa_num_sub_checked";
+                "sa_num_mul_checked" ]
+         then acc else s :: acc)
+        rest
+
+let rec sig_filter_num_checked acc = function
+  | [] -> List.rev acc
+  | s :: rest ->
+      sig_filter_num_checked
+        (if List.mem s.fname
+              [ "sa_num_add_checked"; "sa_num_sub_checked";
+                "sa_num_mul_checked" ]
+         then s :: acc else acc)
+        rest
+
 let rec bl_devirt_slots sig_of func_index reachable devirt
     devirt_max seen = function
   | [] -> ()
@@ -674,7 +713,7 @@ let rec bl_devirt_slots sig_of func_index reachable devirt
           when s.fkind <> External && not s.is_variadic
                && Hashtbl.mem reachable fname ->
             let key =
-              (List.map (fun p -> wty_of_prim p.pty) s.params,
+              (pw_wtys [] s.params,
                sig_result_wtys s)
             in
             let prev =
@@ -802,7 +841,7 @@ let build_layout (m : module_) : layout =
     | "sa_mfind_u32" -> begin
     if s.return_fallible || s.is_variadic || s.should_panic then false
     else
-      let ps = List.map (fun p -> p.pty) s.params in
+      let ps = pw_ptys [] s.params in
       match (s.fname, ps, s.return_ty) with
       | "sa_host_is_bun", [], (I32 | I64) -> true
       | ("sa_io_stdin" | "sa_io_stdout" | "sa_io_stderr"), [],
@@ -889,15 +928,15 @@ let build_layout (m : module_) : layout =
         && not s.return_fallible && not s.is_variadic
         && not s.should_panic
       in
-      if List.exists (fun s -> s.fname = panic) defined then
-        ( List.filter (fun s -> not (is_num_checked s)) intrinsics,
-          externs @ List.filter is_num_checked intrinsics )
+      if sig_fname_exists panic defined then
+        ( sig_filter_not_num_checked [] intrinsics,
+          externs @ sig_filter_num_checked [] intrinsics )
       else
-        match List.find_opt (fun s -> s.fname = panic) externs with
+        match sig_fname_find panic externs with
         | Some s when exact s -> (intrinsics, externs)
         | Some _ ->
-            ( List.filter (fun s -> not (is_num_checked s)) intrinsics,
-              externs @ List.filter is_num_checked intrinsics )
+            ( sig_filter_not_num_checked [] intrinsics,
+              externs @ sig_filter_num_checked [] intrinsics )
         | None ->
             ( intrinsics,
               externs
@@ -919,25 +958,34 @@ let build_layout (m : module_) : layout =
       ("sa_hexdec_simd", "sa_hexdec") ]
   in
   let same_shape a b =
-    List.map (fun p -> p.pty) a.params
-    = List.map (fun p -> p.pty) b.params
+    pw_ptys [] a.params = pw_ptys [] b.params
     && a.return_ty = b.return_ty
   in
   let active_aliases =
-    List.filter
-      (fun (alias, base) ->
-         match
-           ( List.find_opt (fun s -> s.fname = alias) intrinsics,
-             List.find_opt (fun s -> s.fname = base) intrinsics )
-         with
-         | Some a, Some b -> same_shape a b
-         | _ -> false)
-      intrinsic_aliases
+    let rec go acc = function
+      | [] -> List.rev acc
+      | ((alias, base) as pair) :: rest ->
+          go
+            (match
+               ( sig_fname_find alias intrinsics,
+                 sig_fname_find base intrinsics )
+             with
+             | Some a, Some b when same_shape a b -> pair :: acc
+             | _ -> acc)
+            rest
+    in
+    go [] intrinsic_aliases
   in
   let intrinsics =
-    List.filter
-      (fun s -> not (List.mem_assoc s.fname active_aliases))
-      intrinsics
+    let rec go acc = function
+      | [] -> List.rev acc
+      | s :: rest ->
+          go
+            (if List.mem_assoc s.fname active_aliases then acc
+             else s :: acc)
+            rest
+    in
+    go [] intrinsics
   in
   let func_index =
     Hashtbl.create
@@ -1541,9 +1589,16 @@ let emit_op ctx b dst op a bop cop target_ty =
 
 (* unit 22: depth of the structured construct claiming [target],
    if any (innermost handler wins) *)
+(* unit 188: handler scan at top level (was List.find_opt closure
+   per jump; innermost-first order verbatim) *)
+let rec cd_find target = function
+  | [] -> None
+  | (t, base) :: rest ->
+      if t = target then Some base else cd_find target rest
+
 let claim_depth ctx target =
-  match List.find_opt (fun (t, _) -> t = target) !(ctx.handlers) with
-  | Some (_, base) -> Some (!(ctx.nest) - base - 1)
+  match cd_find target !(ctx.handlers) with
+  | Some base -> Some (!(ctx.nest) - base - 1)
   | None -> None
 
 (* unconditional transfer to segment [target]: structured br when
@@ -2604,45 +2659,47 @@ let rec emit_inst ctx b seg_idx is_last (inst : instruction) =
    so semantics (incl. traps on bad index/type) are unchanged.
    emit_fn/emit_args must be re-emittable with no side effects
    (regs/consts, or a spilled tmp local in the consumer path). *)
+and ei_indirect b tidx emit_fn emit_args =
+  emit_args ();
+  emit_fn WI32;
+  byte b 0x11 (* call_indirect *);
+  uleb_int b tidx;
+  uleb_int b 0
+
+and ei_blocktype ctx b results =
+  match results with
+  | [] -> byte b 0x40
+  | [ w ] -> byte b (wty_byte w)
+  | _ ->
+      (match Hashtbl.find_opt ctx.type_index_of ([], results) with
+       | Some i -> sleb b (Int64.of_int i)
+       | None ->
+           error "wasm: devirt block type not registered in @%s"
+             ctx.sig_.fname)
+
+(* unit 188: devirt guard walk at top level (was emit_indirect/
+   blocktype/guard closures per guarded indirect call; byte
+   order and raise points verbatim) *)
+and ei_guard ctx b results tidx emit_fn emit_args emit_hit = function
+  | [] -> ei_indirect b tidx emit_fn emit_args
+  | (fname, idx) :: rest ->
+      emit_fn WI64;
+      i64_const b (Int64.of_int idx);
+      byte b 0x51 (* i64.eq *);
+      byte b 0x04 (* if *); ei_blocktype ctx b results;
+      if not (emit_hit fname idx) then begin
+        emit_args ();
+        byte b 0x10 (* call *); uleb_int b idx
+      end;
+      byte b 0x05 (* else *);
+      ei_guard ctx b results tidx emit_fn emit_args emit_hit rest;
+      byte b 0x0b (* end *)
+
 and emit_indirect_guarded ctx b ~params:_ ~results ~tidx ~candidates
     ~emit_fn ~emit_args ~emit_hit =
-  let emit_indirect () =
-    emit_args ();
-    emit_fn WI32;
-    byte b 0x11 (* call_indirect *);
-    uleb_int b tidx;
-    uleb_int b 0
-  in
   match candidates with
-  | [] -> emit_indirect ()
-  | _ ->
-      let blocktype () =
-        match results with
-        | [] -> byte b 0x40
-        | [ w ] -> byte b (wty_byte w)
-        | _ ->
-            (match Hashtbl.find_opt ctx.type_index_of ([], results) with
-             | Some i -> sleb b (Int64.of_int i)
-             | None ->
-                 error "wasm: devirt block type not registered in @%s"
-                   ctx.sig_.fname)
-      in
-      let rec guard = function
-        | [] -> emit_indirect ()
-        | (fname, idx) :: rest ->
-            emit_fn WI64;
-            i64_const b (Int64.of_int idx);
-            byte b 0x51 (* i64.eq *);
-            byte b 0x04 (* if *); blocktype ();
-            if not (emit_hit fname idx) then begin
-              emit_args ();
-              byte b 0x10 (* call *); uleb_int b idx
-            end;
-            byte b 0x05 (* else *);
-            guard rest;
-            byte b 0x0b (* end *)
-      in
-      guard candidates
+  | [] -> ei_indirect b tidx emit_fn emit_args
+  | _ -> ei_guard ctx b results tidx emit_fn emit_args emit_hit candidates
 
 and devirt_candidates' lay params results =
   match Hashtbl.find_opt lay.devirt (params, results) with
@@ -2970,68 +3027,96 @@ let collect_regs (sig_ : func_sig) (insts : instruction list) =
 
 (* unit 114d: collect_regs order plus intern ids, seen as a
    bool array over ids (names already interned) *)
-let collect_reg_ids it (sig_ : func_sig) (insts : instruction list) =
-  let seen = Array.make (intern_size it) false in
-  let order = ref [] in
-  let add r =
-    let i = id_of it r in
-    if not seen.(i) then begin
-      seen.(i) <- true;
-      order := (r, i) :: !order
-    end
-  in
-  List.iter (fun p -> add p.pname) sig_.params;
-  let add_value = function Reg r -> add r | _ -> () in
-  List.iter
-    (fun inst ->
+(* unit 188: collect_reg_ids walks at top level with state record
+   (was add/add_value/List.iter closures per call; collect order
+   verbatim.  No current caller -- kept, not deleted) *)
+type cri_state = {
+  cri_it : reg_intern;
+  cri_seen : bool array;
+  mutable cri_order : (string * int) list;
+}
+
+let cri_add st r =
+  let i = id_of st.cri_it r in
+  if not st.cri_seen.(i) then begin
+    st.cri_seen.(i) <- true;
+    st.cri_order <- (r, i) :: st.cri_order
+  end
+
+let cri_add_value st = function Reg r -> cri_add st r | _ -> ()
+
+let rec cri_params st = function
+  | [] -> ()
+  | p :: rest -> cri_add st p.pname; cri_params st rest
+
+let rec cri_args st = function
+  | [] -> ()
+  | arg :: rest -> cri_add_value st arg.aval; cri_args st rest
+
+let rec cri_walk st = function
+  | [] -> ()
+  | inst :: rest ->
+      (
        match inst.body with
-       | Alloc { dst; size; _ } -> add dst; add_value size
-       | Load { dst; base; _ } -> add dst; add base
-       | Store { base; value; _ } -> add base; add_value value
-       | Atomic_load { dst; base; _ } -> add dst; add base
-       | Atomic_store { base; value; _ } -> add base; add_value value
+       | Alloc { dst; size; _ } -> cri_add st dst; cri_add_value st size
+       | Load { dst; base; _ } -> cri_add st dst; cri_add st base
+       | Store { base; value; _ } -> cri_add st base; cri_add_value st value
+       | Atomic_load { dst; base; _ } -> cri_add st dst; cri_add st base
+       | Atomic_store { base; value; _ } -> cri_add st base; cri_add_value st value
        | Cmpxchg { dst; ok; base; expected; new_value; _ } ->
-           add dst;
-           (match ok with Some r -> add r | None -> ());
-           add base; add_value expected; add_value new_value
-       | Atomic_rmw { dst; base; value; _ } -> add dst; add base; add_value value
-       | Borrow { dst; src; _ } -> add dst; add src
-       | Move_inst r | Release { reg = r; _ } -> add r
-       | Assign { dst; src } -> add dst; add_value src
+           cri_add st dst;
+           (match ok with Some r -> cri_add st r | None -> ());
+           cri_add st base; cri_add_value st expected; cri_add_value st new_value
+       | Atomic_rmw { dst; base; value; _ } -> cri_add st dst; cri_add st base; cri_add_value st value
+       | Borrow { dst; src; _ } -> cri_add st dst; cri_add st src
+       | Move_inst r | Release { reg = r; _ } -> cri_add st r
+       | Assign { dst; src } -> cri_add st dst; cri_add_value st src
        | Op { dst; a; b; c; _ } ->
-           add dst; add_value a;
-           (match b with Some v -> add_value v | None -> ());
-           (match c with Some v -> add_value v | None -> ())
-       | Ptr_add { dst; base; off } -> add dst; add base; add_value off
-       | Br { cond; _ } -> add cond
-       | Br_null { reg; _ } -> add reg
+           cri_add st dst; cri_add_value st a;
+           (match b with Some v -> cri_add_value st v | None -> ());
+           (match c with Some v -> cri_add_value st v | None -> ())
+       | Ptr_add { dst; base; off } -> cri_add st dst; cri_add st base; cri_add_value st off
+       | Br { cond; _ } -> cri_add st cond
+       | Br_null { reg; _ } -> cri_add st reg
        | Call { dst; args; _ } ->
-           (match dst with Some r -> add r | None -> ());
-           List.iter (fun arg -> add_value arg.aval) args
+           (match dst with Some r -> cri_add st r | None -> ());
+           cri_args st args
        | Call_indirect { dst; fn; args; _ } ->
-           (match dst with Some r -> add r | None -> ());
-           add_value fn;
-           List.iter (fun arg -> add_value arg.aval) args
-       | Try_op { dst; src } -> add dst; add src
-       | Try_bare r -> add r
-       | Panic v -> add_value v
+           (match dst with Some r -> cri_add st r | None -> ());
+           cri_add_value st fn;
+           cri_args st args
+       | Try_op { dst; src } -> cri_add st dst; cri_add st src
+       | Try_bare r -> cri_add st r
+       | Panic v -> cri_add_value st v
        | Panic_msg { code; msg; len } ->
-           add_value code;
-           (match msg with Some v -> add_value v | None -> ());
-           (match len with Some v -> add_value v | None -> ())
-       | Return (Some v) -> add_value v
-       | Raw_cast { dst; src } | Assume_safe { dst; src } -> add dst; add src
-       | Assume_borrow { dst; src; _ } -> add dst; add src
-       | Transfer { container; value_reg } -> add container; add value_reg
+           cri_add_value st code;
+           (match msg with Some v -> cri_add_value st v | None -> ());
+           (match len with Some v -> cri_add_value st v | None -> ())
+       | Return (Some v) -> cri_add_value st v
+       | Raw_cast { dst; src } | Assume_safe { dst; src } -> cri_add st dst; cri_add st src
+       | Assume_borrow { dst; src; _ } -> cri_add st dst; cri_add st src
+       | Transfer { container; value_reg } -> cri_add st container; cri_add st value_reg
        | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
-           add_value dst; add_value src; add_value n
+           cri_add_value st dst; cri_add_value st src; cri_add_value st n
        | Memset { dst; val_byte; n } ->
-           add_value dst; add_value val_byte; add_value n
-       | Rdtsc r -> add r
-       | _ -> ())
-    insts;
-  let pairs = List.rev !order in
-  (List.map fst pairs, List.map snd pairs)
+           cri_add_value st dst; cri_add_value st val_byte; cri_add_value st n
+       | Rdtsc r -> cri_add st r
+       | _ -> ());
+      cri_walk st rest
+
+let rec cri_split names ids = function
+  | [] -> (names, ids)
+  | (r, i) :: rest -> cri_split (r :: names) (i :: ids) rest
+
+let collect_reg_ids it (sig_ : func_sig) (insts : instruction list) =
+  let st =
+    { cri_it = it;
+      cri_seen = Array.make (intern_size it) false;
+      cri_order = [] }
+  in
+  cri_params st sig_.params;
+  cri_walk st insts;
+  cri_split [] [] st.cri_order
 
 (* unit 118: collect_reg_ids + use_counts + defined_regs + has_*
    flags in one insts scan (was three traversals in emit_function,
@@ -4233,60 +4318,95 @@ let segment_targets segment_of_label seg =
    (h,b] (single entry at h; fallthrough enters h only).
    Candidates whose interior also has a forward branch to a
    non-next interior segment need forward structuring too. *)
+(* unit 189: audit_loops walks at top level (were Array.map/
+   Array.iteri/List.iter/Hashtbl.iter closures + refs per
+   function; scan order, extent update and counts verbatim) *)
+type al_state = {
+  al_targets : int list array;
+  al_extent : (int, int) Hashtbl.t;
+  mutable al_back : int;
+  mutable al_cand : int;
+  mutable al_cand_segs : int;
+  mutable al_cand_fwd : int;
+}
+
+let rec al_targets_walk segment_of_label segments targets i =
+  if i < Array.length segments then begin
+    targets.(i) <- segment_targets segment_of_label segments.(i);
+    al_targets_walk segment_of_label segments targets (i + 1)
+  end
+
+let rec al_back_ts st i = function
+  | [] -> ()
+  | t :: rest ->
+      if t <= i then begin
+        st.al_back <- st.al_back + 1;
+        let b =
+          match Hashtbl.find_opt st.al_extent t with
+          | Some b -> max b i
+          | None -> i
+        in
+        Hashtbl.replace st.al_extent t b
+      end;
+      al_back_ts st i rest
+
+let rec al_back_walk st i =
+  if i < Array.length st.al_targets then begin
+    al_back_ts st i st.al_targets.(i);
+    al_back_walk st (i + 1)
+  end
+
+let rec al_entry_ts h b single = function
+  | [] -> ()
+  | t :: rest ->
+      if t > h && t <= b then single := false;
+      al_entry_ts h b single rest
+
+let rec al_entry_walk st h b single i =
+  if i < Array.length st.al_targets then begin
+    if i < h || i > b then
+      al_entry_ts h b single st.al_targets.(i);
+    al_entry_walk st h b single (i + 1)
+  end
+
+let rec al_fwd_ts i b fwd = function
+  | [] -> ()
+  | t :: rest ->
+      if t > i + 1 && t <= b then fwd := true;
+      al_fwd_ts i b fwd rest
+
+let rec al_fwd_walk st b fwd i =
+  if i <= b then begin
+    al_fwd_ts i b fwd st.al_targets.(i);
+    al_fwd_walk st b fwd (i + 1)
+  end
+
+let al_header st h b () =
+  let single_entry = ref true in
+  al_entry_walk st h b single_entry 0;
+  if !single_entry then begin
+    st.al_cand <- st.al_cand + 1;
+    st.al_cand_segs <- st.al_cand_segs + (b - h + 1);
+    let fwd = ref false in
+    al_fwd_walk st b fwd h;
+    if !fwd then st.al_cand_fwd <- st.al_cand_fwd + 1
+  end
+
 let audit_loops segment_of_label segments =
   let n = Array.length segments in
-  let targets =
-    Array.map
-      (fun seg ->
-         segment_targets segment_of_label seg)
-      segments
+  let targets = Array.make n [] in
+  al_targets_walk segment_of_label segments targets 0;
+  let st =
+    { al_targets = targets; al_extent = Hashtbl.create 8;
+      al_back = 0; al_cand = 0; al_cand_segs = 0; al_cand_fwd = 0 }
   in
-  let back_edges = ref 0 in
-  let extent = Hashtbl.create 8 in
-  Array.iteri
-    (fun i ts ->
-       List.iter
-         (fun t ->
-            if t <= i then begin
-              incr back_edges;
-              let b =
-                match Hashtbl.find_opt extent t with
-                | Some b -> max b i
-                | None -> i
-              in
-              Hashtbl.replace extent t b
-            end)
-         ts)
-    targets;
-  let headers = Hashtbl.length extent in
-  let cand = ref 0 and cand_segs = ref 0 and cand_fwd = ref 0 in
-  Hashtbl.iter
-    (fun h b ->
-       let single_entry = ref true in
-       Array.iteri
-         (fun i ts ->
-            if i < h || i > b then
-              List.iter
-                (fun t -> if t > h && t <= b then single_entry := false)
-                ts)
-         targets;
-       if !single_entry then begin
-         incr cand;
-         cand_segs := !cand_segs + (b - h + 1);
-         let fwd = ref false in
-         for i = h to b do
-           List.iter
-             (fun t ->
-                if t > i + 1 && t <= b then fwd := true)
-             targets.(i)
-         done;
-         if !fwd then incr cand_fwd
-       end)
-    extent;
+  al_back_walk st 0;
+  let headers = Hashtbl.length st.al_extent in
+  Hashtbl.fold (al_header st) st.al_extent ();
   let (f, s, be, hd, c, cs, cf) = !loop_audit in
   loop_audit :=
-    (f + 1, s + n, be + !back_edges, hd + headers, c + !cand,
-     cs + !cand_segs, cf + !cand_fwd)
+    (f + 1, s + n, be + st.al_back, hd + headers, c + st.al_cand,
+     cs + st.al_cand_segs, cf + st.al_cand_fwd)
 
 (* producer instructions whose dst can be renamed to a following
    copy's dst (unit 23): single dst, value already in the dst
@@ -4318,94 +4438,133 @@ let producer_dst_is body r =
    source's only operand use is this copy; eligible adds same
    wty for dst/src and no release/move of the source (those are
    excluded from use counts but still read the local). *)
+(* unit 189: audit_copies walks at top level (were uses_of/wty/
+   classify/adjacent/go closures + List.iter/Array.iter closures
+   and nine refs per function; order and counts verbatim) *)
+type ac_state = {
+  ac_it : reg_intern;
+  ac_uses : int array;
+  ac_reg_prim : prim_type option array;
+  ac_fallible : bool array;
+  ac_defined : bool array;
+  ac_released : (string, bool) Hashtbl.t;
+  mutable ac_assigns : int;
+  mutable ac_reg_src : int;
+  mutable ac_self_c : int;
+  mutable ac_dead : int;
+  mutable ac_prod_adj : int;
+  mutable ac_elig : int;
+  mutable ac_other : int;
+  mutable ac_other_elig : int;
+  mutable ac_status : int;
+}
+
+let ac_uses_of st r =
+  match intern_find st.ac_it r with
+  | Some i when i < Array.length st.ac_uses -> st.ac_uses.(i)
+  | _ -> 0
+
+let ac_wty st r =
+  wty_of_prim
+    (match intern_find st.ac_it r with
+     | Some i when i < Array.length st.ac_reg_prim ->
+         (match st.ac_reg_prim.(i) with Some t -> t | None -> I64)
+     | _ -> I64)
+
+let rec ac_released_walk st = function
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Release { reg = r; _ } | Move_inst r ->
+           Hashtbl.replace st.ac_released r true
+       | _ -> ());
+      ac_released_walk st rest
+
+let rec ac_adjacent dst src = function
+  | [] -> false
+  | p :: rest ->
+      (match p.body with
+       | Release { reg = x; _ } | Move_inst x when x <> dst && x <> src ->
+           ac_adjacent dst src rest
+       | _ -> producer_dst p.body = Some src)
+
+let ac_classify st is_assign dst src prev =
+  (* producer behind release/move of unrelated registers counts
+     as adjacent, matching rewrite_copies *)
+  let adjacent = ac_adjacent dst src prev in
+  let eligible =
+    adjacent && ac_uses_of st src = 1 && ac_wty st dst = ac_wty st src
+    && not (Hashtbl.mem st.ac_released src)
+  in
+  if is_assign then begin
+    if adjacent && ac_uses_of st src = 1 then
+      st.ac_prod_adj <- st.ac_prod_adj + 1;
+    if eligible then st.ac_elig <- st.ac_elig + 1
+  end
+  else if eligible then st.ac_other_elig <- st.ac_other_elig + 1
+
+let rec ac_go st prev = function
+  (* prev: preceding instructions, latest first *)
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Assign { dst; src } ->
+           st.ac_assigns <- st.ac_assigns + 1;
+           (match src with
+            | Reg r ->
+                st.ac_reg_src <- st.ac_reg_src + 1;
+                if dst = r then st.ac_self_c <- st.ac_self_c + 1;
+                if ac_uses_of st dst = 0 then
+                  st.ac_dead <- st.ac_dead + 1;
+                if arr_mem st.ac_it st.ac_fallible r then
+                  st.ac_status <- st.ac_status + 1;
+                ac_classify st true dst r prev
+            | _ ->
+                if ac_uses_of st dst = 0 then
+                  st.ac_dead <- st.ac_dead + 1)
+       | Borrow { dst; src; _ } ->
+           st.ac_other <- st.ac_other + 1;
+           if arr_mem st.ac_it st.ac_defined src then begin
+             if arr_mem st.ac_it st.ac_fallible src then
+               st.ac_status <- st.ac_status + 1;
+             ac_classify st false dst src prev
+           end
+       | Raw_cast { dst; src } | Assume_safe { dst; src } ->
+           st.ac_other <- st.ac_other + 1;
+           if arr_mem st.ac_it st.ac_fallible src then
+             st.ac_status <- st.ac_status + 1;
+           ac_classify st false dst src prev
+       | Assume_borrow { dst; src; _ } ->
+           st.ac_other <- st.ac_other + 1;
+           ac_classify st false dst src prev
+       | Try_op { dst; src } ->
+           st.ac_other <- st.ac_other + 1;
+           ac_classify st false dst src prev
+       | _ -> ());
+      ac_go st (inst :: prev) rest
+
+let rec ac_seg_walk st segments i =
+  if i < Array.length segments then begin
+    ac_go st [] segments.(i);
+    ac_seg_walk st segments (i + 1)
+  end
+
 let audit_copies it segments uses reg_prim fallible_regs defined_regs insts =
-  let uses_of r =
-    match intern_find it r with
-    | Some i when i < Array.length uses -> uses.(i)
-    | _ -> 0
+  let st =
+    { ac_it = it; ac_uses = uses; ac_reg_prim = reg_prim;
+      ac_fallible = fallible_regs; ac_defined = defined_regs;
+      ac_released = Hashtbl.create 8;
+      ac_assigns = 0; ac_reg_src = 0; ac_self_c = 0; ac_dead = 0;
+      ac_prod_adj = 0; ac_elig = 0; ac_other = 0; ac_other_elig = 0;
+      ac_status = 0 }
   in
-  let wty r =
-    wty_of_prim
-      (match intern_find it r with
-       | Some i when i < Array.length reg_prim ->
-           (match reg_prim.(i) with Some t -> t | None -> I64)
-       | _ -> I64)
-  in
-  let released = Hashtbl.create 8 in
-  List.iter
-    (fun inst ->
-       match inst.body with
-       | Release { reg = r; _ } | Move_inst r -> Hashtbl.replace released r true
-       | _ -> ())
-    insts;
-  let assigns = ref 0 and reg_src = ref 0 and self_c = ref 0 in
-  let dead = ref 0 and prod_adj = ref 0 and elig = ref 0 in
-  let other = ref 0 and other_elig = ref 0 and status = ref 0 in
-  let classify is_assign dst src prev =
-    (* producer behind release/move of unrelated registers counts
-       as adjacent, matching rewrite_copies *)
-    let rec adjacent = function
-      | [] -> false
-      | p :: rest ->
-          (match p.body with
-           | Release { reg = x; _ } | Move_inst x when x <> dst && x <> src ->
-               adjacent rest
-           | _ -> producer_dst p.body = Some src)
-    in
-    let adjacent = adjacent prev in
-    let eligible =
-      adjacent && uses_of src = 1 && wty dst = wty src
-      && not (Hashtbl.mem released src)
-    in
-    if is_assign then begin
-      if adjacent && uses_of src = 1 then incr prod_adj;
-      if eligible then incr elig
-    end
-    else if eligible then incr other_elig
-  in
-  Array.iter
-    (fun seg ->
-       let rec go prev = function
-         (* prev: preceding instructions, latest first *)
-         | [] -> ()
-         | inst :: rest ->
-             (match inst.body with
-              | Assign { dst; src } ->
-                  incr assigns;
-                  (match src with
-                   | Reg r ->
-                       incr reg_src;
-                       if dst = r then incr self_c;
-                       if uses_of dst = 0 then incr dead;
-                       if arr_mem it fallible_regs r then incr status;
-                       classify true dst r prev
-                   | _ -> if uses_of dst = 0 then incr dead)
-              | Borrow { dst; src; _ } ->
-                  incr other;
-                  if arr_mem it defined_regs src then begin
-                    if arr_mem it fallible_regs src then incr status;
-                    classify false dst src prev
-                  end
-              | Raw_cast { dst; src } | Assume_safe { dst; src } ->
-                  incr other;
-                  if arr_mem it fallible_regs src then incr status;
-                  classify false dst src prev
-              | Assume_borrow { dst; src; _ } ->
-                  incr other;
-                  classify false dst src prev
-              | Try_op { dst; src } ->
-                  incr other;
-                  classify false dst src prev
-              | _ -> ());
-             go (inst :: prev) rest
-       in
-       go [] seg)
-    segments;
-  let (a, r, s, d, p, e, o, oe, st) = !copy_audit in
+  ac_released_walk st insts;
+  ac_seg_walk st segments 0;
+  let (a, r, s, d, p, e, o, oe, stt) = !copy_audit in
   copy_audit :=
-    (a + !assigns, r + !reg_src, s + !self_c, d + !dead,
-     p + !prod_adj, e + !elig, o + !other, oe + !other_elig,
-     st + !status)
+    (a + st.ac_assigns, r + st.ac_reg_src, s + st.ac_self_c,
+     d + st.ac_dead, p + st.ac_prod_adj, e + st.ac_elig,
+     o + st.ac_other, oe + st.ac_other_elig, stt + st.ac_status)
 
 let rename_producer body new_dst =
   match body with
@@ -4427,237 +4586,332 @@ let rename_producer body new_dst =
 
 (* unit 27 perf audit: hot-pattern census of one function;
    unit 36 adds fresh-release / call-shape / const-op counters *)
-let audit_perf it m lay segment_of_label segments uses owning_regs =
-  let uses_of r =
-    match intern_find it r with
-    | Some i when i < Array.length uses -> uses.(i)
-    | _ -> 0
-  in
-  let operand_regs inst =
-    let acc = ref [] in
-    let add r = acc := r :: !acc in
-    let addv = function Reg r -> add r | _ -> () in
-    (match inst.body with
-     | Alloc { size; _ } -> addv size
-     | Load { base; _ } | Atomic_load { base; _ } -> add base
-     | Store { base; value; _ } | Atomic_store { base; value; _ } ->
-         add base; addv value
-     | Cmpxchg { base; expected; new_value; _ } ->
-         add base; addv expected; addv new_value
-     | Atomic_rmw { base; value; _ } -> add base; addv value
-     | Borrow { src; _ } -> add src
-     | Assign { src; _ } -> addv src
-     | Op { a; b; c; _ } ->
-         addv a;
-         (match b with Some v -> addv v | None -> ());
-         (match c with Some v -> addv v | None -> ())
-     | Ptr_add { base; off; _ } -> add base; addv off
-     | Br { cond; _ } -> add cond
-     | Br_null { reg; _ } -> add reg
-     | Call { args; _ } -> List.iter (fun arg -> addv arg.aval) args
-     | Call_indirect { fn; args; _ } ->
-         addv fn; List.iter (fun arg -> addv arg.aval) args
-     | Try_op { src; _ } -> add src
-     | Try_bare r -> add r
-     | Return (Some v) -> addv v
-     | Raw_cast { src; _ } | Assume_safe { src; _ }
-     | Assume_borrow { src; _ } -> add src
-     | Transfer { container; value_reg } -> add container; add value_reg
-     | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
-         addv dst; addv src; addv n
-     | Memset { dst; val_byte; n } -> addv dst; addv val_byte; addv n
-     | _ -> ());
-    !acc
-  in
-  let ac = ref 0 and ar = ref 0 and rt = ref 0 and ro = ref 0 in
-  let dead = ref 0 and adj = ref 0 and br = ref 0 and brc = ref 0 in
-  let call = ref 0 and load = ref 0 and store = ref 0 in
-  let padd = ref 0 and memop = ref 0 in
-  let rel_fresh = ref 0 and call_def = ref 0 and call_leaf = ref 0 in
-  let mul_c = ref 0 and div_c = ref 0 and ext_call = ref 0 in
-  let tail_c = ref 0 in
-  (* unit 38 counters *)
-  let sl_fwd = ref 0 and ll_red = ref 0 and sel_c = ref 0 in
-  let br_const = ref 0 and mul_pow2 = ref 0 and div_pow2 = ref 0 in
-  let cmp_imm_left = ref 0 in
-  let is_pow2 n = n > 0L && Int64.logand n (Int64.sub n 1L) = 0L in
-  let imm_val = function Imm n | Imm_u n -> Some n | _ -> None in
-  (* select candidate: both branch targets are a single assign
-     to the same dst followed by a jump to the same join
-     (release/move noise ignored) *)
-  let select_cand then_label else_label =
-    let shape label =
-      match Hashtbl.find_opt segment_of_label label with
-      | None -> None
-      | Some i ->
-          let bodies =
-            List.filter_map
-              (fun inst ->
-                 match inst.body with
-                 | Release _ | Move_inst _ -> None
-                 | b -> Some b)
-              segments.(i)
-          in
-          (match bodies with
-           | [ Assign { dst; _ }; Jmp join ] -> Some (dst, join)
-           | _ -> None)
-    in
-    match (shape then_label, shape else_label) with
-    | Some (d1, j1), Some (d2, j2) -> d1 = d2 && j1 = j2
-    | _ -> false
-  in
-  let fresh = fresh_regs_of it segments owning_regs in
-  let leaf_small func =
-    match Hashtbl.find_opt lay.sig_of func with
-    | Some cs when cs.fkind <> External && not cs.return_fallible ->
-        let (start, stop) = func_range m cs in
-        stop - start <= 16
-        && (let rec go i =
-              i >= stop
-              || (match m.insts.(i).body with
-                  | Call _ | Call_indirect _ -> false
-                  | _ -> go (i + 1))
-            in
-            go start)
-    | _ -> false
-  in
-  Array.iter
-    (fun seg ->
-       (* unit 38 per-segment state: last store (single entry,
-          any other store may alias), loads since the last
-          barrier, and imm-assign definitions for br_const *)
-       let last_store = ref None in
-       let loads_seen = Hashtbl.create 8 in
-       let imm_def = Hashtbl.create 8 in
-       let barrier () =
-         last_store := None;
-         Hashtbl.clear loads_seen
-       in
-       let rec go prev allocs = function
-         | [] -> ()
-         | inst :: rest ->
-             (match inst.body with
-              | Alloc { size = Imm _; _ } | Alloc { size = Imm_u _; _ } ->
-                  incr ac; barrier ()
-              | Alloc _ -> incr ar; barrier ()
-              | Release { reg = r; _ } ->
-                  incr rt; barrier ();
-                  if owning_regs.(id_of it r) then incr ro;
-                  if fresh.(id_of it r) then incr rel_fresh
-              | Call { dst; func; _ } ->
-                  incr call; barrier ();
-                  (match Hashtbl.find_opt lay.sig_of func with
-                   | Some cs when cs.fkind = External -> incr ext_call
-                   | Some _ ->
-                       incr call_def;
-                       if leaf_small func then incr call_leaf
-                   | None -> ());
-                  (match dst, rest with
-                   | Some d, { body = Return (Some (Reg r)); _ } :: _
-                     when r = d -> incr tail_c
+(* unit 189: audit_perf walks at top level (was uses_of /
+   operand_regs / select_cand / leaf_small / barrier / go
+   closures + 27 counter refs + Array.iter closure per
+   function; counter increments, scan order, per-segment
+   state resets and trap points verbatim; the never-read
+   allocs accumulator is dropped) *)
+type apf_state = {
+  apf_it : reg_intern;
+  apf_m : module_;
+  apf_lay : layout;
+  apf_segment_of_label : (string, int) Hashtbl.t;
+  apf_segments : instruction list array;
+  apf_uses : int array;
+  apf_owning : bool array;
+  apf_fresh : bool array;
+  mutable apf_last_store : (string * int64 * prim_type) option;
+  mutable apf_loads_seen :
+    (string * int64 * prim_type, unit) Hashtbl.t;
+  mutable apf_imm_def : (string, bool) Hashtbl.t;
+  mutable apf_ac : int;
+  mutable apf_ar : int;
+  mutable apf_rt : int;
+  mutable apf_ro : int;
+  mutable apf_dead : int;
+  mutable apf_adj : int;
+  mutable apf_br : int;
+  mutable apf_brc : int;
+  mutable apf_call : int;
+  mutable apf_load : int;
+  mutable apf_store : int;
+  mutable apf_padd : int;
+  mutable apf_memop : int;
+  mutable apf_rel_fresh : int;
+  mutable apf_call_def : int;
+  mutable apf_call_leaf : int;
+  mutable apf_mul_c : int;
+  mutable apf_div_c : int;
+  mutable apf_ext_call : int;
+  mutable apf_tail_c : int;
+  mutable apf_sl_fwd : int;
+  mutable apf_ll_red : int;
+  mutable apf_sel_c : int;
+  mutable apf_br_const : int;
+  mutable apf_mul_pow2 : int;
+  mutable apf_div_pow2 : int;
+  mutable apf_cmp_imm_left : int;
+}
+
+let apf_uses_of st r =
+  match intern_find st.apf_it r with
+  | Some i when i < Array.length st.apf_uses -> st.apf_uses.(i)
+  | _ -> 0
+
+let apf_addv acc = function Reg r -> r :: acc | _ -> acc
+
+let rec apf_args acc = function
+  | [] -> acc
+  | arg :: rest -> apf_args (apf_addv acc arg.aval) rest
+
+let apf_operand_regs inst =
+  match inst.body with
+  | Alloc { size; _ } -> apf_addv [] size
+  | Load { base; _ } | Atomic_load { base; _ } -> [ base ]
+  | Store { base; value; _ } | Atomic_store { base; value; _ } ->
+      apf_addv [ base ] value
+  | Cmpxchg { base; expected; new_value; _ } ->
+      apf_addv (apf_addv [ base ] expected) new_value
+  | Atomic_rmw { base; value; _ } -> apf_addv [ base ] value
+  | Borrow { src; _ } -> [ src ]
+  | Assign { src; _ } -> apf_addv [] src
+  | Op { a; b; c; _ } ->
+      let acc = apf_addv [] a in
+      let acc =
+        match b with Some v -> apf_addv acc v | None -> acc
+      in
+      (match c with Some v -> apf_addv acc v | None -> acc)
+  | Ptr_add { base; off; _ } -> apf_addv [ base ] off
+  | Br { cond; _ } -> [ cond ]
+  | Br_null { reg; _ } -> [ reg ]
+  | Call { args; _ } -> apf_args [] args
+  | Call_indirect { fn; args; _ } -> apf_args (apf_addv [] fn) args
+  | Try_op { src; _ } -> [ src ]
+  | Try_bare r -> [ r ]
+  | Return (Some v) -> apf_addv [] v
+  | Raw_cast { src; _ } | Assume_safe { src; _ }
+  | Assume_borrow { src; _ } -> [ src ]
+  | Transfer { container; value_reg } -> [ value_reg; container ]
+  | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+      apf_addv (apf_addv (apf_addv [] dst) src) n
+  | Memset { dst; val_byte; n } ->
+      apf_addv (apf_addv (apf_addv [] dst) val_byte) n
+  | _ -> []
+
+let apf_is_pow2 n =
+  n > 0L && Int64.logand n (Int64.sub n 1L) = 0L
+
+let apf_imm_val = function Imm n | Imm_u n -> Some n | _ -> None
+
+let apf_imm = function Imm _ | Imm_u _ -> true | _ -> false
+
+let apf_pow2_imm v =
+  match apf_imm_val v with
+  | Some n -> apf_is_pow2 n
+  | None -> false
+
+(* select candidate: both branch targets are a single assign
+   to the same dst followed by a jump to the same join
+   (release/move noise ignored) *)
+let rec apf_bodies acc = function
+  | [] -> List.rev acc
+  | inst :: rest ->
+      (match inst.body with
+       | Release _ | Move_inst _ -> apf_bodies acc rest
+       | b -> apf_bodies (b :: acc) rest)
+
+let apf_shape st label =
+  match Hashtbl.find_opt st.apf_segment_of_label label with
+  | None -> None
+  | Some i ->
+      (match apf_bodies [] st.apf_segments.(i) with
+       | [ Assign { dst; _ }; Jmp join ] -> Some (dst, join)
+       | _ -> None)
+
+let apf_select_cand st then_label else_label =
+  (* else shape bound first: the original tuple evaluated
+     right-to-left; both shapes are pure lookups *)
+  let else_shape = apf_shape st else_label in
+  let then_shape = apf_shape st then_label in
+  match (then_shape, else_shape) with
+  | Some (d1, j1), Some (d2, j2) -> d1 = d2 && j1 = j2
+  | _ -> false
+
+let rec apf_leaf_go st stop i =
+  i >= stop
+  || (match st.apf_m.insts.(i).body with
+      | Call _ | Call_indirect _ -> false
+      | _ -> apf_leaf_go st stop (i + 1))
+
+let apf_leaf_small st func =
+  match Hashtbl.find_opt st.apf_lay.sig_of func with
+  | Some cs when cs.fkind <> External && not cs.return_fallible ->
+      let (start, stop) = func_range st.apf_m cs in
+      stop - start <= 16 && apf_leaf_go st stop start
+  | _ -> false
+
+let apf_barrier st =
+  st.apf_last_store <- None;
+  Hashtbl.clear st.apf_loads_seen
+
+let rec apf_go st prev = function
+  | [] -> ()
+  | inst :: rest ->
+      (match inst.body with
+       | Alloc { size = Imm _; _ } | Alloc { size = Imm_u _; _ } ->
+           st.apf_ac <- st.apf_ac + 1; apf_barrier st
+       | Alloc _ -> st.apf_ar <- st.apf_ar + 1; apf_barrier st
+       | Release { reg = r; _ } ->
+           st.apf_rt <- st.apf_rt + 1; apf_barrier st;
+           if st.apf_owning.(id_of st.apf_it r) then
+             st.apf_ro <- st.apf_ro + 1;
+           if st.apf_fresh.(id_of st.apf_it r) then
+             st.apf_rel_fresh <- st.apf_rel_fresh + 1
+       | Call { dst; func; _ } ->
+           st.apf_call <- st.apf_call + 1; apf_barrier st;
+           (match Hashtbl.find_opt st.apf_lay.sig_of func with
+            | Some cs when cs.fkind = External ->
+                st.apf_ext_call <- st.apf_ext_call + 1
+            | Some _ ->
+                st.apf_call_def <- st.apf_call_def + 1;
+                if apf_leaf_small st func then
+                  st.apf_call_leaf <- st.apf_call_leaf + 1
+            | None -> ());
+           (match dst, rest with
+            | Some d, { body = Return (Some (Reg r)); _ } :: _
+              when r = d -> st.apf_tail_c <- st.apf_tail_c + 1
+            | _ -> ())
+       | Call_indirect _ ->
+           st.apf_call <- st.apf_call + 1; apf_barrier st
+       | Op { op; a; b = bop; _ } ->
+           (match op with
+            | Op_mul ->
+                if apf_imm a
+                   || (match bop with
+                       | Some v -> apf_imm v | None -> false)
+                then st.apf_mul_c <- st.apf_mul_c + 1;
+                if apf_pow2_imm a
+                   || (match bop with
+                       | Some v -> apf_pow2_imm v | None -> false)
+                then st.apf_mul_pow2 <- st.apf_mul_pow2 + 1
+            | Op_sdiv | Op_udiv | Op_div | Op_srem | Op_urem
+            | Op_rem ->
+                (match bop with
+                 | Some v when apf_imm v ->
+                     st.apf_div_c <- st.apf_div_c + 1;
+                     (match apf_imm_val v with
+                      | Some n when apf_is_pow2 n ->
+                          st.apf_div_pow2 <- st.apf_div_pow2 + 1
+                      | _ -> ())
+                 | _ -> ())
+            | _ -> ());
+           if op_is_compare op && apf_imm a
+              && (match bop with
+                  | Some (Reg _) -> true | _ -> false)
+           then st.apf_cmp_imm_left <- st.apf_cmp_imm_left + 1
+       | Load { base; offset; ty; _ } ->
+           st.apf_load <- st.apf_load + 1;
+           (match st.apf_last_store with
+            | Some (b, o, t) when b = base && o = offset && t = ty ->
+                st.apf_sl_fwd <- st.apf_sl_fwd + 1
+            | _ ->
+                if Hashtbl.mem st.apf_loads_seen (base, offset, ty)
+                then st.apf_ll_red <- st.apf_ll_red + 1);
+           Hashtbl.replace st.apf_loads_seen (base, offset, ty) ()
+       | Atomic_load _ ->
+           st.apf_load <- st.apf_load + 1; apf_barrier st
+       | Store { base; offset; ty; _ } ->
+           st.apf_store <- st.apf_store + 1;
+           Hashtbl.clear st.apf_loads_seen;
+           st.apf_last_store <-
+             Some (base, offset,
+                   (match ty with Some t -> t | None -> I64))
+       | Atomic_store _ | Atomic_rmw _ | Cmpxchg _ ->
+           st.apf_store <- st.apf_store + 1; apf_barrier st
+       | Ptr_add _ -> st.apf_padd <- st.apf_padd + 1
+       | Memcpy _ | Memmove _ | Memset _ ->
+           st.apf_memop <- st.apf_memop + 1; apf_barrier st
+       | Transfer _ -> apf_barrier st
+       | Assign { dst; src } ->
+           Hashtbl.replace st.apf_imm_def dst
+             (apf_imm_val src <> None)
+       | Br { cond; then_label; else_label } ->
+           st.apf_br <- st.apf_br + 1;
+           if Hashtbl.find_opt st.apf_imm_def cond = Some true
+           then st.apf_br_const <- st.apf_br_const + 1;
+           if apf_select_cand st then_label else_label then
+             st.apf_sel_c <- st.apf_sel_c + 1;
+           if apf_uses_of st cond = 1 then
+             (match prev with
+              | Some p ->
+                  (match p.body with
+                   | Op { dst; op; _ }
+                     when dst = cond && op_is_compare op ->
+                       st.apf_brc <- st.apf_brc + 1
                    | _ -> ())
-              | Call_indirect _ -> incr call; barrier ()
-              | Op { op; a; b = bop; _ } ->
-                  let imm = function
-                    | Imm _ | Imm_u _ -> true | _ -> false
-                  in
-                  (match op with
-                   | Op_mul ->
-                       if imm a || (match bop with
-                                    | Some v -> imm v | None -> false)
-                       then incr mul_c;
-                       let pow2 v =
-                         match imm_val v with
-                         | Some n -> is_pow2 n | None -> false
-                       in
-                       if pow2 a || (match bop with
-                                     | Some v -> pow2 v | None -> false)
-                       then incr mul_pow2
-                   | Op_sdiv | Op_udiv | Op_div | Op_srem | Op_urem
-                   | Op_rem ->
-                       (match bop with
-                        | Some v when imm v ->
-                            incr div_c;
-                            (match imm_val v with
-                             | Some n when is_pow2 n -> incr div_pow2
-                             | _ -> ())
-                        | _ -> ())
-                   | _ -> ());
-                  if op_is_compare op && imm a
-                     && (match bop with
-                         | Some (Reg _) -> true | _ -> false)
-                  then incr cmp_imm_left
-              | Load { base; offset; ty; _ } ->
-                  incr load;
-                  (match !last_store with
-                   | Some (b, o, t) when b = base && o = offset && t = ty ->
-                       incr sl_fwd
-                   | _ ->
-                       if Hashtbl.mem loads_seen (base, offset, ty)
-                       then incr ll_red);
-                  Hashtbl.replace loads_seen (base, offset, ty) ()
-              | Atomic_load _ -> incr load; barrier ()
-              | Store { base; offset; ty; _ } ->
-                  incr store;
-                  Hashtbl.clear loads_seen;
-                  last_store :=
-                    Some (base, offset,
-                          (match ty with Some t -> t | None -> I64))
-              | Atomic_store _ | Atomic_rmw _ | Cmpxchg _ ->
-                  incr store; barrier ()
-              | Ptr_add _ -> incr padd
-              | Memcpy _ | Memmove _ | Memset _ ->
-                  incr memop; barrier ()
-              | Transfer _ -> barrier ()
-              | Assign { dst; src } ->
-                  Hashtbl.replace imm_def dst (imm_val src <> None)
-              | Br { cond; then_label; else_label } ->
-                  incr br;
-                  if Hashtbl.find_opt imm_def cond = Some true
-                  then incr br_const;
-                  if select_cand then_label else_label then incr sel_c;
-                  if uses_of cond = 1 then
-                    (match prev with
-                     | Some p ->
-                         (match p.body with
-                          | Op { dst; op; _ }
-                            when dst = cond && op_is_compare op ->
-                              incr brc
-                          | _ -> ())
-                     | None -> ())
-              | _ -> ());
-             (match producer_dst inst.body with
-              | Some dst ->
-                  (match inst.body with
-                   | Assign _ -> ()
-                   | _ -> Hashtbl.replace imm_def dst false)
-              | None -> ());
-             (match producer_dst inst.body with
-              | Some dst ->
-                  if uses_of dst = 0 then incr dead
-                  else if uses_of dst = 1 then
-                    (match rest with
-                     | nxt :: _ ->
-                         if List.mem dst (operand_regs nxt) then incr adj
-                     | [] -> ())
-              | None -> ());
-             go (Some inst)
-               (match inst.body with
-                | Alloc { dst; _ } -> dst :: allocs
-                | _ -> allocs)
-               rest
-       in
-       go None [] seg)
-    segments;
-  let add idx v = perf_audit.(idx) <- perf_audit.(idx) + v in
-  add 0 !ac; add 1 !ar; add 2 !rt; add 3 !ro; add 4 !dead;
-  add 5 !adj; add 6 !br; add 7 !brc; add 9 !call; add 10 !load;
-  add 11 !store; add 12 !padd; add 13 !memop; add 14 !rel_fresh;
-  add 15 !call_def; add 16 !call_leaf; add 17 !mul_c; add 18 !div_c;
-  add 19 !ext_call; add 20 !tail_c;
-  add 21 !sl_fwd; add 22 !ll_red; add 23 !sel_c;
-  add 24 !br_const; add 25 !mul_pow2; add 26 !div_pow2;
-  add 27 !cmp_imm_left
+              | None -> ())
+       | _ -> ());
+      (match producer_dst inst.body with
+       | Some dst ->
+           (match inst.body with
+            | Assign _ -> ()
+            | _ -> Hashtbl.replace st.apf_imm_def dst false)
+       | None -> ());
+      (match producer_dst inst.body with
+       | Some dst ->
+           if apf_uses_of st dst = 0 then
+             st.apf_dead <- st.apf_dead + 1
+           else if apf_uses_of st dst = 1 then
+             (match rest with
+              | nxt :: _ ->
+                  if List.mem dst (apf_operand_regs nxt) then
+                    st.apf_adj <- st.apf_adj + 1
+              | [] -> ())
+       | None -> ());
+      apf_go st (Some inst) rest
+
+let rec apf_seg_walk st i =
+  if i < Array.length st.apf_segments then begin
+    (* unit 38 per-segment state: last store (single entry,
+       any other store may alias), loads since the last
+       barrier, and imm-assign definitions for br_const *)
+    st.apf_last_store <- None;
+    st.apf_loads_seen <- Hashtbl.create 8;
+    st.apf_imm_def <- Hashtbl.create 8;
+    apf_go st None st.apf_segments.(i);
+    apf_seg_walk st (i + 1)
+  end
+
+let audit_perf it m lay segment_of_label segments uses owning_regs =
+  let fresh = fresh_regs_of it segments owning_regs in
+  let st =
+    { apf_it = it; apf_m = m; apf_lay = lay;
+      apf_segment_of_label = segment_of_label;
+      apf_segments = segments; apf_uses = uses;
+      apf_owning = owning_regs; apf_fresh = fresh;
+      apf_last_store = None;
+      apf_loads_seen = Hashtbl.create 8;
+      apf_imm_def = Hashtbl.create 8;
+      apf_ac = 0; apf_ar = 0; apf_rt = 0; apf_ro = 0;
+      apf_dead = 0; apf_adj = 0; apf_br = 0; apf_brc = 0;
+      apf_call = 0; apf_load = 0; apf_store = 0;
+      apf_padd = 0; apf_memop = 0;
+      apf_rel_fresh = 0; apf_call_def = 0; apf_call_leaf = 0;
+      apf_mul_c = 0; apf_div_c = 0; apf_ext_call = 0;
+      apf_tail_c = 0;
+      apf_sl_fwd = 0; apf_ll_red = 0; apf_sel_c = 0;
+      apf_br_const = 0; apf_mul_pow2 = 0; apf_div_pow2 = 0;
+      apf_cmp_imm_left = 0 }
+  in
+  apf_seg_walk st 0;
+  perf_audit.(0) <- perf_audit.(0) + st.apf_ac;
+  perf_audit.(1) <- perf_audit.(1) + st.apf_ar;
+  perf_audit.(2) <- perf_audit.(2) + st.apf_rt;
+  perf_audit.(3) <- perf_audit.(3) + st.apf_ro;
+  perf_audit.(4) <- perf_audit.(4) + st.apf_dead;
+  perf_audit.(5) <- perf_audit.(5) + st.apf_adj;
+  perf_audit.(6) <- perf_audit.(6) + st.apf_br;
+  perf_audit.(7) <- perf_audit.(7) + st.apf_brc;
+  perf_audit.(9) <- perf_audit.(9) + st.apf_call;
+  perf_audit.(10) <- perf_audit.(10) + st.apf_load;
+  perf_audit.(11) <- perf_audit.(11) + st.apf_store;
+  perf_audit.(12) <- perf_audit.(12) + st.apf_padd;
+  perf_audit.(13) <- perf_audit.(13) + st.apf_memop;
+  perf_audit.(14) <- perf_audit.(14) + st.apf_rel_fresh;
+  perf_audit.(15) <- perf_audit.(15) + st.apf_call_def;
+  perf_audit.(16) <- perf_audit.(16) + st.apf_call_leaf;
+  perf_audit.(17) <- perf_audit.(17) + st.apf_mul_c;
+  perf_audit.(18) <- perf_audit.(18) + st.apf_div_c;
+  perf_audit.(19) <- perf_audit.(19) + st.apf_ext_call;
+  perf_audit.(20) <- perf_audit.(20) + st.apf_tail_c;
+  perf_audit.(21) <- perf_audit.(21) + st.apf_sl_fwd;
+  perf_audit.(22) <- perf_audit.(22) + st.apf_ll_red;
+  perf_audit.(23) <- perf_audit.(23) + st.apf_sel_c;
+  perf_audit.(24) <- perf_audit.(24) + st.apf_br_const;
+  perf_audit.(25) <- perf_audit.(25) + st.apf_mul_pow2;
+  perf_audit.(26) <- perf_audit.(26) + st.apf_div_pow2;
+  perf_audit.(27) <- perf_audit.(27) + st.apf_cmp_imm_left
 
 (* unit 23 assign-copy elimination, as an IR rewrite before
    segmentation and every per-function analysis, so provenance /
@@ -4700,7 +4954,18 @@ let rec rc_find it owning dst r skipped = function
 (* unit 178: rewrite_copies pass walk at top level (was
    List.iter closure + changed/out refs per pass; drop /
    rename / dead outcomes and out cons order identical) *)
-let rec rc_pass_walk it owning uses released wty_id changed out =
+(* unit 188: escaped-id clear walk at top level (was List.iter
+   closure per function/pass; order verbatim) *)
+let rec clear_ids arr = function
+  | [] -> ()
+  | i :: rest -> arr.(i) <- false; clear_ids arr rest
+
+let rc_wty reg_prim i =
+  wty_of_prim
+    (match (Lazy.force reg_prim).(i) with
+     | Some t -> t | None -> I64)
+
+let rec rc_pass_walk it owning uses released reg_prim changed out =
   function
   | [] -> (changed, out)
   | inst :: rest ->
@@ -4720,7 +4985,7 @@ let rec rc_pass_walk it owning uses released wty_id changed out =
                | Some (skipped, prev, rest_out)
                  when (let ir = id_of it r in
                        uses.(ir) = 1 && not released.(ir)
-                       && wty_id (id_of it dst) = wty_id ir) ->
+                       && rc_wty reg_prim (id_of it dst) = rc_wty reg_prim ir) ->
                    (true, true,
                     skipped
                     @ ({ prev with
@@ -4730,7 +4995,7 @@ let rec rc_pass_walk it owning uses released wty_id changed out =
         | _ -> (false, changed, out)
       in
       if dropped then
-        rc_pass_walk it owning uses released wty_id changed out rest
+        rc_pass_walk it owning uses released reg_prim changed out rest
       else
         (match inst.body with
          | Assign { dst; _ } | Borrow { dst; _ }
@@ -4738,10 +5003,39 @@ let rec rc_pass_walk it owning uses released wty_id changed out =
          | Assume_borrow { dst; _ }
            when (let i = id_of it dst in
                  uses.(i) = 0 && not released.(i)) ->
-             rc_pass_walk it owning uses released wty_id true out rest
+             rc_pass_walk it owning uses released reg_prim true out rest
          | _ ->
-             rc_pass_walk it owning uses released wty_id changed
+             rc_pass_walk it owning uses released reg_prim changed
                (inst :: out) rest)
+
+(* unit 188: rewrite_copies pass recursion at top level (was
+   pass/wty_id closures per function; lazy reg_prim/owning
+   forcing points and pass count verbatim) *)
+let rec rc_pass it lay returns_owning (sig_ : func_sig) insts =
+  profile_cnt.(0) <- profile_cnt.(0) + 1;
+  let (uses, released) = use_counts it insts in
+  (* unit 94b: reg_prim / owning are only consulted on copy
+     candidates; compute lazily on first need *)
+  let reg_prim = lazy (infer_reg_prims it lay sig_ insts) in
+  (* must-owning (minus escaped) for the release-of-dst rule:
+     releasing a non-owning dst emits nothing, so it may sit
+     between producer and copy; owning dst is invariant under
+     the rename for assign/raw/assume_safe consumers *)
+  let owning =
+    lazy (let o = owning_regs_of it lay returns_owning sig_ insts in
+          let (_, esc_ids) = escaped_regs_of it insts in
+          clear_ids o esc_ids;
+          o)
+  in
+  (* unit 152: copy/dead classification inlined (was
+     copy_of/dead_copy_dst calls returning an option+tuple
+     per instruction per pass); branch outcomes identical.
+     Unit 178: pass walk at top level (rc_pass_walk, was
+     List.iter closure + changed/out refs per pass) *)
+  let (changed, out) =
+    rc_pass_walk it owning uses released reg_prim false [] insts in
+  if changed then rc_pass it lay returns_owning sig_ (List.rev out)
+  else insts
 
 let rewrite_copies it lay returns_owning (sig_ : func_sig) insts
     did_expand =
@@ -4751,37 +5045,7 @@ let rewrite_copies it lay returns_owning (sig_ : func_sig) insts
      expansion the raw intern is already complete, skip the
      re-walk *)
   if did_expand then intern_ensure it sig_ insts;
-  let rec pass insts =
-    profile_cnt.(0) <- profile_cnt.(0) + 1;
-    let (uses, released) = use_counts it insts in
-    (* unit 94b: reg_prim / owning are only consulted on copy
-       candidates; compute lazily on first need *)
-    let reg_prim = lazy (infer_reg_prims it lay sig_ insts) in
-    let wty_id i =
-      wty_of_prim
-        (match (Lazy.force reg_prim).(i) with
-         | Some t -> t | None -> I64)
-    in
-    (* must-owning (minus escaped) for the release-of-dst rule:
-       releasing a non-owning dst emits nothing, so it may sit
-       between producer and copy; owning dst is invariant under
-       the rename for assign/raw/assume_safe consumers *)
-    let owning =
-      lazy (let o = owning_regs_of it lay returns_owning sig_ insts in
-            let (_, esc_ids) = escaped_regs_of it insts in
-            List.iter (fun i -> o.(i) <- false) esc_ids;
-            o)
-    in
-    (* unit 152: copy/dead classification inlined (was
-       copy_of/dead_copy_dst calls returning an option+tuple
-       per instruction per pass); branch outcomes identical.
-       Unit 178: pass walk at top level (rc_pass_walk, was
-       List.iter closure + changed/out refs per pass) *)
-    let (changed, out) =
-      rc_pass_walk it owning uses released wty_id false [] insts in
-    if changed then pass (List.rev out) else insts
-  in
-  pass insts
+  rc_pass it lay returns_owning sig_ insts
 
 (* unit 38 store-load forwarding, as an IR rewrite after
    rewrite_copies and before segmentation/analyses: a 64-bit
@@ -5499,13 +5763,14 @@ let target_info_of targets =
   ti_fill ti targets 0;
   ti
 
-let ti_back_extent ti lo hi =
-  let rec go = function
-    | [] -> -1
-    | s :: _ when s < hi -> if s >= lo then s else -1
-    | _ :: rest -> go rest
-  in
-  go ti.ti_srcs.(lo)
+(* unit 188: back-extent scan at top level (was go closure per
+   region query; first-hit verbatim) *)
+let rec ti_back_scan lo hi = function
+  | [] -> -1
+  | s :: _ when s < hi -> if s >= lo then s else -1
+  | _ :: rest -> ti_back_scan lo hi rest
+
+let ti_back_extent ti lo hi = ti_back_scan lo hi ti.ti_srcs.(lo)
 
 let ti_single_entry ti h extent =
   let ok = ref true in
@@ -6243,15 +6508,17 @@ let peephole_once (n_params : int) (s : string) : string =
 (* unit 31: iterate to a fixpoint -- one rewrite can expose the
    next adjacency (identity deletion joining extend;eqz, a
    set-only local becoming drop after a pure get) *)
+(* unit 188: peephole fixpoint recursion at top level (was go
+   closure per body; fuel/profile counts verbatim) *)
+let rec peep_fix n_params fuel s =
+  profile_cnt.(3) <- profile_cnt.(3) + 1;
+  let s' = peephole_once n_params s in
+  if fuel <= 0 || s' == s then s' else peep_fix n_params (fuel - 1) s'
+
 let peephole_body (n_params : int) (s : string) : string =
   profile_cnt.(1) <- profile_cnt.(1) + 1;
   profile_cnt.(2) <- profile_cnt.(2) + String.length s;
-  let rec go fuel s =
-    profile_cnt.(3) <- profile_cnt.(3) + 1;
-    let s' = peephole_once n_params s in
-    if fuel <= 0 || s' == s then s' else go (fuel - 1) s'
-  in
-  go 3 s
+  peep_fix n_params 3 s
 
 (* Unit 88d: expand direct calls to inline candidates.  Registers
    and labels are renamed with a per-site prefix; params bind by
@@ -8733,7 +9000,7 @@ let rec sc_site_walk m lay reachable intern_cache raw_reg_prim_of
             | _ -> owning_regs_of it lay returns_owning s insts
           in
           let (_, esc_ids) = escaped_regs_of it insts in
-          List.iter (fun i -> owning.(i) <- false) esc_ids;
+          clear_ids owning esc_ids;
           (* unit 150: collect owning non-float release
              candidates first; segments+fresh only classify
              them, so a function with none skips the segment

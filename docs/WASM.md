@@ -3399,3 +3399,95 @@ params/vtable/indirect 走查顶层化
 test_wasm 76/76，缺口 0。
 契约项仍等裁决。
 详见 RESULT-WASM-UNIT185.md。
+
+## unit186 自选热点
+
+定价：963 collect_file 12.0、
+collect_macros 10.9；si assign_call
+5.3；si_build whole 9.2、analyses
+9.7、peephole 4.4、verify 14.3。
+落地：collect walk/read-scan
+顶层化（cf_walk_line/rf_scan/
+read_collect_lines，963_check
+-1.2% 方向一致）；emit_lines
+宏展开闭包顶层化（me_* walks，
+累计漂移披露，结构性消除）。
+探针 590 例逐字同。examples186
+705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。
+详见 RESULT-WASM-UNIT186.md。
+
+## unit187 自选热点
+
+定价：963 collect_file 11.4、
+collect_macros 11.2、materialize
+1.1；si assign_call 5.1；si_build
+verify 14.7、analyses 9.7、
+peephole 4.6。落地：import 解析
+闭包顶层化（ri_*/pip_scan）；
+materialize walk/close +
+eval_def_expr 解析闭包顶层化
+（mt_walk/mt_close、de_* 状态
+记录，累计漂移披露，结构性
+消除）。探针 617 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。
+详见 RESULT-WASM-UNIT187.md。
+
+## unit188 自选热点
+
+定价：963 collect_file 12.2、
+collect_macros 11.3、
+check_forbidden 6.5；si
+assign_call 5.2；si_build
+verify 14.9、analyses 9.7、
+peephole 4.6。落地：flattener
+#loc/@const/parse_string 闭包
+顶层化（loc_find_colon/
+const_decode_hex/fl_sigs_walk/
+ps_scan/ps_expand，963_check
+-3.0%）；emit 闭包面顶层化
+（pw_*/sig_fname_*/sig_filter_*、
+ei_guard/cd_find/cri_*/ap_args/
+clear_ids/rc_pass/ti_back_scan/
+peep_fix，累计 963_build -1.8%、
+si 漂移披露）。探针 637 例
+逐字同。examples186 705,535B
+哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。
+契约项仍等裁决。
+详见 RESULT-WASM-UNIT188.md。
+
+## unit189 自选热点
+
+定价：si classify 24.1
+（assign_call 5.2）；si_build
+verify 14.9、analyses 9.5、
+peephole 4.5；963
+collect_file 11.5、
+collect_macros 11.1、
+check_forbidden 6.5。落地：
+emit audit_loops/audit_copies
+闭包顶层化（al_*/ac_* 状态
+记录，si_build -1.8%）；
+audit_perf 全面顶层化
+（apf_* 状态记录，27 计数器
+refs 与 operand/select/leaf/
+段走查闭包消除，未读 allocs
+删除，ap_args 移除；仅
+SA_WASM_AUDIT 档，audit 增量
+si_build -1.2%）+ flattener
+vtable/struct const 走查与
+subst_params_map 名字收集
+顶层化（vt_slots_walk/
+st_fields_walk/sp_names_walk，
+累计漂移披露）。探针 661 例
+逐字同，SA_WASM_AUDIT 对拍
+661 例计数器逐字同。
+examples186 705,535B 哈希
+不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。
+契约项仍等裁决。
+详见 RESULT-WASM-UNIT189.md。
