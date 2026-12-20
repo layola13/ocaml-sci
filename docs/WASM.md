@@ -3459,3 +3459,35 @@ si 漂移披露）。探针 637 例
 test_wasm 76/76，缺口 0。
 契约项仍等裁决。
 详见 RESULT-WASM-UNIT188.md。
+
+## unit189 自选热点
+
+定价：si classify 24.1
+（assign_call 5.2）；si_build
+verify 14.9、analyses 9.5、
+peephole 4.5；963
+collect_file 11.5、
+collect_macros 11.1、
+check_forbidden 6.5。落地：
+emit audit_loops/audit_copies
+闭包顶层化（al_*/ac_* 状态
+记录，si_build -1.8%）；
+audit_perf 全面顶层化
+（apf_* 状态记录，27 计数器
+refs 与 operand/select/leaf/
+段走查闭包消除，未读 allocs
+删除，ap_args 移除；仅
+SA_WASM_AUDIT 档，audit 增量
+si_build -1.2%）+ flattener
+vtable/struct const 走查与
+subst_params_map 名字收集
+顶层化（vt_slots_walk/
+st_fields_walk/sp_names_walk，
+累计漂移披露）。探针 661 例
+逐字同，SA_WASM_AUDIT 对拍
+661 例计数器逐字同。
+examples186 705,535B 哈希
+不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。
+契约项仍等裁决。
+详见 RESULT-WASM-UNIT189.md。
