@@ -3310,15 +3310,22 @@ let classify_direct ctx ln t =
 (* unit 116: find_assignment helpers at top level (explicit [t]/[n])
    -- was per-call closures + refs inside find_assignment, allocated
    for every classified line.  Validation identical to unit 112. *)
-let fa_is_ws = function
-  | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-  | _ -> false
-
+(* unit 163: ws_tab/fb_ident/fb_class tables + unsafe reads
+   (was fa_is_ws match, Util.is_ident_* cross-module calls and
+   bounds-checked t.[j] per byte; sets verbatim -- ws_tab is
+   fa_is_ws's set, fb_ident is is_ident_char's, fb_class=1 is
+   is_ident_start's; every index is guarded by its bound) *)
 let rec fa_skip_ws t a b =
-  if a < b && fa_is_ws t.[a] then fa_skip_ws t (a + 1) b else a
+  if a < b
+     && Array.unsafe_get ws_tab
+          (Char.code (String.unsafe_get t a))
+  then fa_skip_ws t (a + 1) b else a
 
 let rec fa_skip_ws_rev t a b =
-  if b > a && fa_is_ws t.[b - 1] then fa_skip_ws_rev t a (b - 1) else b
+  if b > a
+     && Array.unsafe_get ws_tab
+          (Char.code (String.unsafe_get t (b - 1)))
+  then fa_skip_ws_rev t a (b - 1) else b
 
 let fa_bounds t a b =
   let a = fa_skip_ws t a b in
@@ -3326,18 +3333,25 @@ let fa_bounds t a b =
   (a, b)
 
 let rec fa_ident_rest t b j =
-  j >= b || (Util.is_ident_char t.[j] && fa_ident_rest t b (j + 1))
+  j >= b
+  || (Array.unsafe_get fb_ident
+        (Char.code (String.unsafe_get t j))
+      && fa_ident_rest t b (j + 1))
 
 let fa_span_ident t a b =
-  b > a && Util.is_ident_start t.[a] && fa_ident_rest t b (a + 1)
+  b > a
+  && Array.unsafe_get fb_class
+       (Char.code (String.unsafe_get t a)) = 1
+  && fa_ident_rest t b (a + 1)
 
 let rec fa_find_comma t lb j =
   if j >= lb then -1
-  else if t.[j] = ',' then j
+  else if String.unsafe_get t j = ',' then j
   else fa_find_comma t lb (j + 1)
 
 let rec fa_second_comma t lb j =
-  j < lb && (t.[j] = ',' || fa_second_comma t lb (j + 1))
+  j < lb
+  && (String.unsafe_get t j = ',' || fa_second_comma t lb (j + 1))
 
 let fa_validate t n i =
   let (la, lb) = fa_bounds t 0 i in
@@ -3361,13 +3375,13 @@ let fa_validate t n i =
 
 let rec fa_clean t i j =
   j >= i
-  || (let c = t.[j] in
+  || (let c = String.unsafe_get t j in
       c <> '"' && c <> '\\' && c <> '(' && c <> ')' && fa_clean t i (j + 1))
 
 let rec fa_scan t n i in_q esc depth =
   if i >= n then None
   else
-    let c = t.[i] in
+    let c = String.unsafe_get t i in
     if esc then fa_scan t n (i + 1) in_q false depth
     else if c = '\\' && in_q then fa_scan t n (i + 1) in_q true depth
     else if c = '"' then fa_scan t n (i + 1) (not in_q) false depth
