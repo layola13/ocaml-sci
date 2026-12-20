@@ -3413,4 +3413,4 @@ check "debug-restart" (
       (try ignore (Unix.waitpid [] rpid) with _ -> ());
       ok_ping && ok_reply && ok_eof && ok_alive in
   ok_plain && ok_grace && ok_bad && ok_live);
-print_endline "redis tests OK"
+check "debug-change-repl-id" (Store.exec ["DEBUG";"CHANGE-REPL-ID"]=Resp.Simple "OK");print_endline "redis tests OK"
