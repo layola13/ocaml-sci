@@ -3000,7 +3000,8 @@ let emit_c (m : module_) : string =
          || s.fname = "socket" || s.fname = "link"
          || s.fname = "select" || s.fname = "accept"
          || s.fname = "setsid" || s.fname = "gettimeofday"
-         || s.fname = "mkdir" || s.fname = "pipe")
+         || s.fname = "mkdir" || s.fname = "pipe"
+         || s.fname = "waitpid")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3081,6 +3082,15 @@ let emit_c (m : module_) : string =
     end;
     if List.exists (fun s -> s.fname = "setsid") externs then
       emit "extern int setsid(void);";
+    if List.exists (fun s -> s.fname = "waitpid") externs then
+      (* waitpid (inventory111): POSIX name with no ISO C
+         declaration; without this a waitpid-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         proc helper chunk's identical declaration beside
+         it is compatible.  Windows has no waitpid,
+         registered. *)
+      emit "extern int waitpid(int, int *, int);";
     if List.exists (fun s -> s.fname = "gettimeofday") externs then begin
       (* gettimeofday (inventory108): POSIX name with no
          ISO C declaration; without this a

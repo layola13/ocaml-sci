@@ -22646,6 +22646,116 @@ and call_builtin it name args =
        | Error e ->
            errno_set_unix it e;
            VInt (-1L))
+  | "waitpid" ->
+      (* waitpid (inventory111): rank 4 in the muse 74375
+         order of the remaining names (ococ call
+         frequency 97, after gettimeofday/mkdir/pipe);
+         emit_c is true libc waitpid but the interpreter
+         rejected it as an unknown extern, and no
+         preamble header declared it (implicit,
+         measured; the proc helper chunk's own
+         declaration only arrives with an sa_std_process_*
+         name); emit_c now self-declares it beside setsid.
+         Semantics measured on the host glibc 2.39
+         (errno preset 42, -fno-builtin): pid > 0 waits
+         for that child, 0 for any child in the caller's
+         process group, -1 for any child, < -1 for any
+         child in that process group; success returns
+         the child's pid, errno untouched, and stores
+         the raw status i32 (exit code << 8, signal
+         number for a signalled child, 0x7f | stop
+         signal << 8 under WUNTRACED, 0xffff for a
+         continued child under WCONTINUED); a NULL status
+         pointer is accepted and stores nothing.
+         WNOHANG with a running child returns 0, errno
+         and status untouched; no matching child (none
+         at all, not a child, already reaped) fails
+         -1/ECHILD (10), status untouched; options
+         outside WNOHANG|WUNTRACED|WCONTINUED and the
+         GNU __WNOTHREAD/__WALL/__WCLONE bits fail
+         -1/EINVAL (22) before the child check, status
+         untouched.  A wild status pointer with a ready
+         child returns -1/EFAULT (14) in glibc and the
+         child is still reaped (measured), while with a
+         running child under WNOHANG it returns 0; here
+         a non-NULL status pointer is validated before
+         the syscall and a wild one follows the loud
+         trap (non-pointer Runtime_error, wild block
+         Panic 105, negative or past-cap offset Panic
+         101), the pipe safe-side shape, so the child
+         is not reaped on that path.  One Unix.waitpid
+         on the host process, pid and options truncated
+         to i32 first; the raw status comes from
+         proc_raw_of_status, which carries no core-dump
+         bit (0x80) for a signalled child -- glibc sets
+         it only when a core was dumped (measured
+         SIGABRT status 6 here), registered.  OCaml has
+         no WCONTINUED flag, so that bit (and the GNU
+         bits, which name clone/thread children the
+         interpreter never creates) is accepted and
+         ignored: a continued child is not reported,
+         registered divergence.  Reaping a child spawned
+         through the sa_std_process_* core names is the
+         caller's own act, exactly as in C: the core
+         handle's later wait then has no child.  Windows
+         has no waitpid, registered. *)
+      let pid =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 0)))
+      in
+      let options =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 2)))
+      in
+      if options land 0xFFFFFFFF land lnot 0xE000000B <> 0
+      then begin
+        errno_set it 22;
+        VInt (-1L)
+      end
+      else begin
+        if not (is_null (need 1)) then begin
+          let (b, off) =
+            match decode_ptr it (need 1) with
+            | Some p -> p
+            | None ->
+                raise
+                  (Runtime_error
+                     "waitpid expects a pointer or NULL")
+          in
+          ignore (block_bytes it (b, off));
+          if b = 0 || Int64.compare off 0L < 0
+             || Int64.compare
+                  (Int64.add off 4L)
+                  (Int64.of_int (max_block_bytes ()))
+                > 0
+          then
+            raise
+              (Panic_exn
+                 (101,
+                  Printf.sprintf
+                     "memory access out of bounds (block %d @ %Ld + 4)"
+                     b off))
+        end;
+        let flags =
+          (if options land 1 <> 0 then [ Unix.WNOHANG ]
+           else [])
+          @ if options land 2 <> 0 then [ Unix.WUNTRACED ]
+            else []
+        in
+        match
+          (try Ok (Unix.waitpid flags pid) with
+           | Unix.Unix_error (e, _, _) -> Error e
+           | _ -> Error Unix.EIO)
+        with
+        | Ok (0, _) -> VInt 0L
+        | Ok (rpid, status) ->
+            if not (is_null (need 1)) then
+              mem_store it (need 1) I32
+                (VInt
+                   (Int64.of_int (proc_raw_of_status status)));
+            VInt (Int64.of_int rpid)
+        | Error e ->
+            errno_set_unix it e;
+            VInt (-1L)
+      end
   | "rmdir" ->
       (* rmdir (inventory80): census-order next name after
          the fd family (muse 73199: rmdir, then

@@ -32741,6 +32741,239 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* waitpid (inventory111): rank 4 in the muse 74375
+     order (ococ call frequency 97, after
+     gettimeofday/mkdir/pipe); emit_c is true libc
+     waitpid but the interpreter rejected it as an
+     unknown extern, and the C end compiled implicit
+     without an sa_std_process_* name (measured with
+     -Werror=implicit-function-declaration on a minimal
+     probe; emit_c now self-declares waitpid beside
+     setsid, and the proc helper chunk's identical
+     declaration beside it is compatible).  Measured on
+     host glibc 2.39 (errno preset 42, -fno-builtin):
+     success returns the child pid, errno untouched,
+     raw status stored (exit 3 -> 768, SIGKILL -> 9,
+     stopped under WUNTRACED -> 0x7f | 19 << 8,
+     continued under WCONTINUED -> 0xffff), NULL status
+     accepted; WNOHANG on a running child returns 0
+     with errno and status untouched; no matching
+     child, a non-child pid, and an already-reaped pid
+     fail -1/ECHILD with status untouched; options
+     outside WNOHANG|WUNTRACED|WCONTINUED|__WNOTHREAD|
+     __WALL|__WCLONE fail -1/EINVAL before the child
+     check, status untouched; pid 0, -1, and -pgid
+     select by process group / any child.  The pin
+     spawns its children through the core
+     sa_std_process_spawn/child_id names (fork has no
+     interp arm) and waits on the specific pids only,
+     so the suite process's other children are never
+     reaped by the interp end: /bin/false reaped
+     blocking (status 256), the same pid again
+     -1/ECHILD, invalid options -1/EINVAL, /bin/sleep
+     WNOHANG 0 then core send_signal 9 and a blocking
+     reap (status 9), a second /bin/false reaped with
+     a NULL status pointer; every core handle is
+     closed by the pin.  WUNTRACED/WCONTINUED and the
+     pid 0/-1/-pgid forms are C-probe measured only:
+     OCaml has no WCONTINUED flag, so that bit is
+     accepted and ignored in the interpreter
+     (registered), and the group/any forms would reap
+     suite children.  A wild status pointer is
+     -1/EFAULT in glibc with the child still reaped,
+     but the loud trap here (pinned loud below), the
+     pipe divergence shape; the raw status carries no
+     core-dump bit. *)
+  let waitpid_src = {|@extern waitpid(pid: i32, status: ptr, options: i32) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_child_id(h: u64, out: ptr) -> i32
+@extern sa_std_process_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const FALSE = utf8:"/bin/false"
+@const SLEEP = utf8:"/bin/sleep"
+@const FIVE = utf8:"5"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    argv = alloc 64
+    slot = alloc 8
+    stbuf = stack_alloc 8
+    neg1 = sub 0, 1
+    store argv+0, &FALSE as ptr
+    store argv+8, 10 as u64
+    r = call @sa_std_process_spawn(argv, 1, slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = load slot+0 as u64
+    r = call @sa_std_process_child_id(h, slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    pid = load slot+0 as u32
+    ok = sgt pid, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store stbuf+0, -777 as i32
+    store ep+0, 42 as i32
+    rw = call @waitpid(pid, stbuf, 0)
+    e1 = load ep+0 as i32
+    st1 = load stbuf+0 as i32
+    ok = eq rw, pid
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq st1, 256
+    bad = sub 1, ok
+    fails = add fails, bad
+    store stbuf+0, -777 as i32
+    store ep+0, 42 as i32
+    rw2 = call @waitpid(pid, stbuf, 1)
+    e2 = load ep+0 as i32
+    st2 = load stbuf+0 as i32
+    ok = eq rw2, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq st2, -777
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    rw3 = call @waitpid(neg1, stbuf, 4)
+    e3 = load ep+0 as i32
+    st3 = load stbuf+0 as i32
+    ok = eq rw3, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq st3, -777
+    bad = sub 1, ok
+    fails = add fails, bad
+    store argv+0, &SLEEP as ptr
+    store argv+8, 10 as u64
+    store argv+16, &FIVE as ptr
+    store argv+24, 1 as u64
+    r = call @sa_std_process_spawn(argv, 2, slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h2 = load slot+0 as u64
+    r = call @sa_std_process_child_id(h2, slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    pid2 = load slot+0 as u32
+    ok = sgt pid2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store stbuf+0, -777 as i32
+    store ep+0, 42 as i32
+    rw4 = call @waitpid(pid2, stbuf, 1)
+    e4 = load ep+0 as i32
+    st4 = load stbuf+0 as i32
+    ok = eq rw4, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq st4, -777
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_std_process_send_signal(h2, 9)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    rw5 = call @waitpid(pid2, stbuf, 0)
+    e5 = load ep+0 as i32
+    st5 = load stbuf+0 as i32
+    ok = eq rw5, pid2
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq st5, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    store argv+0, &FALSE as ptr
+    store argv+8, 10 as u64
+    r = call @sa_std_process_spawn(argv, 1, slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h3 = load slot+0 as u64
+    r = call @sa_std_process_child_id(h3, slot)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    pid3 = load slot+0 as u32
+    ok = sgt pid3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    rw6 = call @waitpid(pid3, 0, 0)
+    e6 = load ep+0 as i32
+    ok = eq rw6, pid3
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_std_process_close(h)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_std_process_close(h2)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @sa_std_process_close(h3)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6)
+    !q
+    !rw6
+    !e6
+    !pid3
+    !h3
+    !st5
+    !e5
+    !rw5
+    !st4
+    !e4
+    !rw4
+    !pid2
+    !h2
+    !st3
+    !e3
+    !rw3
+    !st2
+    !e2
+    !rw2
+    !st1
+    !e1
+    !rw
+    !pid
+    !h
+    !r
+    !neg1
+    !stbuf
+    !slot
+    !argv
+    !bad
+    !ok
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "waitpid" (prelude ^ waitpid_src) 0
+    "fails=0 e=42,10,22,42,42,42\n";
+  expect_run "interp waitpid" waitpid_src 0
+    "fails=0 e=42,10,22,42,42,42\n";
+  check "interp waitpid loud"
+    (try
+       ignore
+         (run_str
+            "@extern waitpid(pid: i32, status: ptr, options: i32) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @waitpid(1, 74565, 0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
