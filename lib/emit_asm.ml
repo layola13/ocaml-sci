@@ -106,6 +106,9 @@ type reg_info = {
   mutable br_uses : int;
   mutable hinted : bool;
   mutable pin : string;
+  (* pin loop-weight: bonus from uses inside loop intervals,
+     rank-only (raw score still gates candidacy) *)
+  mutable loop_bonus : int;
 }
 
 type fnctx = {
@@ -121,6 +124,7 @@ type fnctx = {
   mutable tmp_counter : int;
   dynamic : bool;
   object_mode : bool;
+  alloc_inline : bool;
   (* slot cache: SA register whose current value is known to be in
      rax (write-through: slots always hold the value too).
      Invalidated at labels (join points) and after calls that do
@@ -135,6 +139,10 @@ type fnctx = {
      current call/alloc/release: reload those immediately for
      load-latency slack, leave the rest stale *)
   mutable reload_hint : (string, unit) Hashtbl.t;
+  (* dirty-union merge: per-label bitmask (over ctx.pins order) of
+     pins that may be dirty on some incoming edge, from a forward
+     dataflow pass; labels adopt the union instead of flushing *)
+  label_dirty : (string, int) Hashtbl.t;
   (* precomputed "[rbp<off>]" per slot and sanitized label prefix:
      slot/label strings are built once per function instead of per
      instruction (compile-time hot path) *)
@@ -328,14 +336,7 @@ let invalidate_pins ctx =
     ctx.pins;
   ctx.reload_hint <- Hashtbl.create 4
 
-(* Control-flow merge point (branch/jump/label/try): flush valid
-   dirty pins and reload stale ones, so every pin is valid and
-   clean on every incoming path and the compile-time pin state
-   is path-independent at labels.  Stale pins therefore only
-   live in straight-line code between a call and the next
-   branch, where dead/overwritten pins skip their reload. *)
-let merge_pins ctx =
-  flush_pins ctx;
+let reload_stale_pins ctx =
   List.iter
     (fun (name, pin) ->
        if Hashtbl.mem ctx.stale_pins name then begin
@@ -346,6 +347,50 @@ let merge_pins ctx =
          Buffer.add_string ctx.buf (slot_op ctx name);
          Buffer.add_char ctx.buf '\n'
        end)
+    ctx.pins;
+  ctx.reload_hint <- Hashtbl.create 4
+
+(* Full merge (try): flush valid dirty pins and reload stale
+   ones.  Try reads the src slot directly on the error path, so
+   slots must be authoritative there. *)
+let merge_pins ctx =
+  flush_pins ctx;
+  reload_stale_pins ctx
+
+(* Dirty-union merge (komodo startup): a branch/jump no longer
+   flushes dirty pins to their slots on every loop iteration.
+   Stale pins still reload before the branch (both edges share
+   the state, and a stale pin must never meet a dirty-valid pin
+   at a label, where the label reload would clobber it with the
+   stale slot).  Dirty pins stay authoritative in registers;
+   slots are refreshed at the next safepoint flush (call/alloc/
+   release/try/return), which is the only place slot values are
+   observed (GC root scan, try/return slot reads of non-pinned
+   fallible regs).  At a label the compile-time dirty set adopts
+   the dataflow union over all incoming edges, so a later flush
+   covers pins dirtied on any path; flushing a pin that is clean
+   on the executed path rewrites the same value, harmless. *)
+let branch_merge_pins ctx = reload_stale_pins ctx
+
+let label_merge_pins ctx l =
+  if Hashtbl.length ctx.stale_pins > 0 then
+    (* Fallthrough stale pins: normalize fully on the fallthrough
+       path (flush first makes slot = pin, so the reload movs are
+       harmless if a jump path also executes them).  The movs sit
+       before the label, so jump paths skip them: compile-time
+       dirty state must still adopt the union mask below, never
+       the fallthrough-clean state merge_pins leaves behind. *)
+    merge_pins ctx;
+  let mask =
+    match Hashtbl.find_opt ctx.label_dirty l with
+    | Some m -> m
+    | None -> (1 lsl List.length ctx.pins) - 1
+  in
+  Hashtbl.clear ctx.dirty_pins;
+  List.iteri
+    (fun i (name, _) ->
+       if mask land (1 lsl i) <> 0 then
+         Hashtbl.replace ctx.dirty_pins name ())
     ctx.pins;
   ctx.reload_hint <- Hashtbl.create 4
 
@@ -1300,7 +1345,7 @@ let scan_reload_hint ctx insts lo hi =
   ctx.reload_hint <- hint
 
 
-let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
+let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline m fsig texts buf =
   (* range view: no per-function Array.sub copy of m.insts;
      inline expansion / constprop materialise only on change *)
   let (insts, lo, hi, ty_hints) =
@@ -1329,7 +1374,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
     | None ->
         let info =
           { slot = ""; ty = I64; defs = 0; uses = 0; br_uses = 0;
-            hinted = false; pin = "" }
+            hinted = false; pin = ""; loop_bonus = 0 }
         in
         Hashtbl.replace reg_info name info;
         info
@@ -1413,10 +1458,68 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
      only via br_uses: cmp+br fusion leaves the slot unwritten,
      so a second Br would read an uninitialized slot
      (string_of_int neg-flag bug, 2026-12-18). *)
+  (* Pin loop-weight (komodo startup): a use inside a loop runs
+     per iteration, so it outranks straight-line uses when pins
+     are scarce.  Loop intervals are back-edge spans [label,
+     jump]; depth 1 use bonus +7 (weight x8), depth 2+ +31
+     (x32), rank-only: raw score still gates candidacy and the
+     r15 fifth-pin bar, so cold vars cannot buy extra push/pop.
+     Defs get no bonus: loop invariants are the best pins. *)
+  let loop_bonus_at : int array =
+    let label_idx : (string, int) Hashtbl.t = Hashtbl.create 16 in
+    for i = lo to hi - 1 do
+      match insts.(i).body with
+      | Label l -> Hashtbl.replace label_idx l i
+      | _ -> ()
+    done;
+    let intervals = ref [] in
+    let add_interval i l =
+      match Hashtbl.find_opt label_idx l with
+      | Some j when j < i -> intervals := (j, i) :: !intervals
+      | _ -> ()
+    in
+    for i = lo to hi - 1 do
+      match insts.(i).body with
+      | Jmp l -> add_interval i l
+      | Br { then_label; else_label; _ } ->
+          add_interval i then_label; add_interval i else_label
+      | Br_null { null_label; notnull_label; _ } ->
+          add_interval i null_label; add_interval i notnull_label
+      | _ -> ()
+    done;
+    match !intervals with
+    | [] -> [||]
+    | ivs ->
+        let n = hi - lo in
+        let diff = Array.make (n + 1) 0 in
+        List.iter
+          (fun (j, i) ->
+             diff.(j - lo) <- diff.(j - lo) + 1;
+             if i + 1 - lo <= n then
+               diff.(i + 1 - lo) <- diff.(i + 1 - lo) - 1)
+          ivs;
+        let bonus = Array.make n 0 in
+        let depth = ref 0 in
+        for k = 0 to n - 1 do
+          depth := !depth + diff.(k);
+          bonus.(k) <-
+            (if !depth >= 2 then 31 else if !depth = 1 then 7 else 0)
+        done;
+        bonus
+  in
+  let cur_bonus = ref 0 in
   let bump_def r = let i = info_of r in i.defs <- i.defs + 1 in
-  let use r = let i = info_of r in i.uses <- i.uses + 1 in
+  let use r =
+    let i = info_of r in
+    i.uses <- i.uses + 1;
+    i.loop_bonus <- i.loop_bonus + !cur_bonus
+  in
   let usev = function Reg r -> use r | _ -> () in
-  let bump_br r = let i = info_of r in i.br_uses <- i.br_uses + 1 in
+  let bump_br r =
+    let i = info_of r in
+    i.br_uses <- i.br_uses + 1;
+    i.loop_bonus <- i.loop_bonus + !cur_bonus
+  in
   let alloc_dsts = ref [] in
   let jump_targets : (string, unit) Hashtbl.t = Hashtbl.create 16 in
   List.iter (fun prm -> bump_def prm.pname) fsig.params;
@@ -1498,6 +1601,10 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
   in
   for i = lo to hi - 1 do
     let inst = insts.(i) in
+    cur_bonus :=
+      (if Array.length loop_bonus_at = 0 then 0
+       else loop_bonus_at.(i - lo));
+    collect_regs_in_inst alloc_slot inst;
     (match inst.body with
      | Alloc { dst; size; stack; arena; _ } ->
          bump_def dst; usev size;
@@ -1854,19 +1961,30 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
   let pins =
     if Sys.getenv_opt "SA_NO_REGALLOC" = Some "1" then []
     else begin
+      (* fused cmp+br dst (uses=0, br_uses=1) never writes its
+         pin on the fused path; pinning it wastes a register and
+         would make the dirty-union analysis lie about validity *)
       let cands = ref [] in
       Hashtbl.iter
         (fun name info ->
            let score = info.uses + info.br_uses + info.defs in
            if info.slot <> "" && info.defs >= 1 && score >= 4
+              && not (info.uses = 0 && info.br_uses = 1)
               && not (String.contains name '\000')
               && (match !fallible_payload with
                   | Some t -> not (Hashtbl.mem t name)
                   | None -> true)
-           then cands := (score, name) :: !cands)
+           then
+             let rank = score + min info.loop_bonus 64 in
+             cands := (rank, score, name) :: !cands)
         reg_info;
       let sorted =
-        List.sort (fun (a, _) (b, _) -> compare b a) !cands
+        List.sort
+          (fun (ra, sa, na) (rb, sb, nb) ->
+             if ra <> rb then compare rb ra
+             else if sa <> sb then compare sb sa
+             else compare na nb)
+          !cands
       in
       (* Tier 2 leaf residency: a leaf function (no call or panic
          -- nothing that can clobber a callee-saved register or
@@ -1894,18 +2012,110 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
       in
       let chosen =
         match take npin sorted with
-        | [ a; b; c; d; (score, _) ] when score < 6 -> [ a; b; c; d ]
+        | [ a; b; c; d; (_, score, _) ] when score < 6 -> [ a; b; c; d ]
         | l -> l
       in
       List.map2
-        (fun (_, name) pin ->
+        (fun (_, _, name) pin ->
            (info_of name).pin <- pin;
            (name, pin))
         chosen (take (List.length chosen) phys)
     end
   in
+  (* Dirty-union dataflow: forward may-analysis over pin dirty
+     bits.  Transfer mirrors emission: a pinned dst write sets
+     its bit; safepoint flushes (call/alloc/try) clear all bits
+     then the dst write sets its own; release is treated as
+     no-flush (it only flushes for alloc roots, so keeping the
+     bits is the safe superset).  Label masks are the union over
+     fallthrough and jump predecessors. *)
+  let label_dirty : (string, int) Hashtbl.t = Hashtbl.create 8 in
+  if pins <> [] then begin
+    let pin_bit : (string, int) Hashtbl.t = Hashtbl.create 8 in
+    List.iteri
+      (fun i (name, _) -> Hashtbl.replace pin_bit name (1 lsl i)) pins;
+    let bit_of name =
+      match Hashtbl.find_opt pin_bit name with
+      | Some b -> b
+      | None -> 0
+    in
+    let label_idx : (string, int) Hashtbl.t = Hashtbl.create 16 in
+    for i = lo to hi - 1 do
+      match insts.(i).body with
+      | Label l -> Hashtbl.replace label_idx l i
+      | _ -> ()
+    done;
+    let n = hi - lo in
+    let in_mask = Array.make n 0 in
+    let param_bits =
+      List.fold_left
+        (fun acc p -> acc lor bit_of p.pname) 0 fsig.params
+    in
+    if n > 0 then in_mask.(0) <- param_bits;
+    let transfer i m =
+      match insts.(i).body with
+      | Call { dst; _ } | Call_indirect { dst; _ } ->
+          (match dst with Some d -> bit_of d | None -> 0)
+      | Alloc { dst; stack; _ } ->
+          if stack then m lor bit_of dst else bit_of dst
+      | Try_op { dst; _ } -> bit_of dst
+      | Try_bare _ -> 0
+      | Load { dst; _ } | Atomic_load { dst; _ }
+      | Atomic_rmw { dst; _ } | Borrow { dst; _ }
+      | Assign { dst; _ } | Op { dst; _ } | Ptr_add { dst; _ }
+      | Raw_cast { dst; _ } | Assume_safe { dst; _ }
+      | Assume_borrow { dst; _ } | Rdtsc dst -> m lor bit_of dst
+      | Cmpxchg { dst; ok; _ } ->
+          m lor bit_of dst
+          lor (match ok with Some o -> bit_of o | None -> 0)
+      | _ -> m
+    in
+    let in_queue = Array.make n false in
+    let enqueued = Array.make n false in
+    let queue = ref [] in
+    let push i =
+      if i >= lo && i < hi && not in_queue.(i - lo) then begin
+        in_queue.(i - lo) <- true;
+        enqueued.(i - lo) <- true;
+        queue := i :: !queue
+      end
+    in
+    if n > 0 then push lo;
+    while !queue <> [] do
+      let i = List.hd !queue in
+      queue := List.tl !queue;
+      in_queue.(i - lo) <- false;
+      let out = transfer i in_mask.(i - lo) in
+      let succ j =
+        if j >= lo && j < hi then begin
+          let merged = in_mask.(j - lo) lor out in
+          if merged <> in_mask.(j - lo) then begin
+            in_mask.(j - lo) <- merged;
+            push j
+          end
+          else if not enqueued.(j - lo) then push j
+        end
+      in
+      let succ_label l =
+        match Hashtbl.find_opt label_idx l with
+        | Some j -> succ j
+        | None -> ()
+      in
+      (match insts.(i).body with
+       | Jmp l -> succ_label l
+       | Br { then_label; else_label; _ } ->
+           succ_label then_label; succ_label else_label; succ (i + 1)
+       | Br_null { null_label; notnull_label; _ } ->
+           succ_label null_label; succ_label notnull_label; succ (i + 1)
+       | Return _ | Early_return | Panic _ | Panic_msg _ -> ()
+       | _ -> succ (i + 1))
+    done;
+    Hashtbl.iter
+      (fun l i -> Hashtbl.replace label_dirty l in_mask.(i - lo))
+      label_idx
+  end;
   let ctx =
-    { buf; fsig; cur_tys = Hashtbl.create 16; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; rax_cache = None; pins; dirty_pins = Hashtbl.create 8; stale_pins = Hashtbl.create 8; reload_hint = Hashtbl.create 4; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
+    { buf; fsig; cur_tys = Hashtbl.create 16; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; alloc_inline; rax_cache = None; pins; dirty_pins = Hashtbl.create 8; stale_pins = Hashtbl.create 8; reload_hint = Hashtbl.create 4; label_dirty; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
   in
   (* same value as fn_label fsig, reusing the sanitized name
      already computed for label_prefix *)
@@ -2009,7 +2219,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
                      | _ ->
                          load_op ctx "rcx" bv;
                          emit ctx "    cmp rax, rcx"));
-               merge_pins ctx;
+               branch_merge_pins ctx;
                emit_cond_jump (compare_cc op unsigned) then_label else_label (j + 1);
                i := j + 1;
                true
@@ -2026,19 +2236,78 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
             This kills the reload movs after every alloc in
             alloc-heavy startup code (komodo). *)
          flush_pins ctx;
+         (* Bump-inline fast path (komodo startup): fixed size
+            <=64B, single-threaded (sa_heap_mt=0, the startup
+            posture since the heap lock went opt-in) and an empty
+            freelist for the class take the bump inline, skipping
+            the call, class computation, freelist validation and
+            register saves in sa_heap_alloc.  Anything else --
+            threaded, freelist hit, arena exhausted -- falls back
+            to the call path unchanged, so validation, reuse and
+            OOM semantics stay in one place.  Scratch regs only
+            (rax/rcx/rdx/r8/r9): pins survive exactly as they do
+            across the call.  Heap data symbols are global in
+            runtime mode (sa_ prefix rule) and local in whole
+            mode.  SA_NO_ALLOC_INLINE=1 restores the call path. *)
+         let bump =
+           match size with
+           | (Imm n | Imm_u n)
+             when ctx.alloc_inline && not ctx.dynamic
+                  && n > 0L && n <= 64L ->
+               let n = Int64.to_int n in
+               let cls = if n <= 32 then 32 else 64 in
+               Some (n, cls, if cls = 32 then 0 else 1)
+           | _ -> None
+         in
+         let l_done = fresh_id ctx in
+         (match bump with
+          | Some (n, cls, idx) ->
+              let l_slow = fresh_id ctx in
+              emit ctx "    cmp qword ptr [rip + sa_heap_mt], 0";
+              emit_fresh ctx "    jne " "alloc_slow" l_slow "";
+              emit_imm_sfx ctx
+                "    cmp qword ptr [rip + sa_heap_freelist+" (idx * 8)
+                "], 0";
+              emit_fresh ctx "    jne " "alloc_slow" l_slow "";
+              emit ctx "    mov rcx, qword ptr [rip + sa_heap_cursor]";
+              emit ctx "    add rcx, 15";
+              emit ctx "    and rcx, -16";
+              emit_imm_sfx ctx "    lea rdx, [rcx+" (16 + cls) "]";
+              emit ctx "    cmp rdx, 268435456";
+              emit_fresh ctx "    ja " "alloc_slow" l_slow "";
+              emit ctx "    mov qword ptr [rip + sa_heap_cursor], rdx";
+              emit ctx "    lea rax, [rip + sa_heap]";
+              emit ctx "    lea rax, [rax+rcx+16]";
+              emit ctx "    mov r8, rcx";
+              emit ctx "    shr r8, 4";
+              emit ctx "    lea r9, [rip + sa_heap_meta]";
+              emit_imm_sfx ctx "    mov byte ptr [r9+r8+1], " (idx + 1) "";
+              emit ctx
+                (Printf.sprintf "    mov rcx, 0xA110C001%08x" cls);
+              emit ctx "    mov qword ptr [rax-16], rcx";
+              emit_imm_sfx ctx "    mov qword ptr [rax-8], " n "";
+              if not nozero then begin
+                emit ctx "    xor ecx, ecx";
+                for k = 0 to cls / 8 - 1 do
+                  emit_imm_sfx ctx "    mov qword ptr [rax+" (k * 8)
+                    "], rcx"
+                done
+              end;
+              emit_fresh ctx "    jmp " "alloc_done" l_done "";
+              emit_fresh ctx "" "alloc_slow" l_slow ":"
+          | None -> ());
          (* F4 core allocator: 16B header, [ptr-8]=req size *)
          load_op ctx "rdi" size;
          emit ctx (if nozero then (if ctx.object_mode then "    call sa_heap_alloc_nozero" else "    call .Lsa_heap_alloc_nozero") else if ctx.object_mode then "    call sa_heap_alloc" else "    call .Lsa_heap_alloc");
          emit ctx "    test rax, rax";
          let l_fail = fresh_id ctx in
          emit_fresh ctx "    jz " "alloc_fail" l_fail "";
-         store_op ctx "rax" dst;
-         let l_done = fresh_id ctx in
          emit_fresh ctx "    jmp " "alloc_done" l_done "";
          emit_fresh ctx "" "alloc_fail" l_fail ":";
          emit ctx "    mov edi, 235";
          emit ctx (if ctx.object_mode then "    call sa_oom_die" else "    call .Lsa_oom_die");
-         emit_fresh ctx "" "alloc_done" l_done ":"
+         emit_fresh ctx "" "alloc_done" l_done ":";
+         store_op ctx "rax" dst
      | Alloc { dst; size; stack = true; arena = _; nozero = _ } ->
          (* size guard mirrors interpreter/C: outside [0, 1 GiB]
             panics 107 (exit 235).  Immediate sizes use the
@@ -2266,7 +2535,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
                    emit ctx "    add rax, rcx"));
          store_op ctx "rax" dst
      | Jmp l ->
-         merge_pins ctx;
+         branch_merge_pins ctx;
          if not (next_label_mem (!i + 1) l) then begin
            Buffer.add_string ctx.buf "    jmp ";
            add_local_label ctx l;
@@ -2277,14 +2546,14 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
           | Some _pin ->
               emit3 ctx "    cmp " (pin_operand ctx cond) ", 0"
           | _ -> emit3 ctx "    cmp qword ptr " (slot_op ctx cond) ", 0");
-         merge_pins ctx;
+         branch_merge_pins ctx;
          emit_cond_jump "ne" then_label else_label (!i + 1)
      | Br_null { reg; null_label; notnull_label } ->
          (match pin_of ctx reg with
           | Some _pin ->
               emit3 ctx "    cmp " (pin_operand ctx reg) ", 0"
           | _ -> emit3 ctx "    cmp qword ptr " (slot_op ctx reg) ", 0");
-         merge_pins ctx;
+         branch_merge_pins ctx;
          emit_cond_jump "e" null_label notnull_label (!i + 1)
      | Call { dst; func; args } ->
          let (fallible, ret_ty, target_label) = callee_info func in
@@ -2423,7 +2692,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
      | Va_op _ -> emit_error "va_* instructions are not supported by the asm emitter"
      | Label l ->
          ctx.rax_cache <- None;
-         merge_pins ctx;
+         label_merge_pins ctx l;
          add_local_label ctx l;
          Buffer.add_string ctx.buf ":\n"
      | Native text ->
@@ -14181,21 +14450,25 @@ sa_setitimer sa_getitimer|}
     e "    test rax, rax";
     e "    jnz .Lunix_fork_parent"
       end;
-      (* child: after-fork reset *)
-    e "    mov qword ptr [rip + sa_heap_lock], 0";
-    e "    mov qword ptr [rip + sa_thread_entry], 0";
-    e "    mov qword ptr [rip + sa_thread_arg], 0";
-    e "    mov qword ptr [rip + sa_thread_tid], 0";
-    e "    mov qword ptr [rip + sa_cb_head], 0";
-    e "    mov qword ptr [rip + sa_cb_tail], 0";
-    e "    mov qword ptr [rip + sa_last_errno_state], 0";
-    e "    mov qword ptr [rip + sa_signal_pending_state], 0";
-    e "    mov qword ptr [rip + sa_std_last_error_state], 0";
-    e "    lea rdi, [rip + sa_rand_state]";
-    e "    mov esi, 8";
-    e "    xor edx, edx";
-    e "    mov eax, 318";
-    e "    syscall";
+      (* child: after-fork reset; single-threaded again, so the
+         heap lock goes back to opt-in (dynamic keeps mt=1, libc
+         may spawn threads outside our clone sites) *)
+      e "    mov qword ptr [rip + sa_heap_lock], 0";
+      if not dynamic then
+        e "    mov qword ptr [rip + sa_heap_mt], 0";
+      e {|    mov qword ptr [rip + sa_thread_entry], 0
+    mov qword ptr [rip + sa_thread_arg], 0
+    mov qword ptr [rip + sa_thread_tid], 0
+    mov qword ptr [rip + sa_cb_head], 0
+    mov qword ptr [rip + sa_cb_tail], 0
+    mov qword ptr [rip + sa_last_errno_state], 0
+    mov qword ptr [rip + sa_signal_pending_state], 0
+    mov qword ptr [rip + sa_std_last_error_state], 0
+    lea rdi, [rip + sa_rand_state]
+    mov esi, 8
+    xor edx, edx
+    mov eax, 318
+    syscall|};
       if not dynamic then begin
     e "    lea rax, [rip + sa_thr_main_tcb]";
     e "    mov [rax+96], rax";
@@ -72912,39 +73185,40 @@ sa_setitimer sa_getitimer|}
     e "    ret"
   end;
   if (declared "pthread_spawn" || declared "pthread_spawn_detached") && not (defined "pthread_spawn") then begin
-    e "pthread_spawn:";
-    e "    mov [rip + sa_thread_entry], rdi";
-    e "    mov [rip + sa_thread_arg], rsi";
-    e "    xor edi, edi";
-    e "    mov esi, 1048576";
-    e "    mov edx, 3";
-    e "    mov r10d, 34";
-    e "    mov r8, -1";
-    e "    xor r9d, r9d";
-    e "    mov eax, 9";
-    e "    syscall";
-    e "    test rax, rax";
-    e "    js .Lpthread_spawn_fail";
-    e "    lea rsi, [rax+1048576]";
-    e "    and rsi, -16";
-    e "    mov edi, 0x350F00";
-    e "    lea rdx, [rip + sa_thread_tid]";
-    e "    mov r10, rdx";
-    e "    xor r8d, r8d";
-    e "    mov eax, 56";
-    e "    syscall";
-    e "    test rax, rax";
-    e "    jnz .Lpthread_spawn_parent";
-    e "    mov rdi, [rip + sa_thread_arg]";
-    e "    call qword ptr [rip + sa_thread_entry]";
-    e "    mov eax, 60";
-    e "    syscall";
-    e "    ud2";
-    e ".Lpthread_spawn_parent:";
-    e "    ret";
-    e ".Lpthread_spawn_fail:";
-    e "    xor eax, eax";
-    e "    ret"
+    e {|pthread_spawn:
+    mov qword ptr [rip + sa_heap_mt], 1
+    mov [rip + sa_thread_entry], rdi
+    mov [rip + sa_thread_arg], rsi
+    xor edi, edi
+    mov esi, 1048576
+    mov edx, 3
+    mov r10d, 34
+    mov r8, -1
+    xor r9d, r9d
+    mov eax, 9
+    syscall
+    test rax, rax
+    js .Lpthread_spawn_fail
+    lea rsi, [rax+1048576]
+    and rsi, -16
+    mov edi, 0x350F00
+    lea rdx, [rip + sa_thread_tid]
+    mov r10, rdx
+    xor r8d, r8d
+    mov eax, 56
+    syscall
+    test rax, rax
+    jnz .Lpthread_spawn_parent
+    mov rdi, [rip + sa_thread_arg]
+    call qword ptr [rip + sa_thread_entry]
+    mov eax, 60
+    syscall
+    ud2
+.Lpthread_spawn_parent:
+    ret
+.Lpthread_spawn_fail:
+    xor eax, eax
+    ret|}
   end;
   if declared "sa_pthread_join" && not (defined "sa_pthread_join") then begin
     e "sa_pthread_join:";
@@ -73257,36 +73531,37 @@ sa_setitimer sa_getitimer|}
     e "    ret"
     end;
     if declared "sa_thr_after_fork_child" && not (defined "sa_thr_after_fork_child") then begin
-    e "sa_thr_after_fork_child:";
-    e "    mov qword ptr [rip + sa_heap_lock], 0";
-    e "    mov qword ptr [rip + sa_thread_entry], 0";
-    e "    mov qword ptr [rip + sa_thread_arg], 0";
-    e "    mov qword ptr [rip + sa_thread_tid], 0";
-    e "    mov qword ptr [rip + sa_cb_head], 0";
-    e "    mov qword ptr [rip + sa_cb_tail], 0";
-    e "    mov qword ptr [rip + sa_last_errno_state], 0";
-    e "    mov qword ptr [rip + sa_std_last_error_state], 0";
-    e "    lea rdi, [rip + sa_rand_state]";
-    e "    mov esi, 8";
-    e "    xor edx, edx";
-    e "    mov eax, 318";
-    e "    syscall";
-    e "    lea rax, [rip + sa_thr_main_tcb]";
-    e "    mov [rax+96], rax";
-    e "    mov qword ptr [rax+8], 0";
-    e "    mov qword ptr [rax+16], 0";
-    e "    mov qword ptr [rax+64], 0";
-    e "    mov rsi, rax";
-    e "    mov edi, 0x1002";
-    e "    mov eax, 158";
-    e "    syscall";
-    e "    mov eax, 186";
-    e "    syscall";
-    e "    lea rcx, [rip + sa_thr_main_tcb]";
-    e "    mov [rcx], eax";
-    e "    mov [rcx+80], rax";
-    e "    xor eax, eax";
-    e "    ret"
+      e {|sa_thr_after_fork_child:
+    mov qword ptr [rip + sa_heap_lock], 0
+    mov qword ptr [rip + sa_heap_mt], 0
+    mov qword ptr [rip + sa_thread_entry], 0
+    mov qword ptr [rip + sa_thread_arg], 0
+    mov qword ptr [rip + sa_thread_tid], 0
+    mov qword ptr [rip + sa_cb_head], 0
+    mov qword ptr [rip + sa_cb_tail], 0
+    mov qword ptr [rip + sa_last_errno_state], 0
+    mov qword ptr [rip + sa_std_last_error_state], 0
+    lea rdi, [rip + sa_rand_state]
+    mov esi, 8
+    xor edx, edx
+    mov eax, 318
+    syscall
+    lea rax, [rip + sa_thr_main_tcb]
+    mov [rax+96], rax
+    mov qword ptr [rax+8], 0
+    mov qword ptr [rax+16], 0
+    mov qword ptr [rax+64], 0
+    mov rsi, rax
+    mov edi, 0x1002
+    mov eax, 158
+    syscall
+    mov eax, 186
+    syscall
+    lea rcx, [rip + sa_thr_main_tcb]
+    mov [rcx], eax
+    mov [rcx+80], rax
+    xor eax, eax
+    ret|}
     end
     end
   end;
@@ -207096,6 +207371,11 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
      (komodo ships with it set: the per-function getenv was the
      whole constprop cost there) *)
   let constprop = Constprop_asm.enabled () in
+  let alloc_inline =
+    match Sys.getenv_opt "SA_NO_ALLOC_INLINE" with
+    | None | Some "0" -> true
+    | Some _ -> false
+  in
   let pt0 = if prof then Unix.gettimeofday () else 0.0 in
   let pt_builtins = ref pt0 in
   let pt_funcs = ref pt0 in
@@ -207156,7 +207436,7 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
          if has_body fsig
             && not (mode = Object && fsig.fkind = Test_func)
          then begin
-           emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf;
+           emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline m fsig texts buf;
            if mode = Object && fsig.fkind <> Test_func then begin
              (* bare-name alias: extern call sites use the bare name,
                 definitions are sa_f_<name> (komodo 63146 point 3);
@@ -207233,14 +207513,25 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
     e "__dso_handle: .quad __dso_handle";
     e "    .section .note.GNU-stack,\"\",@progbits"
   end;
-    e "    .section .data";
-    e "    .globl sa_argc";
-    e "sa_argc: .quad 0";
-    e "    .globl sa_argv";
-    e "sa_argv: .quad 0";
-    e "sa_heap_cursor: .quad 0";
-    e "sa_heap_lock: .quad 0";
-  e (if mode = Runtime || dynamic then "sa_heap_mt: .quad 1"
+  e {|    .section .data
+    .globl sa_argc
+sa_argc: .quad 0
+    .globl sa_argv
+sa_argv: .quad 0
+sa_heap_cursor: .quad 0
+sa_heap_lock: .quad 0|};
+  (* Heap lock is opt-in at first thread creation, not at startup:
+     object+runtime posture (komodo ococ) used to pay a lock
+     cmpxchg + unlock store on every alloc/free from process start
+     even while single-threaded.  Pricing 2026-12-20: 20M 32B
+     alloc/free, object+runtime mt=1 median 0.671s vs mt=0
+     0.272s (whole mode 0.295s); the delta is purely the lock.
+     Both clone sites set sa_heap_mt=1 before the child exists
+     (sa_thr_create, pthread_spawn), so no second thread can race
+     the flip; fork children reset it (single-threaded again).
+     Dynamic link keeps mt=1: libc/dlopen code may create threads
+     outside our clone sites and call back into the heap. *)
+  e (if dynamic then "sa_heap_mt: .quad 1"
      else "sa_heap_mt: .quad 0");
     e "sa_heap_freelist: .skip 184";
     e "sa_std_last_error_state: .quad 0";

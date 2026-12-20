@@ -445061,6 +445061,146 @@ let test_alloc_nozero () =
        "nozero entry not called"
    with e -> report "alloc_nozero asm entry" false (Printexc.to_string e))
 
+(* Heap lock opt-in (komodo startup): sa_heap_mt starts 0 in whole
+   and runtime posture so single-threaded startup alloc/free skip
+   the lock cmpxchg; both clone sites flip it to 1 before the child
+   exists, fork children reset it, dynamic link keeps 1. *)
+let test_heap_mt_lazy () =
+  let src =
+    prog
+      "@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i32\n\
+       @extern sa_unix_fork() -> i32\n\
+       @ffi_wrapper main() -> i32:\n\
+       L_ENTRY:\n\
+       \    p = alloc 32\n\
+       \    !p\n\
+       \    return 0\n"
+  in
+  try
+    let m = Compile.load_source ~filename:"<test>" src in
+    ignore (Compile.verify m);
+    let has asm sub =
+      let n = String.length asm and k = String.length sub in
+      let rec go i = i + k <= n && (String.sub asm i k = sub || go (i + 1)) in
+      go 0
+    in
+    let whole = Emit_asm.emit_asm m in
+    let runtime = Emit_asm.emit_asm ~mode:Emit_asm.Runtime m in
+    let dynamic =
+      Emit_asm.emit_asm ~link:Emit_asm.Dynamic ~mode:Emit_asm.Runtime m
+    in
+    report "heap mt lazy whole init 0"
+      (has whole "sa_heap_mt: .quad 0"
+       && not (has whole "sa_heap_mt: .quad 1"))
+      "whole mt init not 0";
+    report "heap mt lazy runtime init 0"
+      (has runtime "sa_heap_mt: .quad 0"
+       && not (has runtime "sa_heap_mt: .quad 1"))
+      "runtime mt init not 0";
+    report "heap mt dynamic init 1"
+      (has dynamic "sa_heap_mt: .quad 1") "dynamic mt init not 1";
+    report "heap mt pthread_spawn sets 1"
+      (has whole
+         "pthread_spawn:\n    mov qword ptr [rip + sa_heap_mt], 1")
+      "pthread_spawn does not set mt";
+    report "heap mt fork child resets 0"
+      (has whole "mov qword ptr [rip + sa_heap_mt], 0")
+      "fork child does not reset mt"
+  with e -> report "heap mt lazy" false (Printexc.to_string e)
+
+(* Alloc bump-inline (komodo startup): fixed <=64B alloc takes the
+   bump inline when single-threaded with an empty class freelist;
+   freelist reuse, zeroing and nozero semantics unchanged.
+   SA_NO_ALLOC_INLINE=1 restores the call path. *)
+let test_alloc_bump_inline () =
+  let src =
+    prog
+      "@ffi_wrapper main() -> i32:\n\
+       L_ENTRY:\n\
+       \    i = 0 as i64\n\
+       \    acc = 0 as i64\n\
+       \    jmp L_LOOP\n\
+       L_LOOP:\n\
+       \    p = alloc 32\n\
+       \    z = load p+24 as u64\n\
+       \    acc = add acc, z\n\
+       \    !z\n\
+       \    store p+0, i as i64\n\
+       \    v = load p+0 as i64\n\
+       \    acc = add acc, v\n\
+       \    !v\n\
+       \    q = alloc 64\n\
+       \    w = load q+56 as u64\n\
+       \    acc = add acc, w\n\
+       \    !w\n\
+       \    store q+0, 7 as i64\n\
+       \    !q\n\
+       \    !p\n\
+       \    r = alloc_nozero 48\n\
+       \    store r+40, 9 as i64\n\
+       \    u = load r+40 as i64\n\
+       \    acc = add acc, u\n\
+       \    !u\n\
+       \    !r\n\
+       \    i = add i, 1\n\
+       \    done = sge i, 100000\n\
+       \    br done -> L_DONE, L_LOOP\n\
+       L_DONE:\n\
+       \    !done\n\
+       \    want = 5000850000 as i64\n\
+       \    ok = eq acc, want\n\
+       \    !acc\n\
+       \    !want\n\
+       \    !i\n\
+       \    br ok -> L_Y, L_N\n\
+       L_Y:\n\
+       \    !ok\n\
+       \    call @sa_print_bytes(&OK_MSG, 3)\n\
+       \    return 0\n\
+       L_N:\n\
+       \    !ok\n\
+       \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+       \    return 1\n"
+  in
+  expect_run "alloc bump inline interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     report "alloc bump inline asm text"
+       (Util.contains asm "alloc_slow"
+        && Util.contains asm "cmp qword ptr [rip + sa_heap_mt], 0")
+       "bump inline not emitted";
+     Unix.putenv "SA_NO_ALLOC_INLINE" "1";
+     let asm_off = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_ALLOC_INLINE" "0";
+     report "alloc bump inline SA_NO_ALLOC_INLINE"
+       (not (Util.contains asm_off "alloc_slow"))
+       "SA_NO_ALLOC_INLINE did not restore call path";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_bump_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "bump.s" in
+     let opath = Filename.concat dir "bump.o" in
+     let bpath = Filename.concat dir "bump" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "alloc bump inline asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e ->
+     Unix.putenv "SA_NO_ALLOC_INLINE" "0";
+     report "alloc bump inline asm" false (Printexc.to_string e))
+
 (* stdlib-mapping backend exits (komodo 59956): raw errno, process CPU
    time, bare-fd IO.  Dual route: interp + ASM must agree. *)
 let test_stdlib_exits () =
@@ -560984,6 +561124,130 @@ let test_peephole () =
      report "pin across alloc/release asm" (code = 0 && out = "ok\n")
        (Printf.sprintf "code=%d out=[%s]" code out)
    with e -> report "pin across alloc/release asm" false (Printexc.to_string e));
+  (* dirty-union merge (komodo startup): dirty pins cross branch/
+     label merges without a slot flush; the label adopts the union
+     of dirty pins over incoming edges, so the safepoint flush
+     after a join where only one side dirtied a pin still refreshes
+     its slot before GC root scanning / post-call reads *)
+  let src6c = prelude ^
+    "@extern sa_modstate_get_u64(key: u64) -> u64\n\
+     @main() -> i32:\nL_E:\n\
+    \    a = 10 as i64\n    b = 20 as i64\n    c = 30 as i64\n    d = 40 as i64\n\
+    \    i = 0 as i64\n    jmp L_LOOP\n\
+     L_LOOP:\n\
+    \    a = add a, b\n    b = add b, c\n    c = add c, d\n    d = add d, a\n\
+    \    i = add i, 1\n    lt = slt i, 12\n    br lt -> L_LOOP, L_MID\n\
+     L_MID:\n\
+    \    e = eq i, 12\n    br e -> L_A, L_B\n\
+     L_A:\n    a = add a, 1000\n    jmp L_JOIN\n\
+     L_B:\n    b = add b, 2000\n    jmp L_JOIN\n\
+     L_JOIN:\n\
+    \    s0 = add a, b\n    s0 = add s0, c\n    s0 = add s0, d\n\
+    \    x = call @sa_modstate_get_u64(424245)\n    !x\n\
+    \    s1 = add a, b\n    s1 = add s1, c\n    s1 = add s1, d\n\
+    \    a = add a, 7\n    buf = alloc 64\n\
+    \    store buf+0, a as u64\n    v = load buf+0 as u64\n    !buf\n\
+    \    ok2 = eq v, a\n    a = add a, 777\n    p = eq i, 12\n    br p -> L_J2, L_F\n\
+     L_F:\n    y = call @sa_modstate_get_u64(424246)\n    !y\n\
+     L_J2:\n\
+    \    s2 = add a, b\n\
+    \    z = call @sa_modstate_get_u64(424247)\n    !z\n\
+    \    s3 = add a, b\n\
+    \    ok1 = eq s0, s1\n    ok3 = eq i, 12\n\
+    \    ok4 = eq s2, s3\n\
+    \    o1 = and ok1, ok2\n    o2 = and ok3, ok4\n    ok = and o1, o2\n\
+    \    !a\n    !b\n    !c\n    !d\n    !i\n    !s0\n    !s1\n    !v\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "dirty union merge interp" src6c 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src6c in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_dunion_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "dunion.s" in
+     let opath = Filename.concat dir "dunion.o" in
+     let bpath = Filename.concat dir "dunion" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "dirty union merge asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "dirty union merge asm" false (Printexc.to_string e));
+  (* pin loop weight (komodo startup): loop-invariant x/y (raw
+     score 5, three loop uses each) must outrank straight-line
+     p/q/r (raw score 8, no loop uses) for the four pins *)
+  let src6d = prelude ^
+    "@main() -> i32:\nL_E:\n\
+    \    x = 111111 as i64\n    y = 222222 as i64\n\
+    \    p = 333333 as i64\n    q = 444444 as i64\n    r = 555555 as i64\n\
+    \    a = 0 as i64\n    b = 0 as i64\n    c = 0 as i64\n\
+    \    i = 0 as i64\n    jmp L_LOOP\n\
+     L_LOOP:\n\
+    \    a = add a, x\n    b = add b, y\n    c = add c, x\n\
+    \    a = add a, y\n    b = add b, x\n    c = add c, y\n\
+    \    i = add i, 1\n    lt = slt i, 10\n    br lt -> L_LOOP, L_DONE\n\
+     L_DONE:\n\
+    \    s = add p, q\n    s = add s, r\n    s = add s, p\n    s = add s, q\n\
+    \    s = add s, r\n    s = add s, p\n    s = add s, q\n\
+    \    t = add a, b\n    t = add t, c\n    t = add t, x\n    t = add t, y\n\
+    \    ok1 = sgt s, 0\n    ok2 = sgt t, 0\n    ok = and ok1, ok2\n\
+    \    !x\n    !y\n    !p\n    !q\n    !r\n    !a\n    !b\n    !c\n    !i\n    !s\n    !t\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "pin loop weight interp" src6d 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src6d in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     let pinned imm =
+       List.exists
+         (fun reg -> Util.contains asm ("mov " ^ reg ^ ", " ^ imm))
+         [ "rbx"; "r12"; "r13"; "r14"; "r15" ]
+     in
+     report "pin loop weight choice"
+       (pinned "111111" && pinned "222222" && not (pinned "333333"))
+       "loop invariants x/y must pin ahead of straight-line p";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_loopw_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "loopw.s" in
+     let opath = Filename.concat dir "loopw.o" in
+     let bpath = Filename.concat dir "loopw" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "pin loop weight asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "pin loop weight asm" false (Printexc.to_string e));
   (* wide memcmp/strlen (komodo startup): exact unsigned byte
      diff, n=0, tail overlap, unaligned, strlen alignment *)
   let src7 = prelude ^
@@ -563808,6 +564072,8 @@ let () =
   test_cons_heap ();
   test_arena_alloc ();
   test_alloc_nozero ();
+  test_heap_mt_lazy ();
+  test_alloc_bump_inline ();
   test_interp_alloc_cap ();
   test_interp_reserve_env_descriptor ();
   test_growvec_elem1_interp ();
