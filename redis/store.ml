@@ -607,7 +607,7 @@ let pubsub_exec c args =
         | "NUMPAT", [] -> Some (Resp.Int (Int64.of_int
             (Hashtbl.fold (fun _ cl acc -> acc + List.length cl.pc_psubs) pubsub_clients 0)))
         | "NUMPAT", _ -> Some (pubsub_arity "pubsub|numpat")
-        | "HELP", _ -> Some (Resp.Array (Some (List.map bulk [
+        | "HELP", [] -> Some (Resp.Array (Some (List.map bulk [
             "PUBSUB <subcommand> [<arg> [value] [opt] ...]. Subcommands are:";
             "CHANNELS [<pattern>]";
             "    Return the currently active channels matching a pattern (default: all).";
@@ -4626,7 +4626,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "HELLO"::_, _ -> Resp.Error "ERR wrong number of arguments for 'hello' command"
  | "CLIENT"::"SETNAME"::_, [_;_;n] when valid_client_name n -> client_name:=Some n;Resp.Simple "OK"
  | "CLIENT"::"SETNAME"::_, _ -> Resp.Error "ERR syntax error"
- | "CLIENT"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["CLIENT <subcommand> [<arg> ...]. Subcommands are:";"ID";"INFO";"LIST [TYPE <type>|ID <id> ...]";"KILL <ip:port>|ID <id> [TYPE <type>] [USER <user>] [ADDR <ip:port>] [LADDR <ip:port>] [SKIPME yes|no] [MAXAGE <age>]";"SETNAME <name>";"GETNAME";"GETREDIR";"SETINFO <option> <value>";"NO-EVICT ON|OFF";"NO-TOUCH ON|OFF";"PAUSE <timeout> [WRITE|ALL]";"UNPAUSE";"TRACKING ON|OFF [REDIRECT <id>] [PREFIX <prefix> ...] [BCAST] [OPTIN] [OPTOUT] [NOLOOP]";"CACHING YES|NO";"REPLY ON|OFF|SKIP";"UNBLOCK <id> [TIMEOUT|ERROR]";"HELP"]))
+ | "CLIENT"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["CLIENT <subcommand> [<arg> ...]. Subcommands are:";"ID\n    Return the connection ID.";"INFO\n    Return information about the current connection.";"LIST [TYPE <type>|ID <id> ...]\n    Return information about client connections.";"KILL <ip:port>|ID <id> [TYPE <type>] [USER <user>] [ADDR <ip:port>] [LADDR <ip:port>] [SKIPME yes|no] [MAXAGE <age>]\n    Kill client connections.";"SETNAME <name>\n    Set the current connection name.";"GETNAME\n    Return the current connection name.";"GETREDIR\n    Return the tracking redirection client ID.";"SETINFO <option> <value>\n    Set client information.";"NO-EVICT ON|OFF\n    Set client eviction protection.";"NO-TOUCH ON|OFF\n    Set client touch protection.";"PAUSE <timeout> [WRITE|ALL]";"UNPAUSE";"TRACKING ON|OFF [REDIRECT <id>] [PREFIX <prefix> ...] [BCAST] [OPTIN] [OPTOUT] [NOLOOP]";"CACHING YES|NO";"REPLY ON|OFF|SKIP";"UNBLOCK <id> [TIMEOUT|ERROR]";"HELP"]))
  | "CLIENT"::"HELP"::_, _ -> Resp.Error "ERR syntax error"
  | "CLIENT"::"GETREDIR"::_, [_;_] -> Resp.Int (-1L)
  | "CLIENT"::"GETREDIR"::_, _ -> Resp.Error "ERR syntax error"
@@ -4804,7 +4804,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "ACL"::"GENPASS"::_, _::_::rest -> acl_genpass rest
  | "ACL"::"GETUSER"::_, [_;_;name] -> acl_getuser name
  | "ACL"::"SAVE"::_, [_;_] -> Resp.Error "ERR This Redis instance is not configured to use an ACL file. You may want to specify users via the ACL SETUSER command and then issue a CONFIG REWRITE (if you have a Redis configuration file) in order to store users in the Redis configuration."
- | "ACL"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["ACL <subcommand> [<arg> ...]. Subcommands are:";"CAT [<category>]\n    Return a list of categories, or commands in a category.";"DELUSER <username> [<username> ...]\n    Delete a list of users.";"GENPASS [<bits>]\n    Generate a pseudorandom secure password to use for ACL users.";"GETUSER <username>\n    Return the rules for a specific user.";"HELP\n    Return this help.";"LIST\n    Return a list of all users and their rules.";"LOAD\n    Reload users from the configured ACL file.";"LOG [<count>|RESET]\n    Return a log of ACL security events.";"SAVE\n    Save users to the configured ACL file.";"SETUSER <username> [<rule> ...]\n    Create or modify a user.";"USERS\n    Return a list of all users.";"WHOAMI\n    Return the current user."]))
+ | "ACL"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["ACL <subcommand> [<arg> ...]. Subcommands are:";"CAT [<category>]\n    Return a list of categories, or commands in a category.";"DRYRUN <username> <command> [<arg> ...]\n    Simulate command execution for a user.";"DELUSER <username> [<username> ...]\n    Delete a list of users.";"GENPASS [<bits>]\n    Generate a pseudorandom secure password to use for ACL users.";"GETUSER <username>\n    Return the rules for a specific user.";"HELP\n    Return this help.";"LIST\n    Return a list of all users and their rules.";"LOAD\n    Reload users from the configured ACL file.";"LOG [<count>|RESET]\n    Return a log of ACL security events.";"SAVE\n    Save users to the configured ACL file.";"SETUSER <username> [<rule> ...]\n    Create or modify a user.";"USERS\n    Return a list of all users.";"WHOAMI\n    Return the current user."]))
  | "ACL"::"DRYRUN"::_, _::_::user::cmd::_ -> (match Hashtbl.find_opt acl_users user with None->Resp.Error (Printf.sprintf "ERR User '%s' not found" user)|Some u->if not u.au_enabled then Resp.Bulk (Some "This user is disabled") else if List.mem "+@all" u.au_command_rules || List.mem ("+"^String.lowercase_ascii cmd) u.au_command_rules then Resp.Bulk (Some "OK") else Resp.Bulk (Some (Printf.sprintf "This user has no permissions to run the '%s' command" (String.lowercase_ascii cmd))))
  | "ACL"::_, _ -> Resp.Error "ERR syntax error"
  | "FUNCTION"::_, _::rest -> function_command rest
@@ -4946,7 +4946,21 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
  | "MODULE"::"LIST"::_, [_;_] -> Resp.Array (Some [])
- | "MODULE"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["MODULE <subcommand> [<arg> ...]. Subcommands are:";"LIST\n    Return a list of loaded modules.";"LOAD <path> [<arg> ...]\n    Load a module.";"UNLOAD <name>\n    Unload a module.";"HELP\n    Print this help."]))
+ | "MODULE"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["MODULE <subcommand> [<arg> ...]. Subcommands are:";"LIST\n    Return a list of loaded modules.";"LOAD <path> [<arg> ...]\n    Load a module.";"LOADEX <path> [CONFIG <name> <value> ...] [ARGS <arg> ...]\n    Load a module with configuration and arguments.";"UNLOAD <name>\n    Unload a module.";"HELP\n    Print this help."]))
+ | "MODULE"::"LOADEX"::_, _::_::_path::rest ->
+   let load_err = Resp.Error "ERR Error loading the extension. Please check the server logs." in
+   let rec parse_config pairs = function
+     | [] -> if pairs > 0 then load_err else Resp.Error "ERR syntax error"
+     | opt :: args when String.uppercase_ascii opt = "ARGS" ->
+       if pairs > 0 && args <> [] then load_err else Resp.Error "ERR syntax error"
+     | _name :: _value :: tl -> parse_config (pairs + 1) tl
+     | _ -> Resp.Error "ERR syntax error" in
+   (match rest with
+    | [] -> load_err
+    | opt :: args when String.uppercase_ascii opt = "CONFIG" -> parse_config 0 args
+    | opt :: args when String.uppercase_ascii opt = "ARGS" ->
+      if args <> [] then load_err else Resp.Error "ERR syntax error"
+    | _ -> Resp.Error "ERR syntax error")
  | "MODULE"::"LOAD"::_, _::_::_::_ -> Resp.Error "ERR Error loading the extension. Please check the server logs."
  | "MODULE"::"UNLOAD"::_, [_;_;_] -> Resp.Error "ERR no such module with that name"
  | "MODULE"::_, [_] -> Resp.Error "ERR wrong number of arguments for 'module' command"
@@ -5728,15 +5742,15 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
       Hashtbl.filter_map_inplace (fun (kk,gg,_) v -> if kk=k && gg=g then None else Some v) pel_meta;
       Hashtbl.filter_map_inplace (fun (kk,gg,_) v -> if kk=k && gg=g then None else Some v) consumers;
       1L) else 0L)
- | "XGROUP"::"HELP"::_, _ ->
+ | "XGROUP"::"HELP"::_, [_;_] ->
    Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) [
      "XGROUP <subcommand> [<arg> [value] [opt] ...]. Subcommands are:";
-     "CREATE <key> <groupname> <id or $> [MKSTREAM] [ENTRIESREAD <entries_read>]";
-     "SETID <key> <groupname> <id or $> [ENTRIESREAD <entries_read>]";
-     "CREATECONSUMER <key> <groupname> <consumername>";
-     "DELCONSUMER <key> <groupname> <consumername>";
-     "DESTROY <key> <groupname>";
-     "HELP"]))
+     "CREATE <key> <groupname> <id or $> [MKSTREAM] [ENTRIESREAD <entries_read>]\n    Create a new consumer group uniquely identified by <groupname> for the stream stored at <key>.";
+     "SETID <key> <groupname> <id or $> [ENTRIESREAD <entries_read>]\n    Set the last delivered ID for a consumer group.";
+     "CREATECONSUMER <key> <groupname> <consumername>\n    Create a new consumer named <consumername> in the consumer group <groupname> of the stream stored at <key>.";
+     "DELCONSUMER <key> <groupname> <consumername>\n    Delete a specific consumer from the consumer group.";
+     "DESTROY <key> <groupname>\n    Destroy a consumer group.";
+     "HELP\n    Print this help."]))
  | "XGROUP"::sub::_, _ ->
    Resp.Error (Printf.sprintf "ERR unknown subcommand or wrong number of arguments for '%s'. Try XGROUP HELP."
      (String.lowercase_ascii sub))
