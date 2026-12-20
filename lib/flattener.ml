@@ -1454,67 +1454,96 @@ let parse_int_token s =
     end
   end
 
+(* unit 187: #def expression parser at top level (were
+   skip_ws/peek/fail/parse_expr/parse_term/parse_factor plus
+   two loop closures and pos/acc refs per eval_def_expr call;
+   precedence, depth cap, pos advance and raise verbatim) *)
+type de_state = {
+  de_file : string;
+  de_lineno : int;
+  de_defs : (string, int64) Hashtbl.t;
+  de_s : string;
+  de_n : int;
+  mutable de_pos : int;
+}
+
+let de_skip_ws st =
+  while st.de_pos < st.de_n
+        && (st.de_s.[st.de_pos] = ' ' || st.de_s.[st.de_pos] = '\t')
+  do st.de_pos <- st.de_pos + 1 done
+
+let de_peek st =
+  de_skip_ws st;
+  if st.de_pos < st.de_n then Some st.de_s.[st.de_pos] else None
+
+let de_fail st msg =
+  trap_at Trap.Forbidden_syntax ~file:st.de_file ~lineno:st.de_lineno
+    ~msg:(Printf.sprintf "#def evaluation: %s" msg) ()
+
+let rec de_expr_loop st depth acc =
+  match de_peek st with
+  | Some '+' ->
+      st.de_pos <- st.de_pos + 1;
+      de_expr_loop st depth (Int64.add acc (de_parse_term st depth))
+  | Some '-' ->
+      st.de_pos <- st.de_pos + 1;
+      de_expr_loop st depth (Int64.sub acc (de_parse_term st depth))
+  | _ -> acc
+
+and de_parse_expr st depth =
+  if depth > 32 then de_fail st "expression too deep";
+  de_expr_loop st depth (de_parse_term st depth)
+
+and de_term_loop st depth acc =
+  match de_peek st with
+  | Some '*' ->
+      st.de_pos <- st.de_pos + 1;
+      de_term_loop st depth (Int64.mul acc (de_parse_factor st depth))
+  | _ -> acc
+
+and de_parse_term st depth =
+  de_term_loop st depth (de_parse_factor st depth)
+
+and de_parse_factor st depth =
+  match de_peek st with
+  | Some '-' ->
+      st.de_pos <- st.de_pos + 1;
+      Int64.neg (de_parse_factor st (depth + 1))
+  | Some '+' ->
+      st.de_pos <- st.de_pos + 1;
+      de_parse_factor st (depth + 1)
+  | Some '(' ->
+      st.de_pos <- st.de_pos + 1;
+      let v = de_parse_expr st (depth + 1) in
+      (match de_peek st with
+       | Some ')' -> st.de_pos <- st.de_pos + 1; v
+       | _ -> de_fail st "missing ) in #def expression")
+  | Some c when Array.unsafe_get fb_class (Char.code c) = 1 ->
+      let start = st.de_pos in
+      st.de_pos <- fb_ident_end st.de_s st.de_n st.de_pos;
+      let name = String.sub st.de_s start (st.de_pos - start) in
+      (match Hashtbl.find_opt st.de_defs name with
+       | Some v -> v
+       | None -> de_fail st (Printf.sprintf "undefined name '%s'" name))
+  | Some _ ->
+      let start = st.de_pos in
+      st.de_pos <- fb_ident_end st.de_s st.de_n st.de_pos;
+      let tok = String.sub st.de_s start (st.de_pos - start) in
+      (match parse_int_token tok with
+       | Some v -> v
+       | None -> de_fail st (Printf.sprintf "bad literal '%s'" tok))
+  | None -> de_fail st "unexpected end of #def expression"
+
 let eval_def_expr ~file ~lineno defs s =
-  let n = String.length s in
-  let pos = ref 0 in
-  let skip_ws () =
-    while !pos < n && (s.[!pos] = ' ' || s.[!pos] = '\t') do incr pos done
+  let st =
+    { de_file = file; de_lineno = lineno; de_defs = defs;
+      de_s = s; de_n = String.length s; de_pos = 0 }
   in
-  let peek () = skip_ws (); if !pos < n then Some s.[!pos] else None in
-  let fail msg =
-    trap_at Trap.Forbidden_syntax ~file ~lineno
-      ~msg:(Printf.sprintf "#def evaluation: %s" msg) ()
-  in
-  let rec parse_expr depth =
-    if depth > 32 then fail "expression too deep";
-    let acc = ref (parse_term depth) in
-    let rec loop () =
-      match peek () with
-      | Some '+' -> incr pos; acc := Int64.add !acc (parse_term depth); loop ()
-      | Some '-' -> incr pos; acc := Int64.sub !acc (parse_term depth); loop ()
-      | _ -> ()
-    in
-    loop ();
-    !acc
-  and parse_term depth =
-    let acc = ref (parse_factor depth) in
-    let rec loop () =
-      match peek () with
-      | Some '*' -> incr pos; acc := Int64.mul !acc (parse_factor depth); loop ()
-      | _ -> ()
-    in
-    loop ();
-    !acc
-  and parse_factor depth =
-    match peek () with
-    | Some '-' -> incr pos; Int64.neg (parse_factor (depth + 1))
-    | Some '+' -> incr pos; parse_factor (depth + 1)
-    | Some '(' ->
-        incr pos;
-        let v = parse_expr (depth + 1) in
-        (match peek () with
-         | Some ')' -> incr pos; v
-         | _ -> fail "missing ) in #def expression");
-    | Some c when Array.unsafe_get fb_class (Char.code c) = 1 ->
-        let start = !pos in
-        pos := fb_ident_end s n !pos;
-        let name = String.sub s start (!pos - start) in
-        (match Hashtbl.find_opt defs name with
-         | Some v -> v
-         | None -> fail (Printf.sprintf "undefined name '%s'" name));
-    | Some _ ->
-        let start = !pos in
-        pos := fb_ident_end s n !pos;
-        let tok = String.sub s start (!pos - start) in
-        (match parse_int_token tok with
-         | Some v -> v
-         | None -> fail (Printf.sprintf "bad literal '%s'" tok));
-    | None -> fail "unexpected end of #def expression"
-  in
-  let v = parse_expr 0 in
-  (match peek () with
+  let v = de_parse_expr st 0 in
+  (match de_peek st with
    | None -> v
-   | Some c -> fail (Printf.sprintf "unexpected character '%c'" c))
+   | Some c ->
+       de_fail st (Printf.sprintf "unexpected character '%c'" c))
 
 let register_def ctx ln t =
   let rest = Util.trim (String.sub t 4 (String.length t - 4)) in
@@ -4504,85 +4533,89 @@ let rec mt_assemble segs_rev suffix =
   | (node, len) :: rest ->
       mt_assemble rest (List.rev_append (mt_take_rev len node []) suffix)
 
+(* unit 187: target-materialize walk at top level (were
+   close/walk closures per materialize_target_native call,
+   walking every line of every file; segment sharing, depth/
+   variant state transitions and trap points verbatim) *)
+let mt_close seg_node seg_len segs =
+  if seg_len > 0 then (seg_node, seg_len) :: segs else segs
+
+let rec mt_walk lines node depth current saw_variant selected
+    block_line saw_marker seg_node seg_len segs =
+  match node with
+  | [] ->
+      if depth > 0 then begin
+        (match block_line with
+         | Some bl ->
+             trap_at Trap.Forbidden_syntax ~file:bl.file
+               ~lineno:bl.lineno
+               ~msg:"unterminated @target-begin block" ()
+         | None -> ());
+        lines
+      end
+      else if not saw_marker then lines
+      else if seg_len > 0 then
+        (* final run reaches EOF: share it *)
+        mt_assemble segs seg_node
+      else mt_assemble segs []
+  | ln :: rest ->
+      (match target_marker_of ln with
+       | Some `Begin ->
+           let segs = mt_close seg_node seg_len segs in
+           if depth = 0 then
+             mt_walk lines rest 1 false false false (Some ln) true [] 0 segs
+           else
+             mt_walk lines rest (depth + 1) current saw_variant selected
+               block_line true [] 0 segs
+       | Some `End ->
+           let segs = mt_close seg_node seg_len segs in
+           if depth > 0 then begin
+             let depth = depth - 1 in
+             if depth = 0 then begin
+               if saw_variant && not selected then
+                 (match block_line with
+                  | Some bl ->
+                      trap_at Trap.Forbidden_syntax ~file:bl.file
+                        ~lineno:bl.lineno
+                        ~msg:"@target block has no native variant" ()
+                  | None -> ());
+               mt_walk lines rest 0 false false false None true [] 0 segs
+             end
+             else
+               mt_walk lines rest depth current saw_variant selected
+                 block_line true [] 0 segs
+           end
+           else
+             mt_walk lines rest depth current saw_variant selected
+               block_line true [] 0 segs
+       | Some (`Variant name) ->
+           let segs = mt_close seg_node seg_len segs in
+           if depth = 1 then begin
+             let is_native = name = "native" in
+             mt_walk lines rest depth (is_native && not selected) true
+               (selected || is_native) block_line true [] 0 segs
+           end
+           else
+             mt_walk lines rest depth current saw_variant selected
+               block_line true [] 0 segs
+       | None ->
+           if depth = 0 || current then
+             mt_walk lines rest depth current saw_variant selected
+               block_line saw_marker
+               (if seg_len = 0 then node else seg_node)
+               (seg_len + 1) segs
+           else
+             mt_walk lines rest depth current saw_variant selected
+               block_line saw_marker [] 0
+               (mt_close seg_node seg_len segs))
+
 let materialize_target_native lines =
   (* unit 124: no @target marker anywhere -> identity.
      unit 146: single segment walk (was exists-scan + walk
      with marker test twice per line, then cons+rev copy of
      every kept line); state transitions and trap points
      identical, traps still require a Begin marker first *)
-  let close seg_node seg_len segs =
-    if seg_len > 0 then (seg_node, seg_len) :: segs else segs
-  in
-  let rec walk node depth current saw_variant selected block_line
-      saw_marker seg_node seg_len segs =
-    match node with
-    | [] ->
-        if depth > 0 then begin
-          (match block_line with
-           | Some bl ->
-               trap_at Trap.Forbidden_syntax ~file:bl.file
-                 ~lineno:bl.lineno
-                 ~msg:"unterminated @target-begin block" ()
-           | None -> ());
-          lines
-        end
-        else if not saw_marker then lines
-        else if seg_len > 0 then
-          (* final run reaches EOF: share it *)
-          mt_assemble segs seg_node
-        else mt_assemble segs []
-    | ln :: rest ->
-        (match target_marker_of ln with
-         | Some `Begin ->
-             let segs = close seg_node seg_len segs in
-             if depth = 0 then
-               walk rest 1 false false false (Some ln) true [] 0 segs
-             else
-               walk rest (depth + 1) current saw_variant selected
-                 block_line true [] 0 segs
-         | Some `End ->
-             let segs = close seg_node seg_len segs in
-             if depth > 0 then begin
-               let depth = depth - 1 in
-               if depth = 0 then begin
-                 if saw_variant && not selected then
-                   (match block_line with
-                    | Some bl ->
-                        trap_at Trap.Forbidden_syntax ~file:bl.file
-                          ~lineno:bl.lineno
-                          ~msg:"@target block has no native variant" ()
-                    | None -> ());
-                 walk rest 0 false false false None true [] 0 segs
-               end
-               else
-                 walk rest depth current saw_variant selected
-                   block_line true [] 0 segs
-             end
-             else
-               walk rest depth current saw_variant selected
-                 block_line true [] 0 segs
-         | Some (`Variant name) ->
-             let segs = close seg_node seg_len segs in
-             if depth = 1 then begin
-               let is_native = name = "native" in
-               walk rest depth (is_native && not selected) true
-                 (selected || is_native) block_line true [] 0 segs
-             end
-             else
-               walk rest depth current saw_variant selected
-                 block_line true [] 0 segs
-         | None ->
-             if depth = 0 || current then
-               walk rest depth current saw_variant selected
-                 block_line saw_marker
-                 (if seg_len = 0 then node else seg_node)
-                 (seg_len + 1) segs
-             else
-               walk rest depth current saw_variant selected
-                 block_line saw_marker [] 0
-                 (close seg_node seg_len segs))
-  in
-  walk lines 0 false false false None false [] 0 []
+  mt_walk lines lines 0 false false false None false [] 0 []
 
 (* unit 186: macro-expansion walks at top level (were bind /
    sort-cmp / subst / exclude / pct / new-lines closures per
