@@ -33759,6 +33759,201 @@ L_E:
     "fails=0 e=42,42,42,42,42,42\n";
   expect_run "interp getpid" getpid_src 0
     "fails=0 e=42,42,42,42,42,42\n";
+  (* chmod (inventory116): rank 9 in the muse 74375
+     order (ococ call frequency 52, after getpid);
+     emit_c is true libc chmod but the interpreter
+     rejected it as an unknown extern, and the C end
+     compiled implicit without an sa_fs_* name
+     (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares chmod
+     beside getpid, and the fs helper chunk's
+     identical declaration beside it is compatible).
+     Measured on host glibc 2.39 (errno preset 42,
+     -fno-builtin): success returns 0, errno
+     untouched, permission bits set exactly with
+     umask not consulted; setuid and sticky bits
+     preserved (04755, 01755), the setgid bit
+     cleared by the kernel on this host, bits above
+     07777 dropped (0100644 -> 0644), mode 0
+     succeeds; a symlink is followed; missing,
+     empty and dangling paths fail -1/ENOENT (2), a
+     path through a regular file -1/ENOTDIR (20),
+     NULL/wild -1/EFAULT (14) in glibc but the
+     file_cstr loud trap here (the mkdir shape).
+     The pin reads modes back through stat
+     (mode at +24, masked 07777) on a file and a
+     directory it creates and removes itself. *)
+  let chmod_src = {|@extern chmod(path: ptr, mode: u32) -> i32
+@extern stat(path: ptr, buf: ptr) -> i32
+@extern mkdir(path: ptr, mode: u32) -> i32
+@extern rmdir(path: ptr) -> i32
+@extern remove(&path: ptr) -> i32
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PF = utf8:"/tmp/ocaml_sci_chmod116_f.txt"
+@const PD = utf8:"/tmp/ocaml_sci_chmod116_d"
+@const PMISS = utf8:"/tmp/ocaml_sci_chmod116_nope"
+@const PTHRU = utf8:"/tmp/ocaml_sci_chmod116_f.txt/sub"
+@const EMPTY = utf8:""
+@const MW = utf8:"w"
+@const F = utf8:"fails=%ld clean=%ld,%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    buf = stack_alloc 160
+    c0 = call @remove(&PF)
+    c0 = call @rmdir(&PD)
+    f = call @fopen(&PF, &MW)
+    cf = call @fclose(f)
+    ok = eq cf, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r1 = call @chmod(&PF, 384)
+    e1 = load ep+0 as i32
+    ok = eq r1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    rs = call @stat(&PF, buf)
+    ok = eq rs, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    mode = load buf+24 as i32
+    m = and mode, 4095
+    ok = eq m, 384
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @chmod(&PF, 2541)
+    e2 = load ep+0 as i32
+    ok = eq r2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    rs = call @stat(&PF, buf)
+    mode = load buf+24 as i32
+    m = and mode, 4095
+    ok = eq m, 2541
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r3 = call @chmod(&PF, 0)
+    e3 = load ep+0 as i32
+    ok = eq r3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    rs = call @stat(&PF, buf)
+    mode = load buf+24 as i32
+    m = and mode, 4095
+    ok = eq m, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r4 = call @chmod(&PF, 420)
+    e4 = load ep+0 as i32
+    ok = eq r4, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    rd = call @mkdir(&PD, 493)
+    ok = eq rd, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r5 = call @chmod(&PD, 1021)
+    e5 = load ep+0 as i32
+    ok = eq r5, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    rs = call @stat(&PD, buf)
+    mode = load buf+24 as i32
+    m = and mode, 4095
+    ok = eq m, 1021
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r6 = call @chmod(&PMISS, 420)
+    e6 = load ep+0 as i32
+    ok = eq r6, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r7 = call @chmod(&EMPTY, 420)
+    e7 = load ep+0 as i32
+    ok = eq r7, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r8 = call @chmod(&PTHRU, 420)
+    e8 = load ep+0 as i32
+    ok = eq r8, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r9 = call @chmod(&PF, 33188)
+    e9 = load ep+0 as i32
+    ok = eq r9, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    rs = call @stat(&PF, buf)
+    mode = load buf+24 as i32
+    m = and mode, 4095
+    ok = eq m, 420
+    bad = sub 1, ok
+    fails = add fails, bad
+    clean1 = call @remove(&PF)
+    clean2 = call @rmdir(&PD)
+    q = call @printf(&F, fails, clean1, clean2, e1, e2, e3, e4, e5, e6, e7, e8, e9)
+    !q
+    !clean2
+    !clean1
+    !e9
+    !r9
+    !e8
+    !r8
+    !e7
+    !r7
+    !e6
+    !r6
+    !e5
+    !r5
+    !rd
+    !e4
+    !r4
+    !e3
+    !r3
+    !e2
+    !r2
+    !e1
+    !r1
+    !m
+    !mode
+    !rs
+    !cf
+    !f
+    !c0
+    !buf
+    !bad
+    !ok
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "chmod" (prelude ^ chmod_src) 0
+    "fails=0 clean=0,0 e=42,42,42,42,42,2,2,20,42\n";
+  expect_run "interp chmod" chmod_src 0
+    "fails=0 clean=0,0 e=42,42,42,42,42,2,2,20,42\n";
+  check "interp chmod loud"
+    (try
+       ignore
+         (run_str
+            "@extern chmod(path: ptr, mode: u32) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @chmod(0, 420)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

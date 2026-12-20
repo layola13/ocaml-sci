@@ -22654,6 +22654,67 @@ and call_builtin it name args =
          child's pid rather than a fixed number.
          Windows has _getpid, registered. *)
       VInt (Int64.of_int (Unix.getpid ()))
+  | "chmod" ->
+      (* chmod (inventory116): rank 9 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 52, after getpid); emit_c is true
+         libc chmod but the interpreter rejected it
+         as an unknown extern, and no preamble header
+         declared it (implicit, measured; the fs
+         helper chunk's own declaration only arrives
+         with an sa_fs_* name); emit_c now
+         self-declares it beside getpid.  One
+         Unix.chmod on the file_cstr path, the mkdir
+         shape -- the fs family carries no
+         host-authority/policy gate in the
+         interpreter, so none is added here.  Mode
+         truncates to i32 like the C declared-ABI
+         cast (unsigned int; the OCaml stub cast
+         restores the bits).  Semantics measured on
+         the host glibc 2.39 (errno preset 42,
+         -fno-builtin): success returns 0, errno
+         untouched, and sets the permission bits
+         exactly, umask not consulted (0666 under
+         umask 077 stays 0666); the setuid and
+         sticky bits are preserved (04755 -> 04755,
+         01755 -> 01755), the setgid bit was cleared
+         by the kernel on this host (02755 -> 0755,
+         07777 -> 05777), bits above 07777 are
+         dropped (0100644 -> 0644), mode 0 and mode
+         -1 (all bits) both succeed; a symlink is
+         followed (the target's mode changes); a
+         missing path, the empty string and a
+         dangling symlink fail -1/ENOENT (2); a
+         path through a regular file fails
+         -1/ENOTDIR (20); ENAMETOOLONG (36) past
+         PATH_MAX, EACCES/ELOOP/EROFS likewise --
+         all the syscall's own errno via
+         unix_errno_code, and one Unix.chmod is the
+         same syscall, so kernel bit-clearing
+         mirrors by construction.  NULL and wild
+         paths return -1/EFAULT (14) in glibc
+         (kernel-validated copy, measured); here
+         they follow the file_cstr loud trap (null
+         string Runtime_error, wild block Panic in
+         block_bytes), the same safe-side divergence
+         as mkdir/rmdir/chdir.  Windows has _chmod
+         in the fs helper chunk but no preamble
+         declaration (emit_c guard), registered. *)
+      let path = file_cstr it "chmod" (need 0) in
+      let mode =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 1)))
+      in
+      (match
+         (try Unix.chmod path mode; Ok ()
+          with
+          | Unix.Unix_error (e, _, _) ->
+              Error (unix_errno_code e)
+          | _ -> Error 5)
+       with
+       | Ok () -> VInt 0L
+       | Error code ->
+           errno_set it code;
+           VInt (-1L))
   | "pipe" ->
       (* pipe (inventory110): rank 3 in the muse 74375
          order of the remaining names (ococ call
