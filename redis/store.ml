@@ -4881,6 +4881,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "CONFIG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "LASTSAVE"::_, [_] -> Resp.Int (Int64.of_float (Unix.gettimeofday()))
  | "LASTSAVE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lastsave' command"
+ | "ROLE"::_, [_] -> Resp.Array (Some [Resp.Bulk (Some "master"); Resp.Int 0L; Resp.Array (Some [])])
+ | "ROLE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'role' command"
  | "BGSAVE"::_, [_] -> Resp.Simple "Background saving started"
  | "BGSAVE"::_, [_; opt] when String.uppercase_ascii opt = "SCHEDULE" -> Resp.Simple "Background saving scheduled"
  | "BGSAVE"::_, _ -> Resp.Error "ERR syntax error"
