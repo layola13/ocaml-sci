@@ -5624,11 +5624,16 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
             meta := (last_id, entries_added, max_deleted);
             Resp.Simple "OK"))
  | "XSETID"::_, _ -> Resp.Error "ERR wrong number of arguments for 'xsetid' command"
- | "MULTI"::_, _ -> Resp.Simple "OK"
- | "EXEC"::_, _ -> if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) !watched then (watched:=[];Resp.Array None) else (watched:=[];Resp.Array (Some []))
- | "DISCARD"::_, _ -> Resp.Simple "OK"
- | "WATCH"::_, _::ks -> watched:=List.map (fun k->(k,Hashtbl.find_opt tbl k)) ks;Resp.Simple "OK"
- | "UNWATCH"::_, _ -> watched:=[];Resp.Simple "OK"
+ | "MULTI"::_, [_] -> Resp.Simple "OK"
+ | "MULTI"::_, _ -> Resp.Error "ERR wrong number of arguments for 'multi' command"
+ | "EXEC"::_, [_] -> if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) !watched then (watched:=[];Resp.Array None) else (watched:=[];Resp.Array (Some []))
+ | "EXEC"::_, _ -> Resp.Error "ERR wrong number of arguments for 'exec' command"
+ | "DISCARD"::_, [_] -> Resp.Simple "OK"
+ | "DISCARD"::_, _ -> Resp.Error "ERR wrong number of arguments for 'discard' command"
+ | "WATCH"::_, _::(_::_ as ks) -> watched:=List.map (fun k->(k,Hashtbl.find_opt tbl k)) ks;Resp.Simple "OK"
+ | "WATCH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'watch' command"
+ | "UNWATCH"::_, [_] -> watched:=[];Resp.Simple "OK"
+ | "UNWATCH"::_, _ -> Resp.Error "ERR wrong number of arguments for 'unwatch' command"
  | "XREADGROUP"::_, args -> (match args with _::"GROUP"::g::consumer::"STREAMS"::k::">"::_ -> (match Hashtbl.find_opt streams k,Hashtbl.find_opt groups (k,g) with Some r,Some pel->register_consumer k g consumer true;let last=match Hashtbl.find_opt group_last (k,g) with Some id->id|None->(0L,0L) in let fresh=List.filter (fun (eid,_)->eid>last) !r in let now=now_ms () in List.iter (fun (eid,_)->let id=fmt_stream_id eid in if not (List.mem id !pel) then pel:=!pel@[id]; Hashtbl.replace pel_meta (k,g,id) (consumer,now,1L)) fresh; (match List.rev fresh with (eid,_)::_ -> Hashtbl.replace group_last (k,g) eid | [] -> ());(match Hashtbl.find_opt group_entries_read (k,g) with Some er -> Hashtbl.replace group_entries_read (k,g) (Int64.add er (Int64.of_int (List.length fresh))) | None -> ()); let r=ref fresh in Resp.Array (Some [Resp.Array (Some [Resp.Bulk (Some k);Resp.Array (Some (List.map (fun ((ms,seq),f)->Resp.Array (Some [Resp.Bulk (Some (Printf.sprintf "%Ld-%Ld" ms seq));Resp.Array (Some (List.map (fun x->Resp.Bulk (Some x)) f))])) !r))])])|_->Resp.Array None)|_->Resp.Array None)
  | "SETEX"::_, _::k::sec::v::[] ->
    (match Int64.of_string_opt sec with
@@ -6457,11 +6462,16 @@ let rec exec_conn_inner c args=
  (match args with cmd::_ -> c.last_cmd <- String.lowercase_ascii cmd | [] -> ()); c.last_argv_mem <- argv_mem_of args;
  switch_db c.db;
  match List.map String.uppercase_ascii args with
- |"MULTI"::_ -> c.in_multi<-true;c.queue<-[];Resp.Simple "OK"
- |"DISCARD"::_ -> c.in_multi<-false;c.queue<-[];(if not c.in_exec then c.caching_next<-None);Resp.Simple "OK"
- |"WATCH"::_ -> (if not c.in_exec then c.caching_next<-None);(match args with _::ks->c.watched<-List.map (fun k->(k,Hashtbl.find_opt tbl k)) ks|_->());Resp.Simple "OK"
- |"UNWATCH"::_ -> c.watched<-[];(if not c.in_exec then c.caching_next<-None);Resp.Simple "OK"
- |"EXEC"::_ -> let q=List.rev c.queue in c.in_multi<-false;c.queue<-[];let outer=not c.in_exec in if outer then c.in_exec<-true;let r=if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) c.watched then (c.watched<-[];Resp.Array None) else (c.watched<-[];Resp.Array (Some (List.map (exec_conn_inner c) q))) in if outer then (c.in_exec<-false;c.caching_next<-None);r
+ |"MULTI"::[] -> c.in_multi<-true;c.queue<-[];Resp.Simple "OK"
+ |"MULTI"::_ -> Resp.Error "ERR wrong number of arguments for 'multi' command"
+ |"DISCARD"::[] -> c.in_multi<-false;c.queue<-[];(if not c.in_exec then c.caching_next<-None);Resp.Simple "OK"
+ |"DISCARD"::_ -> Resp.Error "ERR wrong number of arguments for 'discard' command"
+ |"WATCH"::_::_ -> (if not c.in_exec then c.caching_next<-None);(match args with _::ks->c.watched<-List.map (fun k->(k,Hashtbl.find_opt tbl k)) ks|_->());Resp.Simple "OK"
+ |"WATCH"::_ -> Resp.Error "ERR wrong number of arguments for 'watch' command"
+ |"UNWATCH"::[] -> c.watched<-[];(if not c.in_exec then c.caching_next<-None);Resp.Simple "OK"
+ |"UNWATCH"::_ -> Resp.Error "ERR wrong number of arguments for 'unwatch' command"
+ |"EXEC"::[] -> let q=List.rev c.queue in c.in_multi<-false;c.queue<-[];let outer=not c.in_exec in if outer then c.in_exec<-true;let r=if List.exists (fun (k,v)->Hashtbl.find_opt tbl k<>v) c.watched then (c.watched<-[];Resp.Array None) else (c.watched<-[];Resp.Array (Some (List.map (exec_conn_inner c) q))) in if outer then (c.in_exec<-false;c.caching_next<-None);r
+ |"EXEC"::_ -> Resp.Error "ERR wrong number of arguments for 'exec' command"
  |_ when c.in_multi -> c.queue<-args::c.queue;Resp.Simple "QUEUED"
  |cmd::_ when (c.pc.pc_subs<>[]||c.pc.pc_psubs<>[]) && not (List.mem cmd ["SUBSCRIBE";"PSUBSCRIBE";"UNSUBSCRIBE";"PUNSUBSCRIBE";"PING";"QUIT";"RESET";"CLIENT"]) -> Resp.Error "ERR subscribed mode: command not allowed"
  |"SELECT"::_ -> (if not c.in_exec then c.caching_next<-None);(match args with [_;n] -> (match int_of_string_opt n with Some i when i>=0 && i<16 -> c.db<-i; Resp.Simple "OK" | Some _ -> Resp.Error "ERR DB index is out of range" | None -> Resp.Error "ERR value is not an integer or out of range") | _ -> Resp.Error "ERR wrong number of arguments for 'select' command")
