@@ -5742,7 +5742,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
       Hashtbl.filter_map_inplace (fun (kk,gg,_) v -> if kk=k && gg=g then None else Some v) pel_meta;
       Hashtbl.filter_map_inplace (fun (kk,gg,_) v -> if kk=k && gg=g then None else Some v) consumers;
       1L) else 0L)
- | "XGROUP"::"HELP"::_, _ ->
+ | "XGROUP"::"HELP"::_, [_;_] ->
    Resp.Array (Some (List.map (fun x -> Resp.Bulk (Some x)) [
      "XGROUP <subcommand> [<arg> [value] [opt] ...]. Subcommands are:";
      "CREATE <key> <groupname> <id or $> [MKSTREAM] [ENTRIESREAD <entries_read>]";
