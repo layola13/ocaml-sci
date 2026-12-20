@@ -6163,13 +6163,70 @@ let rec locals_walk reg_prim fallible_regs status_index status_base
         n_params (i + 1) status_count runs rs ids
   | _ -> (status_count, runs)
 
+(* unit 176: emit_function fallible-event surfaces at top
+   level (was List.iter/rev_map/Array.iter closures + refs
+   per function).  Event cons order, replay order, in-pass
+   visibility, early exit and 4-pass cap identical. *)
+let rec fb_event_walk lay has_seed events = function
+  | [] -> (has_seed, events)
+  | inst :: rest ->
+      (match inst.body with
+       | Call { dst = Some r; func; _ } ->
+           (match Hashtbl.find_opt lay.sig_of func with
+            | Some cs when cs.return_fallible ->
+                fb_event_walk lay true ((r, None) :: events) rest
+            | _ -> fb_event_walk lay has_seed events rest)
+       | Call_indirect { dst = Some r; carried_sig = Some nm; _ } ->
+           (match Hashtbl.find_opt lay.sig_of nm with
+            | Some cs when cs.return_fallible ->
+                fb_event_walk lay true ((r, None) :: events) rest
+            | _ -> fb_event_walk lay has_seed events rest)
+       | Assign { dst; src = Reg r } ->
+           fb_event_walk lay has_seed ((dst, Some r) :: events) rest
+       | Borrow { dst; src; _ } | Raw_cast { dst; src }
+       | Assume_safe { dst; src } | Assume_borrow { dst; src; _ } ->
+           fb_event_walk lay has_seed ((dst, Some src) :: events) rest
+       | _ -> fb_event_walk lay has_seed events rest)
+
+let rec fb_resolve it acc = function
+  | [] -> acc
+  | (dst, src) :: rest ->
+      fb_resolve it
+        ((id_of it dst,
+          (match src with Some r -> id_of it r | None -> -1)) :: acc)
+        rest
+
+let rec fb_replay fallible_regs events k n =
+  if k >= Array.length events then n
+  else begin
+    let (dst, src) = events.(k) in
+    if (src < 0 || fallible_regs.(src)) && not fallible_regs.(dst)
+    then begin
+      fallible_regs.(dst) <- true;
+      fb_replay fallible_regs events (k + 1) (n + 1)
+    end
+    else fb_replay fallible_regs events (k + 1) n
+  end
+
+let rec fb_rounds fallible_regs events pass n =
+  if pass >= 4 then ()
+  else begin
+    let n' = fb_replay fallible_regs events 0 n in
+    if n' <> n then fb_rounds fallible_regs events (pass + 1) n'
+  end
+
+let rec local_index_fill local_index i = function
+  | [] -> ()
+  | id :: rest ->
+      local_index.(id) <- i;
+      local_index_fill local_index (i + 1) rest
+
 let emit_function it m lay type_index_of returns_owning alloc_helper
     release_helper fresh_helper (sig_ : func_sig) : Buffer.t =
   let prof_t0 = Sys.time () in
   let (start, stop) = func_range m sig_ in
   let (expanded, did_expand) =
-    expand_inline_calls m lay
-      (List.init (stop - start) (fun i -> m.insts.(start + i)))
+    expand_inline_calls m lay (ro_insts_slice m.insts start stop [])
   in
   profile_since 8 prof_t0;
   let prof_t0 = Sys.time () in
@@ -6196,58 +6253,10 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
      List.exists scan first, re-doing every sig_of lookup);
      events buffer unconditionally and are dropped when no
      seed turned up, so the replay below is unchanged *)
-  let fb_has_seed = ref false in
-  let fb_events = ref [] in
-  List.iter
-    (fun inst ->
-       match inst.body with
-       | Call { dst = Some r; func; _ } ->
-           (match Hashtbl.find_opt lay.sig_of func with
-            | Some cs when cs.return_fallible ->
-                fb_has_seed := true;
-                fb_events := (r, None) :: !fb_events
-            | _ -> ())
-       | Call_indirect { dst = Some r; carried_sig = Some nm; _ } ->
-           (match Hashtbl.find_opt lay.sig_of nm with
-            | Some cs when cs.return_fallible ->
-                fb_has_seed := true;
-                fb_events := (r, None) :: !fb_events
-            | _ -> ())
-       | Assign { dst; src = Reg r } ->
-           fb_events := (dst, Some r) :: !fb_events
-       | Borrow { dst; src; _ } | Raw_cast { dst; src }
-       | Assume_safe { dst; src } | Assume_borrow { dst; src; _ } ->
-           fb_events := (dst, Some src) :: !fb_events
-       | _ -> ())
-    insts;
-  if !fb_has_seed then begin
-    let events =
-      Array.of_list
-        (List.rev_map
-           (fun (dst, src) ->
-              (id_of it dst,
-               (match src with
-                | Some r -> id_of it r
-                | None -> -1)))
-           !fb_events)
-    in
-    let n_fallible = ref 0 in
-    let fallible_pass = ref 0 in
-    let fallible_continue = ref true in
-    while !fallible_continue && !fallible_pass < 4 do
-      incr fallible_pass;
-      let fallible_before = !n_fallible in
-      Array.iter
-        (fun (dst, src) ->
-           if (src < 0 || fallible_regs.(src))
-              && not fallible_regs.(dst)
-           then begin
-             fallible_regs.(dst) <- true; incr n_fallible
-           end)
-        events;
-      if !n_fallible = fallible_before then
-        fallible_continue := false
-    done
+  let (fb_has_seed, fb_events) = fb_event_walk lay false [] insts in
+  if fb_has_seed then begin
+    let events = Array.of_list (fb_resolve it [] fb_events) in
+    fb_rounds fallible_regs events 0 0
   end;
   let insts = rewrite_store_load it fallible_regs insts in
   profile_since 1 prof_t0;
@@ -6302,7 +6311,7 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
     end
   in
   let local_index = Array.make (intern_size it) (-1) in
-  List.iteri (fun i id -> local_index.(id) <- i) reg_ids;
+  local_index_fill local_index 0 reg_ids;
   profile_since 12 prof_t0;
   let prof_t0 = Sys.time () in
   let reg_prim = infer_reg_prims it lay sig_ insts in
