@@ -5213,6 +5213,84 @@ flaky，基线 ssh openssh 互通抖动
 本轮通过）。下一步：pg/mysql 真
 服务器差分。
 
+单元141 RETURNING/UPSERT SET 标量子查询收口
+（interp+ASM 同语义，口径先经 python3
+sqlite3 3.45.1 实测；文件格式为自有格式，
+不与 SQLite 互读）：收口单元139/140 明记的
+偏离。此前普通无相关非聚合标量其实已可跑，
+但按语句前快照物化（多行 INSERT 首行插入
+前求值，与 SQLite 不符），相关形与聚合项
+回 1。本单元按 SQLite 时机实现：RETURNING
+标量项与内层 WHERE 可引用 RETURNING 行
+t.col（UPDATE/UPSERT 改键后按新键，DELETE
+按删前行），UPSERT SET/WHERE 可引用旧行
+t.col 与候选 excluded.col（表名即 excluded
+时 excluded.col 指旧行，RETURNING 里
+excluded 回 1），内层无此列时无限定名向外
+解析到目标行（内层同名列优先，内层表与
+目标同名时限定名指内层），schema 限定
+内层表（aux.s/main.u）可读。相关标量逐
+产出行/逐冲突候选对演进中的内层表重求值：
+见 BEFORE 触发器与 FK 级联效果及先前候选
+的 AFTER 效果，不见本行 AFTER 效果；UPSERT
+SET 见本候选更新前状态（含其 BEFORE INSERT
+效果，不含 BEFORE UPDATE/AFTER UPDATE）。
+无相关标量在首次实际求值时求值并缓存整句
+（RETURNING 新增/UPDATE/DELETE 分支与
+UPSERT DO UPDATE 分支分开缓存；被跳过行、
+DO NOTHING、假 WHERE、CASE 未取分支不预热，
+文本相同的两个标量各自缓存）；UPSERT WHERE
+相关标量/IN/EXISTS 逐候选求值，无相关者
+首次 WHERE 求值时缓存。标量项允许一个聚合
+（count 星/count/sum/min/max/avg，可选
+DISTINCT，可在 max(w)+1 式表达式内，聚合
+参数可引用内层与外层列；空集 count 为 0、
+其余为 NULL，无行普通标量为 NULL，多行取
+首行），一般 SELECT 标量同口径。既有期望
+随真语义更新：scalarq 两条聚合标量由回 1
+改成功（外层 t 已空，结果 []）；returning
+中 DELETE RETURNING 标量读被删行由删前
+快照 60 改删后 NULL；corrq 中 RETURNING
+相关标量与 UPSERT WHERE 相关 EXISTS 由
+回 1 改成功（t 列表多 id=8 行），INSERT..
+SELECT 聚合标量一条仍回 1（源 WHERE 限定
+名既有界，非聚合问题），ON CONFLICT(id)
+无匹配约束一条仍回 1；ins139 中 RETURNING
+count 与 UPSERT SET max+1 由回 1 改成功
+（无相关 SET 标量首冲突缓存，两行同为
+21），其间重复主键 INSERT 随之改回 1。
+新增 retsub141 双侧同语料 170 项检查
+（多行 INSERT/UPDATE/DELETE 无相关时机与
+缓存、相关与聚合/空集/首行、改键相关、
+UPSERT SET 缓存/旧行+excluded/无限定外层/
+内层即目标/表名 excluded、UPSERT WHERE
+相关与缓存、RETURNING 双分支缓存、跳过行
+不预热、CASE 短路、INSERT..SELECT 相关、
+BEFORE/AFTER 触发器可见性、FK 级联
+DELETE/REPLACE/UPDATE/UPSERT 改键、
+prepare/bind/step/reset 参数、exec 丢弃
+RETURNING、错误界与原子性）与跨后端相位
+10 项（write/read/read2 分别 20/17/14 项
+检查，main+aux attach，schema 限定相关
+标量双向写读，magics SCDB110U、94256
+不变）。剩余偏离：标量项第二个聚合、聚合
+旁裸内层列、RETURNING/SET 表达式位 EXISTS
+回 1（SQLite 均支持）；RETURNING/UPSERT
+之外无限定外层列与限定标量项仍回 1；
+视图/目录与 attach 借入的内层表仍读语句
+开始快照（触发器改底层后同句不可见，
+SQLite 可见）；recursive_triggers pragma
+不支持、体递归深度界 8；UPDATE OF、RAISE、
+UPDATE OR 形与 OR FAIL/OR ROLLBACK 回 1
+不支持；记录事件每语句至多 64 条；FK
+常开、失败回 1 非 19 等既有偏离不变；
+pg/mysql 真服务器差分未做。全量 test_sci
+1159 passed / 0 failed（基线 1146/1；新增
+retsub141 双侧 2 项与跨后端相位 10 项，
+既有期望更新后双侧通过；基线 tls mtls
+flaky 本轮通过）。下一步：pg/mysql
+真服务器差分，或视图内层表快照收口。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
