@@ -2642,3 +2642,24 @@ segments/fresh 构建；累计 si_check
 test_wasm 76/76，缺口 0。契约项
 仍等裁决。详见
 RESULT-WASM-UNIT150.md。
+
+## unit151 自选热点
+
+定价（本机仍偏慢，墙钟约为
+unit146 两倍）：si classify 43.1
+（assign_call 22.1 最大单项）、963
+collect_macros 19.2、check_forbidden
+14.1。落地：emit fallible 传播
+事件记录（种子存在门，无种子免
+id_of/事件记录；有种子事件序重放
+轮次，标记序列与原 4 趟 fixpoint
+逐字等价；A/B 漂移同量级披露）；
+collect_macros 保留段 (cell,len)
+记录装配（前缀不拷贝、kept 只复制
+一次、末尾后缀段共享；累计 A/B
+本机漂移盖过收益披露）。探针 18 例
+逐字同。examples186 705,535B
+哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。契约项
+仍等裁决。详见
+RESULT-WASM-UNIT151.md。
