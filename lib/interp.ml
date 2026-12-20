@@ -1678,6 +1678,14 @@ type sqlite_stmt = {
   sq_stmt_db : int;
   sq_stmt_schema : sq_route_target;
   sq_parsed : sqlite_parsed;
+  (* unit 135: the original SQL text; step
+     re-routes and re-parses it against the
+     current schema registry, as the ASM side
+     and SQLite's reprepare-on-schema-change
+     do, so an unqualified name re-resolves
+     in search order at step (detach / drop /
+     recreate between prepare and step) *)
+  sq_stmt_sql : string;
   sq_binds : (int, sqlite_cell) Hashtbl.t;
   mutable sq_cursor : int;
   mutable sq_done : bool;
@@ -36900,8 +36908,9 @@ and call_builtin it name args =
               if trimmed = "" || trimmed = ";" then VInt 0L
               else
                 try
-                  let (schema, sql) = sq_route db sql in
-                  let parsed = sq_parse sql in
+                  let (schema, routed) =
+                    sq_route db sql in
+                  let parsed = sq_parse routed in
                   sq_validate_prepare
                     (sq_route_db db schema parsed) parsed;
                   let h = !(it.next_handle) in
@@ -36910,6 +36919,7 @@ and call_builtin it name args =
                     { sq_stmt_db = dbh;
                       sq_stmt_schema = schema;
                       sq_parsed = parsed;
+                      sq_stmt_sql = sql;
                       sq_binds = Hashtbl.create 4;
                       sq_cursor = 0; sq_done = false;
                       sq_ret_cache = None }
@@ -36935,6 +36945,17 @@ and call_builtin it name args =
             | None -> VInt 21L
             | Some db ->
                 (try
+                   let (schema, parsed) =
+                     match stmt.sq_ret_cache with
+                     | Some _ ->
+                         (stmt.sq_stmt_schema, stmt.sq_parsed)
+                     | None ->
+                         (* unit 135: re-route and
+                            re-parse at step *)
+                         let (s, sql) =
+                           sq_route db stmt.sq_stmt_sql in
+                         (s, sq_parse sql)
+                   in
                    match stmt.sq_ret_cache with
                    | Some (_, rows) ->
                        (* unit 86: cached RETURNING rows *)
@@ -36947,7 +36968,7 @@ and call_builtin it name args =
                          VInt 101L
                        end
                    | None ->
-                       (match stmt.sq_parsed with
+                       (match parsed with
                         | Sq_explain _ ->
                             (* unit 119: plan rows
                                recompute per step *)
@@ -36955,8 +36976,8 @@ and call_builtin it name args =
                               match
                                 sq_execute_conn db
                                   stmt.sq_binds
-                                  stmt.sq_stmt_schema
-                                  stmt.sq_parsed
+                                  schema
+                                  parsed
                               with
                               | Some result -> result
                               | None -> ([], [])
@@ -36980,8 +37001,8 @@ and call_builtin it name args =
                               match
                                 sq_execute_conn db
                                   stmt.sq_binds
-                                  stmt.sq_stmt_schema
-                                  stmt.sq_parsed
+                                  schema
+                                  parsed
                               with
                               | Some result -> result
                               | None -> ([], [])
@@ -36998,8 +37019,8 @@ and call_builtin it name args =
                         | Sq_select _ | Sq_union _ ->
                             let (_, rows) =
                               sq_select_conn db stmt.sq_binds
-                                stmt.sq_stmt_schema
-                                stmt.sq_parsed in
+                                schema
+                                parsed in
                             if stmt.sq_cursor
                                < List.length rows then begin
                               stmt.sq_cursor <-
@@ -37012,8 +37033,8 @@ and call_builtin it name args =
                         | _ ->
                             (match
                                sq_execute_conn db stmt.sq_binds
-                                 stmt.sq_stmt_schema
-                                 stmt.sq_parsed
+                                 schema
+                                 parsed
                              with
                              | Some ((_, rows) as result)
                                when rows <> [] ->
@@ -37362,17 +37383,28 @@ and call_builtin it name args =
                         VInt 0L
                       end
                     in
+                    let (schema, parsed) =
+                      match stmt.sq_ret_cache with
+                      | Some _ ->
+                          (stmt.sq_stmt_schema, stmt.sq_parsed)
+                      | None ->
+                          (* unit 135: re-route and
+                             re-parse at step *)
+                          let (s, sql) =
+                            sq_route db stmt.sq_stmt_sql in
+                          (s, sq_parse sql)
+                    in
                     match stmt.sq_ret_cache with
                     | Some result -> emit result
                     | None ->
-                        (match stmt.sq_parsed with
+                        (match parsed with
                          | Sq_explain _ ->
                              emit
                                (match
                                   sq_execute_conn db
                                     stmt.sq_binds
-                                    stmt.sq_stmt_schema
-                                    stmt.sq_parsed
+                                    schema
+                                    parsed
                                 with
                                 | Some result -> result
                                 | None -> ([], []))
@@ -37385,21 +37417,21 @@ and call_builtin it name args =
                                (match
                                   sq_execute_conn db
                                     stmt.sq_binds
-                                    stmt.sq_stmt_schema
-                                    stmt.sq_parsed
+                                    schema
+                                    parsed
                                 with
                                 | Some result -> result
                                 | None -> ([], []))
                          | Sq_select _ | Sq_union _ ->
                              emit
                                (sq_select_conn db stmt.sq_binds
-                                  stmt.sq_stmt_schema
-                                  stmt.sq_parsed)
+                                  schema
+                                  parsed)
                          | _ ->
                              (match
                                 sq_execute_conn db stmt.sq_binds
-                                  stmt.sq_stmt_schema
-                                  stmt.sq_parsed
+                                  schema
+                                  parsed
                               with
                               | Some result ->
                                   stmt.sq_ret_cache <-

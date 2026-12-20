@@ -4816,6 +4816,66 @@ FK 失败码回 1 沿既有）。新增 attfk134
 0 failed（基线 1063）。下一步：pg/mysql
 真服务器差分。
 
+单元135 prepare/step 触发/FK/DETACH 形
+（interp+ASM 同语义，口径先经 python3
+sqlite3 3.45.1 ctypes 真 prepare/step 实测
+schema 变更自动 reprepare；文件格式为自有
+格式，不与 SQLite 互读）：prepare 只校验
+形与引用、step 按当时登记执行。触发器：
+DROP 后 step 不 firing、同名重建新体/WHEN/
+事件生效、prepare 后新建触发器生效、体引
+用表 DROP 后 step 回 1 整句原子、重建后
+reset 重 step 成功、体写 FK 子表违规 step
+回 1 原子、补父行后成功。FK/ALTER：父行
+删后 step 回 1、子表 DROP 回 1 重建成功、
+父表 DROP（子表空）回 1、父表重建无
+PK/UNIQUE 时 mismatch 回 1、ALTER 加列后
+位置形 arity 回 1、删列后列名形回 1、改
+列名位置形成功而列名形回 1、表改名回 1
+改回成功、SELECT 目标 DROP 回 1 重建读新
+表。DETACH：限定 aux 句 detach 后 step
+回 1、重 attach 同文件成功、换文件同名
+无表回 1 建表后落新库、回原库读旧数据不
+含新库行、主库句 detach 无关库不受影响、
+跨 schema SELECT 与借表写 detach 回 1 重
+挂成功、prepare 的 DETACH/ATTACH/BEGIN/
+COMMIT 本身 step 执行。未限定名 step 按
+搜索序重解析：aux 独有表 detach 后主库
+同名落主库、主库遮蔽表 DROP 后落 aux、
+未限定 SELECT/UPDATE/DELETE/借表源同此。
+FK 动作链 step 时判定：CASCADE 删子行、
+SET NULL、RESTRICT/NO ACTION 子行在
+prepare 后加入才挡删、UPDATE CASCADE 子
+行后加入级联。只读/query_only：prepare
+写句 step 先回 8（FK 违规与触发器不先
+判）、prepare 时 query_only 成功、关后
+step 执行、ro 重挂同名 step 回 8、SELECT
+照常。绑定/reset：reset 重 step、改绑、
+clear 后 NULL 过 FK、done 后 step 回 21、
+RETURNING 缓存 reset 重执行、DDL 与视图
+prepare/step 冲突回 1、视图重建读新定义、
+事务回滚建表/建触发器后 step 按回滚后登
+记、唯一索引 prepare 后建 step 回 1。原生
+sqlite3_prepare/step 同路径（ROW/DONE、
+detach 后回 1、错误后 step 回 21 既有）。
+修复真分叉：interp 此前 prepare 时固化路
+由 schema、step 不重解析，未限定名在
+detach/drop 后 step 回 1（最小复现
+prep135 st18/st19/st20/st53-55），ASM
+step 重路由故双侧分叉且与 SQLite
+reprepare 不符；现 interp stmt 存原始
+SQL、step re-route+re-parse（RETURNING
+缓存命中除外），双侧同语义。偏离明记新
+增：FK 动作改子表不 firing 子表触发器
+（批差分事件只算语句目标表，SQLite
+firing，prep135 锁定 cascade 后子触发器
+日志为空）；其余既有偏离不变（FK 失败回
+1 非 19、触发器批差分、step 错误后回
+21）。新增 prep135 双侧同语料 864 项检查
+与跨后端相位 10 项。全量 test_sci
+1087 passed/0 failed（基线 1075）。下一
+步：pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
