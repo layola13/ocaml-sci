@@ -22538,6 +22538,114 @@ and call_builtin it name args =
        | Error code ->
            errno_set it code;
            VInt (-1L))
+  | "socket" ->
+      (* socket (inventory81): census-order next name
+         after rmdir (muse 73199: socket, then
+         link/select/accept, libm deferred); emit_c is
+         true libc socket but the interpreter rejected
+         it as an unknown extern.  Arguments truncate to
+         i32 like the C declared-ABI cast.  Supported
+         shape passes through to one Unix.socket:
+         domains AF_UNIX 1 / AF_INET 2 / AF_INET6 10,
+         base types SOCK_STREAM 1 / SOCK_DGRAM 2 /
+         SOCK_RAW 3 / SOCK_SEQPACKET 5, protocol as
+         given; success returns the lowest free host fd
+         (kernel allocation, relational pins only),
+         errno untouched, the fd raw and registered in
+         no table (the open/dup shape), usable by
+         read/write/close/dup exactly as in C, leaking
+         it leaks a host fd.  SOCK_CLOEXEC 524288 maps
+         to Unix.socket ~cloexec (atomic, the open
+         O_CLOEXEC shape; not observable here without
+         fcntl/exec); SOCK_NONBLOCK 2048 is
+         Unix.set_nonblock after creation -- the kernel
+         sets it atomically, so a concurrent fork/exec
+         window differs, registered; the flag itself
+         is observable (read on an unconnected
+         nonblocking unix dgram fails -1/EAGAIN 11 both
+         ends, pinned).  Failure is -1 with the
+         modelled errno.  Kernel validation order,
+         measured on the host glibc: unknown type flag
+         bits (outside base mask 0xf | CLOEXEC |
+         NONBLOCK) or a base type above SOCK_PACKET 10
+         fail -1/EINVAL 22 before the domain is even
+         looked at (socket(9999,99,0) is EINVAL);
+         domain 0, negative or >= AF_MAX 46 fails
+         -1/EAFNOSUPPORT 97; a supported domain with
+         base type 0/4/6/7/8/9 fails
+         -1/ESOCKTNOSUPPORT 94 (measured inet
+         0/4/6/7/8/9, unix 0/4/6, inet6 0); everything
+         else in the supported shape is the syscall's
+         own errno via unix_errno_code -- EPROTONOSUPPORT
+         93 (stream/udp, dgram/tcp, inet raw proto 0,
+         unix stream proto -1), EINVAL for inet
+         protocol 9999/-1, ESOCKTNOSUPPORT for inet
+         seqpacket, EPERM for inet raw icmp on this
+         host (capability-dependent, passed through,
+         not pinned).  Registered loud divergences,
+         safe side, never a silent wrong value: other
+         real domains 3..45 except 10 (AF_NETLINK 16
+         succeeds in glibc, AF_PACKET 17 and 44 fail
+         EPERM here but are capability/host dependent,
+         the rest 97/94 by family table -- no
+         Unix.socket_domain variant exists for any of
+         them) and base type SOCK_PACKET 10 (inet
+         EPERM capability-dependent, unix 94) raise
+         Runtime_error where glibc returns a value.
+         Unconnected-socket io is the raw fd's own:
+         read on an unconnected stream and write on an
+         unconnected unix dgram fail -1/ENOTCONN 107
+         both ends (pinned); write on an unconnected
+         stream raises SIGPIPE in C (measured, probe
+         killed) and is not pinned. *)
+      let i32 v = Int32.to_int (Int64.to_int32 (to_int64 v)) in
+      let domain = i32 (need 0) in
+      let typ = i32 (need 1) in
+      let proto = i32 (need 2) in
+      let base = typ land 0xf in
+      let fail code =
+        errno_set it code;
+        VInt (-1L)
+      in
+      if typ land lnot (0xf lor 524288 lor 2048) <> 0 || base > 10
+      then fail 22
+      else if domain <= 0 || domain >= 46 then fail 97
+      else if not (domain = 1 || domain = 2 || domain = 10) then
+        raise
+          (Runtime_error
+             (Printf.sprintf "socket: unsupported domain %d"
+                domain))
+      else if base = 10 then
+        raise
+          (Runtime_error "socket: unsupported type SOCK_PACKET")
+      else if not (base = 1 || base = 2 || base = 3 || base = 5)
+      then fail 94
+      else
+        let dom =
+          if domain = 1 then Unix.PF_UNIX
+          else if domain = 2 then Unix.PF_INET
+          else Unix.PF_INET6
+        in
+        let ty =
+          if base = 1 then Unix.SOCK_STREAM
+          else if base = 2 then Unix.SOCK_DGRAM
+          else if base = 3 then Unix.SOCK_RAW
+          else Unix.SOCK_SEQPACKET
+        in
+        (try
+           let fd =
+             Unix.socket ~cloexec:(typ land 524288 <> 0) dom ty
+               proto
+           in
+           if typ land 2048 <> 0 then Unix.set_nonblock fd;
+           VInt (Int64.of_int (Obj.magic fd : int))
+         with
+         | Unix.Unix_error (e, _, _) ->
+             errno_set_unix it e;
+             VInt (-1L)
+         | _ ->
+             errno_set it 5;
+             VInt (-1L))
   | "printf" ->
       ignore (need 0);
       let s = interp_format ~name:"printf" ~fmt_idx:0 it args in

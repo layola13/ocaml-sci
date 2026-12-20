@@ -26887,6 +26887,368 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* socket (inventory81): census-order next name after
+     rmdir (muse 73199: socket, then link/select/accept
+     registered only, libm deferred); emit_c is true
+     libc socket but the interpreter rejected it as an
+     unknown extern, and the generated C carried no
+     declaration (implicit, measured on this pin)
+     whenever no sa_net_* name pulled in the net helper
+     chunk's <sys/socket.h>; emit_c now self-declares
+     socket in the preamble (compatible beside the
+     chunk's prototype).  Semantics measured on the
+     host glibc with a C probe before implementing
+     (errno preset 42 throughout; this pin's expected
+     line is the pre-fix C end's own output).  Success
+     returns the lowest free bare fd, errno untouched,
+     registered in no table: inet stream, inet dgram
+     udp, inet6 stream, unix dgram, inet stream with
+     SOCK_CLOEXEC and tcp protocol, inet6 dgram, unix
+     stream/seqpacket/raw all succeed above fd 2,
+     distinct while both live, the number freed by
+     close is the next socket's (reuse), a dup alias
+     is distinct and outlives closing the original,
+     double close fails -1/EBADF.  SOCK_NONBLOCK is
+     observable: read on the unconnected nonblocking
+     unix dgram fails -1/EAGAIN; write on the
+     unconnected unix dgram and read on the
+     unconnected inet6 stream fail -1/ENOTCONN.
+     Failures, errno modelled, kernel order: unknown
+     type flag bits, base type 11, type 99/-1 and
+     2^32+99 truncated to 99 fail -1/EINVAL, ahead of
+     the domain check (9999/99 is EINVAL); domain
+     9999/-1/0/46 fails -1/EAFNOSUPPORT; base type
+     0/4 (inet), 6 (unix), 0 (inet6) and inet
+     seqpacket fail -1/ESOCKTNOSUPPORT; protocol
+     mismatches fail -1/EPROTONOSUPPORT (stream/udp,
+     dgram/tcp, unix stream proto -1, inet raw
+     proto 0), inet protocol 9999/-1 -1/EINVAL.
+     Arguments truncate to i32: domain/type/protocol
+     each plus 2^32 succeed as inet stream tcp.
+     Every opened or dup-ed fd is closed by the pin
+     itself (final double closes pinned -1/EBADF), no
+     bind/listen/connect, no external network.
+     Registered loud divergences, checked below:
+     real domains with no Unix.socket_domain variant
+     (AF_NETLINK 16 succeeds in glibc) and base type
+     SOCK_PACKET 10 (inet EPERM, capability-dependent)
+     raise Runtime_error in the interpreter where
+     glibc returns a value; SOCK_CLOEXEC is set
+     atomically but unobservable without fcntl/exec,
+     SOCK_NONBLOCK is set after creation where the
+     kernel sets it atomically; write on an
+     unconnected stream raises SIGPIPE in C and is
+     not pinned. *)
+  let socket_src = {|@extern socket(domain: i32, type: i32, protocol: i32) -> i32
+@extern close(fd: i32) -> i32
+@extern dup(fd: i32) -> i32
+@extern read(fd: i32, buf: ptr, count: u64) -> i64
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const X = utf8:"x"
+@const F = utf8:"p1=%ld d12=%ld c1=%ld reuse=%ld w3=%ld r4=%ld c4=%ld rnb=%ld cnb=%ld dal=%ld cce=%ld cal=%ld cal2=%ld pu6=%ld cu6=%ld pus=%ld cus=%ld puq=%ld cuq=%ld pur=%ld cur=%ld f1=%ld f2=%ld f3=%ld f4=%ld f5=%ld f6=%ld f7=%ld f8=%ld f9=%ld f10=%ld f11=%ld f12=%ld f13=%ld f14=%ld f15=%ld f16=%ld f17=%ld f18=%ld f19=%ld f20=%ld f21=%ld ptw=%ld ctw=%ld c2=%ld c3=%ld c3b=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    buf = stack_alloc 16
+    store ep+0, 42 as i32
+    s1 = call @socket(2, 1, 0)
+    e1 = load ep+0 as i32
+    p1 = slt 2, s1
+    store ep+0, 42 as i32
+    s2 = call @socket(2, 2, 17)
+    e2 = load ep+0 as i32
+    d12 = eq s1, s2
+    d12 = sub 1, d12
+    store ep+0, 42 as i32
+    c1 = call @close(s1)
+    e3 = load ep+0 as i32
+    store ep+0, 42 as i32
+    s3 = call @socket(1, 2, 0)
+    e4 = load ep+0 as i32
+    reuse = eq s3, s1
+    store ep+0, 42 as i32
+    w3 = call @write(s3, &X, 1)
+    e5 = load ep+0 as i32
+    store ep+0, 42 as i32
+    s4 = call @socket(10, 1, 0)
+    e6 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r4 = call @read(s4, buf, 1)
+    e7 = load ep+0 as i32
+    store ep+0, 42 as i32
+    c4 = call @close(s4)
+    e8 = load ep+0 as i32
+    store ep+0, 42 as i32
+    nb = call @socket(1, 2050, 0)
+    e9 = load ep+0 as i32
+    store ep+0, 42 as i32
+    rnb = call @read(nb, buf, 1)
+    e10 = load ep+0 as i32
+    store ep+0, 42 as i32
+    cnb = call @close(nb)
+    e11 = load ep+0 as i32
+    store ep+0, 42 as i32
+    ce = call @socket(2, 524289, 6)
+    e12 = load ep+0 as i32
+    store ep+0, 42 as i32
+    al = call @dup(ce)
+    e13 = load ep+0 as i32
+    dal = eq al, ce
+    dal = sub 1, dal
+    store ep+0, 42 as i32
+    cce = call @close(ce)
+    e14 = load ep+0 as i32
+    store ep+0, 42 as i32
+    cal = call @close(al)
+    e15 = load ep+0 as i32
+    store ep+0, 42 as i32
+    cal2 = call @close(al)
+    e16 = load ep+0 as i32
+    store ep+0, 42 as i32
+    u6 = call @socket(10, 2, 0)
+    e17 = load ep+0 as i32
+    pu6 = slt 2, u6
+    store ep+0, 42 as i32
+    cu6 = call @close(u6)
+    e18 = load ep+0 as i32
+    store ep+0, 42 as i32
+    us = call @socket(1, 1, 0)
+    e19 = load ep+0 as i32
+    pus = slt 2, us
+    store ep+0, 42 as i32
+    cus = call @close(us)
+    e20 = load ep+0 as i32
+    store ep+0, 42 as i32
+    uq = call @socket(1, 5, 0)
+    e21 = load ep+0 as i32
+    puq = slt 2, uq
+    store ep+0, 42 as i32
+    cuq = call @close(uq)
+    e22 = load ep+0 as i32
+    store ep+0, 42 as i32
+    ur = call @socket(1, 3, 0)
+    e23 = load ep+0 as i32
+    pur = slt 2, ur
+    store ep+0, 42 as i32
+    cur = call @close(ur)
+    e24 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f1 = call @socket(9999, 1, 0)
+    e25 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f2 = call @socket(-1, 1, 0)
+    e26 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f3 = call @socket(0, 1, 0)
+    e27 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f4 = call @socket(46, 1, 0)
+    e28 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f5 = call @socket(2, 0, 0)
+    e29 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f6 = call @socket(2, 4, 0)
+    e30 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f7 = call @socket(1, 6, 0)
+    e31 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f8 = call @socket(10, 0, 0)
+    e32 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f9 = call @socket(2, 99, 0)
+    e33 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f10 = call @socket(2, -1, 0)
+    e34 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f11 = call @socket(2, 32769, 0)
+    e35 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f12 = call @socket(2, 11, 0)
+    e36 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f13 = call @socket(9999, 99, 0)
+    e37 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f14 = call @socket(2, 1, 17)
+    e38 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f15 = call @socket(2, 2, 6)
+    e39 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f16 = call @socket(2, 1, 9999)
+    e40 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f17 = call @socket(2, 1, -1)
+    e41 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f18 = call @socket(1, 1, -1)
+    e42 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f19 = call @socket(2, 5, 0)
+    e43 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f20 = call @socket(2, 3, 0)
+    e44 = load ep+0 as i32
+    store ep+0, 42 as i32
+    f21 = call @socket(2, 4294967395, 0)
+    e45 = load ep+0 as i32
+    store ep+0, 42 as i32
+    tw = call @socket(4294967298, 4294967297, 4294967302)
+    e46 = load ep+0 as i32
+    ptw = slt 2, tw
+    store ep+0, 42 as i32
+    ctw = call @close(tw)
+    e47 = load ep+0 as i32
+    store ep+0, 42 as i32
+    c2 = call @close(s2)
+    e48 = load ep+0 as i32
+    store ep+0, 42 as i32
+    c3 = call @close(s3)
+    e49 = load ep+0 as i32
+    store ep+0, 42 as i32
+    c3b = call @close(s3)
+    e50 = load ep+0 as i32
+    q = call @printf(&F, p1, d12, c1, reuse, w3, r4, c4, rnb, cnb, dal, cce, cal, cal2, pu6, cu6, pus, cus, puq, cuq, pur, cur, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, ptw, ctw, c2, c3, c3b, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50)
+    !ep
+    !buf
+    !s1
+    !e1
+    !p1
+    !s2
+    !e2
+    !d12
+    !c1
+    !e3
+    !s3
+    !e4
+    !reuse
+    !w3
+    !e5
+    !s4
+    !e6
+    !r4
+    !e7
+    !c4
+    !e8
+    !nb
+    !e9
+    !rnb
+    !e10
+    !cnb
+    !e11
+    !ce
+    !e12
+    !al
+    !e13
+    !dal
+    !cce
+    !e14
+    !cal
+    !e15
+    !cal2
+    !e16
+    !u6
+    !e17
+    !pu6
+    !cu6
+    !e18
+    !us
+    !e19
+    !pus
+    !cus
+    !e20
+    !uq
+    !e21
+    !puq
+    !cuq
+    !e22
+    !ur
+    !e23
+    !pur
+    !cur
+    !e24
+    !f1
+    !e25
+    !f2
+    !e26
+    !f3
+    !e27
+    !f4
+    !e28
+    !f5
+    !e29
+    !f6
+    !e30
+    !f7
+    !e31
+    !f8
+    !e32
+    !f9
+    !e33
+    !f10
+    !e34
+    !f11
+    !e35
+    !f12
+    !e36
+    !f13
+    !e37
+    !f14
+    !e38
+    !f15
+    !e39
+    !f16
+    !e40
+    !f17
+    !e41
+    !f18
+    !e42
+    !f19
+    !e43
+    !f20
+    !e44
+    !f21
+    !e45
+    !tw
+    !e46
+    !ptw
+    !ctw
+    !e47
+    !c2
+    !e48
+    !c3
+    !e49
+    !c3b
+    !e50
+    !q
+    return 0|} in
+  run_case "socket" (prelude ^ socket_src) 0
+    "p1=1 d12=1 c1=0 reuse=1 w3=-1 r4=-1 c4=0 rnb=-1 cnb=0 dal=1 cce=0 cal=0 cal2=-1 pu6=1 cu6=0 pus=1 cus=0 puq=1 cuq=0 pur=1 cur=0 f1=-1 f2=-1 f3=-1 f4=-1 f5=-1 f6=-1 f7=-1 f8=-1 f9=-1 f10=-1 f11=-1 f12=-1 f13=-1 f14=-1 f15=-1 f16=-1 f17=-1 f18=-1 f19=-1 f20=-1 f21=-1 ptw=1 ctw=0 c2=0 c3=0 c3b=-1 e=42,42,42,42,107,42,107,42,42,11,42,42,42,42,42,9,42,42,42,42,42,42,42,42,97,97,97,97,94,94,94,94,22,22,22,22,22,93,93,22,22,93,94,93,22,42,42,42,42,9\n";
+  expect_run "interp socket" socket_src 0
+    "p1=1 d12=1 c1=0 reuse=1 w3=-1 r4=-1 c4=0 rnb=-1 cnb=0 dal=1 cce=0 cal=0 cal2=-1 pu6=1 cu6=0 pus=1 cus=0 puq=1 cuq=0 pur=1 cur=0 f1=-1 f2=-1 f3=-1 f4=-1 f5=-1 f6=-1 f7=-1 f8=-1 f9=-1 f10=-1 f11=-1 f12=-1 f13=-1 f14=-1 f15=-1 f16=-1 f17=-1 f18=-1 f19=-1 f20=-1 f21=-1 ptw=1 ctw=0 c2=0 c3=0 c3b=-1 e=42,42,42,42,107,42,107,42,42,11,42,42,42,42,42,9,42,42,42,42,42,42,42,42,97,97,97,97,94,94,94,94,22,22,22,22,22,93,93,22,22,93,94,93,22,42,42,42,42,9\n";
+  check "interp socket loud"
+    (try
+       ignore
+         (run_str
+            "@extern socket(domain: i32, type: i32, protocol: i32) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @socket(16, 3, 0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
+  check "interp socket packet loud"
+    (try
+       ignore
+         (run_str
+            "@extern socket(domain: i32, type: i32, protocol: i32) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @socket(2, 10, 0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
