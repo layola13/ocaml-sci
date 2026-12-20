@@ -4928,6 +4928,8 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "PSYNC"::_, _ -> Resp.Error "ERR wrong number of arguments for 'psync' command"
  | "MIGRATE"::_, _::_::_::_::_::_::_ -> Resp.Error "ERR MIGRATE is not supported in standalone mode"
  | "MIGRATE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'migrate' command"
+ | "REPLCONF"::_, _::_::_::rest when List.length rest mod 2 = 0 -> Resp.Simple "OK"
+ | "REPLCONF"::_, _ -> Resp.Error "ERR wrong number of arguments for 'replconf' command"
  | "BGSAVE"::_, [_] -> Resp.Simple "Background saving started"
  | "BGSAVE"::_, [_; opt] when String.uppercase_ascii opt = "SCHEDULE" -> Resp.Simple "Background saving scheduled"
  | "BGSAVE"::_, _ -> Resp.Error "ERR syntax error"
