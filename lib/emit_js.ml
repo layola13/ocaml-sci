@@ -30375,6 +30375,170 @@ function __hsrv_ws_free(h, v2) {
 }
 |js}
 
+(* Prelude pruning (startup parse/size): the runtime above is
+   ~1 MB, most of it extern-surface function declarations a
+   given program never calls (connect sample census 2026-12-20:
+   103 of 1574 functions reachable, runtime 1022752 -> ~139 KB).
+   [prune_runtime] drops pure top-level [function] chunks not
+   reachable from the generated body.  Safety rules:
+   - every non-function chunk ([const]/[let]/[class], the
+     preamble) is kept verbatim: those carry state and load-time
+     side effects (memory reserve, tables, the [$m] wrap);
+   - a function chunk is prunable only if it is pure: after the
+     declaration line every column-0 line is the closing brace
+     or a comment, so no trailing top-level statement (an
+     assignment, a registration) can be dropped with it; any
+     other shape is kept;
+   - reachability is a token closure seeded by the generated
+     body (consts, text, functions, vtable, exports, test/main
+     footer) and by every kept chunk; tokens inside strings and
+     comments count, so false keeps are possible, false drops
+     are not -- the runtime builds no identifier dynamically
+     (no eval/Function/globalThis indexing; all runtime
+     function names start with [__] or [$], which is what the
+     token scan collects);
+   - chunk order is preserved, so hoisting and initializer
+     order are unchanged. *)
+let prune_runtime body =
+  let is_ident c =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9') || c = '_' || c = '$'
+  in
+  let scan_tokens s =
+    let acc = ref [] in
+    let n = String.length s in
+    let i = ref 0 in
+    while !i < n do
+      let c = s.[!i] in
+      if c = '_' || c = '$' then begin
+        let j = ref (!i + 1) in
+        while !j < n && is_ident s.[!j] do
+          incr j
+        done;
+        if !j > !i + 1 then acc := String.sub s !i (!j - !i) :: !acc;
+        i := !j
+      end
+      else incr i
+    done;
+    !acc
+  in
+  (* Split [runtime] into lines (newline kept) and locate the
+     top-level declaration starts at column 0. *)
+  let lines = ref [] in
+  let n = String.length runtime in
+  let i = ref 0 in
+  while !i < n do
+    let j =
+      match String.index_from_opt runtime !i '\n' with
+      | Some k -> k + 1
+      | None -> n
+    in
+    lines := String.sub runtime !i (j - !i) :: !lines;
+    i := j
+  done;
+  let lines = Array.of_list (List.rev !lines) in
+  let decl_of line =
+    let starts kw =
+      let k = String.length kw in
+      String.length line > k && String.sub line 0 k = kw
+      && is_ident line.[k]
+    in
+    let name_after kw =
+      let k = String.length kw in
+      let j = ref k in
+      while !j < String.length line && is_ident line.[!j] do
+        incr j
+      done;
+      String.sub line k (!j - k)
+    in
+    if starts "function " then Some (true, name_after "function ")
+    else if starts "const " then Some (false, name_after "const ")
+    else if starts "let " then Some (false, name_after "let ")
+    else if starts "var " then Some (false, name_after "var ")
+    else if starts "class " then Some (false, name_after "class ")
+    else None
+  in
+  let starts = ref [] in
+  Array.iteri
+    (fun idx line ->
+      match decl_of line with
+      | Some d -> starts := (idx, d) :: !starts
+      | None -> ())
+    lines;
+  let starts = Array.of_list (List.rev !starts) in
+  let nchunks = Array.length starts in
+  if nchunks = 0 then runtime
+  else begin
+    let preamble =
+      let b = Buffer.create 256 in
+      for k = 0 to fst starts.(0) - 1 do
+        Buffer.add_string b lines.(k)
+      done;
+      Buffer.contents b
+    in
+    let chunk_text ci =
+      let first = fst starts.(ci) in
+      let last =
+        if ci + 1 < nchunks then fst starts.(ci + 1)
+        else Array.length lines
+      in
+      let b = Buffer.create 1024 in
+      for k = first to last - 1 do
+        Buffer.add_string b lines.(k)
+      done;
+      Buffer.contents b
+    in
+    let pure_function ci =
+      let first = fst starts.(ci) in
+      let last =
+        if ci + 1 < nchunks then fst starts.(ci + 1)
+        else Array.length lines
+      in
+      let ok = ref true in
+      for k = first + 1 to last - 1 do
+        let line = lines.(k) in
+        if String.length line > 0 then begin
+          let c = line.[0] in
+          if c <> ' ' && c <> '\t' && c <> '\n' && c <> '}'
+             && c <> '*' && c <> '/'
+          then ok := false
+        end
+      done;
+      !ok
+    in
+    let texts = Array.init nchunks chunk_text in
+    let tokens = Array.map scan_tokens texts in
+    let by_name = Hashtbl.create 2048 in
+    Array.iteri
+      (fun ci (_, (_, name)) -> Hashtbl.replace by_name name ci)
+      starts;
+    let kept = Array.make nchunks false in
+    let queue = Queue.create () in
+    let keep ci =
+      if not kept.(ci) then begin
+        kept.(ci) <- true;
+        List.iter (fun t -> Queue.add t queue) tokens.(ci)
+      end
+    in
+    Array.iteri
+      (fun ci (_, (is_fn, _)) ->
+        if (not is_fn) || not (pure_function ci) then keep ci)
+      starts;
+    List.iter (fun t -> Queue.add t queue) (scan_tokens body);
+    while not (Queue.is_empty queue) do
+      let t = Queue.pop queue in
+      match Hashtbl.find_opt by_name t with
+      | Some ci -> keep ci
+      | None -> ()
+    done;
+    let out = Buffer.create (String.length runtime / 4) in
+    Buffer.add_string out preamble;
+    Array.iteri
+      (fun ci _ -> if kept.(ci) then Buffer.add_string out texts.(ci))
+      starts;
+    Buffer.contents out
+  end
+
 type ctx = {
   m : module_;
   const_addr : (string, string) Hashtbl.t; (* const name -> JS expr *)
@@ -30397,7 +30561,10 @@ type ctx = {
      (every definition in the function produces a JS Number);
      [__num] around them is the identity and is elided. *)
   num_regs : (string, unit) Hashtbl.t;
-  out : Buffer.t;
+  (* Swapped to the body buffer while generating, so the
+     runtime prelude can be pruned against the finished body
+     (see [prune_runtime]). *)
+  mutable out : Buffer.t;
 }
 
 let reg_name ctx r =
@@ -35844,11 +36011,9 @@ let emit_js ?(test_mode = false) m ~format =
       | _ -> ())
     m.insts;
   ignore (value_js ctx (Text_lit "\n"));
-  emit ctx
-    "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
-     // Narrow values/pointers are JS numbers, i64/u64 are BigInt;\n\
-     // pointers are offsets into a 16 MiB linear memory.\n\"use strict\";\n";
-  emit ctx runtime;
+  (* Generate the body first; the header + pruned runtime are
+     prepended once the body is known (see [prune_runtime]). *)
+  ctx.out <- Buffer.create 8192;
   List.iteri
     (fun ci c ->
       let name = "C" ^ base36 ci in
@@ -36026,4 +36191,8 @@ let emit_js ?(test_mode = false) m ~format =
            "if (typeof require !== \"undefined\" && typeof module !== \
             \"undefined\" && require.main === module) {\n\
             \  __run_main();\n}\n");
-  Buffer.contents ctx.out
+  let body = Buffer.contents ctx.out in
+  "// Generated by ocaml-sci `sa build-js` (js backend, sunny-js).\n\
+   // Narrow values/pointers are JS numbers, i64/u64 are BigInt;\n\
+   // pointers are offsets into a 16 MiB linear memory.\n\"use strict\";\n"
+  ^ prune_runtime body ^ body
