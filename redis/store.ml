@@ -4940,7 +4940,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
  | "MIGRATE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'migrate' command"
  | "REPLCONF"::_, _::_::_::rest when List.length rest mod 2 = 0 -> Resp.Simple "OK"
  | "REPLCONF"::_, _ -> Resp.Error "ERR wrong number of arguments for 'replconf' command"
- | "DEBUG"::"OBJECT"::_, [_;_;_] -> Resp.Simple "OK"
+ | "DEBUG"::"OBJECT"::_, [_;_;k] -> if exists k then Resp.Simple (Printf.sprintf "Value at:0x0 refcount:1 encoding:%s serializedlength:0 lru:0 lru_seconds_idle:0" "embstr") else Resp.Error "ERR no such key"
  | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"HELP\n    Return this help.";"OBJECT <key>\n    Return object information."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
