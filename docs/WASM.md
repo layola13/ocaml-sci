@@ -3361,3 +3361,22 @@ examples186 705,535B 哈希不变。
 普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。
 详见 RESULT-WASM-UNIT183.md。
+
+## unit184 自选热点
+
+定价：963 collect_file 12.6、
+collect_macros 12.0；si assign_call
+5.4；si_build whole 9.9、analyses
+9.6、peephole 4.6、verify 16.9。
+落地：emit_segment 闭包顶层化
+（eseg_* walks，si_build -4.4%
+方向一致）；emit_function
+form_units/emit_unit/dispatch
+顶层化（ef_* walks，seg_last 去
+List.rev，helper_ctx hc_*，累计
+漂移披露，结构性消除）。探针 559 例
+逐字同，SA_WASM_AUDIT 逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。
+详见 RESULT-WASM-UNIT184.md。
