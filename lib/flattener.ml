@@ -576,25 +576,37 @@ let rec collect_file_into ctx acc ~sidecar path =
               can be an import (was: every indented line paid
               the is_import_line call + indent re-scan) *)
            if ln.len = 0
-              (* unit 161: first-byte gate -- a line whose first
-                 byte is neither ws nor '@' cannot be an import,
-                 skip the tt_lo indent scan entirely *)
-              || (if Array.unsafe_get imp_tab
-                       (Char.code (String.unsafe_get ln.src ln.off))
-                  then begin
-                    let n = ln.off + ln.len in
-                    let i = line_fnw ln in
-                    i >= n || String.unsafe_get ln.src i <> '@'
-                  end
-                  else true)
+              || not (Array.unsafe_get imp_tab
+                        (Char.code (String.unsafe_get ln.src ln.off)))
            then false
-           else if prof_on then begin
-             let t0 = Unix.gettimeofday () in
-             let r = is_import_line ln in
-             tm_import_scan := !tm_import_scan +. (Unix.gettimeofday () -. t0);
-             r
+           else begin
+             (* unit 173: span check in place (was: gate proved
+                first non-ws '@', then is_import_line re-ran
+                tt_lo + '@' + the same 6-char span check;
+                line_fnw is tt_lo over the same ws_tab set,
+                cached since unit 171) *)
+             let n = ln.off + ln.len in
+             let i = line_fnw ln in
+             if i >= n || String.unsafe_get ln.src i <> '@'
+             then false
+             else if prof_on then begin
+               let t0 = Unix.gettimeofday () in
+               let r =
+                 i + 7 <= n
+                 && ln.src.[i + 1] = 'i' && ln.src.[i + 2] = 'm'
+                 && ln.src.[i + 3] = 'p' && ln.src.[i + 4] = 'o'
+                 && ln.src.[i + 5] = 'r' && ln.src.[i + 6] = 't'
+               in
+               tm_import_scan :=
+                 !tm_import_scan +. (Unix.gettimeofday () -. t0);
+               r
+             end
+             else
+               i + 7 <= n
+               && ln.src.[i + 1] = 'i' && ln.src.[i + 2] = 'm'
+               && ln.src.[i + 3] = 'p' && ln.src.[i + 4] = 'o'
+               && ln.src.[i + 5] = 'r' && ln.src.[i + 6] = 't'
            end
-           else is_import_line ln
          in
          if is_imp then begin
            let p = parse_import_path (line_text ln) ~file:ln.file ~lineno:ln.lineno in
