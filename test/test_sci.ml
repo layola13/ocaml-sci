@@ -24260,6 +24260,62 @@ let test_emit_c () =
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
+  (* calloc (inventory63): alloc-family completion.  calloc was
+     already libc-direct in emit_c (C side true glibc) but the
+     interpreter rejected it as an unknown extern.  glibc shape
+     pinned both ends: zeroed block, zero total returns a
+     distinct non-null block, size_t overflow and unallocatable
+     totals return NULL with errno ENOMEM (12), success leaves
+     errno unchanged.  Expectations differential-checked vs
+     glibc. *)
+  let calloc_src = {|@extern calloc(n: u64, sz: u64) -> ptr
+@extern free(p: ptr) -> void
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F1 = utf8:"null=%d z0=%d z31=%d e=%d\n"
+@const F2 = utf8:"zn=%d zs=%d distinct=%d e=%d ov=%d e2=%d huge=%d e3=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    store ep+0, 42 as i32
+    p = call @calloc(4, 8)
+    pn = eq p, 0
+    z0 = load p+0 as u8
+    z31 = load p+31 as u8
+    e = load ep+0 as i32
+    q = call @printf(&F1, pn, z0, z31, e)
+    !q
+    a = call @calloc(0, 8)
+    an = eq a, 0
+    b = call @calloc(8, 0)
+    bn = eq b, 0
+    distinct = ne a, b
+    e = load ep+0 as i32
+    ov = call @calloc(4611686018427387904, 4)
+    ovn = eq ov, 0
+    e2 = load ep+0 as i32
+    huge = call @calloc(1, 18446744073709551615)
+    hugen = eq huge, 0
+    e3 = load ep+0 as i32
+    q = call @printf(&F2, an, bn, distinct, e, ovn, e2, hugen, e3)
+    !q
+    call @free(p)
+    call @free(a)
+    call @free(b)
+    !p
+    !a
+    !b
+    !ov
+    !huge
+    !ep
+    return 0
+|} in
+  run_case "calloc" (prelude ^ calloc_src) 0
+    "null=0 z0=0 z31=0 e=42\n\
+     zn=0 zs=0 distinct=1 e=42 ov=1 e2=12 huge=1 e3=12\n";
+  expect_run "interp calloc" calloc_src 0
+    "null=0 z0=0 z31=0 e=42\n\
+     zn=0 zs=0 distinct=1 e=42 ov=1 e2=12 huge=1 e3=12\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

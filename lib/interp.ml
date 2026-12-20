@@ -20781,6 +20781,37 @@ and call_builtin it name args =
         Hashtbl.replace it.blocks id (Bytes.make nsize '\000');
         VPtr (id, 0L)
       end
+  | "calloc" ->
+      (* calloc (inventory63): alloc-family completion --
+         malloc/free/realloc already mirror and calloc is
+         libc-direct in emit_c, but the interpreter rejected
+         it as an unknown extern (loud safe-side mismatch).
+         glibc shape: zeroed nmemb*size block; a zero total
+         still returns a distinct non-null block; size_t
+         overflow or an unallocatable total returns NULL
+         with the modelled errno ENOMEM (12); success
+         leaves errno unchanged. *)
+      let n = to_int64 (need 0) in
+      let sz = to_int64 (need 1) in
+      let overflow =
+        n <> 0L
+        && Int64.unsigned_compare sz (Int64.unsigned_div (-1L) n) > 0
+      in
+      let total = Int64.mul n sz in
+      if overflow
+         || Int64.unsigned_compare total
+              (Int64.of_int Sys.max_string_length) > 0
+      then begin
+        errno_set it 12;
+        null_ptr
+      end
+      else begin
+        let id = !(it.next_block) in
+        incr it.next_block;
+        Hashtbl.replace it.blocks id
+          (Bytes.make (Int64.to_int total) '\000');
+        VPtr (id, 0L)
+      end
   | "free" ->
       (match need 0 with
        | VPtr (b, _) when b > 0 -> Hashtbl.remove it.blocks b
