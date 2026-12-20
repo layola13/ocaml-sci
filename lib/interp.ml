@@ -23219,6 +23219,54 @@ and call_builtin it name args =
                  end;
                  set_len ();
                  VInt 0L)
+  | "listen" ->
+      (* listen (inventory122): rank 15 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 25, after getsockname); emit_c is
+         true libc listen but the interpreter rejected
+         it as an unknown extern, and no preamble
+         header declared it (implicit, measured; the
+         net helper chunk's <sys/socket.h> only
+         arrives with an sa_net_* name); emit_c now
+         self-declares it beside getsockname.
+         Semantics measured on the host glibc 2.39
+         (errno preset 42, -fno-builtin): success
+         returns 0, errno untouched, and the backlog
+         is clamped by the kernel (0, negative and
+         100000 all succeed); re-listen on a listening
+         socket succeeds again.  An unbound inet
+         stream socket listens successfully and is
+         auto-bound to an ephemeral port on the any
+         address (measured via getsockname); an
+         unbound unix stream socket fails -1/EINVAL
+         (22), as do a socketpair end, a connected
+         socket and an accepted socket.  A datagram
+         socket fails -1/EOPNOTSUPP (95), a regular
+         file -1/ENOTSOCK (88), a bad/negative fd
+         -1/EBADF (9).  One Unix.listen here, so the
+         kernel order and errno are its own via
+         unix_errno_code (the OCaml probe mirrors
+         every shape above).  The fd is a raw host
+         number (the socket shape), registered in no
+         table.  Windows has listen in winsock only,
+         no preamble declaration, registered. *)
+      let fdnum =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 0)))
+      in
+      let fd : Unix.file_descr = Obj.magic fdnum in
+      let backlog =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 1)))
+      in
+      (try
+         Unix.listen fd backlog;
+         VInt 0L
+       with
+       | Unix.Unix_error (e, _, _) ->
+           errno_set it (unix_errno_code e);
+           VInt (-1L)
+       | _ ->
+           errno_set it 5;
+           VInt (-1L))
   | "pipe" ->
       (* pipe (inventory110): rank 3 in the muse 74375
          order of the remaining names (ococ call

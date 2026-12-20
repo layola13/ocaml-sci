@@ -34814,6 +34814,149 @@ L_E:
     "fails=0 e=42,42,42,42,14,14,22,9,88,42,42\n";
   expect_run "interp getsockname" getsockname_src 0
     "fails=0 e=42,42,42,42,14,14,22,9,88,42,42\n";
+  (* listen (inventory122): rank 15 in the muse 74375
+     order (ococ freq 25, after getsockname); emit_c
+     was true libc listen but the interpreter rejected
+     it as an unknown extern, and the C end compiled
+     implicit without an sa_net_* name (measured with
+     -Werror=implicit-function-declaration on a minimal
+     probe; emit_c now self-declares listen beside
+     getsockname).  Measured glibc shapes: success 0
+     errno untouched, backlog clamped (negative
+     succeeds), re-listen succeeds, unbound inet
+     auto-binds and succeeds, unbound unix EINVAL 22,
+     datagram EOPNOTSUPP 95, /dev/null ENOTSOCK 88,
+     bad fd EBADF 9.  The pin binds inet 127.0.0.1
+     port 0, listens, re-listens with backlog -1,
+     listens unbound, then probes datagram, unbound
+     unix, /dev/null and bad fd, errno preset before
+     each call and read back after, all fds closed. *)
+  let listen_src = {|@extern listen(fd: i32, backlog: i32) -> i32
+@extern bind(fd: i32, addr: ptr, len: i32) -> i32
+@extern socket(domain: i32, type: i32, protocol: i32) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern close(fd: i32) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const NULLP = utf8:"/dev/null"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    sa = alloc 128
+    memset sa, 0, 128
+    store sa+0, 2 as i32
+    store sa+4, 16777343 as i32
+    s = call @socket(2, 1, 0)
+    b = call @bind(s, sa, 16)
+    ok = eq b, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @listen(s, 5)
+    e1 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e1, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @listen(s, -1)
+    e2 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e2, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(s)
+    !c
+    !s
+    s = call @socket(2, 1, 0)
+    store ep+0, 42 as i32
+    r = call @listen(s, 5)
+    e3 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e3, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(s)
+    !c
+    !s
+    s = call @socket(2, 2, 0)
+    store ep+0, 42 as i32
+    r = call @listen(s, 5)
+    e4 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e4, 95
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(s)
+    !c
+    !s
+    s = call @socket(1, 1, 0)
+    store ep+0, 42 as i32
+    r = call @listen(s, 5)
+    e5 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e5, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(s)
+    !c
+    !s
+    fd = call @open(&NULLP, 0)
+    store ep+0, 42 as i32
+    r = call @listen(fd, 5)
+    e6 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e6, 88
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    !fd
+    store ep+0, 42 as i32
+    r = call @listen(9999, 5)
+    e7 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e7, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7)
+    !q
+    !e7
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !r
+    !b
+    !bad
+    !ok
+    !sa
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "listen" (prelude ^ listen_src) 0
+    "fails=0 e=42,42,42,95,22,88,9\n";
+  expect_run "interp listen" listen_src 0
+    "fails=0 e=42,42,42,95,22,88,9\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

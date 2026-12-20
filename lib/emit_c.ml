@@ -3006,7 +3006,7 @@ let emit_c (m : module_) : string =
          || s.fname = "getpid" || s.fname = "chmod"
          || s.fname = "unlink" || s.fname = "fork"
          || s.fname = "isatty" || s.fname = "bind"
-         || s.fname = "getsockname")
+         || s.fname = "getsockname" || s.fname = "listen")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3134,6 +3134,15 @@ let emit_c (m : module_) : string =
         "extern int getsockname(int, struct sockaddr *, \
          unsigned int *);"
     end;
+    if List.exists (fun s -> s.fname = "listen") externs then
+      (* listen (inventory122): POSIX name with no ISO C
+         declaration; without this a listen-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         net helper chunk's <sys/socket.h> beside it
+         is compatible.  Windows has listen in
+         winsock only, registered. *)
+      emit "extern int listen(int, int);";
     if List.exists (fun s -> s.fname = "pipe") externs then
       (* pipe (inventory110): POSIX name with no ISO C
          declaration; without this a pipe-only
