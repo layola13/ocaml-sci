@@ -15194,15 +15194,14 @@ let rec sq_execute db binds stmt =
    has applied in memory. *)
 let sq_execute_top db binds stmt =
   (* unit 111 read-only guard (URI mode=ro /
-     immutable open, or PRAGMA query_only): a DML
-     statement runs against a snapshot and then
-     fails SQLITE_READONLY (8) with the state
-     restored -- name-resolution errors still
-     surface as 1 first, as SQLite, while a
-     constraint failure the trial execution hits
-     also surfaces as its own code instead of 8
-     (SQLite checks read-only before constraints;
-     documented deviation).  A DDL statement is
+     immutable open, or PRAGMA query_only), unit
+     124: a DML statement validates its references
+     first (name-resolution errors surface as 1,
+     as SQLite) and then fails SQLITE_READONLY (8)
+     without executing -- constraint / CHECK / FK
+     / FULL failures never surface their own code,
+     no trigger fires, as SQLite checks read-only
+     before constraints.  A DDL statement is
      allowed exactly when it changes nothing
      (CREATE ... IF NOT EXISTS on an existing
      object, DROP ... IF EXISTS on a missing one,
@@ -15219,19 +15218,18 @@ let sq_execute_top db binds stmt =
       | Sq_pragma ((10 | 11 | 12), Some _, _) ->
           raise (Sq_error 8)
       | Sq_insert _ | Sq_insert_select _
-      | Sq_update _ | Sq_delete _
+      | Sq_update _ | Sq_delete _ ->
+          (* unit 124: reference validation first
+             (1), then read-only (8); the statement
+             never executes *)
+          sq_validate_prepare db stmt;
+          raise (Sq_error 8)
       | Sq_create _ | Sq_drop _
       | Sq_create_index _ | Sq_drop_index _
       | Sq_alter_add _ | Sq_alter_rename_table _
       | Sq_alter_rename_col _ | Sq_alter_drop_col _
       | Sq_ctas _ | Sq_create_view _ | Sq_drop_view _
       | Sq_create_trigger _ | Sq_drop_trigger _ ->
-          let dml =
-            match stmt with
-            | Sq_insert _ | Sq_insert_select _
-            | Sq_update _ | Sq_delete _ -> true
-            | _ -> false
-          in
           let snap_tables =
             List.map
               (fun t -> { t with sq_rows = t.sq_rows })
@@ -15266,9 +15264,7 @@ let sq_execute_top db binds stmt =
                raise (Sq_error code)
            | Ok result ->
                let changed =
-                 dml
-                 || sq_persist_state_token db
-                    <> pre_token
+                 sq_persist_state_token db <> pre_token
                in
                restore ();
                if changed then raise (Sq_error 8)
