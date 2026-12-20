@@ -5999,6 +5999,47 @@ let rec seg_split segment_of_label segments_rev current_rev seg_count =
            seg_split segment_of_label segments_rev
              (inst :: current_rev) seg_count rest)
 
+(* unit 162: locals/status/run-length in one walk over
+   regs/reg_ids (was combine+filter+map for status pairs,
+   filteri+map+append chains for local wtys, fold+rev for
+   runs, and a prim_of_reg string-hash lookup per extra reg
+   -- reg_ids already carry the intern id prim_of_reg would
+   find, so reg_prim.(id) is the same value).  Status order,
+   status_index, wty order and RLE runs identical. *)
+let rle_push runs n w =
+  if n <= 0 then runs
+  else
+    match runs with
+    | (m, w') :: rest when w' = w -> (m + n, w) :: rest
+    | _ -> (n, w) :: runs
+
+let rec locals_walk reg_prim fallible_regs status_index status_base
+    n_params i status_count runs regs reg_ids =
+  match regs, reg_ids with
+  | [], [] -> (status_count, runs)
+  | _ :: rs, id :: ids ->
+      let (status_count) =
+        if id < Array.length fallible_regs && fallible_regs.(id)
+        then begin
+          status_index.(id) <- status_base + status_count;
+          status_count + 1
+        end
+        else status_count
+      in
+      let runs =
+        if i >= n_params then
+          rle_push runs 1
+            (if id < Array.length reg_prim then
+               match reg_prim.(id) with
+               | Some t -> wty_of_prim t
+               | None -> WI64
+             else WI64)
+        else runs
+      in
+      locals_walk reg_prim fallible_regs status_index status_base
+        n_params (i + 1) status_count runs rs ids
+  | _ -> (status_count, runs)
+
 let emit_function it m lay type_index_of returns_owning alloc_helper
     release_helper fresh_helper (sig_ : func_sig) : Buffer.t =
   let prof_t0 = Sys.time () in
@@ -6163,17 +6204,15 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
          && (release_helper = None || fresh_regs.(i)))
       release_ids
   in
-  let status_pairs =
-    List.filter
-      (fun (_, id) -> id < Array.length fallible_regs && fallible_regs.(id))
-      (List.combine regs reg_ids)
-  in
-  let status_regs = List.map fst status_pairs in
   let n_params = List.length sig_.params in
   let status_base = List.length regs in
   let status_index = Array.make (intern_size it) (-1) in
-  List.iteri
-    (fun i (_, id) -> status_index.(id) <- status_base + i) status_pairs;
+  (* unit 162: one walk fills status_index and the extra-reg
+     wty runs (reversed) *)
+  let (status_count, extra_runs_rev) =
+    locals_walk reg_prim fallible_regs status_index status_base
+      n_params 0 0 [] regs reg_ids
+  in
   (* scratch locals only when this function emits the inline bodies
      that use them (unit 20: helper call sites need none) *)
   let need_aux = has_alloc || has_inline_release in
@@ -6182,7 +6221,7 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
     (alloc_helper = None && has_alloc) || has_cmpxchg_ok || has_indirect
   in
   let need_tmp32 = has_cmpxchg_ok in
-  let pc_local = status_base + List.length status_regs in
+  let pc_local = status_base + status_count in
   let tmp_local = pc_local + 1 in
   let tmp32_local = tmp_local + (if need_tmp then 1 else 0) in
   let aux_local = tmp32_local + (if need_tmp32 then 1 else 0) in
@@ -6201,23 +6240,16 @@ let emit_function it m lay type_index_of returns_owning alloc_helper
   in
   let body = Buffer.create 1024 in
   (* locals: regs beyond params, status, pc (i32), scratch as needed;
-     unit 20: adjacent same-type locals share one run entry *)
-  let extra_regs = List.filteri (fun i _ -> i >= n_params) regs in
-  let local_wtys =
-    List.map (fun r -> wty_of_prim (prim_of_reg ctx r)) extra_regs
-    @ List.map (fun _ -> WI64) status_regs
-    @ [ WI32 (* pc *) ]
-    @ (if need_tmp then [ WI64 ] else [])
-    @ (if need_tmp32 then [ WI32 ] else [])
-    @ (if need_aux then [ WI64; WI64; WI64; WI64; WI64; WI64; WI64; WI64 ] else [])
-  in
+     unit 20: adjacent same-type locals share one run entry;
+     unit 162: extra runs from locals_walk, tail runs pushed
+     onto the reversed accumulator in wty order *)
   let runs =
-    List.fold_left
-      (fun acc w ->
-         match acc with
-         | (n, w') :: rest when w' = w -> (n + 1, w) :: rest
-         | _ -> (1, w) :: acc)
-      [] local_wtys
+    extra_runs_rev
+    |> (fun r -> rle_push r status_count WI64)
+    |> (fun r -> rle_push r 1 WI32 (* pc *))
+    |> (fun r -> if need_tmp then rle_push r 1 WI64 else r)
+    |> (fun r -> if need_tmp32 then rle_push r 1 WI32 else r)
+    |> (fun r -> if need_aux then rle_push r 8 WI64 else r)
     |> List.rev
   in
   vec_len body (List.length runs);
