@@ -221,42 +221,60 @@ let const_bytes lay_index (c : const_decl) : string =
 
 let align_up n a = (n + a - 1) / a * a
 
-(* every Text_lit operand in the module, first-seen order *)
+(* every Text_lit operand in the module, first-seen order;
+   unit 179: walks at top level (was add/add_opt closures +
+   Array.iter/List.iter closures per module), first-seen
+   order verbatim *)
+type ct_state = {
+  ct_seen : (string, unit) Hashtbl.t;
+  mutable ct_order : string list;
+}
+
+let ct_add st = function
+  | Text_lit t ->
+      if not (Hashtbl.mem st.ct_seen t) then begin
+        Hashtbl.add st.ct_seen t ();
+        st.ct_order <- t :: st.ct_order
+      end
+  | _ -> ()
+
+let ct_add_opt st = function Some v -> ct_add st v | None -> ()
+
+let rec ct_args st = function
+  | [] -> ()
+  | arg :: rest -> ct_add st arg.aval; ct_args st rest
+
+let rec ct_walk st insts i =
+  if i < Array.length insts then begin
+    (match insts.(i).body with
+     | Alloc { size; _ } -> ct_add st size
+     | Store { value; _ } -> ct_add st value
+     | Atomic_store { value; _ } -> ct_add st value
+     | Cmpxchg { expected; new_value; _ } ->
+         ct_add st expected; ct_add st new_value
+     | Atomic_rmw { value; _ } -> ct_add st value
+     | Assign { src; _ } -> ct_add st src
+     | Op { a; b; c; _ } ->
+         ct_add st a; ct_add_opt st b; ct_add_opt st c
+     | Ptr_add { off; _ } -> ct_add st off
+     | Call { args; _ } -> ct_args st args
+     | Call_indirect { fn; args; _ } -> ct_add st fn; ct_args st args
+     | Panic v -> ct_add st v
+     | Panic_msg { code; msg; len } ->
+         ct_add st code; ct_add_opt st msg; ct_add_opt st len
+     | Return v -> ct_add_opt st v
+     | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
+         ct_add st dst; ct_add st src; ct_add st n
+     | Memset { dst; val_byte; n } ->
+         ct_add st dst; ct_add st val_byte; ct_add st n
+     | _ -> ());
+    ct_walk st insts (i + 1)
+  end
+
 let collect_texts (m : module_) : string list =
-  let seen = Hashtbl.create 16 in
-  let order = ref [] in
-  let add = function
-    | Text_lit t ->
-        if not (Hashtbl.mem seen t) then begin
-          Hashtbl.add seen t ();
-          order := t :: !order
-        end
-    | _ -> ()
-  in
-  let add_opt = function Some v -> add v | None -> () in
-  Array.iter
-    (fun inst ->
-       match inst.body with
-       | Alloc { size; _ } -> add size
-       | Store { value; _ } -> add value
-       | Atomic_store { value; _ } -> add value
-       | Cmpxchg { expected; new_value; _ } -> add expected; add new_value
-       | Atomic_rmw { value; _ } -> add value
-       | Assign { src; _ } -> add src
-       | Op { a; b; c; _ } -> add a; add_opt b; add_opt c
-       | Ptr_add { off; _ } -> add off
-       | Call { args; _ } -> List.iter (fun arg -> add arg.aval) args
-       | Call_indirect { fn; args; _ } ->
-           add fn; List.iter (fun arg -> add arg.aval) args
-       | Panic v -> add v
-       | Panic_msg { code; msg; len } -> add code; add_opt msg; add_opt len
-       | Return v -> add_opt v
-       | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
-           add dst; add src; add n
-       | Memset { dst; val_byte; n } -> add dst; add val_byte; add n
-       | _ -> ())
-    m.insts;
-  List.rev !order
+  let st = { ct_seen = Hashtbl.create 16; ct_order = [] } in
+  ct_walk st m.insts 0;
+  List.rev st.ct_order
 
 (* ---------- dead-function elimination (unit 16) ---------- *)
 
@@ -375,67 +393,79 @@ let id_of it r =
 
 let intern_size it = it.in_
 let intern_name it i = it.inames.(i)
-let intern_add_regs it regs = List.iter (fun r -> ignore (intern_id it r)) regs
+let rec intern_add_regs it = function
+  | [] -> ()
+  | r :: rest -> ignore (intern_id it r); intern_add_regs it rest
 
 (* leaf shape for inlining (unit 88d criteria, site budget aside);
    unit 91c reuses it for devirt guard-branch inline, where the
    candidate may have no direct call site at all *)
+let rec lso_params = function
+  | [] -> true
+  | p :: rest ->
+      not (is_float p.pty) && p.pcap <> Borrow && lso_params rest
+
+let rec lso_scan m i stop =
+  i >= stop
+  || (match m.insts.(i).body with
+      | Call _ | Call_indirect _ | Alloc _ | Transfer _
+      | Try_op _ | Try_bare _ | Early_return | Va_op _
+      | Native _ -> false
+      | _ -> lso_scan m (i + 1) stop)
+
 let leaf_shape_ok m s max_inst =
   if s.fkind = External || s.return_fallible || s.is_variadic
      || s.should_panic || is_float s.return_ty
      || s.return_cap = Some Borrow
-     || not (List.for_all
-               (fun p -> not (is_float p.pty) && p.pcap <> Borrow)
-               s.params)
+     || not (lso_params s.params)
   then false
   else begin
     let (start, stop) = func_range m s in
-    if stop - start > max_inst then false
-    else begin
-      let ok = ref true in
-      for i = start to stop - 1 do
-        match m.insts.(i).body with
-        | Call _ | Call_indirect _ | Alloc _ | Transfer _
-        | Try_op _ | Try_bare _ | Early_return | Va_op _
-        | Native _ -> ok := false
-        | _ -> ()
-      done;
-      !ok
-    end
+    stop - start <= max_inst && lso_scan m start stop
   end
 
 (* unit 91c: straight-line leaf for emission-level guard-branch
    inline: no branches/labels (segment machinery), no release/move
    (renamed regs are not in owning analysis), no float ops/lits
    (renamed locals are i64), at most a trailing Return *)
-let leaf_straightline_ok m s =
-  if not (leaf_shape_ok m s 24) then false
-  else begin
-    let (start, stop) = func_range m s in
-    let ok = ref true in
-    for i = start to stop - 1 do
-      match m.insts.(i).body with
+(* Release/Move_inst allowed: a leaf body has no owning
+   regs (params never owning, no alloc/call), so they are
+   no-ops in the callee and stay no-ops renamed *)
+let rec lsl_scan m start stop i =
+  i >= stop
+  || (match m.insts.(i).body with
       | Jmp _ | Br _ | Br_null _
-      | Try_op _ | Try_bare _ | Early_return -> ok := false
-      (* Release/Move_inst allowed: a leaf body has no owning
-         regs (params never owning, no alloc/call), so they are
-         no-ops in the callee and stay no-ops renamed *)
-      | Label _ when i <> start -> ok := false
-      | Return _ when i <> stop - 1 -> ok := false
+      | Try_op _ | Try_bare _ | Early_return -> false
+      | Label _ when i <> start -> false
+      | Return _ when i <> stop - 1 -> false
       | Op { op; a; b; _ } ->
           (match op with
            | Op_fadd | Op_fsub | Op_fmul | Op_fdiv | Op_fneg
            | Op_fcmp_eq | Op_fcmp_ne | Op_fcmp_lt | Op_fcmp_le
            | Op_fcmp_gt | Op_fcmp_ge | Op_fptosi | Op_sitofp
-           | Op_uitofp | Op_fptrunc | Op_fpext | Op_bitcast ->
-               ok := false
-           | _ -> ());
-          (match a, b with
-           | Float_lit _, _ | _, Some (Float_lit _) -> ok := false
-           | _ -> ())
-      | _ -> ()
-    done;
-    !ok
+           | Op_uitofp | Op_fptrunc | Op_fpext | Op_bitcast -> false
+           | _ ->
+               (match a, b with
+                | Float_lit _, _ | _, Some (Float_lit _) -> false
+                | _ -> lsl_scan m start stop (i + 1)))
+      | _ -> lsl_scan m start stop (i + 1))
+
+let leaf_straightline_ok m s =
+  if not (leaf_shape_ok m s 24) then false
+  else begin
+    let (start, stop) = func_range m s in
+    lsl_scan m start stop start
+  end
+
+let rec ic_sites_walk sites insts i =
+  if i < Array.length insts then begin
+    (match insts.(i).body with
+     | Call { func; _ } ->
+         Hashtbl.replace sites func
+           ((match Hashtbl.find_opt sites func with
+             | Some n -> n | None -> 0) + 1)
+     | _ -> ());
+    ic_sites_walk sites insts (i + 1)
   end
 
 let inline_candidates (m : module_) defined =
@@ -469,15 +499,7 @@ let inline_candidates (m : module_) defined =
   (* unit 154: presize by sig count (was 64, rehashing on
      sa_std-scale modules) *)
   let sites = Hashtbl.create (max 64 (List.length defined)) in
-  Array.iter
-    (fun inst ->
-       match inst.body with
-       | Call { func; _ } ->
-           Hashtbl.replace sites func
-             ((match Hashtbl.find_opt sites func with
-               | Some n -> n | None -> 0) + 1)
-       | _ -> ())
-    m.insts;
+  ic_sites_walk sites m.insts 0;
   let set = Hashtbl.create (max 32 (List.length defined)) in
   List.iter
     (fun s ->
