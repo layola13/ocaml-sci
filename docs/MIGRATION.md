@@ -4177,7 +4177,8 @@ query_only 下满 32 行表插入回 8、
 仍回其自身码 1、SQLite 回 8，未收口；
 跨 schema INSERT..SELECT 目标只读而
 源在另一 schema 时仍回 1（SQLite
-回 8，既有路由校验序）；uri111 语料
+回 8，既有路由校验序；单元126 已
+收口）；uri111 语料
 重复 PK 期望由 1 改 8。新增 ro124
 双侧同语料 198 项检查（文件库
 mode=ro/immutable/query_only 三路
@@ -4248,7 +4249,8 @@ SELECT、ro_finish 把成功转 8）。附加库
 借表写（INSERT..SELECT/CTAS 目标只读
 而源在另一 schema）目标表满时仍回 1
 （借表界先于只读判定，SQLite 回 8，
-单元124 遗留未收）；sqlite_ 前缀保留
+单元124 遗留未收；单元126 已收口）；
+sqlite_ 前缀保留
 名未实现（可写下亦然，CREATE TABLE
 sqlite_foo 现回 8/成功而非 1）；CREATE
 TABLE IF NOT EXISTS 已存在表带重复列
@@ -4264,6 +4266,78 @@ schema 借表界与只读判定序、VACUUM
 INTO 表达式文件名/file: URI、save
 符号链接与权限位，或 pg/mysql 真服务
 器差分。
+
+单元126 跨 schema 借表界与只读判定序
+（interp+ASM 同语义，口径先经 python3
+sqlite3 3.45.1 实测）：单元124/125 明记
+偏离「跨 schema 借表写目标只读而源在
+另一 schema、目标表满时仍回 1（借表界
+先于只读判定）」就此收口。实测顺序
+（目标 mode=ro/immutable 附加库与
+PRAGMA query_only 三路同口径，事务内
+亦然，目标表数无界、SQLite 无借表界）：
+名字解析与形状错误先回 1——未知目标/
+源 schema、未知目标/源表、未知源列/
+目标列、列数不合、目标为视图、
+RETURNING 未知列、temp. 限定；无变更
+形放行——CTAS IF NOT EXISTS 目标已
+存在（表/视图）跳过且不解析源（未知
+schema/表亦跳过）；其余跨 schema 借表
+写一律回 SQLITE_READONLY 8，不论目标
+表满与否：INSERT..SELECT（空源、OR
+IGNORE/REPLACE、RETURNING、源视图/
+源 catalog 均含）、CTAS（IF NOT EXISTS
+新名亦然）、UPDATE/DELETE 子查询源
+（IN/EXISTS/标量/相关、两外源表均含）；
+源只读而目标可写正常执行（mode=ro/
+immutable 附加源）；prepare 成功、step
+回判定码，EXPLAIN 只解释不回 8（名字
+错误仍 1），状态与 schema_version
+不变、触发器不触发。实现：借表界
+（目标表数+借入外源表数、CTAS 再加
+新表至多 4）降为执行界，判定序为名字/
+形状 1、只读 8、借表界 1：interp 的
+sq_write_prepare 只在可写执行时判界，
+校验运行（prepare/EXPLAIN）与只读/
+query_only 目标照建合并视图走既有校验
+与守卫；ASM 路由在超界时只放行校验
+运行（mode 0、EXPLAIN 内层、目标只读/
+query_only），无空表槽时腾挪一个未被
+牵连的目标表槽借入外源表校验（腾挪
+候选：非写目标、非同 schema 源引用、
+未被目标 schema 任一视图/触发器定义以
+标识符提及、非写目标 FK 父表/父列、
+CTAS 时不带与新表同名的索引；原表槽
+与生成/FK 定义暂存、语句后恢复，
+interp 路由以同一规则算 validation_ok
+镜像），其后 act 校验出口回 8。可写
+路径行为不变（超界执行仍回 1），但
+prepare 超界改为校验成功、step 回界
+1（prepare 后开 query_only 则 step 回
+8、反之 prepare 时只读而 step 时可写
+回 1），EXPLAIN 超界改为出计划。
+偏离明记：无可腾挪槽时超界仍回 1
+先于只读判定（SQLite 回 8）——目标表
+全被同 schema 源引用（如 CTAS 连接
+目标四表加外源表），或候选全被视图/
+触发器定义、FK 父表牵连；源引用同名
+表来自两个 schema、借表写引用目标
+schema catalog、出现处超 64 的既有
+引擎界（单元114/115）仍先回 1，未收。
+新增 ro126 双侧同语料 446 项检查
+（目标四表满的 mode=ro/immutable/
+query_only 三路与附加库只读/可写
+矩阵、名字错误矩阵、无变更放行、
+源只读目标可写、prepare/step 与
+query_only 切换、EXPLAIN、事务、
+状态/schema_version/catalog 不变、
+FK 父表与索引名腾挪规则、无可腾挪
+残余界、三表 CTAS 加一界）。全量
+test_sci 858 passed/0 failed（基线
+856，新增 ro126 双侧两项）。下一步：VACUUM
+INTO 表达式文件名/file: URI、save
+符号链接与权限位、sqlite_ 前缀保留
+名，或 pg/mysql 真服务器差分。
 
 ## 已知偏差（与 sci 的语义近似点）
 
