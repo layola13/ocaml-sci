@@ -2920,3 +2920,30 @@ reg_prim.(id) 直读免 prim_of_reg
 test_wasm 76/76，缺口 0。契约项
 仍等裁决。详见
 RESULT-WASM-UNIT162.md。
+
+## unit163 自选热点
+
+定价：963 collect_macros 11.9、
+collect_file 11.6、check_forbidden
+7.1；si classify 18.6（assign_call
+6.0、process 9.5 referee）；si_build
+whole 9.9、analyses 9.2。
+落地：flattener 剩余逐字节扫描
+表化——ca_skip_ws/rev 改 ws_tab、
+ca_ident_rest 改 fb_ident、
+cm_maybe/walk_line 首字节改
+cm_tab/imp_tab、cm_bracket_kind
+首字节与 check_forbidden 缩进
+改 ws_tab（si_build -3.2%、
+963_build -2.0%，反序基线慢方向
+一致，963_check 漂移披露）；
+find_assignment fa_* 辅助面
+ws_tab/fb_ident/fb_class+unsafe
+（累计 si_check -4.8%、si_build
+-1.5%，反序基线慢方向一致，
+963_build 平漂移披露）。探针
+94 例逐字同。examples186
+705,535B 哈希不变。普查
+1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT163.md。
