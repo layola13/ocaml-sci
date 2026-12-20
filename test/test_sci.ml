@@ -555298,6 +555298,136 @@ let test_peephole () =
      report "narrow widen asm" (code = 0 && out = "ok\n")
        (Printf.sprintf "code=%d out=[%s]" code out)
    with e -> report "narrow widen asm" false (Printexc.to_string e));
+  (* lazy pin reload (komodo startup): hot regs pinned, call/alloc
+     clobber pins, reads after must see flushed slot values on both
+     branch-merge paths; rewrite revalidates the pin *)
+  let src6 = prelude ^
+    "@extern sa_modstate_get_u64(key: u64) -> u64\n\
+     @main() -> i32:\nL_E:\n\
+    \    a = 10 as i64\n    b = 20 as i64\n    c = 30 as i64\n    d = 40 as i64\n\
+    \    i = 0 as i64\n    jmp L_LOOP\n\
+     L_LOOP:\n\
+    \    a = add a, b\n    b = add b, c\n    c = add c, d\n    d = add d, a\n\
+    \    a = add a, c\n    b = add b, d\n    c = add c, a\n    d = add d, b\n\
+    \    i = add i, 1\n    lt = slt i, 10\n    br lt -> L_LOOP, L_MID\n\
+     L_MID:\n\
+    \    x = call @sa_modstate_get_u64(424242)\n    !x\n\
+    \    s1 = add a, b\n    s2 = add c, d\n    s = add s1, s2\n\
+    \    e = eq i, 10\n    br e -> L_CALL, L_SKIP\n\
+     L_CALL:\n\
+    \    y = call @sa_modstate_get_u64(424243)\n    !y\n    jmp L_JOIN\n\
+     L_SKIP:\n\
+    \    a = add a, 1\n    jmp L_JOIN\n\
+     L_JOIN:\n\
+    \    t1 = add a, c\n    t2 = add b, d\n    t = add t1, t2\n\
+    \    buf = alloc 64\n    store buf+0, t as u64\n\
+    \    v = load buf+0 as u64\n    !buf\n\
+    \    a = add a, 100\n    b = add b, 200\n\
+    \    u1 = add a, b\n    u2 = add c, d\n    u = add u1, u2\n\
+    \    z = call @sa_modstate_get_u64(424244)\n    !z\n\
+    \    w1 = add a, d\n    w2 = add b, c\n    w = add w1, w2\n\
+    \    !a\n    !b\n    !c\n    !d\n    !i\n    !s\n    !t\n    !v\n    !u\n    !w\n\
+    \    ok1 = eq s, t\n    ok2 = eq v, t\n    ok3 = eq u, w\n\
+    \    ok4 = eq i, 10\n\
+    \    o1 = and ok1, ok2\n    o2 = and ok3, ok4\n    ok = and o1, o2\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "lazy pin reload interp" src6 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src6 in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_lazy_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "lazy.s" in
+     let opath = Filename.concat dir "lazy.o" in
+     let bpath = Filename.concat dir "lazy" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "lazy pin reload asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "lazy pin reload asm" false (Printexc.to_string e));
+  (* wide memcmp/strlen (komodo startup): exact unsigned byte
+     diff, n=0, tail overlap, unaligned, strlen alignment *)
+  let src7 = prelude ^
+    "@extern memcmp(&a: ptr, &b: ptr, len: u64) -> i32\n\
+     @extern strlen(&a: ptr) -> u64\n\
+     @main() -> i32:\nL_E:\n\
+    \    a = alloc 128\n    b = alloc 128\n    cnt = 0 as i64\n\
+    \    i = 0 as i64\n    jmp L_FILL\n\
+     L_FILL:\n\
+    \    p = add a, i\n    store p+0, 65 as u8\n    !p\n\
+    \    q = add b, i\n    store q+0, 65 as u8\n    !q\n\
+    \    i = add i, 1\n    lt = slt i, 100\n    br lt -> L_FILL, L_T1\n\
+     L_T1:\n\
+    \    r = call @memcmp(&a, &b, 100)\n    e = eq r, 0\n    cnt = add cnt, e\n    !r\n    !e\n\
+    \    r = call @memcmp(&a, &b, 0)\n    e = eq r, 0\n    cnt = add cnt, e\n    !r\n    !e\n\
+    \    store b+99, 66 as u8\n\
+    \    r = call @memcmp(&a, &b, 100)\n    e = eq r, -1\n    cnt = add cnt, e\n    !r\n    !e\n\
+    \    store b+99, 65 as u8\n    store a+8, 255 as u8\n    store b+8, 0 as u8\n\
+    \    r = call @memcmp(&a, &b, 100)\n    e = eq r, 255\n    cnt = add cnt, e\n    !r\n    !e\n\
+    \    store a+8, 0 as u8\n    store b+8, 255 as u8\n\
+    \    r = call @memcmp(&a, &b, 100)\n    e = eq r, -255\n    cnt = add cnt, e\n    !r\n    !e\n\
+    \    store a+8, 65 as u8\n    store b+8, 65 as u8\n\
+    \    a3 = add a, 3\n    b5 = add b, 5\n\
+    \    r = call @memcmp(&a3, &b5, 32)\n    e = eq r, 0\n    cnt = add cnt, e\n    !r\n    !e\n    !a3\n    !b5\n\
+    \    store b+36, 66 as u8\n\
+    \    a3 = add a, 3\n    b5 = add b, 5\n\
+    \    r = call @memcmp(&a3, &b5, 32)\n    e = eq r, -1\n    cnt = add cnt, e\n    !r\n    !e\n    !a3\n    !b5\n\
+    \    store b+36, 65 as u8\n    store a+100, 0 as u8\n\
+    \    r = call @strlen(&a)\n    e = eq r, 100\n    cnt = add cnt, e\n    !r\n    !e\n\
+    \    a1 = add a, 1\n    r = call @strlen(&a1)\n    e = eq r, 99\n    cnt = add cnt, e\n    !r\n    !e\n    !a1\n\
+    \    a7 = add a, 7\n    r = call @strlen(&a7)\n    e = eq r, 93\n    cnt = add cnt, e\n    !r\n    !e\n    !a7\n\
+    \    store a+0, 0 as u8\n\
+    \    r = call @strlen(&a)\n    e = eq r, 0\n    cnt = add cnt, e\n    !r\n    !e\n\
+    \    !a\n    !b\n    !i\n\
+    \    ok = eq cnt, 11\n    !cnt\n    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "wide memcmp strlen interp" src7 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src7 in
+     ignore (Compile.verify m);
+     Unix.putenv "SA_NO_CONSTPROP" "1";
+     let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_CONSTPROP" "0";
+     let dir =
+       let base = Filename.temp_file "ocaml_sci_wmc_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let spath = Filename.concat dir "wmc.s" in
+     let opath = Filename.concat dir "wmc.o" in
+     let bpath = Filename.concat dir "wmc" in
+     let oc = open_out spath in output_string oc asm; close_out oc;
+     let code = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s.out"
+          opath spath bpath opath bpath bpath) in
+     let out =
+       try let ic = open_in (bpath ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "wide memcmp strlen asm" (code = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" code out)
+   with e -> report "wide memcmp strlen asm" false (Printexc.to_string e));
   expect_run "peephole cond-value interp" src2 0 "ok\n";
   (try
      let m = Compile.load_source ~filename:"<test>" src2 in
