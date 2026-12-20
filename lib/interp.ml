@@ -24080,6 +24080,56 @@ and call_builtin it name args =
       if x = 0.0 then errno_set it 34
       else if x < 0.0 then errno_set it 33;
       VFloat y
+  | "log1p" ->
+      (* log1p (inventory103): eighteenth libm-family
+         name under muse 73487 (22 names, one per
+         segment; the other 4 stay unimplemented here).
+         emit_c already resolved the libc-direct name
+         against libm (libc_externs) but the interpreter
+         rejected it as an unknown extern, and
+         math_present only matched sa_math_* names plus
+         exp/log/sin/floor/log2/hypot/sqrt/frexp/acos/
+         asin/atan/atan2/ceil/cos/cosh/expm1/log10
+         (inventory86-102), so a log1p-only program's
+         generated C carried no <math.h> (implicit
+         declaration, measured under
+         -Werror=implicit-function-declaration); emit_c
+         now counts log1p as math-present.
+         sa_math_log1p is a different (mirror) name and
+         is unchanged.  Semantics measured on the host
+         glibc with a C probe before implementing (errno
+         preset 42, math_errhandling=3, ERANGE=34,
+         EDOM=33, -fno-builtin so the libm entry itself
+         is measured): log1p(+-0)=+-0 sign preserved,
+         log1p(1)=0.69314718055994529,
+         log1p(2)=1.0986122886681096,
+         log1p(0.5)=0.40546510810816438,
+         log1p(-0.5)=-0.69314718055994529,
+         log1p(10)=2.3978952727983707,
+         log1p(1e308)=709.19620864216608,
+         log1p(1e-10)=9.9999999995000007e-11,
+         log1p(-1e-10)=-1.00000000005e-10, subnormal
+         inputs pass through exactly (minimum subnormal
+         and its negation), log1p(+inf)=+inf, all errno
+         untouched; log1p(-1)=-inf with errno ERANGE 34
+         (pole); log1p(-2), log1p(-1.0000000001),
+         log1p(-inf) are nan with errno EDOM 33;
+         log1p(+-nan)=nan with sign preserved on the C
+         end, errno untouched.  OCaml Float.log1p
+         bit-matched glibc log1p on every probed point
+         (same host libm); the OCaml nan constant itself
+         differs in payload from C NAN, so NaN payloads
+         are not pinned.  The arm therefore forwards to
+         Float.log1p and models errno exactly where
+         glibc sets it: x = -1 sets ERANGE, x < -1
+         (including -inf, excluding nan) sets EDOM.
+         fenv flags (FE_DIVBYZERO/FE_INVALID/FE_INEXACT)
+         are not modelled, registered. *)
+      let x = to_float (need 0) in
+      let y = Float.log1p x in
+      if x = -1.0 then errno_set it 34
+      else if x < -1.0 then errno_set it 33;
+      VFloat y
   | "sa_math_log" -> VFloat (log (to_float (need 0)))
   | "sa_math_log10" -> VFloat (log10 (to_float (need 0)))
   | "sa_math_log2" ->
