@@ -3816,8 +3816,7 @@ drop if exists temp.x no-op 与实测一致）；
 解析、quoted schema 限定回 1）；PRAGMA
 对象参数为字符串字面量时不做搜索序
 路由（SQLite 字符串形亦搜索）；REINDEX/
-ANALYZE 仍不在子集（SQLite 可用且未
-限定名有搜索语义）；DDL 名称状态多在
+ANALYZE 见单元118；DDL 名称状态多在
 step/exec 判断、SQLite 多在 prepare
 报错（沿既有偏离）；prepare 后 detach
 再 attach 同名 schema 的极端重解析
@@ -3831,6 +3830,80 @@ ON 限定坏形、view/trigger/FK 同 schema
 IF NOT EXISTS、PRAGMA 参数搜索、事务/
 savepoint、query_only、prepare/detach/
 step、文件持久化与只读附加。
+
+单元118 REINDEX/ANALYZE 子集（sqlite3 3.45.1
+实测）：语法 REINDEX [collation | [schema.]
+表/索引/视图]、ANALYZE [schema | [schema.]
+表/索引/视图]，裸形覆盖 main 与全部附加
+（ANALYZE 另含 temp 空操作）；名可 plain
+或引号（' " ` [，至多 15 字节，空引号名
+回 1），尾随 junk、逗号、?、数字、括号、
+三段式均回 1。未限定 ANALYZE 先认 schema
+名（main/temp/附加，胜过同名表/索引），再
+跨 schema 按 main→附加序找索引名，再同序
+找表/视图/catalog；未限定 REINDEX 按
+schema 序找表/视图/索引/catalog（main 表
+胜附加索引），再认 collation 名
+binary/nocase/rtrim（大小写不敏感），未知
+回 1；限定形未知 schema、temp 对象、
+限定 collation 均回 1，触发器名不参与
+解析。ANALYZE 在每个目标 schema 建真实表
+sqlite_stat1(tbl,idx,stat)（占四表槽之一，
+仅创建时该 schema 的 schema_version +1，
+REINDEX 永不 bump；空库/无索引表也建空表，
+空表索引与无索引表无 stat 行）；stat 串为
+"nRow a1 … ak"，ai 为 ceil(nRow / 前 i 列
+distinct 数)，distinct 按索引有效 collation
+计、NULL 为一值、int/real 数值相等、text/
+blob 异类。范围删除：裸/schema 形删全部
+行，表形删 tbl 精确（大小写敏感）匹配行，
+索引形只删该 (tbl,idx) 行，新行按索引
+注册序追加；DROP TABLE/INDEX 删其 stat
+行，ALTER RENAME 不更新（同 SQLite）。
+sqlite_stat1/stat4 名保留：CREATE TABLE/
+VIEW/INDEX/TRIGGER/CTAS 与 RENAME TO 用
+之回 1（IF NOT EXISTS 不豁免），CREATE
+INDEX/TRIGGER ON sqlite_stat1 与 ALTER
+四形对 stat 名回 1；INSERT/UPDATE/DELETE/
+DROP TABLE sqlite_stat1 允许，视图/FK 可
+引用它。只读/query_only（解析回 1 先于
+回 8）：ANALYZE 恒写目标 schema（temp 形
+query_only 回 8、只读 main 上成功空操作；
+裸形有只读附加时回 8 且 main 也不建表，
+全部目标先判后改）；REINDEX 只写含待重建
+索引的 schema（无索引表/视图/catalog/空库
+成功，collation 形只看用该 collation 的
+索引，约束唯一集按 autoindex 计、单列
+rowid 别名主键除外）。事务/savepoint 内可
+跑、回滚撤销 stat1 创建与 schema_version，
+事务内写过的附加 schema DETACH 回 1
+locked（无写 REINDEX 后可 detach）。
+prepare 解析名回 1、step 重解析（detach/
+删对象后回 1），query_json 回 1 不执行，
+触发器体内回 1。偏离明记：无 temp 对象
+（temp 限定回 1、ANALYZE temp 空操作）；
+stat 行序为索引注册序（SQLite 为 schema
+hash 序）；约束 autoindex 无 stat 行且其名
+不解析（REINDEX 写判定仍计入）；四表已满
+时建 stat1 回 1、stat1 超 32 行回 13
+（FULL）；既有 sqlite_stat1 列非 tbl/idx/
+stat 或其名被视图/索引占时 ANALYZE 回 1；
+REINDEX 不检出陈旧文件句柄；保留字作裸名
+本引擎按 ident 解析（有同名表时与 SQLite
+语法错异）；名超 15 字节解析回 1（与
+SQLite no such 同码）；sqlite_ 前缀仍非全
+保留（仅新增 stat1/stat4）；EXPLAIN 不在
+子集（explain analyze 回 1，SQLite 可用）。
+新增 maint118 双侧同语料 384 项检查覆盖
+裸/限定/未限定搜索序与 schema 名优先、
+collation 形、stat 内容（多列/collate/
+NULL/类型混合/空表）、stat1 创建与
+schema_version、范围删除与 stale 行、
+drop 清理、rename 不更新、守卫、query_only
+与只读附加、事务/savepoint 回滚、detach
+locked、prepare/step/detach 后 step、
+query_json、触发器体、四表界与 32 行界、
+唯一集写判定、文件附加落盘重开。
 
 ## 已知偏差（与 sci 的语义近似点）
 

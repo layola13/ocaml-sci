@@ -1575,6 +1575,19 @@ type sqlite_parsed =
      route to it whole (see sq_route) *)
   | Sq_attach of sqlite_value * string
   | Sq_detach of string
+  (* unit 118 REINDEX / ANALYZE: kind 0 reindex /
+     1 analyze, optional schema qualifier, optional
+     object / schema / collation name (None = the
+     bare form).  Names are plain or quoted
+     identifiers of at most 15 bytes.  Execution is
+     connection-level (sq_maint_execute): the name
+     resolves across main and the attached schemas
+     by SQLite's search rules, ANALYZE maintains a
+     real sqlite_stat1 table in each target schema,
+     REINDEX rebuilds nothing (the index registry
+     is the index) and only judges writability of
+     the schemas holding indexes to rebuild *)
+  | Sq_maint of int * string option * string option
 
 (* unit 93 view registry entry: name as written,
    optional column-name list, the inner SELECT
@@ -1731,6 +1744,17 @@ let sq_upper s = String.uppercase_ascii s
 let sq_catalog_name s =
   match sq_upper s with
   | "SQLITE_MASTER" | "SQLITE_SCHEMA" -> true
+  | _ -> false
+
+(* unit 118: the ANALYZE statistics table names,
+   reserved for CREATE TABLE / VIEW / INDEX /
+   TRIGGER / CTAS and RENAME TO as in SQLite
+   (sqlite_stat1 is created by ANALYZE itself;
+   sqlite_stat4 never exists here, this build has
+   no STAT4, as the measured python3 sqlite3) *)
+let sq_stat_name s =
+  match sq_upper s with
+  | "SQLITE_STAT1" | "SQLITE_STAT4" -> true
   | _ -> false
 
 (* unit 97 persistence (interp side): a file-backed db
@@ -5096,6 +5120,74 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         let name = schema_name () in
         if accept_kw "KEY" then ignore (filename ());
         Sq_attach (file, name)
+      end
+    end else if kw = "REINDEX" || kw = "ANALYZE" then begin
+      (* unit 118 REINDEX / ANALYZE subset (python3
+         sqlite3 3.45.1 measured): REINDEX
+         [collation | [schema.]table-or-index-or-view],
+         ANALYZE [schema | [schema.]table-or-index-
+         or-view]; a name is a plain identifier or a
+         quoted name ('t', "t", `t`, [t], the empty
+         quoted name included, as SQLite) of at most
+         15 bytes (the engine name bound; a longer
+         name errors 1 here where SQLite reports no
+         such object -- same code).  A ? parameter,
+         a number, a parenthesized name and a comma
+         list error here, as SQLite.  Name state
+         (unknown object / schema, a trigger name)
+         resolves at prepare and again at step, as
+         SQLite (EXPLAIN measured) *)
+      let quoted () =
+        skip ();
+        if !pos >= n then None
+        else
+          let c = sql.[!pos] in
+          if c = '\'' || c = '"' || c = '`'
+             || c = '['
+          then begin
+            let close = if c = '[' then ']' else c in
+            incr pos;
+            let buf = Buffer.create 16 in
+            let rec go () =
+              if !pos >= n then err ();
+              if sql.[!pos] = close then begin
+                if c = '\''
+                   && !pos + 1 < n
+                   && sql.[!pos + 1] = '\''
+                then begin
+                  Buffer.add_char buf '\'';
+                  pos := !pos + 2; go ()
+                end else incr pos
+              end else begin
+                Buffer.add_char buf sql.[!pos];
+                incr pos; go ()
+              end
+            in
+            go ();
+            Some (Buffer.contents buf)
+          end else None
+      in
+      let maint_name () =
+        let w =
+          match quoted () with
+          | Some w -> w
+          | None -> ident ()
+        in
+        if String.length w > 15 then err ();
+        w
+      in
+      skip ();
+      if !pos >= n || sql.[!pos] = ';' then
+        Sq_maint ((if kw = "ANALYZE" then 1 else 0),
+                  None, None)
+      else begin
+        let first = maint_name () in
+        if accept_char '.' then
+          Sq_maint ((if kw = "ANALYZE" then 1 else 0),
+                    Some first, Some (maint_name ()))
+        else
+          Sq_maint ((if kw = "ANALYZE" then 1 else 0),
+                    None, Some first)
       end
     end else if kw = "PRAGMA" then begin
       (* unit 100 PRAGMA subset: [main.]busy_timeout /
@@ -8749,7 +8841,7 @@ let rec sq_parsed_scalars = function
   | Sq_create_view _ | Sq_drop_view _
   | Sq_create_trigger _ | Sq_drop_trigger _
   | Sq_pragma _ | Sq_vacuum _
-  | Sq_attach _ | Sq_detach _ ->
+  | Sq_attach _ | Sq_detach _ | Sq_maint _ ->
       ([], [])
   | Sq_insert (_, _, _, _, upsert, returning, _) ->
       (List.map (fun sc -> (sc, None))
@@ -9731,6 +9823,10 @@ let rec sq_validate_raw db = function
   (* unit 113: name state is step/exec state, as
      SQLite prepare of ATTACH / DETACH succeeds *)
   | Sq_attach _ | Sq_detach _ -> ()
+  (* unit 118: REINDEX / ANALYZE name resolution
+     runs at prepare (sq_validate_prepare, against
+     the connection db) and again at execution *)
+  | Sq_maint _ -> ()
   | Sq_create_index (_, if_not_exists, iname, tname, cols) ->
       (* unit 73 prepare reference validation: the ON
          table must exist; columns must exist unless
@@ -11340,13 +11436,446 @@ let sq_detach_execute db name =
           db.sq_attached;
       None
 
+(* unit 118 REINDEX / ANALYZE execution on the
+   connection (main) db, python3 sqlite3 3.45.1
+   measured.  Resolution: a qualified schema.name
+   names an index, table, view or the catalog in
+   that schema (a trigger name or an unknown
+   object / schema errors 1, temp.name included:
+   this engine has no temp objects).  Unqualified
+   ANALYZE first takes a schema name (main, temp,
+   or an attached name -- temp is a no-op success
+   except under query_only, which errors 8, as
+   SQLite; a read-only main does not block it),
+   then an index name searched main, then
+   attached in attach order (an index in an
+   attached schema beats a table or view of the
+   name in main), then a table / view / catalog
+   name in the same schema order.  Unqualified
+   REINDEX searches table / view / index /
+   catalog schema by schema (main first), then a
+   collation name (BINARY / NOCASE / RTRIM).
+   The bare forms cover main and every attached
+   schema.  ANALYZE maintains a real
+   sqlite_stat1(tbl,idx,stat) table in each
+   target schema -- created on first use, which
+   alone bumps that schema's schema_version --
+   deleting the scope's rows (the whole table
+   for a schema / bare scope, tbl = the table
+   for a table / view / catalog scope, tbl and
+   idx for an index scope; the tbl / idx match
+   is case-sensitive, as SQLite) and appending
+   one row per registered index in scope whose
+   table is non-empty, in index-registry order
+   (SQLite's row order is its schema hash order
+   and differs -- documented deviation):
+   stat is "nRow a1 .. ak" with ai the ceiling
+   of nRow over the distinct count of the first
+   i index columns under their effective
+   collations (NULL / NaN is one distinct value,
+   int and real compare numerically, text and
+   blob are distinct classes).  PRIMARY KEY /
+   UNIQUE constraint sets (SQLite's autoindexes)
+   get no stat row and their names do not
+   resolve: the registry does not hold them, as
+   with the catalog (documented deviation).
+   ANALYZE always writes its target schemas:
+   query_only or a read-only target errors 8
+   after resolution errors 1, judged for every
+   target before any schema changes (a bare
+   ANALYZE with a read-only attached schema
+   creates no sqlite_stat1 anywhere, as
+   measured).  REINDEX rebuilds nothing -- the
+   registry is the index, uniqueness is enforced
+   on every write -- and writes only the schemas
+   holding indexes it would rebuild (a table's
+   registered indexes and constraint sets, an
+   index, the indexes using a collation, every
+   schema for the bare form; a view, the
+   catalog and an index-less table write
+   nothing): query_only or a read-only such
+   schema errors 8, otherwise it succeeds and
+   changes nothing, schema_version included.
+   A write inside the open transaction marks
+   its schema dirty for the DETACH lock check,
+   as SQLite; outside a transaction each changed
+   ANALYZE target saves (the files are not
+   jointly atomic, as with COMMIT fan-out).
+   Honest bounds, error 1 unless noted: creating
+   sqlite_stat1 in a schema already holding
+   four tables, a sqlite_stat1 view / index name
+   or a legacy sqlite_stat1 table whose columns
+   are not tbl/idx/stat, and a scope whose
+   resulting sqlite_stat1 would pass 32 rows
+   (SQLITE_FULL 13).  DROP TABLE / DROP INDEX
+   remove the object's stat rows (tbl / idx
+   match case-sensitive, as SQLite); ALTER
+   RENAME does not update them, as SQLite *)
+type sq_maint_scope =
+  | Sq_maint_all
+  | Sq_maint_tbl of string
+  | Sq_maint_idx of string * string
+
+type sq_maint_plan =
+  | Sq_maint_temp
+  | Sq_maint_analyze of (sqlite_db * sq_maint_scope) list
+  | Sq_maint_reindex of sqlite_db list
+
+let sq_maint_schemas db =
+  db :: List.map snd db.sq_attached
+
+let sq_maint_schema_of db name =
+  match sq_upper name with
+  | "MAIN" -> Some db
+  | "TEMP" -> None
+  | _ ->
+      (match sq_attach_find db name with
+       | Some (_, attached) -> Some attached
+       | None -> raise (Sq_error 1))
+
+(* a table's constraint sets that stand for an
+   autoindex: every set except a single-column
+   rowid-alias PRIMARY KEY *)
+let sq_maint_uniq_sets t =
+  List.filter
+    (fun pairs_ ->
+       match pairs_, t.sq_rowid with
+       | [ (i, _) ], Some r -> i <> r
+       | _ -> true)
+    t.sq_uniq
+
+let sq_maint_table_writes db t =
+  List.exists
+    (fun ix ->
+       sq_upper ix.sq_ix_table = sq_upper t.sq_name)
+    db.sq_indexes
+  || sq_maint_uniq_sets t <> []
+
+let sq_maint_db_writes db =
+  db.sq_indexes <> []
+  || List.exists
+       (fun t -> sq_maint_uniq_sets t <> [])
+       db.sq_tables
+
+let sq_maint_coll_writes db coll =
+  List.exists
+    (fun ix ->
+       match sq_table_of db ix.sq_ix_table with
+       | Some t ->
+           List.exists
+             (fun (_, c) -> c = coll)
+             (sq_index_pairs t ix)
+       | None -> false)
+    db.sq_indexes
+  || List.exists
+       (fun t ->
+          List.exists
+            (List.exists (fun (_, c) -> c = coll))
+            (sq_maint_uniq_sets t))
+       db.sq_tables
+
+(* one schema's object for ANALYZE: an index
+   scope, a table / view / catalog scope, or
+   None (a trigger name lands here too) *)
+let sq_maint_object_analyze db name =
+  match sq_index_of db name with
+  | Some ix ->
+      Some (Sq_maint_idx (ix.sq_ix_table, ix.sq_ix_name))
+  | None ->
+      (match sq_table_of db name with
+       | Some t -> Some (Sq_maint_tbl t.sq_name)
+       | None ->
+           (match sq_view_of db name with
+            | Some v -> Some (Sq_maint_tbl v.sq_v_name)
+            | None ->
+                if sq_catalog_name name
+                then Some (Sq_maint_tbl "sqlite_schema")
+                else None))
+
+(* one schema's object for REINDEX: Some write
+   flag, or None *)
+let sq_maint_object_reindex db name =
+  match sq_table_of db name with
+  | Some t -> Some (sq_maint_table_writes db t)
+  | None ->
+      (match sq_view_of db name with
+       | Some _ -> Some false
+       | None ->
+           (match sq_index_of db name with
+            | Some _ -> Some true
+            | None ->
+                if sq_catalog_name name
+                then Some false else None))
+
+let sq_maint_resolve db kind schema name =
+  let schemas = sq_maint_schemas db in
+  match kind, schema, name with
+  | 1, None, None ->
+      Sq_maint_analyze
+        (List.map (fun d -> (d, Sq_maint_all)) schemas)
+  | 0, None, None ->
+      Sq_maint_reindex
+        (List.filter sq_maint_db_writes schemas)
+  | 1, Some sch, Some obj ->
+      (match sq_maint_schema_of db sch with
+       | None -> raise (Sq_error 1)
+       | Some target ->
+           (match sq_maint_object_analyze target obj with
+            | Some scope ->
+                Sq_maint_analyze [ (target, scope) ]
+            | None -> raise (Sq_error 1)))
+  | 0, Some sch, Some obj ->
+      (match sq_maint_schema_of db sch with
+       | None -> raise (Sq_error 1)
+       | Some target ->
+           (match sq_maint_object_reindex target obj with
+            | Some true -> Sq_maint_reindex [ target ]
+            | Some false -> Sq_maint_reindex []
+            | None -> raise (Sq_error 1)))
+  | 1, None, Some obj ->
+      if sq_upper obj = "TEMP" then Sq_maint_temp
+      else if sq_upper obj = "MAIN"
+              || sq_attach_find db obj <> None
+      then
+        (match sq_maint_schema_of db obj with
+         | Some target ->
+             Sq_maint_analyze [ (target, Sq_maint_all) ]
+         | None -> raise (Sq_error 1))
+      else begin
+        let rec find_index = function
+          | [] -> None
+          | d :: rest ->
+              (match sq_index_of d obj with
+               | Some ix ->
+                   Some
+                     (d,
+                      Sq_maint_idx
+                        (ix.sq_ix_table, ix.sq_ix_name))
+               | None -> find_index rest)
+        in
+        match find_index schemas with
+        | Some target -> Sq_maint_analyze [ target ]
+        | None ->
+            let rec find_object = function
+              | [] -> raise (Sq_error 1)
+              | d :: rest ->
+                  (match sq_table_of d obj with
+                   | Some t ->
+                       Sq_maint_analyze
+                         [ (d, Sq_maint_tbl t.sq_name) ]
+                   | None ->
+                       (match sq_view_of d obj with
+                        | Some v ->
+                            Sq_maint_analyze
+                              [ (d,
+                                 Sq_maint_tbl v.sq_v_name) ]
+                        | None ->
+                            if sq_catalog_name obj
+                            then
+                              Sq_maint_analyze
+                                [ (d,
+                                   Sq_maint_tbl
+                                     "sqlite_schema") ]
+                            else find_object rest))
+            in
+            find_object schemas
+      end
+  | 0, None, Some obj ->
+      let rec find_object = function
+        | [] -> None
+        | d :: rest ->
+            (match sq_maint_object_reindex d obj with
+             | Some writes -> Some (d, writes)
+             | None -> find_object rest)
+      in
+      (match find_object schemas with
+       | Some (d, true) -> Sq_maint_reindex [ d ]
+       | Some (_, false) -> Sq_maint_reindex []
+       | None ->
+           let coll =
+             match sq_upper obj with
+             | "BINARY" -> Some 0
+             | "NOCASE" -> Some 1
+             | "RTRIM" -> Some 2
+             | _ -> None
+           in
+           (match coll with
+            | Some c ->
+                Sq_maint_reindex
+                  (List.filter
+                     (fun d -> sq_maint_coll_writes d c)
+                     schemas)
+            | None -> raise (Sq_error 1)))
+  | _ -> raise (Sq_error 1)
+
+let sq_maint_validate db kind schema name =
+  ignore (sq_maint_resolve db kind schema name)
+
+let sq_maint_stat_row db ix =
+  match sq_table_of db ix.sq_ix_table with
+  | None -> None
+  | Some t ->
+      let n = List.length t.sq_rows in
+      if n = 0 then None
+      else begin
+        let pairs_ = sq_index_pairs t ix in
+        let cell_eq (i, coll) a b =
+          let x = List.nth a i and y = List.nth b i in
+          if sq_cell_is_null x && sq_cell_is_null y
+          then true
+          else sq_cmp_coll coll x y = Some 0
+        in
+        let distinct k =
+          let prefix =
+            List.filteri (fun j _ -> j < k) pairs_
+          in
+          let rec count seen = function
+            | [] -> seen
+            | row :: rest ->
+                let rec upto i = function
+                  | [] -> count (seen + 1) rest
+                  | prior :: priors ->
+                      if List.for_all
+                           (fun p -> cell_eq p row prior)
+                           prefix
+                      then count seen rest
+                      else upto (i + 1) priors
+                in
+                upto 0
+                  (List.filteri
+                     (fun j _ ->
+                        j < n - List.length rest - 1)
+                     t.sq_rows)
+          in
+          count 0 t.sq_rows
+        in
+        let avgs =
+          List.mapi
+            (fun j _ ->
+               let d = distinct (j + 1) in
+               (n + d - 1) / d)
+            pairs_
+        in
+        let stat =
+          String.concat " "
+            (List.map string_of_int (n :: avgs))
+        in
+        Some
+          [ Sq_text t.sq_name; Sq_text ix.sq_ix_name;
+            Sq_text stat ]
+      end
+
+let sq_maint_scope_indexes db = function
+  | Sq_maint_all -> db.sq_indexes
+  | Sq_maint_tbl tbl ->
+      List.filter
+        (fun ix -> ix.sq_ix_table = tbl)
+        db.sq_indexes
+  | Sq_maint_idx (tbl, idx) ->
+      List.filter
+        (fun ix ->
+           ix.sq_ix_table = tbl && ix.sq_ix_name = idx)
+        db.sq_indexes
+
+let sq_maint_row_kept scope row =
+  let text_at i =
+    match List.nth_opt row i with
+    | Some (Sq_text s) -> Some s
+    | _ -> None
+  in
+  match scope with
+  | Sq_maint_all -> false
+  | Sq_maint_tbl tbl -> text_at 0 <> Some tbl
+  | Sq_maint_idx (tbl, idx) ->
+      not (text_at 0 = Some tbl && text_at 1 = Some idx)
+
+let sq_maint_execute db kind schema name =
+  match sq_maint_resolve db kind schema name with
+  | Sq_maint_temp ->
+      if db.sq_query_only then raise (Sq_error 8);
+      None
+  | Sq_maint_reindex write_dbs ->
+      if write_dbs <> []
+         && (db.sq_query_only
+             || List.exists
+                  (fun d -> d.sq_readonly) write_dbs)
+      then raise (Sq_error 8);
+      if db.sq_txn <> None then
+        List.iter
+          (fun d -> d.sq_txn_dirty <- true) write_dbs;
+      None
+  | Sq_maint_analyze targets ->
+      if db.sq_query_only
+         || List.exists
+              (fun (d, _) -> d.sq_readonly) targets
+      then raise (Sq_error 8);
+      (* judge every target before changing any *)
+      let plans =
+        List.map
+          (fun (d, scope) ->
+             let stat_table = sq_table_of d "sqlite_stat1" in
+             (match stat_table with
+              | Some t ->
+                  if List.map sq_upper t.sq_cols
+                     <> [ "TBL"; "IDX"; "STAT" ]
+                  then raise (Sq_error 1)
+              | None ->
+                  if sq_view_of d "sqlite_stat1" <> None
+                     || sq_index_of d "sqlite_stat1" <> None
+                  then raise (Sq_error 1);
+                  if List.length d.sq_tables >= 4
+                  then raise (Sq_error 1));
+             let kept =
+               match stat_table with
+               | Some t ->
+                   List.filter
+                     (sq_maint_row_kept scope) t.sq_rows
+               | None -> []
+             in
+             let fresh =
+               List.filter_map
+                 (sq_maint_stat_row d)
+                 (sq_maint_scope_indexes d scope)
+             in
+             if List.length kept + List.length fresh > 32
+             then raise (Sq_error 13);
+             (d, stat_table, kept @ fresh))
+          targets
+      in
+      List.iter
+        (fun (d, stat_table, rows) ->
+           (match stat_table with
+            | Some t -> t.sq_rows <- rows
+            | None ->
+                d.sq_tables <-
+                  d.sq_tables
+                  @ [ { sq_name = "sqlite_stat1";
+                        sq_cols = [ "tbl"; "idx"; "stat" ];
+                        sq_rows = rows;
+                        sq_notnull =
+                          [ false; false; false ];
+                        sq_coll = [ 0; 0; 0 ];
+                        sq_uniq = []; sq_rowid = None;
+                        sq_defaults =
+                          [ None; None; None ];
+                        sq_checks = []; sq_pk = None;
+                        sq_fks = [];
+                        sq_gen = [ None; None; None ] } ];
+                sq_schema_bump d);
+           if db.sq_txn <> None then
+             d.sq_txn_dirty <- true
+           else sq_persist_save d)
+        plans;
+      None
+
 let sq_execute_raw db binds = function
   | Sq_create (if_not_exists, tname, cols, notnull,
                int_type, sets, pk_count, defaults, checks,
                fk_stages, gens, colls) ->
       (* unit 103: the catalog names are reserved,
          IF NOT EXISTS does not exempt, as SQLite *)
-      if sq_catalog_name tname then raise (Sq_error 1);
+      if sq_catalog_name tname || sq_stat_name tname
+      then raise (Sq_error 1);
       (match sq_table_of db tname with
        | Some _ ->
            if not if_not_exists then raise (Sq_error 1)
@@ -11498,16 +12027,30 @@ let sq_execute_raw db binds = function
   | Sq_drop (if_exists, tname) ->
       (* unit 93: DROP TABLE on a view errors, even
          under IF EXISTS, as SQLite; unit 103: the
-         catalog may not be dropped either *)
+         catalog may not be dropped either;
+         unit 118: sqlite_stat1 itself drops, and
+         dropping any other table removes its
+         stat rows *)
       if sq_view_of db tname <> None
          || sq_catalog_name tname then
         raise (Sq_error 1);
       (match sq_table_of db tname with
-       | Some _ ->
+       | Some dropped ->
            db.sq_tables <-
              List.filter
                (fun t -> sq_upper t.sq_name <> sq_upper tname)
                db.sq_tables;
+           (match sq_table_of db "sqlite_stat1" with
+            | Some stat_t ->
+                stat_t.sq_rows <-
+                  List.filter
+                    (fun row ->
+                       match List.nth_opt row 0 with
+                       | Some (Sq_text tbl) ->
+                           tbl <> dropped.sq_name
+                       | _ -> true)
+                    stat_t.sq_rows
+            | None -> ());
            (* unit 73: DROP TABLE drops its indexes too *)
            db.sq_indexes <-
              List.filter
@@ -11532,12 +12075,16 @@ let sq_execute_raw db binds = function
          then columns, the 8-index bound, and existing
          duplicates for UNIQUE (nothing registers on
          error). *)
-      if sq_catalog_name iname then raise (Sq_error 1);
+      if sq_catalog_name iname || sq_stat_name iname
+      then raise (Sq_error 1);
       let t =
         match sq_table_of db tname with
         | Some t -> t
         | None -> raise (Sq_error 1)
       in
+      (* unit 118: sqlite_stat1 may not be indexed *)
+      if sq_upper tname = "SQLITE_STAT1"
+      then raise (Sq_error 1);
       (* unit 93: an index may not take a view name,
          even under IF NOT EXISTS (the ON-view case
          already errored above, as SQLite) *)
@@ -11579,11 +12126,23 @@ let sq_execute_raw db binds = function
       None
   | Sq_drop_index (if_exists, iname) ->
       (match sq_index_of db iname with
-       | Some _ ->
+       | Some dropped ->
            db.sq_indexes <-
              List.filter
                (fun ix -> sq_upper ix.sq_ix_name <> sq_upper iname)
                db.sq_indexes;
+           (* unit 118: its stat rows go too *)
+           (match sq_table_of db "sqlite_stat1" with
+            | Some stat_t ->
+                stat_t.sq_rows <-
+                  List.filter
+                    (fun row ->
+                       match List.nth_opt row 1 with
+                       | Some (Sq_text idx) ->
+                           idx <> dropped.sq_ix_name
+                       | _ -> true)
+                    stat_t.sq_rows
+            | None -> ());
            sq_schema_bump db
        | None -> if not if_exists then raise (Sq_error 1));
       None
@@ -11602,7 +12161,8 @@ let sq_execute_raw db binds = function
          (documented deviation from SQLite, which
          defers the arity check to query time);
          the 32-row bound is query-time only. *)
-      if sq_catalog_name vname then raise (Sq_error 1);
+      if sq_catalog_name vname || sq_stat_name vname
+      then raise (Sq_error 1);
       if sq_table_of db vname <> None
          || sq_view_of db vname <> None
       then begin
@@ -11654,10 +12214,14 @@ let sq_execute_raw db binds = function
          unit 103: the catalog names are reserved
          here too, and ON the catalog finds no
          real table *)
-      if sq_catalog_name trname then raise (Sq_error 1);
+      if sq_catalog_name trname || sq_stat_name trname
+      then raise (Sq_error 1);
       (match sq_table_of db tname with
        | None -> raise (Sq_error 1)
        | Some t ->
+           (* unit 118: no trigger on sqlite_stat1 *)
+           if sq_upper tname = "SQLITE_STAT1"
+           then raise (Sq_error 1);
            if List.exists
                 (fun tr ->
                    sq_upper tr.sq_tr_name = sq_upper trname)
@@ -11694,6 +12258,8 @@ let sq_execute_raw db binds = function
       None
   | Sq_alter_add (tname, col, notnull, default, checks,
                   pk_uq, fk_stages, gen, coll) ->
+      (* unit 118: sqlite_stat1 may not be altered *)
+      if sq_stat_name tname then raise (Sq_error 1);
       (* unit 89: validate everything against the
          would-be table before installing it, so any
          error leaves the table unchanged *)
@@ -11818,6 +12384,8 @@ let sq_execute_raw db binds = function
       sq_schema_bump db;
       None
   | Sq_alter_rename_table (tname, new_name) ->
+      if sq_stat_name tname || sq_stat_name new_name
+      then raise (Sq_error 1);
       (* unit 90: the new name may not collide with
          any table (itself included, as SQLite) or
          any index; indexes and CHECK qualifiers
@@ -11888,6 +12456,7 @@ let sq_execute_raw db binds = function
       sq_schema_bump db;
       None
   | Sq_alter_rename_col (tname, old, new_name) ->
+      if sq_stat_name tname then raise (Sq_error 1);
       (* unit 90: renaming to its own name (or a case
          variant) is allowed, colliding with another
          column is not; uniqueness sets, defaults,
@@ -12004,6 +12573,7 @@ let sq_execute_raw db binds = function
       sq_schema_bump db;
       None
   | Sq_alter_drop_col (tname, col) ->
+      if sq_stat_name tname then raise (Sq_error 1);
       (* unit 90: at least one column must remain; a
          column in a PRIMARY KEY / UNIQUE set (the
          rowid alias included), referenced by a CHECK
@@ -12555,6 +13125,11 @@ let sq_execute_raw db binds = function
   | Sq_attach (file, name) ->
       sq_attach_execute db binds file name
   | Sq_detach name -> sq_detach_execute db name
+  (* unit 118: REINDEX / ANALYZE run at the
+     connection level; an internal run (a trigger
+     body, whose shape check already refused it)
+     errors *)
+  | Sq_maint _ -> raise (Sq_error 1)
   | Sq_select _ | Sq_union _ | Sq_ctas _ ->
       raise (Sq_error 1)
 
@@ -13514,8 +14089,12 @@ let sq_validate_prepare db stmt =
    | _ -> ());
   (match stmt with
    | Sq_ctas (_, tname, _, _)
-     when sq_catalog_name tname ->
+     when sq_catalog_name tname || sq_stat_name tname ->
        raise (Sq_error 1)
+   (* unit 118: name resolution at prepare, as
+      SQLite; db here is the connection db *)
+   | Sq_maint (kind, schema, name) ->
+       sq_maint_validate db kind schema name
    | _ -> ());
   match stmt with
   | Sq_ctas (_, tname, _, _)
@@ -14222,7 +14801,7 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
 let sq_execute_core_raw db binds stmt =
   match stmt with
   | Sq_ctas (_, tname, _, _)
-    when sq_catalog_name tname ->
+    when sq_catalog_name tname || sq_stat_name tname ->
       raise (Sq_error 1)
   | Sq_ctas (if_not_exists, tname, _, _)
     when sq_table_of db tname <> None
@@ -14239,7 +14818,7 @@ let sq_execute_core_raw db binds stmt =
   | Sq_create_view _ | Sq_drop_view _
   | Sq_create_trigger _ | Sq_drop_trigger _
   | Sq_pragma _ | Sq_vacuum _
-  | Sq_attach _ | Sq_detach _ ->
+  | Sq_attach _ | Sq_detach _ | Sq_maint _ ->
       (* DDL with no read references executes on the
          real db (view registry included; unit 100
          PRAGMA mutates the handle's busy_timeout,
@@ -14944,7 +15523,10 @@ let sq_route db sql =
   match first with
   | Some ("ATTACH" | "DETACH" | "BEGIN" | "COMMIT"
          | "END" | "ROLLBACK" | "SAVEPOINT"
-         | "RELEASE") ->
+         | "RELEASE" | "REINDEX" | "ANALYZE") ->
+      (* unit 118: REINDEX / ANALYZE resolve across
+         schemas at the connection level, unrouted
+         and unblanked, as ATTACH *)
       (Sq_route_main, sql)
   | _ ->
       let target = ref None in
@@ -16050,6 +16632,8 @@ let sq_execute_conn db binds schema stmt =
            result
        | Sq_attach _ | Sq_detach _ ->
            sq_execute_top db binds stmt
+       | Sq_maint (kind, schema_name, name) ->
+           sq_maint_execute db kind schema_name name
        | _ ->
            sq_execute_top (sq_route_db db schema stmt)
              binds stmt)
