@@ -3380,3 +3380,22 @@ examples186 705,535B 哈希不变。
 普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。
 详见 RESULT-WASM-UNIT184.md。
+
+## unit185 自选热点
+
+定价：963 collect_file 12.6、
+collect_macros 11.8；si assign_call
+5.2；si_build whole 10.4、analyses
+8.8、peephole 4.6、verify 16.7。
+落地：flattener hygiene/normalize/
+sidecar 闭包顶层化（hr_*/np_*
+walks，963_check -2.3%）；emit
+params/vtable/indirect 走查顶层化
+（pw_*/cb_*/it_* walks）+ List.init
+切片复用 ro_insts_slice，累计漂移
+披露，结构性消除。探针 573 例
+逐字同。examples186 705,535B
+哈希不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。
+契约项仍等裁决。
+详见 RESULT-WASM-UNIT185.md。
