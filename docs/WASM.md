@@ -3264,3 +3264,22 @@ examples186 705,535B 哈希不变。
 普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT178.md。
+
+## unit179 自选热点
+
+定价：963 collect_file 22.4、
+collect_macros 20.4；si assign_call
+10.5；si_build whole 21.6、analyses
+18.9、owning 10.7、site_count 6.2。
+落地：collect_texts ct_* 顶层走查 +
+intern_add_regs 递归 + leaf 形扫描
+顶层化（lso_*/lsl_scan）+
+inline_candidates sites 走查顶层化
+（si_build -5.5%/963_build -11.5%
+方向一致，漂移披露）；expand_inline_calls
+闭包顶层化（ei_*，累计 si_build
+-3.6% 方向一致）。探针 453 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT179.md。
