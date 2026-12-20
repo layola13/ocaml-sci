@@ -4887,7 +4887,7 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
    pairs rest
  | "CONFIG"::"RESETSTAT"::_, [_;_] -> Resp.Simple "OK"
  | "CONFIG"::"REWRITE"::_, [_;_] -> Resp.Simple "OK"
- | "CONFIG"::"HELP"::_, [_;_] -> Resp.Array (Some [Resp.Bulk (Some "CONFIG <subcommand>")])
+ | "CONFIG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["CONFIG <subcommand> [<arg> ...]. Subcommands are:";"GET <pattern>\n    Return the value of configuration parameters matching the pattern.";"HELP\n    Return this help.";"RESETSTAT\n    Reset the statistics reported by the INFO command.";"REWRITE\n    Rewrite the configuration file with the current configuration.";"SET <parameter> <value> [<parameter> <value> ...]\n    Set configuration parameters to the given values."]))
  | "CONFIG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "LASTSAVE"::_, [_] -> Resp.Int (Int64.of_float (Unix.gettimeofday()))
  | "LASTSAVE"::_, _ -> Resp.Error "ERR wrong number of arguments for 'lastsave' command"
