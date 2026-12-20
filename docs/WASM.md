@@ -3339,3 +3339,25 @@ check 漂移披露）。探针 515 例
 不变。普查 1942/1942，test_wasm
 76/76，缺口 0。契约项仍等裁决。
 详见 RESULT-WASM-UNIT182.md。
+
+## unit183 自选热点
+
+定价：963 collect_file 12.1、
+collect_macros 10.6；si assign_call
+5.2；si_build whole 9.3、analyses
+8.9、peephole 4.4、layout 2.2。
+落地：inline_candidates/
+compute_reachable/build_layout 残余
+闭包顶层化（ic_candidates_walk、
+cr_roots/vtable、bl_* layout walks，
+func_index 三段填免 append，漂移
+披露）；emit_wasm 模块装配闭包
+顶层化（em_indirect/types/imports/
+func_section/exports/element/code/
+data segs/merge/split walks，累计
+漂移披露，结构性消除）。探针 537 例
+逐字同，SA_WASM_AUDIT 逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。
+详见 RESULT-WASM-UNIT183.md。
