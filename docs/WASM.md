@@ -3491,3 +3491,31 @@ examples186 705,535B 哈希
 test_wasm 76/76，缺口 0。
 契约项仍等裁决。
 详见 RESULT-WASM-UNIT189.md。
+
+## unit190 自选热点
+
+定价：963 collect_file 11.0、
+collect_macros 10.6、
+check_forbidden 6.5；si
+classify 21.9（assign_call
+4.9）；si_build verify 14.1、
+analyses 9.4、peephole 4.4。
+落地：flattener 残余闭包
+顶层化（env_nonempty、
+parse_ty_opt×5、[REP] rep_*
+走查去 identity map、宏
+内建 mb_* 五闭包顶层化，
+漂移披露）；syntax
+wh_params/mi_sigs/mi_consts/
+fr_next 走查、layout
+lay/pf/rt/rj 走查、emit
+bl_const_rank_cmp +
+ei_esc_special_one 顶层化
+（累计漂移披露，方向不
+一致）。探针 683 例逐字同，
+layout 命令对拍 8 例逐字同。
+examples186 705,535B 哈希
+不变。普查 1942/1942，
+test_wasm 76/76，缺口 0。
+契约项仍等裁决。
+详见 RESULT-WASM-UNIT190.md。
