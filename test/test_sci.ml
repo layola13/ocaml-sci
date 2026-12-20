@@ -32043,6 +32043,172 @@ L_E:
        && out
           = "fails=0 e1=42 einf=42 enan=42 esub=42\n"
      with _ -> false);
+  (* gettimeofday (inventory108): first name in the
+     muse 74375 order of the 68 remaining
+     interp-unimplemented libc-direct names (ococ
+     call frequency 478, highest of the 68; ordered
+     table in the segment RESULT).  emit_c already
+     resolved the libc-direct name against libc but
+     the interpreter rejected it as an unknown
+     extern, and no preamble header declared it
+     (implicit, measured); emit_c now self-declares
+     it beside select.  Wall-clock values cannot pin
+     literally, so the pin is relational, measured
+     on host glibc 2.39 (errno preset 42,
+     -fno-builtin): return 0, tv_sec in a sane window
+     and within 2s of time(0), tv_usec in
+     0..999999, interior tv pointer with guard bytes
+     untouched, tz written 0,0 (i32 each) with guard
+     untouched, NULL tv/tz accepted, NULL tv with tz
+     still zeroes tz, successive calls
+     non-decreasing within 60s, errno untouched
+     throughout.  A wild tv/tz segfaults in glibc
+     (rc 139) and follows the loud trap here; not
+     pinned. *)
+  let gettimeofday_src = {|@extern gettimeofday(tv: ptr, tz: ptr) -> i32
+@extern time(t: ptr) -> i64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e=%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    buf = stack_alloc 32
+    store buf+0, 111 as i64
+    store buf+8, -7 as i64
+    store buf+16, -7 as i64
+    store buf+24, 222 as i64
+    tz = stack_alloc 16
+    store tz+0, -7 as i32
+    store tz+4, -9 as i32
+    store tz+8, 333 as i64
+    inner = ptr_add buf, 8
+    store ep+0, 42 as i32
+    r1 = call @gettimeofday(inner, tz)
+    e1 = load ep+0 as i32
+    sec = load buf+8 as i64
+    usec = load buf+16 as i64
+    tz0 = load tz+0 as i32
+    tz1 = load tz+4 as i32
+    pre = load buf+0 as i64
+    post = load buf+24 as i64
+    tzg = load tz+8 as i64
+    ok = eq r1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = sgt sec, 1735689600
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = slt sec, 4102444800
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = sge usec, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = sle usec, 999999
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq tz0, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq tz1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq pre, 111
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq post, 222
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq tzg, 333
+    bad = sub 1, ok
+    fails = add fails, bad
+    now = call @time(0)
+    dsec = sub sec, now
+    ok = sge dsec, -2
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = sle dsec, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @gettimeofday(0, 0)
+    e2 = load ep+0 as i32
+    ok = eq r2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store tz+0, -7 as i32
+    store tz+4, -9 as i32
+    store ep+0, 42 as i32
+    r3 = call @gettimeofday(0, tz)
+    e3 = load ep+0 as i32
+    tz0 = load tz+0 as i32
+    tz1 = load tz+4 as i32
+    ok = eq r3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq tz0, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq tz1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    buf2 = stack_alloc 16
+    r4 = call @gettimeofday(buf2, 0)
+    sec2 = load buf2+0 as i64
+    usec2 = load buf2+8 as i64
+    ok = eq r4, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ds = sub sec2, sec
+    dsm = mul ds, 1000000
+    du = sub usec2, usec
+    diff = add dsm, du
+    ok = sge diff, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = sle diff, 60000000
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3)
+    !q
+    !diff
+    !du
+    !dsm
+    !ds
+    !usec2
+    !sec2
+    !r4
+    !buf2
+    !r3
+    !r2
+    !dsec
+    !now
+    !tzg
+    !post
+    !pre
+    !tz1
+    !tz0
+    !usec
+    !sec
+    !e3
+    !e2
+    !e1
+    !r1
+    !inner
+    !tz
+    !buf
+    !bad
+    !ok
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "gettimeofday" (prelude ^ gettimeofday_src) 0
+    "fails=0 e=42,42,42\n";
+  expect_run "interp gettimeofday" gettimeofday_src 0
+    "fails=0 e=42,42,42\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

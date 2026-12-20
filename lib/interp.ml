@@ -21637,6 +21637,68 @@ and call_builtin it name args =
              raise
                (Runtime_error "time expects a pointer or null"));
       VInt now
+  | "gettimeofday" ->
+      (* gettimeofday (inventory108): first name in the
+         muse 74375 order of the 68 remaining
+         interp-unimplemented libc-direct names (ococ
+         call frequency first: Unix.gettimeofday in
+         ococ .ml/.mli plus bare C calls in .c/.h =
+         478, the highest of the 68; full ordered table
+         in the segment RESULT).  emit_c already
+         resolved the libc-direct name against libc
+         (libc_externs) but the interpreter rejected it
+         as an unknown extern, and no preamble header
+         declared it (implicit declaration, measured
+         under -Werror=implicit-function-declaration);
+         emit_c now self-declares it beside select.
+         Semantics measured on the host glibc 2.39 with
+         a C probe before implementing (errno preset
+         42, -fno-builtin): success returns 0 with
+         errno untouched; a non-null tv receives
+         tv_sec (i64) and tv_usec (i64, 0..999999),
+         interior pointers included, neighbouring bytes
+         untouched; NULL tv is accepted and writes
+         nothing; a non-null tz receives
+         tz_minuteswest=0 and tz_dsttime=0 (i32 each,
+         the obsolete glibc shape, also under
+         TZ=America/New_York), with or without a tv;
+         successive calls are non-decreasing.  A wild
+         tv or tz segfaults in glibc (rc 139, measured
+         both); here they follow the time loud trap:
+         a non-null non-pointer is a Runtime_error, a
+         wild block or negative offset traps in
+         mem_store (Panic 105/101), tv written before
+         tz as in glibc.  The clock read is the real
+         wall clock (Unix.gettimeofday, as time). *)
+      let now = Unix.gettimeofday () in
+      let sec = floor now in
+      let usec =
+        int_of_float (Float.round ((now -. sec) *. 1000000.0))
+      in
+      let (sec, usec) =
+        if usec >= 1000000 then (sec +. 1.0, usec - 1000000)
+        else (sec, usec)
+      in
+      (match decode_ptr it (need 0) with
+       | Some _ ->
+           mem_store it (need 0) I64 (VInt (Int64.of_float sec));
+           mem_store it (ptr_add (need 0) 8) I64
+             (VInt (Int64.of_int usec))
+       | None ->
+           if not (is_null (need 0)) then
+             raise
+               (Runtime_error
+                  "gettimeofday expects a pointer or null"));
+      (match decode_ptr it (need 1) with
+       | Some _ ->
+           mem_store it (need 1) I32 (VInt 0L);
+           mem_store it (ptr_add (need 1) 4) I32 (VInt 0L)
+       | None ->
+           if not (is_null (need 1)) then
+             raise
+               (Runtime_error
+                  "gettimeofday expects a pointer or null"));
+      VInt 0L
   | "getcwd" ->
       (* getcwd (inventory70): next libc-direct name in muse's
          call-surface order after time; emit_c is true glibc

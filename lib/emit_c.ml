@@ -2999,7 +2999,7 @@ let emit_c (m : module_) : string =
          || s.fname = "dup" || s.fname = "rmdir"
          || s.fname = "socket" || s.fname = "link"
          || s.fname = "select" || s.fname = "accept"
-         || s.fname = "setsid")
+         || s.fname = "setsid" || s.fname = "gettimeofday")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3061,6 +3061,25 @@ let emit_c (m : module_) : string =
     end;
     if List.exists (fun s -> s.fname = "setsid") externs then
       emit "extern int setsid(void);";
+    if List.exists (fun s -> s.fname = "gettimeofday") externs then begin
+      (* gettimeofday (inventory108): POSIX name with no
+         ISO C declaration; without this a
+         gettimeofday-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         prototype needs struct timeval, so it carries
+         a guarded <sys/time.h> include (the select
+         shape); the tui chunk's identical local
+         declaration beside the header's restrict form
+         is compatible.  Windows has no gettimeofday,
+         registered. *)
+      emit "#if defined(__has_include)";
+      emit "# if __has_include(<sys/time.h>)";
+      emit "#  include <sys/time.h>";
+      emit "# endif";
+      emit "#endif";
+      emit "extern int gettimeofday(struct timeval *, void *);"
+    end;
     emit "#endif"
   end;
   let math_present =
