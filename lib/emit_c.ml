@@ -3005,7 +3005,8 @@ let emit_c (m : module_) : string =
          || s.fname = "stat" || s.fname = "dup2"
          || s.fname = "getpid" || s.fname = "chmod"
          || s.fname = "unlink" || s.fname = "fork"
-         || s.fname = "isatty" || s.fname = "bind")
+         || s.fname = "isatty" || s.fname = "bind"
+         || s.fname = "getsockname")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3111,6 +3112,27 @@ let emit_c (m : module_) : string =
       emit
         "extern int bind(int, const struct sockaddr *, \
          unsigned int);"
+    end;
+    if List.exists (fun s -> s.fname = "getsockname") externs
+    then begin
+      (* getsockname (inventory121): POSIX name with no
+         ISO C declaration; without this a
+         getsockname-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         prototype needs struct sockaddr, so it
+         carries a guarded <sys/socket.h> include
+         (the bind shape); the net helper chunk's
+         header beside it is compatible.  Windows has
+         getsockname in winsock only, registered. *)
+      emit "#if defined(__has_include)";
+      emit "# if __has_include(<sys/socket.h>)";
+      emit "#  include <sys/socket.h>";
+      emit "# endif";
+      emit "#endif";
+      emit
+        "extern int getsockname(int, struct sockaddr *, \
+         unsigned int *);"
     end;
     if List.exists (fun s -> s.fname = "pipe") externs then
       (* pipe (inventory110): POSIX name with no ISO C

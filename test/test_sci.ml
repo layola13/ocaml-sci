@@ -34520,6 +34520,300 @@ L_E:
     "fails=0 e=42,22,9,88,14,22,22,42,98\n";
   expect_run "interp bind" bind_src 0
     "fails=0 e=42,22,9,88,14,22,22,42,98\n";
+  (* getsockname (inventory121): rank 14 in the muse
+     74375 order (ococ freq 26, after bind); emit_c was
+     true libc getsockname but the interpreter rejected
+     it as an unknown extern, and the C end compiled
+     implicit without an sa_net_* name (measured with
+     -Werror=implicit-function-declaration on a minimal
+     probe; emit_c now self-declares getsockname beside
+     bind with a guarded <sys/socket.h>).  Measured on
+     host glibc 2.39 (errno preset 42, -fno-builtin):
+     success 0, errno untouched, at most *addrlen bytes
+     written and *addrlen then set to the actual length
+     even when truncated (cap 0 writes nothing, bytes
+     past the write untouched); fd validated before the
+     pointers (bad fd EBADF 9, regular file ENOTSOCK
+     88, even with NULL pointers); NULL addrlen EFAULT
+     14; sign-bit length EINVAL 22 untouched; NULL
+     address cap 0 succeeds with *addrlen set, cap > 0
+     EFAULT 14 with *addrlen still set; unix unbound
+     addrlen 2, abstract raw name with leading NUL,
+     pathname trailing NUL, inet 16, inet6 28.  The
+     pin binds inet 127.0.0.1 port 0 and reads it back
+     (family, nonzero port, address, zero tail, byte
+     past the write untouched), truncates at cap 4 and
+     cap 0, probes NULL address at cap 0 and cap 128,
+     NULL addrlen, negative length, bad fd and
+     /dev/null, then a unix abstract name read back
+     byte for byte and an unbound unix socket, errno
+     preset before each call and read back after, all
+     fds closed. *)
+  let getsockname_src = {|@extern getsockname(fd: i32, addr: ptr, len: ptr) -> i32
+@extern bind(fd: i32, addr: ptr, len: i32) -> i32
+@extern socket(domain: i32, type: i32, protocol: i32) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern close(fd: i32) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const NULLP = utf8:"/dev/null"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    sa = alloc 128
+    buf = alloc 128
+    lp = alloc 8
+    memset sa, 0, 128
+    store sa+0, 2 as i32
+    store sa+4, 16777343 as i32
+    s = call @socket(2, 1, 0)
+    r = call @bind(s, sa, 16)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    memset buf, 85, 128
+    store lp+0, 128 as i32
+    store ep+0, 42 as i32
+    r = call @getsockname(s, buf, lp)
+    e1 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e1, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load lp+0 as i32
+    ok = eq v, 16
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as i16
+    ok = eq v, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+2 as i16
+    ok = ne v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+4 as i32
+    ok = eq v, 16777343
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+8 as i64
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+16 as i8
+    ok = eq v, 85
+    bad = sub 1, ok
+    fails = add fails, bad
+    memset buf, 85, 128
+    store lp+0, 4 as i32
+    store ep+0, 42 as i32
+    r = call @getsockname(s, buf, lp)
+    e2 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load lp+0 as i32
+    ok = eq v, 16
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as i16
+    ok = eq v, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+4 as i8
+    ok = eq v, 85
+    bad = sub 1, ok
+    fails = add fails, bad
+    memset buf, 85, 128
+    store lp+0, 0 as i32
+    store ep+0, 42 as i32
+    r = call @getsockname(s, buf, lp)
+    e3 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load lp+0 as i32
+    ok = eq v, 16
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as i8
+    ok = eq v, 85
+    bad = sub 1, ok
+    fails = add fails, bad
+    store lp+0, 0 as i32
+    store ep+0, 42 as i32
+    r = call @getsockname(s, 0, lp)
+    e4 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load lp+0 as i32
+    ok = eq v, 16
+    bad = sub 1, ok
+    fails = add fails, bad
+    store lp+0, 128 as i32
+    store ep+0, 42 as i32
+    r = call @getsockname(s, 0, lp)
+    e5 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e5, 14
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load lp+0 as i32
+    ok = eq v, 16
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @getsockname(s, buf, 0)
+    e6 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e6, 14
+    bad = sub 1, ok
+    fails = add fails, bad
+    store lp+0, -1 as i32
+    store ep+0, 42 as i32
+    r = call @getsockname(s, buf, lp)
+    e7 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e7, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load lp+0 as i32
+    ok = eq v, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(s)
+    !c
+    !s
+    store ep+0, 42 as i32
+    r = call @getsockname(9999, 0, 0)
+    e8 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e8, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    fd = call @open(&NULLP, 0)
+    store lp+0, 128 as i32
+    store ep+0, 42 as i32
+    r = call @getsockname(fd, buf, lp)
+    e9 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e9, 88
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load lp+0 as i32
+    ok = eq v, 128
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    !fd
+    memset sa, 0, 128
+    store sa+0, 1 as i32
+    store sa+3, 3561900286738852194 as i64
+    store sa+11, 12338 as i16
+    u = call @socket(1, 1, 0)
+    r = call @bind(u, sa, 13)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    memset buf, 85, 128
+    store lp+0, 128 as i32
+    store ep+0, 42 as i32
+    r = call @getsockname(u, buf, lp)
+    e10 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load lp+0 as i32
+    ok = eq v, 13
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as i16
+    ok = eq v, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+2 as i8
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+3 as i64
+    ok = eq v, 3561900286738852194
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+11 as i16
+    ok = eq v, 12338
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(u)
+    !c
+    !u
+    u2 = call @socket(1, 1, 0)
+    memset buf, 85, 128
+    store lp+0, 128 as i32
+    store ep+0, 42 as i32
+    r = call @getsockname(u2, buf, lp)
+    e11 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load lp+0 as i32
+    ok = eq v, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as i16
+    ok = eq v, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+2 as i8
+    ok = eq v, 85
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(u2)
+    !c
+    !u2
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11)
+    !q
+    !e11
+    !e10
+    !e9
+    !e8
+    !e7
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !r
+    !v
+    !bad
+    !ok
+    !lp
+    !buf
+    !sa
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "getsockname" (prelude ^ getsockname_src) 0
+    "fails=0 e=42,42,42,42,14,14,22,9,88,42,42\n";
+  expect_run "interp getsockname" getsockname_src 0
+    "fails=0 e=42,42,42,42,14,14,22,9,88,42,42\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
