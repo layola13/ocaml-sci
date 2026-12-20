@@ -4969,7 +4969,12 @@ let exec_main args = global_argv_mem := argv_mem_of args; (match args with _::k:
      Resp.Simple (Printf.sprintf
        "Value at:0x0 refcount:%Ld encoding:%s serializedlength:%d lru:0 lru_seconds_idle:%d"
        (object_refcount k) (object_encoding k) (object_payload_len k) idle)
- | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"HELP\n    Return this help.";"OBJECT <key>\n    Return object information."]))
+ | "DEBUG"::"SLEEP"::_, [_;_;secs] ->
+   (match float_of_string_opt secs with
+    | Some d when d >= 0. && d = d && d <> infinity ->
+      Unix.sleepf d; Resp.Simple "OK"
+    | _ -> Resp.Error "ERR value is not a valid float")
+ | "DEBUG"::"HELP"::_, [_;_] -> Resp.Array (Some (List.map (fun s->Resp.Bulk (Some s)) ["DEBUG <subcommand> [<arg> ...]. Subcommands are:";"HELP\n    Return this help.";"OBJECT <key>\n    Return object information.";"SLEEP <seconds>\n    Sleep for the given number of seconds."]))
  | "DEBUG"::_, _ -> Resp.Error "ERR unknown subcommand or wrong number of arguments"
  | "MONITOR"::_, [_] -> Resp.Simple "OK"
  | "MONITOR"::_, _ -> Resp.Error "ERR wrong number of arguments for 'monitor' command"
