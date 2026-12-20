@@ -3492,6 +3492,52 @@ let compute_returns_owning m lay intern_cache =
      callees, so the cached array then equals a fresh scan
      under the final returns_owning) *)
   let owning_cache = Hashtbl.create 64 in
+  (* unit 155: functions that can never prove returns-owning
+     (Void/float return, or a return shape returns_owning_of
+     rejects outright) still re-ran the owning scan on every
+     dirty round.  Their verdict cannot flip, so evaluate at
+     most once (for the site_count owning cache; a later callee
+     proof drops that cache below and site_count recomputes,
+     exactly as before), and not at all when unreachable or
+     release-free, where site_count never consults the cache.
+     Tick comparisons only order eval/proof events, so fewer
+     increments keep every comparison's outcome. *)
+  let never_provable = Hashtbl.create 64 in
+  let skip_owning = Hashtbl.create 64 in
+  List.iter
+    (fun s ->
+       let bad_shape =
+         if s.return_ty = Void || is_float s.return_ty then true
+         else begin
+           let (start, stop) = func_range m s in
+           let bad = ref false in
+           for i = start to stop - 1 do
+             match m.insts.(i).body with
+             | Return (Some (Reg _)) | Return (Some (Imm 0L))
+             | Return (Some (Imm_u 0L)) | Return None -> ()
+             | Return (Some _) | Early_return -> bad := true
+             | _ -> ()
+           done;
+           !bad
+         end
+       in
+       if bad_shape then begin
+         Hashtbl.add never_provable s.fname ();
+         if not (Hashtbl.mem lay.reachable s.fname) then
+           Hashtbl.add skip_owning s.fname ()
+         else begin
+           let (start, stop) = func_range m s in
+           let has_release = ref false in
+           for i = start to stop - 1 do
+             match m.insts.(i).body with
+             | Release _ -> has_release := true
+             | _ -> ()
+           done;
+           if not !has_release then
+             Hashtbl.add skip_owning s.fname ()
+         end
+       end)
+    lay.defined;
   let changed = ref true in
   let rounds = ref 0 in
   while !changed && !rounds < 16 do
@@ -3499,13 +3545,16 @@ let compute_returns_owning m lay intern_cache =
     changed := false;
     List.iter
       (fun s ->
-         if not (Hashtbl.mem returns_owning s.fname) then begin
+         if not (Hashtbl.mem returns_owning s.fname)
+            && not (Hashtbl.mem skip_owning s.fname) then begin
            let last =
              match Hashtbl.find_opt last_eval_tick s.fname with
              | Some t -> t | None -> -1
            in
            let dirty =
-             last < 0
+             if last >= 0 && Hashtbl.mem never_provable s.fname
+             then false
+             else last < 0
              || List.exists
                   (fun f ->
                      match Hashtbl.find_opt proven_tick f with
