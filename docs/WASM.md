@@ -3166,3 +3166,20 @@ examples186 705,535B 哈希不变。
 普查 1942/1942，test_wasm 76/76，
 缺口 0。契约项仍等裁决。详见
 RESULT-WASM-UNIT173.md。
+
+## unit174 自选热点
+
+定价：963 collect_file 12.5、
+collect_macros 11.4、check_forbidden
+6.4；si classify 25.3（assign_call
+13.0 profile 膨胀、process 10.3
+referee）；si_build whole 10.7、
+analyses 7.7。落地：op 路径 rest
+span 化（ca_scan 直扫 rhs arg span，
+免 rest+arg_text 双拷贝）；load/take
+rest span 化（btext 唯一拷贝）。
+累计漂移披露。探针 352 例逐字同。
+examples186 705,535B 哈希不变。
+普查 1942/1942，test_wasm 76/76，
+缺口 0。契约项仍等裁决。详见
+RESULT-WASM-UNIT174.md。
