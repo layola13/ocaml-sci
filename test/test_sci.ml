@@ -40899,6 +40899,176 @@ L_E:
              \    !r\n    !buf\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* fchown (inventory152): rank 45 in the muse 74375
+     order (ococ freq 0, after closedir); glibc
+     semantics measured as root with errno preset 42:
+     success errno untouched and uid/gid exact, -1
+     keeps that side, kernel clears setuid, read-only
+     fd succeeds, closed/negative/9999/O_PATH fd
+     EBADF (9).  Errno preset before each call. *)
+  let fchown_src = {|@extern fchown(fd: i32, uid: u32, gid: u32) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern close(fd: i32) -> i32
+@extern chmod(path: ptr, mode: u32) -> i32
+@extern remove(&path: ptr) -> i32
+@extern sa_fs_metadata(p: ptr, plen: u64) -> i64
+@extern sa_fs_metadata_uid(h: u64) -> i64
+@extern sa_fs_metadata_gid(h: u64) -> i64
+@extern sa_fs_metadata_mode(h: u64) -> i64
+@extern sa_fs_metadata_free(h: u64) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PF = utf8:"/tmp/ocaml_sci_fchown152_f"
+@const F = utf8:"fails=%ld clean=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    c0 = call @remove(&PF)
+    !c0
+    fd = call @open(&PF, 578, 420)
+    store ep+0, 42 as i32
+    r1 = call @fchown(fd, 1000, 1001)
+    e1 = load ep+0 as i32
+    ok = eq r1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&PF, 26)
+    u = call @sa_fs_metadata_uid(h)
+    g = call @sa_fs_metadata_gid(h)
+    fr = call @sa_fs_metadata_free(h)
+    ok = eq u, 1000
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq g, 1001
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @fchown(fd, -1, -1)
+    e2 = load ep+0 as i32
+    ok = eq r2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&PF, 26)
+    u = call @sa_fs_metadata_uid(h)
+    fr = call @sa_fs_metadata_free(h)
+    ok = eq u, 1000
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r3 = call @fchown(fd, 0, -1)
+    e3 = load ep+0 as i32
+    ok = eq r3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&PF, 26)
+    u = call @sa_fs_metadata_uid(h)
+    g = call @sa_fs_metadata_gid(h)
+    fr = call @sa_fs_metadata_free(h)
+    ok = eq u, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq g, 1001
+    bad = sub 1, ok
+    fails = add fails, bad
+    cm = call @chmod(&PF, 2541)
+    store ep+0, 42 as i32
+    r4 = call @fchown(fd, 1000, 1001)
+    e4 = load ep+0 as i32
+    ok = eq r4, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&PF, 26)
+    perm = call @sa_fs_metadata_mode(h)
+    fr = call @sa_fs_metadata_free(h)
+    m = and perm, 2048
+    ok = eq m, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    fd = call @open(&PF, 0)
+    store ep+0, 42 as i32
+    r5 = call @fchown(fd, 1234, 1235)
+    e5 = load ep+0 as i32
+    ok = eq r5, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&PF, 26)
+    u = call @sa_fs_metadata_uid(h)
+    fr = call @sa_fs_metadata_free(h)
+    ok = eq u, 1234
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    store ep+0, 42 as i32
+    r6 = call @fchown(fd, 0, 0)
+    e6 = load ep+0 as i32
+    ok = eq r6, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r7 = call @fchown(-1, 0, 0)
+    e7 = load ep+0 as i32
+    ok = eq r7, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r8 = call @fchown(9999, 0, 0)
+    e8 = load ep+0 as i32
+    ok = eq r8, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    fd = call @open(&PF, 2097152)
+    store ep+0, 42 as i32
+    r9 = call @fchown(fd, 0, 0)
+    e9 = load ep+0 as i32
+    ok = eq r9, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    clean = call @remove(&PF)
+    q = call @printf(&F, fails, clean, e1, e2, e3, e4, e5, e6, e7, e8, e9)
+    !q
+    !clean
+    !e9
+    !r9
+    !e8
+    !r8
+    !e7
+    !r7
+    !e6
+    !r6
+    !e5
+    !r5
+    !m
+    !perm
+    !fr
+    !g
+    !u
+    !h
+    !e4
+    !r4
+    !cm
+    !e3
+    !r3
+    !e2
+    !r2
+    !bad
+    !ok
+    !e1
+    !r1
+    !fd
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "fchown" (prelude ^ fchown_src) 0
+    "fails=0 clean=0 e=42,42,42,42,42,9,9,9,9\n";
+  expect_run "interp fchown" fchown_src 0
+    "fails=0 clean=0 e=42,42,42,42,42,9,9,9,9\n";
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for

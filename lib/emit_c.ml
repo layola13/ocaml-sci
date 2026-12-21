@@ -3021,7 +3021,7 @@ let emit_c (m : module_) : string =
          || s.fname = "mkfifo" || s.fname = "_getpid"
          || s.fname = "chown" || s.fname = "chroot"
          || s.fname = "clock_gettime"
-         || s.fname = "closedir")
+         || s.fname = "closedir" || s.fname = "fchown")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3287,6 +3287,15 @@ let emit_c (m : module_) : string =
       emit "#endif";
       emit "extern int closedir(DIR *);"
     end;
+    if List.exists (fun s -> s.fname = "fchown") externs then
+      (* fchown (inventory152): POSIX name with no ISO C
+         declaration; without this an fchown-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The fs
+         helper chunk's own identical declaration beside
+         it is compatible.  Windows has no fchown,
+         registered. *)
+      emit "extern int fchown(int, unsigned int, unsigned int);";
     if List.exists (fun s -> s.fname = "execvpe") externs
     then
       (* execvpe (inventory136): POSIX/GNU name with no

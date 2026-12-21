@@ -25988,6 +25988,68 @@ and call_builtin it name args =
           (Runtime_error
              "closedir: no DIR source in the interpreter \
               yet (opendir unimplemented)")
+  | "fchown" ->
+      (* fchown (inventory152): rank 45 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 0, after closedir); emit_c is true
+         libc fchown but the interpreter rejected it
+         as an unknown extern, and no preamble header
+         declared it (implicit, measured; the fs
+         helper chunk's own declaration only arrives
+         with an sa_fs_* name); emit_c now
+         self-declares it beside closedir.  One
+         Unix.fchown on the i32-truncated fd, the
+         fsync fd shape with chown's uid/gid i32
+         truncation (unsigned int; the OCaml stub
+         cast restores the bits, so -1 and 4294967295
+         are the same keep-unchanged value) -- the fs
+         family carries no host-authority/policy gate
+         in the interpreter, so none is added here,
+         and sa_fs_fchown already calls Unix.fchown
+         the same way.  Semantics measured on the
+         host glibc 2.39 as root (errno preset 42,
+         -fno-builtin): success returns 0, errno
+         untouched, and sets owner and group exactly;
+         -1 on either side keeps that side; a
+         read-only fd and a directory fd succeed; an
+         fd opened through a symlink changes the
+         target, never the link itself; the kernel
+         clears the setuid and setgid bits (04755
+         and 02755 both read back 0755); a bad,
+         negative, closed or O_PATH fd fails
+         -1/EBADF (9); EPERM/EINVAL/EROFS likewise --
+         all the syscall's own errno via
+         unix_errno_code, and one Unix.fchown is the
+         same syscall, so kernel bit-clearing mirrors
+         by construction.  The registered
+         symlink-target/fchown residual concerns the
+         core sa_fs_lchown name landing on Unix.chown
+         (link followed, not the link itself); this
+         libc direct name is fd-based and has no
+         symlink-target question, so that residual
+         is untouched.  Windows has no fchown,
+         registered. *)
+      let fdnum =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 0)))
+      in
+      let fd : Unix.file_descr = Obj.magic fdnum in
+      let uid =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 1)))
+      in
+      let gid =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 2)))
+      in
+      (match
+         (try Unix.fchown fd uid gid; Ok ()
+          with
+          | Unix.Unix_error (e, _, _) ->
+              Error (unix_errno_code e)
+          | _ -> Error 5)
+       with
+       | Ok () -> VInt 0L
+       | Error code ->
+           errno_set it code;
+           VInt (-1L))
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,
