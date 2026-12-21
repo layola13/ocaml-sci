@@ -705,6 +705,41 @@ type my_result = {
    bound units 87/88/104 already record.
    Aggregate-argument EXISTS / IN stays error 1
    (SQLite allows it; documented bound).
+   Unit 148 closes the remaining VALUES items
+   (python3 sqlite3 3.45.1 measured): a VALUES
+   item may be any unit-75..79/83/145 expression
+   -- a pure arithmetic / function / CASE / CAST /
+   COLLATE / concat expression with no subquery,
+   a scalar subquery (the unit-83/141 shape: one
+   expression item, one inner table, optional
+   inner WHERE, at most one aggregate call in the
+   item), or any combination with EXISTS / IN
+   nodes -- with no column reference or aggregate
+   call outside a subquery.  Timing is unit
+   147's: every VALUES expression evaluates once,
+   in written order, against the statement-start
+   inner contents before any candidate is
+   processed (a multi-row self-reference and a
+   BEFORE trigger modifying the inner table never
+   feed later rows), ? binding in written order
+   (VALUES before UPSERT / RETURNING), no outer
+   row (a correlated or unknown inner reference
+   errors at prepare, even in an untaken CASE
+   branch, as SQLite), view / catalog / attach
+   inner tables through the existing expansion,
+   trigger-body VALUES the same with NEW / OLD
+   substituted.  Honest bounds (error 1, SQLite
+   allows): a comparison / AND / OR / NOT /
+   IS / BETWEEN / value-list IN as a VALUES item
+   (the expression grammar has no such node
+   outside CASE WHEN), a blob literal, a
+   CURRENT_* keyword, an unknown function, a
+   scalar subquery with no FROM, several item
+   columns, DISTINCT / GROUP BY / HAVING /
+   ORDER BY / LIMIT / JOIN / UNION / alias /
+   qualified item / nested subquery inner forms,
+   a standalone or UNION VALUES statement, and
+   aggregate-argument subqueries of every kind.
    Unit 84 adds INSERT OR IGNORE / OR
    REPLACE (and the REPLACE verb, = OR REPLACE; OR
    ABORT is plain INSERT, OR FAIL / OR ROLLBACK are
@@ -1333,9 +1368,10 @@ type sqlite_expr =
 
 (* Sq_default is the VALUES DEFAULT keyword (unit 87),
    only produced in INSERT VALUES rows; unit 147
-   Sq_expr_val is a VALUES expression containing an
-   EXISTS / IN subquery, evaluated to a literal
-   before candidate processing *)
+   Sq_expr_val is a VALUES expression (unit 147
+   EXISTS / IN, unit 148 pure and scalar forms),
+   evaluated to a literal before candidate
+   processing *)
 and sqlite_value =
   | Sq_lit of sqlite_cell | Sq_param of int | Sq_default
   | Sq_expr_val of sqlite_expr
@@ -2618,15 +2654,18 @@ and sq_pred_cols = function
   | Sq_pred_like (a, _, _, _) -> sq_expr_cols a
   | Sq_pred_glob (a, _, _) -> sq_expr_cols a
 
-(* unit 147: a VALUES expression must contain an
-   EXISTS / IN subquery node and no column, scalar
-   subquery or aggregate cell outside it *)
+(* units 147/148: a VALUES expression may contain
+   EXISTS / IN / scalar subquery nodes or none at
+   all (a pure expression); a column reference or
+   aggregate cell outside a subquery is the bound.
+   The first component records a subquery node *)
 let rec sq_expr_values_sub = function
-  | Sq_expr_exists _ -> (true, false)
+  | Sq_expr_exists _ | Sq_expr_scalar _ ->
+      (true, false)
   | Sq_expr_in_sub (e, _, _) ->
       let (_h, b) = sq_expr_values_sub e in (true, b)
-  | Sq_expr_col _ | Sq_expr_scalar _
-  | Sq_expr_aggcell _ -> (false, true)
+  | Sq_expr_col _ | Sq_expr_aggcell _ ->
+      (false, true)
   | Sq_expr_lit _ | Sq_expr_param _ -> (false, false)
   | Sq_expr_neg e | Sq_expr_cast (_, e)
   | Sq_expr_collate (_, e) -> sq_expr_values_sub e
@@ -5272,11 +5311,11 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           let v =
             if accept_kw "DEFAULT" then Sq_default
             else begin
-              (* unit 147: a plain value keeps the
-                 value bounds; anything else must be
-                 an expression containing an EXISTS /
-                 IN subquery (no column / scalar /
-                 aggregate outside it) *)
+              (* units 147/148: a plain value keeps
+                 the value bounds; anything else is
+                 an expression (pure, scalar-subquery
+                 or EXISTS / IN forms; no column /
+                 aggregate outside a subquery) *)
               let save_pos = !pos in
               let save_params = !params in
               let plain =
@@ -5293,10 +5332,10 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                   pos := save_pos;
                   params := save_params;
                   let e = expr () in
-                  let (has_sub, bad) =
+                  let (_has_sub, bad) =
                     sq_expr_values_sub e
                   in
-                  if not has_sub || bad then err ();
+                  if bad then err ();
                   Sq_expr_val e
             end
           in
@@ -8020,8 +8059,8 @@ let sq_col_index t col =
 let sq_resolve binds = function
   | Sq_lit c -> c
   | Sq_expr_val _ ->
-      (* unit 147: VALUES expressions evaluate to
-         literals in sq_c139_candidates; reaching
+      (* units 147/148: VALUES expressions evaluate
+         to literals in sq_c139_candidates; reaching
          resolve means no candidate decomposition
          ran, which no VALUES path does *)
       raise (Sq_error 1)
@@ -10452,9 +10491,9 @@ let rec sq_parsed_scalars = function
   | Sq_vacuum _ -> ([], [])
   | Sq_explain (_, inner, _) -> sq_parsed_scalars inner
   | Sq_insert (_, tname, _, rows, upsert, returning, _) ->
-      (* unit 147: VALUES subqueries have no outer
-         row; inner references name the inner table
-         only *)
+      (* units 147/148: VALUES subqueries have no
+         outer row; inner references name the inner
+         table only *)
       (List.map (fun sc -> (sc, `Normal None))
          (List.concat_map
             (List.concat_map
@@ -10663,7 +10702,12 @@ let sq_validate_scalar db (node, ctx_tag) =
              | (Some _, _) -> raise (Sq_error 1)
              | (None, c) ->
                  if sq_col_index st c = None then
-                   raise (Sq_error 1))
+                   raise (Sq_error 1);
+                 (* unit 148: a bare inner column in an
+                    aggregate template is the unit-141
+                    bound in the normal context too, as
+                    the ASM sub_prepare judges it *)
+                 if aggs <> [] then raise (Sq_error 1))
         | _ ->
             let scope = sq_validate_inner_ref st ctx r in
             if aggs <> [] && scope = `Inner then
@@ -18041,9 +18085,15 @@ let sq_c139_candidates db binds stmt =
   match stmt with
   | Sq_insert (mode, tname, cols, rows, up, ret, dv) ->
       if rows = [] then None
-      else
-        (* unit 147: VALUES expressions evaluate once
-           against the statement-start (expanded)
+      else begin
+        (* units 147/148: validate before evaluating
+           VALUES expressions, as prepare and the ASM
+           sub_prepare do (a qualified scalar item or
+           a correlated reference errors here, not
+           only at prepare) *)
+        sq_validate db' stmt;
+        (* units 147/148: VALUES expressions evaluate
+           once against the statement-start (expanded)
            inner contents, before any candidate, as
            SQLite; the candidates carry literals *)
         let rows =
@@ -18067,6 +18117,7 @@ let sq_c139_candidates db binds stmt =
                 Sq_insert
                   (mode, tname, cols, [ row ], up, ret, dv))
              rows)
+      end
   | Sq_insert_select (mode, tname, cols, src, items,
                       where, up, ret) ->
       if sq_view_of db tname <> None

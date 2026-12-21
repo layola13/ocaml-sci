@@ -11759,7 +11759,12 @@ let emit_builtins m buf =
      aggregate outside it errors); CHECK / GENERATED
      / DEFAULT subqueries stay error 1, as SQLite
      prohibits them (semantics in interp.ml).
-     Unit 71 adds
+     Unit 148: a VALUES item may also be a pure
+     expression or a scalar subquery (node kind 10,
+     kind 0 descriptor on the sub_prepare snapshot)
+     or any combination; only a column / aggregate
+     node outside a subquery errors in the walk
+     (semantics in interp.ml).  Unit 71 adds
      UNION / UNION ALL of two plain SELECT branches
      ([DISTINCT] *|plain items FROM t [WHERE ...] each;
      no JOIN/aggregate/GROUP BY/HAVING/branch ORDER
@@ -16207,9 +16212,9 @@ let emit_builtins m buf =
     "    pop r13";
     "    pop r12";
     "    ret";
-    "# unit 147: rdi root -> eax bitmask (1 = has an";
-    "# EXISTS/IN node, 2 = column/scalar/aggcell";
-    "# outside it), walking the outer tree only (the";
+    "# units 147/148: rdi root -> eax bitmask (1 = has";
+    "# a subquery node, 2 = column/aggcell outside";
+    "# it), walking the outer tree only (the";
     "# inner WHERE nodes are not visited).  Preserves";
     "# rbx, r12-r15.";
     ".Lsq147_values_walk:";
@@ -16224,7 +16229,7 @@ let emit_builtins m buf =
     "    cmp rax, 1";
     "    je .Lsq147_vw_bad";
     "    cmp rax, 10";
-    "    je .Lsq147_vw_bad";
+    "    je .Lsq147_vw_has";
     "    cmp rax, 12";
     "    je .Lsq147_vw_bad";
     "    cmp rax, 13";
@@ -33489,7 +33494,7 @@ let emit_builtins m buf =
     "    mov esi, 4096";
     "    call .Lsq_zero";
     "# unit 146: HAVING/JOIN ON state at scratch+10400000";
-"# unit 147: VALUES expr roots+1 at +10408000";
+"# units 147/148: VALUES expr roots+1 at +10408000";
     "    lea rdi, [rip + sa_sqlite_scratch+10400000]";
     "    mov esi, 16384";
     "    call .Lsq_zero";
@@ -35722,10 +35727,10 @@ let emit_builtins m buf =
     "    call .Lsq_zero";
     "    jmp .Lsq_run_insert_val_done";
     ".Lsq_run_insert_val_value:";
-"# unit 147: a plain value keeps the value bounds;";
-"# anything else reparses as an expression that must";
-"# contain an EXISTS/IN subquery (no column/scalar/";
-"# aggregate outside it); its root+1 is stored at";
+"# units 147/148: a plain value keeps the value";
+"# bounds; anything else reparses as an expression";
+"# (pure / scalar / EXISTS/IN; no column/aggregate";
+"# outside a subquery); its root+1 is stored at";
 "# scratch+10408000 for pre-candidate evaluation";
     "    push rdi";
     "    lea rcx, [rip + sa_sqlite_scratch]";
@@ -35762,8 +35767,6 @@ let emit_builtins m buf =
     "    call .Lsq147_values_walk";
     "    test eax, 2";
     "    jnz .Lsq147_val_bad";
-    "    test eax, 1";
-    "    jz .Lsq147_val_bad";
     "    pop rax";
     "    pop rdi";
     "    lea rcx, [rip + sa_sqlite_scratch]";
@@ -48307,7 +48310,7 @@ let emit_builtins m buf =
     "    lea rax, [rip + sa_sqlite_ro_meta]";
     "    cmp qword ptr [rax], 0";
     "    jne .Lsq_run_err8";
-    "# unit 147: VALUES expressions evaluate once, in";
+    "# units 147/148: VALUES expressions evaluate once,";
 "# written order, into ins_vals on the statement-";
 "# start snapshot, before any candidate (a BEFORE";
 "# body modifying the inner table never feeds a";

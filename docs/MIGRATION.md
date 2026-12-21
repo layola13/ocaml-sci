@@ -5854,6 +5854,81 @@ pg/mysql 真服务器差分未做。
 全量 test_sci 读数见提交说明。
 下一步：pg/mysql 真服务器差分。
 
+## db 单元 148：VALUES 标量子查询/纯表达式项收口
+
+VALUES 项的标量子查询与不含子查询的
+纯表达式由回 1 收口到真语义（interp+ASM
+同语义；口径经 python3 sqlite3 3.45.1
+实测）。VALUES 项三形：既有字面量/参数/
+DEFAULT（界不变）；unit-147 的 EXISTS/IN
+表达式；unit-75..79/83 表达式——算术、
+拼接、标量函数、CASE、CAST、COLLATE
+组合的纯表达式、标量子查询（unit-83/141
+形：单表达式项、单内层表、可选内层
+WHERE、项内至多一个聚合调用）、及三者
+任意组合。子查询外不得有列引用或聚合
+调用。全部 VALUES 表达式在任一候选处理
+前按书写序对语句起始内层内容求值一次
+（多行自引用、BEFORE 触发器改内层表都
+不喂给后续行，同 SQLite 实测），无外层
+行：相关引用、未知内层表/列在 prepare
+期报错（CASE 未取分支内亦然）；? 按
+书写序绑定（VALUES 内在 UPSERT/
+RETURNING 前）；视图/链式视图/目录/
+attach 借入内层表随既有展开/刷新机制，
+aux 目标同法，触发器体 INSERT VALUES
+同法（NEW/OLD 代入纯表达式与内层
+WHERE）。CHECK/GENERATED/DEFAULT 的
+标量子查询维持回 1（SQLite 本身禁止，
+同单元147）。诚实界（回 1，SQLite
+允许）：比较/AND/OR/NOT/IS/BETWEEN/
+值表 IN 作 VALUES 项（表达式语法在
+CASE WHEN 外无此节点）、blob 字面量、
+CURRENT_* 关键字、未知函数、标量子
+查询无 FROM/多列/DISTINCT/GROUP BY/
+HAVING/ORDER BY/LIMIT/JOIN/UNION/别名/
+限定项/嵌套子查询/双聚合/聚合加裸列、
+独立 VALUES 与 UNION VALUES、聚合参数
+位置子查询（EXISTS/IN/标量全形）；未加
+括号 a IN (...)+1、链式 IN、NOT EXISTS
+(...)+1、NOT a IN (...) 维持 unit-145 界。
+既有语料期望随真语义更新：valchk147 的
+values(1+1)/abs/case/标量/EXISTS+标量
+五形（原回 1）现成功插入、其后计数
+随之更新；scalarq 的 insert into e
+values((select amt from u)) 现插入 9；
+trigger 语料坏形 values('x',new.a+1)
+（现为真语义）改列引用坏形 new.a+zz
+保持回 1，真形由 valexpr148 覆盖；
+expr/func/case/concatcast 同形经
+query_json 无 RETURNING 仍回 1 且无
+作用，不变；strfunc 的 replace 形与
+collate105 的 'a' collate nocase 形
+（原回 1）现成功插入、计数随之更新。
+interp 侧 VALUES 求值前补整句校验
+（同 prepare 与 ASM sub_prepare）：限定
+标量项、聚合加裸列在 exec/step 亦回 1，
+不再只在 prepare 回 1。
+新增 valexpr148 双侧同语料 280 项
+检查（纯表达式八形/标量与聚合项/组合/
+列清单/DEFAULT 混排/RETURNING/rowid
+别名/快照自引用与 BEFORE 触发器/触发器
+体/OR IGNORE/REPLACE/UPSERT/CHECK/
+NOT NULL/生成列/FK 自引用/参数
+prepare-bind-step-reset-clear-finalize/
+排序规则/视图/目录/attach 内层与 aux
+目标/行数与节点/深度/长度界/诚实回 1
+界/EXPLAIN/query_json 无 RETURNING/
+事务/保存点）与跨后端相位 10 项
+（write/read/read2 分别 15/17/11 项
+检查，main+aux 文件库、双向写读，
+magics SCDB110U、载荷 94256 不变）。
+剩余偏离：上述诚实界；视图超 32 行
+展开期判定（unit-142 界）；
+pg/mysql 真服务器差分未做。
+全量 test_sci 读数见提交说明。
+下一步：pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
