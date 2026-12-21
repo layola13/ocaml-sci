@@ -3012,7 +3012,7 @@ let emit_c (m : module_) : string =
          || s.fname = "tcsetattr" || s.fname = "access"
          || s.fname = "realpath" || s.fname = "symlink"
          || s.fname = "lseek" || s.fname = "connect"
-         || s.fname = "tcgetattr")
+         || s.fname = "tcgetattr" || s.fname = "socketpair")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3139,6 +3139,18 @@ let emit_c (m : module_) : string =
         "extern int connect(int, const struct sockaddr *, \
          unsigned int);"
     end;
+    if List.exists (fun s -> s.fname = "socketpair") externs
+    then
+      (* socketpair (inventory133): POSIX name with no
+         ISO C declaration; without this a
+         socketpair-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         net helper chunk's own declaration (int [2],
+         adjusted to a pointer) beside it is
+         compatible.  Windows has no socketpair,
+         registered. *)
+      emit "extern int socketpair(int, int, int, int *);";
     if List.exists (fun s -> s.fname = "getsockname") externs
     then begin
       (* getsockname (inventory121): POSIX name with no

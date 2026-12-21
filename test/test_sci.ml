@@ -36998,6 +36998,241 @@ L_E:
     "fails=0 e=42,42,42,25,9,9,9,25,9\n";
   expect_run "interp tcgetattr" tcgetattr_src 0
     "fails=0 e=42,42,42,25,9,9,9,25,9\n";
+  (* socketpair (inventory133): rank 26 in the muse 74375
+     order (ococ freq 7, after tcgetattr); emit_c was true
+     libc socketpair but the interpreter rejected it as
+     an unknown extern, and the C end compiled implicit
+     without an sa_std_net_* name (measured with
+     -Werror=implicit-function-declaration on a minimal
+     probe; emit_c now self-declares socketpair beside
+     connect).  Measured glibc shapes (errno preset 42):
+     AF_UNIX stream/dgram succeed with errno untouched,
+     distinct ends, data both ways, close-one EOF with
+     errno untouched; SOCK_NONBLOCK|SOCK_CLOEXEC ends
+     read empty as -1/EAGAIN 11; validation order is
+     type flags EINVAL 22 (array untouched) before the
+     pointer, NULL EFAULT before the domain, domain
+     range EAFNOSUPPORT 97 before the base type,
+     protocol (unix only 0/1, else EPROTONOSUPPORT 93;
+     inet protocol < 0 EINVAL, > 0 93) before the base
+     type, base type outside stream/dgram/raw/seqpacket
+     ESOCKTNOSUPPORT 94 (inet type 0 included), then
+     inet/inet6 EOPNOTSUPP 95.  On kernel failure glibc
+     leaves would-be fd numbers in sv where the
+     interpreter leaves the array untouched (registered;
+     the pin checks untouched only on the EINVAL shape
+     where both ends agree).  The pin runs the stream
+     round trip, an interior-pointer dgram pair, the
+     flag pair, and thirteen failure shapes, errno
+     preset before each call. *)
+  let socketpair_src = {|@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern read(fd: i32, buf: ptr, count: u64) -> i64
+@extern close(fd: i32) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const MSG = utf8:"hi"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    sv = alloc 8
+    buf = alloc 16
+    store ep+0, 42 as i32
+    r = call @socketpair(1, 1, 0, sv)
+    e1 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    ok = ne a, b
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = call @write(a, &MSG, 2)
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = call @read(b, buf, 16)
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as u8
+    ok = eq v, 104
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+1 as u8
+    ok = eq v, 105
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = call @write(b, &MSG, 2)
+    n = call @read(a, buf, 16)
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(a)
+    !c
+    store ep+0, 42 as i32
+    n = call @read(b, buf, 16)
+    e2 = load ep+0 as i32
+    ok = eq n, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(b)
+    !c
+    buf2 = alloc 16
+    inner = ptr_add buf2, 8
+    store ep+0, 42 as i32
+    r = call @socketpair(1, 2, 0, inner)
+    e3 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    a = load inner+0 as i32
+    b = load inner+4 as i32
+    n = call @write(a, &MSG, 2)
+    n = call @read(b, buf, 16)
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(a)
+    !c
+    c = call @close(b)
+    !c
+    store ep+0, 42 as i32
+    r = call @socketpair(1, 526337, 0, sv)
+    e4 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    store ep+0, 42 as i32
+    n = call @read(a, buf, 16)
+    e5 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(a)
+    !c
+    c = call @close(b)
+    !c
+    store sv+0, -77 as i32
+    store sv+4, -88 as i32
+    store ep+0, 42 as i32
+    r = call @socketpair(9999, 1, 0, sv)
+    e6 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @socketpair(0, 1, 0, sv)
+    e7 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @socketpair(2, 1, 0, sv)
+    e8 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @socketpair(10, 1, 0, sv)
+    e9 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @socketpair(1, 0, 0, sv)
+    e10 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store sv+0, -77 as i32
+    store sv+4, -88 as i32
+    store ep+0, 42 as i32
+    r = call @socketpair(1, 99, 0, sv)
+    e11 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load sv+0 as i32
+    ok = eq v, -77
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load sv+4 as i32
+    ok = eq v, -88
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @socketpair(1, 1, 2, sv)
+    e12 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @socketpair(1, 1, -1, sv)
+    e13 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @socketpair(2, 1, -1, sv)
+    e14 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @socketpair(2, 0, 0, sv)
+    e15 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @socketpair(9999, 0, 0, sv)
+    e16 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16)
+    !q
+    !e16
+    !e15
+    !e14
+    !e13
+    !e12
+    !e11
+    !e10
+    !e9
+    !e8
+    !e7
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !v
+    !n
+    !b
+    !a
+    !r
+    !bad
+    !ok
+    !inner
+    !buf2
+    !buf
+    !sv
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "socketpair" (prelude ^ socketpair_src) 0
+    "fails=0 e=42,42,42,42,11,97,97,95,95,94,22,93,93,22,94,97\n";
+  expect_run "interp socketpair" socketpair_src 0
+    "fails=0 e=42,42,42,42,11,97,97,95,95,94,22,93,93,22,94,97\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

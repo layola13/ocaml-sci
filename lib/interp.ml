@@ -24572,6 +24572,152 @@ and call_builtin it name args =
          | _ ->
              errno_set it 5;
              VInt (-1L))
+  | "socketpair" ->
+      (* socketpair (inventory133): rank 26 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 7, after tcgetattr); emit_c is true
+         libc socketpair but the interpreter rejected it
+         as an unknown extern, and no preamble header
+         declared it (implicit, measured; the net helper
+         chunk's own declaration only arrives with an
+         sa_std_net_* name); emit_c now self-declares it
+         beside connect.  Semantics measured on the host
+         glibc 2.39 (errno preset 42, -fno-builtin):
+         AF_UNIX stream/dgram/seqpacket/raw succeed,
+         return 0 with errno untouched, and write the
+         two ends as i32s (distinct lowest-free kernel
+         fds, interior pointers included); both ends
+         carry FD_CLOEXEC/O_NONBLOCK exactly as the
+         SOCK_CLOEXEC/SOCK_NONBLOCK type flags say
+         (clear by default, set on both ends with the
+         flags; a nonblocking empty read fails -1/EAGAIN
+         11); data crosses both ways and closing one end
+         makes the other read 0/EOF with errno untouched.
+         Validation order, measured: unknown type flag
+         bits (outside base mask 0xf | CLOEXEC |
+         NONBLOCK) or a base type above SOCK_PACKET 10
+         fail -1/EINVAL 22 first, before the sv pointer
+         (NULL with a bad type is EINVAL, the array
+         untouched); NULL sv then fails -1/EFAULT 14
+         before the domain is looked at (NULL with a bad
+         domain is EFAULT); a domain <= 0 or >= AF_MAX 46
+         fails -1/EAFNOSUPPORT 97 before the base type
+         (bad domain with type 0 is 97); protocol is
+         checked before the base type -- AF_UNIX accepts
+         only 0 and 1 (2/-1/255 fail -1/EPROTONOSUPPORT
+         93, type 0 with protocol -1 is 93), AF_INET/
+         AF_INET6 fail protocol < 0 with -1/EINVAL 22
+         and protocol > 0 with 93; a base type outside
+         stream/dgram/raw/seqpacket (0/4/6/7/8/9/10)
+         fails -1/ESOCKTNOSUPPORT 94, including on
+         inet/inet6 (type 0 there is 94, not 95); only
+         then do inet/inet6 fail -1/EOPNOTSUPP 95.
+         Everything else is the syscall's own errno via
+         unix_errno_code (EMFILE/ENFILE at the fd limit,
+         the pipe shape).  Registered divergences, safe
+         side, never a silent wrong value: on kernel
+         failure glibc leaves the would-be fd numbers in
+         sv (measured 3,4, not valid fds, nothing
+         leaked) where here the array stays untouched
+         (the pipe shape; the numbers are
+         allocation-dependent); NULL and wild sv follow
+         the loud trap (non-pointer Runtime_error, wild
+         block Panic 105 in block_bytes, negative or
+         past-cap offset Panic 101) where glibc returns
+         EFAULT for NULL; other real domains 3..45
+         except 10 raise Runtime_error where glibc
+         returns a family-table errno (netlink 94,
+         packet 17/44 EPERM capability-dependent, the
+         rest 97/94 -- no Unix.socket_domain variant
+         exists for any of them, the socket shape).
+         SOCK_NONBLOCK is Unix.set_nonblock on both ends
+         after creation -- the kernel sets it atomically,
+         so a concurrent fork/exec window differs,
+         registered (the socket shape); SOCK_CLOEXEC
+         maps to Unix.socketpair ~cloexec atomically.
+         The ends are raw host fds registered in no
+         table (the pipe shape), usable by
+         read/write/close/dup exactly as in C; leaking
+         an end leaks a host fd.  Windows has no
+         socketpair, registered. *)
+      let i32 v = Int32.to_int (Int64.to_int32 (to_int64 v)) in
+      let domain = i32 (need 0) in
+      let typ = i32 (need 1) in
+      let proto = i32 (need 2) in
+      let base = typ land 0xf in
+      let fail code =
+        errno_set it code;
+        VInt (-1L)
+      in
+      if typ land lnot (0xf lor 524288 lor 2048) <> 0 || base > 10
+      then fail 22
+      else begin
+        let (b, off) =
+          match decode_ptr it (need 3) with
+          | Some p -> p
+          | None ->
+              raise
+                (Runtime_error "socketpair expects a pointer")
+        in
+        ignore (block_bytes it (b, off));
+        if b = 0 || Int64.compare off 0L < 0
+           || Int64.compare
+                (Int64.add off 8L)
+                (Int64.of_int (max_block_bytes ()))
+              > 0
+        then
+          raise
+            (Panic_exn
+               (101,
+                Printf.sprintf
+                   "memory access out of bounds (block %d @ %Ld + 8)"
+                   b off));
+        if domain <= 0 || domain >= 46 then fail 97
+        else if domain = 1 && proto <> 0 && proto <> 1 then
+          fail 93
+        else if (domain = 2 || domain = 10) && proto < 0 then
+          fail 22
+        else if (domain = 2 || domain = 10) && proto > 0 then
+          fail 93
+        else if not (base = 1 || base = 2 || base = 3 || base = 5)
+        then fail 94
+        else if domain = 2 || domain = 10 then fail 95
+        else if domain <> 1 then
+          raise
+            (Runtime_error
+               (Printf.sprintf
+                  "socketpair: unsupported domain %d" domain))
+        else
+          let ty =
+            if base = 1 then Unix.SOCK_STREAM
+            else if base = 2 then Unix.SOCK_DGRAM
+            else if base = 3 then Unix.SOCK_RAW
+            else Unix.SOCK_SEQPACKET
+          in
+          (match
+             (try
+                Ok
+                  (Unix.socketpair
+                     ~cloexec:(typ land 524288 <> 0)
+                     Unix.PF_UNIX ty proto)
+              with
+              | Unix.Unix_error (e, _, _) -> Error e
+              | _ -> Error Unix.EIO)
+           with
+           | Ok (fd1, fd2) ->
+               if typ land 2048 <> 0 then begin
+                 Unix.set_nonblock fd1;
+                 Unix.set_nonblock fd2
+               end;
+               mem_store it (need 3) I32
+                 (VInt (Int64.of_int (Obj.magic fd1 : int)));
+               mem_store it (ptr_add (need 3) 4) I32
+                 (VInt (Int64.of_int (Obj.magic fd2 : int)));
+               VInt 0L
+           | Error e ->
+               errno_set_unix it e;
+               VInt (-1L))
+      end
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,
