@@ -22836,6 +22836,33 @@ and call_builtin it name args =
          child's pid rather than a fixed number.
          Windows has _getpid, registered. *)
       VInt (Int64.of_int (Unix.getpid ()))
+  | "_getpid" ->
+      (* _getpid (inventory146): rank 39 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 0, after _Exit); the Windows CRT
+         spelling of getpid, already in libc_externs
+         for the helper chunks' windows pid sites, but
+         the interpreter rejected it as an unknown
+         extern and no preamble header declared it on
+         non-Windows (implicit, measured).  Host glibc
+         2.39 has no _getpid symbol at all (measured:
+         a direct call fails to link, undefined
+         reference; only getpid is exported), while
+         the Windows CRT declares it in <process.h>,
+         which the preamble already includes under
+         _WIN32.  Semantics are getpid's: the calling
+         process's pid, always positive, the same on
+         repeated calls and equal to getpid's value,
+         errno untouched, never fails; a forked child
+         sees its own new pid.  One Unix.getpid on
+         the host process, identity the caller's own
+         exactly as getpid (inventory115).  emit_c
+         self-declares a static forwarder to getpid
+         on non-Windows beside getpid (a strong-symbol
+         runtime _getpid cannot override it there,
+         registered); on Windows the CRT name is
+         called directly. *)
+      VInt (Int64.of_int (Unix.getpid ()))
   | "chmod" ->
       (* chmod (inventory116): rank 9 in the muse
          74375 order of the remaining names (ococ call

@@ -40140,6 +40140,142 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* _getpid (inventory146): rank 39 in the muse 74375
+     order (ococ freq 0, after _Exit); the Windows CRT
+     spelling of getpid, already in libc_externs for
+     the helper chunks' windows pid sites, but the
+     interpreter rejected it as an unknown extern and
+     the C end compiled implicit on non-Windows
+     (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe).  Host glibc 2.39 exports no
+     _getpid symbol at all (measured: a direct call
+     fails to link, undefined reference; only getpid
+     is exported), while the Windows CRT declares it
+     in <process.h>, which the preamble already
+     includes under _WIN32; emit_c now self-declares
+     a static forwarder to getpid on non-Windows
+     beside getpid (a strong-symbol runtime _getpid
+     cannot override it there, registered).
+     Semantics are getpid's: the calling process's
+     pid, always positive, stable across calls and
+     equal to getpid's value, errno untouched, never
+     fails, kill(pid, 0) on it succeeds, and a forked
+     child reads its own new pid.  Identity is the
+     caller's own, so the pin checks positivity,
+     stability, equality with getpid, existence via
+     kill(pid, 0), errno untouched and the fork
+     child's distinct pid (reported via its exit
+     status), not a fixed number. *)
+  let _getpid_src = {|@extern _getpid() -> i32
+@extern getpid() -> i32
+@extern kill(pid: i32, sig: i32) -> i32
+@extern fork() -> i32
+@extern waitpid(pid: i32, status: ptr, options: i32) -> i32
+@extern _exit(code: i32) -> void
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d st=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    stslot = alloc 8
+    store ep+0, 42 as i32
+    p1 = call @_getpid()
+    e1 = load ep+0 as i32
+    ok = sgt p1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    p2 = call @_getpid()
+    e2 = load ep+0 as i32
+    ok = eq p2, p1
+    bad = sub 1, ok
+    fails = add fails, bad
+    p3 = call @getpid()
+    ok = eq p3, p1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    rk = call @kill(p1, 0)
+    e3 = load ep+0 as i32
+    ok = eq rk, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    p = call @fork()
+    ischild = eq p, 0
+    br ischild -> L_CHILD, L_PARENT
+L_CHILD:
+    store ep+0, 42 as i32
+    cp = call @_getpid()
+    ce = load ep+0 as i32
+    cok = sgt cp, 0
+    cok2 = ne cp, p1
+    cok3 = eq ce, 42
+    csum = add cok, cok2
+    csum = add csum, cok3
+    code = sub 3, csum
+    !code
+    !csum
+    !cok3
+    !cok2
+    !cok
+    !ce
+    !cp
+    !ischild
+    !p
+    !bad
+    !ok
+    !rk
+    !e3
+    !p3
+    !e2
+    !p2
+    !e1
+    !p1
+    !stslot
+    !fails
+    !ep
+    call @_exit(code)
+    return 3
+L_PARENT:
+    !ischild
+    e4 = load ep+0 as i32
+    store stslot+0, -777 as i32
+    w = call @waitpid(p, stslot, 0)
+    st = load stslot+0 as i32
+    ok = eq w, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq st, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, st)
+    !q
+    !st
+    !w
+    !e4
+    !p
+    !bad
+    !ok
+    !rk
+    !e3
+    !p3
+    !e2
+    !p2
+    !e1
+    !p1
+    !stslot
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "_getpid" (prelude ^ _getpid_src) 0
+    "fails=0 e=42,42,42,42 st=0\n";
+  expect_run "interp _getpid" _getpid_src 0
+    "fails=0 e=42,42,42,42 st=0\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

@@ -3018,7 +3018,7 @@ let emit_c (m : module_) : string =
          || s.fname = "getuid" || s.fname = "gethostbyname"
          || s.fname = "gethostname" || s.fname = "recv"
          || s.fname = "fcntl" || s.fname = "ioctl"
-         || s.fname = "mkfifo")
+         || s.fname = "mkfifo" || s.fname = "_getpid")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3070,6 +3070,23 @@ let emit_c (m : module_) : string =
          beside it is compatible.  Windows has
          _getpid, registered. *)
       emit "extern int getpid(void);";
+    if List.exists (fun s -> s.fname = "_getpid") externs then
+      (* _getpid (inventory146): the Windows CRT
+         spelling of getpid; the preamble's <process.h>
+         declares it under _WIN32, but on non-Windows
+         no header declares it (implicit, measured
+         under -Werror=implicit-function-declaration)
+         and host glibc exports no _getpid symbol at
+         all (measured: a direct call fails to link,
+         undefined reference).  A static forwarder to
+         getpid beside its declaration keeps the C end
+         in step with the interpreter arm; a
+         strong-symbol runtime _getpid cannot override
+         it on non-Windows, registered.  This whole
+         block is already guarded !defined(_WIN32). *)
+      emit
+        "static int _getpid(void) { extern int getpid(void); \
+         return getpid(); }";
     if List.exists (fun s -> s.fname = "chmod") externs then
       (* chmod (inventory116): POSIX name with no ISO
          C declaration; without this a chmod-only
