@@ -37664,6 +37664,562 @@ L_E:
     "fails=0 e=42,42,42,42,42,22,9,9,9,88,88,22,42,22,107,42,42\n";
   expect_run "interp shutdown" shutdown_src 0
     "fails=0 e=42,42,42,42,42,22,9,9,9,88,88,22,42,22,107,42,42\n";
+  (* execvpe (inventory136): rank 29 in the muse 74375
+     order (ococ freq 3, after shutdown); emit_c was
+     true libc execvpe but the interpreter rejected
+     it as an unknown extern, and the C end compiled
+     implicit without an sa_proc_* name (measured
+     with -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares execvpe
+     beside shutdown, and the proc helper chunk's
+     identical declaration beside it is compatible).
+     Measured glibc 2.39 shapes (errno preset 42,
+     forked children; OCaml Unix.execvpe probed
+     identical): success replaces the image and
+     never returns, slash-less names search the
+     caller's environ PATH (an envp PATH is ignored
+     for the search, only reaching the child), envp
+     is the child's whole environment, argv[0] is
+     the caller's spelling, a shebang-less
+     executable text file falls back to /bin/sh,
+     NULL argv/envp and empty arrays run; failure
+     is -1 with ENOENT 2 (missing either spelling,
+     empty name), EACCES 13 (directory,
+     non-executable), ENOTDIR 20.  The pin runs the
+     six failures in-process and nine forked-child
+     successes/failure-return checked by waitpid
+     raw status (stsum), errno preset before each
+     failure call. *)
+  let execvpe_src = {|@extern execvpe(file: ptr, argv: ptr, envp: ptr) -> i32
+@extern fork() -> i32
+@extern waitpid(pid: i32, status: ptr, options: i32) -> i32
+@extern exit(code: i32) -> void
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern close(fd: i32) -> i32
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern unlink(path: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const MISSING = utf8:"no-such-cmd-xyzzy"
+@const MSLASH = utf8:"/no/such/cmd"
+@const EMPTY = utf8:""
+@const TMPD = utf8:"/tmp"
+@const NOTDIR = utf8:"/bin/true/sub"
+@const NOEXEC = utf8:"/tmp/ocaml_sci_execvpe136_noexec"
+@const SCRIPT = utf8:"/tmp/ocaml_sci_execvpe136_script"
+@const BODY = utf8:"exit 33\n"
+@const TRUE = utf8:"true"
+@const BINFALSE = utf8:"/bin/false"
+@const BINTRUE = utf8:"/bin/true"
+@const SH = utf8:"sh"
+@const BINSH = utf8:"/bin/sh"
+@const DASHC = utf8:"-c"
+@const TESTFOO = utf8:"test $FOO = bar42"
+@const FOOENV = utf8:"FOO=bar42"
+@const CUSTOM0 = utf8:"custom0"
+@const TEST0 = utf8:"test $0 = custom0"
+@const BADPATH = utf8:"PATH=/nonexistent-dir-xyz"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d stsum=%ld\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    argv = alloc 32
+    envp = alloc 16
+    stslot = alloc 8
+    store envp+0, 0 as ptr
+    store argv+0, &MISSING as ptr
+    store argv+8, 0 as ptr
+    store ep+0, 42 as i32
+    r = call @execvpe(&MISSING, argv, envp)
+    e1 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store argv+0, &MSLASH as ptr
+    store argv+8, 0 as ptr
+    store ep+0, 42 as i32
+    r = call @execvpe(&MSLASH, argv, envp)
+    e2 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store argv+0, &EMPTY as ptr
+    store argv+8, 0 as ptr
+    store ep+0, 42 as i32
+    r = call @execvpe(&EMPTY, argv, envp)
+    e3 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store argv+0, &TMPD as ptr
+    store argv+8, 0 as ptr
+    store ep+0, 42 as i32
+    r = call @execvpe(&TMPD, argv, envp)
+    e4 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store argv+0, &NOTDIR as ptr
+    store argv+8, 0 as ptr
+    store ep+0, 42 as i32
+    r = call @execvpe(&NOTDIR, argv, envp)
+    e5 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @unlink(&NOEXEC)
+    fd = call @open(&NOEXEC, 577, 420)
+    c = call @close(fd)
+    store argv+0, &NOEXEC as ptr
+    store argv+8, 0 as ptr
+    store ep+0, 42 as i32
+    r = call @execvpe(&NOEXEC, argv, envp)
+    e6 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @unlink(&SCRIPT)
+    fd = call @open(&SCRIPT, 577, 493)
+    n = call @write(fd, &BODY, 8)
+    c = call @close(fd)
+    ok = eq n, 8
+    bad = sub 1, ok
+    fails = add fails, bad
+    stsum = 0
+    store argv+0, &TRUE as ptr
+    store argv+8, 0 as ptr
+    store envp+0, 0 as ptr
+    p = call @fork()
+    ischild = eq p, 0
+    br ischild -> L_C1, L_P1
+L_C1:
+    r = call @execvpe(&TRUE, argv, envp)
+    !ischild
+    !p
+    !stsum
+    !n
+    !fd
+    !c
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !bad
+    !ok
+    !r
+    !stslot
+    !envp
+    !argv
+    !fails
+    !ep
+    call @exit(99)
+    return 3
+L_P1:
+    !ischild
+    store stslot+0, -777 as i32
+    w = call @waitpid(p, stslot, 0)
+    st = load stslot+0 as i32
+    ok = eq st, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq w, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    stsum = add stsum, st
+    store argv+0, &BINFALSE as ptr
+    store argv+8, 0 as ptr
+    p = call @fork()
+    ischild = eq p, 0
+    br ischild -> L_C2, L_P2
+L_C2:
+    r = call @execvpe(&BINFALSE, argv, envp)
+    !ischild
+    !p
+    !st
+    !w
+    !stsum
+    !n
+    !fd
+    !c
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !bad
+    !ok
+    !r
+    !stslot
+    !envp
+    !argv
+    !fails
+    !ep
+    call @exit(99)
+    return 3
+L_P2:
+    !ischild
+    store stslot+0, -777 as i32
+    w = call @waitpid(p, stslot, 0)
+    st = load stslot+0 as i32
+    ok = eq st, 256
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq w, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    stsum = add stsum, st
+    store argv+0, &SH as ptr
+    store argv+8, &DASHC as ptr
+    store argv+16, &TESTFOO as ptr
+    store argv+24, 0 as ptr
+    store envp+0, &FOOENV as ptr
+    store envp+8, 0 as ptr
+    p = call @fork()
+    ischild = eq p, 0
+    br ischild -> L_C3, L_P3
+L_C3:
+    r = call @execvpe(&SH, argv, envp)
+    !ischild
+    !p
+    !st
+    !w
+    !stsum
+    !n
+    !fd
+    !c
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !bad
+    !ok
+    !r
+    !stslot
+    !envp
+    !argv
+    !fails
+    !ep
+    call @exit(99)
+    return 3
+L_P3:
+    !ischild
+    store stslot+0, -777 as i32
+    w = call @waitpid(p, stslot, 0)
+    st = load stslot+0 as i32
+    ok = eq st, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq w, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    stsum = add stsum, st
+    store argv+0, &CUSTOM0 as ptr
+    store argv+8, &DASHC as ptr
+    store argv+16, &TEST0 as ptr
+    store argv+24, 0 as ptr
+    store envp+0, 0 as ptr
+    p = call @fork()
+    ischild = eq p, 0
+    br ischild -> L_C4, L_P4
+L_C4:
+    r = call @execvpe(&BINSH, argv, envp)
+    !ischild
+    !p
+    !st
+    !w
+    !stsum
+    !n
+    !fd
+    !c
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !bad
+    !ok
+    !r
+    !stslot
+    !envp
+    !argv
+    !fails
+    !ep
+    call @exit(99)
+    return 3
+L_P4:
+    !ischild
+    store stslot+0, -777 as i32
+    w = call @waitpid(p, stslot, 0)
+    st = load stslot+0 as i32
+    ok = eq st, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq w, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    stsum = add stsum, st
+    p = call @fork()
+    ischild = eq p, 0
+    br ischild -> L_C5, L_P5
+L_C5:
+    r = call @execvpe(&BINTRUE, 0, 0)
+    !ischild
+    !p
+    !st
+    !w
+    !stsum
+    !n
+    !fd
+    !c
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !bad
+    !ok
+    !r
+    !stslot
+    !envp
+    !argv
+    !fails
+    !ep
+    call @exit(99)
+    return 3
+L_P5:
+    !ischild
+    store stslot+0, -777 as i32
+    w = call @waitpid(p, stslot, 0)
+    st = load stslot+0 as i32
+    ok = eq st, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq w, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    stsum = add stsum, st
+    store argv+0, 0 as ptr
+    store envp+0, 0 as ptr
+    p = call @fork()
+    ischild = eq p, 0
+    br ischild -> L_C6, L_P6
+L_C6:
+    r = call @execvpe(&BINTRUE, argv, envp)
+    !ischild
+    !p
+    !st
+    !w
+    !stsum
+    !n
+    !fd
+    !c
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !bad
+    !ok
+    !r
+    !stslot
+    !envp
+    !argv
+    !fails
+    !ep
+    call @exit(99)
+    return 3
+L_P6:
+    !ischild
+    store stslot+0, -777 as i32
+    w = call @waitpid(p, stslot, 0)
+    st = load stslot+0 as i32
+    ok = eq st, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq w, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    stsum = add stsum, st
+    store argv+0, &SCRIPT as ptr
+    store argv+8, 0 as ptr
+    p = call @fork()
+    ischild = eq p, 0
+    br ischild -> L_C7, L_P7
+L_C7:
+    r = call @execvpe(&SCRIPT, argv, envp)
+    !ischild
+    !p
+    !st
+    !w
+    !stsum
+    !n
+    !fd
+    !c
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !bad
+    !ok
+    !r
+    !stslot
+    !envp
+    !argv
+    !fails
+    !ep
+    call @exit(99)
+    return 3
+L_P7:
+    !ischild
+    store stslot+0, -777 as i32
+    w = call @waitpid(p, stslot, 0)
+    st = load stslot+0 as i32
+    ok = eq st, 8448
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq w, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    stsum = add stsum, st
+    store argv+0, &MISSING as ptr
+    store argv+8, 0 as ptr
+    p = call @fork()
+    ischild = eq p, 0
+    br ischild -> L_C8, L_P8
+L_C8:
+    r = call @execvpe(&MISSING, argv, envp)
+    !ischild
+    !p
+    !st
+    !w
+    !stsum
+    !n
+    !fd
+    !c
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !bad
+    !ok
+    !r
+    !stslot
+    !envp
+    !argv
+    !fails
+    !ep
+    call @exit(7)
+    return 3
+L_P8:
+    !ischild
+    store stslot+0, -777 as i32
+    w = call @waitpid(p, stslot, 0)
+    st = load stslot+0 as i32
+    ok = eq st, 1792
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq w, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    stsum = add stsum, st
+    store argv+0, &TRUE as ptr
+    store argv+8, 0 as ptr
+    store envp+0, &BADPATH as ptr
+    store envp+8, 0 as ptr
+    p = call @fork()
+    ischild = eq p, 0
+    br ischild -> L_C9, L_P9
+L_C9:
+    r = call @execvpe(&TRUE, argv, envp)
+    !ischild
+    !p
+    !st
+    !w
+    !stsum
+    !n
+    !fd
+    !c
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !bad
+    !ok
+    !r
+    !stslot
+    !envp
+    !argv
+    !fails
+    !ep
+    call @exit(99)
+    return 3
+L_P9:
+    !ischild
+    store stslot+0, -777 as i32
+    w = call @waitpid(p, stslot, 0)
+    st = load stslot+0 as i32
+    ok = eq st, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq w, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    stsum = add stsum, st
+    c = call @unlink(&NOEXEC)
+    c = call @unlink(&SCRIPT)
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, stsum)
+    !q
+    !stsum
+    !st
+    !w
+    !n
+    !fd
+    !c
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !bad
+    !ok
+    !r
+    !p
+    !stslot
+    !envp
+    !argv
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "execvpe" (prelude ^ execvpe_src) 0
+    "fails=0 e=2,2,2,13,20,13 stsum=10496\n";
+  expect_run "interp execvpe" execvpe_src 0
+    "fails=0 e=2,2,2,13,20,13 stsum=10496\n";
+  check "interp execvpe loud"
+    (try
+       ignore
+         (run_str
+            "@extern execvpe(file: ptr, argv: ptr, envp: ptr) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @execvpe(0, 0, 0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
