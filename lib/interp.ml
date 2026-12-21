@@ -505,8 +505,8 @@ type my_result = {
    other constants and a nested subquery -- IN or
    EXISTS -- inside are SQLITE_ERROR; inner WHERE,
    ? written order, snapshot and one-atom combination
-   as the IN subquery; EXISTS in SELECT-item, CASE,
-   HAVING or comparison position is SQLITE_ERROR).
+   as the IN subquery; unit 145 adds the expression
+   forms below, HAVING position staying SQLITE_ERROR).
    Unit 83 adds the scalar subquery (SELECT expr FROM u
    [WHERE ...]) as an expression node: one unqualified
    column or single expression item, single table, no
@@ -554,8 +554,7 @@ type my_result = {
    max(w)+1; empty count 0, other aggregates NULL;
    a second aggregate and a bare inner column beside
    the aggregate are SQLITE_ERROR, SQLite allowing
-   both -- documented bound; EXISTS as a RETURNING /
-   SET expression item stays SQLITE_ERROR).
+   both -- documented bound).
    Evaluation timing follows SQLite, not the
    pre-statement snapshot: a correlated scalar
    re-evaluates per produced RETURNING row / per
@@ -600,8 +599,7 @@ type my_result = {
    row as in RETURNING.  UPDATE/DELETE WHERE
    subqueries keep the candidate-scan snapshot
    (measured: the WHERE judges every row before any
-   row change or trigger), and IN/EXISTS have no
-   SET-expression form.  Unit 144: WHERE conditions
+   row change or trigger).  Unit 144: WHERE conditions
    evaluate left to right with SQLite short-circuit
    in every WHERE (plain, inner, UPSERT, JOIN), and
    no scalar subquery is materialized before the
@@ -627,6 +625,56 @@ type my_result = {
    non-SET columns standing while a body that
    deletes it skips the update, RETURNING and AFTER
    UPDATE, as a plain UPDATE.
+   Unit 145 closes EXISTS / NOT EXISTS / IN / NOT IN
+   as expression nodes (sqlite3 3.45.1 measured):
+   EXISTS is a primary (arithmetic, function and
+   CASE arguments, CAST, COLLATE suffix), NOT EXISTS
+   and lhs [NOT] IN (SELECT ...) parse at the
+   full-expression level (a whole SET / RETURNING /
+   UPSERT SET expression, a parenthesised form, a
+   function / CASE / CAST argument, CASE WHEN), the
+   lhs an expr_add so a+1 IN (...) works; an
+   unparenthesised a IN (...) + 1, a chained IN,
+   NOT EXISTS (...) + 1, NOT a IN (...) and a
+   value-list IN as a general expression stay
+   SQLITE_ERROR (SQLite allows them; documented
+   bound), as do HAVING / JOIN ON / VALUES /
+   CHECK / GENERATED / DEFAULT / aggregate-argument
+   positions and a VACUUM filename NOT EXISTS / IN.
+   The inner shape is the unit-70/81 one (aggregate,
+   multi-column, DISTINCT, GROUP BY, HAVING, ORDER
+   BY, LIMIT, JOIN, UNION, VALUES, alias, qualified
+   item and nested subquery inner forms error), the
+   node counts one toward the 32 and shares the
+   32-subquery bound, ? binds in written order, and
+   correlation / validation follow the scalar
+   contexts (RETURNING / UPDATE SET target row,
+   UPSERT old row and excluded, normal outer table;
+   an unqualified outer-only inner reference in the
+   normal context stays the unit-94 bound, a
+   qualified UPDATE SET lhs the unit-75 one).
+   EXISTS yields 1/0; IN yields the three-valued
+   1/0/NULL (an equal value decides, else a NULL/NaN
+   comparison makes NULL, the empty set deciding
+   even for a NULL lhs), comparing under the lhs
+   collation against the inner column's implicit
+   (explicit wins, lhs wins ties).  Timing is the
+   scalar one: in RETURNING / UPSERT SET/WHERE /
+   UPDATE SET a correlated form re-evaluates per
+   row / candidate against the evolving inner table
+   (view / catalog / borrowed refresh at evaluation,
+   unit 142), an uncorrelated form caches its result
+   cells per kind and branch at first actual
+   evaluation (append and DO UPDATE RETURNING cache
+   separately, untaken CASE branches and skipped
+   rows never prime, identical forms cache
+   independently, a trial apply never primes);
+   elsewhere (SELECT item, ORDER BY, INSERT..SELECT,
+   WHERE comparison) it reads the statement-start
+   inner contents and evaluates only when reached,
+   as unit 144.  SELECT-item / CASE / ORDER BY
+   EXISTS and IN therefore change from SQLITE_ERROR
+   to the SQLite value.
    Unit 84 adds INSERT OR IGNORE / OR
    REPLACE (and the REPLACE verb, = OR REPLACE; OR
    ABORT is plain INSERT, OR FAIL / OR ROLLBACK are
@@ -1248,6 +1296,15 @@ type sqlite_expr =
      A second aggregate, or a bare inner column
      outside it, is the documented bound (error 1) *)
   | Sq_expr_aggcell of sqlite_agg
+  (* unit 145: [NOT] EXISTS / lhs [NOT] IN subquery as
+     an expression (the bool is true for the NOT form);
+     EXISTS is a primary, NOT EXISTS and the IN form
+     parse at the full-expression level (expr_full), so
+     an unparenthesised a IN (...) + 1 or NOT EXISTS
+     (...) + 1 stays outside the slice, as documented.
+     The inner shape is the unit-70/81 subquery shape *)
+  | Sq_expr_exists of bool * sqlite_sub
+  | Sq_expr_in_sub of sqlite_expr * bool * sqlite_sub
 
 and sqlite_agg =
   | Sq_count_star
@@ -2459,7 +2516,8 @@ let rec sq_expr_cols = function
       List.concat_map sq_expr_cols args
   | Sq_expr_cast (_, e) -> sq_expr_cols e
   | Sq_expr_collate (_, e) -> sq_expr_cols e
-  | Sq_expr_scalar _ -> []
+  | Sq_expr_scalar _ | Sq_expr_exists _ -> []
+  | Sq_expr_in_sub (e, _, _) -> sq_expr_cols e
   | Sq_expr_aggcell agg ->
       (match agg with
        | Sq_count_star -> []
@@ -2923,7 +2981,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       (* unit 83: ( SELECT commits to a scalar subquery *)
       if accept_kw "SELECT" then scalar_sub depth
       else begin
-        let e = expr_add (depth + 1) in
+        let e = expr_full (depth + 1) in
         expect_char ')';
         e
       end
@@ -3011,6 +3069,15 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         expr_node ();
         Sq_expr_col (None, "")
       end
+      else if uw = "EXISTS"
+              && (let save = !pos in
+                  if accept_char '(' && accept_kw "SELECT"
+                  then true
+                  else begin pos := save; false end)
+      then
+        (* unit 145: EXISTS (SELECT ...) is a primary;
+           a column named exists still parses otherwise *)
+        sub_expr depth false None
       else if uw = "WHEN" || uw = "THEN" || uw = "ELSE"
               || uw = "END" then err ()
       else if uw = "NULL" then begin expr_node (); Sq_expr_lit Sq_null end
@@ -3097,7 +3164,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             end else begin
               let rec go acc =
                 if List.length acc >= 8 then err ();
-                let a = expr_add (depth + 1) in
+                let a = expr_full (depth + 1) in
                 let acc = a :: acc in
                 if accept_char ',' then go acc
                 else begin expect_char ')'; List.rev acc end
@@ -3153,7 +3220,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
     let base =
       if accept_kw "WHEN" then None
       else begin
-        let b = expr_add d in
+        let b = expr_full d in
         expect_kw "WHEN";
         Some b
       end
@@ -3162,17 +3229,17 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       expr_node ();
       let w =
         match base with
-        | Some _ -> Sq_when_val (expr_add d)
+        | Some _ -> Sq_when_val (expr_full d)
         | None -> Sq_when_pred (expr_pred d)
       in
       expect_kw "THEN";
-      let t = expr_add d in
+      let t = expr_full d in
       let acc = (w, t) :: acc in
       if accept_kw "WHEN" then whens acc else List.rev acc
     in
     let ws = whens [] in
     let els =
-      if accept_kw "ELSE" then Some (expr_add d) else None
+      if accept_kw "ELSE" then Some (expr_full d) else None
     in
     expect_kw "END";
     Sq_expr_case (base, ws, els)
@@ -3186,7 +3253,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
     if depth + 1 > 16 then err ();
     expr_node ();
     expect_char '(';
-    let e = expr_add (depth + 1) in
+    let e = expr_full (depth + 1) in
     expect_kw "AS";
     let rec words acc =
       skip ();
@@ -3234,6 +3301,22 @@ let rec sq_parse (sql : string) : sqlite_parsed =
     Sq_expr_cast (aff, e)
   and expr_pred depth =
     expr_node ();
+    (* unit 145: CASE WHEN NOT EXISTS (SELECT ...);
+       plain EXISTS reaches here as a primary, so
+       WHEN EXISTS (...) = 1 also parses *)
+    let not_exists =
+      if !vac_filename then None
+      else begin
+        let save = !pos in
+        if accept_kw "NOT" && accept_kw "EXISTS"
+           && accept_char '(' && accept_kw "SELECT"
+        then Some (sub_expr depth true None)
+        else begin pos := save; None end
+      end
+    in
+    match not_exists with
+    | Some e -> Sq_pred_truthy e
+    | None ->
     let lhs = expr_add depth in
     if accept_kw "IS" then begin
       let neg = accept_kw "NOT" in
@@ -3261,6 +3344,11 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       | Some (neg, 1) ->
           expect_char '(';
           if accept_char ')' then Sq_pred_in (lhs, neg, [])
+          else if accept_kw "SELECT" then
+            (* unit 145: CASE WHEN lhs [NOT] IN
+               (SELECT ...), truthiness of the
+               three-valued result *)
+            Sq_pred_truthy (sub_expr depth neg (Some lhs))
           else begin
             let rec go acc =
               if List.length acc >= 8 then err ();
@@ -3313,12 +3401,58 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             Sq_pred_cmp (lhs, op, rhs)
           end else Sq_pred_truthy lhs
     end
+  (* Unit 145 full expression: NOT EXISTS (SELECT ...)
+     or an expr_add with an optional [NOT] IN
+     (SELECT ...) postfix, committed only on that
+     shape (a value-list IN stays a CASE/WHERE
+     predicate form).  A VACUUM filename commits
+     neither (the plain EXISTS dummy above is the
+     unit-127 form; these error, documented bound) *)
+  and expr_full depth =
+    let not_exists =
+      if !vac_filename then None
+      else begin
+        let save = !pos in
+        if accept_kw "NOT" && accept_kw "EXISTS"
+           && accept_char '(' && accept_kw "SELECT"
+        then Some (sub_expr depth true None)
+        else begin pos := save; None end
+      end
+    in
+    match not_exists with
+    | Some e -> e
+    | None ->
+        let lhs = expr_add depth in
+        if !vac_filename then lhs
+        else begin
+          let save = !pos in
+          let neg =
+            if accept_kw "IN" then Some false
+            else if accept_kw "NOT" && accept_kw "IN"
+            then Some true
+            else None
+          in
+          match neg with
+          | Some neg
+            when accept_char '(' && accept_kw "SELECT" ->
+              sub_expr depth neg (Some lhs)
+          | _ -> pos := save; lhs
+        end
   and expr () =
     let start = !expr_pool in
     let excl = !expr_excluded in
-    let e = expr_add 0 in
+    let e = expr_full 0 in
     (* unit 83: inner subquery nodes are excluded; the
        scalar node itself counts one *)
+    if !expr_pool - start - (!expr_excluded - excl) > 32
+    then err ();
+    e
+  (* a WHERE condition left side: no IN postfix, the
+     condition forms own [NOT] IN (SELECT ...) *)
+  and expr_noin () =
+    let start = !expr_pool in
+    let excl = !expr_excluded in
+    let e = expr_add 0 in
     if !expr_pool - start - (!expr_excluded - excl) > 32
     then err ();
     e
@@ -3338,7 +3472,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
     let rec const_expr = function
       | Sq_expr_lit _ -> ()
       | Sq_expr_param _ | Sq_expr_col _
-      | Sq_expr_scalar _ | Sq_expr_aggcell _ -> err ()
+      | Sq_expr_scalar _ | Sq_expr_aggcell _
+      | Sq_expr_exists _ | Sq_expr_in_sub _ -> err ()
       | Sq_expr_neg e -> const_expr e
       | Sq_expr_bin (_, a, b) -> const_expr a; const_expr b
       | Sq_expr_func (_, args) -> List.iter const_expr args
@@ -3484,6 +3619,54 @@ let rec sq_parse (sql : string) : sqlite_parsed =
     Sq_expr_scalar
       { sq_sc_table = stable; sq_sc_item = item;
         sq_sc_where = swhere }
+  (* Unit 145 EXISTS / IN subquery expression after
+     SELECT: the unit-70/81 inner shape (EXISTS item
+     *, 1 or one unqualified column; IN one
+     unqualified column; FROM one table, optional
+     inner WHERE, no nested subquery), sharing the
+     scalar count bound and node exclusion.  [lhs] is
+     None for EXISTS, Some lhs for IN *)
+  and sub_expr depth neg lhs =
+    if depth + 1 > 16 then err ();
+    if !in_sub > 0 || !in_agg_arg then err ();
+    incr scalar_count;
+    if !scalar_count > 32 then err ();
+    let pool_start = !expr_pool in
+    let scol =
+      match lhs with
+      | Some _ ->
+          let c = name () in
+          if accept_char '.' then err ();
+          c
+      | None ->
+          if accept_char '*' then ""
+          else begin
+            skip ();
+            if !pos < n && sql.[!pos] = '1' then begin
+              incr pos; ""
+            end else begin
+              let c = name () in
+              if accept_char '.' then err ();
+              c
+            end
+          end
+    in
+    expect_kw "FROM";
+    let stable = name () in
+    incr in_sub;
+    let swhere = opt_where_gen false in
+    expect_char ')';
+    decr in_sub;
+    expr_excluded :=
+      !expr_excluded + (!expr_pool - pool_start);
+    expr_node ();
+    let sub =
+      { sq_sub_table = stable; sq_sub_col = scol;
+        sq_sub_where = swhere }
+    in
+    (match lhs with
+     | None -> Sq_expr_exists (neg, sub)
+     | Some lhs -> Sq_expr_in_sub (lhs, neg, sub))
   and cond_list_gen allow_sub =
     (* Unit 81 EXISTS lookahead: committed only on
        [NOT] EXISTS ( SELECT, so a column named exists
@@ -3526,7 +3709,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       | _ -> pos := save; None
     in
     let cond_rest () =
-      let lhs = expr () in
+      let lhs = expr_noin () in
       let col =
         match lhs with
         | Sq_expr_col r -> (r, None)
@@ -5936,6 +6119,22 @@ let sq_render_check (where : sqlite_where) : string =
         add " from "; add sc.sq_sc_table;
         where_sql sc.sq_sc_where;
         add ")"
+    | Sq_expr_exists (neg, sub) ->
+        if neg then add "not ";
+        add "exists(select ";
+        add (if sub.sq_sub_col = "" then "1"
+             else sub.sq_sub_col);
+        add " from "; add sub.sq_sub_table;
+        where_sql sub.sq_sub_where;
+        add ")"
+    | Sq_expr_in_sub (lhs, neg, sub) ->
+        expr 0 lhs;
+        add (if neg then " not in (select "
+             else " in (select ");
+        add sub.sq_sub_col;
+        add " from "; add sub.sq_sub_table;
+        where_sql sub.sq_sub_where;
+        add ")"
     | Sq_expr_aggcell agg ->
         let call name e raw distinct =
           add name; add "(";
@@ -7740,6 +7939,24 @@ let sq_in_matches coll cell neg vals =
   in
   go false vals
 
+(* Unit 145: the same rule as a value -- 1/0, or
+   NULL when no equal value and a NULL/NaN comparison
+   was seen (the empty set decides even for a NULL
+   cell, as SQLite measured) *)
+let sq_in_tri coll cell neg vals =
+  let rec go saw_null = function
+    | [] ->
+        if saw_null then Sq_null
+        else Sq_int (if neg then 1L else 0L)
+    | v :: rest ->
+        (match sq_with_coll coll
+                 (fun () -> sq_cell_cmp cell v) with
+         | Some 0 -> Sq_int (if neg then 0L else 1L)
+         | Some _ -> go saw_null rest
+         | None -> go true rest)
+  in
+  go false vals
+
 (* unit 105 collation derivation, measured against
    python3 sqlite3: an expression's collation is
    (strength, id) -- strength 2 explicit (the first
@@ -7792,8 +8009,12 @@ let sq141_ctx : sq141_ctx option ref = ref None
 let sq141_cache
     : (sqlite_scalar * int * int * sqlite_cell) list ref =
   ref []
+(* unit 145: keyed by parse kind and branch like the
+   scalar cache, so a RETURNING IN/EXISTS caches its
+   append and DO UPDATE evaluations separately *)
 let sq141_sub_cache
-    : (sqlite_sub * sqlite_cell list) list ref = ref []
+    : (sqlite_sub * int * int * sqlite_cell list) list
+      ref = ref []
 let sq141_aggcell : sqlite_cell option ref = ref None
 let sq141_pending
     : (sqlite_db * (int, sqlite_cell) Hashtbl.t
@@ -7956,7 +8177,8 @@ let sq_resolver_tables tables (qual, c) =
 let rec sq_expr_explicit = function
   | Sq_expr_collate (c, _) -> Some c
   | Sq_expr_lit _ | Sq_expr_param _ | Sq_expr_col _
-  | Sq_expr_scalar _ -> None
+  | Sq_expr_scalar _ | Sq_expr_exists _
+  | Sq_expr_in_sub _ -> None
   | Sq_expr_aggcell agg ->
       (match agg with
        | Sq_count_star -> None
@@ -8466,6 +8688,32 @@ let rec sq_expr_eval db binds cell_of = function
       (match !sq141_aggcell with
        | Some c -> c
        | None -> raise (Sq_error 1))
+  | Sq_expr_exists (neg, sub) ->
+      (* unit 145: 1/0 by whether any inner row
+         matches, on the sq_sub_vals timing *)
+      (match db with
+       | Some db ->
+           let (_, _, vals) =
+             sq_sub_vals db binds cell_of sub in
+           Sq_int
+             (if (vals <> []) <> neg then 1L else 0L)
+       | None -> raise (Sq_error 1))
+  | Sq_expr_in_sub (lhs, neg, sub) ->
+      (match db with
+       | Some db ->
+           let cell =
+             sq_expr_eval (Some db) binds cell_of lhs in
+           let (st, ci, vals) =
+             sq_sub_vals db binds cell_of sub in
+           let inner_coll =
+             match ci with
+             | Some i -> (1, List.nth st.sq_coll i)
+             | None -> (0, 0)
+           in
+           sq_in_tri
+             (sq_pick_coll (sq_expr_coll lhs) inner_coll)
+             cell neg vals
+       | None -> raise (Sq_error 1))
   | Sq_expr_neg e ->
       (match sq_cell_numeric (sq_expr_eval db binds cell_of e) with
        | Sq_num_null -> Sq_null
@@ -8918,80 +9166,11 @@ and sq_where_matches db cell_of binds (conds, conns, paren) =
           (sq_expr_eval (Some db) binds cell_of lhs) neg
           (List.map (sq_resolve binds) vals)
     | Sq_cond_in_sub ((col, expl), neg, sub) ->
-        (* unit 70: evaluate the subquery on the current
-           (pre-statement) table contents; callers judge
-           every row against the pre-statement rows, so
-           a same-table UPDATE/DELETE/INSERT..SELECT
-           never feeds its own subquery.  Same
+        (* unit 70/145: sq_sub_vals timing; same
            three-valued rule as the value list, empty
-           result included. *)
-        let st =
-          match sq_table_of db sub.sq_sub_table with
-          | Some st -> st
-          | None -> raise (Sq_error 1)
-        in
-        let ci =
-          match sq_col_index st sub.sq_sub_col with
-          | Some i -> i
-          | None -> raise (Sq_error 1)
-        in
-        let outer_resolver = !sq_coll_resolver in
-        (* unit 141: under an UPSERT WHERE the inner
-           contents evolve (working rows for the
-           target itself) and an uncorrelated IN
-           caches at first evaluation, as SQLite *)
-        let ctx = !sq141_ctx in
-        let cached =
-          match ctx with
-          | Some ctx
-            when not
-                   (sq141_sub_correlated ctx st sub) ->
-              List.find_opt
-                (fun (sub', _) -> sub' == sub)
-                !sq141_sub_cache
-          | _ -> None
-        in
-        let vals =
-          match cached with
-          | Some (_, vals) -> vals
-          | None ->
-              (* unit 142: a view / catalog / borrowed
-                 inner table refreshes at evaluation *)
-              (match ctx with
-               | Some _ -> sq142_refresh ctx st
-               | None -> ());
-              let rows =
-                match ctx with
-                | Some ctx when st == ctx.sq141_target ->
-                    Option.value ctx.sq141_work
-                      ~default:st.sq_rows
-                | _ -> st.sq_rows
-              in
-              let vals =
-                List.filter_map
-                  (fun row ->
-                     if sq_with_resolver
-                          (sq_inner_resolver st
-                             outer_resolver)
-                          (fun () ->
-                             sq_where_matches db
-                               (sq_inner_cell_of st row
-                                  cell_of)
-                               binds sub.sq_sub_where)
-                     then Some (List.nth row ci)
-                     else None)
-                  rows
-              in
-              (match ctx with
-               | Some ctx
-                 when not
-                        (sq141_sub_correlated ctx st
-                           sub) ->
-                   sq141_sub_cache :=
-                     (sub, vals) :: !sq141_sub_cache
-               | _ -> ());
-              vals
-        in
+           result included *)
+        let (st, ci, vals) =
+          sq_sub_vals db binds cell_of sub in
         (* unit 105: the left side's collation (explicit
            strength 2, else the column's implicit)
            against the subquery column's implicit *)
@@ -9002,75 +9181,14 @@ and sq_where_matches db cell_of binds (conds, conns, paren) =
         in
         sq_in_matches
           (sq_pick_coll left_coll
-             (1, List.nth st.sq_coll ci))
+             (1, List.nth st.sq_coll (Option.get ci)))
           (cell_of col) neg vals
     | Sq_cond_exists (neg, sub) ->
-        (* unit 81: any inner row matching on the
-           pre-statement contents, as the IN subquery;
-           the item value itself never matters *)
-        let st =
-          match sq_table_of db sub.sq_sub_table with
-          | Some st -> st
-          | None -> raise (Sq_error 1)
-        in
-        if sub.sq_sub_col <> ""
-           && sq_col_index st sub.sq_sub_col = None
-        then raise (Sq_error 1);
-        let outer_resolver = !sq_coll_resolver in
-        (* unit 141: as the IN subquery above *)
-        let ctx = !sq141_ctx in
-        let cached =
-          match ctx with
-          | Some ctx
-            when not
-                   (sq141_sub_correlated ctx st sub) ->
-              List.find_opt
-                (fun (sub', _) -> sub' == sub)
-                !sq141_sub_cache
-          | _ -> None
-        in
-        let found =
-          match cached with
-          | Some (_, vals) -> vals <> []
-          | None ->
-              (* unit 142: as the IN subquery above *)
-              (match ctx with
-               | Some _ -> sq142_refresh ctx st
-               | None -> ());
-              let rows =
-                match ctx with
-                | Some ctx when st == ctx.sq141_target ->
-                    Option.value ctx.sq141_work
-                      ~default:st.sq_rows
-                | _ -> st.sq_rows
-              in
-              let found =
-                List.exists
-                  (fun row ->
-                     sq_with_resolver
-                       (sq_inner_resolver st
-                          outer_resolver)
-                       (fun () ->
-                          sq_where_matches db
-                            (sq_inner_cell_of st row
-                               cell_of)
-                            binds sub.sq_sub_where))
-                  rows
-              in
-              (match ctx with
-               | Some ctx
-                 when not
-                        (sq141_sub_correlated ctx st
-                           sub) ->
-                   sq141_sub_cache :=
-                     (sub,
-                      if found then [ Sq_int 1L ]
-                      else [])
-                     :: !sq141_sub_cache
-               | _ -> ());
-              found
-        in
-        found <> neg
+        (* unit 81/145: any inner row matching, as the
+           IN subquery; the item value never matters *)
+        let (_, _, vals) =
+          sq_sub_vals db binds cell_of sub in
+        (vals <> []) <> neg
     | Sq_cond_like (lhs, neg, pat, esc) ->
         (* Only text/blob bytes take part; an int/real/
            NULL/NaN cell or pattern never matches, either
@@ -9189,7 +9307,8 @@ and sq_inner_cell_of st row outer_cell_of = function
 and sq_expr_aggcells = function
   | Sq_expr_aggcell agg -> [ agg ]
   | Sq_expr_lit _ | Sq_expr_param _ | Sq_expr_col _
-  | Sq_expr_scalar _ -> []
+  | Sq_expr_scalar _ | Sq_expr_exists _ -> []
+  | Sq_expr_in_sub (e, _, _) -> sq_expr_aggcells e
   | Sq_expr_neg e | Sq_expr_cast (_, e)
   | Sq_expr_collate (_, e) -> sq_expr_aggcells e
   | Sq_expr_bin (_, a, b) ->
@@ -9292,6 +9411,101 @@ and sq_agg_cell agg cells nrows =
    target / excluded) or an unqualified name only the
    target has, in the item template, the aggregate
    argument or the inner WHERE *)
+(* Unit 145: the result cells of an IN / EXISTS
+   subquery (EXISTS */1 as [1] / [], a column item
+   as its matching cells), shared by the WHERE
+   condition forms and the expression forms.  Under
+   sq141_ctx (RETURNING / UPSERT / UPDATE SET) the
+   inner contents evolve -- the UPSERT working rows
+   when the inner table is the target, a view /
+   catalog / borrowed inner table refreshed at
+   evaluation (unit 142) -- a correlated subquery
+   re-evaluates per row / candidate, and an
+   uncorrelated one caches its cells per kind and
+   branch at first actual evaluation, as SQLite
+   measured for the scalar form.  Outside the
+   context the caller judges rows against the
+   pre-statement contents (candidate scan / source
+   snapshot), so the live rows read here are the
+   statement-start ones.  Returns the inner table,
+   its item column index (None for EXISTS */1) and
+   the cells *)
+and sq_sub_vals db binds cell_of sub =
+  let st =
+    match sq_table_of db sub.sq_sub_table with
+    | Some st -> st
+    | None -> raise (Sq_error 1)
+  in
+  let ci =
+    if sub.sq_sub_col = "" then None
+    else
+      match sq_col_index st sub.sq_sub_col with
+      | Some i -> Some i
+      | None -> raise (Sq_error 1)
+  in
+  let outer_resolver = !sq_coll_resolver in
+  let ctx = !sq141_ctx in
+  let cache_key =
+    match ctx with
+    | Some ctx
+      when not (sq141_sub_correlated ctx st sub) ->
+        Some (ctx.sq141_kind, ctx.sq141_branch)
+    | _ -> None
+  in
+  let vals =
+    match cache_key with
+    | Some (kind, branch)
+      when List.exists
+             (fun (sub', k, b, _) ->
+                sub' == sub && k = kind && b = branch)
+             !sq141_sub_cache ->
+        let (_, _, _, vals) =
+          List.find
+            (fun (sub', k, b, _) ->
+               sub' == sub && k = kind && b = branch)
+            !sq141_sub_cache
+        in
+        vals
+    | _ ->
+        (match ctx with
+         | Some _ -> sq142_refresh ctx st
+         | None -> ());
+        let rows =
+          match ctx with
+          | Some ctx when st == ctx.sq141_target ->
+              Option.value ctx.sq141_work
+                ~default:st.sq_rows
+          | _ -> st.sq_rows
+        in
+        let matching =
+          List.filter
+            (fun row ->
+               sq_with_resolver
+                 (sq_inner_resolver st outer_resolver)
+                 (fun () ->
+                    sq_where_matches db
+                      (sq_inner_cell_of st row cell_of)
+                      binds sub.sq_sub_where))
+            rows
+        in
+        let vals =
+          match ci with
+          | Some i ->
+              List.map (fun row -> List.nth row i)
+                matching
+          | None ->
+              if matching = [] then [] else [ Sq_int 1L ]
+        in
+        (match cache_key with
+         | Some (kind, branch) ->
+             sq141_sub_cache :=
+               (sub, kind, branch, vals)
+               :: !sq141_sub_cache
+         | None -> ());
+        vals
+  in
+  (st, ci, vals)
+
 and sq141_correlated ctx st sc =
   let outer_ref = function
     | (Some q, _) ->
@@ -9791,8 +10005,14 @@ let sq_validate_sub db ctx sub =
    they are an error), validate inner references, and
    materialize each to a literal on the pre-statement
    snapshot before execution. *)
+(* unit 145: collected subqueries are scalars or
+   EXISTS / IN expression subqueries, validated in
+   the same context *)
 let rec sq_expr_scalars = function
-  | Sq_expr_scalar sc -> [ sc ]
+  | Sq_expr_scalar sc -> [ `Scalar sc ]
+  | Sq_expr_exists (_, sub) -> [ `Sub sub ]
+  | Sq_expr_in_sub (e, _, sub) ->
+      sq_expr_scalars e @ [ `Sub sub ]
   | Sq_expr_aggcell agg -> sq_agg_scalars agg
   | Sq_expr_lit _ | Sq_expr_param _ | Sq_expr_col _ -> []
   | Sq_expr_neg e | Sq_expr_cast (_, e)
@@ -9984,7 +10204,8 @@ let rec sq_parsed_scalars = function
 (* item template columns, aggregate argument excluded *)
 let rec sq_expr_template_cols = function
   | Sq_expr_aggcell _ | Sq_expr_lit _ | Sq_expr_param _
-  | Sq_expr_scalar _ -> []
+  | Sq_expr_scalar _ | Sq_expr_exists _ -> []
+  | Sq_expr_in_sub (e, _, _) -> sq_expr_template_cols e
   | Sq_expr_col r -> [ r ]
   | Sq_expr_neg e | Sq_expr_cast (_, e)
   | Sq_expr_collate (_, e) -> sq_expr_template_cols e
@@ -10024,7 +10245,31 @@ and sq_pred_template_cols = function
   | Sq_pred_in (a, _, _) | Sq_pred_like (a, _, _, _)
   | Sq_pred_glob (a, _, _) -> sq_expr_template_cols a
 
-let sq_validate_scalar db (sc, ctx_tag) =
+let sq_validate_scalar db (node, ctx_tag) =
+  let table_of_name n =
+    match sq_table_of db n with
+    | Some t -> t
+    | None -> raise (Sq_error 1)
+  in
+  let ctx =
+    match ctx_tag with
+    | `Normal outer_names ->
+        Sq_ctx_normal
+          (Option.map
+             (List.map
+                (fun n -> (n, table_of_name n)))
+             outer_names)
+    | `Returning tname ->
+        Sq_ctx_returning (tname, table_of_name tname)
+    | `Upsert tname ->
+        Sq_ctx_upsert (tname, table_of_name tname)
+  in
+  match node with
+  | `Sub sub ->
+      (* unit 145: EXISTS / IN expression subquery,
+         the unit-70/81 validation in this context *)
+      sq_validate_sub db ctx sub
+  | `Scalar sc ->
   match sq_table_of db sc.sq_sc_table with
   | None -> raise (Sq_error 1)
   | Some st ->
@@ -10032,24 +10277,6 @@ let sq_validate_scalar db (sc, ctx_tag) =
         raise (Sq_error 1);
       let aggs = sq_expr_aggcells sc.sq_sc_item in
       if List.length aggs > 1 then raise (Sq_error 1);
-      let table_of_name n =
-        match sq_table_of db n with
-        | Some t -> t
-        | None -> raise (Sq_error 1)
-      in
-      let ctx =
-        match ctx_tag with
-        | `Normal outer_names ->
-            Sq_ctx_normal
-              (Option.map
-                 (List.map
-                    (fun n -> (n, table_of_name n)))
-                 outer_names)
-        | `Returning tname ->
-            Sq_ctx_returning (tname, table_of_name tname)
-        | `Upsert tname ->
-            Sq_ctx_upsert (tname, table_of_name tname)
-      in
       (* item references: in the normal context a
          qualified item reference stays outside the
          slice (unit 83 bound); RETURNING / UPSERT
@@ -11574,7 +11801,10 @@ let sq_rename_ref is_table old new_name (qual, c) =
 
 let rec sq_rename_expr is_table old new_name = function
   | Sq_expr_lit _ | Sq_expr_param _ | Sq_expr_scalar _
-    as e -> (e, 0)
+  | Sq_expr_exists _ as e -> (e, 0)
+  | Sq_expr_in_sub (e, neg, sub) ->
+      let (e, d) = sq_rename_expr is_table old new_name e in
+      (Sq_expr_in_sub (e, neg, sub), d)
   | Sq_expr_aggcell agg ->
       (match agg with
        | Sq_count_star -> (Sq_expr_aggcell agg, 0)
@@ -12722,7 +12952,8 @@ let rec sq_vac_expr_eval db binds e =
             List.map
               (fun a -> Sq_expr_lit (eval a)) args))
   | Sq_expr_lit _ | Sq_expr_param _
-  | Sq_expr_scalar _ | Sq_expr_aggcell _ ->
+  | Sq_expr_scalar _ | Sq_expr_aggcell _
+  | Sq_expr_exists _ | Sq_expr_in_sub _ ->
       sq_expr_eval (Some db) binds
         (fun _ -> raise (Sq_error 1)) e
 
@@ -15830,7 +16061,11 @@ let sq_upsert_refs = function
 
 let rec sq_read_refs db stmt =
   let scalars =
-    List.map (fun (sc, _) -> sc.sq_sc_table)
+    List.map
+      (fun (node, _) ->
+         match node with
+         | `Scalar sc -> sc.sq_sc_table
+         | `Sub sub -> sub.sq_sub_table)
       (fst (sq_parsed_scalars stmt))
   in
   match stmt with

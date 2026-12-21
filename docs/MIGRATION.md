@@ -5604,6 +5604,86 @@ EXISTS 回归已定层修复后复跑全绿，
 无 flaky）。
 下一步：pg/mysql 真服务器差分。
 
+## db 单元 145：SET/RETURNING EXISTS/IN 收口
+
+UPDATE SET、INSERT/UPDATE/DELETE
+RETURNING、UPSERT SET/WHERE 等表达式
+位置的 EXISTS / NOT EXISTS / IN /
+NOT IN 子查询由回 1 收口到真语义
+（interp+ASM 同语义；口径经 python3
+sqlite3 3.45.1 实测）。EXISTS 为
+primary（算术、函数/CASE 参数、CAST、
+COLLATE 后缀），NOT EXISTS 与
+lhs [NOT] IN (SELECT ...) 在全表达式
+层（整个 SET/RETURNING/UPSERT SET
+表达式、括号形、函数/CASE/CAST
+参数、CASE WHEN），lhs 为 expr_add
+（a+1 IN (...) 可）；内层为 unit-70/81
+形（EXISTS 项 */1/单无限定列，IN 单
+无限定列，单表，可选内层 WHERE），
+节点计 1 入 32 节点界、共用 32 子查询
+界，? 按书写序绑定。相关/校验随标量
+上下文（RETURNING/UPDATE SET 目标行、
+UPSERT 旧行与 excluded、普通外层表；
+普通上下文无限定外层独有列仍 unit-94
+界，UPDATE SET 限定 lhs 仍 unit-75
+界）。EXISTS 出 1/0；IN 出三值
+1/0/NULL（等值决定，否则 NULL/NaN
+比较使结果 NULL，空集对 NULL lhs
+亦决定），比较用 lhs 排序规则对内层
+列隐式规则（显式胜、lhs 平局胜）。
+时机同标量：RETURNING/UPSERT
+SET/WHERE/UPDATE SET 内相关形逐行/
+逐候选对演进内层表重求值（视图/目录/
+attach 借入内层表求值时刷新，unit-142），
+无相关形首次实际求值时按 kind/branch
+缓存结果格（RETURNING append 与
+DO UPDATE 分开缓存，CASE 未取分支与
+跳过行不预热，同形独立缓存，trial
+apply 不预热）；其余位置（SELECT 项、
+ORDER BY、INSERT..SELECT、WHERE
+比较）读语句起始内层内容、实际到达
+才求值（unit-144）。由此 SELECT 项/
+CASE/ORDER BY 的 EXISTS/IN 由回 1
+变为 SQLite 值，既有语料相应期望随
+真语义更新（unit-81 EXISTS 语料的
+SELECT 项/ORDER BY/prepare 形等）。
+诚实界（回 1，SQLite 允许）：未加括号
+a IN (...)+1、链式 IN、NOT EXISTS
+(...)+1、NOT a IN (...)、值表 IN 作
+一般表达式；HAVING/JOIN ON/VALUES/
+CHECK/GENERATED/DEFAULT/聚合参数
+位置；VACUUM 文件名 NOT EXISTS/IN；
+内层聚合/多列/DISTINCT/GROUP BY/
+HAVING/ORDER BY/LIMIT/JOIN/UNION/
+VALUES/别名/限定项/嵌套子查询。
+新增 setret145 双侧同语料 1367 项
+检查（SET/RETURNING/UPSERT 四形、
+CASE/函数/CAST/算术/括号/COLLATE、
+NULL 三值、排序规则、相关作用域、
+BEFORE/AFTER 触发器与 FK 级联时机、
+无相关缓存/CASE 未取/WHERE 跳过/
+同形独立/分支分离、视图/链式/聚合/
+目录/attach 内层、
+SELECT/ORDER BY/INSERT..SELECT/
+WHERE 比较形、exists/not 列名、
+prepare/bind/step/reset/clear、
+事务/保存点、深度/节点界与
+诚实回 1 界）与跨后端相位 10 项
+（write/read/read2 分别 25/17/14 项
+检查，main+aux 文件库、双向写读，
+magics SCDB110U、载荷 94256 不变）。
+剩余偏离：上述诚实界；视图超 32 行
+展开/刷新期判定（unit-142 界）；
+pg/mysql 真服务器差分未做。
+全量 test_sci 1206 passed / 1 failed
+（基线 1195，新增 setret145 双侧
+2 项与相位 10 项共 1207 项；唯一失败
+tls server asm 1302 mtls openssl 为
+已知 tls mtls 抖动，复跑至 sqlite 段
+无失败时被外部终止）。
+下一步：pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
