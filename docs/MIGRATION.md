@@ -6018,6 +6018,103 @@ magics SCDB110U、载荷 94256 不变）。
 全量 test_sci 读数见提交说明。
 下一步：pg/mysql 真服务器差分。
 
+## db 单元 150：独立/UNION VALUES 收口
+
+VALUES 作为独立查询、UNION/UNION ALL
+分支、INSERT 复合源、CREATE VIEW/CTAS
+定义由回 1 收口到真语义（interp+ASM
+同语义；口径经 python3 sqlite3 3.45.1
+实测）。子集：(1) 独立 VALUES
+(...) [,(...)] 作语句，exec/query_json/
+prepare/bind/step/reset/clear/finalize
+全通，列名 column1..column8，行序书写
+序、重复保留；(2) 双支 UNION/UNION ALL，
+每支为既有 plain SELECT 或 VALUES，
+去重/排序/collation/64 行界沿 unit-71，
+列名取左支（左 VALUES 为 columnN）；
+(3) INSERT/REPLACE 复合源：VALUES 或
+plain SELECT 左支 UNION [ALL] VALUES
+或 plain SELECT 右支，后可跟 ON
+CONFLICT（仅 plain INSERT）与
+RETURNING，候选为复合结果快照、逐候选
+走 unit-139 语义（触发器/FK/冲突模式/
+UPSERT/RETURNING），触发器体 INSERT
+复合同法（无 RETURNING）；(4) CREATE
+VIEW AS VALUES/复合、CTAS AS VALUES/
+复合，含列清单，视图定义文本重解析
+刷新，视图内 ? 参数报错。VALUES 行
+≤8、列 1..8 且各行元数一致（沿 INSERT
+VALUES 界），项为 unit-148 形（字面量/
+参数/纯表达式/标量子查询/EXISTS/IN
+组合），无 DEFAULT、无列引用/聚合外置；
+全部 VALUES 表达式在语句起始内容上按
+书写序求值一次（unit-147/148 口径），
+? 参数按书写序绑定（VALUES 内在
+UPSERT/RETURNING 前）。复合 ORDER BY/
+LIMIT/OFFSET 仅右支 SELECT 时可跟，
+ORDER BY 键认左支或右支结果名（含左
+VALUES 的 columnN；SQLite 拒绝
+columnN、认 ordinal，本引擎认 columnN
+不认 ordinal，明记偏离）；独立 VALUES
+或右支 VALUES 后跟 ORDER BY/LIMIT
+回 1（同 SQLite 语法错）。VALUES 列
+collation 取各行项最强者、同强取最早
+行（复合去重/排序实测口径）；视图结果
+列 collation 沿既有 union 取强者口径，
+与 SQLite 视图只看第一行的角落偏离
+明记。候选数 >32 回 SQLITE_FULL(13)
+且不插入（暂存候选界，校验与只读 8
+先于 FULL；SQLite/OR IGNORE 可拟合
+情形的偏离明记）。EXPLAIN [QUERY
+PLAN] VALUES/复合给引擎自有计划；
+attach 内层表、视图/链式视图/
+sqlite_master 目录内层、aux 目标随既有
+展开/借入机制。诚实界（回 1，SQLite
+允许）：INTERSECT/EXCEPT、第三支复合、
+VALUES 在子查询/FROM/CTE/括号位、
+DEFAULT 项（同 SQLite 语法错）、聚合/
+列引用外置、CURRENT_*、blob 字面量、
+未知函数、内层子查询既有形界、行 >8/
+列 >8、复合 ORDER BY ordinal、JOIN/
+聚合/GROUP BY/HAVING 分支、INSERT
+左支 SELECT 的 DISTINCT/别名/限定列
+（右支 SELECT 可）、右支 SELECT 聚合；
+VALUES 内层列引用在解析期校验，故
+CREATE VIEW AS VALUES(未知列) 创建即
+报错、IF NOT EXISTS 跳过不豁免（SQLite
+登记坏视图、引用才报错，偏离明记）；
+只读库上 INSERT 复合左支求值错误可能
+先于只读 8 回 1（ASM 左支解析期物化，
+偏离明记）。既有语料期望随真语义翻转
+（检查数不变）：CTAS AS VALUES（改建
+c2 并随后 drop 腾槽）、CREATE VIEW AS
+VALUES、独立 VALUES(EXISTS...)/
+VALUES(1+1) 原回 1 现成功；union/
+conflict/触发器体 INSERT..SELECT..
+UNION 形改第三支复合维持诚实界回 1。
+新增 valunion150 双侧同语料 511 项检查
+（独立 VALUES 多行/多列/表达式/标量/
+EXISTS/IN、prepare-bind-step-reset-
+clear-finalize、UNION 四组合与 ALL、
+去重/collation/类型代表/NULL、复合
+ORDER BY 左右名与 LIMIT、INSERT 复合
+两侧/列清单/OR IGNORE/REPLACE/UPSERT/
+RETURNING/参数序/空候选/候选 >32
+FULL/DEFAULT 界/CHECK/NOT NULL/生成列/
+rowid 别名/FK/触发器体复合、VIEW/CTAS
+AS VALUES/复合与列清单/链式视图、
+EXPLAIN、attach/aux/目录内层、事务/
+保存点、重开持久化、诚实回 1 界）与
+跨后端相位 10 项（write/read/read2
+分别 15/16/14 项检查，main+aux 文件
+库、双向写读，magics SCDB110U、载荷
+94256 不变）。
+剩余偏离：上述诚实界与明记偏离；
+pg/mysql 真服务器差分未做；sci 引擎
+持久化（open 仍不落盘）未做。
+全量 test_sci 读数见提交说明。
+下一步：pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
