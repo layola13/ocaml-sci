@@ -36254,6 +36254,286 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* lseek (inventory130): rank 23 in the muse 74375
+     order (ococ call frequency 14, after symlink);
+     emit_c is true libc lseek but the interpreter
+     rejected it as an unknown extern, and the C end
+     compiled implicit without an sa_fs_* name
+     (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares lseek
+     beside symlink, and the fs helper chunk's
+     identical declaration beside it is compatible).
+     Measured on host glibc 2.39 (errno preset 42,
+     -fno-builtin): SET/CUR/END return the new offset
+     with errno untouched, past-EOF and 2^62 offsets
+     included, a read after SET 3 landing on the
+     sought byte; negative resulting offset and
+     overflowing CUR -1/EINVAL (22) with the position
+     unchanged; bad and closed fd -1/EBADF (9), the fd
+     validated before the whence (bad fd with whence
+     5 still EBADF, pipe with whence 5 EINVAL not
+     ESPIPE); pipe -1/ESPIPE (29); directory SET
+     succeeds, END -1/EINVAL.  SEEK_DATA/SEEK_HOLE
+     consult the extent map in glibc (sparse DATA,
+     past-end ENXIO) and have no OCaml Unix shape, so
+     the interpreter keeps the measured error shapes
+     (EBADF/ESPIPE/EINVAL) and raises loudly where
+     glibc would consult the map (the /dev/null loud
+     pin below; regular files the same branch). *)
+  let lseek_src = {|@extern lseek(fd: i32, offset: i64, whence: i32) -> i64
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern read(fd: i32, buf: ptr, count: u64) -> i64
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern close(fd: i32) -> i32
+@extern pipe(fds: ptr) -> i32
+@extern mkdir(path: ptr, mode: u32) -> i32
+@extern rmdir(path: ptr) -> i32
+@extern remove(&path: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PF = utf8:"/tmp/ocaml_sci_lseek130_f.txt"
+@const PD = utf8:"/tmp/ocaml_sci_lseek130_d"
+@const DATA = utf8:"0123456789"
+@const F = utf8:"fails=%ld clean=%ld,%ld r=%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    buf = stack_alloc 64
+    pbuf = stack_alloc 8
+    c0 = call @remove(&PF)
+    c0 = call @rmdir(&PD)
+    fd = call @open(&PF, 578, 420)
+    fdp = slt 2, fd
+    ok = eq fdp, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    w = call @write(fd, &DATA, 10)
+    ok = eq w, 10
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r1 = call @lseek(fd, 3, 0)
+    e1 = load ep+0 as i32
+    ok = eq r1, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = call @read(fd, buf, 1)
+    ok = eq n, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    b0 = load buf+0 as u8
+    ok = eq b0, 51
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @lseek(fd, 2, 1)
+    e2 = load ep+0 as i32
+    ok = eq r2, 6
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r3 = call @lseek(fd, -4, 2)
+    e3 = load ep+0 as i32
+    ok = eq r3, 6
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r4 = call @lseek(fd, 5, 2)
+    e4 = load ep+0 as i32
+    ok = eq r4, 15
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r5 = call @lseek(fd, -1, 0)
+    e5 = load ep+0 as i32
+    ok = eq r5, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r6 = call @lseek(fd, 0, 1)
+    e6 = load ep+0 as i32
+    ok = eq r6, 15
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r7 = call @lseek(fd, -16, 1)
+    e7 = load ep+0 as i32
+    ok = eq r7, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r8 = call @lseek(fd, 0, 5)
+    e8 = load ep+0 as i32
+    ok = eq r8, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r9 = call @lseek(9999, 0, 0)
+    e9 = load ep+0 as i32
+    ok = eq r9, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r10 = call @lseek(9999, 0, 5)
+    e10 = load ep+0 as i32
+    ok = eq r10, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    pp = call @pipe(pbuf)
+    ok = eq pp, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    pr = load pbuf+0 as i32
+    pw = load pbuf+4 as i32
+    store ep+0, 42 as i32
+    r11 = call @lseek(pr, 0, 0)
+    e11 = load ep+0 as i32
+    ok = eq r11, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r12 = call @lseek(pr, 0, 5)
+    e12 = load ep+0 as i32
+    ok = eq r12, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    rd = call @mkdir(&PD, 493)
+    ok = eq rd, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    dfd = call @open(&PD, 0)
+    dfdp = slt 2, dfd
+    ok = eq dfdp, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r13 = call @lseek(dfd, 5, 0)
+    e13 = load ep+0 as i32
+    ok = eq r13, 5
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r14 = call @lseek(dfd, 0, 2)
+    e14 = load ep+0 as i32
+    ok = eq r14, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r15 = call @lseek(fd, 4611686018427387904, 0)
+    e15 = load ep+0 as i32
+    ok = eq r15, 4611686018427387904
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r16 = call @lseek(fd, 1, 1)
+    e16 = load ep+0 as i32
+    ok = eq r16, 4611686018427387905
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r17 = call @lseek(fd, 9223372036854775807, 1)
+    e17 = load ep+0 as i32
+    ok = eq r17, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    cf = call @close(fd)
+    ok = eq cf, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r18 = call @lseek(fd, 0, 0)
+    e18 = load ep+0 as i32
+    ok = eq r18, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    cp1 = call @close(pr)
+    cp2 = call @close(pw)
+    cd = call @close(dfd)
+    clean1 = call @remove(&PF)
+    clean2 = call @rmdir(&PD)
+    q = call @printf(&F, fails, clean1, clean2, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18)
+    !q
+    !clean2
+    !clean1
+    !cd
+    !cp2
+    !cp1
+    !e18
+    !r18
+    !e17
+    !r17
+    !e16
+    !r16
+    !e15
+    !r15
+    !e14
+    !r14
+    !e13
+    !r13
+    !e12
+    !r12
+    !e11
+    !r11
+    !e10
+    !r10
+    !e9
+    !r9
+    !e8
+    !r8
+    !e7
+    !r7
+    !e6
+    !r6
+    !e5
+    !r5
+    !e4
+    !r4
+    !e3
+    !r3
+    !e2
+    !r2
+    !e1
+    !r1
+    !cf
+    !dfdp
+    !dfd
+    !rd
+    !pw
+    !pr
+    !pp
+    !b0
+    !n
+    !w
+    !fdp
+    !fd
+    !c0
+    !bad
+    !ok
+    !fails
+    !pbuf
+    !buf
+    !ep
+    return 0
+|} in
+  run_case "lseek" (prelude ^ lseek_src) 0
+    "fails=0 clean=0,0 r=3,6,6,15,-1,15,-1,-1,-1,-1,-1,-1,5,-1,4611686018427387904,4611686018427387905,-1,-1 e=42,42,42,42,22,42,22,22,9,9,29,22,42,22,42,42,22,9\n";
+  expect_run "interp lseek" lseek_src 0
+    "fails=0 clean=0,0 r=3,6,6,15,-1,15,-1,-1,-1,-1,-1,-1,5,-1,4611686018427387904,4611686018427387905,-1,-1 e=42,42,42,42,22,42,22,22,9,9,29,22,42,22,42,42,22,9\n";
+  check "interp lseek loud"
+    (try
+       ignore
+         (run_str
+            "@extern open(path: ptr, flags: i32, ...) -> i32\n\
+             @extern lseek(fd: i32, offset: i64, whence: i32) -> i64\n\
+             @const PN = utf8:\"/dev/null\"\n\
+             @main() -> i32:\nL_E:\n\
+             \    fd = call @open(&PN, 2)\n\
+             \    r = call @lseek(fd, 0, 3)\n\
+             \    !r\n    !fd\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

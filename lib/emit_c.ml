@@ -3010,7 +3010,8 @@ let emit_c (m : module_) : string =
          || s.fname = "getsockname" || s.fname = "listen"
          || s.fname = "setsockopt" || s.fname = "_exit"
          || s.fname = "tcsetattr" || s.fname = "access"
-         || s.fname = "realpath" || s.fname = "symlink")
+         || s.fname = "realpath" || s.fname = "symlink"
+         || s.fname = "lseek")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3222,6 +3223,16 @@ let emit_c (m : module_) : string =
          CreateSymbolicLink with a privilege shape,
          no symlink, registered. *)
       emit "extern int symlink(const char *, const char *);";
+    if List.exists (fun s -> s.fname = "lseek") externs then
+      (* lseek (inventory130): POSIX name with no
+         ISO C declaration; without this an
+         lseek-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         fs helper chunk's identical declaration
+         beside it is compatible.  Windows has
+         _lseek, no lseek, registered. *)
+      emit "extern long lseek(int, long, int);";
     if List.exists (fun s -> s.fname = "pipe") externs then
       (* pipe (inventory110): POSIX name with no ISO C
          declaration; without this a pipe-only

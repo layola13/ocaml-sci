@@ -24413,6 +24413,108 @@ and call_builtin it name args =
        | Error code ->
            errno_set it code;
            VInt (-1L))
+  | "lseek" ->
+      (* lseek (inventory130): rank 23 in the muse
+         74375 order (ococ call frequency 14, after
+         symlink); emit_c is true libc lseek but the
+         interpreter rejected it as an unknown extern,
+         and the generated C carried no declaration
+         (implicit, measured under
+         -Werror=implicit-function-declaration on a
+         minimal probe; emit_c now self-declares it
+         beside symlink, the fs helper chunk's
+         identical declaration compatible).  The fd is
+         a raw host number (the read/dup shape),
+         truncated to i32, offset the full i64, whence
+         truncated to i32.  SEEK_SET/CUR/END (0/1/2) is
+         one Unix.LargeFile.lseek, so the kernel offset
+         is shared with every alias and stdio stream on
+         the number exactly as in C: success returns
+         the new offset, errno untouched, past-EOF and
+         2^62/INT64_MAX offsets included (all measured
+         on host glibc 2.39, errno preset 42); failure
+         is -1 with the modelled errno from the
+         syscall via unix_errno_code -- EINVAL (22)
+         for a negative resulting offset (position
+         unchanged), an overflowing CUR/END, and
+         SEEK_END on a directory; EBADF (9) for a bad,
+         negative, closed or O_PATH fd; ESPIPE (29)
+         for pipe and socket fds.  A directory fd
+         seeks fine under SET/CUR; /dev/null answers 0
+         to every whence and offset, negative included;
+         O_APPEND still seeks, the next write landing
+         at end regardless (all measured, inherited
+         from the kernel call).  Validation order for
+         a whence outside 0..2, measured: the fd is
+         validated first (bad/closed/O_PATH is EBADF
+         even with whence 5 or SEEK_DATA), then the
+         whence (pipe with whence 5 is EINVAL, not
+         ESPIPE; directory and /dev/null likewise).
+         SEEK_DATA/SEEK_HOLE (3/4) have no OCaml Unix
+         shape and their result depends on the extent
+         map (sparse file: DATA 0 answers the first
+         data extent, past-end DATA/HOLE -1/ENXIO 6,
+         measured), so where glibc would consult it
+         (regular/char/block) this raises loudly, the
+         safe-side divergence; the measured error
+         shapes are kept first -- EBADF above, ESPIPE
+         for pipe/socket, EINVAL for a directory.
+         O_PATH detection reads the fdinfo flags (the
+         fdopen precedent); where /proc is unavailable
+         an O_PATH fd with an out-of-range whence is
+         unverified, registered.  Windows has _lseek
+         (the fs helper chunk maps it), no lseek
+         declaration in the preamble guard (emit_c),
+         registered. *)
+      let fdnum =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 0)))
+      in
+      let fd : Unix.file_descr = Obj.magic fdnum in
+      let offset = to_int64 (need 1) in
+      let whence =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 2)))
+      in
+      let fail code =
+        errno_set it code;
+        VInt (-1L)
+      in
+      (match whence with
+       | 0 | 1 | 2 ->
+           let cmd =
+             if whence = 0 then Unix.SEEK_SET
+             else if whence = 1 then Unix.SEEK_CUR
+             else Unix.SEEK_END
+           in
+           (try
+              VInt (Unix.LargeFile.lseek fd offset cmd)
+            with
+            | Unix.Unix_error (e, _, _) ->
+                errno_set_unix it e;
+                VInt (-1L)
+            | _ -> fail 5)
+       | _ ->
+           (match
+              (try Some (Unix.fstat fd) with _ -> None)
+            with
+            | None -> fail 9
+            | Some st ->
+                let opath =
+                  match file_fd_flags fdnum with
+                  | Some fl -> fl land 0o10000000 <> 0
+                  | None -> false
+                in
+                if opath then fail 9
+                else if whence <> 3 && whence <> 4 then
+                  fail 22
+                else
+                  (match st.Unix.st_kind with
+                   | Unix.S_FIFO | Unix.S_SOCK -> fail 29
+                   | Unix.S_DIR -> fail 22
+                   | _ ->
+                       raise
+                         (Runtime_error
+                            "lseek: SEEK_DATA/SEEK_HOLE \
+                             unsupported"))))
   | "select" ->
       (* select (inventory83): census-order next name after
          link (muse 73199: select, then accept, libm
