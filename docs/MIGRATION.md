@@ -6468,6 +6468,77 @@ LIMIT ?、物化行列界与长名界、attach/aux、
 提交说明。下一步：子查询内层 FROM 派生
 表，或 pg/mysql 真服务器差分。
 
+## db 单元 155：子查询内层 FROM 派生表收口
+
+IN/NOT IN、EXISTS/NOT EXISTS、标量子查询的
+内层 FROM 由只认表名收口到派生表真语义
+（interp+ASM 同语义；口径经 python3 sqlite3
+3.45.1 实测，冲突以实测为准）。子集：内层
+FROM (SELECT ...|VALUES ...|compound)
+[AS] 别名（含多层括号、无别名），派生表本身
+沿单元 154 全形（DISTINCT/表达式/聚合/
+GROUP BY/HAVING/JOIN/LEFT JOIN/子查询项与
+条件/ORDER BY/LIMIT/OFFSET、列名与 dup 改名
+name:1、collation、物化界行 ≤32 列 ≤8 名
+≤15B，超界回 1 且不改表）；子查询层既有形
+不回退（内层 WHERE、标量聚合项、相关引用
+外层列——限定 d.x=t.a 与无限定内层列均可达），
+到达位置沿既有子查询可达面：SELECT 项、
+WHERE、CASE、HAVING（聚合 IN 与表达式）、
+JOIN ON、ORDER BY、聚合参数、UPDATE SET、
+RETURNING、UPSERT SET/WHERE、INSERT VALUES
+项、VALUES 项、复合分支、视图/CTAS/触发器
+体自然到达；CTE 名作内层 FROM、派生表读
+CTE、CTE 体内子查询 FROM 派生表、未引用
+CTE 体不校验、CTE 遮蔽均可达。求值时机沿
+单元 94/141–146：普通/WHERE 形在语句开始
+快照物化、相关形逐行重求值内层 WHERE；
+RETURNING/UPSERT/UPDATE SET 形在求值点对
+演进内容重捕获派生表（视图/目录/借用表先
+刷新、UPSERT 工作行代入），无相关形按分支
+缓存、缓存命中不重捕获。? 按书写序绑定
+（派生表内在前），含体内 LIMIT ? 的
+prepare/bind/step/reset/clear/finalize 全通
+（step 未绑回 1）；事务/保存点、FK、只读
+（query_only 回 8）、attach/aux（派生表读
+aux、主语句写 aux）、重开持久化沿既有。
+坏派生表视图登记成功、查询回 1；坏派生表
+触发器创建成功、触发回 1 且语句原子（实测
+口径）。诚实界（回 1，SQLite 允许）：派生表
+内引用外层列（相关穿透派生表，实测 SQLite
+允许，本引擎无此列回 1）、plain 子查询
+JOIN（FROM u JOIN (SELECT ...) d 与 FROM
+(SELECT ...) d JOIN u，既有 plain 子查询无
+JOIN 界不变；派生表内 JOIN 与复合分支 JOIN
+派生表可达）、IN/EXISTS 项限定列 d.x（既有
+项形界）、嵌套 WITH/RECURSIVE/MATERIALIZED、
+CTE 引用别名与自连接、ORDER BY ordinal、
+改名后 "a:1" 引号引用、第四支复合等沿既有；
+别名列清单 AS d(x) 实测 SQLite 本身语法错，
+维持回 1；CHECK/GENERATED/DEFAULT 子查询
+禁令不变。明记偏离：prepare/explain 期
+capture 物化可能提前报求值错误沿单元 153；
+派生表整体物化（EXISTS 不惰性跳过内层）。
+既有语料期望翻转（检查数不变）：fromsel154
+的子查询内层 FROM 派生表回 1 三形改派生表
+内引用外层列维持诚实界回 1。新增
+subfrom155 双侧同语料 364 项检查（IN/EXISTS/
+标量基本形与别名/无别名/多层括号、派生内
+全形与 collation/dup/VALUES/复合源、相关形、
+各到达位置、CTE 相邻面、DML/RETURNING
+演进与缓存/UPSERT、视图/CTAS/触发器与坏形
+时机、诚实界与物化界、EXPLAIN、事务/保存
+点、FK、只读、attach/aux、? 绑定与
+prepare/step 全周期含 LIMIT ?、重开）与跨
+后端相位 write/read/read2 分别 18/18/13 项
+检查（main+aux 文件库、双向写读，magics
+SCDB110U、载荷 94256 不变）。剩余偏离：上述
+诚实界与明记偏离；pg/mysql 真服务器差分未
+做；sci 引擎持久化（open 仍不落盘）未做。
+全量 test_sci 读数见提交说明。下一步：
+派生表内相关引用或 plain 子查询 JOIN，
+或 pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

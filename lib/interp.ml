@@ -1527,6 +1527,17 @@ and sqlite_sub = {
      reference resolves against no outer row and
      errors, the documented bound *)
   sq_sub_compound : (string * int) option;
+  (* unit 155: derived-table inner FROM: the
+     parenthesized SELECT / VALUES / compound text
+     and the count of ? parameters written before
+     it; sq_sub_table is the [AS] alias ("" when
+     none).  The text re-parses and materializes
+     like a unit-154 FROM derived source (rows
+     <= 32, cols <= 8, names <= 15 bytes, dup
+     rename); a reference inside it to an outer
+     column errors (no such column, documented
+     bound -- SQLite correlates through it) *)
+  sq_sub_derived : (string * int) option;
 }
 
 and sqlite_where = sqlite_cond list * bool list * int
@@ -1545,6 +1556,9 @@ and sqlite_scalar = {
   (* unit 153: compound scalar inner, as
      sq_sub_compound *)
   sq_sc_compound : (string * int) option;
+  (* unit 155: derived-table inner FROM, as
+     sq_sub_derived *)
+  sq_sc_derived : (string * int) option;
 }
 
 (* unit 96 FOREIGN KEY: child column indexes, parent
@@ -2406,14 +2420,16 @@ let sq_persist_decode payload =
     let where = r_where () in
     { sq_sub_table = table; sq_sub_col = col;
       sq_sub_where = where; sq_sub_values = None;
-        sq_sub_compound = None }
+        sq_sub_compound = None;
+        sq_sub_derived = None }
   and r_scalar () =
     let table = r_s () in
     let item = r_expr () in
     let where = r_where () in
     { sq_sc_table = table; sq_sc_item = item;
       sq_sc_where = where; sq_sc_values = None;
-        sq_sc_compound = None }
+        sq_sc_compound = None;
+        sq_sc_derived = None }
   and r_agg () =
     match r_i () with
     | 0 -> Sq_count_star
@@ -4010,7 +4026,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
      one is present, None otherwise.  Strings and
      quoted identifiers are skipped; the position is
      not moved *)
-  and scan_compound kw =
+  and scan_inner kw =
     let start = !pos in
     let i = ref start in
     let depth = ref 0 in
@@ -4058,10 +4074,65 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         then found := true
       end else incr i
     done;
-    if !found then
-      Some (kw ^ String.sub sql start (!endpos - start),
-            !endpos, !nparams)
+    (kw ^ String.sub sql start (!endpos - start),
+     !endpos, !nparams, !found)
+  and scan_compound kw =
+    let (text, endpos, nparams, found) =
+      scan_inner kw in
+    if found then Some (text, endpos, nparams)
     else None
+  (* unit 155: a subquery inner FROM source: a plain
+     table name, or a parenthesized SELECT / VALUES /
+     compound derived table with an optional [AS]
+     alias (multi-paren, no alias column list, as
+     the unit-154 FROM source).  Returns (name,
+     derived text option); the derived text and its
+     ? count ride the descriptor like a compound
+     inner, so written-order binding is preserved *)
+  and sub_from () =
+    skip ();
+    if !pos < n && sql.[!pos] = '(' then begin
+      let opens = ref 0 in
+      while accept_char '(' do incr opens done;
+      if !opens > 16 then err ();
+      skip ();
+      let kw =
+        if accept_kw "VALUES" then "VALUES"
+        else if accept_kw "SELECT" then "SELECT"
+        else err ()
+      in
+      let offset = !params in
+      let (text, endpos, nparams, _) =
+        scan_inner kw in
+      pos := endpos;
+      params := !params + nparams;
+      for _i = 1 to !opens do
+        expect_char ')'
+      done;
+      let alias =
+        if accept_kw "AS" then name ()
+        else begin
+          let save = !pos in
+          skip ();
+          if !pos < n && is_ident_start sql.[!pos]
+          then begin
+            let w = ident () in
+            (match sq_upper w with
+             | "INNER" | "LEFT" | "JOIN" | "WHERE"
+             | "GROUP" | "HAVING" | "ORDER" | "LIMIT"
+             | "UNION" | "INTERSECT" | "EXCEPT" | "ON"
+             | "OFFSET" | "CROSS" | "NATURAL" | "RIGHT"
+             | "FULL" | "USING" | "INDEXED" | "WINDOW"
+             | "RETURNING" ->
+                 pos := save; ""
+             | _ ->
+                 if String.length w > 15 then err ();
+                 w)
+          end else ""
+        end
+      in
+      (alias, Some (text, offset))
+    end else (name (), None)
   and compound_scalar depth (text, endpos, nparams) =
     if depth + 1 > 16 then err ();
     if !in_sub > 0 then err ();
@@ -4077,7 +4148,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         sq_sc_item = Sq_expr_col (None, "column1");
         sq_sc_where = ([], [], 0);
         sq_sc_values = None;
-        sq_sc_compound = Some (text, offset) }
+        sq_sc_compound = Some (text, offset);
+        sq_sc_derived = None }
   and compound_sub depth neg lhs (text, endpos, nparams) =
     if depth + 1 > 16 then err ();
     if !in_sub > 0 then err ();
@@ -4095,7 +4167,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
            | Some _ -> "column1" | None -> "");
         sq_sub_where = ([], [], 0);
         sq_sub_values = None;
-        sq_sub_compound = Some (text, offset) }
+        sq_sub_compound = Some (text, offset);
+        sq_sub_derived = None }
     in
     (match lhs with
      | None -> Sq_expr_exists (neg, sub)
@@ -4134,13 +4207,13 @@ let rec sq_parse (sql : string) : sqlite_parsed =
     in
     scalar_agg := saved_agg;
     in_scalar_item := saved_item;
-    let stable, swhere =
+    let stable, sderived, swhere =
       try
         expect_kw "FROM";
-        let stable = name () in
+        let (stable, sderived) = sub_from () in
         let swhere = opt_where_gen false in
         expect_char ')';
-        (stable, swhere)
+        (stable, sderived, swhere)
       with e ->
         in_agg_arg := saved_agg_arg;
         raise e
@@ -4153,7 +4226,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
     Sq_expr_scalar
       { sq_sc_table = stable; sq_sc_item = item;
         sq_sc_where = swhere; sq_sc_values = None;
-        sq_sc_compound = None }
+        sq_sc_compound = None;
+        sq_sc_derived = sderived }
   (* Unit 145 EXISTS / IN subquery expression after
      SELECT: the unit-70/81 inner shape (EXISTS item
      *, 1 or one unqualified column; IN one
@@ -4191,7 +4265,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           end
     in
     expect_kw "FROM";
-    let stable = name () in
+    let (stable, sderived) = sub_from () in
     incr in_sub;
     let swhere = opt_where_gen false in
     expect_char ')';
@@ -4203,7 +4277,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       { sq_sub_table = stable; sq_sub_col = scol;
         sq_sub_where = swhere;
         sq_sub_values = None;
-        sq_sub_compound = None }
+        sq_sub_compound = None;
+        sq_sub_derived = sderived }
     in
     (match lhs with
      | None -> Sq_expr_exists (neg, sub)
@@ -4311,7 +4386,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         sq_sc_item = Sq_expr_col (None, "column1");
         sq_sc_where = ([], [], 0);
         sq_sc_values = Some rows;
-        sq_sc_compound = None }
+        sq_sc_compound = None;
+        sq_sc_derived = None }
   (* unit 152 EXISTS / IN VALUES inner, VALUES
      consumed: EXISTS any arity, IN one column *)
   and sub_expr_values depth neg lhs =
@@ -4340,7 +4416,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
            | Some _ -> "column1" | None -> "");
         sq_sub_where = ([], [], 0);
         sq_sub_values = Some rows;
-        sq_sub_compound = None }
+        sq_sub_compound = None;
+        sq_sub_derived = None }
     in
     (match lhs with
      | None -> Sq_expr_exists (neg, sub)
@@ -7259,6 +7336,17 @@ let sq_render_check (where : sqlite_where) : string =
     | 9 -> "trim" | 10 -> "ltrim" | 11 -> "rtrim"
     | 12 -> "replace" | _ -> "abs"
   in
+  (* unit 155: a derived inner FROM reconstructs
+     as its parenthesized text plus alias *)
+  let from_src name derived =
+    match derived with
+    | Some (text, _) ->
+        add "("; add text; add ")";
+        if name <> "" then begin
+          add " "; add name
+        end
+    | None -> add name
+  in
   let rec expr prec = function
     | Sq_expr_lit c -> cell c
     | Sq_expr_param _ -> add "?"
@@ -7309,7 +7397,8 @@ let sq_render_check (where : sqlite_where) : string =
         add " end"
     | Sq_expr_scalar sc ->
         add "(select "; expr 0 sc.sq_sc_item;
-        add " from "; add sc.sq_sc_table;
+        add " from ";
+        from_src sc.sq_sc_table sc.sq_sc_derived;
         where_sql sc.sq_sc_where;
         add ")"
     | Sq_expr_exists (neg, sub) ->
@@ -7317,7 +7406,8 @@ let sq_render_check (where : sqlite_where) : string =
         add "exists(select ";
         add (if sub.sq_sub_col = "" then "1"
              else sub.sq_sub_col);
-        add " from "; add sub.sq_sub_table;
+        add " from ";
+        from_src sub.sq_sub_table sub.sq_sub_derived;
         where_sql sub.sq_sub_where;
         add ")"
     | Sq_expr_in_sub (lhs, neg, sub) ->
@@ -7325,7 +7415,8 @@ let sq_render_check (where : sqlite_where) : string =
         add (if neg then " not in (select "
              else " in (select ");
         add sub.sq_sub_col;
-        add " from "; add sub.sq_sub_table;
+        add " from ";
+        from_src sub.sq_sub_table sub.sq_sub_derived;
         where_sql sub.sq_sub_where;
         add ")"
     | Sq_expr_aggcell agg ->
@@ -7408,14 +7499,15 @@ let sq_render_check (where : sqlite_where) : string =
          | None -> ());
         add (if neg then " not in(select " else " in(select ");
         add sub.sq_sub_col; add " from ";
-        add sub.sq_sub_table;
+        from_src sub.sq_sub_table sub.sq_sub_derived;
         where_sql sub.sq_sub_where;
         add ")"
     | Sq_cond_exists (neg, sub) ->
         add (if neg then "not exists(select " else "exists(select ");
         add (if sub.sq_sub_col = "" then "*"
              else sub.sq_sub_col);
-        add " from "; add sub.sq_sub_table;
+        add " from ";
+        from_src sub.sq_sub_table sub.sq_sub_derived;
         where_sql sub.sq_sub_where;
         add ")"
     | Sq_cond_like (e, neg, v, esc) ->
@@ -9924,6 +10016,17 @@ let sq153_validate_from_ref :
     (sqlite_db -> sqlite_from_src -> unit) ref =
   ref (fun _ _ -> raise (Sq_error 1))
 
+(* unit 155: a subquery inner derived table as a
+   synthetic table (alias, (text, param offset));
+   binds None is the shape (validation judges the
+   inner query, no rows materialize, so a body
+   LIMIT ? prepares), Some binds materializes
+   whole like a unit-154 FROM derived source *)
+let sq155_derived_ref :
+    (sqlite_db -> (int, sqlite_cell) Hashtbl.t option
+     -> string -> string * int -> sqlite_table) ref =
+  ref (fun _ _ _ _ -> raise (Sq_error 1))
+
 (* unit 153: a compound subquery materializes once
    per statement (the ASM descriptor snapshot);
    caches key on the descriptor identity and clear
@@ -10889,11 +10992,22 @@ and sq_sub_vals db binds cell_of sub =
       in
       (st, ci, vals)
   | None ->
+  (* unit 155: a derived inner table shapes first
+     (columns / collations for the correlated and
+     cache judgement); the whole materialization
+     runs only on an actual evaluation, never on
+     an uncorrelated cache hit *)
   let st =
-    match sq_table_of db sub.sq_sub_table with
-    | Some st -> st
-    | None -> raise (Sq_error 1)
+    match sub.sq_sub_derived with
+    | Some derived ->
+        !sq155_derived_ref db None sub.sq_sub_table
+          derived
+    | None ->
+        (match sq_table_of db sub.sq_sub_table with
+         | Some st -> st
+         | None -> raise (Sq_error 1))
   in
+  let st_full = ref st in
   let ci =
     if sub.sq_sub_col = "" then None
     else
@@ -10925,12 +11039,21 @@ and sq_sub_vals db binds cell_of sub =
         in
         vals
     | _ ->
-        (match ctx with
-         | Some _ -> sq142_refresh ctx st
-         | None -> ());
+        (match sub.sq_sub_derived with
+         | Some derived ->
+             st_full :=
+               !sq155_derived_ref db (Some binds)
+                 sub.sq_sub_table derived
+         | None ->
+             (match ctx with
+              | Some _ -> sq142_refresh ctx st
+              | None -> ()));
+        let st = !st_full in
         let rows =
           match ctx with
-          | Some ctx when st == ctx.sq141_target ->
+          | Some ctx
+            when sub.sq_sub_derived = None
+                 && st == ctx.sq141_target ->
               Option.value ctx.sq141_work
                 ~default:st.sq_rows
           | _ -> st.sq_rows
@@ -10962,7 +11085,7 @@ and sq_sub_vals db binds cell_of sub =
          | None -> ());
         vals
   in
-  (st, ci, vals)
+  (!st_full, ci, vals)
 
 and sq141_values_correlated rows =
   List.exists
@@ -11096,10 +11219,16 @@ and sq_scalar_value db binds outer_cell_of sc =
             | None -> ());
            cell)
   | None ->
+  (* unit 155: derived shape first, as sq_sub_vals *)
   let st =
-    match sq_table_of db sc.sq_sc_table with
-    | Some st -> st
-    | None -> raise (Sq_error 1)
+    match sc.sq_sc_derived with
+    | Some derived ->
+        !sq155_derived_ref db None sc.sq_sc_table
+          derived
+    | None ->
+        (match sq_table_of db sc.sq_sc_table with
+         | Some st -> st
+         | None -> raise (Sq_error 1))
   in
   let ctx = !sq141_ctx in
   let cache_key =
@@ -11123,12 +11252,22 @@ and sq_scalar_value db binds outer_cell_of sc =
       in
       cell
   | _ ->
-      (match ctx with
-       | Some _ -> sq142_refresh ctx st
-       | None -> ());
+      let st =
+        match sc.sq_sc_derived with
+        | Some derived ->
+            !sq155_derived_ref db (Some binds)
+              sc.sq_sc_table derived
+        | None ->
+            (match ctx with
+             | Some _ -> sq142_refresh ctx st
+             | None -> ());
+            st
+      in
       let rows =
         match ctx with
-        | Some ctx when st == ctx.sq141_target ->
+        | Some ctx
+          when sc.sq_sc_derived = None
+               && st == ctx.sq141_target ->
             Option.value ctx.sq141_work
               ~default:st.sq_rows
         | _ -> st.sq_rows
@@ -11639,7 +11778,14 @@ let sq_validate_sub db ctx sub =
   match sub.sq_sub_values with
   | Some rows -> sq_validate_values_refs ctx rows
   | None ->
-  match sq_table_of db sub.sq_sub_table with
+  match
+    (match sub.sq_sub_derived with
+     | Some derived ->
+         Some
+           (!sq155_derived_ref db None
+              sub.sq_sub_table derived)
+     | None -> sq_table_of db sub.sq_sub_table)
+  with
   | None -> raise (Sq_error 1)
   | Some st ->
       if sub.sq_sub_col <> ""
@@ -12043,7 +12189,14 @@ let sq_validate_scalar db (node, ctx_tag) =
   match sc.sq_sc_values with
    | Some rows -> sq_validate_values_refs ctx rows
    | None ->
-  match sq_table_of db sc.sq_sc_table with
+  match
+    (match sc.sq_sc_derived with
+     | Some derived ->
+         Some
+           (!sq155_derived_ref db None
+              sc.sq_sc_table derived)
+     | None -> sq_table_of db sc.sq_sc_table)
+  with
   | None -> raise (Sq_error 1)
   | Some st ->
       if sq_expr_scalars sc.sq_sc_item <> [] then
@@ -18235,10 +18388,11 @@ let rec sq_where_refs db (conds, _, _) =
     (function
       | Sq_cond_in_sub (_, _, sub)
       | Sq_cond_exists (_, sub) ->
-          (match sub.sq_sub_compound with
-           | Some (text, _) ->
+          (match sub.sq_sub_compound, sub.sq_sub_derived with
+           | Some (text, _), _ | None, Some (text, _) ->
                sq_read_refs db (sq_parse text)
-           | None ->
+               @ sq_where_refs db sub.sq_sub_where
+           | None, None ->
                sub.sq_sub_table
                :: sq_where_refs db sub.sq_sub_where)
       | _ -> [])
@@ -18260,15 +18414,18 @@ and sq_read_refs db stmt =
       (fun (node, _) ->
          match node with
          | `Scalar sc ->
-             (match sc.sq_sc_compound with
-              | Some (text, _) ->
+             (match sc.sq_sc_compound, sc.sq_sc_derived with
+              | Some (text, _), _
+              | None, Some (text, _) ->
                   sq_read_refs db (sq_parse text)
-              | None -> [ sc.sq_sc_table ])
+              | None, None -> [ sc.sq_sc_table ])
          | `Sub sub ->
-             (match sub.sq_sub_compound with
-              | Some (text, _) ->
+             (match sub.sq_sub_compound,
+                    sub.sq_sub_derived with
+              | Some (text, _), _
+              | None, Some (text, _) ->
                   sq_read_refs db (sq_parse text)
-              | None -> [ sub.sq_sub_table ]))
+              | None, None -> [ sub.sq_sub_table ]))
       (fst (sq_parsed_scalars db stmt))
   in
   match stmt with
@@ -18951,7 +19108,85 @@ let () =
          in
          let colls =
            List.map snd (sq_result_colls db u) in
-         (names, rows, colls)))
+         (names, rows, colls)));
+  (* unit 155: subquery inner derived table *)
+  sq155_derived_ref :=
+    (fun db binds_opt alias (text, offset) ->
+       let query =
+         match sq_parse text with
+         | Sq_select _ | Sq_union _ | Sq_values _
+             as q -> q
+         | _ -> raise (Sq_error 1)
+       in
+       match binds_opt with
+       | None ->
+           sq_validate db query;
+           sq153_from_table db None
+             (Sq_from_compound (alias, query))
+       | Some binds ->
+           let shifted =
+             sq153_shift_binds binds offset in
+           let query =
+             if !sq154_prepare_only then
+               sq154_strip_limits shifted query
+             else query
+           in
+           sq153_with_shifted_coll offset (fun () ->
+             (* unit 141/142 timing: under a RETURNING /
+                UPSERT / UPDATE SET context the derived
+                source reads the evolving contents --
+                view / catalog / borrowed temporaries
+                it names refresh, and the UPSERT
+                working rows stand in for the target *)
+             let ctx = !sq141_ctx in
+             (match ctx with
+              | Some ctx ->
+                  let refs = sq_read_refs db query in
+                  let done_ = ref [] in
+                  List.iter
+                    (fun (t, _) ->
+                       if List.exists
+                            (fun r ->
+                               sq_upper r
+                               = sq_upper t.sq_name)
+                            refs
+                          && not
+                               (List.exists
+                                  (fun t' -> t' == t)
+                                  !done_)
+                       then begin
+                         done_ := t :: !done_;
+                         sq142_refresh (Some ctx) t
+                       end)
+                    !sq142_refreshers
+              | None -> ());
+             let swap =
+               match ctx with
+               | Some { sq141_work = Some work;
+                        sq141_target = t; _ }
+                 when List.exists
+                        (fun x -> x == t) db.sq_tables ->
+                   let saved = t.sq_rows in
+                   t.sq_rows <- work;
+                   Some (t, saved)
+               | _ -> None
+             in
+             match
+               sq153_from_table db (Some shifted)
+                 (Sq_from_compound (alias, query))
+             with
+             | tbl ->
+                 (match swap with
+                  | Some (t, saved) ->
+                      t.sq_rows <- saved
+                  | None -> ());
+                 tbl
+             | exception e ->
+                 (match swap with
+                  | Some (t, saved) ->
+                      t.sq_rows <- saved
+                  | None -> ());
+                 raise e))
 
 let rec sq_write_target = function
   | Sq_insert (_, tname, _, _, _, _, _)
@@ -20220,15 +20455,19 @@ let rec sq_c139_candidates db binds stmt =
             (fun node ->
                match node with
                | `Scalar sc ->
-                   (match sc.sq_sc_compound with
-                    | Some (text, _) ->
+                   (match sc.sq_sc_compound,
+                          sc.sq_sc_derived with
+                    | Some (text, _), _
+                    | None, Some (text, _) ->
                         sq_read_refs db' (sq_parse text)
-                    | None -> [ sc.sq_sc_table ])
+                    | None, None -> [ sc.sq_sc_table ])
                | `Sub sub ->
-                   (match sub.sq_sub_compound with
-                    | Some (text, _) ->
+                   (match sub.sq_sub_compound,
+                          sub.sq_sub_derived with
+                    | Some (text, _), _
+                    | None, Some (text, _) ->
                         sq_read_refs db' (sq_parse text)
-                    | None -> [ sub.sq_sub_table ]))
+                    | None, None -> [ sub.sq_sub_table ]))
             nodes
         in
         match main with
