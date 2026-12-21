@@ -41120,6 +41120,113 @@ L_E:
              \    !buf\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* getgid (inventory154): rank 47 in the muse 74375
+     order (ococ freq 0, after freeifaddrs); emit_c
+     was true libc getgid but the interpreter
+     rejected it as an unknown extern and the C end
+     compiled implicit (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares getgid
+     beside freeifaddrs).  Measured glibc 2.39
+     shapes (errno preset 42; OCaml Unix.getgid
+     probed identical): returns the real gid, stable
+     across calls, errno untouched, never fails;
+     real, not effective -- after setegid(1000)
+     getgid still reads the real gid while getegid
+     reads 1000, after setgid(65534) both read 65534.
+     Identity is the caller's own, so the pin checks
+     non-negativity, stability, errno untouched and
+     fork inheritance (the child reads the same gid
+     with errno untouched, reported via its exit
+     status), not a fixed number. *)
+  let getgid_src = {|@extern getgid() -> i32
+@extern fork() -> i32
+@extern waitpid(pid: i32, status: ptr, options: i32) -> i32
+@extern _exit(code: i32) -> void
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e=%d,%d,%d st=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    stslot = alloc 8
+    store ep+0, 42 as i32
+    g1 = call @getgid()
+    e1 = load ep+0 as i32
+    ok = sge g1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    g2 = call @getgid()
+    e2 = load ep+0 as i32
+    ok = eq g2, g1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    p = call @fork()
+    ischild = eq p, 0
+    br ischild -> L_CHILD, L_PARENT
+L_CHILD:
+    store ep+0, 42 as i32
+    cg = call @getgid()
+    ce = load ep+0 as i32
+    cok = eq cg, g1
+    cok2 = eq ce, 42
+    csum = add cok, cok2
+    code = sub 2, csum
+    !code
+    !csum
+    !cok2
+    !cok
+    !ce
+    !cg
+    !ischild
+    !p
+    !bad
+    !ok
+    !e2
+    !g2
+    !e1
+    !g1
+    !stslot
+    !fails
+    !ep
+    call @_exit(code)
+    return 3
+L_PARENT:
+    !ischild
+    e3 = load ep+0 as i32
+    store stslot+0, -777 as i32
+    w = call @waitpid(p, stslot, 0)
+    st = load stslot+0 as i32
+    ok = eq w, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq st, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, st)
+    !q
+    !st
+    !w
+    !e3
+    !p
+    !bad
+    !ok
+    !e2
+    !g2
+    !e1
+    !g1
+    !stslot
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "getgid" (prelude ^ getgid_src) 0
+    "fails=0 e=42,42,42 st=0\n";
+  expect_run "interp getgid" getgid_src 0
+    "fails=0 e=42,42,42 st=0\n";
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for

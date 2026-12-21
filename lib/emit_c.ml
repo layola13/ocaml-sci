@@ -3022,7 +3022,7 @@ let emit_c (m : module_) : string =
          || s.fname = "chown" || s.fname = "chroot"
          || s.fname = "clock_gettime"
          || s.fname = "closedir" || s.fname = "fchown"
-         || s.fname = "freeifaddrs")
+         || s.fname = "freeifaddrs" || s.fname = "getgid")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3317,6 +3317,20 @@ let emit_c (m : module_) : string =
       emit "#endif";
       emit "extern void freeifaddrs(struct ifaddrs *);"
     end;
+    if List.exists (fun s -> s.fname = "getgid") externs
+    then
+      (* getgid (inventory154): POSIX name with no ISO C
+         declaration; without this a getgid-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         proc helper chunk's identical declaration
+         beside it is compatible (gid_t is unsigned
+         int; the overflow gid 4294967295 therefore
+         reads as a large positive at the C end while
+         the interpreter's Unix.getgid int shape reads
+         -1, registered).  Windows has no gid,
+         registered. *)
+      emit "extern unsigned int getgid(void);";
     if List.exists (fun s -> s.fname = "execvpe") externs
     then
       (* execvpe (inventory136): POSIX/GNU name with no

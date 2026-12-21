@@ -26091,6 +26091,33 @@ and call_builtin it name args =
           (Runtime_error
              "freeifaddrs: no ifaddrs source in the \
               interpreter yet (getifaddrs unimplemented)")
+  | "getgid" ->
+      (* getgid (inventory154): rank 47 in the muse
+         74375 order (ococ call frequency 0, after
+         freeifaddrs); emit_c is true libc getgid but
+         the interpreter rejected it as an unknown
+         extern, and no preamble header declared it
+         (implicit, measured); emit_c now
+         self-declares it beside freeifaddrs.
+         Semantics measured on the host glibc 2.39
+         (errno preset 42, -fno-builtin) and OCaml's
+         Unix.getgid probed identical: returns the
+         calling process's real gid, the same on
+         repeated calls, errno untouched, never
+         fails; it is the real gid, not the effective
+         one -- a child after setegid(1000) still
+         reads getgid 0 while getegid reads 1000, and
+         after setgid(65534) both read 65534
+         (setregid 1000/2000 splits them 1000/2000).
+         One Unix.getgid on the host process: under
+         the interpreter that is the interpreter
+         process's own real gid, exactly as the C
+         end's is the generated program's -- identity
+         is the caller's own, so the pin checks
+         non-negativity, stability, errno untouched
+         and fork inheritance rather than a fixed
+         number.  Windows has no gid, registered. *)
+      VInt (Int64.of_int (Unix.getgid ()))
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,
