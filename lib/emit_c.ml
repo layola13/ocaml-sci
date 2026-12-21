@@ -3014,7 +3014,8 @@ let emit_c (m : module_) : string =
          || s.fname = "lseek" || s.fname = "connect"
          || s.fname = "tcgetattr" || s.fname = "socketpair"
          || s.fname = "utimes" || s.fname = "shutdown"
-         || s.fname = "execvpe" || s.fname = "fsync")
+         || s.fname = "execvpe" || s.fname = "fsync"
+         || s.fname = "getuid")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3185,6 +3186,14 @@ let emit_c (m : module_) : string =
          it is compatible.  Windows has _commit, no
          fsync, registered. *)
       emit "extern int fsync(int);";
+    if List.exists (fun s -> s.fname = "getuid") externs
+    then
+      (* getuid (inventory138): POSIX name with no ISO C
+         declaration; without this a getuid-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).
+         Windows has no uid, registered. *)
+      emit "extern int getuid(void);";
     if List.exists (fun s -> s.fname = "getsockname") externs
     then begin
       (* getsockname (inventory121): POSIX name with no

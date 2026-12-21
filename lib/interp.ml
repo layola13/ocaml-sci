@@ -24932,6 +24932,33 @@ and call_builtin it name args =
        | _ ->
            errno_set it 5;
            VInt (-1L))
+  | "getuid" ->
+      (* getuid (inventory138): rank 31 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 3, after fsync); emit_c is true
+         libc getuid but the interpreter rejected it
+         as an unknown extern, and no preamble header
+         declared it (implicit, measured); emit_c now
+         self-declares it beside fsync.  Semantics
+         measured on the host glibc 2.39 (errno preset
+         42, -fno-builtin) and OCaml's Unix.getuid
+         probed identical: returns the calling
+         process's real uid, the same on repeated
+         calls, errno untouched, never fails; it is
+         the real uid, not the effective one -- a
+         child after seteuid(1000) still reads
+         getuid 0 while geteuid reads 1000, and after
+         setuid(65534) both read 65534 (setreuid
+         1000/2000 splits them 1000/2000).  One
+         Unix.getuid on the host process: under the
+         interpreter that is the interpreter process's
+         own real uid, exactly as the C end's is the
+         generated program's -- identity is the
+         caller's own, so the pin checks
+         non-negativity, stability, errno untouched
+         and fork inheritance rather than a fixed
+         number.  Windows has no uid, registered. *)
+      VInt (Int64.of_int (Unix.getuid ()))
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,
