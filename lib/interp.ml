@@ -1697,6 +1697,11 @@ type sqlite_limit = sqlite_value option
    expression with its trimmed source text (the JSON key
    part when unaliased) *)
 type sqlite_item =
+  (* unit 161: a star item, bare (None) or qualified
+     t.* (Some t); expanded against the FROM tables
+     at validate / execution, at most 8 result
+     columns, no alias (SQLite measured) *)
+  | Sq_item_star of string option
   | Sq_item_col of sqlite_colref * string option
   | Sq_item_agg of sqlite_agg * string option
   (* unit 75: expression, source text (JSON key when
@@ -3201,6 +3206,22 @@ let rec sq_parse (sql : string) : sqlite_parsed =
     let first = name () in
     if accept_char '.' then (Some first, name ())
     else (None, first)
+  in
+  (* unit 161: a star item at the cursor -- bare *
+     or qualified t.* (plain identifier qualifier;
+     a quoted qualifier stays an honest bound) --
+     or None with the cursor restored *)
+  let star_item_opt () =
+    skip ();
+    let save = !pos in
+    if accept_char '*' then Some (Sq_item_star None)
+    else if !pos < n && is_ident_start sql.[!pos] then begin
+      let w = try Some (name ()) with Sq_error _ -> None in
+      match w with
+      | Some w when accept_char '.' && accept_char '*' ->
+          Some (Sq_item_star (Some w))
+      | _ -> pos := save; None
+    end else None
   in
   (* unit 105: a collation name after COLLATE; only
      BINARY / NOCASE / RTRIM exist, an unknown name
@@ -4999,9 +5020,20 @@ let rec sq_parse (sql : string) : sqlite_parsed =
      unconsumed and fails the trailing check. *)
   let opt_returning () =
     if not (accept_kw "RETURNING") then None
-    else if accept_char '*' then Some None
+    else if (skip ();
+             let save = !pos in
+             if accept_char '*' then begin
+               skip ();
+               if !pos < n && sql.[!pos] = ',' then begin
+                 pos := save; false
+               end else true
+             end else false)
+    then Some None
     else begin
       let item () =
+        match star_item_opt () with
+        | Some it -> it
+        | None ->
         skip ();
         let start = !pos in
         let e = expr () in
@@ -5024,7 +5056,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           | Sq_item_col (c, _) -> Sq_item_col (c, Some alias)
           | Sq_item_expr (e, raw, _) ->
               Sq_item_expr (e, raw, Some alias)
-          | Sq_item_agg _ -> err ()
+          | Sq_item_agg _ | Sq_item_star _ -> err ()
         end else begin
           (match base with
            | Sq_item_expr (_, raw, None)
@@ -5251,6 +5283,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
            quantifier, as SQLite measured *)
         if not distinct then ignore (accept_kw "ALL");
         let item () =
+          match star_item_opt () with
+          | Some it -> it
+          | None ->
           (* aggregate call lookahead: COUNT/SUM/MIN/MAX/
              AVG immediately followed by '(' *)
           let save = !pos in
@@ -5330,6 +5365,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             | Sq_item_agg (a, _) -> Sq_item_agg (a, Some alias)
             | Sq_item_expr (e, raw, _) ->
                 Sq_item_expr (e, raw, Some alias)
+            | Sq_item_star _ -> err ()
           end
            | None -> begin
             (match base with
@@ -5345,8 +5381,24 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           end)
         in
         let cols =
-          if accept_char '*' then None
-          else begin
+          (* unit 161: a lone * keeps the star form; a
+             * followed by a comma is a mixed item list *)
+          skip ();
+          let save = !pos in
+          if accept_char '*' then begin
+            skip ();
+            if !pos < n && sql.[!pos] = ',' then begin
+              pos := save;
+              let rec go acc =
+                let it = item () in
+                let acc = it :: acc in
+                if List.length acc > 8 then err ();
+                if accept_char ',' then go acc
+                else List.rev acc
+              in
+              Some (go [])
+            end else None
+          end else begin
             let rec go acc =
               let it = item () in
               let acc = it :: acc in
@@ -5419,7 +5471,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
              List.iter
                (function
                  | Sq_item_agg _ -> err ()
-                 | Sq_item_col _ | Sq_item_expr _ -> ())
+                 | Sq_item_col _ | Sq_item_expr _
+                 | Sq_item_star _ -> ())
                items
          | None -> ());
         Sq_select (distinct, tname, None, cols, where, [],
@@ -5610,7 +5663,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                List.iter
                  (function
                    | Sq_item_agg _ -> err ()
-                   | Sq_item_col _ | Sq_item_expr _ -> ())
+                   | Sq_item_col _ | Sq_item_expr _
+                   | Sq_item_star _ -> ())
                  items
            | None -> ());
           (Sq_select (distinct, tname, None, cols, where,
@@ -5672,7 +5726,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                List.iter
                  (function
                    | Sq_item_agg _ -> err ()
-                   | Sq_item_col _ | Sq_item_expr _ -> ())
+                   | Sq_item_col _ | Sq_item_expr _
+                   | Sq_item_star _ -> ())
                  items
            | None -> ());
           (Sq_select (distinct, tname, None, cols, where,
@@ -6462,9 +6517,37 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                    returning, true)
       end else if accept_kw "SELECT" then begin
         let src_cols =
-          if accept_char '*' then None
-          else begin
+          skip ();
+          let save = !pos in
+          if accept_char '*' then begin
+            skip ();
+            if !pos < n && sql.[!pos] = ',' then begin
+              pos := save;
+              let item () =
+                match star_item_opt () with
+                | Some it -> it
+                | None ->
+                let e = expr () in
+                match e with
+                | Sq_expr_col (None, _ as r) ->
+                    Sq_item_col (r, None)
+                | Sq_expr_col (Some _, _) -> err ()
+                | _ -> Sq_item_expr (e, "", None)
+              in
+              let rec go acc =
+                let it = item () in
+                let acc = it :: acc in
+                if List.length acc > 8 then err ();
+                if accept_char ',' then go acc
+                else List.rev acc
+              in
+              Some (go [])
+            end else None
+          end else begin
             let item () =
+              match star_item_opt () with
+              | Some it -> it
+              | None ->
               let e = expr () in
               match e with
               | Sq_expr_col (None, _ as r) -> Sq_item_col (r, None)
@@ -12712,7 +12795,8 @@ let sq_returning_scalars = function
       List.concat_map
         (function
           | Sq_item_expr (e, _, _) -> sq_expr_scalars e
-          | Sq_item_col _ | Sq_item_agg _ -> [])
+          | Sq_item_col _ | Sq_item_agg _
+          | Sq_item_star _ -> [])
         items
 
 let rec sq_parsed_scalars db = function
@@ -12764,7 +12848,7 @@ let rec sq_parsed_scalars db = function
               (function
                 | Sq_item_expr (e, _, _) -> sq_expr_scalars e
                 | Sq_item_agg (agg, _) -> sq_agg_scalars agg
-                | Sq_item_col _ -> [])
+                | Sq_item_col _ | Sq_item_star _ -> [])
               items
       in
       (List.map
@@ -12798,7 +12882,7 @@ let rec sq_parsed_scalars db = function
                     sq_expr_scalars e
                 | Sq_item_agg (agg, _) ->
                     sq_agg_scalars agg
-                | Sq_item_col _ -> [])
+                | Sq_item_col _ | Sq_item_star _ -> [])
               items
       in
       (* unit 146: HAVING expression / aggregate-IN
@@ -13275,6 +13359,49 @@ let sq_ref_name tables ref =
         else go rest
   in
   go tables
+
+(* unit 161: expand star items against the FROM
+   tables (written name, table, offset): a bare *
+   expands every table in FROM order, t.* the one
+   table it names (an unknown or ambiguous qualifier
+   errors, as SQLite; an outer-table qualifier in a
+   captured subquery inner names no inner table and
+   errors likewise).  Expanded columns are qualified
+   column items; the expanded list is at most 8
+   result columns (the item-slot bound; a lone bare
+   * keeps its cols=None form and may exceed it over
+   a JOIN, as before).  Generated columns expand as
+   in a lone *, rowid is not a column. *)
+let sq_expand_star_items tables items =
+  let expanded =
+    List.concat_map
+      (function
+        | Sq_item_star qual ->
+            let chosen =
+              match qual with
+              | None -> tables
+              | Some q ->
+                  (match
+                     List.filter
+                       (fun (n, _, _) ->
+                          sq_upper n = sq_upper q)
+                       tables
+                   with
+                   | [ one ] -> [ one ]
+                   | _ -> raise (Sq_error 1))
+            in
+            List.concat_map
+              (fun (n, t, _) ->
+                 List.map
+                   (fun c ->
+                      Sq_item_col ((Some n, c), None))
+                   t.sq_cols)
+              chosen
+        | it -> [ it ])
+      items
+  in
+  if List.length expanded > 8 then raise (Sq_error 1);
+  expanded
 
 (* unit 73: index lookup by name (case-insensitive) *)
 let sq_index_of db iname =
@@ -14051,6 +14178,18 @@ let sq_upsert_apply db binds t up new_rows =
 let sq_validate_returning tname t = function
   | None | Some None -> ()
   | Some (Some items) ->
+      (* unit 161: a bare star mixed with other
+         RETURNING items expands; a qualified star
+         is prohibited, as SQLite measured *)
+      let items =
+        if List.exists
+             (function
+               | Sq_item_star (Some _) -> true
+               | _ -> false)
+             items
+        then raise (Sq_error 1)
+        else sq_expand_star_items [ (tname, t, 0) ] items
+      in
       let check (qual, c) =
         (match qual with
          | None -> ()
@@ -14064,7 +14203,8 @@ let sq_validate_returning tname t = function
           | Sq_item_col (ref, _) -> check ref
           | Sq_item_expr (e, _, _) ->
               List.iter check (sq_expr_cols e)
-          | Sq_item_agg _ -> raise (Sq_error 1))
+          | Sq_item_agg _ | Sq_item_star _ ->
+              raise (Sq_error 1))
         items
 
 (* Reference validation shared by prepare/exec/query/step:
@@ -14187,9 +14327,21 @@ let rec sq_validate_raw db = function
              match src_cols with
              | None -> List.length st.sq_cols
              | Some items ->
+                 (* unit 161: star items expand against
+                    the source (a qualified star must
+                    name it); written qualified columns
+                    stay outside the slice *)
+                 let items =
+                   sq_expand_star_items [ (src, st, 0) ]
+                     items in
                  List.iter
                    (function
-                     | Sq_item_col ((None, c), _) ->
+                     | Sq_item_col ((qual, c), _) ->
+                         (match qual with
+                          | None -> ()
+                          | Some q ->
+                              if sq_upper q <> sq_upper src
+                              then raise (Sq_error 1));
                          if sq_col_index st c = None then
                            raise (Sq_error 1)
                      | Sq_item_expr (e, _, _) ->
@@ -14223,10 +14375,19 @@ let rec sq_validate_raw db = function
           join_values
       in
       begin
-           let items = Option.value cols ~default:[] in
+           (* unit 161: star items expand against the
+              FROM tables before every item judgement
+              (aggregate/GROUP BY bare-column bound,
+              DISTINCT ORDER BY result-column check,
+              alias indices) *)
+           let items =
+             sq_expand_star_items tables
+               (Option.value cols ~default:[])
+           in
            let is_agg = function
              | Sq_item_agg _ -> true
-             | Sq_item_col _ | Sq_item_expr _ -> false
+             | Sq_item_col _ | Sq_item_expr _
+             | Sq_item_star _ -> false
            in
            let agg_query =
              group <> [] || List.exists is_agg items
@@ -14336,7 +14497,8 @@ let rec sq_validate_raw db = function
                 | Sq_item_expr (e, _, _) ->
                     List.iter
                       (fun r -> ignore (sq_resolve_ref tables r))
-                      (sq_expr_cols e))
+                      (sq_expr_cols e)
+                | Sq_item_star _ -> raise (Sq_error 1))
              items;
            List.iter
              (fun cond ->
@@ -14359,6 +14521,7 @@ let rec sq_validate_raw db = function
              | Sq_item_col (_, a) -> a
              | Sq_item_agg (_, a) -> a
              | Sq_item_expr (_, _, a) -> a
+             | Sq_item_star _ -> None
            in
            List.iter
              (fun (key, _) ->
@@ -14441,7 +14604,8 @@ let rec sq_validate_raw db = function
                                           | _ -> false
                                         in
                                         unwrap e
-                                    | Sq_item_agg _ -> false)
+                                    | Sq_item_agg _
+                                    | Sq_item_star _ -> false)
                                   items
                               in
                               if not hit then raise (Sq_error 1)
@@ -14527,8 +14691,10 @@ let rec sq_validate_raw db = function
                          sq_ref_name [ (tname, t, 0) ] ref
                      | Sq_item_expr (_, _, Some a) -> a
                      | Sq_item_expr (_, raw, None) -> raw
-                     | Sq_item_agg _ -> raise (Sq_error 1))
-                   items)
+                     | Sq_item_agg _ | Sq_item_star _ ->
+                         raise (Sq_error 1))
+                   (sq_expand_star_items
+                      [ (tname, t, 0) ] items))
         | _ -> raise (Sq_error 1)
       in
       let names = branch_names lb in
@@ -14601,7 +14767,22 @@ let rec sq_validate_raw db = function
                                _, _, _, _, from_values,
                                _) ->
                       (match src_cols with
-                       | Some items -> List.length items
+                       | Some items ->
+                           (* unit 161: expanded arity *)
+                           let st =
+                             match from_values with
+                             | Some fv ->
+                                 !sq153_from_table_ref
+                                   db None fv
+                             | None ->
+                                 (match sq_table_of db src with
+                                  | Some st -> st
+                                  | None ->
+                                      raise (Sq_error 1))
+                           in
+                           List.length
+                             (sq_expand_star_items
+                                [ (src, st, 0) ] items)
                        | None ->
                            (match from_values with
                             | Some src ->
@@ -14655,6 +14836,10 @@ let sq_returning_result db binds t returning ret_rows =
   | Some None ->
       Some (t.sq_cols, List.map fst ret_rows)
   | Some (Some items) ->
+      (* unit 161: bare star expands (a qualified
+         star was refused at validation) *)
+      let items =
+        sq_expand_star_items [ ("", t, 0) ] items in
       let names =
         List.map
           (function
@@ -14664,7 +14849,8 @@ let sq_returning_result db binds t returning ret_rows =
             | Sq_item_col (_, Some a) -> a
             | Sq_item_expr (_, _, Some a) -> a
             | Sq_item_expr (_, raw, None) -> raw
-            | Sq_item_agg _ -> raise (Sq_error 1))
+            | Sq_item_agg _ | Sq_item_star _ ->
+                raise (Sq_error 1))
           items
       in
       let rows =
@@ -14688,7 +14874,7 @@ let sq_returning_result db binds t returning ret_rows =
                           | Sq_item_expr (e, _, _) ->
                               sq_expr_eval (Some db)
                                 binds cell_of e
-                          | Sq_item_agg _ ->
+                          | Sq_item_agg _ | Sq_item_star _ ->
                               raise (Sq_error 1))
                         items))
               ret_rows)
@@ -17751,8 +17937,10 @@ let rec sq_execute_raw db binds = function
                           | Sq_item_col ((_, c), _) -> cell_of (None, c)
                           | Sq_item_expr (e, _, _) ->
                               sq_expr_eval (Some db) binds cell_of e
-                          | Sq_item_agg _ -> raise (Sq_error 1))
-                        items)
+                          | Sq_item_agg _ | Sq_item_star _ ->
+                              raise (Sq_error 1))
+                        (sq_expand_star_items
+                           [ (src, st, 0) ] items))
              else None)
           st.sq_rows)
       in
@@ -18343,8 +18531,11 @@ let sq_item_colls tables t u_opt cols group =
                   ignore group_idx; ignore group_colls;
                   !sq_coll_resolver ref
               | Sq_item_expr (e, _, _) -> sq_expr_coll e
-              | Sq_item_agg _ -> (0, 0))
-            items)
+              | Sq_item_agg _ -> (0, 0)
+              | Sq_item_star _ -> raise (Sq_error 1))
+            (* unit 161: expanded star columns carry
+               their implicit collations *)
+            (sq_expand_star_items tables items))
 
 let rec sq_result_colls db = function
   | Sq_select (_, tname, join, cols, _, group, _, _, _,
@@ -18399,10 +18590,16 @@ let rec sq_select_raw db binds = function
         sq_select_tables db (Some binds) tname join
           from_values join_values
       in
-      let items = Option.value cols ~default:[] in
+      (* unit 161: expanded star items drive names,
+         collations, alias indices and rows alike *)
+      let items =
+        sq_expand_star_items tables
+          (Option.value cols ~default:[])
+      in
       let is_agg = function
         | Sq_item_agg _ -> true
-        | Sq_item_col _ | Sq_item_expr _ -> false
+        | Sq_item_col _ | Sq_item_expr _
+        | Sq_item_star _ -> false
       in
       let agg_query = group <> [] || List.exists is_agg items in
       sq_with_resolver (sq_resolver_tables tables)
@@ -18517,6 +18714,7 @@ let rec sq_select_raw db binds = function
             "avg(" ^ (if d then "distinct " else "") ^ c ^ ")"
         | Sq_item_expr (_, _, Some a) -> a
         | Sq_item_expr (_, raw, None) -> raw
+        | Sq_item_star _ -> raise (Sq_error 1)
       in
       let names =
         match cols, u_opt with
@@ -18536,6 +18734,7 @@ let rec sq_select_raw db binds = function
                 | Sq_item_col (_, a) -> a
                 | Sq_item_agg (_, a) -> a
                 | Sq_item_expr (_, _, a) -> a
+                | Sq_item_star _ -> None
               in
               (match a with
                | Some a when sq_upper a = sq_upper c ->
@@ -18672,7 +18871,8 @@ let rec sq_select_raw db binds = function
             | Sq_item_col (ref, _) -> cell_of row ref
             | Sq_item_expr (e, _, _) ->
                 sq_expr_eval (Some db) binds (cell_of row) e
-            | Sq_item_agg _ -> assert false
+            | Sq_item_agg _ | Sq_item_star _ ->
+                assert false
           in
           (* unit 75 order key source: alias item index,
              expression, or plain column index *)
@@ -18693,6 +18893,7 @@ let rec sq_select_raw db binds = function
                                  | Sq_item_col (_, a) -> a
                                  | Sq_item_agg (_, a) -> a
                                  | Sq_item_expr (_, _, a) -> a
+                                 | Sq_item_star _ -> None
                                in
                                (match a with
                                 | Some a
@@ -18881,6 +19082,7 @@ let rec sq_select_raw db binds = function
                          | Sq_item_col (_, a) -> a
                          | Sq_item_agg (_, a) -> a
                          | Sq_item_expr (_, _, a) -> a
+                         | Sq_item_star _ -> None
                        in
                        (match a with
                         | Some a when qual = None
@@ -18921,7 +19123,8 @@ let rec sq_select_raw db binds = function
                                else gfind (i + 1) rest
                          in
                          gfind 0 eff_group
-                     | Sq_item_agg (agg, _) -> agg_cell agg rows)
+                     | Sq_item_agg (agg, _) -> agg_cell agg rows
+                     | Sq_item_star _ -> Sq_null)
                    items
                in
                let okeys =
@@ -19131,8 +19334,10 @@ let rec sq_select_raw db binds = function
                          sq_ref_name [ (tname, t, 0) ] ref
                      | Sq_item_expr (_, _, Some a) -> a
                      | Sq_item_expr (_, raw, None) -> raw
-                     | Sq_item_agg _ -> raise (Sq_error 1))
-                   items)
+                     | Sq_item_agg _ | Sq_item_star _ ->
+                         raise (Sq_error 1))
+                   (sq_expand_star_items
+                      [ (tname, t, 0) ] items))
         | Sq_union (_, lb2, rb2, _, _, _) ->
             branch_names lb2 @ branch_names rb2
         | _ -> raise (Sq_error 1)
@@ -19778,11 +19983,22 @@ let rec sq153_branch_names db = function
         (fun i -> "column" ^ string_of_int (i + 1))
   | Sq_select (_, tname, join, cols, _, _, _, _, _,
                _, from_values, join_values) ->
+      let table_of name =
+        match sq_table_of db name with
+        | Some t -> Some t
+        | None ->
+            (* unit 161: catalog source names expand
+               like a table for derived star items *)
+            if sq_upper name = "SQLITE_MASTER"
+               || sq_upper name = "SQLITE_SCHEMA"
+            then Some (sq_catalog_table db name)
+            else None
+      in
       let t_opt =
         match from_values with
         | Some src ->
             Some (!sq153_from_table_ref db None src)
-        | None -> sq_table_of db tname
+        | None -> table_of tname
       in
       (match cols, t_opt with
        | None, Some t ->
@@ -19791,7 +20007,7 @@ let rec sq153_branch_names db = function
            t.sq_cols
            @ (match join, join_values with
               | Some (uname, _, _, _), None ->
-                  (match sq_table_of db uname with
+                  (match table_of uname with
                    | Some u -> u.sq_cols
                    | None -> [])
               | Some _, Some src ->
@@ -19803,6 +20019,40 @@ let rec sq153_branch_names db = function
               the expanded validate judges it *)
            []
        | Some items, _ ->
+           (* unit 161: star items expand against the
+              FROM / JOIN tables for derived / CTE
+              result names (duplicates rename in
+              sq153_final_names, as SQLite a:1) *)
+           let items =
+             if List.exists
+                  (function
+                    | Sq_item_star _ -> true
+                    | _ -> false)
+                  items
+             then
+               match t_opt with
+               | None -> raise (Sq_error 1)
+               | Some t ->
+                   let tables =
+                     (tname, t, 0)
+                     :: (match join, join_values with
+                         | Some (uname, _, _, _), None ->
+                             (match table_of uname with
+                              | Some u ->
+                                  [ (uname, u,
+                                     List.length t.sq_cols) ]
+                              | None ->
+                                  raise (Sq_error 1))
+                         | Some (uname, _, _, _), Some src ->
+                             [ (uname,
+                                !sq153_from_table_ref
+                                  db None src,
+                                List.length t.sq_cols) ]
+                         | _ -> [])
+                   in
+                   sq_expand_star_items tables items
+             else items
+           in
            List.map
              (function
                | Sq_item_col (_, Some a) -> a
@@ -19833,7 +20083,8 @@ let rec sq153_branch_names db = function
                | Sq_item_agg (Sq_avg (_, c, d), None) ->
                    "avg("
                    ^ (if d then "distinct " else "")
-                   ^ c ^ ")")
+                   ^ c ^ ")"
+               | Sq_item_star _ -> raise (Sq_error 1))
              items)
   | Sq_with (_, main) -> sq153_branch_names db main
   | _ -> raise (Sq_error 1)
@@ -21434,9 +21685,10 @@ and sq_c139_candidates_expanded db db' binds stmt =
                               | Sq_item_expr (e, _, _) ->
                                   sq_expr_eval (Some db')
                                     binds cell_of e
-                              | Sq_item_agg _ ->
+                              | Sq_item_agg _ | Sq_item_star _ ->
                                   raise (Sq_error 1))
-                            items)
+                            (sq_expand_star_items
+                               [ (src, st, 0) ] items))
                  else None)
               st.sq_rows)
       in

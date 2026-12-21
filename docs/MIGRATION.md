@@ -6937,6 +6937,90 @@ test_sci 读数见提交说明。下一步：
 限定星号/星号混排收口，或内层表别名/
 自连接，或 pg/mysql 真服务器差分。
 
+## db 单元 161：限定星号/星号混排收口
+
+限定星号 t.* 与星号混排（*,x / x,* /
+*,*，含 *,t.* / t.*,*）收口，口径先
+python3 sqlite3 3.45.1 实测：展开按
+书写位置与表列声明序、重复列保留，
+JOIN 中 t.*,w.* / w.*,t.* 按书写序、
+裸 * 按 FROM 表后 JOIN 表展开，
+LEFT JOIN 未匹配侧展开列为 NULL；
+DISTINCT/ALL、WHERE、ORDER BY 列/
+别名/表达式、LIMIT/OFFSET、表达式与
+别名混排均通，DISTINCT 去重与列
+collation（含 NOCASE）沿展开列。
+复合分支（UNION/UNION ALL/INTERSECT/
+EXCEPT）两侧限定/混排星号按展开后
+元数判一致、结果名取左分支展开名，
+元数不符回 1。派生表/CTE 内层限定/
+混排星号、外层 d.*/c.* 均通，重复
+结果名沿既有物化改名 a:1；视图/CTAS
+内层与外层 vv.*/ct.* 通并持久化；
+catalog 源 sqlite_master.* 派生展开
+通。子查询内层限定/混排星号整段捕获
+物化（扫描既有 alone 触发：限定项与
+项表逗号）：标量/IN/NOT IN 单列展开
+成功、多列回 1、EXISTS/NOT EXISTS
+任意列数通，相关普通项与星号混排
+（exists(select *,t.a ...)) 沿单元
+158 代入，外层表限定星号内层回 1
+（SQLite no such table）；到达位置沿
+既有子查询可达面（SELECT 项、WHERE、
+CASE、HAVING、JOIN ON、ORDER BY、
+聚合参数、UPDATE SET/WHERE、DELETE
+WHERE、RETURNING 表达式、UPSERT、
+INSERT VALUES、复合分支、CTE/视图/
+CTAS/触发器体）。INSERT..SELECT 源
+t.* / *,a / a,* 与复合左分支、派生源
+d.* 通，元数不符/坏限定回 1（书写
+限定普通列 t.a 在源中仍沿既有界回
+1，仅展开列带限定）。RETURNING 混排
+裸星号（*,x / x,* / *,*）通，限定
+星号 returning t.* 回 1 且不落行，
+与 SQLite 禁令一致；星号项带别名
+（t.* as z / * z / returning * as z）
+回 1，普通项别名混排通。生成列含
+入展开，rowid 不入星号。attach 源
+at.* from aux.at 通（限定为表名），
+aux.* 回 1。? 与 prepare/bind/step/
+reset/clear/finalize、事务/保存点/
+FK/EXPLAIN/重开沿既有。诚实界（回
+1）：展开后结果列上限 8（ASM 项槽
+宽；8 列表 *,a、JOIN t.*,w.* 合计超
+8 均回 1，SQLite 允许；单独裸 *
+沿既有 sel_n=99 形不设此限，JOIN
+合计 16 列仍通）；书写项上限 8 沿
+既有；聚合/GROUP BY 下展开列沿既有
+裸列规则，须全为分组键否则回 1
+（SQLite 允许裸列）；引号限定
+"t".*、模式限定 main.t.*、表别名/
+自连接、无限定外层列引用、无 FROM
+的 SELECT 沿既有界；物化行 ≤32/列
+≤8、标量/IN 须 1 列沿既有。既有
+语料期望翻转 7 处（starval160 的
+u.* 标量/IN/主形与 *,x / x,* / *,*
+改同长坏限定/坏列形，returning *,id
+改 *,zz，均保持回 1 与状态不变；
+新语料覆盖成功形）。新增 qstar161
+双侧同语料 414 项检查（主形/混排/
+DISTINCT/ORDER/聚合分组界、复合、
+派生/CTE、JOIN/LEFT JOIN/展开界、
+子查询各位置、INSERT..SELECT、
+RETURNING、生成列、视图/CTAS/
+catalog、触发器体、UPSERT、FK、
+事务/保存点、EXPLAIN、attach、
+prepare 周期、重开）与跨后端相位
+write/read/read2 分别 19/28/15 项
+检查（main+aux 文件库、双向读写，
+magics SCDB110U、载荷 94256 不变）。
+剩余偏离：上述诚实界；pg/mysql 真
+服务器差分未做；sci 引擎持久化
+（open 仍不落盘）未做。全量
+test_sci 读数见提交说明。下一步：
+内层表别名/自连接，或展开列上限
+放宽，或 pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
