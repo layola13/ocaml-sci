@@ -22087,6 +22087,42 @@ and call_builtin it name args =
          Unix._exit, so the child never resumes the
          host or flushes its copy. *)
       raise (Exit_exn (Int64.to_int (to_int64 (need 0))))
+  | "_Exit" ->
+      (* _Exit (inventory145): rank 38 in the muse 74375
+         order (frequency 0, after mkfifo); emit_c
+         resolves against true libc _Exit (ISO C99,
+         declared by the preamble <stdlib.h>, measured
+         compiling under
+         -Werror=implicit-function-declaration, so no
+         self-declaration is needed, the exit shape)
+         but the interpreter rejected it as an unknown
+         extern (loud safe-side mismatch).  Measured
+         glibc 2.39, identical to _exit on every shape:
+         the process ends at the call, the wait status
+         keeps the low 8 bits (300 -> 44, -1 -> 255,
+         256 -> 0), buffered stdio output is dropped
+         and atexit handlers do not run, where exit
+         flushes and runs them; in a fork child the
+         child ends with its status (7 measured) and
+         its copy of the parent's buffered output is
+         dropped, the parent flushing its own once.
+         Mirror shape is the _exit one: raise Exit_exn
+         with the code, so execution stops at the call
+         and run_module reports the full code (the
+         exit/sys_exit registered divergence; the C
+         end truncates at the process boundary).
+         Interpreter stdout and streams are unbuffered,
+         so the dropped-buffer half has no observable
+         counterpart here (the file-model registered
+         divergence) and no atexit registry is
+         reachable from SA externs; _Exit, _exit and
+         exit are therefore indistinguishable in the
+         interpreter, all registered.  In a fork child
+         (inventory118) Exit_exn reaches run_module,
+         whose forked_child path ends the child with
+         Unix._exit, so the child never resumes the
+         host or flushes its copy. *)
+      raise (Exit_exn (Int64.to_int (to_int64 (need 0))))
   | "read" ->
       (* read (inventory75): first fd-family name (muse
          72954 priced read/write/open/close/dup, then
