@@ -42054,6 +42054,205 @@ L_PARENT:
     "fails=0 e=42,42,42 st=0\n";
   expect_run "interp getppid" getppid_src 0
     "fails=0 e=42,42,42 st=0\n";
+  (* getsockopt (inventory159): rank 52 in the muse 74375
+     order (ococ freq 0, after getppid); emit_c is true
+     libc getsockopt but the interpreter rejected it as
+     an unknown extern and the C end compiled implicit
+     for a getsockopt-only program (measured with
+     -Werror=implicit-function-declaration on a minimal
+     probe; emit_c now self-declares it beside getppid).
+     Measured glibc 2.39 shapes (errno preset 42,
+     -fno-builtin): SO_TYPE reads back 1 and SO_ERROR 0
+     with *optlen 4, errno untouched; a cap-2 read of
+     SO_TYPE writes 2 bytes, leaves *optlen 2 and the
+     guard bytes untouched; NULL optval with cap 4
+     EFAULT 14, optlen untouched, with cap 0 success;
+     NULL optlen EFAULT; an unknown level EOPNOTSUPP 95
+     ahead of a NULL optval (setsockopt gave
+     ENOPROTOOPT there); an unknown SOL_SOCKET opt
+     ENOPROTOOPT 92 even with a NULL optval (setsockopt
+     gave EFAULT); a sign-bit cap EINVAL 22 with
+     *optlen untouched; TCP_NODELAY on a unix socket
+     EOPNOTSUPP; /dev/null ENOTSOCK 88; a bad fd EBADF 9
+     ahead of NULL pointers.  The pin walks those shapes
+     with errno preset before each call and read back
+     after, all fds closed. *)
+  let getsockopt_src = {|@extern getsockopt(fd: i32, level: i32, opt: i32, val: ptr, len: ptr) -> i32
+@extern socket(domain: i32, type: i32, protocol: i32) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern close(fd: i32) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const NULLP = utf8:"/dev/null"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    v = alloc 16
+    lenp = alloc 8
+    s = call @socket(2, 1, 0)
+    store v+0, -777 as i32
+    store lenp+0, 4 as i32
+    store ep+0, 42 as i32
+    r = call @getsockopt(s, 1, 3, v, lenp)
+    e1 = load ep+0 as i32
+    got = load v+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq got, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    !got
+    got = load lenp+0 as i32
+    ok = eq got, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    !got
+    store v+0, -777 as i32
+    store lenp+0, 4 as i32
+    store ep+0, 42 as i32
+    r = call @getsockopt(s, 1, 4, v, lenp)
+    e2 = load ep+0 as i32
+    got = load v+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq got, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    !got
+    store v+0, -1 as i32
+    store lenp+0, 2 as i32
+    store ep+0, 42 as i32
+    r = call @getsockopt(s, 1, 3, v, lenp)
+    e3 = load ep+0 as i32
+    got = load v+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq got, -65535
+    bad = sub 1, ok
+    fails = add fails, bad
+    !got
+    got = load lenp+0 as i32
+    ok = eq got, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    !got
+    store lenp+0, 4 as i32
+    store ep+0, 42 as i32
+    r = call @getsockopt(s, 1, 3, 0, lenp)
+    e4 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    got = load lenp+0 as i32
+    ok = eq got, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    !got
+    store lenp+0, 0 as i32
+    store ep+0, 42 as i32
+    r = call @getsockopt(s, 1, 3, 0, lenp)
+    e5 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @getsockopt(s, 1, 3, v, 0)
+    e6 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store lenp+0, 4 as i32
+    store ep+0, 42 as i32
+    r = call @getsockopt(s, 9999, 3, 0, lenp)
+    e7 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store lenp+0, 4 as i32
+    store ep+0, 42 as i32
+    r = call @getsockopt(s, 1, 9999, 0, lenp)
+    e8 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store v+0, -777 as i32
+    store lenp+0, -2147483648 as i32
+    store ep+0, 42 as i32
+    r = call @getsockopt(s, 1, 3, v, lenp)
+    e9 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    got = load lenp+0 as i32
+    ok = eq got, -2147483648
+    bad = sub 1, ok
+    fails = add fails, bad
+    !got
+    c = call @close(s)
+    !c
+    !s
+    s = call @socket(1, 1, 0)
+    store v+0, -777 as i32
+    store lenp+0, 4 as i32
+    store ep+0, 42 as i32
+    r = call @getsockopt(s, 6, 1, v, lenp)
+    e10 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(s)
+    !c
+    !s
+    fd = call @open(&NULLP, 0)
+    store v+0, -777 as i32
+    store lenp+0, 4 as i32
+    store ep+0, 42 as i32
+    r = call @getsockopt(fd, 1, 3, v, lenp)
+    e11 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    !fd
+    store ep+0, 42 as i32
+    r = call @getsockopt(9999, 1, 3, 0, 0)
+    e12 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12)
+    !q
+    !e12
+    !e11
+    !e10
+    !e9
+    !e8
+    !e7
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !r
+    !bad
+    !ok
+    !lenp
+    !v
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "getsockopt" (prelude ^ getsockopt_src) 0
+    "fails=0 e=42,42,42,14,42,14,95,92,22,95,88,9\n";
+  expect_run "interp getsockopt" getsockopt_src 0
+    "fails=0 e=42,42,42,14,42,14,95,92,22,95,88,9\n";
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for

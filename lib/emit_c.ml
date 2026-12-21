@@ -3026,7 +3026,8 @@ let emit_c (m : module_) : string =
          || s.fname = "gethostbyaddr"
          || s.fname = "getifaddrs"
          || s.fname = "getpeername"
-         || s.fname = "getppid")
+         || s.fname = "getppid"
+         || s.fname = "getsockopt")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3410,6 +3411,20 @@ let emit_c (m : module_) : string =
          beside it is compatible.  Windows has no
          getppid in this shape, registered. *)
       emit "extern int getppid(void);";
+    if List.exists (fun s -> s.fname = "getsockopt") externs
+    then
+      (* getsockopt (inventory159): POSIX name with no
+         ISO C declaration; without this a
+         getsockopt-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         net helper chunk's <sys/socket.h> beside it
+         declares the same prototype (socklen_t is
+         unsigned int) and is compatible.  Windows
+         has getsockopt in winsock only, registered. *)
+      emit
+        "extern int getsockopt(int, int, int, void *, \
+         unsigned int *);";
     if List.exists (fun s -> s.fname = "execvpe") externs
     then
       (* execvpe (inventory136): POSIX/GNU name with no

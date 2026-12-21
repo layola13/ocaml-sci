@@ -173,6 +173,21 @@ external setsockopt_null_c :
   Unix.file_descr -> int -> int -> int -> int
   = "sa_setsockopt_null"
 
+(* Generic getsockopt for the libc-direct mirror
+   (inventory159): same stub shape as setsockopt above.
+   Convention: (0, bytes, len_out) on success,
+   (-errno, "", 0) on failure; the NULL forms return
+   0 or -errno. *)
+external getsockopt_bytes_c :
+  Unix.file_descr -> int -> int -> int -> int * string * int
+  = "sa_getsockopt_bytes"
+external getsockopt_null_c :
+  Unix.file_descr -> int -> int -> int -> int
+  = "sa_getsockopt_null"
+external getsockopt_nulllen_c :
+  Unix.file_descr -> int -> int -> int -> int
+  = "sa_getsockopt_nulllen"
+
 (* tcsetattr for the libc-direct mirror (inventory126): the raw
    60-byte struct termios image goes through pty_stubs.c so the
    kernel keeps its own validation and errno; Unix.tcsetattr
@@ -26716,6 +26731,143 @@ and call_builtin it name args =
          a fixed number.  Windows has no getppid in
          this shape, registered. *)
       VInt (Int64.of_int (Unix.getppid ()))
+  | "getsockopt" ->
+      (* getsockopt (inventory159): rank 52 in the muse
+         74375 order (ococ call frequency 0, after
+         getppid); emit_c is true libc getsockopt but
+         the interpreter rejected it as an unknown
+         extern, and no preamble header declared it
+         (implicit, measured; the net helper chunk's
+         <sys/socket.h> only arrives with an sa_net_*
+         name); emit_c now self-declares it beside
+         getppid.  Semantics measured on the host
+         glibc 2.39 (errno preset 42, -fno-builtin):
+         success returns 0, errno untouched, writes
+         min(cap, actual) option bytes and sets
+         *optlen to the byte count written (cap 2 of
+         a 4-byte int writes 2 and leaves *optlen 2,
+         cap 0 writes nothing, cap 100 of SO_TYPE
+         leaves *optlen 4); SO_TYPE/SO_ERROR/
+         SO_RCVBUF/SO_ACCEPTCONN read back, a set
+         SO_REUSEADDR reads back set, linger 8 bytes
+         and timeval 16.  The fd is validated before
+         anything else: a bad/negative fd fails
+         -1/EBADF (9) and a regular file -1/ENOTSOCK
+         (88) even with NULL pointers or an unknown
+         level/opt (an fstat kind pre-check here; the
+         kernel rechecks in the stub call, the
+         check/use window class registered elsewhere).
+         Everything after that is the kernel's own
+         order through the pty_stubs.c generic stub
+         (Unix has only typed variants for a fixed
+         option set): an unknown level fails
+         -1/EOPNOTSUPP (95, where setsockopt gave
+         ENOPROTOOPT) ahead of NULL pointers and a
+         sign-bit cap; then the optlen deref (NULL
+         optlen -1/EFAULT 14, sign-bit cap -1/EINVAL
+         22); then an unknown SOL_SOCKET opt
+         -1/ENOPROTOOPT (92) even with a NULL optval
+         (where setsockopt gave EFAULT); then the
+         optval copy (NULL optval with a positive cap
+         -1/EFAULT, with cap 0 success).  TCP_NODELAY
+         on a unix or datagram socket fails
+         -1/EOPNOTSUPP.  On failure optval and
+         *optlen are untouched.  NULL optval/optlen
+         go to the kernel as NULL so its order is
+         preserved; a wild optval/optlen pointer is
+         -1/EFAULT in glibc and raises Runtime_error
+         here after the fd check, loud safe side (the
+         accept shape; a wild optval with a NULL
+         optlen still reaches the kernel form, which
+         never dereferences it, measured order), as
+         does a past-cap offset (Panic 101 in
+         check_bounds); a short optval block grows
+         zero-filled (the slack model) where C writes
+         adjacent memory.  The buffer handed to the
+         kernel is capped at 64KiB, so an option value
+         past 64KiB would come back truncated with
+         *optlen 65536, registered.  The fd is a raw
+         host number (the socket shape), registered
+         in no table.  Windows has getsockopt in
+         winsock only, registered. *)
+      let i32 v = Int32.to_int (Int64.to_int32 (to_int64 v)) in
+      let fdnum = i32 (need 0) in
+      let fd : Unix.file_descr = Obj.magic fdnum in
+      let level = i32 (need 1) in
+      let opt = i32 (need 2) in
+      let fail code =
+        errno_set it code;
+        VInt (-1L)
+      in
+      let fd_state =
+        try
+          let st = Unix.fstat fd in
+          if st.Unix.st_kind = Unix.S_SOCK then `Sock
+          else `Notsock
+        with _ -> `Badfd
+      in
+      (match fd_state with
+       | `Badfd -> fail 9
+       | `Notsock -> fail 88
+       | `Sock ->
+           if is_null (need 4) then
+             let rc =
+               getsockopt_nulllen_c fd level opt
+                 (if is_null (need 3) then 1 else 0)
+             in
+             if rc = 0 then VInt 0L else fail (-rc)
+           else
+             let (lb, loff) =
+               match decode_ptr it (need 4) with
+               | Some p -> p
+               | None ->
+                   raise
+                     (Runtime_error
+                        "getsockopt: bad optlen pointer")
+             in
+             let lbytes = check_bounds it (lb, loff) 4 in
+             let cap64 = read_bytes_le lbytes loff 4 in
+             let cap =
+               if cap64 >= 2147483648L then
+                 Int64.to_int (Int64.sub cap64 4294967296L)
+               else Int64.to_int cap64
+             in
+             let set_len n =
+               clear_overlay_range it lb loff 4;
+               write_bytes_le lbytes loff 4 (Int64.of_int n)
+             in
+             if is_null (need 3) then
+               let rc = getsockopt_null_c fd level opt cap in
+               if rc = 0 then begin
+                 set_len 0;
+                 VInt 0L
+               end
+               else fail (-rc)
+             else
+               let (b, off) =
+                 match decode_ptr it (need 3) with
+                 | Some p -> p
+                 | None ->
+                     raise
+                       (Runtime_error
+                          "getsockopt: bad optval pointer")
+               in
+               let (rc, data, len_out) =
+                 getsockopt_bytes_c fd level opt cap
+               in
+               if rc <> 0 then fail (-rc)
+               else begin
+                 if len_out > 0 then begin
+                   let bytes =
+                     check_bounds it (b, off) len_out
+                   in
+                   clear_overlay_range it b off len_out;
+                   Bytes.blit_string data 0 bytes
+                     (Int64.to_int off) len_out
+                 end;
+                 set_len len_out;
+                 VInt 0L
+               end)
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,

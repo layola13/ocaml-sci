@@ -260,6 +260,91 @@ CAMLprim value sa_setsockopt_null(value fd, value level, value opt,
   return Val_int(0);
 }
 
+/* getsockopt for the libc-direct interp mirror (inventory159):
+ * the generic (level, opt, optval, optlen) form goes through
+ * this stub and the kernel keeps its own validation order and
+ * errno (Unix has only typed variants for a fixed option set).
+ * The optval buffer is zero-filled to min(cap, 65536) and the
+ * optlen handed to the kernel is min(cap, 65536) for a
+ * non-negative cap, so an option value past 64KiB would come
+ * back truncated with len_out 65536 (registered; no stock
+ * option is that large, measured shapes are 4/8/16 bytes); a
+ * negative cap passes through unchanged so the kernel's own
+ * EINVAL for a sign-bit length stands (measured).  Returns
+ * (rc, bytes, len_out): 0, the len_out option bytes and
+ * len_out on success, -errno, "" and 0 on failure (the kernel
+ * leaves optval and *optlen untouched on failure, measured). */
+CAMLprim value sa_getsockopt_bytes(value fd, value level, value opt,
+                                   value capv)
+{
+  CAMLparam4(fd, level, opt, capv);
+  CAMLlocal2(res, str);
+  int cap = Int_val(capv);
+  socklen_t len = cap < 0 ? (socklen_t)cap
+                          : (socklen_t)(cap < 65536 ? cap : 65536);
+  size_t bufsz = cap <= 0 ? 1 : (size_t)len;
+  char *buf = calloc(1, bufsz);
+  int rc;
+  if (!buf) {
+    res = caml_alloc_tuple(3);
+    Store_field(res, 0, Val_int(-ENOMEM));
+    Store_field(res, 1, caml_copy_string(""));
+    Store_field(res, 2, Val_int(0));
+    CAMLreturn(res);
+  }
+  rc = getsockopt(Int_val(fd), Int_val(level), Int_val(opt), buf,
+                  &len);
+  if (rc < 0) {
+    int e = errno;
+    free(buf);
+    res = caml_alloc_tuple(3);
+    Store_field(res, 0, Val_int(-e));
+    Store_field(res, 1, caml_copy_string(""));
+    Store_field(res, 2, Val_int(0));
+    CAMLreturn(res);
+  }
+  str = caml_alloc_string(len);
+  memcpy((char *)String_val(str), buf, len);
+  free(buf);
+  res = caml_alloc_tuple(3);
+  Store_field(res, 0, Val_int(0));
+  Store_field(res, 1, str);
+  Store_field(res, 2, Val_int((int)len));
+  CAMLreturn(res);
+}
+
+/* NULL optval form: the kernel's own order decides between
+ * EOPNOTSUPP (unknown level), EINVAL (sign-bit optlen),
+ * ENOPROTOOPT (unknown SOL_SOCKET opt) and EFAULT (NULL
+ * optval with a positive cap); a zero cap succeeds,
+ * measured on glibc 2.39.  Convention: 0 or -errno. */
+CAMLprim value sa_getsockopt_null(value fd, value level, value opt,
+                                  value capv)
+{
+  socklen_t len = (socklen_t)Int_val(capv);
+  int rc = getsockopt(Int_val(fd), Int_val(level), Int_val(opt),
+                      NULL, &len);
+  if (rc < 0)
+    return Val_int(-errno);
+  return Val_int(0);
+}
+
+/* NULL optlen form: the kernel validates the level before
+ * dereferencing optlen (unknown level EOPNOTSUPP ahead of
+ * the EFAULT, measured), so the NULL goes to the kernel
+ * itself; the optval is a dummy buffer or NULL as the
+ * caller spelled it.  Convention: 0 or -errno. */
+CAMLprim value sa_getsockopt_nulllen(value fd, value level, value opt,
+                                     value val_is_null)
+{
+  char dummy[4] = {0, 0, 0, 0};
+  int rc = getsockopt(Int_val(fd), Int_val(level), Int_val(opt),
+                      Int_val(val_is_null) ? NULL : dummy, NULL);
+  if (rc < 0)
+    return Val_int(-errno);
+  return Val_int(0);
+}
+
 /* tcsetattr for the libc-direct interp mirror (inventory126):
  * the termios bytes arrive as an OCaml string holding the
  * 60-byte Linux/glibc x86-64 struct termios image (c_iflag/
