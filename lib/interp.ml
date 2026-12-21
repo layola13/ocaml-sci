@@ -21955,6 +21955,34 @@ and call_builtin it name args =
          an unbuffered callback, so glibc's flush-on-exit
          has no observable counterpart. *)
       raise (Exit_exn (Int64.to_int (to_int64 (need 0))))
+  | "_exit" ->
+      (* _exit (inventory125): rank 18 in the muse 74375
+         order (ococ frequency 18, after lstat); emit_c
+         resolves against true libc _exit but the
+         interpreter rejected it as an unknown extern
+         (loud safe-side mismatch).  Measured glibc
+         2.39: the process ends at the call, the wait
+         status keeps the low 8 bits (300 -> 44,
+         -1 -> 255, 256 -> 0, the same truncation as
+         exit), buffered stdio output is dropped and
+         atexit handlers do not run, where exit flushes
+         and runs them.  Mirror shape is the exit one:
+         raise Exit_exn with the code, so execution
+         stops at the call and run_module reports the
+         full code (the exit/sys_exit registered
+         divergence; the C end truncates at the process
+         boundary).  Interpreter stdout and streams are
+         unbuffered, so the dropped-buffer half has no
+         observable counterpart here (the file-model
+         registered divergence) and no atexit registry
+         is reachable from SA externs; _exit and exit
+         are therefore indistinguishable in the
+         interpreter, both registered.  In a fork child
+         (inventory118) Exit_exn reaches run_module,
+         whose forked_child path ends the child with
+         Unix._exit, so the child never resumes the
+         host or flushes its copy. *)
+      raise (Exit_exn (Int64.to_int (to_int64 (need 0))))
   | "read" ->
       (* read (inventory75): first fd-family name (muse
          72954 priced read/write/open/close/dup, then

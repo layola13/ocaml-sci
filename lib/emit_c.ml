@@ -3008,7 +3008,7 @@ let emit_c (m : module_) : string =
          || s.fname = "unlink" || s.fname = "fork"
          || s.fname = "isatty" || s.fname = "bind"
          || s.fname = "getsockname" || s.fname = "listen"
-         || s.fname = "setsockopt")
+         || s.fname = "setsockopt" || s.fname = "_exit")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3158,6 +3158,17 @@ let emit_c (m : module_) : string =
       emit
         "extern int setsockopt(int, int, int, const void *, \
          unsigned int);";
+    if List.exists (fun s -> s.fname = "_exit") externs then
+      (* _exit (inventory125): POSIX name with no ISO C
+         declaration (stdlib.h declares _Exit, not
+         _exit); without this an _exit-only program's
+         call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         proc helper chunk's identical declaration
+         beside it is compatible.  Windows declares
+         _exit in <process.h>, included above,
+         registered. *)
+      emit "extern void _exit(int);";
     if List.exists (fun s -> s.fname = "pipe") externs then
       (* pipe (inventory110): POSIX name with no ISO C
          declaration; without this a pipe-only

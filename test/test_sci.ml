@@ -25704,6 +25704,39 @@ L_E:
 |} in
   run_case "exit" exit_src 3 "";
   expect_run "interp exit" exit_src 3 "";
+  (* _exit (inventory125): rank 18 in the muse 74375
+     order (ococ frequency 18, after lstat); emit_c is
+     true libc _exit but the interpreter rejected it
+     as an unknown extern, and the C end compiled
+     implicit (no preamble declaration -- measured
+     with -Werror=implicit-function-declaration;
+     emit_c now self-declares _exit beside
+     setsockopt).  Dual-end pin: the print before the
+     call lands on both ends (sa_print_bytes is
+     unbuffered), _exit(42) stops execution before
+     the second print, both ends rc 42.  Measured
+     glibc shapes not pinned because the ends
+     diverge by registration: buffered stdio output
+     is dropped and atexit handlers do not run under
+     _exit where exit flushes and runs them (the
+     interpreter is unbuffered with no atexit
+     registry, so the two are indistinguishable
+     there), and the wait status keeps the low 8
+     bits (300 -> 44) where the interpreter reports
+     the full code, the exit/sys_exit divergence. *)
+  let _exit_src = {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const BEFORE_MSG = utf8:"before\n"
+@const AFTER_MSG = utf8:"after\n"
+@extern _exit(code: i32) -> void
+@main() -> i32:
+L_E:
+    call @sa_print_bytes(&BEFORE_MSG, 7)
+    call @_exit(42)
+    call @sa_print_bytes(&AFTER_MSG, 6)
+    return 0
+|} in
+  run_case "_exit" _exit_src 42 "before\n";
+  expect_run "interp _exit" _exit_src 42 "before\n";
   (* read (inventory75): first fd-family name after the
      muse 72954 pricing of read/write/open/close/dup;
      emit_c is true libc read but the interpreter
