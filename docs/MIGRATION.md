@@ -6706,6 +6706,84 @@ mysql 真服务器差分未做；sci 引擎持久化
 （参数代入）或标量限定项/DISTINCT 单独形
 收口，或 pg/mysql 真服务器差分。
 
+## db 单元 158：捕获内层相关引用（参数代入）收口
+
+单元 153/156 复合与 plain JOIN/GROUP BY/
+HAVING/限定项捕获内层、单元 155 子查询内层
+FROM 派生表文本内，限定引用外层表列
+（t.col）由回 1 收口到真语义（interp+ASM
+同语义；口径经 python3 sqlite3 3.45.1 实测，
+冲突以实测为准）。实现为文本层参数代入：
+内层文本分析后把外层限定引用改写为 ?
+参数（携带外层列 collation，强度同触发器
+NEW.col 代入，实测左右隐式 collation 取左
+口径复现），物化时以当前外层行/候选 cell
+填充，用户 ? 书写序编号不变。子集：IN/
+NOT IN、EXISTS/NOT EXISTS、标量子查询的
+捕获内层（复合各支含 VALUES 支、plain
+JOIN/GROUP BY/HAVING、限定项、DISTINCT
+项）与派生表穿透（plain/JOIN/GROUP BY/
+复合派生文本），内层 WHERE/HAVING 聚合
+比较/SELECT 项/CASE/IN 列表等自然位置；
+外层为单表、JOIN 左右表（可同引两侧）、
+派生别名、CTE 别名、RETURNING/UPDATE
+SET 目标 t.col、UPSERT t.col 与
+excluded.col；到达位置沿既有子查询可达面
+（SELECT 项、WHERE、CASE、HAVING、JOIN
+ON、ORDER BY、聚合参数、UPDATE SET/
+WHERE、DELETE WHERE、RETURNING、UPSERT
+SET/WHERE、INSERT..SELECT 源、复合分支、
+视图/CTAS/触发器体、CTE 体内子查询）。
+求值时机：普通/WHERE 形语句开始快照内逐
+行代入，RETURNING/UPSERT/UPDATE SET
+相关形逐行/逐候选对演进内容重求值、无
+相关形仍首次求值分支缓存（相关判定认
+捕获内层引用，相关形不入缓存）；prepare/
+bind/step/reset/clear/finalize 全通，含
+体内 LIMIT ?（未绑定 step 回 1）；坏外层
+列 prepare 期回 1（实测 no such column），
+坏外层表回 1；物化界行 ≤32 列 ≤8、改写
+后参数总数（偏移+用户+代入）≤64，超界
+回 1 不造行；int/real/text/blob/NULL cell
+代入保真，NULL 三值沿既有；事务/保存点/
+FK/只读 query_only 回 8/attach-aux/EXPLAIN/
+重开沿既有。实测口径：GROUP BY 键、
+ORDER BY、LIMIT/OFFSET 内外层引用 SQLite
+回 no such column，本实现不代入、独立捕获
+同回 1；主 FROM 派生表/CTE 体无外层行，
+其内引用外层仍回 1。诚实界（回 1，SQLite
+允许或沿既有）：无限定外层列引用（沿单元
+94 界，实测 SQLite 无歧义时允许）；内层
+源名（FROM/JOIN 目标、派生别名、CTE 名）
+在全文任一处出现即遮蔽同名外层表（同名
+内层表限定指内层与 SQLite 一致；嵌套作用
+域引入同名源而捕获层又引外层同名表时
+SQLite 允许、本实现回 1）；捕获内层 JOIN
+ON 附加条件/HAVING 裸列与裸外层条件/
+聚合参数表达式与 GROUP BY 项参数等沿
+既有内层界（独立语句同回 1）；标量限定项
+单独形、表别名/自连接、CHECK/GENERATED/
+DEFAULT 子查询禁令、无外层 VALUES 项
+相关回 1、schema 限定列名 main.t.col 与
+引用标识符限定引用等沿既有。既有语料期望
+翻转见提交说明（subq/exists/corrq/parencte153/fromsel154/
+subfrom155/subjoin156 捕获相关回 1 形改同
+长度坏列形维持回 1，检查数不变）。新增
+corrcap158 双侧同语料 317 项检查（基本
+IN/EXISTS/标量/限定项/复合/派生穿透、
+位置与外层上下文、collation 左右、类型与
+NULL、遮蔽、坏形与界、? 与 prepare 周期、
+DML/RETURNING/UPSERT、视图/CTAS/触发器、
+事务/保存点/FK/只读/attach/EXPLAIN、重
+开）与跨后端相位 write/read/read2 分别
+25/19/13 项检查（main+aux 文件库、双向写
+读，magics SCDB110U、载荷 94256 不变）。
+剩余偏离：上述诚实界；pg/mysql 真服务器
+差分未做；sci 引擎持久化（open 仍不落盘）
+未做。全量 test_sci 读数见提交说明。下一
+步：标量限定项/DISTINCT 单独形收口，或
+pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

@@ -1425,6 +1425,29 @@ type sqlite_colref = string option * string
    Unit 77: CASE [base] WHEN ... THEN ... [ELSE ...]
    END; a WHEN is a value (simple form) or one
    condition (searched form), each with its THEN. *)
+(* Unit 158: a captured inner (compound / plain
+   JOIN-GROUP-HAVING / qualified-item text, or a
+   subquery-inner FROM derived text) that references
+   outer columns by qualified name: the rewritten
+   text with each such reference replaced by a ?
+   parameter, and the parameter map in written
+   order (a user ? by its statement index, or an
+   outer reference with the outer column collation
+   id).  Filled at validation against the subquery
+   context; None when uncorrelated.  Evaluation
+   substitutes the current outer row cells, so a
+   correlated capture re-materializes per row /
+   candidate and never rides the uncorrelated
+   caches. *)
+type sq158_param =
+  | Sq158_user of int
+  | Sq158_outer of string * string * int
+
+type sq158_corr = {
+  sq158_text : string;
+  sq158_params : sq158_param list;
+}
+
 type sqlite_expr =
   | Sq_expr_lit of sqlite_cell
   | Sq_expr_param of int
@@ -1551,6 +1574,7 @@ and sqlite_sub = {
      column errors (no such column, documented
      bound -- SQLite correlates through it) *)
   sq_sub_derived : (string * int) option;
+  mutable sq_sub_corr158 : sq158_corr option;
 }
 
 and sqlite_where = sqlite_cond list * bool list * int
@@ -1572,6 +1596,7 @@ and sqlite_scalar = {
   (* unit 155: derived-table inner FROM, as
      sq_sub_derived *)
   sq_sc_derived : (string * int) option;
+  mutable sq_sc_corr158 : sq158_corr option;
 }
 
 (* unit 96 FOREIGN KEY: child column indexes, parent
@@ -2435,7 +2460,8 @@ let sq_persist_decode payload =
     { sq_sub_table = table; sq_sub_col = col;
       sq_sub_where = where; sq_sub_values = None;
         sq_sub_compound = None;
-        sq_sub_derived = None }
+        sq_sub_derived = None;
+        sq_sub_corr158 = None }
   and r_scalar () =
     let table = r_s () in
     let item = r_expr () in
@@ -2443,7 +2469,8 @@ let sq_persist_decode payload =
     { sq_sc_table = table; sq_sc_item = item;
       sq_sc_where = where; sq_sc_values = None;
         sq_sc_compound = None;
-        sq_sc_derived = None }
+        sq_sc_derived = None;
+        sq_sc_corr158 = None }
   and r_agg () =
     match r_i () with
     | 0 -> Sq_count_star
@@ -4218,7 +4245,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         sq_sc_where = ([], [], 0);
         sq_sc_values = None;
         sq_sc_compound = Some (text, offset);
-        sq_sc_derived = None }
+        sq_sc_derived = None;
+        sq_sc_corr158 = None }
   and compound_sub depth neg lhs (text, endpos, nparams) =
     if depth + 1 > 16 then err ();
     if !in_sub > 0 then err ();
@@ -4237,7 +4265,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         sq_sub_where = ([], [], 0);
         sq_sub_values = None;
         sq_sub_compound = Some (text, offset);
-        sq_sub_derived = None }
+        sq_sub_derived = None;
+        sq_sub_corr158 = None }
     in
     (match lhs with
      | None -> Sq_expr_exists (neg, sub)
@@ -4296,7 +4325,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       { sq_sc_table = stable; sq_sc_item = item;
         sq_sc_where = swhere; sq_sc_values = None;
         sq_sc_compound = None;
-        sq_sc_derived = sderived }
+        sq_sc_derived = sderived;
+        sq_sc_corr158 = None }
   (* Unit 145 EXISTS / IN subquery expression after
      SELECT: the unit-70/81 inner shape (EXISTS item
      *, 1 or one unqualified column; IN one
@@ -4347,7 +4377,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         sq_sub_where = swhere;
         sq_sub_values = None;
         sq_sub_compound = None;
-        sq_sub_derived = sderived }
+        sq_sub_derived = sderived;
+        sq_sub_corr158 = None }
     in
     (match lhs with
      | None -> Sq_expr_exists (neg, sub)
@@ -4456,7 +4487,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         sq_sc_where = ([], [], 0);
         sq_sc_values = Some rows;
         sq_sc_compound = None;
-        sq_sc_derived = None }
+        sq_sc_derived = None;
+        sq_sc_corr158 = None }
   (* unit 152 EXISTS / IN VALUES inner, VALUES
      consumed: EXISTS any arity, IN one column *)
   and sub_expr_values depth neg lhs =
@@ -4486,7 +4518,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         sq_sub_where = ([], [], 0);
         sq_sub_values = Some rows;
         sq_sub_compound = None;
-        sq_sub_derived = None }
+        sq_sub_derived = None;
+        sq_sub_corr158 = None }
     in
     (match lhs with
      | None -> Sq_expr_exists (neg, sub)
@@ -9502,6 +9535,454 @@ let sq_value_coll = function
   | Sq_param n -> sq_param_coll_of n
   | _ -> (0, 0)
 
+(* Unit 158: analyze a captured inner text against
+   the outer tables of its subquery context
+   [(written name, table)] (UPSERT passes the target
+   and excluded as two entries over one table).
+   A qualified reference qual.col whose qualifier
+   names an outer table and no inner source (FROM /
+   JOIN target, derived alias, CTE name -- collected
+   over the whole text, so an inner source of the
+   same name anywhere shadows the outer one, the
+   documented bound) rewrites to a ? parameter
+   carrying the outer column collation, as a
+   trigger NEW.col substitution does (unit 130):
+   measured SQLite 3.45.1 collation picks (left
+   implicit wins ties) reproduce exactly.
+   References in a GROUP BY / ORDER BY / LIMIT /
+   OFFSET clause stay unrewritten: SQLite resolves
+   no outer column there (no such column), and the
+   standalone capture errors the same way.
+   Unqualified references, string literals and
+   quoted identifiers never rewrite.  A bad outer
+   column errors here, at validation (prepare), as
+   SQLite.  Returns None when no outer reference
+   rewrites (the uncorrelated capture path). *)
+type sq158_tok =
+  | Sq158_ident of string
+  | Sq158_param_tok
+  | Sq158_punct of char
+  | Sq158_other
+
+let sq158_analyze outer (text, offset) =
+  let n = String.length text in
+  let is_start c =
+    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+    || c = '_'
+  in
+  let is_ident c =
+    is_start c || (c >= '0' && c <= '9')
+  in
+  (* tokens: (start, stop, kind) *)
+  let toks = ref [] in
+  let i = ref 0 in
+  while !i < n do
+    let c = text.[!i] in
+    if c = ' ' || c = '\t' || c = '\n' || c = '\r'
+    then incr i
+    else if c = '\'' then begin
+      let start = !i in
+      incr i;
+      let rec go () =
+        if !i >= n then raise (Sq_error 1);
+        if text.[!i] = '\'' then begin
+          if !i + 1 < n && text.[!i + 1] = '\''
+          then begin i := !i + 2; go () end
+          else incr i
+        end else begin incr i; go () end
+      in
+      go ();
+      toks := (start, !i, Sq158_other) :: !toks
+    end else if c = '"' || c = '`' then begin
+      let start = !i in
+      incr i;
+      while !i < n && text.[!i] <> c do incr i done;
+      if !i >= n then raise (Sq_error 1);
+      incr i;
+      toks := (start, !i, Sq158_other) :: !toks
+    end else if c = '[' then begin
+      let start = !i in
+      incr i;
+      while !i < n && text.[!i] <> ']' do incr i done;
+      if !i >= n then raise (Sq_error 1);
+      incr i;
+      toks := (start, !i, Sq158_other) :: !toks
+    end else if is_start c then begin
+      let start = !i in
+      while !i < n && is_ident text.[!i] do incr i done;
+      toks :=
+        (start, !i,
+         Sq158_ident
+           (String.sub text start (!i - start)))
+        :: !toks
+    end else if c >= '0' && c <= '9' then begin
+      let start = !i in
+      while !i < n
+            && ((text.[!i] >= '0' && text.[!i] <= '9')
+                || text.[!i] = '.')
+      do incr i done;
+      toks := (start, !i, Sq158_other) :: !toks
+    end else if c = '?' then begin
+      toks := (!i, !i + 1, Sq158_param_tok) :: !toks;
+      incr i
+    end else begin
+      toks := (!i, !i + 1, Sq158_punct c) :: !toks;
+      incr i
+    end
+  done;
+  let toks = Array.of_list (List.rev !toks) in
+  let nt = Array.length toks in
+  let kind j =
+    if j < 0 || j >= nt then Sq158_other
+    else let (_, _, k) = toks.(j) in k
+  in
+  let ident_at j =
+    match kind j with
+    | Sq158_ident w -> Some w
+    | _ -> None
+  in
+  let kw_at j kw =
+    match ident_at j with
+    | Some w -> sq_upper w = kw
+    | None -> false
+  in
+  let punct_at j c = kind j = Sq158_punct c in
+  let keywords =
+    [ "SELECT"; "FROM"; "WHERE"; "GROUP"; "HAVING";
+      "ORDER"; "LIMIT"; "OFFSET"; "JOIN"; "INNER";
+      "LEFT"; "RIGHT"; "FULL"; "CROSS"; "NATURAL";
+      "OUTER"; "ON"; "UNION"; "INTERSECT"; "EXCEPT";
+      "VALUES"; "AS"; "AND"; "OR"; "NOT"; "IN";
+      "EXISTS"; "CASE"; "WHEN"; "THEN"; "ELSE";
+      "END"; "BETWEEN"; "LIKE"; "GLOB"; "IS";
+      "NULL"; "DISTINCT"; "ALL"; "COLLATE"; "CAST";
+      "WITH"; "RECURSIVE"; "MATERIALIZED"; "WINDOW";
+      "RETURNING"; "USING"; "INDEXED" ]
+  in
+  let is_kw w = List.mem (sq_upper w) keywords in
+  (* inner source names over the whole text *)
+  let sources = ref [] in
+  let add_source w =
+    let u = sq_upper w in
+    if not (List.mem u !sources)
+    then sources := u :: !sources
+  in
+  (* paren stack: (from_position, clause barred,
+     in FROM clause) per depth; the head is the
+     current depth *)
+  let stack = ref [ (false, false, false) ] in
+  let set_clause b =
+    match !stack with
+    | (f, _, fc) :: rest -> stack := (f, b, fc) :: rest
+    | [] -> ()
+  in
+  let set_from_clause fc =
+    match !stack with
+    | (f, b, _) :: rest -> stack := (f, b, fc) :: rest
+    | [] -> ()
+  in
+  let in_from_clause () =
+    match !stack with
+    | (_, _, fc) :: _ -> fc
+    | [] -> false
+  in
+  (* pass 1: sources.  [expect_source] is set after
+     FROM / JOIN and after a FROM-clause comma *)
+  let expect_source = ref false in
+  let expect_alias = ref false in
+  for j = 0 to nt - 1 do
+    match kind j with
+    | Sq158_punct '(' ->
+        (* multi-paren derived source: the alias
+           after the inner close still shadows *)
+        let from_pos =
+          !expect_source
+          || (punct_at (j - 1) '('
+              && (match !stack with
+                  | (f, _, _) :: _ -> f
+                  | [] -> false))
+        in
+        stack := (from_pos, false, false) :: !stack;
+        expect_source := false;
+        expect_alias := false
+    | Sq158_punct ')' ->
+        let from_pos =
+          match !stack with
+          | (f, _, _) :: rest ->
+              stack := rest; f
+          | [] -> false
+        in
+        if !stack = [] then stack := [ (false, false, false) ];
+        expect_alias := from_pos;
+        expect_source := false
+    | Sq158_punct ',' ->
+        if in_from_clause () then expect_source := true;
+        expect_alias := false
+    | Sq158_ident w ->
+        let u = sq_upper w in
+        if !expect_alias then begin
+          expect_alias := false;
+          if u = "AS" then begin
+            match ident_at (j + 1) with
+            | Some a when not (is_kw a) ->
+                add_source a
+            | _ -> ()
+          end else if not (is_kw w) then add_source w
+        end else if !expect_source then begin
+          expect_source := false;
+          if not (is_kw w) then begin
+            (* schema.table: the table is the source *)
+            if punct_at (j + 1) '.'
+               && ident_at (j + 2) <> None
+               && not (punct_at (j + 3) '.')
+            then add_source (Option.get (ident_at (j + 2)))
+            else add_source w;
+            (* [AS] alias after the source name *)
+            let k =
+              if punct_at (j + 1) '.'
+                 && ident_at (j + 2) <> None
+              then j + 3 else j + 1
+            in
+            if kw_at k "AS" then begin
+              match ident_at (k + 1) with
+              | Some a when not (is_kw a) ->
+                  add_source a
+              | _ -> ()
+            end else begin
+              match ident_at k with
+              | Some a when not (is_kw a) ->
+                  add_source a
+              | _ -> ()
+            end
+          end
+        end else if u = "WITH" then begin
+          match ident_at (j + 1) with
+          | Some a when not (is_kw a) -> add_source a
+          | _ -> ()
+        end;
+        (match u with
+         | "FROM" ->
+             expect_source := true;
+             set_from_clause true;
+             set_clause false
+         | "JOIN" ->
+             expect_source := true;
+             set_from_clause true;
+             set_clause false
+         | "WHERE" | "HAVING" | "ON" | "SELECT"
+         | "VALUES" | "UNION" | "INTERSECT"
+         | "EXCEPT" ->
+             set_from_clause false;
+             set_clause false
+         | "GROUP" | "ORDER" ->
+             set_from_clause false;
+             if kw_at (j + 1) "BY"
+             then set_clause true
+         | "LIMIT" | "OFFSET" ->
+             set_from_clause false;
+             (* an alias named limit/offset is
+                followed by FROM / comma / close *)
+             if not (kw_at (j - 1) "AS")
+                && not (kw_at (j + 1) "FROM")
+                && not (punct_at (j + 1) ',')
+                && not (punct_at (j + 1) ')')
+             then set_clause true
+         | _ -> ())
+    | _ ->
+        if kind j <> Sq158_punct '.'
+        then expect_alias := false
+  done;
+  (* pass 2: rewrite outer references; clause state
+     recomputed with the same transitions *)
+  let stack = ref [ false ] in
+  let barred () =
+    match !stack with b :: _ -> b | [] -> false
+  in
+  let set_barred b =
+    match !stack with
+    | _ :: rest -> stack := b :: rest
+    | [] -> ()
+  in
+  let buf = Buffer.create (n + 8) in
+  let last = ref 0 in
+  let params = ref [] in
+  let user_count = ref 0 in
+  let outer_count = ref 0 in
+  let j = ref 0 in
+  while !j < nt do
+    (match kind !j with
+     | Sq158_punct '(' -> stack := false :: !stack
+     | Sq158_punct ')' ->
+         (match !stack with
+          | _ :: rest -> stack := rest
+          | [] -> ());
+         if !stack = [] then stack := [ false ]
+     | Sq158_param_tok ->
+         incr user_count;
+         params :=
+           Sq158_user (offset + !user_count) :: !params
+     | Sq158_ident w ->
+         let u = sq_upper w in
+         (match u with
+          | "WHERE" | "HAVING" | "ON" | "SELECT"
+          | "VALUES" | "UNION" | "INTERSECT"
+          | "EXCEPT" | "FROM" | "JOIN" ->
+              set_barred false
+          | "GROUP" | "ORDER" ->
+              if kw_at (!j + 1) "BY"
+              then set_barred true
+          | "LIMIT" | "OFFSET" ->
+              if not (kw_at (!j - 1) "AS")
+                 && not (kw_at (!j + 1) "FROM")
+                 && not (punct_at (!j + 1) ',')
+                 && not (punct_at (!j + 1) ')')
+              then set_barred true
+          | _ -> ());
+         (* a qualified reference qual.col, not the
+            tail of schema.table.col and not a
+            schema.table source name *)
+         if not (barred ())
+            && not (punct_at (!j - 1) '.')
+            && punct_at (!j + 1) '.'
+            && ident_at (!j + 2) <> None
+            && not (punct_at (!j + 3) '.')
+            && not (kw_at (!j - 1) "FROM")
+            && not (kw_at (!j - 1) "JOIN")
+            && not (List.mem u !sources)
+         then begin
+           match
+             List.find_opt
+               (fun (name, _) -> sq_upper name = u)
+               outer
+           with
+           | None -> ()
+           | Some (_, t) ->
+               let col = Option.get (ident_at (!j + 2)) in
+               (match sq_col_index t col with
+                | None -> raise (Sq_error 1)
+                | Some ci ->
+                    let (start, _, _) = toks.(!j) in
+                    let (_, stop, _) = toks.(!j + 2) in
+                    Buffer.add_substring buf text !last
+                      (start - !last);
+                    Buffer.add_char buf '?';
+                    last := stop;
+                    incr outer_count;
+                    params :=
+                      Sq158_outer
+                        (w, col, List.nth t.sq_coll ci)
+                      :: !params;
+                    j := !j + 2)
+         end
+     | _ -> ());
+    incr j
+  done;
+  if !outer_count = 0 then None
+  else begin
+    if offset + List.length !params > 64
+    then raise (Sq_error 1);
+    Buffer.add_substring buf text !last (n - !last);
+    Some
+      { sq158_text = Buffer.contents buf;
+        sq158_params = List.rev !params }
+  end
+
+(* Unit 158: the collation list for a rewritten
+   capture (user ? keep their trigger substitution
+   collation, outer references carry the outer
+   column collation) *)
+let sq158_colls corr =
+  List.map
+    (function
+      | Sq158_user g ->
+          (match List.nth_opt !sq_param_coll (g - 1) with
+           | Some c -> c
+           | None -> -1)
+      | Sq158_outer (_, _, coll) -> coll)
+    corr.sq158_params
+
+(* Unit 158: binds for a rewritten capture against
+   the current outer row; unbound user ? stay
+   unbound (LIMIT ? judges as before) *)
+let sq158_binds binds cell_of corr =
+  let shifted = Hashtbl.create 8 in
+  List.iteri
+    (fun i p ->
+       match p with
+       | Sq158_user g ->
+           (match Hashtbl.find_opt binds g with
+            | Some cell ->
+                Hashtbl.replace shifted (i + 1) cell
+            | None -> ())
+       | Sq158_outer (qual, col, _) ->
+           Hashtbl.replace shifted (i + 1)
+             (cell_of (Some qual, col)))
+    corr.sq158_params;
+  shifted
+
+
+(* Unit 158: source table names of a captured text
+   whose outer references do not parse standalone
+   (HAVING value / LIMIT positions); read-reference
+   fallback for view expansion *)
+let sq158_sources text =
+  let n = String.length text in
+  let refs = ref [] in
+  let prev_from = ref false in
+  let i = ref 0 in
+  let ident_at j =
+    if j < n
+       && (let c = text.[j] in
+           (c >= 'a' && c <= 'z')
+           || (c >= 'A' && c <= 'Z') || c = '_')
+    then begin
+      let k = ref j in
+      while !k < n
+            && (let c = text.[!k] in
+                (c >= 'a' && c <= 'z')
+                || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9') || c = '_')
+      do
+        incr k
+      done;
+      Some (String.sub text j (!k - j), !k)
+    end else None
+  in
+  while !i < n do
+    let c = text.[!i] in
+    if c = '\'' then begin
+      incr i;
+      while !i < n && text.[!i] <> '\'' do incr i done;
+      if !i < n then incr i;
+      prev_from := false
+    end else
+      match ident_at !i with
+      | Some (w, j) ->
+          let u = sq_upper w in
+          if !prev_from then begin
+            (* schema.table: the table name *)
+            let k = ref j in
+            while !k < n && text.[!k] = ' ' do incr k done;
+            if !k < n && text.[!k] = '.' then
+              (match ident_at (!k + 1) with
+               | Some (w2, j2) ->
+                   refs := w2 :: !refs; i := j2
+               | None -> refs := w :: !refs; i := j)
+            else begin
+              refs := w :: !refs; i := j
+            end;
+            prev_from := false
+          end else begin
+            prev_from := (u = "FROM" || u = "JOIN");
+            i := j
+          end
+      | None ->
+          if c <> ' ' && c <> '\t' && c <> '\n'
+          then prev_from := false;
+          incr i
+  done;
+  !refs
+
 let sq_with_resolver r f =
   let old = !sq_coll_resolver in
   sq_coll_resolver := r;
@@ -10974,14 +11455,29 @@ and sq_sub_vals db binds cell_of sub =
         if sub.sq_sub_col = "" then None else Some 0
       in
       (match
-         List.find_opt
-           (fun (sub', _, _) -> sub' == sub)
-           !sq153_sub_cache
+         match sub.sq_sub_corr158 with
+         | Some _ -> None
+         | None ->
+             List.find_opt
+               (fun (sub', _, _) -> sub' == sub)
+               !sq153_sub_cache
        with
        | Some (_, st, vals) -> (st, ci, vals)
        | None ->
            let (names, rows, colls) =
-             !sq153_compound_eval_ref db binds compound
+             match sub.sq_sub_corr158 with
+             | Some corr ->
+                 (* unit 158: substitute the outer
+                    row and re-materialize *)
+                 sq_with_param_coll
+                   (sq158_colls corr)
+                   (fun () ->
+                      !sq153_compound_eval_ref db
+                        (sq158_binds binds cell_of corr)
+                        (corr.sq158_text, 0))
+             | None ->
+                 !sq153_compound_eval_ref db binds
+                   compound
            in
            if ci <> None && List.length names <> 1
            then raise (Sq_error 1);
@@ -11009,8 +11505,11 @@ and sq_sub_vals db binds cell_of sub =
              | None ->
                  if rows = [] then [] else [ Sq_int 1L ]
            in
-           sq153_sub_cache :=
-             (sub, st, vals) :: !sq153_sub_cache;
+           (match sub.sq_sub_corr158 with
+            | Some _ -> ()
+            | None ->
+                sq153_sub_cache :=
+                  (sub, st, vals) :: !sq153_sub_cache);
            (st, ci, vals))
   | None ->
   match sub.sq_sub_values with
@@ -11072,11 +11571,16 @@ and sq_sub_vals db binds cell_of sub =
      runs only on an actual evaluation, never on
      an uncorrelated cache hit *)
   let st =
-    match sub.sq_sub_derived with
-    | Some derived ->
+    match sub.sq_sub_derived, sub.sq_sub_corr158 with
+    | Some _, Some corr ->
+        sq_with_param_coll (sq158_colls corr)
+          (fun () ->
+             !sq155_derived_ref db None
+               sub.sq_sub_table (corr.sq158_text, 0))
+    | Some derived, None ->
         !sq155_derived_ref db None sub.sq_sub_table
           derived
-    | None ->
+    | None, _ ->
         (match sq_table_of db sub.sq_sub_table with
          | Some st -> st
          | None -> raise (Sq_error 1))
@@ -11113,12 +11617,23 @@ and sq_sub_vals db binds cell_of sub =
         in
         vals
     | _ ->
-        (match sub.sq_sub_derived with
-         | Some derived ->
+        (match sub.sq_sub_derived,
+               sub.sq_sub_corr158 with
+         | Some _, Some corr ->
+             st_full :=
+               sq_with_param_coll (sq158_colls corr)
+                 (fun () ->
+                    !sq155_derived_ref db
+                      (Some
+                         (sq158_binds binds cell_of
+                            corr))
+                      sub.sq_sub_table
+                      (corr.sq158_text, 0))
+         | Some derived, None ->
              st_full :=
                !sq155_derived_ref db (Some binds)
                  sub.sq_sub_table derived
-         | None ->
+         | None, _ ->
              (match ctx with
               | Some _ -> sq142_refresh ctx st
               | None -> ()));
@@ -11170,6 +11685,8 @@ and sq141_values_correlated rows =
     rows
 
 and sq141_correlated ctx st sc =
+  sc.sq_sc_corr158 <> None
+  ||
   (match sc.sq_sc_values with
    | Some rows -> sq141_values_correlated rows
    | None -> false)
@@ -11189,6 +11706,8 @@ and sq141_correlated ctx st sc =
         conds)
 
 and sq141_sub_correlated ctx st sub =
+  sub.sq_sub_corr158 <> None
+  ||
   (match sub.sq_sub_values with
    | Some rows -> sq141_values_correlated rows
    | None -> false)
@@ -11226,14 +11745,28 @@ and sq_scalar_value db binds outer_cell_of sc =
          whole, first row first column, NULL when
          empty, at most 32 rows *)
       (match
-         List.find_opt
-           (fun (sc', _) -> sc' == sc)
-           !sq153_scalar_cache
+         match sc.sq_sc_corr158 with
+         | Some _ -> None
+         | None ->
+             List.find_opt
+               (fun (sc', _) -> sc' == sc)
+               !sq153_scalar_cache
        with
        | Some (_, cell) -> cell
        | None ->
            let (names, rows, _) =
-             !sq153_compound_eval_ref db binds compound
+             match sc.sq_sc_corr158 with
+             | Some corr ->
+                 sq_with_param_coll
+                   (sq158_colls corr)
+                   (fun () ->
+                      !sq153_compound_eval_ref db
+                        (sq158_binds binds
+                           outer_cell_of corr)
+                        (corr.sq158_text, 0))
+             | None ->
+                 !sq153_compound_eval_ref db binds
+                   compound
            in
            if List.length names <> 1
            then raise (Sq_error 1);
@@ -11244,8 +11777,11 @@ and sq_scalar_value db binds outer_cell_of sc =
              | row :: _ -> List.hd row
              | [] -> Sq_null
            in
-           sq153_scalar_cache :=
-             (sc, cell) :: !sq153_scalar_cache;
+           (match sc.sq_sc_corr158 with
+            | Some _ -> ()
+            | None ->
+                sq153_scalar_cache :=
+                  (sc, cell) :: !sq153_scalar_cache);
            cell)
   | None ->
   match sc.sq_sc_values with
@@ -11295,11 +11831,16 @@ and sq_scalar_value db binds outer_cell_of sc =
   | None ->
   (* unit 155: derived shape first, as sq_sub_vals *)
   let st =
-    match sc.sq_sc_derived with
-    | Some derived ->
+    match sc.sq_sc_derived, sc.sq_sc_corr158 with
+    | Some _, Some corr ->
+        sq_with_param_coll (sq158_colls corr)
+          (fun () ->
+             !sq155_derived_ref db None
+               sc.sq_sc_table (corr.sq158_text, 0))
+    | Some derived, None ->
         !sq155_derived_ref db None sc.sq_sc_table
           derived
-    | None ->
+    | None, _ ->
         (match sq_table_of db sc.sq_sc_table with
          | Some st -> st
          | None -> raise (Sq_error 1))
@@ -11327,11 +11868,20 @@ and sq_scalar_value db binds outer_cell_of sc =
       cell
   | _ ->
       let st =
-        match sc.sq_sc_derived with
-        | Some derived ->
+        match sc.sq_sc_derived, sc.sq_sc_corr158 with
+        | Some _, Some corr ->
+            sq_with_param_coll (sq158_colls corr)
+              (fun () ->
+                 !sq155_derived_ref db
+                   (Some
+                      (sq158_binds binds
+                         outer_cell_of corr))
+                   sc.sq_sc_table
+                   (corr.sq158_text, 0))
+        | Some derived, None ->
             !sq155_derived_ref db (Some binds)
               sc.sq_sc_table derived
-        | None ->
+        | None, _ ->
             (match ctx with
              | Some _ -> sq142_refresh ctx st
              | None -> ());
@@ -11840,11 +12390,32 @@ let sq_validate_values_refs ctx rows =
          | _ -> ()))
     rows
 
+(* Unit 158: the outer tables a captured inner may
+   reference in this context (None: no outer row) *)
+let sq158_outer_of_ctx = function
+  | Sq_ctx_normal outer -> outer
+  | Sq_ctx_returning (tname, t) -> Some [ (tname, t) ]
+  | Sq_ctx_upsert (tname, t) ->
+      Some
+        ((tname, t)
+         :: (if sq_upper tname = "EXCLUDED" then []
+             else [ ("excluded", t) ]))
+
+let sq158_analyze_ctx ctx text =
+  match sq158_outer_of_ctx ctx with
+  | None -> None
+  | Some outer -> sq158_analyze outer text
+
 let sq_validate_sub db ctx sub =
   match sub.sq_sub_compound with
   | Some compound ->
+      let corr = sq158_analyze_ctx ctx compound in
+      sub.sq_sub_corr158 <- corr;
       let names =
-        !sq153_validate_compound_ref db compound in
+        !sq153_validate_compound_ref db
+          (match corr with
+           | Some c -> (c.sq158_text, 0)
+           | None -> compound) in
       if sub.sq_sub_col <> ""
          && List.length names <> 1
       then raise (Sq_error 1);
@@ -11857,10 +12428,22 @@ let sq_validate_sub db ctx sub =
   match
     (match sub.sq_sub_derived with
      | Some derived ->
+         let corr = sq158_analyze_ctx ctx derived in
+         sub.sq_sub_corr158 <- corr;
          Some
-           (!sq155_derived_ref db None
-              sub.sq_sub_table derived)
-     | None -> sq_table_of db sub.sq_sub_table)
+           (match corr with
+            | Some c ->
+                sq_with_param_coll (sq158_colls c)
+                  (fun () ->
+                     !sq155_derived_ref db None
+                       sub.sq_sub_table
+                       (c.sq158_text, 0))
+            | None ->
+                !sq155_derived_ref db None
+                  sub.sq_sub_table derived)
+     | None ->
+         sub.sq_sub_corr158 <- None;
+         sq_table_of db sub.sq_sub_table)
   with
   | None -> raise (Sq_error 1)
   | Some st ->
@@ -12257,8 +12840,13 @@ let sq_validate_scalar db (node, ctx_tag) =
   | `Scalar sc ->
   (match sc.sq_sc_compound with
    | Some compound ->
+       let corr = sq158_analyze_ctx ctx compound in
+       sc.sq_sc_corr158 <- corr;
        let names =
-         !sq153_validate_compound_ref db compound in
+         !sq153_validate_compound_ref db
+           (match corr with
+            | Some c -> (c.sq158_text, 0)
+            | None -> compound) in
        if List.length names <> 1
        then raise (Sq_error 1)
    | None ->
@@ -12268,10 +12856,22 @@ let sq_validate_scalar db (node, ctx_tag) =
   match
     (match sc.sq_sc_derived with
      | Some derived ->
+         let corr = sq158_analyze_ctx ctx derived in
+         sc.sq_sc_corr158 <- corr;
          Some
-           (!sq155_derived_ref db None
-              sc.sq_sc_table derived)
-     | None -> sq_table_of db sc.sq_sc_table)
+           (match corr with
+            | Some c ->
+                sq_with_param_coll (sq158_colls c)
+                  (fun () ->
+                     !sq155_derived_ref db None
+                       sc.sq_sc_table
+                       (c.sq158_text, 0))
+            | None ->
+                !sq155_derived_ref db None
+                  sc.sq_sc_table derived)
+     | None ->
+         sc.sq_sc_corr158 <- None;
+         sq_table_of db sc.sq_sc_table)
   with
   | None -> raise (Sq_error 1)
   | Some st ->
@@ -18498,7 +19098,8 @@ let rec sq_where_refs db (conds, _, _) =
       | Sq_cond_exists (_, sub) ->
           (match sub.sq_sub_compound, sub.sq_sub_derived with
            | Some (text, _), _ | None, Some (text, _) ->
-               sq_read_refs db (sq_parse text)
+               (try sq_read_refs db (sq_parse text)
+                with Sq_error _ -> sq158_sources text)
                @ sq_where_refs db sub.sq_sub_where
            | None, None ->
                sub.sq_sub_table
@@ -18525,14 +19126,16 @@ and sq_read_refs db stmt =
              (match sc.sq_sc_compound, sc.sq_sc_derived with
               | Some (text, _), _
               | None, Some (text, _) ->
-                  sq_read_refs db (sq_parse text)
+                  (try sq_read_refs db (sq_parse text)
+                with Sq_error _ -> sq158_sources text)
               | None, None -> [ sc.sq_sc_table ])
          | `Sub sub ->
              (match sub.sq_sub_compound,
                     sub.sq_sub_derived with
               | Some (text, _), _
               | None, Some (text, _) ->
-                  sq_read_refs db (sq_parse text)
+                  (try sq_read_refs db (sq_parse text)
+                with Sq_error _ -> sq158_sources text)
               | None, None -> [ sub.sq_sub_table ]))
       (fst (sq_parsed_scalars db stmt))
   in
@@ -20576,14 +21179,18 @@ let rec sq_c139_candidates db binds stmt =
                           sc.sq_sc_derived with
                     | Some (text, _), _
                     | None, Some (text, _) ->
-                        sq_read_refs db' (sq_parse text)
+                        (try sq_read_refs db' (sq_parse text)
+                        with Sq_error _ ->
+                          sq158_sources text)
                     | None, None -> [ sc.sq_sc_table ])
                | `Sub sub ->
                    (match sub.sq_sub_compound,
                           sub.sq_sub_derived with
                     | Some (text, _), _
                     | None, Some (text, _) ->
-                        sq_read_refs db' (sq_parse text)
+                        (try sq_read_refs db' (sq_parse text)
+                        with Sq_error _ ->
+                          sq158_sources text)
                     | None, None -> [ sub.sq_sub_table ]))
             nodes
         in
