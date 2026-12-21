@@ -36534,6 +36534,244 @@ L_E:
              \    !r\n    !fd\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* connect (inventory131): inet loopback connect and
+     EISCONN, refused after listener close, fd/length/
+     NULL/ENOTSOCK validation order, family 99/0 shapes,
+     abstract-nonexistent ECONNREFUSED, family mismatch
+     both ways, unix addrlen 2 EINVAL; errno preset 42
+     read back each time, both ends byte-identical. *)
+  let connect_src = {|@extern connect(fd: i32, addr: ptr, len: i32) -> i32
+@extern socket(domain: i32, type: i32, protocol: i32) -> i32
+@extern bind(fd: i32, addr: ptr, len: i32) -> i32
+@extern listen(fd: i32, backlog: i32) -> i32
+@extern getsockname(fd: i32, addr: ptr, len: ptr) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern close(fd: i32) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const NULLP = utf8:"/dev/null"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    csa = alloc 128
+    memset csa, 0, 128
+    store csa+0, 2 as i32
+    store csa+4, 16777343 as i32
+    gsa = alloc 128
+    memset gsa, 0, 128
+    glen = alloc 8
+    store glen+0, 128 as i32
+    ls = call @socket(2, 1, 0)
+    x = call @bind(ls, csa, 16)
+    !x
+    x = call @listen(ls, 5)
+    !x
+    x = call @getsockname(ls, gsa, glen)
+    !x
+    port = load gsa+2 as i16
+    store csa+2, port as i16
+    !port
+    usa = alloc 128
+    memset usa, 0, 128
+    store usa+0, 1 as i32
+    store usa+3, 7956013573341274483 as i64
+    c = call @socket(2, 1, 0)
+    store ep+0, 42 as i32
+    r = call @connect(c, csa, 16)
+    e1 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e1, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @connect(c, csa, 16)
+    e2 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e2, 106
+    bad = sub 1, ok
+    fails = add fails, bad
+    x = call @close(c)
+    !x
+    x = call @close(ls)
+    !x
+    !c
+    c = call @socket(2, 1, 0)
+    store ep+0, 42 as i32
+    r = call @connect(c, csa, 16)
+    e3 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e3, 111
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @connect(9999, 0, 16)
+    e4 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e4, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    fd = call @open(&NULLP, 0)
+    store ep+0, 42 as i32
+    r = call @connect(fd, 0, 16)
+    e5 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e5, 14
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @connect(fd, csa, 16)
+    e6 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e6, 88
+    bad = sub 1, ok
+    fails = add fails, bad
+    x = call @close(fd)
+    !x
+    !fd
+    s = call @socket(2, 1, 0)
+    store ep+0, 42 as i32
+    r = call @connect(s, 0, 16)
+    e7 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e7, 14
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @connect(s, csa, -1)
+    e8 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e8, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @connect(s, csa, 8)
+    e9 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e9, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    store csa+0, 99 as i32
+    store ep+0, 42 as i32
+    r = call @connect(s, csa, 16)
+    e10 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e10, 97
+    bad = sub 1, ok
+    fails = add fails, bad
+    store csa+0, 0 as i32
+    store ep+0, 42 as i32
+    r = call @connect(s, csa, 16)
+    e11 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e11, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store csa+0, 2 as i32
+    x = call @close(s)
+    !x
+    !s
+    u = call @socket(1, 1, 0)
+    store ep+0, 42 as i32
+    r = call @connect(u, usa, 11)
+    e12 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e12, 111
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @connect(u, csa, 16)
+    e13 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e13, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    s = call @socket(2, 1, 0)
+    store ep+0, 42 as i32
+    r = call @connect(s, usa, 11)
+    e14 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e14, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @connect(u, usa, 2)
+    e15 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e15, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    x = call @close(c)
+    !x
+    !c
+    x = call @close(u)
+    !x
+    !u
+    x = call @close(s)
+    !x
+    !s
+    p = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15)
+    !p
+    !e1
+    !e2
+    !e3
+    !e4
+    !e5
+    !e6
+    !e7
+    !e8
+    !e9
+    !e10
+    !e11
+    !e12
+    !e13
+    !e14
+    !e15
+    !ok
+    !bad
+    !r
+    !usa
+    !csa
+    !gsa
+    !glen
+    !ls
+    !ep
+    !fails
+    return 0
+|} in
+  run_case "connect" (prelude ^ connect_src) 0 "fails=0 e=42,106,111,9,14,88,14,22,22,97,42,111,22,22,22\n";
+  expect_run "interp connect" connect_src 0 "fails=0 e=42,106,111,9,14,88,14,22,22,97,42,111,22,22,22\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
