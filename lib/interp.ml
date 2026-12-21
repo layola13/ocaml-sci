@@ -794,9 +794,26 @@ type my_result = {
    VALUES columnN, which SQLite refuses; an
    ordinal stays error 1, which SQLite allows).
    A VALUES column collation is the strongest
-   row item's, earliest on ties.  Honest bounds
-   (error 1, SQLite allows): INTERSECT /
-   EXCEPT, a third compound branch, VALUES in
+   row item's, earliest on ties.
+   Unit 151 closes INTERSECT / EXCEPT and the
+   third compound branch (measured): all four
+   operators share one precedence and fold left
+   to right (so a UNION b INTERSECT c is
+   (a UNION b) INTERSECT c, not the standard-SQL
+   reading); INTERSECT / EXCEPT dedup the left
+   rows (last occurrence kept, NULL equals NULL,
+   compound collations strongest-of-branches)
+   and keep those present in / absent from the
+   right rows, sorted ascending; every unit-150
+   position (standalone, INSERT / REPLACE
+   compound source with ON CONFLICT / RETURNING,
+   CREATE VIEW / CTAS, trigger body) takes the
+   new operators and the third branch, compound
+   ORDER BY keys may name any branch, and the
+   materialized left-result-plus-right-branch
+   rows fit the 64-row compound area.  Honest
+   bounds (error 1, SQLite allows): a fourth
+   compound branch, VALUES in
    a subquery / FROM / CTE / parenthesised
    position, a DEFAULT item (SQLite syntax
    error too), aggregate / column reference
@@ -1121,8 +1138,9 @@ type my_result = {
    after dedup, before ORDER BY/LIMIT (each branch at
    most 32 by the table bound, so the bound is
    structural); more is SQLITE_ERROR (1), LIMIT does
-   not rescue it.  A third compound, INTERSECT, EXCEPT,
-   and INSERT .. SELECT .. UNION are SQLITE_ERROR (1).
+   not rescue it.  (INTERSECT / EXCEPT, the third
+   branch and INSERT compound sources close in
+   units 150/151.)
    Unit 72 adds transactions: BEGIN [TRANSACTION],
    COMMIT [TRANSACTION], END [TRANSACTION],
    ROLLBACK [TRANSACTION].  BEGIN snapshots the db's
@@ -1721,8 +1739,13 @@ type sqlite_parsed =
                  * sqlite_limit * sqlite_limit
   (* unit 71: UNION [ALL] of two plain Sq_select branches
      (no join/aggregate/group/having/order/limit inside),
-     compound ORDER BY / LIMIT / OFFSET *)
-  | Sq_union of bool * sqlite_parsed * sqlite_parsed
+     compound ORDER BY / LIMIT / OFFSET; unit 151: the
+     bool becomes an operator code (0 UNION, 1 UNION ALL,
+     2 INTERSECT, 3 EXCEPT) and the left branch may itself
+     be a Sq_union, giving a three-branch compound folded
+     left to right (SQLite measured: all four operators
+     share one precedence, left associative) *)
+  | Sq_union of int * sqlite_parsed * sqlite_parsed
                 * sqlite_order * sqlite_limit * sqlite_limit
   (* unit 150: a standalone VALUES query (also a UNION
      branch / CREATE VIEW / CTAS inner): 1-8 rows of
@@ -2510,7 +2533,8 @@ let sq_persist_decode payload =
           let order = r_order () in
           let limit = r_limit () in
           let offset = r_limit () in
-          Sq_union (all, a, b, order, limit, offset)
+          Sq_union ((if all then 1 else 0), a, b, order,
+                    limit, offset)
       | 5 ->
           let name = r_s () in
           let sets =
@@ -4414,6 +4438,15 @@ let rec sq_parse (sql : string) : sqlite_parsed =
      | [] -> err ());
     vals
   in
+  (* unit 151: a compound operator, as its Sq_union
+     code; None when the next word is none of them *)
+  let compound_op () =
+    if accept_kw "UNION" then
+      Some (if accept_kw "ALL" then 1 else 0)
+    else if accept_kw "INTERSECT" then Some 2
+    else if accept_kw "EXCEPT" then Some 3
+    else None
+  in
   (* unit 91: the SELECT parser, shared by a plain
      SELECT statement and CREATE TABLE AS SELECT;
      unit 150: first_values = the VALUES keyword was
@@ -4675,29 +4708,41 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           (plain_branch (select_core ()), true)
         end
       in
+      (* unit 151: fold a second and an optional third
+         branch left to right; a fourth operator is left
+         for the trailing check (honest bound, error 1).
+         Compound ORDER BY / LIMIT follow only a final
+         SELECT branch, as SQLite *)
+      let compound_rest lb op =
+        let (rb, right_select) = right_branch () in
+        match compound_op () with
+        | Some op2 ->
+            let inner =
+              Sq_union (op, lb, rb, [], None, None) in
+            let (rb2, right_select2) = right_branch () in
+            let (order, limit, offset) =
+              if right_select2 then opt_order_limit ()
+              else ([], None, None)
+            in
+            Sq_union (op2, inner, rb2, order, limit,
+                      offset)
+        | None ->
+            let (order, limit, offset) =
+              if right_select then opt_order_limit ()
+              else ([], None, None)
+            in
+            Sq_union (op, lb, rb, order, limit, offset)
+      in
       if first_values then begin
         let lb = Sq_values (values_rows false) in
-        if accept_kw "UNION" then begin
-          let all = accept_kw "ALL" in
-          let (rb, right_select) = right_branch () in
-          let (order, limit, offset) =
-            if right_select then opt_order_limit ()
-            else ([], None, None)
-          in
-          Sq_union (all, lb, rb, order, limit, offset)
-        end else lb
+        match compound_op () with
+        | Some op -> compound_rest lb op
+        | None -> lb
       end else begin
       let left = select_core () in
-      if accept_kw "UNION" then begin
-        let all = accept_kw "ALL" in
-        let lb = plain_branch left in
-        let (rb, right_select) = right_branch () in
-        let (order, limit, offset) =
-          if right_select then opt_order_limit ()
-          else ([], None, None)
-        in
-        Sq_union (all, lb, rb, order, limit, offset)
-      end else begin
+      match compound_op () with
+      | Some op -> compound_rest (plain_branch left) op
+      | None -> begin
         let (distinct, tname, join, cols, where) = left in
         let group =
           if accept_kw "GROUP" then begin
@@ -4802,17 +4847,19 @@ let rec sq_parse (sql : string) : sqlite_parsed =
     end
   in
   (* unit 150: the right branch of an INSERT compound
-     source (UNION [ALL] already consumed): VALUES
+     source (the operator already consumed): VALUES
      rows (no compound ORDER BY / LIMIT after, as
      SQLite) or a plain SELECT branch whose ORDER BY /
-     LIMIT / OFFSET are the compound tail *)
+     LIMIT / OFFSET are the compound tail.  Unit 151:
+     a third branch may follow (the returned parsed is
+     then a Sq_union of branches two and three, folded
+     onto the left branch by compound_fold; a fourth
+     branch errors here or at the trailing check) *)
   let parse_compound_right () =
-    expr_pool := 0;
-    scalar_count := 0;
-    expr_excluded := 0;
-    if accept_kw "VALUES" then
-      (Sq_values (values_rows false), [], None, None)
-    else begin
+    let plain_select_tail () =
+      expr_pool := 0;
+      scalar_count := 0;
+      expr_excluded := 0;
       expect_kw "SELECT";
       match parse_query false with
       | Sq_select (distinct, tname, join, cols, where,
@@ -4831,7 +4878,78 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                       [], None, [], None, None),
            order, limit, offset)
       | _ -> err ()
+    in
+    expr_pool := 0;
+    scalar_count := 0;
+    expr_excluded := 0;
+    if accept_kw "VALUES" then begin
+      let lb2 = Sq_values (values_rows false) in
+      match compound_op () with
+      | None -> (lb2, [], None, None)
+      | Some op2 ->
+          expr_pool := 0;
+          scalar_count := 0;
+          expr_excluded := 0;
+          if accept_kw "VALUES" then
+            (Sq_union (op2, lb2,
+                       Sq_values (values_rows false),
+                       [], None, None),
+             [], None, None)
+          else begin
+            let (rb, order, limit, offset) =
+              plain_select_tail () in
+            (Sq_union (op2, lb2, rb, order, limit, offset),
+             [], None, None)
+          end
+    end else begin
+      (* a SELECT second branch: parse_query itself
+         folds a third branch, returning a Sq_union
+         whose left is branch two *)
+      expr_pool := 0;
+      scalar_count := 0;
+      expr_excluded := 0;
+      expect_kw "SELECT";
+      match parse_query false with
+      | Sq_union (_, Sq_union _, _, _, _, _) ->
+          (* parse_query folded three branches of its
+             own; with the INSERT left branch that is
+             a fourth branch *)
+          err ()
+      | Sq_union _ as u ->
+          (* parse_query folded branches two and three;
+             a further operator is a fourth branch *)
+          (match compound_op () with
+           | Some _ -> err ()
+           | None -> ());
+          (u, [], None, None)
+      | Sq_select (distinct, tname, join, cols, where,
+                   group, having, order, limit, offset) ->
+          if join <> None || group <> [] || having <> None
+          then err ();
+          (match cols with
+           | Some items ->
+               List.iter
+                 (function
+                   | Sq_item_agg _ -> err ()
+                   | Sq_item_col _ | Sq_item_expr _ -> ())
+                 items
+           | None -> ());
+          (Sq_select (distinct, tname, None, cols, where,
+                      [], None, [], None, None),
+           order, limit, offset)
+      | _ -> err ()
     end
+  in
+  (* unit 151: fold an INSERT compound right side (one
+     branch, or branches two and three as a Sq_union)
+     onto the left branch, left associative *)
+  let compound_fold lb op (rb, order, limit, offset) =
+    match rb with
+    | Sq_union (op2, lb2, rb2, order2, limit2, offset2) ->
+        Sq_union (op2,
+                  Sq_union (op, lb, lb2, [], None, None),
+                  rb2, order2, limit2, offset2)
+    | _ -> Sq_union (op, lb, rb, order, limit, offset)
   in
   let rec parse_stmt () =
     let kw = sq_upper (ident ()) in
@@ -5525,25 +5643,25 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         expect_kw "FROM";
         let src = name () in
         let where = opt_where () in
-        if accept_kw "UNION" then begin
-          (* unit 150: INSERT .. SELECT .. UNION [ALL]
+        match compound_op () with
+        | Some op -> begin
+          (* unit 150: INSERT .. SELECT .. compound
              branch; the left branch keeps the
              INSERT..SELECT item form *)
-          let all = accept_kw "ALL" in
           let lb =
             Sq_select (false, src, None, src_cols, where,
                        [], None, [], None, None)
           in
-          let (rb, order, limit, offset) =
-            parse_compound_right ()
+          let compound =
+            compound_fold lb op (parse_compound_right ())
           in
           let upsert = opt_upsert true in
           let returning = opt_returning () in
           Sq_insert_compound
-            (mode, tname, cols,
-             Sq_union (all, lb, rb, order, limit, offset),
+            (mode, tname, cols, compound,
              upsert, returning)
-        end else begin
+        end
+        | None -> begin
         let upsert =
           opt_upsert (let (conds, _, _) = where in conds <> [])
         in
@@ -5555,8 +5673,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       end else begin
       expect_kw "VALUES";
       let vals = values_rows true in
-      if accept_kw "UNION" then begin
-        (* unit 150: INSERT .. VALUES .. UNION [ALL]
+      match compound_op () with
+      | Some op -> begin
+        (* unit 150: INSERT .. VALUES .. compound
            branch; a DEFAULT item in a compound VALUES
            is a SQLite syntax error *)
         if List.exists
@@ -5564,18 +5683,17 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                                    | _ -> false))
              vals
         then err ();
-        let all = accept_kw "ALL" in
-        let (rb, order, limit, offset) =
-          parse_compound_right ()
+        let compound =
+          compound_fold (Sq_values vals) op
+            (parse_compound_right ())
         in
         let upsert = opt_upsert true in
         let returning = opt_returning () in
         Sq_insert_compound
-          (mode, tname, cols,
-           Sq_union (all, Sq_values vals, rb, order,
-                     limit, offset),
+          (mode, tname, cols, compound,
            upsert, returning)
-      end else begin
+      end
+      | None -> begin
       let upsert = opt_upsert true in
       let returning = opt_returning () in
       Sq_insert (mode, tname, cols, vals, upsert, returning,
@@ -12367,7 +12485,11 @@ let rec sq_validate_raw db = function
          name left result columns (unqualified) *)
       sq_validate_raw db lb;
       sq_validate_raw db rb;
-      let branch_names = function
+      let rec branch_names = function
+        (* unit 151: a three-branch left side names its
+           columns from the leftmost branch *)
+        | Sq_union (_, lb2, _, _, _, _) ->
+            branch_names lb2
         (* unit 150: a VALUES branch names its columns
            column1..column8, as SQLite *)
         | Sq_values rows ->
@@ -12403,7 +12525,14 @@ let rec sq_validate_raw db = function
       (* unit 150: a compound ORDER BY key may name a
          left or a right result column (SQLite; a left
          VALUES columnN name also matches here, where
-         SQLite rejects it -- documented deviation) *)
+         SQLite rejects it -- documented deviation);
+         unit 151: any of the three branches' names *)
+      let rec all_names = function
+        | Sq_union (_, lb2, rb2, _, _, _) ->
+            all_names lb2 @ branch_names rb2
+        | b -> branch_names b
+      in
+      let rnames = all_names lb @ rnames in
       List.iter
         (fun (key, _) ->
            match key with
@@ -12445,7 +12574,12 @@ let rec sq_validate_raw db = function
            let src_arity =
              match compound with
              | Sq_union (_, lb, _, _, _, _) ->
-                 (match lb with
+                 let rec leftmost = function
+                   | Sq_union (_, lb2, _, _, _, _) ->
+                       leftmost lb2
+                   | b -> b
+                 in
+                 (match leftmost lb with
                   | Sq_values rows ->
                       (match rows with
                        | r :: _ -> List.length r
@@ -16814,54 +16948,117 @@ let rec sq_select_raw db binds = function
                     (fun _ -> raise (Sq_error 1)) e
               | Sq_default -> raise (Sq_error 1)))
          rows)
-  | Sq_union (all, lb, rb, order, limit, offset) as stmt ->
+  | Sq_union (op, lb, rb, order, limit, offset) as stmt ->
       (* unit 71: branch rows left then right; UNION dedups
          whole rows (group equality, last occurrence kept
          as representative) and sorts ascending by all
          result columns, as python sqlite3; UNION ALL
-         keeps order and duplicates.  Then compound
-         ORDER BY (left result names, first match) stable,
-         OFFSET/LIMIT window.  At most 64 compound rows
-         after dedup, before the window. *)
+         keeps order and duplicates.  Unit 151:
+         INTERSECT / EXCEPT dedup the left rows the same
+         way (last occurrence kept, measured) and keep
+         those present in / absent from the right rows
+         under the compound collations (NULL equals NULL,
+         int/real numerically equal, text/blob never
+         equal across classes), then sort ascending.
+         A three-branch compound recurses on the left.
+         Then compound ORDER BY (any branch's result
+         names, first match) stable, OFFSET/LIMIT
+         window.  At most 64 compound rows after dedup,
+         before the window. *)
       sq_validate db stmt;
       let union_colls =
         List.map snd (sq_result_colls db stmt)
       in
       let (names, lrows) = sq_select_raw db binds lb in
       let (rnames, rrows) = sq_select_raw db binds rb in
-      let combined = lrows @ rrows in
+      (* unit 151: the materialized compound rows (the
+         left result plus the right branch) fit the
+         64-row compound area, as ASM; a three-branch
+         compound whose left result and final branch
+         together exceed it errors 1 even when dedup
+         would fit (documented bound) *)
+      if List.length lrows + List.length rrows > 64
+      then raise (Sq_error 1);
+      let row_eq a b =
+        List.for_all2
+          (fun (x, y) coll ->
+             sq_sort_cmp_coll coll x y = 0)
+          (List.combine a b) union_colls
+      in
+      let dedup_sort rows =
+        let deduped =
+          List.fold_left
+            (fun acc row ->
+               List.filter
+                 (fun kept -> not (row_eq kept row))
+                 acc
+               @ [ row ])
+            [] rows
+        in
+        List.stable_sort
+          (fun a b ->
+             let rec cmp = function
+               | [], [], [] -> 0
+               | x :: ra, y :: rb, coll :: rc ->
+                   let c = sq_sort_cmp_coll coll x y in
+                   if c <> 0 then c else cmp (ra, rb, rc)
+               | _ -> 0
+             in
+             cmp (a, b, union_colls))
+          deduped
+      in
       let rows =
-        if all then combined
-        else begin
-          let deduped =
-            List.fold_left
-              (fun acc row ->
-                 List.filter
-                   (fun kept ->
-                      not
-                        (List.for_all2
-                           (fun (a, b) coll ->
-                              sq_sort_cmp_coll coll a b = 0)
-                           (List.combine kept row)
-                           union_colls))
-                   acc
-                 @ [ row ])
-              [] combined
-          in
-          List.stable_sort
-            (fun a b ->
-               let rec cmp = function
-                 | [], [], [] -> 0
-                 | x :: ra, y :: rb, coll :: rc ->
-                     let c = sq_sort_cmp_coll coll x y in
-                     if c <> 0 then c else cmp (ra, rb, rc)
-                 | _ -> 0
-               in
-               cmp (a, b, union_colls))
-            deduped
-        end
+        match op with
+        | 1 -> lrows @ rrows
+        | 2 ->
+            dedup_sort
+              (List.filter
+                 (fun row ->
+                    List.exists (row_eq row) rrows)
+                 lrows)
+        | 3 ->
+            dedup_sort
+              (List.filter
+                 (fun row ->
+                    not (List.exists (row_eq row) rrows))
+                 lrows)
+        | _ -> dedup_sort (lrows @ rrows)
       in
       if List.length rows > 64 then raise (Sq_error 1);
+      (* unit 151: an ORDER BY key may name any branch's
+         result column; branch names are recovered
+         structurally (the middle branch's included) *)
+      let rec branch_names = function
+        | Sq_values rows ->
+            List.init
+              (match rows with
+               | r :: _ -> List.length r
+               | [] -> 0)
+              (fun i -> "column" ^ string_of_int (i + 1))
+        | Sq_select (_, tname, _, cols, _, _, _, _, _, _) ->
+            let t =
+              match sq_table_of db tname with
+              | Some t -> t
+              | None -> raise (Sq_error 1)
+            in
+            (match cols with
+             | None -> t.sq_cols
+             | Some items ->
+                 List.map
+                   (function
+                     | Sq_item_col (_, Some a) -> a
+                     | Sq_item_col (ref, None) ->
+                         sq_ref_name [ (tname, t, 0) ] ref
+                     | Sq_item_expr (_, _, Some a) -> a
+                     | Sq_item_expr (_, raw, None) -> raw
+                     | Sq_item_agg _ -> raise (Sq_error 1))
+                   items)
+        | Sq_union (_, lb2, rb2, _, _, _) ->
+            branch_names lb2 @ branch_names rb2
+        | _ -> raise (Sq_error 1)
+      in
+      let arity = List.length names in
+      let all_names = branch_names lb @ rnames in
       let key_idxs =
         List.map
           (fun (key, desc) ->
@@ -16880,8 +17077,8 @@ let rec sq_select_raw db binds = function
                match find 0 names with
                | Some i -> i
                | None ->
-                   (match find 0 rnames with
-                    | Some i -> i
+                   (match find 0 all_names with
+                    | Some i -> i mod arity
                     | None -> raise (Sq_error 1))
              in
              (i, desc,

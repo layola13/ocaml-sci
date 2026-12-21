@@ -6115,6 +6115,79 @@ pg/mysql 真服务器差分未做；sci 引擎
 全量 test_sci 读数见提交说明。
 下一步：pg/mysql 真服务器差分。
 
+## db 单元 151：INTERSECT/EXCEPT、三支复合收口
+
+INTERSECT/EXCEPT 与第三支复合由回 1 收口到
+真语义（interp+ASM 同语义；口径经 python3
+sqlite3 3.45.1 实测）。子集：(1) 双支
+INTERSECT/EXCEPT，每支为既有 plain SELECT
+或 VALUES；去重取左支最后出现者为代表行
+（1 与 1.0 并存取后者，实测），NULL 与
+NULL 等值、int/real 数值等值、text/blob
+跨类不等，复合列 collation 取各支最强者
+（同强取左，显式 binary 对 nocase 取左，
+实测），结果按全列升序（SQLite 实际输出
+序）；(2) 三支复合 UNION/UNION ALL/
+INTERSECT/EXCEPT 任意组合，四算子同优先级
+左结合——实测 a UNION b INTERSECT c =
+(a UNION b) INTERSECT c、a EXCEPT b
+INTERSECT c = (a EXCEPT b) INTERSECT c，
+与标准 SQL 的 INTERSECT 优先不同，以实测
+为准；(3) 覆盖单元 150 全部位置：独立
+语句、INSERT/REPLACE 复合源（含 ON
+CONFLICT/RETURNING 候选快照、候选 >32
+回 SQLITE_FULL(13) 不插入）、CREATE
+VIEW/CTAS（含列清单、链式视图）、触发器
+体 INSERT 复合；复合 ORDER BY/LIMIT/
+OFFSET 仅末支 SELECT 时可跟（末支 VALUES
+后跟同 SQLite 语法错回 1），ORDER BY 键
+认任一支结果名（含左 VALUES 的 columnN，
+SQLite 拒绝 columnN、认 ordinal，本引擎
+认 columnN 不认 ordinal，沿单元 150 偏离
+明记）；? 按书写序绑定，prepare/bind/
+step/reset/clear/finalize、exec/query_json
+形状沿既有。界：结果行 ≤64 沿既有，另
+物化行（左支结果+右支）≤64——三支时左
+结果与末支合计超 64 即回 1，即使去重后
+可拟合（ASM 复合行区界，interp 同界，
+明记）；分支形维持 plain SELECT/VALUES。
+诚实界（回 1，SQLite 允许）：第四支复合、
+JOIN/聚合/GROUP BY/HAVING 分支、VALUES
+在子查询/FROM/CTE/括号位、复合 ORDER BY
+ordinal、内层子查询既有形界等沿单元 150；
+列数不一致在 prepare/创建期即报错，坏
+视图（列数不一致/未知表）创建即报错
+（SQLite 登记坏视图、引用才报错，偏离
+明记）；CTAS IF NOT EXISTS 已占目标则跳过
+内层校验成功，沿单元 150 口径。顺带修复单元 150
+既有 ASM 缺陷：INSERT 复合右支为 SELECT
+时 act_insert 的 rbx 未恢复 db 基址，目标
+表槽位在右支表之前即误报 1（语料此前只
+覆盖目标在右支表之后的情形）；本单元语料
+含目标在前情形。既有语料期望随真语义
+翻转（检查数不变）：union71 的第三支/
+INTERSECT/EXCEPT、conflict 与触发器体的
+第三支、valunion150 的 INTERSECT/EXCEPT
+与第三支形改第四支复合维持诚实界回 1。
+新增 inter151 双侧同语料 385 项检查
+（双支去重/NULL/collation/代表行/行序、
+三支左结合与优先级实测形、ORDER BY 任
+一支名与 LIMIT、列数不一致、? 绑定与
+prepare/step 全周期、INSERT/REPLACE 复
+合源+ON CONFLICT/RETURNING/候选 >32
+FULL、VIEW/CTAS/链式视图/坏视图、触发
+器体复合、EXPLAIN、attach/aux/目录内
+层、事务/保存点、重开持久化、诚实回 1
+界）与跨后端相位 10 项（write/read/
+read2 分别 18/16/14 项检查，main+aux
+文件库、双向写读，magics SCDB110U、载荷
+94256 不变）。
+剩余偏离：上述诚实界与明记偏离；
+pg/mysql 真服务器差分未做；sci 引擎
+持久化（open 仍不落盘）未做。
+全量 test_sci 读数见提交说明。
+下一步：pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
