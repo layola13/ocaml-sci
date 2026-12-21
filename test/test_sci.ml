@@ -41061,6 +41061,65 @@ L_E:
     "fails=0 clean=0 e=42,42,42,42,42,9,9,9\n";
   expect_run "interp fchown" fchown_src 0
     "fails=0 clean=0 e=42,42,42,42,42,9,9,9\n";
+  (* freeifaddrs (inventory153): rank 46 in the muse
+     74375 order (ococ freq 0, after fchown); glibc
+     semantics measured with errno preset 42: freeing
+     a live getifaddrs list returns nothing, errno
+     untouched; freeifaddrs(NULL) is a repeatable
+     no-op, errno untouched; double-free aborts, a
+     wild pointer segfaults, a zeroed heap buffer is
+     walked as an empty list and freed.  No ifaddrs
+     source exists in the interpreter yet (getifaddrs
+     rank 49, still an unknown extern), so NULL is
+     the only pointer a legal program can pass today
+     and is mirrored exactly; any non-null pointer
+     follows the loud trap until the getifaddrs
+     segment wires the list registry.  The C end is
+     true libc freeifaddrs. *)
+  let freeifaddrs_src = {|@extern freeifaddrs(ifa: ptr) -> void
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e=%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    call @freeifaddrs(0)
+    e1 = load ep+0 as i32
+    ok = eq e1, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    call @freeifaddrs(0)
+    e2 = load ep+0 as i32
+    ok = eq e2, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    x = call @printf(&F, fails, e1, e2)
+    !x
+    !bad
+    !ok
+    !e2
+    !e1
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "freeifaddrs" (prelude ^ freeifaddrs_src) 0
+    "fails=0 e=42,42\n";
+  expect_run "interp freeifaddrs" freeifaddrs_src 0
+    "fails=0 e=42,42\n";
+  check "interp freeifaddrs loud"
+    (try
+       ignore
+         (run_str
+            "@extern freeifaddrs(ifa: ptr) -> void\n\
+             @main() -> i32:\nL_E:\n    buf = stack_alloc 16\n\
+             \    call @freeifaddrs(buf)\n\
+             \    !buf\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for

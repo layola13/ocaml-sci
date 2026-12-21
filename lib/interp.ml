@@ -26050,6 +26050,47 @@ and call_builtin it name args =
        | Error code ->
            errno_set it code;
            VInt (-1L))
+  | "freeifaddrs" ->
+      (* freeifaddrs (inventory153): rank 46 in the muse
+         74375 order (ococ call frequency 0, after
+         fchown); emit_c is true libc freeifaddrs but
+         the interpreter rejected it as an unknown
+         extern, and no preamble header declared it
+         (implicit, measured; the net helper chunk's
+         <ifaddrs.h> only arrives with an sa_std_net_*
+         name); emit_c now self-declares it beside
+         fchown.  Semantics measured on the host glibc
+         2.39 (errno preset 42, -fno-builtin): freeing
+         a live getifaddrs list returns nothing and
+         leaves errno untouched; freeifaddrs(NULL) is
+         a no-op, errno untouched, repeatable; a
+         second free of the same list aborts (double
+         free, SIGABRT in a fork child); a wild
+         pointer segfaults; a zeroed heap buffer is
+         walked as an empty list and freed without
+         crashing.  No ifaddrs source exists in the
+         interpreter yet -- getifaddrs is rank 49 in
+         the same order, still an unknown extern, and
+         the core sa_std_net interface-addresses name
+         returns JSON, never a struct ifaddrs list --
+         so the only pointer a legal program can pass
+         today is NULL, mirrored exactly (no-op, errno
+         untouched).  Any non-null pointer follows the
+         loud Runtime_error trap, the safe side of
+         glibc's abort/segfault for every non-list
+         value (the zeroed-buffer walk is registered
+         as not mirrored); the getifaddrs segment must
+         introduce the list registry and replace this
+         branch with the true free plus the
+         double-free shape, registered here as the
+         interface boundary.  Windows has no
+         freeifaddrs in this shape, registered. *)
+      if is_null (need 0) then VVoid
+      else
+        raise
+          (Runtime_error
+             "freeifaddrs: no ifaddrs source in the \
+              interpreter yet (getifaddrs unimplemented)")
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,

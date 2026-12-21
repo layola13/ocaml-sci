@@ -3021,7 +3021,8 @@ let emit_c (m : module_) : string =
          || s.fname = "mkfifo" || s.fname = "_getpid"
          || s.fname = "chown" || s.fname = "chroot"
          || s.fname = "clock_gettime"
-         || s.fname = "closedir" || s.fname = "fchown")
+         || s.fname = "closedir" || s.fname = "fchown"
+         || s.fname = "freeifaddrs")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3296,6 +3297,26 @@ let emit_c (m : module_) : string =
          it is compatible.  Windows has no fchown,
          registered. *)
       emit "extern int fchown(int, unsigned int, unsigned int);";
+    if List.exists (fun s -> s.fname = "freeifaddrs") externs
+    then begin
+      (* freeifaddrs (inventory153): POSIX/BSD name with
+         no ISO C declaration; without this a
+         freeifaddrs-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         prototype needs struct ifaddrs, so it carries
+         a guarded <ifaddrs.h> include (the closedir
+         shape); the net helper chunk's header beside
+         it is compatible (same header,
+         include-guarded).  Windows has no freeifaddrs
+         in this shape, registered. *)
+      emit "#if defined(__has_include)";
+      emit "# if __has_include(<ifaddrs.h>)";
+      emit "#  include <ifaddrs.h>";
+      emit "# endif";
+      emit "#endif";
+      emit "extern void freeifaddrs(struct ifaddrs *);"
+    end;
     if List.exists (fun s -> s.fname = "execvpe") externs
     then
       (* execvpe (inventory136): POSIX/GNU name with no
