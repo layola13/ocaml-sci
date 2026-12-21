@@ -1512,6 +1512,11 @@ and sqlite_sub = {
   sq_sub_table : string;
   sq_sub_col : string;
   sq_sub_where : sqlite_where;
+  (* unit 152: VALUES inner (IN / EXISTS): rows of
+     unit-148 items whose column references name the
+     outer row; sq_sub_table is "" and sq_sub_col
+     "column1" (IN) or "" (EXISTS) then *)
+  sq_sub_values : sqlite_value list list option;
 }
 
 and sqlite_where = sqlite_cond list * bool list * int
@@ -1523,6 +1528,10 @@ and sqlite_scalar = {
   sq_sc_table : string;
   sq_sc_item : sqlite_expr;
   sq_sc_where : sqlite_where;
+  (* unit 152: (VALUES (item), ...) scalar inner;
+     sq_sc_table is "" and the item the column1
+     reference then *)
+  sq_sc_values : sqlite_value list list option;
 }
 
 (* unit 96 FOREIGN KEY: child column indexes, parent
@@ -1726,6 +1735,10 @@ type sqlite_parsed =
                         * sqlite_where
                         * sqlite_upsert option
                         * sqlite_returning
+                        (* unit 152: INSERT..SELECT FROM
+                           (VALUES ...) source *)
+                        * (string
+                           * sqlite_value list list) option
   (* join: (second table, LEFT flag, ON conditions,
      connectors); unit 105 GROUP BY keys carry an
      optional explicit COLLATE id *)
@@ -1737,6 +1750,12 @@ type sqlite_parsed =
                  * (string * int option) list
                  * sqlite_having * sqlite_order
                  * sqlite_limit * sqlite_limit
+                 (* unit 152: FROM (VALUES ...) [AS alias]
+                    and JOIN (VALUES ...) [AS alias]:
+                    (alias, rows); the table name field
+                    carries the alias ("" when none) *)
+                 * (string * sqlite_value list list) option
+                 * (string * sqlite_value list list) option
   (* unit 71: UNION [ALL] of two plain Sq_select branches
      (no join/aggregate/group/having/order/limit inside),
      compound ORDER BY / LIMIT / OFFSET; unit 151: the
@@ -2351,13 +2370,13 @@ let sq_persist_decode payload =
     let col = r_s () in
     let where = r_where () in
     { sq_sub_table = table; sq_sub_col = col;
-      sq_sub_where = where }
+      sq_sub_where = where; sq_sub_values = None }
   and r_scalar () =
     let table = r_s () in
     let item = r_expr () in
     let where = r_where () in
     { sq_sc_table = table; sq_sc_item = item;
-      sq_sc_where = where }
+      sq_sc_where = where; sq_sc_values = None }
   and r_agg () =
     match r_i () with
     | 0 -> Sq_count_star
@@ -2502,7 +2521,7 @@ let sq_persist_decode payload =
           let up = r_opt r_upsert in
           let ret = r_returning () in
           Sq_insert_select (mode, name, cols, src, items,
-                            where, up, ret)
+                            where, up, ret, None)
       | 3 ->
           let distinct = r_b () in
           let name = r_s () in
@@ -2525,7 +2544,8 @@ let sq_persist_decode payload =
           let limit = r_limit () in
           let offset = r_limit () in
           Sq_select (distinct, name, join, items, where,
-                     group, having, order, limit, offset)
+                     group, having, order, limit, offset,
+                     None, None)
       | 4 ->
           let all = r_b () in
           let a = r_parsed () in
@@ -2829,6 +2849,58 @@ and sq_pred_values_sub = function
       (h1 || h2 || h3, b1 || b2 || b3)
   | Sq_pred_in (a, _, _) | Sq_pred_like (a, _, _, _)
   | Sq_pred_glob (a, _, _) -> sq_expr_values_sub a
+
+(* unit 152: a VALUES item in subquery / FROM
+   position may reference outer columns (validated
+   against the context), but an aggregate cell
+   outside a subquery stays the bound *)
+let rec sq_expr_values_agg_bad = function
+  | Sq_expr_aggcell _ -> true
+  | Sq_expr_exists _ | Sq_expr_scalar _
+  | Sq_expr_col _ | Sq_expr_lit _ | Sq_expr_param _ ->
+      false
+  | Sq_expr_in_sub (e, _, _) ->
+      sq_expr_values_agg_bad e
+  | Sq_expr_neg e | Sq_expr_cast (_, e)
+  | Sq_expr_collate (_, e) -> sq_expr_values_agg_bad e
+  | Sq_expr_bin (_, a, b) ->
+      sq_expr_values_agg_bad a
+      || sq_expr_values_agg_bad b
+  | Sq_expr_func (_, args) ->
+      List.exists sq_expr_values_agg_bad args
+  | Sq_expr_case (base, whens, els) ->
+      (match base with
+       | Some e -> sq_expr_values_agg_bad e
+       | None -> false)
+      || List.exists
+           (fun (w, t) ->
+              (match w with
+               | Sq_when_val e ->
+                   sq_expr_values_agg_bad e
+               | Sq_when_pred pr ->
+                   sq_pred_values_agg_bad pr)
+              || sq_expr_values_agg_bad t)
+           whens
+      || (match els with
+          | Some e -> sq_expr_values_agg_bad e
+          | None -> false)
+
+and sq_pred_values_agg_bad = function
+  | Sq_pred_truthy e -> sq_expr_values_agg_bad e
+  | Sq_pred_cmp (a, _, b) ->
+      sq_expr_values_agg_bad a
+      || sq_expr_values_agg_bad b
+  | Sq_pred_is (a, _, b) ->
+      sq_expr_values_agg_bad a
+      || (match b with
+          | Some e -> sq_expr_values_agg_bad e
+          | None -> false)
+  | Sq_pred_between (a, _, lo, hi) ->
+      sq_expr_values_agg_bad a
+      || sq_expr_values_agg_bad lo
+      || sq_expr_values_agg_bad hi
+  | Sq_pred_in (a, _, _) | Sq_pred_like (a, _, _, _)
+  | Sq_pred_glob (a, _, _) -> sq_expr_values_agg_bad a
 
 let sq_cond_cols = function
   | Sq_cond_expr (a, _, b) -> sq_expr_cols a @ sq_expr_cols b
@@ -3257,8 +3329,11 @@ let rec sq_parse (sql : string) : sqlite_parsed =
     let c = sql.[!pos] in
     if c = '(' then begin
       incr pos;
-      (* unit 83: ( SELECT commits to a scalar subquery *)
+      (* unit 83: ( SELECT commits to a scalar subquery;
+         unit 152: ( VALUES likewise *)
       if accept_kw "SELECT" then scalar_sub depth
+      else if accept_kw "VALUES"
+      then scalar_values_sub depth
       else begin
         let e = expr_full (depth + 1) in
         expect_char ')';
@@ -3350,13 +3425,19 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       end
       else if uw = "EXISTS"
               && (let save = !pos in
-                  if accept_char '(' && accept_kw "SELECT"
-                  then true
-                  else begin pos := save; false end)
+                  match accept_sub_open () with
+                  | Some kind ->
+                      pos := save;
+                      ignore kind; true
+                  | None -> false)
       then
         (* unit 145: EXISTS (SELECT ...) is a primary;
+           unit 152: EXISTS (VALUES ...) likewise;
            a column named exists still parses otherwise *)
-        sub_expr depth false None
+        (match accept_sub_open () with
+         | Some `Values ->
+             sub_expr_values depth false None
+         | _ -> sub_expr depth false None)
       else if uw = "WHEN" || uw = "THEN" || uw = "ELSE"
               || uw = "END" then err ()
       else if uw = "NULL" then begin expr_node (); Sq_expr_lit Sq_null end
@@ -3587,9 +3668,13 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       if !vac_filename then None
       else begin
         let save = !pos in
-        if accept_kw "NOT" && accept_kw "EXISTS"
-           && accept_char '(' && accept_kw "SELECT"
-        then Some (sub_expr depth true None)
+        if accept_kw "NOT" && accept_kw "EXISTS" then
+          match accept_sub_open () with
+          | Some `Values ->
+              Some (sub_expr_values depth true None)
+          | Some `Select ->
+              Some (sub_expr depth true None)
+          | None -> pos := save; None
         else begin pos := save; None end
       end
     in
@@ -3628,6 +3713,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                (SELECT ...), truthiness of the
                three-valued result *)
             Sq_pred_truthy (sub_expr depth neg (Some lhs))
+          else if accept_kw "VALUES" then
+            Sq_pred_truthy
+              (sub_expr_values depth neg (Some lhs))
           else begin
             let rec go acc =
               if List.length acc >= 8 then err ();
@@ -3692,9 +3780,13 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       if !vac_filename then None
       else begin
         let save = !pos in
-        if accept_kw "NOT" && accept_kw "EXISTS"
-           && accept_char '(' && accept_kw "SELECT"
-        then Some (sub_expr depth true None)
+        if accept_kw "NOT" && accept_kw "EXISTS" then
+          match accept_sub_open () with
+          | Some `Values ->
+              Some (sub_expr_values depth true None)
+          | Some `Select ->
+              Some (sub_expr depth true None)
+          | None -> pos := save; None
         else begin pos := save; None end
       end
     in
@@ -3712,10 +3804,14 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             else None
           in
           match neg with
-          | Some neg
-            when accept_char '(' && accept_kw "SELECT" ->
-              sub_expr depth neg (Some lhs)
-          | _ -> pos := save; lhs
+          | Some neg ->
+              (match accept_sub_open () with
+               | Some `Values ->
+                   sub_expr_values depth neg (Some lhs)
+               | Some `Select ->
+                   sub_expr depth neg (Some lhs)
+               | None -> pos := save; lhs)
+          | None -> pos := save; lhs
         end
   and expr () =
     let start = !expr_pool in
@@ -3911,7 +4007,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
     expr_node ();
     Sq_expr_scalar
       { sq_sc_table = stable; sq_sc_item = item;
-        sq_sc_where = swhere }
+        sq_sc_where = swhere; sq_sc_values = None }
   (* Unit 145 EXISTS / IN subquery expression after
      SELECT: the unit-70/81 inner shape (EXISTS item
      *, 1 or one unqualified column; IN one
@@ -3955,7 +4051,134 @@ let rec sq_parse (sql : string) : sqlite_parsed =
     expr_node ();
     let sub =
       { sq_sub_table = stable; sq_sub_col = scol;
-        sq_sub_where = swhere }
+        sq_sub_where = swhere;
+        sq_sub_values = None }
+    in
+    (match lhs with
+     | None -> Sq_expr_exists (neg, sub)
+     | Some lhs -> Sq_expr_in_sub (lhs, neg, sub))
+  (* unit 150: VALUES rows, shared by INSERT VALUES
+     (allow_default) and a standalone / UNION-branch /
+     view / CTAS VALUES query (no DEFAULT, as SQLite);
+     1-8 rows, 1-8 items, one arity.  Unit 152:
+     allow_cols for subquery / FROM VALUES items,
+     whose column references validation judges *)
+  and values_rows_gen allow_default allow_cols =
+    let row () =
+      expect_char '(';
+      let rec vals acc =
+        let v =
+          if allow_default && accept_kw "DEFAULT"
+          then Sq_default
+          else begin
+            let save_pos = !pos in
+            let save_params = !params in
+            let plain =
+              try Some (value ())
+              with Sq_error _ -> None
+            in
+            match plain with
+            | Some v
+              when (skip ();
+                    !pos < n
+                    && (sql.[!pos] = ','
+                        || sql.[!pos] = ')')) -> v
+            | _ ->
+                pos := save_pos;
+                params := save_params;
+                let e = expr () in
+                if allow_cols then begin
+                  if sq_expr_values_agg_bad e then err ()
+                end else begin
+                  let (_has_sub, bad) =
+                    sq_expr_values_sub e
+                  in
+                  if bad then err ()
+                end;
+                Sq_expr_val e
+          end
+        in
+        let acc = v :: acc in
+        if List.length acc > 8 then err ();
+        if accept_char ',' then vals acc
+        else begin expect_char ')'; List.rev acc end
+      in
+      vals []
+    in
+    let rec rows acc =
+      let r = row () in
+      let acc = r :: acc in
+      if List.length acc > 8 then err ();
+      if accept_char ',' then rows acc else List.rev acc
+    in
+    let vals = rows [] in
+    (match vals with
+     | first :: rest ->
+         let arity = List.length first in
+         if List.exists
+              (fun r -> List.length r <> arity) rest
+         then err ()
+     | [] -> err ());
+    vals
+  (* unit 152: '(' SELECT | '(' VALUES lookahead for
+     a subquery inner; restores the position when
+     neither follows *)
+  and accept_sub_open () =
+    let save = !pos in
+    if accept_char '(' then
+      if accept_kw "SELECT" then Some `Select
+      else if accept_kw "VALUES" then Some `Values
+      else begin pos := save; None end
+    else None
+  (* unit 152 scalar VALUES inner: ( VALUES rows )
+     with the VALUES keyword consumed, one column;
+     item column references name the outer row and
+     nested subqueries in items are allowed (the
+     in_sub bar applies to this node itself) *)
+  and scalar_values_sub depth =
+    if depth + 1 > 16 then err ();
+    if !in_sub > 0 then err ();
+    incr scalar_count;
+    if !scalar_count > 32 then err ();
+    let pool_start = !expr_pool in
+    let rows = values_rows_gen false true in
+    (match rows with
+     | r :: _ ->
+         if List.length r <> 1 then err ()
+     | [] -> err ());
+    expect_char ')';
+    expr_excluded :=
+      !expr_excluded + (!expr_pool - pool_start);
+    expr_node ();
+    Sq_expr_scalar
+      { sq_sc_table = "";
+        sq_sc_item = Sq_expr_col (None, "column1");
+        sq_sc_where = ([], [], 0);
+        sq_sc_values = Some rows }
+  (* unit 152 EXISTS / IN VALUES inner, VALUES
+     consumed: EXISTS any arity, IN one column *)
+  and sub_expr_values depth neg lhs =
+    if depth + 1 > 16 then err ();
+    if !in_sub > 0 then err ();
+    incr scalar_count;
+    if !scalar_count > 32 then err ();
+    let pool_start = !expr_pool in
+    let rows = values_rows_gen false true in
+    (match lhs, rows with
+     | Some _, r :: _ ->
+         if List.length r <> 1 then err ()
+     | _ -> ());
+    expect_char ')';
+    expr_excluded :=
+      !expr_excluded + (!expr_pool - pool_start);
+    expr_node ();
+    let sub =
+      { sq_sub_table = "";
+        sq_sub_col =
+          (match lhs with
+           | Some _ -> "column1" | None -> "");
+        sq_sub_where = ([], [], 0);
+        sq_sub_values = Some rows }
     in
     (match lhs with
      | None -> Sq_expr_exists (neg, sub)
@@ -3973,7 +4196,15 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         else None
       in
       match neg with
-      | Some neg when accept_char '(' && accept_kw "SELECT" ->
+      | Some neg ->
+          (match accept_sub_open () with
+           | Some `Values ->
+               if not allow_sub then err ();
+               (match sub_expr_values 0 neg None with
+                | Sq_expr_exists (_, sub) ->
+                    Some (Sq_cond_exists (neg, sub))
+                | _ -> err ())
+           | Some `Select ->
           if not allow_sub then err ();
           let scol =
             if accept_char '*' then ""
@@ -3998,8 +4229,10 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             (Sq_cond_exists
                (neg,
                 { sq_sub_table = stable; sq_sub_col = scol;
-                  sq_sub_where = swhere }))
-      | _ -> pos := save; None
+                  sq_sub_where = swhere;
+                  sq_sub_values = None }))
+           | None -> pos := save; None)
+      | None -> pos := save; None
     in
     let cond_rest () =
       let lhs = expr_noin () in
@@ -4066,7 +4299,18 @@ let rec sq_parse (sql : string) : sqlite_parsed =
               Sq_cond_in_sub
                 (col, neg,
                  { sq_sub_table = stable; sq_sub_col = scol;
-                   sq_sub_where = swhere })
+                   sq_sub_where = swhere;
+                   sq_sub_values = None })
+            end else if accept_kw "VALUES" then begin
+              if not single_col then err ();
+              if not allow_sub then err ();
+              (match
+                 sub_expr_values 0 neg
+                   (Some (Sq_expr_lit Sq_null))
+               with
+               | Sq_expr_in_sub (_, _, sub) ->
+                   Sq_cond_in_sub (col, neg, sub)
+               | _ -> err ())
             end else begin
               let rec go acc =
                 if List.length acc >= 8 then err ();
@@ -4137,7 +4381,13 @@ let rec sq_parse (sql : string) : sqlite_parsed =
            condition, not a parenthesis pair *)
         let save = !pos in
         let paren_open = accept_char '(' in
-        if paren_open && accept_kw "SELECT" then begin
+        if paren_open
+           && (let save2 = !pos in
+               if accept_kw "SELECT"
+                  || accept_kw "VALUES"
+               then begin pos := save2; true end
+               else false)
+        then begin
           pos := save;
           conds := cond () :: !conds
         end else if paren_open then begin
@@ -4375,68 +4625,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       Some (Some (go []))
     end
   in
-  (* unit 150: VALUES rows, shared by INSERT VALUES
-     (allow_default) and a standalone / UNION-branch /
-     view / CTAS VALUES query (no DEFAULT, as SQLite);
-     1-8 rows, 1-8 items, one arity *)
   let values_rows allow_default =
-    let row () =
-      expect_char '(';
-      let rec vals acc =
-        let v =
-          if allow_default && accept_kw "DEFAULT"
-          then Sq_default
-          else begin
-            (* units 147/148: a plain value keeps
-               the value bounds; anything else is
-               an expression (pure, scalar-subquery
-               or EXISTS / IN forms; no column /
-               aggregate outside a subquery) *)
-            let save_pos = !pos in
-            let save_params = !params in
-            let plain =
-              try Some (value ())
-              with Sq_error _ -> None
-            in
-            match plain with
-            | Some v
-              when (skip ();
-                    !pos < n
-                    && (sql.[!pos] = ','
-                        || sql.[!pos] = ')')) -> v
-            | _ ->
-                pos := save_pos;
-                params := save_params;
-                let e = expr () in
-                let (_has_sub, bad) =
-                  sq_expr_values_sub e
-                in
-                if bad then err ();
-                Sq_expr_val e
-          end
-        in
-        let acc = v :: acc in
-        if List.length acc > 8 then err ();
-        if accept_char ',' then vals acc
-        else begin expect_char ')'; List.rev acc end
-      in
-      vals []
-    in
-    let rec rows acc =
-      let r = row () in
-      let acc = r :: acc in
-      if List.length acc > 8 then err ();
-      if accept_char ',' then rows acc else List.rev acc
-    in
-    let vals = rows [] in
-    (match vals with
-     | first :: rest ->
-         let arity = List.length first in
-         if List.exists
-              (fun r -> List.length r <> arity) rest
-         then err ()
-     | [] -> err ());
-    vals
+    values_rows_gen allow_default false
   in
   (* unit 151: a compound operator, as its Sq_union
      code; None when the next word is none of them *)
@@ -4453,6 +4643,44 @@ let rec sq_parse (sql : string) : sqlite_parsed =
      consumed instead of SELECT, and a UNION right
      branch may be VALUES (no compound ORDER BY /
      LIMIT after a right VALUES, as SQLite) *)
+  (* unit 152: a FROM / JOIN table: a plain name, or
+     (VALUES rows) with an optional [AS] alias (no
+     alias column list, as SQLite 3.45 measured);
+     extra parenthesis pairs around the VALUES are
+     accepted.  Returns (name, values option) *)
+  let from_table () =
+    skip ();
+    if !pos < n && sql.[!pos] = '(' then begin
+      let opens = ref 0 in
+      while accept_char '(' do incr opens done;
+      expect_kw "VALUES";
+      let rows = values_rows_gen false true in
+      for _i = 1 to !opens do expect_char ')' done;
+      let alias =
+        if accept_kw "AS" then name ()
+        else begin
+          let save = !pos in
+          skip ();
+          if !pos < n && is_ident_start sql.[!pos]
+          then begin
+            let w = ident () in
+            (match sq_upper w with
+             | "INNER" | "LEFT" | "JOIN" | "WHERE"
+             | "GROUP" | "HAVING" | "ORDER" | "LIMIT"
+             | "UNION" | "INTERSECT" | "EXCEPT" | "ON"
+             | "OFFSET" | "CROSS" | "NATURAL" | "RIGHT"
+             | "FULL" | "USING" | "INDEXED" | "WINDOW"
+             | "RETURNING" ->
+                 pos := save; ""
+             | _ ->
+                 if String.length w > 15 then err ();
+                 w)
+          end else ""
+        end
+      in
+      (alias, Some (alias, rows))
+    end else (name (), None)
+  in
   let parse_query first_values =
       (* aggregate call after its function name w; '(' consumed *)
       let agg_call w =
@@ -4630,7 +4858,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           end
         in
         expect_kw "FROM";
-        let tname = name () in
+        let (tname, from_values) = from_table () in
+        let join_values = ref None in
         let join =
           let inner = accept_kw "INNER" in
           let left =
@@ -4642,7 +4871,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           in
           if inner || left || accept_kw "JOIN" then begin
             if inner || left then expect_kw "JOIN";
-            let uname = name () in
+            let (uname, jv) = from_table () in
+            join_values := jv;
             expect_kw "ON";
             (* unit 146: ON conditions, equality or an
                EXISTS / IN expression, AND/OR joined *)
@@ -4675,13 +4905,15 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           end else None
         in
         let where = opt_where () in
-        (distinct, tname, join, cols, where)
+        (distinct, tname, join, cols, where,
+         from_values, !join_values)
       in
       (* unit 71 UNION branch: plain items only, no JOIN;
          DISTINCT is allowed, aggregate/GROUP BY/HAVING/
          branch ORDER BY/LIMIT are not (GROUP BY etc. after
          a branch fail the compound/trailing checks) *)
-      let plain_branch (distinct, tname, join, cols, where) =
+      let plain_branch (distinct, tname, join, cols,
+                        where, from_values, _) =
         if join <> None then err ();
         (match cols with
          | Some items ->
@@ -4692,7 +4924,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                items
          | None -> ());
         Sq_select (distinct, tname, None, cols, where, [],
-                   None, [], None, None)
+                   None, [], None, None, from_values,
+                   None)
       in
       (* unit 150: a UNION right branch, plain SELECT
          or VALUES; the bool says SELECT (only then may
@@ -4743,7 +4976,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       match compound_op () with
       | Some op -> compound_rest (plain_branch left) op
       | None -> begin
-        let (distinct, tname, join, cols, where) = left in
+        let (distinct, tname, join, cols, where,
+             from_values, join_values) = left in
         let group =
           if accept_kw "GROUP" then begin
             expect_kw "BY";
@@ -4792,9 +5026,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                   else None
                 in
                 match neg with
-                | Some neg
-                  when accept_char '('
-                       && accept_kw "SELECT" ->
+                | Some neg ->
+                    (match accept_sub_open () with
+                     | Some kind ->
                     let lhs =
                       match acoll with
                       | Some c ->
@@ -4802,12 +5036,25 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                             (c, Sq_expr_aggcell agg)
                       | None -> Sq_expr_aggcell agg
                     in
-                    (match sub_expr 0 neg (Some lhs) with
+                    (match
+                       (match kind with
+                        | `Values ->
+                            sub_expr_values 0 neg
+                              (Some lhs)
+                        | `Select ->
+                            sub_expr 0 neg (Some lhs))
+                     with
                      | Sq_expr_in_sub (_, _, sub) ->
                          Sq_having_agg_in
                            (agg, acoll, neg, sub)
                      | _ -> err ())
-                | _ ->
+                     | None ->
+                    pos := save2;
+                    let op = where_op () in
+                    let v = value () in
+                    let vcoll = collate_opt () in
+                    Sq_having_agg (agg, acoll, op, v, vcoll))
+                | None ->
                     pos := save2;
                     let op = where_op () in
                     let v = value () in
@@ -4833,7 +5080,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         in
         let (order, limit, offset) = opt_order_limit () in
         Sq_select (distinct, tname, join, cols, where, group,
-                   having, order, limit, offset)
+                   having, order, limit, offset,
+                   from_values, join_values)
       end
       end
   in
@@ -4863,7 +5111,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       expect_kw "SELECT";
       match parse_query false with
       | Sq_select (distinct, tname, join, cols, where,
-                   group, having, order, limit, offset) ->
+                   group, having, order, limit, offset,
+                   from_values, _) ->
           if join <> None || group <> [] || having <> None
           then err ();
           (match cols with
@@ -4875,7 +5124,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                  items
            | None -> ());
           (Sq_select (distinct, tname, None, cols, where,
-                      [], None, [], None, None),
+                      [], None, [], None, None,
+                      from_values, None),
            order, limit, offset)
       | _ -> err ()
     in
@@ -4923,7 +5173,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
            | None -> ());
           (u, [], None, None)
       | Sq_select (distinct, tname, join, cols, where,
-                   group, having, order, limit, offset) ->
+                   group, having, order, limit, offset,
+                   from_values, _) ->
           if join <> None || group <> [] || having <> None
           then err ();
           (match cols with
@@ -4935,7 +5186,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                  items
            | None -> ());
           (Sq_select (distinct, tname, None, cols, where,
-                      [], None, [], None, None),
+                      [], None, [], None, None,
+                      from_values, None),
            order, limit, offset)
       | _ -> err ()
     end
@@ -5215,7 +5467,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
              in
              match sq_parse sub with
              | Sq_insert (_, _, _, _, _, None, _)
-             | Sq_insert_select (_, _, _, _, _, _, _, None)
+             | Sq_insert_select (_, _, _, _, _, _, _, None, _)
              | Sq_insert_compound (_, _, _, _, _, None)
              | Sq_update (_, _, _, None)
              | Sq_delete (_, _, None) -> ()
@@ -5641,7 +5893,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           end
         in
         expect_kw "FROM";
-        let src = name () in
+        let (src, src_values) = from_table () in
         let where = opt_where () in
         match compound_op () with
         | Some op -> begin
@@ -5650,7 +5902,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
              INSERT..SELECT item form *)
           let lb =
             Sq_select (false, src, None, src_cols, where,
-                       [], None, [], None, None)
+                       [], None, [], None, None,
+                       src_values, None)
           in
           let compound =
             compound_fold lb op (parse_compound_right ())
@@ -5668,7 +5921,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         let returning = opt_returning () in
         Sq_insert_select
           (mode, tname, cols, src, src_cols, where, upsert,
-           returning)
+           returning, src_values)
         end
       end else begin
       expect_kw "VALUES";
@@ -9343,7 +9596,80 @@ let sq_cast_eval aff c =
                    | Sq_num_null -> Sq_null))
          | Sq_null -> Sq_null)
 
-let rec sq_expr_eval db binds cell_of = function
+(* unit 152: evaluate VALUES rows (subquery inner /
+   FROM source) against [cell_of] for outer column
+   references; plain values resolve binds, expression
+   items evaluate in written order *)
+let rec sq_values_eval_rows db binds cell_of rows =
+  List.map
+    (List.map
+       (function
+         | Sq_lit c -> c
+         | Sq_param i -> sq_resolve binds (Sq_param i)
+         | Sq_default -> raise (Sq_error 1)
+         | Sq_expr_val e ->
+             sq_expr_eval (Some db) binds cell_of e))
+    rows
+
+(* unit 152: the synthetic table a FROM (VALUES ...)
+   source reads as: columns column1..column8, column
+   collations from the first row's items (explicit
+   COLLATE, or a trigger-substituted ? collation;
+   SQLite measured: later rows do not contribute).
+   Rows evaluate only when binds are given (execution);
+   validation reads the shape alone *)
+and sq_synthetic_table db_opt binds_opt (alias, rows) =
+  let arity =
+    match rows with r :: _ -> List.length r | [] -> 0
+  in
+  let cols =
+    List.init arity
+      (fun i -> "column" ^ string_of_int (i + 1))
+  in
+  let colls =
+    match rows with
+    | [] -> []
+    | first :: _ ->
+        List.map
+          (function
+            | Sq_expr_val e ->
+                let (strength, c) = sq_expr_coll e in
+                if strength = 2 then c else 0
+            | Sq_param k ->
+                let (strength, c) = sq_param_coll_of k in
+                if strength > 0 then c else 0
+            | Sq_lit _ | Sq_default -> 0)
+          first
+  in
+  let eval_rows =
+    match db_opt, binds_opt with
+    | Some db, Some binds ->
+        sq_values_eval_rows db binds
+          (fun _ -> raise (Sq_error 1)) rows
+    | _ -> []
+  in
+  { sq_name = alias; sq_cols = cols;
+    sq_rows = eval_rows;
+    sq_notnull = List.map (fun _ -> false) cols;
+    sq_coll = colls; sq_uniq = []; sq_rowid = None;
+    sq_defaults = List.map (fun _ -> None) cols;
+    sq_checks = []; sq_pk = None; sq_fks = [];
+    sq_gen = List.map (fun _ -> None) cols }
+
+(* unit 152: FROM VALUES items have no outer row: a
+   column reference outside a nested subquery is no
+   such column (SQLite), judged at validation *)
+and sq_validate_from_values rows =
+  List.iter
+    (List.iter
+       (function
+         | Sq_expr_val e ->
+             if sq_expr_cols e <> [] then
+               raise (Sq_error 1)
+         | _ -> ()))
+    rows
+
+and sq_expr_eval db binds cell_of = function
   | Sq_expr_collate (_, e) ->
       sq_expr_eval db binds cell_of e
   | Sq_expr_lit c -> c
@@ -10108,6 +10434,59 @@ and sq_agg_cell agg cells nrows =
    its item column index (None for EXISTS */1) and
    the cells *)
 and sq_sub_vals db binds cell_of sub =
+  match sub.sq_sub_values with
+  | Some rows ->
+      (* unit 152: VALUES inner; items evaluate
+         against the outer row, uncorrelated ones
+         cache under sq141_ctx as the table form *)
+      let st = sq_synthetic_table (Some db) None ("", rows) in
+      let ci =
+        if sub.sq_sub_col = "" then None else Some 0
+      in
+      let ctx = !sq141_ctx in
+      let cache_key =
+        match ctx with
+        | Some ctx
+          when not (sq141_sub_correlated ctx st sub) ->
+            Some (ctx.sq141_kind, ctx.sq141_branch)
+        | _ -> None
+      in
+      let vals =
+        match cache_key with
+        | Some (kind, branch)
+          when List.exists
+                 (fun (sub', k, b, _) ->
+                    sub' == sub && k = kind && b = branch)
+                 !sq141_sub_cache ->
+            let (_, _, _, vals) =
+              List.find
+                (fun (sub', k, b, _) ->
+                   sub' == sub && k = kind && b = branch)
+                !sq141_sub_cache
+            in
+            vals
+        | _ ->
+            (* SQLite measured: IN materializes every
+               row, EXISTS evaluates no item at all *)
+            let vals =
+              match ci with
+              | Some _ ->
+                  List.map (fun row -> List.hd row)
+                    (sq_values_eval_rows db binds
+                       cell_of rows)
+              | None ->
+                  if rows = [] then [] else [ Sq_int 1L ]
+            in
+            (match cache_key with
+             | Some (kind, branch) ->
+                 sq141_sub_cache :=
+                   (sub, kind, branch, vals)
+                   :: !sq141_sub_cache
+             | None -> ());
+            vals
+      in
+      (st, ci, vals)
+  | None ->
   let st =
     match sq_table_of db sub.sq_sub_table with
     | Some st -> st
@@ -10183,7 +10562,19 @@ and sq_sub_vals db binds cell_of sub =
   in
   (st, ci, vals)
 
+and sq141_values_correlated rows =
+  List.exists
+    (List.exists
+       (function
+         | Sq_expr_val e -> sq_expr_cols e <> []
+         | _ -> false))
+    rows
+
 and sq141_correlated ctx st sc =
+  (match sc.sq_sc_values with
+   | Some rows -> sq141_values_correlated rows
+   | None -> false)
+  ||
   let outer_ref = function
     | (Some q, _) ->
         sq_upper q <> sq_upper st.sq_name
@@ -10199,6 +10590,10 @@ and sq141_correlated ctx st sc =
         conds)
 
 and sq141_sub_correlated ctx st sub =
+  (match sub.sq_sub_values with
+   | Some rows -> sq141_values_correlated rows
+   | None -> false)
+  ||
   let outer_ref = function
     | (Some q, _) ->
         sq_upper q <> sq_upper st.sq_name
@@ -10226,6 +10621,51 @@ and sq141_sub_correlated ctx st sub =
    each evaluation under the context (never on a
    cache hit), as an ordinary inner table would *)
 and sq_scalar_value db binds outer_cell_of sc =
+  match sc.sq_sc_values with
+  | Some rows ->
+      (* unit 152: (VALUES ...) scalar: the first
+         row's item only (SQLite measured: a later
+         row's error never surfaces) *)
+      let st = sq_synthetic_table (Some db) None ("", rows) in
+      let ctx = !sq141_ctx in
+      let cache_key =
+        match ctx with
+        | Some ctx
+          when not (sq141_correlated ctx st sc) ->
+            Some (ctx.sq141_kind, ctx.sq141_branch)
+        | _ -> None
+      in
+      (match cache_key with
+       | Some (kind, branch)
+         when List.exists
+                (fun (sc', k, b, _) ->
+                   sc' == sc && k = kind && b = branch)
+                !sq141_cache ->
+           let (_, _, _, cell) =
+             List.find
+               (fun (sc', k, b, _) ->
+                  sc' == sc && k = kind && b = branch)
+               !sq141_cache
+           in
+           cell
+       | _ ->
+           let cell =
+             match rows with
+             | row :: _ ->
+                 List.hd
+                   (List.hd
+                      (sq_values_eval_rows db binds
+                         outer_cell_of [ row ]))
+             | [] -> Sq_null
+           in
+           (match cache_key with
+            | Some (kind, branch) ->
+                sq141_cache :=
+                  (sc, kind, branch, cell)
+                  :: !sq141_cache
+            | None -> ());
+           cell)
+  | None ->
   let st =
     match sq_table_of db sc.sq_sc_table with
     | Some st -> st
@@ -10704,7 +11144,63 @@ let sq_validate_inner_ref st ctx (qual, c) =
                need t; `Outer
              end else raise (Sq_error 1))
 
+(* unit 152: VALUES item references name the outer
+   row only (no inner table): qualified must name an
+   outer table / the target / excluded, unqualified
+   must resolve to exactly one outer column (the
+   target column in RETURNING / UPSERT) *)
+let sq_validate_values_refs ctx rows =
+  let check (qual, c) =
+    let need t =
+      if sq_col_index t c = None then raise (Sq_error 1)
+    in
+    match ctx with
+    | Sq_ctx_normal None -> raise (Sq_error 1)
+    | Sq_ctx_normal (Some tables) ->
+        (match qual with
+         | Some q ->
+             (match
+                List.find_opt
+                  (fun (n, _) -> sq_upper n = sq_upper q)
+                  tables
+              with
+              | Some (_, t) -> need t
+              | None -> raise (Sq_error 1))
+         | None ->
+             let hits =
+               List.filter
+                 (fun (_, t) -> sq_col_index t c <> None)
+                 tables
+             in
+             if List.length hits <> 1 then
+               raise (Sq_error 1))
+    | Sq_ctx_returning (tname, t) ->
+        (match qual with
+         | None -> need t
+         | Some q ->
+             if sq_upper q = sq_upper tname then need t
+             else raise (Sq_error 1))
+    | Sq_ctx_upsert (tname, t) ->
+        (match qual with
+         | None -> need t
+         | Some q ->
+             if sq_upper q = sq_upper tname
+                || (sq_upper q = "EXCLUDED"
+                    && sq_upper tname <> "EXCLUDED")
+             then need t
+             else raise (Sq_error 1))
+  in
+  List.iter
+    (List.iter
+       (function
+         | Sq_expr_val e -> List.iter check (sq_expr_cols e)
+         | _ -> ()))
+    rows
+
 let sq_validate_sub db ctx sub =
+  match sub.sq_sub_values with
+  | Some rows -> sq_validate_values_refs ctx rows
+  | None ->
   match sq_table_of db sub.sq_sub_table with
   | None -> raise (Sq_error 1)
   | Some st ->
@@ -10728,11 +11224,30 @@ let sq_validate_sub db ctx sub =
 (* unit 145: collected subqueries are scalars or
    EXISTS / IN expression subqueries, validated in
    the same context *)
-let rec sq_expr_scalars = function
-  | Sq_expr_scalar sc -> [ `Scalar sc ]
-  | Sq_expr_exists (_, sub) -> [ `Sub sub ]
+let rec sq_values_scalars rows =
+  List.concat_map
+    (List.concat_map
+       (function
+         | Sq_expr_val e -> sq_expr_scalars e
+         | _ -> []))
+    rows
+
+and sq_expr_scalars = function
+  | Sq_expr_scalar sc ->
+      `Scalar sc
+      :: (match sc.sq_sc_values with
+          | Some rows -> sq_values_scalars rows
+          | None -> [])
+  | Sq_expr_exists (_, sub) ->
+      `Sub sub
+      :: (match sub.sq_sub_values with
+          | Some rows -> sq_values_scalars rows
+          | None -> [])
   | Sq_expr_in_sub (e, _, sub) ->
       sq_expr_scalars e @ [ `Sub sub ]
+      @ (match sub.sq_sub_values with
+         | Some rows -> sq_values_scalars rows
+         | None -> [])
   | Sq_expr_aggcell agg -> sq_agg_scalars agg
   | Sq_expr_lit _ | Sq_expr_param _ | Sq_expr_col _ -> []
   | Sq_expr_neg e | Sq_expr_cast (_, e)
@@ -10778,6 +11293,11 @@ and sq_cond_scalars = function
   | Sq_cond_between (e, _, _, _) | Sq_cond_in (e, _, _)
   | Sq_cond_like (e, _, _, _) | Sq_cond_glob (e, _, _) ->
       sq_expr_scalars e
+  | Sq_cond_in_sub (_, _, sub)
+  | Sq_cond_exists (_, sub) ->
+      (match sub.sq_sub_values with
+       | Some rows -> sq_values_scalars rows
+       | None -> [])
   | _ -> []
 
 and sq_where_scalars (conds, _, _) =
@@ -10849,7 +11369,7 @@ let rec sq_parsed_scalars = function
        @ List.map (fun sc -> (sc, `Returning tname))
            (sq_returning_scalars returning), [])
   | Sq_insert_select (_, tname, _, src, src_cols, where,
-                      upsert, returning) ->
+                      upsert, returning, src_values) ->
       let items =
         match src_cols with
         | None -> []
@@ -10861,14 +11381,26 @@ let rec sq_parsed_scalars = function
                 | Sq_item_col _ -> [])
               items
       in
-      (List.map (fun sc -> (sc, `Normal (Some [ src ])))
+      (List.map
+         (fun sc ->
+            (sc,
+             `Normal
+               (Some
+                  [ (src,
+                     Option.map
+                       (sq_synthetic_table None None)
+                       src_values) ])))
          (items @ sq_where_scalars where)
+       @ List.map (fun sc -> (sc, `Normal None))
+           (match src_values with
+            | Some (_, rows) -> sq_values_scalars rows
+            | None -> [])
        @ List.map (fun sc -> (sc, `Upsert tname))
            (sq_upsert_scalars upsert)
        @ List.map (fun sc -> (sc, `Returning tname))
            (sq_returning_scalars returning), [])
   | Sq_select (_, tname, join, cols, where, _, having, order,
-               _, _) ->
+               _, _, from_values, join_values) ->
       let items =
         match cols with
         | None -> []
@@ -10897,6 +11429,9 @@ let rec sq_parsed_scalars = function
                     sq_agg_scalars agg
                 | Sq_having_agg_in (agg, _, _, sub) ->
                     `Sub sub :: sq_agg_scalars agg
+                    @ (match sub.sq_sub_values with
+                       | Some rows -> sq_values_scalars rows
+                       | None -> [])
                 | Sq_having_expr (e, _) ->
                     sq_expr_scalars e)
               conds
@@ -10920,14 +11455,25 @@ let rec sq_parsed_scalars = function
              | Sq_order_col _ -> [])
           order
       in
+      let synth =
+        Option.map (sq_synthetic_table None None)
+      in
       let outer =
         match join with
-        | None -> [ tname ]
-        | Some (uname, _, _, _) -> [ tname; uname ]
+        | None -> [ (tname, synth from_values) ]
+        | Some (uname, _, _, _) ->
+            [ (tname, synth from_values);
+              (uname, synth join_values) ]
       in
       (List.map (fun sc -> (sc, `Normal (Some outer)))
          (items @ sq_where_scalars where @ order_scalars
-          @ having_scalars @ join_scalars),
+          @ having_scalars @ join_scalars)
+       @ List.map (fun sc -> (sc, `Normal None))
+           (List.concat_map
+              (function
+                | Some (_, rows) -> sq_values_scalars rows
+                | None -> [])
+              [ from_values; join_values ]),
        [])
   | Sq_union (_, lb, rb, _, _, _) ->
       let (a1, b1) = sq_parsed_scalars lb in
@@ -10961,12 +11507,12 @@ let rec sq_parsed_scalars = function
                match e with
                | Some e -> sq_expr_scalars e
                | None -> []) sets)
-       @ List.map (fun sc -> (sc, `Normal (Some [ tname ])))
+       @ List.map (fun sc -> (sc, `Normal (Some [ (tname, None) ])))
            (sq_where_scalars where)
        @ List.map (fun sc -> (sc, `Returning tname))
            (sq_returning_scalars returning), [])
   | Sq_delete (tname, where, returning) ->
-      (List.map (fun sc -> (sc, `Normal (Some [ tname ])))
+      (List.map (fun sc -> (sc, `Normal (Some [ (tname, None) ])))
          (sq_where_scalars where)
        @ List.map (fun sc -> (sc, `Returning tname))
            (sq_returning_scalars returning), [])
@@ -11027,7 +11573,11 @@ let sq_validate_scalar db (node, ctx_tag) =
         Sq_ctx_normal
           (Option.map
              (List.map
-                (fun n -> (n, table_of_name n)))
+                (fun (n, t_opt) ->
+                   (n,
+                    match t_opt with
+                    | Some t -> t
+                    | None -> table_of_name n)))
              outer_names)
     | `Returning tname ->
         Sq_ctx_returning (tname, table_of_name tname)
@@ -11040,6 +11590,9 @@ let sq_validate_scalar db (node, ctx_tag) =
          the unit-70/81 validation in this context *)
       sq_validate_sub db ctx sub
   | `Scalar sc ->
+  (match sc.sq_sc_values with
+   | Some rows -> sq_validate_values_refs ctx rows
+   | None ->
   match sq_table_of db sc.sq_sc_table with
   | None -> raise (Sq_error 1)
   | Some st ->
@@ -11111,7 +11664,7 @@ let sq_validate_scalar db (node, ctx_tag) =
              (fun r ->
                 ignore (sq_validate_inner_ref st ctx r))
              (sq_cond_cols cond))
-        conds
+        conds)
 
 let sq_validate_scalars db stmt =
   let (scalars, agg_scalars) = sq_parsed_scalars stmt in
@@ -11186,14 +11739,21 @@ let sq_validate_where db t (conds, _, _) =
    columns resolve in sq_validate).  Returns (t, u
    option, tables, resolved ON conditions option, LEFT
    flag). *)
-let sq_select_tables db tname join =
-  match sq_table_of db tname with
+let sq_select_tables db binds_opt tname join
+    from_values join_values =
+  let table_of name values =
+    match values with
+    | Some fv -> Some (sq_synthetic_table (Some db) binds_opt fv)
+    | None -> sq_table_of db name
+  in
+  match table_of tname from_values with
   | None -> raise (Sq_error 1)
   | Some t ->
       (match join with
        | None -> (t, None, [ (tname, t, 0) ], None, false)
        | Some (uname, left, conds, conns) ->
-           if sq_upper uname = sq_upper tname then
+           if tname <> "" && uname <> ""
+              && sq_upper uname = sq_upper tname then
              raise (Sq_error 1);
            (* unit 103: the two catalog names are one
               table; joining them is a self-join
@@ -11201,7 +11761,7 @@ let sq_select_tables db tname join =
            if sq_catalog_name tname
               && sq_catalog_name uname then
              raise (Sq_error 1);
-           (match sq_table_of db uname with
+           (match table_of uname join_values with
             | None -> raise (Sq_error 1)
             | Some u ->
                 let side = function
@@ -12171,8 +12731,17 @@ let rec sq_validate_raw db = function
            sq_validate_upsert db t upsert;
            sq_validate_returning tname t returning)
   | Sq_insert_select (_, tname, cols, src, src_cols, where,
-                      upsert, returning) ->
-      (match sq_table_of db tname, sq_table_of db src with
+                      upsert, returning, src_values) ->
+      (match src_values with
+       | Some (_, rows) -> sq_validate_from_values rows
+       | None -> ());
+      (match
+         sq_table_of db tname,
+         (match src_values with
+          | Some fv ->
+              Some (sq_synthetic_table (Some db) None fv)
+          | None -> sq_table_of db src)
+       with
        | Some t, Some st ->
            let arity =
              match cols with
@@ -12218,9 +12787,17 @@ let rec sq_validate_raw db = function
            sq_validate_returning tname t returning
        | _ -> raise (Sq_error 1))
   | Sq_select (distinct, tname, join, cols, where, group,
-               having, order, _, _) ->
+               having, order, _, _, from_values,
+               join_values) ->
+      (match from_values with
+       | Some (_, rows) -> sq_validate_from_values rows
+       | None -> ());
+      (match join_values with
+       | Some (_, rows) -> sq_validate_from_values rows
+       | None -> ());
       let (t, _u, tables, _on, _left) =
-        sq_select_tables db tname join
+        sq_select_tables db None tname join from_values
+          join_values
       in
       begin
            let items = Option.value cols ~default:[] in
@@ -12498,11 +13075,16 @@ let rec sq_validate_raw db = function
                | r :: _ -> List.length r
                | [] -> 0)
               (fun i -> "column" ^ string_of_int (i + 1))
-        | Sq_select (_, tname, _, cols, _, _, _, _, _, _) ->
+        | Sq_select (_, tname, _, cols, _, _, _, _, _,
+                     _, from_values, _) ->
             let t =
-              match sq_table_of db tname with
-              | Some t -> t
-              | None -> raise (Sq_error 1)
+              match from_values with
+              | Some fv ->
+                  sq_synthetic_table (Some db) None fv
+              | None ->
+                  (match sq_table_of db tname with
+                   | Some t -> t
+                   | None -> raise (Sq_error 1))
             in
             (match cols with
              | None -> t.sq_cols
@@ -12585,14 +13167,27 @@ let rec sq_validate_raw db = function
                        | r :: _ -> List.length r
                        | [] -> 0)
                   | Sq_select (_, src, _, src_cols, _, _,
-                               _, _, _, _) ->
+                               _, _, _, _, from_values,
+                               _) ->
                       (match src_cols with
                        | Some items -> List.length items
                        | None ->
-                           (match sq_table_of db src with
-                            | Some st ->
-                                List.length st.sq_cols
-                            | None -> raise (Sq_error 1)))
+                           (match from_values with
+                            | Some fv ->
+                                List.length
+                                  (sq_synthetic_table
+                                     (Some db) None fv)
+                                    .sq_cols
+                            | None ->
+                                (match
+                                   sq_table_of db src
+                                 with
+                                 | Some st ->
+                                     List.length
+                                       st.sq_cols
+                                 | None ->
+                                     raise
+                                       (Sq_error 1))))
                   | _ -> raise (Sq_error 1))
              | _ -> raise (Sq_error 1)
            in
@@ -12671,7 +13266,7 @@ let sq_returning_result db binds t returning ret_rows =
 
 let sq_has_returning = function
   | Sq_insert (_, _, _, _, _, Some _, _)
-  | Sq_insert_select (_, _, _, _, _, _, _, Some _)
+  | Sq_insert_select (_, _, _, _, _, _, _, Some _, _)
   | Sq_insert_compound (_, _, _, _, _, Some _)
   | Sq_update (_, _, _, Some _)
   | Sq_delete (_, _, Some _) -> true
@@ -15681,11 +16276,16 @@ let sq_execute_raw db binds = function
           :: !sq141_pending;
       None
   | Sq_insert_select (mode, tname, cols, src, src_cols, where,
-                      upsert, returning)
+                      upsert, returning, src_values)
       as stmt ->
       sq_validate db stmt;
       let t = Option.get (sq_table_of db tname) in
-      let st = Option.get (sq_table_of db src) in
+      let st =
+        match src_values with
+        | Some fv ->
+            sq_synthetic_table (Some db) (Some binds) fv
+        | None -> Option.get (sq_table_of db src)
+      in
       let idxs =
         match cols with
         | None ->
@@ -16304,9 +16904,11 @@ let sq_item_colls tables t u_opt cols group =
             items)
 
 let rec sq_result_colls db = function
-  | Sq_select (_, tname, join, cols, _, group, _, _, _, _) ->
+  | Sq_select (_, tname, join, cols, _, group, _, _, _,
+               _, from_values, join_values) ->
       let (t, u_opt, tables, _, _) =
-        sq_select_tables db tname join
+        sq_select_tables db None tname join from_values
+          join_values
       in
       sq_item_colls tables t u_opt cols group
   | Sq_union (_, lb, rb, _, _, _) ->
@@ -16341,11 +16943,13 @@ let rec sq_result_colls db = function
    then OFFSET/LIMIT applied. *)
 let rec sq_select_raw db binds = function
   | Sq_select (distinct, tname, join, cols, where, group,
-               having, order, limit, offset)
+               having, order, limit, offset, from_values,
+               join_values)
     as stmt ->
       sq_validate db stmt;
       let (t, u_opt, tables, on_opt, left_join) =
-        sq_select_tables db tname join
+        sq_select_tables db (Some binds) tname join
+          from_values join_values
       in
       let items = Option.value cols ~default:[] in
       let is_agg = function
@@ -17035,11 +17639,16 @@ let rec sq_select_raw db binds = function
                | r :: _ -> List.length r
                | [] -> 0)
               (fun i -> "column" ^ string_of_int (i + 1))
-        | Sq_select (_, tname, _, cols, _, _, _, _, _, _) ->
+        | Sq_select (_, tname, _, cols, _, _, _, _, _,
+                     _, from_values, _) ->
             let t =
-              match sq_table_of db tname with
-              | Some t -> t
-              | None -> raise (Sq_error 1)
+              match from_values with
+              | Some fv ->
+                  sq_synthetic_table (Some db) None fv
+              | None ->
+                  (match sq_table_of db tname with
+                   | Some t -> t
+                   | None -> raise (Sq_error 1))
             in
             (match cols with
              | None -> t.sq_cols
@@ -17172,16 +17781,19 @@ let rec sq_read_refs db stmt =
       (fst (sq_parsed_scalars stmt))
   in
   match stmt with
-  | Sq_select (_, tname, join, _, where, _, _, _, _, _) ->
-      tname
-      :: (match join with
-          | Some (uname, _, _, _) -> [ uname ]
-          | None -> [])
+  | Sq_select (_, tname, join, _, where, _, _, _, _,
+               _, from_values, join_values) ->
+      (if from_values = None then [ tname ] else [])
+      @ (match join, join_values with
+         | Some (uname, _, _, _), None -> [ uname ]
+         | _ -> [])
       @ sq_where_refs where @ scalars
   | Sq_union (_, lb, rb, _, _, _) ->
       sq_read_refs db lb @ sq_read_refs db rb
-  | Sq_insert_select (_, _, _, src, _, where, upsert, _) ->
-      src :: sq_where_refs where @ sq_upsert_refs upsert
+  | Sq_insert_select (_, _, _, src, _, where, upsert,
+                      _, src_values) ->
+      (if src_values = None then [ src ] else [])
+      @ sq_where_refs where @ sq_upsert_refs upsert
       @ scalars
   | Sq_insert (_, _, _, _, upsert, _, _) ->
       sq_upsert_refs upsert @ scalars
@@ -17432,7 +18044,7 @@ let () =
 
 let sq_write_target = function
   | Sq_insert (_, tname, _, _, _, _, _)
-  | Sq_insert_select (_, tname, _, _, _, _, _, _)
+  | Sq_insert_select (_, tname, _, _, _, _, _, _, _)
   | Sq_insert_compound (_, tname, _, _, _, _)
   | Sq_update (tname, _, _, _)
   | Sq_delete (tname, _, _) -> Some tname
@@ -17572,7 +18184,7 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
   let (cls, target) =
     match stmt with
     | Sq_insert (mode, tname, _, _, upsert, _, _)
-    | Sq_insert_select (mode, tname, _, _, _, _, upsert, _)
+    | Sq_insert_select (mode, tname, _, _, _, _, upsert, _, _)
     | Sq_insert_compound (mode, tname, _, _, upsert, _) ->
         let upupd =
           match upsert with
@@ -18697,12 +19309,17 @@ let sq_c139_candidates db binds stmt =
              rows)
       end
   | Sq_insert_select (mode, tname, cols, src, items,
-                      where, up, ret) ->
+                      where, up, ret, src_values) ->
       if sq_view_of db tname <> None
          || sq_catalog_name tname
       then raise (Sq_error 1);
       sq_validate db' stmt;
-      let st = Option.get (sq_table_of db' src) in
+      let st =
+        match src_values with
+        | Some fv ->
+            sq_synthetic_table (Some db') (Some binds) fv
+        | None -> Option.get (sq_table_of db' src)
+      in
       let copied =
         sq_with_resolver (sq_resolver_table st) (fun () ->
             List.filter_map
@@ -19057,7 +19674,7 @@ and sq_execute db binds stmt =
       let is_upsert_update =
         match stmt with
         | Sq_insert (_, _, _, _, Some up, _, _)
-        | Sq_insert_select (_, _, _, _, _, _, Some up, _)
+        | Sq_insert_select (_, _, _, _, _, _, Some up, _, _)
         | Sq_insert_compound (_, _, _, _, Some up, _) ->
             up.sq_up_sets <> None
         | _ -> false
@@ -19130,7 +19747,7 @@ and sq_execute db binds stmt =
         match stmt with
         | Sq_update _ -> true
         | Sq_insert (mode, _, _, _, up, _, _)
-        | Sq_insert_select (mode, _, _, _, _, _, up, _)
+        | Sq_insert_select (mode, _, _, _, _, _, up, _, _)
         | Sq_insert_compound (mode, _, _, _, up, _) ->
             mode <> 0 || up <> None
         | _ -> false
@@ -21273,7 +21890,7 @@ let sq_write_prepare db target_schema borrowed
            let dummy =
              Sq_select (false, table, None, None,
                         ([], [], 0), [], None, [],
-                        None, None)
+                        None, None, None, None)
            in
            let (expanded, _) = sq_expand_db src dummy in
            match sq_table_of expanded table with
@@ -21345,7 +21962,7 @@ let sq_route_db db target stmt =
              let dummy =
                Sq_select (false, table, None, None,
                           ([], [], 0), [], None, [],
-                          None, None)
+                          None, None, None, None)
              in
              let (expanded, _) = sq_expand_db src dummy in
              match sq_table_of expanded table with

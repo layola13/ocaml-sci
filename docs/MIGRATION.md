@@ -6188,6 +6188,84 @@ pg/mysql 真服务器差分未做；sci 引擎
 全量 test_sci 读数见提交说明。
 下一步：pg/mysql 真服务器差分。
 
+## db 单元 152：VALUES 子查询/FROM 位收口
+
+VALUES 作子查询内层与 FROM 位由回 1 收口
+到真语义（interp+ASM 同语义；口径经
+python3 sqlite3 3.45.1 实测，冲突以实测
+为准）。子集：(1) 子查询内层 VALUES：
+x IN/NOT IN (VALUES ...)、EXISTS/NOT
+EXISTS (VALUES ...)、标量 (VALUES ...)
+凡既有子查询机制可达位置（SELECT 项、
+WHERE 条件、CASE WHEN、HAVING 聚合 IN、
+JOIN ON、ORDER BY、聚合参数、UPDATE SET、
+RETURNING、UPSERT SET、INSERT VALUES 项
+等）；行 ≤8、列 1–8 沿既有，标量/IN 列数
+须 1（多列 prepare 期回 1，实测 SQLite
+报 sub-select returns N columns），EXISTS
+任意列数；项为单元 148 形加相关列引用
+（限定/无限定外层列，RETURNING/UPSERT
+的 target/excluded 限定沿既有口径），聚合
+项回 1；求值时机按实测：IN 物化全部行、
+标量只求首行、EXISTS 不求值任何项。
+(2) FROM 位 VALUES：SELECT ... FROM
+(VALUES ...) [AS] 别名（含多层括号），
+列名 column1..、别名限定引用，WHERE/
+DISTINCT/GROUP BY/HAVING/聚合/ORDER BY
+列名/LIMIT/OFFSET 沿既有单表机制；与
+真实表或另一 VALUES 的 JOIN/LEFT JOIN
+（ON 沿既有），无别名双 VALUES 的同名列
+引用 ambiguous 回 1、同别名 JOIN 回 1；
+列 collation 取首行项（实测：首行显式
+COLLATE 决定整列，? 首行无 collation）；
+INSERT..SELECT 源、复合分支、视图/CTAS
+定义、触发器体 INSERT..SELECT 源自然
+到达；坏视图（FROM VALUES 未知列）登记
+成功、查询回 1（实测口径）；别名遮蔽
+同名真实表仅在该 FROM/JOIN 位，子查询
+内层同名仍指真实表（实测）。? 按书写序
+绑定，prepare/bind/step/reset/clear/
+finalize、exec/query_json 形状沿既有。
+诚实界（回 1，SQLite 允许）：别名列清单
+AS t(c1,c2)——实测 SQLite 3.45 本身即
+语法错误，与派单写法冲突以实测为准；
+括号内复合（IN/FROM/EXISTS/标量位
+VALUES UNION ... 或含 SELECT 支复合）
+维持回 1（同机制不自然到达）；CTE
+VALUES、FROM (SELECT ...) 沿既有回 1；
+语句级 (VALUES ...) UNION ... 实测
+SQLite 语法错，保持回 1；WHERE 条件位
+表达式左值 IN (VALUES ...) 与 WHERE
+CASE WHEN ... IN 沿既有子查询口径回 1
+（表达式位支持）；ORDER BY ordinal 沿
+既有回 1；无 FROM 的 SELECT 沿既有回 1；
+FROM VALUES 的 LIMIT 惰性（后行求值
+错误不现）不复现，引擎物化全部行；
+算术溢出沿既有偏离（不回 1）。既有语料
+期望翻转（检查数不变）：valunion150 的
+EXISTS (VALUES ...) 与 FROM (VALUES ...)
+回 1 形改括号内复合与别名列清单维持诚
+实界回 1。
+新增 valfrom152 双侧同语料 276 项检查
+（IN/EXISTS/标量非相关与相关、三值、
+列数界、嵌套子查询项、求值时机、FROM
+别名/WHERE/DISTINCT/GROUP/HAVING/聚合/
+ORDER/LIMIT、首行 collation、JOIN 两侧
+与 LEFT、ambiguous、INSERT..SELECT、
+UPDATE/DELETE/RETURNING/UPSERT、视图/
+CTAS/坏视图、触发器体、诚实回 1 界、
+? 绑定与 prepare/step 全周期、事务/
+保存点、attach/aux）与跨后端相位
+write/read/read2 分别 18/16/14 项检查
+（main+aux 文件库、双向写读，magics
+SCDB110U、载荷 94256 不变）。
+剩余偏离：上述诚实界与明记偏离；
+pg/mysql 真服务器差分未做；sci 引擎
+持久化（open 仍不落盘）未做。
+全量 test_sci 读数见提交说明。
+下一步：pg/mysql 真服务器差分，或括号
+内复合/CTE VALUES。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
