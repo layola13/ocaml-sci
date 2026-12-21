@@ -39262,6 +39262,363 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* fcntl (inventory142): rank 35 in the muse 74375
+     order (ococ freq 1, after recv); emit_c was true
+     libc fcntl but the interpreter rejected it as an
+     unknown extern, and the C end compiled implicit
+     without an sa_* name (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares fcntl
+     beside recv).  Measured glibc 2.39 shapes (errno
+     preset 42): F_GETFD/F_SETFD round trip FD_CLOEXEC
+     and F_SETFD keeps only that bit; F_GETFL/F_SETFL
+     toggle O_NONBLOCK, access mode unchanged;
+     F_DUPFD/F_DUPFD_CLOEXEC return the lowest free fd
+     at or above the argument (cloexec form sets
+     FD_CLOEXEC), negative argument -1/EINVAL 22;
+     F_SETLK write lock conflicts in a forked child
+     (-1/EAGAIN, exit status checked), F_GETLK on the
+     holder reports F_UNLCK, unlock succeeds; bad fd
+     -1/EBADF 9 judged before an unknown cmd's
+     -1/EINVAL 22; NULL flock -1/EFAULT 14;
+     F_GETOWN/F_SETOWN and F_GETOWN_EX round trip the
+     owner; F_GETPIPE_SZ positive on a pipe, -1/EBADF
+     on a regular file.  Unix has no fcntl binding, so
+     the interp call runs through the pty_stubs.c
+     sa_fcntl stub, the third argument's shape decided
+     from the cmd.  A wild flock pointer traps loudly
+     (the loud check below).  errno preset before each
+     call. *)
+  let fcntl_src = {|@extern fcntl(fd: i32, cmd: i32, ...) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern close(fd: i32) -> i32
+@extern unlink(path: ptr) -> i32
+@extern pipe(fds: ptr) -> i32
+@extern fork() -> i32
+@extern waitpid(pid: i32, status: ptr, options: i32) -> i32
+@extern exit(code: i32) -> void
+@extern getpid() -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PATH = utf8:"/tmp/ocaml_sci_fcntl142\0"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n\0"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    fd = call @open(&PATH, 578, 384)
+    ok = sgt fd, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @fcntl(fd, 1)
+    e1 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @fcntl(fd, 2, 1)
+    e2 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @fcntl(fd, 1, 0)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @fcntl(fd, 2, 2147483647)
+    r = call @fcntl(fd, 1, 0)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @fcntl(fd, 2, 0)
+    store ep+0, 42 as i32
+    fl = call @fcntl(fd, 3, 0)
+    e3 = load ep+0 as i32
+    acc = and fl, 3
+    ok = eq acc, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    nb = and fl, 2048
+    ok = eq nb, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @fcntl(fd, 4, 2048)
+    e4 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    fl = call @fcntl(fd, 3, 0)
+    nb = and fl, 2048
+    ok = eq nb, 2048
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @fcntl(fd, 4, 0)
+    fl = call @fcntl(fd, 3, 0)
+    acc = and fl, 3
+    ok = eq acc, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    d = call @fcntl(fd, 0, 10)
+    e5 = load ep+0 as i32
+    ok = sge d, 10
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @fcntl(d, 1, 0)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(d)
+    !c
+    store ep+0, 42 as i32
+    d = call @fcntl(fd, 1030, 10)
+    e6 = load ep+0 as i32
+    ok = sge d, 10
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @fcntl(d, 1, 0)
+    ok = eq r, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(d)
+    !c
+    store ep+0, 42 as i32
+    r = call @fcntl(fd, 0, -1)
+    e7 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    lk = alloc 32
+    store lk+0, 1 as i16
+    store ep+0, 42 as i32
+    r = call @fcntl(fd, 6, lk)
+    e8 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    stslot = alloc 8
+    p = call @fork()
+    ischild = eq p, 0
+    br ischild -> L_CHILD, L_PARENT
+L_CHILD:
+    store lk+0, 1 as i16
+    r = call @fcntl(fd, 6, lk)
+    ok = eq r, -1
+    br ok -> L_C7, L_C8
+L_C7:
+    !ok
+    !r
+    !ischild
+    !p
+    !stslot
+    !lk
+    !d
+    !nb
+    !acc
+    !fl
+    !fd
+    !bad
+    !e8
+    !e7
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !fails
+    !ep
+    call @exit(7)
+    return 3
+L_C8:
+    !ok
+    !r
+    !ischild
+    !p
+    !stslot
+    !lk
+    !d
+    !nb
+    !acc
+    !fl
+    !fd
+    !bad
+    !e8
+    !e7
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !fails
+    !ep
+    call @exit(8)
+    return 3
+L_PARENT:
+    !ischild
+    w = call @waitpid(p, stslot, 0)
+    !w
+    st = load stslot+0 as i32
+    ok = eq st, 1792
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = alloc 32
+    store q+0, 1 as i16
+    store ep+0, 42 as i32
+    r = call @fcntl(fd, 5, q)
+    e9 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    qt = load q+0 as i16
+    ok = eq qt, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store lk+0, 2 as i16
+    store ep+0, 42 as i32
+    r = call @fcntl(fd, 6, lk)
+    e10 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @fcntl(9999, 1, 0)
+    e11 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @fcntl(fd, 9999, 0)
+    e12 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @fcntl(9999, 9999, 0)
+    e13 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @fcntl(fd, 6, 0)
+    e14 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @fcntl(fd, 9, 0)
+    e15 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    me = call @getpid()
+    r = call @fcntl(fd, 8, me)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @fcntl(fd, 9, 0)
+    ok = eq r, me
+    bad = sub 1, ok
+    fails = add fails, bad
+    ex = alloc 8
+    store ep+0, 42 as i32
+    r = call @fcntl(fd, 16, ex)
+    e16 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    et = load ex+0 as i32
+    ok = eq et, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    epid = load ex+4 as i32
+    ok = eq epid, me
+    bad = sub 1, ok
+    fails = add fails, bad
+    pv = alloc 8
+    r = call @pipe(pv)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    pr = load pv+0 as i32
+    pw = load pv+4 as i32
+    r = call @fcntl(pr, 1032, 0)
+    ok = sgt r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @fcntl(fd, 1032, 0)
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(pr)
+    !c
+    c = call @close(pw)
+    !c
+    c = call @close(fd)
+    !c
+    c = call @unlink(&PATH)
+    !c
+    qq = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16)
+    !qq
+    !pw
+    !pr
+    !pv
+    !epid
+    !et
+    !ex
+    !me
+    !qt
+    !q
+    !st
+    !w
+    !p
+    !stslot
+    !lk
+    !d
+    !nb
+    !acc
+    !fl
+    !fd
+    !bad
+    !ok
+    !r
+    !e16
+    !e15
+    !e14
+    !e13
+    !e12
+    !e11
+    !e10
+    !e9
+    !e8
+    !e7
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "fcntl" (prelude ^ fcntl_src) 0
+    "fails=0 e=42,42,42,42,42,42,22,42,42,42,9,22,9,14,42,42\n";
+  expect_run "interp fcntl" fcntl_src 0
+    "fails=0 e=42,42,42,42,42,42,22,42,42,42,9,22,9,14,42,42\n";
+  check "interp fcntl loud"
+    (try
+       ignore
+         (run_str
+            "@extern fcntl(fd: i32, cmd: i32, ...) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @fcntl(1, 6, 12345)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

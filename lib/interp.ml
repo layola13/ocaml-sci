@@ -243,6 +243,23 @@ external recv_c :
   int -> int64 -> int -> int -> int -> int64 * int * string
   = "sa_recv"
 
+(* fcntl for the libc-direct mirror (inventory142): Unix has
+   no fcntl binding, so the variadic call runs through
+   pty_stubs.c with the caller's errno preset installed and
+   the kernel keeps its own validation order and errno
+   (measured glibc 2.39: bad fd EBADF before an unknown
+   cmd's EINVAL, F_SETFD keeps only FD_CLOEXEC, F_SETFL
+   cannot change the access mode, F_DUPFD returns the
+   lowest free fd at or above the argument).  The third
+   argument's shape is decided from the cmd: mode 0 an
+   integer passed as long, mode 1 a 32-byte struct flock
+   image, mode 2 a NULL pointer, mode 3 an 8-byte struct
+   f_owner_ex image, mode 4 an 8-byte rw-hint image.
+   Returns (rc, errno_after, image_out). *)
+external fcntl_c :
+  int -> int -> int64 -> string -> int -> int -> int * int * string
+  = "sa_fcntl_bytecode" "sa_fcntl"
+
 (* sa_keyring: dlopen libsecret via keyring_stubs.c, mirroring sci
    sa_crypto_keyring.zig.  ASM keeps the probe surface (no dlopen in
    static syscall-only code), so keyring is interp-real / ASM-probe. *)
@@ -25276,6 +25293,137 @@ and call_builtin it name args =
          | _ ->
              raise
                (Runtime_error "recv: expected buffer pointer"))
+  | "fcntl" ->
+      (* fcntl (inventory142): rank 35 in the muse 74375
+         order of the remaining names (ococ call
+         frequency 1, after recv); emit_c is true libc
+         fcntl but the interpreter rejected it as an
+         unknown extern, and no preamble declaration
+         arrived for a fcntl-only program (the proc
+         helper chunk's own declaration only arrives
+         with an sa_* name; implicit, measured);
+         emit_c now self-declares it beside recv.
+         Variadic: the SA declaration may carry 2 or 3
+         parameters (or a variadic tail); a missing
+         third argument reads as 0 -- UB in C for the
+         cmds that take one, so the defined default is
+         a registered divergence, exact for F_GETFD/
+         F_GETFL and every other no-argument cmd.
+         Semantics measured on the host glibc 2.39
+         (errno preset 42, -fno-builtin): success
+         leaves errno untouched; F_GETFD/F_SETFD round
+         trip FD_CLOEXEC and F_SETFD keeps only that
+         bit; F_GETFL reports the status flags (the
+         O_LARGEFILE bit set on this host) and F_SETFL
+         toggles O_NONBLOCK but cannot change the
+         access mode; F_DUPFD/F_DUPFD_CLOEXEC return
+         the lowest free fd at or above the argument
+         (the cloexec form sets FD_CLOEXEC), -1/EINVAL
+         22 below 0 or at/above the fd limit, the
+         argument truncated to int by the kernel;
+         F_SETLK/F_SETLKW/F_GETLK and the OFD forms
+         take a 32-byte struct flock (l_type i16 +0,
+         l_whence i16 +2, l_start i64 +8, l_len i64
+         +16, l_pid i32 +24): a conflicting lock fails
+         -1/EAGAIN 11, F_GETLK fills the holder's type
+         and pid (F_UNLCK 2 when free, other fields
+         left as the caller set them), a bad l_type or
+         l_whence is -1/EINVAL, a write lock on a
+         read-only fd and any lock shape the open mode
+         forbids is -1/EBADF 9, a NULL flock is
+         -1/EFAULT 14; F_GETOWN/F_SETOWN and the
+         8-byte f_owner_ex forms round trip the owner;
+         F_GETPIPE_SZ reports the pipe capacity and
+         fails -1/EBADF on a regular file; an unknown
+         cmd is -1/EINVAL, a bad/negative/closed fd
+         -1/EBADF, the fd judged before the cmd.
+         Unix has no fcntl binding, so the call runs
+         through the pty_stubs.c sa_fcntl stub with the
+         modelled errno preset installed; the third
+         argument's shape is decided from the cmd
+         (lock cmds a flock image, owner-ex cmds an
+         8-byte image, rw-hint cmds an 8-byte image,
+         everything else an integer passed as long),
+         pointer images copied in and back out within
+         the destination block (a short block is
+         zero-padded on the way in and only its own
+         bytes written back, where C would overrun the
+         allocation, registered), a NULL pointer
+         passed through as NULL so the kernel EFAULT
+         surfaces exactly, a wild pointer loud.  A
+         dup'd fd is raw, not registered in any table,
+         exactly as in C.  Windows has no fcntl,
+         registered. *)
+      let i32 v = Int32.to_int (Int64.to_int32 (to_int64 v)) in
+      let fd = i32 (need 0) in
+      let cmd = i32 (need 1) in
+      let image_width =
+        match cmd with
+        | 5 | 6 | 7 | 36 | 37 | 38 -> Some 32
+        | 15 | 16 -> Some 8
+        | 1035 | 1036 | 1037 | 1038 -> Some 8
+        | _ -> None
+      in
+      (match image_width, arg 2 with
+       | None, a ->
+           let v =
+             match a with Some v -> to_int64 v | None -> 0L
+           in
+           let (rc, e, _) =
+             fcntl_c fd cmd v "" 0 (errno_get it)
+           in
+           errno_set it e;
+           VInt (Int64.of_int rc)
+       | Some _, (None | Some (VInt 0L)) ->
+           let (rc, e, _) =
+             fcntl_c fd cmd 0L "" 2 (errno_get it)
+           in
+           errno_set it e;
+           VInt (Int64.of_int rc)
+       | Some width, Some ptr ->
+           if is_null ptr then begin
+             let (rc, e, _) =
+               fcntl_c fd cmd 0L "" 2 (errno_get it)
+             in
+             errno_set it e;
+             VInt (Int64.of_int rc)
+           end
+           else
+             (match decode_ptr it ptr with
+              | Some (b, off) when b <> 0 ->
+                  let bytes = block_bytes it (b, off) in
+                  if Int64.compare off 0L < 0
+                     || Int64.compare off
+                          (Int64.of_int (Bytes.length bytes))
+                        > 0
+                  then
+                    raise
+                      (Runtime_error
+                         "fcntl: argument pointer out of bounds");
+                  let start = Int64.to_int off in
+                  let remaining = Bytes.length bytes - start in
+                  let have = min width remaining in
+                  let image = Bytes.make width '\000' in
+                  Bytes.blit bytes start image 0 have;
+                  let mode = if width = 32 then 1 else 3 in
+                  let mode =
+                    if cmd >= 1035 && cmd <= 1038 then 4
+                    else mode
+                  in
+                  let (rc, e, out) =
+                    fcntl_c fd cmd 0L (Bytes.to_string image)
+                      mode (errno_get it)
+                  in
+                  errno_set it e;
+                  if have > 0 then begin
+                    clear_overlay_range it b off have;
+                    Bytes.blit_string out 0 bytes start have
+                  end;
+                  VInt (Int64.of_int rc)
+              | _ ->
+                  raise
+                    (Runtime_error
+                       "fcntl: expected argument pointer")))
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,

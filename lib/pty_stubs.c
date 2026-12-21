@@ -527,3 +527,76 @@ CAMLprim value sa_recv(value fd, value len, value flags,
   Store_field(res, 2, data);
   CAMLreturn(res);
 }
+
+/* fcntl for the libc-direct mirror (inventory142): OCaml's
+ * Unix module has no fcntl binding, so the variadic call runs
+ * here with the caller's errno preset installed and the
+ * kernel keeps its own validation order and errno (measured
+ * glibc 2.39: bad fd EBADF judged before an unknown cmd's
+ * EINVAL; F_SETFD keeps only FD_CLOEXEC; F_SETFL cannot
+ * change the access mode; F_DUPFD/F_DUPFD_CLOEXEC return
+ * the lowest free fd at or above the argument, EINVAL
+ * below 0 or at/above the fd limit; lock conflicts report
+ * EAGAIN and F_GETLK fills the holder's pid).  The third
+ * argument arrives by shape, decided by the interpreter
+ * from the cmd: mode 0 an integer (passed as long, the
+ * kernel truncates where the cmd reads an int), mode 1 a
+ * 32-byte struct flock image, mode 2 a NULL pointer (the
+ * kernel's EFAULT shape), mode 3 an 8-byte struct
+ * f_owner_ex image, mode 4 an 8-byte rw-hint image.
+ * Pointer images are copied in and back out.  Returns
+ * (rc, errno_after, image_out): rc the raw fcntl return,
+ * image_out the pointer image after the call ("" for the
+ * integer and NULL shapes).  A wild SA pointer never
+ * reaches here (the interpreter traps loudly). */
+#include <fcntl.h>
+CAMLprim value sa_fcntl(value fd, value cmd, value arg,
+                        value image, value mode, value preset)
+{
+  CAMLparam5(fd, cmd, arg, image, mode);
+  CAMLxparam1(preset);
+  CAMLlocal2(res, out);
+  char buf[32];
+  size_t n = 0;
+  int rc, e;
+  switch (Int_val(mode)) {
+  case 1: n = 32; break;
+  case 3: case 4: n = 8; break;
+  default: n = 0; break;
+  }
+  if (n > 0) {
+    size_t have = caml_string_length(image);
+    memset(buf, 0, sizeof buf);
+    memcpy(buf, String_val(image), have < n ? have : n);
+  }
+  errno = Int_val(preset);
+  switch (Int_val(mode)) {
+  case 1: case 3: case 4:
+    rc = fcntl(Int_val(fd), Int_val(cmd), (void *)buf);
+    break;
+  case 2:
+    rc = fcntl(Int_val(fd), Int_val(cmd), (void *)NULL);
+    break;
+  default:
+    rc = fcntl(Int_val(fd), Int_val(cmd), (long)Int64_val(arg));
+    break;
+  }
+  e = errno;
+  out = caml_alloc_string(n);
+  if (n > 0)
+    memcpy((char *)String_val(out), buf, n);
+  res = caml_alloc_tuple(3);
+  Store_field(res, 0, Val_int(rc));
+  Store_field(res, 1, Val_int(e));
+  Store_field(res, 2, out);
+  CAMLreturn(res);
+}
+
+/* Bytecode entry point for sa_fcntl (more than five
+ * arguments). */
+CAMLprim value sa_fcntl_bytecode(value *argv, int argn)
+{
+  (void)argn;
+  return sa_fcntl(argv[0], argv[1], argv[2], argv[3], argv[4],
+                  argv[5]);
+}
