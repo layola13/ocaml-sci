@@ -26684,6 +26684,38 @@ and call_builtin it name args =
                  end;
                  set_len ();
                  VInt 0L)
+  | "getppid" ->
+      (* getppid (inventory158): rank 51 in the muse
+         74375 order (ococ call frequency 0, after
+         getpeername); emit_c is true libc getppid
+         (libc_externs, the proc helper chunk calls
+         it) but the interpreter rejected it as an
+         unknown extern, and no preamble header
+         declared it for a getppid-only program
+         (implicit, measured); emit_c now
+         self-declares it beside getpeername.
+         Semantics measured on the host glibc 2.39
+         (errno preset 42, -fno-builtin) and OCaml's
+         Unix.getppid probed identical: returns the
+         calling process's parent pid, positive, the
+         same on repeated calls, never the caller's
+         own pid, errno untouched, never fails; a
+         fork child reads the forking process's pid;
+         an orphaned grandchild is reparented (the
+         value changes away from the dead
+         intermediate parent and stays positive --
+         the new parent is init or the nearest
+         subreaper, so no fixed number is pinned).
+         One Unix.getppid on the host process: under
+         the interpreter that is the interpreter
+         process's own parent, exactly as the C
+         end's is the generated program's -- identity
+         is the caller's own, so the pin checks
+         positivity, stability, errno untouched and
+         the fork child's parent identity rather than
+         a fixed number.  Windows has no getppid in
+         this shape, registered. *)
+      VInt (Int64.of_int (Unix.getppid ()))
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,

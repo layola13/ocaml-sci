@@ -3025,7 +3025,8 @@ let emit_c (m : module_) : string =
          || s.fname = "freeifaddrs" || s.fname = "getgid"
          || s.fname = "gethostbyaddr"
          || s.fname = "getifaddrs"
-         || s.fname = "getpeername")
+         || s.fname = "getpeername"
+         || s.fname = "getppid")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3398,6 +3399,17 @@ let emit_c (m : module_) : string =
         "extern int getpeername(int, struct sockaddr *, \
          unsigned int *);"
     end;
+    if List.exists (fun s -> s.fname = "getppid") externs
+    then
+      (* getppid (inventory158): POSIX name with no
+         ISO C declaration; without this a
+         getppid-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         proc helper chunk's identical declaration
+         beside it is compatible.  Windows has no
+         getppid in this shape, registered. *)
+      emit "extern int getppid(void);";
     if List.exists (fun s -> s.fname = "execvpe") externs
     then
       (* execvpe (inventory136): POSIX/GNU name with no
