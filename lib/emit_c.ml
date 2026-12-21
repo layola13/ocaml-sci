@@ -3009,7 +3009,8 @@ let emit_c (m : module_) : string =
          || s.fname = "isatty" || s.fname = "bind"
          || s.fname = "getsockname" || s.fname = "listen"
          || s.fname = "setsockopt" || s.fname = "_exit"
-         || s.fname = "tcsetattr" || s.fname = "access")
+         || s.fname = "tcsetattr" || s.fname = "access"
+         || s.fname = "realpath")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3200,6 +3201,16 @@ let emit_c (m : module_) : string =
          beside it is compatible.  Windows has
          _access with different mode bits, registered. *)
       emit "extern int access(const char *, int);";
+    if List.exists (fun s -> s.fname = "realpath") externs then
+      (* realpath (inventory128): declared by the
+         preamble <stdlib.h> under glibc's default
+         feature set (measured), but POSIX-only, so a
+         strict-ISO or Windows build has no
+         declaration; self-declared beside access.
+         The fs helper chunk's identical declaration
+         beside it is compatible.  Windows has
+         _fullpath with different shapes, registered. *)
+      emit "extern char *realpath(const char *, char *);";
     if List.exists (fun s -> s.fname = "pipe") externs then
       (* pipe (inventory110): POSIX name with no ISO C
          declaration; without this a pipe-only

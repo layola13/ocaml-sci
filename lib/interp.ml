@@ -183,6 +183,18 @@ external tcsetattr_bytes_c :
   Unix.file_descr -> int -> string -> int
   = "sa_tcsetattr_bytes"
 
+(* realpath for the libc-direct mirror (inventory128): Unix
+   has no realpath binding, so canonicalisation goes through
+   pty_stubs.c and glibc keeps its own resolution and errno
+   (including the internal readlink EINVAL it leaks into
+   errno on most successful shapes).  The caller's errno
+   preset is passed in and installed before the call.
+   Returns (ok, errno_after, contents): the full canonical
+   path on success; on failure the partial canonical prefix
+   glibc wrote, or "" when it wrote nothing. *)
+external realpath_c : string -> int -> int * int * string
+  = "sa_realpath"
+
 (* sa_keyring: dlopen libsecret via keyring_stubs.c, mirroring sci
    sa_crypto_keyring.zig.  ASM keeps the probe surface (no dlopen in
    static syscall-only code), so keyring is interp-real / ASM-probe. *)
@@ -23577,6 +23589,113 @@ and call_builtin it name args =
          | Error code ->
              errno_set it code;
              VInt (-1L))
+  | "realpath" ->
+      (* realpath (inventory128): rank 21 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 17, after access); emit_c is true
+         libc realpath (declared by the preamble
+         <stdlib.h> under glibc's default feature set,
+         measured; emit_c now also self-declares it
+         beside access for strict-ISO/Windows shapes,
+         and the fs helper chunk's identical declaration
+         is compatible) but the interpreter rejected it
+         as an unknown extern.  Canonicalisation goes
+         through the pty_stubs.c sa_realpath stub (Unix
+         has no binding) so glibc keeps its own
+         resolution, check order and errno; the fs
+         family carries no host-authority/policy gate
+         in the interpreter, so none is added here.
+         Semantics measured on the host glibc 2.39
+         (errno preset 42/7, -fno-builtin): success
+         returns the resolved pointer itself (interior
+         pointers included) with the canonical path
+         plus NUL written, bytes past the NUL
+         untouched -- "." and ".." resolved, symlink
+         chains expanded, a trailing slash on a
+         directory dropped; errno on success is NOT
+         untouched in general: glibc leaks its internal
+         readlink EINVAL (22) on plain shapes
+         (measured /tmp, plain file/dir, link,
+         trailing-slash directory), only
+         component-free shapes ("/", ".", "..") keep
+         the preset, so the preset is handed to the
+         stub and the resulting errno mirrored exactly.
+         NULL resolved is the malloc form: a fresh
+         block holding path plus NUL, caller frees
+         (the getcwd shape).  Failure returns NULL
+         with errno set -- ENOENT (2) missing, empty
+         and dangling symlink, ELOOP (40) link loop,
+         ENOTDIR (20) through a regular file and a
+         trailing slash on a file, ENAMETOOLONG (36)
+         past PATH_MAX -- and the resolved buffer
+         holds the partial canonical prefix
+         NUL-terminated for missing/dangling
+         (measured: the would-be target path) but is
+         untouched for loop/empty/through-file/
+         trailing-slash-file/overlong (measured);
+         both shapes are mirrored from the stub.
+         NULL path returns NULL/EINVAL (22) in glibc
+         (measured, not EFAULT), resolved untouched,
+         mirrored exactly here ahead of file_cstr;
+         a wild path follows the file_cstr loud trap
+         (the stat/access shape).  A non-null
+         non-pointer resolved is a Runtime_error and
+         a wild block traps in check_bounds (the
+         getcwd shape); glibc writes through a wild
+         resolved pointer (and a too-small buffer
+         overflows -- fortified builds abort,
+         measured; unfortified writes the full path
+         regardless), here check_bounds zero-grows
+         the block so the full path lands safely,
+         registered.  Windows has _fullpath (no
+         existence requirement, different failure
+         shapes), no preamble declaration, registered. *)
+      let resolved = need 1 in
+      if is_null (need 0) then begin
+        errno_set it 22;
+        null_ptr
+      end
+      else
+        let path = file_cstr it "realpath" (need 0) in
+        let ok, e, contents = realpath_c path (errno_get it) in
+        errno_set it e;
+        if ok = 0 then begin
+          (if contents <> "" && not (is_null resolved) then
+             match decode_ptr it resolved with
+             | Some (b, off) ->
+                 let len = String.length contents in
+                 let bytes = check_bounds it (b, off) (len + 1) in
+                 clear_overlay_range it b off (len + 1);
+                 Bytes.blit_string contents 0 bytes
+                   (Int64.to_int off) len;
+                 Bytes.set bytes (Int64.to_int off + len) '\000'
+             | None ->
+                 raise
+                   (Runtime_error
+                      "realpath expects a pointer or null"));
+          null_ptr
+        end
+        else if is_null resolved then begin
+          let id = !(it.next_block) in
+          incr it.next_block;
+          Hashtbl.replace it.blocks id
+            (Bytes.of_string (contents ^ "\000"));
+          VPtr (id, 0L)
+        end
+        else
+          (match decode_ptr it resolved with
+           | Some (b, off) ->
+               let len = String.length contents in
+               let bytes = check_bounds it (b, off) (len + 1) in
+               clear_overlay_range it b off (len + 1);
+               Bytes.blit_string contents 0 bytes
+                 (Int64.to_int off) len;
+               Bytes.set bytes (Int64.to_int off + len) '\000';
+               resolved
+           | None ->
+               raise
+                 (Runtime_error
+                    "realpath expects a pointer or null"))
   | "pipe" ->
       (* pipe (inventory110): rank 3 in the muse 74375
          order of the remaining names (ococ call

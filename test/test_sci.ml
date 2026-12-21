@@ -35783,6 +35783,257 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* realpath (inventory128): rank 21 in the muse 74375
+     order (ococ call frequency 17, after access);
+     emit_c is true libc realpath (declared by the
+     preamble <stdlib.h> under glibc's default feature
+     set, measured; emit_c now also self-declares it
+     beside access, fs helper chunk's identical
+     declaration compatible) but the interpreter
+     rejected it as an unknown extern (measured
+     fail-before).  Measured on host glibc 2.39
+     (errno preset 42/7, -fno-builtin): success
+     returns the resolved pointer itself, canonical
+     path plus NUL, "." and ".." resolved, symlink
+     chains expanded (probe-measured; symlink itself
+     is rank 22, not yet implemented, so no link
+     shape in the pin), trailing slash on a directory
+     dropped; errno on success leaks glibc's internal
+     readlink EINVAL (22) on plain shapes, only
+     component-free shapes ("/", ".", "..") keep the
+     preset -- mirrored exactly via the stub, so the
+     pin asserts e=22 on plain successes and e=42 on
+     "/".  NULL resolved is the malloc form (fresh
+     block, caller frees).  Failure NULL with errno:
+     ENOENT (2) missing/empty/dangling, ELOOP (40)
+     loop, ENOTDIR (20) through-file and trailing
+     slash on a file, ENAMETOOLONG (36) overlong;
+     the resolved buffer holds the partial canonical
+     prefix NUL-terminated for missing/dangling but
+     is untouched for loop/empty/through-file/
+     trailing-slash-file/overlong (all measured).
+     NULL path is NULL/EINVAL (22), not EFAULT,
+     resolved untouched, mirrored exactly; a wild
+     path or resolved pointer is the loud trap here
+     (glibc writes through a wild resolved; a
+     too-small buffer overflows, fortified abort
+     measured -- check_bounds zero-grows instead,
+     registered). *)
+  let realpath_src = {|@extern realpath(path: ptr, resolved: ptr) -> ptr
+@extern memcmp(a: ptr, b: ptr, n: u64) -> i32
+@extern strlen(s: ptr) -> u64
+@extern free(p: ptr) -> void
+@extern remove(&path: ptr) -> i32
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const P1 = utf8:"/tmp/../tmp"
+@const P2 = utf8:"/"
+@const P3 = utf8:"/dev/null"
+@const P4 = utf8:"/tmp/ocaml_sci_realpath128_nope"
+@const P5 = utf8:"/tmp/ocaml_sci_realpath128_nope/deeper"
+@const P6 = utf8:""
+@const PF = utf8:"/tmp/ocaml_sci_realpath128_f.txt"
+@const P7 = utf8:"/tmp/ocaml_sci_realpath128_f.txt/sub"
+@const P8 = utf8:"/tmp/ocaml_sci_realpath128_f.txt/"
+@const P9 = utf8:"/tmp/"
+@const E1 = utf8:"/tmp"
+@const E2 = utf8:"/"
+@const E3 = utf8:"/dev/null"
+@const MW = utf8:"w"
+@const F = utf8:"fails=%ld clean=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    buf = stack_alloc 4096
+    c0 = call @remove(&PF)
+    f = call @fopen(&PF, &MW)
+    cf = call @fclose(f)
+    ok = eq cf, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, 90 as i8
+    store ep+0, 42 as i32
+    r1 = call @realpath(&P1, buf)
+    e1 = load ep+0 as i32
+    ok = eq r1, buf
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @memcmp(buf, &E1, 5)
+    ok = eq m, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @realpath(&P2, buf)
+    e2 = load ep+0 as i32
+    ok = eq r2, buf
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @memcmp(buf, &E2, 2)
+    ok = eq m, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    inner = add buf, 8
+    r3 = call @realpath(&P3, inner)
+    e3 = load ep+0 as i32
+    ok = eq r3, inner
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @memcmp(inner, &E3, 10)
+    ok = eq m, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, 90 as i8
+    store ep+0, 42 as i32
+    r4 = call @realpath(&P4, buf)
+    e4 = load ep+0 as i32
+    ok = eq r4, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @memcmp(buf, &P4, 32)
+    ok = eq m, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, 90 as i8
+    store ep+0, 42 as i32
+    r5 = call @realpath(&P5, buf)
+    e5 = load ep+0 as i32
+    ok = eq r5, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @memcmp(buf, &P4, 32)
+    ok = eq m, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, 90 as i8
+    store ep+0, 42 as i32
+    r6 = call @realpath(&P6, buf)
+    e6 = load ep+0 as i32
+    ok = eq r6, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    b0 = load buf+0 as i8
+    ok = eq b0, 90
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, 90 as i8
+    store ep+0, 42 as i32
+    r7 = call @realpath(&P7, buf)
+    e7 = load ep+0 as i32
+    ok = eq r7, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    b0 = load buf+0 as i8
+    ok = eq b0, 90
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, 90 as i8
+    store ep+0, 42 as i32
+    r8 = call @realpath(&P8, buf)
+    e8 = load ep+0 as i32
+    ok = eq r8, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    b0 = load buf+0 as i8
+    ok = eq b0, 90
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r9 = call @realpath(&P9, buf)
+    e9 = load ep+0 as i32
+    ok = eq r9, buf
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @memcmp(buf, &E1, 5)
+    ok = eq m, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, 90 as i8
+    store ep+0, 42 as i32
+    r10 = call @realpath(0, buf)
+    e10 = load ep+0 as i32
+    ok = eq r10, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    b0 = load buf+0 as i8
+    ok = eq b0, 90
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r11 = call @realpath(&P1, 0)
+    e11 = load ep+0 as i32
+    ok = ne r11, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @memcmp(r11, &E1, 5)
+    ok = eq m, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    call @free(r11)
+    store ep+0, 42 as i32
+    r12 = call @realpath(&P4, 0)
+    e12 = load ep+0 as i32
+    ok = eq r12, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    clean1 = call @remove(&PF)
+    q = call @printf(&F, fails, clean1, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12)
+    !q
+    !clean1
+    !e12
+    !r12
+    !e11
+    !r11
+    !e10
+    !r10
+    !e9
+    !r9
+    !e8
+    !r8
+    !e7
+    !r7
+    !e6
+    !r6
+    !e5
+    !r5
+    !e4
+    !r4
+    !b0
+    !e3
+    !r3
+    !inner
+    !e2
+    !r2
+    !e1
+    !r1
+    !m
+    !cf
+    !f
+    !c0
+    !bad
+    !ok
+    !fails
+    !buf
+    !ep
+    return 0
+|} in
+  run_case "realpath" (prelude ^ realpath_src) 0
+    "fails=0 clean=0 e=22,42,22,2,2,2,20,20,22,22,22,2\n";
+  expect_run "interp realpath" realpath_src 0
+    "fails=0 clean=0 e=22,42,22,2,2,2,20,20,22,22,22,2\n";
+  check "interp realpath loud"
+    (try
+       ignore
+         (run_str
+            "@extern realpath(path: ptr, resolved: ptr) -> ptr\n\
+             @const P = utf8:\"/tmp\"\n\
+             @main() -> i32:\nL_E:\n    r = call @realpath(&P, 12345)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

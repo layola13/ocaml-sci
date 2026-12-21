@@ -287,3 +287,43 @@ CAMLprim value sa_tcsetattr_bytes(value fd, value action, value bytes)
     return Val_int(-errno);
   return Val_int(0);
 }
+
+/* realpath for the libc-direct interp mirror (inventory128):
+ * OCaml's Unix module has no realpath binding, so the
+ * canonicalisation goes through this stub and glibc keeps its
+ * own resolution, check order and errno.  The caller's errno
+ * preset arrives as an argument and is installed before the
+ * call, because glibc leaks its internal readlink EINVAL into
+ * errno on most successful shapes (measured: plain paths
+ * return with errno 22, only component-free shapes like "/"
+ * and "." keep the preset).  The resolved buffer is a host
+ * PATH_MAX stack buffer prefilled with a NUL first byte, so a
+ * failure that writes nothing (loop, empty, through-file,
+ * measured) is told apart from one that writes the partial
+ * canonical prefix NUL-terminated (missing/dangling,
+ * measured).  Returns (ok, errno_after, buf_contents): on
+ * success the full canonical path, on failure the partial
+ * prefix or "" when glibc wrote nothing.  A NULL path never
+ * reaches here (glibc returns NULL/EINVAL, mirrored in
+ * OCaml); a wild resolved pointer never reaches here either
+ * (glibc writes through it; the interpreter traps loudly). */
+#include <limits.h>
+#include <string.h>
+CAMLprim value sa_realpath(value path, value preset)
+{
+  CAMLparam2(path, preset);
+  CAMLlocal2(res, str);
+  char buf[PATH_MAX];
+  char *r;
+  int e;
+  buf[0] = '\0';
+  errno = Int_val(preset);
+  r = realpath(String_val(path), buf);
+  e = errno;
+  str = caml_copy_string(buf);
+  res = caml_alloc_tuple(3);
+  Store_field(res, 0, Val_int(r != NULL));
+  Store_field(res, 1, Val_int(e));
+  Store_field(res, 2, str);
+  CAMLreturn(res);
+}
