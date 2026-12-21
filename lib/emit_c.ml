@@ -3013,7 +3013,8 @@ let emit_c (m : module_) : string =
          || s.fname = "realpath" || s.fname = "symlink"
          || s.fname = "lseek" || s.fname = "connect"
          || s.fname = "tcgetattr" || s.fname = "socketpair"
-         || s.fname = "utimes" || s.fname = "shutdown")
+         || s.fname = "utimes" || s.fname = "shutdown"
+         || s.fname = "execvpe")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3162,6 +3163,18 @@ let emit_c (m : module_) : string =
          it is compatible.  Windows has shutdown in
          winsock only, registered. *)
       emit "extern int shutdown(int, int);";
+    if List.exists (fun s -> s.fname = "execvpe") externs
+    then
+      (* execvpe (inventory136): POSIX/GNU name with no
+         ISO C declaration; without this an
+         execvpe-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         proc helper chunk's identical declaration
+         beside it is compatible.  Windows has no
+         execvpe, registered. *)
+      emit
+        "extern int execvpe(const char *, char *const *, \\\n         char *const *);";
     if List.exists (fun s -> s.fname = "getsockname") externs
     then begin
       (* getsockname (inventory121): POSIX name with no

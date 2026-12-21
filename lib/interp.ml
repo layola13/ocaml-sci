@@ -24805,6 +24805,94 @@ and call_builtin it name args =
          | Error e ->
              errno_set_unix it e;
              VInt (-1L))
+  | "execvpe" ->
+      (* execvpe (inventory136): rank 29 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 3, after shutdown); emit_c is true
+         libc execvpe but the interpreter rejected it
+         as an unknown extern, and no preamble header
+         declared it (implicit, measured; the proc
+         helper chunk's own declaration only arrives
+         with an sa_proc_* name); emit_c now
+         self-declares it beside shutdown.  One
+         Unix.execvpe on the file_cstr file and the
+         argv/envp string arrays read slot by slot
+         (8-byte pointer slots, NULL-terminated), the
+         same search the C end runs, so the shape
+         mirrors by construction: semantics measured
+         on the host glibc 2.39 (errno preset 42,
+         -fno-builtin, forked children) and OCaml's
+         Unix.execvpe probed identical on every
+         shape -- success replaces the process image
+         and never returns (PATH search for a
+         slash-less name against the caller's environ
+         PATH, not envp's: an envp PATH is ignored
+         for the search and only reaches the child;
+         unset PATH falls back to the default path,
+         an empty element or empty PATH means the
+         current directory, an EACCES candidate is
+         remembered while the search continues and
+         surfaces only when nothing succeeds; a
+         slash name is tried directly; envp is the
+         child's whole environment, argv[0] is the
+         caller's spelling; an executable text file
+         without a shebang falls back to /bin/sh with
+         $0 the script path).  Failure returns -1
+         with the modelled errno -- ENOENT 2 (missing
+         either spelling, empty name), EACCES 13
+         (non-executable, directory), ENOTDIR 20,
+         ELOOP 40, ENAMETOOLONG 36.  A NULL argv or
+         envp and an empty (NULL-first) array all run
+         (empty argv/environment, measured), so NULL
+         arrays read as empty here; a NULL file
+         segfaults in glibc and follows the file_cstr
+         loud trap here, the unlink safe-side shape,
+         and wild array or element pointers are loud
+         the same way (array reads past a live block
+         zero-grow to the NULL terminator, the slack
+         model; 65536 entries cap the walk loud).
+         In a forked child a successful exec replaces
+         the child copy, so the fork segment's _exit
+         boundary never sees it; a failed exec
+         returns into the SA program in the child as
+         in C.  In the main process a successful exec
+         replaces the embedding host, the C process
+         boundary itself.  Windows has no execvpe,
+         registered. *)
+      let file = file_cstr it "execvpe" (need 0) in
+      let strings what v =
+        if is_null v then [||]
+        else
+          match decode_ptr it v with
+          | None ->
+              raise
+                (Runtime_error ("execvpe: " ^ what ^ " not a pointer"))
+          | Some (b, o) ->
+              let rec go i acc =
+                if i >= 65536 then
+                  raise
+                    (Runtime_error ("execvpe: " ^ what ^ " too long"))
+                else
+                  let slot =
+                    mem_load it
+                      (VPtr (b, Int64.add o (Int64.of_int (i * 8))))
+                      Ptr
+                  in
+                  if is_null slot then Array.of_list (List.rev acc)
+                  else go (i + 1) (file_cstr it "execvpe" slot :: acc)
+              in
+              go 0 []
+      in
+      let argv = strings "argv" (need 1) in
+      let envp = strings "envp" (need 2) in
+      (try Unix.execvpe file argv envp
+       with
+       | Unix.Unix_error (e, _, _) ->
+           errno_set_unix it e;
+           VInt (-1L)
+       | _ ->
+           errno_set it 5;
+           VInt (-1L))
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,
