@@ -40182,6 +40182,201 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* chown (inventory148): rank 41 in the muse 74375
+     order (ococ freq 0, after abort); glibc semantics
+     measured as root with errno preset 42: success
+     errno untouched, -1 keeps that side, symlink
+     followed, kernel clears setuid/setgid, dangling/
+     missing/empty ENOENT, through-file ENOTDIR, NULL
+     EFAULT in glibc vs the file_cstr loud trap here. *)
+  let chown_src = {|@extern chown(path: ptr, uid: u32, gid: u32) -> i32
+@extern chmod(path: ptr, mode: u32) -> i32
+@extern symlink(target: ptr, linkpath: ptr) -> i32
+@extern remove(&path: ptr) -> i32
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern sa_fs_metadata(p: ptr, plen: u64) -> i64
+@extern sa_fs_metadata_uid(h: u64) -> i64
+@extern sa_fs_metadata_gid(h: u64) -> i64
+@extern sa_fs_metadata_mode(h: u64) -> i64
+@extern sa_fs_metadata_free(h: u64) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PF = utf8:"/tmp/ocaml_sci_chown148_f"
+@const PL = utf8:"/tmp/ocaml_sci_chown148_ln"
+@const PD = utf8:"/tmp/ocaml_sci_chown148_dang"
+@const PMISS = utf8:"/tmp/ocaml_sci_chown148_missing"
+@const PTHRU = utf8:"/tmp/ocaml_sci_chown148_f/sub"
+@const PNONE = utf8:"/nonexistent-xyz"
+@const EMPTY = utf8:""
+@const MW = utf8:"w"
+@const F = utf8:"fails=%ld clean=%ld,%ld,%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    c0 = call @remove(&PF)
+    c0 = call @remove(&PL)
+    c0 = call @remove(&PD)
+    f = call @fopen(&PF, &MW)
+    cf = call @fclose(f)
+    store ep+0, 42 as i32
+    r1 = call @chown(&PF, 1000, 1001)
+    e1 = load ep+0 as i32
+    ok = eq r1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&PF, 25)
+    u = call @sa_fs_metadata_uid(h)
+    g = call @sa_fs_metadata_gid(h)
+    fr = call @sa_fs_metadata_free(h)
+    ok = eq u, 1000
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq g, 1001
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @chown(&PF, -1, -1)
+    e2 = load ep+0 as i32
+    ok = eq r2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&PF, 25)
+    u = call @sa_fs_metadata_uid(h)
+    fr = call @sa_fs_metadata_free(h)
+    ok = eq u, 1000
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r3 = call @chown(&PF, 0, -1)
+    e3 = load ep+0 as i32
+    ok = eq r3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&PF, 25)
+    u = call @sa_fs_metadata_uid(h)
+    g = call @sa_fs_metadata_gid(h)
+    fr = call @sa_fs_metadata_free(h)
+    ok = eq u, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq g, 1001
+    bad = sub 1, ok
+    fails = add fails, bad
+    sl = call @symlink(&PF, &PL)
+    store ep+0, 42 as i32
+    r4 = call @chown(&PL, 1234, 1235)
+    e4 = load ep+0 as i32
+    ok = eq r4, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&PF, 25)
+    u = call @sa_fs_metadata_uid(h)
+    g = call @sa_fs_metadata_gid(h)
+    fr = call @sa_fs_metadata_free(h)
+    ok = eq u, 1234
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq g, 1235
+    bad = sub 1, ok
+    fails = add fails, bad
+    sl2 = call @symlink(&PNONE, &PD)
+    store ep+0, 42 as i32
+    r5 = call @chown(&PD, 0, 0)
+    e5 = load ep+0 as i32
+    ok = eq r5, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r6 = call @chown(&PMISS, 0, 0)
+    e6 = load ep+0 as i32
+    ok = eq r6, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r7 = call @chown(&EMPTY, 0, 0)
+    e7 = load ep+0 as i32
+    ok = eq r7, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r8 = call @chown(&PTHRU, 0, 0)
+    e8 = load ep+0 as i32
+    ok = eq r8, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    cm = call @chmod(&PF, 2541)
+    store ep+0, 42 as i32
+    r9 = call @chown(&PF, 1000, 1001)
+    e9 = load ep+0 as i32
+    ok = eq r9, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&PF, 25)
+    perm = call @sa_fs_metadata_mode(h)
+    fr = call @sa_fs_metadata_free(h)
+    m = and perm, 2048
+    ok = eq m, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    clean1 = call @remove(&PF)
+    clean2 = call @remove(&PL)
+    clean3 = call @remove(&PD)
+    q = call @printf(&F, fails, clean1, clean2, clean3, e1, e2, e3, e4, e5, e6, e7, e8, e9)
+    !q
+    !clean3
+    !clean2
+    !clean1
+    !e9
+    !r9
+    !cm
+    !e8
+    !r8
+    !e7
+    !r7
+    !e6
+    !r6
+    !e5
+    !r5
+    !sl2
+    !e4
+    !r4
+    !sl
+    !e3
+    !r3
+    !e2
+    !r2
+    !m
+    !perm
+    !fr
+    !g
+    !u
+    !h
+    !bad
+    !ok
+    !e1
+    !r1
+    !cf
+    !f
+    !c0
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "chown" (prelude ^ chown_src) 0
+    "fails=0 clean=0,0,0 e=42,42,42,42,2,2,2,20,42\n";
+  expect_run "interp chown" chown_src 0
+    "fails=0 clean=0,0,0 e=42,42,42,42,2,2,2,20,42\n";
+  check "interp chown loud"
+    (try
+       ignore
+         (run_str
+            "@extern chown(path: ptr, uid: u32, gid: u32) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @chown(0, 0, 0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for

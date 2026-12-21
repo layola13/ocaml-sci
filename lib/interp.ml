@@ -25748,6 +25748,66 @@ and call_builtin it name args =
        | Error code ->
            errno_set it code;
            VInt (-1L))
+  | "chown" ->
+      (* chown (inventory148): rank 41 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 0, after abort); emit_c is true
+         libc chown but the interpreter rejected it
+         as an unknown extern, and no preamble header
+         declared it (implicit, measured; the fs
+         helper chunk's own declaration only arrives
+         with an sa_fs_* name); emit_c now
+         self-declares it beside mkfifo.  One
+         Unix.chown on the file_cstr path, the chmod
+         shape -- the fs family carries no
+         host-authority/policy gate in the
+         interpreter, so none is added here.  Uid and
+         gid truncate to i32 like the C declared-ABI
+         cast (unsigned int; the OCaml stub cast
+         restores the bits, so -1 and 4294967295 are
+         the same keep-unchanged value).  Semantics
+         measured on the host glibc 2.39 as root
+         (errno preset 42, -fno-builtin): success
+         returns 0, errno untouched, and sets owner
+         and group exactly; -1 on either side keeps
+         that side; a symlink is followed (the
+         target's ownership changes); the kernel
+         clears the setuid and setgid bits on chown
+         (04755 and 02755 both read back 0755); a
+         missing path, the empty string and a
+         dangling symlink fail -1/ENOENT (2); a path
+         through a regular file fails -1/ENOTDIR
+         (20); ENAMETOOLONG (36) past PATH_MAX,
+         EACCES/EPERM/ELOOP/EROFS likewise -- all
+         the syscall's own errno via
+         unix_errno_code, and one Unix.chown is the
+         same syscall, so kernel bit-clearing mirrors
+         by construction.  NULL and wild paths
+         return -1/EFAULT (14) in glibc
+         (kernel-validated copy, measured); here they
+         follow the file_cstr loud trap (null string
+         Runtime_error, wild block Panic in
+         block_bytes), the same safe-side divergence
+         as chmod/mkfifo.  Windows has no chown,
+         registered. *)
+      let path = file_cstr it "chown" (need 0) in
+      let uid =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 1)))
+      in
+      let gid =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 2)))
+      in
+      (match
+         (try Unix.chown path uid gid; Ok ()
+          with
+          | Unix.Unix_error (e, _, _) ->
+              Error (unix_errno_code e)
+          | _ -> Error 5)
+       with
+       | Ok () -> VInt 0L
+       | Error code ->
+           errno_set it code;
+           VInt (-1L))
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,

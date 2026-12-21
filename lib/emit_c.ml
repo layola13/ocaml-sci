@@ -3018,7 +3018,8 @@ let emit_c (m : module_) : string =
          || s.fname = "getuid" || s.fname = "gethostbyname"
          || s.fname = "gethostname" || s.fname = "recv"
          || s.fname = "fcntl" || s.fname = "ioctl"
-         || s.fname = "mkfifo" || s.fname = "_getpid")
+         || s.fname = "mkfifo" || s.fname = "_getpid"
+         || s.fname = "chown")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3221,6 +3222,17 @@ let emit_c (m : module_) : string =
          it is compatible.  Windows has no mkfifo at
          all, registered. *)
       emit "extern int mkfifo(const char *, unsigned int);";
+    if List.exists (fun s -> s.fname = "chown") externs then
+      (* chown (inventory148): POSIX name with no ISO C
+         declaration; without this a chown-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The fs
+         helper chunk's own identical declaration beside
+         it is compatible.  Windows has no chown,
+         registered. *)
+      emit
+        "extern int chown(const char *, unsigned int, \
+         unsigned int);";
     if List.exists (fun s -> s.fname = "execvpe") externs
     then
       (* execvpe (inventory136): POSIX/GNU name with no
