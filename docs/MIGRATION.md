@@ -5465,6 +5465,145 @@ updset143 双侧 2 项与跨后端相位 10 项，
 既有期望一处随真语义变化，见上）。
 下一步：pg/mysql 真服务器差分。
 
+## sqlite UPDATE/DELETE WHERE 子查询候选扫描收口（单元 144，interp 与 ASM 同语义）
+
+口径依据 python3 sqlite3 3.45.1 系统化
+实测。候选集在语句开始快照：UPDATE 与
+DELETE 的 WHERE 相关/无相关标量、IN/
+NOT IN、EXISTS/NOT EXISTS（plain 内层表、
+视图/链式/聚合视图、视图 over 目标、
+sqlite_master 目录、attach 借入表）均不见
+先前候选 BEFORE/AFTER 触发器或 FK 级联
+对内层表的修改（内层先全命中、AFTER 删
+下一内层行仍全行处理；内层先只命中一行、
+触发器补齐其余仍只处理一行）；plain
+WHERE 列同为快照（后续候选 WHERE 列被
+改到不命中仍处理、改到命中不处理、
+触发器新插入的命中行本句不处理，无
+WHERE 时新行亦然）；同句 SET/RETURNING
+子查询则逐行演进（WHERE 快照全命中而
+SET/RETURNING 相关标量为 10/NULL/NULL），
+与单元 141-143 口径衔接。候选身份：
+后续候选被先前触发器/FK 级联删除则
+跳过（不进 RETURNING、不 fire 外层
+触发器）；被改 WHERE 列/FK 级联改 pid
+仍处理且见新值；rowid 别名被改键则
+移出候选集（2→99 时 UPDATE RETURNING
+(1,9),(3,9)、(99,7) 保留，DELETE 同），
+删除后同别名插入的替换行被处理
+（UPDATE RETURNING 含 (2,9)、DELETE 删
+替换行）——候选身份即 rowid/别名，
+单元 138 口径本轮复测确认无误；复合
+主键改键因隐藏 rowid 不变仍处理。BEFORE 触发器删自身行跳过
+apply/AFTER/RETURNING；改自身非键列
+处理改后行（SET 覆盖 SET 列）；改自身
+键则跳过 apply/DELETE 与 RETURNING
+（行以新键保留，DELETE 不 fire AFTER
+DELETE；UPDATE 的 AFTER UPDATE 在
+SQLite 仍以改键行 fire，本引擎
+recursive_triggers 偏离下由触发器体
+UPDATE 本身产生同计数，不再补发）；
+BEFORE 删自身后同别名插入的替换行
+被 apply/DELETE。短路与错误时机：
+WHERE 左到右短路（AND 优先于 OR、括号
+对为一个 atom），已决定条件之后的
+相关/无相关标量溢出、IN/EXISTS、坏
+LIKE/GLOB 模式均不求值不报错；零候选、
+CASE 未取分支（SET/RETURNING 既有形）
+不预热无相关子查询；实际求值的溢出
+整句原子回滚含触发器日志；未知内层
+表/列等引用错误仍在 prepare/校验阶段
+报错、短路不豁免。SQLite 的 IN 子查询
+在语句开始物化（聚合项溢出即使短路
+亦报错），本引擎 IN 项仅 plain 列、
+内层无嵌套子查询，该形本身回 1 属
+既有界；引擎 IN/EXISTS 在候选扫描实际
+到达时对快照求值，结果同快照。
+实现：interp WHERE 条件改懒评价短路
+（sq_where_matches atom thunk 化），标量
+子查询不再语句前物化（sq_materialize
+恒等，SELECT/INSERT..SELECT/JOIN/UPDATE/
+DELETE WHERE 与表达式项均实际到达才
+求值、读展开的语句开始内层状态，
+RETURNING/UPSERT/SET 仍走 kind 上下文
+演进）；ASM 新增描述符 kind 4
+（UPDATE/DELETE WHERE，校验/引用规则
+同 kind 0）且 kind 0/4 描述符在
+sub_prepare 快照内层表、实际求值时
+re-materialize（不刷新视图/目录/借入、
+不缓存），四个 generic WHERE 求值器
+（row generic、内层、UPSERT WHERE、
+JOIN）共用短路助手 .Lsq144_skip，
+row_matches 全走 generic，UPSERT WHERE
+的 IN/EXISTS remat 由预扫移入条件求值；
+坏 LIKE 悬空转义/GLOB 坏类由解析/
+resolve 期报错改为实际求值时报错
+（like_n -2 / 模式类型 99 置求值错误
+标志），interp 同步去掉 WHERE 字面
+模式的解析期校验（CASE 谓词字面模式
+解析期报错不变）。候选定位不变
+（别名即身份，见上）；JOIN 相关
+EXISTS 描述符在快照路径仍置 joined
+row 物化标志。
+界：视图物化至多 32 行不变且在语句
+展开时判定（视图已超 32 行时短路/
+零候选亦回 1，与 141-143 实际求值
+判定不同，诚实明记）；每 db 至多
+4 表、每表至多 8 列 32 行、格至多
+31B、SQL 至多 511B 等既有界不变；
+合格标量/IN/EXISTS 项、无限定外层
+独有列、聚合参数外层引用、第二聚合、
+聚合旁裸列、WHERE 中 CASE 形、SET/
+RETURNING 表达式 EXISTS/IN 等仍回 1。
+既有语料期望变化：like/glob 语料中
+字面坏模式的 prepare 期报错期望改为
+prepare 成功、step 实际求值报错
+（SQLite prepare 本不报错、求值亦不
+报错仅不匹配；本引擎求值报错为既有
+偏离，短路/零候选不报错与 SQLite
+一致），检查数 like 152→154、glob
+189→193；upd138 候选改键期望复测
+无误不变。
+新增 wheresub144 双侧同语料 1257 项
+检查（63 场景：相关/无相关标量/IN/
+NOT IN/EXISTS/NOT EXISTS 快照、视图/
+链式/聚合/over 目标/目录/attach、
+FK 级联改内层/删候选/改 pid、候选
+删除/改键/替换/改 WHERE 列/新行、
+BEFORE 删/改/改键/替换自身、短路
+溢出与坏模式、零候选、括号对、错误
+原子性、SELECT/INSERT..SELECT/JOIN/
+UPSERT WHERE 短路、prepare/bind/step/
+reset/clear、exec 丢弃 RETURNING、
+事务/保存点回滚、SET/RETURNING 演进
+对照、视图 32/34 行界、诚实回 1 界）
+与跨后端相位 10 项（write/read/read2
+分别 27/21/14 项检查，main+aux 文件
+库、双向写读，magics SCDB110U、载荷
+94256 不变）。
+剩余偏离：普通表隐藏 rowid 身份不可
+见（触发器删行后同形替换行会被处理、
+SQLite 不处理，语料钉住此启发式界）；
+无别名表完全改写/相同重复行等
+unit-136 歧义形启发式可能与 SQLite
+不同；UPSERT BEFORE UPDATE
+改旧行键仍回 1 原子（143 territory）；
+BEFORE DELETE 删自身行因
+recursive_triggers 偏离回 1 原子；
+坏 LIKE/GLOB 模式实际求值时本引擎
+报错而 SQLite 不报错（仅不匹配）；
+视图超 32 行展开期判定（见上）；
+recursive_triggers、UPDATE OF、RAISE、
+UPDATE OR、FK 父表 UPSERT 改键等既有
+偏离不变；pg/mysql 真服务器差分未做。
+全量 test_sci 1195 passed / 0 failed
+（基线 1183，新增 wheresub144 双侧
+2 项与相位 10 项；首轮 1188/7 的
+like/glob prepare 期望、corrq JOIN
+EXISTS 回归已定层修复后复跑全绿，
+无 flaky）。
+下一步：pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

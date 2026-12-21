@@ -601,7 +601,24 @@ type my_result = {
    subqueries keep the candidate-scan snapshot
    (measured: the WHERE judges every row before any
    row change or trigger), and IN/EXISTS have no
-   SET-expression form.  The UPSERT DO UPDATE SET
+   SET-expression form.  Unit 144: WHERE conditions
+   evaluate left to right with SQLite short-circuit
+   in every WHERE (plain, inner, UPSERT, JOIN), and
+   no scalar subquery is materialized before the
+   statement -- each evaluates only when actually
+   reached (short-circuit / CASE / zero rows never
+   warm it), reading the statement-start inner
+   contents outside the kind 1/2/3 contexts above;
+   a bad LIKE/GLOB pattern likewise errors only
+   when its condition evaluates.  Candidate
+   identity on a rowid-alias table is the alias
+   (SQLite's rowid): a later candidate rekeyed by
+   an earlier trigger or cascade leaves the
+   candidate set, a same-alias replacement
+   inserted after deleting it is processed, and a
+   BEFORE body that rekeys its own row skips the
+   apply/delete -- unit 138's reading re-measured
+   and confirmed; see sq_c138_locate.  The UPSERT DO UPDATE SET
    (and WHERE) likewise evaluate before the
    candidate's BEFORE UPDATE trigger, after its
    BEFORE INSERT: the BEFORE UPDATE fires inside
@@ -3593,32 +3610,16 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                 | _ -> err ()
               end else None
             in
-            (* A literal pattern ending in a dangling escape
-               errors at parse (prepare) time, as in ASM; a
-               ? pattern is checked when it resolves. *)
-            (match pat, esc with
-             | Sq_lit (Sq_text t), Some e
-             | Sq_lit (Sq_blob t), Some e ->
-                 let rec dangling i =
-                   i < String.length t
-                   && if t.[i] = e then
-                        i + 1 >= String.length t
-                        || dangling (i + 2)
-                      else dangling (i + 1)
-                 in
-                 if dangling 0 then err ()
-             | _ -> ());
+            (* Unit 144: a dangling escape errors only
+               when the condition actually evaluates, as
+               in ASM; past a short-circuit it never
+               fires.  (SQLite never errors here; the
+               evaluated error stays a documented
+               deviation.) *)
             Sq_cond_like (lhs, neg, pat, esc)
         | Some (neg, _) ->
             let pat = value () in
-            (* A literal pattern with an unclosed or empty
-               character class errors at parse (prepare)
-               time, as in ASM; a ? pattern is checked
-               when it resolves. *)
-            (match pat with
-             | Sq_lit (Sq_text t) | Sq_lit (Sq_blob t) ->
-                 sq_glob_validate t
-             | _ -> ());
+            (* Unit 144: as LIKE above. *)
             Sq_cond_glob (lhs, neg, pat)
         | None ->
             let op = where_op () in
@@ -9091,14 +9092,18 @@ and sq_where_matches db cell_of binds (conds, conns, paren) =
              sq_glob_matches s p <> neg
          | _ -> false)
   in
-  (* Every condition is evaluated (as in ASM, so a bad
-     ? LIKE/GLOB pattern errors even past a deciding
-     condition); each result is "is true", so AND/OR
-     combination is ordinary boolean combination. *)
+  (* Unit 144: conditions evaluate left to right with
+     SQLite short-circuit, as in ASM: a condition past
+     a deciding AND/OR (or inside a decided parenthesis
+     pair) never evaluates, so its subquery, overflow
+     or bad ? LIKE/GLOB pattern never fires.  Each
+     result is "is true", so AND/OR combination is
+     ordinary boolean combination. *)
   let combine a is_or b = if is_or then a || b else a && b in
-  (* Reduce a parenthesis pair to one atom (dropping its
-     inner connector), then combine the atoms as an OR of
-     AND groups: AND binds tighter than OR. *)
+  (* Reduce a parenthesis pair to one atom thunk
+     (dropping its inner connector), then combine the
+     atoms as an OR of AND groups: AND binds tighter
+     than OR. *)
   let rec take n = function
     | [] -> []
     | x :: rest -> if n <= 0 then [] else x :: take (n - 1) rest
@@ -9107,30 +9112,40 @@ and sq_where_matches db cell_of binds (conds, conns, paren) =
     | [] -> []
     | _ :: rest as l -> if n <= 0 then l else drop (n - 1) rest
   in
-  let vals = List.map one conds in
-  let atoms, atom_conns =
-    if paren = 0 then (vals, conns)
+  let atom_thunks, atom_conns =
+    if paren = 0 then
+      (List.map (fun c () -> one c) conds, conns)
     else begin
-      let before = take (paren - 1) vals in
-      let group =
-        match drop (paren - 1) vals, drop (paren - 1) conns with
-        | a :: b :: _, k :: _ -> combine a k b
-        | _ -> false
+      let before =
+        List.map (fun c () -> one c) (take (paren - 1) conds)
       in
-      (before @ group :: drop (paren + 1) vals,
+      let group =
+        match drop (paren - 1) conds, drop (paren - 1) conns with
+        | a :: b :: _, k :: _ ->
+            (fun () ->
+               let va = one a in
+               if (k && va) || ((not k) && not va) then va
+               else combine va k (one b))
+        | _ -> (fun () -> false)
+      in
+      (before @ group
+       :: List.map (fun c () -> one c) (drop (paren + 1) conds),
        take (paren - 1) conns @ drop paren conns)
     end
   in
   let rec groups result group = function
     | [], [] -> result || group
     | v :: vs, k :: ks ->
-        if k then groups (result || group) v (vs, ks)
-        else groups result (group && v) (vs, ks)
+        if k then
+          if result || group then true
+          else groups result (v ()) (vs, ks)
+        else if not group then groups result false (vs, ks)
+        else groups result (v ()) (vs, ks)
     | _ -> false
   in
-  match atoms, atom_conns with
+  match atom_thunks, atom_conns with
   | [], _ -> true
-  | a :: rest, ks -> groups false a (rest, ks)
+  | a :: rest, ks -> groups false (a ()) (rest, ks)
 
 (* Unit 88 CHECK evaluation: three-valued, TRUE or
    unknown (None) passes, only FALSE (Some false)
@@ -10119,103 +10134,6 @@ let sq_where_correlated inner_name (conds, _, _) =
 let sq_scalar_correlated sc =
   sq_where_correlated sc.sq_sc_table sc.sq_sc_where
 
-let rec sq_expr_materialize db binds = function
-  | Sq_expr_scalar sc ->
-      (* unit 94: correlated scalars stay nodes and
-         evaluate per outer row on the pre-statement
-         inner contents; uncorrelated materialize once *)
-      if sq_scalar_correlated sc then Sq_expr_scalar sc
-      else
-        Sq_expr_lit
-          (sq_scalar_value db binds
-             (fun _ -> raise (Sq_error 1)) sc)
-  | (Sq_expr_lit _ | Sq_expr_param _ | Sq_expr_col _
-    | Sq_expr_aggcell _) as e ->
-      e
-  | Sq_expr_neg e ->
-      Sq_expr_neg (sq_expr_materialize db binds e)
-  | Sq_expr_bin (op, a, b) ->
-      Sq_expr_bin
-        (op, sq_expr_materialize db binds a,
-         sq_expr_materialize db binds b)
-  | Sq_expr_func (fid, args) ->
-      Sq_expr_func
-        (fid, List.map (sq_expr_materialize db binds) args)
-  | Sq_expr_cast (aff, e) ->
-      Sq_expr_cast (aff, sq_expr_materialize db binds e)
-  | Sq_expr_collate (c, e) ->
-      Sq_expr_collate (c, sq_expr_materialize db binds e)
-  | Sq_expr_case (base, whens, els) ->
-      Sq_expr_case
-        (Option.map (sq_expr_materialize db binds) base,
-         List.map
-           (fun (w, t) ->
-              ((match w with
-                | Sq_when_val e ->
-                    Sq_when_val
-                      (sq_expr_materialize db binds e)
-                | Sq_when_pred p ->
-                    Sq_when_pred
-                      (sq_pred_materialize db binds p)),
-               sq_expr_materialize db binds t))
-           whens,
-         Option.map (sq_expr_materialize db binds) els)
-
-and sq_pred_materialize db binds = function
-  | Sq_pred_truthy e ->
-      Sq_pred_truthy (sq_expr_materialize db binds e)
-  | Sq_pred_cmp (a, op, b) ->
-      Sq_pred_cmp
-        (sq_expr_materialize db binds a, op,
-         sq_expr_materialize db binds b)
-  | Sq_pred_is (a, neg, b) ->
-      Sq_pred_is
-        (sq_expr_materialize db binds a, neg,
-         Option.map (sq_expr_materialize db binds) b)
-  | Sq_pred_between (a, neg, lo, hi) ->
-      Sq_pred_between
-        (sq_expr_materialize db binds a, neg,
-         sq_expr_materialize db binds lo,
-         sq_expr_materialize db binds hi)
-  | Sq_pred_in (a, neg, vals) ->
-      Sq_pred_in (sq_expr_materialize db binds a, neg, vals)
-  | Sq_pred_like (a, neg, pat, esc) ->
-      Sq_pred_like
-        (sq_expr_materialize db binds a, neg, pat, esc)
-  | Sq_pred_glob (a, neg, pat) ->
-      Sq_pred_glob (sq_expr_materialize db binds a, neg, pat)
-
-let sq_where_materialize db binds (conds, conns, paren) =
-  (List.map
-     (function
-       | Sq_cond_expr (a, op, b) ->
-           Sq_cond_expr
-             (sq_expr_materialize db binds a, op,
-              sq_expr_materialize db binds b)
-       | Sq_cond_null (e, b) ->
-           Sq_cond_null (sq_expr_materialize db binds e, b)
-       | Sq_cond_is (e, neg, v) ->
-           Sq_cond_is (sq_expr_materialize db binds e, neg, v)
-       | Sq_cond_between (e, neg, lo, hi) ->
-           Sq_cond_between
-             (sq_expr_materialize db binds e, neg, lo, hi)
-       | Sq_cond_in (e, neg, vals) ->
-           Sq_cond_in (sq_expr_materialize db binds e, neg, vals)
-       | Sq_cond_like (e, neg, pat, esc) ->
-           Sq_cond_like
-             (sq_expr_materialize db binds e, neg, pat, esc)
-       | Sq_cond_glob (e, neg, pat) ->
-           Sq_cond_glob (sq_expr_materialize db binds e, neg, pat)
-       | c -> c)
-     conds,
-   conns, paren)
-
-let sq_item_materialize db binds = function
-  | Sq_item_expr (e, raw, alias) ->
-      Sq_item_expr
-        (sq_expr_materialize db binds e, raw, alias)
-  | it -> it
-
 (* Unit 141: RETURNING / UPSERT scalars are not
    materialized before the statement; they evaluate
    at the row / conflict candidate that produces
@@ -10226,74 +10144,17 @@ let sq_upsert_materialize _db _binds up = up
 
 let sq_returning_materialize _db _binds ret = ret
 
-let rec sq_materialize db binds = function
-  | Sq_insert (mode, tname, cols, rows, upsert, returning,
-               dv) ->
-      Sq_insert
-        (mode, tname, cols, rows,
-         sq_upsert_materialize db binds upsert,
-         sq_returning_materialize db binds returning, dv)
-  | Sq_insert_select (mode, tname, cols, src, src_cols, where,
-                      upsert, returning) ->
-      Sq_insert_select
-        (mode, tname, cols, src,
-         Option.map
-           (List.map (sq_item_materialize db binds))
-           src_cols,
-         sq_where_materialize db binds where,
-         sq_upsert_materialize db binds upsert,
-         sq_returning_materialize db binds returning)
-  | Sq_select (distinct, tname, join, cols, where, group,
-               having, order, limit, offset) ->
-      Sq_select
-        (distinct, tname, join,
-         Option.map
-           (List.map (sq_item_materialize db binds)) cols,
-         sq_where_materialize db binds where, group, having,
-         List.map
-           (fun (key, desc) ->
-              ((match key with
-                | Sq_order_expr e ->
-                    Sq_order_expr
-                      (sq_expr_materialize db binds e)
-                | Sq_order_col _ as k -> k),
-               desc))
-           order,
-         limit, offset)
-  | Sq_union (all, lb, rb, order, limit, offset) ->
-      Sq_union
-        (all, sq_materialize db binds lb,
-         sq_materialize db binds rb, order, limit, offset)
-  | Sq_update (tname, sets, where, returning) ->
-      (* unit 143: SET scalars evaluate per candidate
-         row under the kind-3 context (uncorrelated
-         ones cached at first actual evaluation), as
-         RETURNING / UPSERT scalars; the WHERE keeps
-         the candidate-scan snapshot *)
-      Sq_update
-        (tname, sets,
-         sq_where_materialize db binds where,
-         sq_returning_materialize db binds returning)
-  | Sq_delete (tname, where, returning) ->
-      Sq_delete
-        (tname, sq_where_materialize db binds where,
-         sq_returning_materialize db binds returning)
-  | Sq_ctas (if_not_exists, tname, cols, inner) as stmt ->
-      (* unit 91: an existing table / index name decides
-         the statement before the inner SELECT is
-         touched (IF NOT EXISTS skips it entirely, as
-         SQLite), so scalar subqueries materialize only
-         when the table will really be created *)
-      if sq_table_of db tname <> None
-         || List.exists
-              (fun ix ->
-                 sq_upper ix.sq_ix_name = sq_upper tname)
-              db.sq_indexes
-      then stmt
-      else
-        Sq_ctas (if_not_exists, tname, cols,
-                 sq_materialize db binds inner)
-  | stmt -> stmt
+(* Unit 144: scalar subqueries are never materialized
+   before the statement; every scalar stays a node
+   and evaluates only when actually reached
+   (short-circuit / CASE / zero rows never warm it,
+   as SQLite), reading the expanded statement-start
+   inner contents -- except RETURNING / UPSERT /
+   UPDATE SET scalars, which evaluate at their row
+   under the kind contexts.  Validation is separate
+   (sq_validate_scalars), so unknown references
+   still fail before execution. *)
+let sq_materialize _db _binds stmt = stmt
 
 (* WHERE validation outside SELECT (UPDATE / DELETE /
    INSERT .. SELECT): qualified references are outside the
@@ -13668,20 +13529,27 @@ let sq_maint_execute db kind schema name =
       None
 
 (* Unit 138: locate a candidate row's current
-   incarnation.  A rowid-alias table matches on the
-   alias value alone (a body that rewrites the alias
-   moves the row out of the candidate set, as SQLite
-   measured; a body that rewrites any other column
-   leaves the candidate to be processed with its new
-   values).  Without an alias the tiers are the exact
-   row (skipping occurrences already consumed by
-   earlier identical candidates), a row equal outside
-   the SET columns, and the row at the candidate's
-   position sharing a cell -- the unit-136 ambiguity
-   for fully rewritten / identical duplicate rows
-   stays documented.  [rest] is the candidates after
-   this one, [consumed] the rows earlier candidates
-   produced.  Returns (index, row). *)
+   incarnation.  Unit 144 re-measured candidate
+   identity with python3 sqlite3 and confirmed the
+   unit-138 reading: on a rowid-alias table the
+   alias is the identity, so a body that rewrites a
+   later candidate's alias removes it from the
+   candidate set, a same-alias replacement inserted
+   after deleting it is processed, and a BEFORE
+   body that rekeys its own row skips the
+   apply/delete while a same-alias replacement it
+   inserts is applied/deleted.  Without an alias
+   the tiers are the exact row (skipping
+   occurrences already consumed by earlier
+   identical candidates), a row equal outside the
+   SET columns, and the row at the candidate's
+   position sharing a cell -- the unit-136
+   ambiguity for fully rewritten / identical
+   duplicate rows (and ordinary tables' hidden
+   rowid identity) stays documented.  [rest] is
+   the candidates after this one, [consumed] the
+   rows earlier candidates produced.  Returns
+   (index, row). *)
 let sq_c138_locate db tname t set_idx cand cand_idx
     rest consumed =
   let rows =
@@ -14875,7 +14743,17 @@ let sq_execute_raw db binds = function
                     sq_c138_locate db tname t set_idx
                       old_row idx rest_rows !consumed
                   with
-                  | None -> ()
+                  | None ->
+                      (* unit 144: a BEFORE body that
+                         rekeyed its own row skips the
+                         apply and RETURNING; SQLite
+                         still fires AFTER UPDATE with
+                         the rekeyed row, which the
+                         recursive-triggers deviation
+                         already produces from the body
+                         update itself, so no second
+                         firing here *)
+                      ()
                   | Some (idx2, cur_row) ->
                       let t2 =
                         Option.get (sq_table_of db tname)
