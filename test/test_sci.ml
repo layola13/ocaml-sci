@@ -40566,6 +40566,274 @@ L_PARENT:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* clock_gettime (inventory150): rank 43 in the muse
+     74375 order (ococ freq 0, after chroot); glibc
+     semantics measured with errno preset 42: 16-byte
+     timespec (tv_sec/tv_nsec i64), success errno
+     untouched and tv_nsec in range, REALTIME agreeing
+     with time(), MONOTONIC non-decreasing, CPU/raw/
+     coarse/boottime/TAI and dynamic ids -2/-3/-4
+     succeeding, alarm/other out-of-range ids EINVAL,
+     id 16 ENODEV, failures leaving the sentinel
+     untouched, and an invalid id with NULL returning
+     EINVAL (the id judged before the pointer).  A
+     valid id with NULL segfaults in glibc and follows
+     the loud trap here. *)
+  let clock_gettime_src = {|@extern clock_gettime(id: i32, tp: ptr) -> i32
+@extern time(t: ptr) -> i64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d\n"
+@check_clock(id: i32, want: i64, lo: i64, hi: i64) -> i64:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    buf = stack_alloc 32
+    store buf+0, 111 as i64
+    store buf+8, -777 as i64
+    store buf+16, -888 as i64
+    store buf+24, 222 as i64
+    inner = ptr_add buf, 8
+    store ep+0, 42 as i32
+    r = call @clock_gettime(id, inner)
+    sec = load buf+8 as i64
+    nsec = load buf+16 as i64
+    pre = load buf+0 as i64
+    post = load buf+24 as i64
+    succ = eq want, 0
+    failflag = sub 1, succ
+    ok = eq r, want
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq pre, 111
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq post, 222
+    bad = sub 1, ok
+    fails = add fails, bad
+    t1 = sge sec, lo
+    t2 = sle sec, hi
+    t3 = and t1, t2
+    t4 = eq sec, -777
+    t5 = and succ, t3
+    t6 = and failflag, t4
+    ok = or t5, t6
+    bad = sub 1, ok
+    fails = add fails, bad
+    t1 = sge nsec, 0
+    t2 = slt nsec, 1000000000
+    t3 = and t1, t2
+    t4 = eq nsec, -888
+    t5 = and succ, t3
+    t6 = and failflag, t4
+    ok = or t5, t6
+    bad = sub 1, ok
+    fails = add fails, bad
+    !t6
+    !t5
+    !t4
+    !t3
+    !t2
+    !t1
+    !failflag
+    !succ
+    !post
+    !pre
+    !nsec
+    !sec
+    !r
+    !inner
+    !buf
+    !bad
+    !ok
+    !ep
+    !hi
+    !lo
+    !want
+    !id
+    return fails
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    buf = stack_alloc 32
+    store buf+0, 111 as i64
+    store buf+8, -777 as i64
+    store buf+16, -888 as i64
+    store buf+24, 222 as i64
+    inner = ptr_add buf, 8
+    now1 = call @time(0)
+    store ep+0, 42 as i32
+    r1 = call @clock_gettime(0, inner)
+    e1 = load ep+0 as i32
+    now2 = call @time(0)
+    sec = load buf+8 as i64
+    nsec = load buf+16 as i64
+    pre = load buf+0 as i64
+    post = load buf+24 as i64
+    ok = eq r1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = sge sec, now1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = sle sec, now2
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = sge nsec, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = slt nsec, 1000000000
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq pre, 111
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq post, 222
+    bad = sub 1, ok
+    fails = add fails, bad
+    buf2 = stack_alloc 32
+    store ep+0, 42 as i32
+    r2 = call @clock_gettime(1, buf2)
+    sec1 = load buf2+0 as i64
+    nsec1 = load buf2+8 as i64
+    inner2 = ptr_add buf2, 16
+    store ep+0, 42 as i32
+    r3 = call @clock_gettime(1, inner2)
+    e2 = load ep+0 as i32
+    sec2 = load buf2+16 as i64
+    nsec2 = load buf2+24 as i64
+    ok = eq r2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq r3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = sge sec1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = sge nsec1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = slt nsec1, 1000000000
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = sge nsec2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = slt nsec2, 1000000000
+    bad = sub 1, ok
+    fails = add fails, bad
+    gt = sgt sec2, sec1
+    eqsec = eq sec2, sec1
+    nsecge = sge nsec2, nsec1
+    t1 = and eqsec, nsecge
+    ok = or gt, t1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ds = sub sec2, sec1
+    ok = sle ds, 60
+    bad = sub 1, ok
+    fails = add fails, bad
+    f = call @check_clock(2, 0, 0, 4102444800)
+    fails = add fails, f
+    f = call @check_clock(3, 0, 0, 4102444800)
+    fails = add fails, f
+    f = call @check_clock(4, 0, 0, 4102444800)
+    fails = add fails, f
+    f = call @check_clock(5, 0, 1735689600, 4102444800)
+    fails = add fails, f
+    f = call @check_clock(6, 0, 0, 4102444800)
+    fails = add fails, f
+    f = call @check_clock(7, 0, 0, 4102444800)
+    fails = add fails, f
+    f = call @check_clock(11, 0, 1735689600, 4102444800)
+    fails = add fails, f
+    f = call @check_clock(-2, 0, 0, 4102444800)
+    fails = add fails, f
+    f = call @check_clock(-3, 0, 0, 4102444800)
+    fails = add fails, f
+    f = call @check_clock(-4, 0, 0, 4102444800)
+    fails = add fails, f
+    f = call @check_clock(8, -1, 0, 0)
+    fails = add fails, f
+    f = call @check_clock(9, -1, 0, 0)
+    fails = add fails, f
+    f = call @check_clock(10, -1, 0, 0)
+    fails = add fails, f
+    f = call @check_clock(12, -1, 0, 0)
+    fails = add fails, f
+    f = call @check_clock(-1, -1, 0, 0)
+    fails = add fails, f
+    f = call @check_clock(-5, -1, 0, 0)
+    fails = add fails, f
+    f = call @check_clock(-2147483648, -1, 0, 0)
+    fails = add fails, f
+    f = call @check_clock(2147483647, -1, 0, 0)
+    fails = add fails, f
+    f = call @check_clock(999, -1, 0, 0)
+    fails = add fails, f
+    e3 = load ep+0 as i32
+    f = call @check_clock(16, -1, 0, 0)
+    fails = add fails, f
+    e4 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r4 = call @clock_gettime(999, 0)
+    e5 = load ep+0 as i32
+    ok = eq r4, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5)
+    !q
+    !r4
+    !e5
+    !e4
+    !e3
+    !f
+    !ds
+    !t1
+    !nsecge
+    !eqsec
+    !gt
+    !nsec2
+    !sec2
+    !e2
+    !r3
+    !inner2
+    !nsec1
+    !sec1
+    !r2
+    !buf2
+    !post
+    !pre
+    !nsec
+    !sec
+    !now2
+    !e1
+    !r1
+    !now1
+    !inner
+    !buf
+    !bad
+    !ok
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "clock_gettime" (prelude ^ clock_gettime_src) 0
+    "fails=0 e=42,42,22,19,22\n";
+  expect_run "interp clock_gettime" clock_gettime_src 0
+    "fails=0 e=42,42,22,19,22\n";
+  check "interp clock_gettime loud"
+    (try
+       ignore
+         (run_str
+            "@extern clock_gettime(id: i32, tp: ptr) -> i32\n\
+             @main() -> i32:\nL_E:\n    buf = stack_alloc 16\n\
+             \    r = call @clock_gettime(1, 0)\n\
+             \    !r\n    !buf\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for

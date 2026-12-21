@@ -275,6 +275,15 @@ external ioctl_c :
   int -> int64 -> int64 -> string -> int -> int -> int * int * string
   = "sa_ioctl_bytecode" "sa_ioctl"
 
+(* clock_gettime for the libc-direct interp mirror
+ * (inventory150): Unix has no clock_gettime binding, so
+ * the call runs through pty_stubs.c with the caller's
+ * errno preset installed and glibc/kernel keep their own
+ * clock-id validation and errno.  Returns (rc,
+ * errno_after, tv_sec, tv_nsec). *)
+external clock_gettime_c : int -> int -> int * int * int64 * int64
+  = "sa_clock_gettime"
+
 (* sa_keyring: dlopen libsecret via keyring_stubs.c, mirroring sci
    sa_crypto_keyring.zig.  ASM keeps the probe surface (no dlopen in
    static syscall-only code), so keyring is interp-real / ASM-probe. *)
@@ -25869,6 +25878,73 @@ and call_builtin it name args =
        | Error code ->
            errno_set it code;
            VInt (-1L))
+  | "clock_gettime" ->
+      (* clock_gettime (inventory150): rank 43 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 0, after chroot); emit_c is true libc
+         clock_gettime but the interpreter rejected it as
+         an unknown extern, and strict C99 hid its
+         prototype in the preamble <time.h> (implicit,
+         measured; the io_time/task/thr helper chunks'
+         own declarations only arrive with their names);
+         emit_c now self-declares it beside chroot over
+         the guarded sa_cx_timespec shape.  The call runs
+         through the pty_stubs.c sa_clock_gettime stub
+         (Unix has no binding) with the caller's errno
+         preset installed, so glibc/kernel keep their own
+         clock-id validation and errno.  Semantics
+         measured on the host glibc 2.39 (errno preset
+         42, -fno-builtin): struct timespec is 16 bytes,
+         tv_sec i64 at 0 and tv_nsec i64 at 8; success
+         returns 0, errno untouched, tv_nsec in
+         0..999999, interior pointers included with
+         neighbouring bytes untouched; CLOCK_REALTIME
+         (0) agrees with time(), CLOCK_MONOTONIC (1) is
+         non-decreasing across successive calls, and
+         process/thread CPU (2/3), monotonic raw (4),
+         realtime/monotonic coarse (5/6), boottime (7)
+         and TAI (11) all succeed, as do the dynamic
+         CPU-clock ids -2/-3/-4.  Realtime/boottime alarm
+         (8/9), 10, 12 and other out-of-range ids
+         (including -1, -5, INT_MIN and INT_MAX) fail
+         -1/EINVAL (22), ids 16..20 fail -1/ENODEV (19),
+         and every failure leaves the timespec untouched.
+         The clock id is judged before the timespec
+         pointer is dereferenced: an invalid id with a
+         NULL pointer is -1/EINVAL (measured), while a
+         valid id with a NULL or wild pointer segfaults
+         in glibc (rc 139, measured both); here the stub
+         runs first, a failure returns its errno whatever
+         the pointer, and on success a NULL/non-pointer
+         raises Runtime_error and a wild block traps in
+         mem_store, loud safe side (the tcgetattr shape).
+         The id truncates to i32 like the C declared-ABI
+         cast.  Windows has no clock_gettime in the
+         preamble shape, registered. *)
+      let id =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 0)))
+      in
+      let (rc, e, sec, nsec) =
+        clock_gettime_c id (errno_get it)
+      in
+      if rc <> 0 then begin
+        errno_set it e;
+        VInt (-1L)
+      end
+      else if is_null (need 1) then
+        raise
+          (Runtime_error "clock_gettime: null timespec pointer")
+      else
+        (match decode_ptr it (need 1) with
+         | Some _ ->
+             mem_store it (need 1) I64 (VInt sec);
+             mem_store it (ptr_add (need 1) 8) I64 (VInt nsec);
+             errno_set it e;
+             VInt 0L
+         | None ->
+             raise
+               (Runtime_error
+                  "clock_gettime: bad timespec pointer"))
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,

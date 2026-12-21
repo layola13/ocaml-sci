@@ -670,3 +670,40 @@ CAMLprim value sa_ioctl_bytecode(value *argv, int argn)
   return sa_ioctl(argv[0], argv[1], argv[2], argv[3], argv[4],
                   argv[5]);
 }
+
+/* clock_gettime for the libc-direct interp mirror
+ * (inventory150): OCaml's Unix module has no clock_gettime
+ * binding, so the call runs here with the caller's errno
+ * preset installed and glibc/kernel keep their own clock-id
+ * validation and errno (measured glibc 2.39: ids 0..7 and
+ * 11 succeed, the dynamic CPU-clock ids -2/-3/-4 succeed,
+ * 8/9/10/12 and other out-of-range ids fail EINVAL, and
+ * ids 16..20 fail ENODEV; success leaves errno untouched
+ * and a failure leaves the timespec untouched).  The host
+ * buffer is judged first: an invalid id with a NULL SA
+ * timespec returns -1/EINVAL exactly as glibc (measured),
+ * while a valid id with NULL/wild segfaults in glibc and
+ * is judged loudly in OCaml only on success here.  Returns
+ * (rc, errno_after, tv_sec, tv_nsec), the last two the
+ * 16-byte Linux/glibc x86-64 struct timespec fields
+ * (tv_sec at 0, tv_nsec at 8, measured). */
+CAMLprim value sa_clock_gettime(value id, value preset)
+{
+  CAMLparam2(id, preset);
+  CAMLlocal3(res, sec, nsec);
+  struct timespec ts;
+  int rc, e;
+  ts.tv_sec = -777;
+  ts.tv_nsec = -888;
+  errno = Int_val(preset);
+  rc = clock_gettime((clockid_t)Int_val(id), &ts);
+  e = errno;
+  sec = caml_copy_int64((int64_t)ts.tv_sec);
+  nsec = caml_copy_int64((int64_t)ts.tv_nsec);
+  res = caml_alloc_tuple(4);
+  Store_field(res, 0, Val_int(rc));
+  Store_field(res, 1, Val_int(e));
+  Store_field(res, 2, sec);
+  Store_field(res, 3, nsec);
+  CAMLreturn(res);
+}

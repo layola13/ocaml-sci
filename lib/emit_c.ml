@@ -3019,7 +3019,8 @@ let emit_c (m : module_) : string =
          || s.fname = "gethostname" || s.fname = "recv"
          || s.fname = "fcntl" || s.fname = "ioctl"
          || s.fname = "mkfifo" || s.fname = "_getpid"
-         || s.fname = "chown" || s.fname = "chroot")
+         || s.fname = "chown" || s.fname = "chroot"
+         || s.fname = "clock_gettime")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3242,6 +3243,30 @@ let emit_c (m : module_) : string =
          it is compatible.  Windows has no chroot,
          registered. *)
       emit "extern int chroot(const char *);";
+    if List.exists (fun s -> s.fname = "clock_gettime") externs
+    then begin
+      (* clock_gettime (inventory150): POSIX name whose
+         prototype strict C99 hides in the preamble
+         <time.h> (CLOCK_MONOTONIC and the declaration
+         both absent, measured under
+         -Werror=implicit-function-declaration); without
+         this a clock_gettime-only program's call is
+         implicit.  When CLOCK_MONOTONIC is defined the
+         header already declared it over struct timespec
+         and no second declaration is emitted; otherwise
+         self-declare over the guarded ABI-identical
+         sa_cx_timespec shape the io_time/task/thr helper
+         chunks use, so a chunk declaration beside it is
+         identical.  Windows has no clock_gettime in
+         this shape, registered. *)
+      emit "#if !defined(CLOCK_MONOTONIC)";
+      emit "#ifndef SA_CX_TIMESPEC_DEFINED";
+      emit "#define SA_CX_TIMESPEC_DEFINED 1";
+      emit "struct sa_cx_timespec { long tv_sec; long tv_nsec; };";
+      emit "#endif";
+      emit "extern int clock_gettime(int, struct sa_cx_timespec *);";
+      emit "#endif"
+    end;
     if List.exists (fun s -> s.fname = "execvpe") externs
     then
       (* execvpe (inventory136): POSIX/GNU name with no
