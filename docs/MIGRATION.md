@@ -6866,6 +6866,77 @@ sci 引擎持久化（open 仍不落盘）未做。
 SELECT * 单独形/VALUES ORDER BY 收口，
 或 pg/mysql 真服务器差分。
 
+## db 单元 160：SELECT 星号单独形/VALUES ORDER BY 收口
+
+子查询内层扫描新增裸星号标记（interp 与
+ASM 同步，ASM 以 alone=2 编码）：标量/
+IN/NOT IN 内层 SELECT * 单独形（无
+DISTINCT/ALL/ORDER BY 等既有捕获触发）
+现整段内层文本捕获物化、按既有 plain
+SELECT 全形求值，相关限定引用沿单元
+158 参数代入；单列表成功（标量取首行、
+空集 NULL，IN 三值语义含内层 NULL），
+多列表回 1，坏表/坏列回 1，均与
+SQLite 3.45.1 实测一致。EXISTS
+(SELECT * ...) 沿既有 plain 路径不捕获，
+其界不变；DISTINCT/ALL 星号、星号
++ORDER BY/LIMIT 沿单元 159 捕获形不变。
+到达位置沿既有子查询可达面（SELECT
+项、WHERE、CASE、HAVING、JOIN ON、
+ORDER BY、聚合参数、UPDATE SET/
+WHERE、DELETE WHERE、RETURNING、
+UPSERT SET/WHERE、INSERT..SELECT
+源、INSERT VALUES 项、复合分支、视图/
+CTAS/触发器体、CTE 体、嵌套内层）；
+? 书写序与 prepare/bind/step/reset/
+clear/finalize 全通；事务/保存点/FK/
+只读 query_only 回 8/attach-aux/
+EXPLAIN/重开沿既有。物化界沿既有：
+行 ≤32、列 ≤8、标量/IN 须 1 列、捕获
+结果名 ≤15 字节，超界回 1 不造行
+（JOIN 物化超 32 行回 1 已测）；捕获
+内层整体物化，prepare/explain 期提前
+报求值错误沿单元 153。VALUES ORDER
+BY/LIMIT 单独形收口：python3 sqlite3
+3.45.1 实测为语法错误，标量/IN/
+EXISTS 内层、独立语句、派生表、CTE
+体、视图/CTAS 各位置双侧均回 1，与
+SQLite 一致，不再列偏离；VALUES 复合
+右 SELECT 分支后的 ORDER BY/LIMIT/
+OFFSET 尾合法（标量/IN/EXISTS 内层、
+独立、派生、CTE、视图、INSERT 复合
+源 RETURNING 均已测），派生/CTE
+VALUES 外层 ORDER BY/LIMIT 合法。
+诚实界（回 1，SQLite 允许或沿既有）：
+限定星号 t.*（主引擎与内层）、星号与
+其它项混排（*,x / x,* / *,*）、内层
+表别名/自连接、无限定外层列引用、
+无 FROM 的 SELECT、INSERT..SELECT
+源 ORDER BY/LIMIT、复合 ORDER BY
+序数键（单元 150 界，右分支名键可达）、
+CHECK/GENERATED/DEFAULT 子查询
+禁令沿既有。既有语料期望无翻转
+（既有 (select * from u) 均为多列回 1
+或 EXISTS plain 形，语义不变）。新增
+starval160 双侧同语料 402 项检查
+（标量/IN/NOT IN/EXISTS 星号单独形、
+DISTINCT/ALL/ORDER 星号回归、限定/
+混排星号与表别名界、到达位置、DML/
+RETURNING/UPSERT、视图/CTAS/触发
+器、行界与坏形、VALUES ORDER BY/
+LIMIT 单独形各位置回 1 与复合尾合法
+形、? 与 prepare 周期、事务/保存点/
+FK/只读/attach/EXPLAIN、重开）与
+跨后端相位 write/read/read2 分别
+26/24/16 项检查（main+aux 文件库、
+双向读写，magics SCDB110U、载荷
+94256 不变）。剩余偏离：上述诚实界；
+pg/mysql 真服务器差分未做；sci 引擎
+持久化（open 仍不落盘）未做。全量
+test_sci 读数见提交说明。下一步：
+限定星号/星号混排收口，或内层表别名/
+自连接，或 pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

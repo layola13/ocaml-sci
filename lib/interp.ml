@@ -4088,9 +4088,16 @@ let rec sq_parse (sql : string) : sqlite_parsed =
      1), which only the IN / EXISTS inner captures
      on, the scalar plain item already carrying it
      (correlated qualified references substitute as
-     unit 158).  scan_compound callers (VALUES
-     inners, derived tables, CTE bodies) ignore the
-     flag, so their shapes are unchanged *)
+     unit 158).  Unit 160: a bare star item is its
+     own flag -- the scalar / IN inner captures on
+     it (one column succeeds, several error, as
+     SQLite measured), while EXISTS (SELECT * ...)
+     keeps the plain path and its bounds.
+     scan_compound callers (VALUES inners, derived
+     tables, CTE bodies) ignore the flags, so their
+     shapes are unchanged; a VALUES inner ORDER BY /
+     LIMIT alone is a SQLite syntax error and stays
+     error 1 in every position *)
   and scan_inner kw =
     let start = !pos in
     let i = ref start in
@@ -4099,6 +4106,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
     let capture = ref false in
     let alone = ref false in
     let expr_item = ref false in
+    let star_item = ref false in
     let from_clause = ref false in
     let seen_from = ref false in
     let item_start = ref true in
@@ -4215,6 +4223,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           if c <> ' ' && c <> '\t' && c <> '\n'
              && c <> '\r'
           then begin
+            if !item_start && c = '*'
+            then star_item := true;
             if !item_start && c <> '*'
                && not
                     (c = '1'
@@ -4245,22 +4255,26 @@ let rec sq_parse (sql : string) : sqlite_parsed =
     done;
     (kw ^ String.sub sql start (!endpos - start),
      !endpos, !nparams, !found, !capture, !alone,
-     !expr_item)
+     !expr_item, !star_item)
   and scan_compound kw =
-    let (text, endpos, nparams, found, capture, _, _) =
+    let (text, endpos, nparams, found, capture, _, _,
+         _) =
       scan_inner kw in
     if found || capture
     then Some (text, endpos, nparams)
     else None
   (* unit 156: an IN / EXISTS inner also captures on
      a qualified item; unit 159: on any alone shape,
-     and the scalar inner uses this scan too *)
-  and scan_sub scalar kw =
+     and the scalar inner uses this scan too; unit
+     160: kind 0 scalar / 1 IN / 2 EXISTS, a bare
+     star captures for scalar / IN only *)
+  and scan_sub kind kw =
     let (text, endpos, nparams, found, capture,
-         alone, expr_item) =
+         alone, expr_item, star_item) =
       scan_inner kw in
     if found || capture || alone
-       || (expr_item && not scalar)
+       || (expr_item && kind <> 0)
+       || (star_item && kind <> 2)
     then Some (text, endpos, nparams)
     else None
   (* unit 155: a subquery inner FROM source: a plain
@@ -4284,7 +4298,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         else err ()
       in
       let offset = !params in
-      let (text, endpos, nparams, _, _, _, _) =
+      let (text, endpos, nparams, _, _, _, _, _) =
         scan_inner kw in
       pos := endpos;
       params := !params + nparams;
@@ -4358,7 +4372,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
      | None -> Sq_expr_exists (neg, sub)
      | Some lhs -> Sq_expr_in_sub (lhs, neg, sub))
   and scalar_sub depth =
-    match scan_sub true "SELECT" with
+    match scan_sub 0 "SELECT" with
     | Some c -> compound_scalar depth c
     | None -> scalar_sub_plain depth
   and scalar_sub_plain depth =
@@ -4421,7 +4435,10 @@ let rec sq_parse (sql : string) : sqlite_parsed =
      scalar count bound and node exclusion.  [lhs] is
      None for EXISTS, Some lhs for IN *)
   and sub_expr depth neg lhs =
-    match scan_sub false "SELECT" with
+    match
+      scan_sub (match lhs with Some _ -> 1 | None -> 2)
+        "SELECT"
+    with
     | Some c -> compound_sub depth neg lhs c
     | None -> sub_expr_plain depth neg lhs
   and sub_expr_plain depth neg lhs =
