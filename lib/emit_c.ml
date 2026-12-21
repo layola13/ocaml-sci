@@ -3016,7 +3016,7 @@ let emit_c (m : module_) : string =
          || s.fname = "utimes" || s.fname = "shutdown"
          || s.fname = "execvpe" || s.fname = "fsync"
          || s.fname = "getuid" || s.fname = "gethostbyname"
-         || s.fname = "gethostname")
+         || s.fname = "gethostname" || s.fname = "recv")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3165,6 +3165,16 @@ let emit_c (m : module_) : string =
          it is compatible.  Windows has shutdown in
          winsock only, registered. *)
       emit "extern int shutdown(int, int);";
+    if List.exists (fun s -> s.fname = "recv") externs then
+      (* recv (inventory141): POSIX name with no ISO C
+         declaration; without this a recv-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         net helper chunk's <sys/socket.h> declaration
+         (ssize_t, long on Linux) beside it is
+         compatible.  Windows has recv in winsock
+         only, registered. *)
+      emit "extern long recv(int, void *, size_t, int);";
     if List.exists (fun s -> s.fname = "execvpe") externs
     then
       (* execvpe (inventory136): POSIX/GNU name with no

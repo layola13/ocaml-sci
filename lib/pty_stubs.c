@@ -472,3 +472,58 @@ CAMLprim value sa_gethostbyname(value name, value preset)
   Store_field(res, 6, s_addrs);
   CAMLreturn(res);
 }
+
+/* recv for the libc-direct interp mirror (inventory141):
+ * Unix.recv accepts only MSG_OOB/MSG_PEEK/MSG_DONTROUTE, so
+ * MSG_DONTWAIT/MSG_WAITALL/MSG_TRUNC and the exact flag
+ * validation order (measured glibc 2.39: unknown flag bits
+ * and MSG_MORE/MSG_NOSIGNAL/MSG_CONFIRM are ignored,
+ * MSG_OOB fails EINVAL on stream and EOPNOTSUPP on dgram,
+ * the fd is judged before the flags) cannot be mirrored
+ * through it.  The call itself runs here into a host
+ * buffer of the length the interpreter capped at the
+ * destination block remainder (the read shape), with the
+ * caller's errno preset installed; a NULL SA buffer is
+ * passed through as NULL so the kernel's own EFAULT (data
+ * pending) / EAGAIN (empty, MSG_DONTWAIT) / 0 (len 0)
+ * shapes surface exactly, data preserved on EFAULT
+ * (measured).  Returns (n, errno_after, data): n is the
+ * raw recv return (a dgram MSG_TRUNC length past the
+ * buffer included), data the min(n, len) bytes copied.
+ * A wild SA buffer never reaches here (the interpreter
+ * traps loudly, the read shape). */
+CAMLprim value sa_recv(value fd, value len, value flags,
+                       value nullbuf, value preset)
+{
+  CAMLparam5(fd, len, flags, nullbuf, preset);
+  CAMLlocal2(res, data);
+  size_t want = (size_t)Int64_val(len);
+  char *buf = NULL;
+  ssize_t r;
+  int e;
+  size_t copied = 0;
+  if (!Int_val(nullbuf)) {
+    buf = malloc(want > 0 ? want : 1);
+    if (buf == NULL) {
+      res = caml_alloc_tuple(3);
+      Store_field(res, 0, caml_copy_int64(-1));
+      Store_field(res, 1, Val_int(ENOMEM));
+      Store_field(res, 2, caml_copy_string(""));
+      CAMLreturn(res);
+    }
+  }
+  errno = Int_val(preset);
+  r = recv(Int_val(fd), buf, want, Int_val(flags));
+  e = errno;
+  if (r > 0 && buf != NULL)
+    copied = (size_t)r < want ? (size_t)r : want;
+  data = caml_alloc_string(copied);
+  if (copied > 0)
+    memcpy((char *)String_val(data), buf, copied);
+  free(buf);
+  res = caml_alloc_tuple(3);
+  Store_field(res, 0, caml_copy_int64((int64_t)r));
+  Store_field(res, 1, Val_int(e));
+  Store_field(res, 2, data);
+  CAMLreturn(res);
+}

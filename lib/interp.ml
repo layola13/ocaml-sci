@@ -229,6 +229,20 @@ external gethostbyname_c :
   string -> int -> int * int * string * string * int * int * string
   = "sa_gethostbyname"
 
+(* recv for the libc-direct mirror (inventory141): Unix.recv
+   accepts only MSG_OOB/MSG_PEEK/MSG_DONTROUTE, so
+   MSG_DONTWAIT/MSG_WAITALL/MSG_TRUNC and the exact flag
+   validation order go through pty_stubs.c with the caller's
+   errno preset installed.  Arguments are the i32 fd, the
+   length already capped at the destination block remainder
+   (the read shape; uncapped only for a NULL buffer, passed
+   through as NULL), the i32 flags, a NULL-buffer flag and
+   the preset.  Returns (n, errno_after, data): n the raw
+   recv return, data the min(n, len) bytes copied. *)
+external recv_c :
+  int -> int64 -> int -> int -> int -> int64 * int * string
+  = "sa_recv"
+
 (* sa_keyring: dlopen libsecret via keyring_stubs.c, mirroring sci
    sa_crypto_keyring.zig.  ASM keeps the probe surface (no dlopen in
    static syscall-only code), so keyring is interp-real / ASM-probe. *)
@@ -25161,6 +25175,107 @@ and call_builtin it name args =
                errno_set it 36;
                VInt (-1L)
              end)
+  | "recv" ->
+      (* recv (inventory141): rank 34 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 2, after gethostname); emit_c is
+         true libc recv but the interpreter rejected
+         it as an unknown extern, and no preamble
+         header declared it for a recv-only program
+         (the net helper chunk's <sys/socket.h> only
+         arrives with an sa_net_* name; implicit,
+         measured); emit_c now self-declares it beside
+         shutdown.  This is the libc direct name, not
+         the core sa_std_net_* recv surface: the muse
+         63269 cap-sentinel ruling on the core
+         recv/read sites is untouched.  Semantics
+         measured on the host glibc 2.39 (errno preset
+         42, -fno-builtin): stream data crosses with
+         errno untouched, MSG_PEEK leaves it queued,
+         MSG_WAITALL fills or returns short at EOF,
+         MSG_DONTWAIT on an empty socket fails
+         -1/EAGAIN 11, EOF returns 0 with errno
+         untouched; len 0 returns 0 without consuming
+         on stream (even a NULL buffer) but consumes
+         the pending datagram on dgram, and still
+         validates (bad fd EBADF 9, /dev/null and pipe
+         ENOTSOCK 88, MSG_OOB EINVAL 22); a NULL buffer
+         with len > 0 fails -1/EFAULT 14 with the data
+         preserved when data is pending and
+         -1/EAGAIN when empty under MSG_DONTWAIT; a
+         negative len is a huge size_t bound and
+         succeeds on the pending data; unknown flag
+         bits and MSG_MORE/MSG_NOSIGNAL/MSG_CONFIRM
+         are ignored, MSG_OOB fails -1/EINVAL 22 on
+         stream (before ENOTCONN) and -1/EOPNOTSUPP 95
+         on dgram, the fd judged before the flags;
+         dgram truncation discards the rest, MSG_TRUNC
+         returns the full datagram length past the
+         buffer, stream MSG_TRUNC is a plain short
+         read; an unconnected inet stream fails
+         -1/ENOTCONN 107, a listening socket
+         -1/EINVAL 22.  Unix.recv accepts only
+         MSG_OOB/MSG_PEEK/MSG_DONTROUTE, so the call
+         runs through the pty_stubs.c sa_recv stub
+         with the modelled errno preset installed and
+         the kernel keeps its own validation order and
+         errno.  The transfer caps at the destination
+         block remainder, never writing past it (the
+         read shape): where C would overrun the
+         allocation (UB) this returns a legal short
+         read, exact whenever len fits -- a dgram
+         MSG_TRUNC length still reports the full
+         datagram, and a capped MSG_WAITALL returns
+         at the cap where C waits for len, registered.
+         A NULL buffer passes through as NULL so the
+         kernel EFAULT/EAGAIN shapes surface exactly;
+         a wild or past-end buffer with any len fails
+         loudly (the read safe side).  Windows has
+         recv in winsock only, registered. *)
+      let i32 v = Int32.to_int (Int64.to_int32 (to_int64 v)) in
+      let fd = i32 (need 0) in
+      let len = to_int64 (need 2) in
+      let flags = i32 (need 3) in
+      if is_null (need 1) then begin
+        let (n, e, _) = recv_c fd len flags 1 (errno_get it) in
+        errno_set it e;
+        VInt n
+      end
+      else
+        (match decode_ptr it (need 1) with
+         | Some (b, off) when b <> 0 ->
+             let bytes = block_bytes it (b, off) in
+             if Int64.compare off 0L < 0
+                || Int64.compare off
+                     (Int64.of_int (Bytes.length bytes))
+                   > 0
+             then
+               raise
+                 (Runtime_error
+                    "recv: buffer pointer out of bounds");
+             let start = Int64.to_int off in
+             let remaining = Bytes.length bytes - start in
+             let want =
+               if len < 0L
+                  || Int64.compare len
+                       (Int64.of_int remaining) > 0
+               then remaining
+               else Int64.to_int len
+             in
+             let (n, e, data) =
+               recv_c fd (Int64.of_int want) flags 0
+                 (errno_get it)
+             in
+             errno_set it e;
+             let copied = String.length data in
+             if copied > 0 then begin
+               clear_overlay_range it b off copied;
+               Bytes.blit_string data 0 bytes start copied
+             end;
+             VInt n
+         | _ ->
+             raise
+               (Runtime_error "recv: expected buffer pointer"))
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,

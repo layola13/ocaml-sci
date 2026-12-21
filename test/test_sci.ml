@@ -38899,6 +38899,369 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* recv (inventory141): rank 34 in the muse 74375
+     order (ococ freq 2, after gethostname); emit_c
+     was true libc recv but the interpreter rejected
+     it as an unknown extern, and the C end compiled
+     implicit without an sa_net_* name (measured
+     with -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares recv
+     beside shutdown).  This is the libc direct
+     name, not the core sa_std_net_* recv surface;
+     the muse 63269 cap-sentinel ruling on the core
+     sites is untouched.  Measured glibc 2.39 shapes
+     (errno preset 42): MSG_PEEK leaves data queued,
+     MSG_WAITALL fills or returns short at EOF,
+     MSG_DONTWAIT empty fails EAGAIN 11, EOF returns
+     0 errno untouched; len 0 returns 0 without
+     consuming on stream (NULL buffer included) but
+     consumes the pending datagram; a NULL buffer
+     with len > 0 fails EFAULT 14 with data
+     preserved, EAGAIN when empty under
+     MSG_DONTWAIT; a negative len is a huge size_t
+     bound and succeeds; MSG_OOB fails EINVAL 22 on
+     stream before ENOTCONN; dgram truncation
+     discards the rest, MSG_TRUNC returns the full
+     datagram length; /dev/null ENOTSOCK 88, bad fd
+     EBADF 9, unconnected inet ENOTCONN 107.
+     Unix.recv takes only OOB/PEEK/DONTROUTE, so
+     the interp call runs through the pty_stubs.c
+     sa_recv stub.  A wild buffer traps loudly (the
+     loud check below).  errno preset before each
+     call. *)
+  let recv_src = {|@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+@extern socket(domain: i32, type: i32, protocol: i32) -> i32
+@extern shutdown(fd: i32, how: i32) -> i32
+@extern recv(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern close(fd: i32) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const HELLO = utf8:"hello"
+@const ABC = utf8:"abc"
+@const XY = utf8:"xy"
+@const HI = utf8:"hi"
+@const ZZ = utf8:"zz"
+@const QQ = utf8:"qq"
+@const TEN = utf8:"0123456789"
+@const DN = utf8:"/dev/null"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n\0"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    sv = alloc 8
+    buf = alloc 64
+    r = call @socketpair(1, 1, 0, sv)
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    n = call @write(b, &HELLO, 5)
+    store ep+0, 42 as i32
+    n = call @recv(a, buf, 64, 2)
+    e1 = load ep+0 as i32
+    ok = eq n, 5
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+0 as u8
+    ok = eq bv, 104
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+4 as u8
+    ok = eq bv, 111
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @recv(a, buf, 2, 0)
+    e2 = load ep+0 as i32
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+0 as u8
+    ok = eq bv, 104
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+1 as u8
+    ok = eq bv, 101
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @recv(a, buf, 64, 64)
+    e3 = load ep+0 as i32
+    ok = eq n, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+0 as u8
+    ok = eq bv, 108
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+2 as u8
+    ok = eq bv, 111
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @recv(a, buf, 64, 64)
+    e4 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = call @write(b, &ABC, 3)
+    store ep+0, 42 as i32
+    n = call @recv(a, buf, 3, 256)
+    e5 = load ep+0 as i32
+    ok = eq n, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+2 as u8
+    ok = eq bv, 99
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = call @write(b, &XY, 2)
+    r = call @shutdown(b, 1)
+    store ep+0, 42 as i32
+    n = call @recv(a, buf, 5, 256)
+    e6 = load ep+0 as i32
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+0 as u8
+    ok = eq bv, 120
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @recv(a, buf, 64, 0)
+    e7 = load ep+0 as i32
+    ok = eq n, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(a)
+    !c
+    c = call @close(b)
+    !c
+    r = call @socketpair(1, 1, 0, sv)
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    n = call @write(b, &HI, 2)
+    store ep+0, 42 as i32
+    n = call @recv(a, buf, 0, 0)
+    e8 = load ep+0 as i32
+    ok = eq n, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @recv(a, 0, 0, 0)
+    e9 = load ep+0 as i32
+    ok = eq n, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @recv(a, 0, 8, 0)
+    e10 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @recv(a, buf, 64, 0)
+    e11 = load ep+0 as i32
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+0 as u8
+    ok = eq bv, 104
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+1 as u8
+    ok = eq bv, 105
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @recv(a, 0, 8, 64)
+    e12 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = call @write(b, &ZZ, 2)
+    store ep+0, 42 as i32
+    n = call @recv(a, buf, -1, 0)
+    e13 = load ep+0 as i32
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+0 as u8
+    ok = eq bv, 122
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = call @write(b, &QQ, 2)
+    store ep+0, 42 as i32
+    n = call @recv(a, buf, 64, 1)
+    e14 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @recv(a, buf, 64, 0)
+    e15 = load ep+0 as i32
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+0 as u8
+    ok = eq bv, 113
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(a)
+    !c
+    c = call @close(b)
+    !c
+    r = call @socketpair(1, 2, 0, sv)
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    n = call @write(b, &TEN, 10)
+    store ep+0, 42 as i32
+    n = call @recv(a, buf, 4, 0)
+    e16 = load ep+0 as i32
+    ok = eq n, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+3 as u8
+    ok = eq bv, 51
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @recv(a, buf, 64, 64)
+    e17 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = call @write(b, &TEN, 10)
+    store ep+0, 42 as i32
+    n = call @recv(a, buf, 4, 32)
+    e18 = load ep+0 as i32
+    ok = eq n, 10
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+3 as u8
+    ok = eq bv, 51
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = call @write(b, &TEN, 10)
+    store ep+0, 42 as i32
+    n = call @recv(a, buf, 4, 2)
+    e19 = load ep+0 as i32
+    ok = eq n, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @recv(a, buf, 64, 0)
+    e20 = load ep+0 as i32
+    ok = eq n, 10
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+9 as u8
+    ok = eq bv, 57
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = call @write(b, &ABC, 3)
+    store ep+0, 42 as i32
+    n = call @recv(a, buf, 0, 0)
+    e21 = load ep+0 as i32
+    ok = eq n, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @recv(a, buf, 64, 64)
+    e22 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(a)
+    !c
+    c = call @close(b)
+    !c
+    fd = call @open(&DN, 2)
+    store ep+0, 42 as i32
+    n = call @recv(fd, buf, 64, 0)
+    e23 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    store ep+0, 42 as i32
+    n = call @recv(9999, buf, 64, 0)
+    e24 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    s = call @socket(2, 1, 0)
+    store ep+0, 42 as i32
+    n = call @recv(s, buf, 64, 64)
+    e25 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @recv(s, buf, 64, 65)
+    e26 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(s)
+    !c
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26)
+    !q
+    !e26
+    !e25
+    !e24
+    !e23
+    !e22
+    !e21
+    !e20
+    !e19
+    !e18
+    !e17
+    !e16
+    !e15
+    !e14
+    !e13
+    !e12
+    !e11
+    !e10
+    !e9
+    !e8
+    !e7
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !s
+    !fd
+    !bv
+    !n
+    !b
+    !a
+    !r
+    !bad
+    !ok
+    !buf
+    !sv
+    !ep
+    return 0
+|} in
+  run_case "recv" (prelude ^ recv_src) 0
+    "fails=0 e=42,42,42,11,42,42,42,42,42,14,42,11,42,22,42,42,11,42,42,42,42,11,88,9,107,22\n";
+  expect_run "interp recv" recv_src 0
+    "fails=0 e=42,42,42,11,42,42,42,42,42,14,42,11,42,22,42,42,11,42,42,42,42,11,88,9,107,22\n";
+  check "interp recv loud"
+    (try
+       ignore
+         (run_str
+            "@extern recv(fd: i32, buf: ptr, len: u64, flags: i32) -> i64\n\
+             @main() -> i32:\nL_E:\n    r = call @recv(0, 12345, 8, 0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
