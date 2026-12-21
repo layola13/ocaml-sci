@@ -41068,14 +41068,18 @@ L_E:
      untouched; freeifaddrs(NULL) is a repeatable
      no-op, errno untouched; double-free aborts, a
      wild pointer segfaults, a zeroed heap buffer is
-     walked as an empty list and freed.  No ifaddrs
-     source exists in the interpreter yet (getifaddrs
-     rank 49, still an unknown extern), so NULL is
-     the only pointer a legal program can pass today
-     and is mirrored exactly; any non-null pointer
-     follows the loud trap until the getifaddrs
-     segment wires the list registry.  The C end is
-     true libc freeifaddrs. *)
+     walked as an empty list and freed.  At
+     inventory153 no ifaddrs source existed in the
+     interpreter yet (getifaddrs rank 49, then an
+     unknown extern), so NULL was the only pointer a
+     legal program could pass and was mirrored
+     exactly; inventory156 wired the list registry,
+     so a live getifaddrs head now frees for real
+     (the getifaddrs pin below) while any
+     non-registered pointer -- the stack buffer in
+     the loud check below included -- still follows
+     the loud trap.  The C end is true libc
+     freeifaddrs. *)
   let freeifaddrs_src = {|@extern freeifaddrs(ifa: ptr) -> void
 @extern __errno_location() -> ptr
 @extern printf(&fmt: ptr, ...) -> i32
@@ -41446,6 +41450,195 @@ L_E:
              @main() -> i32:\nL_E:\n    \
              r = call @gethostbyaddr(0, 4, 2)\n\
              \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
+  (* getifaddrs (inventory156): rank 49 in the muse
+     74375 order (ococ freq 0, after gethostbyaddr);
+     emit_c is true libc getifaddrs but the
+     interpreter rejected it as an unknown extern
+     and the C end compiled implicit for a
+     getifaddrs-only program (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; a freeifaddrs declaration beside
+     it masks the gap through <ifaddrs.h>; emit_c
+     now self-declares it beside gethostbyaddr).
+     Measured glibc 2.39 shapes (errno preset 42):
+     success returns 0, errno untouched, head stored
+     through ifap; struct ifaddrs is 56 bytes
+     (ifa_next 0, ifa_name 8, ifa_flags 16, ifa_addr
+     24, ifa_netmask 32, ifa_broadaddr 40, ifa_data
+     48); this host's chain runs AF_PACKET entries
+     (ifa_data the 96-byte rtnl_link_stats, netmask
+     NULL) then AF_INET and AF_INET6 entries; a NULL
+     ifap segfaults and traps loudly here (the loud
+     check below); two live lists are distinct.  The
+     pin walks the chain recursively (count > 2, not
+     a fixed host count), checks the head's name,
+     flags, address family and second node, frees
+     the list (errno untouched), repeats the whole
+     cycle, and frees NULL.  The registry wired here
+     is the inventory153 interface boundary: a
+     second free and an interior-node free abort in
+     glibc (measured) and trap loudly here (the two
+     loud checks below). *)
+  let getifaddrs_src = {|@extern getifaddrs(ifap: ptr) -> i32
+@extern freeifaddrs(ifa: ptr) -> void
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d\n\0"
+@count(ifa: ptr) -> i64:
+L_C:
+    isnull = eq ifa, 0
+    br isnull -> L_C0, L_C1
+L_C0:
+    !isnull
+    return 0
+L_C1:
+    !isnull
+    nxt = load ifa+0 as ptr
+    rest = call @count(nxt)
+    total = add rest, 1
+    !nxt
+    !rest
+    return total
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    slot = alloc 8
+    store slot+0, 0 as ptr
+    store ep+0, 42 as i32
+    r1 = call @getifaddrs(slot)
+    e1 = load ep+0 as i32
+    ok = eq r1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    head1 = load slot+0 as ptr
+    ok = ne head1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cnt1 = call @count(head1)
+    ok = gt cnt1, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    namep = load head1+8 as ptr
+    nb = load namep+0 as u8
+    ok = ne nb, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    flags = load head1+16 as i32
+    ok = ne flags, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    addrp = load head1+24 as ptr
+    ok = ne addrp, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    fam = load addrp+0 as u16
+    ok = ne fam, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    second = load head1+0 as ptr
+    ok = ne second, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    snamep = load second+8 as ptr
+    snb = load snamep+0 as u8
+    ok = ne snb, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    call @freeifaddrs(head1)
+    e2 = load ep+0 as i32
+    store slot+0, 0 as ptr
+    store ep+0, 42 as i32
+    r2 = call @getifaddrs(slot)
+    e3 = load ep+0 as i32
+    ok = eq r2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    head2 = load slot+0 as ptr
+    ok = ne head2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cnt2 = call @count(head2)
+    ok = gt cnt2, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    call @freeifaddrs(head2)
+    call @freeifaddrs(0)
+    e4 = load ep+0 as i32
+    q = call @printf(&F, fails, e1, e2, e3, e4)
+    !q
+    !e4
+    !cnt2
+    !head2
+    !r2
+    !e3
+    !snb
+    !snamep
+    !second
+    !fam
+    !addrp
+    !flags
+    !nb
+    !namep
+    !cnt1
+    !head1
+    !e1
+    !r1
+    !slot
+    !fails
+    !ep
+    !bad
+    !ok
+    return 0
+|} in
+  run_case "getifaddrs" (prelude ^ getifaddrs_src) 0
+    "fails=0 e=42,42,42,42\n";
+  expect_run "interp getifaddrs" getifaddrs_src 0
+    "fails=0 e=42,42,42,42\n";
+  check "interp getifaddrs loud"
+    (try
+       ignore
+         (run_str
+            "@extern getifaddrs(ifap: ptr) -> i32\n\
+             @main() -> i32:\nL_E:\n    \
+             r = call @getifaddrs(0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
+  check "interp freeifaddrs double-free loud"
+    (try
+       ignore
+         (run_str
+            "@extern getifaddrs(ifap: ptr) -> i32\n\
+             @extern freeifaddrs(ifa: ptr) -> void\n\
+             @main() -> i32:\nL_E:\n    \
+             slot = alloc 8\n\
+             \    r = call @getifaddrs(slot)\n\
+             \    head = load slot+0 as ptr\n\
+             \    call @freeifaddrs(head)\n\
+             \    call @freeifaddrs(head)\n\
+             \    !head\n    !r\n    !slot\n\
+             \    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
+  check "interp freeifaddrs interior loud"
+    (try
+       ignore
+         (run_str
+            "@extern getifaddrs(ifap: ptr) -> i32\n\
+             @extern freeifaddrs(ifa: ptr) -> void\n\
+             @main() -> i32:\nL_E:\n    \
+             slot = alloc 8\n\
+             \    r = call @getifaddrs(slot)\n\
+             \    head = load slot+0 as ptr\n\
+             \    second = load head+0 as ptr\n\
+             \    call @freeifaddrs(second)\n\
+             \    !second\n    !head\n    !r\n\
+             \    !slot\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
   (* _getpid (inventory146): rank 39 in the muse 74375
