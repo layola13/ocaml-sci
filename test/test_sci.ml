@@ -37233,6 +37233,234 @@ L_E:
     "fails=0 e=42,42,42,42,11,97,97,95,95,94,22,93,93,22,94,97\n";
   expect_run "interp socketpair" socketpair_src 0
     "fails=0 e=42,42,42,42,11,97,97,95,95,94,22,93,93,22,94,97\n";
+  (* utimes (inventory134): rank 27 in the muse 74375
+     order (ococ call frequency 6, after socketpair);
+     emit_c was true libc utimes but the interpreter
+     rejected it as an unknown extern, and the C end
+     compiled implicit without an sa_fs_* name
+     (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares utimes
+     beside symlink, and the fs helper chunk's
+     identical declaration beside it is compatible).
+     The raw 32-byte struct timeval[2] image goes
+     through the pty_stubs.c stub (Unix.utimes float
+     seconds cannot carry tv_usec exactly and has no
+     EINVAL shape).  Measured on host glibc 2.39
+     (errno preset 42, -fno-builtin): success 0,
+     errno untouched, stat reads atime/mtime back to
+     the microsecond; NULL times sets both to now; a
+     symlink is followed; missing/dangling/empty
+     -1/ENOENT (2), through-file -1/ENOTDIR (20),
+     tv_usec outside 0..999999 -1/EINVAL (22) with
+     the file unchanged, and the path is judged
+     before tv_usec (missing + bad tv_usec is
+     ENOENT); NULL path -1/EFAULT (14) in glibc, but
+     the file_cstr loud trap here (the link/stat
+     shape).  The pin's tv_sec values are small
+     because the interp stat arm carries times as
+     float seconds (the inventory113 shape), whose
+     nsec readback is inexact at 1e9-scale seconds;
+     the C end reads exact at any scale, measured
+     in the probe. *)
+  let utimes_src = {|@extern utimes(path: ptr, times: ptr) -> i32
+@extern stat(path: ptr, buf: ptr) -> i32
+@extern symlink(target: ptr, linkpath: ptr) -> i32
+@extern remove(&path: ptr) -> i32
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PF = utf8:"/tmp/ocaml_sci_utimes134_f.txt"
+@const PL = utf8:"/tmp/ocaml_sci_utimes134_l"
+@const PDANG = utf8:"/tmp/ocaml_sci_utimes134_dang"
+@const PMISS = utf8:"/tmp/ocaml_sci_utimes134_nope"
+@const PTHRU = utf8:"/tmp/ocaml_sci_utimes134_f.txt/sub"
+@const TDANG = utf8:"nope134.txt"
+@const EMPTY = utf8:""
+@const MW = utf8:"w"
+@const F = utf8:"fails=%ld clean=%ld,%ld,%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    buf = stack_alloc 4096
+    tv = stack_alloc 32
+    c0 = call @remove(&PL)
+    c0 = call @remove(&PDANG)
+    c0 = call @remove(&PF)
+    f = call @fopen(&PF, &MW)
+    cf = call @fclose(f)
+    ok = eq cf, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store tv+0, 1000000 as i64
+    store tv+8, 123456 as i64
+    store tv+16, 2000000 as i64
+    store tv+24, 654321 as i64
+    store ep+0, 42 as i32
+    r1 = call @utimes(&PF, tv)
+    e1 = load ep+0 as i32
+    ok = eq r1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ls = call @stat(&PF, buf)
+    ok = eq ls, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    av = load buf+72 as i64
+    ok = eq av, 1000000
+    bad = sub 1, ok
+    fails = add fails, bad
+    anv = load buf+80 as i64
+    ok = eq anv, 123456000
+    bad = sub 1, ok
+    fails = add fails, bad
+    mv = load buf+88 as i64
+    ok = eq mv, 2000000
+    bad = sub 1, ok
+    fails = add fails, bad
+    mnv = load buf+96 as i64
+    ok = eq mnv, 654321000
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @utimes(&PF, 0)
+    e2 = load ep+0 as i32
+    ok = eq r2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ls = call @stat(&PF, buf)
+    mv = load buf+88 as i64
+    ok = ne mv, 2000000
+    bad = sub 1, ok
+    fails = add fails, bad
+    sl = call @symlink(&PF, &PL)
+    ok = eq sl, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store tv+0, 0 as i64
+    store tv+8, 0 as i64
+    store tv+16, 0 as i64
+    store tv+24, 999999 as i64
+    store ep+0, 42 as i32
+    r3 = call @utimes(&PL, tv)
+    e3 = load ep+0 as i32
+    ok = eq r3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ls = call @stat(&PF, buf)
+    mv = load buf+88 as i64
+    ok = eq mv, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    mnv = load buf+96 as i64
+    ok = eq mnv, 999999000
+    bad = sub 1, ok
+    fails = add fails, bad
+    sd = call @symlink(&TDANG, &PDANG)
+    ok = eq sd, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r4 = call @utimes(&PDANG, tv)
+    e4 = load ep+0 as i32
+    ok = eq r4, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r5 = call @utimes(&PMISS, tv)
+    e5 = load ep+0 as i32
+    ok = eq r5, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r6 = call @utimes(&EMPTY, tv)
+    e6 = load ep+0 as i32
+    ok = eq r6, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r7 = call @utimes(&PTHRU, tv)
+    e7 = load ep+0 as i32
+    ok = eq r7, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store tv+8, 1000000 as i64
+    store ep+0, 42 as i32
+    r8 = call @utimes(&PF, tv)
+    e8 = load ep+0 as i32
+    ok = eq r8, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ls = call @stat(&PF, buf)
+    mv = load buf+88 as i64
+    ok = eq mv, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r9 = call @utimes(&PMISS, tv)
+    e9 = load ep+0 as i32
+    ok = eq r9, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store tv+8, -1 as i64
+    store ep+0, 42 as i32
+    r10 = call @utimes(&PF, tv)
+    e10 = load ep+0 as i32
+    ok = eq r10, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    clean1 = call @remove(&PL)
+    clean2 = call @remove(&PDANG)
+    clean3 = call @remove(&PF)
+    q = call @printf(&F, fails, clean1, clean2, clean3, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10)
+    !q
+    !clean3
+    !clean2
+    !clean1
+    !e10
+    !r10
+    !e9
+    !r9
+    !e8
+    !r8
+    !e7
+    !r7
+    !e6
+    !r6
+    !e5
+    !r5
+    !e4
+    !r4
+    !sd
+    !mnv
+    !mv
+    !e3
+    !r3
+    !sl
+    !e2
+    !r2
+    !anv
+    !av
+    !ls
+    !e1
+    !r1
+    !cf
+    !f
+    !c0
+    !bad
+    !ok
+    !fails
+    !tv
+    !buf
+    !ep
+    return 0
+|} in
+  run_case "utimes" (prelude ^ utimes_src) 0
+    "fails=0 clean=0,0,0 e=42,42,42,2,2,2,20,22,2,22\n";
+  expect_run "interp utimes" utimes_src 0
+    "fails=0 clean=0,0,0 e=42,42,42,2,2,2,20,22,2,22\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

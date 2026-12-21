@@ -369,3 +369,32 @@ CAMLprim value sa_realpath(value path, value preset)
   Store_field(res, 2, str);
   CAMLreturn(res);
 }
+
+/* utimes for the libc-direct interp mirror (inventory134):
+ * Unix.utimes takes float seconds, which cannot carry the
+ * microsecond field exactly at large tv_sec, and it has no
+ * EINVAL shape for an out-of-range tv_usec; so the raw
+ * 32-byte struct timeval[2] image (tv_sec/tv_usec i64 pairs
+ * on Linux/glibc x86-64) goes through this stub and glibc
+ * keeps its own validation order and errno (measured: the
+ * path is judged before tv_usec -- a missing path with a
+ * bad tv_usec is ENOENT, not EINVAL).  An empty image is
+ * the NULL times pointer (set both to now).  A NULL path
+ * never reaches here (glibc returns -1/EFAULT; the
+ * interpreter's file_cstr traps loudly first, the
+ * link/stat/access shape).  Returns 0 or -errno. */
+#include <sys/time.h>
+CAMLprim value sa_utimes(value path, value image)
+{
+  struct timeval tv[2];
+  const struct timeval *tvp = NULL;
+  int rc;
+  if (caml_string_length(image) >= sizeof tv) {
+    memcpy(tv, String_val(image), sizeof tv);
+    tvp = tv;
+  }
+  rc = utimes(String_val(path), tvp);
+  if (rc < 0)
+    return Val_int(-errno);
+  return Val_int(0);
+}

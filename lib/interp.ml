@@ -205,6 +205,15 @@ external tcgetattr_bytes_c :
 external realpath_c : string -> int -> int * int * string
   = "sa_realpath"
 
+(* utimes for the libc-direct mirror (inventory134):
+   Unix.utimes takes float seconds, which cannot carry the
+   microsecond field exactly at large tv_sec and has no
+   EINVAL shape for an out-of-range tv_usec; the raw 32-byte
+   struct timeval[2] image ("" for the NULL times pointer)
+   goes through pty_stubs.c so glibc keeps its own
+   validation order and errno.  Returns 0 or -errno. *)
+external utimes_c : string -> string -> int = "sa_utimes"
+
 (* sa_keyring: dlopen libsecret via keyring_stubs.c, mirroring sci
    sa_crypto_keyring.zig.  ASM keeps the probe surface (no dlopen in
    static syscall-only code), so keyring is interp-real / ASM-probe. *)
@@ -24824,6 +24833,72 @@ and call_builtin it name args =
        | Error code ->
            errno_set it code;
            VInt (-1L))
+  | "utimes" ->
+      (* utimes (inventory134): rank 27 in the muse
+         74375 order (ococ call frequency 6, after
+         socketpair); emit_c is true libc utimes but
+         the interpreter rejected it as an unknown
+         extern, and the generated C carried no
+         declaration (implicit, measured under
+         -Werror=implicit-function-declaration on a
+         minimal probe; emit_c now self-declares it
+         beside symlink, the fs helper chunk's
+         identical declaration compatible).  The
+         times image is the host struct timeval[2],
+         32 bytes (tv_sec/tv_usec i64 pairs at
+         0/8/16/24, Linux/glibc x86-64), passed raw
+         through the pty_stubs.c stub so glibc keeps
+         its own validation and errno -- Unix.utimes
+         takes float seconds, which cannot carry the
+         microsecond field exactly at large tv_sec
+         and has no EINVAL shape for an out-of-range
+         tv_usec.  Measured on host glibc 2.39
+         (errno preset 42, -fno-builtin): success
+         returns 0, errno untouched, atime/mtime
+         read back through stat to the microsecond
+         (nsec = usec * 1000), epoch and negative
+         tv_sec included; NULL times sets both to
+         now; a symlink is followed (the target
+         changes, the link's own times do not), a
+         directory is settable; failure returns -1
+         with the modelled errno -- ENOENT (2) for a
+         missing, dangling or empty path, ENOTDIR
+         (20) through a regular file and for a
+         trailing slash on a file, ENAMETOOLONG (36)
+         past PATH_MAX, EINVAL (22) for tv_usec
+         outside 0..999999 with the file unchanged.
+         The path is judged before tv_usec (a missing
+         path with a bad tv_usec is ENOENT, measured),
+         which the stub inherits by construction.
+         NULL path returns -1/EFAULT (14) in glibc;
+         here NULL and wild paths follow the file_cstr
+         loud trap (the link/stat/access safe-side
+         divergence), and a wild times pointer raises
+         Runtime_error where glibc would segfault
+         reading it.  A short times block grows
+         zero-filled (the slack model) where C reads
+         adjacent memory.  Windows has _utime with a
+         different shape, registered. *)
+      let path = file_cstr it "utimes" (need 0) in
+      let image =
+        if is_null (need 1) then ""
+        else
+          let (b, off) =
+            match decode_ptr it (need 1) with
+            | Some p -> p
+            | None ->
+                raise
+                  (Runtime_error "utimes: bad times pointer")
+          in
+          let bytes = check_bounds it (b, off) 32 in
+          Bytes.sub_string bytes (Int64.to_int off) 32
+      in
+      let rc = utimes_c path image in
+      if rc < 0 then begin
+        errno_set it (-rc);
+        VInt (-1L)
+      end
+      else VInt 0L
   | "lseek" ->
       (* lseek (inventory130): rank 23 in the muse
          74375 order (ococ call frequency 14, after
