@@ -6266,6 +6266,112 @@ pg/mysql 真服务器差分未做；sci 引擎
 下一步：pg/mysql 真服务器差分，或括号
 内复合/CTE VALUES。
 
+## db 单元 153：括号内复合/CTE VALUES 收口
+
+括号位置内复合与 CTE VALUES 由回 1
+收口到真语义（interp+ASM 同语义；口径经
+python3 sqlite3 3.45.1 实测，冲突以实测
+为准）。实测先纠正派单假设：语句级
+(SELECT ... UNION ...) 与 (VALUES ...)
+UNION (VALUES ...) 在 SQLite 本身即语法
+错误，本单元收的是子查询/FROM/CTE 体等
+括号位置内的复合。子集：(1) 子查询括号
+内复合：IN/NOT IN、EXISTS/NOT EXISTS、
+标量位置凡既有子查询机制可达处，内层
+2–3 支复合（UNION/UNION ALL/INTERSECT/
+EXCEPT，分支为既有 plain SELECT 或
+VALUES，左结合沿单元 151）；IN/标量须
+1 列、EXISTS 任意列数；复合尾 ORDER
+BY/LIMIT/OFFSET 仅末支 SELECT 时可跟，
+末支 VALUES 后跟随实测语法错回 1；
+整体物化、结果行 ≤32。相关复合子查询
+（VALUES 支或 SELECT 支引用外层列）回 1
+——SQLite 允许，明记诚实界；既有相关
+VALUES/plain 标量子查询不变。(2) FROM/
+JOIN 括号内复合：FROM (compound)
+[AS] 别名、JOIN/LEFT JOIN 同形（含多层
+括号、无别名），列名取左支结果名（左
+VALUES 为 column1..，重复名保留不改
+name:1，与实测一致），WHERE/DISTINCT/
+GROUP BY/HAVING/聚合/ORDER BY/LIMIT
+沿既有单表机制；INSERT..SELECT 源、视图/
+CTAS 定义自然到达，分支读视图可达；
+物化行 ≤32。FROM (SELECT plain) 维持
+回 1（SQLite 允许，派单其余维持），别名
+列清单 AS v(x) 实测 SQLite 本身语法错，
+维持回 1。(3) CTE：WITH name[(cols)]
+AS (VALUES ...|compound) [,...] main，
+CTE ≤4、列清单 ≤8 改名；多 CTE、后引用
+前、前引用后（实测允许）均可达；未引用
+CTE 体不校验不求值（坏列/arity 不符/
+自引用/溢出均成功，实测口径），重复
+CTE 名即使未引用回 1，引用后 arity 不符/
+未知列/循环引用回 1；CTE 遮蔽真实表/视图
+的读引用，写目标仍指真实表（无真实表
+回 1，实测口径）；主语句为既有 SELECT/
+VALUES/复合/INSERT/REPLACE/INSERT..
+SELECT/复合源/UPDATE/DELETE（UPSERT/
+RETURNING 随既有），EXPLAIN WITH、
+CREATE VIEW/CTAS AS WITH（主查询
+SELECT/VALUES/复合）可达，坏 WITH 视图
+（被引用体坏）创建回 1、坏 main 视图登记
+查询回 1；? 按书写序绑定（CTE 体在前），
+prepare/bind/step/reset/clear/finalize、
+事务/保存点、attach/aux、FK/只读
+（query_only 回 8）沿既有；CTE 物化
+行 ≤32。诚实界（回 1，SQLite 允许）：
+plain SELECT 的 CTE 体、第四支复合、
+WITH RECURSIVE、AS MATERIALIZED/NOT
+MATERIALIZED、嵌套 WITH（FROM/IN/CTE
+体内）、重复 CTE 列名、CTE 引用别名与
+自连接（既有表别名界）、INSERT INTO t
+WITH ... SELECT、触发器体 WITH（实测
+SQLite 本身语法错）、CHECK/触发器 WHEN
+内复合子查询、多层括号 IN/EXISTS 复合
+（标量多层可达）、FROM (SELECT plain)、
+WHERE 表达式左值 IN (VALUES ...)、
+ORDER BY ordinal。明记偏离：FROM/CTE
+复合与 CTE VALUES 列 collation 取最强者，
+SQLite 取左支/首行（右支显式 nocase 时
+本引擎多匹配，语料锁定）；IN 复合末支
+显式 COLLATE 强度不复现（SQLite 末支
+显式才生效，本引擎左列隐式 binary 胜，
+双侧同空锁定）；复合整体物化，EXISTS/
+标量 UNION ALL 的惰性求值（后支溢出
+不现）不复现；prepare/explain 期 capture
+求值可能提前报求值错误；schema 限定
+CTE 引用（main.c、main.c.x）双侧成功，
+SQLite 报错，沿既有 schema 限定忽略
+口径。既有语料期望翻转（检查数不变）：
+valunion150 的 FROM 括号复合与 CTE
+VALUES 回 1 形改 FROM (SELECT plain)
+与 plain SELECT CTE 体维持诚实界回 1；
+valfrom152 的 IN 复合/FROM 复合/CTE
+VALUES 回 1 形改四支 IN 复合、FROM
+复合别名列清单、plain SELECT CTE 体
+维持诚实界回 1；exists/scalarq/setret145/
+havjoin146/valchk147/valexpr148/aggarg149
+的子查询括号内复合回 1 形改四支复合
+维持诚实界回 1。新增 parencte153 双侧
+同语料 342 项检查（四算子/三支/列数界/
+空复合/尾 ORDER LIMIT/相关界/collation
+偏离锁定、FROM/JOIN 复合与视图分支、
+CTE 多定义/前向引用/遮蔽/未引用不校验/
+重复名/arity/循环、主语句 DML/RETURNING/
+UPSERT、视图/CTAS/坏视图、EXPLAIN、
+事务/保存点、触发器、FK、只读、? 绑定
+与 prepare/step 全周期、重开）与跨后端
+相位 write/read/read2 分别 19/17/14 项
+检查（main+aux 文件库、双向写读，magics
+SCDB110U、载荷 94256 不变）。剩余偏离：
+上述诚实界与明记偏离；CTAS aux 目标
+既有界（ASM 回 1）未动；pg/mysql 真
+服务器差分未做；sci 引擎持久化（open
+仍不落盘）未做。全量 test_sci 读数见
+提交说明。下一步：FROM (SELECT plain)/
+plain SELECT CTE 体，或 pg/mysql 真
+服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
