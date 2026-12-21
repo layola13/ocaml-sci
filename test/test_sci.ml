@@ -39683,7 +39683,7 @@ L_E:
     fails = add fails, bad
     store n+0, -7 as i32
     store ep+0, 42 as i32
-    r = call @ioctl(pr, 4294989827, n)
+    r = call @ioctl(pr, 4294988827, n)
     e2 = load ep+0 as i32
     ok = eq r, 0
     bad = sub 1, ok
