@@ -24359,6 +24359,60 @@ and call_builtin it name args =
        | Error code ->
            errno_set it code;
            VInt (-1L))
+  | "symlink" ->
+      (* symlink (inventory129): rank 22 in the muse
+         74375 order (ococ call frequency 16, after
+         realpath); emit_c is true libc symlink but the
+         interpreter rejected it as an unknown extern,
+         and the generated C carried no declaration
+         (implicit, measured under
+         -Werror=implicit-function-declaration on a
+         minimal probe; emit_c now self-declares it
+         beside realpath, the fs helper chunk's
+         identical declaration compatible).  One
+         Unix.symlink on the two file_cstr paths, the
+         link shape with the arguments swapped in
+         meaning: the target string is stored verbatim
+         and never resolved -- relative and absolute
+         spellings alike, a dangling or missing target
+         still succeeds, a trailing-slash or "."
+         target likewise (all measured on host glibc
+         2.39, errno preset 42); success returns 0,
+         errno untouched, and readlink/lstat round-trip
+         the stored string (mode 0o120777, size the
+         target length).  Failure returns -1 with the
+         modelled errno from the syscall via
+         unix_errno_code -- EEXIST (17) for an existing
+         linkpath (file, symlink or directory alike),
+         ENOENT (2) for a missing parent, either empty
+         string and a trailing-slash new linkpath,
+         ENOTDIR (20) for a parent through a regular
+         file, ENAMETOOLONG (36) past PATH_MAX on
+         either side, EACCES/ENOSPC/EROFS likewise.
+         NULL target or linkpath returns -1/EFAULT
+         (14) in glibc, the target validated before
+         linkpath existence (NULL target with an
+         existing linkpath is EFAULT, not EEXIST,
+         measured); here NULL and wild paths follow
+         the file_cstr loud trap in the same order
+         (target first), the link/stat/access safe-side
+         divergence.  Windows has
+         CreateSymbolicLink with a privilege shape and
+         no symlink declaration in the preamble guard
+         (emit_c), registered. *)
+      let target = file_cstr it "symlink" (need 0) in
+      let linkpath = file_cstr it "symlink" (need 1) in
+      (match
+         (try Unix.symlink target linkpath; Ok ()
+          with
+          | Unix.Unix_error (e, _, _) ->
+              Error (unix_errno_code e)
+          | _ -> Error 5)
+       with
+       | Ok () -> VInt 0L
+       | Error code ->
+           errno_set it code;
+           VInt (-1L))
   | "select" ->
       (* select (inventory83): census-order next name after
          link (muse 73199: select, then accept, libm

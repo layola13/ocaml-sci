@@ -36034,6 +36034,226 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* symlink (inventory129): rank 22 in the muse 74375
+     order (ococ call frequency 16, after realpath);
+     emit_c is true libc symlink but the interpreter
+     rejected it as an unknown extern, and the C end
+     compiled implicit without an sa_fs_* name
+     (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares symlink
+     beside realpath, and the fs helper chunk's
+     identical declaration beside it is compatible).
+     Measured on host glibc 2.39 (errno preset 42,
+     -fno-builtin): the target string is stored
+     verbatim and never resolved -- relative,
+     absolute, dangling/missing, trailing-slash and
+     "." targets all succeed with errno untouched,
+     readlink/lstat round-trip the stored string
+     (mode 0o120777, size the target length);
+     existing linkpath (file, symlink, directory)
+     -1/EEXIST (17), missing parent, either empty
+     string and trailing-slash new linkpath
+     -1/ENOENT (2), parent through a regular file
+     -1/ENOTDIR (20), overlong either side
+     -1/ENAMETOOLONG (36); NULL target or linkpath
+     -1/EFAULT (14), target validated before
+     linkpath existence, but the file_cstr loud trap
+     here in the same order (the link/stat shape). *)
+  let symlink_src = {|@extern symlink(target: ptr, linkpath: ptr) -> i32
+@extern readlink(path: ptr, buf: ptr, size: u64) -> i64
+@extern lstat(path: ptr, buf: ptr) -> i32
+@extern memcmp(a: ptr, b: ptr, n: u64) -> i32
+@extern mkdir(path: ptr, mode: u32) -> i32
+@extern rmdir(path: ptr) -> i32
+@extern remove(&path: ptr) -> i32
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PF = utf8:"/tmp/ocaml_sci_symlink129_f.txt"
+@const PL1 = utf8:"/tmp/ocaml_sci_symlink129_l1"
+@const PL2 = utf8:"/tmp/ocaml_sci_symlink129_l2"
+@const PL3 = utf8:"/tmp/ocaml_sci_symlink129_l3"
+@const PL3S = utf8:"/tmp/ocaml_sci_symlink129_l3/"
+@const PD = utf8:"/tmp/ocaml_sci_symlink129_d"
+@const PMISS = utf8:"/tmp/ocaml_sci_symlink129_nope/l"
+@const PTHRU = utf8:"/tmp/ocaml_sci_symlink129_f.txt/sub"
+@const TREL = utf8:"ocaml_sci_symlink129_f.txt"
+@const TDANG = utf8:"nope129.txt"
+@const EMPTY = utf8:""
+@const MW = utf8:"w"
+@const F = utf8:"fails=%ld clean=%ld,%ld,%ld,%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    buf = stack_alloc 4096
+    c0 = call @remove(&PL1)
+    c0 = call @remove(&PL2)
+    c0 = call @remove(&PL3)
+    c0 = call @remove(&PF)
+    c0 = call @rmdir(&PD)
+    f = call @fopen(&PF, &MW)
+    cf = call @fclose(f)
+    ok = eq cf, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    rd = call @mkdir(&PD, 493)
+    ok = eq rd, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r1 = call @symlink(&TREL, &PL1)
+    e1 = load ep+0 as i32
+    ok = eq r1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n1 = call @readlink(&PL1, buf, 4096)
+    ok = eq n1, 26
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @memcmp(buf, &TREL, 26)
+    ok = eq m, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ls = call @lstat(&PL1, buf)
+    ok = eq ls, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    md = load buf+24 as i32
+    kind = and md, 61440
+    ok = eq kind, 40960
+    bad = sub 1, ok
+    fails = add fails, bad
+    sz = load buf+48 as i64
+    ok = eq sz, 26
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @symlink(&TDANG, &PL2)
+    e2 = load ep+0 as i32
+    ok = eq r2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    n2 = call @readlink(&PL2, buf, 4096)
+    ok = eq n2, 11
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @memcmp(buf, &TDANG, 11)
+    ok = eq m, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r3 = call @symlink(&TREL, &PL1)
+    e3 = load ep+0 as i32
+    ok = eq r3, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r4 = call @symlink(&TREL, &PF)
+    e4 = load ep+0 as i32
+    ok = eq r4, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r5 = call @symlink(&TREL, &PD)
+    e5 = load ep+0 as i32
+    ok = eq r5, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r6 = call @symlink(&TREL, &PMISS)
+    e6 = load ep+0 as i32
+    ok = eq r6, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r7 = call @symlink(&TREL, &PTHRU)
+    e7 = load ep+0 as i32
+    ok = eq r7, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r8 = call @symlink(&EMPTY, &PL3)
+    e8 = load ep+0 as i32
+    ok = eq r8, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r9 = call @symlink(&TREL, &EMPTY)
+    e9 = load ep+0 as i32
+    ok = eq r9, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r10 = call @symlink(&TREL, &PL3S)
+    e10 = load ep+0 as i32
+    ok = eq r10, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    clean1 = call @remove(&PL1)
+    clean2 = call @remove(&PL2)
+    clean3 = call @remove(&PF)
+    clean4 = call @rmdir(&PD)
+    q = call @printf(&F, fails, clean1, clean2, clean3, clean4, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10)
+    !q
+    !clean4
+    !clean3
+    !clean2
+    !clean1
+    !e10
+    !r10
+    !e9
+    !r9
+    !e8
+    !r8
+    !e7
+    !r7
+    !e6
+    !r6
+    !e5
+    !r5
+    !e4
+    !r4
+    !e3
+    !r3
+    !e2
+    !r2
+    !e1
+    !r1
+    !m
+    !n2
+    !sz
+    !kind
+    !md
+    !ls
+    !n1
+    !rd
+    !cf
+    !f
+    !c0
+    !bad
+    !ok
+    !fails
+    !buf
+    !ep
+    return 0
+|} in
+  run_case "symlink" (prelude ^ symlink_src) 0
+    "fails=0 clean=0,0,0,0 e=42,42,17,17,17,2,20,2,2,2\n";
+  expect_run "interp symlink" symlink_src 0
+    "fails=0 clean=0,0,0,0 e=42,42,17,17,17,2,20,2,2,2\n";
+  check "interp symlink loud"
+    (try
+       ignore
+         (run_str
+            "@extern symlink(target: ptr, linkpath: ptr) -> i32\n\
+             @const L = utf8:\"/tmp/ocaml_sci_symlink129_loud\"\n\
+             @main() -> i32:\nL_E:\n    r = call @symlink(0, &L)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
