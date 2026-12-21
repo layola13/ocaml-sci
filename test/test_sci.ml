@@ -41641,6 +41641,307 @@ L_E:
              \    !slot\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* getpeername (inventory157): rank 50 in the muse
+     74375 order (ococ freq 0, after getifaddrs);
+     emit_c was true libc getpeername but the
+     interpreter rejected it as an unknown extern,
+     and the C end compiled implicit without an
+     sa_net_* name (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares
+     getpeername beside getifaddrs).  Measured glibc
+     shapes (the getsockname shape with the peer
+     address): success 0 errno untouched, at most
+     *addrlen bytes written and *addrlen set to the
+     actual length even truncated, NULL address
+     succeeds only at cap 0 (EFAULT above, length
+     still set), NULL addrlen EFAULT, sign-bit length
+     EINVAL untouched, and the fd/connection check
+     first -- bad fd EBADF, /dev/null ENOTSOCK,
+     unconnected and listening sockets ENOTCONN 107
+     even with NULL pointers, length untouched.  Pin:
+     a socketpair peer (len 2, family 1), NULL
+     address at cap 0 and cap 128, NULL addrlen,
+     negative length, an unconnected inet socket
+     (with and without pointers), a listening
+     socket, then a connected inet client whose peer
+     is the bound 127.0.0.1 port read back byte for
+     byte plus a cap-4 truncation, bad fd and
+     /dev/null; errno preset before each call and
+     read back after, all fds closed. *)
+  let getpeername_src = {|@extern getpeername(fd: i32, addr: ptr, len: ptr) -> i32
+@extern getsockname(fd: i32, addr: ptr, len: ptr) -> i32
+@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+@extern socket(domain: i32, type: i32, protocol: i32) -> i32
+@extern bind(fd: i32, addr: ptr, len: i32) -> i32
+@extern listen(fd: i32, backlog: i32) -> i32
+@extern connect(fd: i32, addr: ptr, len: i32) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern close(fd: i32) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const NULLP = utf8:"/dev/null"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    sa = alloc 128
+    buf = alloc 128
+    lp = alloc 8
+    sv = alloc 8
+    r = call @socketpair(1, 1, 0, sv)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    memset buf, 85, 128
+    store lp+0, 128 as i32
+    store ep+0, 42 as i32
+    r = call @getpeername(a, buf, lp)
+    e1 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load lp+0 as i32
+    ok = eq v, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as i16
+    ok = eq v, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+2 as i8
+    ok = eq v, 85
+    bad = sub 1, ok
+    fails = add fails, bad
+    store lp+0, 0 as i32
+    store ep+0, 42 as i32
+    r = call @getpeername(a, 0, lp)
+    e2 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load lp+0 as i32
+    ok = eq v, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store lp+0, 128 as i32
+    store ep+0, 42 as i32
+    r = call @getpeername(a, 0, lp)
+    e3 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e3, 14
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load lp+0 as i32
+    ok = eq v, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @getpeername(a, buf, 0)
+    e4 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e4, 14
+    bad = sub 1, ok
+    fails = add fails, bad
+    store lp+0, -1 as i32
+    store ep+0, 42 as i32
+    r = call @getpeername(a, buf, lp)
+    e5 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e5, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load lp+0 as i32
+    ok = eq v, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(a)
+    !c
+    !a
+    c = call @close(b)
+    !c
+    !b
+    s = call @socket(2, 1, 0)
+    store lp+0, 128 as i32
+    store ep+0, 42 as i32
+    r = call @getpeername(s, buf, lp)
+    e6 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e6, 107
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load lp+0 as i32
+    ok = eq v, 128
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @getpeername(s, 0, 0)
+    e7 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e7, 107
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(s)
+    !c
+    !s
+    memset sa, 0, 128
+    store sa+0, 2 as i32
+    store sa+4, 16777343 as i32
+    ls = call @socket(2, 1, 0)
+    r = call @bind(ls, sa, 16)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r = call @listen(ls, 5)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store lp+0, 128 as i32
+    store ep+0, 42 as i32
+    r = call @getpeername(ls, buf, lp)
+    e8 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e8, 107
+    bad = sub 1, ok
+    fails = add fails, bad
+    store lp+0, 128 as i32
+    r = call @getsockname(ls, sa, lp)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    port = load sa+2 as i16
+    cs = call @socket(2, 1, 0)
+    r = call @connect(cs, sa, 16)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    memset buf, 85, 128
+    store lp+0, 128 as i32
+    store ep+0, 42 as i32
+    r = call @getpeername(cs, buf, lp)
+    e9 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load lp+0 as i32
+    ok = eq v, 16
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as i16
+    ok = eq v, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+2 as i16
+    ok = eq v, port
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+4 as i32
+    ok = eq v, 16777343
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+8 as i64
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+16 as i8
+    ok = eq v, 85
+    bad = sub 1, ok
+    fails = add fails, bad
+    memset buf, 85, 128
+    store lp+0, 4 as i32
+    store ep+0, 42 as i32
+    r = call @getpeername(cs, buf, lp)
+    e10 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load lp+0 as i32
+    ok = eq v, 16
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+4 as i8
+    ok = eq v, 85
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(cs)
+    !c
+    !cs
+    c = call @close(ls)
+    !c
+    !ls
+    store ep+0, 42 as i32
+    r = call @getpeername(9999, 0, 0)
+    e11 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e11, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    fd = call @open(&NULLP, 0)
+    store lp+0, 128 as i32
+    store ep+0, 42 as i32
+    r = call @getpeername(fd, buf, lp)
+    e12 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e12, 88
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load lp+0 as i32
+    ok = eq v, 128
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    !fd
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12)
+    !q
+    !e12
+    !e11
+    !e10
+    !e9
+    !e8
+    !e7
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !port
+    !r
+    !v
+    !bad
+    !ok
+    !sv
+    !lp
+    !buf
+    !sa
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "getpeername" (prelude ^ getpeername_src) 0
+    "fails=0 e=42,42,14,14,22,107,107,107,42,42,9,88\n";
+  expect_run "interp getpeername" getpeername_src 0
+    "fails=0 e=42,42,14,14,22,107,107,107,42,42,9,88\n";
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for

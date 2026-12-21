@@ -26518,6 +26518,172 @@ and call_builtin it name args =
                     mem_store it ifap Ptr (VPtr (head, 0L));
                     VInt 0L)
              end)
+  | "getpeername" ->
+      (* getpeername (inventory157): rank 50 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 0, after getifaddrs); emit_c is true
+         libc getpeername but the interpreter rejected
+         it as an unknown extern, and no preamble header
+         declared it (implicit, measured; the net helper
+         chunk's <sys/socket.h> only arrives with an
+         sa_net_* name); emit_c now self-declares it
+         beside getifaddrs.  Semantics measured on the
+         host glibc 2.39 (errno preset 42, -fno-builtin),
+         the getsockname (inventory121) shape with the
+         peer address: success returns 0, errno
+         untouched, writes at most *addrlen sockaddr
+         bytes and then sets *addrlen to the actual
+         length even when truncated (cap 0 writes
+         nothing, cap 1 the family low byte; bytes past
+         the write are untouched; a length of 100000 is
+         accepted as-is).  The fd and its connection
+         state are validated before the pointers or the
+         length: a bad/negative/closed fd fails
+         -1/EBADF (9), a regular file -1/ENOTSOCK (88),
+         and an unconnected or listening socket (inet,
+         unix or udp) -1/ENOTCONN (107), even with NULL
+         pointers or a negative length, *addrlen
+         untouched (one Unix.getpeername first here, so
+         the kernel order is its own; a connected udp
+         socket succeeds).  A NULL addrlen pointer then
+         fails -1/EFAULT (14); a length with the i32
+         sign bit set (negative, 2^31) fails -1/EINVAL
+         (22) with buffer and length untouched, ahead
+         of a NULL address.  A NULL address with cap 0
+         succeeds and still sets *addrlen to the actual
+         length; with cap > 0 it fails -1/EFAULT (14)
+         and *addrlen is still set to the actual length
+         (measured).  A wild address/addrlen pointer
+         is -1/EFAULT in glibc (the length likewise
+         set); here it raises Runtime_error after the
+         fd check, loud safe side (the getsockname
+         shape).  Address shapes: a socketpair or
+         unnamed unix peer is just the family, addrlen
+         2; an abstract name is the family plus the raw
+         name bytes including the leading NUL; a
+         pathname adds a trailing NUL (addrlen
+         3+strlen, the getsockname shape); inet is 16
+         bytes (family 2, port big-endian, address,
+         zero tail), inet6 28 (family 10, port
+         big-endian, zero flowinfo, address, scope 0 --
+         a link-local scope is not recovered, the
+         accept registered shape).  A buffer shorter
+         than the write grows zero-filled (slack model)
+         where C writes adjacent memory.  The fd is a
+         raw host number (the socket shape), registered
+         in no table.  Windows has getpeername in
+         winsock only, no preamble declaration,
+         registered. *)
+      let fdnum =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 0)))
+      in
+      let fd : Unix.file_descr = Obj.magic fdnum in
+      let fail code =
+        errno_set it code;
+        VInt (-1L)
+      in
+      (match
+         (try Ok (Unix.getpeername fd)
+          with
+          | Unix.Unix_error (e, _, _) ->
+              Error (unix_errno_code e)
+          | _ -> Error 5)
+       with
+       | Error code -> fail code
+       | Ok sockaddr ->
+           if is_null (need 2) then fail 14
+           else
+             let (lb, loff) =
+               match decode_ptr it (need 2) with
+               | Some p -> p
+               | None ->
+                   raise
+                     (Runtime_error
+                        "getpeername: bad addrlen pointer")
+             in
+             let lbytes = check_bounds it (lb, loff) 4 in
+             let cap64 = read_bytes_le lbytes loff 4 in
+             let sa =
+               match sockaddr with
+               | Unix.ADDR_UNIX path ->
+                   if path = "" then begin
+                     let out = Bytes.make 2 '\000' in
+                     Bytes.set out 0 '\001';
+                     out
+                   end
+                   else if path.[0] = '\000' then begin
+                     let out =
+                       Bytes.make (2 + String.length path)
+                         '\000'
+                     in
+                     Bytes.set out 0 '\001';
+                     Bytes.blit_string path 0 out 2
+                       (String.length path);
+                     out
+                   end
+                   else begin
+                     let out =
+                       Bytes.make (3 + String.length path)
+                         '\000'
+                     in
+                     Bytes.set out 0 '\001';
+                     Bytes.blit_string path 0 out 2
+                       (String.length path);
+                     out
+                   end
+               | Unix.ADDR_INET _ ->
+                   let na = net_addr_of_unix sockaddr in
+                   if na.na_v6 then begin
+                     let out = Bytes.make 28 '\000' in
+                     Bytes.set out 0 '\010';
+                     Bytes.set out 2
+                       (Char.chr (na.na_port lsr 8));
+                     Bytes.set out 3
+                       (Char.chr (na.na_port land 0xff));
+                     Bytes.blit_string na.na_ip 0 out 8 16;
+                     out
+                   end
+                   else begin
+                     let out = Bytes.make 16 '\000' in
+                     Bytes.set out 0 '\002';
+                     Bytes.set out 2
+                       (Char.chr (na.na_port lsr 8));
+                     Bytes.set out 3
+                       (Char.chr (na.na_port land 0xff));
+                     Bytes.blit_string na.na_ip 0 out 4 4;
+                     out
+                   end
+             in
+             let actual = Bytes.length sa in
+             let set_len () =
+               clear_overlay_range it lb loff 4;
+               write_bytes_le lbytes loff 4
+                 (Int64.of_int actual)
+             in
+             if cap64 >= 2147483648L then fail 22
+             else
+               let cap = Int64.to_int cap64 in
+               if is_null (need 1) then begin
+                 set_len ();
+                 if cap = 0 then VInt 0L else fail 14
+               end
+               else
+                 let (b, off) =
+                   match decode_ptr it (need 1) with
+                   | Some p -> p
+                   | None ->
+                       raise
+                         (Runtime_error
+                            "getpeername: bad sockaddr pointer")
+                 in
+                 let n = min cap actual in
+                 if n > 0 then begin
+                   let bytes = check_bounds it (b, off) n in
+                   clear_overlay_range it b off n;
+                   Bytes.blit sa 0 bytes (Int64.to_int off) n
+                 end;
+                 set_len ();
+                 VInt 0L)
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,

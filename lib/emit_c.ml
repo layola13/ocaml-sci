@@ -3024,7 +3024,8 @@ let emit_c (m : module_) : string =
          || s.fname = "closedir" || s.fname = "fchown"
          || s.fname = "freeifaddrs" || s.fname = "getgid"
          || s.fname = "gethostbyaddr"
-         || s.fname = "getifaddrs")
+         || s.fname = "getifaddrs"
+         || s.fname = "getpeername")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3374,6 +3375,28 @@ let emit_c (m : module_) : string =
       emit "# endif";
       emit "#endif";
       emit "extern int getifaddrs(struct ifaddrs **);"
+    end;
+    if List.exists (fun s -> s.fname = "getpeername") externs
+    then begin
+      (* getpeername (inventory157): POSIX name with no
+         ISO C declaration; without this a
+         getpeername-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         prototype needs struct sockaddr, so it
+         carries a guarded <sys/socket.h> include
+         (the getsockname shape); the net helper
+         chunk's header beside it is compatible.
+         Windows has getpeername in winsock only,
+         registered. *)
+      emit "#if defined(__has_include)";
+      emit "# if __has_include(<sys/socket.h>)";
+      emit "#  include <sys/socket.h>";
+      emit "# endif";
+      emit "#endif";
+      emit
+        "extern int getpeername(int, struct sockaddr *, \
+         unsigned int *);"
     end;
     if List.exists (fun s -> s.fname = "execvpe") externs
     then
