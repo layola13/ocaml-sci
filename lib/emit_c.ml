@@ -3008,7 +3008,8 @@ let emit_c (m : module_) : string =
          || s.fname = "unlink" || s.fname = "fork"
          || s.fname = "isatty" || s.fname = "bind"
          || s.fname = "getsockname" || s.fname = "listen"
-         || s.fname = "setsockopt" || s.fname = "_exit")
+         || s.fname = "setsockopt" || s.fname = "_exit"
+         || s.fname = "tcsetattr")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3169,6 +3170,27 @@ let emit_c (m : module_) : string =
          _exit in <process.h>, included above,
          registered. *)
       emit "extern void _exit(int);";
+    if List.exists (fun s -> s.fname = "tcsetattr") externs
+    then begin
+      (* tcsetattr (inventory126): POSIX name with no
+         ISO C declaration; without this a
+         tcsetattr-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         prototype needs struct termios, so it carries
+         a guarded <termios.h> include (the bind
+         shape); the term helper chunk's identical
+         declaration beside the header's is compatible.
+         Windows has no tcsetattr, registered. *)
+      emit "#if defined(__has_include)";
+      emit "# if __has_include(<termios.h>)";
+      emit "#  include <termios.h>";
+      emit "# endif";
+      emit "#endif";
+      emit
+        "extern int tcsetattr(int, int, \
+         const struct termios *);"
+    end;
     if List.exists (fun s -> s.fname = "pipe") externs then
       (* pipe (inventory110): POSIX name with no ISO C
          declaration; without this a pipe-only

@@ -35384,6 +35384,193 @@ L_E:
     "fails=0 e=42,22,14,92,92,42,95,88,9\n";
   expect_run "interp setsockopt" setsockopt_src 0
     "fails=0 e=42,22,14,92,92,42,95,88,9\n";
+  (* tcsetattr (inventory126): rank 19 in the muse 74375
+     order (ococ freq 18, after _exit); emit_c was true
+     libc tcsetattr but the interpreter rejected it as
+     an unknown extern, and the C end compiled implicit
+     without an sa_term_* name (measured with
+     -Werror=implicit-function-declaration on a minimal
+     probe; emit_c now self-declares tcsetattr beside
+     _exit with a guarded <termios.h> include).  No
+     tcgetattr direct arm exists yet (rank 25), so the
+     pin forwards a minimal sane 60-byte termios image
+     (the Linux/glibc x86-64 struct termios size,
+     measured; c_cflag 191 = B38400|CS8|CREAD at +8,
+     speeds 15 at +52/+56, VMIN 1 at +23 -- a zeroed
+     image succeeds under TCSANOW but the sanitised
+     B0 c_cflag then makes TCSADRAIN/TCSAFLUSH fail
+     EINVAL, measured, so the trio needs the sane
+     image) through a pty_stubs.c stub.  Measured glibc
+     shapes: TCSANOW/TCSADRAIN/TCSAFLUSH on a pty
+     master succeed with errno untouched, an interior
+     termios pointer likewise, /dev/null fails
+     ENOTTY 25, bad/negative/closed fds EBADF 9, and
+     an invalid action fails EINVAL 22 ahead of the fd
+     and the pointer (NULL termios with an invalid
+     action still returns EINVAL; with a valid action
+     glibc segfaults on NULL/wild, the interpreter
+     raises loudly -- not pinned).  The pin walks
+     those shapes with errno preset before each call
+     and read back after, all fds closed. *)
+  let tcsetattr_src = {|@extern tcsetattr(fd: i32, action: i32, termios: ptr) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern close(fd: i32) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PTMX = utf8:"/dev/ptmx"
+@const NULLP = utf8:"/dev/null"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    buf = alloc 64
+    memset buf, 0, 64
+    store buf+8, 191 as i32
+    store buf+52, 15 as i32
+    store buf+56, 15 as i32
+    store buf+23, 1 as u8
+    buf2 = alloc 128
+    memset buf2, 0, 128
+    inner = ptr_add buf2, 8
+    store inner+8, 191 as i32
+    store inner+52, 15 as i32
+    store inner+56, 15 as i32
+    store inner+23, 1 as u8
+    fd = call @open(&PTMX, 2)
+    store ep+0, 42 as i32
+    r = call @tcsetattr(fd, 0, buf)
+    e1 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e1, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @tcsetattr(fd, 1, buf)
+    e2 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e2, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @tcsetattr(fd, 2, buf)
+    e3 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e3, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @tcsetattr(fd, 0, inner)
+    e4 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e4, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    fd2 = call @open(&NULLP, 2)
+    store ep+0, 42 as i32
+    r = call @tcsetattr(fd2, 0, buf)
+    e5 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e5, 25
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd2)
+    !c
+    !fd2
+    store ep+0, 42 as i32
+    r = call @tcsetattr(9999, 0, buf)
+    e6 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e6, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @tcsetattr(-1, 0, buf)
+    e7 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e7, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @tcsetattr(fd, 3, buf)
+    e8 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e8, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @tcsetattr(fd, -1, 0)
+    e9 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e9, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @tcsetattr(9999, 16, 0)
+    e10 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e10, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    store ep+0, 42 as i32
+    r = call @tcsetattr(fd, 0, buf)
+    e11 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e11, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11)
+    !q
+    !e11
+    !e10
+    !e9
+    !e8
+    !e7
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !r
+    !bad
+    !ok
+    !fd
+    !inner
+    !buf2
+    !buf
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "tcsetattr" (prelude ^ tcsetattr_src) 0
+    "fails=0 e=42,42,42,42,25,9,9,22,22,22,9\n";
+  expect_run "interp tcsetattr" tcsetattr_src 0
+    "fails=0 e=42,42,42,42,25,9,9,22,22,22,9\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

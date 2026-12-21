@@ -173,6 +173,16 @@ external setsockopt_null_c :
   Unix.file_descr -> int -> int -> int -> int
   = "sa_setsockopt_null"
 
+(* tcsetattr for the libc-direct mirror (inventory126): the raw
+   60-byte struct termios image goes through pty_stubs.c so the
+   kernel keeps its own validation and errno; Unix.tcsetattr
+   would need the image decoded into its terminal_io record
+   and re-encoded, losing fields it does not carry.
+   Convention: 0 on success, -errno on failure. *)
+external tcsetattr_bytes_c :
+  Unix.file_descr -> int -> string -> int
+  = "sa_tcsetattr_bytes"
+
 (* sa_keyring: dlopen libsecret via keyring_stubs.c, mirroring sci
    sa_crypto_keyring.zig.  ASM keeps the probe surface (no dlopen in
    static syscall-only code), so keyring is interp-real / ASM-probe. *)
@@ -23404,6 +23414,87 @@ and call_builtin it name args =
                setsockopt_bytes_c fd level opt data len
            in
            if rc = 0 then VInt 0L else fail (-rc))
+  | "tcsetattr" ->
+      (* tcsetattr (inventory126): rank 19 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 18, after _exit); emit_c is true libc
+         tcsetattr but the interpreter rejected it as an
+         unknown extern, and no preamble header declared
+         it (implicit, measured; the term helper chunk's
+         own declaration only arrives with an sa_term_*
+         name); emit_c now self-declares it beside
+         _exit.  No tcgetattr direct arm exists yet
+         (rank 25), so there is no termios fill shape to
+         reuse: the image is the host struct termios,
+         60 bytes on Linux/glibc x86-64 (c_iflag/c_oflag/
+         c_cflag/c_lflag at 0/4/8/12, c_line at 16,
+         c_cc[32] at 17, c_ispeed/c_ospeed at 52/56,
+         measured), forwarded raw through the
+         pty_stubs.c stub so the kernel keeps its own
+         validation and errno (Unix.tcsetattr's
+         terminal_io record would drop fields).
+         Semantics measured on the host glibc 2.39
+         (errno preset 42, -fno-builtin, pty pair):
+         TCSANOW/TCSADRAIN/TCSAFLUSH (0/1/2) on the
+         slave and the master return 0, errno untouched,
+         and the settings really take (ECHO and
+         VMIN/VTIME round-trip through tcgetattr;
+         TCSAFLUSH discards pending input, measured);
+         a zeroed or all-0xff image succeeds, the
+         kernel sanitising what it must (c_cflag gains
+         its fixed bits, speeds clamp; after a zeroed
+         TCSANOW the sanitised B0 c_cflag makes a
+         following TCSADRAIN/TCSAFLUSH fail EINVAL,
+         measured on both ends).  A valid
+         non-terminal fd fails -1/ENOTTY (25), a
+         bad/negative/closed fd -1/EBADF (9).  The
+         action is validated before anything else:
+         any value outside 0..2 (-1, 3, 4, 16,
+         INT_MIN/INT_MAX shapes measured) fails
+         -1/EINVAL (22) ahead of the fd and ahead of
+         the termios pointer, so an invalid action
+         with a NULL or wild pointer still returns
+         EINVAL; that order is mirrored here exactly.
+         With a valid action glibc dereferences the
+         termios before validating the fd: a NULL or
+         wild pointer segfaults even on a bad or
+         non-terminal fd (measured, exit 139); here it
+         raises Runtime_error after the action check,
+         loud safe side, never a silent wrong value.
+         A short termios block grows zero-filled (the
+         slack model) where C reads adjacent memory;
+         bytes past 60 are ignored, as the stub
+         truncates to the host sizeof.  The fd is a raw
+         host number (the isatty shape), registered in
+         no table.  Windows has no tcsetattr,
+         registered. *)
+      let i32 v = Int32.to_int (Int64.to_int32 (to_int64 v)) in
+      let fdnum = i32 (need 0) in
+      let fd : Unix.file_descr = Obj.magic fdnum in
+      let action = i32 (need 1) in
+      let fail code =
+        errno_set it code;
+        VInt (-1L)
+      in
+      if action < 0 || action > 2 then fail 22
+      else if is_null (need 2) then
+        raise
+          (Runtime_error "tcsetattr: null termios pointer")
+      else
+        let (b, off) =
+          match decode_ptr it (need 2) with
+          | Some p -> p
+          | None ->
+              raise
+                (Runtime_error
+                   "tcsetattr: bad termios pointer")
+        in
+        let bytes = check_bounds it (b, off) 60 in
+        let data =
+          Bytes.sub_string bytes (Int64.to_int off) 60
+        in
+        let rc = tcsetattr_bytes_c fd action data in
+        if rc = 0 then VInt 0L else fail (-rc)
   | "pipe" ->
       (* pipe (inventory110): rank 3 in the muse 74375
          order of the remaining names (ococ call

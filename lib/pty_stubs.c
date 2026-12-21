@@ -259,3 +259,31 @@ CAMLprim value sa_setsockopt_null(value fd, value level, value opt,
     return Val_int(-errno);
   return Val_int(0);
 }
+
+/* tcsetattr for the libc-direct interp mirror (inventory126):
+ * the termios bytes arrive as an OCaml string holding the
+ * 60-byte Linux/glibc x86-64 struct termios image (c_iflag/
+ * c_oflag/c_cflag/c_lflag at 0/4/8/12, c_line at 16, c_cc[32]
+ * at 17, c_ispeed/c_ospeed at 52/56, measured); they are
+ * copied into a zero-filled host struct termios, truncated or
+ * zero-padded to the host sizeof, and handed to tcsetattr so
+ * the kernel keeps its own validation and errno.  The action
+ * was already range-checked in OCaml (glibc validates it
+ * before dereferencing the termios pointer, measured), and a
+ * NULL/wild termios pointer never reaches here (glibc
+ * segfaults on it; the interpreter raises loudly instead).
+ * Convention as above: 0 on success, -errno on failure. */
+CAMLprim value sa_tcsetattr_bytes(value fd, value action, value bytes)
+{
+  struct termios t;
+  size_t have = caml_string_length(bytes);
+  int rc;
+  memset(&t, 0, sizeof t);
+  if (have > sizeof t)
+    have = sizeof t;
+  memcpy(&t, String_val(bytes), have);
+  rc = tcsetattr(Int_val(fd), Int_val(action), &t);
+  if (rc < 0)
+    return Val_int(-errno);
+  return Val_int(0);
+}
