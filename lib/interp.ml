@@ -24893,6 +24893,45 @@ and call_builtin it name args =
        | _ ->
            errno_set it 5;
            VInt (-1L))
+  | "fsync" ->
+      (* fsync (inventory137): rank 30 in the muse 74375
+         order of the remaining names (ococ call
+         frequency 3, after execvpe); emit_c is true
+         libc fsync but the interpreter rejected it as
+         an unknown extern, and no preamble header
+         declared it (implicit, measured; the fs helper
+         chunk's own declaration only arrives with an
+         sa_std_fs name); emit_c now self-declares it
+         beside execvpe.  One Unix.fsync on the
+         i32-truncated fd, the close shape.  Semantics
+         measured on the host glibc 2.39 (errno preset
+         42, -fno-builtin) and OCaml's Unix.fsync
+         probed identical on every shape: a regular
+         file (read-write after a write, read-only,
+         write-only), a directory fd, a memfd and a
+         tmpfs file all succeed with return 0 and errno
+         untouched; a pipe (either end), a socket
+         (unix pair, inet), /dev/null, /dev/zero, the
+         standard streams as pipes and a pty (master
+         and slave) fail -1/EINVAL 22; a bad, negative,
+         closed or O_PATH fd fails -1/EBADF 9.  Every
+         failure is the syscall's own errno via
+         unix_errno_code.  Windows has _commit, no
+         fsync, registered. *)
+      let fdnum =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 0)))
+      in
+      let fd : Unix.file_descr = Obj.magic fdnum in
+      (try
+         Unix.fsync fd;
+         VInt 0L
+       with
+       | Unix.Unix_error (e, _, _) ->
+           errno_set_unix it e;
+           VInt (-1L)
+       | _ ->
+           errno_set it 5;
+           VInt (-1L))
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,

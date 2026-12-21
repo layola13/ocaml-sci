@@ -3014,7 +3014,7 @@ let emit_c (m : module_) : string =
          || s.fname = "lseek" || s.fname = "connect"
          || s.fname = "tcgetattr" || s.fname = "socketpair"
          || s.fname = "utimes" || s.fname = "shutdown"
-         || s.fname = "execvpe")
+         || s.fname = "execvpe" || s.fname = "fsync")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3175,6 +3175,16 @@ let emit_c (m : module_) : string =
          execvpe, registered. *)
       emit
         "extern int execvpe(const char *, char *const *, \\\n         char *const *);";
+    if List.exists (fun s -> s.fname = "fsync") externs
+    then
+      (* fsync (inventory137): POSIX name with no ISO C
+         declaration; without this an fsync-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         fs helper chunk's identical declaration beside
+         it is compatible.  Windows has _commit, no
+         fsync, registered. *)
+      emit "extern int fsync(int);";
     if List.exists (fun s -> s.fname = "getsockname") externs
     then begin
       (* getsockname (inventory121): POSIX name with no
