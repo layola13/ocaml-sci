@@ -42419,7 +42419,7 @@ L_E:
     (try
        ignore
          (run_str
-            "@extern if_nametoindex(&name: ptr) -> i32\n\
+            "@extern if_nametoindex(name: ptr) -> i32\n\
              @main() -> i32:\nL_E:\n    r = call @if_nametoindex(0)\n\
              \    !r\n    return 0\n");
        false
