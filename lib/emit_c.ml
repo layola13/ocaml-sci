@@ -3011,7 +3011,8 @@ let emit_c (m : module_) : string =
          || s.fname = "setsockopt" || s.fname = "_exit"
          || s.fname = "tcsetattr" || s.fname = "access"
          || s.fname = "realpath" || s.fname = "symlink"
-         || s.fname = "lseek" || s.fname = "connect")
+         || s.fname = "lseek" || s.fname = "connect"
+         || s.fname = "tcgetattr")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3253,6 +3254,26 @@ let emit_c (m : module_) : string =
          beside it is compatible.  Windows has
          _lseek, no lseek, registered. *)
       emit "extern long lseek(int, long, int);";
+    if List.exists (fun s -> s.fname = "tcgetattr") externs
+    then begin
+      (* tcgetattr (inventory132): POSIX name with no
+         ISO C declaration; without this a
+         tcgetattr-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         prototype needs struct termios, so it carries
+         a guarded <termios.h> include (the tcsetattr
+         shape); the term helper chunk's identical
+         declaration beside the header's is compatible.
+         Windows has no tcgetattr, registered. *)
+      emit "#if defined(__has_include)";
+      emit "# if __has_include(<termios.h>)";
+      emit "#  include <termios.h>";
+      emit "# endif";
+      emit "#endif";
+      emit
+        "extern int tcgetattr(int, struct termios *);"
+    end;
     if List.exists (fun s -> s.fname = "pipe") externs then
       (* pipe (inventory110): POSIX name with no ISO C
          declaration; without this a pipe-only

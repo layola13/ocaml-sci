@@ -288,6 +288,48 @@ CAMLprim value sa_tcsetattr_bytes(value fd, value action, value bytes)
   return Val_int(0);
 }
 
+/* tcgetattr for the libc-direct interp mirror (inventory132):
+ * the host struct termios image is read into a zero-filled
+ * host struct and returned as a 60-byte OCaml string
+ * (truncated or zero-padded to 60, the Linux/glibc x86-64
+ * sizeof, measured), so the kernel keeps its own validation
+ * and errno; Unix.tcgetattr's terminal_io record would drop
+ * fields the image carries.  glibc validates the fd before
+ * dereferencing the termios pointer (measured: NULL with a
+ * bad fd is -1/EBADF, NULL with /dev/null -1/ENOTTY, NULL
+ * with a tty segfaults), so the call runs here first and a
+ * NULL/wild pointer is judged in OCaml only on success,
+ * where it raises loudly.  glibc writes bytes 0..48 and
+ * 52..59 and leaves the padding at 49..51 untouched
+ * (measured); OCaml mirrors that split on the write-back.
+ * Returns (rc, image): 0 and the image on success, -errno
+ * and "" on failure. */
+CAMLprim value sa_tcgetattr_bytes(value fd)
+{
+  CAMLparam1(fd);
+  CAMLlocal2(res, str);
+  struct termios t;
+  size_t have = sizeof t;
+  int rc;
+  memset(&t, 0, sizeof t);
+  rc = tcgetattr(Int_val(fd), &t);
+  if (rc < 0) {
+    res = caml_alloc_tuple(2);
+    Store_field(res, 0, Val_int(-errno));
+    Store_field(res, 1, caml_copy_string(""));
+    CAMLreturn(res);
+  }
+  if (have > 60)
+    have = 60;
+  str = caml_alloc_string(60);
+  memset((char *)String_val(str), 0, 60);
+  memcpy((char *)String_val(str), &t, have);
+  res = caml_alloc_tuple(2);
+  Store_field(res, 0, Val_int(0));
+  Store_field(res, 1, str);
+  CAMLreturn(res);
+}
+
 /* realpath for the libc-direct interp mirror (inventory128):
  * OCaml's Unix module has no realpath binding, so the
  * canonicalisation goes through this stub and glibc keeps its

@@ -183,6 +183,16 @@ external tcsetattr_bytes_c :
   Unix.file_descr -> int -> string -> int
   = "sa_tcsetattr_bytes"
 
+(* tcgetattr for the libc-direct mirror (inventory132): the
+   raw 60-byte struct termios image comes back from
+   pty_stubs.c so the kernel keeps its own validation and
+   errno; Unix.tcgetattr's terminal_io record would drop
+   fields the image carries.  Returns (0, image) on
+   success, (-errno, "") on failure. *)
+external tcgetattr_bytes_c :
+  Unix.file_descr -> int * string
+  = "sa_tcgetattr_bytes"
+
 (* realpath for the libc-direct mirror (inventory128): Unix
    has no realpath binding, so canonicalisation goes through
    pty_stubs.c and glibc keeps its own resolution and errno
@@ -23688,6 +23698,80 @@ and call_builtin it name args =
         in
         let rc = tcsetattr_bytes_c fd action data in
         if rc = 0 then VInt 0L else fail (-rc)
+  | "tcgetattr" ->
+      (* tcgetattr (inventory132): rank 25 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 8, after connect); emit_c is true
+         libc tcgetattr but the interpreter rejected
+         it as an unknown extern, and no preamble
+         header declared it (implicit, measured; the
+         term helper chunk's own declaration only
+         arrives with an sa_term_* name); emit_c now
+         self-declares it beside tcsetattr.  The image
+         is the host struct termios, 60 bytes on
+         Linux/glibc x86-64 (c_iflag/c_oflag/c_cflag/
+         c_lflag at 0/4/8/12, c_line at 16, c_cc[32]
+         at 17, c_ispeed/c_ospeed at 52/56, measured),
+         read raw through the pty_stubs.c stub so the
+         kernel keeps its own validation and errno
+         (Unix.tcgetattr's terminal_io record would
+         drop fields).  Semantics measured on the
+         host glibc 2.39 (errno preset 42,
+         -fno-builtin, pty pair): slave and master
+         return 0, errno untouched, identical images
+         (default iflag 1280, oflag 5, cflag 191,
+         lflag 35387, speeds 15/15); a tcsetattr
+         write round-trips exactly (ECHO cleared and
+         VMIN/VTIME set read back) except bytes
+         49..51, the padding after c_cc, which
+         glibc leaves untouched (measured) -- the
+         write-back below mirrors that split, writing
+         0..48 and 52..59 only.  A valid
+         non-terminal fd (/dev/null, pipe, regular
+         file) fails -1/ENOTTY (25), a
+         bad/negative/closed fd -1/EBADF (9), and a
+         failure leaves the buffer untouched.  The fd
+         is validated before the termios pointer is
+         dereferenced (the reverse of tcsetattr):
+         NULL with a bad fd is -1/EBADF and NULL with
+         /dev/null -1/ENOTTY (measured), while NULL
+         or wild with a tty segfaults; here the stub
+         runs first, a failure returns its errno
+         whatever the pointer, and on success a NULL
+         or wild pointer raises Runtime_error, loud
+         safe side, never a silent wrong value (the
+         stat buffer shape).  A short termios block
+         grows zero-filled (the slack model) where C
+         writes adjacent memory.  The fd is a raw
+         host number (the isatty shape), registered
+         in no table.  Windows has no tcgetattr,
+         registered. *)
+      let i32 v = Int32.to_int (Int64.to_int32 (to_int64 v)) in
+      let fdnum = i32 (need 0) in
+      let fd : Unix.file_descr = Obj.magic fdnum in
+      let fail code =
+        errno_set it code;
+        VInt (-1L)
+      in
+      let (rc, data) = tcgetattr_bytes_c fd in
+      if rc <> 0 then fail (-rc)
+      else if is_null (need 1) then
+        raise
+          (Runtime_error "tcgetattr: null termios pointer")
+      else
+        let (b, off) =
+          match decode_ptr it (need 1) with
+          | Some p -> p
+          | None ->
+              raise
+                (Runtime_error
+                   "tcgetattr: bad termios pointer")
+        in
+        let bytes = check_bounds it (b, off) 60 in
+        let base = Int64.to_int off in
+        Bytes.blit_string data 0 bytes base 49;
+        Bytes.blit_string data 52 bytes (base + 52) 8;
+        VInt 0L
   | "access" ->
       (* access (inventory127): rank 20 in the muse
          74375 order of the remaining names (ococ call

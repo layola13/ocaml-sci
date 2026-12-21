@@ -36772,6 +36772,232 @@ L_E:
 |} in
   run_case "connect" (prelude ^ connect_src) 0 "fails=0 e=42,106,111,9,14,88,14,22,22,97,42,111,22,22,22\n";
   expect_run "interp connect" connect_src 0 "fails=0 e=42,106,111,9,14,88,14,22,22,97,42,111,22,22,22\n";
+  (* tcgetattr (inventory132): rank 25 in the muse 74375
+     order (ococ freq 8, after connect); emit_c was true
+     libc tcgetattr but the interpreter rejected it as
+     an unknown extern, and the C end compiled implicit
+     without an sa_term_* name (measured with
+     -Werror=implicit-function-declaration on a minimal
+     probe; emit_c now self-declares tcgetattr beside
+     tcsetattr with a guarded <termios.h> include).
+     Measured glibc shapes (pty pair, errno preset 42):
+     slave and master succeed with errno untouched and
+     identical 60-byte images; a tcsetattr write
+     round-trips exactly except padding bytes 49..51,
+     which glibc leaves untouched; /dev/null, pipe and
+     regular file fail ENOTTY 25 with the buffer
+     untouched, bad/negative/closed fds EBADF 9; the
+     fd is validated before the termios pointer (NULL
+     with a bad fd is EBADF, NULL with /dev/null
+     ENOTTY; NULL/wild with a tty segfaults in glibc,
+     the interpreter raises loudly -- not pinned).
+     The pin writes a sane image (c_cflag 191, c_lflag
+     8 = ECHO, VTIME 3 at +22, VMIN 7 at +23, speeds
+     15) through tcsetattr, then reads it back into a
+     170-filled buffer and checks every field plus the
+     untouched padding, an interior pointer, and the
+     failure shapes, errno preset before each call. *)
+  let tcgetattr_src = {|@extern tcgetattr(fd: i32, termios: ptr) -> i32
+@extern tcsetattr(fd: i32, action: i32, termios: ptr) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern close(fd: i32) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PTMX = utf8:"/dev/ptmx"
+@const NULLP = utf8:"/dev/null"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    img = alloc 64
+    memset img, 0, 64
+    store img+8, 191 as i32
+    store img+12, 8 as i32
+    store img+52, 15 as i32
+    store img+56, 15 as i32
+    store img+22, 3 as u8
+    store img+23, 7 as u8
+    buf = alloc 64
+    memset buf, 170, 64
+    buf2 = alloc 128
+    memset buf2, 170, 128
+    inner = ptr_add buf2, 8
+    buf3 = alloc 64
+    memset buf3, 170, 64
+    fd = call @open(&PTMX, 2)
+    store ep+0, 42 as i32
+    r = call @tcsetattr(fd, 0, img)
+    e1 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e1, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @tcgetattr(fd, buf)
+    e2 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e2, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+0 as i32
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+4 as i32
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+8 as i32
+    ok = eq v, 191
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+12 as i32
+    ok = eq v, 8
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+16 as u8
+    ok = eq v, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+22 as u8
+    ok = eq v, 3
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+23 as u8
+    ok = eq v, 7
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+49 as u8
+    ok = eq v, 170
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+50 as u8
+    ok = eq v, 170
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+51 as u8
+    ok = eq v, 170
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+52 as i32
+    ok = eq v, 15
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf+56 as i32
+    ok = eq v, 15
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @tcgetattr(fd, inner)
+    e3 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e3, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load inner+8 as i32
+    ok = eq v, 191
+    bad = sub 1, ok
+    fails = add fails, bad
+    fd2 = call @open(&NULLP, 2)
+    store ep+0, 42 as i32
+    r = call @tcgetattr(fd2, buf3)
+    e4 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e4, 25
+    bad = sub 1, ok
+    fails = add fails, bad
+    v = load buf3+0 as u8
+    ok = eq v, 170
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @tcgetattr(9999, buf3)
+    e5 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e5, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @tcgetattr(-1, buf3)
+    e6 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e6, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @tcgetattr(9999, 0)
+    e7 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e7, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @tcgetattr(fd2, 0)
+    e8 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e8, 25
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd2)
+    !c
+    !fd2
+    c = call @close(fd)
+    !c
+    store ep+0, 42 as i32
+    r = call @tcgetattr(fd, buf3)
+    e9 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e9, 9
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8, e9)
+    !q
+    !e9
+    !e8
+    !e7
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !v
+    !r
+    !bad
+    !ok
+    !fd
+    !buf3
+    !inner
+    !buf2
+    !buf
+    !img
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "tcgetattr" (prelude ^ tcgetattr_src) 0
+    "fails=0 e=42,42,42,25,9,9,9,25,9\n";
+  expect_run "interp tcgetattr" tcgetattr_src 0
+    "fails=0 e=42,42,42,25,9,9,9,25,9\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
