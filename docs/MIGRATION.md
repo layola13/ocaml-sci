@@ -6637,6 +6637,75 @@ test_sci 读数见提交说明。下一步：捕获内
 层相关引用（参数代入）或标量限定项/DISTINCT
 单独形收口，或 pg/mysql 真服务器差分。
 
+## db 单元 157：主引擎 JOIN 聚合/GROUP BY/HAVING 收口
+
+主 SELECT（及自然到达位置：派生表/CTE 体、
+视图/CTAS/触发器体、子查询捕获内层）的两表
+JOIN/INNER/LEFT [OUTER] JOIN 与聚合项/
+GROUP BY/HAVING 组合由回 1 收口到真语义
+（interp+ASM 同语义；口径经 python3 sqlite3
+3.45.1 实测，冲突以实测为准）。子集：内/
+LEFT 连接后按连接行分组聚合，GROUP BY 键
+为限定（t.a/u.w，含派生别名 d.b）或不限定
+唯一列（歧义回 1，实测口径），多列与逐键
+COLLATE、重复键；纯聚合无 GROUP BY 一行
+（空集 count 0、sum/min/max/avg NULL）；
+GROUP BY 空集零行；LEFT 未匹配行 count(*)
+计入、count(col)/sum/min/max/avg 跳过 NULL
+（全 NULL 组 sum 为 NULL）；聚合参数为限定/
+不限定唯一列或其表达式（跨表 t.v+u.w 可）、
+DISTINCT 聚合；HAVING 聚合比较与 AND/OR、
+聚合 IN/EXISTS 表达式条件（无聚合查询的
+HAVING 回 1，实测口径）；WHERE/ON 形沿既
+有（等值与 AND/OR、EXISTS/IN 条件）；ORDER
+BY 别名或组列（限定/不限定，限定跳别名、
+不限定先别名后组列、歧义回 1）、DESC、
+LIMIT/OFFSET；派生表/CTE 作连接侧、CTE 体
+内 join 聚合、视图/CTAS/触发器体、子查询
+捕获内层 join+group（单元 156 明记界同路
+自然到达）、attach/aux 跨库连接聚合
+（main.t join aux.at）、事务/保存点、FK、
+只读（query_only 回 8）、EXPLAIN、? 书写
+序与 prepare/bind/step/reset/clear/finalize
+全周期、重开持久化沿既有。单表同步放宽：
+GROUP BY 限定键（须名 FROM 表）、聚合参数
+限定列、ORDER BY 限定组列（此前回 1）。
+界（超界回 1 不造行）：连接命中行 ≤128
+（既有）、distinct GROUP BY 列 ≤8（键
+>8 个按 distinct 连接列去重、首现键及其
+COLLATE 保留，与既有单表 compact 同口径；
+≤8 键时重复键各带 COLLATE 均参与分组等
+值）、组数 ≤32（单表同界，HAVING 过滤前
+计）。诚实界（回 1，SQLite 允许，沿既有）：
+DISTINCT+聚合、表达式项+聚合、裸列项（非
+GROUP BY 列，SQLite 取任意行）、*+GROUP
+BY/HAVING、GROUP BY ordinal/表达式/别名
+键、ORDER BY 聚合表达式/非组列、HAVING
+裸列条件、复合分支 JOIN/聚合、INSERT..
+SELECT 连接源、逗号连接、表别名与自连接、
+三表连接等沿既有（VALUES 派生作连接侧随
+既有 plain JOIN 到达）。既有
+语料期望翻转见提交说明（join+聚合/GROUP
+BY/HAVING 回 1 形与单表限定形改同长度坏
+列形维持回 1 或翻为成功值，检查数不变）。
+新增 joingroup157 双侧同语料 340 项检查
+（内/LEFT 分组与纯聚合、未匹配 NULL 聚合、
+空集、限定/不限定/歧义、DISTINCT 与表达
+式参数、HAVING 各形、ORDER BY/LIMIT、坏
+形回 1、派生/CTE/视图/CTAS/触发器、捕获
+内层、单表限定、宽键去重与 distinct 界、
+组数与命中行界、复合/INSERT 界、FK、
+attach/aux、事务/保存点、EXPLAIN、只读、
+prepare/step、重开）与跨后端相位 write/
+read/read2 分别 22/18/13 项检查（main+aux
+文件库、双向写读，magics SCDB110U、载荷
+94256 不变）。剩余偏离：上述诚实界；pg/
+mysql 真服务器差分未做；sci 引擎持久化
+（open 仍不落盘）未做。全量 test_sci 读数
+见提交说明。下一步：捕获内层相关引用
+（参数代入）或标量限定项/DISTINCT 单独形
+收口，或 pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

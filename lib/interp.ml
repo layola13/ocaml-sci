@@ -1021,8 +1021,8 @@ type my_result = {
    occurrence kept as representative, group equality as for
    SELECT DISTINCT; ALL is the plain form; COUNT-star takes
    neither.  Unit 82: the argument is a full unit-75..79
-   expression over unqualified columns, evaluated per row;
-   a qualified column inside stays SQLITE_ERROR),
+   expression over columns, evaluated per row; a
+   qualified column must name a FROM table, unit 157),
    each with an optional AS alias (the JSON key; without an
    alias a plain column keys by its table name and an
    aggregate by canonical text like count-star / sum(a+1):
@@ -1095,15 +1095,25 @@ type my_result = {
    FROM table, an unknown column, and SELECT * expanding
    to t columns then u columns (bare JSON keys, duplicates
    kept) follow SQLite.  Explicit items stay <= 8, * may
-   expand to <= 16.  No aggregate item, GROUP BY or HAVING
-   with JOIN, no self-join (no table aliases anywhere), no
+   expand to <= 16.  Unit 157: aggregate items, GROUP BY
+   and HAVING combine with JOIN over the joined row
+   (group keys and aggregate arguments qualified or
+   unqualified-unique, ambiguous unqualified is
+   SQLITE_ERROR; plain items only group columns; ORDER
+   BY alias or group column, qualified skipping the
+   alias; at most 8 distinct group columns -- more keys
+   dedup by joined column, first key kept -- and at most
+   32 groups; LEFT padded NULLs count for COUNT-star and
+   are skipped by other aggregates; single-table GROUP
+   BY keys, aggregate arguments and ORDER BY group
+   columns may likewise be qualified naming the FROM
+   table).  No self-join (no table aliases anywhere), no
    third table, RIGHT/FULL/CROSS/comma join (LEFT since
    unit 69, below), ON with
    a non-equality, a second condition, an unqualified,
-   same-table, literal or ? side, qualified aggregate /
-   GROUP BY / HAVING arguments, qualified ORDER BY on an
-   aggregate query, or qualified WHERE columns in UPDATE /
-   DELETE / INSERT .. SELECT: all SQLITE_ERROR (1).
+   same-table, literal or ? side, or qualified WHERE
+   columns in UPDATE / DELETE / INSERT .. SELECT: all
+   SQLITE_ERROR (1).
    Unit 69 adds LEFT [OUTER] JOIN on the same shape: a t
    row with no ON equality match yields one row with all
    u cells NULL (in t-major position), WHERE still
@@ -1775,13 +1785,14 @@ type sqlite_parsed =
                         * sqlite_from_src option
   (* join: (second table, LEFT flag, ON conditions,
      connectors); unit 105 GROUP BY keys carry an
-     optional explicit COLLATE id *)
+     optional explicit COLLATE id; unit 157 GROUP BY
+     keys are column references (qualified or not) *)
   | Sq_select of bool * string
                  * (string * bool * sqlite_join_cond list
                     * bool list) option
                  * sqlite_item list option
                  * sqlite_where
-                 * (string * int option) list
+                 * (sqlite_colref * int option) list
                  * sqlite_having * sqlite_order
                  * sqlite_limit * sqlite_limit
                  (* unit 152: FROM (VALUES ...) [AS alias]
@@ -2594,7 +2605,7 @@ let sq_persist_decode payload =
           let items = r_opt (fun () -> r_list r_item) in
           let where = r_where () in
           let group =
-            r_list (fun () -> (r_s (), None)) in
+            r_list (fun () -> ((None, r_s ()), None)) in
           let having = r_having () in
           let order = r_order () in
           let limit = r_limit () in
@@ -5297,8 +5308,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           if accept_kw "GROUP" then begin
             expect_kw "BY";
             let rec gs acc =
-              let gname = name () in
-              let acc = (gname, collate_opt ()) :: acc in
+              let gref = colref () in
+              let acc = (gref, collate_opt ()) :: acc in
               if List.length acc >= 32 then List.rev acc
               else if accept_char ',' then gs acc
               else List.rev acc
@@ -13467,7 +13478,7 @@ let rec sq_validate_raw db = function
       (match join_values with
        | Some src -> !sq153_validate_from_ref db src
        | None -> ());
-      let (t, _u, tables, _on, _left) =
+      let (_t, _u, tables, _on, _left) =
         sq_select_tables db None tname join from_values
           join_values
       in
@@ -13495,11 +13506,15 @@ let rec sq_validate_raw db = function
            if cols = None && group <> [] then
              raise (Sq_error 1);
            if distinct && agg_query then raise (Sq_error 1);
-           (* JOIN is plain-query only (unit 68) *)
-           if join <> None && agg_query then
-             raise (Sq_error 1);
-           if join <> None && having <> None then
-             raise (Sq_error 1);
+           (* unit 157: JOIN combines with aggregate
+              items / GROUP BY / HAVING; group keys,
+              plain items and aggregate arguments
+              resolve over the joined row (qualified or
+              unqualified, ambiguous unqualified names
+              error), as the plain JOIN references do.
+              At most eight distinct group columns
+              (the ASM legacy group slots; a single
+              table is structurally within it) *)
            (match having with
             | None -> ()
             | Some (conds, _) ->
@@ -13515,18 +13530,14 @@ let rec sq_validate_raw db = function
                          | Sq_min (e, _, _)
                          | Sq_max (e, _, _)
                          | Sq_avg (e, _, _) ->
-                             (* unit 82: unqualified
-                                columns only inside the
-                                argument *)
+                             (* unit 82 argument columns;
+                                unit 157 qualified too,
+                                over the joined row *)
                              List.iter
-                               (function
-                                 | (Some _, _) ->
-                                     raise (Sq_error 1)
-                                 | (None, c) ->
-                                     if sq_col_index t c
-                                        = None
-                                     then
-                                       raise (Sq_error 1))
+                               (fun r ->
+                                  ignore
+                                    (sq_resolve_ref
+                                       tables r))
                                (sq_expr_cols e))
                     | Sq_having_expr (e, _) ->
                         (* unit 146: expression columns
@@ -13554,27 +13565,21 @@ let rec sq_validate_raw db = function
                                (sq_resolve_ref tables r))
                           (sq_expr_cols e))
                   conds);
-           List.iter
-             (fun (g, _) ->
-                if sq_col_index t g = None then
-                  raise (Sq_error 1))
-             group;
+           let group_idx =
+             List.map
+               (fun (g, _) -> sq_resolve_ref tables g)
+               group
+           in
+           if List.length
+                (List.sort_uniq compare group_idx) > 8
+           then raise (Sq_error 1);
            List.iter
              (fun it ->
-                let check c =
-                  if sq_col_index t c = None then
-                    raise (Sq_error 1)
-                in
                 match it with
-                | Sq_item_col ((qual, c) as ref, _) ->
-                    ignore (sq_resolve_ref tables ref);
-                    ignore qual;
+                | Sq_item_col (ref, _) ->
+                    let idx = sq_resolve_ref tables ref in
                     if agg_query
-                       && not
-                            (List.exists
-                               (fun (g, _) ->
-                                  sq_upper g = sq_upper c)
-                               group)
+                       && not (List.mem idx group_idx)
                     then raise (Sq_error 1)
                 | Sq_item_agg (Sq_count_star, _) -> ()
                 | Sq_item_agg
@@ -13582,9 +13587,8 @@ let rec sq_validate_raw db = function
                      | Sq_min (e, _, _) | Sq_max (e, _, _)
                      | Sq_avg (e, _, _)), _) ->
                     List.iter
-                      (function
-                        | (Some _, _) -> raise (Sq_error 1)
-                        | (None, c) -> check c)
+                      (fun r ->
+                         ignore (sq_resolve_ref tables r))
                       (sq_expr_cols e)
                 | Sq_item_expr (e, _, _) ->
                     List.iter
@@ -13624,22 +13628,29 @@ let rec sq_validate_raw db = function
                       (sq_expr_cols e)
                 | Sq_order_col (((qual, c) as ref), _) ->
                     if agg_query then begin
-                      if qual <> None then raise (Sq_error 1);
+                      (* unit 157: an unqualified key
+                         names an item alias first, else
+                         resolves over the joined row
+                         (ambiguous names error, as
+                         SQLite) and must be a group
+                         column; a qualified key must
+                         resolve to a group column *)
                       let alias_hit =
-                        List.exists
-                          (fun it ->
-                             match item_alias it with
-                             | Some a -> sq_upper a = sq_upper c
-                             | None -> false)
-                          items
+                        qual = None
+                        && List.exists
+                             (fun it ->
+                                match item_alias it with
+                                | Some a ->
+                                    sq_upper a = sq_upper c
+                                | None -> false)
+                             items
                       in
-                      let group_hit =
-                        List.exists
-                          (fun (g, _) ->
-                             sq_upper g = sq_upper c) group
-                      in
-                      if not (alias_hit || group_hit) then
-                        raise (Sq_error 1)
+                      if not alias_hit then begin
+                        let idx =
+                          sq_resolve_ref tables ref in
+                        if not (List.mem idx group_idx)
+                        then raise (Sq_error 1)
+                      end
                     end else begin
                       (* unit 75: an unqualified key naming
                          an item alias sorts by that item
@@ -17545,17 +17556,30 @@ let sq_limit_of binds = function
    strength (ties left), as SQLite measured.  Used
    for DISTINCT, ORDER BY aliases, UNION dedup /
    sort and view materialization. *)
+(* unit 157: implicit collation of a joined-row index *)
+let sq_joined_coll tables idx =
+  let rec go = function
+    | [] -> 0
+    | (_, t, off) :: rest ->
+        if idx >= off && idx < off + List.length t.sq_cols
+        then List.nth t.sq_coll (idx - off)
+        else go rest
+  in
+  go tables
+
 let sq_item_colls tables t u_opt cols group =
+  let group_idx =
+    List.map (fun (g, _) ->
+        try sq_resolve_ref tables g with Sq_error _ -> -1)
+      group
+  in
   let group_colls =
-    List.map
-      (fun (g, expl) ->
+    List.map2
+      (fun (_, expl) idx ->
          match expl with
          | Some c -> c
-         | None ->
-             (match sq_col_index t g with
-              | Some i -> List.nth t.sq_coll i
-              | None -> 0))
-      group
+         | None -> sq_joined_coll tables idx)
+      group group_idx
   in
   sq_with_resolver (sq_resolver_tables tables) (fun () ->
       match cols with
@@ -17568,17 +17592,13 @@ let sq_item_colls tables t u_opt cols group =
       | Some items ->
           List.map
             (function
-              | Sq_item_col ((_, c) as ref, _) ->
-                  let rec gfind i = function
-                    | [] -> None
-                    | (g, _) :: rest ->
-                        if sq_upper g = sq_upper c
-                        then Some (List.nth group_colls i)
-                        else gfind (i + 1) rest
-                  in
-                  (match gfind 0 group with
-                   | Some coll -> (1, coll)
-                   | None -> !sq_coll_resolver ref)
+              | Sq_item_col (ref, _) ->
+                  (* unit 157: a plain item keeps its
+                     column collation; an explicit
+                     GROUP BY COLLATE does not carry
+                     into the result (SQLite) *)
+                  ignore group_idx; ignore group_colls;
+                  !sq_coll_resolver ref
               | Sq_item_expr (e, _, _) -> sq_expr_coll e
               | Sq_item_agg _ -> (0, 0))
             items)
@@ -17644,14 +17664,32 @@ let rec sq_select_raw db binds = function
       let agg_query = group <> [] || List.exists is_agg items in
       sq_with_resolver (sq_resolver_tables tables)
         (fun () ->
+      (* unit 157: group keys resolve over the joined
+         row; over eight written keys the ASM legacy
+         slots compact to the distinct columns (first
+         occurrence kept), so grouping does the same *)
+      let group_idx =
+        List.map
+          (fun (g, _) -> sq_resolve_ref tables g) group
+      in
+      let eff_group =
+        if List.length group <= 8 then
+          List.combine group_idx group
+        else
+          List.fold_left
+            (fun acc (idx, g) ->
+               if List.exists (fun (i, _) -> i = idx) acc
+               then acc
+               else acc @ [ (idx, g) ])
+            [] (List.combine group_idx group)
+      in
       let group_colls =
         List.map
-          (fun (g, expl) ->
+          (fun (idx, (_, expl)) ->
              match expl with
              | Some c -> c
-             | None -> List.nth t.sq_coll
-               (Option.get (sq_col_index t g)))
-          group
+             | None -> sq_joined_coll tables idx)
+          eff_group
       in
       (* Plain rows, or joined rows (t cells then u cells)
          in t-major order for a JOIN: ON equality first
@@ -17719,7 +17757,6 @@ let rec sq_select_raw db binds = function
                    binds where)
               t.sq_rows
       in
-      let col_idx c = Option.get (sq_col_index t c) in
       let item_name = function
         | Sq_item_col (_, Some a) -> a
         | Sq_item_col (ref, None) -> sq_ref_name tables ref
@@ -17778,19 +17815,11 @@ let rec sq_select_raw db binds = function
                         | Some i ->
                             snd (List.nth item_colls i)
                         | None ->
-                            if agg_query then
-                              let rec gfind i = function
-                                | [] -> 0
-                                | (g, _) :: rest ->
-                                    if sq_upper g
-                                       = sq_upper c
-                                    then
-                                      List.nth group_colls i
-                                    else gfind (i + 1) rest
-                              in
-                              gfind 0 group
-                            else
-                              snd (!sq_coll_resolver ref)
+                            (* unit 157: ORDER BY a group
+                               column uses the column
+                               collation, not an explicit
+                               GROUP BY COLLATE (SQLite) *)
+                            snd (!sq_coll_resolver ref)
                       else snd (!sq_coll_resolver ref)))
           order
       in
@@ -17807,15 +17836,16 @@ let rec sq_select_raw db binds = function
            as SQLite), group equality as SELECT DISTINCT *)
         let arg_cells e distinct =
           (* unit 82: evaluate the argument expression
-             per group row (unqualified columns only,
-             validated) *)
+             per group row; unit 157 references resolve
+             over the joined row *)
           let cells =
             List.filter_map
               (fun row ->
                  let cell =
                    sq_expr_eval (Some db) binds
-                     (fun (_, c) ->
-                        List.nth row (col_idx c))
+                     (fun ref ->
+                        List.nth row
+                          (sq_resolve_ref tables ref))
                      e
                  in
                  if is_nullish cell then None else Some cell)
@@ -17958,9 +17988,7 @@ let rec sq_select_raw db binds = function
             match group with
             | [] -> [ ([], filtered) ]
             | _ ->
-                let gis =
-                  List.map (fun (g, _) -> col_idx g) group
-                in
+                let gis = List.map fst eff_group in
                 List.fold_left
                   (fun acc row ->
                      let key =
@@ -17989,6 +18017,12 @@ let rec sq_select_raw db binds = function
              SQLite precedence (AND tighter).  All aggregates
              are evaluated unconditionally, so a SUM overflow
              errors even if another condition decides. *)
+          (* unit 157: at most 32 groups (the ASM
+             agg_cells / grp_rep area; a single table
+             is structurally within it, a JOIN of up
+             to 128 rows need not be) *)
+          if List.length groups > 32 then
+            raise (Sq_error 1);
           let groups =
             match having with
             | None -> groups
@@ -18021,7 +18055,10 @@ let rec sq_select_raw db binds = function
                        | row :: _ -> row
                        | [] ->
                            List.map (fun _ -> Sq_null)
-                             t.sq_cols
+                             (t.sq_cols
+                              @ (match u_opt with
+                                 | Some u -> u.sq_cols
+                                 | None -> []))
                      in
                      let cell_of ref =
                        List.nth rep
@@ -18088,10 +18125,10 @@ let rec sq_select_raw db binds = function
           let order_items =
             List.map
               (fun (key, _) ->
-                 let c =
+                 let (qual, c) =
                    match key with
-                   | Sq_order_col ((_, c), _) -> c
-                   | Sq_order_expr _ -> ""
+                   | Sq_order_col (ref, _) -> ref
+                   | Sq_order_expr _ -> (None, "")
                  in
                  let rec find i = function
                    | [] -> None
@@ -18103,21 +18140,25 @@ let rec sq_select_raw db binds = function
                          | Sq_item_expr (_, _, a) -> a
                        in
                        (match a with
-                        | Some a when sq_upper a = sq_upper c ->
+                        | Some a when qual = None
+                                      && sq_upper a
+                                         = sq_upper c ->
                             Some i
                         | _ -> find (i + 1) rest)
                  in
                  match find 0 items with
                  | Some i -> i
                  | None ->
+                     let idx =
+                       sq_resolve_ref tables (qual, c) in
                      let rec gfind i = function
                        | [] -> -1
-                       | (g, _) :: rest ->
-                           if sq_upper g = sq_upper c
+                       | (gi, _) :: rest ->
+                           if gi = idx
                            then -1 - i
                            else gfind (i + 1) rest
                      in
-                     gfind 0 group)
+                     gfind 0 eff_group)
               order
           in
           List.map
@@ -18126,15 +18167,17 @@ let rec sq_select_raw db binds = function
                  List.map
                    (function
                      | Sq_item_expr _ -> Sq_null
-                     | Sq_item_col ((_, c), _) ->
+                     | Sq_item_col (ref, _) ->
+                         let idx =
+                           sq_resolve_ref tables ref in
                          let rec gfind i = function
                            | [] -> Sq_null
-                           | (g, _) :: rest ->
-                               if sq_upper g = sq_upper c
+                           | (gi, _) :: rest ->
+                               if gi = idx
                                then List.nth key i
                                else gfind (i + 1) rest
                          in
-                         gfind 0 group
+                         gfind 0 eff_group
                      | Sq_item_agg (agg, _) -> agg_cell agg rows)
                    items
                in
