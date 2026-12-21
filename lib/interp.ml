@@ -25582,6 +25582,66 @@ and call_builtin it name args =
                   raise
                     (Runtime_error
                        "ioctl: expected argument pointer")))
+  | "mkfifo" ->
+      (* mkfifo (inventory144): rank 37 in the muse
+         74375 order (ococ call frequency 1, after
+         ioctl); emit_c is true libc mkfifo but the
+         interpreter rejected it as an unknown extern,
+         and no preamble header declared it (implicit,
+         measured); emit_c now self-declares it beside
+         ioctl.  One Unix.mkfifo on the file_cstr path,
+         the mkdir shape -- the fs family carries no
+         host-authority/policy gate in the interpreter,
+         so none is added here.  Mode truncates to i32
+         like the C declared-ABI cast (mode_t unsigned
+         int; the OCaml stub cast restores the bits).
+         Semantics measured on the host glibc (errno
+         preset 42, -fno-builtin): success creates the
+         fifo (S_IFIFO), returns 0 and leaves errno
+         untouched; the created mode is mode & ~umask
+         (0777 under umask 022 -> 0755, 0666 under 077
+         -> 0600, 0600 under 0 -> 0600, 0 -> 0), and
+         unlike mkdir the setuid/setgid/sticky bits
+         are all preserved (04755/02755/01755 read
+         back whole, 07777 -> 07777); mode bits
+         outside 07777 | S_IFIFO fail -1/EINVAL (22)
+         and create nothing (0100644, 020000, 040000,
+         0100000 and -1 all measured), while the
+         S_IFIFO bit alone succeeds with mode 0; a
+         second mkfifo, an existing file, a symlink
+         to a fifo, a dangling symlink, "." and "/"
+         all fail -1/EEXIST (17); a missing parent,
+         the empty string and a trailing-slash new
+         fifo (mkdir succeeds there, mkfifo does not)
+         fail -1/ENOENT (2); a path through a regular
+         file fails -1/ENOTDIR (20); ENAMETOOLONG (36)
+         past PATH_MAX, EACCES/ELOOP/EROFS likewise --
+         all the syscall's own errno via
+         unix_errno_code (Unix.mkfifo passes the mode
+         through, measured the same shapes).  NULL and
+         wild paths return -1/EFAULT (14) in glibc
+         (kernel-validated copy, measured); here they
+         follow the file_cstr loud trap (null string
+         Runtime_error, wild block Panic in
+         block_bytes), the same safe-side divergence as
+         mkdir/rmdir.  Windows has no mkfifo at all
+         (the fs helper chunk declares it only in the
+         non-Windows arm), registered. *)
+      let path = file_cstr it "mkfifo" (need 0) in
+      let mode =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 1)))
+      in
+      (match
+         (try Unix.mkfifo path mode; Ok ()
+          with
+          | Unix.Unix_error (e, _, _) ->
+              Error (unix_errno_code e)
+          | _ -> Error 5)
+       with
+       | Ok () -> VInt 0L
+       | Error code ->
+           errno_set it code;
+           VInt (-1L))
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,

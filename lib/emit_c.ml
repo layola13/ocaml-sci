@@ -3017,7 +3017,8 @@ let emit_c (m : module_) : string =
          || s.fname = "execvpe" || s.fname = "fsync"
          || s.fname = "getuid" || s.fname = "gethostbyname"
          || s.fname = "gethostname" || s.fname = "recv"
-         || s.fname = "fcntl" || s.fname = "ioctl")
+         || s.fname = "fcntl" || s.fname = "ioctl"
+         || s.fname = "mkfifo")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3194,6 +3195,15 @@ let emit_c (m : module_) : string =
          declaration beside it is compatible.  Windows
          has ioctl in winsock only, registered. *)
       emit "extern int ioctl(int, unsigned long, ...);";
+    if List.exists (fun s -> s.fname = "mkfifo") externs then
+      (* mkfifo (inventory144): POSIX name with no ISO C
+         declaration; without this a mkfifo-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The fs
+         helper chunk's own identical declaration beside
+         it is compatible.  Windows has no mkfifo at
+         all, registered. *)
+      emit "extern int mkfifo(const char *, unsigned int);";
     if List.exists (fun s -> s.fname = "execvpe") externs
     then
       (* execvpe (inventory136): POSIX/GNU name with no

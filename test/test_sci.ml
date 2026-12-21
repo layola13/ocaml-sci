@@ -39870,6 +39870,242 @@ L_E:
              \    !p\n    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* mkfifo (inventory144): rank 37 in the muse 74375
+     order (ococ call frequency 1, after ioctl); the
+     mkdir shape -- success creates the fifo (is_fifo
+     through sa_fs_metadata, owner bits kept under any
+     umask), mode 0 stays 0, the setuid bit is
+     preserved (mkdir drops it), a second mkfifo, an
+     existing file and "." fail EEXIST, a missing
+     parent, the empty string and a trailing-slash
+     new fifo (mkdir succeeds there) fail ENOENT, a
+     path through a regular file fails ENOTDIR, mode
+     bits outside 07777|S_IFIFO fail EINVAL and
+     create nothing (the retry succeeds), the
+     S_IFIFO bit alone succeeds with mode 0; errno
+     preset 42 read back per call.  NULL is the
+     file_cstr loud trap, pinned below. *)
+  let mkfifo_src = {|@extern mkfifo(path: ptr, mode: u32) -> i32
+@extern remove(&path: ptr) -> i32
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern sa_fs_metadata(p: ptr, plen: u64) -> i64
+@extern sa_fs_metadata_is_fifo(h: u64) -> i64
+@extern sa_fs_metadata_mode(h: u64) -> i64
+@extern sa_fs_metadata_free(h: u64) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const P1 = utf8:"/tmp/ocaml_sci_mkfifo144_p1"
+@const P2 = utf8:"/tmp/ocaml_sci_mkfifo144_p2"
+@const P3 = utf8:"/tmp/ocaml_sci_mkfifo144_p3"
+@const P5 = utf8:"/tmp/ocaml_sci_mkfifo144_p5"
+@const P6 = utf8:"/tmp/ocaml_sci_mkfifo144_p6"
+@const PF = utf8:"/tmp/ocaml_sci_mkfifo144_f.txt"
+@const PTHRU = utf8:"/tmp/ocaml_sci_mkfifo144_f.txt/sub"
+@const PMISS = utf8:"/tmp/ocaml_sci_mkfifo144_miss/sub"
+@const P4S = utf8:"/tmp/ocaml_sci_mkfifo144_p4/"
+@const EMPTY = utf8:""
+@const DOT = utf8:"."
+@const MW = utf8:"w"
+@const F = utf8:"fails=%ld clean=%ld,%ld,%ld,%ld,%ld,%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    c0 = call @remove(&P1)
+    c0 = call @remove(&P2)
+    c0 = call @remove(&P3)
+    c0 = call @remove(&P5)
+    c0 = call @remove(&P6)
+    c0 = call @remove(&PF)
+    store ep+0, 42 as i32
+    r1 = call @mkfifo(&P1, 511)
+    e1 = load ep+0 as i32
+    ok = eq r1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&P1, 27)
+    isfifo = call @sa_fs_metadata_is_fifo(h)
+    perm = call @sa_fs_metadata_mode(h)
+    fr = call @sa_fs_metadata_free(h)
+    ok = eq isfifo, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = and perm, 448
+    ok = eq m, 448
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @mkfifo(&P1, 438)
+    e2 = load ep+0 as i32
+    ok = eq r2, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r3 = call @mkfifo(&P2, 0)
+    e3 = load ep+0 as i32
+    ok = eq r3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&P2, 27)
+    isfifo = call @sa_fs_metadata_is_fifo(h)
+    perm = call @sa_fs_metadata_mode(h)
+    fr = call @sa_fs_metadata_free(h)
+    ok = eq isfifo, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = and perm, 511
+    ok = eq m, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r4 = call @mkfifo(&P3, 2541)
+    e4 = load ep+0 as i32
+    ok = eq r4, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&P3, 27)
+    isfifo = call @sa_fs_metadata_is_fifo(h)
+    perm = call @sa_fs_metadata_mode(h)
+    fr = call @sa_fs_metadata_free(h)
+    m = and perm, 2048
+    ok = eq m, 2048
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r5 = call @mkfifo(&PMISS, 438)
+    e5 = load ep+0 as i32
+    ok = eq r5, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r6 = call @mkfifo(&EMPTY, 438)
+    e6 = load ep+0 as i32
+    ok = eq r6, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r7 = call @mkfifo(&DOT, 438)
+    e7 = load ep+0 as i32
+    ok = eq r7, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    f = call @fopen(&PF, &MW)
+    cf = call @fclose(f)
+    store ep+0, 42 as i32
+    r8 = call @mkfifo(&PF, 438)
+    e8 = load ep+0 as i32
+    ok = eq r8, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r9 = call @mkfifo(&PTHRU, 438)
+    e9 = load ep+0 as i32
+    ok = eq r9, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r10 = call @mkfifo(&P4S, 438)
+    e10 = load ep+0 as i32
+    ok = eq r10, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r11 = call @mkfifo(&P5, 33188)
+    e11 = load ep+0 as i32
+    ok = eq r11, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r12 = call @mkfifo(&P5, 438)
+    e12 = load ep+0 as i32
+    ok = eq r12, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r13 = call @mkfifo(&P6, 4096)
+    e13 = load ep+0 as i32
+    ok = eq r13, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    h = call @sa_fs_metadata(&P6, 27)
+    isfifo = call @sa_fs_metadata_is_fifo(h)
+    perm = call @sa_fs_metadata_mode(h)
+    fr = call @sa_fs_metadata_free(h)
+    ok = eq isfifo, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = and perm, 511
+    ok = eq m, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    clean1 = call @remove(&P1)
+    clean2 = call @remove(&P2)
+    clean3 = call @remove(&P3)
+    clean4 = call @remove(&P5)
+    clean5 = call @remove(&P6)
+    clean6 = call @remove(&PF)
+    q = call @printf(&F, fails, clean1, clean2, clean3, clean4, clean5, clean6, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13)
+    !q
+    !clean6
+    !clean5
+    !clean4
+    !clean3
+    !clean2
+    !clean1
+    !e13
+    !r13
+    !e12
+    !r12
+    !e11
+    !r11
+    !e10
+    !r10
+    !e9
+    !r9
+    !e8
+    !r8
+    !cf
+    !f
+    !e7
+    !r7
+    !e6
+    !r6
+    !e5
+    !r5
+    !e4
+    !r4
+    !e3
+    !r3
+    !e2
+    !r2
+    !m
+    !fr
+    !perm
+    !isfifo
+    !h
+    !bad
+    !ok
+    !e1
+    !r1
+    !c0
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "mkfifo" (prelude ^ mkfifo_src) 0
+    "fails=0 clean=0,0,0,0,0,0 e=42,17,42,42,2,2,17,17,20,2,22,42,42\n";
+  expect_run "interp mkfifo" mkfifo_src 0
+    "fails=0 clean=0,0,0,0,0,0 e=42,17,42,42,2,2,17,17,20,2,22,42,42\n";
+  check "interp mkfifo loud"
+    (try
+       ignore
+         (run_str
+            "@extern mkfifo(path: ptr, mode: u32) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @mkfifo(0, 438)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
