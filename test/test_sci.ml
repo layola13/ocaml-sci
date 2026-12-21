@@ -42336,6 +42336,94 @@ L_E:
     "fails=0 e=42,42,42,42 r=13330,256,65535,30806\n";
   expect_run "interp htons" htons_src 0
     "fails=0 e=42,42,42,42 r=13330,256,65535,30806\n";
+  (* if_nametoindex (inventory161): rank 54 in the muse
+     74375 order (ococ freq 0, after htons); emit_c was
+     true libc if_nametoindex but the interpreter
+     rejected it as an unknown extern and the C end
+     compiled implicit for an if_nametoindex-only
+     program (measured with
+     -Werror=implicit-function-declaration on a minimal
+     probe; emit_c now self-declares it beside htons).
+     Measured glibc 2.39 shapes (errno preset 42,
+     -fno-builtin): "lo" returns its index (1 on this
+     host), repeat calls agree, errno untouched; an
+     unknown name, the empty name and a 63-byte name
+     return 0 with errno ENODEV (19); NULL segfaults
+     in glibc (signal 11, fork-measured), the interp
+     loud trap below. *)
+  let if_nametoindex_src = {|@extern if_nametoindex(&name: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const LO = utf8:"lo"
+@const NO = utf8:"nosuchif99"
+@const EMPTY = utf8:""
+@const LONG = utf8:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d r=%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r1 = call @if_nametoindex(&LO)
+    e1 = load ep+0 as i32
+    ok = eq r1, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @if_nametoindex(&NO)
+    e2 = load ep+0 as i32
+    ok = eq r2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r3 = call @if_nametoindex(&EMPTY)
+    e3 = load ep+0 as i32
+    ok = eq r3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r4 = call @if_nametoindex(&LONG)
+    e4 = load ep+0 as i32
+    ok = eq r4, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r5 = call @if_nametoindex(&LO)
+    e5 = load ep+0 as i32
+    ok = eq r5, r1
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, r1, r2, r3, r4, r5)
+    !q
+    !bad
+    !ok
+    !e5
+    !r5
+    !e4
+    !r4
+    !e3
+    !r3
+    !e2
+    !r2
+    !e1
+    !r1
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "if_nametoindex" (prelude ^ if_nametoindex_src) 0
+    "fails=0 e=42,19,19,19,42 r=1,0,0,0,1\n";
+  expect_run "interp if_nametoindex" if_nametoindex_src 0
+    "fails=0 e=42,19,19,19,42 r=1,0,0,0,1\n";
+  check "interp if_nametoindex loud"
+    (try
+       ignore
+         (run_str
+            "@extern if_nametoindex(&name: ptr) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @if_nametoindex(0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for

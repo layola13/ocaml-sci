@@ -3028,7 +3028,8 @@ let emit_c (m : module_) : string =
          || s.fname = "getpeername"
          || s.fname = "getppid"
          || s.fname = "getsockopt"
-         || s.fname = "htons")
+         || s.fname = "htons"
+         || s.fname = "if_nametoindex")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3440,6 +3441,18 @@ let emit_c (m : module_) : string =
          zero-extends, both measured.  Windows has
          htons in winsock only, registered. *)
       emit "extern unsigned short htons(unsigned short);";
+    if List.exists (fun s -> s.fname = "if_nametoindex") externs
+    then
+      (* if_nametoindex (inventory161): POSIX name with
+         no ISO C declaration; without this an
+         if_nametoindex-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         net helper chunk's guarded <net/if.h> beside
+         it declares the same prototype (unsigned int
+         return) and is compatible.  Windows has
+         if_nametoindex in iphlpapi only, registered. *)
+      emit "extern unsigned int if_nametoindex(const char *);";
     if List.exists (fun s -> s.fname = "execvpe") externs
     then
       (* execvpe (inventory136): POSIX/GNU name with no

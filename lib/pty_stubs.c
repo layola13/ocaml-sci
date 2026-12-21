@@ -195,6 +195,26 @@ CAMLprim value sa_if_nametoindex(value name) {
   CAMLreturn(Val_int((int)idx));
 }
 
+/* if_nametoindex for the libc-direct interp mirror
+ * (inventory161): same call as sa_if_nametoindex above
+ * but with the modelled errno preset installed, so the
+ * errno shapes are glibc's own (success leaves errno
+ * untouched, failure is ENODEV).  Returns the pair
+ * (index, errno_after). */
+CAMLprim value sa_if_nametoindex_errno(value name, value preset) {
+  CAMLparam2(name, preset);
+  CAMLlocal1(res);
+  unsigned idx;
+  int e;
+  errno = Int_val(preset);
+  idx = if_nametoindex(String_val(name));
+  e = errno;
+  res = caml_alloc_tuple(2);
+  Store_field(res, 0, Val_int((int)idx));
+  Store_field(res, 1, Val_int(e));
+  CAMLreturn(res);
+}
+
 /* CLOCK_MONOTONIC ns for sa_time_instant_ns. */
 #include <time.h>
 #include <stdint.h>

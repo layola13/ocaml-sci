@@ -260,6 +260,14 @@ external gethostbyaddr_c :
   int * int * string * string * int * int * string
   = "sa_gethostbyaddr"
 
+(* if_nametoindex for the libc-direct mirror
+   (inventory161): the lookup runs through pty_stubs.c
+   with the caller's errno preset installed, so the
+   index and the errno shapes are glibc's own.
+   Returns (index, errno_after); index 0 is failure. *)
+external if_nametoindex_errno_c : string -> int -> int * int
+  = "sa_if_nametoindex_errno"
+
 (* getifaddrs for the libc-direct mirror (inventory156):
    the snapshot runs through pty_stubs.c with the caller's
    errno preset installed and the host list freed there;
@@ -26902,6 +26910,39 @@ and call_builtin it name args =
         else ((x land 0xFF) lsl 8) lor (x lsr 8)
       in
       VInt (Int64.of_int r)
+  | "if_nametoindex" ->
+      (* if_nametoindex (inventory161): rank 54 in the
+         muse 74375 order (ococ call frequency 0, after
+         htons); emit_c resolved the name against true
+         libc (libc_externs, the net helper chunk calls
+         it for IPv6 scope zones) but the interpreter
+         rejected it as an unknown extern, and no
+         preamble header declared it for an
+         if_nametoindex-only program (implicit,
+         measured); emit_c now self-declares it beside
+         htons.  Semantics measured on the host glibc
+         2.39 (errno preset 42, -fno-builtin): "lo"
+         returns its index (1 on this host), repeat
+         calls agree, errno untouched; an unknown
+         name, the empty name, a trailing-space name
+         and overlong names (15, 16 and 63 bytes)
+         return 0 with errno ENODEV (19).  The lookup
+         runs through the pty_stubs.c
+         sa_if_nametoindex_errno stub with the modelled
+         errno preset installed, so the index and the
+         errno shapes are glibc's own; the older
+         sa_if_nametoindex stub (scope-zone parsing)
+         is untouched.  NULL name segfaults in glibc
+         (measured, signal 11); here it follows the
+         file_cstr loud trap, the gethostbyname shape.
+         Windows has if_nametoindex in iphlpapi only,
+         registered. *)
+      let name = file_cstr it "if_nametoindex" (need 0) in
+      let (idx, errno_after) =
+        if_nametoindex_errno_c name (errno_get it)
+      in
+      errno_set it errno_after;
+      VInt (Int64.of_int idx)
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,
