@@ -42253,6 +42253,89 @@ L_E:
     "fails=0 e=42,42,42,14,42,14,95,92,22,95,88,9\n";
   expect_run "interp getsockopt" getsockopt_src 0
     "fails=0 e=42,42,42,14,42,14,95,92,22,95,88,9\n";
+  (* htons (inventory160): rank 53 in the muse 74375
+     order (ococ freq 0, after getsockopt); emit_c is
+     true libc htons but the interpreter rejected it
+     as an unknown extern and the C end compiled
+     implicit for an htons-only program (measured
+     with -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares it beside
+     getsockopt).  Measured glibc 2.39 shapes (errno
+     preset 42, -fno-builtin, x86-64 little-endian):
+     the low 16 bits byte-swapped (0 -> 0, 1 -> 256,
+     0x1234 -> 0x3412, 0x8000 -> 128, 0xFFFF ->
+     0xFFFF), errno untouched, never fails; the
+     uint16_t prototype truncates a wider argument
+     (0x12345678 -> 0x7856) and -1 reads as 0xFFFF;
+     ntohs (rank 58, not yet mirrored) measured as
+     the exact inverse on the host only. *)
+  let htons_src = {|@extern htons(x: i32) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d r=%ld,%ld,%ld,%ld\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r1 = call @htons(4660)
+    e1 = load ep+0 as i32
+    ok = eq r1, 13330
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @htons(1)
+    e2 = load ep+0 as i32
+    ok = eq r2, 256
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r3 = call @htons(-1)
+    e3 = load ep+0 as i32
+    ok = eq r3, 65535
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r4 = call @htons(305419896)
+    e4 = load ep+0 as i32
+    ok = eq r4, 30806
+    bad = sub 1, ok
+    fails = add fails, bad
+    r5 = call @htons(0)
+    ok = eq r5, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    r6 = call @htons(32768)
+    ok = eq r6, 128
+    bad = sub 1, ok
+    fails = add fails, bad
+    r7 = call @htons(65535)
+    ok = eq r7, 65535
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, r1, r2, r3, r4)
+    !q
+    !r7
+    !r6
+    !r5
+    !bad
+    !ok
+    !e4
+    !r4
+    !e3
+    !r3
+    !e2
+    !r2
+    !e1
+    !r1
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "htons" (prelude ^ htons_src) 0
+    "fails=0 e=42,42,42,42 r=13330,256,65535,30806\n";
+  expect_run "interp htons" htons_src 0
+    "fails=0 e=42,42,42,42 r=13330,256,65535,30806\n";
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for

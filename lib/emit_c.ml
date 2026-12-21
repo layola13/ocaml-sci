@@ -3027,7 +3027,8 @@ let emit_c (m : module_) : string =
          || s.fname = "getifaddrs"
          || s.fname = "getpeername"
          || s.fname = "getppid"
-         || s.fname = "getsockopt")
+         || s.fname = "getsockopt"
+         || s.fname = "htons")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3425,6 +3426,20 @@ let emit_c (m : module_) : string =
       emit
         "extern int getsockopt(int, int, int, void *, \
          unsigned int *);";
+    if List.exists (fun s -> s.fname = "htons") externs
+    then
+      (* htons (inventory160): POSIX name with no ISO
+         C declaration; without this an htons-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         net helper chunk's <arpa/inet.h> beside it
+         declares the same prototype (uint16_t is
+         unsigned short) and is compatible; the
+         unsigned short parameter truncates a wider
+         argument and the unsigned short return
+         zero-extends, both measured.  Windows has
+         htons in winsock only, registered. *)
+      emit "extern unsigned short htons(unsigned short);";
     if List.exists (fun s -> s.fname = "execvpe") externs
     then
       (* execvpe (inventory136): POSIX/GNU name with no
