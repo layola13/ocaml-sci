@@ -3017,7 +3017,7 @@ let emit_c (m : module_) : string =
          || s.fname = "execvpe" || s.fname = "fsync"
          || s.fname = "getuid" || s.fname = "gethostbyname"
          || s.fname = "gethostname" || s.fname = "recv"
-         || s.fname = "fcntl")
+         || s.fname = "fcntl" || s.fname = "ioctl")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3185,6 +3185,15 @@ let emit_c (m : module_) : string =
          beside it is compatible.  Windows has no
          fcntl, registered. *)
       emit "extern int fcntl(int, int, ...);";
+    if List.exists (fun s -> s.fname = "ioctl") externs then
+      (* ioctl (inventory143): POSIX name with no ISO C
+         declaration; without this an ioctl-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         terminal helper chunk's <sys/ioctl.h>
+         declaration beside it is compatible.  Windows
+         has ioctl in winsock only, registered. *)
+      emit "extern int ioctl(int, unsigned long, ...);";
     if List.exists (fun s -> s.fname = "execvpe") externs
     then
       (* execvpe (inventory136): POSIX/GNU name with no

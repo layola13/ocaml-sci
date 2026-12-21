@@ -260,6 +260,21 @@ external fcntl_c :
   int -> int -> int64 -> string -> int -> int -> int * int * string
   = "sa_fcntl_bytecode" "sa_fcntl"
 
+(* ioctl for the libc-direct mirror (inventory143): Unix has
+   no ioctl binding, so the variadic call runs through
+   pty_stubs.c with the caller's errno preset installed and
+   the kernel keeps its own validation order and errno
+   (measured glibc 2.39: bad fd EBADF before an unknown
+   request's ENOTTY, NULL pointer argument EFAULT, request
+   high bits past 32 ignored).  The third argument's shape
+   is decided from the request: mode 0 an integer passed as
+   long, mode 1 a pointer image (4-byte int, 8-byte struct
+   winsize or 60-byte struct termios), mode 2 a NULL
+   pointer.  Returns (rc, errno_after, image_out). *)
+external ioctl_c :
+  int -> int64 -> int64 -> string -> int -> int -> int * int * string
+  = "sa_ioctl_bytecode" "sa_ioctl"
+
 (* sa_keyring: dlopen libsecret via keyring_stubs.c, mirroring sci
    sa_crypto_keyring.zig.  ASM keeps the probe surface (no dlopen in
    static syscall-only code), so keyring is interp-real / ASM-probe. *)
@@ -25424,6 +25439,149 @@ and call_builtin it name args =
                   raise
                     (Runtime_error
                        "fcntl: expected argument pointer")))
+  | "ioctl" ->
+      (* ioctl (inventory143): rank 36 in the muse 74375
+         order of the remaining names (ococ call
+         frequency 1, after fcntl); emit_c is true libc
+         ioctl but the interpreter rejected it as an
+         unknown extern, and no preamble declaration
+         arrived for an ioctl-only program (the terminal
+         helper chunk's <sys/ioctl.h> only arrives with
+         an sa_* name; implicit, measured); emit_c now
+         self-declares it beside fcntl.  Variadic: the
+         SA declaration may carry 2 or 3 parameters (or
+         a variadic tail); a missing third argument
+         reads as 0 -- UB in C for the requests that
+         take one, so the defined default is a
+         registered divergence, exact for FIOCLEX/
+         FIONCLEX and every other no-argument request.
+         Semantics measured on the host glibc 2.39
+         (errno preset 42, -fno-builtin): success
+         leaves errno untouched; FIONREAD (21531)
+         reports the readable byte count through an
+         int pointer (pipe and socket alike, a regular
+         file reports 0), FIONBIO (21537) toggles
+         O_NONBLOCK from an int pointer, TIOCGWINSZ/
+         TIOCSWINSZ (21523/21524) round trip the
+         8-byte struct winsize on a pty, TCGETS/TCSETS
+         (21505/21506) round trip the 60-byte struct
+         termios, FIOCLEX/FIONCLEX (21585/21584) set
+         and clear FD_CLOEXEC with no argument; an
+         unknown request is -1/ENOTTY 25 on pipe, file
+         and pty alike, a bad/negative fd -1/EBADF 9
+         judged before the request, a NULL pointer
+         argument -1/EFAULT 14, request high bits
+         past 32 ignored by the kernel.  Unix has no
+         ioctl binding, so the call runs through the
+         pty_stubs.c sa_ioctl stub with the modelled
+         errno preset installed; the third argument's
+         shape is decided from the request's low 32
+         bits (int-pointer requests a 4-byte image,
+         TIOCSTI a 1-byte image, winsize requests an
+         8-byte image, termios requests a 60-byte
+         image, everything else an integer passed as
+         long), pointer images copied in and back out
+         within the destination block (a short block
+         is zero-padded on the way in and only its
+         own bytes written back, where C would overrun
+         the allocation, registered), a NULL pointer
+         passed through as NULL so the kernel EFAULT
+         surfaces exactly, a wild pointer loud.  An
+         unknown request carrying a pointer argument
+         traps loudly rather than guessing the image
+         width the kernel would copy (SIOCGIFCONF and
+         its kin, registered); an unknown request
+         with an integer argument passes the integer
+         through, so the kernel's own ENOTTY/EFAULT
+         surfaces exactly.  Windows has ioctl in
+         winsock only, registered. *)
+      let i32 v = Int32.to_int (Int64.to_int32 (to_int64 v)) in
+      let fd = i32 (need 0) in
+      let request = to_int64 (need 1) in
+      let image_width =
+        match Int64.to_int32 request with
+        | 21531l | 21537l | 21521l | 21519l | 21520l
+        | 21586l | 35077l -> Some 4
+        | 21522l -> Some 1
+        | 21523l | 21524l -> Some 8
+        | 21505l | 21506l | 21507l | 21508l -> Some 60
+        | _ -> None
+      in
+      (match image_width, arg 2 with
+       | None, None ->
+           let (rc, e, _) =
+             ioctl_c fd request 0L "" 0 (errno_get it)
+           in
+           errno_set it e;
+           VInt (Int64.of_int rc)
+       | None, Some a ->
+           (match decode_ptr it a with
+            | Some (b, _) when b <> 0 ->
+                raise
+                  (Runtime_error
+                     "ioctl: unknown request with pointer \
+                      argument")
+            | _ ->
+                if is_null a then begin
+                  let (rc, e, _) =
+                    ioctl_c fd request 0L "" 2 (errno_get it)
+                  in
+                  errno_set it e;
+                  VInt (Int64.of_int rc)
+                end
+                else begin
+                  let (rc, e, _) =
+                    ioctl_c fd request (to_int64 a) "" 0
+                      (errno_get it)
+                  in
+                  errno_set it e;
+                  VInt (Int64.of_int rc)
+                end)
+       | Some _, (None | Some (VInt 0L)) ->
+           let (rc, e, _) =
+             ioctl_c fd request 0L "" 2 (errno_get it)
+           in
+           errno_set it e;
+           VInt (Int64.of_int rc)
+       | Some width, Some ptr ->
+           if is_null ptr then begin
+             let (rc, e, _) =
+               ioctl_c fd request 0L "" 2 (errno_get it)
+             in
+             errno_set it e;
+             VInt (Int64.of_int rc)
+           end
+           else
+             (match decode_ptr it ptr with
+              | Some (b, off) when b <> 0 ->
+                  let bytes = block_bytes it (b, off) in
+                  if Int64.compare off 0L < 0
+                     || Int64.compare off
+                          (Int64.of_int (Bytes.length bytes))
+                        > 0
+                  then
+                    raise
+                      (Runtime_error
+                         "ioctl: argument pointer out of bounds");
+                  let start = Int64.to_int off in
+                  let remaining = Bytes.length bytes - start in
+                  let have = min width remaining in
+                  let image = Bytes.make width '\000' in
+                  Bytes.blit bytes start image 0 have;
+                  let (rc, e, out) =
+                    ioctl_c fd request 0L (Bytes.to_string image)
+                      1 (errno_get it)
+                  in
+                  errno_set it e;
+                  if have > 0 then begin
+                    clear_overlay_range it b off have;
+                    Bytes.blit_string out 0 bytes start have
+                  end;
+                  VInt (Int64.of_int rc)
+              | _ ->
+                  raise
+                    (Runtime_error
+                       "ioctl: expected argument pointer")))
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,

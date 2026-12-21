@@ -600,3 +600,73 @@ CAMLprim value sa_fcntl_bytecode(value *argv, int argn)
   return sa_fcntl(argv[0], argv[1], argv[2], argv[3], argv[4],
                   argv[5]);
 }
+
+/* ioctl for the libc-direct mirror (inventory143): OCaml's
+ * Unix module has no ioctl binding, so the variadic call runs
+ * here with the caller's errno preset installed and the
+ * kernel keeps its own validation order and errno (measured
+ * glibc 2.39: bad fd EBADF judged before an unknown
+ * request's ENOTTY; FIONREAD/FIONBIO take an int pointer,
+ * TIOCGWINSZ/TIOCSWINSZ an 8-byte struct winsize,
+ * TCGETS/TCSETS a 60-byte struct termios, FIOCLEX/FIONCLEX
+ * no argument; a NULL pointer argument is EFAULT; request
+ * high bits past 32 are ignored by the kernel).  The third
+ * argument arrives by shape, decided by the interpreter
+ * from the request: mode 0 an integer (passed as long),
+ * mode 1 a pointer image whose width is the image length
+ * (at most 60 bytes), mode 2 a NULL pointer (the kernel's
+ * EFAULT shape).  Pointer images are copied in and back
+ * out.  Returns (rc, errno_after, image_out): rc the raw
+ * ioctl return, image_out the pointer image after the call
+ * ("" for the integer and NULL shapes).  A wild SA pointer
+ * never reaches here (the interpreter traps loudly). */
+CAMLprim value sa_ioctl(value fd, value request, value arg,
+                        value image, value mode, value preset)
+{
+  CAMLparam5(fd, request, arg, image, mode);
+  CAMLxparam1(preset);
+  CAMLlocal2(res, out);
+  char buf[60];
+  size_t n = 0;
+  int rc, e;
+  if (Int_val(mode) == 1) {
+    size_t have = caml_string_length(image);
+    n = have < sizeof buf ? have : sizeof buf;
+    memset(buf, 0, sizeof buf);
+    memcpy(buf, String_val(image), n);
+  }
+  errno = Int_val(preset);
+  switch (Int_val(mode)) {
+  case 1:
+    rc = ioctl(Int_val(fd),
+               (unsigned long)Int64_val(request), (void *)buf);
+    break;
+  case 2:
+    rc = ioctl(Int_val(fd),
+               (unsigned long)Int64_val(request), (void *)NULL);
+    break;
+  default:
+    rc = ioctl(Int_val(fd),
+               (unsigned long)Int64_val(request),
+               (long)Int64_val(arg));
+    break;
+  }
+  e = errno;
+  out = caml_alloc_string(n);
+  if (n > 0)
+    memcpy((char *)String_val(out), buf, n);
+  res = caml_alloc_tuple(3);
+  Store_field(res, 0, Val_int(rc));
+  Store_field(res, 1, Val_int(e));
+  Store_field(res, 2, out);
+  CAMLreturn(res);
+}
+
+/* Bytecode entry point for sa_ioctl (more than five
+ * arguments). */
+CAMLprim value sa_ioctl_bytecode(value *argv, int argn)
+{
+  (void)argn;
+  return sa_ioctl(argv[0], argv[1], argv[2], argv[3], argv[4],
+                  argv[5]);
+}

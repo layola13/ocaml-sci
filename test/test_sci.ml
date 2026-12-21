@@ -39619,6 +39619,257 @@ L_PARENT:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* ioctl (inventory143): rank 36 in the muse 74375
+     order (ococ freq 1, after fcntl); emit_c was true
+     libc ioctl but the interpreter rejected it as an
+     unknown extern, and the C end compiled implicit
+     without an sa_* name (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares ioctl
+     beside fcntl).  Measured glibc 2.39 shapes (errno
+     preset 42): FIONREAD reports the readable byte
+     count (request high bits past 32 ignored),
+     FIONBIO toggles O_NONBLOCK, NULL pointer argument
+     -1/EFAULT 14, unknown request -1/ENOTTY 25, bad
+     fd -1/EBADF 9 judged before the request,
+     TIOCGWINSZ/TCGETS/TIOCOUTQ on a pipe -1/ENOTTY
+     with the image untouched, FIOCLEX/FIONCLEX round
+     trip FD_CLOEXEC with no argument, FIONREAD on a
+     regular file reports 0.  Unix has no ioctl
+     binding, so the interp call runs through the
+     pty_stubs.c sa_ioctl stub, the third argument's
+     shape decided from the request.  A wild pointer
+     and an unknown request carrying a pointer trap
+     loudly (the loud checks below).  errno preset
+     before each call. *)
+  let ioctl_src = {|@extern ioctl(fd: i32, request: u64, ...) -> i32
+@extern pipe(fds: ptr) -> i32
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern fcntl(fd: i32, cmd: i32, ...) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern close(fd: i32) -> i32
+@extern unlink(path: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PATH = utf8:"/tmp/ocaml_sci_ioctl143\0"
+@const MSG = utf8:"hello\0"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n\0"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    pv = alloc 8
+    r = call @pipe(pv)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    pr = load pv+0 as i32
+    pw = load pv+4 as i32
+    w = call @write(pw, &MSG, 5)
+    ok = eq w, 5
+    bad = sub 1, ok
+    fails = add fails, bad
+    n = alloc 8
+    store n+0, -7 as i32
+    store ep+0, 42 as i32
+    r = call @ioctl(pr, 21531, n)
+    e1 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    nv = load n+0 as i32
+    ok = eq nv, 5
+    bad = sub 1, ok
+    fails = add fails, bad
+    store n+0, -7 as i32
+    store ep+0, 42 as i32
+    r = call @ioctl(pr, 4294989827, n)
+    e2 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    nv = load n+0 as i32
+    ok = eq nv, 5
+    bad = sub 1, ok
+    fails = add fails, bad
+    on = alloc 8
+    store on+0, 1 as i32
+    store ep+0, 42 as i32
+    r = call @ioctl(pr, 21537, on)
+    e3 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    fl = call @fcntl(pr, 3, 0)
+    nb = and fl, 2048
+    ok = eq nb, 2048
+    bad = sub 1, ok
+    fails = add fails, bad
+    store on+0, 0 as i32
+    store ep+0, 42 as i32
+    r = call @ioctl(pr, 21537, on)
+    e4 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    fl = call @fcntl(pr, 3, 0)
+    nb = and fl, 2048
+    ok = eq nb, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @ioctl(pr, 21531, 0)
+    e5 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @ioctl(pr, 57005, 0)
+    e6 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @ioctl(9999, 21531, n)
+    e7 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @ioctl(9999, 57005, 0)
+    e8 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ws = alloc 8
+    store ws+0, 305419896 as i32
+    store ep+0, 42 as i32
+    r = call @ioctl(pr, 21523, ws)
+    e9 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    wv = load ws+0 as i32
+    ok = eq wv, 305419896
+    bad = sub 1, ok
+    fails = add fails, bad
+    tio = alloc 64
+    store ep+0, 42 as i32
+    r = call @ioctl(pr, 21505, tio)
+    e10 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @ioctl(pr, 21585)
+    e11 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    fl = call @fcntl(pr, 1, 0)
+    nb = and fl, 1
+    ok = eq nb, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @ioctl(pr, 21584)
+    e12 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    fl = call @fcntl(pr, 1, 0)
+    nb = and fl, 1
+    ok = eq nb, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    fd = call @open(&PATH, 578, 384)
+    ok = sgt fd, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store n+0, -7 as i32
+    store ep+0, 42 as i32
+    r = call @ioctl(fd, 21531, n)
+    e13 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    nv = load n+0 as i32
+    ok = eq nv, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @ioctl(pw, 21521, n)
+    e14 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    c = call @unlink(&PATH)
+    !c
+    c = call @close(pr)
+    !c
+    c = call @close(pw)
+    !c
+    qq = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14)
+    !qq
+    !wv
+    !tio
+    !ws
+    !fd
+    !nb
+    !fl
+    !on
+    !nv
+    !n
+    !w
+    !pw
+    !pr
+    !pv
+    !ok
+    !bad
+    !r
+    !e14
+    !e13
+    !e12
+    !e11
+    !e10
+    !e9
+    !e8
+    !e7
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "ioctl" (prelude ^ ioctl_src) 0
+    "fails=0 e=42,42,42,42,14,25,9,9,25,25,42,42,42,25\n";
+  expect_run "interp ioctl" ioctl_src 0
+    "fails=0 e=42,42,42,42,14,25,9,9,25,25,42,42,42,25\n";
+  check "interp ioctl loud"
+    (try
+       ignore
+         (run_str
+            "@extern ioctl(fd: i32, request: u64, ...) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @ioctl(1, 21531, 12345)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
+  check "interp ioctl unknown-ptr loud"
+    (try
+       ignore
+         (run_str
+            "@extern ioctl(fd: i32, request: u64, ...) -> i32\n\
+             @main() -> i32:\nL_E:\n    p = alloc 16\n\
+             \    r = call @ioctl(1, 35090, p)\n\
+             \    !p\n    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
