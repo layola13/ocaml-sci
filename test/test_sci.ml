@@ -25771,6 +25771,48 @@ L_E:
 |} in
   run_case "_Exit" _Exit_src 42 "before\n";
   expect_run "interp _Exit" _Exit_src 42 "before\n";
+  (* abort (inventory147): rank 40 in the muse 74375
+     order (frequency 0, after _getpid); emit_c is
+     true libc abort, declared by the preamble
+     <stdlib.h> (ISO C, measured compiling under
+     -Werror=implicit-function-declaration, so no
+     self-declaration, the exit/_Exit shape; abort is
+     already in libc_externs), but the interpreter
+     rejected it as an unknown extern.  This is the
+     libc direct name, distinct from the muse 63932
+     abort hybrid weak-stub shape (unknown externs:
+     diagnostic, then exit(1)).  Dual-end pin: the
+     print before the call lands on both ends
+     (sa_print_bytes is unbuffered), abort() stops
+     execution before the second print, both ends
+     rc 134 (C end dies by SIGABRT, shell code
+     128+6; interpreter raises Panic_exn 134, the
+     sa_std_process_abort shape, and run_module
+     reports 134).  Measured glibc shapes not pinned
+     because the ends diverge by registration:
+     buffered stdio output is dropped and atexit
+     handlers do not run (the interpreter is
+     unbuffered with no atexit registry), a SIGABRT
+     handler runs first but returning from it, or
+     ignoring the signal, still ends in SIGABRT
+     death (no handler reachable from SA externs),
+     the embedding host survives the interpreter
+     panic where the C process dies by signal, and
+     a fork child ends exited/134 in the interpreter
+     where glibc's child dies signaled (sig 6). *)
+  let abort_src = {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const BEFORE_MSG = utf8:"before\n"
+@const AFTER_MSG = utf8:"after\n"
+@extern abort() -> void
+@main() -> i32:
+L_E:
+    call @sa_print_bytes(&BEFORE_MSG, 7)
+    call @abort()
+    call @sa_print_bytes(&AFTER_MSG, 6)
+    return 0
+|} in
+  run_case "abort" abort_src 134 "before\n";
+  expect_run "interp abort" abort_src 134 "before\n";
   (* read (inventory75): first fd-family name after the
      muse 72954 pricing of read/write/open/close/dup;
      emit_c is true libc read but the interpreter

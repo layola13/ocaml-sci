@@ -22123,6 +22123,49 @@ and call_builtin it name args =
          Unix._exit, so the child never resumes the
          host or flushes its copy. *)
       raise (Exit_exn (Int64.to_int (to_int64 (need 0))))
+  | "abort" ->
+      (* abort (inventory147): rank 40 in the muse 74375
+         order (frequency 0, after _getpid); emit_c
+         resolves against true libc abort (ISO C,
+         declared by the preamble <stdlib.h>, measured
+         compiling under
+         -Werror=implicit-function-declaration, so no
+         self-declaration is needed, the exit/_Exit
+         shape; abort is already in libc_externs, the
+         noreturn hijack class) but the interpreter
+         rejected it as an unknown extern (loud
+         safe-side mismatch).  This is the libc direct
+         name, distinct from the muse 63932 abort
+         hybrid, which is the weak-stub shape for
+         unknown externs (diagnostic, then exit(1)).
+         Measured glibc 2.39: the process dies by
+         SIGABRT at the call (shell/wait rc 134),
+         buffered stdio output is dropped and atexit
+         handlers do not run; a SIGABRT handler runs
+         first and may end the process itself, but if
+         it returns, or the signal is ignored, glibc
+         still terminates by SIGABRT; in a fork child
+         the child dies signaled (sig 6) with its copy
+         of buffered output dropped, the parent
+         flushing its own once.  Mirror shape is the
+         sa_std_process_abort one: raise Panic_exn
+         (134, "abort"), so execution stops at the
+         call, run_module prints the PANIC line on
+         stderr and reports 128 + (134 land 0x7F) =
+         134, the SIGABRT shell code.  Registered
+         divergences: the embedding host survives
+         where the C end dies by signal (the panic
+         shape generally), interpreter stdout and
+         streams are unbuffered so the dropped-buffer
+         half has no observable counterpart (the
+         file-model registered divergence), no atexit
+         registry or SIGABRT handler is reachable from
+         SA externs, and in a fork child
+         (inventory118) Panic_exn reaches run_module,
+         whose forked_child path ends the child with
+         Unix._exit 134 (exited/134) where glibc's
+         child dies signaled by SIGABRT. *)
+      raise (Panic_exn (134, "abort"))
   | "read" ->
       (* read (inventory75): first fd-family name (muse
          72954 priced read/write/open/close/dup, then
