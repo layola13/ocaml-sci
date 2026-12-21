@@ -38220,6 +38220,166 @@ L_P9:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* fsync (inventory137): rank 30 in the muse 74375
+     order (ococ freq 3, after execvpe); emit_c was
+     true libc fsync but the interpreter rejected it
+     as an unknown extern, and the C end compiled
+     implicit without an sa_std_fs_* name (measured
+     with -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares fsync
+     beside execvpe, and the fs helper chunk's
+     identical declaration beside it is compatible).
+     Measured glibc 2.39 shapes (errno preset 42;
+     OCaml Unix.fsync probed identical): a regular
+     file read-write after a write, read-only and a
+     directory fd succeed with errno untouched; a
+     pipe either end, a socketpair socket and
+     /dev/null fail -1/EINVAL 22; a bad, negative or
+     closed fd fails -1/EBADF 9.  Errno preset
+     before each call. *)
+  let fsync_src = {|@extern fsync(fd: i32) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern close(fd: i32) -> i32
+@extern pipe(fds: ptr) -> i32
+@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+@extern remove(&path: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PF = utf8:"/tmp/ocaml_sci_fsync137_f.txt"
+@const PDOT = utf8:"."
+@const DN = utf8:"/dev/null"
+@const MSG = utf8:"hello"
+@const F = utf8:"fails=%ld clean=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    sv = alloc 8
+    c0 = call @remove(&PF)
+    !c0
+    fd = call @open(&PF, 578, 420)
+    n = call @write(fd, &MSG, 5)
+    ok = eq n, 5
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @fsync(fd)
+    e1 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    fd = call @open(&PF, 0)
+    store ep+0, 42 as i32
+    r = call @fsync(fd)
+    e2 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    fd = call @open(&PDOT, 0)
+    store ep+0, 42 as i32
+    r = call @fsync(fd)
+    e3 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    r = call @pipe(sv)
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    store ep+0, 42 as i32
+    r = call @fsync(a)
+    e4 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @fsync(b)
+    e5 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(a)
+    !c
+    c = call @close(b)
+    !c
+    r = call @socketpair(1, 1, 0, sv)
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    store ep+0, 42 as i32
+    r = call @fsync(a)
+    e6 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(a)
+    !c
+    c = call @close(b)
+    !c
+    fd = call @open(&DN, 2)
+    store ep+0, 42 as i32
+    r = call @fsync(fd)
+    e7 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    store ep+0, 42 as i32
+    r = call @fsync(9999)
+    e8 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @fsync(-1)
+    e9 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    fd = call @open(&PF, 0)
+    c = call @close(fd)
+    !c
+    store ep+0, 42 as i32
+    r = call @fsync(fd)
+    e10 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    clean = call @remove(&PF)
+    q = call @printf(&F, fails, clean, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10)
+    !q
+    !clean
+    !e10
+    !e9
+    !e8
+    !e7
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !b
+    !a
+    !n
+    !fd
+    !r
+    !bad
+    !ok
+    !sv
+    !ep
+    return 0
+|} in
+  run_case "fsync" (prelude ^ fsync_src) 0
+    "fails=0 clean=0 e=42,42,42,22,22,22,22,9,9,9\n";
+  expect_run "interp fsync" fsync_src 0
+    "fails=0 clean=0 e=42,42,42,22,22,22,22,9,9,9\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
