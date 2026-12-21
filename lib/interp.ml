@@ -25094,6 +25094,73 @@ and call_builtin it name args =
         put_ptr 24 addrs_id;
         VPtr (he_id, 0L)
       end
+  | "gethostname" ->
+      (* gethostname (inventory140): rank 33 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 2, after gethostbyname); emit_c
+         resolved the name against true libc
+         (libc_externs, no weak stub) but the
+         interpreter rejected it as an unknown extern,
+         and no preamble header declared it for a
+         gethostname-only program (the net helper
+         chunk's self-declaration only appears with an
+         sa_net_* name; implicit, measured); emit_c
+         now self-declares it beside gethostbyname.
+         Semantics measured on the host glibc 2.39
+         (errno preset 42, -fno-builtin): len past the
+         name length succeeds -- name plus NUL written,
+         bytes past the NUL untouched, interior
+         pointers included, errno untouched; len at or
+         below the name length (but nonzero) fails
+         -1/ENAMETOOLONG (36) after writing the first
+         len bytes of the name with no NUL, the rest
+         untouched; len 0 fails -1/ENAMETOOLONG with
+         the buffer untouched, even for a NULL buffer
+         (the length check comes first, no deref).
+         len is size_t, so a negative i64 is a huge
+         bound and succeeds.  NULL or wild buf with a
+         nonzero len segfaults in glibc (measured,
+         signal 11); here it is the loud trap, the
+         getcwd shape.  The name is the real host name
+         (Unix.gethostname, as sa_env_hostname), so
+         both ends read the same string.  Windows has
+         gethostname in winsock only, registered. *)
+      let buf = need 0 in
+      let len = to_int64 (need 1) in
+      if len = 0L then begin
+        errno_set it 36;
+        VInt (-1L)
+      end
+      else
+        (match decode_ptr it buf with
+         | None ->
+             raise
+               (Runtime_error
+                  "gethostname expects a pointer")
+         | Some (b, off) ->
+             let name = Unix.gethostname () in
+             let n = String.length name in
+             if
+               Int64.unsigned_compare len
+                 (Int64.of_int n)
+               > 0
+             then begin
+               let bytes = check_bounds it (b, off) (n + 1) in
+               clear_overlay_range it b off (n + 1);
+               Bytes.blit_string name 0 bytes
+                 (Int64.to_int off) n;
+               Bytes.set bytes (Int64.to_int off + n) '\000';
+               VInt 0L
+             end
+             else begin
+               let w = Int64.to_int len in
+               let bytes = check_bounds it (b, off) w in
+               clear_overlay_range it b off w;
+               Bytes.blit_string name 0 bytes
+                 (Int64.to_int off) w;
+               errno_set it 36;
+               VInt (-1L)
+             end)
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,

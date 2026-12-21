@@ -38688,6 +38688,217 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* gethostname (inventory140): rank 33 in the muse
+     74375 order (ococ freq 2, after gethostbyname);
+     emit_c resolved the name against true libc but
+     the interpreter rejected it as an unknown extern,
+     and a gethostname-only program compiled implicit
+     (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares it
+     beside gethostbyname).  Measured glibc 2.39
+     shapes (errno preset 42): len past the name
+     length succeeds, name plus NUL written, bytes
+     past the NUL untouched, errno untouched; len
+     at or below the name length fails -1 with
+     ENAMETOOLONG (36) after writing the first len
+     bytes of the name with no NUL, the rest
+     untouched; len 0 fails -1/36 with the buffer
+     untouched, even for a NULL buffer.  A negative
+     len is a huge size_t bound and succeeds.  NULL
+     or wild buf with nonzero len segfaults in glibc
+     and traps loudly here (the loud check below).
+     The name is the host's own, so the pin checks
+     shapes against the first read, not a fixed
+     string. *)
+  let gethostname_src = {|@extern gethostname(buf: ptr, len: i64) -> i32
+@extern strlen(s: ptr) -> i64
+@extern memcmp(a: ptr, b: ptr, n: i64) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d\n\0"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    buf = alloc 256
+    store buf+255, 170 as u8
+    store ep+0, 42 as i32
+    r1 = call @gethostname(buf, 256)
+    e1 = load ep+0 as i32
+    ok = eq r1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    len = call @strlen(buf)
+    ok = sgt len, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = slt len, 200
+    bad = sub 1, ok
+    fails = add fails, bad
+    gv = load buf+255 as u8
+    ok = eq gv, 170
+    bad = sub 1, ok
+    fails = add fails, bad
+    len1 = add len, 1
+    buf2 = alloc 256
+    gp = ptr_add buf2, len1
+    store gp+0, 170 as u8
+    store ep+0, 42 as i32
+    r2 = call @gethostname(buf2, len1)
+    e2 = load ep+0 as i32
+    ok = eq r2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cmp = call @memcmp(buf, buf2, len1)
+    ok = eq cmp, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    gv2 = load gp+0 as u8
+    ok = eq gv2, 170
+    bad = sub 1, ok
+    fails = add fails, bad
+    buf3 = alloc 256
+    gp3 = ptr_add buf3, len
+    store gp3+0, 170 as u8
+    store ep+0, 42 as i32
+    r3 = call @gethostname(buf3, len)
+    e3 = load ep+0 as i32
+    ok = eq r3, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    cmp3 = call @memcmp(buf, buf3, len)
+    ok = eq cmp3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    gv3 = load gp3+0 as u8
+    ok = eq gv3, 170
+    bad = sub 1, ok
+    fails = add fails, bad
+    buf4 = alloc 256
+    store buf4+1, 170 as u8
+    store ep+0, 42 as i32
+    r4 = call @gethostname(buf4, 1)
+    e4 = load ep+0 as i32
+    ok = eq r4, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    b40 = load buf4+0 as u8
+    b10 = load buf+0 as u8
+    ok = eq b40, b10
+    bad = sub 1, ok
+    fails = add fails, bad
+    gv4 = load buf4+1 as u8
+    ok = eq gv4, 170
+    bad = sub 1, ok
+    fails = add fails, bad
+    buf5 = alloc 256
+    store buf5+0, 170 as u8
+    store ep+0, 42 as i32
+    r5 = call @gethostname(buf5, 0)
+    e5 = load ep+0 as i32
+    ok = eq r5, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    gv5 = load buf5+0 as u8
+    ok = eq gv5, 170
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r6 = call @gethostname(0, 0)
+    e6 = load ep+0 as i32
+    ok = eq r6, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    buf6 = alloc 256
+    store ep+0, 42 as i32
+    r7 = call @gethostname(buf6, -1)
+    e7 = load ep+0 as i32
+    ok = eq r7, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cmp6 = call @memcmp(buf, buf6, len1)
+    ok = eq cmp6, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    buf7 = alloc 256
+    store buf7+0, 170 as u8
+    innerp = ptr_add buf7, 4
+    store ep+0, 42 as i32
+    r8 = call @gethostname(innerp, 252)
+    e8 = load ep+0 as i32
+    ok = eq r8, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cmp7 = call @memcmp(buf, innerp, len1)
+    ok = eq cmp7, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    gv7 = load buf7+0 as u8
+    ok = eq gv7, 170
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8)
+    !q
+    !gv7
+    !cmp7
+    !r8
+    !e8
+    !innerp
+    !buf7
+    !cmp6
+    !r7
+    !e7
+    !buf6
+    !r6
+    !e6
+    !gv5
+    !r5
+    !e5
+    !buf5
+    !gv4
+    !b10
+    !b40
+    !r4
+    !e4
+    !buf4
+    !gv3
+    !cmp3
+    !r3
+    !e3
+    !gp3
+    !buf3
+    !gv2
+    !cmp
+    !r2
+    !e2
+    !gp
+    !buf2
+    !len1
+    !gv
+    !len
+    !r1
+    !e1
+    !buf
+    !bad
+    !ok
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "gethostname" (prelude ^ gethostname_src) 0
+    "fails=0 e=42,42,36,36,36,36,42,42\n";
+  expect_run "interp gethostname" gethostname_src 0
+    "fails=0 e=42,42,36,36,36,36,42,42\n";
+  check "interp gethostname loud"
+    (try
+       ignore
+         (run_str
+            "@extern gethostname(buf: ptr, len: i64) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @gethostname(0, 256)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

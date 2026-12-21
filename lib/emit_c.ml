@@ -3015,7 +3015,8 @@ let emit_c (m : module_) : string =
          || s.fname = "tcgetattr" || s.fname = "socketpair"
          || s.fname = "utimes" || s.fname = "shutdown"
          || s.fname = "execvpe" || s.fname = "fsync"
-         || s.fname = "getuid" || s.fname = "gethostbyname")
+         || s.fname = "getuid" || s.fname = "gethostbyname"
+         || s.fname = "gethostname")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3214,6 +3215,17 @@ let emit_c (m : module_) : string =
       emit
         "extern struct hostent *gethostbyname(const char *);"
     end;
+    if List.exists (fun s -> s.fname = "gethostname") externs
+    then
+      (* gethostname (inventory140): POSIX name with no
+         ISO C declaration; without this a
+         gethostname-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         net helper chunk's identical declaration
+         beside it is compatible.  Windows has
+         gethostname in winsock only, registered. *)
+      emit "extern int gethostname(char *, size_t);";
     if List.exists (fun s -> s.fname = "getsockname") externs
     then begin
       (* getsockname (inventory121): POSIX name with no
