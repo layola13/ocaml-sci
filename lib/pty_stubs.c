@@ -398,3 +398,77 @@ CAMLprim value sa_utimes(value path, value image)
     return Val_int(-errno);
   return Val_int(0);
 }
+
+/* gethostbyname for the libc-direct interp mirror
+ * (inventory139): Unix.gethostbyname wraps the same NSS
+ * lookup but raises Not_found and cannot report what the
+ * call did to errno -- measured glibc 2.39 shapes: a
+ * numeric (inet_aton) name, valid or invalid, leaves errno
+ * untouched; a name resolved or refused through NSS
+ * leaves errno 0.  So the lookup itself runs here with
+ * the caller's errno preset installed, and the hostent
+ * contents are copied out before the next call can
+ * overwrite glibc's static storage.  Returns (found,
+ * errno_after, h_name, aliases, h_addrtype, h_length,
+ * addrs): aliases joined with NUL bytes ("" when none),
+ * addrs the raw h_length-byte addresses concatenated.
+ * h_errno is not modelled (no SA surface reaches it).
+ * A NULL name never reaches here (glibc segfaults,
+ * measured; the interpreter's file_cstr traps loudly). */
+#include <netdb.h>
+#include <stdlib.h>
+CAMLprim value sa_gethostbyname(value name, value preset)
+{
+  CAMLparam2(name, preset);
+  CAMLlocal4(res, s_name, s_aliases, s_addrs);
+  struct hostent *he;
+  int e, i, nalias = 0, naddr = 0;
+  size_t alias_len = 0, addr_len = 0;
+  char *dst;
+  errno = Int_val(preset);
+  he = gethostbyname(String_val(name));
+  e = errno;
+  if (he == NULL) {
+    res = caml_alloc_tuple(7);
+    Store_field(res, 0, Val_int(0));
+    Store_field(res, 1, Val_int(e));
+    Store_field(res, 2, caml_copy_string(""));
+    Store_field(res, 3, caml_copy_string(""));
+    Store_field(res, 4, Val_int(0));
+    Store_field(res, 5, Val_int(0));
+    Store_field(res, 6, caml_copy_string(""));
+    CAMLreturn(res);
+  }
+  while (he->h_aliases[nalias] != NULL) {
+    alias_len += strlen(he->h_aliases[nalias]) + 1;
+    nalias++;
+  }
+  while (he->h_addr_list[naddr] != NULL)
+    naddr++;
+  addr_len = (size_t)naddr * (size_t)he->h_length;
+  s_name = caml_copy_string(he->h_name);
+  s_aliases = caml_alloc_string(alias_len > 0 ? alias_len - 1 : 0);
+  dst = (char *)String_val(s_aliases);
+  for (i = 0; i < nalias; i++) {
+    size_t len = strlen(he->h_aliases[i]);
+    memcpy(dst, he->h_aliases[i], len);
+    dst += len;
+    if (i + 1 < nalias)
+      *dst++ = '\0';
+  }
+  s_addrs = caml_alloc_string(addr_len);
+  dst = (char *)String_val(s_addrs);
+  for (i = 0; i < naddr; i++) {
+    memcpy(dst, he->h_addr_list[i], (size_t)he->h_length);
+    dst += he->h_length;
+  }
+  res = caml_alloc_tuple(7);
+  Store_field(res, 0, Val_int(1));
+  Store_field(res, 1, Val_int(e));
+  Store_field(res, 2, s_name);
+  Store_field(res, 3, s_aliases);
+  Store_field(res, 4, Val_int(he->h_addrtype));
+  Store_field(res, 5, Val_int(he->h_length));
+  Store_field(res, 6, s_addrs);
+  CAMLreturn(res);
+}

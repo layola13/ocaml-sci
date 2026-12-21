@@ -3015,7 +3015,7 @@ let emit_c (m : module_) : string =
          || s.fname = "tcgetattr" || s.fname = "socketpair"
          || s.fname = "utimes" || s.fname = "shutdown"
          || s.fname = "execvpe" || s.fname = "fsync"
-         || s.fname = "getuid")
+         || s.fname = "getuid" || s.fname = "gethostbyname")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3194,6 +3194,26 @@ let emit_c (m : module_) : string =
          -Werror=implicit-function-declaration).
          Windows has no uid, registered. *)
       emit "extern int getuid(void);";
+    if List.exists (fun s -> s.fname = "gethostbyname") externs
+    then begin
+      (* gethostbyname (inventory139): POSIX name with no
+         ISO C declaration; without this a
+         gethostbyname-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         prototype needs struct hostent, so it carries a
+         guarded <netdb.h> include (the bind shape); the
+         net helper chunk's header beside it is
+         compatible.  Windows has gethostbyname in
+         winsock only, registered. *)
+      emit "#if defined(__has_include)";
+      emit "# if __has_include(<netdb.h>)";
+      emit "#  include <netdb.h>";
+      emit "# endif";
+      emit "#endif";
+      emit
+        "extern struct hostent *gethostbyname(const char *);"
+    end;
     if List.exists (fun s -> s.fname = "getsockname") externs
     then begin
       (* getsockname (inventory121): POSIX name with no

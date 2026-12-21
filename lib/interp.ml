@@ -214,6 +214,21 @@ external realpath_c : string -> int -> int * int * string
    validation order and errno.  Returns 0 or -errno. *)
 external utimes_c : string -> string -> int = "sa_utimes"
 
+(* gethostbyname for the libc-direct mirror (inventory139):
+   Unix.gethostbyname wraps the same NSS lookup but raises
+   Not_found and cannot report what the call did to errno
+   (measured: a numeric inet_aton name, valid or invalid,
+   leaves errno untouched; a name resolved or refused
+   through NSS leaves errno 0), so the lookup runs through
+   pty_stubs.c with the caller's errno preset installed and
+   the hostent contents copied out.  Returns (found,
+   errno_after, h_name, aliases, h_addrtype, h_length,
+   addrs): aliases NUL-joined ("" when none), addrs the raw
+   h_length-byte addresses concatenated. *)
+external gethostbyname_c :
+  string -> int -> int * int * string * string * int * int * string
+  = "sa_gethostbyname"
+
 (* sa_keyring: dlopen libsecret via keyring_stubs.c, mirroring sci
    sa_crypto_keyring.zig.  ASM keeps the probe surface (no dlopen in
    static syscall-only code), so keyring is interp-real / ASM-probe. *)
@@ -521,6 +536,7 @@ type interp = {
   file_pushback : (int, int list ref) Hashtbl.t;
   file_append : (int, bool) Hashtbl.t;
   errno_block : int option ref;
+  hostent_block : int option ref;
   strerror_cache : (int, int) Hashtbl.t;
   fs_metas : (int, fs_meta) Hashtbl.t;
   fs_entries : (int, (string * int * int64) list) Hashtbl.t;
@@ -645,6 +661,7 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       file_pushback = Hashtbl.create 16;
       file_append = Hashtbl.create 16;
       errno_block = ref None;
+      hostent_block = ref None;
       strerror_cache = Hashtbl.create 16;
       fs_metas = Hashtbl.create 16;
       fs_entries = Hashtbl.create 16;
@@ -24959,6 +24976,124 @@ and call_builtin it name args =
          and fork inheritance rather than a fixed
          number.  Windows has no uid, registered. *)
       VInt (Int64.of_int (Unix.getuid ()))
+  | "gethostbyname" ->
+      (* gethostbyname (inventory139): rank 32 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 2, after getuid); emit_c resolved the
+         name against true libc (libc_externs, no weak
+         stub) but the interpreter rejected it as an
+         unknown extern, and no preamble header declared
+         it for a gethostbyname-only program (implicit,
+         measured); emit_c now self-declares it beside
+         getuid with a guarded <netdb.h> include for
+         struct hostent.  Semantics measured on the host
+         glibc 2.39 (errno preset 42, -fno-builtin, local
+         resolution only): struct hostent is 32 bytes --
+         h_name ptr at 0, h_aliases ptr at 8, h_addrtype
+         i32 at 16, h_length i32 at 20, h_addr_list ptr
+         at 24.  A numeric inet_aton name (127.0.0.1,
+         1.2.3, 127.1, 0177.0.0.1, 2130706433) succeeds
+         with h_name the input verbatim, no aliases, one
+         address, errno untouched; a numeric-shaped but
+         invalid name (256.1.1.1, 1.2.3.4.5, 08.0.0.1,
+         an IPv6 literal) returns NULL with errno
+         untouched.  A name through NSS (localhost)
+         succeeds with the canonical h_name, the alias
+         list and every address, and leaves errno 0; a
+         refused name (empty, embedded space) returns
+         NULL and leaves errno 0.  The result is glibc's
+         static storage: the same pointer every call,
+         overwritten by the next success (a held pointer
+         reads the new h_name); a failure scribbles the
+         static buffer unpredictably (measured garbage),
+         where this arm keeps the previous contents, a
+         registered divergence.  h_errno (HOST_NOT_FOUND
+         1 on refusal, NO_RECOVERY 3 on the empty name,
+         left at 1 after an NSS success) has no SA
+         surface and is not modelled, registered.  The
+         lookup runs through the pty_stubs.c
+         sa_gethostbyname stub with the modelled errno
+         preset installed, so NSS, DNS and the errno
+         shapes are glibc's own; the hostent block here
+         is one reused 32-byte block (the errno_slot
+         shape) whose pointer fields round-trip through
+         the overlay, with fresh name/alias/address
+         sub-blocks per success.  NULL name segfaults in
+         glibc (measured, signal 11); here it follows
+         the file_cstr loud trap, the link/stat shape.
+         Windows has gethostbyname in winsock only,
+         registered. *)
+      let name = file_cstr it "gethostbyname" (need 0) in
+      let (found, errno_after, h_name, aliases, addrtype,
+           h_length, addrs) =
+        gethostbyname_c name (errno_get it)
+      in
+      errno_set it errno_after;
+      if found = 0 then null_ptr
+      else begin
+        let new_block bytes =
+          let id = !(it.next_block) in
+          incr it.next_block;
+          Hashtbl.replace it.blocks id bytes;
+          id
+        in
+        let cstr_block s =
+          new_block (Bytes.of_string (s ^ "\000"))
+        in
+        let ptr_array ids =
+          let bytes = Bytes.make (8 * (List.length ids + 1)) '\000' in
+          let id = new_block bytes in
+          List.iteri
+            (fun i sub ->
+               write_bytes_le bytes (Int64.of_int (8 * i)) 8
+                 (Int64.shift_left (Int64.of_int sub) 40);
+               Hashtbl.replace it.overlay
+                 (id, Int64.of_int (8 * i)) (VPtr (sub, 0L)))
+            ids;
+          id
+        in
+        let alias_ids =
+          if aliases = "" then []
+          else
+            List.map cstr_block
+              (String.split_on_char '\000' aliases)
+        in
+        let addr_ids =
+          if h_length <= 0 then []
+          else
+            let n = String.length addrs / h_length in
+            List.init n (fun i ->
+                new_block
+                  (Bytes.of_string
+                     (String.sub addrs (i * h_length) h_length)))
+        in
+        let name_id = cstr_block h_name in
+        let aliases_id = ptr_array alias_ids in
+        let addrs_id = ptr_array addr_ids in
+        let he_id =
+          match !(it.hostent_block) with
+          | Some id when Hashtbl.mem it.blocks id -> id
+          | _ ->
+              let id = new_block (Bytes.make 32 '\000') in
+              it.hostent_block := Some id;
+              id
+        in
+        let bytes = check_bounds it (he_id, 0L) 32 in
+        Bytes.fill bytes 0 32 '\000';
+        clear_overlay_range it he_id 0L 32;
+        let put_ptr off sub =
+          write_bytes_le bytes (Int64.of_int off) 8
+            (Int64.shift_left (Int64.of_int sub) 40);
+          Hashtbl.replace it.overlay (he_id, Int64.of_int off)
+            (VPtr (sub, 0L))
+        in
+        put_ptr 0 name_id;
+        put_ptr 8 aliases_id;
+        write_bytes_le bytes 16L 4 (Int64.of_int addrtype);
+        write_bytes_le bytes 20L 4 (Int64.of_int h_length);
+        put_ptr 24 addrs_id;
+        VPtr (he_id, 0L)
+      end
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,

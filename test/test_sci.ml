@@ -38487,6 +38487,207 @@ L_PARENT:
     "fails=0 e=42,42,42 st=0\n";
   expect_run "interp getuid" getuid_src 0
     "fails=0 e=42,42,42 st=0\n";
+  (* gethostbyname (inventory139): rank 32 in the muse
+     74375 order (ococ freq 2, after getuid); emit_c
+     resolved the name against true libc but the
+     interpreter rejected it as an unknown extern, and
+     the C end compiled implicit for a
+     gethostbyname-only program (measured with
+     -Werror=implicit-function-declaration on a minimal
+     probe; emit_c now self-declares it beside getuid
+     with a guarded <netdb.h>).  Measured glibc 2.39
+     shapes (errno preset 42, local resolution only):
+     struct hostent is 32 bytes (h_name +0, h_aliases
+     +8, h_addrtype i32 +16, h_length i32 +20,
+     h_addr_list +24); a numeric inet_aton name succeeds
+     with h_name verbatim, no aliases, one address,
+     errno untouched; a numeric-shaped invalid name
+     and an IPv6 literal return NULL, errno untouched;
+     an NSS name (localhost) succeeds canonical with
+     errno left 0; a refused name (empty, embedded
+     space) returns NULL with errno left 0.  The
+     result is static storage: the same pointer every
+     call, overwritten by the next success, so the pin
+     holds the first pointer across calls and reads
+     the new h_name through it.  h_errno has no SA
+     surface and is not modelled; a NULL name
+     segfaults in glibc and traps loudly here (the
+     loud check below). *)
+  let gethostbyname_src = {|@extern gethostbyname(&name: ptr) -> ptr
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const NUM = utf8:"127.0.0.1\0"
+@const LH = utf8:"localhost\0"
+@const BADNUM = utf8:"256.1.1.1\0"
+@const EMPTY = utf8:"\0"
+@const V6 = utf8:"::1\0"
+@const SPACE = utf8:"a b\0"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d\n\0"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    he1 = call @gethostbyname(&NUM)
+    e1 = load ep+0 as i32
+    ok = ne he1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    namep = load he1+0 as ptr
+    nb0 = load namep+0 as u8
+    ok = eq nb0, 49
+    bad = sub 1, ok
+    fails = add fails, bad
+    nb9 = load namep+9 as u8
+    ok = eq nb9, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    atype = load he1+16 as i32
+    ok = eq atype, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    alen = load he1+20 as i32
+    ok = eq alen, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    aliasp = load he1+8 as ptr
+    a0 = load aliasp+0 as ptr
+    ok = eq a0, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    listp = load he1+24 as ptr
+    addrp = load listp+0 as ptr
+    ab0 = load addrp+0 as u8
+    ok = eq ab0, 127
+    bad = sub 1, ok
+    fails = add fails, bad
+    ab3 = load addrp+3 as u8
+    ok = eq ab3, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    a1 = load listp+8 as ptr
+    ok = eq a1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    he2 = call @gethostbyname(&LH)
+    e2 = load ep+0 as i32
+    ok = ne he2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq he2, he1
+    bad = sub 1, ok
+    fails = add fails, bad
+    lnamep = load he2+0 as ptr
+    lnb0 = load lnamep+0 as u8
+    ok = eq lnb0, 108
+    bad = sub 1, ok
+    fails = add fails, bad
+    lnb9 = load lnamep+9 as u8
+    ok = eq lnb9, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    llistp = load he2+24 as ptr
+    laddrp = load llistp+0 as ptr
+    lab0 = load laddrp+0 as u8
+    ok = eq lab0, 127
+    bad = sub 1, ok
+    fails = add fails, bad
+    lab3 = load laddrp+3 as u8
+    ok = eq lab3, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    he3 = call @gethostbyname(&NUM)
+    e3 = load ep+0 as i32
+    ok = eq he3, he1
+    bad = sub 1, ok
+    fails = add fails, bad
+    onamep = load he1+0 as ptr
+    onb0 = load onamep+0 as u8
+    ok = eq onb0, 49
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    he4 = call @gethostbyname(&BADNUM)
+    e4 = load ep+0 as i32
+    ok = eq he4, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    he5 = call @gethostbyname(&EMPTY)
+    e5 = load ep+0 as i32
+    ok = eq he5, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    he6 = call @gethostbyname(&V6)
+    e6 = load ep+0 as i32
+    ok = eq he6, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    he7 = call @gethostbyname(&SPACE)
+    e7 = load ep+0 as i32
+    ok = eq he7, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7)
+    !q
+    !he7
+    !e7
+    !he6
+    !e6
+    !he5
+    !e5
+    !he4
+    !e4
+    !onb0
+    !onamep
+    !he3
+    !e3
+    !lab3
+    !lab0
+    !laddrp
+    !llistp
+    !lnb9
+    !lnb0
+    !lnamep
+    !he2
+    !e2
+    !a1
+    !ab3
+    !ab0
+    !addrp
+    !listp
+    !a0
+    !aliasp
+    !alen
+    !atype
+    !nb9
+    !nb0
+    !namep
+    !he1
+    !e1
+    !bad
+    !ok
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "gethostbyname" (prelude ^ gethostbyname_src) 0
+    "fails=0 e=42,0,42,42,0,42,0\n";
+  expect_run "interp gethostbyname" gethostbyname_src 0
+    "fails=0 e=42,0,42,42,0,42,0\n";
+  check "interp gethostbyname loud"
+    (try
+       ignore
+         (run_str
+            "@extern gethostbyname(name: ptr) -> ptr\n\
+             @main() -> i32:\nL_E:\n    r = call @gethostbyname(0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed
