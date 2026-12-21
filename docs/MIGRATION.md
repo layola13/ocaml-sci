@@ -6784,6 +6784,88 @@ DML/RETURNING/UPSERT、视图/CTAS/触发器、
 步：标量限定项/DISTINCT 单独形收口，或
 pg/mysql 真服务器差分。
 
+## db 单元 159：标量限定项/DISTINCT 单独形收口
+
+子查询内层扫描的捕获触发扩大（interp 与
+ASM 同步）：此前须随 JOIN/GROUP BY/HAVING/
+复合等捕获形才可达的单独形，现整段内层
+文本捕获物化、按既有 plain SELECT 全形
+求值，相关限定引用沿单元 158 参数代入。
+新可达：标量子查询限定项单独形（SELECT
+t.col 单列限定项，含相关/无相关、外层项、
+派生别名 d.x、new.col 触发器形）；标量/
+IN/NOT IN/EXISTS/NOT EXISTS 内层 SELECT
+DISTINCT 单列与 SELECT ALL 单列（ALL 为
+plain 量词，实测 SQLite 3.45.1）；标量/
+IN/EXISTS 内层项表多列（标量/IN 须 1 列、
+多列回 1，EXISTS 多列可达）、AS/裸别名项、
+深度 0 ORDER BY/LIMIT/OFFSET 单独形；
+IN/EXISTS 内层表达式/聚合/函数/CASE/
+CAST/字面量/字符串/参数 ?/括号/引号标识
+符项与首列后运算符/COLLATE/IS/IN/LIKE/
+GLOB/BETWEEN 等表达式续接单独形（标量
+表达式项沿既有 plain 路径不漂移；EXISTS
+(SELECT 1 ...) 沿既有 plain 相关形不捕获）。
+主引擎：SELECT ALL 量词；SELECT 项裸别名
+（AS 或 FROM 前标识符/引号标识符，须空白
+或右括号/引号后，防 1e2 误吞，UNION/
+INTERSECT/EXCEPT/FROM 不作别名）；DISTINCT
+与聚合/GROUP BY/HAVING/JOIN 聚合组合
+（结果行聚合后整体去重，含 count(DISTINCT
+x)、COLLATE NOCASE 去重、ORDER BY 别名/
+组列）。到达位置沿既有子查询可达面
+（SELECT 项、WHERE、CASE、HAVING、JOIN
+ON、ORDER BY、聚合参数、UPDATE SET/
+WHERE、DELETE WHERE、RETURNING、UPSERT
+SET/WHERE、INSERT..SELECT 源、INSERT
+VALUES/VALUES 项、复合分支、视图/CTAS/
+触发器体、CTE 体）；? 书写序与 prepare/
+bind/step/reset/clear/finalize 全通（含
+DISTINCT 内层 LIMIT ?，未绑定 EXISTS 形
+step 回 1）；事务/保存点/FK/只读
+query_only 回 8/attach-aux/EXPLAIN/重开
+沿既有。物化界沿既有：行 ≤32、列 ≤8、
+标量/IN 须 1 列、捕获结果名 ≤15 字节
+（未别名长 CASE/COLLATE 项名超界双侧
+回 1，加短别名可达），超界回 1 不造行；
+捕获内层整体物化，EXISTS 不惰性跳过；
+prepare/explain 期捕获物化可能提前报求值
+错误沿单元 153。诚实界（回 1，SQLite 允许
+或沿既有）：无限定外层列引用（沿单元 94/
+158 界）；标量/IN 内层 SELECT * 单独形
+（EXISTS SELECT * 沿既有可达，DISTINCT *
+EXISTS 可达、标量/IN 多列回 1）；VALUES
+内层 ORDER BY/LIMIT 单独形；内层表别名/
+自连接、CHECK/GENERATED/DEFAULT 子查询
+禁令、schema 限定列名与引用标识符限定
+引用、主引擎表达式项与聚合混用及 * +
+GROUP BY 等沿既有内层界（独立语句同
+回 1）。既有语料期望翻转 82 处常量（见
+提交说明：distinct/group2-8/subq/exists/
+scalarq/aggexpr/distinctagg/aggarg149/
+havjoin146/joingroup157/setret145/
+trigcoll130/valchk147/valexpr148/
+wheresub144/expr/case/concatcast/func/
+strfunc 中本单元新成功形改同长度
+坏列/坏表/表别名界形维持回 1，检查数
+不变；裸别名曾误吞大写 FROM 与 1e2，
+已修引擎）。新增 scalardist159
+双侧同语料 416 项检查（标量限定单独形、
+DISTINCT/ALL 单独形、IN/EXISTS 表达式/
+聚合/别名/ORDER/LIMIT 单独形、主 DISTINCT
++聚合与裸别名、到达位置、DML/RETURNING/
+UPSERT、视图/CTAS/触发器、坏形与界、
+? 与 prepare 周期、事务/保存点/FK/只读/
+attach/EXPLAIN、重开）与跨后端相位
+write/read/read2 分别 26/27/19 项检查
+（main+aux 文件库、双向读写，magics
+SCDB110U、载荷 94256 不变）。剩余偏离：
+上述诚实界；pg/mysql 真服务器差分未做；
+sci 引擎持久化（open 仍不落盘）未做。
+全量 test_sci 读数见提交说明。下一步：
+SELECT * 单独形/VALUES ORDER BY 收口，
+或 pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

@@ -4073,15 +4073,34 @@ let rec sq_parse (sql : string) : sqlite_parsed =
      clause (comma join) -- and a qualified IN /
      EXISTS item (first item token ident '.'), so
      those inners capture and materialize whole like
-     a compound inner instead of erroring *)
+     a compound inner instead of erroring.  Unit 159:
+     the qualified flag widens to every "alone" shape
+     the structured descriptor cannot carry -- a
+     qualified item, a DISTINCT / ALL item, an AS or
+     bare alias before FROM, a comma in the item
+     list, and a depth-zero ORDER BY / LIMIT /
+     OFFSET -- and the scalar inner captures on it
+     too, so a qualified scalar item and a DISTINCT
+     scalar / IN / EXISTS inner materialize whole; a
+     second flag marks an expression / aggregate /
+     literal / parameter / parenthesized first item
+     (anything but a bare column, star or the EXISTS
+     1), which only the IN / EXISTS inner captures
+     on, the scalar plain item already carrying it
+     (correlated qualified references substitute as
+     unit 158).  scan_compound callers (VALUES
+     inners, derived tables, CTE bodies) ignore the
+     flag, so their shapes are unchanged *)
   and scan_inner kw =
     let start = !pos in
     let i = ref start in
     let depth = ref 0 in
     let found = ref false in
     let capture = ref false in
-    let qualified = ref false in
+    let alone = ref false in
+    let expr_item = ref false in
     let from_clause = ref false in
+    let seen_from = ref false in
     let item_start = ref true in
     let nparams = ref 0 in
     let endpos = ref (-1) in
@@ -4089,6 +4108,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       if !i >= n then err ();
       let c = sql.[!i] in
       if c = '\'' then begin
+        if !depth = 0 && !item_start then begin
+          expr_item := true; item_start := false
+        end;
         incr i;
         let rec go () =
           if !i >= n then err ();
@@ -4100,21 +4122,35 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         in
         go ()
       end else if c = '"' || c = '`' then begin
+        if !depth = 0 && !item_start then begin
+          expr_item := true; item_start := false
+        end;
         incr i;
         while !i < n && sql.[!i] <> c do incr i done;
         if !i >= n then err ();
         incr i
       end else if c = '[' then begin
+        if !depth = 0 && !item_start then begin
+          expr_item := true; item_start := false
+        end;
         incr i;
         while !i < n && sql.[!i] <> ']' do incr i done;
         if !i >= n then err ();
         incr i
-      end else if c = '(' then begin incr depth; incr i end
+      end else if c = '(' then begin
+        if !depth = 0 && !item_start then begin
+          expr_item := true; item_start := false
+        end;
+        incr depth; incr i
+      end
       else if c = ')' then begin
         if !depth = 0 then endpos := !i
         else begin decr depth; incr i end
       end else if c = '?' then begin
-        if !depth = 0 then item_start := false;
+        if !depth = 0 then begin
+          if !item_start then expr_item := true;
+          item_start := false
+        end;
         incr nparams; incr i
       end else if is_ident_start c then begin
         let s0 = !i in
@@ -4129,11 +4165,15 @@ let rec sq_parse (sql : string) : sqlite_parsed =
            | "GROUP" | "HAVING" ->
                capture := true; from_clause := false
            | "FROM" ->
-               from_clause := true; item_start := false
-           | "WHERE" | "ORDER" | "LIMIT" | "OFFSET"
-           | "WINDOW" | "RETURNING" ->
+               from_clause := true; seen_from := true;
+               item_start := false
+           | "ORDER" | "LIMIT" | "OFFSET" ->
+               from_clause := false; alone := true
+           | "WHERE" | "WINDOW" | "RETURNING" ->
                from_clause := false
-           | "DISTINCT" | "ALL" when !item_start -> ()
+           | "DISTINCT" | "ALL" when !item_start ->
+               alone := true
+           | "AS" when not !seen_from -> alone := true
            | _ ->
                if !item_start then begin
                  let j = ref !i in
@@ -4143,8 +4183,25 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                            || sql.[!j] = '\n'
                            || sql.[!j] = '\r')
                  do incr j done;
-                 if !j < n && sql.[!j] = '.'
-                 then qualified := true
+                 if !j < n then begin
+                   let d = sql.[!j] in
+                   if d = ',' then ()
+                   else if d = '.' then alone := true
+                   else if is_ident_start d then begin
+                     let k = ref !j in
+                     while !k < n && is_ident sql.[!k]
+                     do incr k done;
+                     (match sq_upper
+                              (String.sub sql !j
+                                 (!k - !j)) with
+                      | "FROM" -> ()
+                      | "COLLATE" | "IS" | "IN" | "LIKE"
+                      | "GLOB" | "BETWEEN" | "AND" | "OR"
+                      | "NOT" | "WHEN" | "THEN" ->
+                          expr_item := true
+                      | _ -> alone := true)
+                   end else expr_item := true
+                 end
                end);
           if w <> "DISTINCT" && w <> "ALL"
           then item_start := false
@@ -4152,29 +4209,58 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       end else begin
         if !depth = 0 then begin
           if c = ',' && !from_clause
-          then capture := true;
+          then capture := true
+          else if c = ',' && not !seen_from
+          then alone := true;
           if c <> ' ' && c <> '\t' && c <> '\n'
              && c <> '\r'
-          then item_start := false
+          then begin
+            if !item_start && c <> '*'
+               && not
+                    (c = '1'
+                     && (let j = ref (!i + 1) in
+                         while !j < n
+                               && (sql.[!j] = ' '
+                                   || sql.[!j] = '\t'
+                                   || sql.[!j] = '\n'
+                                   || sql.[!j] = '\r')
+                         do incr j done;
+                         !j >= n || sql.[!j] = ','
+                         || sql.[!j] = ')'
+                         || (is_ident_start sql.[!j]
+                             && (let k = ref !j in
+                                 while !k < n
+                                       && is_ident sql.[!k]
+                                 do incr k done;
+                                 sq_upper
+                                   (String.sub sql !j
+                                      (!k - !j))
+                                 = "FROM"))))
+            then expr_item := true;
+            item_start := false
+          end
         end;
         incr i
       end
     done;
     (kw ^ String.sub sql start (!endpos - start),
-     !endpos, !nparams, !found, !capture, !qualified)
+     !endpos, !nparams, !found, !capture, !alone,
+     !expr_item)
   and scan_compound kw =
-    let (text, endpos, nparams, found, capture, _) =
+    let (text, endpos, nparams, found, capture, _, _) =
       scan_inner kw in
     if found || capture
     then Some (text, endpos, nparams)
     else None
   (* unit 156: an IN / EXISTS inner also captures on
-     a qualified item *)
-  and scan_sub kw =
+     a qualified item; unit 159: on any alone shape,
+     and the scalar inner uses this scan too *)
+  and scan_sub scalar kw =
     let (text, endpos, nparams, found, capture,
-         qualified) =
+         alone, expr_item) =
       scan_inner kw in
-    if found || capture || qualified
+    if found || capture || alone
+       || (expr_item && not scalar)
     then Some (text, endpos, nparams)
     else None
   (* unit 155: a subquery inner FROM source: a plain
@@ -4198,7 +4284,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         else err ()
       in
       let offset = !params in
-      let (text, endpos, nparams, _, _, _) =
+      let (text, endpos, nparams, _, _, _, _) =
         scan_inner kw in
       pos := endpos;
       params := !params + nparams;
@@ -4272,7 +4358,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
      | None -> Sq_expr_exists (neg, sub)
      | Some lhs -> Sq_expr_in_sub (lhs, neg, sub))
   and scalar_sub depth =
-    match scan_compound "SELECT" with
+    match scan_sub true "SELECT" with
     | Some c -> compound_scalar depth c
     | None -> scalar_sub_plain depth
   and scalar_sub_plain depth =
@@ -4335,7 +4421,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
      scalar count bound and node exclusion.  [lhs] is
      None for EXISTS, Some lhs for IN *)
   and sub_expr depth neg lhs =
-    match scan_sub "SELECT" with
+    match scan_sub false "SELECT" with
     | Some c -> compound_sub depth neg lhs c
     | None -> sub_expr_plain depth neg lhs
   and sub_expr_plain depth neg lhs =
@@ -5144,6 +5230,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
          ORDER BY / LIMIT (or UNION, unit 71) follow *)
       let select_core () =
         let distinct = accept_kw "DISTINCT" in
+        (* unit 159: SELECT ALL is the plain
+           quantifier, as SQLite measured *)
+        if not distinct then ignore (accept_kw "ALL");
         let item () =
           (* aggregate call lookahead: COUNT/SUM/MIN/MAX/
              AVG immediately followed by '(' *)
@@ -5184,14 +5273,48 @@ let rec sq_parse (sql : string) : sqlite_parsed =
               | _ -> Sq_item_expr (e, raw, None)
             end
           in
-          if accept_kw "AS" then begin
-            let alias = name () in
+          (* unit 159: an AS or bare alias, as SQLite
+             measured (a bare alias is any identifier
+             but FROM after the item) *)
+          let bare_alias =
+            if accept_kw "AS" then Some (name ())
+            else begin
+              let save = !pos in
+              skip ();
+              if !pos < n
+                 && (!pos > save
+                     || (save > 0
+                         && List.mem sql.[save - 1]
+                              [ ')'; '\''; '"'; '`'; ']';
+                                ' '; '\t'; '\n'; '\r' ]))
+                 && (is_ident_start sql.[!pos]
+                     || sql.[!pos] = '"'
+                     || sql.[!pos] = '`'
+                     || sql.[!pos] = '[')
+              then begin
+                let w =
+                  try Some (name ()) with Sq_error _ -> None
+                in
+                match w with
+                | Some w
+                  when not
+                         (List.mem (sq_upper w)
+                            [ "FROM"; "UNION"; "INTERSECT";
+                              "EXCEPT" ]) ->
+                    Some w
+                | _ -> pos := save; None
+              end else begin pos := save; None end
+            end
+          in
+          (match bare_alias with
+           | Some alias -> begin
             match base with
             | Sq_item_col (c, _) -> Sq_item_col (c, Some alias)
             | Sq_item_agg (a, _) -> Sq_item_agg (a, Some alias)
             | Sq_item_expr (e, raw, _) ->
                 Sq_item_expr (e, raw, Some alias)
-          end else begin
+          end
+           | None -> begin
             (match base with
              | Sq_item_expr (_, raw, None)
                when String.length raw > 255 -> err ()
@@ -5202,7 +5325,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                when String.length raw > 255 -> err ()
              | _ -> ());
             base
-          end
+          end)
         in
         let cols =
           if accept_char '*' then None
@@ -14105,7 +14228,10 @@ let rec sq_validate_raw db = function
            then raise (Sq_error 1);
            if cols = None && group <> [] then
              raise (Sq_error 1);
-           if distinct && agg_query then raise (Sq_error 1);
+           (* unit 159: DISTINCT with an aggregate
+              query dedups the group rows whole, as
+              SQLite measured; expression items and
+              star with GROUP BY stay bounds above *)
            (* unit 157: JOIN combines with aggregate
               items / GROUP BY / HAVING; group keys,
               plain items and aggregate arguments
@@ -19861,7 +19987,13 @@ let () =
     (fun db compound ->
        let u = sq153_compound_parse compound in
        sq_validate db u;
-       sq153_branch_names db u);
+       let names = sq153_branch_names db u in
+       (* unit 159: captured result names ride the
+          15-byte name slot, as the ASM capture does *)
+       if List.exists
+            (fun nm -> String.length nm > 15) names
+       then raise (Sq_error 1);
+       names);
   sq153_compound_eval_ref :=
     (fun db binds ((_, offset) as compound) ->
        let u = sq153_compound_parse compound in
@@ -19874,6 +20006,9 @@ let () =
        sq153_with_shifted_coll offset (fun () ->
          sq_validate db u;
          let names = sq153_branch_names db u in
+         if List.exists
+              (fun nm -> String.length nm > 15) names
+         then raise (Sq_error 1);
          let (_, rows) =
            sq156_ctx_wrap db u (fun () ->
              sq_select_raw db shifted u)
