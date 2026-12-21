@@ -473,6 +473,85 @@ CAMLprim value sa_gethostbyname(value name, value preset)
   CAMLreturn(res);
 }
 
+/* gethostbyaddr for the libc-direct interp mirror
+ * (inventory155): same shape as sa_gethostbyname above --
+ * the lookup runs here with the caller's errno preset
+ * installed and the hostent contents copied out before
+ * the next call overwrites glibc's static storage (a
+ * buffer distinct from gethostbyname's, measured).
+ * Measured glibc 2.39 validation, judged before the
+ * address is dereferenced (a NULL address with an
+ * invalid combination returns NULL safely): valid is
+ * (type 0, len 4), (type AF_INET, len >= 4) or
+ * (type AF_INET6, len >= 16); anything else returns
+ * NULL with errno EAFNOSUPPORT (97) and h_errno -1.
+ * A NULL or negative-len address with a valid
+ * combination segfaults in glibc (measured) and never
+ * reaches here -- the interpreter traps loudly; a NULL
+ * address with an invalid combination is passed through
+ * as NULL so glibc's own validation shape surfaces.
+ * Returns the same 7-tuple as sa_gethostbyname.
+ * h_errno is not modelled (no SA surface reaches it). */
+#include <sys/socket.h>
+CAMLprim value sa_gethostbyaddr(value addr, value len, value type,
+                                value nulladdr, value preset)
+{
+  CAMLparam5(addr, len, type, nulladdr, preset);
+  CAMLlocal4(res, s_name, s_aliases, s_addrs);
+  struct hostent *he;
+  int e, i, nalias = 0, naddr = 0;
+  size_t alias_len = 0, addr_len = 0;
+  char *dst;
+  errno = Int_val(preset);
+  he = gethostbyaddr(
+      Int_val(nulladdr) ? NULL : (const void *)String_val(addr),
+      (socklen_t)Int_val(len), Int_val(type));
+  e = errno;
+  if (he == NULL) {
+    res = caml_alloc_tuple(7);
+    Store_field(res, 0, Val_int(0));
+    Store_field(res, 1, Val_int(e));
+    Store_field(res, 2, caml_copy_string(""));
+    Store_field(res, 3, caml_copy_string(""));
+    Store_field(res, 4, Val_int(0));
+    Store_field(res, 5, Val_int(0));
+    Store_field(res, 6, caml_copy_string(""));
+    CAMLreturn(res);
+  }
+  while (he->h_aliases[nalias] != NULL) {
+    alias_len += strlen(he->h_aliases[nalias]) + 1;
+    nalias++;
+  }
+  while (he->h_addr_list[naddr] != NULL)
+    naddr++;
+  addr_len = (size_t)naddr * (size_t)he->h_length;
+  s_name = caml_copy_string(he->h_name);
+  s_aliases = caml_alloc_string(alias_len > 0 ? alias_len - 1 : 0);
+  dst = (char *)String_val(s_aliases);
+  for (i = 0; i < nalias; i++) {
+    size_t alen = strlen(he->h_aliases[i]);
+    memcpy(dst, he->h_aliases[i], alen);
+    dst += alen;
+    if (i + 1 < nalias)
+      *dst++ = '\0';
+  }
+  s_addrs = caml_alloc_string(addr_len);
+  dst = (char *)String_val(s_addrs);
+  for (i = 0; i < naddr; i++) {
+    memcpy(dst, he->h_addr_list[i], (size_t)he->h_length);
+    dst += he->h_length;
+  }
+  res = caml_alloc_tuple(7);
+  Store_field(res, 0, Val_int(1));
+  Store_field(res, 1, Val_int(e));
+  Store_field(res, 2, s_name);
+  Store_field(res, 3, s_aliases);
+  Store_field(res, 4, Val_int(he->h_addrtype));
+  Store_field(res, 5, Val_int(he->h_length));
+  Store_field(res, 6, s_addrs);
+  CAMLreturn(res);
+}
+
 /* recv for the libc-direct interp mirror (inventory141):
  * Unix.recv accepts only MSG_OOB/MSG_PEEK/MSG_DONTROUTE, so
  * MSG_DONTWAIT/MSG_WAITALL/MSG_TRUNC and the exact flag

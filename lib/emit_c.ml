@@ -3022,7 +3022,8 @@ let emit_c (m : module_) : string =
          || s.fname = "chown" || s.fname = "chroot"
          || s.fname = "clock_gettime"
          || s.fname = "closedir" || s.fname = "fchown"
-         || s.fname = "freeifaddrs" || s.fname = "getgid")
+         || s.fname = "freeifaddrs" || s.fname = "getgid"
+         || s.fname = "gethostbyaddr")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3331,6 +3332,27 @@ let emit_c (m : module_) : string =
          -1, registered).  Windows has no gid,
          registered. *)
       emit "extern unsigned int getgid(void);";
+    if List.exists (fun s -> s.fname = "gethostbyaddr") externs
+    then begin
+      (* gethostbyaddr (inventory155): POSIX name with
+         no ISO C declaration; without this a
+         gethostbyaddr-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         prototype needs struct hostent, so it carries
+         a guarded <netdb.h> include (the
+         gethostbyname shape); the net helper chunk's
+         header beside it is compatible.  Windows has
+         gethostbyaddr in winsock only, registered. *)
+      emit "#if defined(__has_include)";
+      emit "# if __has_include(<netdb.h>)";
+      emit "#  include <netdb.h>";
+      emit "# endif";
+      emit "#endif";
+      emit
+        "extern struct hostent *gethostbyaddr(\\
+         const void *, unsigned int, int);"
+    end;
     if List.exists (fun s -> s.fname = "execvpe") externs
     then
       (* execvpe (inventory136): POSIX/GNU name with no

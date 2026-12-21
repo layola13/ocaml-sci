@@ -229,6 +229,22 @@ external gethostbyname_c :
   string -> int -> int * int * string * string * int * int * string
   = "sa_gethostbyname"
 
+(* gethostbyaddr for the libc-direct mirror
+   (inventory155): the sa_gethostbyname shape -- the
+   lookup runs through pty_stubs.c with the caller's
+   errno preset installed and the hostent contents
+   copied out.  Arguments are the address bytes (len
+   bytes, zero-filled past the SA block by the funnel
+   read), the i32 len and type, a NULL-address flag
+   (passed through only for an invalid len/type
+   combination, which glibc judges before dereferencing
+   the address, measured) and the preset.  Returns the
+   same 7-tuple as gethostbyname_c. *)
+external gethostbyaddr_c :
+  string -> int -> int -> int -> int ->
+  int * int * string * string * int * int * string
+  = "sa_gethostbyaddr"
+
 (* recv for the libc-direct mirror (inventory141): Unix.recv
    accepts only MSG_OOB/MSG_PEEK/MSG_DONTROUTE, so
    MSG_DONTWAIT/MSG_WAITALL/MSG_TRUNC and the exact flag
@@ -592,6 +608,7 @@ type interp = {
   file_append : (int, bool) Hashtbl.t;
   errno_block : int option ref;
   hostent_block : int option ref;
+  hostent_addr_block : int option ref;
   strerror_cache : (int, int) Hashtbl.t;
   fs_metas : (int, fs_meta) Hashtbl.t;
   fs_entries : (int, (string * int * int64) list) Hashtbl.t;
@@ -717,6 +734,7 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       file_append = Hashtbl.create 16;
       errno_block = ref None;
       hostent_block = ref None;
+      hostent_addr_block = ref None;
       strerror_cache = Hashtbl.create 16;
       fs_metas = Hashtbl.create 16;
       fs_entries = Hashtbl.create 16;
@@ -26118,6 +26136,158 @@ and call_builtin it name args =
          and fork inheritance rather than a fixed
          number.  Windows has no gid, registered. *)
       VInt (Int64.of_int (Unix.getgid ()))
+  | "gethostbyaddr" ->
+      (* gethostbyaddr (inventory155): rank 48 in the
+         muse 74375 order of the remaining names (ococ
+         call frequency 0, after getgid); emit_c is
+         true libc gethostbyaddr (libc_externs, the net
+         helper chunk calls it) but the interpreter
+         rejected it as an unknown extern, and no
+         preamble header declared it for a
+         gethostbyaddr-only program (implicit,
+         measured); emit_c now self-declares it beside
+         getgid with a guarded <netdb.h>.  Semantics
+         measured on the host glibc 2.39 (errno preset
+         42, h_errno preset 99, -fno-builtin, local
+         resolution only): struct hostent is the
+         gethostbyname 32-byte shape.  Validation is
+         judged before the address is dereferenced:
+         valid is (type 0, len 4), (type AF_INET,
+         len >= 4) or (type AF_INET6, len >= 16) --
+         len past the address size succeeds with
+         h_length the given len and the address bytes
+         read past the input -- and anything else
+         (len 3, len 0, type 999, type 0 with len 5)
+         returns NULL with errno EAFNOSUPPORT (97)
+         and h_errno -1, a NULL address included.  A
+         resolved address (127.0.0.1, ::1) succeeds
+         with the canonical h_name (localhost; the
+         v6 loopback carries the ip6-localhost /
+         ip6-loopback aliases, the v4 loopback none),
+         one address, errno left 0 and h_errno
+         untouched; an unresolved address returns
+         NULL with errno 0 and h_errno 1.  The result
+         is glibc static storage in a buffer distinct
+         from gethostbyname's (measured: neither call
+         overwrites the other's held pointer), so this
+         arm keeps its own reused 32-byte block; a
+         failure scribbles the static buffer
+         unpredictably (measured garbage), where this
+         arm keeps the previous contents, a registered
+         divergence.  h_errno has no SA surface and is
+         not modelled, registered.  The lookup runs
+         through the pty_stubs.c sa_gethostbyaddr stub
+         with the modelled errno preset installed, so
+         NSS and the errno shapes are glibc's own; the
+         address bytes are read through the funnel
+         (zero-filled past the SA block, where glibc
+         reads whatever follows) and len is capped at
+         4096 here (glibc segfaults reading a len of
+         100000 past a small buffer, measured).  A
+         NULL address or a negative len with a valid
+         combination segfaults in glibc (measured) and
+         traps loudly here; a NULL address with an
+         invalid combination is passed through so
+         glibc's own EAFNOSUPPORT shape surfaces.
+         Windows has gethostbyaddr in winsock only,
+         registered. *)
+      let addr_v = need 0 in
+      let len =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 1)))
+      in
+      let typ =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 2)))
+      in
+      let valid =
+        (typ = 0 && len = 4) || (typ = 2 && len >= 4)
+        || (typ = 10 && len >= 16)
+      in
+      let null_addr = is_null addr_v in
+      if valid && (null_addr || len > 4096) then
+        raise
+          (Runtime_error
+             "gethostbyaddr: NULL or oversized address \
+              (glibc segfault shape)")
+      else begin
+        let addr =
+          if null_addr || len <= 0 then ""
+          else bytes_of_ptr it addr_v len
+        in
+        let (found, errno_after, h_name, aliases, addrtype,
+             h_length, addrs) =
+          gethostbyaddr_c addr len typ
+            (if null_addr then 1 else 0) (errno_get it)
+        in
+        errno_set it errno_after;
+        if found = 0 then null_ptr
+        else begin
+          let new_block bytes =
+            let id = !(it.next_block) in
+            incr it.next_block;
+            Hashtbl.replace it.blocks id bytes;
+            id
+          in
+          let cstr_block s =
+            new_block (Bytes.of_string (s ^ "\000"))
+          in
+          let ptr_array ids =
+            let bytes =
+              Bytes.make (8 * (List.length ids + 1)) '\000'
+            in
+            let id = new_block bytes in
+            List.iteri
+              (fun i sub ->
+                 write_bytes_le bytes (Int64.of_int (8 * i)) 8
+                   (Int64.shift_left (Int64.of_int sub) 40);
+                 Hashtbl.replace it.overlay
+                   (id, Int64.of_int (8 * i)) (VPtr (sub, 0L)))
+              ids;
+            id
+          in
+          let alias_ids =
+            if aliases = "" then []
+            else
+              List.map cstr_block
+                (String.split_on_char '\000' aliases)
+          in
+          let addr_ids =
+            if h_length <= 0 then []
+            else
+              let n = String.length addrs / h_length in
+              List.init n (fun i ->
+                  new_block
+                    (Bytes.of_string
+                       (String.sub addrs (i * h_length)
+                          h_length)))
+          in
+          let name_id = cstr_block h_name in
+          let aliases_id = ptr_array alias_ids in
+          let addrs_id = ptr_array addr_ids in
+          let he_id =
+            match !(it.hostent_addr_block) with
+            | Some id when Hashtbl.mem it.blocks id -> id
+            | _ ->
+                let id = new_block (Bytes.make 32 '\000') in
+                it.hostent_addr_block := Some id;
+                id
+          in
+          let bytes = check_bounds it (he_id, 0L) 32 in
+          Bytes.fill bytes 0 32 '\000';
+          clear_overlay_range it he_id 0L 32;
+          let put_ptr off sub =
+            write_bytes_le bytes (Int64.of_int off) 8
+              (Int64.shift_left (Int64.of_int sub) 40);
+            Hashtbl.replace it.overlay (he_id, Int64.of_int off)
+              (VPtr (sub, 0L))
+          in
+          put_ptr 0 name_id;
+          put_ptr 8 aliases_id;
+          write_bytes_le bytes 16L 4 (Int64.of_int addrtype);
+          write_bytes_le bytes 20L 4 (Int64.of_int h_length);
+          put_ptr 24 addrs_id;
+          VPtr (he_id, 0L)
+        end
+      end
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,
