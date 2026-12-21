@@ -33386,6 +33386,250 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* lstat (inventory124): rank 17 in the muse 74375
+     order (ococ call frequency 22, after
+     setsockopt); emit_c is true libc lstat but the
+     interpreter rejected it as an unknown extern,
+     and the C end compiled implicit without an
+     sa_fs_* name (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares lstat
+     beside stat with the same guarded <sys/stat.h>
+     include, and the fs helper chunk's identical
+     declaration beside it is compatible).  Measured
+     on host glibc 2.39 (errno preset 42,
+     -fno-builtin): the stat shapes with link
+     semantics -- a symlink reports itself (kind
+     0o120000, perm 0o777, size the target path
+     length), a dangling link and a symlink loop
+     succeed where stat fails ENOENT/ELOOP, a
+     trailing slash on a link to a file is
+     -1/ENOTDIR; failure is -1 with the modelled
+     errno and the buffer untouched (ENOENT
+     missing/empty, ENOTDIR through a file,
+     ENAMETOOLONG); NULL buffer is checked after
+     the path (missing + NULL is ENOENT, existing +
+     NULL is EFAULT).  The pin mirrors the stat pin:
+     /dev/null exact fields, / directory kind,
+     /proc/self/exe link kind with size 0 (stat
+     follows it to a regular file with positive
+     size), and the failure and NULL-buffer shapes;
+     dev/ino/mtim relation-checked, nsec
+     range-checked. *)
+  let lstat_src = {|@extern lstat(path: ptr, buf: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const DEVNULL = utf8:"/dev/null"
+@const ROOT = utf8:"/"
+@const SELFEXE = utf8:"/proc/self/exe"
+@const MISS = utf8:"/nonexistent-ruili-lstat-xyz"
+@const EMPTY = utf8:""
+@const THRU = utf8:"/dev/null/x"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    buf = alloc 144
+    store buf+36, -1 as i32
+    store buf+120, -1 as i64
+    store buf+128, -1 as i64
+    store buf+136, -1 as i64
+    store ep+0, 42 as i32
+    r = call @lstat(&DEVNULL, buf)
+    e1 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    dev = load buf+0 as u64
+    ok = sgt dev, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ino = load buf+8 as u64
+    ok = sgt ino, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    nlink = load buf+16 as u64
+    ok = eq nlink, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    mode = load buf+24 as u32
+    ok = eq mode, 8630
+    bad = sub 1, ok
+    fails = add fails, bad
+    uid = load buf+28 as u32
+    ok = eq uid, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    gid = load buf+32 as u32
+    ok = eq gid, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    pad = load buf+36 as u32
+    ok = eq pad, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    rdev = load buf+40 as u64
+    ok = eq rdev, 259
+    bad = sub 1, ok
+    fails = add fails, bad
+    size = load buf+48 as i64
+    ok = eq size, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    blksize = load buf+56 as i64
+    ok = eq blksize, 4096
+    bad = sub 1, ok
+    fails = add fails, bad
+    blocks = load buf+64 as i64
+    ok = eq blocks, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    msec = load buf+88 as i64
+    ok = sgt msec, 1700000000
+    bad = sub 1, ok
+    fails = add fails, bad
+    mnsec = load buf+96 as i64
+    ok = sge mnsec, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = slt mnsec, 1000000000
+    bad = sub 1, ok
+    fails = add fails, bad
+    res1 = load buf+120 as u64
+    ok = eq res1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    res2 = load buf+128 as u64
+    ok = eq res2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    res3 = load buf+136 as u64
+    ok = eq res3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @lstat(&ROOT, buf)
+    e2 = load ep+0 as i32
+    ok = eq r2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    mode2 = load buf+24 as u32
+    kind2 = and mode2, 61440
+    ok = eq kind2, 16384
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r3 = call @lstat(&SELFEXE, buf)
+    e3 = load ep+0 as i32
+    ok = eq r3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    mode3 = load buf+24 as u32
+    kind3 = and mode3, 61440
+    ok = eq kind3, 40960
+    bad = sub 1, ok
+    fails = add fails, bad
+    size3 = load buf+48 as i64
+    ok = eq size3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -777 as i64
+    store ep+0, 42 as i32
+    r4 = call @lstat(&MISS, buf)
+    e4 = load ep+0 as i32
+    ok = eq r4, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    sentinel = load buf+0 as i64
+    ok = eq sentinel, -777
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r5 = call @lstat(&EMPTY, buf)
+    e5 = load ep+0 as i32
+    ok = eq r5, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r6 = call @lstat(&THRU, buf)
+    e6 = load ep+0 as i32
+    ok = eq r6, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r7 = call @lstat(&DEVNULL, 0)
+    e7 = load ep+0 as i32
+    ok = eq r7, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r8 = call @lstat(&MISS, 0)
+    e8 = load ep+0 as i32
+    ok = eq r8, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8)
+    !q
+    !r8
+    !e8
+    !r7
+    !e7
+    !r6
+    !e6
+    !r5
+    !e5
+    !sentinel
+    !r4
+    !e4
+    !size3
+    !kind3
+    !mode3
+    !r3
+    !e3
+    !kind2
+    !mode2
+    !r2
+    !e2
+    !res3
+    !res2
+    !res1
+    !mnsec
+    !msec
+    !blocks
+    !blksize
+    !size
+    !rdev
+    !pad
+    !gid
+    !uid
+    !mode
+    !nlink
+    !ino
+    !dev
+    !r
+    !e1
+    !buf
+    !bad
+    !ok
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "lstat" (prelude ^ lstat_src) 0
+    "fails=0 e=42,42,42,2,2,20,14,2\n";
+  expect_run "interp lstat" lstat_src 0
+    "fails=0 e=42,42,42,2,2,20,14,2\n";
+  check "interp lstat loud"
+    (try
+       ignore
+         (run_str
+            "@extern lstat(path: ptr, buf: ptr) -> i32\n\
+             @const P = utf8:\"/dev/null\"\n\
+             @main() -> i32:\nL_E:\n    r = call @lstat(&P, 74565)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* dup2 (inventory114): rank 7 in the muse 74375
      order (ococ call frequency 68, after stat);
      emit_c is true libc dup2 but the interpreter

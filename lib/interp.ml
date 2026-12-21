@@ -23634,7 +23634,7 @@ and call_builtin it name args =
        | Error e ->
            errno_set_unix it e;
            VInt (-1L))
-  | "stat" ->
+  | "stat" | "lstat" ->
       (* stat (inventory113): rank 6 in the muse 74375
          order of the remaining names (ococ call
          frequency 74, after kill); emit_c is true
@@ -23680,10 +23680,44 @@ and call_builtin it name args =
          split from OCaml's float seconds, so they
          carry float resolution (~250 ns at the
          current epoch), registered.  Windows has
-         _stat with a different struct, registered. *)
-      let path = file_cstr it "stat" (need 0) in
+         _stat with a different struct, registered.
+         lstat (inventory124): rank 17 in the muse
+         74375 order (ococ call frequency 22, after
+         setsockopt) shares this arm and fill path;
+         only the syscall differs
+         (Unix.LargeFile.lstat), so a symlink reports
+         itself -- kind S_LNK (0o120000 over the
+         link's 0o777 perm), st_size the target path
+         length -- and a dangling link or a symlink
+         loop succeeds where stat fails ENOENT/ELOOP
+         (all measured on host glibc 2.39, errno
+         preset 42: link to a 0640 5-byte file is
+         mode 0o120777 size 4 under lstat against
+         0o100640 size 5 under stat; dangling link
+         0o120777 size 14; loop link 0o120777;
+         /proc/self/exe 0o120777 size 0; a trailing
+         slash on a link to a file is -1/ENOTDIR,
+         on a directory succeeds with the directory
+         kind).  Failure shapes, the NULL-path loud
+         trap, and the path-before-buffer NULL order
+         are the stat shapes above, measured again
+         for lstat (missing/empty ENOENT with the
+         buffer untouched, through-file ENOTDIR,
+         overlong ENAMETOOLONG, NULL path and
+         existing-path NULL buffer EFAULT,
+         missing-path NULL buffer ENOENT).  emit_c
+         self-declares lstat beside stat with the
+         same guarded <sys/stat.h> include; the fs
+         helper chunk's identical declaration beside
+         it is compatible.  Windows has no lstat
+         (_stat only, different struct), registered. *)
+      let path = file_cstr it name (need 0) in
       (match
-         (try Ok (Unix.LargeFile.stat path) with
+         (try
+            Ok
+              (if name = "lstat" then Unix.LargeFile.lstat path
+               else Unix.LargeFile.stat path)
+          with
           | Unix.Unix_error (e, _, _) -> Error e
           | _ -> Error Unix.EIO)
        with
