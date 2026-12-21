@@ -35571,6 +35571,218 @@ L_E:
     "fails=0 e=42,42,42,42,25,9,9,22,22,22,9\n";
   expect_run "interp tcsetattr" tcsetattr_src 0
     "fails=0 e=42,42,42,42,25,9,9,22,22,22,9\n";
+  (* access (inventory127): rank 20 in the muse 74375
+     order (ococ call frequency 17, after tcsetattr);
+     emit_c is true libc access but the interpreter
+     rejected it as an unknown extern, and the C end
+     compiled implicit without an sa_fs_* name
+     (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares access
+     beside tcsetattr, and the fs helper chunk's
+     identical declaration beside it is compatible).
+     Measured on host glibc 2.39 (errno preset 42,
+     -fno-builtin; host runs as root, EACCES shapes
+     also measured in a setuid-nobody child):
+     F_OK=0 R_OK=4 W_OK=2 X_OK=1, success 0 with
+     errno untouched, symlink followed, dangling/
+     missing/empty -1/ENOENT (2), through-file
+     -1/ENOTDIR (20), permission denial -1/EACCES
+     (13, nobody W/X on 0644 and F_OK inside a 0700
+     directory; root denied only X with no execute
+     bit), bad mode bits -1/EINVAL (22) validated
+     before the path (missing/empty/NULL with mode 8
+     all EINVAL), NULL/wild with a valid mode
+     -1/EFAULT (14) in glibc but the file_cstr loud
+     trap here (the stat/lstat shape).  The pin
+     shapes are uid-independent: X on a 0644 file
+     is EACCES for root and owner alike. *)
+  let access_src = {|@extern access(path: ptr, mode: i32) -> i32
+@extern chmod(path: ptr, mode: u32) -> i32
+@extern mkdir(path: ptr, mode: u32) -> i32
+@extern rmdir(path: ptr) -> i32
+@extern remove(&path: ptr) -> i32
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PF = utf8:"/tmp/ocaml_sci_access127_f.txt"
+@const PD = utf8:"/tmp/ocaml_sci_access127_d"
+@const PMISS = utf8:"/tmp/ocaml_sci_access127_nope"
+@const PTHRU = utf8:"/tmp/ocaml_sci_access127_f.txt/sub"
+@const EMPTY = utf8:""
+@const MW = utf8:"w"
+@const F = utf8:"fails=%ld clean=%ld,%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    c0 = call @remove(&PF)
+    c0 = call @rmdir(&PD)
+    f = call @fopen(&PF, &MW)
+    cf = call @fclose(f)
+    ok = eq cf, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cm = call @chmod(&PF, 420)
+    ok = eq cm, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    rd = call @mkdir(&PD, 493)
+    ok = eq rd, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r1 = call @access(&PF, 0)
+    e1 = load ep+0 as i32
+    ok = eq r1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @access(&PF, 4)
+    e2 = load ep+0 as i32
+    ok = eq r2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r3 = call @access(&PF, 2)
+    e3 = load ep+0 as i32
+    ok = eq r3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r4 = call @access(&PF, 1)
+    e4 = load ep+0 as i32
+    ok = eq r4, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r5 = call @access(&PF, 6)
+    e5 = load ep+0 as i32
+    ok = eq r5, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r6 = call @access(&PMISS, 0)
+    e6 = load ep+0 as i32
+    ok = eq r6, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r7 = call @access(&EMPTY, 0)
+    e7 = load ep+0 as i32
+    ok = eq r7, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r8 = call @access(&PTHRU, 0)
+    e8 = load ep+0 as i32
+    ok = eq r8, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r9 = call @access(&PF, 8)
+    e9 = load ep+0 as i32
+    ok = eq r9, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r10 = call @access(&PMISS, 8)
+    e10 = load ep+0 as i32
+    ok = eq r10, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r11 = call @access(0, 8)
+    e11 = load ep+0 as i32
+    ok = eq r11, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r12 = call @access(&PD, 7)
+    e12 = load ep+0 as i32
+    ok = eq r12, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r13 = call @access(&PF, 7)
+    e13 = load ep+0 as i32
+    ok = eq r13, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r14 = call @access(&PD, 0)
+    e14 = load ep+0 as i32
+    ok = eq r14, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cm = call @chmod(&PF, 493)
+    store ep+0, 42 as i32
+    rx = call @access(&PF, 1)
+    ex = load ep+0 as i32
+    ok = eq rx, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    clean1 = call @remove(&PF)
+    clean2 = call @rmdir(&PD)
+    q = call @printf(&F, fails, clean1, clean2, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, ex)
+    !q
+    !clean2
+    !clean1
+    !ex
+    !rx
+    !e14
+    !r14
+    !e13
+    !r13
+    !e12
+    !r12
+    !e11
+    !r11
+    !e10
+    !r10
+    !e9
+    !r9
+    !e8
+    !r8
+    !e7
+    !r7
+    !e6
+    !r6
+    !e5
+    !r5
+    !e4
+    !r4
+    !e3
+    !r3
+    !e2
+    !r2
+    !e1
+    !r1
+    !rd
+    !cm
+    !cf
+    !f
+    !c0
+    !bad
+    !ok
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "access" (prelude ^ access_src) 0
+    "fails=0 clean=0,0 e=42,42,42,13,42,2,2,20,22,22,22,42,13,42\n";
+  expect_run "interp access" access_src 0
+    "fails=0 clean=0,0 e=42,42,42,13,42,2,2,20,22,22,22,42,13,42\n";
+  check "interp access loud"
+    (try
+       ignore
+         (run_str
+            "@extern access(path: ptr, mode: i32) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @access(0, 0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

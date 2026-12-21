@@ -23495,6 +23495,88 @@ and call_builtin it name args =
         in
         let rc = tcsetattr_bytes_c fd action data in
         if rc = 0 then VInt 0L else fail (-rc)
+  | "access" ->
+      (* access (inventory127): rank 20 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 17, after tcsetattr); emit_c is
+         true libc access but the interpreter
+         rejected it as an unknown extern, and no
+         preamble header declared it (implicit,
+         measured; the fs helper chunk's own
+         declaration only arrives with an sa_fs_*
+         name); emit_c now self-declares it beside
+         tcsetattr.  One Unix.access on the file_cstr
+         path, the chmod shape -- the fs family
+         carries no host-authority/policy gate in the
+         interpreter, so none is added here.  Mode
+         truncates to i32 like the C declared-ABI
+         cast.  Semantics measured on the host glibc
+         2.39 (errno preset 42, -fno-builtin; host
+         runs as root, EACCES shapes also measured in
+         a setuid-nobody child): F_OK=0 R_OK=4 W_OK=2
+         X_OK=1; success returns 0, errno untouched,
+         for F_OK/R/W and combinations on an existing
+         readable/writable file and RWX on a
+         directory; a symlink is followed, a dangling
+         symlink fails -1/ENOENT (2) like a missing
+         path and the empty string; a path through a
+         regular file fails -1/ENOTDIR (20),
+         ENAMETOOLONG (36) past PATH_MAX, ELOOP/EROFS
+         likewise -- the syscall's own errno via
+         unix_errno_code, and one Unix.access is the
+         same syscall.  Permission denial is
+         -1/EACCES (13): measured as nobody (W/X on a
+         0644 file, F_OK inside a 0700 directory, R on
+         a 0000 file) and as root only for X with no
+         execute bit anywhere (0644/0000 file; root
+         R/W on 0000 succeeds, 0100 X succeeds) --
+         access checks the real uid/gid, not the
+         effective, which the same syscall mirrors by
+         construction.  Any mode bit outside R_OK|
+         W_OK|X_OK (8, 16, -1, R_OK|8 measured)
+         fails -1/EINVAL (22), validated before the
+         path: a missing path, the empty string and
+         even NULL with a bad mode all return EINVAL,
+         so the mode check runs ahead of file_cstr
+         here exactly.  With a valid mode NULL and
+         wild paths return -1/EFAULT (14) in glibc
+         (kernel-validated copy, measured); here they
+         follow the file_cstr loud trap (null string
+         Runtime_error, wild block Panic in
+         block_bytes), the same safe-side divergence
+         as stat/lstat/chmod.  Windows has _access
+         (mode bits differ: 0/2/4/6), no preamble
+         declaration, registered. *)
+      let mode =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 1)))
+      in
+      if mode land lnot 7 <> 0 then begin
+        errno_set it 22;
+        VInt (-1L)
+      end
+      else
+        let path = file_cstr it "access" (need 0) in
+        let perms =
+          (if mode land 4 <> 0 then [ Unix.R_OK ] else [])
+          @ (if mode land 2 <> 0 then [ Unix.W_OK ]
+             else [])
+          @ (if mode land 1 <> 0 then [ Unix.X_OK ]
+             else [])
+        in
+        let perms =
+          if perms = [] then [ Unix.F_OK ] else perms
+        in
+        (match
+           (try Unix.access path perms; Ok ()
+            with
+            | Unix.Unix_error (e, _, _) ->
+                Error (unix_errno_code e)
+            | _ -> Error 5)
+         with
+         | Ok () -> VInt 0L
+         | Error code ->
+             errno_set it code;
+             VInt (-1L))
   | "pipe" ->
       (* pipe (inventory110): rank 3 in the muse 74375
          order of the remaining names (ococ call
