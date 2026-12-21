@@ -37461,6 +37461,209 @@ L_E:
     "fails=0 clean=0,0,0 e=42,42,42,2,2,2,20,22,2,22\n";
   expect_run "interp utimes" utimes_src 0
     "fails=0 clean=0,0,0 e=42,42,42,2,2,2,20,22,2,22\n";
+  (* shutdown (inventory135): rank 28 in the muse 74375
+     order (ococ freq 4, after utimes); emit_c was true
+     libc shutdown but the interpreter rejected it as
+     an unknown extern, and the C end compiled implicit
+     without an sa_std_net_* name (measured with
+     -Werror=implicit-function-declaration on a minimal
+     probe; emit_c now self-declares shutdown beside
+     socketpair).  Measured glibc shapes (errno preset
+     42): SHUT_WR peer EOF with errno untouched and
+     the reverse direction still open, repeat shutdown
+     succeeds, SHUT_RD leaves buffered data readable;
+     validation order is fd first (bad/closed/negative
+     EBADF 9, /dev/null ENOTSOCK 88, both before the
+     how), then how outside 0..2 EINVAL 22 (before
+     ENOTCONN), then unconnected inet ENOTCONN 107
+     while unconnected unix succeeds.  The pin avoids
+     writes that raise SIGPIPE (the generated C does
+     not ignore it); errno preset before each call. *)
+  let shutdown_src = {|@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+@extern socket(domain: i32, type: i32, protocol: i32) -> i32
+@extern shutdown(fd: i32, how: i32) -> i32
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern read(fd: i32, buf: ptr, count: u64) -> i64
+@extern close(fd: i32) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const MSG = utf8:"hi"
+@const DN = utf8:"/dev/null"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    sv = alloc 8
+    buf = alloc 16
+    r = call @socketpair(1, 1, 0, sv)
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    store ep+0, 42 as i32
+    r = call @shutdown(a, 1)
+    e1 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @read(b, buf, 16)
+    e2 = load ep+0 as i32
+    ok = eq n, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @write(b, &MSG, 2)
+    m = call @read(a, buf, 16)
+    e3 = load ep+0 as i32
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq m, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @shutdown(a, 1)
+    e4 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @shutdown(a, 2)
+    e5 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @shutdown(a, 99)
+    e6 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(a)
+    !c
+    c = call @close(b)
+    !c
+    store ep+0, 42 as i32
+    r = call @shutdown(a, 2)
+    e7 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @shutdown(9999, 99)
+    e8 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @shutdown(-1, 2)
+    e9 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    fd = call @open(&DN, 2)
+    store ep+0, 42 as i32
+    r = call @shutdown(fd, 2)
+    e10 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @shutdown(fd, 99)
+    e11 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    s = call @socket(1, 1, 0)
+    store ep+0, 42 as i32
+    r = call @shutdown(s, 99)
+    e12 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @shutdown(s, 2)
+    e13 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(s)
+    !c
+    s = call @socket(2, 1, 0)
+    store ep+0, 42 as i32
+    r = call @shutdown(s, 99)
+    e14 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r = call @shutdown(s, 2)
+    e15 = load ep+0 as i32
+    ok = eq r, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(s)
+    !c
+    r = call @socketpair(1, 1, 0, sv)
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    n = call @write(b, &MSG, 2)
+    store ep+0, 42 as i32
+    r = call @shutdown(a, 0)
+    e16 = load ep+0 as i32
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @read(a, buf, 16)
+    e17 = load ep+0 as i32
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(a)
+    !c
+    c = call @close(b)
+    !c
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17)
+    !q
+    !e17
+    !e16
+    !e15
+    !e14
+    !e13
+    !e12
+    !e11
+    !e10
+    !e9
+    !e8
+    !e7
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !s
+    !fd
+    !m
+    !n
+    !b
+    !a
+    !r
+    !bad
+    !ok
+    !buf
+    !sv
+    !ep
+    return 0
+|} in
+  run_case "shutdown" (prelude ^ shutdown_src) 0
+    "fails=0 e=42,42,42,42,42,22,9,9,9,88,88,22,42,22,107,42,42\n";
+  expect_run "interp shutdown" shutdown_src 0
+    "fails=0 e=42,42,42,42,42,22,9,9,9,88,88,22,42,22,107,42,42\n";
   (* sa_fmt_f64_shortest differential: generated C must match the
      interpreter f64_shortest_text byte for byte (shortest round-trip
      digits, fixed for -4 <= exp10 < 16 else scientific with signed

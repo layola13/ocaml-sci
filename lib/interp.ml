@@ -24727,6 +24727,84 @@ and call_builtin it name args =
                errno_set_unix it e;
                VInt (-1L))
       end
+  | "shutdown" ->
+      (* shutdown (inventory135): rank 28 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 4, after utimes); emit_c is true libc
+         shutdown but the interpreter rejected it as an
+         unknown extern, and no preamble header declared
+         it (implicit, measured; the net helper chunk's
+         own declaration only arrives with an
+         sa_std_net_* name); emit_c now self-declares it
+         beside socketpair.  Semantics measured on the
+         host glibc 2.39 (errno preset 42, -fno-builtin):
+         SHUT_RD 0 / SHUT_WR 1 / SHUT_RDWR 2 succeed with
+         return 0 and errno untouched, repeat shutdown
+         included; SHUT_WR makes the peer read 0/EOF
+         (errno untouched) and the own write fail
+         -1/EPIPE 32 while the reverse direction stays
+         open; SHUT_RD leaves buffered data readable and
+         the peer write fails -1/EPIPE 32.  An
+         unconnected AF_UNIX socket (stream, dgram,
+         listening) shuts down successfully, while an
+         unconnected AF_INET/AF_INET6 socket (stream,
+         dgram, listening) fails -1/ENOTCONN 107.
+         Validation order, measured: the fd first --
+         a bad, negative or closed fd fails -1/EBADF 9
+         and a non-socket fd (/dev/null, pipe) fails
+         -1/ENOTSOCK 88, both before the how is looked
+         at (bad fd or /dev/null with how 99 is 9/88,
+         not EINVAL); only then does a how outside
+         0..2 fail -1/EINVAL 22 (connected pair,
+         unconnected unix and unconnected inet alike,
+         so EINVAL precedes ENOTCONN).  Everything else
+         is the syscall's own errno via unix_errno_code.
+         The how is i32-truncated.  A valid how is one
+         Unix.shutdown; an invalid how first classifies
+         the fd with Unix.getsockname (EBADF/ENOTSOCK
+         surface unchanged, a socket then fails EINVAL)
+         so the measured order holds without mutating
+         socket state.  Windows has shutdown in winsock
+         only, registered. *)
+      let i32 v = Int32.to_int (Int64.to_int32 (to_int64 v)) in
+      let fd = i32 (need 0) in
+      let how = i32 (need 1) in
+      let descr = (Obj.magic fd : Unix.file_descr) in
+      let fail code =
+        errno_set it code;
+        VInt (-1L)
+      in
+      if how < 0 || how > 2 then
+        match
+          (try
+             ignore (Unix.getsockname descr);
+             Ok ()
+           with
+           | Unix.Unix_error (e, _, _) -> Error e
+           | _ -> Error Unix.EIO)
+        with
+        | Ok () -> fail 22
+        | Error e ->
+            errno_set_unix it e;
+            VInt (-1L)
+      else
+        let cmd =
+          if how = 0 then Unix.SHUTDOWN_RECEIVE
+          else if how = 1 then Unix.SHUTDOWN_SEND
+          else Unix.SHUTDOWN_ALL
+        in
+        (match
+           (try
+              Unix.shutdown descr cmd;
+              Ok ()
+            with
+            | Unix.Unix_error (e, _, _) -> Error e
+            | _ -> Error Unix.EIO)
+         with
+         | Ok () -> VInt 0L
+         | Error e ->
+             errno_set_unix it e;
+             VInt (-1L))
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,

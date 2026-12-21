@@ -3013,7 +3013,7 @@ let emit_c (m : module_) : string =
          || s.fname = "realpath" || s.fname = "symlink"
          || s.fname = "lseek" || s.fname = "connect"
          || s.fname = "tcgetattr" || s.fname = "socketpair"
-         || s.fname = "utimes")
+         || s.fname = "utimes" || s.fname = "shutdown")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3152,6 +3152,16 @@ let emit_c (m : module_) : string =
          compatible.  Windows has no socketpair,
          registered. *)
       emit "extern int socketpair(int, int, int, int *);";
+    if List.exists (fun s -> s.fname = "shutdown") externs
+    then
+      (* shutdown (inventory135): POSIX name with no ISO
+         C declaration; without this a shutdown-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         net helper chunk's identical declaration beside
+         it is compatible.  Windows has shutdown in
+         winsock only, registered. *)
+      emit "extern int shutdown(int, int);";
     if List.exists (fun s -> s.fname = "getsockname") externs
     then begin
       (* getsockname (inventory121): POSIX name with no
