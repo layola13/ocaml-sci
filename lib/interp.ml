@@ -675,6 +675,36 @@ type my_result = {
    as unit 144.  SELECT-item / CASE / ORDER BY
    EXISTS and IN therefore change from SQLITE_ERROR
    to the SQLite value.
+   Unit 147 closes the VALUES position and confirms
+   CHECK / GENERATED / DEFAULT (python3 sqlite3
+   3.45.1 measured): an INSERT VALUES item may be a
+   unit-145 expression containing an EXISTS / IN
+   subquery node (arithmetic, function / CASE /
+   CAST / COLLATE combinations, NOT EXISTS and the
+   IN postfix at the full-expression level), with
+   no column reference, scalar subquery or aggregate
+   outside the subquery (SQLite allows the scalar
+   form; documented bound, as a plain expression
+   VALUES item without EXISTS / IN stays error 1).
+   Every VALUES expression evaluates once, in
+   written order, against the statement-start inner
+   contents before any candidate is processed (a
+   multi-row self-reference and a BEFORE trigger
+   modifying the inner table therefore never feed
+   later rows, as SQLite), with no outer row: an
+   inner reference must name the inner table or its
+   columns, anything else errors at prepare.
+   CHECK, GENERATED and DEFAULT subqueries are
+   prohibited by SQLite itself (CHECK / GENERATED
+   at CREATE / ADD COLUMN, DEFAULT as not-constant),
+   and stay SQLITE_ERROR here in every EXISTS / IN
+   shape, including CASE WHEN and arithmetic
+   combinations; the parse-time rejection under
+   CREATE TABLE IF NOT EXISTS on an existing table
+   (SQLite skips the definition) is the documented
+   bound units 87/88/104 already record.
+   Aggregate-argument EXISTS / IN stays error 1
+   (SQLite allows it; documented bound).
    Unit 84 adds INSERT OR IGNORE / OR
    REPLACE (and the REPLACE verb, = OR REPLACE; OR
    ABORT is plain INSERT, OR FAIL / OR ROLLBACK are
@@ -1239,11 +1269,6 @@ type sqlite_cell =
   | Sq_text of string
   | Sq_blob of string
 
-(* Sq_default is the VALUES DEFAULT keyword (unit 87),
-   only produced in INSERT VALUES rows *)
-type sqlite_value =
-  | Sq_lit of sqlite_cell | Sq_param of int | Sq_default
-
 type sqlite_op = Sq_eq | Sq_ne | Sq_lt | Sq_le | Sq_gt | Sq_ge
 
 (* One WHERE condition: a comparison, IS [NOT] NULL
@@ -1305,6 +1330,15 @@ type sqlite_expr =
      The inner shape is the unit-70/81 subquery shape *)
   | Sq_expr_exists of bool * sqlite_sub
   | Sq_expr_in_sub of sqlite_expr * bool * sqlite_sub
+
+(* Sq_default is the VALUES DEFAULT keyword (unit 87),
+   only produced in INSERT VALUES rows; unit 147
+   Sq_expr_val is a VALUES expression containing an
+   EXISTS / IN subquery, evaluated to a literal
+   before candidate processing *)
+and sqlite_value =
+  | Sq_lit of sqlite_cell | Sq_param of int | Sq_default
+  | Sq_expr_val of sqlite_expr
 
 and sqlite_agg =
   | Sq_count_star
@@ -2584,6 +2618,73 @@ and sq_pred_cols = function
   | Sq_pred_like (a, _, _, _) -> sq_expr_cols a
   | Sq_pred_glob (a, _, _) -> sq_expr_cols a
 
+(* unit 147: a VALUES expression must contain an
+   EXISTS / IN subquery node and no column, scalar
+   subquery or aggregate cell outside it *)
+let rec sq_expr_values_sub = function
+  | Sq_expr_exists _ -> (true, false)
+  | Sq_expr_in_sub (e, _, _) ->
+      let (_h, b) = sq_expr_values_sub e in (true, b)
+  | Sq_expr_col _ | Sq_expr_scalar _
+  | Sq_expr_aggcell _ -> (false, true)
+  | Sq_expr_lit _ | Sq_expr_param _ -> (false, false)
+  | Sq_expr_neg e | Sq_expr_cast (_, e)
+  | Sq_expr_collate (_, e) -> sq_expr_values_sub e
+  | Sq_expr_bin (_, a, b) ->
+      let (h1, b1) = sq_expr_values_sub a in
+      let (h2, b2) = sq_expr_values_sub b in
+      (h1 || h2, b1 || b2)
+  | Sq_expr_func (_, args) ->
+      List.fold_left
+        (fun (h, b) e ->
+           let (h2, b2) = sq_expr_values_sub e in
+           (h || h2, b || b2))
+        (false, false) args
+  | Sq_expr_case (base, whens, els) ->
+      let acc =
+        match base with
+        | Some e -> sq_expr_values_sub e
+        | None -> (false, false)
+      in
+      let acc =
+        List.fold_left
+          (fun (h, b) (w, t) ->
+             let (h1, b1) =
+               match w with
+               | Sq_when_val e -> sq_expr_values_sub e
+               | Sq_when_pred p -> sq_pred_values_sub p
+             in
+             let (h2, b2) = sq_expr_values_sub t in
+             (h || h1 || h2, b || b1 || b2))
+          acc whens
+      in
+      (match els with
+       | Some e ->
+           let (h2, b2) = sq_expr_values_sub e in
+           (fst acc || h2, snd acc || b2)
+       | None -> acc)
+
+and sq_pred_values_sub = function
+  | Sq_pred_truthy e -> sq_expr_values_sub e
+  | Sq_pred_cmp (a, _, b) ->
+      let (h1, b1) = sq_expr_values_sub a in
+      let (h2, b2) = sq_expr_values_sub b in
+      (h1 || h2, b1 || b2)
+  | Sq_pred_is (a, _, b) ->
+      let (h1, b1) = sq_expr_values_sub a in
+      (match b with
+       | Some e ->
+           let (h2, b2) = sq_expr_values_sub e in
+           (h1 || h2, b1 || b2)
+       | None -> (h1, b1))
+  | Sq_pred_between (a, _, lo, hi) ->
+      let (h1, b1) = sq_expr_values_sub a in
+      let (h2, b2) = sq_expr_values_sub lo in
+      let (h3, b3) = sq_expr_values_sub hi in
+      (h1 || h2 || h3, b1 || b2 || b3)
+  | Sq_pred_in (a, _, _) | Sq_pred_like (a, _, _, _)
+  | Sq_pred_glob (a, _, _) -> sq_expr_values_sub a
+
 let sq_cond_cols = function
   | Sq_cond_expr (a, _, b) -> sq_expr_cols a @ sq_expr_cols b
   | Sq_cond_cmp (c, _, _) -> [ c ]
@@ -3025,13 +3126,13 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       expr_node ();
       (match value () with
        | Sq_lit cell -> Sq_expr_lit cell
-       | Sq_param _ | Sq_default -> err ())
+       | Sq_param _ | Sq_default | Sq_expr_val _ -> err ())
     end else if c >= '0' && c <= '9' then begin
       expr_number_check ();
       expr_node ();
       (match value () with
        | Sq_lit cell -> Sq_expr_lit cell
-       | Sq_param _ | Sq_default -> err ())
+       | Sq_param _ | Sq_default | Sq_expr_val _ -> err ())
     end else if !vac_filename
                  && (c = 'x' || c = 'X')
                  && !pos + 1 < n && sql.[!pos + 1] = '\'' then begin
@@ -5170,7 +5271,34 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         let rec vals acc =
           let v =
             if accept_kw "DEFAULT" then Sq_default
-            else value ()
+            else begin
+              (* unit 147: a plain value keeps the
+                 value bounds; anything else must be
+                 an expression containing an EXISTS /
+                 IN subquery (no column / scalar /
+                 aggregate outside it) *)
+              let save_pos = !pos in
+              let save_params = !params in
+              let plain =
+                try Some (value ())
+                with Sq_error _ -> None
+              in
+              match plain with
+              | Some v
+                when (skip ();
+                      !pos < n
+                      && (sql.[!pos] = ','
+                          || sql.[!pos] = ')')) -> v
+              | _ ->
+                  pos := save_pos;
+                  params := save_params;
+                  let e = expr () in
+                  let (has_sub, bad) =
+                    sq_expr_values_sub e
+                  in
+                  if not has_sub || bad then err ();
+                  Sq_expr_val e
+            end
           in
           let acc = v :: acc in
           if List.length acc > 8 then err ();
@@ -6210,6 +6338,7 @@ let sq_render_check (where : sqlite_where) : string =
     | Sq_lit c -> cell c
     | Sq_param _ -> add "?"
     | Sq_default -> add "default"
+    | Sq_expr_val _ -> add "?" (* unit 147: never in CHECK *)
   in
   let op = function
     | Sq_eq -> "=" | Sq_ne -> "<>" | Sq_lt -> "<"
@@ -7890,6 +8019,12 @@ let sq_col_index t col =
 
 let sq_resolve binds = function
   | Sq_lit c -> c
+  | Sq_expr_val _ ->
+      (* unit 147: VALUES expressions evaluate to
+         literals in sq_c139_candidates; reaching
+         resolve means no candidate decomposition
+         ran, which no VALUES path does *)
+      raise (Sq_error 1)
   | Sq_default -> Sq_null (* unit 87: VALUES rows intercept
                             it before resolving *)
   | Sq_param i ->
@@ -10316,8 +10451,18 @@ let rec sq_parsed_scalars = function
          (sq_expr_scalars e), [])
   | Sq_vacuum _ -> ([], [])
   | Sq_explain (_, inner, _) -> sq_parsed_scalars inner
-  | Sq_insert (_, tname, _, _, upsert, returning, _) ->
-      (List.map (fun sc -> (sc, `Upsert tname))
+  | Sq_insert (_, tname, _, rows, upsert, returning, _) ->
+      (* unit 147: VALUES subqueries have no outer
+         row; inner references name the inner table
+         only *)
+      (List.map (fun sc -> (sc, `Normal None))
+         (List.concat_map
+            (List.concat_map
+               (function
+                 | Sq_expr_val e -> sq_expr_scalars e
+                 | _ -> []))
+            rows)
+       @ List.map (fun sc -> (sc, `Upsert tname))
          (sq_upsert_scalars upsert)
        @ List.map (fun sc -> (sc, `Returning tname))
            (sq_returning_scalars returning), [])
@@ -17029,7 +17174,9 @@ let sq_fk_enforce db binds stmt before_tables before_indexes =
                           (match Hashtbl.find_opt binds k with
                            | Some cell -> sq_row_set row i cell
                            | None -> row)
-                      | Sq_default -> row)
+                      | Sq_default -> row
+                      | Sq_expr_val _ ->
+                          raise (Sq_error 1))
                  row col_idx vals)
             vals
           |> List.map (sq_gen_row parent)
@@ -17895,6 +18042,22 @@ let sq_c139_candidates db binds stmt =
   | Sq_insert (mode, tname, cols, rows, up, ret, dv) ->
       if rows = [] then None
       else
+        (* unit 147: VALUES expressions evaluate once
+           against the statement-start (expanded)
+           inner contents, before any candidate, as
+           SQLite; the candidates carry literals *)
+        let rows =
+          List.map
+            (List.map
+               (function
+                 | Sq_expr_val e ->
+                     Sq_lit
+                       (sq_expr_eval (Some db') binds
+                          (fun _ -> raise (Sq_error 1))
+                          e)
+                 | v -> v))
+            rows
+        in
         let up = sq_upsert_materialize db' binds up in
         let ret = sq_returning_materialize db' binds ret in
         Some

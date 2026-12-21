@@ -11749,7 +11749,17 @@ let emit_builtins m buf =
      and correlated forms re-materializing when
      reached; IN is three-valued under the lhs
      collation against the inner column's implicit
-     (semantics in interp.ml).  Unit 71 adds
+     (semantics in interp.ml).  Unit 147: an INSERT
+     VALUES item may be such an expression (roots+1
+     at scratch+10408000, evaluated into ins_vals
+     after validation / read-only, before candidate
+     staging, on the sub_prepare snapshot; a plain
+     value keeps the value bounds, an expression
+     without EXISTS / IN or with a column / scalar /
+     aggregate outside it errors); CHECK / GENERATED
+     / DEFAULT subqueries stay error 1, as SQLite
+     prohibits them (semantics in interp.ml).
+     Unit 71 adds
      UNION / UNION ALL of two plain SELECT branches
      ([DISTINCT] *|plain items FROM t [WHERE ...] each;
      no JOIN/aggregate/GROUP BY/HAVING/branch ORDER
@@ -16196,6 +16206,100 @@ let emit_builtins m buf =
     "    mov rax, r13";
     "    pop r13";
     "    pop r12";
+    "    ret";
+    "# unit 147: rdi root -> eax bitmask (1 = has an";
+    "# EXISTS/IN node, 2 = column/scalar/aggcell";
+    "# outside it), walking the outer tree only (the";
+    "# inner WHERE nodes are not visited).  Preserves";
+    "# rbx, r12-r15.";
+    ".Lsq147_values_walk:";
+    "    push rbx";
+    "    push r12";
+    "    push r13";
+    "    cmp rdi, 0";
+    "    jl .Lsq147_vw_none";
+    "    call .Lsq_expr_node";
+    "    mov rbx, rax";
+    "    mov rax, [rbx]";
+    "    cmp rax, 1";
+    "    je .Lsq147_vw_bad";
+    "    cmp rax, 10";
+    "    je .Lsq147_vw_bad";
+    "    cmp rax, 12";
+    "    je .Lsq147_vw_bad";
+    "    cmp rax, 13";
+    "    je .Lsq147_vw_has";
+    "    cmp rax, 14";
+    "    je .Lsq147_vw_in";
+    "    cmp rax, 2";
+    "    je .Lsq147_vw_child16";
+    "    cmp rax, 3";
+    "    je .Lsq147_vw_bin";
+    "    cmp rax, 4";
+    "    je .Lsq147_vw_func";
+    "    cmp rax, 8";
+    "    je .Lsq147_vw_child24";
+    "    cmp rax, 5";
+    "    jae .Lsq147_vw_case";
+    ".Lsq147_vw_none:";
+    "    xor eax, eax";
+    "    jmp .Lsq147_vw_done";
+    ".Lsq147_vw_bad:";
+    "    mov eax, 2";
+    "    jmp .Lsq147_vw_done";
+    ".Lsq147_vw_has:";
+    "    mov eax, 1";
+    "    jmp .Lsq147_vw_done";
+    ".Lsq147_vw_in:";
+    "    mov rdi, [rbx+16]";
+    "    call .Lsq147_values_walk";
+    "    or eax, 1";
+    "    jmp .Lsq147_vw_done";
+    ".Lsq147_vw_child16:";
+    "    mov rdi, [rbx+16]";
+    "    call .Lsq147_values_walk";
+    "    jmp .Lsq147_vw_done";
+    ".Lsq147_vw_child24:";
+    "    mov rdi, [rbx+24]";
+    "    call .Lsq147_values_walk";
+    "    jmp .Lsq147_vw_done";
+    ".Lsq147_vw_bin:";
+    "    mov rdi, [rbx+16]";
+    "    call .Lsq147_values_walk";
+    "    mov r12, rax";
+    "    mov rdi, [rbx+24]";
+    "    call .Lsq147_values_walk";
+    "    or rax, r12";
+    "    jmp .Lsq147_vw_done";
+    ".Lsq147_vw_func:";
+    "    xor r12d, r12d";
+    "    xor r13d, r13d";
+    ".Lsq147_vw_func_loop:";
+    "    cmp r13, [rbx+80]";
+    "    jae .Lsq147_vw_func_done";
+    "    mov rdi, [rbx+16+r13*8]";
+    "    call .Lsq147_values_walk";
+    "    or r12, rax";
+    "    inc r13";
+    "    jmp .Lsq147_vw_func_loop";
+    ".Lsq147_vw_func_done:";
+    "    mov rax, r12";
+    "    jmp .Lsq147_vw_done";
+    ".Lsq147_vw_case:";
+    "    mov r13, 16";
+    "    xor r12d, r12d";
+    ".Lsq147_vw_case_loop:";
+    "    cmp r13, 32";
+    "    ja .Lsq147_vw_func_done";
+    "    mov rdi, [rbx+r13]";
+    "    call .Lsq147_values_walk";
+    "    or r12, rax";
+    "    add r13, 8";
+    "    jmp .Lsq147_vw_case_loop";
+    ".Lsq147_vw_done:";
+    "    pop r13";
+    "    pop r12";
+    "    pop rbx";
     "    ret";
     "# unit 146 JOIN ON state at scratch+10400000:";
     "# having_expr_roots[32]@10400000, join_n@10400256,";
@@ -33385,8 +33489,9 @@ let emit_builtins m buf =
     "    mov esi, 4096";
     "    call .Lsq_zero";
     "# unit 146: HAVING/JOIN ON state at scratch+10400000";
+"# unit 147: VALUES expr roots+1 at +10408000";
     "    lea rdi, [rip + sa_sqlite_scratch+10400000]";
-    "    mov esi, 8192";
+    "    mov esi, 16384";
     "    call .Lsq_zero";
     "# unit 85: upsert header cleared";
     "    lea rdi, [rip + sa_sqlite_scratch+3145728]";
@@ -35617,9 +35722,62 @@ let emit_builtins m buf =
     "    call .Lsq_zero";
     "    jmp .Lsq_run_insert_val_done";
     ".Lsq_run_insert_val_value:";
+"# unit 147: a plain value keeps the value bounds;";
+"# anything else reparses as an expression that must";
+"# contain an EXISTS/IN subquery (no column/scalar/";
+"# aggregate outside it); its root+1 is stored at";
+"# scratch+10408000 for pre-candidate evaluation";
+    "    push rdi";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    push qword ptr [rcx]";
+    "    push qword ptr [rcx+32]";
     "    call .Lsq_value";
     "    test eax, eax";
-    "    jnz .Lsq_run_err";
+    "    jnz .Lsq147_val_expr";
+    "    call .Lsq_skip";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov rax, [rcx]";
+    "    cmp rax, [rcx+8]";
+    "    jae .Lsq147_val_expr";
+    "    cmp byte ptr [rax], 44";
+    "    je .Lsq147_val_plain";
+    "    cmp byte ptr [rax], 41";
+    "    jne .Lsq147_val_expr";
+    ".Lsq147_val_plain:";
+    "    add rsp, 24";
+    "    jmp .Lsq_run_insert_val_done";
+    ".Lsq147_val_expr:";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    pop rax";
+    "    mov [rcx+32], rax";
+    "    pop rax";
+    "    mov [rcx], rax";
+    "    call .Lsq_expr";
+    "    pop rdi";
+    "    cmp rax, -1";
+    "    je .Lsq_run_err";
+    "    push rdi";
+    "    push rax";
+    "    mov rdi, rax";
+    "    call .Lsq147_values_walk";
+    "    test eax, 2";
+    "    jnz .Lsq147_val_bad";
+    "    test eax, 1";
+    "    jz .Lsq147_val_bad";
+    "    pop rax";
+    "    pop rdi";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov rdx, [rcx+624]";
+    "    shl rdx, 3";
+    "    add rdx, [rcx+672]";
+    "    inc rax";
+    "    mov [rcx+10408000+rdx*8], rax";
+    "    mov esi, 48";
+    "    call .Lsq_zero";
+    "    jmp .Lsq_run_insert_val_done";
+    ".Lsq147_val_bad:";
+    "    add rsp, 16";
+    "    jmp .Lsq_run_err";
     ".Lsq_run_insert_val_done:";
     "    lea rax, [rip + sa_sqlite_scratch]";
     "    inc qword ptr [rax+672]";
@@ -48149,6 +48307,33 @@ let emit_builtins m buf =
     "    lea rax, [rip + sa_sqlite_ro_meta]";
     "    cmp qword ptr [rax], 0";
     "    jne .Lsq_run_err8";
+    "# unit 147: VALUES expressions evaluate once, in";
+"# written order, into ins_vals on the statement-";
+"# start snapshot, before any candidate (a BEFORE";
+"# body modifying the inner table never feeds a";
+"# later row, as SQLite)";
+    "    xor r12d, r12d";
+    ".Lsq147_eval_loop:";
+    "    cmp r12, 64";
+    "    jae .Lsq147_eval_done";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov rax, [rcx+10408000+r12*8]";
+    "    test rax, rax";
+    "    jz .Lsq147_eval_next";
+    "    lea rdi, [rax-1]";
+    "    mov rax, r12";
+    "    imul rax, rax, 48";
+    "    lea rsi, [rcx+17344]";
+    "    add rsi, rax";
+    "    lea rdx, [rcx+10407000]";
+    "    call .Lsq_expr_eval";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    cmp qword ptr [rcx+10100048], 0";
+    "    jne .Lsq_run_err";
+    ".Lsq147_eval_next:";
+    "    inc r12";
+    "    jmp .Lsq147_eval_loop";
+    ".Lsq147_eval_done:";
     "# unit 139: every candidate stages at scratch+36480";
     "# in dst layout; the per-candidate loop judges the";
     "# 32-row bound per appended row (plain included, as";
