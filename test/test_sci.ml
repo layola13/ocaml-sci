@@ -40834,6 +40834,71 @@ L_E:
              \    !r\n    !buf\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* closedir (inventory151): rank 44 in the muse 74375
+     order (ococ freq 0, after clock_gettime); glibc
+     semantics measured with errno preset 42: closing a
+     live DIR returns 0, errno untouched, fd released;
+     NULL fails -1/EINVAL (22), not EBADF; double-close
+     and a zeroed buffer abort, a wild pointer
+     segfaults.  No DIR source exists in the
+     interpreter yet (opendir rank 59, readdir rank 61,
+     both still unknown externs), so NULL is the only
+     pointer a legal program can pass today and is
+     mirrored exactly; any non-null pointer follows
+     the loud trap until the opendir segment wires the
+     DIR registry.  The C end is true libc closedir. *)
+  let closedir_src = {|@extern closedir(dirp: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e=%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r1 = call @closedir(0)
+    e1 = load ep+0 as i32
+    ok = eq r1, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e1, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @closedir(0)
+    e2 = load ep+0 as i32
+    ok = eq r2, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e2, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    x = call @printf(&F, fails, e1, e2)
+    !x
+    !bad
+    !ok
+    !e2
+    !r2
+    !e1
+    !r1
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "closedir" (prelude ^ closedir_src) 0
+    "fails=0 e=22,22\n";
+  expect_run "interp closedir" closedir_src 0
+    "fails=0 e=22,22\n";
+  check "interp closedir loud"
+    (try
+       ignore
+         (run_str
+            "@extern closedir(dirp: ptr) -> i32\n\
+             @main() -> i32:\nL_E:\n    buf = stack_alloc 16\n\
+             \    r = call @closedir(buf)\n\
+             \    !r\n    !buf\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for

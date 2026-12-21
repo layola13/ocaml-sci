@@ -25945,6 +25945,49 @@ and call_builtin it name args =
              raise
                (Runtime_error
                   "clock_gettime: bad timespec pointer"))
+  | "closedir" ->
+      (* closedir (inventory151): rank 44 in the muse
+         74375 order (ococ call frequency 0, after
+         clock_gettime); emit_c is true libc closedir
+         but the interpreter rejected it as an unknown
+         extern, and no preamble header declared it
+         (implicit, measured; the fs helper chunk's
+         <dirent.h> only arrives with an sa_fs_* name);
+         emit_c now self-declares it beside
+         clock_gettime.  Semantics measured on the host
+         glibc 2.39 (errno preset 42, -fno-builtin):
+         closing a live DIR from opendir returns 0,
+         errno untouched, and releases the underlying
+         fd (fcntl on it then fails EBADF); NULL fails
+         -1/EINVAL (22), not EBADF; a second closedir
+         on the same DIR aborts (double free, SIGABRT
+         in a fork child), a zeroed buffer aborts the
+         same way, and a wild pointer segfaults.  No
+         DIR source exists in the interpreter yet --
+         opendir is rank 59 and readdir rank 61 in the
+         same order, both still unknown externs, and
+         the core sa_fs dir scans return entry tables,
+         never a DIR -- so the only pointer a legal
+         program can pass today is NULL, mirrored
+         exactly (-1 with errno 22).  Any non-null
+         pointer follows the loud Runtime_error trap,
+         the safe side of glibc's abort/segfault for
+         every non-DIR value; the opendir segment must
+         introduce the DIR registry and replace this
+         branch with the true close (success 0, errno
+         untouched, fd released) plus the double-close
+         shape, registered here as the interface
+         boundary.  Windows has no closedir in this
+         shape, registered. *)
+      if is_null (need 0) then begin
+        errno_set it 22;
+        VInt (-1L)
+      end
+      else
+        raise
+          (Runtime_error
+             "closedir: no DIR source in the interpreter \
+              yet (opendir unimplemented)")
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,

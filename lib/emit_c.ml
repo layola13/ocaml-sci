@@ -3020,7 +3020,8 @@ let emit_c (m : module_) : string =
          || s.fname = "fcntl" || s.fname = "ioctl"
          || s.fname = "mkfifo" || s.fname = "_getpid"
          || s.fname = "chown" || s.fname = "chroot"
-         || s.fname = "clock_gettime")
+         || s.fname = "clock_gettime"
+         || s.fname = "closedir")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3266,6 +3267,25 @@ let emit_c (m : module_) : string =
       emit "#endif";
       emit "extern int clock_gettime(int, struct sa_cx_timespec *);";
       emit "#endif"
+    end;
+    if List.exists (fun s -> s.fname = "closedir") externs
+    then begin
+      (* closedir (inventory151): POSIX name with no
+         ISO C declaration; without this a
+         closedir-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         prototype needs DIR, so it carries a guarded
+         <dirent.h> include (the bind shape); the fs
+         helper chunk's header beside it is compatible
+         (same header, include-guarded).  Windows has
+         no closedir in this shape, registered. *)
+      emit "#if defined(__has_include)";
+      emit "# if __has_include(<dirent.h>)";
+      emit "#  include <dirent.h>";
+      emit "# endif";
+      emit "#endif";
+      emit "extern int closedir(DIR *);"
     end;
     if List.exists (fun s -> s.fname = "execvpe") externs
     then
