@@ -5929,6 +5929,95 @@ pg/mysql 真服务器差分未做。
 全量 test_sci 读数见提交说明。
 下一步：pg/mysql 真服务器差分。
 
+## db 单元 149：聚合参数位置子查询收口
+
+聚合函数参数位置的 EXISTS/IN/标量子
+查询由回 1 收口到真语义（interp+ASM
+同语义；口径经 python3 sqlite3 3.45.1
+实测）。子集：SELECT 聚合项与 HAVING
+聚合（比较形与 aggregate-IN 形）的
+count/sum/min/max/avg([DISTINCT|ALL]
+expr) 参数 expr 可含 EXISTS/NOT
+EXISTS、lhs [NOT] IN (SELECT ...)、
+标量子查询，及与既有表达式语法（算术/
+标量函数/CASE/CAST/COLLATE）的组合；
+纯聚合与 GROUP BY 均可，第二聚合项
+沿用既有支持，CTAS/CREATE VIEW 定义
+中的同形随既有重解析机制工作。内层形
+沿用 unit-70/81/83/94/141/145：EXISTS
+项为 */常量 1/单无限定列，IN 为单无
+限定列，标量为单表达式项、单内层表、
+可选内层 WHERE、项内至多一个聚合；
+相关引用须限定外层 FROM 表（JOIN 时
+两表均可），无限定外层独有列维持
+unit-94 界；视图/链式视图/sqlite_master
+目录/attach 借入内层表随既有展开/快照
+机制，aux 目标相关同法。求值时机：内层
+读语句起始内容，相关形逐组行求值，
+DISTINCT 先对参数值去重，HAVING 聚合
+无条件计算（前置条件已定结果、溢出仍
+报错，同 SQLite）；NULL/三值 IN 结果
+按 NULL 跳过聚合（count 为 0、sum/avg
+为 NULL，空外层集同），标量无行/首行
+NULL 同理；未知内层表/列在 prepare
+期报错（CASE 未取分支内亦然，同
+SQLite）。标量项聚合为新鲜作用域：
+SUM((SELECT max(w) FROM u)) 成功，
+其参数内再嵌子查询维持嵌套界回 1
+（RETURNING/UPDATE SET 中的
+(SELECT sum(exists(...)) ...) 同）。
+诚实界（回 1，SQLite 允许）：直接嵌套
+聚合 sum(sum(x))（SQLite 本身 misuse）、
+裸列与聚合混排（SQLite bare-column
+语义）、表达式项中聚合 sum(...)+1/
+abs(sum(...))、ORDER BY 聚合、SELECT
+DISTINCT 聚合、JOIN 查询聚合、UNION
+分支聚合、INSERT..SELECT 源聚合、
+total/group_concat/string_agg、两参数
+min/max、FILTER、OVER、比较作聚合
+参数 sum(v>1)、限定聚合参数列
+sum(t.v)/sum(t.id in ...)、内层多列/
+DISTINCT/GROUP BY/HAVING/ORDER BY/
+LIMIT/JOIN/UNION/别名/限定项/嵌套
+子查询等既有内层形界；WHERE/VALUES/
+RETURNING 中直接聚合维持回 1
+（SQLite 本身 misuse），CHECK/
+GENERATED/DEFAULT 子查询维持回 1
+（SQLite 本身禁止）；未加括号
+a IN (...)+1、NOT EXISTS (...)+1
+维持 unit-145 界；节点 32/深度 16/
+子查询 32/未别名 raw 键长界不变。
+既有语料期望随真语义翻转（原回 1 现
+成功，检查数不变）：aggexpr 两形
+sum((select v from t))=20、
+sum(exists(select * from t))=10；
+scalarq 三形（外层 t 已空）sum 标量/
+grp+标量为 NULL、HAVING 组为空集；
+corrq 相关标量 sum=2.5 及 prepare 成功；
+setret145/havjoin146/valchk147/
+valexpr148 的 exec/query 聚合参数形
+改 rc 0。
+新增 aggarg149 双侧同语料 425 项检查
+（EXISTS/NOT EXISTS/IN/NOT IN/标量
+三形、相关与无相关、内层即 FROM 表、
+五聚合/DISTINCT/ALL/第二聚合/GROUP
+BY/HAVING 比较与 aggregate-IN、NULL/
+三值/空集/空组、标量项聚合、组合形、
+排序规则、视图/链式视图/目录/attach
+内层与 aux 目标、CTAS/视图定义、参数
+书写序 prepare-bind-step-reset-clear-
+finalize、溢出与 HAVING 无条件溢出、
+事务/保存点、节点/深度/raw 键界、诚实
+回 1 界）与跨后端相位 10 项
+（write/read/read2 分别 15/13/11 项
+检查，main+aux 文件库、双向写读，
+magics SCDB110U、载荷 94256 不变）。
+剩余偏离：上述诚实界；pg/mysql 真
+服务器差分未做；sci 引擎持久化
+（open 仍不落盘）未做。
+全量 test_sci 读数见提交说明。
+下一步：pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

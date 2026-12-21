@@ -11659,7 +11659,7 @@ let emit_builtins m buf =
      children -1): one expression item, single table, no
      correlation, inner aggregate/DISTINCT/GROUP BY/
      HAVING/ORDER BY/LIMIT/JOIN, nested subquery and
-     aggregate-argument scalar error; first matching row
+     aggregate-argument scalar (unit 149); first row
      in table order, empty result NULL; at most 32 per
      statement segment, one node toward the outer
      expression, inner nodes excluded via the counter at
@@ -11764,7 +11764,16 @@ let emit_builtins m buf =
      kind 0 descriptor on the sub_prepare snapshot)
      or any combination; only a column / aggregate
      node outside a subquery errors in the walk
-     (semantics in interp.ml).  Unit 71 adds
+     (semantics in interp.ml).  Unit 149: aggregate
+     arguments (SELECT item and HAVING roots) may
+     contain EXISTS / IN / scalar nodes (kinds
+     13/14/10); sub_prepare validates and snapshots
+     them in the FROM-table context and the per-row
+     argument evaluation rematerializes correlated
+     descriptors; the scalar item parse saves and
+     clears the agg_arg flag so an item aggregate
+     is a fresh scope (semantics in interp.ml).
+     Unit 71 adds
      UNION / UNION ALL of two plain SELECT branches
      ([DISTINCT] *|plain items FROM t [WHERE ...] each;
      no JOIN/aggregate/GROUP BY/HAVING/branch ORDER
@@ -14499,6 +14508,11 @@ let emit_builtins m buf =
     "    push r14";
     "    push r15";
     "    lea rcx, [rip + sa_sqlite_scratch]";
+    "# unit 149: fresh aggregate scope for the item";
+    "# (an enclosing aggregate argument does not bar";
+    "# the item aggregate); restored at done";
+    "    push qword ptr [rcx+2097176]";
+    "    mov qword ptr [rcx+2097176], 0";
     "# unit 87: no subquery in a DEFAULT expression";
     "    cmp qword ptr [rcx+1610880], 0";
     "    jne .Lsq_esc_err";
@@ -14506,8 +14520,6 @@ let emit_builtins m buf =
     "    cmp qword ptr [rcx+9802048], 0";
     "    jne .Lsq_esc_err";
     "    cmp qword ptr [rcx+262144], 0";
-    "    jne .Lsq_esc_err";
-    "    cmp qword ptr [rcx+2097176], 0";
     "    jne .Lsq_esc_err";
     "    mov r12, [rcx+2097152]";
     "    cmp r12, 32";
@@ -14614,6 +14626,9 @@ let emit_builtins m buf =
     ".Lsq_esc_err:";
     "    mov rax, -1";
     ".Lsq_esc_done:";
+    "    pop r10";
+    "    lea rcx, [rip + sa_sqlite_scratch]";
+    "    mov [rcx+2097176], r10";
     "    pop r15";
     "    pop r14";
     "    pop r13";
@@ -14641,8 +14656,6 @@ let emit_builtins m buf =
     "    cmp qword ptr [rcx+9802048], 0";
     "    jne .Lsq_esq_err";
     "    cmp qword ptr [rcx+262144], 0";
-    "    jne .Lsq_esq_err";
-    "    cmp qword ptr [rcx+2097176], 0";
     "    jne .Lsq_esq_err";
     "    cmp qword ptr [rcx+1700008], 16";
     "    jae .Lsq_esq_err";
@@ -36171,7 +36184,7 @@ let emit_builtins m buf =
     "    call .Lsq_skip";
     "    lea rax, [rip + sa_sqlite_scratch]";
     "    push qword ptr [rax]";
-    "# unit 83: no scalar subquery in aggregate argument";
+    "# unit 149: subqueries allowed in aggregate argument";
     "    mov qword ptr [rax+2097176], 1";
     "    call .Lsq_expr";
     "    lea rcx, [rip + sa_sqlite_scratch]";

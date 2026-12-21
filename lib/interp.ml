@@ -639,8 +639,9 @@ type my_result = {
    value-list IN as a general expression stay
    SQLITE_ERROR (SQLite allows them; documented
    bound), as do HAVING / JOIN ON / VALUES /
-   CHECK / GENERATED / DEFAULT / aggregate-argument
-   positions and a VACUUM filename NOT EXISTS / IN.
+   CHECK / GENERATED / DEFAULT positions and a
+   VACUUM filename NOT EXISTS / IN (aggregate-
+   argument positions close in unit 149).
    The inner shape is the unit-70/81 one (aggregate,
    multi-column, DISTINCT, GROUP BY, HAVING, ORDER
    BY, LIMIT, JOIN, UNION, VALUES, alias, qualified
@@ -704,7 +705,7 @@ type my_result = {
    (SQLite skips the definition) is the documented
    bound units 87/88/104 already record.
    Aggregate-argument EXISTS / IN stays error 1
-   (SQLite allows it; documented bound).
+   until unit 149 (SQLite allows it).
    Unit 148 closes the remaining VALUES items
    (python3 sqlite3 3.45.1 measured): a VALUES
    item may be any unit-75..79/83/145 expression
@@ -739,7 +740,36 @@ type my_result = {
    ORDER BY / LIMIT / JOIN / UNION / alias /
    qualified item / nested subquery inner forms,
    a standalone or UNION VALUES statement, and
-   aggregate-argument subqueries of every kind.
+   (until unit 149) aggregate-argument subqueries.
+   Unit 149 closes the aggregate-argument position
+   (python3 sqlite3 3.45.1 measured): the argument
+   of count/sum/min/max/avg ([DISTINCT|ALL] expr)
+   in a SELECT item (pure aggregate or GROUP BY,
+   second aggregate included) and in a HAVING
+   aggregate (comparison or aggregate-IN form) may
+   contain EXISTS / NOT EXISTS, lhs [NOT] IN
+   (SELECT ...) and scalar subqueries, combined
+   with the existing expression grammar.  Inner
+   shapes are the unit-70/81/83/94/141/145 ones,
+   correlation qualified by the FROM table (JOIN:
+   both tables), inner view / catalog / attach
+   tables through the existing expansion, read at
+   statement start and re-evaluated per group row
+   (DISTINCT dedups argument values first, HAVING
+   aggregates compute unconditionally, NULL /
+   three-valued IN results aggregate as NULL).
+   A scalar item aggregate is a fresh scope, so
+   SUM((SELECT max(w) FROM u)) works; its argument
+   still bars a further subquery (nested bound).
+   Honest bounds (error 1, SQLite allows): direct
+   nested aggregates (SQLite misuse too), bare
+   columns beside an aggregate, aggregate in an
+   expression item / ORDER BY / DISTINCT SELECT /
+   JOIN query / UNION branch / INSERT..SELECT
+   source, total / group_concat / string_agg,
+   two-argument min/max, FILTER, OVER, a
+   comparison as the argument, and the inner-form
+   bounds above.
    Unit 84 adds INSERT OR IGNORE / OR
    REPLACE (and the REPLACE verb, = OR REPLACE; OR
    ABORT is plain INSERT, OR FAIL / OR ROLLBACK are
@@ -3759,7 +3789,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
      unqualified only. *)
   and scalar_sub depth =
     if depth + 1 > 16 then err ();
-    if !in_sub > 0 || !in_agg_arg then err ();
+    if !in_sub > 0 then err ();
     incr scalar_count;
     if !scalar_count > 32 then err ();
     let pool_start = !expr_pool in
@@ -3770,6 +3800,11 @@ let rec sq_parse (sql : string) : sqlite_parsed =
        (RETURNING / UPSERT correlation) *)
     let saved_agg = !scalar_agg in
     let saved_item = !in_scalar_item in
+    (* unit 149: the item is a fresh aggregate scope;
+       an enclosing aggregate argument (SUM((SELECT
+       max(w) ...))) does not bar the item aggregate *)
+    let saved_agg_arg = !in_agg_arg in
+    in_agg_arg := false;
     scalar_agg := None;
     in_scalar_item := true;
     let item =
@@ -3777,14 +3812,23 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       with e ->
         scalar_agg := saved_agg;
         in_scalar_item := saved_item;
+        in_agg_arg := saved_agg_arg;
         raise e
     in
     scalar_agg := saved_agg;
     in_scalar_item := saved_item;
-    expect_kw "FROM";
-    let stable = name () in
-    let swhere = opt_where_gen false in
-    expect_char ')';
+    let stable, swhere =
+      try
+        expect_kw "FROM";
+        let stable = name () in
+        let swhere = opt_where_gen false in
+        expect_char ')';
+        (stable, swhere)
+      with e ->
+        in_agg_arg := saved_agg_arg;
+        raise e
+    in
+    in_agg_arg := saved_agg_arg;
     decr in_sub;
     expr_excluded :=
       !expr_excluded + (!expr_pool - pool_start);
@@ -3801,7 +3845,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
      None for EXISTS, Some lhs for IN *)
   and sub_expr depth neg lhs =
     if depth + 1 > 16 then err ();
-    if !in_sub > 0 || !in_agg_arg then err ();
+    if !in_sub > 0 then err ();
     incr scalar_count;
     if !scalar_count > 32 then err ();
     let pool_start = !expr_pool in
@@ -10378,8 +10422,8 @@ let sq_validate_sub db ctx sub =
         conds
 
 (* Unit 83 scalar subqueries: collect every scalar node
-   in a statement (aggregate-argument ones separately,
-   they are an error), validate inner references, and
+   in a statement (aggregate-argument ones ordinary
+   since unit 149), validate inner references, and
    materialize each to a literal on the pre-statement
    snapshot before execution. *)
 (* unit 145: collected subqueries are scalars or
@@ -10446,7 +10490,7 @@ and sq_agg_scalars = function
   | Sq_min (e, _, _) | Sq_max (e, _, _)
   | Sq_avg (e, _, _) -> sq_expr_scalars e
 
-(* (ordinary scalars, aggregate-argument scalars) *)
+(* collected subqueries of a statement part *)
 let sq_upsert_scalars = function
   | None -> []
   | Some up ->
@@ -10526,37 +10570,37 @@ let rec sq_parsed_scalars = function
            (sq_returning_scalars returning), [])
   | Sq_select (_, tname, join, cols, where, _, having, order,
                _, _) ->
-      let items, agg_items =
+      let items =
         match cols with
-        | None -> ([], [])
+        | None -> []
         | Some items ->
-            List.fold_left
-              (fun (a, b) -> function
+            List.concat_map
+              (function
                 | Sq_item_expr (e, _, _) ->
-                    (sq_expr_scalars e @ a, b)
+                    sq_expr_scalars e
                 | Sq_item_agg (agg, _) ->
-                    (a, sq_agg_scalars agg @ b)
-                | Sq_item_col _ -> (a, b))
-              ([], []) items
+                    sq_agg_scalars agg
+                | Sq_item_col _ -> [])
+              items
       in
       (* unit 146: HAVING expression / aggregate-IN
          subqueries are ordinary scalars in the
-         FROM-table context; aggregate-argument
-         subqueries stay in the error bucket *)
-      let having_scalars, having_agg =
+         FROM-table context; unit 149: aggregate-
+         argument subqueries (item and HAVING) are
+         ordinary scalars there too *)
+      let having_scalars =
         match having with
-        | None -> ([], [])
+        | None -> []
         | Some (conds, _) ->
-            List.fold_left
-              (fun (a, b) -> function
+            List.concat_map
+              (function
                 | Sq_having_agg (agg, _, _, _, _) ->
-                    (a, sq_agg_scalars agg @ b)
+                    sq_agg_scalars agg
                 | Sq_having_agg_in (agg, _, _, sub) ->
-                    (`Sub sub :: a,
-                     sq_agg_scalars agg @ b)
+                    `Sub sub :: sq_agg_scalars agg
                 | Sq_having_expr (e, _) ->
-                    (sq_expr_scalars e @ a, b))
-              ([], []) conds
+                    sq_expr_scalars e)
+              conds
       in
       let join_scalars =
         match join with
@@ -10585,7 +10629,7 @@ let rec sq_parsed_scalars = function
       (List.map (fun sc -> (sc, `Normal (Some outer)))
          (items @ sq_where_scalars where @ order_scalars
           @ having_scalars @ join_scalars),
-       agg_items @ having_agg)
+       [])
   | Sq_union (_, lb, rb, _, _, _) ->
       let (a1, b1) = sq_parsed_scalars lb in
       let (a2, b2) = sq_parsed_scalars rb in
