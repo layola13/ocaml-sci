@@ -41227,6 +41227,227 @@ L_PARENT:
     "fails=0 e=42,42,42 st=0\n";
   expect_run "interp getgid" getgid_src 0
     "fails=0 e=42,42,42 st=0\n";
+  (* gethostbyaddr (inventory155): rank 48 in the muse
+     74375 order (ococ freq 0, after getgid); emit_c
+     is true libc gethostbyaddr but the interpreter
+     rejected it as an unknown extern, and the C end
+     compiled implicit for a gethostbyaddr-only
+     program (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares it beside
+     getgid with a guarded <netdb.h>).  Measured glibc
+     2.39 shapes (errno preset 42, h_errno preset 99,
+     local resolution only): struct hostent is the
+     gethostbyname 32-byte shape; validation is judged
+     before the address is dereferenced -- valid is
+     (type 0, len 4), (type AF_INET, len >= 4) or
+     (type AF_INET6, len >= 16), anything else returns
+     NULL with errno EAFNOSUPPORT (97), a NULL address
+     included; a resolved address (127.0.0.1, ::1)
+     succeeds canonical (localhost; v6 loopback
+     aliases ip6-localhost/ip6-loopback, v4 none) with
+     errno left 0; an unresolved address returns NULL
+     with errno 0; len past the address size succeeds
+     with h_length the given len.  The result is
+     static storage in a buffer distinct from
+     gethostbyname's, overwritten by the next success,
+     so the pin holds the first pointer across calls.
+     h_errno has no SA surface and is not modelled; a
+     NULL address with a valid combination segfaults
+     in glibc and traps loudly here (the loud check
+     below). *)
+  let gethostbyaddr_src = {|@extern gethostbyaddr(addr: ptr, len: i32, type: i32) -> ptr
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const LO = hex:"\x7f\x00\x00\x01"
+@const UNK = hex:"\xcb\x00\x71\x63"
+@const V6 = hex:"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d\n\0"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    he1 = call @gethostbyaddr(&LO, 4, 2)
+    e1 = load ep+0 as i32
+    ok = ne he1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    namep = load he1+0 as ptr
+    nb0 = load namep+0 as u8
+    ok = eq nb0, 108
+    bad = sub 1, ok
+    fails = add fails, bad
+    nb9 = load namep+9 as u8
+    ok = eq nb9, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    atype = load he1+16 as i32
+    ok = eq atype, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    alen = load he1+20 as i32
+    ok = eq alen, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    aliasp = load he1+8 as ptr
+    a0 = load aliasp+0 as ptr
+    ok = eq a0, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    listp = load he1+24 as ptr
+    addrp = load listp+0 as ptr
+    ab0 = load addrp+0 as u8
+    ok = eq ab0, 127
+    bad = sub 1, ok
+    fails = add fails, bad
+    ab3 = load addrp+3 as u8
+    ok = eq ab3, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    a1 = load listp+8 as ptr
+    ok = eq a1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    he2 = call @gethostbyaddr(&V6, 16, 10)
+    e2 = load ep+0 as i32
+    ok = ne he2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq he2, he1
+    bad = sub 1, ok
+    fails = add fails, bad
+    vtype = load he2+16 as i32
+    ok = eq vtype, 10
+    bad = sub 1, ok
+    fails = add fails, bad
+    vlen = load he2+20 as i32
+    ok = eq vlen, 16
+    bad = sub 1, ok
+    fails = add fails, bad
+    valiasp = load he2+8 as ptr
+    va0 = load valiasp+0 as ptr
+    vab0 = load va0+0 as u8
+    ok = eq vab0, 105
+    bad = sub 1, ok
+    fails = add fails, bad
+    vlistp = load he2+24 as ptr
+    vaddrp = load vlistp+0 as ptr
+    vb15 = load vaddrp+15 as u8
+    ok = eq vb15, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    he3 = call @gethostbyaddr(&LO, 4, 0)
+    e3 = load ep+0 as i32
+    ok = ne he3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq he3, he1
+    bad = sub 1, ok
+    fails = add fails, bad
+    onamep = load he1+0 as ptr
+    onb0 = load onamep+0 as u8
+    ok = eq onb0, 108
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    he4 = call @gethostbyaddr(&UNK, 4, 2)
+    e4 = load ep+0 as i32
+    ok = eq he4, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    he5 = call @gethostbyaddr(&LO, 3, 2)
+    e5 = load ep+0 as i32
+    ok = eq he5, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    he6 = call @gethostbyaddr(&LO, 4, 999)
+    e6 = load ep+0 as i32
+    ok = eq he6, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    he7 = call @gethostbyaddr(0, 0, 999)
+    e7 = load ep+0 as i32
+    ok = eq he7, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    he8 = call @gethostbyaddr(&LO, 5, 2)
+    e8 = load ep+0 as i32
+    ok = ne he8, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    hlen8 = load he8+20 as i32
+    ok = eq hlen8, 5
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8)
+    !q
+    !hlen8
+    !e8
+    !he8
+    !e7
+    !he7
+    !e6
+    !he6
+    !e5
+    !he5
+    !e4
+    !he4
+    !onb0
+    !onamep
+    !e3
+    !he3
+    !vb15
+    !vaddrp
+    !vlistp
+    !vab0
+    !va0
+    !valiasp
+    !vlen
+    !vtype
+    !e2
+    !he2
+    !a1
+    !ab3
+    !ab0
+    !addrp
+    !listp
+    !a0
+    !aliasp
+    !alen
+    !atype
+    !nb9
+    !nb0
+    !namep
+    !e1
+    !he1
+    !fails
+    !ep
+    !bad
+    !ok
+    return 0
+|} in
+  run_case "gethostbyaddr" (prelude ^ gethostbyaddr_src) 0
+    "fails=0 e=0,0,0,0,97,97,97,0\n";
+  expect_run "interp gethostbyaddr" gethostbyaddr_src 0
+    "fails=0 e=0,0,0,0,97,97,97,0\n";
+  check "interp gethostbyaddr loud"
+    (try
+       ignore
+         (run_str
+            "@extern gethostbyaddr(addr: ptr, len: i32, \
+             type: i32) -> ptr\n\
+             @main() -> i32:\nL_E:\n    \
+             r = call @gethostbyaddr(0, 4, 2)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for
