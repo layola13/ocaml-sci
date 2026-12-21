@@ -6539,6 +6539,104 @@ SCDB110U、载荷 94256 不变）。剩余偏离：上述
 派生表内相关引用或 plain 子查询 JOIN，
 或 pg/mysql 真服务器差分。
 
+## db 单元 156：plain 子查询 JOIN/GROUP BY 收口
+
+IN/NOT IN、EXISTS/NOT EXISTS、标量子查询的
+plain SELECT 内层由无 JOIN/GROUP BY 收口到
+真语义（interp+ASM 同语义；口径经 python3
+sqlite3 3.45.1 实测，冲突以实测为准，如
+JOIN 内不限定歧义列报错、HAVING 无聚合/
+GROUP BY 报错、GROUP BY 裸列取组内首行）。
+做法：内层扫描见顶层 JOIN/GROUP/HAVING、
+FROM 子句逗号（逗号连接）或 IN/EXISTS 限定
+项（u.x，含派生别名 d.x）时，整段内层文本
+按单元 153 复合内层同法捕获物化（描述符
+同槽），故内层即既有 plain SELECT 全形：
+两表 JOIN/INNER/LEFT [OUTER] JOIN、ON 等值
+与 AND/OR 及 EXISTS/IN 表达式条件、派生
+表/CTE 作连接两侧、限定/不限定列（歧义
+回 1）、DISTINCT/表达式项、WHERE、GROUP
+BY 多列与 COLLATE、HAVING 聚合比较
+与聚合 IN/EXISTS 条件、ORDER BY/LIMIT/
+OFFSET（随捕获形到达）；IN/标量须 1 列、
+EXISTS 任意列。到达位置沿既有子查询可达
+面：SELECT 项、WHERE、CASE、HAVING、JOIN
+ON、ORDER BY、聚合参数、UPDATE SET、
+RETURNING、UPSERT SET/WHERE、INSERT
+VALUES 与 VALUES 项、复合分支、视图/CTAS/
+触发器体自然到达；CTE 名作连接侧、CTE 体
+内此类子查询、未引用 CTE 体不校验、CTE
+遮蔽均可达。求值时机沿单元 94/141–146/
+153/155：普通/WHERE 形语句开始快照整体
+物化，RETURNING/UPSERT/UPDATE SET 形在
+首次实际求值时对演进内容重捕获（视图/目
+录/借用表先刷新、UPSERT 工作行代入）后按
+分支缓存，与实测的无相关子查询缓存一致
+（复合内层同此收口）；既有 plain 相关子查
+询（限定/不限定）不变。物化界沿既有：结
+果行 ≤32、列 ≤8，超界回 1 不造行（JOIN
+乘积/GROUP 组数超 32 亦然）；? 按书写序
+绑定（ON/WHERE/HAVING/LIMIT 内在前），
+prepare/bind/step/reset/clear/finalize 全
+通，step 未绑 LIMIT ? 回 1。坏 JOIN 目标/
+坏 ON 列/坏 GROUP BY 列等回 1 且不改状
+态；坏形视图登记成功、查询回 1，坏形触
+发器创建成功、触发回 1 且语句原子（实测
+口径）；事务/保存点、FK、只读（query_only
+回 8）、attach/aux（内层连接 aux 表、主语
+句写 aux）、重开持久化沿既有。诚实界
+（回 1，SQLite 允许）：捕获内层引用外层列
+（JOIN/GROUP BY/HAVING/限定项形的相关引
+用，含 ON/HAVING/WHERE 限定外层列与限定
+项指外层表；与复合/派生表内相关同界，既
+有 plain 相关形不变，派生层相关 d.x=t.a
+仍可达）、JOIN 与聚合项/GROUP BY/HAVING
+组合（主 SELECT 既有 plain JOIN 界，派生
+表内同界）、逗号连接、表别名与自连接、
+三表连接、CROSS/NATURAL/RIGHT/FULL
+JOIN 与 USING、ON 非等值/常量表达式
+（既有 JOIN ON 形界）、GROUP BY ordinal/
+表达式/别名键/限定键、HAVING 裸列条件、
+聚合查询裸列项（非 GROUP BY 列）、复合
+分支 JOIN/GROUP BY（主复合既有 plain 分
+支界）、标量限
+定项单独出现（无 JOIN/
+GROUP BY 时维持既有界，IN/EXISTS 限定项
+已收口）、DISTINCT/表达式/聚合/别名项与
+ORDER BY/LIMIT 单独出现（随捕获形可达）、
+嵌套 WITH/RECURSIVE/MATERIALIZED、CTE
+引用别名与自连接、ORDER BY ordinal、改
+名后 "a:1" 引号引用、第四支复合等沿既
+有；别名列清单 AS d(x) 实测 SQLite 本身
+语法错，维持回 1；CHECK/GENERATED/
+DEFAULT 子查询禁令不变。明记偏离：
+prepare/explain 期 capture 物化可能提前报
+求值错误沿单元 153；捕获内层整体物化
+（EXISTS 不惰性跳过内层）。既有语料期望
+翻转（检查数不变）：subq/exists/scalarq/
+setret145/havjoin146/valchk147/valexpr148/
+aggarg149/subfrom155 的子查询 JOIN/GROUP
+BY/限定项回 1 形改同长度坏列形维持回 1。
+新增 subjoin156 双侧同语料 424 项检查
+（JOIN/LEFT/派生与 CTE 连接侧/歧义与
+collation/DISTINCT 与表达式项、限定项单
+独形、GROUP BY/HAVING/聚合形与空组、
+相关界与
+plain 相关回归、各到达位置、DML/
+RETURNING 演进缓存/UPSERT、视图/CTAS/
+触发器与坏形时机、诚实界与物化行列界、
+EXPLAIN、事务/保存点、FK、只读、attach/
+aux、? 书写序与 prepare/step 全周期含
+LIMIT ?、重开）与跨后端相位 write/read/
+read2 分别 22/18/13 项检查（main+aux 文
+件库、双向写读，magics SCDB110U、载荷
+94256 不变）。剩余偏离：上述诚实界与明记
+偏离；pg/mysql 真服务器差分未做；sci 引
+擎持久化（open 仍不落盘）未做。全量
+test_sci 读数见提交说明。下一步：捕获内
+层相关引用（参数代入）或标量限定项/DISTINCT
+单独形收口，或 pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

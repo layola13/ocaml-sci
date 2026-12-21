@@ -1525,7 +1525,10 @@ and sqlite_sub = {
      evaluation, so branch shapes and bounds are the
      standalone compound ones; a correlated branch
      reference resolves against no outer row and
-     errors, the documented bound *)
+     errors, the documented bound.  Unit 156: a
+     plain SELECT inner with a JOIN / GROUP BY /
+     HAVING / comma join / qualified item rides the
+     same slot as Sq_select text *)
   sq_sub_compound : (string * int) option;
   (* unit 155: derived-table inner FROM: the
      parenthesized SELECT / VALUES / compound text
@@ -4025,12 +4028,23 @@ let rec sq_parse (sql : string) : sqlite_parsed =
      the keyword restored at the head of the text when
      one is present, None otherwise.  Strings and
      quoted identifiers are skipped; the position is
-     not moved *)
+     not moved.  Unit 156: the scan also flags a
+     plain SELECT inner that the structured
+     descriptor cannot carry -- a depth-zero JOIN /
+     GROUP / HAVING keyword or a comma in the FROM
+     clause (comma join) -- and a qualified IN /
+     EXISTS item (first item token ident '.'), so
+     those inners capture and materialize whole like
+     a compound inner instead of erroring *)
   and scan_inner kw =
     let start = !pos in
     let i = ref start in
     let depth = ref 0 in
     let found = ref false in
+    let capture = ref false in
+    let qualified = ref false in
+    let from_clause = ref false in
+    let item_start = ref true in
     let nparams = ref 0 in
     let endpos = ref (-1) in
     while !endpos < 0 do
@@ -4062,24 +4076,68 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         if !depth = 0 then endpos := !i
         else begin decr depth; incr i end
       end else if c = '?' then begin
+        if !depth = 0 then item_start := false;
         incr nparams; incr i
       end else if is_ident_start c then begin
         let s0 = !i in
         while !i < n && is_ident sql.[!i] do incr i done;
         let w =
           sq_upper (String.sub sql s0 (!i - s0)) in
-        if !depth = 0
-           && (w = "UNION" || w = "INTERSECT"
-               || w = "EXCEPT")
-        then found := true
-      end else incr i
+        if !depth = 0 then begin
+          (match w with
+           | "UNION" | "INTERSECT" | "EXCEPT" ->
+               found := true; from_clause := false
+           | "JOIN" -> capture := true
+           | "GROUP" | "HAVING" ->
+               capture := true; from_clause := false
+           | "FROM" ->
+               from_clause := true; item_start := false
+           | "WHERE" | "ORDER" | "LIMIT" | "OFFSET"
+           | "WINDOW" | "RETURNING" ->
+               from_clause := false
+           | "DISTINCT" | "ALL" when !item_start -> ()
+           | _ ->
+               if !item_start then begin
+                 let j = ref !i in
+                 while !j < n
+                       && (sql.[!j] = ' '
+                           || sql.[!j] = '\t'
+                           || sql.[!j] = '\n'
+                           || sql.[!j] = '\r')
+                 do incr j done;
+                 if !j < n && sql.[!j] = '.'
+                 then qualified := true
+               end);
+          if w <> "DISTINCT" && w <> "ALL"
+          then item_start := false
+        end
+      end else begin
+        if !depth = 0 then begin
+          if c = ',' && !from_clause
+          then capture := true;
+          if c <> ' ' && c <> '\t' && c <> '\n'
+             && c <> '\r'
+          then item_start := false
+        end;
+        incr i
+      end
     done;
     (kw ^ String.sub sql start (!endpos - start),
-     !endpos, !nparams, !found)
+     !endpos, !nparams, !found, !capture, !qualified)
   and scan_compound kw =
-    let (text, endpos, nparams, found) =
+    let (text, endpos, nparams, found, capture, _) =
       scan_inner kw in
-    if found then Some (text, endpos, nparams)
+    if found || capture
+    then Some (text, endpos, nparams)
+    else None
+  (* unit 156: an IN / EXISTS inner also captures on
+     a qualified item *)
+  and scan_sub kw =
+    let (text, endpos, nparams, found, capture,
+         qualified) =
+      scan_inner kw in
+    if found || capture || qualified
+    then Some (text, endpos, nparams)
     else None
   (* unit 155: a subquery inner FROM source: a plain
      table name, or a parenthesized SELECT / VALUES /
@@ -4102,7 +4160,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         else err ()
       in
       let offset = !params in
-      let (text, endpos, nparams, _) =
+      let (text, endpos, nparams, _, _, _) =
         scan_inner kw in
       pos := endpos;
       params := !params + nparams;
@@ -4236,7 +4294,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
      scalar count bound and node exclusion.  [lhs] is
      None for EXISTS, Some lhs for IN *)
   and sub_expr depth neg lhs =
-    match scan_compound "SELECT" with
+    match scan_sub "SELECT" with
     | Some c -> compound_sub depth neg lhs c
     | None -> sub_expr_plain depth neg lhs
   and sub_expr_plain depth neg lhs =
@@ -10897,7 +10955,10 @@ and sq_sub_vals db binds cell_of sub =
       (* unit 153: compound inner materializes whole
          (IN every row, EXISTS emptiness; the SQLite
          lazy EXISTS / UNION ALL timing is not
-         reproduced, documented), at most 32 rows *)
+         reproduced, documented), at most 32 rows;
+         unit 156: a captured plain JOIN / GROUP BY
+         inner materializes the same way, at most
+         8 columns (the ASM capture slot bound) *)
       let ci =
         if sub.sq_sub_col = "" then None else Some 0
       in
@@ -10912,6 +10973,8 @@ and sq_sub_vals db binds cell_of sub =
              !sq153_compound_eval_ref db binds compound
            in
            if ci <> None && List.length names <> 1
+           then raise (Sq_error 1);
+           if List.length names > 8
            then raise (Sq_error 1);
            if List.length rows > 32
            then raise (Sq_error 1);
@@ -11773,6 +11836,8 @@ let sq_validate_sub db ctx sub =
         !sq153_validate_compound_ref db compound in
       if sub.sq_sub_col <> ""
          && List.length names <> 1
+      then raise (Sq_error 1);
+      if List.length names > 8
       then raise (Sq_error 1)
   | None ->
   match sub.sq_sub_values with
@@ -19061,10 +19126,65 @@ let sq153_validate_from db src =
         (sq153_final_names
            (sq153_branch_names db query))
 
+(* unit 156: the captured inner text is a compound
+   or a plain SELECT the structured descriptor
+   cannot carry (JOIN / GROUP BY / HAVING / comma
+   join / qualified IN-EXISTS item) *)
 let sq153_compound_parse (text, _) =
   match sq_parse text with
-  | Sq_union _ as u -> u
+  | Sq_union _ | Sq_select _ as u -> u
   | _ -> raise (Sq_error 1)
+
+(* unit 141/142 timing under a RETURNING / UPSERT /
+   UPDATE SET context: a captured inner (derived
+   table unit 155, compound / plain JOIN-GROUP
+   inner unit 156) reads the evolving contents --
+   view / catalog / borrowed temporaries it names
+   refresh, and the UPSERT working rows stand in
+   for the target *)
+let sq156_ctx_wrap db query f =
+  let ctx = !sq141_ctx in
+  (match ctx with
+   | Some ctx ->
+       let refs = sq_read_refs db query in
+       let done_ = ref [] in
+       List.iter
+         (fun (t, _) ->
+            if List.exists
+                 (fun r ->
+                    sq_upper r = sq_upper t.sq_name)
+                 refs
+               && not
+                    (List.exists
+                       (fun t' -> t' == t) !done_)
+            then begin
+              done_ := t :: !done_;
+              sq142_refresh (Some ctx) t
+            end)
+         !sq142_refreshers
+   | None -> ());
+  let swap =
+    match ctx with
+    | Some { sq141_work = Some work;
+             sq141_target = t; _ }
+      when List.exists
+             (fun x -> x == t) db.sq_tables ->
+        let saved = t.sq_rows in
+        t.sq_rows <- work;
+        Some (t, saved)
+    | _ -> None
+  in
+  match f () with
+  | x ->
+      (match swap with
+       | Some (t, saved) -> t.sq_rows <- saved
+       | None -> ());
+      x
+  | exception e ->
+      (match swap with
+       | Some (t, saved) -> t.sq_rows <- saved
+       | None -> ());
+      raise e
 
 let sq153_shift_binds binds offset =
   let shifted = Hashtbl.create 8 in
@@ -19099,12 +19219,18 @@ let () =
   sq153_compound_eval_ref :=
     (fun db binds ((_, offset) as compound) ->
        let u = sq153_compound_parse compound in
+       let shifted = sq153_shift_binds binds offset in
+       let u =
+         if !sq154_prepare_only then
+           sq154_strip_limits shifted u
+         else u
+       in
        sq153_with_shifted_coll offset (fun () ->
          sq_validate db u;
          let names = sq153_branch_names db u in
          let (_, rows) =
-           sq_select_raw db
-             (sq153_shift_binds binds offset) u
+           sq156_ctx_wrap db u (fun () ->
+             sq_select_raw db shifted u)
          in
          let colls =
            List.map snd (sq_result_colls db u) in
@@ -19132,61 +19258,9 @@ let () =
              else query
            in
            sq153_with_shifted_coll offset (fun () ->
-             (* unit 141/142 timing: under a RETURNING /
-                UPSERT / UPDATE SET context the derived
-                source reads the evolving contents --
-                view / catalog / borrowed temporaries
-                it names refresh, and the UPSERT
-                working rows stand in for the target *)
-             let ctx = !sq141_ctx in
-             (match ctx with
-              | Some ctx ->
-                  let refs = sq_read_refs db query in
-                  let done_ = ref [] in
-                  List.iter
-                    (fun (t, _) ->
-                       if List.exists
-                            (fun r ->
-                               sq_upper r
-                               = sq_upper t.sq_name)
-                            refs
-                          && not
-                               (List.exists
-                                  (fun t' -> t' == t)
-                                  !done_)
-                       then begin
-                         done_ := t :: !done_;
-                         sq142_refresh (Some ctx) t
-                       end)
-                    !sq142_refreshers
-              | None -> ());
-             let swap =
-               match ctx with
-               | Some { sq141_work = Some work;
-                        sq141_target = t; _ }
-                 when List.exists
-                        (fun x -> x == t) db.sq_tables ->
-                   let saved = t.sq_rows in
-                   t.sq_rows <- work;
-                   Some (t, saved)
-               | _ -> None
-             in
-             match
+             sq156_ctx_wrap db query (fun () ->
                sq153_from_table db (Some shifted)
-                 (Sq_from_compound (alias, query))
-             with
-             | tbl ->
-                 (match swap with
-                  | Some (t, saved) ->
-                      t.sq_rows <- saved
-                  | None -> ());
-                 tbl
-             | exception e ->
-                 (match swap with
-                  | Some (t, saved) ->
-                      t.sq_rows <- saved
-                  | None -> ());
-                 raise e))
+                 (Sq_from_compound (alias, query)))))
 
 let rec sq_write_target = function
   | Sq_insert (_, tname, _, _, _, _, _)
