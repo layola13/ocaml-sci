@@ -3019,7 +3019,7 @@ let emit_c (m : module_) : string =
          || s.fname = "gethostname" || s.fname = "recv"
          || s.fname = "fcntl" || s.fname = "ioctl"
          || s.fname = "mkfifo" || s.fname = "_getpid"
-         || s.fname = "chown")
+         || s.fname = "chown" || s.fname = "chroot")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3233,6 +3233,15 @@ let emit_c (m : module_) : string =
       emit
         "extern int chown(const char *, unsigned int, \
          unsigned int);";
+    if List.exists (fun s -> s.fname = "chroot") externs then
+      (* chroot (inventory149): POSIX name with no ISO C
+         declaration; without this a chroot-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The fs
+         helper chunk's own identical declaration beside
+         it is compatible.  Windows has no chroot,
+         registered. *)
+      emit "extern int chroot(const char *);";
     if List.exists (fun s -> s.fname = "execvpe") externs
     then
       (* execvpe (inventory136): POSIX/GNU name with no

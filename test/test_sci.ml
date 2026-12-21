@@ -40377,6 +40377,195 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* chroot (inventory149): rank 42 in the muse 74375
+     order (ococ freq 0, after chown); glibc semantics
+     measured as root with errno preset 42, success
+     only in a fork child: success errno untouched and
+     the child root moves (/marker inside, /tmp gone),
+     missing/empty ENOENT, file/through-file ENOTDIR,
+     unprivileged EPERM, NULL EFAULT in glibc vs the
+     file_cstr loud trap here.  The pin only ever
+     succeeds inside the fork child, so neither the
+     suite host nor the C parent root moves. *)
+  let chroot_src = {|@extern chroot(path: ptr) -> i32
+@extern mkdir(path: ptr, mode: u32) -> i32
+@extern rmdir(path: ptr) -> i32
+@extern access(path: ptr, mode: i32) -> i32
+@extern chdir(path: ptr) -> i32
+@extern fork() -> i32
+@extern waitpid(pid: i32, status: ptr, options: i32) -> i32
+@extern _exit(code: i32) -> void
+@extern remove(&path: ptr) -> i32
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PROOT = utf8:"/tmp/ocaml_sci_chroot149_root"
+@const PMARK = utf8:"/tmp/ocaml_sci_chroot149_root/marker"
+@const PMARKIN = utf8:"/marker"
+@const PFILE = utf8:"/tmp/ocaml_sci_chroot149_file"
+@const PMISS = utf8:"/tmp/ocaml_sci_chroot149_missing"
+@const PTHRU = utf8:"/tmp/ocaml_sci_chroot149_file/sub"
+@const PTMP = utf8:"/tmp"
+@const PSLASH = utf8:"/"
+@const EMPTY = utf8:""
+@const MW = utf8:"w"
+@const F = utf8:"fails=%ld clean=%ld,%ld,%ld e=%d,%d,%d,%d,%d st=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    stslot = alloc 8
+    c0 = call @remove(&PMARK)
+    c0 = call @rmdir(&PROOT)
+    c0 = call @remove(&PFILE)
+    md = call @mkdir(&PROOT, 493)
+    ok = eq md, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    f = call @fopen(&PMARK, &MW)
+    cf = call @fclose(f)
+    f2 = call @fopen(&PFILE, &MW)
+    cf2 = call @fclose(f2)
+    store ep+0, 42 as i32
+    r1 = call @chroot(&PMISS)
+    e1 = load ep+0 as i32
+    ok = eq r1, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @chroot(&PFILE)
+    e2 = load ep+0 as i32
+    ok = eq r2, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r3 = call @chroot(&EMPTY)
+    e3 = load ep+0 as i32
+    ok = eq r3, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r4 = call @chroot(&PTHRU)
+    e4 = load ep+0 as i32
+    ok = eq r4, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    p = call @fork()
+    ischild = eq p, 0
+    br ischild -> L_CHILD, L_PARENT
+L_CHILD:
+    cfails = 0
+    store ep+0, 42 as i32
+    rc = call @chroot(&PROOT)
+    ec = load ep+0 as i32
+    ok = eq rc, 0
+    bad = sub 1, ok
+    cfails = add cfails, bad
+    ok = eq ec, 42
+    bad = sub 1, ok
+    cfails = add cfails, bad
+    ra = call @access(&PMARKIN, 0)
+    ok = eq ra, 0
+    bad = sub 1, ok
+    cfails = add cfails, bad
+    rb = call @access(&PTMP, 0)
+    ok = eq rb, -1
+    bad = sub 1, ok
+    cfails = add cfails, bad
+    rd = call @chdir(&PSLASH)
+    ok = eq rd, 0
+    bad = sub 1, ok
+    cfails = add cfails, bad
+    !rd
+    !rb
+    !ra
+    !ec
+    !rc
+    !bad
+    !ok
+    !ischild
+    !p
+    !cf2
+    !f2
+    !cf
+    !f
+    !md
+    !c0
+    !stslot
+    !fails
+    !ep
+    call @_exit(cfails)
+    return 3
+L_PARENT:
+    !ischild
+    e5 = load ep+0 as i32
+    store stslot+0, -777 as i32
+    w = call @waitpid(p, stslot, 0)
+    st = load stslot+0 as i32
+    pos = sgt p, 0
+    ok = eq pos, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq w, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq st, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ra2 = call @access(&PMARK, 0)
+    ok = eq ra2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    clean1 = call @remove(&PMARK)
+    clean2 = call @rmdir(&PROOT)
+    clean3 = call @remove(&PFILE)
+    q = call @printf(&F, fails, clean1, clean2, clean3, e1, e2, e3, e4, e5, st)
+    !q
+    !clean3
+    !clean2
+    !clean1
+    !ra2
+    !pos
+    !st
+    !w
+    !e5
+    !p
+    !bad
+    !ok
+    !e4
+    !r4
+    !e3
+    !r3
+    !e2
+    !r2
+    !e1
+    !r1
+    !cf2
+    !f2
+    !cf
+    !f
+    !md
+    !c0
+    !stslot
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "chroot" (prelude ^ chroot_src) 0
+    "fails=0 clean=0,0,0 e=2,20,2,20,42 st=0\n";
+  expect_run "interp chroot" chroot_src 0
+    "fails=0 clean=0,0,0 e=2,20,2,20,42 st=0\n";
+  check "interp chroot loud"
+    (try
+       ignore
+         (run_str
+            "@extern chroot(path: ptr) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @chroot(0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for

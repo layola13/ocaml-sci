@@ -25808,6 +25808,67 @@ and call_builtin it name args =
        | Error code ->
            errno_set it code;
            VInt (-1L))
+  | "chroot" ->
+      (* chroot (inventory149): rank 42 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 0, after chown); emit_c is true
+         libc chroot but the interpreter rejected it
+         as an unknown extern, and no preamble header
+         declared it (implicit, measured; the fs
+         helper chunk's own declaration only arrives
+         with an sa_fs_* name); emit_c now
+         self-declares it beside chown.  One
+         Unix.chroot on the file_cstr path, the chdir
+         shape -- the fs family carries no
+         host-authority/policy gate in the
+         interpreter, so none is added here, and
+         sa_fs_chroot already calls Unix.chroot in
+         the host the same way.  Semantics measured
+         on the host glibc 2.39 as root (errno preset
+         42, -fno-builtin; success only ever in a
+         fork child, never the probe parent):
+         success returns 0, errno untouched, and
+         the child's root becomes the directory
+         (/marker resolves inside it, /tmp no longer
+         exists, chdir("/") lands at the new root,
+         getcwd reads "/"); a missing path and the
+         empty string fail -1/ENOENT (2); a regular
+         file and a path through one fail
+         -1/ENOTDIR (20); ENAMETOOLONG (36) past
+         PATH_MAX, EACCES/ELOOP/ENOMEM likewise --
+         all the syscall's own errno via
+         unix_errno_code.  An unprivileged caller
+         (setuid nobody child) fails -1/EPERM (1)
+         even for an existing directory.  Host
+         safety: a successful chroot in the main
+         interpreter process really does move the
+         host root, exactly as chdir moves the host
+         cwd and sa_fs_chroot already does; the pin
+         therefore only ever succeeds inside a fork
+         child (the fork segment's forked_child
+         boundary ends that child with Unix._exit,
+         so the suite host root never moves), and a
+         program that chroots outside fork inherits
+         the C boundary, registered.  NULL and wild
+         paths return -1/EFAULT (14) in glibc
+         (kernel-validated copy, measured); here
+         they follow the file_cstr loud trap (null
+         string Runtime_error, wild block Panic in
+         block_bytes), the same safe-side divergence
+         as chown/chdir.  Windows has no chroot,
+         registered. *)
+      let path = file_cstr it "chroot" (need 0) in
+      (match
+         (try Unix.chroot path; Ok ()
+          with
+          | Unix.Unix_error (e, _, _) ->
+              Error (unix_errno_code e)
+          | _ -> Error 5)
+       with
+       | Ok () -> VInt 0L
+       | Error code ->
+           errno_set it code;
+           VInt (-1L))
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,
