@@ -552,6 +552,136 @@ CAMLprim value sa_gethostbyaddr(value addr, value len, value type,
   CAMLreturn(res);
 }
 
+/* getifaddrs for the libc-direct interp mirror
+ * (inventory156): the list is snapshotted here with the
+ * caller's errno preset installed (measured glibc 2.39:
+ * success returns 0 and leaves errno untouched; a NULL
+ * ifap segfaults and never reaches here -- the
+ * interpreter traps loudly) and freed with the true
+ * freeifaddrs before returning, so no host list leaks
+ * into the interpreter, which rebuilds the chain in its
+ * own blocks and registers it for its freeifaddrs arm
+ * (the inventory153 interface boundary).  struct ifaddrs
+ * is 56 bytes (ifa_next 0, ifa_name 8, ifa_flags 16,
+ * ifa_addr 24, ifa_netmask 32, ifa_broadaddr 40,
+ * ifa_data 48, measured).  Returns (rc, errno_after,
+ * encoded): encoded is a u32 entry count, then per entry
+ * u32 name_len + name bytes, u32 flags, and four
+ * i32-length-prefixed byte strings (addr, netmask,
+ * broadaddr, data; length -1 for a NULL pointer).
+ * Sockaddr bytes are copied at the family size
+ * (AF_INET 16, AF_INET6 28, AF_PACKET 20, anything else
+ * the 16-byte struct sockaddr base, registered);
+ * ifa_data is copied at 96 bytes, the measured
+ * struct rtnl_link_stats size glibc fills for
+ * AF_PACKET entries (NULL for the other families here). */
+static int sa_ifa_append(char **buf, size_t *len, size_t *cap,
+                         const void *src, size_t n)
+{
+  if (*len + n > *cap) {
+    size_t ncap = *cap ? *cap : 1024;
+    char *nbuf;
+    while (*len + n > ncap)
+      ncap *= 2;
+    nbuf = realloc(*buf, ncap);
+    if (!nbuf)
+      return -1;
+    *buf = nbuf;
+    *cap = ncap;
+  }
+  memcpy(*buf + *len, src, n);
+  *len += n;
+  return 0;
+}
+
+static int sa_ifa_u32(char **buf, size_t *len, size_t *cap,
+                      unsigned int v)
+{
+  unsigned char b[4];
+  b[0] = (unsigned char)(v & 0xff);
+  b[1] = (unsigned char)((v >> 8) & 0xff);
+  b[2] = (unsigned char)((v >> 16) & 0xff);
+  b[3] = (unsigned char)((v >> 24) & 0xff);
+  return sa_ifa_append(buf, len, cap, b, 4);
+}
+
+static int sa_ifa_bytes(char **buf, size_t *len, size_t *cap,
+                        const void *src, int n)
+{
+  if (sa_ifa_u32(buf, len, cap, (unsigned int)n) < 0)
+    return -1;
+  if (n > 0)
+    return sa_ifa_append(buf, len, cap, src, (size_t)n);
+  return 0;
+}
+
+static int sa_ifa_sockaddr_len(const struct sockaddr *sa)
+{
+  if (!sa)
+    return -1;
+  switch (sa->sa_family) {
+  case AF_INET: return 16;
+  case AF_INET6: return 28;
+  case AF_PACKET: return 20;
+  default: return 16;
+  }
+}
+
+CAMLprim value sa_getifaddrs(value preset)
+{
+  CAMLparam1(preset);
+  CAMLlocal2(res, s_enc);
+  struct ifaddrs *list = NULL, *ifa;
+  char *buf = NULL;
+  size_t len = 0, cap = 0;
+  unsigned int count = 0;
+  int rc, e, bad = 0;
+  errno = Int_val(preset);
+  rc = getifaddrs(&list);
+  e = errno;
+  if (rc != 0) {
+    res = caml_alloc_tuple(3);
+    Store_field(res, 0, Val_int(rc));
+    Store_field(res, 1, Val_int(e));
+    Store_field(res, 2, caml_copy_string(""));
+    CAMLreturn(res);
+  }
+  for (ifa = list; ifa; ifa = ifa->ifa_next)
+    count++;
+  bad |= sa_ifa_u32(&buf, &len, &cap, count) < 0;
+  for (ifa = list; ifa && !bad; ifa = ifa->ifa_next) {
+    size_t nlen = strlen(ifa->ifa_name);
+    bad |= sa_ifa_u32(&buf, &len, &cap, (unsigned int)nlen) < 0;
+    bad |= sa_ifa_append(&buf, &len, &cap, ifa->ifa_name, nlen) < 0;
+    bad |= sa_ifa_u32(&buf, &len, &cap, ifa->ifa_flags) < 0;
+    bad |= sa_ifa_bytes(&buf, &len, &cap, ifa->ifa_addr,
+                        sa_ifa_sockaddr_len(ifa->ifa_addr)) < 0;
+    bad |= sa_ifa_bytes(&buf, &len, &cap, ifa->ifa_netmask,
+                        sa_ifa_sockaddr_len(ifa->ifa_netmask)) < 0;
+    bad |= sa_ifa_bytes(&buf, &len, &cap, ifa->ifa_broadaddr,
+                        sa_ifa_sockaddr_len(ifa->ifa_broadaddr)) < 0;
+    bad |= sa_ifa_bytes(&buf, &len, &cap, ifa->ifa_data,
+                        ifa->ifa_data ? 96 : -1) < 0;
+  }
+  freeifaddrs(list);
+  if (bad) {
+    free(buf);
+    res = caml_alloc_tuple(3);
+    Store_field(res, 0, Val_int(-1));
+    Store_field(res, 1, Val_int(ENOMEM));
+    Store_field(res, 2, caml_copy_string(""));
+    CAMLreturn(res);
+  }
+  s_enc = caml_alloc_string(len);
+  memcpy((char *)String_val(s_enc), buf, len);
+  free(buf);
+  res = caml_alloc_tuple(3);
+  Store_field(res, 0, Val_int(0));
+  Store_field(res, 1, Val_int(e));
+  Store_field(res, 2, s_enc);
+  CAMLreturn(res);
+}
+
 /* recv for the libc-direct interp mirror (inventory141):
  * Unix.recv accepts only MSG_OOB/MSG_PEEK/MSG_DONTROUTE, so
  * MSG_DONTWAIT/MSG_WAITALL/MSG_TRUNC and the exact flag

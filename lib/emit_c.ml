@@ -3023,7 +3023,8 @@ let emit_c (m : module_) : string =
          || s.fname = "clock_gettime"
          || s.fname = "closedir" || s.fname = "fchown"
          || s.fname = "freeifaddrs" || s.fname = "getgid"
-         || s.fname = "gethostbyaddr")
+         || s.fname = "gethostbyaddr"
+         || s.fname = "getifaddrs")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3352,6 +3353,27 @@ let emit_c (m : module_) : string =
       emit
         "extern struct hostent *gethostbyaddr(\\
          const void *, unsigned int, int);"
+    end;
+    if List.exists (fun s -> s.fname = "getifaddrs") externs
+    then begin
+      (* getifaddrs (inventory156): POSIX/BSD name with
+         no ISO C declaration; without this a
+         getifaddrs-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration; a
+         freeifaddrs declaration beside it masks the
+         gap through <ifaddrs.h>).  The prototype needs
+         struct ifaddrs, so it carries a guarded
+         <ifaddrs.h> include (the freeifaddrs shape);
+         the net helper chunk's header beside it is
+         compatible.  Windows has no getifaddrs in
+         this shape, registered. *)
+      emit "#if defined(__has_include)";
+      emit "# if __has_include(<ifaddrs.h>)";
+      emit "#  include <ifaddrs.h>";
+      emit "# endif";
+      emit "#endif";
+      emit "extern int getifaddrs(struct ifaddrs **);"
     end;
     if List.exists (fun s -> s.fname = "execvpe") externs
     then

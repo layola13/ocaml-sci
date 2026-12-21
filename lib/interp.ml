@@ -245,6 +245,19 @@ external gethostbyaddr_c :
   int * int * string * string * int * int * string
   = "sa_gethostbyaddr"
 
+(* getifaddrs for the libc-direct mirror (inventory156):
+   the snapshot runs through pty_stubs.c with the caller's
+   errno preset installed and the host list freed there;
+   the interpreter rebuilds the chain in its own blocks
+   and registers it for the freeifaddrs arm (the
+   inventory153 interface boundary).  Returns (rc,
+   errno_after, encoded): encoded is a u32 entry count,
+   then per entry u32 name_len + name, u32 flags, and
+   four i32-length-prefixed byte strings (addr, netmask,
+   broadaddr, data; -1 for NULL). *)
+external getifaddrs_c : int -> int * int * string
+  = "sa_getifaddrs"
+
 (* recv for the libc-direct mirror (inventory141): Unix.recv
    accepts only MSG_OOB/MSG_PEEK/MSG_DONTROUTE, so
    MSG_DONTWAIT/MSG_WAITALL/MSG_TRUNC and the exact flag
@@ -609,6 +622,7 @@ type interp = {
   errno_block : int option ref;
   hostent_block : int option ref;
   hostent_addr_block : int option ref;
+  ifaddrs_lists : (int, int list) Hashtbl.t;
   strerror_cache : (int, int) Hashtbl.t;
   fs_metas : (int, fs_meta) Hashtbl.t;
   fs_entries : (int, (string * int * int64) list) Hashtbl.t;
@@ -735,6 +749,7 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       errno_block = ref None;
       hostent_block = ref None;
       hostent_addr_block = ref None;
+      ifaddrs_lists = Hashtbl.create 4;
       strerror_cache = Hashtbl.create 16;
       fs_metas = Hashtbl.create 16;
       fs_entries = Hashtbl.create 16;
@@ -26069,46 +26084,75 @@ and call_builtin it name args =
            errno_set it code;
            VInt (-1L))
   | "freeifaddrs" ->
-      (* freeifaddrs (inventory153): rank 46 in the muse
-         74375 order (ococ call frequency 0, after
-         fchown); emit_c is true libc freeifaddrs but
-         the interpreter rejected it as an unknown
-         extern, and no preamble header declared it
-         (implicit, measured; the net helper chunk's
-         <ifaddrs.h> only arrives with an sa_std_net_*
-         name); emit_c now self-declares it beside
-         fchown.  Semantics measured on the host glibc
-         2.39 (errno preset 42, -fno-builtin): freeing
-         a live getifaddrs list returns nothing and
+      (* freeifaddrs (inventory153, registry wired by
+         inventory156): rank 46 in the muse 74375 order
+         (ococ call frequency 0, after fchown); emit_c
+         is true libc freeifaddrs but the interpreter
+         rejected it as an unknown extern, and no
+         preamble header declared it (implicit,
+         measured; the net helper chunk's <ifaddrs.h>
+         only arrives with an sa_std_net_* name);
+         emit_c now self-declares it beside fchown.
+         Semantics measured on the host glibc 2.39
+         (errno preset 42, -fno-builtin): freeing a
+         live getifaddrs list returns nothing and
          leaves errno untouched; freeifaddrs(NULL) is
          a no-op, errno untouched, repeatable; a
          second free of the same list aborts (double
-         free, SIGABRT in a fork child); a wild
+         free, SIGABRT in a fork child); freeing an
+         interior node aborts (free(): invalid
+         pointer, measured inventory156); a wild
          pointer segfaults; a zeroed heap buffer is
          walked as an empty list and freed without
-         crashing.  No ifaddrs source exists in the
-         interpreter yet -- getifaddrs is rank 49 in
-         the same order, still an unknown extern, and
-         the core sa_std_net interface-addresses name
-         returns JSON, never a struct ifaddrs list --
-         so the only pointer a legal program can pass
-         today is NULL, mirrored exactly (no-op, errno
-         untouched).  Any non-null pointer follows the
-         loud Runtime_error trap, the safe side of
-         glibc's abort/segfault for every non-list
-         value (the zeroed-buffer walk is registered
-         as not mirrored); the getifaddrs segment must
-         introduce the list registry and replace this
-         branch with the true free plus the
-         double-free shape, registered here as the
-         interface boundary.  Windows has no
-         freeifaddrs in this shape, registered. *)
+         crashing.  Inventory153 registered the
+         interface boundary (no ifaddrs source yet, so
+         only NULL was reachable and any non-null
+         pointer trapped loudly); inventory156
+         getifaddrs now registers each list it builds
+         (head block id -> every block of the chain),
+         so this arm frees a registered head for real:
+         the registry entry and every chain block are
+         removed, errno untouched.  Anything else --
+         a second free, an interior node, a wild or
+         zeroed buffer -- is not a registered head and
+         follows the loud Runtime_error trap, the safe
+         side of glibc's abort/segfault (the
+         zeroed-buffer walk stays registered as not
+         mirrored).  Windows has no freeifaddrs in
+         this shape, registered. *)
       if is_null (need 0) then VVoid
       else
-        raise
-          (Runtime_error
-             "freeifaddrs: no ifaddrs source in the \
-              interpreter yet (getifaddrs unimplemented)")
+        (match decode_ptr it (need 0) with
+         | Some (b, 0L) ->
+             (match Hashtbl.find_opt it.ifaddrs_lists b with
+              | Some ids ->
+                  Hashtbl.remove it.ifaddrs_lists b;
+                  List.iter
+                    (fun id ->
+                       Hashtbl.remove it.blocks id;
+                       let keys = ref [] in
+                       Hashtbl.iter
+                         (fun (bb, oo) _ ->
+                            if bb = id then
+                              keys := (bb, oo) :: !keys)
+                         it.overlay;
+                       List.iter
+                         (fun k -> Hashtbl.remove it.overlay k)
+                         !keys)
+                    ids;
+                  VVoid
+              | None ->
+                  raise
+                    (Runtime_error
+                       "freeifaddrs: not a live getifaddrs \
+                        list head (glibc double-free / \
+                        invalid-pointer shape)"))
+         | _ ->
+             raise
+               (Runtime_error
+                  "freeifaddrs: not a live getifaddrs \
+                   list head (glibc double-free / \
+                   invalid-pointer shape)"))
   | "getgid" ->
       (* getgid (inventory154): rank 47 in the muse
          74375 order (ococ call frequency 0, after
@@ -26288,6 +26332,192 @@ and call_builtin it name args =
           VPtr (he_id, 0L)
         end
       end
+  | "getifaddrs" ->
+      (* getifaddrs (inventory156): rank 49 in the muse
+         74375 order (ococ call frequency 0, after
+         gethostbyaddr); emit_c is true libc getifaddrs
+         (libc_externs, the net helper chunk calls it)
+         but the interpreter rejected it as an unknown
+         extern, and no preamble header declared it for
+         a getifaddrs-only program (implicit, measured;
+         a freeifaddrs declaration beside it masks the
+         gap through <ifaddrs.h>); emit_c now
+         self-declares it beside gethostbyaddr with a
+         guarded <ifaddrs.h>.  Semantics measured on
+         the host glibc 2.39 (errno preset 42,
+         -fno-builtin): success returns 0, leaves errno
+         untouched and stores the list head through
+         ifap; struct ifaddrs is 56 bytes (ifa_next 0,
+         ifa_name 8, ifa_flags 16, ifa_addr 24,
+         ifa_netmask 32, ifa_broadaddr 40, ifa_data
+         48); this host's chain is lo/host0 AF_PACKET
+         entries (ifa_data the 96-byte rtnl_link_stats,
+         netmask NULL, broadaddr the link sockaddr),
+         then AF_INET entries (16-byte sockaddr_in,
+         data NULL) and AF_INET6 entries (28-byte
+         sockaddr_in6, broadaddr and data NULL).  A
+         NULL ifap segfaults (fork child, SIGSEGV) and
+         traps loudly here.  Two live lists are
+         distinct allocations.  The snapshot runs
+         through the pty_stubs.c sa_getifaddrs stub
+         with the modelled errno preset installed and
+         the host list freed there; this arm rebuilds
+         the chain in interpreter blocks (sockaddr
+         blocks are 128 zero-filled bytes with the
+         family-size image at the base, where glibc's
+         allocation slack past the family size is
+         mostly zero, measured; an unknown family's
+         image is the 16-byte struct sockaddr base,
+         registered) and registers head -> every chain
+         block, which is what lets the freeifaddrs arm
+         free a live list for real and trap loudly on
+         a second free or an interior node (the
+         inventory153 interface boundary, now wired).
+         On failure the stub's rc/errno surface and
+         *ifap is left unwritten (glibc leaves it
+         undefined on error, registered).  Windows has
+         no getifaddrs in this shape, registered. *)
+      let ifap = need 0 in
+      if is_null ifap then
+        raise
+          (Runtime_error
+             "getifaddrs: NULL ifap (glibc segfault shape)")
+      else
+        (match decode_ptr it ifap with
+         | None ->
+             raise
+               (Runtime_error
+                  "getifaddrs: non-pointer ifap \
+                   (glibc segfault shape)")
+         | Some _ ->
+             let (rc, errno_after, enc) =
+               getifaddrs_c (errno_get it)
+             in
+             errno_set it errno_after;
+             if rc <> 0 then VInt (-1L)
+             else begin
+               let pos = ref 0 in
+               let u32 () =
+                 let v =
+                   Char.code enc.[!pos]
+                   lor (Char.code enc.[!pos + 1] lsl 8)
+                   lor (Char.code enc.[!pos + 2] lsl 16)
+                   lor (Char.code enc.[!pos + 3] lsl 24)
+                 in
+                 pos := !pos + 4;
+                 v
+               in
+               let i32 () =
+                 let v = u32 () in
+                 if v >= 0x80000000 then v - 0x100000000
+                 else v
+               in
+               let take n =
+                 let v = String.sub enc !pos n in
+                 pos := !pos + n;
+                 v
+               in
+               let count = u32 () in
+               let entries =
+                 List.init count (fun _ ->
+                     let name = take (u32 ()) in
+                     let flags = u32 () in
+                     let field () =
+                       let n = i32 () in
+                       if n < 0 then None else Some (take n)
+                     in
+                     let addr = field () in
+                     let mask = field () in
+                     let broad = field () in
+                     let data = field () in
+                     (name, flags, addr, mask, broad, data))
+               in
+               let all_ids = ref [] in
+               let new_block bytes =
+                 let id = !(it.next_block) in
+                 incr it.next_block;
+                 Hashtbl.replace it.blocks id bytes;
+                 all_ids := id :: !all_ids;
+                 id
+               in
+               let sockaddr_block = function
+                 | None -> None
+                 | Some img ->
+                     let bytes = Bytes.make 128 '\000' in
+                     Bytes.blit_string img 0 bytes 0
+                       (String.length img);
+                     Some (new_block bytes)
+               in
+               let node_ids =
+                 List.map
+                   (fun (name, flags, addr, mask, broad,
+                         data) ->
+                      let name_id =
+                        new_block
+                          (Bytes.of_string (name ^ "\000"))
+                      in
+                      let addr_id = sockaddr_block addr in
+                      let mask_id = sockaddr_block mask in
+                      let broad_id = sockaddr_block broad in
+                      let data_id =
+                        match data with
+                        | None -> None
+                        | Some img ->
+                            Some
+                              (new_block
+                                 (Bytes.of_string img))
+                      in
+                      let node_id =
+                        new_block (Bytes.make 56 '\000')
+                      in
+                      let bytes =
+                        check_bounds it (node_id, 0L) 56
+                      in
+                      let put_ptr off = function
+                        | None -> ()
+                        | Some sub ->
+                            write_bytes_le bytes
+                              (Int64.of_int off) 8
+                              (Int64.shift_left
+                                 (Int64.of_int sub) 40);
+                            Hashtbl.replace it.overlay
+                              (node_id, Int64.of_int off)
+                              (VPtr (sub, 0L))
+                      in
+                      put_ptr 8 (Some name_id);
+                      write_bytes_le bytes 16L 4
+                        (Int64.of_int flags);
+                      put_ptr 24 addr_id;
+                      put_ptr 32 mask_id;
+                      put_ptr 40 broad_id;
+                      put_ptr 48 data_id;
+                      node_id)
+                   entries
+               in
+               (match node_ids with
+                | [] ->
+                    mem_store it ifap Ptr null_ptr;
+                    VInt 0L
+                | head :: _ ->
+                    let rec link = function
+                      | a :: (b :: _ as rest) ->
+                          let bytes =
+                            check_bounds it (a, 0L) 56
+                          in
+                          write_bytes_le bytes 0L 8
+                            (Int64.shift_left
+                               (Int64.of_int b) 40);
+                          Hashtbl.replace it.overlay
+                            (a, 0L) (VPtr (b, 0L));
+                          link rest
+                      | _ -> ()
+                    in
+                    link node_ids;
+                    Hashtbl.replace it.ifaddrs_lists head
+                      !all_ids;
+                    mem_store it ifap Ptr (VPtr (head, 0L));
+                    VInt 0L)
+             end)
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,
