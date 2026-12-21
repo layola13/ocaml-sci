@@ -6372,6 +6372,102 @@ SCDB110U、载荷 94256 不变）。剩余偏离：
 plain SELECT CTE 体，或 pg/mysql 真
 服务器差分。
 
+## db 单元 154：FROM (SELECT plain)/plain SELECT CTE 体收口
+
+FROM 位派生表与 plain SELECT 作 CTE 体由回 1
+收口到真语义（interp+ASM 同语义；口径经
+python3 sqlite3 3.45.1 实测，冲突以实测为准）。
+子集：(1) FROM/JOIN (SELECT ...) [AS] 别名
+（含多层括号、无别名）作派生表源，内层为
+既有 plain SELECT 全形（DISTINCT/表达式项/
+聚合/GROUP BY/HAVING/JOIN/LEFT JOIN/子查询
+项与条件/ORDER BY/LIMIT/OFFSET），列名取
+内层结果名（别名、表达式原文、count(*)
+等聚合名、星展开含 JOIN 星），列 collation
+取内层项（显式 COLLATE nocase 实测生效）；
+外层 WHERE/DISTINCT/GROUP BY/HAVING/聚合/
+ORDER BY 列名/LIMIT/OFFSET、与真实表/VALUES
+源/另一派生表的 JOIN/LEFT JOIN、INSERT..
+SELECT 源（含复合左支）、复合分支、CREATE
+VIEW/CTAS 定义、触发器体 INSERT..SELECT
+源自然到达；派生表内引用外层列（相关）
+与 SQLite 同为无此列回 1，内层表名在外层
+不可见，别名遮蔽同名真实表仅在该位。
+(2) WITH name[(cols)] AS (SELECT ...) plain
+体，与既有 VALUES/复合体同规：CTE ≤4、
+列清单 ≤8 改名且 arity 不符回 1、多 CTE
+前/后引用、未引用体不校验不求值（坏列/
+自引用均成功，实测口径）、重复 CTE 名即使
+未引用回 1、引用后循环引用回 1、读遮蔽
+真实表/视图而写目标指真实表；主语句
+SELECT/VALUES/复合/INSERT/REPLACE/UPDATE/
+DELETE（UPSERT/RETURNING 随既有）、EXPLAIN
+WITH、CREATE VIEW/CTAS AS WITH 可达；CTE
+体可读真实表/视图/另一 CTE/派生表，派生
+表可读 CTE。(3) 重复结果名改名 name:1、
+name:2…（派生表/CTE/复合源统一，实测
+口径；单元 153 记「重复名保留不改」与实测
+不符，本单元更正，parencte153 期望随之
+翻转）。物化界沿单元 153：派生/CTE 物化
+行 ≤32、列 ≤8、最终列名 ≤15 字节，超界
+回 1 且不改表；整体物化（外层 LIMIT 不
+惰性跳过内层）。? 按书写序绑定（CTE 体/
+派生表内在前，未引用 CTE 体的 ? 亦占位），
+prepare/bind/step/reset/clear/finalize 全通，
+含体内 LIMIT ?（prepare 期 interp 剥离未绑
+limit 参数作形状判断、ASM capture 以假绑定
+重试，step 未绑仍回 1）。坏形：派生表坏列
+的视图登记成功、查询回 1（实测口径，ASM
+在 CREATE VIEW 解析期 defer capture 失败至
+trial 裁定）；被引用 plain CTE 体坏的视图
+创建回 1（沿单元 153 偏离）；坏派生表触
+发器创建成功、触发回 1 且语句原子。事务/
+保存点、FK、只读（query_only 回 8）、
+attach/aux（派生/CTE 体读 aux 表、主语句
+写 aux 且体读 aux 可达）、目录表内层、
+重开持久化沿既有。
+诚实界（回 1，SQLite 允许）：WITH
+RECURSIVE、AS MATERIALIZED/NOT
+MATERIALIZED、嵌套 WITH（FROM/IN/CTE 体
+内）、CTE 引用别名与自连接、子查询内层
+FROM 派生表（IN/EXISTS/标量内层仍只认表
+名，含 CTE 名）、ORDER BY ordinal、改名后
+的 "a:1" 引号引用与含空格别名（名称文法
+界）、最终列名 >15 字节、跨 schema 的
+WITH（目标 aux 而体读 main 表）、第四支
+复合、WHERE 表达式左值 IN (VALUES …)
+等沿既有；别名列清单 AS d(x) 实测 SQLite
+3.45 本身即语法错误，维持回 1；内层 plain
+SELECT 既有形界（无 FROM、复合分支
+JOIN/聚合等）不变。明记偏离：FROM/CTE
+复合列 collation 取最强者沿单元 153；
+prepare 期 capture/物化可能提前报求值
+错误沿单元 153。既有语料期望翻转（检查
+数不变）：parencte153 的 FROM (SELECT
+plain) 与 plain SELECT CTE 体回 1 形改嵌套
+WITH 维持诚实界回 1、重复名 JSON 改
+a:1 改名形；valunion150/valfrom152 的
+(select 1) 形（无 FROM 仍回 1）改嵌套
+WITH/RECURSIVE/MATERIALIZED 维持诚实界
+回 1。新增 fromsel154 双侧同语料 559 项
+检查（派生别名/无别名/表达式与聚合名/
+dup 改名/collation/外层各子句/JOIN 两侧
+与 LEFT/嵌套派生/相关界/INSERT..SELECT/
+复合分支/视图/CTAS/坏视图/触发器、CTE
+plain 全形/多定义/前向引用/遮蔽/未引用
+不校验/循环/主语句 DML/RETURNING、视图/
+CTAS/坏视图、EXPLAIN、事务/保存点、FK、
+只读、? 绑定与 prepare/step 全周期含
+LIMIT ?、物化行列界与长名界、attach/aux、
+重开）与跨后端相位 write/read/read2 分别
+19/17/14 项检查（main+aux 文件库、双向
+写读，magics SCDB110U、载荷 94256 不变）。
+剩余偏离：上述诚实界与明记偏离；pg/mysql
+真服务器差分未做；sci 引擎持久化（open
+仍不落盘）未做。全量 test_sci 读数见
+提交说明。下一步：子查询内层 FROM 派生
+表，或 pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

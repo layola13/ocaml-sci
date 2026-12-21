@@ -1931,8 +1931,7 @@ type sqlite_parsed =
   | Sq_explain of bool * sqlite_parsed * string
   (* unit 153: WITH name [(cols)] AS (VALUES ... |
      compound) [, ...] main, at most four definitions;
-     a plain SELECT body stays outside the slice
-     (SQLite allows it, documented bound).  The main
+     unit 154: a plain SELECT body too.  The main
      statement is a SELECT / VALUES / compound /
      INSERT / REPLACE / UPDATE / DELETE (a query-only
      main inside CREATE VIEW / CTAS).  Only referenced
@@ -1942,8 +1941,8 @@ type sqlite_parsed =
 
 (* unit 153: a FROM / JOIN / INSERT..SELECT source:
    unit-152 VALUES rows, or a parenthesized compound
-   query (alias, query); a parenthesized plain SELECT
-   stays outside the slice *)
+   query (alias, query); unit 154: a parenthesized
+   plain SELECT (derived table) too *)
 and sqlite_from_src =
   | Sq_from_values of string * sqlite_value list list
   | Sq_from_compound of string * sqlite_parsed
@@ -4784,9 +4783,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
      alias column list, as SQLite 3.45 measured);
      extra parenthesis pairs around the VALUES are
      accepted.  Returns (name, values option) *)
-  (* unit 153: FROM / JOIN compound source; a
-     parenthesized plain SELECT stays outside the
-     slice (SQLite allows it, documented bound) *)
+  (* unit 153: FROM / JOIN compound source;
+     unit 154: a parenthesized plain SELECT
+     (derived table) takes the same source slot *)
   let rec from_table () =
     skip ();
     if !pos < n && sql.[!pos] = '(' then begin
@@ -4840,8 +4839,21 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                 done;
                 let a = alias () in
                 (a, Some (Sq_from_compound (a, query)))
+            | None when kw = "SELECT" ->
+                (* unit 154: derived table; the inner
+                   plain SELECT (JOIN / aggregate /
+                   GROUP BY / HAVING / ORDER BY /
+                   LIMIT included) materializes like
+                   a compound source *)
+                pos := save;
+                expect_kw "SELECT";
+                let query = parse_query false in
+                for _i = 1 to !opens do
+                  expect_char ')'
+                done;
+                let a = alias () in
+                (a, Some (Sq_from_compound (a, query)))
             | None ->
-                if kw = "SELECT" then err ();
                 let rows = values_rows_gen false true in
                 for _i = 1 to !opens do
                   expect_char ')'
@@ -5374,10 +5386,10 @@ let rec sq_parse (sql : string) : sqlite_parsed =
   (* unit 153: WITH definitions (WITH consumed), at
      most four, duplicate names error even when
      unreferenced (SQLite measured); a body is VALUES
-     or a compound query, a plain SELECT body stays
-     outside the slice; RECURSIVE and MATERIALIZED
-     forms error.  The main statement is restricted
-     to query / DML forms *)
+     or a compound query, unit 154 a plain SELECT
+     too; RECURSIVE and MATERIALIZED forms error.
+     The main statement is restricted to query / DML
+     forms *)
   and parse_with query_only =
     if accept_kw "RECURSIVE" then err ();
     let rec defs acc =
@@ -5420,8 +5432,10 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                 expect_kw kw;
                 parse_query (kw = "VALUES")
             | None ->
-                if kw = "SELECT" then err ();
-                parse_query true
+                (* unit 154: plain SELECT body; the
+                   SELECT keyword is already consumed,
+                   as parse_query expects *)
+                parse_query (kw = "VALUES")
           with e -> decr cte_body_depth; raise e
         in
         decr cte_body_depth;
@@ -9872,6 +9886,13 @@ let sq_cast_eval aff c =
    sq_expand_db, whose signature predates it *)
 let sq153_binds : (int, sqlite_cell) Hashtbl.t ref =
   ref (Hashtbl.create 1)
+
+(* unit 154: prepare-time CTE materialization runs
+   with no binds; a body LIMIT / OFFSET ? must not
+   fail prepare (SQLite binds it at step), so the
+   prepare expand strips unbound limit parameters
+   for shape judgement only *)
+let sq154_prepare_only = ref false
 
 let sq153_compound_eval_ref :
     (sqlite_db -> (int, sqlite_cell) Hashtbl.t
@@ -18460,6 +18481,42 @@ let sq_catalog_temps db refs =
        end else None)
     refs
 
+(* unit 154: strip unbound LIMIT / OFFSET parameters
+   (prepare-time shape materialization only) *)
+let rec sq154_strip_limits binds = function
+  | Sq_select (d, t, j, c, w, g, h, o, lim, off,
+               fs, js) ->
+      let strip = function
+        | Some (Sq_param i)
+          when not (Hashtbl.mem binds i) -> None
+        | v -> v
+      in
+      let src = function
+        | Some (Sq_from_compound (a, q)) ->
+            Some (Sq_from_compound
+                    (a, sq154_strip_limits binds q))
+        | s -> s
+      in
+      Sq_select (d, t, j, c, w, g, h, o, strip lim,
+                 strip off, src fs, src js)
+  | Sq_union (op, lb, rb, o, lim, off) ->
+      let strip = function
+        | Some (Sq_param i)
+          when not (Hashtbl.mem binds i) -> None
+        | v -> v
+      in
+      Sq_union (op, sq154_strip_limits binds lb,
+                sq154_strip_limits binds rb, o,
+                strip lim, strip off)
+  | Sq_with (defs, main) ->
+      Sq_with
+        (List.map
+           (fun (n, cs, b) ->
+              (n, cs, sq154_strip_limits binds b))
+           defs,
+         sq154_strip_limits binds main)
+  | stmt -> stmt
+
 let rec sq_expand_db db stmt =
   match stmt with
   | Sq_with (defs, main) ->
@@ -18485,7 +18542,9 @@ let rec sq_expand_db db stmt =
            in
            let (names, rows) =
              sq_select_expanded db_cur !sq153_binds
-               body
+               (if !sq154_prepare_only then
+                  sq154_strip_limits !sq153_binds body
+                else body)
            in
            if List.length rows > 32
            then raise (Sq_error 1);
@@ -18497,12 +18556,10 @@ let rec sq_expand_db db stmt =
                  then raise (Sq_error 1);
                  cs
              | None ->
-                 List.iter
-                   (fun nm ->
-                      if String.length nm > 15
-                      then raise (Sq_error 1))
-                   names;
-                 names
+                 (* unit 154: duplicate result names
+                    rename name:1, ... as SQLite
+                    measured (unit 153 kept them) *)
+                 sq_view_final_cols None names
            in
            let colls =
              List.map snd
@@ -18708,8 +18765,8 @@ let rec sq153_branch_names db = function
          | r :: _ -> List.length r
          | [] -> 0)
         (fun i -> "column" ^ string_of_int (i + 1))
-  | Sq_select (_, tname, _, cols, _, _, _, _, _,
-               _, from_values, _) ->
+  | Sq_select (_, tname, join, cols, _, _, _, _, _,
+               _, from_values, join_values) ->
       let t_opt =
         match from_values with
         | Some src ->
@@ -18717,7 +18774,19 @@ let rec sq153_branch_names db = function
         | None -> sq_table_of db tname
       in
       (match cols, t_opt with
-       | None, Some t -> t.sq_cols
+       | None, Some t ->
+           (* unit 154: a derived / CTE plain SELECT
+              may star a JOIN *)
+           t.sq_cols
+           @ (match join, join_values with
+              | Some (uname, _, _, _), None ->
+                  (match sq_table_of db uname with
+                   | Some u -> u.sq_cols
+                   | None -> [])
+              | Some _, Some src ->
+                  (!sq153_from_table_ref db None src)
+                    .sq_cols
+              | _ -> [])
        | None, None ->
            (* unit 153: shape before view expansion;
               the expanded validate judges it *)
@@ -18729,19 +18798,61 @@ let rec sq153_branch_names db = function
                | Sq_item_col ((_, c), None) -> c
                | Sq_item_expr (_, _, Some a) -> a
                | Sq_item_expr (_, raw, None) -> raw
-               | Sq_item_agg _ -> raise (Sq_error 1))
+               (* unit 154: aggregate item names, as
+                  the plain result names them *)
+               | Sq_item_agg (_, Some a) -> a
+               | Sq_item_agg (Sq_count_star, None) ->
+                   "count(*)"
+               | Sq_item_agg (Sq_count (_, c, d), None) ->
+                   "count("
+                   ^ (if d then "distinct " else "")
+                   ^ c ^ ")"
+               | Sq_item_agg (Sq_sum (_, c, d), None) ->
+                   "sum("
+                   ^ (if d then "distinct " else "")
+                   ^ c ^ ")"
+               | Sq_item_agg (Sq_min (_, c, d), None) ->
+                   "min("
+                   ^ (if d then "distinct " else "")
+                   ^ c ^ ")"
+               | Sq_item_agg (Sq_max (_, c, d), None) ->
+                   "max("
+                   ^ (if d then "distinct " else "")
+                   ^ c ^ ")"
+               | Sq_item_agg (Sq_avg (_, c, d), None) ->
+                   "avg("
+                   ^ (if d then "distinct " else "")
+                   ^ c ^ ")")
              items)
   | Sq_with (_, main) -> sq153_branch_names db main
   | _ -> raise (Sq_error 1)
 
+(* unit 154: a materialized source's column names:
+   at most 8, duplicates rename name:1, name:2, ...
+   (SQLite measured for derived tables and CTEs;
+   unit 153 kept compound duplicates unrenamed,
+   which the measured a:1 form supersedes), a final
+   name over 15 bytes errors *)
 let sq153_final_names names =
   if List.length names > 8 then raise (Sq_error 1);
-  List.iter
+  let taken = ref [] in
+  List.map
     (fun nm ->
-       if String.length nm > 15
-       then raise (Sq_error 1))
-    names;
-  names
+       let rec pick cand k =
+         if List.exists
+              (fun x -> sq_upper x = sq_upper cand)
+              !taken
+         then
+           pick (nm ^ ":" ^ string_of_int (k + 1))
+             (k + 1)
+         else cand
+       in
+       let cand = pick nm 0 in
+       if String.length cand > 15
+       then raise (Sq_error 1);
+       taken := cand :: !taken;
+       cand)
+    names
 
 let sq153_from_table db binds_opt src =
   match src with
@@ -18883,12 +18994,18 @@ let rec sq_validate_prepare db stmt =
       ()
   | _ ->
       let saved = !sq153_binds in
+      let saved_prep = !sq154_prepare_only in
       sq153_binds := Hashtbl.create 1;
+      sq154_prepare_only := true;
       let (db', _) =
         try sq_expand_db db stmt
-        with e -> sq153_binds := saved; raise e
+        with e ->
+          sq153_binds := saved;
+          sq154_prepare_only := saved_prep;
+          raise e
       in
       sq153_binds := saved;
+      sq154_prepare_only := saved_prep;
       sq_validate db' stmt
 
 let sq_select db binds stmt =
