@@ -1474,12 +1474,45 @@ type sqlite_item =
    accepted).  None is no HAVING. *)
 (* unit 105: aggregate, optional explicit COLLATE
    after it, operator, value, optional explicit
-   COLLATE after the value *)
+   COLLATE after the value.  Unit 146: an aggregate
+   [NOT] IN subquery condition, and an expression
+   condition that must contain an EXISTS / IN
+   subquery node (a general HAVING expression stays
+   outside the slice), optionally compared against
+   a value *)
 type sqlite_having_cond =
-  sqlite_agg * int option * sqlite_op * sqlite_value
-  * int option
+  | Sq_having_agg of sqlite_agg * int option
+                     * sqlite_op * sqlite_value
+                     * int option
+  | Sq_having_agg_in of sqlite_agg * int option
+                        * bool * sqlite_sub
+  | Sq_having_expr of sqlite_expr
+                      * (sqlite_op * sqlite_value
+                         * int option) option
 type sqlite_having =
   (sqlite_having_cond list * bool list) option
+
+(* Unit 146 JOIN ON: 1 to 32 conditions in written
+   order with AND/OR connectors (AND tighter, left
+   to right short-circuit, as HAVING).  A condition
+   is the unit-68 qualified equality (one ref per
+   table, optional explicit COLLATE each side) or
+   an expression that must contain an EXISTS / IN
+   subquery node, optionally compared against a
+   value; a general ON expression stays outside *)
+type sqlite_join_cond =
+  | Sq_join_eq of (sqlite_colref * int option)
+                  * (sqlite_colref * int option)
+  | Sq_join_expr of sqlite_expr
+                    * (sqlite_op * sqlite_value
+                       * int option) option
+(* resolved ON condition: equality as joined-row
+   indexes with its picked collation *)
+type sqlite_join_rcond =
+  | Sq_join_req of int * int * int
+  | Sq_join_rexpr of sqlite_expr
+                     * (sqlite_op * sqlite_value
+                        * int option) option
 
 (* Unit 85 UPSERT clause: conflict target columns
    (None = no target, DO NOTHING only), SET assignments
@@ -1535,14 +1568,12 @@ type sqlite_parsed =
                         * sqlite_where
                         * sqlite_upsert option
                         * sqlite_returning
-  (* join: (second table, LEFT flag, ON left ref with
-     optional explicit COLLATE, ON right ref likewise);
-     unit 105 GROUP BY keys carry an optional explicit
-     COLLATE id *)
+  (* join: (second table, LEFT flag, ON conditions,
+     connectors); unit 105 GROUP BY keys carry an
+     optional explicit COLLATE id *)
   | Sq_select of bool * string
-                 * (string * bool
-                    * (sqlite_colref * int option)
-                    * (sqlite_colref * int option)) option
+                 * (string * bool * sqlite_join_cond list
+                    * bool list) option
                  * sqlite_item list option
                  * sqlite_where
                  * (string * int option) list
@@ -2203,7 +2234,7 @@ let sq_persist_decode payload =
               let agg = r_agg () in
               let op = r_op () in
               let v = r_value () in
-              (agg, None, op, v, None))
+              Sq_having_agg (agg, None, op, v, None))
         in
         let conns = r_list r_b in
         (conds, conns))
@@ -2306,7 +2337,9 @@ let sq_persist_decode payload =
                 let left = r_b () in
                 let a = r_colref () in
                 let b = r_colref () in
-                (t, left, (a, None), (b, None)))
+                (t, left,
+                 [ Sq_join_eq ((a, None), (b, None)) ],
+                 []))
           in
           let items = r_opt (fun () -> r_list r_item) in
           let where = r_where () in
@@ -4127,6 +4160,63 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           | _ -> err ()
         end
       in
+      (* unit 146: does an expression contain an
+         EXISTS / IN subquery node (not a scalar
+         subquery, whose HAVING / JOIN ON form stays
+         outside the slice)? *)
+      let rec has_sub = function
+        | Sq_expr_exists _ | Sq_expr_in_sub _ -> true
+        | Sq_expr_lit _ | Sq_expr_param _
+        | Sq_expr_col _ | Sq_expr_scalar _
+        | Sq_expr_aggcell _ -> false
+        | Sq_expr_neg e | Sq_expr_cast (_, e)
+        | Sq_expr_collate (_, e) -> has_sub e
+        | Sq_expr_bin (_, a, b) -> has_sub a || has_sub b
+        | Sq_expr_func (_, args) -> List.exists has_sub args
+        | Sq_expr_case (base, whens, els) ->
+            (match base with
+             | Some e -> has_sub e | None -> false)
+            || List.exists
+                 (fun (w, t) ->
+                    (match w with
+                     | Sq_when_val e -> has_sub e
+                     | Sq_when_pred p ->
+                         (match p with
+                          | Sq_pred_truthy e -> has_sub e
+                          | Sq_pred_cmp (a, _, b) ->
+                              has_sub a || has_sub b
+                          | Sq_pred_is (a, _, b) ->
+                              has_sub a
+                              || (match b with
+                                  | Some e -> has_sub e
+                                  | None -> false)
+                          | Sq_pred_between (a, _, lo, hi) ->
+                              has_sub a || has_sub lo
+                              || has_sub hi
+                          | Sq_pred_in (a, _, _)
+                          | Sq_pred_like (a, _, _, _)
+                          | Sq_pred_glob (a, _, _) ->
+                              has_sub a))
+                    || has_sub t)
+                 whens
+            || (match els with
+                | Some e -> has_sub e | None -> false)
+      in
+      (* unit 146: an EXISTS / IN expression condition
+         with an optional comparison against a value *)
+      let expr_cond () =
+        let e = expr () in
+        if not (has_sub e) then err ();
+        skip ();
+        if !pos < n
+           && List.mem sql.[!pos] [ '='; '<'; '>'; '!' ]
+        then begin
+          let op = where_op () in
+          let v = value () in
+          let vcoll = collate_opt () in
+          (e, Some (op, v, vcoll))
+        end else (e, None)
+      in
       (* SELECT core up to WHERE; GROUP BY / HAVING /
          ORDER BY / LIMIT (or UNION, unit 71) follow *)
       let select_core () =
@@ -4218,13 +4308,34 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             if inner || left then expect_kw "JOIN";
             let uname = name () in
             expect_kw "ON";
-            let lref = colref () in
-            let lcoll = collate_opt () in
-            expect_char '=';
-            let rref = colref () in
-            let rcoll = collate_opt () in
-            Some (uname, left, (lref, lcoll),
-                  (rref, rcoll))
+            (* unit 146: ON conditions, equality or an
+               EXISTS / IN expression, AND/OR joined *)
+            let on_cond () =
+              let save = !pos in
+              try
+                let lref = colref () in
+                let lcoll = collate_opt () in
+                expect_char '=';
+                let rref = colref () in
+                let rcoll = collate_opt () in
+                Sq_join_eq ((lref, lcoll), (rref, rcoll))
+              with Sq_error _ ->
+                pos := save;
+                let (e, cmp) = expr_cond () in
+                Sq_join_expr (e, cmp)
+            in
+            let first = on_cond () in
+            let rec rest conds conns =
+              if List.length conds >= 32 then
+                (List.rev conds, List.rev conns)
+              else if accept_kw "AND" then
+                rest (on_cond () :: conds) (false :: conns)
+              else if accept_kw "OR" then
+                rest (on_cond () :: conds) (true :: conns)
+              else (List.rev conds, List.rev conns)
+            in
+            let (conds, conns) = rest [ first ] [] in
+            Some (uname, left, conds, conns)
           end else None
         in
         let where = opt_where () in
@@ -4276,14 +4387,63 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         let having =
           if accept_kw "HAVING" then begin
             let cond () =
-              let w = name () in
-              expect_char '(';
-              let agg = agg_call w in
-              let acoll = collate_opt () in
-              let op = where_op () in
-              let v = value () in
-              let vcoll = collate_opt () in
-              (agg, acoll, op, v, vcoll)
+              (* unit 146: aggregate head (comparison or
+                 [NOT] IN subquery) or an EXISTS / IN
+                 expression condition *)
+              let save = !pos in
+              let is_agg =
+                skip ();
+                if !pos < n && is_ident_start sql.[!pos]
+                then begin
+                  let w = ident () in
+                  let agg_name =
+                    List.mem (sq_upper w)
+                      [ "COUNT"; "SUM"; "MIN"; "MAX";
+                        "AVG" ]
+                  in
+                  skip ();
+                  agg_name && !pos < n && sql.[!pos] = '('
+                end else false
+              in
+              pos := save;
+              if is_agg then begin
+                let w = name () in
+                expect_char '(';
+                let agg = agg_call w in
+                let acoll = collate_opt () in
+                let save2 = !pos in
+                let neg =
+                  if accept_kw "IN" then Some false
+                  else if accept_kw "NOT"
+                          && accept_kw "IN" then Some true
+                  else None
+                in
+                match neg with
+                | Some neg
+                  when accept_char '('
+                       && accept_kw "SELECT" ->
+                    let lhs =
+                      match acoll with
+                      | Some c ->
+                          Sq_expr_collate
+                            (c, Sq_expr_aggcell agg)
+                      | None -> Sq_expr_aggcell agg
+                    in
+                    (match sub_expr 0 neg (Some lhs) with
+                     | Sq_expr_in_sub (_, _, sub) ->
+                         Sq_having_agg_in
+                           (agg, acoll, neg, sub)
+                     | _ -> err ())
+                | _ ->
+                    pos := save2;
+                    let op = where_op () in
+                    let v = value () in
+                    let vcoll = collate_opt () in
+                    Sq_having_agg (agg, acoll, op, v, vcoll)
+              end else begin
+                let (e, cmp) = expr_cond () in
+                Sq_having_expr (e, cmp)
+              end
             in
             let first = cond () in
             let rec rest conds conns =
@@ -9682,6 +9842,49 @@ and sq_scalar_value db binds outer_cell_of sc =
        | None -> ());
       cell
 
+(* Unit 146: HAVING / JOIN ON condition lists
+   evaluate left to right with SQLite short-circuit
+   (AND tighter than OR), as WHERE since unit 144:
+   a condition past a deciding connector never
+   evaluates.  Each result is "is true" *)
+let sq_conds_short_circuit eval conds conns =
+  let rec groups result group = function
+    | [], [] -> result || group
+    | c :: cs, k :: ks ->
+        if k then
+          if result || group then true
+          else groups result (eval c) (cs, ks)
+        else if not group then groups result false (cs, ks)
+        else groups result (eval c) (cs, ks)
+    | _ -> false
+  in
+  match conds with
+  | [] -> true
+  | c :: rest -> groups false (eval c) (rest, conns)
+
+(* Unit 146: an EXISTS / IN expression condition,
+   truthy or compared against a value (unknown is
+   not true) *)
+let sq_expr_cond_true db binds cell_of (e, cmp) =
+  let cell = sq_expr_eval (Some db) binds cell_of e in
+  match cmp with
+  | None ->
+      (match sq_cell_numeric cell with
+       | Sq_num_null -> false
+       | Sq_num_int x -> x <> 0L
+       | Sq_num_real x -> x <> 0.0)
+  | Some (op, v, vcoll) ->
+      (match
+         sq_cmp_coll
+           (sq_pick_coll (sq_expr_coll e)
+              (match vcoll with
+               | Some c -> (2, c)
+               | None -> sq_value_coll v))
+           cell (sq_resolve binds v)
+       with
+       | None -> false
+       | Some c -> sq_op_matches op c)
+
 let sq_check_row t row =
   if t.sq_checks = [] then ()
   else begin
@@ -10152,13 +10355,35 @@ let rec sq_parsed_scalars = function
                 | Sq_item_col _ -> (a, b))
               ([], []) items
       in
-      let having_agg =
+      (* unit 146: HAVING expression / aggregate-IN
+         subqueries are ordinary scalars in the
+         FROM-table context; aggregate-argument
+         subqueries stay in the error bucket *)
+      let having_scalars, having_agg =
         match having with
-        | None -> []
+        | None -> ([], [])
         | Some (conds, _) ->
+            List.fold_left
+              (fun (a, b) -> function
+                | Sq_having_agg (agg, _, _, _, _) ->
+                    (a, sq_agg_scalars agg @ b)
+                | Sq_having_agg_in (agg, _, _, sub) ->
+                    (`Sub sub :: a,
+                     sq_agg_scalars agg @ b)
+                | Sq_having_expr (e, _) ->
+                    (sq_expr_scalars e @ a, b))
+              ([], []) conds
+      in
+      let join_scalars =
+        match join with
+        | None -> []
+        | Some (_, _, conds, _) ->
             List.concat_map
-              (fun (agg, _, _, _, _) ->
-                 sq_agg_scalars agg) conds
+              (function
+                | Sq_join_eq _ -> []
+                | Sq_join_expr (e, _) ->
+                    sq_expr_scalars e)
+              conds
       in
       let order_scalars =
         List.concat_map
@@ -10174,7 +10399,8 @@ let rec sq_parsed_scalars = function
         | Some (uname, _, _, _) -> [ tname; uname ]
       in
       (List.map (fun sc -> (sc, `Normal (Some outer)))
-         (items @ sq_where_scalars where @ order_scalars),
+         (items @ sq_where_scalars where @ order_scalars
+          @ having_scalars @ join_scalars),
        agg_items @ having_agg)
   | Sq_union (_, lb, rb, _, _, _) ->
       let (a1, b1) = sq_parsed_scalars lb in
@@ -10404,18 +10630,20 @@ let sq_validate_where db t (conds, _, _) =
     conds
 
 (* SELECT FROM tables as (written name, table, joined-row
-   offset); validates the JOIN shape references that do not
-   depend on items/WHERE/ORDER: second table exists, no
-   self-join, ON refs qualified one per table with existing
-   columns.  Returns (t, u option, tables, on pair option,
-   LEFT flag) with ON as (t column index, u column index). *)
+   offset); validates the JOIN shape references that do
+   not depend on items/WHERE/ORDER: second table exists,
+   no self-join, ON equality refs qualified one per
+   table with existing columns (unit 146: ON expression
+   columns resolve in sq_validate).  Returns (t, u
+   option, tables, resolved ON conditions option, LEFT
+   flag). *)
 let sq_select_tables db tname join =
   match sq_table_of db tname with
   | None -> raise (Sq_error 1)
   | Some t ->
       (match join with
        | None -> (t, None, [ (tname, t, 0) ], None, false)
-       | Some (uname, left, (lref, lexpl), (rref, rexpl)) ->
+       | Some (uname, left, conds, conns) ->
            if sq_upper uname = sq_upper tname then
              raise (Sq_error 1);
            (* unit 103: the two catalog names are one
@@ -10436,12 +10664,6 @@ let sq_select_tables db tname join =
                       else raise (Sq_error 1)
                   | (None, _) -> raise (Sq_error 1)
                 in
-                let on =
-                  match side lref, side rref with
-                  | (0, Some a), (1, Some b) -> (a, b)
-                  | (1, Some b), (0, Some a) -> (a, b)
-                  | _ -> raise (Sq_error 1)
-                in
                 (* unit 105: ON collation by written
                    sides -- explicit beats implicit, ties
                    to the written left *)
@@ -10461,14 +10683,30 @@ let sq_select_tables db tname join =
                            (1, List.nth tbl.sq_coll i)
                        | None -> (0, 0))
                 in
-                let on_coll =
-                  sq_pick_coll (ref_coll lref lexpl)
-                    (ref_coll rref rexpl)
+                let resolve = function
+                  | Sq_join_eq ((lref, lexpl),
+                                (rref, rexpl)) ->
+                      let (li, ri) =
+                        match side lref, side rref with
+                        | (0, Some a), (1, Some b) ->
+                            (a, List.length t.sq_cols + b)
+                        | (1, Some b), (0, Some a) ->
+                            (List.length t.sq_cols + b, a)
+                        | _ -> raise (Sq_error 1)
+                      in
+                      Sq_join_req
+                        (li, ri,
+                         sq_pick_coll
+                           (ref_coll lref lexpl)
+                           (ref_coll rref rexpl))
+                  | Sq_join_expr (e, cmp) ->
+                      Sq_join_rexpr (e, cmp)
                 in
                 (t, Some u,
                  [ (tname, t, 0);
                    (uname, u, List.length t.sq_cols) ],
-                 Some (on, on_coll), left)))
+                 Some (List.map resolve conds, conns),
+                 left)))
 
 (* Resolve a column reference over the FROM tables to a
    joined-row index; unknown qualifier/column and an
@@ -11469,22 +11707,54 @@ let rec sq_validate_raw db = function
             | Some (conds, _) ->
                 if not agg_query then raise (Sq_error 1);
                 List.iter
-                  (fun (agg, _, _, _, _) ->
-                     match agg with
-                     | Sq_count_star -> ()
-                     | Sq_count (e, _, _) | Sq_sum (e, _, _)
-                     | Sq_min (e, _, _) | Sq_max (e, _, _)
-                     | Sq_avg (e, _, _) ->
-                         (* unit 82: unqualified columns
-                            only inside the argument *)
-                         List.iter
-                           (function
-                             | (Some _, _) ->
-                                 raise (Sq_error 1)
-                             | (None, c) ->
-                                 if sq_col_index t c = None
-                                 then raise (Sq_error 1))
-                           (sq_expr_cols e))
+                  (function
+                    | Sq_having_agg (agg, _, _, _, _)
+                    | Sq_having_agg_in (agg, _, _, _) ->
+                        (match agg with
+                         | Sq_count_star -> ()
+                         | Sq_count (e, _, _)
+                         | Sq_sum (e, _, _)
+                         | Sq_min (e, _, _)
+                         | Sq_max (e, _, _)
+                         | Sq_avg (e, _, _) ->
+                             (* unit 82: unqualified
+                                columns only inside the
+                                argument *)
+                             List.iter
+                               (function
+                                 | (Some _, _) ->
+                                     raise (Sq_error 1)
+                                 | (None, c) ->
+                                     if sq_col_index t c
+                                        = None
+                                     then
+                                       raise (Sq_error 1))
+                               (sq_expr_cols e))
+                    | Sq_having_expr (e, _) ->
+                        (* unit 146: expression columns
+                           resolve over the FROM table
+                           (qualified must name it) *)
+                        List.iter
+                          (fun r ->
+                             ignore
+                               (sq_resolve_ref tables r))
+                          (sq_expr_cols e))
+                  conds);
+           (* unit 146: JOIN ON expression columns
+              resolve over both tables (ambiguous
+              unqualified names error) *)
+           (match join with
+            | None -> ()
+            | Some (_, _, conds, _) ->
+                List.iter
+                  (function
+                    | Sq_join_eq _ -> ()
+                    | Sq_join_expr (e, _) ->
+                        List.iter
+                          (fun r ->
+                             ignore
+                               (sq_resolve_ref tables r))
+                          (sq_expr_cols e))
                   conds);
            List.iter
              (fun (g, _) ->
@@ -15437,7 +15707,7 @@ let rec sq_select_raw db binds = function
          NULL, still WHERE-filtered and inside the bound. *)
       let filtered =
         match u_opt, on_opt with
-        | Some u, Some ((on_t, on_u), on_coll) ->
+        | Some u, Some (on_conds, on_conns) ->
             let acc = ref [] in
             let emit row =
               if sq_where_matches db
@@ -15450,17 +15720,33 @@ let rec sq_select_raw db binds = function
                 acc := row :: !acc
               end
             in
+            (* unit 146: ON conditions per pair, left
+               to right short-circuit; equality
+               NULL/NaN never matches *)
+            let on_true row =
+              sq_conds_short_circuit
+                (function
+                  | Sq_join_req (li, ri, coll) ->
+                      sq_cmp_coll coll
+                        (List.nth row li)
+                        (List.nth row ri) = Some 0
+                  | Sq_join_rexpr (e, cmp) ->
+                      sq_expr_cond_true db binds
+                        (fun ref ->
+                           List.nth row
+                             (sq_resolve_ref tables ref))
+                        (e, cmp))
+                on_conds on_conns
+            in
             List.iter
               (fun trow ->
                  let matched = ref false in
                  List.iter
                    (fun urow ->
-                      if sq_cmp_coll on_coll
-                           (List.nth trow on_t)
-                           (List.nth urow on_u) = Some 0
-                      then begin
+                      let row = trow @ urow in
+                      if on_true row then begin
                         matched := true;
-                        emit (trow @ urow)
+                        emit row
                       end)
                    u.sq_rows;
                  if left_join && not !matched then
@@ -15752,37 +16038,93 @@ let rec sq_select_raw db binds = function
             match having with
             | None -> groups
             | Some (conds, conns) ->
-                let cond_true rows (agg, acoll, op, v, vcoll) =
-                  match
-                    sq_cmp_coll
-                      (sq_pick_coll
-                         (match acoll with
-                          | Some c -> (2, c)
-                          | None -> (0, 0))
-                         (match vcoll with
-                          | Some c -> (2, c)
-                          | None -> sq_value_coll v))
-                      (agg_cell agg rows)
-                      (sq_resolve binds v)
-                  with
-                  | None -> false
-                  | Some cmp -> sq_op_matches op cmp
-                in
                 List.filter
                   (fun (_, rows) ->
-                     (* OR of AND-groups: AND binds tighter *)
-                     let ts = List.map (cond_true rows) conds in
-                     let rec go res cur ts conns =
-                       match (ts, conns) with
-                       | [], [] -> res || cur
-                       | t :: ts', is_or :: conns' ->
-                           if is_or then go (res || cur) t ts' conns'
-                           else go res (cur && t) ts' conns'
+                     (* unit 146: every HAVING aggregate
+                        computes unconditionally (a SUM
+                        overflow errors even past a
+                        deciding connector, as SQLite),
+                        then conditions short-circuit
+                        left to right.  An expression
+                        condition reads the group's
+                        representative (first) row; a
+                        pure-aggregate group over no
+                        rows reads an all-NULL row *)
+                     let agg_cells =
+                       List.map
+                         (function
+                           | Sq_having_agg (agg, _, _, _,
+                                            _)
+                           | Sq_having_agg_in (agg, _, _,
+                                               _) ->
+                               Some (agg_cell agg rows)
+                           | Sq_having_expr _ -> None)
+                         conds
+                     in
+                     let rep =
+                       match rows with
+                       | row :: _ -> row
+                       | [] ->
+                           List.map (fun _ -> Sq_null)
+                             t.sq_cols
+                     in
+                     let cell_of ref =
+                       List.nth rep
+                         (sq_resolve_ref tables ref)
+                     in
+                     let cond_true (cond, aggcell) =
+                       match cond, aggcell with
+                       | Sq_having_agg (_, acoll, op, v,
+                                        vcoll),
+                         Some cell ->
+                           (match
+                              sq_cmp_coll
+                                (sq_pick_coll
+                                   (match acoll with
+                                    | Some c -> (2, c)
+                                    | None -> (0, 0))
+                                   (match vcoll with
+                                    | Some c -> (2, c)
+                                    | None ->
+                                        sq_value_coll v))
+                                cell (sq_resolve binds v)
+                            with
+                            | None -> false
+                            | Some cmp ->
+                                sq_op_matches op cmp)
+                       | Sq_having_agg_in (_, acoll, neg,
+                                           sub),
+                         Some cell ->
+                           let (st, ci, vals) =
+                             sq_sub_vals db binds cell_of
+                               sub in
+                           let inner_coll =
+                             match ci with
+                             | Some i ->
+                                 (1, List.nth st.sq_coll i)
+                             | None -> (0, 0)
+                           in
+                           (match
+                              sq_cell_numeric
+                                (sq_in_tri
+                                   (sq_pick_coll
+                                      (match acoll with
+                                       | Some c -> (2, c)
+                                       | None -> (0, 0))
+                                      inner_coll)
+                                   cell neg vals)
+                            with
+                            | Sq_num_int x -> x <> 0L
+                            | Sq_num_real x -> x <> 0.0
+                            | Sq_num_null -> false)
+                       | Sq_having_expr (e, cmp), _ ->
+                           sq_expr_cond_true db binds
+                             cell_of (e, cmp)
                        | _ -> false
                      in
-                     match ts with
-                     | [] -> false
-                     | t :: ts' -> go false t ts' conns)
+                     sq_conds_short_circuit cond_true
+                       (List.combine conds agg_cells)
+                       conns)
                   groups
           in
           (* ORDER BY key source: >= 0 an item index (alias

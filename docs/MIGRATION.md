@@ -5684,6 +5684,99 @@ tls server asm 1302 mtls openssl 为
 无失败时被外部终止）。
 下一步：pg/mysql 真服务器差分。
 
+
+## db 单元 146：HAVING/JOIN ON EXISTS/IN 收口
+
+HAVING 与 JOIN ON 位置的 EXISTS /
+NOT EXISTS / IN / NOT IN 子查询由
+回 1 收口到真语义（interp+ASM 同
+语义；口径经 python3 sqlite3 3.45.1
+实测：HAVING 相关/无相关 EXISTS、
+IN/NOT IN 三值、聚合 lhs IN、纯
+聚合与空表组、JOIN ON 独立 EXISTS
+笛卡尔、等值加 EXISTS、LEFT JOIN
+未匹配补行、相关引用左右表、视图/
+目录/attach 内层、未知内层表/列与
+歧义列 prepare 期报错不被短路豁免）。
+HAVING 条件三形：既有聚合比较；
+聚合 [COLLATE] [NOT] IN (SELECT
+...)（含 DISTINCT/COUNT(*)，
+lhs 排序规则显式胜、无显式时对内层
+列隐式规则按既有 pick）；含 EXISTS/
+IN 节点的表达式条件（算术/括号/
+CASE/函数/CAST/COLLATE 组合），可
+选尾随比较 op value。表达式列引用
+按 FROM 表解析（限定须命名 FROM
+表），裸列/组列读组代表行（组内
+第一行，纯聚合无行组读全 NULL 行），
+相关子查询外层为 FROM 表/代表行，
+普通上下文无限定外层独有列仍
+unit-94 界。JOIN ON 条件两形：既有
+限定等值（两侧各一表、可多条重复
+任意序）；含 EXISTS/IN 节点的表达
+式条件（可选尾随比较），与等值以
+AND/OR 任意序组合，列引用按 joined
+row 解析（两表同名无限定为歧义
+回 1），子查询相关引用左右表列
+均可。LEFT JOIN 以 ON 条件列表
+整体决定匹配，无匹配行补 NULL 行，
+WHERE 在其后过滤补行，128 行界
+仍为 ON+WHERE 后总数、LIMIT 不
+救界。条件列表左到右短路、AND
+优先，已决定后坏子查询/溢出不求值；
+但 HAVING 聚合 cell 无条件先算
+（SUM 溢出即使短路亦报错，同
+SQLite）。条件上限各 32（511B SQL
+界下含表达式条件的 HAVING 31 条
+为可达上限、JOIN ON 32 条恰达界，
+超界/超长回 1）。? 按书写序绑定
+（ON 内参数在 WHERE 前）。内层仍
+unit-70/81 形，视图/目录/attach
+借入内层表随既有展开/刷新机制，
+CREATE VIEW/CTAS 定义含 HAVING/
+JOIN ON 子查询可重解析求值。
+诚实界（回 1，SQLite 允许）：不含
+EXISTS/IN 的一般 HAVING/ON 表达
+式（如 HAVING g、ON t.g>u.id、
+ON t.id=1）、标量子查询单独作
+HAVING/ON 条件、CASE THEN 比较
+形、INSERT..SELECT 的 GROUP BY/
+HAVING/JOIN 源；VALUES/CHECK/
+GENERATED/DEFAULT/聚合参数位置
+EXISTS/IN 维持回 1；内层聚合/多列/
+DISTINCT/GROUP BY/HAVING/ORDER
+BY/LIMIT/JOIN/UNION/别名/限定项/
+嵌套子查询维持回 1。既有语料期望
+随真语义更新：join/leftjoin 语料的
+ON 双等值 AND/OR（原回 1）现出
+SQLite 结果，exists/setret145 语料
+的 HAVING EXISTS（原回 1）现出
+SQLite 结果。
+新增 havjoin146 双侧同语料 502 项
+检查（HAVING 三形、代表行、纯聚合/
+空组、短路与聚合溢出、JOIN ON 两形、
+LEFT JOIN 补行、相关左右表、歧义/
+未知 prepare 报错、视图/链式/聚合/
+目录/attach 内层、CTAS/视图定义、
+prepare/bind/step/reset/clear、
+排序规则、条件数与 128 行界、事务/
+保存点、诚实回 1 界）与跨后端相位
+10 项（write/read/read2 分别
+24/22/14 项检查，main+aux 文件库、
+双向写读，magics SCDB110U、载荷
+94256 不变）。
+剩余偏离：上述诚实界；视图超 32 行
+展开期判定（unit-142 界）；
+pg/mysql 真服务器差分未做。
+全量 test_sci 1218 passed / 1 failed
+（基线 1206/1，新增 havjoin146 双侧
+2 项与相位 10 项共 1219 项；唯一失败
+tls server asm 1302 mtls openssl 为
+已知 tls mtls 抖动，首轮全量该项
+通过、其余 8 项失败为上述既有语料
+期望更新后复跑消除）。
+下一步：pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
