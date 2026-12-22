@@ -2086,7 +2086,16 @@ type sqlite_parsed =
      35 automatic_index (boolean value
      normalized at parse as SQLite measured,
      secure_delete FAST is 2; case_sensitive_
-     like answers no row, set or query),
+     like answers no row, set or query);
+     unit 179: 36 compile_options /
+     37 function_list / 38 module_list /
+     39 pragma_list / 40 wal_checkpoint /
+     41 shrink_memory / 42 optimize (any
+     value form parsed and ignored, as
+     SQLite measured; the lists answer this
+     engine's honest subset, wal_checkpoint
+     the non-WAL row, shrink_memory and
+     optimize no rows),
      with the object name in
      the third field (None = no argument, Some ""
      = a numeric argument, which matches nothing,
@@ -8302,6 +8311,13 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         | "SECURE_DELETE" -> 33
         | "CASE_SENSITIVE_LIKE" -> 34
         | "AUTOMATIC_INDEX" -> 35
+        | "COMPILE_OPTIONS" -> 36
+        | "FUNCTION_LIST" -> 37
+        | "MODULE_LIST" -> 38
+        | "PRAGMA_LIST" -> 39
+        | "WAL_CHECKPOINT" -> 40
+        | "SHRINK_MEMORY" -> 41
+        | "OPTIMIZE" -> 42
         | _ -> err ()
       in
       let parse_value () =
@@ -9138,6 +9154,14 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             | _ -> 0
           in
           Sq_pragma (kind, Some x, None)
+      | (36 | 37 | 38 | 39 | 40 | 41 | 42), Some _ ->
+          (* unit 179: the list / action pragmas
+             take a value form (= value / (value),
+             a number, word, string or quoted
+             identifier) and ignore it, answering
+             as the bare form, as SQLite measured
+             for all seven names *)
+          Sq_pragma (kind, None, None)
       | (32 | 33 | 34 | 35), Some v ->
           (* unit 178 boolean pragmas, python3
              sqlite3 3.45.1 measured.  A number was
@@ -21777,6 +21801,123 @@ let rec sq_execute_raw db binds = function
                  [ [ Sq_int
                        (Int64.of_int
                           db.sq_autoindex) ] ])
+       | 36, None ->
+           (* unit 179 compile_options: this
+              engine's own options only (the
+              defaults and bounds it really has),
+              not SQLite's 58-row build list *)
+           Some ([ "compile_options" ],
+                 List.map
+                   (fun t -> [ Sq_text t ])
+                   [ "DEFAULT_CACHE_SIZE=-2000";
+                     "DEFAULT_MMAP_SIZE=0";
+                     "DEFAULT_PAGE_SIZE=4096";
+                     "DEFAULT_SYNCHRONOUS=2";
+                     "DEFAULT_WAL_AUTOCHECKPOINT=1000";
+                     "MAX_ATTACHED=10";
+                     "MAX_COLUMN=8";
+                     "MAX_FUNCTION_ARG=8";
+                     "MAX_PAGE_SIZE=65536";
+                     "MAX_SQL_LENGTH=511";
+                     "MAX_TRIGGER_DEPTH=8" ])
+       | 37, None ->
+           (* unit 179 function_list: only the
+              scalar / aggregate forms this
+              engine really evaluates (13 scalar
+              names in their accepted arities,
+              count/sum/avg/min/max aggregates),
+              with the measured SQLite row values
+              for those forms, alphabetical *)
+           let fn name ty narg =
+             [ Sq_text name; Sq_int 1L; Sq_text ty;
+               Sq_text "utf8"; Sq_int (Int64.of_int narg);
+               Sq_int
+                 (if ty = "s" then 2099200L
+                  else 2097152L) ]
+           in
+           Some
+             ([ "name"; "builtin"; "type"; "enc";
+                "narg"; "flags" ],
+              [ fn "abs" "s" 1; fn "avg" "w" 1;
+                fn "coalesce" "s" (-1);
+                fn "count" "w" 0; fn "count" "w" 1;
+                fn "instr" "s" 2; fn "length" "s" 1;
+                fn "lower" "s" 1; fn "ltrim" "s" 1;
+                fn "ltrim" "s" 2; fn "max" "w" 1;
+                fn "min" "w" 1; fn "replace" "s" 3;
+                fn "round" "s" 1; fn "round" "s" 2;
+                fn "rtrim" "s" 1; fn "rtrim" "s" 2;
+                fn "substr" "s" 2; fn "substr" "s" 3;
+                fn "sum" "w" 1; fn "trim" "s" 1;
+                fn "trim" "s" 2; fn "typeof" "s" 1;
+                fn "upper" "s" 1 ])
+       | 38, None ->
+           (* unit 179 module_list: no virtual
+              table module exists here, so no
+              rows, honestly (SQLite lists its
+              fts / rtree / json modules) *)
+           Some ([ "name" ], [])
+       | 39, None ->
+           (* unit 179 pragma_list: the pragma
+              names this engine recognizes
+              (kinds 0-42), alphabetical, not
+              SQLite's full 66 *)
+           Some ([ "name" ],
+                 List.map
+                   (fun t -> [ Sq_text t ])
+                   [ "application_id";
+                     "auto_vacuum";
+                     "automatic_index";
+                     "busy_timeout"; "cache_size";
+                     "case_sensitive_like";
+                     "collation_list";
+                     "compile_options";
+                     "data_version";
+                     "database_list"; "encoding";
+                     "foreign_key_check";
+                     "foreign_key_list";
+                     "foreign_keys";
+                     "freelist_count";
+                     "function_list";
+                     "incremental_vacuum";
+                     "index_info"; "index_list";
+                     "index_xinfo";
+                     "integrity_check";
+                     "journal_mode";
+                     "max_page_count"; "mmap_size";
+                     "module_list"; "optimize";
+                     "page_count"; "page_size";
+                     "pragma_list"; "query_only";
+                     "quick_check";
+                     "recursive_triggers";
+                     "schema_version";
+                     "secure_delete";
+                     "shrink_memory";
+                     "synchronous"; "table_info";
+                     "table_xinfo"; "temp_store";
+                     "threads"; "user_version";
+                     "wal_autocheckpoint";
+                     "wal_checkpoint" ])
+       | 40, None ->
+           (* unit 179 wal_checkpoint: no WAL
+              exists here, so the measured
+              non-WAL row (busy 0, log -1,
+              checkpointed -1) for every mode
+              word / value, file or memory *)
+           Some ([ "busy"; "log"; "checkpointed" ],
+                 [ [ Sq_int 0L; Sq_int (-1L);
+                     Sq_int (-1L) ] ])
+       | (41 | 42), None ->
+           (* unit 179 shrink_memory / optimize:
+              no page cache to shrink and no
+              ANALYZE refresh is run, so no
+              rows, as measured on this build
+              (optimize answers its column with
+              no rows there too) *)
+           Some
+             ([ (if kind = 41 then "shrink_memory"
+                 else "optimize") ],
+              [])
        | _ -> Some (sq_pragma101_rows db kind arg))
   | Sq_vacuum (schema, into) ->
       sq_vacuum_execute db binds schema into
@@ -47124,7 +47265,8 @@ and call_builtin it name args =
                             end
                         | Sq_pragma (kind, _, _)
                           when (kind >= 3 && kind <= 9)
-                              || kind = 25 || kind = 26 ->
+                              || kind = 25 || kind = 26
+                              || (kind >= 36 && kind <= 40) ->
                             (* unit 101: read-only rows
                                recompute per step, as
                                ASM (no RETURNING cache) *)
@@ -47566,7 +47708,8 @@ and call_builtin it name args =
                                 | None -> ([], []))
                          | Sq_pragma (kind, _, _)
                            when (kind >= 3 && kind <= 9)
-                              || kind = 25 || kind = 26 ->
+                              || kind = 25 || kind = 26
+                              || (kind >= 36 && kind <= 40) ->
                              (* unit 101: recompute per
                                 step, as ASM *)
                              emit

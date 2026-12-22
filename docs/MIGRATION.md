@@ -8809,6 +8809,124 @@ main（单元 174）；pg/mysql
 读数见提交说明。下一步：pg/mysql
 真服务器差分，或清单族/动作族未知 pragma 名收口。
 
+## db 单元 179：compile_options /
+function_list / module_list /
+pragma_list 清单族与 wal_checkpoint /
+shrink_memory / optimize 动作族收口
+
+盘点：单元 178 后未知 pragma 名只剩清单族
+compile_options/function_list/module_list/
+pragma_list 与动作族 wal_checkpoint/
+shrink_memory/optimize，本单元收此七名
+（kind 36–42），interp+ASM 同语义，口径先
+经 python3 sqlite3 3.45.1 实测：七名 bare/
+= 值/(值) 均同形，数值/词/字符串/引号标识符
+值一律忽略（wal_checkpoint 的 PASSIVE/FULL/
+RESTART/TRUNCATE 与任意杂值同），main./aux.
+限定同答，temp. 在 SQLite 同答、未知 schema
+回 1；compile_options 58 行、function_list
+170 行（name/builtin/type/enc/narg/flags）、
+module_list 12 行、pragma_list 66 行、
+wal_checkpoint 非 WAL 一行 (0,-1,-1)（真 WAL
+库才回真实 log/checkpointed）、shrink_memory
+无行、optimize 一列零行（带表/索引/掩码
+0/1/2/65536 实测均零行且不建 sqlite_stat1）。
+清单行数远超本引擎诚实子集，口径为给真实
+子集并明记截断、不造假行冒充全量：
+
+(1) compile_options（kind 36）11 行：本引擎
+真实默认值与界——DEFAULT_CACHE_SIZE=-2000/
+DEFAULT_MMAP_SIZE=0/DEFAULT_PAGE_SIZE=4096/
+DEFAULT_SYNCHRONOUS=2/
+DEFAULT_WAL_AUTOCHECKPOINT=1000/
+MAX_ATTACHED=10/MAX_COLUMN=8/
+MAX_FUNCTION_ARG=8/MAX_PAGE_SIZE=65536/
+MAX_SQL_LENGTH=511/MAX_TRIGGER_DEPTH=8；
+不是 SQLite 的 58 行构建清单（无 COMPILER/
+ENABLE_FTS5 等本引擎没有的选项）。
+
+(2) function_list（kind 37）24 行：只列本
+引擎真求值的函数形——13 个标量名在接受的
+元数下（abs/coalesce(-1)/length/typeof/
+upper/lower/round 1-2/substr 2-3/instr/
+trim/ltrim/rtrim 1-2/replace）与聚合
+count 0-1/sum/avg/min/max，行值
+builtin=1/type s|w/enc=utf8/narg/flags
+（标量 2099200、聚合 2097152）同实测对应
+行，字母序（SQLite 为其内部序，偏离明记）；
+min/max 只列聚合形（标量多参形本引擎不
+支持），其余 146 行函数不列、不假装支持。
+
+(3) module_list（kind 38）零行：本引擎无
+任何虚拟表模块（无 fts/rtree/json_each/
+dbstat 等），诚实回空，不列 SQLite 的
+12 个模块名。
+
+(4) pragma_list（kind 39）43 行：本引擎
+认识的 pragma 名（kind 0–42）字母序，
+不是 SQLite 的 66 行（analysis_limit/
+cache_spill/table_list 等未识名不列）。
+
+(5) wal_checkpoint（kind 40）恒一行
+busy=0/log=-1/checkpointed=-1：本引擎无
+WAL（单元 174 journal_mode=WAL 文件库回
+1），与 SQLite 非 WAL 库实测行一致；模式
+词与任意值忽略，文件/内存/aux 同行，
+不产生真实检查点效果（无 -wal 文件）。
+
+(6) shrink_memory（kind 41）无行无操作：
+无页缓存可收缩。optimize（kind 42）一列
+零行无操作：不跑 ANALYZE、不建/不刷新
+sqlite_stat1（实测掩码形亦零行不建表，
+但 SQLite 在需分析时可真分析，偏离明记）。
+
+到达面：prepare 只解析、step 逐行回清单/
+wal 行（零行三名 step 直接 DONE）、
+query_json 全行、exec 丢弃回 0、EXPLAIN
+不执行、触发器体 pragma 回 1、? 值与空
+括号/尾随垃圾/引号 pragma 名本身回 1、
+temp./未知 schema 前缀回 1（temp schema
+不存在，同单元 174；SQLite temp. 七名同
+答，偏离明记）；事务/savepoint/query_only/
+只读句柄/内存库均可跑，同实测；七名不
+触发 save、不落盘（跨后端 magics 不变）。
+
+既有期望翻转（同长改写）：schema101 语料
+pragma module_list(child) 由回 1 改同长
+pragma module_list() junk 维持回 1（值形
+现合法忽略，合法面由 list179 覆盖）。
+新增 list179 双侧同语料 593 项检查（七名
+bare/九种值形/main 与 aux 路由/temp 与
+未知 schema/坏形、wal 四模式词、optimize
+掩码与不建 stat1、journal 模式下 wal 行
+与 WAL 回 1、prepare/step 逐行计数、
+facade step_json 首行、EXPLAIN、触发器
+体、事务/savepoint/query_only/只读重开/
+内存库）与跨后端相位 write/read/read2
+分别 50/52/40 项（interp↔ASM 双向写读、
+main+aux、magics SCDB110U、载荷 94256
+不变、清单与动作双侧一致）。
+
+剩余偏离/未验证：WAL 不支持（单元 174，
+wal_checkpoint 恒非 WAL 行）、UTF-16
+encoding 不支持（单元 176）、清单族为
+真实子集而非 SQLite 全量（行数 11/24/0/43
+对 58/170/12/66，function_list 字母序）、
+optimize 不真分析、shrink_memory 无真实
+收缩、与真 SQLite 文件格式不互读、
+cache=shared 不共享内存库、nolock 仍走
+旁车锁、mmap_size 广播与附加继承偏离
+（单元 177）、recursive_triggers/
+automatic_index/secure_delete 效果偏离
+（单元 178）、data_version 观察点偏离沿
+单元 173、integrity/fk 只报第一条与未
+限定只查 main（单元 174）；其余未知
+pragma 名（如 analysis_limit/cache_spill/
+table_list）仍回 1；pg/mysql 真服务器
+差分未做。全量 test_sci 读数见提交说明。
+下一步：pg/mysql 真服务器差分，或其余
+未知 pragma 名收口。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
