@@ -7021,6 +7021,110 @@ test_sci 读数见提交说明。下一步：
 内层表别名/自连接，或展开列上限
 放宽，或 pg/mysql 真服务器差分。
 
+## db 单元 162：内层表别名/自连接收口
+
+表别名与自连接收口，口径先 python3
+sqlite3 3.45.1 实测：主引擎 SELECT
+FROM/JOIN 表别名 AS 与裸别名均通，
+限定引用 alias.col / alias.*、裸 *
+展开、WHERE/CASE/HAVING/JOIN ON/
+ORDER BY/聚合参数/GROUP BY 限定键
+均按别名解析；别名遮蔽原表名，原名
+限定引用回 1（no such column），别名
+可与另一真实表同名并遮蔽之。别名列
+清单 t as x(aa,bb) / t x(aa,bb) 与
+SQLite 一致语法错回 1。自连接同表
+两别名 JOIN/LEFT JOIN 主形、星号
+展开两份、聚合/GROUP BY 自连接均
+通；无限定同名列歧义回 1（ambiguous
+column name）；LEFT JOIN 未匹配侧
+别名列为 NULL。派生表/CTE/视图别名
+与自连接沿既有并通（c p join c q、
+派生 p/q、视图 p/q）。子查询内层
+（标量/IN/EXISTS 捕获与 plain）
+FROM/JOIN 表别名通，内层整段捕获
+物化走 plain SELECT 引擎；相关引用
+指向外层别名通，内层别名遮蔽原名后
+原名限定仍可指外层（exists(select 1
+from t y where y.a=t.a)），内层原名
+限定在无外层同名时回 1。复合分支
+两侧别名通。catalog 别名
+sqlite_master as m、m.*、两别名自
+连接通，原名限定回 1。INSERT..
+SELECT 源别名通（无限定列、WHERE
+alias.col、星号展开），源原名 WHERE
+限定回 1；复合左分支源别名沿既有
+物化。UPDATE/DELETE/INSERT 目标
+别名只许 AS（裸别名回 1，与 SQLite
+一致），列清单在别名后（insert into
+t as x(a,b) 通、x(p,q) 非目标列回
+1、t(a,b) as x 回 1）；UPDATE SET/
+WHERE、DELETE WHERE 限定引用只认
+别名，原名回 1；RETURNING 限定只认
+原表名，别名回 1 且不落行，与
+SQLite 一致。UPSERT 目标别名指旧行
+（set v=x.v）、excluded 指候选行，
+原名限定回 1；别名本身为 excluded
+时遮蔽候选限定、指旧行。触发器体
+内别名（insert-select 源别名、update
+目标别名）通；视图/CTAS 内层别名与
+自连接通并持久化。attach schema
+限定加别名通（aux.at as x、x.*、
+aux.x.k、自连接、跨 schema JOIN、
+aux 视图别名、aux 目标别名更新）。
+? 书写序、prepare/bind/step/reset/
+clear/finalize、事务/保存点/FK/
+query_only 回 8/EXPLAIN/重开沿
+既有。诚实界（回 1）：别名名长
+≤15 字节（SQLite 允许更长，沿捕获
+名界）；引号别名回 1；同别名 JOIN
+直接回 1（SQLite 仅引用歧义时回
+1，count(*) 形允许）；逗号连接与
+CROSS JOIN 自连接沿既有界回 1；
+INSERT..SELECT 书写限定普通列
+x.a 沿既有界回 1（仅星号展开带
+限定）；UPDATE/DELETE/INSERT..
+SELECT 无别名时限定引用沿既有界
+回 1，有别名时只认别名；展开列
+上限 8、聚合/GROUP BY 星号须全
+分组键沿单元 161 界；LEFT JOIN ON
+表达式形（y.a=x.a+10）沿既有界。
+既有语料期望翻转 21 处（join/subq/
+exists/scalarq/havjoin/valchk/
+valexpr/attach116/attvac133/
+parencte153/fromsel154/subjoin156/
+joingroup157/scalardist159/
+starval160 的旧别名坏形与
+explain119/ctas 的裸别名 junk 形
+改同长仍错形，保持回 1 与状态不
+变；trigcoll130 触发器
+体内别名形现成功，create 期望与
+随后同名 create 期望互换，检查数
+不变；新语料覆盖成功形）。
+新增 alias162 双侧同语料 334 项
+检查（主形/自连接/LEFT JOIN/聚合
+分组、复合、派生/CTE、catalog、
+子查询各位置、INSERT..SELECT、
+RETURNING、UPSERT、UPDATE/DELETE、
+视图/CTAS、触发器体、FK、事务/
+保存点、query_only、EXPLAIN、
+attach、prepare 周期、重开、坏形
+与界）与跨后端相位 write/read/
+read2 分别 21/24/14 项检查（main+
+aux 文件库、双向读写，magics
+SCDB110U、载荷 94256 不变）。剩余
+偏离：上述诚实界；无限定外层列
+引用、无 FROM 的 SELECT、INSERT..
+SELECT 源 ORDER BY/LIMIT、复合
+ORDER BY 序数键、CHECK/GENERATED/
+DEFAULT 子查询禁令回 1 沿既有；
+pg/mysql 真服务器差分未做；sci
+引擎持久化（open 仍不落盘）未做。
+全量 test_sci 读数见提交说明。
+下一步：无限定外层列引用/无 FROM
+的 SELECT，或展开列上限放宽，或
+pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
