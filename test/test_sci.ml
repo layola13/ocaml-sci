@@ -135907,7 +135907,47 @@ L_E:
     !a
     return 0
 |} in
-  run_case "r18 l1 ok c" r18_l1_ok_src 0 "acc=0 ip=16777343\n"
+  run_case "r18 l1 ok c" r18_l1_ok_src 0 "acc=0 ip=16777343\n";
+  (* residual18 L6 bad/null pointer arguments *)
+  let r18_l6_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern pipe(fds: ptr) -> i32
+@extern poll(fds: ptr, nfds: u64, timeout: i32) -> i32
+@extern clock_gettime(id: i32, ts: ptr) -> i32
+@const F = utf8:"pipe=%d poll=%d clk=%d\n"
+@main() -> i32:
+L_E:
+    fds = alloc 8
+    r = call @pipe(fds)
+    p = call @poll(fds, 1, 0)
+    ts = alloc 16
+    c = call @clock_gettime(1, ts)
+    q = call @printf(&F, r, p, c)
+    !q
+    !c
+    !ts
+    !p
+    !r
+    !fds
+    return 0
+|} in
+  run_case "r18 l6 ok c" r18_l6_src 0 "pipe=0 poll=0 clk=0\n";
+  let r18_l6_bad_src = {|@extern select(nfds: i32, r: ptr, w: ptr, x: ptr, tv: ptr) -> i32
+@main() -> i32:
+L_E:
+    r = call @select(1, 12345, 0, 0, 0)
+    !r
+    return 0
+|} in
+  run_case "r18 l6 select wild c" r18_l6_bad_src 1 "";
+  let r18_l6_stat_src = {|@extern stat(path: ptr, buf: ptr) -> i32
+@const P = utf8:"/tmp"
+@main() -> i32:
+L_E:
+    r = call @stat(&P, 74565)
+    !r
+    return 0
+|} in
+  run_case "r18 l6 stat wild c" r18_l6_stat_src 1 ""
 
 
 let () =

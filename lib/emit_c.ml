@@ -2741,7 +2741,12 @@ let r18_guard_externs =
     "gethostbyname"; "if_nametoindex"; "inet_addr"; "link";
     "mkdir"; "mkfifo"; "open"; "remove"; "rename"; "rmdir";
     "symlink"; "unlink"; "chdir"; "readlink"; "utimes";
-    "mkstemp"; "fputs"; "stat"; "lstat"; "truncate" ]
+    "mkstemp"; "fputs"; "stat"; "lstat"; "truncate";
+    (* L6 bad/null pointer arguments *)
+    "accept"; "clock_gettime"; "fcntl"; "gethostbyaddr";
+    "gethostname"; "getifaddrs"; "getline"; "getdelim";
+    "inet_ntop"; "ioctl"; "pipe"; "poll"; "realpath";
+    "recv"; "select"; "setgroups"; "waitpid" ]
 
 (* Abort C hybrid (muse 63932): ruled strong-symbol /
    not-mirrored family prefixes.  A weak stub under one of
@@ -6380,6 +6385,148 @@ static SA_UNUSED void sa_cx_guard_execvpe(const void *file,
 static SA_UNUSED void sa_cx_guard_truncate(const void *path,
                                            int64_t length) {
   if (length >= 0) sa_cx_guard_null_string("truncate", path);
+}
+/* L6 bad/null pointer arguments.  Each predicate
+   mirrors the interpreter arm's decode order and
+   message; errno-return shapes (null buffer to the
+   kernel, invalid fd judged first, ...) pass through. */
+static SA_UNUSED void sa_cx_guard_bad_ptr(const char *msg,
+                                          const void *p,
+                                          int allow_null) {
+  if (!p) {
+    if (!allow_null) sa_cx_guard_loud(msg);
+    return;
+  }
+  if (sa_cx_guard_wild(p) || sa_derived_find((void *)p))
+    sa_cx_guard_loud(msg);
+}
+static SA_UNUSED void sa_cx_guard_accept(const void *addr,
+                                         const void *addrlen) {
+  if (!addr) return;
+  sa_cx_guard_bad_ptr("accept: bad sockaddr pointer", addr, 0);
+  if (addrlen)
+    sa_cx_guard_bad_ptr("accept: bad addrlen pointer",
+                        addrlen, 0);
+}
+static SA_UNUSED void sa_cx_guard_clock(int id, const void *ts) {
+  int valid = (id >= 0 && id <= 7) || id == 11 ||
+              id == -2 || id == -3 || id == -4;
+  if (!valid) return;
+  if (!ts)
+    sa_cx_guard_loud(
+        "clock_gettime: null timespec pointer");
+  sa_cx_guard_bad_ptr("clock_gettime: bad timespec pointer",
+                      ts, 0);
+}
+static SA_UNUSED void sa_cx_guard_fcntl(int cmd,
+                                        const void *arg) {
+  int image = cmd == 5 || cmd == 6 || cmd == 7 ||
+              cmd == 36 || cmd == 37 || cmd == 38 ||
+              cmd == 15 || cmd == 16 ||
+              (cmd >= 1035 && cmd <= 1038);
+  if (!image || !arg) return;
+  sa_cx_guard_bad_ptr("fcntl: expected argument pointer",
+                      arg, 0);
+}
+static SA_UNUSED void sa_cx_guard_ioctl(int64_t request,
+                                        const void *arg) {
+  int32_t r = (int32_t)request;
+  int image = r == 21531 || r == 21537 || r == 21521 ||
+              r == 21519 || r == 21520 || r == 21586 ||
+              r == 35077 || r == 21522 || r == 21523 ||
+              r == 21524 || r == 21505 || r == 21506 ||
+              r == 21507 || r == 21508;
+  if (image) {
+    if (arg)
+      sa_cx_guard_bad_ptr("ioctl: expected argument pointer",
+                          arg, 0);
+    return;
+  }
+  if (arg && (sa_reg_lookup((void *)arg) >= 0 ||
+              sa_derived_find((void *)arg)))
+    sa_cx_guard_loud(
+        "ioctl: unknown request with pointer argument");
+}
+static SA_UNUSED void sa_cx_guard_line_slots(const char *name,
+                                             const void *lp,
+                                             const void *np) {
+  const void *slots[2];
+  int k;
+  slots[0] = lp;
+  slots[1] = np;
+  for (k = 0; k < 2; k++) {
+    char msg[96];
+    int64_t rem;
+    if (!slots[k]) {
+      snprintf(msg, sizeof msg, "%s: null buffer", name);
+      sa_cx_guard_loud(msg);
+    }
+    if (sa_cx_guard_wild(slots[k]) ||
+        sa_derived_find((void *)slots[k])) {
+      snprintf(msg, sizeof msg,
+               "%s: expected buffer pointer", name);
+      sa_cx_guard_loud(msg);
+    }
+    rem = sa_reg_lookup((void *)slots[k]);
+    if (rem >= 0 && rem < 8) {
+      snprintf(msg, sizeof msg, "%s: buffer too small",
+               name);
+      sa_cx_guard_loud(msg);
+    }
+  }
+}
+static SA_UNUSED void sa_cx_guard_stat_buf(const char *name,
+                                           const void *path,
+                                           const void *buf,
+                                           int is_lstat) {
+  /* wild buffer is loud only after a successful stat;
+     a null buffer keeps the kernel EFAULT return */
+  if (!buf || !sa_cx_guard_wild(buf)) return;
+#if !defined(_WIN32)
+  {
+    extern int access(const char *, int);
+    extern long readlink(const char *, char *,
+                         unsigned long);
+    extern int *__errno_location(void);
+    int saved = *__errno_location();
+    char tmp[2];
+    int ok = access((const char *)path, 0) == 0 ||
+             (is_lstat &&
+              readlink((const char *)path, tmp, 1) >= 0);
+    *__errno_location() = saved;
+    if (!ok) return;
+  }
+#endif
+  {
+    char msg[96];
+    snprintf(msg, sizeof msg, "%s: bad pointer argument",
+             name);
+    sa_cx_guard_loud(msg);
+  }
+}
+static SA_UNUSED void sa_cx_guard_poll(const void *fds,
+                                       int64_t nfds) {
+  int64_t rem;
+  if (nfds == 0) return;
+  if (!fds || sa_cx_guard_wild(fds) ||
+      sa_derived_find((void *)fds))
+    sa_cx_guard_loud("poll: bad fds pointer");
+  rem = sa_reg_lookup((void *)fds);
+  if (rem >= 0 && (nfds < 0 || nfds > rem / 8))
+    sa_cx_guard_loud("poll: fds buffer too small for nfds");
+}
+static SA_UNUSED void sa_cx_guard_select(const void *r,
+                                         const void *w,
+                                         const void *x,
+                                         const void *tv) {
+  if (r)
+    sa_cx_guard_bad_ptr("select: bad fd_set pointer", r, 0);
+  if (w)
+    sa_cx_guard_bad_ptr("select: bad fd_set pointer", w, 0);
+  if (x)
+    sa_cx_guard_bad_ptr("select: bad fd_set pointer", x, 0);
+  if (tv)
+    sa_cx_guard_bad_ptr("select: bad timeval pointer", tv, 0);
 }
 |};
   emit "static SA_UNUSED int sa_argc_g; static SA_UNUSED char **sa_argv_g;";
@@ -48867,12 +49014,25 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                  in
                  let r18_guard =
                    match cs.fname with
-                   | "send" | "sendto" ->
+                   | "send" ->
                        Printf.sprintf
-                         "sa_cx_guard_cap(\"%s\", (void \
+                         "sa_cx_guard_cap(\"send\", (void \
                           *)(uintptr_t)(%s), (uint64_t)(%s), \
                           (int)(%s), 0); "
-                         cs.fname (r18_a 1) (r18_a 2) (r18_a 0)
+                         (r18_a 1) (r18_a 2) (r18_a 0)
+                   | "sendto" ->
+                       Printf.sprintf
+                         "sa_cx_guard_cap(\"sendto\", (void \
+                          *)(uintptr_t)(%s), (uint64_t)(%s), \
+                          (int)(%s), 0); if ((%s) && \
+                          (int)(%s) >= 1 && (int)(%s) <= 128 \
+                          && sa_cx_guard_wild((void \
+                          *)(uintptr_t)(%s))) \
+                          sa_cx_guard_loud(\"sendto: bad \
+                          destination pointer\"); "
+                         (r18_a 1) (r18_a 2) (r18_a 0)
+                         (r18_a 4) (r18_a 5) (r18_a 5)
+                         (r18_a 4)
                    | "write" ->
                        Printf.sprintf
                          "sa_cx_guard_cap(\"write\", (void \
@@ -48934,11 +49094,153 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                    | "inet_addr" | "mkdir" | "mkfifo" | "open"
                    | "remove" | "rmdir" | "unlink" | "chdir"
                    | "readlink" | "utimes" | "mkstemp"
-                   | "fputs" | "stat" | "lstat" ->
+                   | "fputs" ->
                        Printf.sprintf
                          "sa_cx_guard_null_string(\"%s\", \
                           (void *)(uintptr_t)(%s)); "
                          cs.fname (r18_a 0)
+                   | "stat" | "lstat" ->
+                       Printf.sprintf
+                         "sa_cx_guard_null_string(\"%s\", \
+                          (void *)(uintptr_t)(%s)); \
+                          sa_cx_guard_stat_buf(\"%s\", (void \
+                          *)(uintptr_t)(%s), (void \
+                          *)(uintptr_t)(%s), %d); "
+                         cs.fname (r18_a 0) cs.fname (r18_a 0)
+                         (r18_a 1)
+                         (if cs.fname = "lstat" then 1 else 0)
+                   | "accept" ->
+                       Printf.sprintf
+                         "sa_cx_guard_accept((void \
+                          *)(uintptr_t)(%s), (void \
+                          *)(uintptr_t)(%s)); "
+                         (r18_a 1) (r18_a 2)
+                   | "clock_gettime" ->
+                       Printf.sprintf
+                         "sa_cx_guard_clock((int)(%s), (void \
+                          *)(uintptr_t)(%s)); "
+                         (r18_a 0) (r18_a 1)
+                   | "fcntl" ->
+                       Printf.sprintf
+                         "sa_cx_guard_fcntl((int)(%s), (void \
+                          *)(uintptr_t)(%s)); "
+                         (r18_a 1) (r18_a 2)
+                   | "ioctl" ->
+                       Printf.sprintf
+                         "sa_cx_guard_ioctl((int64_t)(%s), \
+                          (void *)(uintptr_t)(%s)); "
+                         (r18_a 1) (r18_a 2)
+                   | "getline" ->
+                       Printf.sprintf
+                         "sa_cx_guard_line_slots(\"getline\", \
+                          (void *)(uintptr_t)(%s), (void \
+                          *)(uintptr_t)(%s)); "
+                         (r18_a 0) (r18_a 1)
+                   | "getdelim" ->
+                       Printf.sprintf
+                         "sa_cx_guard_line_slots(\"getdelim\", \
+                          (void *)(uintptr_t)(%s), (void \
+                          *)(uintptr_t)(%s)); "
+                         (r18_a 0) (r18_a 1)
+                   | "poll" ->
+                       Printf.sprintf
+                         "sa_cx_guard_poll((void \
+                          *)(uintptr_t)(%s), (int64_t)(%s)); "
+                         (r18_a 0) (r18_a 1)
+                   | "select" ->
+                       Printf.sprintf
+                         "sa_cx_guard_select((void \
+                          *)(uintptr_t)(%s), (void \
+                          *)(uintptr_t)(%s), (void \
+                          *)(uintptr_t)(%s), (void \
+                          *)(uintptr_t)(%s)); "
+                         (r18_a 1) (r18_a 2) (r18_a 3)
+                         (r18_a 4)
+                   | "pipe" ->
+                       Printf.sprintf
+                         "sa_cx_guard_bad_ptr(\"pipe expects \
+                          a pointer\", (void \
+                          *)(uintptr_t)(%s), 0); "
+                         (r18_a 0)
+                   | "waitpid" ->
+                       Printf.sprintf
+                         "sa_cx_guard_bad_ptr(\"waitpid \
+                          expects a pointer or NULL\", (void \
+                          *)(uintptr_t)(%s), 1); "
+                         (r18_a 1)
+                   | "recv" ->
+                       Printf.sprintf
+                         "if ((%s) && sa_cx_guard_wild((void \
+                          *)(uintptr_t)(%s))) \
+                          sa_cx_guard_loud(\"recv: expected \
+                          buffer pointer\"); "
+                         (r18_a 1) (r18_a 1)
+                   | "realpath" ->
+                       Printf.sprintf
+                         "if ((%s)) { \
+                          sa_cx_guard_null_string(\"realpath\", \
+                          (void *)(uintptr_t)(%s)); if ((%s) \
+                          && sa_cx_guard_wild((void \
+                          *)(uintptr_t)(%s))) \
+                          sa_cx_guard_loud(\"realpath expects \
+                          a pointer or null\"); } "
+                         (r18_a 0) (r18_a 0) (r18_a 1)
+                         (r18_a 1)
+                   | "gethostname" ->
+                       Printf.sprintf
+                         "if ((int64_t)(%s) != 0) \
+                          sa_cx_guard_bad_ptr(\"gethostname \
+                          expects a pointer\", (void \
+                          *)(uintptr_t)(%s), 0); "
+                         (r18_a 1) (r18_a 0)
+                   | "getifaddrs" ->
+                       Printf.sprintf
+                         "if (!(%s)) sa_cx_guard_loud(\
+                          \"getifaddrs: NULL ifap (glibc \
+                          segfault shape)\"); \
+                          sa_cx_guard_bad_ptr(\"getifaddrs: \
+                          non-pointer ifap (glibc segfault \
+                          shape)\", (void \
+                          *)(uintptr_t)(%s), 0); "
+                         (r18_a 0) (r18_a 0)
+                   | "gethostbyaddr" ->
+                       Printf.sprintf
+                         "if ((((int)(%s) == 0 && \
+                          (int)(%s) == 4) || ((int)(%s) == 2 \
+                          && (int)(%s) >= 4) || ((int)(%s) \
+                          == 10 && (int)(%s) >= 16)) && \
+                          (!(%s) || (int)(%s) > 4096 || \
+                          sa_cx_guard_wild((void \
+                          *)(uintptr_t)(%s)))) \
+                          sa_cx_guard_loud(\"gethostbyaddr: \
+                          NULL or oversized address (glibc \
+                          segfault shape)\"); "
+                         (r18_a 2) (r18_a 1) (r18_a 2)
+                         (r18_a 1) (r18_a 2) (r18_a 1)
+                         (r18_a 0) (r18_a 1) (r18_a 0)
+                   | "inet_ntop" ->
+                       Printf.sprintf
+                         "if ((int)(%s) == 2 || (int)(%s) \
+                          == 10) { \
+                          sa_cx_guard_bad_ptr(\"inet_ntop \
+                          expects a pointer\", (void \
+                          *)(uintptr_t)(%s), 0); if \
+                          ((uint32_t)(%s) != 0) \
+                          sa_cx_guard_bad_ptr(\"inet_ntop \
+                          expects a pointer\", (void \
+                          *)(uintptr_t)(%s), 0); } "
+                         (r18_a 0) (r18_a 0) (r18_a 1)
+                         (r18_a 3) (r18_a 2)
+                   | "setgroups" ->
+                       Printf.sprintf
+                         "if ((%s) && (int)(%s) >= 1 && \
+                          (int)(%s) <= 65536 && \
+                          sa_cx_guard_wild((void \
+                          *)(uintptr_t)(%s))) \
+                          sa_cx_guard_loud(\"setgroups: bad \
+                          list pointer\"); "
+                         (r18_a 1) (r18_a 0) (r18_a 0)
+                         (r18_a 1)
                    | _ -> ""
                  in
                  let r18_post = "" in
