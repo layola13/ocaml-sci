@@ -43441,6 +43441,243 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* readdir (inventory168): rank 61 in the muse 74375
+     order (ococ freq 0, after poll; opendir rank 59
+     stays held for the user's own release and is
+     skipped, so this lands ahead of its DIR source);
+     glibc semantics measured with errno preset 42:
+     entries in filesystem order, struct dirent 280
+     bytes (d_type u8 at 18, d_name at 19), errno
+     untouched per entry; EOF returns NULL with errno
+     untouched, repeated EOF the same; underlying fd
+     closed first fails NULL/EBADF (9), after closedir
+     the same; NULL and a wild pointer segfault (no
+     errno shape, unlike closedir), a zeroed buffer
+     returns NULL/ENOTDIR (20).  No DIR source exists
+     in the interpreter yet (opendir still an unknown
+     extern), so every pointer, NULL included, follows
+     the loud trap until the opendir segment wires
+     the DIR registry and true enumeration; returning
+     NULL would be a silent EOF.  The C end is true
+     libc readdir over a DIR from the rt helper's libc
+     opendir (the opendir user surface is not
+     introduced here): a fresh /tmp directory holding
+     aaa.txt and bbb enumerates exactly ".", "..",
+     "aaa.txt", "bbb" in some order (matched by name
+     bytes at d_name, d_type in DT_UNKNOWN/DT_DIR/
+     DT_REG), then EOF twice with errno preset 42
+     kept, closedir 0, and the pin removes everything
+     it created. *)
+  let readdir_src = {|@extern readdir(dirp: ptr) -> ptr
+@extern closedir(dirp: ptr) -> i32
+@extern mkdir(path: ptr, mode: u32) -> i32
+@extern rmdir(path: ptr) -> i32
+@extern remove(&path: ptr) -> i32
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern sa_test_opendir(&path: ptr) -> ptr
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PD = utf8:"/tmp/ocaml_sci_readdir168_d"
+@const PA = utf8:"/tmp/ocaml_sci_readdir168_d/aaa.txt"
+@const PB = utf8:"/tmp/ocaml_sci_readdir168_d/bbb"
+@const MW = utf8:"w"
+@const F = utf8:"fails=%ld cnt=%ld matched=%ld clean=%ld,%ld,%ld e=%d,%d\n"
+@entry_match(&de: ptr) -> i64:
+L_E:
+    b0 = load de+19 as u8
+    b1 = load de+20 as u8
+    b2 = load de+21 as u8
+    b3 = load de+22 as u8
+    b4 = load de+23 as u8
+    b5 = load de+24 as u8
+    b6 = load de+25 as u8
+    b7 = load de+26 as u8
+    ok = eq b0, 46
+    ok2 = eq b1, 0
+    dot = and ok, ok2
+    ok = eq b0, 46
+    ok2 = eq b1, 46
+    ok3 = eq b2, 0
+    dd = and ok, ok2
+    dd = and dd, ok3
+    ok = eq b0, 97
+    ok2 = eq b1, 97
+    ok3 = eq b2, 97
+    ok4 = eq b3, 46
+    a1 = and ok, ok2
+    a1 = and a1, ok3
+    a1 = and a1, ok4
+    ok = eq b4, 116
+    ok2 = eq b5, 120
+    ok3 = eq b6, 116
+    ok4 = eq b7, 0
+    a2 = and ok, ok2
+    a2 = and a2, ok3
+    a2 = and a2, ok4
+    aaa = and a1, a2
+    ok = eq b0, 98
+    ok2 = eq b1, 98
+    ok3 = eq b2, 98
+    ok4 = eq b3, 0
+    bbb = and ok, ok2
+    bbb = and bbb, ok3
+    bbb = and bbb, ok4
+    m = add dot, dd
+    m = add m, aaa
+    m = add m, bbb
+    !b0
+    !b1
+    !b2
+    !b3
+    !b4
+    !b5
+    !b6
+    !b7
+    !ok
+    !ok2
+    !ok3
+    !ok4
+    !dot
+    !dd
+    !a1
+    !a2
+    !aaa
+    !bbb
+    return m
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    c0 = call @remove(&PA)
+    c0 = call @remove(&PB)
+    c0 = call @rmdir(&PD)
+    r1 = call @mkdir(&PD, 511)
+    ok = eq r1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    fp = call @fopen(&PA, &MW)
+    ok = eq fp, 0
+    fails = add fails, ok
+    fc = call @fclose(fp)
+    fp = call @fopen(&PB, &MW)
+    ok = eq fp, 0
+    fails = add fails, ok
+    fc = call @fclose(fp)
+    dirp = call @sa_test_opendir(&PD)
+    ok = eq dirp, 0
+    fails = add fails, ok
+    cnt = 0
+    matched = 0
+L_LOOP:
+    store ep+0, 42 as i32
+    de = call @readdir(dirp)
+    e = load ep+0 as i32
+    ok = eq e, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    done = eq de, 0
+    br done -> L_DONE, L_BODY
+L_BODY:
+    !done
+    cnt = add cnt, 1
+    m = call @entry_match(&de)
+    matched = add matched, m
+    t = load de+18 as u8
+    ok = eq t, 0
+    ok2 = eq t, 4
+    ok3 = eq t, 8
+    ts = add ok, ok2
+    ts = add ts, ok3
+    ok = eq ts, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    !m
+    !t
+    !ok2
+    !ok3
+    !ts
+    !de
+    jmp L_LOOP
+L_DONE:
+    !done
+    !de
+    ok = eq cnt, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq matched, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    de = call @readdir(dirp)
+    e1 = load ep+0 as i32
+    ok = eq de, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e1, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    rc = call @closedir(dirp)
+    e2 = load ep+0 as i32
+    ok = eq rc, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e2, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    cl1 = call @remove(&PA)
+    cl2 = call @remove(&PB)
+    cl3 = call @rmdir(&PD)
+    x = call @printf(&F, fails, cnt, matched, cl1, cl2, cl3, e1, e2)
+    !x
+    !cl3
+    !cl2
+    !cl1
+    !e2
+    !rc
+    !e1
+    !e
+    !de
+    !matched
+    !cnt
+    !dirp
+    !fc
+    !fp
+    !bad
+    !ok
+    !r1
+    !c0
+    !fails
+    !ep
+    return 0
+|} in
+  run_case
+    ~rt:"#include <dirent.h>\n\
+         void *sa_test_opendir(const char *p) \
+         { return opendir(p); }\n"
+    "readdir" (prelude ^ readdir_src) 0
+    "fails=0 cnt=4 matched=4 clean=0,0,0 e=42,42\n";
+  check "interp readdir loud"
+    (try
+       ignore
+         (run_str
+            "@extern readdir(dirp: ptr) -> ptr\n\
+             @main() -> i32:\nL_E:\n\
+             \    de = call @readdir(0)\n\
+             \    !de\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
+  check "interp readdir loud nonnull"
+    (try
+       ignore
+         (run_str
+            "@extern readdir(dirp: ptr) -> ptr\n\
+             @main() -> i32:\nL_E:\n    buf = stack_alloc 16\n\
+             \    de = call @readdir(buf)\n\
+             \    !de\n    !buf\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for

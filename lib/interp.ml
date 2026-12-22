@@ -27331,6 +27331,58 @@ and call_builtin it name args =
                (Int64.to_int off) len;
              errno_set it e;
              VInt (Int64.of_int rc))
+  | "readdir" ->
+      (* readdir (inventory168): rank 61 in the muse
+         74375 order (ococ call frequency 0, after
+         poll; opendir rank 59 stays held for the
+         user's own release and is skipped, so this
+         segment lands ahead of its DIR source);
+         emit_c resolved the name against true libc
+         (libc_externs, the fs helper chunk calls it)
+         but the interpreter rejected it as an unknown
+         extern, and no preamble declaration reached a
+         readdir-only program (implicit, measured);
+         emit_c now self-declares it beside closedir.
+         Semantics measured on the host glibc 2.39
+         (errno preset 42, -fno-builtin, DIR from libc
+         opendir in the probe only): entries arrive in
+         filesystem order ("." and ".." first in the
+         probe, then the created names), each a struct
+         dirent (280 bytes: d_ino i64 at 0, d_off i64
+         at 8, d_reclen u16 at 16, d_type u8 at 18,
+         d_name at 19; DT_DIR 4, DT_REG 8, DT_LNK 10),
+         errno untouched on every entry; end of
+         directory returns NULL with errno untouched,
+         and a repeated call at EOF does the same, so
+         EOF and error are told apart only by errno
+         (preset before the call); closing the
+         underlying fd first makes readdir fail NULL
+         with EBADF (9), and readdir after closedir
+         measured the same NULL/EBADF.  Unlike
+         closedir, NULL has no errno shape: glibc
+         segfaults (SIGSEGV in a fork child), as does
+         a wild pointer; a zeroed buffer returns NULL
+         with ENOTDIR (20).  No DIR source exists in
+         the interpreter yet -- opendir is still an
+         unknown extern and the core sa_fs dir scans
+         return entry tables, never a DIR -- so no
+         pointer a legal program can pass today is a
+         live DIR, and every value (NULL included)
+         follows the loud Runtime_error trap, the safe
+         side of glibc's segfault; returning NULL here
+         would be a silent EOF.  The opendir segment
+         must introduce the DIR registry and replace
+         this branch with true enumeration (entry
+         order, dirent image, EOF NULL with errno
+         untouched, EBADF after the fd closes),
+         registered here as the interface boundary.
+         Windows has no readdir in this shape,
+         registered. *)
+      ignore (need 0);
+      raise
+        (Runtime_error
+           "readdir: no DIR source in the interpreter \
+            yet (opendir unimplemented)")
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,

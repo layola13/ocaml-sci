@@ -3034,7 +3034,8 @@ let emit_c (m : module_) : string =
          || s.fname = "inet_ntop"
          || s.fname = "nanosleep"
          || s.fname = "ntohs"
-         || s.fname = "poll")
+         || s.fname = "poll"
+         || s.fname = "readdir")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3325,6 +3326,27 @@ let emit_c (m : module_) : string =
       emit "# endif";
       emit "#endif";
       emit "extern int closedir(DIR *);"
+    end;
+    if List.exists (fun s -> s.fname = "readdir") externs
+    then begin
+      (* readdir (inventory168): POSIX name with no
+         ISO C declaration; without this a
+         readdir-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         prototype needs DIR and struct dirent, so it
+         carries a guarded <dirent.h> include (the
+         closedir shape); the fs helper chunk's
+         header beside it is compatible (same header,
+         include-guarded), and a closedir declaration
+         beside it shares that header.  Windows has
+         no readdir in this shape, registered. *)
+      emit "#if defined(__has_include)";
+      emit "# if __has_include(<dirent.h>)";
+      emit "#  include <dirent.h>";
+      emit "# endif";
+      emit "#endif";
+      emit "extern struct dirent *readdir(DIR *);"
     end;
     if List.exists (fun s -> s.fname = "fchown") externs then
       (* fchown (inventory152): POSIX name with no ISO C
