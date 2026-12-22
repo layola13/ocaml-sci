@@ -135613,8 +135613,10 @@ L_E:
     !ep
     return 0
 |} in
-  run_case "loud_fragment_forks" loud_forks_src 0
-    "%\nrem=-1 ssc=0 pr=2 foq=1 d=-1 t=-1 acc=-1 e=21\n";
+  (* residual18 L4+L1: C end loud-rejects remove(0)
+     first (was rc 0 with rem/ssc/pr/foq/d/t/acc
+     readings; L4 fopen mode "q" arm pinned in r18 l4) *)
+  run_case "loud_fragment_forks" loud_forks_src 1 "";
   check "interp loud fragment arms"
     (let loud_msg src =
        try
@@ -135870,7 +135872,42 @@ L_E:
     !fd
     return 0
 |} in
-  run_case "r18 l4 lseek data c" r18_l4_lseek_src 1 ""
+  run_case "r18 l4 lseek data c" r18_l4_lseek_src 1 "";
+  (* residual18 L1 null path/string: C end loud-rejects
+     like the interpreter; real paths pass *)
+  let r18_l1_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern access(path: ptr, mode: i32) -> i32
+@extern rename(old: ptr, new: ptr) -> i32
+@const P = utf8:"/tmp"
+@const F = utf8:"acc=%d ren=%d\n"
+@main() -> i32:
+L_E:
+    a = call @access(&P, 0)
+    r = call @rename(&P, 0)
+    q = call @printf(&F, a, r)
+    !q
+    !r
+    !a
+    return 0
+|} in
+  run_case "r18 l1 null string c" r18_l1_src 1 "";
+  let r18_l1_ok_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern access(path: ptr, mode: i32) -> i32
+@extern inet_addr(cp: ptr) -> i32
+@const P = utf8:"/tmp"
+@const IP = utf8:"127.0.0.1"
+@const F = utf8:"acc=%d ip=%d\n"
+@main() -> i32:
+L_E:
+    a = call @access(&P, 0)
+    ip = call @inet_addr(&IP)
+    q = call @printf(&F, a, ip)
+    !q
+    !ip
+    !a
+    return 0
+|} in
+  run_case "r18 l1 ok c" r18_l1_ok_src 0 "acc=0 ip=16777343\n"
 
 
 let () =

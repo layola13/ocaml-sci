@@ -2735,7 +2735,13 @@ let libc_externs =
 let r18_guard_externs =
   [ "send"; "sendto"; "write";
     (* L4 unsupported mode/domain/type/whence *)
-    "fopen"; "fdopen"; "freopen"; "socket"; "lseek" ]
+    "fopen"; "fdopen"; "freopen"; "socket"; "lseek";
+    (* L1 null path/string (file_cstr arms) *)
+    "access"; "chmod"; "chown"; "chroot"; "execvpe";
+    "gethostbyname"; "if_nametoindex"; "inet_addr"; "link";
+    "mkdir"; "mkfifo"; "open"; "remove"; "rename"; "rmdir";
+    "symlink"; "unlink"; "chdir"; "readlink"; "utimes";
+    "mkstemp"; "fputs"; "stat"; "lstat"; "truncate" ]
 
 (* Abort C hybrid (muse 63932): ruled strong-symbol /
    not-mirrored family prefixes.  A weak stub under one of
@@ -6331,6 +6337,49 @@ static SA_UNUSED void sa_cx_guard_lseek(int fd, int whence) {
   (void)fd;
   (void)whence;
 #endif
+}
+/* L1 null path/string: sa_cx_guard_null_string above
+   is the shared predicate (null or forged-small).
+   execvpe also walks argv/envp: a null array reads
+   empty (glibc shape, interpreter-identical), a wild
+   array or element is loud.  truncate only judges
+   the path at non-negative length. */
+static SA_UNUSED void sa_cx_guard_execvpe(const void *file,
+                                          const void *argv,
+                                          const void *envp) {
+  const void *arrs[2];
+  const char *what[2];
+  int k;
+  sa_cx_guard_null_string("execvpe", file);
+  arrs[0] = argv;
+  arrs[1] = envp;
+  what[0] = "argv";
+  what[1] = "envp";
+  for (k = 0; k < 2; k++) {
+    char *const *a = (char *const *)arrs[k];
+    long i;
+    if (!a) continue;
+    if (sa_cx_guard_wild(a)) {
+      char msg[96];
+      snprintf(msg, sizeof msg, "execvpe: %s not a pointer",
+               what[k]);
+      sa_cx_guard_loud(msg);
+    }
+    for (i = 0; i < 65536; i++) {
+      if (!a[i]) break;
+      sa_cx_guard_null_string("execvpe", a[i]);
+    }
+    if (i >= 65536) {
+      char msg[96];
+      snprintf(msg, sizeof msg, "execvpe: %s too long",
+               what[k]);
+      sa_cx_guard_loud(msg);
+    }
+  }
+}
+static SA_UNUSED void sa_cx_guard_truncate(const void *path,
+                                           int64_t length) {
+  if (length >= 0) sa_cx_guard_null_string("truncate", path);
 }
 |};
   emit "static SA_UNUSED int sa_argc_g; static SA_UNUSED char **sa_argv_g;";
@@ -48861,6 +48910,35 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                          "sa_cx_guard_lseek((int)(%s), \
                           (int)(%s)); "
                          (r18_a 0) (r18_a 2)
+                   | "link" | "rename" | "symlink" ->
+                       Printf.sprintf
+                         "sa_cx_guard_null_string(\"%s\", \
+                          (void *)(uintptr_t)(%s)); \
+                          sa_cx_guard_null_string(\"%s\", \
+                          (void *)(uintptr_t)(%s)); "
+                         cs.fname (r18_a 0) cs.fname (r18_a 1)
+                   | "execvpe" ->
+                       Printf.sprintf
+                         "sa_cx_guard_execvpe((void \
+                          *)(uintptr_t)(%s), (void \
+                          *)(uintptr_t)(%s), (void \
+                          *)(uintptr_t)(%s)); "
+                         (r18_a 0) (r18_a 1) (r18_a 2)
+                   | "truncate" ->
+                       Printf.sprintf
+                         "sa_cx_guard_truncate((void \
+                          *)(uintptr_t)(%s), (int64_t)(%s)); "
+                         (r18_a 0) (r18_a 1)
+                   | "access" | "chmod" | "chown" | "chroot"
+                   | "gethostbyname" | "if_nametoindex"
+                   | "inet_addr" | "mkdir" | "mkfifo" | "open"
+                   | "remove" | "rmdir" | "unlink" | "chdir"
+                   | "readlink" | "utimes" | "mkstemp"
+                   | "fputs" | "stat" | "lstat" ->
+                       Printf.sprintf
+                         "sa_cx_guard_null_string(\"%s\", \
+                          (void *)(uintptr_t)(%s)); "
+                         cs.fname (r18_a 0)
                    | _ -> ""
                  in
                  let r18_post = "" in
