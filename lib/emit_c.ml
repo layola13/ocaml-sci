@@ -2734,6 +2734,8 @@ let libc_externs =
    order: cap, L4, L1, L6, L2, L3, L5. *)
 let r18_guard_externs =
   [ "send"; "sendto"; "write";
+    (* Residual20 inbound cap: read (recv/fread below) *)
+    "read";
     (* L4 unsupported mode/domain/type/whence *)
     "fopen"; "fdopen"; "freopen"; "socket"; "lseek";
     (* L1 null path/string (file_cstr arms) *)
@@ -6264,6 +6266,100 @@ static SA_UNUSED void sa_cx_guard_cap(const char *name,
              "%s: length past buffer bound", name);
     sa_cx_guard_loud(msg);
   }
+}
+/* Residual20 inbound cap (muse 82519): read/recv
+   destination length past the registered remainder.
+   The interpreter caps the transfer at the remainder
+   (legal short read); true libc writes through the
+   allocation (silent memory corruption), so the C
+   side loud-rejects like the outbound cap above.
+   Shapes the interpreter answers with an errno
+   return pass through: read count 0 (fd probe, buf
+   unvalidated) and negative count (-1/EFAULT),
+   recv NULL buffer (kernel EFAULT/EAGAIN), and an
+   over-bound call on a fd that would not transfer
+   (bad/write-only/directory read fd, non-socket
+   recv fd) keeps its kernel error.  read null/wild/
+   at-end at count > 0 and recv wild/past-end at any
+   len mirror the interpreter Runtime_error shapes.
+   fread is the same inbound shape with the
+   interpreter already loud ("buffer too small"):
+   size*count past the remainder loud-rejects before
+   libc can write through; size/count <= 0 returns
+   0 in the interpreter and passes. */
+static SA_UNUSED void sa_cx_guard_cap_in(const char *name,
+                                         const void *buf,
+                                         uint64_t len, int fd,
+                                         int is_recv) {
+  int64_t rem;
+  char msg[96];
+  if (!is_recv && (int64_t)len <= 0) return;
+  if (!buf) {
+    if (is_recv) return;
+    snprintf(msg, sizeof msg, "%s: expected buffer pointer",
+             name);
+    sa_cx_guard_loud(msg);
+  }
+  rem = sa_reg_lookup((void *)buf);
+  if (rem < 0) {
+    if (sa_derived_find((void *)buf)) {
+      snprintf(msg, sizeof msg,
+               "%s: buffer pointer out of bounds", name);
+      sa_cx_guard_loud(msg);
+    }
+    if (sa_cx_guard_wild(buf)) {
+      snprintf(msg, sizeof msg,
+               "%s: expected buffer pointer", name);
+      sa_cx_guard_loud(msg);
+    }
+    return;
+  }
+  if (!is_recv && rem == 0) {
+    snprintf(msg, sizeof msg,
+             "%s: buffer pointer out of bounds", name);
+    sa_cx_guard_loud(msg);
+  }
+  if ((int64_t)len >= 0 && len <= (uint64_t)rem) return;
+#if !defined(_WIN32)
+  if (is_recv) {
+    int ty = 0;
+    unsigned int tl = (unsigned int)sizeof ty;
+    if (getsockopt(fd, 1 /* SOL_SOCKET */, 3 /* SO_TYPE */,
+                   &ty, &tl) != 0)
+      return;
+  } else {
+    int fl = fcntl(fd, 3 /* F_GETFL */);
+    char st[144];
+    extern int fstat(int, struct stat *);
+    if (fl < 0 || (fl & 3) == 1) return;
+    if (fstat(fd, (struct stat *)st) == 0 &&
+        (*(unsigned *)(st + 24) & 0170000u) == 0040000u)
+      return;
+  }
+#endif
+  snprintf(msg, sizeof msg, "%s: length past buffer bound",
+           name);
+  sa_cx_guard_loud(msg);
+}
+static SA_UNUSED void sa_cx_guard_fread(const void *buf,
+                                        uint64_t size,
+                                        uint64_t count) {
+  int64_t rem;
+  if ((int64_t)size <= 0 || (int64_t)count <= 0) return;
+  if (size > (uint64_t)1073741824 ||
+      count > (uint64_t)1073741824 / size)
+    sa_cx_guard_loud("fread: buffer too small");
+  if (!buf) sa_cx_guard_loud("fread: null buffer");
+  rem = sa_reg_lookup((void *)buf);
+  if (rem < 0) {
+    if (sa_derived_find((void *)buf))
+      sa_cx_guard_loud("fread: buffer pointer out of bounds");
+    if (sa_cx_guard_wild(buf))
+      sa_cx_guard_loud("fread: expected buffer pointer");
+    return;
+  }
+  if (size * count > (uint64_t)rem)
+    sa_cx_guard_loud("fread: buffer too small");
 }
 /* L4 unsupported: stdio mode letters, socket
    domain/type, lseek SEEK_DATA/SEEK_HOLE.  Predicates
@@ -49884,13 +49980,18 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                           expects a pointer or NULL\", (void \
                           *)(uintptr_t)(%s), 1); "
                          (r18_a 1)
+                   | "read" ->
+                       Printf.sprintf
+                         "sa_cx_guard_cap_in(\"read\", (void \
+                          *)(uintptr_t)(%s), (uint64_t)(%s), \
+                          (int)(%s), 0); "
+                         (r18_a 1) (r18_a 2) (r18_a 0)
                    | "recv" ->
                        Printf.sprintf
-                         "if ((%s) && sa_cx_guard_wild((void \
-                          *)(uintptr_t)(%s))) \
-                          sa_cx_guard_loud(\"recv: expected \
-                          buffer pointer\"); "
-                         (r18_a 1) (r18_a 1)
+                         "sa_cx_guard_cap_in(\"recv\", (void \
+                          *)(uintptr_t)(%s), (uint64_t)(%s), \
+                          (int)(%s), 1); "
+                         (r18_a 1) (r18_a 2) (r18_a 0)
                    | "realpath" ->
                        Printf.sprintf
                          "if ((%s)) { \
@@ -49978,11 +50079,19 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                           sa_cx_guard_stream(\"fflush\", \
                           (void *)(uintptr_t)(%s)); "
                          (r18_a 0) (r18_a 0)
-                   | "fread" | "fwrite" ->
+                   | "fread" ->
                        Printf.sprintf
-                         "sa_cx_guard_stream(\"%s\", (void \
+                         "sa_cx_guard_stream(\"fread\", (void \
+                          *)(uintptr_t)(%s)); \
+                          sa_cx_guard_fread((void \
+                          *)(uintptr_t)(%s), (uint64_t)(%s), \
+                          (uint64_t)(%s)); "
+                         (r18_a 3) (r18_a 0) (r18_a 1) (r18_a 2)
+                   | "fwrite" ->
+                       Printf.sprintf
+                         "sa_cx_guard_stream(\"fwrite\", (void \
                           *)(uintptr_t)(%s)); "
-                         cs.fname (r18_a 3)
+                         (r18_a 3)
                    | "fgets" ->
                        Printf.sprintf
                          "sa_cx_guard_stream(\"fgets\", (void \

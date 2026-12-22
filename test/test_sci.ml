@@ -135961,6 +135961,120 @@ L_E:
     return 0|} in
   expect_run "r19 cap inbound interp" r19_cap_inbound_src 0
     "rd=8 rc=8\n";
+  (* residual20 inbound cap (muse 82519): read/recv
+     destination over-bound loud-rejects on the C end
+     (exit 1, no write-through, no silent truncation);
+     the interpreter caps at the remainder (pinned
+     above).  Exact-fit transfers, a bad-fd over-bound
+     read (kernel EBADF) and a negative-count read
+     (-1/EFAULT) pass through identical on both ends;
+     a negative-len recv caps in the interpreter and
+     loud-rejects in C; fread size*count past the
+     remainder is loud on both ends. *)
+  run_case "r20 cap inbound c" r19_cap_inbound_src 1 "";
+  let r20_cap_fit_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern __errno_location() -> ptr
+@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+@extern send(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
+@extern recv(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
+@extern pipe(fds: ptr) -> i32
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern read(fd: i32, buf: ptr, count: u64) -> i64
+@const F = utf8:"rd=%ld rc=%ld bad=%ld e=%d neg=%ld e=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fds = alloc 8
+    src = alloc 128
+    dst = alloc 8
+    pp = call @pipe(fds)
+    !pp
+    wfd = load fds+4 as i32
+    rfd = load fds+0 as i32
+    w = call @write(wfd, src, 100)
+    !w
+    rd = call @read(rfd, dst, 8)
+    sv = alloc 8
+    sp = call @socketpair(1, 1, 0, sv)
+    !sp
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    w2 = call @send(a, src, 100, 0)
+    !w2
+    rc = call @recv(b, dst, 8, 0)
+    store ep+0, 42 as i32
+    bad = call @read(-1, dst, 100)
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    neg = call @read(rfd, dst, -1)
+    e2 = load ep+0 as i32
+    q = call @printf(&F, rd, rc, bad, e1, neg, e2)
+    !q
+    !e2
+    !neg
+    !e1
+    !bad
+    !rc
+    !b
+    !a
+    !sv
+    !rd
+    !rfd
+    !wfd
+    !dst
+    !src
+    !fds
+    !ep
+    return 0|} in
+  run_case "r20 cap inbound fit c" r20_cap_fit_src 0
+    "rd=8 rc=8 bad=-1 e=9 neg=-1 e=14\n";
+  expect_run "r20 cap inbound fit interp" r20_cap_fit_src 0
+    "rd=8 rc=8 bad=-1 e=9 neg=-1 e=14\n";
+  let r20_cap_recvneg_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+@extern send(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
+@extern recv(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
+@const F = utf8:"rc=%ld\n"
+@main() -> i32:
+L_E:
+    sv = alloc 8
+    src = alloc 128
+    dst = alloc 8
+    sp = call @socketpair(1, 1, 0, sv)
+    !sp
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    w = call @send(a, src, 100, 0)
+    !w
+    rc = call @recv(b, dst, -1, 0)
+    q = call @printf(&F, rc)
+    !q
+    !rc
+    !b
+    !a
+    !sv
+    !dst
+    !src
+    return 0|} in
+  run_case "r20 cap recv neg c" r20_cap_recvneg_src 1 "";
+  expect_run "r20 cap recv neg interp" r20_cap_recvneg_src 0
+    "rc=8\n";
+  let r20_cap_fread_src = {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fread(buf: ptr, size: u64, count: u64, stream: ptr) -> u64
+@const P = utf8:"/etc/hostname"
+@const M = utf8:"r"
+@main() -> i32:
+L_E:
+    f = call @fopen(&P, &M)
+    dst = alloc 8
+    fr = call @fread(dst, 1, 100, f)
+    !fr
+    !dst
+    !f
+    return 0|} in
+  run_case "r20 cap fread over c" r20_cap_fread_src 1 "";
+  expect_run "r20 cap fread over interp" r20_cap_fread_src 1
+    "";
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
