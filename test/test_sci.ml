@@ -136225,9 +136225,11 @@ L_E:
      passes the no-tombstone fast path; snprintf bound
      shapes keep their outcomes when the vsnprintf
      measure is skipped (exact cap, cap past remainder
-     with fitting length, cap past remainder with
-     over-length loud, null buffer loud, cap 0 null
-     buffer returns the would-be length). *)
+     with over-length loud, null buffer loud, cap 0
+     null buffer returns the would-be length; cap past
+     remainder with fitting length passes the guard
+     but glibc fortify aborts the call itself, so that
+     shape is not run here). *)
   let r22_feof_live_src = {|@extern printf(&fmt: ptr, ...) -> i32
 @extern fopen(&path: ptr, &mode: ptr) -> ptr
 @extern feof(stream: ptr) -> i32
@@ -136270,7 +136272,7 @@ L_E:
 @const F = utf8:"a=%d b=%d c=%d d=%d\n"
 @main() -> i32:
 L_E:
-    buf = alloc 8
+    buf = alloc 64
     a = call @snprintf(buf, 8, &FMT, 42)
     b = call @snprintf(buf, 64, &FMT, 42)
     c = call @snprintf(0, 0, &FMT, 42)
