@@ -135809,7 +135809,68 @@ L_E:
     !fds
     return 0
 |} in
-  run_case "r18 cap write over c" r18_cap_write_src 1 ""
+  run_case "r18 cap write over c" r18_cap_write_src 1 "";
+  (* residual18 L4 unsupported: mode/domain/type/whence
+     loud-reject on the C end; supported shapes and
+     errno-return shapes pass through *)
+  let r18_l4_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern socket(domain: i32, type: i32, protocol: i32) -> i32
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern lseek(fd: i32, offset: i64, whence: i32) -> i64
+@extern close(fd: i32) -> i32
+@const PATH = utf8:"/tmp/ocaml_sci_r18_l4.txt"
+@const MW = utf8:"w"
+@const F = utf8:"sockp=%d fo=%d ls=%ld bad=%d dom=%d\n"
+@main() -> i32:
+L_E:
+    s = call @socket(2, 1, 0)
+    sp = sgt s, -1
+    f = call @fopen(&PATH, &MW)
+    fp = ne f, 0
+    rc = call @fclose(f)
+    !rc
+    fd = call @open(&PATH, 2)
+    ls = call @lseek(fd, 0, 0)
+    c = call @close(fd)
+    !c
+    bad = call @socket(99, 1, 0)
+    dom = call @socket(16, 1, 0)
+    q = call @printf(&F, sp, fp, ls, bad, dom)
+    !q
+    !dom
+    !bad
+    !ls
+    !fd
+    !fp
+    !f
+    !sp
+    !s
+    return 0
+|} in
+  run_case "r18 l4 unsupported c" r18_l4_src 1 "";
+  let r18_l4_mode_src = {|@extern fdopen(fd: i32, &mode: ptr) -> ptr
+@const MQ = utf8:"q"
+@main() -> i32:
+L_E:
+    f = call @fdopen(1, &MQ)
+    !f
+    return 0
+|} in
+  run_case "r18 l4 fdopen mode c" r18_l4_mode_src 1 "";
+  let r18_l4_lseek_src = {|@extern open(path: ptr, flags: i32, ...) -> i32
+@extern lseek(fd: i32, offset: i64, whence: i32) -> i64
+@const PATH = utf8:"/tmp/ocaml_sci_r18_l4.txt"
+@main() -> i32:
+L_E:
+    fd = call @open(&PATH, 2)
+    r = call @lseek(fd, 0, 3)
+    !r
+    !fd
+    return 0
+|} in
+  run_case "r18 l4 lseek data c" r18_l4_lseek_src 1 ""
 
 
 let () =

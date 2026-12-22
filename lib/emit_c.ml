@@ -2733,7 +2733,9 @@ let libc_externs =
    over-read.  Names join cluster by cluster in muse's
    order: cap, L4, L1, L6, L2, L3, L5. *)
 let r18_guard_externs =
-  [ "send"; "sendto"; "write" ]
+  [ "send"; "sendto"; "write";
+    (* L4 unsupported mode/domain/type/whence *)
+    "fopen"; "fdopen"; "freopen"; "socket"; "lseek" ]
 
 (* Abort C hybrid (muse 63932): ruled strong-symbol /
    not-mirrored family prefixes.  A weak stub under one of
@@ -6238,6 +6240,97 @@ static SA_UNUSED void sa_cx_guard_cap(const char *name,
              "%s: length past buffer bound", name);
     sa_cx_guard_loud(msg);
   }
+}
+/* L4 unsupported: stdio mode letters, socket
+   domain/type, lseek SEEK_DATA/SEEK_HOLE.  Predicates
+   and validation order mirror lib/interp.ml
+   file_mode / socket / lseek arms; shapes the
+   interpreter answers with an errno return pass
+   through to libc untouched. */
+static SA_UNUSED void sa_cx_guard_null_string(const char *name,
+                                              const void *p) {
+  if (!p || sa_cx_guard_wild(p)) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "%s: null string", name);
+    sa_cx_guard_loud(msg);
+  }
+}
+static SA_UNUSED void sa_cx_guard_mode(const char *name,
+                                       const void *mode) {
+  const char *m = (const char *)mode;
+  size_t i;
+  sa_cx_guard_null_string(name, mode);
+  if (!m[0]) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "%s: empty mode", name);
+    sa_cx_guard_loud(msg);
+  }
+  if (m[0] != 'r' && m[0] != 'w' && m[0] != 'a')
+    goto unsupported;
+  for (i = 1; m[i]; i++)
+    if (m[i] != '+' && m[i] != 'b' && m[i] != 'e' &&
+        m[i] != 'x')
+      goto unsupported;
+  return;
+unsupported: {
+    char msg[192];
+    /* OCaml %S quoting, common shapes */
+    char q[96];
+    size_t o = 0;
+    q[o++] = '"';
+    for (i = 0; m[i] && o + 6 < sizeof q; i++) {
+      unsigned char c = (unsigned char)m[i];
+      if (c == '"' || c == '\\') {
+        q[o++] = '\\';
+        q[o++] = (char)c;
+      } else if (c >= 32 && c < 127) {
+        q[o++] = (char)c;
+      } else {
+        o += (size_t)snprintf(q + o, sizeof q - o,
+                              "\\%03u", c);
+      }
+    }
+    q[o++] = '"';
+    q[o] = 0;
+    snprintf(msg, sizeof msg, "%s: unsupported mode %s",
+             name, q);
+    sa_cx_guard_loud(msg);
+  }
+}
+static SA_UNUSED void sa_cx_guard_socket(int domain, int typ) {
+  int base = typ & 0xf;
+  char msg[96];
+  if ((typ & ~(0xf | 524288 | 2048)) != 0 || base > 10)
+    return;
+  if (domain <= 0 || domain >= 46) return;
+  if (domain != 1 && domain != 2 && domain != 10) {
+    snprintf(msg, sizeof msg,
+             "socket: unsupported domain %d", domain);
+    sa_cx_guard_loud(msg);
+  }
+  if (base == 10)
+    sa_cx_guard_loud("socket: unsupported type SOCK_PACKET");
+}
+static SA_UNUSED void sa_cx_guard_lseek(int fd, int whence) {
+#if !defined(_WIN32)
+  char st[144];
+  unsigned mode;
+  int fl;
+  extern int fstat(int, void *);
+  if (whence != 3 && whence != 4) return;
+  if (fstat(fd, st) != 0) return;
+  fl = fcntl(fd, 3 /* F_GETFL */);
+  if (fl >= 0 && (fl & 2097152 /* O_PATH */)) return;
+  mode = *(unsigned *)(st + 24) & 0170000u;
+  if (mode == 0010000u || mode == 0140000u ||
+      mode == 0040000u)
+    return;
+  sa_cx_guard_loud(
+      "lseek: SEEK_DATA/SEEK_HOLE unsupported");
+#else
+  (void)fd;
+  (void)whence;
+#endif
 }
 |};
   emit "static SA_UNUSED int sa_argc_g; static SA_UNUSED char **sa_argv_g;";
@@ -48737,6 +48830,37 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                           *)(uintptr_t)(%s), (uint64_t)(%s), \
                           (int)(%s), 1); "
                          (r18_a 1) (r18_a 2) (r18_a 0)
+                   | "fopen" ->
+                       Printf.sprintf
+                         "sa_cx_guard_null_string(\"fopen\", \
+                          (void *)(uintptr_t)(%s)); \
+                          sa_cx_guard_mode(\"fopen\", (void \
+                          *)(uintptr_t)(%s)); "
+                         (r18_a 0) (r18_a 1)
+                   | "fdopen" ->
+                       Printf.sprintf
+                         "sa_cx_guard_mode(\"fdopen\", (void \
+                          *)(uintptr_t)(%s)); "
+                         (r18_a 1)
+                   | "freopen" ->
+                       Printf.sprintf
+                         "if (!(%s) || sa_cx_guard_wild((void \
+                          *)(uintptr_t)(%s))) \
+                          sa_cx_guard_loud(\"freopen: null \
+                          path\"); \
+                          sa_cx_guard_mode(\"freopen\", (void \
+                          *)(uintptr_t)(%s)); "
+                         (r18_a 0) (r18_a 0) (r18_a 1)
+                   | "socket" ->
+                       Printf.sprintf
+                         "sa_cx_guard_socket((int)(%s), \
+                          (int)(%s)); "
+                         (r18_a 0) (r18_a 1)
+                   | "lseek" ->
+                       Printf.sprintf
+                         "sa_cx_guard_lseek((int)(%s), \
+                          (int)(%s)); "
+                         (r18_a 0) (r18_a 2)
                    | _ -> ""
                  in
                  let r18_post = "" in
