@@ -133467,6 +133467,7 @@ L_N:
     (backing_asm_checked_code = 0)
     (Printf.sprintf "code=%d" backing_asm_checked_code);
 
+
   (* residual14 global null / vars_json / os table
      (2026-12-22): residual table #14, ruled keep-A,
      zero implementation -- (1) global null: C keeps
@@ -133587,14 +133588,8 @@ L_E:
     return 0
 |})
     0 "negset=0 negget=0 negv=11 emptyset=0 emptyget=0 emptyv=7 bnullset=0 bnullget=0 bnullolen=0 bset2=0 nullbuf=0 nullbuf_olen=3\n";
-  check "interp global null loud"
-    (let loud src =
-       try
-         ignore (run_str src);
-         false
-       with Interp.Runtime_error msg -> msg = "expected pointer"
-     in
-     loud (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+  check "interp global null loud add"
+    (try ignore (run_str (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
 @extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
 @extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
 @extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
@@ -133616,8 +133611,10 @@ L_E:
     !slot
     !zp
     return 0
-|})
-     &&      loud (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+|})); false
+     with Interp.Runtime_error msg -> msg = "expected pointer");
+  check "interp global null loud set"
+    (try ignore (run_str (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
 @extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
 @extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
 @extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
@@ -133639,8 +133636,10 @@ L_E:
     !slot
     !zp
     return 0
-|})
-     &&      loud (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+|})); false
+     with Interp.Runtime_error msg -> msg = "expected pointer");
+  check "interp global null loud once"
+    (try ignore (run_str (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
 @extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
 @extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
 @extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
@@ -133662,8 +133661,10 @@ L_E:
     !slot
     !zp
     return 0
-|})
-     &&      loud (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+|})); false
+     with Interp.Runtime_error msg -> msg = "expected pointer");
+  check "interp global null loud get"
+    (try ignore (run_str (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
 @extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
 @extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
 @extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
@@ -133685,8 +133686,10 @@ L_E:
     !slot
     !zp
     return 0
-|})
-     &&      loud (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+|})); false
+     with Interp.Runtime_error msg -> msg = "expected pointer");
+  check "interp global null loud bset"
+    (try ignore (run_str (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
 @extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
 @extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
 @extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
@@ -133708,8 +133711,10 @@ L_E:
     !slot
     !zp
     return 0
-|})
-     &&      loud (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+|})); false
+     with Interp.Runtime_error msg -> msg = "expected pointer");
+  check "interp global null loud bget"
+    (try ignore (run_str (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
 @extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
 @extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
 @extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
@@ -133731,8 +133736,10 @@ L_E:
     !slot
     !zp
     return 0
-|})
-     &&      loud (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+|})); false
+     with Interp.Runtime_error msg -> msg = "expected pointer");
+  check "interp global null loud nullval"
+    (try ignore (run_str (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
 @extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
 @extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
 @extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
@@ -133754,8 +133761,10 @@ L_E:
     !slot
     !zp
     return 0
-|})
-     &&      loud (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+|})); false
+     with Interp.Runtime_error msg -> msg = "expected pointer");
+  check "interp global null loud huge"
+    (try ignore (run_str (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
 @extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
 @extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
 @extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
@@ -133779,9 +133788,10 @@ L_E:
     !slot
     !zp
     return 0
-|})
-     && (try
-        ignore (run_str (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+|})); false
+     with Interp.Runtime_error msg -> msg = "expected pointer");
+  check "interp global null loud nullout"
+    (try ignore (run_str (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
 @extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
 @extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
 @extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
@@ -133805,11 +133815,10 @@ L_E:
     !slot
     !zp
     return 0
-|}));
-        false
-      with Interp.Runtime_error msg -> msg = "store to non-pointer")
-     && (try
-           ignore (run_str (prelude ^ {|@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+|})); false
+     with Interp.Runtime_error msg -> msg = "store to non-pointer");
+  check "interp global huge ptr panic"
+    (try ignore (run_str (prelude ^ {|@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
 @extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
 @extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
 @extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
@@ -133831,9 +133840,8 @@ L_E:
     !slot
     !zp
     return 0
-|}));
-           false
-         with Interp.Panic_exn (101, _) -> true));
+|})); false
+     with Interp.Panic_exn (101, _) -> true);
   let gasm_src name = prelude ^ name in
   let (gasm_crash_codes, _) =
     List.fold_left
@@ -134229,7 +134237,8 @@ L_N:
     (gasm_empty_codes = [ 1; 0; 0 ])
     (Printf.sprintf "codes=%s"
        (String.concat "," (List.map string_of_int gasm_empty_codes)));
-  run_case "vars_json_extra_order" (prelude ^ {|@const K0 = utf8:"SA_R14_ZZA"
+  run_case "vars_json_extra_order" (prelude ^ {|@const ERR_MSG = utf8:"err\\n"
+@const K0 = utf8:"SA_R14_ZZA"
 @const V0 = utf8:"1"
 @const N0 = utf8:"{\"key\":\"SA_R14_ZZA\",\"value\":\"1\"}"
 @const K1 = utf8:"SA_R14_ZZB"
@@ -134351,7 +134360,8 @@ L_N:
     return 1
 |}) 0 "ok\n";
   expect_run "interp vars_json extra set"
-    (prelude ^ {|@const K0 = utf8:"SA_R14_ZZA"
+    (prelude ^ {|@const ERR_MSG = utf8:"err\\n"
+@const K0 = utf8:"SA_R14_ZZA"
 @const V0 = utf8:"1"
 @const N0 = utf8:"{\"key\":\"SA_R14_ZZA\",\"value\":\"1\"}"
 @const K1 = utf8:"SA_R14_ZZB"
@@ -134613,7 +134623,8 @@ L_N:
   in
   report "asm vars_json extra order" (vars_asm_code = 0)
     (Printf.sprintf "code=%d" vars_asm_code);
-  run_case "os_cross_family" (prelude ^ {|@extern os_user_info() -> u64
+  run_case "os_cross_family" (prelude ^ {|@const ERR_MSG = utf8:"err\\n"
+@extern os_user_info() -> u64
 @extern ui_username(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
 @extern hash_new() -> u64
 @extern hash_update(h: u64, d: ptr, len: u64) -> u64
@@ -134722,7 +134733,8 @@ L_N:
     return 1
 |}) 0 "ok\n";
   expect_run "interp os cross family"
-    (prelude ^ {|@extern os_user_info() -> u64
+    (prelude ^ {|@const ERR_MSG = utf8:"err\\n"
+@extern os_user_info() -> u64
 @extern ui_username(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
 @extern hash_new() -> u64
 @extern hash_update(h: u64, d: ptr, len: u64) -> u64
