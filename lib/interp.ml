@@ -2249,6 +2249,18 @@ type sqlite_db = {
      it fail 1 (database is locked, as SQLite) *)
   mutable sq_attached : (string * sqlite_db) list;
   mutable sq_txn_dirty : bool;
+  (* unit 173: PRAGMA synchronous level (default
+     2 FULL, per schema, never persisted, set
+     inside a transaction errors 1 as SQLite) and
+     PRAGMA data_version (starts 1, increments
+     when a data_version query observes the
+     backing file's content token differ from the
+     last token this handle loaded / saved /
+     observed; own saves update the observed
+     token without incrementing) *)
+  mutable sq_sync : int;
+  mutable sq_dv : int;
+  mutable sq_dv_token : int64 option;
 }
 
 
@@ -8346,6 +8358,83 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             | `Str t -> str_prefix t
           in
           Sq_pragma (kind, Some x, None)
+      | 21, Some _ ->
+          (* unit 173: data_version takes a value
+             form in SQLite and ignores it, answering
+             the counter row as the query form *)
+          Sq_pragma (21, None, None)
+      | 18, Some v ->
+          (* unit 173 synchronous normalization,
+             python3 sqlite3 3.45.1 measured: a
+             number below 0 is 1, else the value
+             modulo 8 with 7 answering 0 (4/5/6 are
+             kept); OFF/NO/FALSE 0, FULL 2, EXTRA
+             3, every other word 1; a string takes
+             the word map first, then a 0x hex or
+             decimal digit prefix (no prefix is 1,
+             a bare 0x is 0) *)
+          let norm x =
+            if x < 0 then 1
+            else
+              let m = x mod 8 in
+              if m = 7 then 0 else m
+          in
+          let word w =
+            match w with
+            | "OFF" | "NO" | "FALSE" -> 0
+            | "FULL" -> 2
+            | "EXTRA" -> 3
+            | _ -> 1
+          in
+          let x =
+            match v with
+            | `Num x -> norm x
+            | `Word w -> word w
+            | `Str t ->
+                let u = sq_upper t in
+                (match u with
+                 | "OFF" | "NO" | "FALSE" | "FULL"
+                 | "EXTRA" -> word u
+                 | _ ->
+                     let m = String.length t in
+                     if m >= 2 && t.[0] = '0'
+                        && (t.[1] = 'x' || t.[1] = 'X')
+                     then begin
+                       let acc = ref 0 in
+                       let i = ref 2 in
+                       let hex c =
+                         if c >= '0' && c <= '9'
+                         then Char.code c - 48
+                         else if c >= 'a' && c <= 'f'
+                         then Char.code c - 87
+                         else if c >= 'A' && c <= 'F'
+                         then Char.code c - 55
+                         else -1
+                       in
+                       while !i < m && hex t.[!i] >= 0 do
+                         if !acc <= 100000000
+                         then
+                           acc :=
+                             !acc * 16 + hex t.[!i];
+                         incr i
+                       done;
+                       norm !acc
+                     end else begin
+                       let acc = ref 0 in
+                       let i = ref 0 in
+                       while !i < m && t.[!i] >= '0'
+                             && t.[!i] <= '9' do
+                         if !acc <= 100000000
+                         then
+                           acc :=
+                             !acc * 10
+                             + (Char.code t.[!i] - 48);
+                         incr i
+                       done;
+                       if !i = 0 then 1 else norm !acc
+                     end)
+          in
+          Sq_pragma (18, Some x, None)
       | 27, Some v ->
           (* unit 111 query_only boolean, as SQLite:
              a positive number, ON/TRUE/YES, or a
@@ -9622,7 +9711,20 @@ let sq_persist_perm resolved =
    (SQLite writes in place and preserves all of
    those; documented deviation, the price of the
    crash-atomic rename). *)
-let sq_persist_write resolved content =
+let sq_persist_fsync_dir resolved =
+  let dir =
+    match String.rindex_opt resolved '/' with
+    | None -> "."
+    | Some 0 -> "/"
+    | Some i -> String.sub resolved 0 i
+  in
+  try
+    let fd = Unix.openfile dir [ Unix.O_RDONLY ] 0 in
+    (try Unix.fsync fd with _ -> ());
+    Unix.close fd
+  with _ -> ()
+
+let sq_persist_write sync resolved content =
   let perm = sq_persist_perm resolved in
   let tmp =
     resolved ^ ".tmp" ^ string_of_int (Unix.getpid ())
@@ -9647,12 +9749,20 @@ let sq_persist_write resolved content =
        in
        write_all 0;
        Unix.fchmod fd perm;
-       Unix.fsync fd;
+       (* unit 173 synchronous grading: 0 OFF skips
+          the fsync, 1 NORMAL fsyncs the tmp file,
+          2 FULL and above also fsync the parent
+          directory after the rename, 3 EXTRA also
+          before it (best-effort: a directory fsync
+          failure does not fail the save) *)
+       if sync >= 1 then Unix.fsync fd;
        Unix.close fd
      with e ->
        (try Unix.close fd with _ -> ());
        raise e);
-    Unix.rename tmp resolved
+    if sync = 3 then sq_persist_fsync_dir resolved;
+    Unix.rename tmp resolved;
+    if sync >= 2 then sq_persist_fsync_dir resolved
   with e ->
     (try Unix.unlink tmp with _ -> ());
     (match e with
@@ -9799,10 +9909,12 @@ let sq_persist_save db =
              | Ok content -> content
              | Error code -> raise (Sq_error code)
            in
-           sq_persist_write resolved content;
+           sq_persist_write db.sq_sync resolved content;
            db.sq_token <-
              Some (sq_persist_token content);
            db.sq_state_token <-
+             Some (sq_persist_token content);
+           db.sq_dv_token <-
              Some (sq_persist_token content)
          with e ->
            sq_persist_unlock lock;
@@ -18020,7 +18132,7 @@ let sq_vacuum_into db raw =
     with e -> db.sq_schema <- saved; raise e
   in
   db.sq_schema <- saved;
-  sq_persist_write resolved content
+  sq_persist_write db.sq_sync resolved content
 
 let sq_vacuum_execute db binds schema into =
   match schema with
@@ -18154,7 +18266,8 @@ let sq_attach_execute db binds file name =
       sq_schema; sq_token; sq_readonly;
       sq_query_only = db.sq_query_only;
       sq_state_token = None;
-      sq_attached = []; sq_txn_dirty = false }
+      sq_attached = []; sq_txn_dirty = false;
+      sq_sync = 2; sq_dv = 1; sq_dv_token = sq_token }
   in
   attached.sq_state_token <-
     (match sq_path with
@@ -20110,6 +20223,26 @@ let rec sq_execute_raw db binds = function
          sq_execute_top saves it outside a
          transaction. *)
       (match kind, value with
+       | 18, Some x ->
+           (* unit 173: the safety level may not be
+              changed inside a transaction (SQLite) *)
+           if db.sq_txn <> None then raise (Sq_error 1);
+           db.sq_sync <- x
+       | 21, _ ->
+           (* unit 173 data_version observation *)
+           (match db.sq_path with
+            | None -> ()
+            | Some path ->
+                let disk =
+                  try
+                    sq_persist_disk_token
+                      (sq_persist_resolve path)
+                  with Sq_error _ -> None
+                in
+                if disk <> db.sq_dv_token then begin
+                  db.sq_dv <- db.sq_dv + 1;
+                  db.sq_dv_token <- disk
+                end)
        | 0, Some ms -> db.sq_busy <- ms
        | 10, Some x -> db.sq_user <- x
        | 11, Some x -> db.sq_app <- x
@@ -20117,7 +20250,7 @@ let rec sq_execute_raw db binds = function
        | 27, Some x -> db.sq_query_only <- x <> 0
        | _ -> ());
       (match kind, value with
-       | (1 | 10 | 11 | 12 | 27), Some _ -> None
+       | (1 | 10 | 11 | 12 | 18 | 27), Some _ -> None
        | 27, None ->
            Some ([ "query_only" ],
                  [ [ Sq_int
@@ -20161,13 +20294,15 @@ let rec sq_execute_raw db binds = function
        | 17, None ->
            Some ([ "auto_vacuum" ], [ [ Sq_int 0L ] ])
        | 18, None ->
-           Some ([ "synchronous" ], [ [ Sq_int 2L ] ])
+           Some ([ "synchronous" ],
+                 [ [ Sq_int (Int64.of_int db.sq_sync) ] ])
        | 19, None ->
            Some ([ "cache_size" ], [ [ Sq_int (-2000L) ] ])
        | 20, None ->
            Some ([ "temp_store" ], [ [ Sq_int 0L ] ])
        | 21, None ->
-           Some ([ "data_version" ], [ [ Sq_int 1L ] ])
+           Some ([ "data_version" ],
+                 [ [ Sq_int (Int64.of_int db.sq_dv) ] ])
        | 22, None ->
            Some ([ "max_page_count" ],
                  [ [ Sq_int 4294967294L ] ])
@@ -45632,7 +45767,9 @@ and call_builtin it name args =
                 sq_token; sq_readonly;
                 sq_query_only = false;
                 sq_state_token = None;
-                sq_attached = []; sq_txn_dirty = false }
+                sq_attached = []; sq_txn_dirty = false;
+                sq_sync = 2; sq_dv = 1;
+                sq_dv_token = sq_token }
             in
             db.sq_state_token <-
               (match sq_path with

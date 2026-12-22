@@ -8086,6 +8086,132 @@ affected=0）、空密码、超界毒连接。
 后按方案一期起 PG16+MySQL8.0 真差分，或 sci
 引擎持久化/剩余 sqlite 面。
 
+## db 单元 173：sci 引擎持久化收口
+（synchronous / data_version / ATTACH 建文件）
+
+盘点：参照 ref-sci 的 db 面是 Node 插件
+extern 后的真 SQLite（sa_std/db/storage/
+plugin_sqlite.sa 只有 open/close/exec/
+query_json/prepare/bind/step/reset/
+clear/finalize 门面，落盘即 SQLite 文件
+格式）；本引擎自有 SCDB 格式与之不互读
+（明记沿旧）。历单元「sci 引擎持久化
+（open 仍不落盘）未做」为单元 5 时期
+旧口径残留：单元 97 起文件库 open 即
+load、不存在建空文件、autocommit/
+COMMIT/close save，98 跨后端统一格式，
+99 旁车锁+token 陈旧 BUSY，100
+busy_timeout，111 URI 只读+无变更不
+重写，112 VACUUM INTO，113 ATTACH，
+128 符号链接写穿+权限位，132/133 生成
++collate 跨后端互读均已落地。本单元收
+单元 110 明记的三处持久化偏离与单元
+113 一处与实码不符的记载（interp+ASM
+同语义，口径先经 python3 sqlite3
+3.45.1 实测）：
+
+(1) PRAGMA synchronous 可调（原写形回
+1、恒 2）：默认 2（FULL），按 schema
+独立（aux.synchronous 与 main 互不
+影响、attach 不继承 main、detach 重开
+归 2，不落盘），写形 = 值/(值) 无回行、
+查询回一行。归一同实测：数 <0 为 1，
+否则模 8 且 7 回 0（4/5/6 保留、99 回
+3、2.9 截断 2）；词 OFF/NO/FALSE 为
+0、FULL 为 2、EXTRA 为 3、其余词
+（含 ON/YES/TRUE/NORMAL/BOGUS）为
+1；串先词映射、再 0x 十六进制或十进
+制数字前缀（'2x' 为 2、'0x2' 为 2、
+'0x' 为 0、' 2'/'+2'/''/'bogus' 为
+1）。事务内（含 savepoint 起）写形回
+1 且值不变（同 SQLite safety level 不
+可事务内改；prepare 成功、step 回 1），
+查询照常；只读/query_only 句柄可改
+（同实测）。fsync 分级真执行：save 与
+VACUUM INTO（按源 schema 级别）0
+OFF 跳过 tmp fsync、1 NORMAL fsync
+tmp 后 rename（旧行为）、2 FULL 及
+以上 rename 后再 fsync 父目录、3
+EXTRA rename 前后各 fsync 父目录
+（目录 fsync 尽力而为、失败不回错，
+明记）；原子 rename 与 token/lock
+口径不变。
+
+(2) PRAGMA data_version 真递增（原恒
+1）：每 schema 计数起 1，data_version
+语句执行时（exec/query_json/prepare+
+step 均然，prepare 不观察）比对磁盘
+内容 token 与本句柄上次 load/save/
+观察的 token，不同则 +1 并更新观察
+token；本句柄自己的 save 更新观察
+token 不递增，他句柄/他进程写、文件
+被换/被删在下一次 data_version 时
+递增一次（两次写之间无观察只 +1，
+同实测的批观察口径），逐字节相同
+内容不递增。内存库恒 1，aux 独立
+计数。带值形 data_version=5/(5)/
+('x') 同实测解析后忽略、照回计数行
+（原回 1）。偏离明记：观察点只有
+data_version 语句本身——SQLite 在
+普通 SELECT 时也观察并递增（两次他写
+之间夹一次 SELECT 时 SQLite +2、本
+引擎下一次 data_version 只 +1）；
+user_version 同值写形 SQLite 递增他
+连接 data_version、本引擎无变更不
+重写（单元 111）故不递增；双句柄
+SELECT 仍读各自快照不重载（单元 99
+偏离不变，data_version 只报变化、
+不刷新数据）。
+
+(3) ATTACH 不存在文件立即建 0 字节
+文件：双侧实码自单元 113 起即经同一
+load 路径建文件（同 SQLite 实测），
+单元 113「attach 不立即建文件、首次
+save 才落盘」记载与实码不符，本单元
+以语料钉死现行行为并在此更正口径：
+attach 后文件存在且 0 字节、detach
+后保留、事务内 attach 后回滚文件仍
+在（attach 本身不随回滚撤销，沿单元
+113），mode=ro/rw 不存在仍回 14 不
+建、immutable 口径沿单元 111/128。
+
+既有期望翻转（同长改写）：schema110
+语料三处——synchronous=1、
+data_version=1、synchronous=NORMAL
+由回 1 改回 0（现为合法形，理由如
+上）。新增 persist173 双侧同语料 363
+项检查（归一矩阵全形、四级 save 读
+回、事务/savepoint 写形回 1、query_
+only 与只读句柄可改、双句柄
+data_version 递增/批观察/exec 观察/
+带值形、attach 立即建文件与 aux
+synchronous/data_version 独立、
+VACUUM INTO/plain VACUUM 分级、
+prepare/step、内存库、重开归默认）
+与跨后端相位 write/read/read2 分别
+14/24/9 项（interp↔ASM 双向写读、
+main+aux 文件库、magics SCDB110U、
+载荷 94256 不变，synchronous 不落盘
+重开归 2 双侧一致）。
+
+剩余偏离/未验证：WAL 与 journal_mode
+非 DELETE 值回 1、与真 SQLite 文件
+格式不互读、cache=shared 不共享内存
+库、nolock 仍走旁车锁、integrity_
+check/quick_check 不真查恒 ok 且带参
+形回 1、cache_size/temp_store/
+auto_vacuum/max_page_count/encoding/
+page_size 写形回 1、data_version 观察
+点与同值 user_version 两处如上、同步
+级别 4/5/6 的 fsync 按 FULL 处理
+（SQLite 未定义语义）、数值字面量
+量级超约 1e9 时模 8 归一受解析饱和
+界影响；pg/mysql 真服务器差分未做。
+全量 test_sci 读数见提交说明。下一步：
+pg/mysql 真服务器差分，或 integrity_
+check 真校验/带参形与 journal_mode
+其余值收口。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
