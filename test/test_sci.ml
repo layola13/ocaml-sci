@@ -135069,7 +135069,152 @@ L_E:
      && contains c "len > 0 with a null pointer is the failure"
      && contains c "safer"
      && contains v "insertion order kept for vars_json"
-     && contains v "the interpreter folds a Hashtbl, order unspecified")
+     && contains v "the interpreter folds a Hashtbl, order unspecified");
+  (* residual15 loud fragment mismatch (2026-12-22):
+     residual table #15, registered non-defect -- the
+     interpreter is stricter than libc, safer-side fork.
+     Corpus resweep form on this baseline (474 embedded
+     programs): mismatch 101 = 94 interpreter-loud
+     Runtime_error exit 1 (C end continues rc 0 in 53,
+     dies SIGSEGV in 35, SIGABRT in 6) + abort/getenv
+     both-ends-loud panic encoding + pty flaky + 4
+     value forks (send/sendto/write length cap, open
+     accmode errno).  The resweep98 42 loud fragments
+     are all still mismatch with identical shapes; the
+     growth is the inventory63-175 loud pins entering
+     the corpus, not new silent wrong values.  Pins
+     below close the cross-end gap: the C-side shapes
+     of representative loud arms, the cap forks on
+     both ends of one program, and the asm loud trap.
+     Interpreter loud arms themselves stay pinned by
+     the per-family interp * loud checks. *)
+  let loud_forks_src = prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+@extern remove(path: ptr) -> i32
+@extern sscanf(&str: ptr, &fmt: ptr, ...) -> i32
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fileno(stream: ptr) -> i32
+@extern ftell(stream: ptr) -> i64
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern __errno_location() -> ptr
+@const IN = utf8:"42"
+@const FS = utf8:"%"
+@const FQ = utf8:"%q\n"
+@const PATH = utf8:"/tmp/ocaml_sci_loud_fragment_probe.txt"
+@const MQ = utf8:"q"
+@const MW = utf8:"w"
+@const PD = utf8:"/tmp"
+@const F = utf8:"rem=%d ssc=%d pr=%d foq=%d d=%d t=%ld acc=%d e=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    r1 = call @remove(0)
+    buf = alloc 16
+    r2 = call @sscanf(&IN, &FS, buf)
+    r3 = call @printf(&FQ, 1)
+    fq = call @fopen(&PATH, &MQ)
+    fq0 = eq fq, 0
+    f = call @fopen(&PATH, &MW)
+    rc = call @fclose(f)
+    !rc
+    d = call @fileno(f)
+    t = call @ftell(f)
+    store ep+0, 42 as i32
+    acc = call @open(&PD, 3)
+    e = load ep+0 as i32
+    q = call @printf(&F, r1, r2, r3, fq0, d, t, acc, e)
+    !q
+    !e
+    !acc
+    !t
+    !d
+    !f
+    !fq0
+    !fq
+    !r3
+    !r2
+    !buf
+    !r1
+    !ep
+    return 0
+|} in
+  run_case "loud_fragment_forks" loud_forks_src 0
+    "%\nrem=-1 ssc=0 pr=2 foq=1 d=-1 t=-1 acc=-1 e=21\n";
+  check "interp loud fragment arms"
+    (let loud_msg src =
+       try
+         ignore (run_str src);
+         ""
+       with Interp.Runtime_error msg -> msg
+     in
+     loud_msg
+       "@extern remove(path: ptr) -> i32\n\
+        @main() -> i32:\nL_E:\n    r = call @remove(0)\n    !r\n    return 0\n"
+     = "remove: null string"
+     && loud_msg
+          "@extern sscanf(&str: ptr, &fmt: ptr, ...) -> i32\n\
+           @const IN = utf8:\"42\"\n@const FS = utf8:\"%\"\n\
+           @main() -> i32:\nL_E:\n    buf = alloc 16\n\
+           \    r = call @sscanf(&IN, &FS, buf)\n    !r\n    !buf\n    return 0\n"
+        = "sscanf: trailing % in format"
+     && loud_msg
+          "@extern printf(&fmt: ptr, ...) -> i32\n\
+           @const FQ = utf8:\"%q\\n\"\n\
+           @main() -> i32:\nL_E:\n    r = call @printf(&FQ, 1)\n    !r\n    return 0\n"
+        = "printf: unsupported conversion '%q'"
+     && loud_msg
+          "@extern fopen(&path: ptr, &mode: ptr) -> ptr\n\
+           @const PATH = utf8:\"/tmp/ocaml_sci_loud_fragment_probe.txt\"\n\
+           @const MQ = utf8:\"q\"\n\
+           @main() -> i32:\nL_E:\n    f = call @fopen(&PATH, &MQ)\n    !f\n    return 0\n"
+        = "fopen: unsupported mode \"q\"");
+  let loud_cap_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+@extern send(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
+@extern pipe(fds: ptr) -> i32
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@const F = utf8:"sendgt=%ld sendn=%ld wr=%ld\n"
+@main() -> i32:
+L_E:
+    sv = alloc 8
+    buf = alloc 8
+    store buf+0, 65 as u8
+    r = call @socketpair(1, 1, 0, sv)
+    !r
+    a = load sv+0 as i32
+    n1 = call @send(a, buf, 100, 0)
+    gt = sgt n1, 8
+    fds = alloc 8
+    rp = call @pipe(fds)
+    !rp
+    wfd = load fds+4 as i32
+    sbuf = stack_alloc 64
+    store sbuf+60, 97 as u8
+    inner = ptr_add sbuf, 60
+    wr = call @write(wfd, inner, 10)
+    q = call @printf(&F, gt, n1, wr)
+    !q
+    !wr
+    !inner
+    !sbuf
+    !wfd
+    !fds
+    !gt
+    !n1
+    !a
+    !buf
+    !sv
+    return 0
+|} in
+  run_case "loud_cap_forks" loud_cap_src 0
+    "sendgt=1 sendn=100 wr=10\n";
+  expect_run "interp loud cap forks" loud_cap_src 0
+    "sendgt=0 sendn=8 wr=4\n";
+  let (loud_asm_code, _) =
+    run_asm_loud "loud_fragment_forks" loud_forks_src
+  in
+  report "asm loud fragment trap" (loud_asm_code = 99)
+    (Printf.sprintf "code=%d" loud_asm_code)
 
 
 let () =
