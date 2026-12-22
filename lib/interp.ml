@@ -8952,6 +8952,155 @@ let x25519 scalar u_bytes =
   let zinv = bn_modexp !z2 p_minus_2 x25519_p in
   rev (bn_to_bytes (bn_mulmod !x2 zinv x25519_p) 32)
 
+(* ECDSA P-384 verification for sa_ecdsa_p384_verify*, generic bn
+   Jacobian arithmetic mirroring .Lq_verify_core semantics:
+   None = invalid public key, Some valid = outcome. *)
+let p384_of_hex h =
+  let n = String.length h / 2 in
+  let b = Bytes.create n in
+  let nib c =
+    if c >= '0' && c <= '9' then Char.code c - 48
+    else if c >= 'a' && c <= 'f' then Char.code c - 87
+    else Char.code c - 55
+  in
+  for i = 0 to n - 1 do
+    Bytes.set b i (Char.chr (nib h.[2 * i] * 16 + nib h.[2 * i + 1]))
+  done;
+  bn_resize (bn_of_bytes (Bytes.to_string b)) 13
+
+let p384_p = p384_of_hex
+  "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff"
+let p384_b = p384_of_hex
+  "b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef"
+let p384_gx = p384_of_hex
+  "aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7"
+let p384_gy = p384_of_hex
+  "3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f"
+let p384_n = p384_of_hex
+  "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973"
+let p384_zero = bn_of_int 0 13
+let p384_one = bn_of_int 1 13
+
+let p384_ecdsa_verify pk_xy digest sig_rs =
+  let fmul a b = bn_mulmod a b p384_p in
+  let fadd a b = bn_addmod a b p384_p in
+  let fsub a b = bn_submod a b p384_p in
+  let qx = bn_resize (bn_of_bytes (String.sub pk_xy 0 48)) 13 in
+  let qy = bn_resize (bn_of_bytes (String.sub pk_xy 48 48)) 13 in
+  let rhs =
+    fadd (fsub (fmul (fmul qx qx) qx) (fadd (fadd qx qx) qx)) p384_b
+  in
+  if bn_cmp qx p384_p >= 0 || bn_cmp qy p384_p >= 0
+     || bn_cmp (fmul qy qy) rhs <> 0
+  then None
+  else begin
+    let r = bn_resize (bn_of_bytes (String.sub sig_rs 0 48)) 13 in
+    let s_ = bn_resize (bn_of_bytes (String.sub sig_rs 48 48)) 13 in
+    if bn_is_zero r || bn_cmp r p384_n >= 0 || bn_is_zero s_
+       || bn_cmp s_ p384_n >= 0
+    then Some false
+    else begin
+      let e0 = bn_resize (bn_of_bytes digest) 13 in
+      let e =
+        if bn_cmp e0 p384_n >= 0 then bn_submod e0 p384_n p384_n else e0
+      in
+      let n_minus_2 =
+        "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xc7\x63\x4d\x81\xf4\x37\x2d\xdf\x58\x1a\x0d\xb2\x48\xb0\xa7\x7a\xec\xec\x19\x6a\xcc\xc5\x29\x71"
+      in
+      let w = bn_modexp s_ n_minus_2 p384_n in
+      let u1 = bn_mulmod e w p384_n in
+      let u2 = bn_mulmod r w p384_n in
+      let double (x, y, z) =
+        if bn_is_zero z || bn_is_zero y then (p384_one, p384_one, p384_zero)
+        else begin
+          let delta = fmul z z in
+          let gamma = fmul y y in
+          let beta = fmul x gamma in
+          let alpha =
+            let t = fmul (fsub x delta) (fadd x delta) in
+            fadd (fadd t t) t
+          in
+          let beta4 = fadd (fadd beta beta) (fadd beta beta) in
+          let beta8 = fadd beta4 beta4 in
+          let x' = fsub (fmul alpha alpha) beta8 in
+          let z' =
+            let t = fadd y z in
+            fsub (fsub (fmul t t) gamma) delta
+          in
+          let gamma2 = fmul gamma gamma in
+          let gamma8 =
+            let g2 = fadd gamma2 gamma2 in
+            let g4 = fadd g2 g2 in
+            fadd g4 g4
+          in
+          let y' = fsub (fmul alpha (fsub beta4 x')) gamma8 in
+          (x', y', z')
+        end
+      in
+      let add_pt (x1, y1, z1) (x2, y2, z2) =
+        if bn_is_zero z1 then (x2, y2, z2)
+        else if bn_is_zero z2 then (x1, y1, z1)
+        else begin
+          let z1z1 = fmul z1 z1 in
+          let z2z2 = fmul z2 z2 in
+          let u1_ = fmul x1 z2z2 in
+          let u2_ = fmul x2 z1z1 in
+          let s1 = fmul (fmul y1 z2) z2z2 in
+          let s2 = fmul (fmul y2 z1) z1z1 in
+          let h = fsub u2_ u1_ in
+          if bn_is_zero h then
+            if bn_cmp s1 s2 = 0 then double (x1, y1, z1)
+            else (p384_one, p384_one, p384_zero)
+          else begin
+            let r0 = fsub s2 s1 in
+            let rr = fadd r0 r0 in
+            let h2 = fadd h h in
+            let i_ = fmul h2 h2 in
+            let j = fmul h i_ in
+            let v = fmul u1_ i_ in
+            let x3 = fsub (fsub (fmul rr rr) j) (fadd v v) in
+            let s1j = fmul s1 j in
+            let y3 =
+              fsub (fmul rr (fsub v x3)) (fadd s1j s1j)
+            in
+            let zsum = fadd z1 z2 in
+            let z3 =
+              fmul (fsub (fsub (fmul zsum zsum) z1z1) z2z2) h
+            in
+            (x3, y3, z3)
+          end
+        end
+      in
+      let mul_pt scalar pt =
+        let result = ref (p384_one, p384_one, p384_zero) in
+        for i = 383 downto 0 do
+          result := double !result;
+          if (scalar.(i / 30) lsr (i mod 30)) land 1 = 1
+          then result := add_pt !result pt
+        done;
+        !result
+      in
+      let pt =
+        add_pt
+          (mul_pt u1 (p384_gx, p384_gy, p384_one))
+          (mul_pt u2 (qx, qy, p384_one))
+      in
+      match pt with
+      | (_, _, z) when bn_is_zero z -> Some false
+      | (x, _, z) ->
+          let p_minus_2 =
+            "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff\xff\xfd"
+          in
+          let zinv = bn_modexp z p_minus_2 p384_p in
+          let x_aff = fmul x (fmul zinv zinv) in
+          let v =
+            if bn_cmp x_aff p384_n >= 0
+            then bn_submod x_aff p384_n p384_n else x_aff
+          in
+          Some (bn_cmp v r = 0)
+    end
+  end
+
 let tls_hmac hash block key msg =
   let key = if String.length key > block then hash key else key in
   let k = Bytes.make block '\000' in
@@ -28396,6 +28545,41 @@ and call_builtin it name args =
                   VInt 0L)
            with _ -> VInt 1L)
       end
+  | "sa_ecdsa_p384_verify" | "sa_ecdsa_p384_verify_prehashed" ->
+      let prehashed = name = "sa_ecdsa_p384_verify_prehashed" in
+      let out_idx = if prehashed then 3 else 4 in
+      if to_int64 (need out_idx) = 0L then VInt 1L
+      else begin
+        mem_store it (need out_idx) U32 (VInt 0L);
+        let mlen = if prehashed then 48 else Int64.to_int (to_int64 (need 2)) in
+        let sig_idx = if prehashed then 2 else 3 in
+        if to_int64 (need 0) = 0L || to_int64 (need sig_idx) = 0L
+           || mlen < 0 || (mlen > 0 && to_int64 (need 1) = 0L)
+        then VInt 1L
+        else
+          (try
+             let pk = bytes_of_ptr it (need 0) 96 in
+             let msg = bytes_of_ptr it (need 1) mlen in
+             let sig_rs = bytes_of_ptr it (need sig_idx) 96 in
+             let digest = if prehashed then msg else sha384_digest msg in
+             (match p384_ecdsa_verify pk digest sig_rs with
+              | None -> VInt 1L
+              | Some valid ->
+                  if valid then mem_store it (need out_idx) U32 (VInt 1L);
+                  VInt 0L)
+           with _ -> VInt 1L)
+      end
+  | "sa_x25519" ->
+      if to_int64 (need 0) = 0L || to_int64 (need 1) = 0L
+         || to_int64 (need 2) = 0L
+      then VInt 1L
+      else
+        (try
+           let scalar = bytes_of_ptr it (need 0) 32 in
+           let u = bytes_of_ptr it (need 1) 32 in
+           write_bytes it (need 2) (x25519 scalar u);
+           VInt 0L
+         with _ -> VInt 1L)
   | "sa_ecdsa_p256_sign" ->
       let mlen = Int64.to_int (to_int64 (need 2)) in
       if to_int64 (need 0) = 0L || to_int64 (need 3) = 0L || mlen < 0
