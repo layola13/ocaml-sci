@@ -46553,6 +46553,98 @@ L_PARENT:
         L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !ok\n    return 1\n")
     0 "ok\n";
+  (* residual7 stub-209 pins (2026-12-22): the 209 ruled
+     not-mirrored names (tls/ssh/quic/http3/dtls/http2/ws/db/
+     ts/keyring) stay weak stubs; the runtime strong symbol is
+     the ruled route.  hybrid_strong_override above covers a
+     fatal unknown name; this pins a ruled-family name: the
+     strong definition wins over the sentinel stub (return 1
+     and out 41, sum 42, not -1 with the slot untouched). *)
+  run_case
+    ~rt:"#include <stdint.h>\nint32_t sa_std_http2_supported(int32_t *out) { *out = 41; return 1; }\n"
+    "core_stub_ruled_strong_override"
+    (prelude
+     ^ {|@extern sa_std_http2_supported(&out: ptr) -> i32
+@main() -> i32:
+L_E:
+    slot = alloc 8
+    store slot+0, 77 as u64
+    r = call @sa_std_http2_supported(&slot)
+    v = load slot+0 as u64
+    s = add r, v
+    ok = eq s, 42
+    !r
+    !v
+    !s
+    !slot
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|})
+    0 "ok\n";
+  (* ruled-family sentinel shapes beyond the signed i32 form
+     pinned by hybrid_ruled_sentinel: void continues, unsigned
+     and ptr return 0, f64 returns 0.0 (each call still prints
+     the stderr diagnostic; run_case discards stderr, the
+     diagnostic text itself is pinned by the emit-text check
+     "emit_c hybrid stub exit").  Probe spellings inside ruled
+     prefixes, same prefix-drift class as
+     hybrid_ruled_prefix_unknown. *)
+  run_case "core_stub_ruled_sentinel_shapes"
+    (prelude
+     ^ {|@extern sa_std_ws_probe_void(x: i64) -> void
+@extern sa_pg_probe_u64(x: i64) -> u64
+@extern sa_std_quic_probe_ptr(x: i64) -> ptr
+@extern sa_std_dtls_probe_f64(x: i64) -> f64
+@main() -> i32:
+L_E:
+    call @sa_std_ws_probe_void(7)
+    a = call @sa_pg_probe_u64(7)
+    b = call @sa_std_quic_probe_ptr(7)
+    c = call @sa_std_dtls_probe_f64(7)
+    k1 = eq a, 0
+    k2 = eq b, 0
+    k3 = fcmp_eq c, 0.0
+    s = add k1, k2
+    s = add s, k3
+    !a
+    !b
+    !c
+    !k1
+    !k2
+    !k3
+    ok = eq s, 3
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|})
+    0 "ok\n";
+  (* ruled-family fallible stub: sentinel is fallible status 1,
+     so ? propagates and the second print never runs (exit 1,
+     stdout exactly the first ok). *)
+  run_case "core_stub_ruled_fallible"
+    (prelude
+     ^ {|@extern sa_std_ssh_probe_fallible(x: i64) -> i64!
+@main() -> i32!:
+L_E:
+    call @sa_print_bytes(&OK_MSG, 3)
+    r = call @sa_std_ssh_probe_fallible(7)
+    v = ? r
+    call @sa_print_bytes(&OK_MSG, 3)
+    return v
+|})
+    1 "ok\n";
   (* B-class pure-heavy inventory pins (2026-12-17): interpreter
      values hand-verified via sa run (ecdsa zero pk/sig -> r=1
      out_valid=0; bcrypt $2b$04$+53 a -> r=0 match=0; rsa jwk
@@ -128678,6 +128770,31 @@ L_N:
          "sa_thr_mutex_unlock"; "sa_thr_cond_wait";
          "sa_thr_cond_broadcast"; "sa_fd_write"; "sa_last_errno";
          "sa_signal_pending" ]);
+  (* residual7 stub-209 asm face: an extern emit_asm does not
+     implement gets a loud stub that exits 99 (link a real
+     runtime to replace), never a silent garbage return.
+     Ruled-family names emit_asm does implement (http2/ts/
+     keyring supported probes) run their true form instead;
+     that face is registered in the segment RESULT. *)
+  let (stub_code, _stub_out, stub_asm, _) =
+    run_asm_src "core_stub_exit99"
+      {|@extern sa_std_missing_thing(x: i64) -> i32
+@main() -> i32:
+L_E:
+    r = call @sa_std_missing_thing(7)
+    !r
+    return r
+|}
+  in
+  report "asm core_stub_exit99"
+    (stub_code = 99
+     && (let needle = "stub for extern sa_std_missing_thing: exits 99" in
+         let n = String.length needle and h = String.length stub_asm in
+         let rec find i =
+           i + n <= h && (String.sub stub_asm i n = needle || find (i + 1))
+         in
+         find 0))
+    (Printf.sprintf "code=%d" stub_code);
   (* signal drain: ready byte after handler install, then an
      external SIGUSR1 must surface as bit 10 exactly once.
      Runs on both native faces; interp models no async
