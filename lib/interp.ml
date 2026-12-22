@@ -351,6 +351,24 @@ external send_c :
   int -> string -> int64 -> int -> int -> int -> int64 * int
   = "sa_send_bytecode" "sa_send"
 
+(* sendto for the libc-direct mirror (inventory171): the
+   send shape plus a destination sockaddr image.
+   Arguments are the i32 fd, the source bytes already
+   capped at the source block remainder (empty for a
+   NULL buffer, passed through as NULL with the uncapped
+   length), the length, the i32 flags, a NULL-buffer
+   flag, the destination image (addrlen bytes when
+   destmode 0, empty otherwise), the i32 addrlen, the
+   destmode (0 image, 1 NULL destination, 2 dummy
+   non-NULL pointer for addrlen 0/negative/above 128,
+   where the kernel judges the length without reading
+   the destination) and the errno preset.  Returns
+   (n, errno_after). *)
+external sendto_c :
+  int -> string -> int64 -> int -> int -> string -> int ->
+  int -> int -> int64 * int
+  = "sa_sendto_bytecode" "sa_sendto"
+
 (* fcntl for the libc-direct mirror (inventory142): Unix has
    no fcntl binding, so the variadic call runs through
    pty_stubs.c with the caller's errno preset installed and
@@ -25645,6 +25663,156 @@ and call_builtin it name args =
          | _ ->
              raise
                (Runtime_error "send: expected buffer pointer"))
+  | "sendto" ->
+      (* sendto (inventory171): rank 64 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 0, after send; opendir rank 59 and
+         recvfrom rank 62 held for the user's own
+         release and skipped); emit_c is true libc
+         sendto but the interpreter rejected it as an
+         unknown extern, and no preamble header
+         declared it for a sendto-only program (the net
+         helper chunk's <sys/socket.h> only arrives
+         with an sa_net_* name; implicit, measured);
+         emit_c now self-declares it beside send.  This
+         is the libc direct name, not the core
+         sa_std_net_* send surface; the muse 63269
+         cap-sentinel ruling on the core recv/read
+         sites is untouched.  Semantics measured on
+         the host glibc 2.39 (errno preset 42,
+         -fno-builtin): unix dgram and connected inet
+         dgram data cross to the destination with errno
+         untouched, a connected dgram sendto another
+         destination delivers there, len 0 delivers an
+         empty datagram; a NULL destination at addrlen
+         0 on a connected socket is send, and on a
+         connected stream a NULL destination at any
+         addrlen or a non-NULL one at addrlen 0 is
+         likewise ignored, but a non-NULL destination
+         at addrlen >= 1 fails -1/EISCONN 106 (EINVAL
+         22 above 128 or negative, judged first); an
+         unconnected inet stream fails -1/EPIPE 32
+         with or without a destination, a listening
+         socket likewise, an unconnected unix stream
+         with a destination -1/EOPNOTSUPP 95; a NULL
+         destination on an unconnected dgram fails
+         -1/EDESTADDRREQ 89 on inet and -1/ENOTCONN
+         107 on unix; addrlen 0/2/8, negative or above
+         128 on a dgram fails -1/EINVAL 22 (128 itself
+         is judged on content: a padded inet address
+         sends, a padded unix name is EINVAL), a
+         truncated unix name reaches the shorter
+         abstract name (-1/ECONNREFUSED 111 when
+         absent); a family mismatch is -1/EINVAL 22
+         (unix socket/inet address, inet socket/unix
+         address, family 0 either side) and an unknown
+         family -1/EAFNOSUPPORT 97 on inet, EINVAL on
+         unix; bad fd -1/EBADF 9 judged before buffer
+         and destination, /dev/null and pipe
+         -1/ENOTSOCK 88; a NULL buffer at len > 0
+         fails -1/EFAULT 14 before the destination is
+         judged, NULL at len 0 sends the empty
+         datagram; an oversize unix dgram fails
+         -1/EMSGSIZE 90; MSG_NOSIGNAL and unknown flag
+         bits send normally, MSG_OOB on dgram fails
+         -1/EOPNOTSUPP 95; a closed stream peer fails
+         -1/EPIPE 32 under MSG_NOSIGNAL and kills a
+         default-disposition C process with SIGPIPE
+         (measured).  Sandbox shape on this host: an
+         unconnected inet dgram sendto to a loopback
+         destination fails -1/EPERM 1 here (the dtls
+         comment's sandbox), a connected one sends;
+         the stub surfaces whatever the kernel does.
+         The call runs through the pty_stubs.c
+         sa_sendto stub with the modelled errno preset
+         installed and the kernel keeps its own
+         validation order and errno; the host SIGPIPE
+         disposition is the interpreter's (ignored), so
+         a broken peer is -1/EPIPE here where
+         default-disposition C dies -- the send shape,
+         registered.  The transfer caps at the source
+         block remainder, never reading past it (the
+         write shape): where C would over-read the
+         allocation (UB) this returns a legal short
+         send, exact whenever len fits; a capped dgram
+         send is a shorter datagram, registered.  The
+         destination image is the addrlen bytes at the
+         pointer, zero-grown past the block end (the
+         bind shape) for addrlen 1..128; a NULL
+         destination passes through as NULL with the
+         addrlen verbatim, and addrlen 0, negative or
+         above 128 passes a dummy non-NULL pointer
+         with the addrlen verbatim, where the kernel
+         judges the length without reading the
+         destination (a wild destination at those
+         lengths sends or fails exactly as measured);
+         a wild destination at addrlen 1..128 fails
+         loudly here where glibc fails -1/EFAULT 14
+         (measured), the accept safe side.  A NULL
+         buffer passes through as NULL with the
+         uncapped len; a wild or past-end buffer with
+         any len fails loudly (the write safe side).
+         Windows has sendto in winsock only,
+         registered. *)
+      let i32 v = Int32.to_int (Int64.to_int32 (to_int64 v)) in
+      let fd = i32 (need 0) in
+      let len = to_int64 (need 2) in
+      let flags = i32 (need 3) in
+      let addrlen = i32 (need 5) in
+      let (dest, destmode) =
+        if is_null (need 4) then ("", 1)
+        else if addrlen <= 0 || addrlen > 128 then ("", 2)
+        else
+          (match decode_ptr it (need 4) with
+           | Some (b, off) when b <> 0 ->
+               let bytes = check_bounds it (b, off) addrlen in
+               let base = Int64.to_int off in
+               (Bytes.sub_string bytes base addrlen, 0)
+           | _ ->
+               raise
+                 (Runtime_error
+                    "sendto: bad destination pointer"))
+      in
+      if is_null (need 1) then begin
+        let (n, e) =
+          sendto_c fd "" len flags 1 dest addrlen destmode
+            (errno_get it)
+        in
+        errno_set it e;
+        VInt n
+      end
+      else
+        (match decode_ptr it (need 1) with
+         | Some (b, off) when b <> 0 ->
+             let bytes = block_bytes it (b, off) in
+             if Int64.compare off 0L < 0
+                || Int64.compare off
+                     (Int64.of_int (Bytes.length bytes))
+                   > 0
+             then
+               raise
+                 (Runtime_error
+                    "sendto: buffer pointer out of bounds");
+             let start = Int64.to_int off in
+             let remaining = Bytes.length bytes - start in
+             let want =
+               if len < 0L
+                  || Int64.compare len
+                       (Int64.of_int remaining) > 0
+               then remaining
+               else Int64.to_int len
+             in
+             let data = Bytes.sub_string bytes start want in
+             let (n, e) =
+               sendto_c fd data (Int64.of_int want) flags 0
+                 dest addrlen destmode (errno_get it)
+             in
+             errno_set it e;
+             VInt n
+         | _ ->
+             raise
+               (Runtime_error
+                  "sendto: expected buffer pointer"))
   | "fcntl" ->
       (* fcntl (inventory142): rank 35 in the muse 74375
          order of the remaining names (ococ call

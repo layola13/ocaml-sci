@@ -1048,6 +1048,80 @@ CAMLprim value sa_send_bytecode(value *argv, int argn)
                  argv[5]);
 }
 
+/* sendto for the libc-direct interp mirror (inventory171):
+ * the send shape plus a destination.  The call runs here
+ * over host copies of the source bytes (capped at the
+ * source block remainder, the write shape) and of the
+ * destination sockaddr image, with the caller's errno
+ * preset installed, so the kernel keeps its own
+ * validation order and errno (measured glibc 2.39: bad
+ * fd EBADF before buffer and destination, /dev/null and
+ * pipe ENOTSOCK; a NULL buffer at len > 0 EFAULT before
+ * the destination is judged; addrlen 0/2/8, negative or
+ * above 128 EINVAL on a dgram, a family mismatch EINVAL
+ * on unix and EAFNOSUPPORT on inet for an unknown
+ * family; a connected stream ignores a NULL destination
+ * at any addrlen and a non-NULL one at addrlen 0 but
+ * fails EISCONN at addrlen >= 1, EINVAL above 128; an
+ * unconnected inet stream fails EPIPE with or without a
+ * destination, an unconnected unix stream EOPNOTSUPP
+ * with one; a NULL destination on an unconnected dgram
+ * is EDESTADDRREQ on inet and ENOTCONN on unix).
+ * destmode: 0 the dest string holds the addrlen-byte
+ * sockaddr image (1..128 bytes, zero-grown by the
+ * interpreter past the block end, the bind shape); 1 a
+ * NULL destination passed through with the addrlen
+ * verbatim; 2 a dummy non-NULL host pointer with the
+ * addrlen verbatim (addrlen 0, negative or above 128,
+ * where the kernel judges the length without reading
+ * the destination, measured -- a wild SA destination
+ * at those lengths never reaches here).  A NULL SA
+ * buffer is passed through as NULL with the uncapped
+ * length, as in sa_send.  Returns (n, errno_after).
+ * SIGPIPE keeps the host disposition, as in sa_send,
+ * registered.  Note the sandbox shape measured on this
+ * host: an unconnected inet dgram sendto to a loopback
+ * destination fails EPERM here (the dtls comment's
+ * sandbox), while a connected one sends; the stub
+ * surfaces whatever the kernel does. */
+CAMLprim value sa_sendto(value fd, value data, value len,
+                         value flags, value nullbuf,
+                         value dest, value addrlen,
+                         value destmode, value preset)
+{
+  CAMLparam5(fd, data, len, flags, nullbuf);
+  CAMLxparam4(dest, addrlen, destmode, preset);
+  CAMLlocal1(res);
+  static const char dummy = 0;
+  size_t want = (size_t)Int64_val(len);
+  const char *buf = NULL;
+  const struct sockaddr *daddr = NULL;
+  ssize_t r;
+  int e;
+  if (!Int_val(nullbuf))
+    buf = String_val(data);
+  if (Int_val(destmode) == 0)
+    daddr = (const struct sockaddr *)String_val(dest);
+  else if (Int_val(destmode) == 2)
+    daddr = (const struct sockaddr *)&dummy;
+  errno = Int_val(preset);
+  r = sendto(Int_val(fd), buf, want, Int_val(flags), daddr,
+             (socklen_t)Int_val(addrlen));
+  e = errno;
+  res = caml_alloc_tuple(2);
+  Store_field(res, 0, caml_copy_int64((int64_t)r));
+  Store_field(res, 1, Val_int(e));
+  CAMLreturn(res);
+}
+
+CAMLprim value sa_sendto_bytecode(value *argv, int argn)
+{
+  (void)argn;
+  return sa_sendto(argv[0], argv[1], argv[2], argv[3],
+                   argv[4], argv[5], argv[6], argv[7],
+                   argv[8]);
+}
+
 /* fcntl for the libc-direct mirror (inventory142): OCaml's
  * Unix module has no fcntl binding, so the variadic call runs
  * here with the caller's errno preset installed and the

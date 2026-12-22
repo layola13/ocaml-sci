@@ -3036,7 +3036,8 @@ let emit_c (m : module_) : string =
          || s.fname = "ntohs"
          || s.fname = "poll"
          || s.fname = "readdir"
-         || s.fname = "send")
+         || s.fname = "send"
+         || s.fname = "sendto")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3222,6 +3223,26 @@ let emit_c (m : module_) : string =
          compatible.  Windows has send in winsock
          only, registered. *)
       emit "extern long send(int, const void *, size_t, int);";
+    if List.exists (fun s -> s.fname = "sendto") externs
+    then begin
+      (* sendto (inventory171): POSIX name with no ISO
+         C declaration; without this a sendto-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         prototype needs struct sockaddr, so it
+         carries a guarded <sys/socket.h> include
+         (the bind shape); the net helper chunk's
+         header beside it is compatible.  Windows has
+         sendto in winsock only, registered. *)
+      emit "#if defined(__has_include)";
+      emit "# if __has_include(<sys/socket.h>)";
+      emit "#  include <sys/socket.h>";
+      emit "# endif";
+      emit "#endif";
+      emit
+        "extern long sendto(int, const void *, size_t, \
+         int, const struct sockaddr *, unsigned int);"
+    end;
     if List.exists (fun s -> s.fname = "fcntl") externs then
       (* fcntl (inventory142): POSIX name with no ISO C
          declaration; without this a fcntl-only
