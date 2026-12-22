@@ -135947,7 +135947,66 @@ L_E:
     !r
     return 0
 |} in
-  run_case "r18 l6 stat wild c" r18_l6_stat_src 1 ""
+  run_case "r18 l6 stat wild c" r18_l6_stat_src 1 "";
+  (* residual18 L2 bad stream: closed/null streams
+     loud-reject; live streams pass; freopen failure
+     leaves the stream closed on both ends *)
+  let r18_l2_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fileno(stream: ptr) -> i32
+@const PATH = utf8:"/tmp/ocaml_sci_r18_l2.txt"
+@const MW = utf8:"w"
+@const F = utf8:"fdp=%d rc=%d\n"
+@main() -> i32:
+L_E:
+    f = call @fopen(&PATH, &MW)
+    d = call @fileno(f)
+    dp = sgt d, -1
+    rc = call @fclose(f)
+    q = call @printf(&F, dp, rc)
+    !q
+    !rc
+    !dp
+    !d
+    !f
+    return 0
+|} in
+  run_case "r18 l2 live stream c" r18_l2_src 0 "fdp=1 rc=0\n";
+  let r18_l2_closed_src = {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern ftell(stream: ptr) -> i64
+@const PATH = utf8:"/tmp/ocaml_sci_r18_l2.txt"
+@const MW = utf8:"w"
+@main() -> i32:
+L_E:
+    f = call @fopen(&PATH, &MW)
+    rc = call @fclose(f)
+    !rc
+    t = call @ftell(f)
+    !t
+    !f
+    return 0
+|} in
+  run_case "r18 l2 closed stream c" r18_l2_closed_src 1 "";
+  let r18_l2_freopen_src = {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern freopen(&path: ptr, &mode: ptr, stream: ptr) -> ptr
+@extern fgetc(stream: ptr) -> i32
+@const PATH = utf8:"/tmp/ocaml_sci_r18_l2.txt"
+@const MISS = utf8:"/tmp/ocaml_sci_r18_l2_missing_xyz.txt"
+@const MWP = utf8:"w+"
+@const MR = utf8:"r"
+@main() -> i32:
+L_E:
+    f = call @fopen(&PATH, &MWP)
+    g = call @freopen(&MISS, &MR, f)
+    !g
+    c = call @fgetc(f)
+    !c
+    !f
+    return 0
+|} in
+  run_case "r18 l2 freopen fail c" r18_l2_freopen_src 1 ""
 
 
 let () =

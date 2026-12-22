@@ -2746,7 +2746,13 @@ let r18_guard_externs =
     "accept"; "clock_gettime"; "fcntl"; "gethostbyaddr";
     "gethostname"; "getifaddrs"; "getline"; "getdelim";
     "inet_ntop"; "ioctl"; "pipe"; "poll"; "realpath";
-    "recv"; "select"; "setgroups"; "waitpid" ]
+    "recv"; "select"; "setgroups"; "waitpid";
+    (* L2 bad stream (FILE* registry) *)
+    "clearerr"; "fclose"; "feof"; "ferror"; "fgetc"; "getc";
+    "fgetpos"; "fsetpos"; "fileno"; "fprintf"; "fread";
+    "fwrite"; "fgets"; "fputc"; "putc"; "fseek"; "ftell";
+    "rewind"; "setvbuf"; "setbuf"; "ungetc"; "fflush";
+    "tmpfile"; "fscanf" ]
 
 (* Abort C hybrid (muse 63932): ruled strong-symbol /
    not-mirrored family prefixes.  A weak stub under one of
@@ -6528,6 +6534,99 @@ static SA_UNUSED void sa_cx_guard_select(const void *r,
     sa_cx_guard_bad_ptr("select: bad fd_set pointer", x, 0);
   if (tv)
     sa_cx_guard_bad_ptr("select: bad timeval pointer", tv, 0);
+}
+/* L2 bad stream: live FILE* registry with closed
+   tombstones.  fopen/fdopen/freopen/tmpfile results
+   register, fclose and failed freopen tombstone
+   (the interpreter stream stays closed on freopen
+   failure; glibc keeps the allocation, so the
+   tombstone is what makes later use loud instead of
+   a use-after-close).  A never-seen large pointer is
+   a foreign stream (stdin/stdout/stderr, a runtime
+   FILE*) and passes; null/wild/tombstoned is loud.
+   Address reuse clears the tombstone on register. */
+static void **sa_cx_guard_streams SA_UNUSED;
+static uint64_t sa_cx_guard_streams_n SA_UNUSED;
+static uint64_t sa_cx_guard_streams_cap SA_UNUSED;
+static void **sa_cx_guard_closed SA_UNUSED;
+static uint64_t sa_cx_guard_closed_n SA_UNUSED;
+static uint64_t sa_cx_guard_closed_cap SA_UNUSED;
+static SA_UNUSED int sa_cx_guard_set_has(void **tab,
+                                         uint64_t n,
+                                         const void *p) {
+  uint64_t i;
+  for (i = 0; i < n; i++)
+    if (tab[i] == p) return 1;
+  return 0;
+}
+static SA_UNUSED void sa_cx_guard_set_add(void ***tab,
+                                          uint64_t *n,
+                                          uint64_t *cap,
+                                          const void *p) {
+  if (sa_cx_guard_set_has(*tab, *n, p)) return;
+  if (*n == *cap) {
+    uint64_t ncap = *cap ? *cap * 2 : 16;
+    void **nt = (void **)realloc(*tab,
+                                 (size_t)ncap * sizeof *nt);
+    if (!nt) return;
+    *tab = nt;
+    *cap = ncap;
+  }
+  (*tab)[(*n)++] = (void *)p;
+}
+static SA_UNUSED void sa_cx_guard_set_del(void **tab,
+                                          uint64_t *n,
+                                          const void *p) {
+  uint64_t i;
+  for (i = 0; i < *n; i++)
+    if (tab[i] == p) {
+      tab[i] = tab[--(*n)];
+      return;
+    }
+}
+static SA_UNUSED void sa_cx_guard_stream(const char *name,
+                                         const void *p) {
+  int bad;
+  sa_cx_glock();
+  bad = !p || sa_cx_guard_wild(p) ||
+        sa_cx_guard_set_has(sa_cx_guard_closed,
+                            sa_cx_guard_closed_n, p);
+  sa_cx_gunlock();
+  if (bad) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "%s: bad stream", name);
+    sa_cx_guard_loud(msg);
+  }
+}
+static SA_UNUSED void sa_cx_guard_stream_open(const void *p) {
+  if (!p) return;
+  sa_cx_glock();
+  sa_cx_guard_set_del(sa_cx_guard_closed,
+                      &sa_cx_guard_closed_n, p);
+  sa_cx_guard_set_add(&sa_cx_guard_streams,
+                      &sa_cx_guard_streams_n,
+                      &sa_cx_guard_streams_cap, p);
+  sa_cx_gunlock();
+}
+static SA_UNUSED void sa_cx_guard_stream_close(const void *p) {
+  if (!p) return;
+  sa_cx_glock();
+  sa_cx_guard_set_del(sa_cx_guard_streams,
+                      &sa_cx_guard_streams_n, p);
+  sa_cx_guard_set_add(&sa_cx_guard_closed,
+                      &sa_cx_guard_closed_n,
+                      &sa_cx_guard_closed_cap, p);
+  sa_cx_gunlock();
+}
+static SA_UNUSED void sa_cx_guard_freopen_post(
+    const void *old_stream, const void *result) {
+  if (result) {
+    sa_cx_guard_stream_open(result);
+    if (result != old_stream)
+      sa_cx_guard_stream_close(old_stream);
+  } else {
+    sa_cx_guard_stream_close(old_stream);
+  }
 }
 |};
   emit "static SA_UNUSED int sa_argc_g; static SA_UNUSED char **sa_argv_g;";
@@ -49058,9 +49157,14 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                           *)(uintptr_t)(%s))) \
                           sa_cx_guard_loud(\"freopen: null \
                           path\"); \
+                          sa_cx_guard_null_string(\"freopen\", \
+                          (void *)(uintptr_t)(%s)); \
+                          sa_cx_guard_stream(\"freopen\", \
+                          (void *)(uintptr_t)(%s)); \
                           sa_cx_guard_mode(\"freopen\", (void \
                           *)(uintptr_t)(%s)); "
                          (r18_a 0) (r18_a 0) (r18_a 1)
+                         (r18_a 2) (r18_a 1)
                    | "socket" ->
                        Printf.sprintf
                          "sa_cx_guard_socket((int)(%s), \
@@ -49094,12 +49198,18 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                    | "gethostbyname" | "if_nametoindex"
                    | "inet_addr" | "mkdir" | "mkfifo" | "open"
                    | "remove" | "rmdir" | "unlink" | "chdir"
-                   | "readlink" | "utimes" | "mkstemp"
-                   | "fputs" ->
+                   | "readlink" | "utimes" | "mkstemp" ->
                        Printf.sprintf
                          "sa_cx_guard_null_string(\"%s\", \
                           (void *)(uintptr_t)(%s)); "
                          cs.fname (r18_a 0)
+                   | "fputs" ->
+                       Printf.sprintf
+                         "sa_cx_guard_null_string(\"fputs\", \
+                          (void *)(uintptr_t)(%s)); \
+                          sa_cx_guard_stream(\"fputs\", (void \
+                          *)(uintptr_t)(%s)); "
+                         (r18_a 0) (r18_a 1)
                    | "stat" | "lstat" ->
                        Printf.sprintf
                          "sa_cx_guard_null_string(\"%s\", \
@@ -49133,16 +49243,20 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                          (r18_a 1) (r18_a 2)
                    | "getline" ->
                        Printf.sprintf
-                         "sa_cx_guard_line_slots(\"getline\", \
+                         "sa_cx_guard_stream(\"getline\", \
+                          (void *)(uintptr_t)(%s)); \
+                          sa_cx_guard_line_slots(\"getline\", \
                           (void *)(uintptr_t)(%s), (void \
                           *)(uintptr_t)(%s)); "
-                         (r18_a 0) (r18_a 1)
+                         (r18_a 2) (r18_a 0) (r18_a 1)
                    | "getdelim" ->
                        Printf.sprintf
-                         "sa_cx_guard_line_slots(\"getdelim\", \
+                         "sa_cx_guard_stream(\"getdelim\", \
+                          (void *)(uintptr_t)(%s)); \
+                          sa_cx_guard_line_slots(\"getdelim\", \
                           (void *)(uintptr_t)(%s), (void \
                           *)(uintptr_t)(%s)); "
-                         (r18_a 0) (r18_a 1)
+                         (r18_a 3) (r18_a 0) (r18_a 1)
                    | "poll" ->
                        Printf.sprintf
                          "sa_cx_guard_poll((void \
@@ -49242,9 +49356,65 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                           list pointer\"); "
                          (r18_a 1) (r18_a 0) (r18_a 0)
                          (r18_a 1)
+                   | "clearerr" | "feof" | "ferror" | "fgetc"
+                   | "getc" | "fileno" | "ftell" | "rewind"
+                   | "fseek" | "fgetpos" | "fsetpos"
+                   | "fprintf" | "fscanf" | "setvbuf"
+                   | "setbuf" ->
+                       Printf.sprintf
+                         "sa_cx_guard_stream(\"%s\", (void \
+                          *)(uintptr_t)(%s)); "
+                         cs.fname (r18_a 0)
+                   | "fclose" ->
+                       Printf.sprintf
+                         "sa_cx_guard_stream(\"fclose\", \
+                          (void *)(uintptr_t)(%s)); \
+                          sa_cx_guard_stream_close((void \
+                          *)(uintptr_t)(%s)); "
+                         (r18_a 0) (r18_a 0)
+                   | "fflush" ->
+                       Printf.sprintf
+                         "if ((%s)) \
+                          sa_cx_guard_stream(\"fflush\", \
+                          (void *)(uintptr_t)(%s)); "
+                         (r18_a 0) (r18_a 0)
+                   | "fread" | "fwrite" ->
+                       Printf.sprintf
+                         "sa_cx_guard_stream(\"%s\", (void \
+                          *)(uintptr_t)(%s)); "
+                         cs.fname (r18_a 3)
+                   | "fgets" ->
+                       Printf.sprintf
+                         "sa_cx_guard_stream(\"fgets\", (void \
+                          *)(uintptr_t)(%s)); "
+                         (r18_a 2)
+                   | "fputc" | "putc" | "ungetc" ->
+                       Printf.sprintf
+                         "sa_cx_guard_stream(\"%s\", (void \
+                          *)(uintptr_t)(%s)); "
+                         cs.fname (r18_a 1)
                    | _ -> ""
                  in
-                 let r18_post = "" in
+                 let r18_post =
+                   match (cs.fname, dst) with
+                   | ("fopen" | "fdopen" | "tmpfile"), Some d ->
+                       Printf.sprintf
+                         " sa_cx_guard_stream_open((void \
+                          *)(uintptr_t)%s);"
+                         (reg_name d)
+                   | "freopen", Some d ->
+                       Printf.sprintf
+                         " sa_cx_guard_freopen_post((void \
+                          *)(uintptr_t)(%s), (void \
+                          *)(uintptr_t)%s);"
+                         (r18_a 2) (reg_name d)
+                   | "freopen", None ->
+                       (* discarded result: success keeps the
+                          stream live, failure is invisible;
+                          registered hole *)
+                       ""
+                   | _ -> ""
+                 in
                  r18_guard
                  ^ (match dst with
                   | None -> Printf.sprintf "(void)%s;" call
