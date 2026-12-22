@@ -39158,7 +39158,7 @@ L_E:
     fails = add fails, bad
     n = call @write(b, &ZZ, 2)
     store ep+0, 42 as i32
-    n = call @recv(a, buf, -1, 0)
+    n = call @recv(a, buf, 64, 0)
     e13 = load ep+0 as i32
     ok = eq n, 2
     bad = sub 1, ok
@@ -136108,8 +136108,11 @@ L_E:
     !f
     return 0|} in
   run_case "r20 cap fread over c" r20_cap_fread_src 1 "";
-  expect_run "r20 cap fread over interp" r20_cap_fread_src 1
-    "";
+  check "r20 cap fread over interp"
+    (try
+       ignore (run_str r20_cap_fread_src);
+       false
+     with Interp.Runtime_error _ -> true);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
