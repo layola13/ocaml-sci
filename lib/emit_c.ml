@@ -3039,7 +3039,8 @@ let emit_c (m : module_) : string =
          || s.fname = "send"
          || s.fname = "sendto"
          || s.fname = "setgid"
-         || s.fname = "setgroups")
+         || s.fname = "setgroups"
+         || s.fname = "setuid")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3273,6 +3274,19 @@ let emit_c (m : module_) : string =
          interpreter's verbatim-size stub).  Windows
          has no supplementary groups, registered. *)
       emit "extern int setgroups(size_t, const unsigned int *);";
+    if List.exists (fun s -> s.fname = "setuid") externs
+    then
+      (* setuid (inventory174): POSIX name with no ISO C
+         declaration; without this a setuid-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         proc helper chunk's identical declaration
+         beside it is compatible (uid_t is unsigned
+         int, so a -1 argument reads as the invalid
+         uid 4294967295 and fails EINVAL, matching
+         the interpreter's Unix.setuid (-1) shape).
+         Windows has no uid, registered. *)
+      emit "extern int setuid(unsigned int);";
     if List.exists (fun s -> s.fname = "fcntl") externs then
       (* fcntl (inventory142): POSIX name with no ISO C
          declaration; without this a fcntl-only

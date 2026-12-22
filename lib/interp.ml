@@ -25966,6 +25966,65 @@ and call_builtin it name args =
       in
       errno_set it e;
       VInt rc
+  | "setuid" ->
+      (* setuid (inventory174): rank 67 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 0, after setgroups); emit_c is true
+         libc setuid but the interpreter rejected it
+         as an unknown extern, and no preamble header
+         declared it (implicit, measured; the proc
+         helper chunk's own declaration only arrives
+         with an sa_std_process name); emit_c now
+         self-declares it beside setgroups.  Semantics
+         measured on the host glibc 2.39 (errno preset
+         42, -fno-builtin, -O1/-O2 identical; every
+         credential-changing call in a fork child,
+         the probe parent untouched; OCaml's
+         Unix.setuid probed identical): success
+         returns 0, errno untouched; a privileged
+         caller (euid 0) sets real, effective and
+         saved uid all to the argument (setuid(3000)
+         reads getresuid 3000,3000,3000); an
+         unprivileged caller may only set the
+         effective uid to its real or saved uid
+         (setreuid(1000,2000): setuid(1000) and
+         setuid(2000) succeed and move only the
+         effective uid, setuid(3000) and
+         setuid(65534) fail -1/EPERM 1; after
+         setuid(65535) from root, setuid(0) and
+         setuid(1000) fail -1/EPERM 1); the invalid
+         uid 4294967295 (passed as -1) fails
+         -1/EINVAL 22 for privileged and
+         unprivileged callers alike, and on this host
+         an unmapped uid (99999, outside the
+         user-namespace uid_map 0..65535) likewise
+         fails -1/EINVAL even for root, registered
+         as environment shape, not pinned.  A wide
+         argument truncates to uid_t at both ends
+         (2^32+euid succeeds as the identity).  One
+         Unix.setuid on the host process: the
+         credential change is real and, unprivileged,
+         can be irreversible, exactly as in the C end
+         (the setgid shape); the pin therefore only
+         ever succeeds inside a fork child (the fork
+         segment's forked_child boundary ends that
+         child with Unix._exit, so the suite host
+         credentials never move) and its in-process
+         call is the always-failing -1/EINVAL shape.
+         Windows has no uid, registered. *)
+      (match
+         (try
+            Unix.setuid (Int64.to_int (to_int64 (need 0)));
+            Ok ()
+          with
+          | Unix.Unix_error (e, _, _) ->
+              Error (unix_errno_code e)
+          | _ -> Error 5)
+       with
+       | Ok () -> VInt 0L
+       | Error code ->
+           errno_set it code;
+           VInt (-1L))
   | "fcntl" ->
       (* fcntl (inventory142): rank 35 in the muse 74375
          order of the remaining names (ococ call
