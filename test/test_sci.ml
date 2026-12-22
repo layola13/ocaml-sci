@@ -71330,6 +71330,171 @@ L_BAD:
         L_Y:\n    !bad\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
         L_N:\n    !bad\n    return 1\n")
     0 "ok\n";
+  (* residual8 partial override D/E pins (2026-12-22): muse
+     64822 ruled A+B (header whole-family/whole-archive) +
+     A+D (slot-ABI signature block), builtin A; D runtime
+     registration handshake and E ABI version symbol stay
+     with the runtime convention surface, C handle marking /
+     callsite masking not done.  Existing pins cover the
+     whole fmt family (core_override_fmt_family), get-only
+     modstate split (core_override_modstate), builtin static
+     (builtin_no_override) and the header text.  The pins
+     below cover the remaining measured tiers of the
+     partial-override evaluation: producer-only lost data,
+     reader-only reinterpretation, handle collision wrong
+     content, whole modstate coherence, and slot-ABI
+     conformance under narrow declarations.  Archive
+     non-pull-in vs --whole-archive is header-pinned only
+     (run_case links the runtime as a direct object). *)
+  run_case
+    ~rt:"#include <stdint.h>\nuint64_t sa_fmt_i64(uint64_t v, uint64_t base) { (void)v; (void)base; return 7; }\n"
+    "core_partial_override_producer"
+    (prelude
+     ^ {|@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_buffer_data(buffer: u64) -> &ptr
+@extern sa_fmt_buffer_len(buffer: u64) -> u64
+@extern sa_fmt_buffer_free(^buffer: u64) -> i32
+@main() -> i32:
+L_E:
+    h = call @sa_fmt_i64(42, 10)
+    d = call @sa_fmt_buffer_data(h)
+    n = call @sa_fmt_buffer_len(h)
+    dnull = eq d, 0
+    f = call @sa_fmt_buffer_free(^h)
+    s = add dnull, n
+    ok = eq s, 1
+    !d
+    !n
+    !dnull
+    !f
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|})
+    0 "ok\n";
+  run_case
+    ~rt:"#include <stdint.h>\nvoid *sa_fmt_buffer_data(uint64_t h) { (void)h; return (void *)\"zz\"; }\n"
+    "core_partial_override_reader"
+    (prelude
+     ^ {|@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_buffer_data(buffer: u64) -> &ptr
+@extern sa_fmt_buffer_len(buffer: u64) -> u64
+@extern sa_fmt_buffer_free(^buffer: u64) -> i32
+@main() -> i32:
+L_E:
+    h = call @sa_fmt_i64(42, 10)
+    d = call @sa_fmt_buffer_data(h)
+    n = call @sa_fmt_buffer_len(h)
+    call @sa_print_bytes(&d, n)
+    ok = eq n, 2
+    !d
+    !n
+    f = call @sa_fmt_buffer_free(^h)
+    !f
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|})
+    0 "zzok\n";
+  run_case
+    ~rt:"#include <stdint.h>\nuint64_t sa_fmt_i64(uint64_t v, uint64_t base) { (void)v; (void)base; return 1; }\n"
+    "core_partial_override_collision"
+    (prelude
+     ^ {|@extern sa_fmt_u64(v: u64, base: i64) -> u64
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_buffer_data(buffer: u64) -> &ptr
+@extern sa_fmt_buffer_len(buffer: u64) -> u64
+@extern sa_fmt_buffer_free(^buffer: u64) -> i32
+@main() -> i32:
+L_E:
+    a = call @sa_fmt_u64(42, 10)
+    b = call @sa_fmt_i64(99, 10)
+    d = call @sa_fmt_buffer_data(b)
+    n = call @sa_fmt_buffer_len(b)
+    call @sa_print_bytes(&d, n)
+    s = add a, b
+    ok = eq s, 2
+    !a
+    !d
+    !n
+    !s
+    f = call @sa_fmt_buffer_free(^b)
+    !f
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|})
+    0 "42ok\n";
+  run_case
+    ~rt:"#include <stdint.h>\nstatic uint64_t stored;\nuint64_t sa_modstate_set_u64(uint64_t k, uint64_t v) { (void)k; stored = v + 1; return 5; }\nuint64_t sa_modstate_get_u64(uint64_t k) { (void)k; return stored; }\n"
+    "core_override_modstate_whole"
+    (prelude
+     ^ {|@extern sa_modstate_set_u64(key: u64, value: u64) -> i32
+@extern sa_modstate_get_u64(key: u64) -> u64
+@main() -> i32:
+L_E:
+    st = call @sa_modstate_set_u64(12345, 42)
+    g = call @sa_modstate_get_u64(12345)
+    s = add st, g
+    ok = eq s, 48
+    !st
+    !g
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|})
+    0 "ok\n";
+  run_case
+    ~rt:"#include <stdint.h>\nuint64_t sa_fmt_buffer_len(uint64_t h) { return h; }\nuint64_t sa_fmt_buffer_free(uint64_t h) { (void)h; return (uint64_t)-1; }\n"
+    "core_slot_abi_narrow"
+    (prelude
+     ^ {|@extern sa_fmt_buffer_len(h: i32) -> i32
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@main() -> i32:
+L_E:
+    r = call @sa_fmt_buffer_len(4294967299)
+    f = call @sa_fmt_buffer_free(1)
+    k1 = eq r, 4294967299
+    k2 = eq f, -1
+    s = add k1, k2
+    ok = eq s, 2
+    !r
+    !f
+    !k1
+    !k2
+    !s
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|})
+    0 "ok\n";
   (* B-class bcrypt expansion (muse 60335, order 6): the two
      sa_bcrypt_* names mirror lib/bcrypt.ml via lib/interp.ml in
      core (EksBlowfish, $2a$/$2b$/$2x$/$2y$ with $2x$
