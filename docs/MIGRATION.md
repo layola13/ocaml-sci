@@ -8582,6 +8582,116 @@ pragma 名回 1、data_version 观察点
 或 mmap_size/threads 等未知 pragma
 名收口。
 
+## db 单元 177：mmap_size / threads /
+wal_autocheckpoint 未知 pragma 名收口
+
+盘点：单元 176 后已识 kind 0–28，未知
+名回 1 的剩余族含 mmap_size/threads/
+wal_autocheckpoint 等数值调优名与
+automatic_index/case_sensitive_like/
+recursive_triggers/secure_delete 等布尔
+行为名、compile_options/function_list/
+module_list/pragma_list 等清单名、
+wal_checkpoint/shrink_memory/optimize
+等动作名。本单元只收数值调优三名
+mmap_size（kind 29）/threads（30）/
+wal_autocheckpoint（31），interp+ASM
+同语义，口径先经 python3 sqlite3
+3.45.1 实测：
+
+(1) mmap_size 真状态（原未知回 1）：
+每 schema 独立（aux 与 main 互不影
+响、detach 重开归 0，不落盘、重开归
+0，rollback/savepoint 不撤销），写形
+= 值/(值) 与查询均回一行结果值；内
+存 schema（:memory:/空名/附加内存
+库）写形与查询均无回行、值仍存储，
+同实测。归一同实测：数值小数截断、
+词为 0、负数为 0、封顶 2147418112；
+串取串首 0x 十六进制前缀（按 int64
+读，≥2^63 为 0）或首部空白后的带符
+号十进制前缀（' 123' 为 123、' 0x10'
+与 '+0x10' 为 0、'123x' 为 123），引
+号值同串形。
+
+(2) threads 真状态（原未知回 1）：
+连接级（aux.threads/main.threads 与
+无限定同值，attach 不重置、detach 后
+保留，不落盘、重开归 0，rollback 不
+撤销），写形与查询均回一行。归一同
+实测的纯整数形：数值 token 小数形与
+负数静默忽略回当前值，其余按 token
+模 2^31 后封顶 8（2147483648 为 0、
+4294967297 为 1、100 为 8）；词忽略；
+串须纯形——串首 0x 十六进制全串
+（'0x' 为 0、'0x10 ' 忽略）或带首尾
+空白的带符号十进制全串，杂尾/负
+数/int64 溢出忽略，其余模 2^31 封
+顶 8。引号值同串形。
+
+(3) wal_autocheckpoint 真状态（原未
+知回 1）：连接级（同 threads 的路由
+与不落盘口径），默认 1000，写形与查
+询均回一行。归一同实测：cache_size
+形（数值超 signed 32-bit 为 0、词为
+0、串取串首 0x 十六进制或带符号十
+进制前缀、' 123' 为 0）再钳下界 0。
+
+到达面：prepare 只解析不生效、step
+生效并回行（内存 mmap_size step 无
+行回 DONE）、EXPLAIN 不生效、触发
+器体 pragma 回 1、? 值 prepare/exec
+均回 1、temp./未知 schema 前缀回 1
+（temp schema 不存在，同单元 174；
+SQLite temp.threads/temp.wal_auto-
+checkpoint 与连接同值、temp.mmap_
+size 无回行，偏离明记）；三名写形不
+触发 save，陈旧句柄上改值不回 BUSY、
+close 不覆盖他写；事务/savepoint/
+query_only/只读句柄均可改，同实测。
+偏离明记：三值只记状态、不产生真实
+调优效果——无内存映射、无工作线程、
+无 WAL 检查点（journal_mode WAL 本
+就不支持，单元 174）；mmap_size 无
+限定写形只改 main、附加 schema 初
+值 0（SQLite 无限定写广播全部
+schema、新附加 schema 继承 main 当
+前值）；数值字面量的十六进制/指数
+形（0x10、1e3）回 1（沿既有 pragma
+值文法，串形 0x 已按实测支持）；引
+号 pragma 名本身不支持回 1（沿单元
+174）；prepare/EXPLAIN 时机沿既有
+pragma 弧（SQLite 在编译期即应用部
+分 pragma，本引擎 step 才生效）。
+
+新增 tune177 双侧同语料 429 项检查
+（三名归一矩阵全形、attach 独立与
+threads/wal 连接级、事务/savepoint/
+query_only/只读/内存库无行、prepare/
+step/EXPLAIN/触发器体、陈旧句柄、重
+开归默认）与跨后端相位 write/read/
+read2 分别 23/25/22 项（interp↔ASM
+双向写读、main+aux、magics
+SCDB110U、载荷 94256 不变、三值不
+落盘重开归默认双侧一致）。既有期望
+无翻转（旧语料未用三名）。
+
+剩余偏离/未验证：WAL 不支持（单元
+174）、UTF-16 encoding 不支持（单元
+176）、与真 SQLite 文件格式不互读、
+cache=shared 不共享内存库、nolock 仍
+走旁车锁、其余未知 pragma 名（布尔
+行为族/清单族/动作族）回 1、
+mmap_size 广播与附加继承偏离如上、
+data_version 观察点偏离沿单元 173、
+integrity/fk 只报第一条与未限定只查
+main（单元 174）；pg/mysql 真服务器
+差分未做。全量 test_sci 读数见提交
+说明。下一步：pg/mysql 真服务器差
+分，或布尔行为族未知 pragma 名
+（recursive_triggers/secure_delete
+等）收口。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

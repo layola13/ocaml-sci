@@ -2075,7 +2075,12 @@ type sqlite_parsed =
      page_count / 16 freelist_count / 25
      collation_list take a value and ignore it
      (the query row answers, as SQLite), 28
-     incremental_vacuum (any value ignored),
+     incremental_vacuum (any value ignored);
+     unit 177: 29 mmap_size / 30 threads /
+     31 wal_autocheckpoint (value normalized
+     at parse as SQLite measured; threads -1
+     is an ignored form, mmap_size answers
+     no row on an in-memory schema),
      with the object name in
      the third field (None = no argument, Some ""
      = a numeric argument, which matches nothing,
@@ -2320,6 +2325,17 @@ type sqlite_db = {
   mutable sq_auto_vacuum : int;
   mutable sq_av_pending : int;
   mutable sq_fmt_header : bool;
+  (* unit 177: PRAGMA mmap_size (default 0,
+     per schema) / threads (default 0) /
+     wal_autocheckpoint (default 1000), the
+     latter two connection-level (an aux./
+     main. qualifier routes to main, see
+     conn_pragma in sq_route); none persisted,
+     rollback does not undo them, as SQLite
+     measured) *)
+  mutable sq_mmap : int;
+  mutable sq_threads : int;
+  mutable sq_walac : int;
   mutable sq_dv : int;
   mutable sq_dv_token : int64 option;
 }
@@ -8257,6 +8273,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         | "FOREIGN_KEY_CHECK" -> 26
         | "QUERY_ONLY" -> 27
         | "INCREMENTAL_VACUUM" -> 28
+        | "MMAP_SIZE" -> 29
+        | "THREADS" -> 30
+        | "WAL_AUTOCHECKPOINT" -> 31
         | _ -> err ()
       in
       let parse_value () =
@@ -8296,6 +8315,12 @@ let rec sq_parse (sql : string) : sqlite_parsed =
              a negative token is 0, as measured) *)
           let first_digit = Char.code sql.[!pos] - 48 in
           let mag = ref 0 in
+          (* unit 177: threads takes the numeric
+             token modulo 2^31 (2147483648 is 0,
+             2147483649 is 1, as measured), tracked
+             digit by digit past the saturation
+             cap *)
+          let mod32 = ref 0 in
           while !pos < n && sql.[!pos] >= '0'
                 && sql.[!pos] <= '9' do
             (* unit 109: cap above the int32 range so
@@ -8304,6 +8329,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                foreign_keys only tests the sign *)
             if !mag <= 1000000000 then
               mag := !mag * 10 + (Char.code sql.[!pos] - 48);
+            mod32 :=
+              (!mod32 * 10 + (Char.code sql.[!pos] - 48))
+              land 0x7fffffff;
             incr pos
           done;
           let frac = ref false in
@@ -8313,7 +8341,14 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             while !pos < n && sql.[!pos] >= '0'
                   && sql.[!pos] <= '9' do incr pos done
           end;
-          if kind = 20 then
+          if kind = 30 then
+            (* unit 177: a fractional or negative
+               threads token is ignored (-1), else
+               the token modulo 2^31 clamped to 8,
+               as SQLite measured *)
+            `Num (if !frac || (sign < 0 && !mag <> 0)
+                  then -1 else min 8 !mod32)
+          else if kind = 20 then
             `Num (if sign < 0 || first_digit > 2
                   then 0 else first_digit)
           else if kind = 22 && !frac then
@@ -8328,7 +8363,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                         || kind = 22 || kind = 13
                         || kind = 14 || kind = 17
                         || kind = 15 || kind = 16
-                        || kind = 25 || kind = 28)
+                        || kind = 25 || kind = 28
+                        || kind = 29 || kind = 30
+                        || kind = 31)
         then begin
           (* unit 174: a quoted-identifier value,
              as SQLite (journal_mode="wal",
@@ -8349,7 +8386,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           if kind = 19 || kind = 20 || kind = 22
              || kind = 13 || kind = 14 || kind = 17
              || kind = 15 || kind = 16 || kind = 25
-             || kind = 28
+             || kind = 28 || kind = 29 || kind = 30
+             || kind = 31
           then `Str t
           else `Word (sq_upper t)
         end else if is_ident_start c then
@@ -8867,6 +8905,196 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                         -> x
                       | _ -> -1))
             | _ -> -1
+          in
+          Sq_pragma (kind, Some x, None)
+      | (29 | 30 | 31), Some v ->
+          (* unit 177 mmap_size / threads /
+             wal_autocheckpoint, python3 sqlite3
+             3.45.1 measured.  mmap_size: a number
+             truncated, a word, or a string (a 0x
+             hex prefix at its very start as an
+             int64, else a signed decimal prefix
+             after leading blanks), clamped to
+             0..2147418112.  threads: a pure
+             integer only (a numeric token was
+             reduced in parse_value; a string is
+             an exact 0x hex form, possibly empty
+             after the 0x, or a signed decimal
+             with blanks around; anything else,
+             a negative value, or an int64
+             overflow is ignored, -1), else the
+             value modulo 2^31 clamped to 8.
+             wal_autocheckpoint: the cache_size
+             normalization clamped below at 0 *)
+          let hex_val c =
+            if c >= '0' && c <= '9' then Char.code c - 48
+            else if c >= 'a' && c <= 'f'
+            then Char.code c - 87
+            else if c >= 'A' && c <= 'F'
+            then Char.code c - 55
+            else -1
+          in
+          let blank c =
+            c = ' ' || (c >= '\t' && c <= '\r')
+          in
+          let mmap_cap = 2147418112 in
+          let mmap_str t =
+            let m = String.length t in
+            if m >= 2 && t.[0] = '0'
+               && (t.[1] = 'x' || t.[1] = 'X')
+            then begin
+              (* hex prefix as int64: a value at or
+                 above 2^63 reads negative, hence 0 *)
+              let acc = ref 0 in
+              let sig_d = ref 0 in
+              let first = ref 0 in
+              let i = ref 2 in
+              while !i < m && hex_val t.[!i] >= 0 do
+                let h = hex_val t.[!i] in
+                if !sig_d > 0 || h <> 0 then begin
+                  if !sig_d = 0 then first := h;
+                  incr sig_d;
+                  if !acc <= mmap_cap then
+                    acc := !acc * 16 + h
+                end;
+                incr i
+              done;
+              if !sig_d > 16
+                 || (!sig_d = 16 && !first >= 8)
+              then 0
+              else min mmap_cap !acc
+            end else begin
+              let i = ref 0 in
+              while !i < m && blank t.[!i] do incr i done;
+              let sign = ref 1 in
+              if !i < m && (t.[!i] = '-' || t.[!i] = '+')
+              then begin
+                if t.[!i] = '-' then sign := -1;
+                incr i
+              end;
+              let mag = ref 0 in
+              while !i < m && t.[!i] >= '0'
+                    && t.[!i] <= '9' do
+                if !mag <= mmap_cap then
+                  mag :=
+                    !mag * 10 + (Char.code t.[!i] - 48);
+                incr i
+              done;
+              if !sign < 0 then 0 else min mmap_cap !mag
+            end
+          in
+          let threads_str t =
+            let m = String.length t in
+            if m >= 2 && t.[0] = '0'
+               && (t.[1] = 'x' || t.[1] = 'X')
+            then begin
+              let acc = ref 0 in
+              let sig_d = ref 0 in
+              let first = ref 0 in
+              let ok = ref true in
+              for i = 2 to m - 1 do
+                let h = hex_val t.[i] in
+                if h < 0 then ok := false
+                else begin
+                  if !sig_d > 0 || h <> 0 then begin
+                    if !sig_d = 0 then first := h;
+                    incr sig_d
+                  end;
+                  acc := (!acc * 16 + h) land 0x7fffffff
+                end
+              done;
+              if not !ok || !sig_d > 16
+                 || (!sig_d = 16 && !first >= 8)
+              then -1
+              else min 8 !acc
+            end else begin
+              let i = ref 0 in
+              while !i < m && blank t.[!i] do incr i done;
+              let sign = ref 1 in
+              if !i < m && (t.[!i] = '-' || t.[!i] = '+')
+              then begin
+                if t.[!i] = '-' then sign := -1;
+                incr i
+              end;
+              let acc = ref 0 in
+              let mag = ref 0L in
+              let over = ref false in
+              let any = ref false in
+              while !i < m && t.[!i] >= '0'
+                    && t.[!i] <= '9' do
+                let d = Char.code t.[!i] - 48 in
+                any := true;
+                acc := (!acc * 10 + d) land 0x7fffffff;
+                if !mag > 922337203685477580L then
+                  over := true
+                else begin
+                  mag :=
+                    Int64.add
+                      (Int64.mul !mag 10L)
+                      (Int64.of_int d);
+                  if !mag < 0L then over := true
+                end;
+                incr i
+              done;
+              while !i < m && blank t.[!i] do incr i done;
+              if not !any || !i <> m || !over
+                 || (!sign < 0 && !mag <> 0L)
+              then -1
+              else min 8 !acc
+            end
+          in
+          let wal_str t =
+            (* the cache_size string form *)
+            let m = String.length t in
+            if m >= 2 && t.[0] = '0'
+               && (t.[1] = 'x' || t.[1] = 'X')
+            then begin
+              let acc = ref 0 in
+              let i = ref 2 in
+              while !i < m && hex_val t.[!i] >= 0 do
+                if !acc <= 2147483647 then
+                  acc := !acc * 16 + hex_val t.[!i];
+                incr i
+              done;
+              if !acc > 2147483647 then 0 else !acc
+            end else begin
+              let i = ref 0 in
+              let sign = ref 1 in
+              if m > 0 && (t.[0] = '-' || t.[0] = '+')
+              then begin
+                if t.[0] = '-' then sign := -1;
+                incr i
+              end;
+              let mag = ref 0 in
+              let any = ref false in
+              while !i < m && t.[!i] >= '0'
+                    && t.[!i] <= '9' do
+                any := true;
+                if !mag <= 1000000000 then
+                  mag :=
+                    !mag * 10 + (Char.code t.[!i] - 48);
+                incr i
+              done;
+              if not !any then 0
+              else
+                let x = !sign * !mag in
+                if x < 0 || x > 2147483647 then 0 else x
+            end
+          in
+          let x =
+            match kind, v with
+            | 29, `Num x ->
+                if x < 0 then 0 else min mmap_cap x
+            | 29, `Word _ -> 0
+            | 29, `Str t -> mmap_str t
+            | 30, `Num x -> x
+            | 30, `Word _ -> -1
+            | 30, `Str t -> threads_str t
+            | 31, `Num x ->
+                if x < 0 || x > 2147483647 then 0 else x
+            | 31, `Word _ -> 0
+            | _, `Str t -> wal_str t
+            | _ -> 0
           in
           Sq_pragma (kind, Some x, None)
       | kind, Some _ when kind >= 13 -> err ()
@@ -19142,6 +19370,8 @@ let sq_attach_execute db binds file name =
       sq_page_size; sq_page_pending = 0;
       sq_auto_vacuum; sq_av_pending = -1;
       sq_fmt_header;
+      sq_mmap = 0; sq_threads = db.sq_threads;
+      sq_walac = db.sq_walac;
       sq_dv = 1; sq_dv_token = sq_token }
   in
   attached.sq_state_token <-
@@ -21228,6 +21458,10 @@ let rec sq_execute_raw db binds = function
               SQLite measured *)
            if db.sq_readonly || db.sq_query_only
            then raise (Sq_error 8)
+       | 29, Some x -> db.sq_mmap <- x
+       | 30, Some x ->
+           if x >= 0 then db.sq_threads <- x
+       | 31, Some x -> db.sq_walac <- x
        | 19, Some x -> db.sq_cache <- x
        | 20, Some x -> db.sq_temp_store <- x
        | 22, Some x ->
@@ -21380,6 +21614,23 @@ let rec sq_execute_raw db binds = function
                       [ [ Sq_text child; Sq_int rowid;
                           Sq_text parent;
                           Sq_int (Int64.of_int fkid) ] ]))
+       | 29, _ ->
+           (* unit 177: an in-memory schema answers
+              no mmap_size row, set or query, as
+              SQLite; the value is still stored *)
+           if db.sq_path = None then None
+           else
+             Some ([ "mmap_size" ],
+                   [ [ Sq_int
+                         (Int64.of_int db.sq_mmap) ] ])
+       | 30, _ ->
+           Some ([ "threads" ],
+                 [ [ Sq_int
+                       (Int64.of_int db.sq_threads) ] ])
+       | 31, _ ->
+           Some ([ "wal_autocheckpoint" ],
+                 [ [ Sq_int
+                       (Int64.of_int db.sq_walac) ] ])
        | _ -> Some (sq_pragma101_rows db kind arg))
   | Sq_vacuum (schema, into) ->
       sq_vacuum_execute db binds schema into
@@ -26645,7 +26896,8 @@ let rec sq_route db sql =
         | "DATABASE_LIST" | "BUSY_TIMEOUT"
         | "FOREIGN_KEYS"
         | "QUERY_ONLY" | "COLLATION_LIST"
-        | "TEMP_STORE" | "ENCODING" -> true
+        | "TEMP_STORE" | "ENCODING"
+        | "THREADS" | "WAL_AUTOCHECKPOINT" -> true
         | _ -> false
       in
       for k = 0 to nt - 1 do
@@ -46865,6 +47117,8 @@ and call_builtin it name args =
                 sq_page_size; sq_page_pending = 0;
                 sq_auto_vacuum; sq_av_pending = -1;
                 sq_fmt_header;
+                sq_mmap = 0; sq_threads = 0;
+                sq_walac = 1000;
                 sq_dv = 1;
                 sq_dv_token = sq_token }
             in
