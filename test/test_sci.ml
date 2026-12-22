@@ -135689,7 +135689,49 @@ L_E:
     run_asm_loud "loud_fragment_forks" loud_forks_src
   in
   report "asm loud fragment trap" (loud_asm_code = 99)
-    (Printf.sprintf "code=%d" loud_asm_code)
+    (Printf.sprintf "code=%d" loud_asm_code);
+  (* residual18 (muse 82119): S1 errno 1 case + S2 panic
+     encoding registered closed, no code change.  open
+     accmode 3 fails -1 both ends, errno interp 22 EINVAL
+     vs glibc 21 EISDIR (interp pin "interp open accmode3"
+     above; C pin here).  S2: abort interp exit 134 vs C
+     SIGABRT (shell 134, pinned above), null deref interp
+     PANIC 105 exit 233 vs C panic 101 exit 229 (pinned
+     here).  Both ends loud, stdout identical; the fork is
+     encoding only and stays registered, sweep still counts
+     them mismatch. *)
+  let r18_acc_src = {|@extern open(path: ptr, flags: i32, ...) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PD = utf8:"/tmp"
+@const F = utf8:"acc3=%ld e=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    store ep+0, 42 as i32
+    acc3 = call @open(&PD, 3)
+    e = load ep+0 as i32
+    q = call @printf(&F, acc3, e)
+    !q
+    !acc3
+    !e
+    !ep
+    return 0|} in
+  run_case "r18 errno accmode c" r18_acc_src 0 "acc3=-1 e=21\n";
+  expect_run "r18 errno accmode interp" r18_acc_src 0
+    "acc3=-1 e=22\n";
+  let r18_nullderef_src = {|@extern getenv(name: ptr) -> ptr
+@const K = utf8:"SA_R18_MISS_XYZ"
+@main() -> i32:
+L_E:
+    p = call @getenv(&K)
+    v = load p+0 as u8
+    !v
+    !p
+    return 0
+|} in
+  run_case "r18 panic encoding c" r18_nullderef_src 229 "";
+  expect_run "r18 panic encoding interp" r18_nullderef_src 233 ""
 
 
 let () =
