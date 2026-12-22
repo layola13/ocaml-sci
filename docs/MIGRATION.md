@@ -7351,6 +7351,81 @@ SQLite 转 text，语料按现行双侧一致
 GROUP BY/JOIN 的 INSERT..SELECT，或
 pg/mysql 真服务器差分。
 
+## db 单元 166：复合 ORDER BY 序数键收口
+
+复合 SELECT 的 ORDER BY 序数键由回 1
+收口到真语义（interp+ASM 同语义；口径
+先 python3 sqlite3 3.45.1 实测）：整数
+字面量键（裸形、括号形、一元加形、负形，
+均可带 COLLATE 后缀）指复合结果的
+1 起位置，与结果名/别名键任意混排多键，
+ASC/DESC、NULL ASC 在前 DESC 在后、
+同键稳定，collation 取复合结果列的
+（各支最强者口径沿既有），显式 COLLATE
+覆盖（如 nocase 列 order by 1 collate
+binary 按 binary 排，实测一致）。四算子
+UNION/UNION ALL/INTERSECT/EXCEPT 与
+三支复合、VALUES 左支/无 FROM 支/星号
+支/DISTINCT 支/表达式项支均通；到达
+位置沿既有复合可达面：主语句、INSERT/
+REPLACE/OR IGNORE 复合源（含 ON
+CONFLICT/RETURNING 候选序）、CREATE
+VIEW/CTAS（含重开后视图刷新）、CTE 体
+与 CTE 主复合、派生表、子查询内层
+（IN/NOT IN/标量/EXISTS、CASE WHEN、
+HAVING IN、UPDATE WHERE、RETURNING/
+INSERT VALUES 标量项）、触发器体
+INSERT 复合、attach 跨 schema、EXPLAIN
+[QUERY PLAN]；? 在分支 WHERE 与
+LIMIT/OFFSET 中按书写序绑定，
+prepare/bind/step/reset/clear/finalize
+全通，prepare 期校验序数范围。界沿
+既有：复合物化行 ≤64、列 ≤8（序数
+8 通、9 回 1）、ORDER BY 键 ≤32
+（32 键通、33 回 1）、SQL ≤511B 等。
+坏形回 1 且不造行/不落行：序数 0、负数
+（含 -0/+0）、超列数（含 2147483648 与
+更大整数，实测同为报错）、实数/文本/
+表达式/? 键、未知列名、未知 collation、
+末支 VALUES 后 ORDER BY（同 SQLite
+语法错）、独立 VALUES ORDER BY。
+诚实界（回 1，SQLite 允许）：plain
+SELECT 与 INSERT..SELECT 直源的序数键
+（既有界，本单元只收复合尾；派生/CTE
+外层、DISTINCT/GROUP BY/JOIN/聚合的
+plain 序数同界）、NULLS FIRST/LAST、
+限定复合键 t.a（实测 SQLite 允许）、
+双重 COLLATE 后缀；左 VALUES 的
+columnN 名键本引擎仍认、SQLite 拒绝，
+沿单元 150 偏离明记；序数越界的坏视图
+登记成功、引用才报错，与 SQLite 一致。既有语料期望
+翻转 6 处（union71、valunion150、
+inter151、starval160 两处、insord165
+的复合 order by 1 坏形改同长 order by
+9 维持回 1 与状态不变；新语料覆盖成功
+形）。新增 compord166 双侧同语料 323
+项检查（主形/多键混排/别名/重复键/
+三列与星号支/四算子/三支/VALUES 与
+无 FROM 支/8 列界/collation 与显式
+覆盖、坏形与 plain 界、INSERT 复合
+RETURNING/UPSERT/OR IGNORE/REPLACE、
+VIEW/CTAS/坏视图、CTE/派生/子查询
+各位置、触发器体、EXPLAIN、prepare
+校验与 ? 绑定 step 周期、32/33 键界、
+事务/保存点、query_only 回 8 与坏键
+回 1、attach 双向、重开）与跨后端
+相位 write/read/read2 分别 22/22/18
+项检查（main+aux 文件库、双向读写，
+magics SCDB110U、载荷 94256 不变，
+持久化格式不变）。剩余偏离：上述
+诚实界；pg/mysql 真服务器差分未做；
+sci 引擎持久化（open 仍不落盘）未做。
+全量 test_sci 读数见提交说明。下一步：
+plain ORDER BY 序数键，或直源
+DISTINCT/GROUP BY/JOIN 的
+INSERT..SELECT，或 pg/mysql 真服务器
+差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

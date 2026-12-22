@@ -827,6 +827,22 @@ type my_result = {
    errors at creation and IF NOT EXISTS does
    not exempt it (SQLite registers the bad
    view), a documented deviation.
+   Unit 166 closes the compound ORDER BY
+   ordinal key (measured): an integer-literal
+   key (bare / parenthesised / unary-plus, or
+   negated, optionally COLLATE-wrapped) names
+   the 1-based compound result position at
+   every compound position above plus CTE /
+   derived / subquery inners, mixed freely
+   with result-name keys, ASC/DESC and the
+   compound result column collation (explicit
+   COLLATE overrides); out of range (0,
+   negative, past the arity) errors 1, as do
+   a real / text / expression / ? key.  A
+   plain SELECT or INSERT..SELECT source
+   ordinal stays error 1 (existing bound,
+   SQLite allows), as do NULLS FIRST/LAST
+   and a qualified compound key.
    Unit 84 adds INSERT OR IGNORE / OR
    REPLACE (and the REPLACE verb, = OR REPLACE; OR
    ABORT is plain INSERT, OR FAIL / OR ROLLBACK are
@@ -1693,6 +1709,14 @@ type sqlite_order_key =
      explicit COLLATE id *)
   | Sq_order_col of sqlite_colref * int option
   | Sq_order_expr of sqlite_expr
+  (* unit 166: an integer-literal key (optionally
+     negated, optionally COLLATE-wrapped) is a
+     compound ORDER BY ordinal: 1-based result
+     position, validated against the compound
+     arity; a plain SELECT / INSERT..SELECT source
+     ordinal stays error 1 (the existing bound,
+     SQLite allows it there too) *)
+  | Sq_order_ord of int64 * int option
 type sqlite_order = (sqlite_order_key * bool) list
 type sqlite_limit = sqlite_value option
 
@@ -5061,13 +5085,31 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         expect_kw "BY";
         let key () =
           let e = expr () in
+          (* unit 166: ordinal forms, as SQLite
+             measured: a bare / parenthesised /
+             unary-plus integer literal, its negation
+             (out of range unless the compound arity
+             somehow fits, it never does), each with
+             an optional COLLATE suffix *)
+          let ordinal = function
+            | Sq_expr_lit (Sq_int k) -> Some k
+            | Sq_expr_neg (Sq_expr_lit (Sq_int k)) ->
+                Some (Int64.neg k)
+            | _ -> None
+          in
           let col =
             match e with
             | Sq_expr_col r -> Sq_order_col (r, None)
             | Sq_expr_collate (c, Sq_expr_col r) ->
                 Sq_order_col (r, Some c)
-            | Sq_expr_lit (Sq_int _) -> err ()
-            | _ -> Sq_order_expr e
+            | Sq_expr_collate (c, inner) ->
+                (match ordinal inner with
+                 | Some k -> Sq_order_ord (k, Some c)
+                 | None -> Sq_order_expr e)
+            | _ ->
+                (match ordinal e with
+                 | Some k -> Sq_order_ord (k, None)
+                 | None -> Sq_order_expr e)
           in
           let desc =
             if accept_kw "DESC" then true
@@ -13421,7 +13463,7 @@ let rec sq_parsed_scalars db = function
           (fun (key, _) ->
              match key with
              | Sq_order_expr e -> sq_expr_scalars e
-             | Sq_order_col _ -> [])
+             | Sq_order_col _ | Sq_order_ord _ -> [])
           order
       in
       let synth =
@@ -15089,6 +15131,10 @@ let rec sq_validate_raw db = function
            List.iter
              (fun (key, _) ->
                 match key with
+                | Sq_order_ord _ ->
+                    (* unit 166: a plain ordinal key
+                       stays error 1 (existing bound) *)
+                    raise (Sq_error 1)
                 | Sq_order_expr e ->
                     (* unit 75: expression key, plain only *)
                     if agg_query then raise (Sq_error 1);
@@ -15286,6 +15332,12 @@ let rec sq_validate_raw db = function
         (fun (key, _) ->
            match key with
            | Sq_order_expr _ -> raise (Sq_error 1)
+           | Sq_order_ord (k, _) ->
+               (* unit 166: 1-based result position,
+                  out of range errors (SQLite) *)
+               if k < 1L
+                  || k > Int64.of_int (List.length names)
+               then raise (Sq_error 1)
            | Sq_order_col ((qual, c), _) ->
                if qual <> None then raise (Sq_error 1);
                if not
@@ -19321,6 +19373,7 @@ let rec sq_select_raw db binds = function
         List.map
           (fun (key, _) ->
              match key with
+             | Sq_order_ord _ -> raise (Sq_error 1)
              | Sq_order_expr e -> snd (sq_expr_coll e)
              | Sq_order_col (((qual, c) as ref), expl) ->
                  (match expl with
@@ -19454,6 +19507,7 @@ let rec sq_select_raw db binds = function
             List.map
               (fun (key, _) ->
                  match key with
+                 | Sq_order_ord _ -> raise (Sq_error 1)
                  | Sq_order_expr e -> `Expr e
                  | Sq_order_col (((qual, c) as ref), _) ->
                      let alias_idx =
@@ -19646,7 +19700,8 @@ let rec sq_select_raw db binds = function
                  let (qual, c) =
                    match key with
                    | Sq_order_col (ref, _) -> ref
-                   | Sq_order_expr _ -> (None, "")
+                   | Sq_order_expr _ | Sq_order_ord _ ->
+                       (None, "")
                  in
                  let rec find i = function
                    | [] -> None
@@ -19921,24 +19976,35 @@ let rec sq_select_raw db binds = function
       let key_idxs =
         List.map
           (fun (key, desc) ->
-             let (c, expl) =
+             let (i, expl) =
                match key with
-               | Sq_order_col ((_, c), expl) -> (c, expl)
+               | Sq_order_ord (k, expl) ->
+                   (* unit 166: positional key; the
+                      collation is the compound result
+                      column's unless COLLATE overrides,
+                      as SQLite measured *)
+                   if k < 1L
+                      || k > Int64.of_int arity
+                   then raise (Sq_error 1);
+                   (Int64.to_int k - 1, expl)
                | Sq_order_expr _ -> raise (Sq_error 1)
-             in
-             let rec find i = function
-               | [] -> None
-               | nm :: rest ->
-                   if sq_upper nm = sq_upper c then Some i
-                   else find (i + 1) rest
-             in
-             let i =
-               match find 0 names with
-               | Some i -> i
-               | None ->
-                   (match find 0 all_names with
-                    | Some i -> i mod arity
-                    | None -> raise (Sq_error 1))
+               | Sq_order_col ((_, c), expl) ->
+                   let rec find i = function
+                     | [] -> None
+                     | nm :: rest ->
+                         if sq_upper nm = sq_upper c
+                         then Some i
+                         else find (i + 1) rest
+                   in
+                   let i =
+                     match find 0 names with
+                     | Some i -> i
+                     | None ->
+                         (match find 0 all_names with
+                          | Some i -> i mod arity
+                          | None -> raise (Sq_error 1))
+                   in
+                   (i, expl)
              in
              (i, desc,
               match expl with
