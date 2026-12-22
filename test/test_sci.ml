@@ -136064,7 +136064,58 @@ L_E:
     !buf
     return 0
 |} in
-  run_case "r18 l3 snprintf small c" r18_l3_snprintf_src 1 ""
+  run_case "r18 l3 snprintf small c" r18_l3_snprintf_src 1 "";
+  (* residual18 L5 registry/store (DIR excluded) *)
+  let r18_l5_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern getifaddrs(ifap: ptr) -> i32
+@extern freeifaddrs(ifa: ptr) -> void
+@const F = utf8:"rc=%d headp=%d\n"
+@main() -> i32:
+L_E:
+    slot = alloc 8
+    store slot+0, 0 as i64
+    rc = call @getifaddrs(slot)
+    head = load slot+0 as ptr
+    hp = ne head, 0
+    call @freeifaddrs(head)
+    call @freeifaddrs(0)
+    q = call @printf(&F, rc, hp)
+    !q
+    !hp
+    !head
+    !rc
+    !slot
+    return 0
+|} in
+  run_case "r18 l5 ifaddrs c" r18_l5_src 0 "rc=0 headp=1\n";
+  let r18_l5_double_src = {|@extern getifaddrs(ifap: ptr) -> i32
+@extern freeifaddrs(ifa: ptr) -> void
+@main() -> i32:
+L_E:
+    slot = alloc 8
+    store slot+0, 0 as i64
+    rc = call @getifaddrs(slot)
+    !rc
+    head = load slot+0 as ptr
+    call @freeifaddrs(head)
+    call @freeifaddrs(head)
+    !head
+    !slot
+    return 0
+|} in
+  run_case "r18 l5 freeifaddrs double c" r18_l5_double_src 1 "";
+  let r18_l5_store_src = {|@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@const K = utf8:"kk"
+@main() -> i32:
+L_E:
+    s = call @sa_global_u64_set(&K, 2, 9)
+    !s
+    r = call @sa_global_u64_get(&K, 2, 0)
+    !r
+    return 0
+|} in
+  run_case "r18 l5 store null c" r18_l5_store_src 1 ""
 
 
 let () =

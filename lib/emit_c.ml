@@ -2754,7 +2754,11 @@ let r18_guard_externs =
     "rewind"; "setvbuf"; "setbuf"; "ungetc"; "fflush";
     "tmpfile"; "fscanf";
     (* L3 format conversions *)
-    "printf"; "snprintf"; "sprintf"; "sscanf"; "scanf" ]
+    "printf"; "snprintf"; "sprintf"; "sscanf"; "scanf";
+    (* L5 registry/store (DIR 3 excluded, inventory166) *)
+    "freeifaddrs"; "sa_global_u64_get";
+    "sa_global_u64_set_once"; "sa_global_u64_add";
+    "sa_global_bytes_get" ]
 
 (* Abort C hybrid (muse 63932): ruled strong-symbol /
    not-mirrored family prefixes.  A weak stub under one of
@@ -7177,6 +7181,43 @@ static SA_UNUSED void sa_cx_guard_sprintf(const void *buf,
   va_start(ap, nargs);
   sa_cx_guard_snprintf_buf("sprintf", buf, 0, 0, fmt, ap);
   va_end(ap);
+}
+/* L5 registry/store: live getifaddrs list heads.
+   freeifaddrs of anything but a live head (second
+   free, interior node, wild/zeroed buffer) is loud;
+   NULL is a no-op.  readdir/closedir stay excluded
+   with inventory166 (no DIR source ruling yet). */
+static void **sa_cx_guard_ifaddrs SA_UNUSED;
+static uint64_t sa_cx_guard_ifaddrs_n SA_UNUSED;
+static uint64_t sa_cx_guard_ifaddrs_cap SA_UNUSED;
+static SA_UNUSED void sa_cx_guard_ifaddrs_open(
+    const void *head) {
+  if (!head) return;
+  sa_cx_glock();
+  sa_cx_guard_set_add(&sa_cx_guard_ifaddrs,
+                      &sa_cx_guard_ifaddrs_n,
+                      &sa_cx_guard_ifaddrs_cap, head);
+  sa_cx_gunlock();
+}
+static SA_UNUSED void sa_cx_guard_freeifaddrs(
+    const void *head) {
+  int live;
+  if (!head) return;
+  sa_cx_glock();
+  live = sa_cx_guard_set_has(sa_cx_guard_ifaddrs,
+                             sa_cx_guard_ifaddrs_n, head);
+  if (live)
+    sa_cx_guard_set_del(sa_cx_guard_ifaddrs,
+                        &sa_cx_guard_ifaddrs_n, head);
+  sa_cx_gunlock();
+  if (!live)
+    sa_cx_guard_loud(
+        "freeifaddrs: not a live getifaddrs list head "
+        "(glibc double-free / invalid-pointer shape)");
+}
+static SA_UNUSED void sa_cx_guard_store_out(const void *out) {
+  if (!out || sa_cx_guard_wild(out))
+    sa_cx_guard_loud("store to non-pointer");
 }
 |};
   emit "static SA_UNUSED int sa_argc_g; static SA_UNUSED char **sa_argv_g;";
@@ -27711,6 +27752,7 @@ static SA_UNUSED int32_t sa_cx_st_global_u64_add(void *k, int64_t klen,
   sa_cx_st_slice key = sa_cx_st_in(k, klen);
   sa_cx_st_global *g;
   if (key.bad) return 1;
+  sa_cx_guard_store_out(out);
   g = sa_cx_st_global_ensure(&sa_cx_st_globals_u64,
                              &sa_cx_st_globals_u64_n, key);
   g->v += delta;
@@ -27732,6 +27774,7 @@ static SA_UNUSED int32_t sa_cx_st_global_u64_set_once(void *k, int64_t klen,
   sa_cx_st_slice key = sa_cx_st_in(k, klen);
   sa_cx_st_global *g;
   if (key.bad) return 1;
+  sa_cx_guard_store_out(out);
   g = sa_cx_st_global_find(sa_cx_st_globals_u64, sa_cx_st_globals_u64_n,
                            key);
   if (g) {
@@ -27749,6 +27792,7 @@ static SA_UNUSED int32_t sa_cx_st_global_u64_get(void *k, int64_t klen,
   sa_cx_st_slice key = sa_cx_st_in(k, klen);
   sa_cx_st_global *g;
   if (key.bad) return 1;
+  sa_cx_guard_store_out(out);
   g = sa_cx_st_global_find(sa_cx_st_globals_u64, sa_cx_st_globals_u64_n,
                            key);
   if (!g) {
@@ -27779,6 +27823,7 @@ static SA_UNUSED int32_t sa_cx_st_global_bytes_get(void *k, int64_t klen,
   sa_cx_st_slice key = sa_cx_st_in(k, klen);
   sa_cx_st_global *g;
   if (key.bad) return 1;
+  sa_cx_guard_store_out(olen);
   g = sa_cx_st_global_find(sa_cx_st_globals_bytes,
                            sa_cx_st_globals_bytes_n, key);
   if (!g) {
@@ -50044,6 +50089,11 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                            (r18_a 0) (r18_a 1)
                            (max 0 (List.length arg_strs - 2))
                            arr
+                   | "freeifaddrs" ->
+                       Printf.sprintf
+                         "sa_cx_guard_freeifaddrs((void \
+                          *)(uintptr_t)(%s)); "
+                         (r18_a 0)
                    | _ -> ""
                  in
                  let r18_post =
@@ -50064,6 +50114,12 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                           stream live, failure is invisible;
                           registered hole *)
                        ""
+                   | "getifaddrs", Some d ->
+                       Printf.sprintf
+                         " if ((int)%s == 0 && (%s)) \
+                          sa_cx_guard_ifaddrs_open(*(void \
+                          **)(uintptr_t)(%s));"
+                         (reg_name d) (r18_a 0) (r18_a 0)
                    | _ -> ""
                  in
                  r18_guard
