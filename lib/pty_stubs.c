@@ -314,6 +314,60 @@ CAMLprim value sa_nanosleep_errno(value sec, value nsec,
   CAMLreturn(res);
 }
 
+/* poll for the libc-direct interp mirror (inventory167):
+ * Unix.select cannot distinguish POLLHUP/POLLERR from
+ * readable data, so the wait runs through glibc poll
+ * itself with the modelled errno preset installed and
+ * the kernel/glibc keep their own readiness, revents
+ * and errno shapes (measured glibc 2.39: ready count
+ * with revents cleared-then-set per entry, negative fd
+ * entries ignored with revents 0, an unopened fd reports
+ * POLLNVAL, POLLERR/POLLHUP/POLLNVAL reported regardless
+ * of the events mask, errno untouched on success and on
+ * timeout, EINTR -1/4 with revents cleared, nfds past
+ * RLIMIT_NOFILE -1/EINVAL with the array untouched).
+ * image is the caller's nfds pollfd entries verbatim
+ * (8 bytes each: fd i32, events i16, revents i16; empty
+ * for nfds 0, handed to poll as NULL); the returned
+ * image is the same buffer after the call, so an
+ * untouched-on-EINVAL array writes back identically and
+ * a cleared-on-EINTR one writes back cleared.  A NULL
+ * or wild fds with nfds > 0 never reaches here: the
+ * OCaml arm raises its loud trap for it.  Returns
+ * (rc, errno_after, image_out). */
+CAMLprim value sa_poll_errno(value image, value timeout,
+                             value preset) {
+  CAMLparam3(image, timeout, preset);
+  CAMLlocal2(res, out);
+  size_t len = caml_string_length(image);
+  nfds_t nfds = (nfds_t)(len / 8);
+  struct pollfd *fds = NULL;
+  int rc, e;
+  if (len > 0) {
+    fds = malloc(len);
+    if (!fds) {
+      res = caml_alloc_tuple(3);
+      Store_field(res, 0, Val_int(-1));
+      Store_field(res, 1, Val_int(ENOMEM));
+      Store_field(res, 2, image);
+      CAMLreturn(res);
+    }
+    memcpy(fds, String_val(image), len);
+  }
+  errno = Int_val(preset);
+  rc = poll(fds, nfds, Int_val(timeout));
+  e = errno;
+  out = caml_alloc_string(len);
+  if (len > 0)
+    memcpy((char *)String_val(out), fds, len);
+  free(fds);
+  res = caml_alloc_tuple(3);
+  Store_field(res, 0, Val_int(rc));
+  Store_field(res, 1, Val_int(e));
+  Store_field(res, 2, out);
+  CAMLreturn(res);
+}
+
 /* CLOCK_MONOTONIC ns for sa_time_instant_ns. */
 #include <time.h>
 #include <stdint.h>

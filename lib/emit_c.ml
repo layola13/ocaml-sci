@@ -3033,7 +3033,8 @@ let emit_c (m : module_) : string =
          || s.fname = "inet_addr"
          || s.fname = "inet_ntop"
          || s.fname = "nanosleep"
-         || s.fname = "ntohs")
+         || s.fname = "ntohs"
+         || s.fname = "poll")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3763,6 +3764,24 @@ let emit_c (m : module_) : string =
       emit
         "extern int select(int, fd_set *, fd_set *, fd_set *, \
          struct timeval *);"
+    end;
+    if List.exists (fun s -> s.fname = "poll") externs then begin
+      (* poll (inventory167): POSIX name with no ISO C
+         declaration; without this a poll-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         prototype needs struct pollfd, so it carries
+         a guarded <poll.h> include (the select
+         shape); the term helper chunk's identical
+         declaration beside it is compatible.  Windows
+         has no poll (WSAPoll's shape differs),
+         registered. *)
+      emit "#if defined(__has_include)";
+      emit "# if __has_include(<poll.h>)";
+      emit "#  include <poll.h>";
+      emit "# endif";
+      emit "#endif";
+      emit "extern int poll(struct pollfd *, unsigned long, int);"
     end;
     if List.exists (fun s -> s.fname = "accept") externs then begin
       emit "#if defined(__has_include)";

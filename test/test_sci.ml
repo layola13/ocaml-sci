@@ -42929,6 +42929,518 @@ L_E:
     "fails=0 e=42,42,42,42 r=4660,1,65535,30806\n";
   expect_run "interp ntohs" ntohs_src 0
     "fails=0 e=42,42,42,42 r=4660,1,65535,30806\n";
+  (* poll (inventory167): rank 60 in the muse 74375
+     order (ococ freq 0, after opendir, which stays
+     held for the user's own release and is skipped);
+     emit_c is true libc poll but the interpreter
+     rejected it as an unknown extern and the C end
+     compiled implicit for a poll-only program
+     (measured with -Werror=implicit-function-
+     declaration on a minimal probe; emit_c now
+     self-declares it beside select).  Measured glibc
+     2.39 shapes (errno preset 42, -fno-builtin):
+     pollfd 8 bytes (fd i32, events i16, revents
+     i16), POLLIN 1 / POLLOUT 4 / POLLERR 8 /
+     POLLHUP 16 / POLLNVAL 32; ready count per entry
+     (duplicates count twice), revents cleared then
+     set, errno untouched; empty pipe timeout 0 and
+     30 ms both 0/revents 0; negative fd ignored with
+     revents 0 beside a ready entry; unopened fd
+     POLLNVAL even with events 0; POLLHUP unmasked
+     (events 0 still 16, data+HUP 17 with POLLIN,
+     16 with events 0) and POLLERR unmasked (8,
+     12 with POLLOUT); nfds 0 writes nothing (preset
+     revents kept) and NULL/nfds 0/timeout 30 is a
+     pure sleep; timeout -1 ready at once; events
+     0x8000 masks a ready pipe to 0.  EINTR (-1/4,
+     revents cleared) and nfds past RLIMIT_NOFILE
+     (-1/EINVAL, array untouched) are probe-measured
+     and inherited through the sa_poll_errno stub,
+     not pinned (signal/rlimit shapes). *)
+  let poll_src = {|@extern poll(fds: ptr, nfds: u64, timeout: i32) -> i32
+@extern pipe(fds: ptr) -> i32
+@extern read(fd: i32, buf: ptr, count: u64) -> i64
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern close(fd: i32) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const MSG = utf8:"x"
+@const F = utf8:"fails=%ld r=%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld v=%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    buf = stack_alloc 64
+    pbuf = stack_alloc 16
+    rp = call @pipe(pbuf)
+    ok = eq rp, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    rfd = load pbuf+0 as i32
+    wfd = load pbuf+4 as i32
+    store buf+0, rfd as i32
+    store buf+4, 1 as i16
+    store buf+6, 32767 as i16
+    store ep+0, 42 as i32
+    r1 = call @poll(buf, 1, 0)
+    e1 = load ep+0 as i32
+    v1 = load buf+6 as i16
+    ok = eq r1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq v1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e1, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    nw = call @write(wfd, &MSG, 1)
+    ok = eq nw, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, rfd as i32
+    store buf+4, 1 as i16
+    store buf+6, 32767 as i16
+    store ep+0, 42 as i32
+    r2 = call @poll(buf, 1, 0)
+    e2 = load ep+0 as i32
+    v2 = load buf+6 as i16
+    ok = eq r2, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq v2, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e2, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, wfd as i32
+    store buf+4, 4 as i16
+    store buf+6, 32767 as i16
+    store ep+0, 42 as i32
+    r3 = call @poll(buf, 1, 0)
+    e3 = load ep+0 as i32
+    v3 = load buf+6 as i16
+    ok = eq r3, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq v3, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e3, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, rfd as i32
+    store buf+4, 1 as i16
+    store buf+6, 32767 as i16
+    store buf+8, rfd as i32
+    store buf+12, 1 as i16
+    store buf+14, 32767 as i16
+    store ep+0, 42 as i32
+    r4 = call @poll(buf, 2, 0)
+    e4 = load ep+0 as i32
+    v4a = load buf+6 as i16
+    v4b = load buf+14 as i16
+    ok = eq r4, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq v4a, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq v4b, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e4, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, -1 as i32
+    store buf+4, 1 as i16
+    store buf+6, 32767 as i16
+    store buf+8, rfd as i32
+    store buf+12, 1 as i16
+    store buf+14, 32767 as i16
+    store ep+0, 42 as i32
+    r5 = call @poll(buf, 2, 0)
+    e5 = load ep+0 as i32
+    v5a = load buf+6 as i16
+    v5b = load buf+14 as i16
+    ok = eq r5, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq v5a, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq v5b, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e5, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, 9999 as i32
+    store buf+4, 1 as i16
+    store buf+6, 32767 as i16
+    store ep+0, 42 as i32
+    r6 = call @poll(buf, 1, 0)
+    e6 = load ep+0 as i32
+    v6 = load buf+6 as i16
+    ok = eq r6, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq v6, 32
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e6, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, 9999 as i32
+    store buf+4, 0 as i16
+    store buf+6, 32767 as i16
+    store ep+0, 42 as i32
+    r7 = call @poll(buf, 1, 0)
+    e7 = load ep+0 as i32
+    v7 = load buf+6 as i16
+    ok = eq r7, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq v7, 32
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e7, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    nr = call @read(rfd, pbuf, 1)
+    ok = eq nr, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, rfd as i32
+    store buf+4, 1 as i16
+    store buf+6, 32767 as i16
+    store ep+0, 42 as i32
+    r8 = call @poll(buf, 1, 30)
+    e8 = load ep+0 as i32
+    v8 = load buf+6 as i16
+    ok = eq r8, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq v8, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e8, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    cw = call @close(wfd)
+    ok = eq cw, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, rfd as i32
+    store buf+4, 0 as i16
+    store buf+6, 32767 as i16
+    store ep+0, 42 as i32
+    r9 = call @poll(buf, 1, 0)
+    e9 = load ep+0 as i32
+    v9 = load buf+6 as i16
+    ok = eq r9, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq v9, 16
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e9, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, rfd as i32
+    store buf+4, 1 as i16
+    store buf+6, 32767 as i16
+    store ep+0, 42 as i32
+    r10 = call @poll(buf, 1, 0)
+    e10 = load ep+0 as i32
+    v10 = load buf+6 as i16
+    ok = eq r10, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq v10, 16
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e10, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    rp2 = call @pipe(pbuf)
+    ok = eq rp2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    rfd2 = load pbuf+0 as i32
+    wfd2 = load pbuf+4 as i32
+    cr2 = call @close(rfd2)
+    ok = eq cr2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, wfd2 as i32
+    store buf+4, 0 as i16
+    store buf+6, 32767 as i16
+    store ep+0, 42 as i32
+    r11 = call @poll(buf, 1, 0)
+    e11 = load ep+0 as i32
+    v11 = load buf+6 as i16
+    ok = eq r11, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq v11, 8
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e11, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, wfd2 as i32
+    store buf+4, 4 as i16
+    store buf+6, 32767 as i16
+    store ep+0, 42 as i32
+    r12 = call @poll(buf, 1, 0)
+    e12 = load ep+0 as i32
+    v12 = load buf+6 as i16
+    ok = eq r12, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq v12, 12
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e12, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, rfd as i32
+    store buf+4, 1 as i16
+    store buf+6, 32767 as i16
+    store ep+0, 42 as i32
+    r13 = call @poll(buf, 0, 0)
+    e13 = load ep+0 as i32
+    v13 = load buf+6 as i16
+    ok = eq r13, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq v13, 32767
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e13, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r14 = call @poll(0, 0, 30)
+    e14 = load ep+0 as i32
+    ok = eq r14, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e14, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    rp3 = call @pipe(pbuf)
+    ok = eq rp3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    rfd3 = load pbuf+0 as i32
+    wfd3 = load pbuf+4 as i32
+    nw3 = call @write(wfd3, &MSG, 1)
+    ok = eq nw3, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, rfd3 as i32
+    store buf+4, 1 as i16
+    store buf+6, 32767 as i16
+    store ep+0, 42 as i32
+    r15 = call @poll(buf, 1, -1)
+    e15 = load ep+0 as i32
+    v15 = load buf+6 as i16
+    ok = eq r15, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq v15, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e15, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, rfd3 as i32
+    store buf+4, -32768 as i16
+    store buf+6, 32767 as i16
+    store ep+0, 42 as i32
+    r16 = call @poll(buf, 1, 0)
+    e16 = load ep+0 as i32
+    v16 = load buf+6 as i16
+    ok = eq r16, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq v16, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e16, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    rp4 = call @pipe(pbuf)
+    ok = eq rp4, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    rfd4 = load pbuf+0 as i32
+    wfd4 = load pbuf+4 as i32
+    nw4 = call @write(wfd4, &MSG, 1)
+    ok = eq nw4, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    cw4 = call @close(wfd4)
+    ok = eq cw4, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, rfd4 as i32
+    store buf+4, 1 as i16
+    store buf+6, 32767 as i16
+    store ep+0, 42 as i32
+    r17 = call @poll(buf, 1, 0)
+    e17 = load ep+0 as i32
+    v17 = load buf+6 as i16
+    ok = eq r17, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq v17, 17
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e17, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    store buf+0, rfd4 as i32
+    store buf+4, 0 as i16
+    store buf+6, 32767 as i16
+    store ep+0, 42 as i32
+    r18 = call @poll(buf, 1, 0)
+    e18 = load ep+0 as i32
+    v18 = load buf+6 as i16
+    ok = eq r18, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq v18, 16
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e18, 42
+    bad = sub 1, ok
+    fails = add fails, bad
+    cx0 = call @close(rfd)
+    ok = eq cx0, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cx1 = call @close(wfd2)
+    ok = eq cx1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cx2 = call @close(rfd3)
+    ok = eq cx2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cx3 = call @close(wfd3)
+    ok = eq cx3, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cx4 = call @close(rfd4)
+    ok = eq cx4, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18, v1, v2, v3, v4a, v4b, v5a, v5b, v6, v7, v8, v9, v10, v11, v12, v13, v15, v16, v17, v18, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18)
+    !q
+    !cx4
+    !cx3
+    !cx2
+    !cx1
+    !cx0
+    !v18
+    !e18
+    !r18
+    !v17
+    !e17
+    !r17
+    !cw4
+    !nw4
+    !wfd4
+    !rfd4
+    !rp4
+    !v16
+    !e16
+    !r16
+    !v15
+    !e15
+    !r15
+    !nw3
+    !wfd3
+    !rfd3
+    !rp3
+    !e14
+    !r14
+    !v13
+    !e13
+    !r13
+    !v12
+    !e12
+    !r12
+    !v11
+    !e11
+    !r11
+    !cr2
+    !wfd2
+    !rfd2
+    !rp2
+    !v10
+    !e10
+    !r10
+    !v9
+    !e9
+    !r9
+    !cw
+    !v8
+    !e8
+    !r8
+    !nr
+    !v7
+    !e7
+    !r7
+    !v6
+    !e6
+    !r6
+    !v5b
+    !v5a
+    !e5
+    !r5
+    !v4b
+    !v4a
+    !e4
+    !r4
+    !v3
+    !e3
+    !r3
+    !v2
+    !e2
+    !r2
+    !nw
+    !v1
+    !e1
+    !r1
+    !wfd
+    !rfd
+    !rp
+    !pbuf
+    !buf
+    !bad
+    !ok
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "poll" (prelude ^ poll_src) 0
+    "fails=0 r=0,1,1,2,1,1,1,0,1,1,1,1,0,0,1,0,1,1 v=0,1,4,1,1,0,1,32,32,0,16,16,8,12,32767,1,0,17,16 e=42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42\n";
+  expect_run "interp poll" poll_src 0
+    "fails=0 r=0,1,1,2,1,1,1,0,1,1,1,1,0,0,1,0,1,1 v=0,1,4,1,1,0,1,32,32,0,16,16,8,12,32767,1,0,17,16 e=42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42\n";
+  check "interp poll loud"
+    (try
+       ignore
+         (run_str
+            "@extern poll(fds: ptr, nfds: u64, timeout: i32) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @poll(12345, 1, 0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for

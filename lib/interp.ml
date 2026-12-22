@@ -299,6 +299,17 @@ external nanosleep_errno_c :
   int64 -> int64 -> int -> int -> int * int * int64 * int64
   = "sa_nanosleep_errno"
 
+(* poll for the libc-direct mirror (inventory167):
+   Unix.select cannot distinguish POLLHUP/POLLERR from
+   readable data, so the wait runs through pty_stubs.c
+   with the caller's errno preset installed and glibc
+   poll keeps its own readiness, revents and errno
+   shapes.  Takes (pollfd image, 8 bytes per entry,
+   timeout ms, errno preset); returns (rc, errno_after,
+   image_out). *)
+external poll_errno_c : string -> int -> int -> int * int * string
+  = "sa_poll_errno"
+
 (* getifaddrs for the libc-direct mirror (inventory156):
    the snapshot runs through pty_stubs.c with the caller's
    errno preset installed and the host list freed there;
@@ -27212,6 +27223,114 @@ and call_builtin it name args =
         else ((x land 0xFF) lsl 8) lor (x lsr 8)
       in
       VInt (Int64.of_int r)
+  | "poll" ->
+      (* poll (inventory167): rank 60 in the muse 74375
+         order (ococ call frequency 0, after opendir,
+         which stays held for the user's own release
+         and is skipped here); emit_c resolved the name
+         against true libc (libc_externs, the term
+         helper chunk calls it) but the interpreter
+         rejected it as an unknown extern, and no
+         preamble declaration reached a poll-only
+         program (implicit, measured); emit_c now
+         self-declares it beside select.
+         Semantics measured on the host glibc 2.39
+         (errno preset 42, -fno-builtin): struct pollfd
+         is 8 bytes, fd i32 at 0, events i16 at 4,
+         revents i16 at 6; POLLIN 1, POLLOUT 4,
+         POLLERR 8, POLLHUP 16, POLLNVAL 32.  A ready
+         entry returns in the count (duplicates count
+         per entry) with revents cleared then set,
+         errno untouched; timeout expiry returns 0,
+         revents 0, errno untouched, after actually
+         waiting (50 ms measured 0.0501 s); a negative
+         fd entry is ignored with revents 0 beside a
+         ready entry; an unopened fd reports POLLNVAL
+         even with events 0; POLLHUP (write end closed,
+         with or without pending data: POLLIN|POLLHUP
+         17, events 0 still 16) and POLLERR (read end
+         closed: 8, with POLLOUT requested 12) are
+         reported regardless of the events mask, while
+         requested bits are masked (events 0x8000 on a
+         ready pipe returns 0); any negative timeout
+         waits indefinitely (-1 and -100 measured
+         ready at once); nfds 0 with NULL or a wild
+         pointer returns 0 after the timeout sleep
+         and writes nothing (a preset revents kept).
+         A signal interruption fails -1/EINTR (4) with
+         revents cleared; nfds past RLIMIT_NOFILE
+         (4096 here: 4096 waits, 4097 fails) fails
+         -1/EINVAL (22) with the array untouched; NULL
+         fds with nfds 1 fails -1/EFAULT (14), no
+         segfault, and a buffer too small for nfds
+         under fortify aborts.  The wait runs through
+         the pty_stubs.c sa_poll_errno stub with the
+         modelled errno preset installed -- Unix.select
+         cannot split POLLHUP/POLLERR from readable --
+         so readiness, revents, EINTR and the
+         RLIMIT_NOFILE EINVAL are glibc's own; the
+         whole entry image writes back, which keeps
+         the untouched-on-EINVAL and cleared-on-EINTR
+         shapes exact.  nfds is read as the declared
+         u64 (nfds_t) and timeout truncates to i32.
+         A NULL or wild fds with nfds > 0, or a buffer
+         holding fewer than nfds entries, raises
+         Runtime_error where glibc returns EFAULT or
+         reads adjacent memory, the select loud
+         safe-side shape.  Windows has no poll
+         (WSAPoll's shape differs), registered. *)
+      let unwrap = function
+        | VFallible (_, v) -> v
+        | v -> v
+      in
+      let fds = unwrap (need 0) in
+      let nfds = to_int64 (need 1) in
+      let timeout =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 2)))
+      in
+      if nfds = 0L then begin
+        (* nfds 0: pointer never read (NULL and wild
+           measured alike), the timeout is a pure sleep *)
+        let (rc, e, _) =
+          poll_errno_c "" timeout (errno_get it)
+        in
+        errno_set it e;
+        VInt (Int64.of_int rc)
+      end
+      else
+        (match decode_ptr it fds with
+         | None ->
+             raise
+               (Runtime_error "poll: bad fds pointer")
+         | Some (b, off) ->
+             let bytes = block_bytes it (b, off) in
+             let avail =
+               Int64.sub
+                 (Int64.of_int (Bytes.length bytes))
+                 off
+             in
+             if
+               Int64.compare off 0L < 0
+               || Int64.compare nfds 0L < 0
+               || Int64.compare nfds (Int64.div avail 8L)
+                  > 0
+             then
+               raise
+                 (Runtime_error
+                    "poll: fds buffer too small for nfds");
+             let len = Int64.to_int nfds * 8 in
+             let image =
+               Bytes.sub_string bytes (Int64.to_int off)
+                 len
+             in
+             let (rc, e, out) =
+               poll_errno_c image timeout (errno_get it)
+             in
+             clear_overlay_range it b off len;
+             Bytes.blit_string out 0 bytes
+               (Int64.to_int off) len;
+             errno_set it e;
+             VInt (Int64.of_int rc))
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,
