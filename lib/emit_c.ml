@@ -2749,6 +2749,8 @@ let r18_guard_externs =
     "gethostname"; "getifaddrs"; "getline"; "getdelim";
     "inet_ntop"; "ioctl"; "pipe"; "poll"; "realpath";
     "recv"; "select"; "setgroups"; "waitpid";
+    (* Residual23 inbound cap family: getcwd *)
+    "getcwd";
     (* L2 bad stream (FILE* registry) *)
     "clearerr"; "fclose"; "feof"; "ferror"; "fgetc"; "getc";
     "fgetpos"; "fsetpos"; "fileno"; "fprintf"; "fread";
@@ -2967,6 +2969,243 @@ static SA_UNUSED void sa_cx_guard_cap_in(const char *name,
   }
   if (size * count > (uint64_t)rem)
     sa_cx_guard_loud("fread: buffer too small");
+}|});
+    ("cap_in2", ["base"], true,
+     {|/* Residual23 inbound cap family (muse 82940):
+   fgets/gethostname/readlink/getcwd/realpath
+   destination writes past the registered remainder.
+   Unlike read/recv the stated cap alone does not
+   decide: a short line/target/name/path under a
+   large cap is legal, and errno shapes (getcwd
+   ERANGE, readlink failure, realpath NULL path,
+   gethostname len 0) write nothing and pass through.
+   Each guard therefore probes the actual write size
+   (a scratch call with errno saved/restored, or for
+   fgets/realpath a wrapper call -- the wrapper also
+   keeps the call away from glibc fortify, whose
+   __fgets_chk/__realpath_chk abort even fitting
+   shapes when the object size is known small) and
+   loud-rejects only when the actual write would
+   pass the remainder, in the residual20 cap shape
+   "<name>: length past buffer bound" (fgets keeps
+   the interpreter text "fgets: buffer too small",
+   loud on both ends).  The interpreter semantics
+   are unchanged (zero-growth writes pinned as-is);
+   unknown-foreign buffers pass through bare, the
+   registered cap hole.  readv/recvmsg have no
+   implementation on either end (loud unknown
+   extern / weak stub), so no cap surface exists.
+   Windows POSIX shapes stay registered: the three
+   probe guards are no-ops there. */
+#if !defined(_WIN32)
+extern int *__errno_location(void);
+extern int gethostname(char *, size_t);
+extern long readlink(const char *, char *, size_t);
+extern char *getcwd(char *, size_t);
+#endif
+extern char *realpath(const char *, char *);
+#if defined(__GNUC__) || defined(__clang__)
+#define SA_CX_NOINLINE __attribute__((noinline))
+#else
+#define SA_CX_NOINLINE
+#endif
+static SA_UNUSED void sa_cx_guard_gethostname(
+    const void *buf, uint64_t len) {
+#if !defined(_WIN32)
+  int64_t rem;
+  char *tmp;
+  size_t probe;
+  int saved, rc;
+  if (len == 0 || !buf) return;
+  rem = sa_reg_lookup((void *)buf);
+  if (rem < 0 || len <= (uint64_t)rem) return;
+  probe = rem > 4096 ? 4096 : (size_t)rem;
+  tmp = (char *)malloc(probe > 0 ? probe : 1);
+  if (!tmp)
+    sa_cx_guard_loud(
+        "gethostname: length past buffer bound");
+  saved = *__errno_location();
+  rc = gethostname(tmp, probe);
+  *__errno_location() = saved;
+  free(tmp);
+  if (rc != 0)
+    sa_cx_guard_loud(
+        "gethostname: length past buffer bound");
+#else
+  (void)buf; (void)len;
+#endif
+}
+static SA_UNUSED void sa_cx_guard_readlink(
+    const void *path, const void *buf, uint64_t len) {
+#if !defined(_WIN32)
+  int64_t rem;
+  int32_t cap = (int32_t)len;
+  char *tmp;
+  size_t probe;
+  int saved;
+  long n;
+  if (cap <= 0) return;
+  rem = buf ? sa_reg_lookup((void *)buf) : -1;
+  if (buf && rem >= 0 && (int64_t)cap <= rem) return;
+  if (buf && rem < 0 && !sa_derived_find((void *)buf) &&
+      !sa_cx_guard_wild(buf))
+    return;
+  probe = rem >= 0 && rem < 1048576
+              ? (size_t)rem + 1
+              : 1048576;
+  tmp = (char *)malloc(probe);
+  if (!tmp)
+    sa_cx_guard_loud("readlink: length past buffer bound");
+  saved = *__errno_location();
+  n = readlink((const char *)path, tmp, probe);
+  *__errno_location() = saved;
+  free(tmp);
+  if (n < 0) return;
+  if (!buf || rem < 0)
+    sa_cx_guard_loud("readlink expects a pointer");
+  if (n > rem)
+    sa_cx_guard_loud("readlink: length past buffer bound");
+#else
+  (void)path; (void)buf; (void)len;
+#endif
+}
+static SA_UNUSED void sa_cx_guard_getcwd(const void *buf,
+                                         uint64_t size) {
+#if !defined(_WIN32)
+  int64_t rem;
+  char *tmp;
+  size_t len;
+  int saved;
+  if (!buf || size == 0) return;
+  rem = sa_reg_lookup((void *)buf);
+  if (rem >= 0 && size <= (uint64_t)rem) return;
+  if (rem < 0 && !sa_derived_find((void *)buf) &&
+      !sa_cx_guard_wild(buf))
+    return;
+  saved = *__errno_location();
+  tmp = getcwd(NULL, 0);
+  *__errno_location() = saved;
+  if (!tmp) return;
+  len = strlen(tmp);
+  free(tmp);
+  if (size <= (uint64_t)len) return;
+  if (rem < 0)
+    sa_cx_guard_loud("getcwd expects a pointer or null");
+  if ((uint64_t)len + 1 > (uint64_t)rem)
+    sa_cx_guard_loud("getcwd: length past buffer bound");
+#else
+  (void)buf; (void)size;
+#endif
+}
+static SA_UNUSED SA_CX_NOINLINE char *sa_cx_guard_realpath(
+    const void *path, void *resolved) {
+  int64_t rem;
+  char *tmp;
+  size_t len;
+#if !defined(_WIN32)
+  int saved;
+#endif
+  if (!path || !resolved)
+    return realpath((const char *)path, (char *)resolved);
+  rem = sa_reg_lookup(resolved);
+  if (rem < 0)
+    return realpath((const char *)path, (char *)resolved);
+#if !defined(_WIN32)
+  saved = *__errno_location();
+#endif
+  tmp = realpath((const char *)path, NULL);
+  if (tmp) {
+    len = strlen(tmp);
+    free(tmp);
+#if !defined(_WIN32)
+    *__errno_location() = saved;
+#endif
+    /* glibc writes nothing and fails ENAMETOOLONG
+       when the canonical path reaches PATH_MAX with
+       a non-null buffer (measured), so that shape
+       passes through for its errno return. */
+    if (len < 4096 && (uint64_t)len + 1 > (uint64_t)rem)
+      sa_cx_guard_loud(
+          "realpath: length past buffer bound");
+    return realpath((const char *)path, (char *)resolved);
+  }
+  tmp = (char *)malloc(8192);
+  if (!tmp)
+    sa_cx_guard_loud("realpath: length past buffer bound");
+  tmp[0] = 0;
+  (void)realpath((const char *)path, tmp);
+  len = strlen(tmp);
+  free(tmp);
+#if !defined(_WIN32)
+  *__errno_location() = saved;
+#endif
+  if (len > 0 && (uint64_t)len + 1 > (uint64_t)rem)
+    sa_cx_guard_loud("realpath: length past buffer bound");
+  return realpath((const char *)path, (char *)resolved);
+}
+static SA_UNUSED SA_CX_NOINLINE char *sa_cx_guard_fgets(void *buf, int n,
+                                         void *stream) {
+  int64_t rem;
+  char *acc;
+  size_t len = 0, cap = 64;
+  int c;
+  if (n <= 0) return fgets((char *)buf, n, (FILE *)stream);
+  rem = buf ? sa_reg_lookup(buf) : -1;
+  if (buf && rem >= n)
+    return fgets((char *)buf, n, (FILE *)stream);
+  if (buf && rem < 0 && !sa_derived_find(buf) &&
+      !sa_cx_guard_wild(buf))
+    return fgets((char *)buf, n, (FILE *)stream);
+  if (n == 1) {
+    if (!buf) sa_cx_guard_loud("fgets: null buffer");
+    if (rem == 0)
+      sa_cx_guard_loud("fgets: buffer too small");
+    if (rem < 0)
+      sa_cx_guard_loud(sa_derived_find(buf)
+                           ? "fgets: buffer too small"
+                           : "fgets: expected buffer pointer");
+    ((char *)buf)[0] = 0;
+    return (char *)buf;
+  }
+  acc = (char *)malloc(cap);
+  if (!acc) sa_cx_guard_loud("fgets: buffer too small");
+  while (len < (size_t)n - 1 &&
+         (c = fgetc((FILE *)stream)) != EOF) {
+    if (len + 1 >= cap) {
+      char *grown;
+      cap *= 2;
+      grown = (char *)realloc(acc, cap);
+      if (!grown) {
+        free(acc);
+        sa_cx_guard_loud("fgets: buffer too small");
+      }
+      acc = grown;
+    }
+    acc[len++] = (char)c;
+    if (c == '\n') break;
+  }
+  if (len == 0) {
+    free(acc);
+    return NULL;
+  }
+  if (!buf) {
+    free(acc);
+    sa_cx_guard_loud("fgets: null buffer");
+  }
+  if (rem < 0) {
+    int derived = sa_derived_find(buf);
+    free(acc);
+    sa_cx_guard_loud(derived ? "fgets: buffer too small"
+                             : "fgets: expected buffer pointer");
+  }
+  if ((uint64_t)len + 1 > (uint64_t)rem) {
+    free(acc);
+    sa_cx_guard_loud("fgets: buffer too small");
+  }
+  memcpy(buf, acc, len);
+  ((char *)buf)[len] = 0;
+  free(acc);
+  return (char *)buf;
 }|});
     ("open_accmode", [], false,
      {|/* L4 unsupported: stdio mode letters, socket
@@ -4065,7 +4304,7 @@ let r22_guard_direct =
     ("symlink", ["null_string"]);
     ("unlink", ["null_string"]);
     ("chdir", ["null_string"]);
-    ("readlink", ["null_string"]);
+    ("readlink", ["null_string"; "cap_in2"]);
     ("utimes", ["null_string"]);
     ("mkstemp", ["null_string"]);
     ("fputs", ["null_string"; "stream"]);
@@ -4076,7 +4315,8 @@ let r22_guard_direct =
     ("clock_gettime", ["clock"]);
     ("fcntl", ["fcntl"]);
     ("gethostbyaddr", ["base"]);
-    ("gethostname", ["bad_ptr"]);
+    ("gethostname", ["bad_ptr"; "cap_in2"]);
+    ("getcwd", ["cap_in2"]);
     ("getifaddrs", ["base"; "bad_ptr"; "ifaddrs_open"]);
     ("getline", ["stream"; "line_slots"]);
     ("getdelim", ["stream"; "line_slots"]);
@@ -4084,7 +4324,7 @@ let r22_guard_direct =
     ("ioctl", ["ioctl"]);
     ("pipe", ["bad_ptr"]);
     ("poll", ["poll"]);
-    ("realpath", ["null_string"; "base"]);
+    ("realpath", ["null_string"; "base"; "cap_in2"]);
     ("recv", ["cap_in"]);
     ("select", ["select"]);
     ("setgroups", ["base"]);
@@ -4101,7 +4341,7 @@ let r22_guard_direct =
     ("fprintf", ["stream"; "printf_fmt"]);
     ("fread", ["stream"; "fread"]);
     ("fwrite", ["stream"]);
-    ("fgets", ["stream"]);
+    ("fgets", ["stream"; "cap_in2"]);
     ("fputc", ["stream"]);
     ("putc", ["stream"]);
     ("fseek", ["stream"]);
@@ -50113,6 +50353,26 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                        "(sa_cx_guard_open_accmode((int)(%s)) \
                         ? -1 : %s)"
                        (r18_a 1) call
+                   else if
+                     cs.fname = "fgets" && cs.fkind = External
+                   then
+                     (* residual23: conditional inbound cap
+                        wrapper (actual line length decides;
+                        also avoids fortify __fgets_chk) *)
+                     Printf.sprintf
+                       "sa_cx_guard_fgets((void \
+                        *)(uintptr_t)(%s), (int)(%s), (void \
+                        *)(uintptr_t)(%s))"
+                       (r18_a 0) (r18_a 1) (r18_a 2)
+                   else if
+                     cs.fname = "realpath"
+                     && cs.fkind = External
+                   then
+                     Printf.sprintf
+                       "sa_cx_guard_realpath((void \
+                        *)(uintptr_t)(%s), (void \
+                        *)(uintptr_t)(%s))"
+                       (r18_a 0) (r18_a 1)
                    else call
                  in
                  let r18_guard =
@@ -50203,11 +50463,20 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                           sa_cx_guard_null_string(\"access\", \
                           (void *)(uintptr_t)(%s)); "
                          (r18_a 1) (r18_a 0)
+                   | "readlink" ->
+                       Printf.sprintf
+                         "sa_cx_guard_null_string(\"readlink\", \
+                          (void *)(uintptr_t)(%s)); \
+                          sa_cx_guard_readlink((void \
+                          *)(uintptr_t)(%s), (void \
+                          *)(uintptr_t)(%s), (uint64_t)(%s)); "
+                         (r18_a 0) (r18_a 0) (r18_a 1)
+                         (r18_a 2)
                    | "chmod" | "chown" | "chroot"
                    | "gethostbyname" | "if_nametoindex"
                    | "inet_addr" | "mkdir" | "mkfifo" | "open"
                    | "remove" | "rmdir" | "unlink" | "chdir"
-                   | "readlink" | "utimes" | "mkstemp" ->
+                   | "utimes" | "mkstemp" ->
                        Printf.sprintf
                          "sa_cx_guard_null_string(\"%s\", \
                           (void *)(uintptr_t)(%s)); "
@@ -50320,8 +50589,16 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                          "if ((int64_t)(%s) != 0) \
                           sa_cx_guard_bad_ptr(\"gethostname \
                           expects a pointer\", (void \
-                          *)(uintptr_t)(%s), 0); "
-                         (r18_a 1) (r18_a 0)
+                          *)(uintptr_t)(%s), 0); \
+                          sa_cx_guard_gethostname((void \
+                          *)(uintptr_t)(%s), (uint64_t)(%s)); "
+                         (r18_a 1) (r18_a 0) (r18_a 0)
+                         (r18_a 1)
+                   | "getcwd" ->
+                       Printf.sprintf
+                         "sa_cx_guard_getcwd((void \
+                          *)(uintptr_t)(%s), (uint64_t)(%s)); "
+                         (r18_a 0) (r18_a 1)
                    | "getifaddrs" ->
                        Printf.sprintf
                          "if (!(%s)) sa_cx_guard_loud(\

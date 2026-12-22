@@ -136113,10 +136113,308 @@ L_E:
        ignore (run_str r20_cap_fread_src);
        false
      with Interp.Runtime_error _ -> true);
+  (* residual23 inbound cap family (muse 82940):
+     fgets/gethostname/readlink/getcwd/realpath actual
+     write past the registered remainder loud-rejects
+     on the C end (fgets loud on both ends with the
+     interpreter text; the other four zero-grow in the
+     interpreter, pinned as-is, no silent wrong value).
+     A large cap with a short actual write and the
+     errno shapes (ERANGE, len 0, null path) pass
+     identical on both ends; realpath fitting shapes
+     no longer fortify-abort.  readv/recvmsg have no
+     implementation on either end, loud both. *)
+  let r23_fgets_over_src = {|@extern tmpfile() -> ptr
+@extern fputs(&s: ptr, f: ptr) -> i32
+@extern rewind(stream: ptr) -> void
+@extern fgets(buf: ptr, n: i32, f: ptr) -> ptr
+@const L = utf8:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+@main() -> i32:
+L_E:
+    f = call @tmpfile()
+    w = call @fputs(&L, f)
+    !w
+    call @rewind(f)
+    dst = alloc 8
+    r = call @fgets(dst, 100, f)
+    !r
+    !dst
+    !f
+    return 0|} in
+  run_case "r23 cap fgets over c" r23_fgets_over_src 1 "";
+  check "r23 cap fgets over interp"
+    (try
+       ignore (run_str r23_fgets_over_src);
+       false
+     with Interp.Runtime_error _ -> true);
+  let r23_fgets_fit_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern tmpfile() -> ptr
+@extern fputs(&s: ptr, f: ptr) -> i32
+@extern rewind(stream: ptr) -> void
+@extern fgets(buf: ptr, n: i32, f: ptr) -> ptr
+@const L = utf8:"hi\nbbbbbbb"
+@const F = utf8:"a=[%s] b=[%s]\n"
+@main() -> i32:
+L_E:
+    f = call @tmpfile()
+    w = call @fputs(&L, f)
+    !w
+    call @rewind(f)
+    dst = alloc 8
+    r1 = call @fgets(dst, 100, f)
+    q1 = eq r1, dst
+    !q1
+    dst2 = alloc 8
+    r2 = call @fgets(dst2, 100, f)
+    q2 = eq r2, dst2
+    !q2
+    q = call @printf(&F, dst, dst2)
+    !q
+    !r2
+    !r1
+    !dst2
+    !dst
+    !f
+    return 0|} in
+  run_case "r23 cap fgets fit c" r23_fgets_fit_src 0
+    "a=[hi\n] b=[bbbbbbb]\n";
+  expect_run "r23 cap fgets fit interp" r23_fgets_fit_src 0
+    "a=[hi\n] b=[bbbbbbb]\n";
+  let r23_gh_over_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern gethostname(buf: ptr, len: u64) -> i32
+@const F = utf8:"r=%d\n"
+@main() -> i32:
+L_E:
+    buf = alloc 128
+    p = ptr_add buf, 128
+    r = call @gethostname(p, 100)
+    q = call @printf(&F, r)
+    !q
+    !r
+    !p
+    !buf
+    return 0|} in
+  run_case "r23 cap gethostname over c" r23_gh_over_src 1 "";
+  expect_run "r23 cap gethostname over interp" r23_gh_over_src 0
+    "r=0\n";
+  let r23_gh_fit_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern __errno_location() -> ptr
+@extern gethostname(buf: ptr, len: u64) -> i32
+@const F = utf8:"r=%d e=%d z=%d e=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    buf = alloc 128
+    store ep+0, 42 as i32
+    r = call @gethostname(buf, 100)
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    z = call @gethostname(0, 0)
+    e2 = load ep+0 as i32
+    q = call @printf(&F, r, e1, z, e2)
+    !q
+    !e2
+    !z
+    !e1
+    !r
+    !buf
+    !ep
+    return 0|} in
+  run_case "r23 cap gethostname fit c" r23_gh_fit_src 0
+    "r=0 e=42 z=-1 e=36\n";
+  expect_run "r23 cap gethostname fit interp" r23_gh_fit_src 0
+    "r=0 e=42 z=-1 e=36\n";
+  let r23_rl_over_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern symlink(target: ptr, linkpath: ptr) -> i32
+@extern readlink(path: ptr, buf: ptr, size: u64) -> i64
+@const T = utf8:"/usr/share/zoneinfo/Etc/UTC"
+@const P = utf8:"/tmp/ocaml_sci_r23_link"
+@const F = utf8:"r=%ld\n"
+@main() -> i32:
+L_E:
+    s = call @symlink(&T, &P)
+    !s
+    buf = alloc 128
+    p = ptr_add buf, 128
+    r = call @readlink(&P, p, 100)
+    q = call @printf(&F, r)
+    !q
+    !r
+    !p
+    !buf
+    return 0|} in
+  run_case "r23 cap readlink over c" r23_rl_over_src 1 "";
+  expect_run "r23 cap readlink over interp" r23_rl_over_src 0
+    "r=27\n";
+  let r23_rl_fit_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern __errno_location() -> ptr
+@extern symlink(target: ptr, linkpath: ptr) -> i32
+@extern readlink(path: ptr, buf: ptr, size: u64) -> i64
+@const T = utf8:"/usr/share/zoneinfo/Etc/UTC"
+@const P = utf8:"/tmp/ocaml_sci_r23_link"
+@const F = utf8:"r=%ld e=%d m=%ld e=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    s = call @symlink(&T, &P)
+    !s
+    buf = alloc 128
+    store ep+0, 42 as i32
+    r = call @readlink(&P, buf, 100)
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    m = call @readlink(&T, buf, 100)
+    e2 = load ep+0 as i32
+    q = call @printf(&F, r, e1, m, e2)
+    !q
+    !e2
+    !m
+    !e1
+    !r
+    !buf
+    !ep
+    return 0|} in
+  run_case "r23 cap readlink fit c" r23_rl_fit_src 0
+    "r=27 e=42 m=-1 e=22\n";
+  expect_run "r23 cap readlink fit interp" r23_rl_fit_src 0
+    "r=27 e=42 m=-1 e=22\n";
+  let r23_gc_over_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern getcwd(buf: ptr, size: u64) -> ptr
+@const F = utf8:"ok=%ld\n"
+@main() -> i32:
+L_E:
+    buf = alloc 128
+    p = ptr_add buf, 128
+    r = call @getcwd(p, 100)
+    ok = eq r, p
+    q = call @printf(&F, ok)
+    !q
+    !ok
+    !r
+    !p
+    !buf
+    return 0|} in
+  run_case "r23 cap getcwd over c" r23_gc_over_src 1 "";
+  expect_run "r23 cap getcwd over interp" r23_gc_over_src 0
+    "ok=1\n";
+  let r23_gc_fit_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern __errno_location() -> ptr
+@extern getcwd(buf: ptr, size: u64) -> ptr
+@extern strlen(s: ptr) -> i64
+@const F = utf8:"ok=%ld z=%ld e=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    buf = alloc 4096
+    r = call @getcwd(buf, 4096)
+    ok = eq r, buf
+    len = call @strlen(buf)
+    dst = alloc 8
+    store ep+0, 42 as i32
+    r2 = call @getcwd(dst, len)
+    e = load ep+0 as i32
+    z = eq r2, 0
+    q = call @printf(&F, ok, z, e)
+    !q
+    !z
+    !e
+    !r2
+    !dst
+    !len
+    !ok
+    !r
+    !buf
+    !ep
+    return 0|} in
+  run_case "r23 cap getcwd fit c" r23_gc_fit_src 0
+    "ok=1 z=1 e=34\n";
+  expect_run "r23 cap getcwd fit interp" r23_gc_fit_src 0
+    "ok=1 z=1 e=34\n";
+  let r23_rp_over_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern realpath(path: ptr, resolved: ptr) -> ptr
+@const P = utf8:"/etc"
+@const F = utf8:"ok=%ld\n"
+@main() -> i32:
+L_E:
+    buf = alloc 128
+    p = ptr_add buf, 128
+    r = call @realpath(&P, p)
+    ok = eq r, p
+    q = call @printf(&F, ok)
+    !q
+    !ok
+    !r
+    !p
+    !buf
+    return 0|} in
+  run_case "r23 cap realpath over c" r23_rp_over_src 1 "";
+  expect_run "r23 cap realpath over interp" r23_rp_over_src 0
+    "ok=1\n";
+  let r23_rp_fit_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern __errno_location() -> ptr
+@extern realpath(path: ptr, resolved: ptr) -> ptr
+@const P = utf8:"/etc"
+@const F = utf8:"ok=%ld buf=[%s] e=%d z=%ld e=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    dst = alloc 8
+    store ep+0, 42 as i32
+    r = call @realpath(&P, dst)
+    e1 = load ep+0 as i32
+    ok = eq r, dst
+    store ep+0, 42 as i32
+    r2 = call @realpath(0, dst)
+    e2 = load ep+0 as i32
+    z = eq r2, 0
+    q = call @printf(&F, ok, dst, e1, z, e2)
+    !q
+    !z
+    !e2
+    !r2
+    !ok
+    !e1
+    !r
+    !dst
+    !ep
+    return 0|} in
+  run_case "r23 cap realpath fit c" r23_rp_fit_src 0
+    "ok=1 buf=[/etc] e=22 z=1 e=22\n";
+  expect_run "r23 cap realpath fit interp" r23_rp_fit_src 0
+    "ok=1 buf=[/etc] e=22 z=1 e=22\n";
+  let r23_readv_src = {|@extern readv(fd: i32, iov: ptr, iovcnt: i32) -> i64
+@main() -> i32:
+L_E:
+    buf = alloc 8
+    r = call @readv(0, buf, 1)
+    !r
+    !buf
+    return 0|} in
+  run_case "r23 readv loud c" r23_readv_src 1 "";
+  check "r23 readv loud interp"
+    (try
+       ignore (run_str r23_readv_src);
+       false
+     with Interp.Runtime_error _ -> true);
+  let r23_recvmsg_src = {|@extern recvmsg(fd: i32, msg: ptr, flags: i32) -> i64
+@main() -> i32:
+L_E:
+    buf = alloc 8
+    r = call @recvmsg(0, buf, 0)
+    !r
+    !buf
+    return 0|} in
+  run_case "r23 recvmsg loud c" r23_recvmsg_src 1 "";
+  check "r23 recvmsg loud interp"
+    (try
+       ignore (run_str r23_recvmsg_src);
+       false
+     with Interp.Runtime_error _ -> true);
   (* residual22 guard lazy emit G2 (muse 82713): only
      chunks reachable from actual call sites are emitted;
      need_registry follows selected chunks.  Structural
-     pin over all 85 guard names plus emit-text shapes:
+     pin over all guard names (85, +getcwd residual23)
+     plus emit-text shapes:
      printf-only drops sscanf/stream/registry, access
      with a const drops registry, send keeps cap and
      registry, declared-but-uncalled pulls nothing,
@@ -136146,7 +136444,7 @@ L_E:
        in
        go 0 chunk_names
      in
-     List.length Emit_c.r18_guard_externs = 85
+     List.length Emit_c.r18_guard_externs = 86
      && List.for_all
           (fun n ->
              List.mem_assoc n Emit_c.r22_guard_direct
