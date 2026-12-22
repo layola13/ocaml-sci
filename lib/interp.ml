@@ -2036,8 +2036,11 @@ type sqlite_parsed =
      1 foreign_keys / 2 journal_mode, value None =
      query, Some v = set (busy_timeout already
      normalized 0..60000 at parse; foreign_keys
-     only Some 1 survives parse, journal_mode only
-     Some 0 = DELETE).  Unit 101 introspection:
+     only Some 1 survives parse; unit 174
+     journal_mode Some code 0 delete / 1 truncate
+     / 2 persist / 3 memory / 4 off / 5 WAL /
+     -1 an unrecognized value, which SQLite
+     silently ignores).  Unit 101 introspection:
      kind 3 table_info / 4 index_list /
      5 foreign_key_list, unit 102: 7 index_info /
      8 index_xinfo / 9 table_xinfo, unit 109:
@@ -2051,7 +2054,11 @@ type sqlite_parsed =
      20 temp_store / 21 data_version /
      22 max_page_count / 23 integrity_check /
      24 quick_check / 25 collation_list /
-     26 foreign_key_check (a value form errors),
+     26 foreign_key_check (unit 174: 23/24 take
+     a numeric error limit in value or a table
+     name in the argument, 26 a table name in
+     the argument, a numeric form naming no
+     table),
      unit 111: 27 query_only (connection flag),
      with the object name in
      the third field (None = no argument, Some ""
@@ -2259,6 +2266,13 @@ type sqlite_db = {
      observed; own saves update the observed
      token without incrementing) *)
   mutable sq_sync : int;
+  (* unit 174: PRAGMA journal_mode state per
+     schema (0 delete / 1 truncate / 2 persist /
+     3 memory / 4 off; default delete on a file
+     db, memory on an in-memory db, never
+     persisted, rollback does not undo it, as
+     SQLite measured) *)
+  mutable sq_journal : int;
   mutable sq_dv : int;
   mutable sq_dv_token : int64 option;
 }
@@ -8246,6 +8260,25 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                   && sql.[!pos] <= '9' do incr pos done
           end;
           `Num (sign * !mag)
+        end else if (c = '"' || c = '`' || c = '[')
+                    && (kind = 2 || kind = 23
+                        || kind = 24 || kind = 26)
+        then begin
+          (* unit 174: a quoted-identifier value,
+             as SQLite (journal_mode="wal",
+             integrity_check("t")) *)
+          let close = if c = '[' then ']' else c in
+          incr pos;
+          let buf = Buffer.create 16 in
+          while !pos < n && sql.[!pos] <> close do
+            Buffer.add_char buf sql.[!pos];
+            incr pos
+          done;
+          if !pos >= n then err ();
+          incr pos;
+          let t = Buffer.contents buf in
+          if String.length t > 31 then err ();
+          `Word (sq_upper t)
         end else if is_ident_start c then
           `Word (sq_upper (ident ()))
         else err ()
@@ -8451,15 +8484,73 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                     | Some x -> x > 0 | None -> false)
           in
           Sq_pragma (27, Some (if on then 1 else 0), None)
+      | (23 | 24), Some v ->
+          (* unit 174 integrity_check / quick_check
+             argument, python3 sqlite3 3.45.1
+             measured: a number, or a string with a
+             signed digit prefix ('1x', '-1', '2.5'),
+             is the error limit; a word, a quoted
+             identifier or any other string is a
+             table / view / catalog name (resolved
+             at validate / execute, prepare errors
+             on a missing name, as SQLite) *)
+          (match v with
+           | `Num x -> Sq_pragma (kind, Some x, None)
+           | `Word w -> Sq_pragma (kind, None, Some w)
+           | `Str t ->
+               let m = String.length t in
+               let i0 =
+                 if m > 1 && (t.[0] = '-' || t.[0] = '+')
+                 then 1 else 0
+               in
+               if m > i0 && t.[i0] >= '0' && t.[i0] <= '9'
+               then begin
+                 let sign = if t.[0] = '-' then -1 else 1 in
+                 let mag = ref 0 in
+                 let i = ref i0 in
+                 while !i < m && t.[!i] >= '0'
+                       && t.[!i] <= '9' do
+                   if !mag <= 1000000000 then
+                     mag := !mag * 10
+                            + (Char.code t.[!i] - 48);
+                   incr i
+                 done;
+                 Sq_pragma (kind, Some (sign * !mag), None)
+               end else Sq_pragma (kind, None, Some t))
+      | 26, Some v ->
+          (* unit 174 foreign_key_check argument: a
+             table / view / catalog name; a numeric
+             form names no table (SQLite: no such
+             table: 1) and stores the empty argument,
+             which matches nothing *)
+          (match v with
+           | `Num _ -> Sq_pragma (26, None, Some "")
+           | `Word w -> Sq_pragma (26, None, Some w)
+           | `Str t -> Sq_pragma (26, None, Some t))
       | kind, Some _ when kind >= 13 -> err ()
       | _, Some v ->
-          let delete =
+          (* unit 174 journal_mode value, measured:
+             DELETE / TRUNCATE / PERSIST / MEMORY /
+             OFF / WAL (word, string or quoted
+             identifier, case-insensitive), the
+             empty string is DELETE, and an
+             unrecognized word / string / any number
+             is silently ignored at execution,
+             answering the current mode *)
+          let code =
             match v with
-            | `Num _ -> false
-            | `Word w -> w = "DELETE"
-            | `Str t -> sq_upper t = "DELETE"
+            | `Num _ -> -1
+            | `Word w | `Str w ->
+                (match sq_upper w with
+                 | "DELETE" | "" -> 0
+                 | "TRUNCATE" -> 1
+                 | "PERSIST" -> 2
+                 | "MEMORY" -> 3
+                 | "OFF" -> 4
+                 | "WAL" -> 5
+                 | _ -> -1)
           in
-          if delete then Sq_pragma (2, Some 0, None) else err ()
+          Sq_pragma (2, Some code, None)
     end else err ()
   in
   let stmt = parse_stmt () in
@@ -10322,6 +10413,13 @@ let sq_view_of db vname =
   List.find_opt
     (fun v -> sq_upper v.sq_v_name = sq_upper vname)
     db.sq_views
+
+(* unit 174: integrity / foreign-key check
+   argument object (table, view or catalog) *)
+let sq_integ_object_exists db name =
+  sq_table_of db name <> None
+  || sq_view_of db name <> None
+  || sq_catalog_name name
 
 let sq_col_index t col =
   let rec go i = function
@@ -15981,7 +16079,12 @@ let rec sq_validate_raw db = function
   (* unit 95: CREATE/DROP TRIGGER validate shape
      only; the target table and name state are
      step/exec state, as CREATE/DROP VIEW *)
-  | Sq_create_trigger _ | Sq_drop_trigger _
+  | Sq_create_trigger _ | Sq_drop_trigger _ -> ()
+  | Sq_pragma ((23 | 24 | 26), _, Some name) ->
+      (* unit 174: the check argument resolves at
+         prepare (and EXPLAIN), as SQLite *)
+      if not (sq_integ_object_exists db name)
+      then raise (Sq_error 1)
   | Sq_pragma _ -> ()
   | Sq_vacuum (2, _) -> raise (Sq_error 1)
   (* unit 127: a filename column reference (or the
@@ -17294,6 +17397,307 @@ let sq_trig_refs_col db tname col =
    table_info / table_xinfo on the catalog
    (sqlite_master / sqlite_schema) answer its
    five columns with their SQLite types. *)
+(* unit 174: PRAGMA integrity_check / quick_check
+   real validation over this engine's own state
+   (the routed schema only; an unqualified form
+   checks main, where SQLite checks every attached
+   schema and searches a table argument across
+   them -- a documented bound).  Faces checked,
+   identically in ASM: duplicate table / view /
+   index names (one namespace) and trigger names,
+   per-table column-name duplicates, row arity and
+   cell bounds, NOT NULL, rowid-alias type and
+   uniqueness, uniqueness sets and unique indexes
+   (collation-aware, NULL exempt), index registry
+   shape, trigger target existence, and (integrity
+   only, not quick) FOREIGN KEY definition shape
+   and child-row references.  Not checked, as
+   documented: CHECK and GENERATED value
+   consistency, view / trigger body validity, and
+   anything about the on-disk page structure (the
+   SCDB format has no pages; load already rejects
+   structural corruption with 26).  Only the first
+   violation is reported (SQLite reports up to the
+   limit argument, default 100); the messages are
+   this engine's own.  A table argument scopes the
+   check to that table, its indexes and its
+   FOREIGN KEYs; a view / catalog argument answers
+   ok; a missing name errors 1 (prepare too). *)
+let sq_fk_violations174 db only =
+  (* (child, rowid, parent, fkid) first violation
+     only, plus a bad-definition flag; fkid is the
+     declaration index, as foreign_key_list ids *)
+  let bad = ref false in
+  let found = ref None in
+  let tables =
+    match only with
+    | None -> db.sq_tables
+    | Some t -> [ t ]
+  in
+  List.iter
+    (fun child ->
+       if !found = None && not !bad then
+         List.iteri
+           (fun fkid fk ->
+              if !found = None && not !bad then begin
+                let parent =
+                  sq_table_of db fk.sq_fk_parent in
+                let pidx =
+                  match parent, fk.sq_fk_pcols with
+                  | None, _ -> None
+                  | Some pt, Some names ->
+                      let idxs =
+                        List.map (sq_col_index pt) names in
+                      if List.exists
+                           (fun x -> x = None) idxs
+                      then None
+                      else Some (List.map Option.get idxs)
+                  | Some pt, None -> pt.sq_pk
+                in
+                match parent, pidx with
+                | Some pt, Some pidx
+                  when List.length pidx
+                       = List.length fk.sq_fk_cols
+                       && List.for_all
+                            (fun i ->
+                               i >= 0
+                               && i < List.length
+                                        child.sq_cols)
+                            fk.sq_fk_cols ->
+                    let colls =
+                      List.map (List.nth pt.sq_coll) pidx in
+                    List.iteri
+                      (fun ri row ->
+                         if !found = None
+                            && List.length row
+                               = List.length child.sq_cols
+                         then begin
+                           let key =
+                             List.map (List.nth row)
+                               fk.sq_fk_cols in
+                           if not
+                                (List.exists
+                                   sq_cell_is_null key)
+                              && not
+                                   (List.exists
+                                      (fun prow ->
+                                         List.length prow
+                                         = List.length
+                                             pt.sq_cols
+                                         && List.for_all2
+                                              (fun (ci, coll)
+                                                   k ->
+                                                 sq_cmp_coll
+                                                   coll
+                                                   (List.nth
+                                                      prow ci)
+                                                   k
+                                                 = Some 0)
+                                              (List.combine
+                                                 pidx colls)
+                                              key)
+                                      pt.sq_rows)
+                           then
+                             found :=
+                               Some
+                                 (child.sq_name,
+                                  (match child.sq_rowid with
+                                   | Some ci ->
+                                       (match
+                                          List.nth row ci
+                                        with
+                                        | Sq_int v -> v
+                                        | _ ->
+                                            Int64.of_int
+                                              (ri + 1))
+                                   | None ->
+                                       Int64.of_int
+                                         (ri + 1)),
+                                  fk.sq_fk_parent, fkid)
+                         end)
+                      child.sq_rows
+                | _ -> bad := true
+              end)
+           (List.rev child.sq_fks))
+    tables;
+  (!bad, !found)
+
+let sq_integrity174 db quick arg =
+  let tables =
+    match arg with
+    | None -> db.sq_tables
+    | Some name ->
+        (match sq_table_of db name with
+         | Some t -> [ t ]
+         | None ->
+             if sq_view_of db name <> None
+                || sq_catalog_name name
+             then []
+             else raise (Sq_error 1))
+  in
+  (* a view / catalog argument checks nothing *)
+  if arg <> None && tables = [] then None
+  else begin
+  let scoped = arg <> None in
+  let violation = ref None in
+  let note msg =
+    if !violation = None then violation := Some msg in
+  let dup_names names =
+    let rec go seen = function
+      | [] -> false
+      | n :: rest ->
+          List.mem (sq_upper n) seen
+          || go (sq_upper n :: seen) rest
+    in
+    go [] names
+  in
+  if not scoped then begin
+    if dup_names
+         (List.map (fun t -> t.sq_name) db.sq_tables
+          @ List.map (fun v -> v.sq_v_name) db.sq_views
+          @ List.map (fun ix -> ix.sq_ix_name)
+              db.sq_indexes)
+    then note "duplicate object name";
+    if dup_names
+         (List.map (fun tr -> tr.sq_tr_name)
+            db.sq_triggers)
+    then note "duplicate trigger name";
+    List.iter
+      (fun tr ->
+         if sq_table_of db tr.sq_tr_table = None
+         then note "bad trigger definition")
+      db.sq_triggers
+  end;
+  let tuple_dup rows pairs =
+    let rec go = function
+      | [] -> false
+      | row :: rest ->
+          List.exists
+            (fun other ->
+               List.for_all
+                 (fun (i, coll) ->
+                    let a = List.nth row i in
+                    let b = List.nth other i in
+                    not (sq_cell_is_null a)
+                    && not (sq_cell_is_null b)
+                    && sq_cmp_coll coll a b = Some 0)
+                 pairs)
+            rest
+          || go rest
+    in
+    go rows
+  in
+  List.iter
+    (fun t ->
+       let ncols = List.length t.sq_cols in
+       if ncols < 1 || ncols > 8
+          || List.length t.sq_rows > 32
+          || List.length t.sq_notnull <> ncols
+          || List.length t.sq_coll <> ncols
+       then note "bad table definition";
+       if dup_names t.sq_cols
+       then note "duplicate column name";
+       List.iter
+         (fun row ->
+            if List.length row <> ncols
+            then note "bad row"
+            else
+              List.iteri
+                (fun ci cell ->
+                   (match cell with
+                    | Sq_text x | Sq_blob x ->
+                        if String.length x > 31
+                        then note "bad row"
+                    | _ -> ());
+                   if ci < List.length t.sq_notnull
+                      && List.nth t.sq_notnull ci
+                      && sq_cell_is_null cell
+                   then note "not null violation")
+                row)
+         t.sq_rows;
+       (match t.sq_rowid with
+        | Some ci when ci >= 0 && ci < ncols ->
+            List.iter
+              (fun row ->
+                 if List.length row = ncols then
+                   match List.nth row ci with
+                   | Sq_int _ -> ()
+                   | _ -> note "bad row")
+              t.sq_rows;
+            if tuple_dup
+                 (List.filter
+                    (fun r -> List.length r = ncols)
+                    t.sq_rows)
+                 [ (ci, 0) ]
+            then note "non-unique entry"
+        | Some _ -> note "bad table definition"
+        | None -> ());
+       List.iter
+         (fun set ->
+            if set = []
+               || List.exists
+                    (fun (i, _) -> i < 0 || i >= ncols)
+                    set
+            then note "bad table definition"
+            else if tuple_dup
+                      (List.filter
+                         (fun r ->
+                            List.length r = ncols)
+                         t.sq_rows)
+                      set
+            then note "non-unique entry")
+         t.sq_uniq;
+       List.iter
+         (fun ix ->
+            if sq_upper ix.sq_ix_table
+               = sq_upper t.sq_name then begin
+              let pairs =
+                List.map
+                  (fun (c, expl) ->
+                     match sq_col_index t c with
+                     | Some i ->
+                         (i,
+                          match expl with
+                          | Some coll -> coll
+                          | None -> List.nth t.sq_coll i)
+                     | None -> (-1, 0))
+                  ix.sq_ix_cols
+              in
+              if ix.sq_ix_cols = []
+                 || List.exists
+                      (fun (i, _) -> i < 0) pairs
+              then note "bad index definition"
+              else if ix.sq_ix_unique
+                      && tuple_dup
+                           (List.filter
+                              (fun r ->
+                                 List.length r = ncols)
+                              t.sq_rows)
+                           pairs
+              then note "non-unique entry"
+            end)
+         db.sq_indexes)
+    tables;
+  if not scoped then
+    List.iter
+      (fun ix ->
+         if sq_table_of db ix.sq_ix_table = None
+         then note "bad index definition")
+      db.sq_indexes;
+  if not quick then begin
+    let (bad, found) =
+      sq_fk_violations174 db
+        (match tables with
+         | [ t ] when scoped -> Some t
+         | _ -> None)
+    in
+    if bad then note "bad foreign key definition"
+    else if found <> None
+    then note "foreign key violation"
+  end;
+  !violation
+  end
+
 let sq_pragma101_rows db kind arg =
   let int i = Sq_int (Int64.of_int i) in
   let text t = Sq_text t in
@@ -18267,7 +18671,9 @@ let sq_attach_execute db binds file name =
       sq_query_only = db.sq_query_only;
       sq_state_token = None;
       sq_attached = []; sq_txn_dirty = false;
-      sq_sync = 2; sq_dv = 1; sq_dv_token = sq_token }
+      sq_sync = 2;
+      sq_journal = (if sq_path = None then 3 else 0);
+      sq_dv = 1; sq_dv_token = sq_token }
   in
   attached.sq_state_token <-
     (match sq_path with
@@ -20243,6 +20649,30 @@ let rec sq_execute_raw db binds = function
                   db.sq_dv <- db.sq_dv + 1;
                   db.sq_dv_token <- disk
                 end)
+       | 2, Some code ->
+           (* unit 174 journal_mode set: WAL on a
+              file db errors 1 with the mode
+              unchanged (no WAL file or format here;
+              SQLite would switch, a documented
+              deviation), on an in-memory db it is
+              the measured no-op; an in-memory db
+              only ever answers memory / off, the
+              other recognized modes are no-ops
+              there, as SQLite; an unrecognized
+              value (-1) is a no-op everywhere.
+              The set runs inside a transaction, on
+              a read-only handle and under
+              query_only, as measured for the
+              non-WAL modes, and rollback does not
+              undo it *)
+           if code = 5 then begin
+             if db.sq_path <> None then raise (Sq_error 1)
+           end else if code >= 0 then begin
+             if db.sq_path = None then begin
+               if code = 3 || code = 4
+               then db.sq_journal <- code
+             end else db.sq_journal <- code
+           end
        | 0, Some ms -> db.sq_busy <- ms
        | 10, Some x -> db.sq_user <- x
        | 11, Some x -> db.sq_app <- x
@@ -20263,7 +20693,13 @@ let rec sq_execute_raw db binds = function
            Some ([ "foreign_keys" ], [ [ Sq_int 1L ] ])
        | 2, _ ->
            Some ([ "journal_mode" ],
-                 [ [ Sq_text "delete" ] ])
+                 [ [ Sq_text
+                       (match db.sq_journal with
+                        | 1 -> "truncate"
+                        | 2 -> "persist"
+                        | 3 -> "memory"
+                        | 4 -> "off"
+                        | _ -> "delete") ] ])
        | 10, None ->
            Some ([ "user_version" ],
                  [ [ Sq_int (Int64.of_int db.sq_user) ] ])
@@ -20306,21 +20742,66 @@ let rec sq_execute_raw db binds = function
        | 22, None ->
            Some ([ "max_page_count" ],
                  [ [ Sq_int 4294967294L ] ])
-       | 23, None ->
+       | 23, _ ->
            Some ([ "integrity_check" ],
-                 [ [ Sq_text "ok" ] ])
-       | 24, None ->
-           Some ([ "quick_check" ], [ [ Sq_text "ok" ] ])
+                 [ [ Sq_text
+                       (match
+                          sq_integrity174 db false arg
+                        with
+                        | None -> "ok"
+                        | Some msg -> msg) ] ])
+       | 24, _ ->
+           Some ([ "quick_check" ],
+                 [ [ Sq_text
+                       (match
+                          sq_integrity174 db true arg
+                        with
+                        | None -> "ok"
+                        | Some msg -> msg) ] ])
        | 25, None ->
            Some ([ "seq"; "name" ],
                  [ [ Sq_int 0L; Sq_text "RTRIM" ];
                    [ Sq_int 1L; Sq_text "NOCASE" ];
                    [ Sq_int 2L; Sq_text "BINARY" ] ])
-       | 26, None ->
-           (* FOREIGN KEYs are always enforced, so
-              no violation row can exist *)
+       | 26, _ ->
+           (* unit 174: a real FOREIGN KEY scan of
+              the routed schema (an argument scopes
+              it to that child table; a view /
+              catalog argument answers no rows, a
+              missing name errors 1); FOREIGN KEYs
+              are always enforced, so a violation
+              row can only come from a crafted file,
+              and only the first is reported *)
+           let only =
+             match arg with
+             | None -> None
+             | Some name ->
+                 (match sq_table_of db name with
+                  | Some t -> Some t
+                  | None ->
+                      if sq_view_of db name <> None
+                         || sq_catalog_name name
+                      then None
+                      else raise (Sq_error 1))
+           in
+           let scoped_view =
+             match arg with
+             | Some name ->
+                 sq_table_of db name = None
+             | None -> false
+           in
+           let (bad, found) =
+             if scoped_view then (false, None)
+             else sq_fk_violations174 db only
+           in
+           if bad then raise (Sq_error 1);
            Some ([ "table"; "rowid"; "parent"; "fkid" ],
-                 [])
+                 (match found with
+                  | None -> []
+                  | Some (child, rowid, parent, fkid) ->
+                      [ [ Sq_text child; Sq_int rowid;
+                          Sq_text parent;
+                          Sq_int (Int64.of_int fkid) ] ]))
        | _ -> Some (sq_pragma101_rows db kind arg))
   | Sq_vacuum (schema, into) ->
       sq_vacuum_execute db binds schema into
@@ -25023,7 +25504,7 @@ let sq_contains_ident text name =
    syntax errors there too), and a quoted schema
    qualifier ("aux".t; the plain form only).
    Connection-level pragmas (database_list,
-   busy_timeout, foreign_keys, journal_mode,
+   busy_timeout, foreign_keys,
    query_only, collation_list) always run on
    main whatever qualifier they carry, as
    SQLite.  ATTACH / DETACH and transaction
@@ -25558,7 +26039,7 @@ let rec sq_route db sql =
       in
       let conn_pragma = function
         | "DATABASE_LIST" | "BUSY_TIMEOUT"
-        | "FOREIGN_KEYS" | "JOURNAL_MODE"
+        | "FOREIGN_KEYS"
         | "QUERY_ONLY" | "COLLATION_LIST" -> true
         | _ -> false
       in
@@ -45768,7 +46249,10 @@ and call_builtin it name args =
                 sq_query_only = false;
                 sq_state_token = None;
                 sq_attached = []; sq_txn_dirty = false;
-                sq_sync = 2; sq_dv = 1;
+                sq_sync = 2;
+                sq_journal =
+                  (if sq_path = None then 3 else 0);
+                sq_dv = 1;
                 sq_dv_token = sq_token }
             in
             db.sq_state_token <-

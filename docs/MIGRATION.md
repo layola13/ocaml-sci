@@ -8212,6 +8212,125 @@ pg/mysql 真服务器差分，或 integrity_
 check 真校验/带参形与 journal_mode
 其余值收口。
 
+## db 单元 174：integrity_check /
+journal_mode 收口
+
+口径先经 python3 sqlite3 3.45.1 实测
+（interp+ASM 同语义）：
+
+(1) PRAGMA journal_mode 真状态机（原
+非 DELETE 值回 1、内存库误报 delete）：
+每 schema 独立、不落盘、rollback 不
+撤销（同实测）。文件库默认 delete，
+DELETE/TRUNCATE/PERSIST/MEMORY/OFF
+真切换并回一行小写模式（= 值/(值)/
+字符串/引号标识符均可）；内存库默认
+memory，只有 MEMORY/OFF 真切换，
+DELETE/TRUNCATE/PERSIST/WAL 为
+no-op 回当前模式（同实测）；未识别
+词/串/数值静默忽略回当前模式（同实
+测），空串等价 DELETE 请求；aux 与
+main 独立、detach/重开归默认；事务/
+savepoint/query_only/只读句柄下非
+WAL 写形照常执行（同实测）。偏离明
+记：WAL 在文件库回 1 且模式不变——
+本引擎无 WAL 文件与格式，不冒充支
+持（SQLite 文件库真切 WAL 且重开保
+留、只读库回 8、事务内进出 WAL 回
+1；本引擎文件库 WAL 一律回 1）；
+temp schema 不存在，temp.journal_
+mode 回 1（SQLite 回 delete/off）；
+引号 pragma 名本身（pragma
+"journal_mode"）不支持回 1。journal
+模式只影响状态报告：本引擎落盘恒为
+SCDB 原子 rename，不产生 -journal/
+-wal 文件，TRUNCATE/PERSIST/OFF
+不改变落盘路径（明记）。
+
+(2) PRAGMA integrity_check /
+quick_check 真校验（原恒 ok、带参回
+1）：对 routed schema 的内存状态做
+一致性检查，无违例回一行 ok。参数
+形同实测：数值与数字前缀字符串为错
+误上限形、接受并全查；词/字符串为
+表名形、只查该表（视图/catalog 名回
+ok 不查他表，索引名/不存在名/空串
+回 1，prepare/EXPLAIN 时即回 1）；
+大小写不敏感。检查面（双侧同序）：
+表/视图/索引同命名空间重名、触发器
+重名与目标表存在、列名重复、行
+arity/cell 类型与长度界、NOT NULL、
+rowid 别名类型与唯一、唯一集与唯一
+索引（collation 感知、NULL 豁免）、
+索引登记形状；integrity 另查 FK 定
+义形状与子行引用，quick 不查 FK。
+偏离明记：只报第一条违例且消息为自
+有文本（duplicate object name 等，
+SQLite 默认至多 100 条、limit 控条
+数，本引擎 limit 只接受不控条数）；
+未限定形只查 main（SQLite 查全部
+attach schema、表名跨 schema 搜
+索）；integrity 含 FK 引用面（SQLite
+integrity_check 不报 FK 违例）；不
+查 CHECK 一致性、GENERATED 值一
+致性、视图/触发器体有效性与磁盘页
+结构（SCDB 无页，结构损坏在 load
+时已以 26 拒绝）。正常写入路径维持
+不变量，违例面多为防御性检查、语料
+以 ok 形与参数形为主，FK 违例无合
+法构造路径、未由语料触发。
+
+(3) PRAGMA foreign_key_check 真扫
+描（原恒空、带参回 1）：扫 routed
+schema 全部子表（表名形只查该子
+表，视图/catalog 名回空，不存在
+名/索引名/数值参回 1 同实测），违
+例回一行 table/rowid/parent/fkid
+（fkid 为声明顺序 id 同 foreign_
+key_list，rowid 取别名值否则行序）。
+偏离明记：只报第一条违例（SQLite
+报全部）；FK 定义本身坏（父表/父列
+不存在等）回 1 不造行；未限定只查
+main（同上）。
+
+既有期望翻转（同长改写）：pragma100
+内存库 journal 期望 delete 改 memory
+（同长；理由：内存库默认 memory 同
+实测）、journal_mode=WAL 与
+journal_mode(off) 两处 exec 由回 1
+改为同长语法坏形维持回 1（现为合法
+no-op/切换形，合法面由 integ174
+覆盖）；schema110 integrity_check=1
+/quick_check=1/integrity_check(1)
+三处同长改表名形维持回 1（数值上限
+形现合法，合法面由 integ174 覆盖）。
+新增 integ174 双侧同语料 299 项检查
+（文件库五模式切换/引号形/WAL 回 1
+不变/未识别值/空串、aux 独立与路由
+检查、integrity/quick/fk 全参数形与
+坏名、prepare/step/EXPLAIN 不执行、
+事务/savepoint/query_only、触发器
+体 pragma 回 1、只读重开、内存库规
+则、重开归默认）与跨后端相位
+write/read/read2 分别 27/28/14 项
+（interp↔ASM 双向写读、main+aux、
+magics SCDB110U、载荷 94256 不变、
+journal 不落盘重开归 delete、检查双
+侧一致）。
+
+剩余偏离/未验证：WAL 不支持如上、
+与真 SQLite 文件格式不互读、
+cache=shared 不共享内存库、nolock
+仍走旁车锁、cache_size/temp_store/
+auto_vacuum/max_page_count/encoding/
+page_size 写形回 1、data_version 观
+察点偏离沿单元 173、integrity/fk
+只报第一条与未限定只查 main 如上；
+pg/mysql 真服务器差分未做。全量
+test_sci 读数见提交说明。下一步：
+pg/mysql 真服务器差分，或 cache_size
+等剩余 pragma 写形收口。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
