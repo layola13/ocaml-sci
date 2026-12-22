@@ -119000,6 +119000,207 @@ L_E:
     !p
     return 0
 |}) 229 "";
+  (* residual2 unknown B minimal surface (muse 80248): corpus
+     actually uses exact/interior/end derived pointers plus
+     interior slack-offset access and host (getenv) pointers;
+     past-tail/before-base derived deref is unused and loud
+     rejects panic 101, freed deref panic 105.  Round-trip
+     back inside the block stays supported. *)
+  run_case "unknown_b_interior_slack_ok" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@main() -> i32:
+L_E:
+    p = alloc 64
+    q = ptr_add p, 8
+    store q+4096, 42 as i64
+    v = load q+4096 as i64
+    ok = eq v, 42
+    !v
+    !q
+    !p
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "unknown_b_end_ptr_ok" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@main() -> i32:
+L_E:
+    p = alloc 64
+    q = ptr_add p, 64
+    v = load q+0 as i64
+    ok = eq v, 0
+    !v
+    !q
+    !p
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "unknown_b_roundtrip_back_ok" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@main() -> i32:
+L_E:
+    p = alloc 8
+    store p+0, 42 as i64
+    q = ptr_add p, 4096
+    r = ptr_add q, -4096
+    v = load r+0 as i64
+    ok = eq v, 42
+    !v
+    !r
+    !q
+    !p
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "unknown_b_host_getenv_ok" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const KPATH = utf8:"PATH"
+@extern getenv(name: ptr) -> ptr
+@main() -> i32:
+L_E:
+    h = call @getenv(&KPATH)
+    v = load h+0 as u8
+    ok = sgt v, 0
+    !v
+    !h
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  run_case "unknown_b_past_load_loud" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    q = ptr_add p, 4096
+    v = load q+0 as i64
+    !v
+    !q
+    !p
+    return 0
+|}) 229 "";
+  run_case "unknown_b_past_store_loud" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    q = ptr_add p, 4096
+    store q+0, 77 as i64
+    !q
+    !p
+    return 0
+|}) 229 "";
+  run_case "unknown_b_before_base_loud" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 64
+    q = ptr_add p, -4096
+    v = load q+0 as i64
+    !v
+    !q
+    !p
+    return 0
+|}) 229 "";
+  run_case "unknown_b_add_past_loud" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    q = add p, 4096
+    v = load q+0 as i64
+    !v
+    !q
+    !p
+    return 0
+|}) 229 "";
+  run_case "unknown_b_param_past_loud" (prelude ^ {|@get(&q: ptr) -> i64:
+L_E:
+    v = load q+0 as i64
+    !q
+    return v
+@main() -> i32:
+L_E:
+    p = alloc 8
+    q = ptr_add p, 4096
+    v = call @get(&q)
+    !v
+    !q
+    !p
+    return 0
+|}) 229 "";
+  run_case "unknown_b_mem_roundtrip_past_loud" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    q = ptr_add p, 4096
+    slot = alloc 8
+    store slot+0, q as ptr
+    r = load slot+0 as ptr
+    v = load r+0 as i64
+    !v
+    !r
+    !slot
+    !q
+    !p
+    return 0
+|}) 229 "";
+  run_case "unknown_b_past_memset_loud" (prelude ^ {|@main() -> i32:
+L_E:
+    p = alloc 8
+    q = ptr_add p, 4096
+    memset q, 65, 8
+    !q
+    !p
+    return 0
+|}) 229 "";
+  run_case "unknown_b_freed_load_loud" (prelude ^ {|@extern sa_mem_free(p: ptr) -> void
+@main() -> i32:
+L_E:
+    p = alloc 64
+    store p+0, 42 as i64
+    call @sa_mem_free(p)
+    v = load p+0 as i64
+    !v
+    !p
+    return 0
+|}) 233 "";
+  run_case "unknown_b_past_after_free_loud" (prelude ^ {|@extern sa_mem_free(p: ptr) -> void
+@main() -> i32:
+L_E:
+    p = alloc 8
+    q = ptr_add p, 4096
+    call @sa_mem_free(p)
+    v = load q+0 as i64
+    !v
+    !q
+    !p
+    return 0
+|}) 233 "";
+  let unknown_b_c =
+    emit_src
+      (prelude
+       ^ "@main() -> i32:\nL_E:\n    p = alloc 8\n\
+          \    q = ptr_add p, 4096\n\
+          \    v = load q+0 as i64\n\
+          \    !v\n    !q\n    !p\n    return 0\n")
+  in
+  check "emit_c unknown_b derived registration"
+    (contains unknown_b_c "sa_derived_ptr");
   run_case "core_alloc_registry_funnel_out" (prelude ^ {|@const ABC = utf8:"abc"
 @const IP = utf8:"1.2.3.4"
 @const ISO = utf8:"2025-01-01T00:00:00Z"
