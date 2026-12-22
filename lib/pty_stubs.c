@@ -215,6 +215,28 @@ CAMLprim value sa_if_nametoindex_errno(value name, value preset) {
   CAMLreturn(res);
 }
 
+/* inet_addr for the libc-direct interp mirror
+ * (inventory162): the parse runs through glibc with the
+ * modelled errno preset installed, so the inet_aton
+ * grammar (abbreviated, hex and octal forms, trailing
+ * whitespace) and the errno shapes are glibc's own
+ * (errno untouched on success and on failure alike).
+ * Returns the pair (address bits zero-extended,
+ * errno_after); failure is INADDR_NONE 0xffffffff. */
+CAMLprim value sa_inet_addr_errno(value name, value preset) {
+  CAMLparam2(name, preset);
+  CAMLlocal1(res);
+  unsigned int addr;
+  int e;
+  errno = Int_val(preset);
+  addr = (unsigned int)inet_addr(String_val(name));
+  e = errno;
+  res = caml_alloc_tuple(2);
+  Store_field(res, 0, caml_copy_int64((int64_t)addr));
+  Store_field(res, 1, Val_int(e));
+  CAMLreturn(res);
+}
+
 /* CLOCK_MONOTONIC ns for sa_time_instant_ns. */
 #include <time.h>
 #include <stdint.h>

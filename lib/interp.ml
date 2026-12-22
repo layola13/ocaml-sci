@@ -268,6 +268,16 @@ external gethostbyaddr_c :
 external if_nametoindex_errno_c : string -> int -> int * int
   = "sa_if_nametoindex_errno"
 
+(* inet_addr for the libc-direct mirror (inventory162):
+   the parse runs through pty_stubs.c with the caller's
+   errno preset installed, so the inet_aton grammar and
+   the errno shapes are glibc's own.  Returns (address
+   bits zero-extended to int64, errno_after); failure is
+   INADDR_NONE 0xffffffff, indistinguishable from
+   255.255.255.255. *)
+external inet_addr_errno_c : string -> int -> int64 * int
+  = "sa_inet_addr_errno"
+
 (* getifaddrs for the libc-direct mirror (inventory156):
    the snapshot runs through pty_stubs.c with the caller's
    errno preset installed and the host list freed there;
@@ -26943,6 +26953,44 @@ and call_builtin it name args =
       in
       errno_set it errno_after;
       VInt (Int64.of_int idx)
+  | "inet_addr" ->
+      (* inet_addr (inventory162): rank 55 in the muse
+         74375 order (ococ call frequency 0, after
+         if_nametoindex); emit_c resolved the name
+         against true libc (libc_externs, the net helper
+         chunk calls it) but the interpreter rejected
+         it as an unknown extern, and no preamble header
+         declared it for an inet_addr-only program
+         (implicit, measured); emit_c now self-declares
+         it beside if_nametoindex.  Semantics measured
+         on the host glibc 2.39 (errno preset 42,
+         -fno-builtin): the inet_aton grammar -- dotted
+         quad, a.b.c / a.b / a abbreviated forms
+         (127.1 and 2130706433 both 127.0.0.1), hex
+         0x and octal 0 prefixes per part, oversized
+         last parts spanning the remaining bytes
+         (1.2.300 = 1.2.1.44), trailing whitespace and
+         anything after it ignored (1.2.3.4 x parses);
+         failure (empty, garbage, leading space,
+         out-of-range part, 08/09 octal-invalid, five
+         parts) returns INADDR_NONE 0xffffffff, the
+         same bits as 255.255.255.255; errno is never
+         touched, success or failure.  The parse runs
+         through the pty_stubs.c sa_inet_addr_errno
+         stub with the modelled errno preset installed,
+         so the grammar and errno shapes are glibc's
+         own; the address bits come back zero-extended,
+         matching the generated C cast of the unsigned
+         return.  NULL segfaults in glibc (measured,
+         signal 11); here it follows the file_cstr loud
+         trap, the gethostbyname shape.  Windows has
+         inet_addr in winsock only, registered. *)
+      let name = file_cstr it "inet_addr" (need 0) in
+      let (addr, errno_after) =
+        inet_addr_errno_c name (errno_get it)
+      in
+      errno_set it errno_after;
+      VInt addr
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,

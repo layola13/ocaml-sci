@@ -42424,6 +42424,111 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* inet_addr (inventory162): rank 55 in the muse 74375
+     order (ococ freq 0, after if_nametoindex); emit_c
+     was true libc inet_addr but the interpreter
+     rejected it as an unknown extern and the C end
+     compiled implicit for an inet_addr-only program
+     (measured with -Werror=implicit-function-declaration
+     on a minimal probe; emit_c now self-declares it
+     beside if_nametoindex).  Measured glibc 2.39 shapes
+     (errno preset 42, -fno-builtin): inet_aton grammar
+     -- 127.0.0.1, abbreviated 127.1 and hex 0x7f000001
+     all 16777343; 255.255.255.255 and the failures
+     256.0.0.1 and the empty string all INADDR_NONE
+     (printed -1, eq to each other); trailing space in
+     "1.2.3.4 " still parses to 67305985; errno never
+     touched.  NULL segfaults in glibc (signal 11,
+     fork-measured), the interp loud trap below. *)
+  let inet_addr_src = {|@extern inet_addr(&name: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const A = utf8:"127.0.0.1"
+@const B = utf8:"255.255.255.255"
+@const C = utf8:"256.0.0.1"
+@const D = utf8:"127.1"
+@const E = utf8:"0x7f000001"
+@const G = utf8:""
+@const H = utf8:"1.2.3.4 "
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d r=%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    store ep+0, 42 as i32
+    r1 = call @inet_addr(&A)
+    e1 = load ep+0 as i32
+    ok = eq r1, 16777343
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @inet_addr(&B)
+    e2 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r3 = call @inet_addr(&C)
+    e3 = load ep+0 as i32
+    ok = eq r2, r3
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r4 = call @inet_addr(&D)
+    e4 = load ep+0 as i32
+    ok = eq r4, r1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r5 = call @inet_addr(&E)
+    e5 = load ep+0 as i32
+    ok = eq r5, r1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r6 = call @inet_addr(&G)
+    e6 = load ep+0 as i32
+    ok = eq r6, r2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r7 = call @inet_addr(&H)
+    e7 = load ep+0 as i32
+    ok = eq r7, 67305985
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, r1, r2, r3, r4, r5, r6, r7)
+    !q
+    !bad
+    !ok
+    !e7
+    !r7
+    !e6
+    !r6
+    !e5
+    !r5
+    !e4
+    !r4
+    !e3
+    !r3
+    !e2
+    !r2
+    !e1
+    !r1
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "inet_addr" (prelude ^ inet_addr_src) 0
+    "fails=0 e=42,42,42,42,42,42,42 r=16777343,-1,-1,16777343,16777343,-1,67305985\n";
+  expect_run "interp inet_addr" inet_addr_src 0
+    "fails=0 e=42,42,42,42,42,42,42 r=16777343,-1,-1,16777343,16777343,-1,67305985\n";
+  check "interp inet_addr loud"
+    (try
+       ignore
+         (run_str
+            "@extern inet_addr(name: ptr) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @inet_addr(0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for

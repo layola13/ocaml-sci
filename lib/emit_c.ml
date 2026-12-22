@@ -3029,7 +3029,8 @@ let emit_c (m : module_) : string =
          || s.fname = "getppid"
          || s.fname = "getsockopt"
          || s.fname = "htons"
-         || s.fname = "if_nametoindex")
+         || s.fname = "if_nametoindex"
+         || s.fname = "inet_addr")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3453,6 +3454,19 @@ let emit_c (m : module_) : string =
          return) and is compatible.  Windows has
          if_nametoindex in iphlpapi only, registered. *)
       emit "extern unsigned int if_nametoindex(const char *);";
+    if List.exists (fun s -> s.fname = "inet_addr") externs
+    then
+      (* inet_addr (inventory162): POSIX name with no
+         ISO C declaration; without this an
+         inet_addr-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         net helper chunk's guarded <arpa/inet.h>
+         beside it declares the same prototype
+         (in_addr_t is unsigned int) and is compatible.
+         Windows has inet_addr in winsock only,
+         registered. *)
+      emit "extern unsigned int inet_addr(const char *);";
     if List.exists (fun s -> s.fname = "execvpe") externs
     then
       (* execvpe (inventory136): POSIX/GNU name with no
