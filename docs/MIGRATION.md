@@ -7660,6 +7660,112 @@ write/read/read2 分别 19/26/14 项检查
 别名键，或复合支富形，或 pg/mysql
 真服务器差分。
 
+## db 单元 170：GROUP BY 表达式/别名键收口
+
+SQLite 3.45.1 实测口径：GROUP BY 可
+写任意表达式（算术/函数/CASE/cast/
+拼接/比较/子查询），逐行求值分组、
+NULL 同组、数值等值合并（1/1.0/'1'
+经表达式求值后同组）；无限定名先按
+列解析（同名/歧义列胜别名，歧义报
+错），非列而命中项别名时按该项分组
+（普通列项按该列、表达式项按该表达
+式、聚合项报 aggregate functions
+are not allowed in GROUP BY），同名
+别名取第一个、大小写不敏感；别名引
+用可出现在表达式键内并被替换；序数
+落表达式项按该表达式分组；表达式
+collation 按既有口径（列声明继承、
+拼接/函数丢弃、显式 COLLATE 最外层
+胜、未知 collation 报错）；裸非分组
+列/表达式项 SQLite 取任意行；HAVING
+别名/序数、ORDER BY 表达式、子查询
+键 SQLite 均通。本单元双侧同语义收
+口：表达式键（既有表达式文法含
+CASE/标量函数/cast/拼接/COLLATE
+层，列引用在 FROM 单表/JOIN 上解
+析）逐行求值分组；别名键与表达式键
+内别名替换按上口径；序数落表达式项
+按该表达式分组、落聚合项回 1；与列
+键/序数键/常量键混排、重复键均可。
+聚合查询中表达式项放行 iff 结构匹配
+某组表达式键（忽略 COLLATE 包裹、列
+按解析后位置、? 只按标记）、或只读
+组列（含常数项）、或全常量组下，值
+取代表首行（纯聚合空组取全 NULL 行
+求值）。有效槽界：≤8 键原样，>8 键
+时重复列/常量/同一表达式（别名与序
+数共享项表达式算同一）去重保首，>8
+个有效槽回 1（书面重复的 a+1,a+1
+是不同根、>8 时回 1，明记为界）。
+到达面靠既有 plain/JOIN 引擎自然覆
+盖：主形/多键混排、DISTINCT、
+HAVING 聚合、聚合全族与 distinct
+聚合、WHERE、ORDER BY 别名/序数/
+limit/offset、JOIN/LEFT/自连接、
+星号混排坏形、派生/CTE/视图/CTAS/
+坏视图、子查询各位置、INSERT..
+SELECT 富源（含 OR REPLACE/
+UPSERT/RETURNING）、触发器体、
+EXPLAIN [QUERY PLAN]、attach 双
+向、事务/保存点、query_only 回 8
+（坏键先回 1）、prepare/bind/step/
+reset/clear/finalize（? 在 WHERE/
+GROUP 表达式/HAVING/ORDER/LIMIT
+按书写序）、FK、生成列、重开。诚实
+界（回 1 不造行，SQLite 允许者明
+记）：子查询/EXISTS/IN 子查询/聚合
+cell 在键内或聚合查询表达式项内；
+括号/带符号 true/false；HAVING 别
+名/序数；聚合查询 ORDER BY 表达式/
+非组列裸名；裸非分组列、与组键不匹
+配的表达式项（如 select a+1 as x
+group by x+0、select a as x group
+by x+0）；带空格等非常规别名（既有
+别名界）；lone 星号、混排星号裸非分
+组列、复合支内 GROUP BY、窗口、
+33+ 键、hex 序数、blob 字面量键、
+内层未知 collation、触发器体
+new./old. 等既有界随行（展开 ≤8、
+组 ≤32、键 ≤32、SQL ≤511B 等）。
+既有语料期望翻转 19 处同长改写维持
+回 1（grpord169 序数落 collate/函
+数/常数项与别名键 4 处改坏序数/未知
+列；expr/func/case/strfunc/
+concatcast 表达式项 group by 组列
+5 处、subjoin156 子查询内别名键、
+joingroup157 表达式项与 JOIN 别名
+键、scalardist159 distinct 表达式
+项、nofrom163 无 FROM 常数项序数/
+别名键各改未知列/坏序数；insjoin168
+纯聚合常数项 4 处改裸列；新语料覆盖
+成功形）。新增 grpexpr170 双侧同语
+料 465 项检查（主形/别名遮蔽/别名内
+替换/首个别名/大小写、表达式求值/
+collation 声明与显式与双重/NULL 分
+组/数值合并、CASE/函数/cast/拼接/
+coalesce、多键混排与重复、DISTINCT、
+HAVING、聚合全族、JOIN/LEFT/自连接/
+歧义、派生/CTE/视图/CTAS/坏视图、
+子查询各位置、复合支坏形、EXPLAIN、
+INSERT..SELECT 各形/触发器体/坏触发
+器、事务保存点、query_only、attach
+双向、prepare 周期、FK、生成列、
+32/33 键界与 >8 有效槽界、坏形聚合
+别名/子查询键/未知列与 collation/
+desc/nulls/表达式项不匹配/HAVING
+别名/ORDER BY 表达式/窗口、空表、
+重开）与跨后端相位 write/read/read2
+分别 19/23/14 项检查（main+aux 文
+件库、视图/触发器随行、双向读写，
+magics SCDB110U、载荷 94256 不变，
+持久化格式不变）。剩余偏离：上述诚
+实界；pg/mysql 真服务器差分未做；
+sci 引擎持久化（open 仍不落盘）未
+做。全量 test_sci 读数见提交说明。
+下一步：复合支富形，或 HAVING 别名/
+序数，或 pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

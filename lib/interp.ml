@@ -1074,8 +1074,24 @@ type my_result = {
    a constant (a literal / ? past the ordinal forms, bare
    TRUE / FALSE: it never splits a group, and an
    all-constant group reads plain items off the
-   representative first row, none over no rows); a general
-   expression / alias key is the honest bound.  An aggregate
+   representative first row, none over no rows), or
+   (unit 170) a general expression / alias key: the
+   expression evaluates per row and groups by its
+   value under its collation (explicit COLLATE
+   outermost wins, else the expression collation);
+   an alias-only name (a same-name column wins, as
+   SQLite) groups by its item -- a plain column item
+   by that column, an expression item by that
+   expression, an aggregate item errors as SQLite --
+   and alias references inside an expression key
+   substitute likewise; an ordinal may land on an
+   expression item.  An expression item in an
+   aggregate query is allowed when it structurally
+   matches a group expression key, or reads only
+   group columns (a constant expression included),
+   or under an all-constant group; it reads the
+   representative first row.  A subquery inside a
+   key is the honest bound.  An aggregate
    query (any aggregate item or GROUP BY) allows plain items
    only for a group column (none without GROUP BY, and a
    lone SELECT * never groups), and ORDER BY then names an
@@ -1754,15 +1770,23 @@ type sqlite_order = (sqlite_order_key * bool) list
    (the ORDER BY ordinal forms and int32 range), or
    a constant key (a literal / ? parameter past the
    ordinal forms, optionally negated or COLLATE-
-   wrapped: one group, as SQLite measured).  A
-   general expression / alias key stays outside
-   the slice (error 1); an alias name parses as a
-   column reference, so a same-name column wins,
-   as SQLite, and an alias-only name errors. *)
+   wrapped: one group, as SQLite measured).  Unit
+   170: a general expression key (the unit-75..79
+   expression grammar, CASE included; the explicit
+   COLLATE layers' outermost code rides along), and
+   an alias key: an alias name parses as a column
+   reference, so a same-name column wins, as
+   SQLite, and an alias-only name resolves to its
+   item at validation (an aggregate item errors,
+   as SQLite).  Alias references inside an
+   expression key substitute the same way.  A
+   subquery / aggregate cell inside a key stays
+   outside the slice (error 1). *)
 type sqlite_group_key =
   | Sq_group_col of sqlite_colref * int option
   | Sq_group_ord of int64 * int option
   | Sq_group_const of sqlite_expr
+  | Sq_group_expr of sqlite_expr * int option
 type sqlite_limit = sqlite_value option
 
 (* SELECT item: plain column or aggregate, optional AS alias.
@@ -5829,7 +5853,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                 | Sq_expr_neg (Sq_expr_lit _)
                 | Sq_expr_neg (Sq_expr_param _) ->
                     Sq_group_const e
-                | _ -> err ()
+                | _ -> Sq_group_expr (e, expl)
               end
             in
             let rec gs acc =
@@ -14368,6 +14392,331 @@ let sq_expand_star_items cap tables items =
   if List.length expanded > cap then raise (Sq_error 1);
   expanded
 
+(* Unit 170: resolved GROUP BY keys.  A column key
+   (written, ordinal-on-plain-item, or alias to a
+   plain item) is a joined-row index; an expression
+   key (written, ordinal-on-expression-item, or
+   alias to an expression item) evaluates per row;
+   a constant key groups nothing. *)
+type sq_group_resolved =
+  | Sq_gr_col of int * int option
+  | Sq_gr_expr of sqlite_expr * int option
+  | Sq_gr_const
+
+(* a subquery / aggregate cell anywhere inside *)
+let rec sq_expr_has_sub = function
+  | Sq_expr_scalar _ | Sq_expr_exists _
+  | Sq_expr_in_sub _ | Sq_expr_aggcell _ -> true
+  | Sq_expr_lit _ | Sq_expr_param _ | Sq_expr_col _ ->
+      false
+  | Sq_expr_neg e | Sq_expr_cast (_, e)
+  | Sq_expr_collate (_, e) -> sq_expr_has_sub e
+  | Sq_expr_bin (_, a, b) ->
+      sq_expr_has_sub a || sq_expr_has_sub b
+  | Sq_expr_func (_, args) ->
+      List.exists sq_expr_has_sub args
+  | Sq_expr_case (base, whens, els) ->
+      (match base with
+       | Some e -> sq_expr_has_sub e
+       | None -> false)
+      || List.exists
+           (fun (w, t) ->
+              (match w with
+               | Sq_when_val e -> sq_expr_has_sub e
+               | Sq_when_pred p -> sq_pred_has_sub p)
+              || sq_expr_has_sub t)
+           whens
+      || (match els with
+          | Some e -> sq_expr_has_sub e
+          | None -> false)
+
+and sq_pred_has_sub = function
+  | Sq_pred_truthy e -> sq_expr_has_sub e
+  | Sq_pred_cmp (a, _, b) ->
+      sq_expr_has_sub a || sq_expr_has_sub b
+  | Sq_pred_is (a, _, b) ->
+      sq_expr_has_sub a
+      || (match b with
+          | Some e -> sq_expr_has_sub e
+          | None -> false)
+  | Sq_pred_between (a, _, lo, hi) ->
+      sq_expr_has_sub a || sq_expr_has_sub lo
+      || sq_expr_has_sub hi
+  | Sq_pred_in (a, _, vs) ->
+      sq_expr_has_sub a
+      || List.exists
+           (function
+             | Sq_expr_val e -> sq_expr_has_sub e
+             | Sq_lit _ | Sq_param _ | Sq_default ->
+                 false)
+           vs
+  | Sq_pred_like (a, _, v, _)
+  | Sq_pred_glob (a, _, v) ->
+      sq_expr_has_sub a
+      || (match v with
+          | Sq_expr_val e -> sq_expr_has_sub e
+          | Sq_lit _ | Sq_param _ | Sq_default -> false)
+
+(* structural expression equality ignoring COLLATE
+   wrappers; column references compare by resolved
+   joined index (an unresolvable reference is simply
+   unequal -- validation reports it elsewhere) *)
+let sq_expr_struct_eq tables a b =
+  let rec unwrap = function
+    | Sq_expr_collate (_, e) -> unwrap e
+    | e -> e
+  in
+  let cell_eq x y =
+    match x, y with
+    | Sq_null, Sq_null -> true
+    | Sq_int i, Sq_int j -> i = j
+    | Sq_real i, Sq_real j -> i = j
+    | Sq_text i, Sq_text j -> i = j
+    | Sq_blob i, Sq_blob j -> i = j
+    | _ -> false
+  in
+  let rec value_eq x y =
+    match x, y with
+    | Sq_lit c, Sq_lit d -> cell_eq c d
+    | Sq_param _, Sq_param _ -> true
+    | Sq_expr_val e, Sq_expr_val f -> eq e f
+    | _ -> false
+  and pred_eq p q =
+    match p, q with
+    | Sq_pred_truthy e, Sq_pred_truthy f -> eq e f
+    | Sq_pred_cmp (a, o, b), Sq_pred_cmp (c, o2, d) ->
+        o = o2 && eq a c && eq b d
+    | Sq_pred_is (a, n, b), Sq_pred_is (c, n2, d) ->
+        n = n2 && eq a c
+        && (match b, d with
+            | None, None -> true
+            | Some e, Some f -> eq e f
+            | _ -> false)
+    | Sq_pred_between (a, n, lo, hi),
+      Sq_pred_between (c, n2, lo2, hi2) ->
+        n = n2 && eq a c && eq lo lo2 && eq hi hi2
+    | Sq_pred_in (a, n, vs), Sq_pred_in (c, n2, ws) ->
+        n = n2 && eq a c
+        && List.length vs = List.length ws
+        && List.for_all2 value_eq vs ws
+    | Sq_pred_like (a, n, v, esc),
+      Sq_pred_like (c, n2, w, esc2) ->
+        n = n2 && esc = esc2 && eq a c && value_eq v w
+    | Sq_pred_glob (a, n, v), Sq_pred_glob (c, n2, w) ->
+        n = n2 && eq a c && value_eq v w
+    | _ -> false
+  and eq a b =
+    match unwrap a, unwrap b with
+    | Sq_expr_lit c, Sq_expr_lit d -> cell_eq c d
+    | Sq_expr_param _, Sq_expr_param _ -> true
+    | Sq_expr_col r, Sq_expr_col s ->
+        (try
+           sq_resolve_ref tables r
+           = sq_resolve_ref tables s
+         with Sq_error _ -> false)
+    | Sq_expr_neg e, Sq_expr_neg f -> eq e f
+    | Sq_expr_bin (o, x, y), Sq_expr_bin (o2, u, v) ->
+        o = o2 && eq x u && eq y v
+    | Sq_expr_func (i, args), Sq_expr_func (j, args2) ->
+        i = j
+        && List.length args = List.length args2
+        && List.for_all2 eq args args2
+    | Sq_expr_cast (i, e), Sq_expr_cast (j, f) ->
+        i = j && eq e f
+    | Sq_expr_case (base, whens, els),
+      Sq_expr_case (base2, whens2, els2) ->
+        (match base, base2 with
+         | None, None -> true
+         | Some e, Some f -> eq e f
+         | _ -> false)
+        && List.length whens = List.length whens2
+        && List.for_all2
+             (fun (w, t) (w2, t2) ->
+                (match w, w2 with
+                 | Sq_when_val e, Sq_when_val f -> eq e f
+                 | Sq_when_pred p, Sq_when_pred q ->
+                     pred_eq p q
+                 | _ -> false)
+                && eq t t2)
+             whens whens2
+        && (match els, els2 with
+            | None, None -> true
+            | Some e, Some f -> eq e f
+            | _ -> false)
+    | _ -> false
+  in
+  eq a b
+
+(* Resolve GROUP BY keys against the expanded items
+   and FROM tables (unit 170): an ordinal lands on a
+   plain column item (that column) or an expression
+   item (that expression), an aggregate item errors
+   as SQLite; an unqualified name that is no column
+   but an item alias groups by that item (aggregate
+   alias errors as SQLite, a same-name or ambiguous
+   column wins / errors first); alias references
+   inside an expression key substitute likewise.
+   A subquery inside a key is the honest bound. *)
+let sq_group_resolve tables items group =
+  let item_alias = function
+    | Sq_item_col (_, a) -> a
+    | Sq_item_agg (_, a) -> a
+    | Sq_item_expr (_, _, a) -> a
+    | Sq_item_star _ -> None
+  in
+  let alias_item name =
+    List.find_opt
+      (fun it ->
+         match item_alias it with
+         | Some a -> sq_upper a = sq_upper name
+         | None -> false)
+      items
+  in
+  let col_exists name =
+    List.exists
+      (fun (_, t, _) -> sq_col_index t name <> None)
+      tables
+  in
+  (* the item an alias-only name stands for, as an
+     expression; aggregate alias errors *)
+  let alias_expr name =
+    match alias_item name with
+    | Some (Sq_item_col (ref, _)) ->
+        Some (Sq_expr_col ref)
+    | Some (Sq_item_expr (e, _, _)) -> Some e
+    | Some (Sq_item_agg _) -> raise (Sq_error 1)
+    | Some (Sq_item_star _) | None -> None
+  in
+  let rec subst e =
+    match e with
+    | Sq_expr_col (None, name)
+      when not (col_exists name) ->
+        (match alias_expr name with
+         | Some e2 -> e2
+         | None -> e)
+    | Sq_expr_col _ | Sq_expr_lit _ | Sq_expr_param _
+    | Sq_expr_scalar _ | Sq_expr_exists _
+    | Sq_expr_aggcell _ -> e
+    | Sq_expr_neg a -> Sq_expr_neg (subst a)
+    | Sq_expr_bin (o, a, b) ->
+        Sq_expr_bin (o, subst a, subst b)
+    | Sq_expr_func (i, args) ->
+        Sq_expr_func (i, List.map subst args)
+    | Sq_expr_cast (i, a) -> Sq_expr_cast (i, subst a)
+    | Sq_expr_collate (c, a) ->
+        Sq_expr_collate (c, subst a)
+    | Sq_expr_in_sub (a, n, sub) ->
+        Sq_expr_in_sub (subst a, n, sub)
+    | Sq_expr_case (base, whens, els) ->
+        Sq_expr_case
+          (Option.map subst base,
+           List.map
+             (fun (w, t) ->
+                ( (match w with
+                   | Sq_when_val a -> Sq_when_val (subst a)
+                   | Sq_when_pred p ->
+                       Sq_when_pred (subst_pred p)),
+                  subst t ))
+             whens,
+           Option.map subst els)
+  and subst_pred = function
+    | Sq_pred_truthy a -> Sq_pred_truthy (subst a)
+    | Sq_pred_cmp (a, o, b) ->
+        Sq_pred_cmp (subst a, o, subst b)
+    | Sq_pred_is (a, n, b) ->
+        Sq_pred_is (subst a, n, Option.map subst b)
+    | Sq_pred_between (a, n, lo, hi) ->
+        Sq_pred_between
+          (subst a, n, subst lo, subst hi)
+    | Sq_pred_in (a, n, vs) ->
+        Sq_pred_in
+          (subst a, n,
+           List.map
+             (function
+               | Sq_expr_val e -> Sq_expr_val (subst e)
+               | v -> v)
+             vs)
+    | Sq_pred_like (a, n, v, esc) ->
+        Sq_pred_like
+          (subst a, n,
+           (match v with
+            | Sq_expr_val e -> Sq_expr_val (subst e)
+            | v -> v),
+           esc)
+    | Sq_pred_glob (a, n, v) ->
+        Sq_pred_glob
+          (subst a, n,
+           (match v with
+            | Sq_expr_val e -> Sq_expr_val (subst e)
+            | v -> v))
+  in
+  let check_expr e =
+    if sq_expr_has_sub e then raise (Sq_error 1);
+    List.iter
+      (fun r -> ignore (sq_resolve_ref tables r))
+      (sq_expr_cols e)
+  in
+  List.map
+    (function
+      | Sq_group_const _ -> Sq_gr_const
+      | Sq_group_ord (k, expl) ->
+          if k < 1L
+             || k > Int64.of_int (List.length items)
+          then raise (Sq_error 1);
+          (match List.nth items (Int64.to_int k - 1) with
+           | Sq_item_col (ref, _) ->
+               Sq_gr_col (sq_resolve_ref tables ref, expl)
+           | Sq_item_expr (e, _, _) ->
+               check_expr e;
+               Sq_gr_expr (e, expl)
+           | Sq_item_agg _ | Sq_item_star _ ->
+               raise (Sq_error 1))
+      | Sq_group_col ((None, name) as ref, expl)
+        when not (col_exists name) ->
+          (match alias_item name with
+           | Some (Sq_item_col (r, _)) ->
+               Sq_gr_col (sq_resolve_ref tables r, expl)
+           | Some (Sq_item_expr (e, _, _)) ->
+               check_expr e;
+               Sq_gr_expr (e, expl)
+           | Some (Sq_item_agg _) -> raise (Sq_error 1)
+           | Some (Sq_item_star _) | None ->
+               Sq_gr_col (sq_resolve_ref tables ref, expl))
+      | Sq_group_col (ref, expl) ->
+          Sq_gr_col (sq_resolve_ref tables ref, expl)
+      | Sq_group_expr (e, expl) ->
+          let e = subst e in
+          check_expr e;
+          Sq_gr_expr (e, expl))
+    group
+
+(* Effective group slots (unit 170): at most eight
+   written keys ride as written (duplicates never
+   split a group); past eight, duplicate column /
+   constant / identical-expression keys (an alias
+   and its ordinal share the item expression) drop
+   first-kept, and more than eight effective slots
+   is the honest bound -- the ASM legacy slots. *)
+let sq_group_eff resolved =
+  if List.length resolved <= 8 then resolved
+  else
+    let same a b =
+      match a, b with
+      | Sq_gr_col (i, _), Sq_gr_col (j, _) -> i = j
+      | Sq_gr_const, Sq_gr_const -> true
+      | Sq_gr_expr (e, _), Sq_gr_expr (f, _) -> e == f
+      | _ -> false
+    in
+    let eff =
+      List.fold_left
+        (fun acc g ->
+           if List.exists (same g) acc then acc
+           else acc @ [ g ])
+        [] resolved
+    in
+    if List.length eff > 8 then raise (Sq_error 1);
+    eff
+
 (* unit 73: index lookup by name (case-insensitive) *)
 let sq_index_of db iname =
   List.find_opt
@@ -15400,17 +15749,10 @@ let rec sq_validate_raw db = function
               && List.length items > 8
            then raise (Sq_error 1);
            (* unit 75: expression items are plain-query
-              only (no aggregate/GROUP BY/HAVING mix) *)
-           if agg_query
-              && List.exists
-                   (function Sq_item_expr _ -> true | _ -> false)
-                   items
-           then raise (Sq_error 1);
-           if having <> None
-              && List.exists
-                   (function Sq_item_expr _ -> true | _ -> false)
-                   items
-           then raise (Sq_error 1);
+              only; unit 170 admits one in an aggregate
+              query when it matches a group expression
+              key or reads only group columns (judged
+              with the resolved keys below) *)
            if cols = None && group <> [] then
              raise (Sq_error 1);
            (* unit 159: DISTINCT with an aggregate
@@ -15476,43 +15818,33 @@ let rec sq_validate_raw db = function
                                (sq_resolve_ref tables r))
                           (sq_expr_cols e))
                   conds);
-           (* unit 169: an ordinal key names the
-              expanded result position; it must land
-              on a plain column item (an aggregate
-              item errors as SQLite, an expression
-              item is the honest bound), and then
-              groups by that column with the item
-              collation unless an explicit COLLATE
-              overrides.  A constant key groups
-              nothing; with only constant keys a
+           (* unit 169/170: keys resolve against the
+              expanded items and FROM tables (ordinal
+              on a plain or expression item, alias to
+              its item, expression key with alias
+              substitution, constant grouping
+              nothing); with only constant keys a
               plain item is the representative
               row's cell (SQLite's bare column,
               first row here) *)
+           let group_resolved =
+             sq_group_resolve tables items group
+           in
+           ignore (sq_group_eff group_resolved);
            let group_idx =
              List.filter_map
                (function
-                 | Sq_group_col (g, _) ->
-                     Some (sq_resolve_ref tables g)
-                 | Sq_group_ord (k, _) ->
-                     if k < 1L
-                        || k > Int64.of_int
-                                 (List.length items)
-                     then raise (Sq_error 1);
-                     (match
-                        List.nth items
-                          (Int64.to_int k - 1)
-                      with
-                      | Sq_item_col (ref, _) ->
-                          Some
-                            (sq_resolve_ref tables ref)
-                      | Sq_item_agg _ | Sq_item_expr _
-                      | Sq_item_star _ ->
-                          raise (Sq_error 1))
-                 | Sq_group_const _ -> None)
-               group
+                 | Sq_gr_col (i, _) -> Some i
+                 | Sq_gr_expr _ | Sq_gr_const -> None)
+               group_resolved
            in
            let all_const_group =
-             group <> [] && group_idx = []
+             group <> []
+             && List.for_all
+                  (function
+                    | Sq_gr_const -> true
+                    | Sq_gr_col _ | Sq_gr_expr _ -> false)
+                  group_resolved
            in
            if List.length
                 (List.sort_uniq compare group_idx) > 8
@@ -15538,7 +15870,35 @@ let rec sq_validate_raw db = function
                 | Sq_item_expr (e, _, _) ->
                     List.iter
                       (fun r -> ignore (sq_resolve_ref tables r))
-                      (sq_expr_cols e)
+                      (sq_expr_cols e);
+                    (* unit 170: in an aggregate query
+                       an expression item must match a
+                       group expression key, read only
+                       group columns, or ride an
+                       all-constant group; a subquery
+                       inside stays the bound *)
+                    if agg_query || having <> None then begin
+                      if sq_expr_has_sub e
+                      then raise (Sq_error 1);
+                      let ok =
+                        all_const_group
+                        || List.exists
+                             (function
+                               | Sq_gr_expr (g, _) ->
+                                   sq_expr_struct_eq
+                                     tables e g
+                               | Sq_gr_col _ | Sq_gr_const ->
+                                   false)
+                             group_resolved
+                        || List.for_all
+                             (fun r ->
+                                List.mem
+                                  (sq_resolve_ref tables r)
+                                  group_idx)
+                             (sq_expr_cols e)
+                      in
+                      if not ok then raise (Sq_error 1)
+                    end
                 | Sq_item_star _ -> raise (Sq_error 1))
              items;
            List.iter
@@ -19576,7 +19936,8 @@ let sq_item_colls tables t u_opt cols group =
         | Sq_group_col (g, _) ->
             (try sq_resolve_ref tables g
              with Sq_error _ -> -1)
-        | Sq_group_ord _ | Sq_group_const _ -> -1)
+        | Sq_group_ord _ | Sq_group_const _
+        | Sq_group_expr _ -> -1)
       group
   in
   let group_colls =
@@ -19584,7 +19945,8 @@ let sq_item_colls tables t u_opt cols group =
       (fun key idx ->
          match key with
          | Sq_group_col (_, Some c)
-         | Sq_group_ord (_, Some c) -> c
+         | Sq_group_ord (_, Some c)
+         | Sq_group_expr (_, Some c) -> c
          | _ -> sq_joined_coll tables idx)
       group group_idx
   in
@@ -19684,54 +20046,24 @@ let rec sq_select_raw db binds = function
       then raise (Sq_error 1);
       sq_with_resolver (sq_resolver_tables tables)
         (fun () ->
-      (* unit 157: group keys resolve over the joined
-         row; over eight written keys the ASM legacy
-         slots compact to the distinct columns (first
-         occurrence kept), so grouping does the same *)
-      (* unit 169: resolved group keys as
-         (joined column index option, explicit
-         COLLATE); an ordinal lands on its plain
-         column item (validate judged the rest),
-         a constant key has no column *)
-      let group_resolved =
-        List.map
-          (function
-            | Sq_group_col (g, expl) ->
-                (Some (sq_resolve_ref tables g), expl)
-            | Sq_group_ord (k, expl) ->
-                if k < 1L
-                   || k > Int64.of_int
-                            (List.length items)
-                then raise (Sq_error 1);
-                (match
-                   List.nth items (Int64.to_int k - 1)
-                 with
-                 | Sq_item_col (ref, _) ->
-                     (Some (sq_resolve_ref tables ref),
-                      expl)
-                 | Sq_item_agg _ | Sq_item_expr _
-                 | Sq_item_star _ ->
-                     raise (Sq_error 1))
-            | Sq_group_const _ -> (None, None))
-          group
-      in
+      (* unit 157/170: group keys resolve over the
+         joined row and expanded items; over eight
+         written keys the ASM legacy slots compact
+         (first occurrence kept), so grouping does
+         the same *)
       let eff_group =
-        if List.length group <= 8 then group_resolved
-        else
-          List.fold_left
-            (fun acc ((idx, _) as g) ->
-               if List.exists (fun (i, _) -> i = idx) acc
-               then acc
-               else acc @ [ g ])
-            [] group_resolved
+        sq_group_eff
+          (sq_group_resolve tables items group)
       in
       let group_colls =
         List.map
-          (fun (idx, expl) ->
-             match expl, idx with
-             | Some c, _ -> c
-             | None, Some i -> sq_joined_coll tables i
-             | None, None -> 0)
+          (function
+            | Sq_gr_col (i, Some c) -> ignore i; c
+            | Sq_gr_col (i, None) ->
+                sq_joined_coll tables i
+            | Sq_gr_expr (_, Some c) -> c
+            | Sq_gr_expr (e, None) -> snd (sq_expr_coll e)
+            | Sq_gr_const -> 0)
           eff_group
       in
       (* Plain rows, or joined rows (t cells then u cells)
@@ -20055,15 +20387,22 @@ let rec sq_select_raw db binds = function
             match group with
             | [] -> [ ([], filtered) ]
             | _ ->
-                let gis = List.map fst eff_group in
                 List.fold_left
                   (fun acc row ->
                      let key =
                        List.map
                          (function
-                           | Some i -> List.nth row i
-                           | None -> Sq_null)
-                         gis
+                           | Sq_gr_col (i, _) ->
+                               List.nth row i
+                           | Sq_gr_expr (e, _) ->
+                               sq_expr_eval (Some db) binds
+                                 (fun ref ->
+                                    List.nth row
+                                      (sq_resolve_ref
+                                         tables ref))
+                                 e
+                           | Sq_gr_const -> Sq_null)
+                         eff_group
                      in
                      let rec place = function
                        | [] -> [ (key, [ row ]) ]
@@ -20231,20 +20570,41 @@ let rec sq_select_raw db binds = function
                        sq_resolve_ref tables (qual, c) in
                      let rec gfind i = function
                        | [] -> -1
-                       | (gi, _) :: rest ->
-                           if gi = Some idx
+                       | Sq_gr_col (gi, _) :: rest ->
+                           if gi = idx
                            then -1 - i
                            else gfind (i + 1) rest
+                       | (Sq_gr_expr _ | Sq_gr_const)
+                         :: rest ->
+                           gfind (i + 1) rest
                      in
                      gfind 0 eff_group)
               order
           in
           List.map
             (fun (key, rows) ->
+               let rep =
+                 match rows with
+                 | row :: _ -> row
+                 | [] ->
+                     List.map (fun _ -> Sq_null)
+                       (t.sq_cols
+                        @ (match u_opt with
+                           | Some u -> u.sq_cols
+                           | None -> []))
+               in
                let out =
                  List.map
                    (function
-                     | Sq_item_expr _ -> Sq_null
+                     | Sq_item_expr (e, _, _) ->
+                         (* unit 170: an admitted
+                            expression item reads the
+                            representative row *)
+                         sq_expr_eval (Some db) binds
+                           (fun ref ->
+                              List.nth rep
+                                (sq_resolve_ref tables ref))
+                           e
                      | Sq_item_col (ref, _) ->
                          let idx =
                            sq_resolve_ref tables ref in
@@ -20258,10 +20618,13 @@ let rec sq_select_raw db binds = function
                                 | row :: _ ->
                                     List.nth row idx
                                 | [] -> Sq_null)
-                           | (gi, _) :: rest ->
-                               if gi = Some idx
+                           | Sq_gr_col (gi, _) :: rest ->
+                               if gi = idx
                                then List.nth key i
                                else gfind (i + 1) rest
+                           | (Sq_gr_expr _ | Sq_gr_const)
+                             :: rest ->
+                               gfind (i + 1) rest
                          in
                          gfind 0 eff_group
                      | Sq_item_agg (agg, _) -> agg_cell agg rows
