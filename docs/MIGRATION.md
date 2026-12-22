@@ -7125,6 +7125,83 @@ pg/mysql 真服务器差分未做；sci
 的 SELECT，或展开列上限放宽，或
 pg/mysql 真服务器差分。
 
+## db 单元 163：无限定外层列引用 / 无 FROM 的 SELECT 收口
+
+无限定外层列引用与无 FROM 的 SELECT
+收口，口径先 python3 sqlite3 3.45.1
+实测。无 FROM 的 SELECT 按零列一行源
+走既有 plain SELECT 引擎：主语句、
+子查询内层、派生表、CTE、视图、
+CTAS、复合分支、INSERT..SELECT 源、
+触发器体内 INSERT..SELECT 均通；
+字面量/表达式/?/标量子查询/EXISTS/
+IN/CASE/函数项、DISTINCT/ALL、WHERE
+真假、ORDER BY 别名与表达式多键、
+LIMIT/OFFSET 单独形与组合、聚合
+count(*)/count/sum/min/max/avg 与
+DISTINCT 聚合、HAVING 聚合均通，
+结果名取书写文本或别名。星号无
+FROM 回 1（SQLite no tables
+specified），坏列/rowid 回 1，
+prepare/bind/step/reset/clear/
+finalize、事务/保存点/query_only
+回 8/EXPLAIN/attach/重开沿既有。
+无限定外层列引用按 SQLite 内层优先、
+其次外层：plain 标量/IN/EXISTS 的
+项、WHERE、聚合参数，JOIN 外层恰
+一表有此列，捕获形（复合/JOIN/
+GROUP BY/派生等整段捕获）的项、
+WHERE/HAVING/ON/VALUES 位置均解析
+到外层列并携带 collation；内层同名
+列遮蔽外层，项别名不作外层引用
+重写，歧义（JOIN 两外层表同名）与
+不存在回 1，GROUP BY/ORDER BY/
+LIMIT/OFFSET 子句内不作外层代入
+（与 SQLite 一致），UPSERT 无限定
+取目标旧行而非 excluded，UPDATE/
+DELETE WHERE、RETURNING、触发器体
+沿既有可达面。诚实界（回 1）：
+GROUP BY 表达式/序数/别名键（既有
+键只认列引用，无 FROM 时无列可认，
+SQLite 允许）、WHERE 裸真值、ORDER
+BY 序数、表达式项与聚合混排、别名
+在 WHERE 引用（SQLite 扩展）、
+INSERT..SELECT 的 DISTINCT/别名/
+聚合项、触发器体裸 select 1、字面量
+左值的 IN 子查询、EXISTS/JOIN 内层
+普通列项，均沿既有界；捕获分析中
+内层源列无法在分析期解析（派生/
+CTE 别名等）时不作无限定重写，
+plain 路径可解析者仍通。既有语料
+期望翻转 15 处（corrq/havjoin/
+valchk/valexpr/aggarg/scalardist/
+starval/wheresub/setret 的旧无限定
+外层或无 FROM 坏形现按 SQLite 成功，
+改同长仍错形，保持回 1、状态与
+检查数不变；新语料覆盖成功形）。
+新增 nofrom163 双侧同语料 292 项
+检查（无 FROM 各位置与子句组合、
+聚合/HAVING、星号与坏列、复合、
+派生/CTE/视图/CTAS、INSERT..
+SELECT、prepare 周期、无限定外层
+plain 与捕获、JOIN 歧义、collation、
+UPDATE/DELETE/RETURNING/UPSERT、
+触发器体、事务/保存点、query_only、
+EXPLAIN、attach、重开、界）与跨
+后端相位 write/read/read2 分别
+19/24/12 项检查（main+aux 文件库、
+双向读写，magics SCDB110U、载荷
+94256 不变）。剩余偏离：上述诚实
+界；INSERT..SELECT 源 ORDER BY/
+LIMIT、复合 ORDER BY 序数键、
+CHECK/GENERATED/DEFAULT 子查询
+禁令回 1 沿既有；pg/mysql 真服务
+器差分未做；sci 引擎持久化（open
+仍不落盘）未做。全量 test_sci 读数
+见提交说明。下一步：展开列上限
+放宽，或 INSERT..SELECT 源 ORDER
+BY/LIMIT，或 pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

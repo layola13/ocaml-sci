@@ -532,9 +532,10 @@ type my_result = {
    table), evaluated per outer row on the
    pre-statement inner snapshot; inner-table-qualified
    and unqualified references stay inner scope (a
-   same-name inner table shadows the outer), an
-   unqualified outer-only column errors (SQLite
-   resolves it outward; documented bound), a
+   same-name inner table shadows the outer); unit
+   163 resolves an unqualified outer-only column
+   outward as SQLite (exactly one outer table
+   must have it, ambiguity errors), a
    qualified subquery item and a nested subquery are
    SQLITE_ERROR.  Unit 141 closes RETURNING / UPSERT
    scalar subqueries to SQLite (measured on sqlite3
@@ -652,7 +653,7 @@ type my_result = {
    contexts (RETURNING / UPDATE SET target row,
    UPSERT old row and excluded, normal outer table;
    an unqualified outer-only inner reference in the
-   normal context stays the unit-94 bound, a
+   normal context resolves outward (unit 163), a
    qualified UPDATE SET lhs the unit-75 one).
    EXISTS yields 1/0; IN yields the three-valued
    1/0/NULL (an equal value decides, else a NULL/NaN
@@ -735,8 +736,7 @@ type my_result = {
    (the expression grammar has no such node
    outside CASE WHEN), a blob literal, a
    CURRENT_* keyword, an unknown function, a
-   scalar subquery with no FROM, several item
-   columns, DISTINCT / GROUP BY / HAVING /
+   several item columns, DISTINCT / GROUP BY / HAVING /
    ORDER BY / LIMIT / JOIN / UNION / alias /
    qualified item / nested subquery inner forms,
    a standalone or UNION VALUES statement (until
@@ -1575,6 +1575,11 @@ and sqlite_sub = {
      bound -- SQLite correlates through it) *)
   sq_sub_derived : (string * int) option;
   mutable sq_sub_corr158 : sq158_corr option;
+  (* unit 163: the IN / EXISTS item column is an
+     unqualified outer-only column (inner scope
+     wins, as SQLite); its collation id rides here *)
+  mutable sq_sub_outer_col : bool;
+  mutable sq_sub_outer_coll : int;
 }
 
 and sqlite_where = sqlite_cond list * bool list * int
@@ -2023,6 +2028,14 @@ and sqlite_from_src =
      star expansion and self-joins resolve against
      the alias and the original name is shadowed *)
   | Sq_from_alias of string * string
+  (* unit 163: a SELECT with no FROM clause: a
+     synthetic zero-column one-row source, so the
+     plain SELECT machinery (WHERE / DISTINCT /
+     aggregate / ORDER BY / LIMIT, compound,
+     derived / CTE / view / CTAS) runs unchanged
+     and any column reference or star errors as
+     SQLite's no such column / no tables specified *)
+  | Sq_from_nofrom
 
 (* unit 93 view registry entry: name as written,
    optional column-name list, the inner SELECT
@@ -2485,7 +2498,9 @@ let sq_persist_decode payload =
       sq_sub_where = where; sq_sub_values = None;
         sq_sub_compound = None;
         sq_sub_derived = None;
-        sq_sub_corr158 = None }
+        sq_sub_corr158 = None;
+        sq_sub_outer_col = false;
+        sq_sub_outer_coll = 0 }
   and r_scalar () =
     let table = r_s () in
     let item = r_expr () in
@@ -4327,6 +4342,13 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         incr i
       end
     done;
+    (* unit 163: a SELECT inner with no depth-zero
+       FROM captures whole, so the plain SELECT
+       engine runs the no-FROM form and the unit-158
+       analysis substitutes unqualified outer
+       references; VALUES inners ignore the flag *)
+    if kw = "SELECT" && not !seen_from
+    then alone := true;
     (kw ^ String.sub sql start (!endpos - start),
      !endpos, !nparams, !found, !capture, !alone,
      !expr_item, !star_item)
@@ -4440,7 +4462,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         sq_sub_values = None;
         sq_sub_compound = Some (text, offset);
         sq_sub_derived = None;
-        sq_sub_corr158 = None }
+        sq_sub_corr158 = None;
+        sq_sub_outer_col = false;
+        sq_sub_outer_coll = 0 }
     in
     (match lhs with
      | None -> Sq_expr_exists (neg, sub)
@@ -4555,7 +4579,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         sq_sub_values = None;
         sq_sub_compound = None;
         sq_sub_derived = sderived;
-        sq_sub_corr158 = None }
+        sq_sub_corr158 = None;
+        sq_sub_outer_col = false;
+        sq_sub_outer_coll = 0 }
     in
     (match lhs with
      | None -> Sq_expr_exists (neg, sub)
@@ -4696,7 +4722,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         sq_sub_values = Some rows;
         sq_sub_compound = None;
         sq_sub_derived = None;
-        sq_sub_corr158 = None }
+        sq_sub_corr158 = None;
+        sq_sub_outer_col = false;
+        sq_sub_outer_coll = 0 }
     in
     (match lhs with
      | None -> Sq_expr_exists (neg, sub)
@@ -5436,7 +5464,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                   when not
                          (List.mem (sq_upper w)
                             [ "FROM"; "UNION"; "INTERSECT";
-                              "EXCEPT" ]) ->
+                              "EXCEPT"; "WHERE"; "GROUP";
+                              "HAVING"; "ORDER"; "LIMIT";
+                              "OFFSET" ]) ->
                     Some w
                 | _ -> pos := save; None
               end else begin pos := save; None end
@@ -5492,19 +5522,27 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             Some (go [])
           end
         in
-        expect_kw "FROM";
-        let (tname, from_values) = from_table () in
+        (* unit 163: FROM is optional; without it
+           the source is the synthetic zero-column
+           one-row table and no JOIN may follow *)
+        let (tname, from_values, has_from) =
+          if accept_kw "FROM" then
+            let (t, fv) = from_table () in
+            (t, fv, true)
+          else ("", Some Sq_from_nofrom, false)
+        in
         let join_values = ref None in
         let join =
-          let inner = accept_kw "INNER" in
+          let inner = has_from && accept_kw "INNER" in
           let left =
-            if inner then false
+            if inner || not has_from then false
             else if accept_kw "LEFT" then begin
               ignore (accept_kw "OUTER");
               true
             end else false
           in
-          if inner || left || accept_kw "JOIN" then begin
+          if inner || left
+             || (has_from && accept_kw "JOIN") then begin
             if inner || left then expect_kw "JOIN";
             let (uname, jv) = from_table () in
             join_values := jv;
@@ -6653,8 +6691,11 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             Some (go [])
           end
         in
-        expect_kw "FROM";
-        let (src, src_values) = from_table () in
+        (* unit 163: INSERT .. SELECT with no FROM *)
+        let (src, src_values) =
+          if accept_kw "FROM" then from_table ()
+          else ("", Some Sq_from_nofrom)
+        in
         let where = opt_where () in
         match compound_op () with
         | Some op -> begin
@@ -9883,7 +9924,7 @@ type sq158_tok =
   | Sq158_punct of char
   | Sq158_other
 
-let sq158_analyze outer (text, offset) =
+let sq158_analyze db outer (text, offset) =
   let n = String.length text in
   let is_start c =
     (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
@@ -9976,7 +10017,8 @@ let sq158_analyze outer (text, offset) =
       "END"; "BETWEEN"; "LIKE"; "GLOB"; "IS";
       "NULL"; "DISTINCT"; "ALL"; "COLLATE"; "CAST";
       "WITH"; "RECURSIVE"; "MATERIALIZED"; "WINDOW";
-      "RETURNING"; "USING"; "INDEXED" ]
+      "RETURNING"; "USING"; "INDEXED"; "BY"; "ASC";
+      "DESC"; "TRUE"; "FALSE" ]
   in
   let is_kw w = List.mem (sq_upper w) keywords in
   (* inner source names over the whole text *)
@@ -9986,24 +10028,53 @@ let sq158_analyze outer (text, offset) =
     if not (List.mem u !sources)
     then sources := u :: !sources
   in
+  (* unit 163: item aliases and the original inner
+     table names (an aliased source's columns are
+     the original's), for unqualified resolution *)
+  let aliases = ref [] in
+  let add_alias w =
+    let u = sq_upper w in
+    if not (List.mem u !aliases)
+    then aliases := u :: !aliases
+  in
+  let inner_tables = ref [] in
+  let add_inner_table w =
+    if not (List.mem w !inner_tables)
+    then inner_tables := w :: !inner_tables
+  in
+  let unknown_source = ref false in
   (* paren stack: (from_position, clause barred,
-     in FROM clause) per depth; the head is the
-     current depth *)
-  let stack = ref [ (false, false, false) ] in
+     in FROM clause, clause kind) per depth; clause
+     1 items, 2 FROM, 3 WHERE/HAVING/ON, 4 barred,
+     5 VALUES; the head is the current depth *)
+  let stack = ref [ (false, false, false, 0) ] in
   let set_clause b =
     match !stack with
-    | (f, _, fc) :: rest -> stack := (f, b, fc) :: rest
+    | (f, _, fc, cl) :: rest ->
+        stack := (f, b, fc, cl) :: rest
     | [] -> ()
   in
   let set_from_clause fc =
     match !stack with
-    | (f, b, _) :: rest -> stack := (f, b, fc) :: rest
+    | (f, b, _, cl) :: rest ->
+        stack := (f, b, fc, cl) :: rest
+    | [] -> ()
+  in
+  let set_kind cl =
+    match !stack with
+    | (f, b, fc, _) :: rest ->
+        stack := (f, b, fc, cl) :: rest
     | [] -> ()
   in
   let in_from_clause () =
     match !stack with
-    | (_, _, fc) :: _ -> fc
+    | (_, _, fc, _) :: _ -> fc
     | [] -> false
+  in
+  let clause_kind () =
+    match !stack with
+    | (_, _, _, cl) :: _ -> cl
+    | [] -> 0
   in
   (* pass 1: sources.  [expect_source] is set after
      FROM / JOIN and after a FROM-clause comma *)
@@ -10018,20 +10089,23 @@ let sq158_analyze outer (text, offset) =
           !expect_source
           || (punct_at (j - 1) '('
               && (match !stack with
-                  | (f, _, _) :: _ -> f
+                  | (f, _, _, _) :: _ -> f
                   | [] -> false))
         in
-        stack := (from_pos, false, false) :: !stack;
+        stack :=
+          (from_pos, false, false, clause_kind ())
+          :: !stack;
         expect_source := false;
         expect_alias := false
     | Sq158_punct ')' ->
         let from_pos =
           match !stack with
-          | (f, _, _) :: rest ->
+          | (f, _, _, _) :: rest ->
               stack := rest; f
           | [] -> false
         in
-        if !stack = [] then stack := [ (false, false, false) ];
+        if !stack = []
+        then stack := [ (false, false, false, 0) ];
         expect_alias := from_pos;
         expect_source := false
     | Sq158_punct ',' ->
@@ -10039,7 +10113,27 @@ let sq158_analyze outer (text, offset) =
         expect_alias := false
     | Sq158_ident w ->
         let u = sq_upper w in
+        (* unit 163: AS and bare item aliases *)
+        if u = "AS" then begin
+          match ident_at (j + 1) with
+          | Some a when not (is_kw a) -> add_alias a
+          | _ -> ()
+        end else if clause_kind () = 1
+                    && not (is_kw w)
+                    && not (punct_at (j + 1) '.')
+                    && not (punct_at (j + 1) '(')
+                    && (match kind (j - 1) with
+                        | Sq158_other -> true
+                        | Sq158_punct ')' -> true
+                        | Sq158_ident pw ->
+                            not (is_kw pw)
+                            || sq_upper pw = "END"
+                        | _ -> false)
+        then add_alias w;
         if !expect_alias then begin
+          (* a derived / VALUES source alias: its
+             columns are not collected here *)
+          unknown_source := true;
           expect_alias := false;
           if u = "AS" then begin
             match ident_at (j + 1) with
@@ -10050,6 +10144,12 @@ let sq158_analyze outer (text, offset) =
         end else if !expect_source then begin
           expect_source := false;
           if not (is_kw w) then begin
+            add_inner_table
+              (if punct_at (j + 1) '.'
+                  && ident_at (j + 2) <> None
+                  && not (punct_at (j + 3) '.')
+               then Option.get (ident_at (j + 2))
+               else w);
             (* [AS] alias after the source name;
                unit 162: an aliased source shadows
                the original name, so only the alias
@@ -10086,27 +10186,32 @@ let sq158_analyze outer (text, offset) =
           end
         end else if u = "WITH" then begin
           match ident_at (j + 1) with
-          | Some a when not (is_kw a) -> add_source a
+          | Some a when not (is_kw a) ->
+              add_source a; add_inner_table a
           | _ -> ()
         end;
         (match u with
-         | "FROM" ->
+         | "FROM" | "JOIN" ->
              expect_source := true;
              set_from_clause true;
-             set_clause false
-         | "JOIN" ->
-             expect_source := true;
-             set_from_clause true;
-             set_clause false
-         | "WHERE" | "HAVING" | "ON" | "SELECT"
-         | "VALUES" | "UNION" | "INTERSECT"
-         | "EXCEPT" ->
+             set_clause false; set_kind 2
+         | "SELECT" ->
              set_from_clause false;
-             set_clause false
+             set_clause false; set_kind 1
+         | "WHERE" | "HAVING" | "ON" ->
+             set_from_clause false;
+             set_clause false; set_kind 3
+         | "VALUES" ->
+             set_from_clause false;
+             set_clause false; set_kind 5
+         | "UNION" | "INTERSECT" | "EXCEPT" ->
+             set_from_clause false;
+             set_clause false; set_kind 0
          | "GROUP" | "ORDER" ->
              set_from_clause false;
-             if kw_at (j + 1) "BY"
-             then set_clause true
+             if kw_at (j + 1) "BY" then begin
+               set_clause true; set_kind 4
+             end
          | "LIMIT" | "OFFSET" ->
              set_from_clause false;
              (* an alias named limit/offset is
@@ -10115,22 +10220,51 @@ let sq158_analyze outer (text, offset) =
                 && not (kw_at (j + 1) "FROM")
                 && not (punct_at (j + 1) ',')
                 && not (punct_at (j + 1) ')')
-             then set_clause true
+             then begin
+               set_clause true; set_kind 4
+             end
          | _ -> ())
     | _ ->
         if kind j <> Sq158_punct '.'
         then expect_alias := false
   done;
+  (* unit 163: inner column names over the whole
+     text; an unresolved inner source (derived /
+     VALUES alias, unknown table) bars unqualified
+     rewriting, the documented bound *)
+  let inner_cols = ref [] in
+  List.iter
+    (fun name ->
+       match
+         sq_table_of db name
+       with
+       | Some t ->
+           List.iter
+             (fun c ->
+                let u = sq_upper c in
+                if not (List.mem u !inner_cols)
+                then inner_cols := u :: !inner_cols)
+             t.sq_cols
+       | None -> unknown_source := true)
+    !inner_tables;
   (* pass 2: rewrite outer references; clause state
      recomputed with the same transitions *)
-  let stack = ref [ false ] in
+  let stack = ref [ (false, 0) ] in
   let barred () =
-    match !stack with b :: _ -> b | [] -> false
+    match !stack with (b, _) :: _ -> b | [] -> false
   in
   let set_barred b =
     match !stack with
-    | _ :: rest -> stack := b :: rest
+    | (_, cl) :: rest -> stack := (b, cl) :: rest
     | [] -> ()
+  in
+  let set_kind2 cl =
+    match !stack with
+    | (b, _) :: rest -> stack := (b, cl) :: rest
+    | [] -> ()
+  in
+  let kind2 () =
+    match !stack with (_, cl) :: _ -> cl | [] -> 0
   in
   let buf = Buffer.create (n + 8) in
   let last = ref 0 in
@@ -10140,12 +10274,13 @@ let sq158_analyze outer (text, offset) =
   let j = ref 0 in
   while !j < nt do
     (match kind !j with
-     | Sq158_punct '(' -> stack := false :: !stack
+     | Sq158_punct '(' ->
+         stack := (false, kind2 ()) :: !stack
      | Sq158_punct ')' ->
          (match !stack with
           | _ :: rest -> stack := rest
           | [] -> ());
-         if !stack = [] then stack := [ false ]
+         if !stack = [] then stack := [ (false, 0) ]
      | Sq158_param_tok ->
          incr user_count;
          params :=
@@ -10153,19 +10288,28 @@ let sq158_analyze outer (text, offset) =
      | Sq158_ident w ->
          let u = sq_upper w in
          (match u with
-          | "WHERE" | "HAVING" | "ON" | "SELECT"
-          | "VALUES" | "UNION" | "INTERSECT"
-          | "EXCEPT" | "FROM" | "JOIN" ->
-              set_barred false
+          | "SELECT" ->
+              set_barred false; set_kind2 1
+          | "WHERE" | "HAVING" | "ON" ->
+              set_barred false; set_kind2 3
+          | "VALUES" ->
+              set_barred false; set_kind2 5
+          | "FROM" | "JOIN" ->
+              set_barred false; set_kind2 2
+          | "UNION" | "INTERSECT" | "EXCEPT" ->
+              set_barred false; set_kind2 0
           | "GROUP" | "ORDER" ->
-              if kw_at (!j + 1) "BY"
-              then set_barred true
+              if kw_at (!j + 1) "BY" then begin
+                set_barred true; set_kind2 4
+              end
           | "LIMIT" | "OFFSET" ->
               if not (kw_at (!j - 1) "AS")
                  && not (kw_at (!j + 1) "FROM")
                  && not (punct_at (!j + 1) ',')
                  && not (punct_at (!j + 1) ')')
-              then set_barred true
+              then begin
+                set_barred true; set_kind2 4
+              end
           | _ -> ());
          (* a qualified reference qual.col, not the
             tail of schema.table.col and not a
@@ -10202,6 +10346,54 @@ let sq158_analyze outer (text, offset) =
                         (w, col, List.nth t.sq_coll ci)
                       :: !params;
                     j := !j + 2)
+         end else if not (barred ())
+                     && List.mem (kind2 ()) [ 1; 3; 5 ]
+                     && not (is_kw w)
+                     && not !unknown_source
+                     && not (List.mem u !inner_cols)
+                     && not (List.mem u !aliases)
+                     && not (List.mem u !sources)
+                     && not (punct_at (!j - 1) '.')
+                     && not (punct_at (!j + 1) '.')
+                     && not (punct_at (!j + 1) '(')
+                     && not (kw_at (!j - 1) "AS")
+                     && not (kw_at (!j - 1) "COLLATE")
+         then begin
+           (* unit 163: an unqualified reference the
+              inner sources lack resolves to the one
+              outer table that has it (the UPSERT
+              target / excluded pair is one table);
+              both JOIN tables having it is SQLite's
+              ambiguous column *)
+           let hits =
+             List.filter
+               (fun (_, t) -> sq_col_index t w <> None)
+               outer
+           in
+           let hits =
+             match hits with
+             | (n1, t1) :: rest
+               when List.for_all
+                      (fun (_, t) -> t == t1) rest ->
+                 [ (n1, t1) ]
+             | _ -> hits
+           in
+           match hits with
+           | [] -> ()
+           | [ (name, t) ] ->
+               let ci =
+                 Option.get (sq_col_index t w) in
+               let (start, stop, _) = toks.(!j) in
+               Buffer.add_substring buf text !last
+                 (start - !last);
+               Buffer.add_char buf '?';
+               last := stop;
+               incr outer_count;
+               params :=
+                 Sq158_outer
+                   (name, w, List.nth t.sq_coll ci)
+                 :: !params
+           | _ -> raise (Sq_error 1)
          end
      | _ -> ());
     incr j
@@ -10945,6 +11137,7 @@ let sq153_from_alias = function
   | Sq_from_values (a, _) -> a
   | Sq_from_compound (a, _) -> a
   | Sq_from_alias (a, _) -> a
+  | Sq_from_nofrom -> ""
 
 (* unit 152: evaluate VALUES rows (subquery inner /
    FROM source) against [cell_of] for outer column
@@ -11633,9 +11826,10 @@ and sq_where_matches db cell_of binds (conds, conns, paren) =
 and sq_inner_resolver st outer_resolver (qual, c) =
   match qual with
   | None ->
-      (* unit 141: an unqualified name the inner table
-         lacks resolves outward (RETURNING / UPSERT
-         correlation; validation bars it elsewhere) *)
+      (* unit 141/163: an unqualified name the inner
+         table lacks resolves outward (RETURNING /
+         UPSERT / normal correlation; validation
+         checks exactly one outer table has it) *)
       if sq_col_index st c <> None then
         sq_resolver_table st (None, c)
       else outer_resolver (None, c)
@@ -11931,6 +12125,7 @@ and sq_sub_vals db binds cell_of sub =
   let st_full = ref st in
   let ci =
     if sub.sq_sub_col = "" then None
+    else if sub.sq_sub_outer_col then Some 0
     else
       match sq_col_index st sub.sq_sub_col with
       | Some i -> Some i
@@ -12003,6 +12198,11 @@ and sq_sub_vals db binds cell_of sub =
         in
         let vals =
           match ci with
+          | Some _ when sub.sq_sub_outer_col ->
+              List.map
+                (fun _ ->
+                   cell_of (None, sub.sq_sub_col))
+                matching
           | Some i ->
               List.map (fun row -> List.nth row i)
                 matching
@@ -12017,7 +12217,12 @@ and sq_sub_vals db binds cell_of sub =
          | None -> ());
         vals
   in
-  (!st_full, ci, vals)
+  ((if sub.sq_sub_outer_col then
+      { !st_full with
+        sq_cols = [ sub.sq_sub_col ];
+        sq_coll = [ sub.sq_sub_outer_coll ] }
+    else !st_full),
+   ci, vals)
 
 and sq141_values_correlated rows =
   List.exists
@@ -12049,7 +12254,8 @@ and sq141_correlated ctx st sc =
         conds)
 
 and sq141_sub_correlated ctx st sub =
-  sub.sq_sub_corr158 <> None
+  sub.sq_sub_outer_col
+  || sub.sq_sub_corr158 <> None
   ||
   (match sub.sq_sub_values with
    | Some rows -> sq141_values_correlated rows
@@ -12652,7 +12858,21 @@ let sq_validate_inner_ref st ctx (qual, c) =
          | Sq_ctx_returning (_, t)
          | Sq_ctx_upsert (_, t) ->
              need t; `Outer
-         | Sq_ctx_normal _ -> raise (Sq_error 1))
+         (* unit 163: an unqualified name the inner
+            table lacks resolves to the one outer
+            table that has it (SQLite inner-first);
+            none or both JOIN tables error *)
+         | Sq_ctx_normal None -> raise (Sq_error 1)
+         | Sq_ctx_normal (Some tables) ->
+             let hits =
+               List.filter
+                 (fun (_, t) ->
+                    sq_col_index t c <> None)
+                 tables
+             in
+             if List.length hits <> 1
+             then raise (Sq_error 1);
+             `Outer)
   | Some q ->
       if sq_upper q = sq_upper st.sq_name then begin
         need st; `Inner
@@ -12744,15 +12964,15 @@ let sq158_outer_of_ctx = function
          :: (if sq_upper tname = "EXCLUDED" then []
              else [ ("excluded", t) ]))
 
-let sq158_analyze_ctx ctx text =
+let sq158_analyze_ctx db ctx text =
   match sq158_outer_of_ctx ctx with
   | None -> None
-  | Some outer -> sq158_analyze outer text
+  | Some outer -> sq158_analyze db outer text
 
 let sq_validate_sub db ctx sub =
   match sub.sq_sub_compound with
   | Some compound ->
-      let corr = sq158_analyze_ctx ctx compound in
+      let corr = sq158_analyze_ctx db ctx compound in
       sub.sq_sub_corr158 <- corr;
       let names =
         !sq153_validate_compound_ref db
@@ -12771,7 +12991,7 @@ let sq_validate_sub db ctx sub =
   match
     (match sub.sq_sub_derived with
      | Some derived ->
-         let corr = sq158_analyze_ctx ctx derived in
+         let corr = sq158_analyze_ctx db ctx derived in
          sub.sq_sub_corr158 <- corr;
          Some
            (match corr with
@@ -12790,9 +13010,39 @@ let sq_validate_sub db ctx sub =
   with
   | None -> raise (Sq_error 1)
   | Some st ->
+      (* unit 163: an item column the inner table
+         lacks may name the outer row *)
+      sub.sq_sub_outer_col <- false;
       if sub.sq_sub_col <> ""
          && sq_col_index st sub.sq_sub_col = None then
-        raise (Sq_error 1);
+        (match
+           sq_validate_inner_ref st ctx
+             (None, sub.sq_sub_col)
+         with
+         | `Outer ->
+             sub.sq_sub_outer_col <- true;
+             sub.sq_sub_outer_coll <-
+               (match ctx with
+                | Sq_ctx_returning (_, t)
+                | Sq_ctx_upsert (_, t) ->
+                    List.nth t.sq_coll
+                      (Option.get
+                         (sq_col_index t
+                            sub.sq_sub_col))
+                | Sq_ctx_normal (Some tables) ->
+                    let (_, t) =
+                      List.find
+                        (fun (_, t) ->
+                           sq_col_index t
+                             sub.sq_sub_col <> None)
+                        tables
+                    in
+                    List.nth t.sq_coll
+                      (Option.get
+                         (sq_col_index t
+                            sub.sq_sub_col))
+                | Sq_ctx_normal None -> 0)
+         | `Inner -> raise (Sq_error 1));
       let (conds, _, _) = sub.sq_sub_where in
       List.iter
         (fun cond ->
@@ -13184,7 +13434,7 @@ let sq_validate_scalar db (node, ctx_tag) =
   | `Scalar sc ->
   (match sc.sq_sc_compound with
    | Some compound ->
-       let corr = sq158_analyze_ctx ctx compound in
+       let corr = sq158_analyze_ctx db ctx compound in
        sc.sq_sc_corr158 <- corr;
        let names =
          !sq153_validate_compound_ref db
@@ -13200,7 +13450,7 @@ let sq_validate_scalar db (node, ctx_tag) =
   match
     (match sc.sq_sc_derived with
      | Some derived ->
-         let corr = sq158_analyze_ctx ctx derived in
+         let corr = sq158_analyze_ctx db ctx derived in
          sc.sq_sc_corr158 <- corr;
          Some
            (match corr with
@@ -13236,14 +13486,16 @@ let sq_validate_scalar db (node, ctx_tag) =
         | Sq_ctx_normal _ ->
             (match r with
              | (Some _, _) -> raise (Sq_error 1)
-             | (None, c) ->
-                 if sq_col_index st c = None then
-                   raise (Sq_error 1);
-                 (* unit 148: a bare inner column in an
-                    aggregate template is the unit-141
-                    bound in the normal context too, as
-                    the ASM sub_prepare judges it *)
-                 if aggs <> [] then raise (Sq_error 1))
+             | (None, _) ->
+                 (* unit 163: inner scope wins, else
+                    the outer row; a bare inner column
+                    in an aggregate template stays the
+                    unit-141/148 bound, an outer one
+                    beside the aggregate is SQLite *)
+                 let scope =
+                   sq_validate_inner_ref st ctx r in
+                 if aggs <> [] && scope = `Inner
+                 then raise (Sq_error 1))
         | _ ->
             let scope = sq_validate_inner_ref st ctx r in
             if aggs <> [] && scope = `Inner then
@@ -13266,9 +13518,10 @@ let sq_validate_scalar db (node, ctx_tag) =
                        (match r with
                         | (Some _, _) ->
                             raise (Sq_error 1)
-                        | (None, c) ->
-                            if sq_col_index st c = None
-                            then raise (Sq_error 1))
+                        | (None, _) ->
+                            ignore
+                              (sq_validate_inner_ref
+                                 st ctx r))
                    | _ ->
                        ignore
                          (sq_validate_inner_ref st ctx r))
@@ -14468,6 +14721,14 @@ let rec sq_validate_raw db = function
                    cs;
                  List.length cs
            in
+           if src_values = Some Sq_from_nofrom
+              && (src_cols = None
+                  || List.exists
+                       (function Sq_item_star _ -> true
+                                 | _ -> false)
+                       (Option.value src_cols
+                          ~default:[]))
+           then raise (Sq_error 1);
            let src_arity =
              match src_cols with
              | None -> List.length st.sq_cols
@@ -14523,6 +14784,15 @@ let rec sq_validate_raw db = function
         sq_select_tables db None tname join from_values
           join_values
       in
+      (* unit 163: a star with no FROM is SQLite's
+         no tables specified *)
+      if from_values = Some Sq_from_nofrom
+         && (cols = None
+             || List.exists
+                  (function Sq_item_star _ -> true
+                            | _ -> false)
+                  (Option.value cols ~default:[]))
+      then raise (Sq_error 1);
       begin
            (* unit 161: star items expand against the
               FROM tables before every item judgement
@@ -19623,6 +19893,7 @@ and sq_from_src_refs db = function
   (* unit 162: the original name is the read
      reference (view / catalog / CTE expansion) *)
   | Some (Sq_from_alias (_, orig)) -> [ orig ]
+  | Some Sq_from_nofrom -> []
 
 and sq_read_refs db stmt =
   let scalars =
@@ -20309,6 +20580,15 @@ let sq153_from_table db binds_opt src =
                sq_fks = []; sq_gen = [];
                sq_cte = false }
            else raise (Sq_error 1))
+  | Sq_from_nofrom ->
+      { sq_name = ""; sq_cols = [];
+        sq_rows =
+          (match binds_opt with
+           | None -> [] | Some _ -> [ [] ]);
+        sq_notnull = []; sq_coll = []; sq_uniq = [];
+        sq_rowid = None; sq_defaults = [];
+        sq_checks = []; sq_pk = None; sq_fks = [];
+        sq_gen = []; sq_cte = false }
   | Sq_from_values (a, rows) ->
       sq_synthetic_table (Some db) binds_opt (a, rows)
   | Sq_from_compound (alias, query) ->
@@ -20356,6 +20636,7 @@ let sq153_validate_from db src =
       if sq_table_of db orig = None
          && not (sq_catalog_name orig)
       then raise (Sq_error 1)
+  | Sq_from_nofrom -> ()
   | Sq_from_values (_, rows) ->
       sq_validate_from_values rows
   | Sq_from_compound (_, query) ->
