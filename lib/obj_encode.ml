@@ -1602,6 +1602,29 @@ let relax_text st resolve_alias =
                    (max fx.fstart target))
               cands
           in
+          (* Per-candidate prefix indices and displacement are
+             invariant across rounds (starts/targets never move
+             until compaction), so resolve the two start_lb binary
+             searches once here instead of per round: on a real
+             5.3MB SLA unit rel8 cost +0.28s of the write stage,
+             most of it repeated searching (muse 80384). *)
+          let cand_lo = Array.make nb 0 in
+          let cand_hi = Array.make nb 0 in
+          let cand_fwd = Array.make nb false in
+          let cand_disp = Array.make nb 0 in
+          for i = 0 to nb - 1 do
+            let (fx, target, save) = cands.(i) in
+            let old_len = save + 2 in
+            cand_disp.(i) <- target - (fx.fstart + old_len);
+            if target >= fx.fstart + old_len then begin
+              cand_fwd.(i) <- true;
+              cand_lo.(i) <- start_lb (fx.fstart + 1);
+              cand_hi.(i) <- start_lb target
+            end else begin
+              cand_lo.(i) <- start_lb target;
+              cand_hi.(i) <- start_lb fx.fstart
+            end
+          done;
           let short = Array.make nb false in
           let prefix = Array.make (nb + 1) 0 in
           let rec rounds left =
@@ -1614,21 +1637,13 @@ let relax_text st resolve_alias =
               let changed = ref false in
               for i = 0 to nb - 1 do
                 if not short.(i) && not blocked.(i) then begin
-                  let (fx, target, save) = cands.(i) in
-                  let old_len = save + 2 in
-                  let old_disp = target - (fx.fstart + old_len) in
+                  let (_, _, save) = cands.(i) in
                   let between =
-                    if target >= fx.fstart + old_len then
-                      prefix.(start_lb target)
-                      - prefix.(start_lb (fx.fstart + 1))
-                    else
-                      prefix.(start_lb fx.fstart)
-                      - prefix.(start_lb target)
+                    prefix.(cand_hi.(i)) - prefix.(cand_lo.(i))
                   in
                   let rel8 =
-                    if target >= fx.fstart + old_len then
-                      old_disp - between
-                    else old_disp + save + between
+                    if cand_fwd.(i) then cand_disp.(i) - between
+                    else cand_disp.(i) + save + between
                   in
                   if rel8 >= -128 && rel8 <= 127 then begin
                     short.(i) <- true;
@@ -1676,7 +1691,18 @@ let relax_text st resolve_alias =
             let ne = Array.length events in
             let old = Buffer.contents sec.sbuf in
             let old_len = String.length old in
-            let newbuf = Buffer.create old_len in
+            (* Compaction into one preallocated Bytes: ~40k shrunk
+               branches on a real unit made per-event Buffer calls
+               a visible slice of rel8 compile cost (muse 80384).
+               Capacity: output never exceeds old_len plus one
+               alignment period per align event (pad < arg), and
+               branch events only shrink. *)
+            let align_slack = ref 0 in
+            Array.iter
+              (fun a -> align_slack := !align_slack + a.aalign)
+              aligns;
+            let out = Bytes.create (old_len + !align_slack) in
+            let out_len = ref 0 in
             let enew_start = Array.make ne 0 in
             let enew_len = Array.make ne 0 in
             let pos = ref 0 in
@@ -1684,22 +1710,26 @@ let relax_text st resolve_alias =
               let (start, len, kind, arg, _) = events.(i) in
               if start < !pos || start + len > old_len then
                 fail "internal: rel8 event overlap";
-              Buffer.add_substring newbuf old !pos (start - !pos);
-              enew_start.(i) <- Buffer.length newbuf;
+              let chunk = start - !pos in
+              Bytes.blit_string old !pos out !out_len chunk;
+              out_len := !out_len + chunk;
+              enew_start.(i) <- !out_len;
               if kind = 1 then begin
-                Buffer.add_char newbuf (Char.chr arg);
-                Buffer.add_char newbuf '\x00';
+                Bytes.set out !out_len (Char.chr arg);
+                Bytes.set out (!out_len + 1) '\x00';
+                out_len := !out_len + 2;
                 enew_len.(i) <- 2
               end else begin
-                let pad =
-                  (arg - (Buffer.length newbuf mod arg)) mod arg
-                in
-                add_fill_char newbuf '\x90' pad;
+                let pad = (arg - (!out_len mod arg)) mod arg in
+                Bytes.fill out !out_len pad '\x90';
+                out_len := !out_len + pad;
                 enew_len.(i) <- pad
               end;
               pos := start + len
             done;
-            Buffer.add_substring newbuf old !pos (old_len - !pos);
+            Bytes.blit_string old !pos out !out_len
+              (old_len - !pos);
+            out_len := !out_len + (old_len - !pos);
             (* offset remap: delta from events ending at or before
                x; inside a shrunk branch the rel field lands at
                new_start+1; a label at a zero-pad alignment point
@@ -1710,13 +1740,16 @@ let relax_text st resolve_alias =
               edelta_prefix.(i + 1) <-
                 edelta_prefix.(i) + (enew_len.(i) - len)
             done;
+            let estarts =
+              Array.map (fun (s, _, _, _, _) -> s) events
+            in
             let map_offset ?label_seq x =
               (* last event with start <= x *)
               let lo = ref 0 and hi = ref ne in
               while !lo < !hi do
                 let mid = (!lo + !hi) / 2 in
-                let (s, _, _, _, _) = events.(mid) in
-                if s <= x then lo := mid + 1 else hi := mid
+                if estarts.(mid) <= x then lo := mid + 1
+                else hi := mid
               done;
               let i = !lo - 1 in
               if i >= 0 then begin
@@ -1789,7 +1822,7 @@ let relax_text st resolve_alias =
                  end)
               st.fixups;
             Buffer.clear sec.sbuf;
-            Buffer.add_buffer sec.sbuf newbuf
+            Buffer.add_subbytes sec.sbuf out 0 !out_len
           end
         end
 
