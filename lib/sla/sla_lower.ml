@@ -14148,7 +14148,11 @@ and copy_string_into ctx buf (text, len_text) =
       emit ctx (Printf.sprintf "%s = add %s, 1" nxt i_slot);
       emit ctx (Printf.sprintf "%s = %s" i_slot nxt);
       emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
-      emit_label ctx l_end
+      emit_label ctx l_end;
+      (* xiaomao adopt fix: release the source alias register;
+         inside an outer loop its redefinition otherwise traps
+         RegisterRedefinition (fold string accumulator). *)
+      emit ctx (Printf.sprintf "!%s" src)
 
 (* Allocate the result slot(s) a value-producing branch
    construct ([if]/[match]) writes before its join: a scalar
@@ -18416,6 +18420,14 @@ let resolved_imports =
     "sa_std/core/refcell.sa" ]
 
 let lower_program (prog : program) : string =
+  (* xiaomao adopt fix: hark helper registries are module globals;
+     reset per program or a later in-process compile re-emits
+     helpers for types it does not declare (test_sla Bag failures). *)
+  Hashtbl.clear relelems_helpers; relelems_helper_order := [];
+  Hashtbl.clear move_helpers; move_helper_order := [];
+  Hashtbl.clear vcopy_helpers; vcopy_helper_order := [];
+  Hashtbl.clear owned_homes; Hashtbl.clear fresh_home_seq;
+  fresh_home_ctr := 0; vgrow_used := false;
   let prog = Sla_mono.monomorphize prog in
   let (structs, enums) = build_layouts prog in
   let sigs = Hashtbl.create 16 in
