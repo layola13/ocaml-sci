@@ -132481,7 +132481,157 @@ L_E:
          run = 0 && read_all opath = errno_loc_out
          && read_all epath = errno_loc_err
        end
-     with _ -> false)
+     with _ -> false);
+  (* residual10 errno-slot five forks (2026-12-22): residual
+     table #10, the divergences registered at errno-loc-a
+     stay registered, verified not re-implemented -- (1) pad
+     bytes defined zero then stale (a program store at +4
+     survives modelled errno writes, which touch only the
+     i32 code; glibc neighbours unknown), (2) freeing the
+     slot resets it to 0 at a fresh address on next use
+     (glibc: undefined), (3) single slot, same address every
+     call, vs glibc TLS (indistinguishable single-threaded;
+     the task model is synchronous), (4) windows _errno name
+     not mirrored (loud on every face), (5) interp perror
+     always preserves the slot, first call included, where
+     glibc's first perror overwrites errno with EINVAL
+     (locale-init side effect, host-measured 13 -> 22, later
+     perror preserves; the existing differential pin above
+     reads no slot after its first perror, so it holds on
+     both).  emit_c links the real errno directly with the
+     !_WIN32 self-declared prototype; emit_asm has no slot
+     and its __errno_location stub exits 99. *)
+  let errno_forks_src = prelude ^ {|@extern __errno_location() -> ptr
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern free(p: ptr) -> void
+@extern perror(&s: ptr) -> void
+@extern printf(&fmt: ptr, ...) -> i32
+@const MISS = utf8:"/tmp/ocaml_sci_errno_r10_missing.txt"
+@const MR = utf8:"r"
+@const PW = utf8:"w13"
+@const F1 = utf8:"init=%d pad0=%d after_perror=%d pad1=%d\n"
+@const F2 = utf8:"miss_null=%d e=%d pad2=%d same=%d\n"
+@const F3 = utf8:"after_free=%d padq=%d same_old=%d same_new=%d\n"
+@main() -> i32:
+L_E:
+    p = call @__errno_location()
+    v0 = load p+0 as i32
+    pad0 = load p+4 as i32
+    store p+4, 287454020 as i32
+    store p+0, 13 as i32
+    call @perror(&PW)
+    v1 = load p+0 as i32
+    pad1 = load p+4 as i32
+    r = call @printf(&F1, v0, pad0, v1, pad1)
+    !r
+    !v0
+    !pad0
+    !v1
+    !pad1
+    f = call @fopen(&MISS, &MR)
+    isnull = eq f, 0
+    v2 = load p+0 as i32
+    pad2 = load p+4 as i32
+    q0 = call @__errno_location()
+    same = eq p, q0
+    r = call @printf(&F2, isnull, v2, pad2, same)
+    !r
+    !isnull
+    !v2
+    !pad2
+    !same
+    !q0
+    !f
+    call @free(p)
+    q = call @__errno_location()
+    vq = load q+0 as i32
+    padq = load q+4 as i32
+    same_old = eq p, q
+    q2 = call @__errno_location()
+    same_new = eq q, q2
+    r = call @printf(&F3, vq, padq, same_old, same_new)
+    !r
+    !vq
+    !padq
+    !same_old
+    !same_new
+    !q2
+    !q
+    !p
+    return 0
+|} in
+  check "interp errno slot forks"
+    (try
+       let m = Compile.load_source ~filename:"<errno-r10>" errno_forks_src in
+       ignore (Compile.verify m);
+       let out = Buffer.create 256 in
+       let err = Buffer.create 256 in
+       let code =
+         Interp.run_module m ~argv:[] ~gas_limit:None
+           ~stdout:(Buffer.add_string out)
+           ~stderr:(Buffer.add_string err)
+       in
+       code = 0
+       && Buffer.contents out
+          = "init=0 pad0=0 after_perror=13 pad1=287454020\n\
+             miss_null=1 e=2 pad2=287454020 same=1\n\
+             after_free=0 padq=0 same_old=0 same_new=1\n"
+       && Buffer.contents err = "w13: Permission denied\n"
+     with _ -> false);
+  let win_errno_src = prelude ^ {|@extern _errno() -> ptr
+@main() -> i32:
+L_E:
+    p = call @_errno()
+    !p
+    return 0
+|} in
+  check "interp _errno loud"
+    (try
+       ignore (run_str win_errno_src);
+       false
+     with Interp.Runtime_error msg ->
+       let needle = "unknown extern '_errno'" in
+       let n = String.length needle and h = String.length msg in
+       let rec find i =
+         i + n <= h && (String.sub msg i n = needle || find (i + 1))
+       in
+       find 0);
+  check "emit_c errno location decl gate"
+    (try
+       let contains hay needle =
+         let n = String.length needle and h = String.length hay in
+         let rec find i =
+           i + n <= h && (String.sub hay i n = needle || find (i + 1))
+         in
+         find 0
+       in
+       let emit src =
+         let m = Compile.load_source ~filename:"<errno-r10>" src in
+         ignore (Compile.verify m);
+         Emit_c.emit_c m
+       in
+       let c1 = emit errno_loc_src and c2 = emit win_errno_src in
+       contains c1 "#if !defined(_WIN32)\nextern int *__errno_location(void);"
+       && contains c1 "(uintptr_t)__errno_location()"
+       && not (contains c1 "SA_WEAK void * __errno_location")
+       && contains c2 "SA_WEAK void * _errno(void) {"
+       && contains c2
+            "sa: unimplemented extern _errno (weak stub; link the sa_std runtime to override)"
+       && not (contains c2 "extern int *_errno")
+     with _ -> false);
+  run_case "_errno_stub_exit" win_errno_src 1 "";
+  let (errno_asm_code, errno_asm) =
+    run_asm_loud "errno_loc_exit99" errno_loc_src
+  in
+  let (win_errno_asm_code, win_errno_asm) =
+    run_asm_loud "win_errno_exit99" win_errno_src
+  in
+  report "asm __errno_location exit99"
+    (errno_asm_code = 99 && asm_stub_contains errno_asm "__errno_location")
+    (Printf.sprintf "code=%d" errno_asm_code);
+  report "asm _errno exit99"
+    (win_errno_asm_code = 99 && asm_stub_contains win_errno_asm "_errno")
+    (Printf.sprintf "code=%d" win_errno_asm_code)
 
 
 let () =
