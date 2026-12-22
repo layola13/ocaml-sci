@@ -3032,7 +3032,8 @@ let emit_c (m : module_) : string =
          || s.fname = "if_nametoindex"
          || s.fname = "inet_addr"
          || s.fname = "inet_ntop"
-         || s.fname = "nanosleep")
+         || s.fname = "nanosleep"
+         || s.fname = "ntohs")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3470,6 +3471,20 @@ let emit_c (m : module_) : string =
          zero-extends, both measured.  Windows has
          htons in winsock only, registered. *)
       emit "extern unsigned short htons(unsigned short);";
+    if List.exists (fun s -> s.fname = "ntohs") externs
+    then
+      (* ntohs (inventory165): POSIX name with no ISO
+         C declaration; without this an ntohs-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         net helper chunk's <arpa/inet.h> beside it
+         declares the same prototype (uint16_t is
+         unsigned short) and is compatible; the
+         unsigned short parameter truncates a wider
+         argument and the unsigned short return
+         zero-extends, both measured.  Windows has
+         ntohs in winsock only, registered. *)
+      emit "extern unsigned short ntohs(unsigned short);";
     if List.exists (fun s -> s.fname = "if_nametoindex") externs
     then
       (* if_nametoindex (inventory161): POSIX name with

@@ -27177,6 +27177,41 @@ and call_builtin it name args =
              errno_set it e;
              VInt (-1L)
            end)
+  | "ntohs" ->
+      (* ntohs (inventory165): rank 58 in the muse
+         74375 order (ococ call frequency 0, after
+         nanosleep); emit_c is true libc ntohs
+         (libc_externs, the net helper chunk calls
+         it) but the interpreter rejected it as an
+         unknown extern, and no preamble header
+         declared it for an ntohs-only program
+         (implicit, measured); emit_c now
+         self-declares it beside htons.
+         Semantics measured on the host glibc 2.39
+         (errno preset 42, -fno-builtin, x86-64
+         little-endian): the low 16 bits byte-swapped
+         (0 -> 0, 0x0100 -> 1, 0x3412 -> 0x1234,
+         0x0080 -> 0x8000, 0xFFFF -> 0xFFFF), errno
+         untouched, never fails; the uint16_t
+         prototype truncates a wider argument first
+         (0x12345678 -> 0x7856) and -1 reads as
+         0xFFFF; htons/ntohs round trips measured
+         identity both ways.  The mirror is the
+         htons body verbatim: truncate the argument
+         to 16 bits and swap on a little-endian host,
+         identity on big-endian (Sys.big_endian),
+         returning the zero-extended uint16_t exactly
+         as the C end's unsigned short return
+         promotes.  Windows has ntohs in winsock
+         only, registered. *)
+      let x =
+        Int64.to_int (Int64.logand (to_int64 (need 0)) 0xFFFFL)
+      in
+      let r =
+        if Sys.big_endian then x
+        else ((x land 0xFF) lsl 8) lor (x lsr 8)
+      in
+      VInt (Int64.of_int r)
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,
