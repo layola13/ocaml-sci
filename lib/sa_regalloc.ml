@@ -1014,14 +1014,17 @@ let promote_pass cand (a : line array) =
         |> List.filter (fun s -> not excluded.(Hashtbl.find ids s))
       in
       (* interference: slots occupying a common line conflict;
-         built once from live-in/live-out/write sets per line *)
-      let conflict = Array.make (ns * ns) false in
+         built once from live-in/live-out/write sets per line, as
+         bitmask rows conflict.(id * nw + k) so assignment below is
+         a word-wise OR instead of an O(ns) row scan per slot *)
+      let conflict = Array.make (ns * nw) 0 in
       let seen = Array.make ns (-1) in
+      let occ_mask = Array.make nw 0 in
       for i = 0 to n - 1 do
         let occ = ref [] in
         let add id =
           if id < ns && not excluded.(id) && seen.(id) <> i then begin
-            seen.(id) <- i; occ := id :: !occ
+            seen.(id) <- i; occ := id :: !occ; bit_set occ_mask 0 id
           end
         in
         for k = 0 to nw - 1 do
@@ -1030,42 +1033,55 @@ let promote_pass cand (a : line array) =
         done;
         List.iter add wr.(i);
         List.iter
-          (fun x -> List.iter (fun y -> if x <> y then conflict.(x * ns + y) <- true) !occ)
-          !occ
+          (fun x ->
+             let base = x * nw in
+             for k = 0 to nw - 1 do
+               conflict.(base + k) <- conflict.(base + k) lor occ_mask.(k)
+             done;
+             bit_clr conflict base x)
+          !occ;
+        Array.fill occ_mask 0 nw 0
       done;
       p_mark "p-conflict"; p_mark "p-empty";
       let assign : (int, int) Hashtbl.t = Hashtbl.create 16 in  (* slot -> fam *)
-      (* blocked.(f * ns + id): id conflicts with a slot already on
-         register f; maintained incrementally on assignment so the
-         greedy fits test is O(1) instead of rescanning every slot
-         already placed on f (same greedy order, same result) *)
-      let blocked = Array.make (nfam * ns) false in
+      (* blocked.(f * nw + k): bitmask of ids conflicting with a slot
+         already on register f (or assigned to f themselves);
+         maintained incrementally on assignment by OR-ing the
+         conflict row, so the greedy fits test is O(1) and updating
+         is O(nw) instead of O(ns) (same greedy order, same result) *)
+      let blocked = Array.make (nfam * nw) 0 in
       List.iter
         (fun s ->
            let id = Hashtbl.find ids s in
-           match List.find_opt (fun f -> not blocked.(f * ns + id)) free with
+           let w = id / 62 and b = 1 lsl (id mod 62) in
+           match List.find_opt (fun f -> blocked.(f * nw + w) land b = 0) free with
            | Some f ->
                Hashtbl.replace assign s f;
-               let base = f * ns and row = id * ns in
-               for t = 0 to ns - 1 do
-                 if conflict.(row + t) then blocked.(base + t) <- true
+               let base = f * nw and row = id * nw in
+               for k = 0 to nw - 1 do
+                 blocked.(base + k) <- blocked.(base + k) lor conflict.(row + k)
                done;
-               blocked.(base + id) <- true
+               blocked.(base + w) <- blocked.(base + w) lor b
            | None -> ())
         order;
       p_ns := !p_ns + ns; p_ns2 := !p_ns2 + ns*ns; if ns > !p_nsmax then p_nsmax := ns; p_order := !p_order + List.length order; p_assigned := !p_assigned + Hashtbl.length assign;
       p_mark "p-assign";
       if Hashtbl.length assign = 0 then a
-      else
-        Array.map
-          (fun l ->
-             match l with
-             | Ins ({ op; ops; _ } as ins) ->
-                 let info = info_of ins in
-                 let ch = ref false in
-                 let nops =
-                   Array.mapi
-                     (fun k o ->
+      else begin
+        (* rewrite only lines that access an assigned slot (exactly
+           the lines [accesses] recorded for those slots); mapping
+           over every line allocated a fresh ops array per
+           instruction even when nothing changed *)
+        let out = Array.copy a in
+        Array.iteri
+          (fun i acc ->
+             if List.exists (fun (s, _) -> Hashtbl.mem assign s) acc then
+               match a.(i) with
+               | Ins ({ op; ops; _ } as ins) ->
+                   let info = info_of ins in
+                   let nops = Array.copy ops in
+                   Array.iteri
+                     (fun k _o ->
                         let s = info.(k).o_slot in
                         if s >= 0 && Hashtbl.mem assign s then begin
                             let f = Hashtbl.find assign s in
@@ -1078,13 +1094,15 @@ let promote_pass cand (a : line array) =
                                   !other
                               end
                             in
-                            ch := true; fam_names.(f).(z)
-                        end else o)
-                     ops
-                 in
-                 if !ch then Ins { op; ops = nops; raw = None; rw_cache = None; info = None } else l
-             | _ -> l)
-          a
+                            nops.(k) <- fam_names.(f).(z)
+                        end)
+                     ops;
+                   out.(i) <- Ins { op; ops = nops; raw = None; rw_cache = None; info = None }
+               | _ -> ())
+          accesses;
+        p_mark "p-rewrite";
+        out
+      end
     end
   end
 
