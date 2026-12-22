@@ -1,8 +1,9 @@
 # ocaml-sci 工作约定
 
 本工程是 sci（SA 编译器，Zig 实现）的 OCaml 重构。方向已定（2026-12）：
-**只做 x86-64 ASM 目标平台，其他平台（JS/LLVM/WASM/C）暂不处理；
-先保证基础语法与语义正确，再推广到 sa_std 全面覆盖。**
+**x86-64 ASM 与 C99（`build-c`，emit_c）双后端；JS/LLVM/WASM
+暂不处理。先保证基础语法与语义正确；sa_std 覆盖已基本完成
+（emit_c core 镜像 1135 名），残差见各 RESULT 登记。**
 
 ## 编码约定
 
@@ -17,15 +18,18 @@
 # 依赖: OCaml >= 4.14, dune >= 3.0 （Ubuntu: apt install ocaml dune）
 dune build            # 库 + sa 可执行文件 + 测试
 dune exec -- sa --help
-# 单元测试（89 项，含 ASM 端到端 spot check，需 as/ld 在 PATH）
+# 单元测试（1200+ 项，以尾行读数为准；含 ASM 端到端 spot check，需 as/ld 在 PATH）
 ./_build/default/test/test_sci.exe
 # demos 覆盖（以 sci 仓的 demos 为语料；sa_std 搜索路径）
 SA_STD_PATH=/path/to/sci ./_build/default/bin/main.exe check prog.sa
 SA_STD_PATH=/path/to/sci ./_build/default/bin/main.exe build-asm prog.sa -o prog.s
+SA_STD_PATH=/path/to/sci ./_build/default/bin/main.exe build-c prog.sa -o prog.c
 as -o prog.o prog.s && ld -o prog prog.o && ./prog
 ```
 
 ## 施工顺序（当前阶段）
+
+（早期三阶段顺序；语料复核走 resweep 口径，读数见最新 resweep RESULT。）
 
 1. **基础语法与语义**（Flattener 行分类全形式、Referee 陷阱语义、
    解释器数值语义）——以 `sci/demos/support/*.sa` 预期陷阱集和
@@ -35,5 +39,5 @@ as -o prog.o prog.s && ld -o prog prog.o && ./prog
    运行时 extern（http/socket/SQLite 等按需）。
 
 不在当前范围：SAB 二进制互通（`docs/MIGRATION.md` Phase 3）、
-JS/LLVM/WASM/C 后端发码、包管理子系统。相关 CLI 子命令保留，
+JS/LLVM/WASM 后端发码、包管理子系统。相关 CLI 子命令保留，
 但响亮报错（deferred），不做静默回退。
