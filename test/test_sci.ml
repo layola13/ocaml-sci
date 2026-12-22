@@ -117264,6 +117264,253 @@ L_N:
     return 1
 |}) 0 "ok\n";
 
+  (* Residual6 (muse 80542, ruling 63269/65325 kept): epoll
+     sentinel-on-cap pin.  emit_c epoll_wait returns 6 before
+     any select when the registered events buffer is smaller
+     than max*16 (or max > DATA_MAX/16), ready or not; the
+     interpreter zero-grows and succeeds (term case evbuf 32
+     max 4) and emit_asm clamps max to 1024 with no sentinel
+     (probe-verified 2026-12-22, RESULT residual6).  Exact-fit
+     waits unchanged; sentinel leaves the registration and the
+     ready record unconsumed; bad-ep 2 is judged before the
+     cap sentinel, max<=0 is 1. *)
+  run_case "core_epoll_sentinel" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern sa_term_epoll_create(flags: u32, out: ptr) -> i32
+@extern sa_term_epoll_ctl(ep: u64, op: u32, target: u64, events: u32, data: u64) -> i32
+@extern sa_term_epoll_wait(ep: u64, events: ptr, max: u64, timeout: i32, out: ptr) -> i32
+@extern sa_term_epoll_close(ep: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    slot2 = alloc 8
+    ev32 = alloc 32
+    ev16 = alloc 16
+    ev64 = alloc 64
+    r = call @sa_term_epoll_create(524288, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    ep = load slot+0 as u64
+    r = call @sa_term_epoll_ctl(ep, 1, 2, 4, 777)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_wait(ep, ev32, 2, 100, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev32+8 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_term_epoll_wait(ep, ev16, 1, 100, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_term_epoll_wait(ep, ev16, 2, 100, slot2)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_term_epoll_ctl(ep, 3, 2, 1, 777)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_wait(ep, ev16, 2, 0, slot2)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_term_epoll_ctl(ep, 3, 2, 4, 777)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_wait(ep, ev32, 1099511627776, 100, slot2)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_term_epoll_wait(ep, ev64, 134217728, 100, slot2)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_term_epoll_wait(ep, ev32, 0, 0, slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_wait(999, ev16, 2, 0, slot2)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_term_epoll_wait(ep, ev32, 2, 100, slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev32+8 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_term_epoll_close(ep)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !ep
+    !ev64
+    !ev16
+    !ev32
+    !slot2
+    !slot
+    ok = eq cnt, 23
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  (* Residual6: recv sentinel-on-cap retains the datagram
+     (63269 kept).  One ping only: the overshoot recv answers
+     6 without consuming, the exact-cap recv then takes the
+     same datagram.  cut2 pins the 6 itself; this pins the
+     retention the funnel comment promises. *)
+  run_case "core_udp_recv_sentinel_retained" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const HOST = utf8:"127.0.0.1"
+@const PING = utf8:"ping"
+@extern sa_std_net_udp_bind(h: ptr, hlen: u64, port: u64, out: ptr) -> i32
+@extern sa_std_net_udp_connect(h: u64, hp: ptr, hlen: u64, port: u64) -> i32
+@extern sa_std_net_udp_send(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_udp_recv(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    small = alloc 8
+    big = alloc 256
+    r = call @sa_std_net_udp_bind(&HOST, 9, 49423, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    uh = load slot+0 as u64
+    r = call @sa_std_net_udp_connect(uh, &HOST, 9, 49423)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_send(uh, &PING, 4, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_recv(uh, small, 64, slot)
+    c = call @chk(r, 6)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_std_net_udp_recv(uh, big, 64, slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load big+0 as u8
+    c = call @chk(v, 112)
+    cnt = add cnt, c
+    !c
+    !v
+    !uh
+    !big
+    !small
+    !slot
+    ok = eq cnt, 7
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   (* Allocation registry cut 3: helper-buffer registration.
      Data pointers exposed by fmt/bytes_buffer/growvec tables
      register at expose; oversized out need sentinels (cut 2
