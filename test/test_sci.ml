@@ -45075,6 +45075,244 @@ L_PARENT:
     "fails=0 e=22 st=0\n";
   expect_run "interp setuid wide" setuid_wide_src 0
     "fails=0 e=22 st=0\n";
+  (* truncate (inventory175): rank 68 in the muse 74375
+     order (ococ freq 0, after setuid; the last name of
+     the order -- opendir and recvfrom stay held at
+     execution-risk checks awaiting the user's own
+     release); emit_c was true libc truncate but the
+     interpreter rejected it as an unknown extern and
+     the C end compiled implicit without an sa_std_fs
+     name (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe).  Host glibc 2.39 (errno preset
+     42, -fno-builtin, -O1/-O2 identical): success 0
+     errno untouched -- shrink keeps the prefix,
+     extend zero-fills, a symlink is followed, a
+     sparse extension past 2^31 succeeds; failure -1
+     with EINVAL 22 for a negative length judged
+     before the path (missing path and directory
+     with a negative length are EINVAL too), ENOENT
+     2 missing/dangling/empty, EISDIR 21 directory,
+     ENOTDIR 20 through a regular file.  NULL path
+     is -1/EFAULT 14 in glibc, the file_cstr loud
+     trap here (registered, not pinned); the
+     read-only EACCES shape is inherited from the
+     kernel call, unpinned under this host's root
+     caller. *)
+  let truncate_src = {|@extern truncate(path: ptr, length: i64) -> i32
+@extern stat(path: ptr, buf: ptr) -> i32
+@extern symlink(target: ptr, linkpath: ptr) -> i32
+@extern remove(&path: ptr) -> i32
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fwrite(buf: ptr, size: u64, n: u64, stream: ptr) -> u64
+@extern fread(buf: ptr, size: u64, n: u64, stream: ptr) -> u64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const PF = utf8:"/tmp/ocaml_sci_truncate175_f.txt"
+@const PL = utf8:"/tmp/ocaml_sci_truncate175_l"
+@const PDANG = utf8:"/tmp/ocaml_sci_truncate175_dang"
+@const PMISS = utf8:"/tmp/ocaml_sci_truncate175_nope"
+@const PTHRU = utf8:"/tmp/ocaml_sci_truncate175_f.txt/sub"
+@const PD = utf8:"/tmp"
+@const TDANG = utf8:"nope175.txt"
+@const EMPTY = utf8:""
+@const DATA = utf8:"0123456789"
+@const MW = utf8:"w"
+@const MR = utf8:"r"
+@const F = utf8:"fails=%ld clean=%ld,%ld,%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    buf = stack_alloc 4096
+    c0 = call @remove(&PL)
+    c0 = call @remove(&PDANG)
+    c0 = call @remove(&PF)
+    f = call @fopen(&PF, &MW)
+    wn = call @fwrite(&DATA, 1, 10, f)
+    ok = eq wn, 10
+    bad = sub 1, ok
+    fails = add fails, bad
+    cf = call @fclose(f)
+    ok = eq cf, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r1 = call @truncate(&PF, 4)
+    e1 = load ep+0 as i32
+    ok = eq r1, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ls = call @stat(&PF, buf)
+    sz = load buf+48 as i64
+    ok = eq sz, 4
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @truncate(&PF, 8)
+    e2 = load ep+0 as i32
+    ok = eq r2, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ls = call @stat(&PF, buf)
+    sz = load buf+48 as i64
+    ok = eq sz, 8
+    bad = sub 1, ok
+    fails = add fails, bad
+    f = call @fopen(&PF, &MR)
+    rn = call @fread(buf, 1, 8, f)
+    ok = eq rn, 8
+    bad = sub 1, ok
+    fails = add fails, bad
+    b0 = load buf+0 as u8
+    ok = eq b0, 48
+    bad = sub 1, ok
+    fails = add fails, bad
+    b3 = load buf+3 as u8
+    ok = eq b3, 51
+    bad = sub 1, ok
+    fails = add fails, bad
+    b4 = load buf+4 as u8
+    ok = eq b4, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    b7 = load buf+7 as u8
+    ok = eq b7, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    cf = call @fclose(f)
+    store ep+0, 42 as i32
+    r3 = call @truncate(&PF, -1)
+    e3 = load ep+0 as i32
+    ok = eq r3, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ls = call @stat(&PF, buf)
+    sz = load buf+48 as i64
+    ok = eq sz, 8
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r4 = call @truncate(&PMISS, -1)
+    e4 = load ep+0 as i32
+    ok = eq r4, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r5 = call @truncate(&PMISS, 4)
+    e5 = load ep+0 as i32
+    ok = eq r5, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r6 = call @truncate(&EMPTY, 4)
+    e6 = load ep+0 as i32
+    ok = eq r6, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r7 = call @truncate(&PTHRU, 4)
+    e7 = load ep+0 as i32
+    ok = eq r7, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r8 = call @truncate(&PD, 4)
+    e8 = load ep+0 as i32
+    ok = eq r8, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    sl = call @symlink(&PF, &PL)
+    ok = eq sl, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r9 = call @truncate(&PL, 12)
+    e9 = load ep+0 as i32
+    ok = eq r9, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ls = call @stat(&PF, buf)
+    sz = load buf+48 as i64
+    ok = eq sz, 12
+    bad = sub 1, ok
+    fails = add fails, bad
+    sd = call @symlink(&TDANG, &PDANG)
+    ok = eq sd, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r10 = call @truncate(&PDANG, 4)
+    e10 = load ep+0 as i32
+    ok = eq r10, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r11 = call @truncate(&PF, 3000000000)
+    e11 = load ep+0 as i32
+    ok = eq r11, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ls = call @stat(&PF, buf)
+    sz = load buf+48 as i64
+    ok = eq sz, 3000000000
+    bad = sub 1, ok
+    fails = add fails, bad
+    clean1 = call @remove(&PL)
+    clean2 = call @remove(&PDANG)
+    clean3 = call @remove(&PF)
+    q = call @printf(&F, fails, clean1, clean2, clean3, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11)
+    !q
+    !clean3
+    !clean2
+    !clean1
+    !e11
+    !r11
+    !e10
+    !r10
+    !sd
+    !e9
+    !r9
+    !sl
+    !e8
+    !r8
+    !e7
+    !r7
+    !e6
+    !r6
+    !e5
+    !r5
+    !e4
+    !r4
+    !e3
+    !r3
+    !cf
+    !b7
+    !b4
+    !b3
+    !b0
+    !rn
+    !f
+    !e2
+    !r2
+    !e1
+    !r1
+    !sz
+    !ls
+    !wn
+    !c0
+    !bad
+    !ok
+    !fails
+    !buf
+    !ep
+    return 0
+|} in
+  run_case "truncate" (prelude ^ truncate_src) 0
+    "fails=0 clean=0,0,0 e=42,42,22,22,2,2,20,21,42,2,42\n";
+  expect_run "interp truncate" truncate_src 0
+    "fails=0 clean=0,0,0 e=42,42,22,22,2,2,20,21,42,2,42\n";
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for
