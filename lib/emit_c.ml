@@ -2752,7 +2752,9 @@ let r18_guard_externs =
     "fgetpos"; "fsetpos"; "fileno"; "fprintf"; "fread";
     "fwrite"; "fgets"; "fputc"; "putc"; "fseek"; "ftell";
     "rewind"; "setvbuf"; "setbuf"; "ungetc"; "fflush";
-    "tmpfile"; "fscanf" ]
+    "tmpfile"; "fscanf";
+    (* L3 format conversions *)
+    "printf"; "snprintf"; "sprintf"; "sscanf"; "scanf" ]
 
 (* Abort C hybrid (muse 63932): ruled strong-symbol /
    not-mirrored family prefixes.  A weak stub under one of
@@ -6627,6 +6629,554 @@ static SA_UNUSED void sa_cx_guard_freopen_post(
   } else {
     sa_cx_guard_stream_close(old_stream);
   }
+}
+/* L3 format conversions.  Printf-family validation
+   mirrors interp_format's parse (flags, width,
+   precision, length, conversion set, %n, positional,
+   trailing %, missing argument); snprintf/sprintf
+   also measure the formatted length with vsnprintf
+   and check the destination bound.  sscanf simulates
+   the scan over the known input so unreachable
+   conversions and destination sizes match
+   interp_scan; stream scanf validates the format and
+   destination shapes without input reachability
+   (registered divergence).  Star width/precision
+   values are counted, not cap-checked (hole). */
+#include <stdarg.h>
+static SA_UNUSED void sa_cx_guard_fmt_loud(const char *name,
+                                           const char *what) {
+  char msg[160];
+  snprintf(msg, sizeof msg, "%s: %s", name, what);
+  sa_cx_guard_loud(msg);
+}
+static SA_UNUSED const char *sa_cx_guard_fmt(const char *name,
+                                             const void *fmt) {
+  if (!fmt || sa_cx_guard_wild(fmt))
+    sa_cx_guard_fmt_loud(name, "null format");
+  return (const char *)fmt;
+}
+static SA_UNUSED void sa_cx_guard_printf_fmt(const char *name,
+                                             const void *fmtv,
+                                             int nargs) {
+  const char *fmt = sa_cx_guard_fmt(name, fmtv);
+  size_t i = 0, n = strlen(fmt);
+  int need = 0;
+  while (i < n) {
+    int length = 0; /* 0 int 1 char 2 short 3 long 4 llong */
+    char conv;
+    if (fmt[i] != '%') {
+      i++;
+      continue;
+    }
+    i++;
+    if (i >= n)
+      sa_cx_guard_fmt_loud(name, "trailing % in format");
+    while (i < n && strchr("-+ #0'", fmt[i])) i++;
+    if (i < n && fmt[i] == 'I')
+      sa_cx_guard_fmt_loud(name, "unsupported flag 'I'");
+    if (i < n && fmt[i] == '*') {
+      i++;
+      need++;
+    } else {
+      long w = 0;
+      while (i < n && fmt[i] >= '0' && fmt[i] <= '9') {
+        w = w * 10 + (fmt[i] - '0');
+        if (w > 1000000)
+          sa_cx_guard_fmt_loud(name, "width too large");
+        i++;
+      }
+    }
+    if (i < n && fmt[i] == '$')
+      sa_cx_guard_fmt_loud(
+          name, "positional parameters unsupported");
+    if (i < n && fmt[i] == '.') {
+      i++;
+      if (i < n && fmt[i] == '*') {
+        i++;
+        need++;
+      } else {
+        long p = 0;
+        while (i < n && fmt[i] >= '0' && fmt[i] <= '9') {
+          p = p * 10 + (fmt[i] - '0');
+          if (p > 1000000)
+            sa_cx_guard_fmt_loud(name, "precision too large");
+          i++;
+        }
+      }
+    }
+    if (i < n) {
+      if (fmt[i] == 'h') {
+        i++;
+        if (i < n && fmt[i] == 'h') {
+          i++;
+          length = 1;
+        } else
+          length = 2;
+      } else if (fmt[i] == 'l') {
+        i++;
+        if (i < n && fmt[i] == 'l') {
+          i++;
+          length = 4;
+        } else
+          length = 3;
+      } else if (fmt[i] == 'z' || fmt[i] == 'j' ||
+                 fmt[i] == 't' || fmt[i] == 'q') {
+        i++;
+        length = 4;
+      } else if (fmt[i] == 'L') {
+        sa_cx_guard_fmt_loud(name, "long double unsupported");
+      }
+    }
+    if (i >= n)
+      sa_cx_guard_fmt_loud(name, "trailing % in format");
+    conv = fmt[i++];
+    if (conv == '%') continue;
+    need++;
+    if (conv == 'n')
+      sa_cx_guard_fmt_loud(name, "%n unsupported");
+    if (strchr("diuxXo", conv)) continue;
+    if (conv == 'c') {
+      if (length != 0)
+        sa_cx_guard_fmt_loud(name, "wide %lc unsupported");
+      continue;
+    }
+    if (conv == 's') {
+      if (length != 0)
+        sa_cx_guard_fmt_loud(name, "wide %ls unsupported");
+      continue;
+    }
+    if (conv == 'p') continue;
+    if (strchr("fFeEgGaA", conv)) {
+      if (length != 0 && length != 3)
+        sa_cx_guard_fmt_loud(name, "bad length for float");
+      continue;
+    }
+    {
+      char what[64];
+      snprintf(what, sizeof what,
+               "unsupported conversion '%%%c'", conv);
+      sa_cx_guard_fmt_loud(name, what);
+    }
+  }
+  if (need > nargs)
+    sa_cx_guard_fmt_loud(name, "missing argument");
+}
+static SA_UNUSED void sa_cx_guard_dest(const char *name,
+                                       const void *dest,
+                                       int64_t write_len) {
+  int64_t rem;
+  if (!dest)
+    sa_cx_guard_fmt_loud(name, "null destination");
+  if (sa_cx_guard_wild(dest) ||
+      sa_derived_find((void *)dest))
+    sa_cx_guard_fmt_loud(name,
+                         "expected destination pointer");
+  rem = sa_reg_lookup((void *)dest);
+  if (rem >= 0 && write_len > rem)
+    sa_cx_guard_fmt_loud(name, "destination too small");
+}
+static SA_UNUSED int sa_cx_guard_is_ws(char c) {
+  return c == ' ' || c == '\t' || c == '\n' || c == '\v' ||
+         c == '\f' || c == '\r';
+}
+/* one scan conversion spec; returns conv or 0 at end.
+   Advances *ip past the spec (scanset body included,
+   set filled when non-null). */
+static SA_UNUSED char sa_cx_guard_scan_spec(
+    const char *name, const char *fmt, size_t *ip,
+    int *suppress, long *width, int *length, int *nbytes,
+    unsigned char *set, int *negate) {
+  size_t i = *ip, n = strlen(fmt);
+  char conv;
+  *suppress = 0;
+  *width = -1;
+  *length = 0;
+  *nbytes = 4;
+  if (fmt[i] == '*') {
+    *suppress = 1;
+    i++;
+  }
+  {
+    long w = 0;
+    int saw = 0;
+    while (i < n && fmt[i] >= '0' && fmt[i] <= '9') {
+      saw = 1;
+      w = w * 10 + (fmt[i] - '0');
+      if (w > 1000000)
+        sa_cx_guard_fmt_loud(name, "width too large");
+      i++;
+    }
+    if (saw && w > 0) *width = w;
+  }
+  if (i < n && fmt[i] == '$')
+    sa_cx_guard_fmt_loud(
+        name, "positional parameters unsupported");
+  if (i < n) {
+    if (fmt[i] == 'h') {
+      i++;
+      if (i < n && fmt[i] == 'h') {
+        i++;
+        *length = 1;
+        *nbytes = 1;
+      } else {
+        *length = 2;
+        *nbytes = 2;
+      }
+    } else if (fmt[i] == 'l') {
+      i++;
+      if (i < n && fmt[i] == 'l') {
+        i++;
+        *length = 4;
+      } else
+        *length = 3;
+      *nbytes = 8;
+    } else if (fmt[i] == 'z' || fmt[i] == 'j' ||
+               fmt[i] == 't' || fmt[i] == 'q') {
+      i++;
+      *length = 4;
+      *nbytes = 8;
+    } else if (fmt[i] == 'L') {
+      sa_cx_guard_fmt_loud(name, "long double unsupported");
+    }
+  }
+  if (i >= n)
+    sa_cx_guard_fmt_loud(name, "trailing % in format");
+  conv = fmt[i++];
+  if (conv == '[') {
+    int first = 1, closed = 0;
+    *negate = 0;
+    if (set) memset(set, 0, 256);
+    if (i < n && fmt[i] == '^') {
+      *negate = 1;
+      i++;
+    }
+    while (i < n && !closed) {
+      char ch = fmt[i];
+      if (ch == ']' && !first) {
+        closed = 1;
+        i++;
+      } else {
+        first = 0;
+        if (i + 2 < n && fmt[i + 1] == '-' &&
+            fmt[i + 2] != ']') {
+          if (set) {
+            int k;
+            for (k = (unsigned char)ch;
+                 k <= (unsigned char)fmt[i + 2]; k++)
+              set[k] = 1;
+          }
+          i += 3;
+        } else {
+          if (set) set[(unsigned char)ch] = 1;
+          i++;
+        }
+      }
+    }
+    if (!closed)
+      sa_cx_guard_fmt_loud(name, "unterminated scanset");
+  }
+  *ip = i;
+  return conv;
+}
+static SA_UNUSED void sa_cx_guard_scan_conv_check(
+    const char *name, char conv, int length) {
+  if (strchr("diuxXo", conv)) return;
+  if (strchr("fFeEgGaA", conv)) {
+    if (length == 1 || length == 2)
+      sa_cx_guard_fmt_loud(name, "unsupported float length");
+    return;
+  }
+  if (conv == 's' || conv == '[') {
+    if (length == 3 || length == 4)
+      sa_cx_guard_fmt_loud(name, "wide string unsupported");
+    return;
+  }
+  if (conv == 'c') {
+    if (length == 3 || length == 4)
+      sa_cx_guard_fmt_loud(name, "wide char unsupported");
+    return;
+  }
+  if (conv == 'n') return;
+  {
+    char what[64];
+    snprintf(what, sizeof what,
+             "unsupported conversion '%%%c'", conv);
+    sa_cx_guard_fmt_loud(name, what);
+  }
+}
+static SA_UNUSED void sa_cx_guard_scan_stream(
+    const char *name, const void *fmtv, int nargs,
+    const uint64_t *dests) {
+  const char *fmt = sa_cx_guard_fmt(name, fmtv);
+  size_t i = 0, n = strlen(fmt);
+  int di = 0;
+  while (i < n) {
+    int suppress, length, nbytes, negate;
+    long width;
+    char conv;
+    if (fmt[i] != '%') {
+      i++;
+      continue;
+    }
+    i++;
+    if (i >= n)
+      sa_cx_guard_fmt_loud(name, "trailing % in format");
+    if (fmt[i] == '%') {
+      i++;
+      continue;
+    }
+    conv = sa_cx_guard_scan_spec(name, fmt, &i, &suppress,
+                                 &width, &length, &nbytes,
+                                 (unsigned char *)0,
+                                 &negate);
+    sa_cx_guard_scan_conv_check(name, conv, length);
+    if (!suppress) {
+      int64_t wl;
+      if (di >= nargs)
+        sa_cx_guard_fmt_loud(name, "missing argument");
+      if (conv == 's' || conv == '[')
+        wl = width >= 0 ? width + 1 : 0;
+      else if (conv == 'c')
+        wl = width >= 0 ? width : 1;
+      else if (strchr("fFeEgGaA", conv))
+        wl = (length == 3 || length == 4) ? 8 : 4;
+      else
+        wl = nbytes;
+      sa_cx_guard_dest(name,
+                       (const void *)(uintptr_t)dests[di],
+                       wl);
+      di++;
+    }
+  }
+}
+static SA_UNUSED void sa_cx_guard_sscanf(const void *inputv,
+                                         const void *fmtv,
+                                         int nargs, ...) {
+  const char *name = "sscanf";
+  const char *input;
+  const char *fmt;
+  uint64_t dests[64];
+  va_list ap;
+  int k;
+  size_t i = 0, n, pos = 0, ilen;
+  int di = 0;
+  if (!inputv || sa_cx_guard_wild(inputv))
+    sa_cx_guard_fmt_loud(name, "null input");
+  input = (const char *)inputv;
+  fmt = sa_cx_guard_fmt(name, fmtv);
+  if (nargs > 64) nargs = 64;
+  va_start(ap, nargs);
+  for (k = 0; k < nargs; k++) dests[k] = va_arg(ap, uint64_t);
+  va_end(ap);
+  n = strlen(fmt);
+  ilen = strlen(input);
+  while (i < n) {
+    int suppress, length, nbytes, negate;
+    long width;
+    char conv;
+    if (sa_cx_guard_is_ws(fmt[i])) {
+      while (pos < ilen && sa_cx_guard_is_ws(input[pos]))
+        pos++;
+      i++;
+      continue;
+    }
+    if (fmt[i] != '%') {
+      if (pos >= ilen || input[pos] != fmt[i]) return;
+      pos++;
+      i++;
+      continue;
+    }
+    i++;
+    if (i >= n)
+      sa_cx_guard_fmt_loud(name, "trailing % in format");
+    if (fmt[i] == '%') {
+      i++;
+      while (pos < ilen && sa_cx_guard_is_ws(input[pos]))
+        pos++;
+      if (pos >= ilen || input[pos] != '%') return;
+      pos++;
+      continue;
+    }
+    {
+      unsigned char set[256];
+      size_t start;
+      long limit;
+      conv = sa_cx_guard_scan_spec(name, fmt, &i, &suppress,
+                                   &width, &length, &nbytes,
+                                   set, &negate);
+      sa_cx_guard_scan_conv_check(name, conv, length);
+      if (conv == 'n') {
+        if (!suppress) {
+          if (di >= nargs)
+            sa_cx_guard_fmt_loud(name, "missing argument");
+          sa_cx_guard_dest(
+              name, (const void *)(uintptr_t)dests[di],
+              nbytes);
+          di++;
+        }
+        continue;
+      }
+      if (conv != 'c' && conv != '[')
+        while (pos < ilen && sa_cx_guard_is_ws(input[pos]))
+          pos++;
+      if (pos >= ilen) return;
+      start = pos;
+      limit = width >= 0 ? (long)pos + width : (long)ilen;
+      if (limit > (long)ilen) limit = (long)ilen;
+      if (strchr("diuxXo", conv)) {
+        size_t p = pos;
+        int base = conv == 'o' ? 8
+                   : (conv == 'x' || conv == 'X' ||
+                      conv == 'i')
+                       ? 16
+                       : 10;
+        int digits = 0;
+        if (p < (size_t)limit &&
+            (input[p] == '+' || input[p] == '-'))
+          p++;
+        if (base == 16 && p + 1 < (size_t)limit &&
+            input[p] == '0' &&
+            (input[p + 1] == 'x' || input[p + 1] == 'X'))
+          p += 2;
+        else if (conv == 'i' && p < (size_t)limit &&
+                 input[p] == '0')
+          base = 8;
+        while (p < (size_t)limit) {
+          char c = input[p];
+          int ok = (c >= '0' && c <= '9' &&
+                    c - '0' < base) ||
+                   (base == 16 &&
+                    ((c >= 'a' && c <= 'f') ||
+                     (c >= 'A' && c <= 'F')));
+          if (!ok) break;
+          digits++;
+          p++;
+        }
+        if (!digits) return;
+        pos = p;
+      } else if (strchr("fFeEgGaA", conv)) {
+        size_t p = pos;
+        int digits = 0;
+        if (p < (size_t)limit &&
+            (input[p] == '+' || input[p] == '-'))
+          p++;
+        while (p < (size_t)limit &&
+               ((input[p] >= '0' && input[p] <= '9') ||
+                input[p] == '.')) {
+          if (input[p] != '.') digits++;
+          p++;
+        }
+        if (!digits) {
+          /* inf/nan word shapes */
+          if (p + 2 < (size_t)limit &&
+              (strncmp(input + p, "inf", 3) == 0 ||
+               strncmp(input + p, "INF", 3) == 0 ||
+               strncmp(input + p, "nan", 3) == 0 ||
+               strncmp(input + p, "NAN", 3) == 0))
+            p += 3;
+          else
+            return;
+        }
+        if (p < (size_t)limit &&
+            (input[p] == 'e' || input[p] == 'E' ||
+             input[p] == 'p' || input[p] == 'P')) {
+          p++;
+          if (p < (size_t)limit &&
+              (input[p] == '+' || input[p] == '-'))
+            p++;
+          while (p < (size_t)limit && input[p] >= '0' &&
+                 input[p] <= '9')
+            p++;
+        }
+        pos = p;
+      } else if (conv == 's') {
+        while (pos < (size_t)limit &&
+               !sa_cx_guard_is_ws(input[pos]))
+          pos++;
+        if (pos == start) return;
+      } else if (conv == 'c') {
+        long want = width >= 0 ? width : 1;
+        long avail = (long)ilen - (long)pos;
+        if (want > avail) want = avail;
+        pos += (size_t)want;
+      } else if (conv == '[') {
+        while (pos < (size_t)limit &&
+               (set[(unsigned char)input[pos]] != 0) !=
+                   (negate != 0))
+          pos++;
+        if (pos == start) return;
+      }
+      if (!suppress) {
+        int64_t wl;
+        if (di >= nargs)
+          sa_cx_guard_fmt_loud(name, "missing argument");
+        if (conv == 's' || conv == '[')
+          wl = (int64_t)(pos - start) + 1;
+        else if (conv == 'c')
+          wl = (int64_t)(pos - start);
+        else if (strchr("fFeEgGaA", conv))
+          wl = (length == 3 || length == 4) ? 8 : 4;
+        else
+          wl = nbytes;
+        sa_cx_guard_dest(
+            name, (const void *)(uintptr_t)dests[di], wl);
+        di++;
+      }
+    }
+  }
+}
+static SA_UNUSED void sa_cx_guard_snprintf_buf(
+    const char *name, const void *buf, int64_t cap,
+    int is_snprintf, const char *fmt, va_list ap) {
+  va_list aq;
+  int len;
+  int64_t write_len;
+  va_copy(aq, ap);
+  len = vsnprintf((char *)0, 0, fmt, aq);
+  va_end(aq);
+  if (len < 0) return;
+  if (!is_snprintf)
+    write_len = len;
+  else if (cap == 0)
+    return;
+  else if (cap < 0 || cap > (int64_t)len + 1)
+    write_len = len;
+  else
+    write_len = cap - 1;
+  if (!buf)
+    sa_cx_guard_fmt_loud(name, "null buffer");
+  if (sa_cx_guard_wild(buf) ||
+      sa_derived_find((void *)buf))
+    sa_cx_guard_fmt_loud(name, "expected buffer pointer");
+  {
+    int64_t rem = sa_reg_lookup((void *)buf);
+    if (rem >= 0 && write_len + 1 > rem)
+      sa_cx_guard_fmt_loud(name, "buffer too small");
+  }
+}
+static SA_UNUSED void sa_cx_guard_snprintf(const void *buf,
+                                           uint64_t cap,
+                                           const void *fmtv,
+                                           int nargs, ...) {
+  const char *fmt;
+  va_list ap;
+  sa_cx_guard_printf_fmt("snprintf", fmtv, nargs);
+  fmt = (const char *)fmtv;
+  va_start(ap, nargs);
+  sa_cx_guard_snprintf_buf("snprintf", buf, (int64_t)cap, 1,
+                           fmt, ap);
+  va_end(ap);
+}
+static SA_UNUSED void sa_cx_guard_sprintf(const void *buf,
+                                          const void *fmtv,
+                                          int nargs, ...) {
+  const char *fmt;
+  va_list ap;
+  sa_cx_guard_printf_fmt("sprintf", fmtv, nargs);
+  fmt = (const char *)fmtv;
+  va_start(ap, nargs);
+  sa_cx_guard_snprintf_buf("sprintf", buf, 0, 0, fmt, ap);
+  va_end(ap);
 }
 |};
   emit "static SA_UNUSED int sa_argc_g; static SA_UNUSED char **sa_argv_g;";
@@ -49359,8 +49909,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                    | "clearerr" | "feof" | "ferror" | "fgetc"
                    | "getc" | "fileno" | "ftell" | "rewind"
                    | "fseek" | "fgetpos" | "fsetpos"
-                   | "fprintf" | "fscanf" | "setvbuf"
-                   | "setbuf" ->
+                   | "setvbuf" | "setbuf" ->
                        Printf.sprintf
                          "sa_cx_guard_stream(\"%s\", (void \
                           *)(uintptr_t)(%s)); "
@@ -49393,6 +49942,108 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                          "sa_cx_guard_stream(\"%s\", (void \
                           *)(uintptr_t)(%s)); "
                          cs.fname (r18_a 1)
+                   | "printf" ->
+                       Printf.sprintf
+                         "sa_cx_guard_printf_fmt(\"printf\", \
+                          (void *)(uintptr_t)(%s), %d); "
+                         (r18_a 0)
+                         (max 0 (List.length arg_strs - 1))
+                   | "fprintf" ->
+                       Printf.sprintf
+                         "sa_cx_guard_stream(\"fprintf\", \
+                          (void *)(uintptr_t)(%s)); \
+                          sa_cx_guard_printf_fmt(\"fprintf\", \
+                          (void *)(uintptr_t)(%s), %d); "
+                         (r18_a 0) (r18_a 1)
+                         (max 0 (List.length arg_strs - 2))
+                   | "snprintf" ->
+                       let extras =
+                         if extra = [] then ""
+                         else
+                           ", " ^ String.concat ", " extra
+                       in
+                       Printf.sprintf
+                         "sa_cx_guard_snprintf((void \
+                          *)(uintptr_t)(%s), \
+                          (uint64_t)(%s), (void \
+                          *)(uintptr_t)(%s), %d%s); "
+                         (r18_a 0) (r18_a 1) (r18_a 2)
+                         (max 0 (List.length arg_strs - 3))
+                         extras
+                   | "sprintf" ->
+                       let extras =
+                         if extra = [] then ""
+                         else
+                           ", " ^ String.concat ", " extra
+                       in
+                       Printf.sprintf
+                         "sa_cx_guard_sprintf((void \
+                          *)(uintptr_t)(%s), (void \
+                          *)(uintptr_t)(%s), %d%s); "
+                         (r18_a 0) (r18_a 1)
+                         (max 0 (List.length arg_strs - 2))
+                         extras
+                   | "sscanf" ->
+                       let dests =
+                         List.filteri
+                           (fun i _ -> i >= 2) arg_strs
+                       in
+                       let dests =
+                         if dests = [] then ""
+                         else
+                           ", "
+                           ^ String.concat ", "
+                               (List.map
+                                  (fun e ->
+                                     Printf.sprintf
+                                       "(uint64_t)(%s)" e)
+                                  dests)
+                       in
+                       Printf.sprintf
+                         "sa_cx_guard_sscanf((void \
+                          *)(uintptr_t)(%s), (void \
+                          *)(uintptr_t)(%s), %d%s); "
+                         (r18_a 0) (r18_a 1)
+                         (max 0 (List.length arg_strs - 2))
+                         dests
+                   | "scanf" | "fscanf" ->
+                       let skip =
+                         if cs.fname = "scanf" then 1 else 2
+                       in
+                       let dests =
+                         List.filteri
+                           (fun i _ -> i >= skip) arg_strs
+                       in
+                       let arr =
+                         if dests = [] then "(uint64_t *)0"
+                         else
+                           "(uint64_t[]){"
+                           ^ String.concat ", "
+                               (List.map
+                                  (fun e ->
+                                     Printf.sprintf
+                                       "(uint64_t)(%s)" e)
+                                  dests)
+                           ^ "}"
+                       in
+                       if cs.fname = "scanf" then
+                         Printf.sprintf
+                           "sa_cx_guard_scan_stream(\
+                            \"scanf\", (void \
+                            *)(uintptr_t)(%s), %d, %s); "
+                           (r18_a 0)
+                           (max 0 (List.length arg_strs - 1))
+                           arr
+                       else
+                         Printf.sprintf
+                           "sa_cx_guard_stream(\"fscanf\", \
+                            (void *)(uintptr_t)(%s)); \
+                            sa_cx_guard_scan_stream(\
+                            \"fscanf\", (void \
+                            *)(uintptr_t)(%s), %d, %s); "
+                           (r18_a 0) (r18_a 1)
+                           (max 0 (List.length arg_strs - 2))
+                           arr
                    | _ -> ""
                  in
                  let r18_post =

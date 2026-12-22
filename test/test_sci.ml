@@ -136006,7 +136006,65 @@ L_E:
     !f
     return 0
 |} in
-  run_case "r18 l2 freopen fail c" r18_l2_freopen_src 1 ""
+  run_case "r18 l2 freopen fail c" r18_l2_freopen_src 1 "";
+  (* residual18 L3 format conversions *)
+  let r18_l3_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern snprintf(buf: ptr, n: u64, &fmt: ptr, ...) -> i32
+@extern sscanf(&str: ptr, &fmt: ptr, ...) -> i32
+@const F = utf8:"v=%d s=%s f=%.2f\n"
+@const STR = utf8:"hi"
+@const IN = utf8:"42 abc"
+@const FS = utf8:"%d %3s"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    r = call @snprintf(buf, 64, &F, 5050, &STR, 1.5)
+    slot = alloc 16
+    sbuf = alloc 16
+    n = call @sscanf(&IN, &FS, slot, sbuf)
+    q = call @printf(&F, r, &STR, 1.5)
+    !q
+    !n
+    !sbuf
+    !slot
+    !r
+    !buf
+    return 0
+|} in
+  run_case "r18 l3 ok c" r18_l3_src 0 "v=18 s=hi f=1.50\n";
+  let r18_l3_bad_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"%n\n"
+@main() -> i32:
+L_E:
+    r = call @printf(&F, 0)
+    !r
+    return 0
+|} in
+  run_case "r18 l3 printf n c" r18_l3_bad_src 1 "";
+  let r18_l3_sscanf_src = {|@extern sscanf(&str: ptr, &fmt: ptr, ...) -> i32
+@const IN = utf8:"abcdef"
+@const F = utf8:"%s"
+@main() -> i32:
+L_E:
+    buf = alloc 4
+    r = call @sscanf(&IN, &F, buf)
+    !r
+    !buf
+    return 0
+|} in
+  run_case "r18 l3 sscanf dest c" r18_l3_sscanf_src 1 "";
+  let r18_l3_snprintf_src = {|@extern snprintf(buf: ptr, n: u64, &fmt: ptr, ...) -> i32
+@const F = utf8:"v=%d s=%s f=%.2f"
+@const STR = utf8:"hi"
+@main() -> i32:
+L_E:
+    buf = alloc 4
+    r = call @snprintf(buf, 64, &F, 5050, &STR, 1.5)
+    !r
+    !buf
+    return 0
+|} in
+  run_case "r18 l3 snprintf small c" r18_l3_snprintf_src 1 ""
 
 
 let () =
