@@ -133236,7 +133236,236 @@ L_E:
     (Printf.sprintf "code=%d" freopen_asm_code);
   report "asm getline exit99"
     (getline_asm_code = 99 && asm_stub_contains getline_asm "getline")
-    (Printf.sprintf "code=%d" getline_asm_code)
+    (Printf.sprintf "code=%d" getline_asm_code);
+  (* residual13 backing mprotect / exported init / MSVC
+     constructor (2026-12-22): residual table #13, the
+     three unimplemented fixes stay unimplemented --
+     not recommended / awaiting an embedding-surface
+     ruling, header note already spells the forks
+     (residual-close eval 2+3, header-note segment).
+     Measured shape, matching the registration verbatim:
+     a large repeat @const lives in writable BSS filled
+     once by static sa_const_fill (GNU/Clang constructor
+     under its guard, plus main wrapper and lazy
+     sa_reg_init), with no mprotect/VirtualProtect on
+     the backing, no non-static exported init entry
+     (nm shows local b/t symbols only), and no MSVC
+     .CRT$XCU constructor (_MSC_VER appears only in
+     the SA_ALLOCA _alloca guard; no MSVC on this
+     machine, guard-only).  Raw libc write fork: extern
+     memset onto the const lands on the large form in
+     emit_c and both forms in the interpreter (checked
+     load then reads 88), and dies by signal on the
+     small .rodata form in emit_c and both forms in
+     asm -- raw write is undefined, outside the
+     referee surface, header-noted.  Checked loads of
+     the large form agree on all three ends.  No-main
+     TU bare read: GNU constructor fills before main
+     (bare=66 call=66 bare2=66); with the constructor
+     line stripped (non-GNU simulation) bare=0, the
+     first SA call heals through registry init
+     (call=66 bare2=66) -- the registered silent-zero
+     face, header-noted, checked path self-healing. *)
+  let backing_big_src = prelude ^ {|@extern memset(s: ptr, c: i32, n: u64) -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"b0=%d\n"
+@const BIG = repeat:8192 of 'B'
+@main() -> i32:
+L_E:
+    p = &BIG
+    r = call @memset(p, 88, 1)
+    !r
+    b0 = load p+0 as u8
+    q = call @printf(&F, b0)
+    !q
+    !b0
+    !p
+    return 0
+|} in
+  let backing_small_src = prelude ^ {|@extern memset(s: ptr, c: i32, n: u64) -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"b0=%d\n"
+@const BIG = repeat:16 of 'B'
+@main() -> i32:
+L_E:
+    p = &BIG
+    r = call @memset(p, 88, 1)
+    !r
+    b0 = load p+0 as u8
+    q = call @printf(&F, b0)
+    !q
+    !b0
+    !p
+    return 0
+|} in
+  run_case "backing_raw_write_big" backing_big_src 0 "b0=88\n";
+  run_case "backing_raw_write_small" backing_small_src (-1) "";
+  expect_run "interp backing raw write"
+    (prelude ^ {|@extern memset(s: ptr, c: i32, n: u64) -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"big=%d small=%d\n"
+@const BIG = repeat:8192 of 'B'
+@const SMALL = repeat:16 of 'B'
+@main() -> i32:
+L_E:
+    p = &BIG
+    r = call @memset(p, 88, 1)
+    !r
+    b0 = load p+0 as u8
+    q2 = &SMALL
+    r2 = call @memset(q2, 88, 1)
+    !r2
+    s0 = load q2+0 as u8
+    q = call @printf(&F, b0, s0)
+    !q
+    !b0
+    !s0
+    !p
+    !q2
+    return 0
+|})
+    0 "big=88 small=88\n";
+  let backing_nomain_src = {|@const BIG = repeat:8192 of 'B'
+@get_byte() -> i64:
+L_E:
+    p = &BIG
+    b0 = load p+0 as u8
+    !p
+    return b0
+|} in
+  check "emit_c backing init shape"
+    (let c = emit_src backing_nomain_src in
+     let small_c = emit_src backing_small_src in
+     contains c "static unsigned char sa_const_BIG[8193];"
+     && contains c "static int sa_const_filled;"
+     && contains c "static SA_UNUSED void sa_const_fill(void) {"
+     && contains c "memset(sa_const_BIG, 66, 8192ULL);"
+     && contains c
+          "#if defined(__GNUC__) || defined(__clang__)\n\
+           __attribute__((constructor)) static SA_UNUSED void \
+           sa_const_ctor(void) { sa_const_fill(); }"
+     && contains c "static void sa_reg_init(void) {"
+     && contains c "#define SA_ALLOCA _alloca"
+     && contains c "backing is writable"
+     && contains c "before any raw read"
+     && contains small_c "static const unsigned char sa_const_BIG[] = { 66,"
+     && not (contains c "mprotect")
+     && not (contains c "VirtualProtect")
+     && not (contains c "CRT$XCU")
+     && not (contains c "\nvoid sa_const_fill")
+     && not (contains c "\nvoid sa_reg_init")
+     && not (contains c "\nvoid sa_const_ctor"));
+  let nomain_backing_run strip =
+    try
+      let c = emit_src backing_nomain_src in
+      let tag = if strip then "nomain_nognu" else "nomain_gnu" in
+      let cpath = Filename.concat dir (tag ^ ".c") in
+      let oc = open_out cpath in
+      (if strip then
+         List.iter
+           (fun line ->
+              if
+                not
+                  (contains line
+                     "sa_const_ctor(void) { sa_const_fill(); }")
+              then output_string oc (line ^ "\n"))
+           (String.split_on_char '\n' c)
+       else output_string oc c);
+      close_out oc;
+      let hpath = Filename.concat dir (tag ^ "_harness.c") in
+      let oc = open_out hpath in
+      output_string oc
+        ("#include <stdio.h>\n#include \"" ^ tag ^ ".c\"\n\
+          int main(void) {\n\
+          \  printf(\"bare=%d \", sa_const_BIG[0]);\n\
+          \  printf(\"call=%llu \", (unsigned long long)sa_get_byte());\n\
+          \  printf(\"bare2=%d\\n\", sa_const_BIG[0]);\n\
+          \  return 0;\n}\n");
+      close_out oc;
+      let bpath = Filename.concat dir (tag ^ ".bin") in
+      let build =
+        Sys.command
+          (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>%s.err"
+             (Filename.quote bpath) (Filename.quote hpath)
+             (Filename.quote hpath))
+      in
+      if build <> 0 then (-2, "")
+      else begin
+        let ic = Unix.open_process_in (Filename.quote bpath ^ " 2>/dev/null") in
+        let buf = Buffer.create 64 in
+        (try
+           while true do
+             Buffer.add_channel buf ic 128
+           done
+         with End_of_file -> ());
+        let status = Unix.close_process_in ic in
+        ((match status with Unix.WEXITED code -> code | _ -> -1),
+         Buffer.contents buf)
+      end
+    with _ -> (-2, "")
+  in
+  let (nomain_gnu_code, nomain_gnu_out) = nomain_backing_run false in
+  report "emit_c nomain backing gnu"
+    (nomain_gnu_code = 0 && nomain_gnu_out = "bare=66 call=66 bare2=66\n")
+    (Printf.sprintf "code=%d out=[%s]" nomain_gnu_code nomain_gnu_out);
+  let (nomain_nognu_code, nomain_nognu_out) = nomain_backing_run true in
+  report "emit_c nomain backing nognu"
+    (nomain_nognu_code = 0
+     && nomain_nognu_out = "bare=0 call=66 bare2=66\n")
+    (Printf.sprintf "code=%d out=[%s]" nomain_nognu_code nomain_nognu_out);
+  let (backing_asm_big_code, _) =
+    run_asm_loud "backing_raw_write_big" backing_big_src
+  in
+  let (backing_asm_small_code, _) =
+    run_asm_loud "backing_raw_write_small" backing_small_src
+  in
+  report "asm backing raw write crash"
+    (backing_asm_big_code = -1 && backing_asm_small_code = -1)
+    (Printf.sprintf "big=%d small=%d" backing_asm_big_code
+       backing_asm_small_code);
+  let (backing_asm_checked_code, _) =
+    run_asm_loud "backing_checked"
+      (prelude ^ {|@const BIG = repeat:8192 of 'B'
+@main() -> i32:
+L_E:
+    p = &BIG
+    b0 = load p+0 as u8
+    bm = load p+4096 as u8
+    bl = load p+8191 as u8
+    bn = load p+8192 as u8
+    k1 = eq b0, 66
+    k2 = eq bm, 66
+    k3 = eq bl, 66
+    k4 = eq bn, 0
+    s1 = add k1, k2
+    s2 = add s1, k3
+    s = add s2, k4
+    ok = eq s, 4
+    !b0
+    !bm
+    !bl
+    !bn
+    !k1
+    !k2
+    !k3
+    !k4
+    !s1
+    !s2
+    !s
+    !p
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|})
+  in
+  report "asm backing checked"
+    (backing_asm_checked_code = 0)
+    (Printf.sprintf "code=%d" backing_asm_checked_code)
 
 
 let () =
