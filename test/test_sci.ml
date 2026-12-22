@@ -136219,6 +136219,93 @@ L_E:
   in
   check "r22 lazy sa_global store_out emit"
     (r22_contains r22_global_c "sa_cx_guard_store_out");
+  (* residual22 format/stream fast paths (muse 82713):
+     semantics unchanged -- a closed stream stays loud
+     through the tombstone slow path, a live stream
+     passes the no-tombstone fast path; snprintf bound
+     shapes keep their outcomes when the vsnprintf
+     measure is skipped (exact cap, cap past remainder
+     with fitting length, cap past remainder with
+     over-length loud, null buffer loud, cap 0 null
+     buffer returns the would-be length). *)
+  let r22_feof_live_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern feof(stream: ptr) -> i32
+@extern fclose(stream: ptr) -> i32
+@const P = utf8:"/dev/null"
+@const M = utf8:"r"
+@const F = utf8:"e=%d\n"
+@main() -> i32:
+L_E:
+    f = call @fopen(&P, &M)
+    e = call @feof(f)
+    q = call @printf(&F, e)
+    !q
+    !e
+    rc = call @fclose(f)
+    !rc
+    !f
+    return 0
+|} in
+  run_case "r22 feof live fast c" r22_feof_live_src 0 "e=0\n";
+  let r22_feof_closed_src = {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern feof(stream: ptr) -> i32
+@extern fclose(stream: ptr) -> i32
+@const P = utf8:"/dev/null"
+@const M = utf8:"r"
+@main() -> i32:
+L_E:
+    f = call @fopen(&P, &M)
+    rc = call @fclose(f)
+    !rc
+    e = call @feof(f)
+    !e
+    !f
+    return 0
+|} in
+  run_case "r22 feof closed loud c" r22_feof_closed_src 1 "";
+  let r22_snprintf_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern snprintf(buf: ptr, n: u64, &fmt: ptr, ...) -> i32
+@const FMT = utf8:"v=%ld"
+@const F = utf8:"a=%d b=%d c=%d d=%d\n"
+@main() -> i32:
+L_E:
+    buf = alloc 8
+    a = call @snprintf(buf, 8, &FMT, 42)
+    b = call @snprintf(buf, 64, &FMT, 42)
+    c = call @snprintf(0, 0, &FMT, 42)
+    d = call @snprintf(buf, 4, &FMT, 123456)
+    q = call @printf(&F, a, b, c, d)
+    !q
+    !d
+    !c
+    !b
+    !a
+    !buf
+    return 0
+|} in
+  run_case "r22 snprintf bound shapes c" r22_snprintf_src 0
+    "a=4 b=4 c=4 d=8\n";
+  let r22_snprintf_over_src = {|@extern snprintf(buf: ptr, n: u64, &fmt: ptr, ...) -> i32
+@const FMT = utf8:"v=%ld"
+@main() -> i32:
+L_E:
+    buf = alloc 8
+    r = call @snprintf(buf, 64, &FMT, 1234567890123)
+    !r
+    !buf
+    return 0
+|} in
+  run_case "r22 snprintf over loud c" r22_snprintf_over_src 1 "";
+  let r22_snprintf_null_src = {|@extern snprintf(buf: ptr, n: u64, &fmt: ptr, ...) -> i32
+@const FMT = utf8:"v=%ld"
+@main() -> i32:
+L_E:
+    r = call @snprintf(0, 8, &FMT, 42)
+    !r
+    return 0
+|} in
+  run_case "r22 snprintf null loud c" r22_snprintf_null_src 1 "";
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)

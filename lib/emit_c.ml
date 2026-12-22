@@ -3318,7 +3318,8 @@ static uint64_t sa_cx_guard_closed_cap SA_UNUSED;|});
     *tab = nt;
     *cap = ncap;
   }
-  (*tab)[(*n)++] = (void *)p;
+  (*tab)[*n] = (void *)p;
+  __atomic_store_n(n, *n + 1, __ATOMIC_RELEASE);
 }|});
     ("set_del", [], false,
      {|static SA_UNUSED void sa_cx_guard_set_del(void **tab,
@@ -3327,14 +3328,26 @@ static uint64_t sa_cx_guard_closed_cap SA_UNUSED;|});
   uint64_t i;
   for (i = 0; i < *n; i++)
     if (tab[i] == p) {
-      tab[i] = tab[--(*n)];
+      tab[i] = tab[*n - 1];
+      __atomic_store_n(n, *n - 1, __ATOMIC_RELEASE);
       return;
     }
 }|});
     ("stream", ["base"; "set_has"; "streams_state"], false,
-     {|static SA_UNUSED void sa_cx_guard_stream(const char *name,
-                                         const void *p) {
+     {|static SA_UNUSED SA_INLINE void sa_cx_guard_stream(
+    const char *name, const void *p) {
   int bad;
+  /* residual22 fast path: no closed-stream tombstone
+     exists (acquire load pairs with the release store in
+     set_add/set_del), so a non-null non-wild stream
+     cannot be tombstoned; skip the global lock.  A
+     concurrent fclose of this same stream racing the
+     call is already libc use-after-close UB; a fclose
+     of another stream cannot make this one bad. */
+  if (p && !sa_cx_guard_wild(p) &&
+      __atomic_load_n(&sa_cx_guard_closed_n,
+                      __ATOMIC_ACQUIRE) == 0)
+    return;
   sa_cx_glock();
   bad = !p || sa_cx_guard_wild(p) ||
         sa_cx_guard_set_has(sa_cx_guard_closed,
@@ -3423,7 +3436,10 @@ static SA_UNUSED void sa_cx_guard_fmt_loud(const char *name,
     i++;
     if (i >= n)
       sa_cx_guard_fmt_loud(name, "trailing % in format");
-    while (i < n && strchr("-+ #0'", fmt[i])) i++;
+    while (i < n && (fmt[i] == '-' || fmt[i] == '+' ||
+                     fmt[i] == ' ' || fmt[i] == '#' ||
+                     fmt[i] == '0' || fmt[i] == '\''))
+      i++;
     if (i < n && fmt[i] == 'I')
       sa_cx_guard_fmt_loud(name, "unsupported flag 'I'");
     if (i < n && fmt[i] == '*') {
@@ -3486,7 +3502,9 @@ static SA_UNUSED void sa_cx_guard_fmt_loud(const char *name,
     need++;
     if (conv == 'n')
       sa_cx_guard_fmt_loud(name, "%n unsupported");
-    if (strchr("diuxXo", conv)) continue;
+    if (conv == 'd' || conv == 'i' || conv == 'u' ||
+        conv == 'x' || conv == 'X' || conv == 'o')
+      continue;
     if (conv == 'c') {
       if (length != 0)
         sa_cx_guard_fmt_loud(name, "wide %lc unsupported");
@@ -3498,7 +3516,9 @@ static SA_UNUSED void sa_cx_guard_fmt_loud(const char *name,
       continue;
     }
     if (conv == 'p') continue;
-    if (strchr("fFeEgGaA", conv)) {
+    if (conv == 'f' || conv == 'F' || conv == 'e' ||
+        conv == 'E' || conv == 'g' || conv == 'G' ||
+        conv == 'a' || conv == 'A') {
       if (length != 0 && length != 3)
         sa_cx_guard_fmt_loud(name, "bad length for float");
       continue;
@@ -3890,6 +3910,37 @@ static SA_UNUSED char sa_cx_guard_scan_spec(
   va_list aq;
   int len;
   int64_t write_len;
+  /* residual22 fast path: skip the vsnprintf measure
+     when the bound outcome is already decided.  For
+     snprintf with cap > 0 the write is at most cap
+     bytes including the NUL, so a registered remainder
+     >= cap (or an unknown foreign buffer, remainder
+     < 0) passes for every formatted length, exactly as
+     the measure path below concludes; sprintf likewise
+     passes on an unknown buffer.  Null/wild/derived
+     buffers keep the original measure-first order, so
+     the len < 0 silent return shape is unchanged. */
+  if (buf && !sa_cx_guard_wild(buf) &&
+      !sa_derived_find((void *)buf)) {
+    int64_t rem;
+    /* thread-local memo hit (generation-stamped, the
+       same lock-free predicate the mem fast paths use)
+       proves the remainder without the registry lock */
+    if (sa_reg_memo_base &&
+        sa_reg_memo_gen ==
+            __atomic_load_n(&sa_reg_gen, __ATOMIC_RELAXED) &&
+        (uintptr_t)buf >= (uintptr_t)sa_reg_memo_base &&
+        (uintptr_t)buf - (uintptr_t)sa_reg_memo_base <
+            sa_reg_memo_size) {
+      rem = (int64_t)(sa_reg_memo_size -
+                      ((uintptr_t)buf -
+                       (uintptr_t)sa_reg_memo_base));
+      if (!is_snprintf || (cap > 0 && rem >= cap)) return;
+    }
+    rem = sa_reg_lookup((void *)buf);
+    if (rem < 0 || (is_snprintf && cap > 0 && rem >= cap))
+      return;
+  }
   va_copy(aq, ap);
   len = vsnprintf((char *)0, 0, fmt, aq);
   va_end(aq);
