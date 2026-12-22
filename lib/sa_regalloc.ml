@@ -68,14 +68,26 @@ let reg_tbl : (string, int * int) Hashtbl.t =
   t
 
 let reg_of s = Hashtbl.find_opt reg_tbl s
-let is_full64 s = match reg_of s with Some (f, 0) -> f < 14 | _ -> false
+let full64_memo : (string, bool) Hashtbl.t = Hashtbl.create 64
+let is_full64 s =
+  match Hashtbl.find_opt full64_memo s with
+  | Some b -> b
+  | None ->
+      let b = match reg_of s with Some (f, 0) -> f < 14 | _ -> false in
+      Hashtbl.replace full64_memo s b; b
 let bit f = 1 lsl f
 
 let is_ident_start c = c >= 'a' && c <= 'z'
 let is_ident c = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
 
+(* per-function operand memos, reset at [optimize] entry; operands
+   repeat heavily across the passes *)
+let regs_memo : (string, int) Hashtbl.t = Hashtbl.create 256
+let slot_memo : (string, int option) Hashtbl.t = Hashtbl.create 256
+let slot_exact_memo : (string, int option) Hashtbl.t = Hashtbl.create 256
+
 (* registers named anywhere in an operand *)
-let regs_of (o : string) =
+let regs_of_uncached (o : string) =
   let m = ref 0 and i = ref 0 and n = String.length o in
   while !i < n do
     if is_ident_start o.[!i] && (!i = 0 || not (is_ident o.[!i - 1])) then begin
@@ -89,8 +101,18 @@ let regs_of (o : string) =
   done;
   !m
 
+let regs_of o =
+  match Hashtbl.find_opt regs_memo o with
+  | Some m -> m
+  | None -> let m = regs_of_uncached o in Hashtbl.replace regs_memo o m; m
+
 (* rename registers of the families in [sub] (family -> family) *)
-let rename_regs (o : string) (sub : int array) =
+let rename_regs (o : string) (sub : int array) (sub_mask : int) =
+  match reg_of o with
+  | Some (f, k) ->
+      if k < 4 && sub.(f) >= 0 then Some fam_names.(sub.(f)).(k) else None
+  | None ->
+  if regs_of o land sub_mask = 0 then None else
   let b = Buffer.create (String.length o) in
   let i = ref 0 and n = String.length o and changed = ref false in
   while !i < n do
@@ -109,61 +131,89 @@ let rename_regs (o : string) (sub : int array) =
 
 (* ---------- lines ---------- *)
 
-type ins = { op : string; ops : string array; raw : string option }
+type kind = K_ok | K_call | K_end | K_jmp of string | K_jcc of string | K_unk | K_lab | K_raw
+
+(* rw cache: the label set of one function never changes during
+   [optimize] (labels are never added or dropped), and every [ins]
+   is created fresh by parsing or rewriting within one call, so the
+   cached (reads, writes, kind) stays valid for the ins lifetime *)
+type ins = { op : string; ops : string array; raw : string option;
+             mutable rw_cache : (int * int * kind) option }
 type line = Lab of string * string | Ins of ins | Raw of string
 
 let trim = String.trim
 
 let split_ops s =
-  let acc = ref [] and cur = Buffer.create 16 and depth = ref 0 in
-  String.iter
-    (fun c ->
-       if c = '[' then incr depth;
-       if c = ']' then decr depth;
-       if c = ',' && !depth = 0 then begin
-         acc := trim (Buffer.contents cur) :: !acc; Buffer.clear cur
-       end else Buffer.add_char cur c)
-    s;
-  let last = trim (Buffer.contents cur) in
-  if last <> "" then acc := last :: !acc;
+  (* split on top-level commas, trimming each operand by index *)
+  let n = String.length s in
+  let acc = ref [] and depth = ref 0 and start = ref 0 in
+  let push stop =
+    let i = ref !start and j = ref stop in
+    while !i < !j && (s.[!i] = ' ' || s.[!i] = '	') do incr i done;
+    while !j > !i && (s.[!j - 1] = ' ' || s.[!j - 1] = '	') do decr j done;
+    if !j > !i then acc := String.sub s !i (!j - !i) :: !acc
+  in
+  for i = 0 to n - 1 do
+    match s.[i] with
+    | '[' -> incr depth
+    | ']' -> decr depth
+    | ',' when !depth = 0 -> push i; start := i + 1
+    | _ -> ()
+  done;
+  push n;
   Array.of_list (List.rev !acc)
 
 let parse_line (l : string) : line =
-  let s = trim l in
-  let n = String.length s in
-  if n = 0 || s.[0] = '#' then Raw l
-  else if s.[n - 1] = ':' && not (String.contains s ' ') then Lab (String.sub s 0 (n - 1), l)
-  else if s.[0] = '.' then Raw l
-  else if String.contains s '"' then Raw l
+  let n0 = String.length l in
+  let i0 = ref 0 and i1 = ref n0 in
+  while !i0 < !i1 && (l.[!i0] = ' ' || l.[!i0] = '	' || l.[!i0] = '
+') do incr i0 done;
+  while !i1 > !i0 && (l.[!i1 - 1] = ' ' || l.[!i1 - 1] = '	' || l.[!i1 - 1] = '
+') do decr i1 done;
+  let n = !i1 - !i0 in
+  if n = 0 || l.[!i0] = '#' then Raw l
+  else if l.[!i1 - 1] = ':'
+          && (match String.index_from_opt l !i0 ' ' with
+              | Some i -> i >= !i1 | None -> true) then
+    Lab (String.sub l !i0 (n - 1), l)
+  else if l.[!i0] = '.' then Raw l
+  else if (match String.index_from_opt l !i0 '"' with
+           | Some i -> i < !i1 | None -> false) then Raw l
   else begin
-    let s = match String.index_opt s '#' with Some i -> trim (String.sub s 0 i) | None -> s in
-    match String.index_opt s ' ' with
-    | None -> Ins { op = s; ops = [||]; raw = Some l }
-    | Some i ->
-        let op = String.sub s 0 i in
-        let rest = String.sub s (i + 1) (String.length s - i - 1) in
-        Ins { op; ops = split_ops rest; raw = Some l }
+    let stop = match String.index_from_opt l !i0 '#' with
+      | Some i when i < !i1 -> i | _ -> !i1 in
+    let stop = ref stop in
+    while !stop > !i0 && l.[!stop - 1] = ' ' do decr stop done;
+    match String.index_from_opt l !i0 ' ' with
+    | Some i when i < !stop ->
+        let op = String.sub l !i0 (i - !i0) in
+        let rest = String.sub l (i + 1) (!stop - i - 1) in
+        Ins { op; ops = split_ops rest; raw = Some l; rw_cache = None }
+    | _ ->
+        Ins { op = String.sub l !i0 (!stop - !i0); ops = [||]; raw = Some l;
+              rw_cache = None }
   end
 
 let render = function
   | Lab (_, l) -> l
   | Raw l -> l
   | Ins { raw = Some l; _ } -> l
-  | Ins { op; ops; raw = None } ->
+  | Ins { op; ops; raw = None; _ } ->
       if Array.length ops = 0 then "    " ^ op
       else "    " ^ op ^ " " ^ String.concat ", " (Array.to_list ops)
 
-let mk op ops = Ins { op; ops; raw = None }
+let mk op ops = Ins { op; ops; raw = None; rw_cache = None }
 
 (* ---------- slots ---------- *)
 
 let find_sub (s : string) (p : string) =
   let n = String.length s and m = String.length p in
-  let rec go i = if i + m > n then None else if String.sub s i m = p then Some i else go (i + 1) in
+  let rec eq i k = k >= m || (s.[i + k] = p.[k] && eq i (k + 1)) in
+  let rec go i = if i + m > n then None else if eq i 0 then Some i else go (i + 1) in
   go 0
 
 (* [rbp-N] inside an operand -> N *)
-let slot_in (o : string) =
+let slot_in_uncached (o : string) =
   match find_sub o "[rbp-" with
   | None -> None
   | Some i ->
@@ -173,8 +223,13 @@ let slot_in (o : string) =
         Some (int_of_string (String.sub o (i + 5) (!j - i - 5)))
       else None
 
+let slot_in o =
+  match Hashtbl.find_opt slot_memo o with
+  | Some v -> v
+  | None -> let v = slot_in_uncached o in Hashtbl.replace slot_memo o v; v
+
 (* operand is exactly a qword slot reference *)
-let slot_exact (o : string) =
+let slot_exact_uncached (o : string) =
   let pre = "qword ptr " in
   let o' =
     if String.length o > String.length pre
@@ -186,11 +241,17 @@ let slot_exact (o : string) =
      && o'.[String.length o' - 1] = ']'
   then slot_in o' else None
 
-let starts p s = String.length s >= String.length p && String.sub s 0 (String.length p) = p
+let slot_exact o =
+  match Hashtbl.find_opt slot_exact_memo o with
+  | Some v -> v
+  | None -> let v = slot_exact_uncached o in Hashtbl.replace slot_exact_memo o v; v
+
+let starts p s =
+  let m = String.length p in
+  String.length s >= m &&
+  (let rec go k = k >= m || (s.[k] = p.[k] && go (k + 1)) in go 0)
 
 (* ---------- register effects ---------- *)
-
-type kind = K_ok | K_call | K_end | K_jmp of string | K_jcc of string | K_unk | K_lab | K_raw
 
 let arg_regs = bit 0 lor bit 2 lor bit 3 lor bit 4 lor bit 5 lor bit 6 lor bit 7 lor bit f_rsp
 let caller_saved = bit 0 lor bit 2 lor bit 3 lor bit 4 lor bit 5 lor bit 6 lor bit 7 lor bit 8 lor bit 9
@@ -201,7 +262,7 @@ let shifts = [ "shl"; "shr"; "sar"; "rol"; "ror" ]
 let un1 = [ "neg"; "not"; "inc"; "dec" ]
 
 (* (reads, writes, kind) *)
-let reg_rw labels (l : line) =
+let reg_rw_uncached labels (l : line) =
   match l with
   | Lab _ -> (0, 0, K_lab)
   | Raw _ -> (0, 0, K_raw)
@@ -257,6 +318,17 @@ let reg_rw labels (l : line) =
         else (all_regs, 0, K_unk)
       end
 
+let reg_rw labels (l : line) =
+  match l with
+  | Ins ins ->
+      (match ins.rw_cache with
+       | Some v -> v
+       | None ->
+           let v = reg_rw_uncached labels l in
+           ins.rw_cache <- Some v; v)
+  | Lab _ -> (0, 0, K_lab)
+  | Raw _ -> (0, 0, K_raw)
+
 let label_index (a : line array) =
   let t = Hashtbl.create 64 in
   Array.iteri (fun i l -> match l with Lab (n, _) -> Hashtbl.replace t n i | _ -> ()) a;
@@ -269,25 +341,77 @@ let succs labels kinds i n =
   | K_jcc l -> [ Hashtbl.find labels l; i + 1 ]
   | _ -> if i + 1 < n then [ i + 1 ] else []
 
-(* backward register liveness; live.(i) = live-in of line i *)
+let succ_iter labels kinds i n f =
+  match kinds.(i) with
+  | K_jmp l -> f (Hashtbl.find labels l)
+  | K_end -> ()
+  | K_jcc l -> f (Hashtbl.find labels l); if i + 1 < n then f (i + 1)
+  | _ -> if i + 1 < n then f (i + 1)
+
+let preds_of labels kinds n =
+  let preds = Array.make n [] in
+  for i = 0 to n - 1 do
+    match kinds.(i) with
+    | K_jmp l -> let s = Hashtbl.find labels l in preds.(s) <- i :: preds.(s)
+    | K_end -> ()
+    | K_jcc l ->
+        let s = Hashtbl.find labels l in preds.(s) <- i :: preds.(s);
+        if i + 1 < n then preds.(i + 1) <- i :: preds.(i + 1)
+    | _ -> if i + 1 < n then preds.(i + 1) <- i :: preds.(i + 1)
+  done;
+  preds
+
+(* slot bitsets as 62-bit words in a flat int array *)
+let words_of nbits = (nbits + 61) / 62
+let bit_set a base i = a.(base + i / 62) <- a.(base + i / 62) lor (1 lsl (i mod 62))
+let bit_clr a base i = a.(base + i / 62) <- a.(base + i / 62) land lnot (1 lsl (i mod 62))
+let bit_mem a base i = a.(base + i / 62) land (1 lsl (i mod 62)) <> 0
+let lowbit_idx : (int, int) Hashtbl.t =
+  let t = Hashtbl.create 64 in
+  for k = 0 to 61 do Hashtbl.replace t (1 lsl k) k done; t
+let iter_set_bits w f =
+  let w = ref w in
+  while !w <> 0 do
+    let lb = !w land (- !w) in
+    f (Hashtbl.find lowbit_idx lb);
+    w := !w lxor lb
+  done
+
+(* backward register liveness; live.(i) = live-in of line i.
+   Worklist seeded in reverse order (RPO of the fallthrough chain):
+   a line is revisited only when a successor's live-in grew. *)
 let reg_live (a : line array) labels =
   let n = Array.length a in
-  let rw = Array.map (reg_rw labels) a in
-  let kinds = Array.map (fun (_, _, k) -> k) rw in
+  let rw = Array.make n (0, 0, K_raw) in
+  let kinds = Array.make n K_raw in
+  Array.iteri
+    (fun i l -> let v = reg_rw labels l in rw.(i) <- v;
+                kinds.(i) <- (let (_, _, k) = v in k))
+    a;
   let live = Array.make n 0 in
   let live_out i =
-    if i + 1 >= n && (match kinds.(i) with K_end | K_jmp _ -> false | _ -> true)
-    then all_regs
-    else List.fold_left (fun acc s -> acc lor live.(s)) 0 (succs labels kinds i n)
+    match kinds.(i) with
+    | K_jmp l -> live.(Hashtbl.find labels l)
+    | K_end -> 0
+    | K_jcc l ->
+        if i + 1 >= n then all_regs
+        else live.(Hashtbl.find labels l) lor live.(i + 1)
+    | _ -> if i + 1 >= n then all_regs else live.(i + 1)
   in
-  let changed = ref true in
-  while !changed do
-    changed := false;
-    for i = n - 1 downto 0 do
-      let (r, w, _) = rw.(i) in
-      let li = (live_out i land lnot w) lor r in
-      if li <> live.(i) then begin live.(i) <- li; changed := true end
-    done
+  let preds = preds_of labels kinds n in
+  let inq = Array.make n true in
+  let stack = ref (List.init n (fun i -> n - 1 - i)) in
+  while !stack <> [] do
+    let i = List.hd !stack in
+    stack := List.tl !stack; inq.(i) <- false;
+    let (r, w, _) = rw.(i) in
+    let li = (live_out i land lnot w) lor r in
+    if li <> live.(i) then begin
+      live.(i) <- li;
+      List.iter
+        (fun pr -> if not inq.(pr) then begin inq.(pr) <- true; stack := pr :: !stack end)
+        preds.(i)
+    end
   done;
   (rw, kinds, live_out)
 
@@ -375,17 +499,21 @@ let make_cand (a : line array) =
 (* slot forwarding (forward, straight-line) *)
 let fwd_pass cand (a : line array) =
   let fmap : (int, int) Hashtbl.t = Hashtbl.create 16 in  (* slot -> family *)
+  let by_reg : int list array = Array.make nfam [] in
   let kill_reg f =
-    let ks = Hashtbl.fold (fun s g acc -> if g = f then s :: acc else acc) fmap [] in
-    List.iter (Hashtbl.remove fmap) ks
+    List.iter
+      (fun s -> if Hashtbl.find_opt fmap s = Some f then Hashtbl.remove fmap s)
+      by_reg.(f);
+    by_reg.(f) <- []
   in
+  let reset_fwd () = Hashtbl.reset fmap; Array.fill by_reg 0 nfam [] in
   let labels = label_index a in
   let out = Array.copy a in
   let drop = Array.make (Array.length a) false in
   Array.iteri
     (fun i l ->
        match l with
-       | Lab _ -> Hashtbl.reset fmap
+       | Lab _ -> reset_fwd ()
        | Raw _ -> ()
        | Ins { op; ops; _ } ->
            let handled =
@@ -411,9 +539,11 @@ let fwd_pass cand (a : line array) =
                  for f = 0 to nfam - 1 do if w land bit f <> 0 then kill_reg f done;
                  if op = "mov" && Array.length ops = 2 && is_full64 ops.(1) then
                    (match slot_exact ops.(0) with
-                    | Some s when cand s -> Hashtbl.replace fmap s (fst (Option.get (reg_of ops.(1))))
+                    | Some s when cand s ->
+                        let f = fst (Option.get (reg_of ops.(1))) in
+                        Hashtbl.replace fmap s f; by_reg.(f) <- s :: by_reg.(f)
                     | _ -> ())
-             | _ -> Hashtbl.reset fmap
+             | _ -> reset_fwd ()
            end)
     a;
   let r = ref [] in
@@ -432,24 +562,10 @@ let dse_pass cand (a : line array) =
     | Some i -> i
     | None -> let i = !nsl in Hashtbl.replace idx s i; incr nsl; i
   in
-  Array.iter
-    (function
-      | Ins { ops; _ } ->
-          Array.iter (fun o -> match slot_in o with Some s when cand s -> ignore (slot_id s) | _ -> ()) ops
-      | _ -> ())
-    a;
-  let ns = !nsl in
-  if ns = 0 then a
-  else begin
-    let nb = (ns + 8) / 8 in
-    let empty () = Bytes.make nb '\000' in
-    let set b i = Bytes.set b (i / 8) (Char.chr (Char.code (Bytes.get b (i / 8)) lor (1 lsl (i mod 8)))) in
-    let clr b i = Bytes.set b (i / 8) (Char.chr (Char.code (Bytes.get b (i / 8)) land lnot (1 lsl (i mod 8)))) in
-    let mem b i = Char.code (Bytes.get b (i / 8)) land (1 lsl (i mod 8)) <> 0 in
-    let all () = let b = Bytes.make nb '\255' in b in
-    let n = Array.length a in
-    let kinds = Array.map (fun l -> let (_, _, k) = reg_rw labels l in k) a in
-    (* per line: (reads list, writes list, reads_all) *)
+  let n = Array.length a in
+  let kinds = Array.map (fun l -> let (_, _, k) = reg_rw labels l in k) a in
+    (* per line: (reads list, writes list, reads_all); slot ids are
+       assigned in encounter order during this single scan *)
     let rw =
       Array.map
         (fun l ->
@@ -473,25 +589,38 @@ let dse_pass cand (a : line array) =
            | _ -> ([], [], false))
         a
     in
-    let live = Array.init n (fun _ -> empty ()) in
-    let live_out i =
-      let o = empty () in
-      List.iter
-        (fun s -> Bytes.iteri (fun k c -> Bytes.set o k (Char.chr (Char.code c lor Char.code (Bytes.get o k)))) live.(s))
-        (succs labels kinds i n);
-      o
-    in
-    let changed = ref true in
-    while !changed do
-      changed := false;
-      for i = n - 1 downto 0 do
-        let (r, w, ra) = rw.(i) in
-        let li = if ra then all () else begin
-            let o = live_out i in
-            List.iter (clr o) w; List.iter (set o) r; o
-          end in
-        if not (Bytes.equal li live.(i)) then begin live.(i) <- li; changed := true end
-      done
+    let ns = !nsl in
+    if ns = 0 then a else
+    let nw = words_of (ns + 1) in
+    let live = Array.make (n * nw) 0 in
+    let scratch = Array.make nw 0 in
+    let preds = preds_of labels kinds n in
+    let inq = Array.make n true in
+    let stack = ref (List.init n (fun i -> n - 1 - i)) in
+    while !stack <> [] do
+      let i = List.hd !stack in
+      stack := List.tl !stack; inq.(i) <- false;
+      let (r, w, ra) = rw.(i) in
+      Array.fill scratch 0 nw 0;
+      if ra then Array.fill scratch 0 nw (-1)
+      else begin
+        succ_iter labels kinds i n
+          (fun s ->
+             let base = s * nw in
+             for k = 0 to nw - 1 do
+               scratch.(k) <- scratch.(k) lor live.(base + k)
+             done);
+        List.iter (bit_clr scratch 0) w; List.iter (bit_set scratch 0) r
+      end;
+      let base = i * nw in
+      let diff = ref false in
+      for k = 0 to nw - 1 do if scratch.(k) <> live.(base + k) then diff := true done;
+      if !diff then begin
+        Array.blit scratch 0 live base nw;
+        List.iter
+          (fun pr -> if not inq.(pr) then begin inq.(pr) <- true; stack := pr :: !stack end)
+          preds.(i)
+      end
     done;
     let res = ref [] in
     Array.iteri
@@ -501,15 +630,19 @@ let dse_pass cand (a : line array) =
            | Ins { op = "mov"; ops = [| d; s |]; _ } when is_full64 s ->
                (match slot_exact d with
                 | Some sl when cand sl ->
-                    let o = live_out i in
-                    not (mem o ns) && not (mem o (slot_id sl))
+                    let id = slot_id sl in
+                    let dead = ref true in
+                    succ_iter labels kinds i n
+                      (fun s ->
+                         if bit_mem live (s * nw) ns || bit_mem live (s * nw) id
+                         then dead := false);
+                    !dead
                 | _ -> false)
            | _ -> false
          in
          if not dead then res := l :: !res)
       a;
     Array.of_list (List.rev !res)
-  end
 
 let reg_pass (a : line array) =
   let labels = label_index a in
@@ -523,8 +656,10 @@ let reg_pass (a : line array) =
        | Raw _ -> ()
        | Ins { op; ops; _ } ->
            let (_, w, kind) = reg_rw labels l in
+           let sub_mask = ref 0 in
+           Array.iteri (fun f t -> if t >= 0 then sub_mask := !sub_mask lor bit f) copies;
            let l' =
-             if kind = K_ok && Array.exists (fun c -> c >= 0) copies then begin
+             if kind = K_ok && !sub_mask <> 0 then begin
                let nops = Array.copy ops and ch = ref false in
                Array.iteri
                  (fun k o ->
@@ -533,12 +668,12 @@ let reg_pass (a : line array) =
                       || (List.mem op shifts && k = 1)
                     in
                     if not skip then
-                      match rename_regs o copies with
+                      match rename_regs o copies !sub_mask with
                       | Some o' -> nops.(k) <- o'; ch := true
                       | None -> ())
                  ops;
                if !ch then begin
-                 let ni = Ins { op; ops = nops; raw = None } in
+                 let ni = Ins { op; ops = nops; raw = None; rw_cache = None } in
                  out.(i) <- ni; ni
                end else l
              end else l
@@ -565,7 +700,8 @@ let reg_pass (a : line array) =
     (fun i l ->
        let dead =
          match l with
-         | Ins { op; ops = [| d; s |]; _ } when List.mem op movs && not (String.contains d '[') ->
+         | Ins { op = (("mov" | "movzx" | "movsx" | "movsxd" | "lea") as op); ops = [| d; s |]; _ }
+           when not (String.contains d '[') ->
              let (_, w, k) = rw.(i) in
              (k = K_ok && w <> 0 && w land (bit f_rbp lor bit f_rsp) = 0
               && live_out i land w = 0)
@@ -584,7 +720,8 @@ let retarget_pass (a : line array) =
   for i = 0 to n - 2 do
     match out.(i), a.(i + 1) with
     | Ins { op; ops = [| ra; src |]; _ }, Ins { op = "mov"; ops = [| rb; ra' |]; _ }
-      when List.mem op movs && not drop.(i) && ra = ra' && is_full64 ra && is_full64 rb && ra <> rb ->
+      when (match op with "mov" | "movzx" | "movsx" | "movsxd" | "lea" -> true | _ -> false)
+           && not drop.(i) && ra = ra' && is_full64 ra && is_full64 rb && ra <> rb ->
         let (fa, _) = Option.get (reg_of ra) in
         if live_out (i + 1) land bit fa = 0 then begin
           out.(i) <- mk op [| rb; src |]; drop.(i + 1) <- true
@@ -637,6 +774,9 @@ let promote_pass cand (a : line array) =
     (* per-slot access check + rewrite plan: slot -> ok *)
     let ok : (int, bool) Hashtbl.t = Hashtbl.create 32 in
     let uses : (int, int) Hashtbl.t = Hashtbl.create 32 in
+    (* per line candidate accesses: (slot, 0=full write 1=read 2=read+write),
+       reused for rd/wr so the operand scan runs once *)
+    let accesses : (int * int) list array = Array.make n [] in
     let bad s = Hashtbl.replace ok s false in
     Array.iteri
       (fun i l ->
@@ -650,7 +790,13 @@ let promote_pass cand (a : line array) =
                       Hashtbl.replace uses s (1 + (try Hashtbl.find uses s with Not_found -> 0));
                       let modelled =
                         kinds.(i) = K_ok
-                        && (List.mem op promote_ops || starts "cmov" op || starts "set" op)
+                        && ((match op with
+                             | "mov" | "movzx" | "movsx" | "movsxd" | "cmp" | "test"
+                             | "add" | "sub" | "and" | "or" | "xor" | "adc" | "sbb"
+                             | "imul" | "neg" | "not" | "inc" | "dec"
+                             | "shl" | "shr" | "sar" | "rol" | "ror" -> true
+                             | _ -> false)
+                            || starts "cmov" op || starts "set" op)
                         && slot_exact (match size_prefix o with
                             | Some 0 | None -> o
                             | _ -> "qword ptr " ^ String.sub o (String.index o '[') (String.length o - String.index o '[')) <> None
@@ -666,6 +812,12 @@ let promote_pass cand (a : line array) =
                             !other
                       in
                       let writes = k = 0 && op <> "cmp" && op <> "test" in
+                      let cls =
+                        if k = 0 && op = "mov" && Array.length ops = 2
+                           && (is_full64 ops.(1) || starts "qword ptr" o) then 0
+                        else if writes then 2 else 1
+                      in
+                      accesses.(i) <- (s, cls) :: accesses.(i);
                       if not modelled || sz = None || (writes && sz = Some 1) then bad s
                   | _ -> ())
                ops
@@ -680,69 +832,98 @@ let promote_pass cand (a : line array) =
       let ns = List.length slots in
       let rd = Array.make n [] and wr = Array.make n [] in
       Array.iteri
-        (fun i l ->
-           match l with
-           | Ins { op; ops; _ } ->
-               Array.iteri
-                 (fun k o ->
-                    match slot_in o with
-                    | Some s when Hashtbl.mem ids s ->
-                        let id = Hashtbl.find ids s in
-                        let full = k = 0 && op = "mov" && Array.length ops = 2
-                                   && (is_full64 ops.(1) || starts "qword ptr" o) in
-                        if full then wr.(i) <- id :: wr.(i)
-                        else begin
-                          rd.(i) <- id :: rd.(i);
-                          if k = 0 && op <> "cmp" && op <> "test" then wr.(i) <- id :: wr.(i)
-                        end
-                    | _ -> ())
-                 ops
-           | _ -> ())
-        a;
-      let live_in = Array.init n (fun _ -> Bytes.make ns '\000') in
-      let live_out i =
-        let o = Bytes.make ns '\000' in
-        List.iter (fun s -> Bytes.iteri (fun k c -> if c <> '\000' then Bytes.set o k '\001') live_in.(s))
-          (succs labels kinds i n);
-        o
-      in
-      let changed = ref true in
-      while !changed do
-        changed := false;
-        for i = n - 1 downto 0 do
-          let o = live_out i in
-          List.iter (fun id -> if not (List.mem id rd.(i)) then Bytes.set o id '\000') wr.(i);
-          List.iter (fun id -> Bytes.set o id '\001') rd.(i);
-          if not (Bytes.equal o live_in.(i)) then begin live_in.(i) <- o; changed := true end
-        done
+        (fun i acc ->
+           List.iter
+             (fun (s, cls) ->
+                match Hashtbl.find_opt ids s with
+                | None -> ()
+                | Some id ->
+                    if cls = 0 then wr.(i) <- id :: wr.(i)
+                    else begin
+                      rd.(i) <- id :: rd.(i);
+                      if cls = 2 then wr.(i) <- id :: wr.(i)
+                    end)
+             acc)
+        accesses;
+      let nw = words_of ns in
+      let live_in = Array.make (n * nw) 0 in
+      let scratch = Array.make nw 0 in
+      let preds = preds_of labels kinds n in
+      let inq = Array.make n true in
+      let stack = ref (List.init n (fun i -> n - 1 - i)) in
+      while !stack <> [] do
+        let i = List.hd !stack in
+        stack := List.tl !stack; inq.(i) <- false;
+        Array.fill scratch 0 nw 0;
+        succ_iter labels kinds i n
+          (fun s ->
+             let base = s * nw in
+             for k = 0 to nw - 1 do
+               scratch.(k) <- scratch.(k) lor live_in.(base + k)
+             done);
+        List.iter (fun id -> if not (List.mem id rd.(i)) then bit_clr scratch 0 id) wr.(i);
+        List.iter (bit_set scratch 0) rd.(i);
+        let base = i * nw in
+        let diff = ref false in
+        for k = 0 to nw - 1 do if scratch.(k) <> live_in.(base + k) then diff := true done;
+        if !diff then begin
+          Array.blit scratch 0 live_in base nw;
+          List.iter
+            (fun pr -> if not inq.(pr) then begin inq.(pr) <- true; stack := pr :: !stack end)
+            preds.(i)
+        end
       done;
-      let outs = Array.init n live_out in
+      let outs = Array.make (n * nw) 0 in
+      for i = 0 to n - 1 do
+        succ_iter labels kinds i n
+          (fun s ->
+             let base = s * nw and obase = i * nw in
+             for k = 0 to nw - 1 do
+               outs.(obase + k) <- outs.(obase + k) lor live_in.(base + k)
+             done)
+      done;
       let excluded = Array.make ns false in
       for i = 0 to n - 1 do
         match kinds.(i) with
         | K_call | K_unk ->
-            Bytes.iteri (fun k c -> if c <> '\000' then excluded.(k) <- true) outs.(i)
+            for k = 0 to nw - 1 do
+              iter_set_bits outs.(i * nw + k)
+                (fun b -> let id = k * 62 + b in if id < ns then excluded.(id) <- true)
+            done
         | _ -> ()
       done;
-      (* occupancy per line for interference *)
       let order =
         List.sort (fun x y -> compare (Hashtbl.find uses y) (Hashtbl.find uses x)) slots
         |> List.filter (fun s -> not excluded.(Hashtbl.find ids s))
       in
+      (* interference: slots occupying a common line conflict;
+         built once from live-in/live-out/write sets per line *)
+      let conflict = Array.make (ns * ns) false in
+      let seen = Array.make ns (-1) in
+      for i = 0 to n - 1 do
+        let occ = ref [] in
+        let add id =
+          if id < ns && not excluded.(id) && seen.(id) <> i then begin
+            seen.(id) <- i; occ := id :: !occ
+          end
+        in
+        for k = 0 to nw - 1 do
+          iter_set_bits (live_in.(i * nw + k) lor outs.(i * nw + k))
+            (fun b -> add (k * 62 + b))
+        done;
+        List.iter add wr.(i);
+        List.iter
+          (fun x -> List.iter (fun y -> if x <> y then conflict.(x * ns + y) <- true) !occ)
+          !occ
+      done;
       let assign : (int, int) Hashtbl.t = Hashtbl.create 16 in  (* slot -> fam *)
       let on_reg : (int, int list) Hashtbl.t = Hashtbl.create 8 in  (* fam -> slot ids *)
-      let occ i id = Bytes.get live_in.(i) id <> '\000' || Bytes.get outs.(i) id <> '\000' || List.mem id wr.(i) in
       List.iter
         (fun s ->
            let id = Hashtbl.find ids s in
            let fits f =
              let others = try Hashtbl.find on_reg f with Not_found -> [] in
-             List.for_all
-               (fun t ->
-                  let c = ref false in
-                  for i = 0 to n - 1 do if not !c && occ i id && occ i t then c := true done;
-                  not !c)
-               others
+             List.for_all (fun t -> not conflict.(id * ns + t)) others
            in
            match List.find_opt fits free with
            | Some f ->
@@ -776,17 +957,20 @@ let promote_pass cand (a : line array) =
                         | _ -> o)
                      ops
                  in
-                 if !ch then Ins { op; ops = nops; raw = None } else l
+                 if !ch then Ins { op; ops = nops; raw = None; rw_cache = None } else l
              | _ -> l)
           a
     end
   end
 
 let optimize (text : string) : string =
+  Hashtbl.reset regs_memo; Hashtbl.reset slot_memo; Hashtbl.reset slot_exact_memo;
+  Hashtbl.reset full64_memo;
   let lines = String.split_on_char '\n' text in
   let trailing_nl = String.length text > 0 && text.[String.length text - 1] = '\n' in
-  let lines = if trailing_nl then List.rev (List.tl (List.rev lines)) else lines in
   let a = Array.of_list (List.map parse_line lines) in
+  let a = if trailing_nl && Array.length a > 0
+          then Array.sub a 0 (Array.length a - 1) else a in
   (* bail out on any frame-pointer use other than [rbp-N] operands and
      the standard prologue/epilogue: such code could reach slots
      through a computed address *)
@@ -796,12 +980,24 @@ let optimize (text : string) : string =
     | Ins { ops; _ } ->
         Array.for_all
           (fun o ->
-             regs_of o land bit f_rbp = 0
-             || (slot_in o <> None
-                 && (let i = Option.get (find_sub o "[rbp-") in
-                     regs_of (String.sub o 0 i) land bit f_rbp = 0
-                     && (let j = String.index_from o i ']' in
-                         regs_of (String.sub o (j + 1) (String.length o - j - 1)) land bit f_rbp = 0))))
+             match find_sub o "bp" with
+             | None -> true
+             | Some _ ->
+                 (* fast path: a single [rbp-N] and no other bp *)
+                 (match find_sub o "[rbp-" with
+                  | Some i ->
+                      let j = ref (i + 5) and n = String.length o in
+                      while !j < n && o.[!j] >= '0' && o.[!j] <= '9' do incr j done;
+                      !j < n && o.[!j] = ']' && !j > i + 5
+                      && find_sub (String.sub o 0 i) "bp" = None
+                      && find_sub (String.sub o (!j + 1) (n - !j - 1)) "bp" = None
+                  | None -> false)
+                 || (regs_of o land bit f_rbp = 0
+                     || (slot_in o <> None
+                         && (let i = Option.get (find_sub o "[rbp-") in
+                             regs_of (String.sub o 0 i) land bit f_rbp = 0
+                             && (let j = String.index_from o i ']' in
+                                 regs_of (String.sub o (j + 1) (String.length o - j - 1)) land bit f_rbp = 0)))))
           ops
     | _ -> true
   in
@@ -821,6 +1017,18 @@ let optimize (text : string) : string =
     a := retarget_pass !a
   done;
   let b = Buffer.create (String.length text) in
-  Array.iter (fun l -> Buffer.add_string b (render l); Buffer.add_char b '\n') !a;
+  Array.iter
+    (fun l ->
+       (match l with
+        | Lab (_, l) | Raw l | Ins { raw = Some l; _ } -> Buffer.add_string b l
+        | Ins { op; ops; raw = None; _ } ->
+            Buffer.add_string b "    "; Buffer.add_string b op;
+            Array.iteri
+              (fun k o ->
+                 Buffer.add_string b (if k = 0 then " " else ", ");
+                 Buffer.add_string b o)
+              ops);
+       Buffer.add_char b '\n')
+    !a;
   if not trailing_nl && Buffer.length b > 0 then Buffer.truncate b (Buffer.length b - 1);
   Buffer.contents b
