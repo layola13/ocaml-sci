@@ -2723,6 +2723,18 @@ let libc_externs =
     "atan"; "atan2"; "hypot"; "sinh"; "cosh"; "tanh"; "exp"; "log";
     "log10"; "log2"; "expm1"; "log1p"; "frexp"; "pow" ]
 
+(* Residual18 (muse 82119): emit_c loud guards for the
+   interpreter-stricter-than-libc misuse surface (route
+   乙).  A declared name here pulls the sa_cx_guard_*
+   helper block and a guard statement at each call site;
+   the guard mirrors the interpreter Runtime_error shape
+   (stderr "error[Runtime]: <msg>", exit 1) instead of
+   letting true libc continue, segfault or silently
+   over-read.  Names join cluster by cluster in muse's
+   order: cap, L4, L1, L6, L2, L3, L5. *)
+let r18_guard_externs =
+  [ "send"; "sendto"; "write" ]
+
 (* Abort C hybrid (muse 63932): ruled strong-symbol /
    not-mirrored family prefixes.  A weak stub under one of
    these prefixes keeps the error sentinel (capability
@@ -4298,9 +4310,12 @@ static SA_UNUSED SA_INLINE void sa_cx_gunlock(void) {
          || List.mem s.fname libc_malloc_externs)
       externs
   in
+  let r18_declared =
+    List.exists (fun s -> List.mem s.fname r18_guard_externs) externs
+  in
   let need_registry =
     has_mem_inst || has_alloc_inst || core_declared
-    || builtin_stage || mem_declared
+    || builtin_stage || mem_declared || r18_declared
   in
   let need_frame = has_stack_alloc || mem_declared in
   let need_stage =
@@ -6131,6 +6146,98 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
     return;
   }
   sa_cx_atomic_store_bits(base, off, width, ord, v);
+}
+|};
+  if r18_declared then emit {|/* residual18 emit_c loud guards (muse 82119, route
+   乙): mirror the interpreter Runtime_error shape --
+   stderr "error[Runtime]: <msg>", exit 1 -- for the
+   misuse surface where true libc would continue,
+   segfault or silently over-read.  A pointer is
+   "known" when the allocation registry resolves it
+   (remaining bytes), "derived" when ptr_add recorded
+   a past-end provenance, "wild" below 1 MiB (the
+   forged-integer shape; no live heap/stack/mmap
+   object sits there), otherwise unknown-foreign and
+   passed through bare (registered hole: a forged
+   large integer is indistinguishable from a host
+   pointer).  Guards never truncate silently. */
+static SA_UNUSED void sa_cx_guard_loud(const char *msg) {
+  fprintf(stderr, "error[Runtime]: %s\n", msg);
+  exit(1);
+}
+static SA_UNUSED int sa_cx_guard_wild(const void *p) {
+  return (uintptr_t)p < (uintptr_t)1048576;
+}
+#if !defined(_WIN32)
+extern int fcntl(int, int, ...);
+extern int getsockopt(int, int, int, void *, unsigned int *);
+#endif
+/* cap cluster: send/sendto/write length past the
+   registered source remainder.  The interpreter caps
+   the transfer at the remainder (a legal short
+   transfer); muse 82119 rules the C side loud-rejects
+   instead of silently truncating or over-reading.
+   Null send/sendto buffers pass through (kernel
+   EFAULT shape, interpreter-identical); a wild buffer
+   is loud at any length (interpreter decode order);
+   write null/wild is loud at count > 0.  The cap
+   itself only fires when the fd would actually
+   transfer (writable fd / live socket), so a bad-fd
+   call keeps its kernel EBADF/ENOTSOCK return. */
+static SA_UNUSED void sa_cx_guard_cap(const char *name,
+                                      const void *buf,
+                                      uint64_t len, int fd,
+                                      int is_write) {
+  int64_t rem;
+  int over;
+  if (!buf) {
+    if (is_write && (int64_t)len > 0) {
+      char msg[96];
+      snprintf(msg, sizeof msg, "%s: expected buffer pointer",
+               name);
+      sa_cx_guard_loud(msg);
+    }
+    return;
+  }
+  rem = sa_reg_lookup((void *)buf);
+  if (rem < 0) {
+    if (sa_derived_find((void *)buf)) {
+      char msg[96];
+      snprintf(msg, sizeof msg,
+               "%s: buffer pointer out of bounds", name);
+      sa_cx_guard_loud(msg);
+    }
+    if (sa_cx_guard_wild(buf)) {
+      char msg[96];
+      snprintf(msg, sizeof msg, "%s: expected buffer pointer",
+               name);
+      sa_cx_guard_loud(msg);
+    }
+    return;
+  }
+  over = is_write ? ((int64_t)len > rem)
+                  : ((int64_t)len < 0 || len > (uint64_t)rem);
+  if (!over) return;
+#if !defined(_WIN32)
+  if (is_write) {
+    if (fd != 1 && fd != 2) {
+      int fl = fcntl(fd, 3 /* F_GETFL */);
+      if (fl < 0 || (fl & 3) == 0) return;
+    }
+  } else {
+    int ty = 0;
+    unsigned int tl = (unsigned int)sizeof ty;
+    if (getsockopt(fd, 1 /* SOL_SOCKET */, 3 /* SO_TYPE */,
+                   &ty, &tl) != 0)
+      return;
+  }
+#endif
+  {
+    char msg[96];
+    snprintf(msg, sizeof msg,
+             "%s: length past buffer bound", name);
+    sa_cx_guard_loud(msg);
+  }
 }
 |};
   emit "static SA_UNUSED int sa_argc_g; static SA_UNUSED char **sa_argv_g;";
@@ -48607,7 +48714,34 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                        Printf.sprintf "%s(%s)" (sanitize cs.fname)
                          (String.concat ", " (cast_args @ extra))
                  in
-                 (match dst with
+                 (* residual18 loud guards (muse 82119): a
+                    guard statement before the call and a
+                    registration statement after it, keyed
+                    by extern name over the raw slot args *)
+                 let r18_a i =
+                   match List.nth_opt arg_strs i with
+                   | Some e -> e
+                   | None -> "0"
+                 in
+                 let r18_guard =
+                   match cs.fname with
+                   | "send" | "sendto" ->
+                       Printf.sprintf
+                         "sa_cx_guard_cap(\"%s\", (void \
+                          *)(uintptr_t)(%s), (uint64_t)(%s), \
+                          (int)(%s), 0); "
+                         cs.fname (r18_a 1) (r18_a 2) (r18_a 0)
+                   | "write" ->
+                       Printf.sprintf
+                         "sa_cx_guard_cap(\"write\", (void \
+                          *)(uintptr_t)(%s), (uint64_t)(%s), \
+                          (int)(%s), 1); "
+                         (r18_a 1) (r18_a 2) (r18_a 0)
+                   | _ -> ""
+                 in
+                 let r18_post = "" in
+                 r18_guard
+                 ^ (match dst with
                   | None -> Printf.sprintf "(void)%s;" call
                   | Some d ->
                       if cs.return_fallible then
@@ -48632,6 +48766,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                          | _ ->
                              Printf.sprintf "%s = (uint64_t)%s;" (reg_name d)
                                call))
+                 ^ r18_post
              | None ->
                  emit_error
                    (Printf.sprintf "emit_c: call to unknown @%s" func))

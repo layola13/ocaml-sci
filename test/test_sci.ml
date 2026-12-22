@@ -135681,8 +135681,11 @@ L_E:
     !sv
     return 0
 |} in
-  run_case "loud_cap_forks" loud_cap_src 0
-    "sendgt=1 sendn=100 wr=10\n";
+  (* residual18 cap cluster (muse 82119): the C end now
+     loud-rejects the over-bound send instead of
+     over-reading (was sendgt=1 sendn=100 wr=10 rc 0);
+     the interpreter still caps to the remainder *)
+  run_case "loud_cap_forks" loud_cap_src 1 "";
   expect_run "interp loud cap forks" loud_cap_src 0
     "sendgt=0 sendn=8 wr=4\n";
   let (loud_asm_code, _) =
@@ -135731,7 +135734,82 @@ L_E:
     return 0
 |} in
   run_case "r18 panic encoding c" r18_nullderef_src 229 "";
-  expect_run "r18 panic encoding interp" r18_nullderef_src 233 ""
+  expect_run "r18 panic encoding interp" r18_nullderef_src 233 "";
+  (* residual18 cap cluster: exact-fit transfers pass,
+     over-bound and negative-length send/write loud-
+     reject on the C end (exit 1, no silent truncation,
+     no over-read); a bad fd keeps its kernel error *)
+  let r18_cap_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+@extern send(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
+@extern sendto(fd: i32, buf: ptr, len: u64, flags: i32, dest: ptr, addrlen: i32) -> i64
+@extern pipe(fds: ptr) -> i32
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@const F = utf8:"fit=%ld wr=%ld bad=%ld\n"
+@main() -> i32:
+L_E:
+    sv = alloc 8
+    buf = alloc 8
+    store buf+0, 65 as u8
+    r = call @socketpair(1, 1, 0, sv)
+    !r
+    a = load sv+0 as i32
+    n1 = call @send(a, buf, 8, 0)
+    fds = alloc 8
+    rp = call @pipe(fds)
+    !rp
+    wfd = load fds+4 as i32
+    wr = call @write(wfd, buf, 8)
+    bad = call @send(-1, buf, 100, 0)
+    q = call @printf(&F, n1, wr, bad)
+    !q
+    !bad
+    !wr
+    !wfd
+    !fds
+    !n1
+    !a
+    !buf
+    !sv
+    return 0
+|} in
+  run_case "r18 cap fit c" r18_cap_src 0 "fit=8 wr=8 bad=-1\n";
+  let r18_cap_over_src = {|@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+@extern sendto(fd: i32, buf: ptr, len: u64, flags: i32, dest: ptr, addrlen: i32) -> i64
+@main() -> i32:
+L_E:
+    sv = alloc 8
+    buf = alloc 8
+    r = call @socketpair(1, 1, 0, sv)
+    !r
+    a = load sv+0 as i32
+    n1 = call @sendto(a, buf, -1, 0, 0, 0)
+    !n1
+    !a
+    !buf
+    !sv
+    return 0
+|} in
+  run_case "r18 cap sendto neg c" r18_cap_over_src 1 "";
+  let r18_cap_write_src = {|@extern pipe(fds: ptr) -> i32
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@main() -> i32:
+L_E:
+    fds = alloc 8
+    rp = call @pipe(fds)
+    !rp
+    wfd = load fds+4 as i32
+    sbuf = stack_alloc 64
+    inner = ptr_add sbuf, 60
+    wr = call @write(wfd, inner, 10)
+    !wr
+    !inner
+    !sbuf
+    !wfd
+    !fds
+    return 0
+|} in
+  run_case "r18 cap write over c" r18_cap_write_src 1 ""
 
 
 let () =
