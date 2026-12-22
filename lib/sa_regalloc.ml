@@ -37,6 +37,36 @@ let enabled () =
 
 (* stack_alloc areas of the function being emitted: (off, size) means
    bytes [rbp-off, rbp-off+size).  Set by Emit_asm.emit_function. *)
+let timing = Sys.getenv_opt "SA_REGALLOC_TIMING" = Some "1"
+let t_acc : (string, float) Hashtbl.t = Hashtbl.create 16
+let t_calls : (string, int) Hashtbl.t = Hashtbl.create 16
+let timed name f =
+  if not timing then f () else begin
+    let t0 = Unix.gettimeofday () in
+    let r = f () in
+    let dt = Unix.gettimeofday () -. t0 in
+    Hashtbl.replace t_acc name (dt +. (try Hashtbl.find t_acc name with Not_found -> 0.));
+    Hashtbl.replace t_calls name (1 + (try Hashtbl.find t_calls name with Not_found -> 0));
+    r
+  end
+let loop1_iters = ref 0 and loop1_changed = ref 0 and loop2_iters = ref 0 and loop2_changed = ref 0
+let p_t0 = ref 0.
+let p_mark name =
+  if timing then begin
+    let now = Unix.gettimeofday () in
+    let dt = now -. !p_t0 in
+    Hashtbl.replace t_acc name (dt +. (try Hashtbl.find t_acc name with Not_found -> 0.));
+    Hashtbl.replace t_calls name (1 + (try Hashtbl.find t_calls name with Not_found -> 0));
+    p_t0 := now
+  end
+let p_ns2 = ref 0 and p_nsmax = ref 0
+let p_ns = ref 0 and p_order = ref 0 and p_assigned = ref 0
+let promote_changed = ref 0 and promote_calls = ref 0 and retarget_cand = ref 0 and retarget_done = ref 0 and reg_dead = ref 0
+let () = if timing then at_exit (fun () ->
+  Printf.eprintf "PSTATS ns=%d ns2=%d nsmax=%d order=%d assigned=%d\n" !p_ns !p_ns2 !p_nsmax !p_order !p_assigned;
+  Printf.eprintf "LOOPS loop1 iters=%d changed=%d loop2 iters=%d changed=%d promote_changed=%d/%d retarget_cand=%d done=%d reg_dead=%d\n" !loop1_iters !loop1_changed !loop2_iters !loop2_changed !promote_changed !promote_calls !retarget_cand !retarget_done !reg_dead;
+  Hashtbl.iter (fun k v -> Printf.eprintf "TIMING %s %.3fs calls=%d\n" k v (Hashtbl.find t_calls k)) t_acc)
+
 let areas : (int * int) list ref = ref []
 
 (* ---------- registers ---------- *)
@@ -297,11 +327,17 @@ let compute_opinfo (o : string) : opinfo =
           | Some k -> k | None -> -1)
        else -1) }
 
+let opinfo_memo : (string, opinfo) Hashtbl.t = Hashtbl.create 1024
+let opinfo_of o =
+  match Hashtbl.find_opt opinfo_memo o with
+  | Some v -> v
+  | None -> let v = compute_opinfo o in Hashtbl.replace opinfo_memo o v; v
+
 let info_of (ins : ins) : opinfo array =
   match ins.info with
   | Some a -> a
   | None ->
-      let a = Array.map compute_opinfo ins.ops in
+      let a = Array.map opinfo_of ins.ops in
       ins.info <- Some a; a
 
 let full64_info (x : opinfo) = x.o_sz = 0 && x.o_fam >= 0 && x.o_fam < 14
@@ -436,7 +472,7 @@ let iter_set_bits w f =
 (* backward register liveness; live.(i) = live-in of line i.
    Worklist seeded in reverse order (RPO of the fallthrough chain):
    a line is revisited only when a successor's live-in grew. *)
-let reg_live (a : line array) labels =
+let reg_live_untimed (a : line array) labels =
   let n = Array.length a in
   let rw = Array.make n (0, 0, K_raw) in
   let kinds = Array.make n K_raw in
@@ -470,6 +506,8 @@ let reg_live (a : line array) labels =
     end
   done;
   (rw, kinds, live_out)
+
+let reg_live a labels = timed "reg_live" (fun () -> reg_live_untimed a labels)
 
 (* ---------- passes ---------- *)
 
@@ -777,9 +815,25 @@ let reg_pass labels (a : line array) =
   Array.of_list (List.rev !res)
 
 let retarget_pass (a : line array) =
+  let n = Array.length a in
+  (* candidate pre-scan: the pattern below is the only rewrite this
+     pass can make, so with no candidate the liveness computation
+     (the bulk of the cost) is skipped and [a] is returned as-is *)
+  let cand_at i =
+    match a.(i), a.(i + 1) with
+    | Ins ({ op; ops = [| ra; _ |]; _ } as ins1),
+      Ins ({ op = "mov"; ops = [| rb; ra' |]; _ } as ins2)
+      when (match op with "mov" | "movzx" | "movsx" | "movsxd" | "lea" -> true | _ -> false)
+           && ra = ra' && ra <> rb
+           && full64_info (info_of ins1).(0) && full64_info (info_of ins2).(0) ->
+        Some (info_of ins1).(0).o_fam
+    | _ -> None
+  in
+  let any = ref false in
+  for i = 0 to n - 2 do if cand_at i <> None then any := true done;
+  if not !any then a else
   let labels = label_index a in
   let (_, _, live_out) = reg_live a labels in
-  let n = Array.length a in
   let out = Array.copy a and drop = Array.make n false in
   for i = 0 to n - 2 do
     match out.(i), a.(i + 1) with
@@ -789,7 +843,8 @@ let retarget_pass (a : line array) =
            && not drop.(i) && ra = ra' && ra <> rb
            && full64_info (info_of ins1).(0) && full64_info (info_of ins2).(0) ->
         let fa = (info_of ins1).(0).o_fam in
-        if live_out (i + 1) land bit fa = 0 then begin
+        incr retarget_cand;
+        if live_out (i + 1) land bit fa = 0 then begin incr retarget_done;
           out.(i) <- mk op [| rb; src |]; drop.(i + 1) <- true
         end
     | _ -> ()
@@ -812,6 +867,7 @@ let promote_ops = [ "mov"; "movzx"; "movsx"; "movsxd"; "cmp"; "test"; "add"; "su
 let pool = [ 3; 4; 5; 6; 7; 8; 9 ]  (* rdx rsi rdi r8 r9 r10 r11 *)
 
 let promote_pass cand (a : line array) =
+  if timing then p_t0 := Unix.gettimeofday ();
   if Sys.getenv_opt "SA_REGALLOC_PROMOTE" = Some "0" then a else
   let labels = label_index a in
   let n = Array.length a in
@@ -882,6 +938,7 @@ let promote_pass cand (a : line array) =
                ops
          | _ -> ())
       a;
+    p_mark "p-scan";
     let slots = Hashtbl.fold (fun s b acc -> if b then s :: acc else acc) ok [] in
     if slots = [] then a
     else begin
@@ -951,6 +1008,7 @@ let promote_pass cand (a : line array) =
             done
         | _ -> ()
       done;
+      p_mark "p-live";
       let order =
         List.sort (fun x y -> compare (Hashtbl.find uses y) (Hashtbl.find uses x)) slots
         |> List.filter (fun s -> not excluded.(Hashtbl.find ids s))
@@ -975,21 +1033,28 @@ let promote_pass cand (a : line array) =
           (fun x -> List.iter (fun y -> if x <> y then conflict.(x * ns + y) <- true) !occ)
           !occ
       done;
+      p_mark "p-conflict"; p_mark "p-empty";
       let assign : (int, int) Hashtbl.t = Hashtbl.create 16 in  (* slot -> fam *)
-      let on_reg : (int, int list) Hashtbl.t = Hashtbl.create 8 in  (* fam -> slot ids *)
+      (* blocked.(f * ns + id): id conflicts with a slot already on
+         register f; maintained incrementally on assignment so the
+         greedy fits test is O(1) instead of rescanning every slot
+         already placed on f (same greedy order, same result) *)
+      let blocked = Array.make (nfam * ns) false in
       List.iter
         (fun s ->
            let id = Hashtbl.find ids s in
-           let fits f =
-             let others = try Hashtbl.find on_reg f with Not_found -> [] in
-             List.for_all (fun t -> not conflict.(id * ns + t)) others
-           in
-           match List.find_opt fits free with
+           match List.find_opt (fun f -> not blocked.(f * ns + id)) free with
            | Some f ->
                Hashtbl.replace assign s f;
-               Hashtbl.replace on_reg f (id :: (try Hashtbl.find on_reg f with Not_found -> []))
+               let base = f * ns and row = id * ns in
+               for t = 0 to ns - 1 do
+                 if conflict.(row + t) then blocked.(base + t) <- true
+               done;
+               blocked.(base + id) <- true
            | None -> ())
         order;
+      p_ns := !p_ns + ns; p_ns2 := !p_ns2 + ns*ns; if ns > !p_nsmax then p_nsmax := ns; p_order := !p_order + List.length order; p_assigned := !p_assigned + Hashtbl.length assign;
+      p_mark "p-assign";
       if Hashtbl.length assign = 0 then a
       else
         Array.map
@@ -1024,13 +1089,23 @@ let promote_pass cand (a : line array) =
   end
 
 let optimize (text : string) : string =
-  Hashtbl.reset regs_memo; Hashtbl.reset slot_memo; Hashtbl.reset slot_exact_memo;
-  Hashtbl.reset full64_memo;
+  if Hashtbl.length opinfo_memo > 262144 then begin
+    Hashtbl.reset regs_memo; Hashtbl.reset slot_memo;
+    Hashtbl.reset slot_exact_memo; Hashtbl.reset full64_memo;
+    Hashtbl.reset opinfo_memo
+  end;
+  let t_parse0 = if timing then Unix.gettimeofday () else 0. in
   let lines = String.split_on_char '\n' text in
   let trailing_nl = String.length text > 0 && text.[String.length text - 1] = '\n' in
   let a = Array.of_list (List.map parse_line lines) in
   let a = if trailing_nl && Array.length a > 0
           then Array.sub a 0 (Array.length a - 1) else a in
+  let t_rbp0 = if timing then Unix.gettimeofday () else 0. in
+  (if timing then begin
+     let dt = t_rbp0 -. t_parse0 in
+     Hashtbl.replace t_acc "parse-only" (dt +. (try Hashtbl.find t_acc "parse-only" with Not_found -> 0.));
+     Hashtbl.replace t_calls "parse-only" (1 + (try Hashtbl.find t_calls "parse-only" with Not_found -> 0))
+   end);
   (* bail out on any frame-pointer use other than [rbp-N] operands and
      the standard prologue/epilogue: such code could reach slots
      through a computed address *)
@@ -1065,16 +1140,22 @@ let optimize (text : string) : string =
         !ok
     | _ -> true
   in
-  if not (Array.for_all rbp_ok a) then text else
+  let rbp_all_ok = Array.for_all rbp_ok a in
+  (if timing then begin
+     let dt = Unix.gettimeofday () -. t_rbp0 in
+     Hashtbl.replace t_acc "rbp+info" (dt +. (try Hashtbl.find t_acc "rbp+info" with Not_found -> 0.));
+     Hashtbl.replace t_calls "rbp+info" (1 + (try Hashtbl.find t_calls "rbp+info" with Not_found -> 0))
+   end);
+  if not rbp_all_ok then text else
   (* label set is invariant across passes (labels are never added or
      dropped); share it for reg_rw membership instead of rebuilding
      a label index in every pass.  Passes needing positions build
      their own index. *)
   let labels = Hashtbl.create 64 in
   Array.iter (function Lab (n, _) -> Hashtbl.replace labels n () | _ -> ()) a;
-  let a = zero_pass labels a in
-  let cand = make_cand a in
-  let a = dse_pass cand (fwd_pass cand labels a) in
+  let a = timed "zero" (fun () -> zero_pass labels a) in
+  let cand = timed "cand" (fun () -> make_cand a) in
+  let a = timed "dse" (fun () -> dse_pass cand (timed "fwd" (fun () -> fwd_pass cand labels a))) in
   let a = ref a in
   (* a pass that rewrites or drops a line returns a physically
      different element (or a shorter array); an iteration that
@@ -1085,22 +1166,25 @@ let optimize (text : string) : string =
   in
   let iter = ref 0 and changed = ref true in
   while !iter < 2 && !changed do
-    incr iter;
+    incr iter; incr loop1_iters;
     let before = !a in
-    a := reg_pass labels !a;
-    a := dse_pass cand (fwd_pass cand labels !a);
-    a := retarget_pass !a;
-    changed := not (same_lines before !a)
+    a := timed "reg" (fun () -> reg_pass labels !a);
+    a := timed "dse" (fun () -> dse_pass cand (timed "fwd" (fun () -> fwd_pass cand labels !a)));
+    a := timed "retarget" (fun () -> retarget_pass !a);
+    changed := not (same_lines before !a);
+    if !changed then incr loop1_changed
   done;
-  a := promote_pass cand !a;
+  (let before = !a in a := timed "promote" (fun () -> promote_pass cand !a); incr promote_calls; if not (same_lines before !a) then incr promote_changed);
   iter := 0; changed := true;
   while !iter < 2 && !changed do
-    incr iter;
+    incr iter; incr loop2_iters;
     let before = !a in
-    a := reg_pass labels !a;
-    a := retarget_pass !a;
-    changed := not (same_lines before !a)
+    a := timed "reg" (fun () -> reg_pass labels !a);
+    a := timed "retarget" (fun () -> retarget_pass !a);
+    changed := not (same_lines before !a);
+    if !changed then incr loop2_changed
   done;
+  let t_render0 = if timing then Unix.gettimeofday () else 0. in
   let b = Buffer.create (String.length text) in
   Array.iter
     (fun l ->
@@ -1116,4 +1200,9 @@ let optimize (text : string) : string =
        Buffer.add_char b '\n')
     !a;
   if not trailing_nl && Buffer.length b > 0 then Buffer.truncate b (Buffer.length b - 1);
+  (if timing then begin
+     let dt = Unix.gettimeofday () -. t_render0 in
+     Hashtbl.replace t_acc "render" (dt +. (try Hashtbl.find t_acc "render" with Not_found -> 0.));
+     Hashtbl.replace t_calls "render" (1 + (try Hashtbl.find t_calls "render" with Not_found -> 0))
+   end);
   Buffer.contents b
