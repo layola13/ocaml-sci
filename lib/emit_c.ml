@@ -3040,7 +3040,8 @@ let emit_c (m : module_) : string =
          || s.fname = "sendto"
          || s.fname = "setgid"
          || s.fname = "setgroups"
-         || s.fname = "setuid")
+         || s.fname = "setuid"
+         || s.fname = "truncate")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3287,6 +3288,21 @@ let emit_c (m : module_) : string =
          the interpreter's Unix.setuid (-1) shape).
          Windows has no uid, registered. *)
       emit "extern int setuid(unsigned int);";
+    if List.exists (fun s -> s.fname = "truncate") externs
+    then
+      (* truncate (inventory175): POSIX name with no
+         ISO C declaration; without this a
+         truncate-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         fs helper chunk's identical declaration
+         beside it is compatible (off_t is long, so
+         the full i64 length passes through, and a
+         negative length fails EINVAL before the
+         path is judged, matching the interpreter).
+         Windows has _chsize with a different shape,
+         registered. *)
+      emit "extern int truncate(const char *, long);";
     if List.exists (fun s -> s.fname = "fcntl") externs then
       (* fcntl (inventory142): POSIX name with no ISO C
          declaration; without this a fcntl-only

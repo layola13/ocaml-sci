@@ -26025,6 +26025,71 @@ and call_builtin it name args =
        | Error code ->
            errno_set it code;
            VInt (-1L))
+  | "truncate" ->
+      (* truncate (inventory175): rank 68 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 0, after setuid; the last name of
+         the order -- opendir and recvfrom stay held
+         at execution-risk checks awaiting the user's
+         own release); emit_c is true libc truncate
+         but the interpreter rejected it as an unknown
+         extern, and no preamble declaration arrived
+         for a truncate-only program (implicit,
+         measured; the fs helper chunk's own
+         declaration only arrives with an sa_std_fs
+         name); emit_c now self-declares it beside
+         setuid.  Semantics measured on the host
+         glibc 2.39 (errno preset 42, -fno-builtin,
+         -O1/-O2 identical): success returns 0, errno
+         untouched -- shrink keeps the prefix, extend
+         zero-fills, same length and zero are no-op
+         successes, a symlink is followed, and a
+         sparse extension past 2^31 (3 GB measured,
+         2^62 and INT64_MAX likewise on this host)
+         succeeds; the length is the full i64 off_t.
+         Failure returns -1 with the modelled errno:
+         EINVAL (22) for a negative length, judged
+         before the path (a missing path, a directory
+         and even NULL with a negative length are all
+         EINVAL, measured -- hence the length check
+         here precedes the path decode); ENOENT (2)
+         for a missing, dangling or empty path;
+         EISDIR (21) for a directory; ENOTDIR (20)
+         through a regular file; ENAMETOOLONG (36)
+         past PATH_MAX.  One Unix.LargeFile.truncate
+         on the host path, so the kernel shape is
+         inherited (the utimes shape).  NULL path
+         returns -1/EFAULT (14) in glibc; here NULL
+         and wild paths follow the file_cstr loud
+         trap (the link/stat/access/utimes safe-side
+         divergence), reachable only with a
+         non-negative length.  A read-only file
+         extends fine for this host's root caller
+         (measured); the unprivileged EACCES (13)
+         shape is inherited from the kernel call but
+         not pinned.  Windows has _chsize with a
+         different shape, registered. *)
+      let length = to_int64 (need 1) in
+      if Int64.compare length 0L < 0 then begin
+        errno_set it 22;
+        VInt (-1L)
+      end
+      else begin
+        let path = file_cstr it "truncate" (need 0) in
+        match
+          (try
+             Unix.LargeFile.truncate path length;
+             Ok ()
+           with
+           | Unix.Unix_error (e, _, _) ->
+               Error (unix_errno_code e)
+           | _ -> Error 5)
+        with
+        | Ok () -> VInt 0L
+        | Error code ->
+            errno_set it code;
+            VInt (-1L)
+      end
   | "fcntl" ->
       (* fcntl (inventory142): rank 35 in the muse 74375
          order of the remaining names (ococ call
