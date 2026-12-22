@@ -21742,7 +21742,7 @@ let test_heap_mt_lazy () =
       "fork child does not reset mt"
   with e -> report "heap mt lazy" false (Printexc.to_string e)
 
-(* Alloc bump-inline (komodo startup): fixed <=64B alloc takes the
+(* Alloc bump-inline (komodo startup): fixed <=128B alloc takes the
    bump inline when single-threaded with an empty class freelist;
    freelist reuse, zeroing and nozero semantics unchanged.
    SA_NO_ALLOC_INLINE=1 restores the call path. *)
@@ -21831,7 +21831,7 @@ let test_alloc_bump_inline () =
        (Util.contains aasm "alloc_slow"
         && not (Util.contains aasm "sa_heap_freelist+"))
        "arena bump still checks freelist";
-     (* dynamic size <=64 bump-inline; >64 falls to call path *)
+     (* dynamic size <=128 bump-inline; >128 falls to call path *)
      let dyn_src =
        prog
          "@ffi_wrapper main() -> i32:\n\
@@ -21877,7 +21877,7 @@ let test_alloc_bump_inline () =
      ignore (Compile.verify dm);
      let dasm = Emit_asm.emit_asm dm in
      report "alloc bump inline dyn asm text"
-       (Util.contains dasm "cmp r10, 64"
+       (Util.contains dasm "cmp r10, 128"
         && Util.contains dasm "alloc_cls")
        "dynamic bump inline not emitted";
      let ddir =
@@ -21904,6 +21904,93 @@ let test_alloc_bump_inline () =
        (Util.contains asm "alloc_bump"
         && Util.contains dasm "alloc_bump")
        "freelist pop inline not emitted";
+     (* class-128 inline (fixed 96, dynamic 100, nozero 128):
+        reused blocks must read zero at head/middle/tail, so a
+        wrong freelist index or short zeroing shows up here *)
+     let big_src =
+       prog
+         "@ffi_wrapper main() -> i32:\n\
+          L_ENTRY:\n\
+          \    i = 0 as i64\n\
+          \    acc = 0 as i64\n\
+          \    jmp L_LOOP\n\
+          L_LOOP:\n\
+          \    p = alloc 96\n\
+          \    a = load p+0 as u64\n\
+          \    b = load p+64 as u64\n\
+          \    c = load p+88 as u64\n\
+          \    acc = add acc, a\n\
+          \    acc = add acc, b\n\
+          \    acc = add acc, c\n\
+          \    !a\n\
+          \    !b\n\
+          \    !c\n\
+          \    store p+0, i as i64\n\
+          \    store p+64, i as i64\n\
+          \    store p+88, i as i64\n\
+          \    !p\n\
+          \    sz = 100 as i64\n\
+          \    q = alloc sz\n\
+          \    d = load q+96 as u64\n\
+          \    acc = add acc, d\n\
+          \    !d\n\
+          \    store q+96, i as i64\n\
+          \    !q\n\
+          \    !sz\n\
+          \    r = alloc_nozero 128\n\
+          \    store r+120, 9 as i64\n\
+          \    u = load r+120 as i64\n\
+          \    acc = add acc, u\n\
+          \    !u\n\
+          \    !r\n\
+          \    i = add i, 1\n\
+          \    done = sge i, 100000\n\
+          \    br done -> L_DONE, L_LOOP\n\
+          L_DONE:\n\
+          \    !done\n\
+          \    want = 900000 as i64\n\
+          \    ok = eq acc, want\n\
+          \    !acc\n\
+          \    !want\n\
+          \    !i\n\
+          \    br ok -> L_Y, L_N\n\
+          L_Y:\n\
+          \    !ok\n\
+          \    call @sa_print_bytes(&OK_MSG, 3)\n\
+          \    return 0\n\
+          L_N:\n\
+          \    !ok\n\
+          \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+          \    return 1\n"
+     in
+     expect_run "alloc inline 128 interp" big_src 0 "ok\n";
+     let bm = Compile.load_source ~filename:"<test>" big_src in
+     ignore (Compile.verify bm);
+     let basm = Emit_asm.emit_asm bm in
+     report "alloc inline 128 asm text"
+       (Util.contains basm "movaps [rax+112], xmm0"
+        && Util.contains basm "sa_heap_freelist+16")
+       "class-128 inline not emitted";
+     let bdir =
+       let base = Filename.temp_file "ocaml_sci_big128_" "" in
+       (try Sys.remove base with _ -> ());
+       Unix.mkdir base 0o755; base
+     in
+     let bsp = Filename.concat bdir "big128.s" in
+     let bop = Filename.concat bdir "big128.o" in
+     let bbp = Filename.concat bdir "big128" in
+     let oc = open_out bsp in output_string oc basm; close_out oc;
+     let bcode = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          bop bsp bbp bop bbp bbp) in
+     let bout =
+       try let ic = open_in (bbp ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "alloc inline 128 asm" (bcode = 0 && bout = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" bcode bout);
      (* poisoned freelist (asm only): UAF write overwrites the
         safe-linked fd; the next pop decodes garbage into the
         head, the alloc after must fail inline validation, fall

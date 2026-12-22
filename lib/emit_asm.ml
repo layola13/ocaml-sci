@@ -2207,7 +2207,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
             pins are not stored to slots nobody reads. *)
          if not ctx.flush_elide then flush_pins ctx;
          (* Alloc-inline fast path (komodo startup): fixed or
-            dynamic size <=64B, single-threaded (sa_heap_mt=0,
+            dynamic size <=128B, single-threaded (sa_heap_mt=0,
             the startup posture since the heap lock went opt-in)
             take either a validated freelist pop (plain alloc;
             steady-state churn, where the list is never empty)
@@ -2226,42 +2226,53 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
            match size with
            | (Imm n | Imm_u n)
              when ctx.alloc_inline && not ctx.dynamic
-                  && n > 0L && n <= 64L ->
+                  && n > 0L && n <= 128L ->
                let n = Int64.to_int n in
-               let cls = if n <= 32 then 32 else 64 in
-               Some (`Fixed (n, cls, if cls = 32 then 0 else 1))
+               let cls = if n <= 32 then 32 else if n <= 64 then 64 else 128 in
+               Some (`Fixed (n, cls, if cls = 32 then 0 else if cls = 64 then 1 else 2))
            | Reg _
              when ctx.alloc_inline && not ctx.dynamic ->
-               (* dynamic size: runtime check <=64 picks class
-                  32/64 in r11, size stays in r10 for the header;
-                  >64 (incl. negative-as-u64) falls to the call *)
+               (* dynamic size: runtime check <=128 picks class
+                  32/64/128 in r11 with class index in esi (the
+                  r11>>5 shortcut only works for 32/64), size
+                  stays in r10 for the header; >128 (incl.
+                  negative-as-u64) falls to the call *)
                Some `Dyn
            | _ -> None
          in
          let l_done = fresh_id ctx in
          let zero_fixed cls =
            if not nozero then begin
-             emit ctx "    xor ecx, ecx";
-             for k = 0 to cls / 8 - 1 do
-               emit_imm_sfx ctx "    mov qword ptr [rax+" (k * 8)
-                 "], rcx"
+             (* payload is 16-aligned on both paths (bump aligns
+                the cursor, freelist pop validates alignment), so
+                zero in 16B movaps stores: half the stores of the
+                qword form, which matters at class 128 *)
+             emit ctx "    xorps xmm0, xmm0";
+             for k = 0 to cls / 16 - 1 do
+               if k = 0 then emit ctx "    movaps [rax], xmm0"
+               else
+                 emit_imm_sfx ctx "    movaps [rax+" (k * 16) "], xmm0"
              done
            end
          in
          let zero_dyn () =
            if not nozero then begin
              let l_zero = fresh_id ctx in
-             emit ctx "    xor ecx, ecx";
-             for k = 0 to 3 do
-               emit_imm_sfx ctx "    mov qword ptr [rax+" (k * 8)
-                 "], rcx"
-             done;
+             let l_zero64 = fresh_id ctx in
+             emit ctx "    xorps xmm0, xmm0";
+             emit ctx "    movaps [rax], xmm0";
+             emit ctx "    movaps [rax+16], xmm0";
              emit ctx "    cmp r11, 32";
              emit_fresh ctx "    je " "alloc_zero" l_zero "";
-             for k = 4 to 7 do
-               emit_imm_sfx ctx "    mov qword ptr [rax+" (k * 8)
-                 "], rcx"
-             done;
+             emit ctx "    movaps [rax+32], xmm0";
+             emit ctx "    movaps [rax+48], xmm0";
+             emit ctx "    cmp r11, 64";
+             emit_fresh ctx "    je " "alloc_zero64" l_zero64 "";
+             emit ctx "    movaps [rax+64], xmm0";
+             emit ctx "    movaps [rax+80], xmm0";
+             emit ctx "    movaps [rax+96], xmm0";
+             emit ctx "    movaps [rax+112], xmm0";
+             emit_fresh ctx "" "alloc_zero64" l_zero64 ":";
              emit_fresh ctx "" "alloc_zero" l_zero ":"
            end
          in
@@ -2271,20 +2282,26 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
               let l_cls = fresh_id ctx in
               let l_bump = fresh_id ctx in
               load_op ctx "r10" size;
-              emit ctx "    cmp r10, 64";
+              emit ctx "    cmp r10, 128";
               emit_fresh ctx "    ja " "alloc_slow" l_slow "";
               emit ctx "    cmp qword ptr [rip + sa_heap_mt], 0";
               emit_fresh ctx "    jne " "alloc_slow" l_slow "";
+              let l_cls64 = fresh_id ctx in
               emit ctx "    mov r11d, 32";
+              emit ctx "    xor esi, esi";
               emit ctx "    cmp r10, 32";
               emit_fresh ctx "    jbe " "alloc_cls" l_cls "";
               emit ctx "    mov r11d, 64";
+              emit ctx "    mov esi, 1";
+              emit ctx "    cmp r10, 64";
+              emit_fresh ctx "    jbe " "alloc_cls64" l_cls64 "";
+              emit ctx "    mov r11d, 128";
+              emit ctx "    mov esi, 2";
+              emit_fresh ctx "" "alloc_cls64" l_cls64 ":";
               emit_fresh ctx "" "alloc_cls" l_cls ":";
               if not arena then begin
-                emit ctx "    mov rcx, r11";
-                emit ctx "    shr rcx, 5";
-                emit ctx "    lea r8, [rip + sa_heap_freelist-8]";
-                emit ctx "    mov rax, qword ptr [r8+rcx*8]";
+                emit ctx "    lea r8, [rip + sa_heap_freelist]";
+                emit ctx "    mov rax, qword ptr [r8+rsi*8]";
                 emit ctx "    test rax, rax";
                 emit_fresh ctx "    jz " "alloc_bump" l_bump "";
                 emit ctx "    test rax, 15";
@@ -2302,9 +2319,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
                 emit ctx "    sub r8, rcx";
                 emit ctx "    shr r8, 4";
                 emit ctx "    lea r9, [rip + sa_heap_meta]";
-                emit ctx "    mov rcx, r11";
-                emit ctx "    shr rcx, 5";
-                emit ctx "    add rcx, 64";
+                emit ctx "    lea rcx, [rsi+65]";
                 emit ctx "    cmp byte ptr [r9+r8], cl";
                 emit_fresh ctx "    jne " "alloc_slow" l_slow "";
                 emit ctx "    mov r8, qword ptr [rax-16]";
@@ -2318,17 +2333,14 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
                 emit ctx "    mov rdx, rax";
                 emit ctx "    shr rdx, 12";
                 emit ctx "    xor rcx, rdx";
-                emit ctx "    mov r8, r11";
-                emit ctx "    shr r8, 5";
-                emit ctx "    lea r9, [rip + sa_heap_freelist-8]";
-                emit ctx "    mov qword ptr [r9+r8*8], rcx";
+                emit ctx "    lea r9, [rip + sa_heap_freelist]";
+                emit ctx "    mov qword ptr [r9+rsi*8], rcx";
                 emit ctx "    lea rcx, [rip + sa_heap]";
                 emit ctx "    mov r8, rax";
                 emit ctx "    sub r8, rcx";
                 emit ctx "    shr r8, 4";
                 emit ctx "    lea r9, [rip + sa_heap_meta]";
-                emit ctx "    mov rcx, r11";
-                emit ctx "    shr rcx, 5";
+                emit ctx "    lea rcx, [rsi+1]";
                 emit ctx "    mov byte ptr [r9+r8], cl";
                 emit ctx "    mov rcx, 0xA110C00100000000";
                 emit ctx "    or rcx, r11";
@@ -2355,8 +2367,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
               emit ctx "    mov r8, rcx";
               emit ctx "    shr r8, 4";
               emit ctx "    lea r9, [rip + sa_heap_meta]";
-              emit ctx "    mov rcx, r11";
-              emit ctx "    shr rcx, 5";
+              emit ctx "    lea rcx, [rsi+1]";
               emit ctx "    mov byte ptr [r9+r8+1], cl";
               emit ctx "    mov rcx, 0xA110C00100000000";
               emit ctx "    or rcx, r11";

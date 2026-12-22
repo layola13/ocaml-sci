@@ -31,6 +31,9 @@ vs 85MiB. Dialogue provider segment about 5.5-6.6s vs official 0.4s
 - [x] u8 narrow-type miscompile fix (correctness, blocks pin trust).
 - [x] fmt/tls baseline reds cleared (713/0 at that point).
 - [x] Wide memcmp/strlen (6f1259f, synthetic about 5.1x, pricing only).
+- [x] Alloc-inline extended <=64B to <=128B (fixed+dynamic,
+      movaps zeroing; synthetic 6M alloc churn 56.4 vs 85.7ms
+      inline off, pricing only, listening A/B still komodo's).
 
 ## TODO: muse order (2026-12-20)
 
