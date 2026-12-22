@@ -37702,7 +37702,66 @@ let test_gc_alloc_st_inline () =
    with e ->
      report "gc alloc_st inline" false (Printexc.to_string e))
 
+(* hark sla-size selective port (2026-12-22): density switches and
+   SA_REGALLOC are opt-in; default output must not contain the
+   regalloc zero-init, SA_REGALLOC=1 must shrink slot-heavy code,
+   SLA helpers get COMDAT groups in object mode, and the
+   sa_heap_mark/release pair is an interp no-op. *)
+let test_hark_density () =
+  let contains hay needle =
+    let n = String.length hay and m = String.length needle in
+    let rec go i = i + m <= n && (String.sub hay i m = needle || go (i + 1)) in
+    m = 0 || go 0
+  in
+  let src =
+    "@main() -> i64:\nL_ENTRY:\n"
+    ^ "    t = stack_alloc 64\n"
+    ^ "    a = load t+0 as u64\n"
+    ^ "    store t+8, 41 as u64\n"
+    ^ "    c = load t+8 as u64\n"
+    ^ "    e = add a, c\n"
+    ^ "    f = add e, 1\n"
+    ^ "    return f\n"
+  in
+  let emit () =
+    let m = Compile.load_source ~filename:"<test>" src in
+    ignore (Compile.verify m);
+    Emit_asm.emit_asm m
+  in
+  Unix.putenv "SA_REGALLOC" "0";
+  let off = emit () in
+  Unix.putenv "SA_REGALLOC" "1";
+  let on = emit () in
+  Unix.putenv "SA_REGALLOC" "0";
+  report "SA_REGALLOC opt-in: off has no xorps xmm15, on does and shrinks"
+    (not (contains off "xorps xmm15")
+     && contains on "xorps xmm15, xmm15"
+     && contains on "movups [rax], xmm15"
+     && String.length on < String.length off)
+    "regalloc default/zero-init/shrink mismatch";
+  let helper_src =
+    "@__sla_deepcopy_T(x: i64) -> i64:\nL_E:\n"
+    ^ "    r = add x, 1\n    !x\n    return r\n"
+  in
+  let m = Compile.load_source ~filename:"<test>" helper_src in
+  ignore (Compile.verify m);
+  let obj = Emit_asm.emit_asm ~mode:Emit_asm.Object m in
+  report "SLA helper COMDAT group in object mode"
+    (contains obj ".pushsection .text.sa_f___sla_deepcopy_T"
+     && contains obj "comdat"
+     && contains obj ".popsection")
+    "COMDAT group missing for SLA helper";
+  expect_run "sa_heap_mark/release interp no-op"
+    ("@extern sa_heap_mark() -> i64\n"
+     ^ "@extern sa_heap_release(m: i64) -> i64\n"
+     ^ "@main() -> i32:\nL_E:\n"
+     ^ "    m = call @sa_heap_mark()\n"
+     ^ "    r = call @sa_heap_release(m)\n"
+     ^ "    !r\n    return 0\n")
+    0 ""
+
 let () =
+  test_hark_density ();
   test_tui_pty ();
   test_shaped_profile ();
   test_tree_sitter ();

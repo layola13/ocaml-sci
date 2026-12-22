@@ -27084,6 +27084,13 @@ and call_builtin it name args =
               | None -> ());
              Hashtbl.remove it.thread_results raw_i;
              VInt 0L)
+  | "sa_heap_mark" ->
+      (* hark sla-size phase 3: ASM returns the bump cursor and
+         sa_heap_release rewinds it; the interpreter has no bump
+         arena to rewind (host GC reclaims), so mark/release are
+         an explicit no-op pair. *)
+      VInt 0L
+  | "sa_heap_release" -> VInt 0L
   | "sa_time_instant_ns" -> VInt (monotonic_ns ())
   | "sa_time_cpu_ns" ->
       (* CLOCK_PROCESS_CPUTIME_ID equivalent for Sys.time *)

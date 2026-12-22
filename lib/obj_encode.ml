@@ -1127,8 +1127,10 @@ let encode_inst st mnem prefix ops =
         match mnem with
         | "movsd" -> (pack1 0xf2, 0x10, 0x11)
         | "movss" -> (pack1 0xf3, 0x10, 0x11)
-        | "movaps" | "movups" -> (0, 0x28, 0x29)
-        | "movapd" | "movupd" -> (pack1 0x66, 0x28, 0x29)
+        | "movaps" -> (0, 0x28, 0x29)
+        | "movups" -> (0, 0x10, 0x11)
+        | "movapd" -> (pack1 0x66, 0x28, 0x29)
+        | "movupd" -> (pack1 0x66, 0x10, 0x11)
         | "movdqa" -> (pack1 0x66, 0x6f, 0x7f)
         | _ -> (pack1 0xf3, 0x6f, 0x7f)
       in

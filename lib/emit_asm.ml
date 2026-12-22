@@ -456,7 +456,29 @@ let emit_mov_slot ctx reg name =
     Buffer.add_char ctx.buf '\n'
   end
 
+(* hark sla-size: SA_IMM32_MOV=1 loads a 64-bit register with an
+   immediate in [0, 2^32) through its 32-bit name (mov ecx, n:
+   5 bytes, zero-extends, flags untouched) instead of
+   mov rcx, n (7 bytes sign-extended imm32, 10 bytes movabs
+   above 2^31).  Same register value, same flags. *)
+let imm32_mov_on = Sys.getenv_opt "SA_IMM32_MOV" = Some "1"
+let alloc_die_on = Sys.getenv_opt "SA_ALLOC_DIE" = Some "1"
+let memcpy_call_on = Sys.getenv_opt "SA_MEMCPY_CALL" = Some "1"
+let reg32_of = function
+  | "rax" -> Some "eax" | "rbx" -> Some "ebx" | "rcx" -> Some "ecx"
+  | "rdx" -> Some "edx" | "rsi" -> Some "esi" | "rdi" -> Some "edi"
+  | "r8" -> Some "r8d" | "r9" -> Some "r9d" | "r10" -> Some "r10d"
+  | "r11" -> Some "r11d" | "r12" -> Some "r12d" | "r13" -> Some "r13d"
+  | "r14" -> Some "r14d" | "r15" -> Some "r15d"
+  | _ -> None
+
 let emit_mov_imm ctx reg n =
+  let reg =
+    if imm32_mov_on && Int64.compare n 0L >= 0
+       && Int64.compare n 0xFFFFFFFFL <= 0
+    then (match reg32_of reg with Some r -> r | None -> reg)
+    else reg
+  in
   Buffer.add_string ctx.buf "    mov ";
   Buffer.add_string ctx.buf reg;
   Buffer.add_string ctx.buf ", ";
@@ -1974,6 +1996,8 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
          Hashtbl.replace stack_area_off dst (!next_slot, sz))
       stack_areas
   end;
+  Sa_regalloc.areas :=
+    Hashtbl.fold (fun _ v acc -> v :: acc) stack_area_off [];
   let frame_size =
     let raw = !next_slot in
     max 16 (((raw + 15) / 16) * 16)
@@ -2253,6 +2277,129 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
     Hashtbl.iter
       (fun l i -> Hashtbl.replace label_dirty l in_mask.(i - lo))
       label_idx
+  end;
+  (* hark sla-size: SA_SLOT_SHARE=1 frame-slot sharing for
+     block-local temporaries.  A register whose every occurrence
+     lies in one basic block (blocks split at labels and after
+     terminators) and whose first occurrence there is a pure
+     write never carries a value into or out of that block, so
+     temporaries of different blocks can share a frame slot.
+     Sharing only shrinks the register area, so hot slots land
+     in [rbp-8]..[rbp-128] (disp8, 3 bytes shorter per access).
+     Excluded: pins (flushed/reloaded at safepoints anywhere),
+     params, status slots, fallible payloads (Try reads their
+     slots), and whole functions with Native or Va_op bodies.
+     Functions with <= 16 slots keep their layout. *)
+  if Sys.getenv_opt "SA_SLOT_SHARE" = Some "1" && hi > lo then begin
+    let names_with_slot =
+      Hashtbl.fold (fun n i acc -> if i.slot <> "" then n :: acc else acc)
+        reg_info []
+    in
+    if List.length names_with_slot > 16 then begin
+      let ok = ref true in
+      let blk : (string, int) Hashtbl.t = Hashtbl.create 256 in
+      let b = ref 0 in
+      for i = lo to hi - 1 do
+        let inst = insts.(i) in
+        (match inst.body with
+         | Label _ -> incr b
+         | Native _ | Va_op _ -> ok := false
+         | _ -> ());
+        let (reads, writes) = inst_reads_writes inst in
+        List.iter
+          (fun r ->
+             match Hashtbl.find_opt blk r with
+             | Some x when x = !b -> ()
+             | _ -> Hashtbl.replace blk r (-1))
+          reads;
+        List.iter
+          (fun w ->
+             match Hashtbl.find_opt blk w with
+             | None -> Hashtbl.replace blk w !b
+             | Some x when x = !b -> ()
+             | Some _ -> Hashtbl.replace blk w (-1))
+          writes;
+        (match inst.body with
+         | Br _ | Br_null _ | Jmp _ | Return _ | Early_return
+         | Panic _ | Panic_msg _ | Try_op _ | Try_bare _ -> incr b
+         | _ -> ())
+      done;
+      if !ok then begin
+        let is_param n = List.exists (fun p -> p.pname = n) fsig.params in
+        let is_fallible n =
+          match !fallible_payload with
+          | Some t -> Hashtbl.mem t n
+          | None -> false
+        in
+        let score n =
+          let i = info_of n in
+          i.uses + i.br_uses + i.defs + i.loop_bonus
+        in
+        let groups : (int, (int * string) list) Hashtbl.t = Hashtbl.create 64 in
+        let others = ref [] in
+        List.iter
+          (fun n ->
+             let i = info_of n in
+             let local =
+               match Hashtbl.find_opt blk n with
+               | Some x when x >= 0 -> Some x
+               | _ -> None
+             in
+             match local with
+             | Some bk
+               when i.pin = "" && not (is_param n)
+                    && not (String.contains n '\000')
+                    && not (is_fallible n) ->
+                 let l = try Hashtbl.find groups bk with Not_found -> [] in
+                 Hashtbl.replace groups bk ((score n, n) :: l)
+             | _ -> others := (score n, n) :: !others)
+          names_with_slot;
+        if Hashtbl.length groups > 0 then begin
+          (* pool slot k: the k-th hottest local of every block *)
+          let pool_score = Hashtbl.create 64 in
+          let members = Hashtbl.create 64 in
+          let pool_n = ref 0 in
+          Hashtbl.iter
+            (fun _ l ->
+               let l =
+                 List.sort
+                   (fun (sa, na) (sb, nb) ->
+                      if sa <> sb then compare sb sa else compare na nb)
+                   l
+               in
+               List.iteri
+                 (fun k (sc, n) ->
+                    let prev = try Hashtbl.find pool_score k with Not_found -> 0 in
+                    Hashtbl.replace pool_score k (prev + sc);
+                    Hashtbl.replace members n k;
+                    if k + 1 > !pool_n then pool_n := k + 1)
+                 l)
+            groups;
+          let items =
+            List.map (fun (sc, n) -> (sc, `Reg n)) !others
+            @ List.init !pool_n (fun k -> (Hashtbl.find pool_score k, `Pool k))
+          in
+          let key = function `Reg n -> "r" ^ n | `Pool k -> Printf.sprintf "p%08d" k in
+          let items =
+            List.sort
+              (fun (sa, a) (sb, b) ->
+                 if sa <> sb then compare sb sa else compare (key a) (key b))
+              items
+          in
+          let pool_slot = Hashtbl.create 64 in
+          List.iteri
+            (fun idx (_, it) ->
+               let s = "[rbp" ^ string_of_int (-8 * (idx + 1)) ^ "]" in
+               match it with
+               | `Reg n -> (info_of n).slot <- s
+               | `Pool k -> Hashtbl.replace pool_slot k s)
+            items;
+          Hashtbl.iter
+            (fun n k -> (info_of n).slot <- Hashtbl.find pool_slot k)
+            members
+        end
+      end
+    end
   end;
   let ctx =
     { buf; fsig; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; alloc_inline; flush_elide; modify_inline; rax_cache = None; pins; dirty_pins = Hashtbl.create 8; stale_pins = Hashtbl.create 8; reload_hint = Hashtbl.create 4; label_dirty; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
@@ -2634,6 +2781,15 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
           | None -> ());
          (* F4 core allocator: 16B header, [ptr-8]=req size *)
          load_op ctx "rdi" size;
+         if ctx.object_mode && alloc_die_on then begin
+           (* hark sla-size SA_ALLOC_DIE=1 (--object): the runtime
+              wrapper checks for 0 and dies with 235 itself, so the
+              site is one call (same result, same exit path) *)
+           emit ctx (if nozero then "    call sa_heap_alloc_nozero_die"
+                     else "    call sa_heap_alloc_die");
+           emit_fresh ctx "" "alloc_done" l_done ":";
+           store_op ctx "rax" dst
+         end else begin
          emit ctx (if nozero then (if ctx.object_mode then "    call sa_heap_alloc_nozero" else "    call .Lsa_heap_alloc_nozero") else if ctx.object_mode then "    call sa_heap_alloc" else "    call .Lsa_heap_alloc");
          emit ctx "    test rax, rax";
          let l_fail = fresh_id ctx in
@@ -2644,6 +2800,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
          emit ctx (if ctx.object_mode then "    call sa_oom_die" else "    call .Lsa_oom_die");
          emit_fresh ctx "" "alloc_done" l_done ":";
          store_op ctx "rax" dst
+         end
      | Alloc { dst; size; stack = true; _ } ->
          (match Hashtbl.find_opt stack_area_off dst, size with
           | Some (off, _area_sz), (Imm n | Imm_u n)
@@ -2962,6 +3119,15 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
          load_op ctx "rax" (Reg src);
          store_op ctx "rax" dst
      | Early_return -> emit2 ctx "    jmp " (ret_label ctx)
+     | Panic (Imm n | Imm_u n) when imm32_mov_on ->
+         (* hark sla-size (SA_IMM32_MOV=1): constant panic code
+            folds to its exit status, same exit_group(status) *)
+         ctx.rax_cache <- None;
+         emit_imm ctx "    mov edi, "
+           ((Int64.to_int (Int64.logand n 127L)) + 128);
+         emit ctx "    mov eax, 231";
+         emit ctx "    syscall";
+         emit ctx "    ud2"
      | Panic code ->
          load_op ctx "rax" code;
          emit ctx "    and eax, 127";
@@ -3018,6 +3184,14 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
          load_op ctx "rdi" dst;
          load_op ctx "rsi" src;
          load_op ctx "rcx" n;
+         if ctx.object_mode && memcpy_call_on then begin
+           (* hark sla-size SA_MEMCPY_CALL=1 (--object): the same
+              copy sequence lives once in the runtime
+              (sa_memmove_rcx); it touches only rax/rcx/rdi/rsi/r8
+              and flags, like the inline body, so pins stay valid *)
+           ctx.rax_cache <- None;
+           emit ctx "    call sa_memmove_rcx"
+         end else begin
          let l_fwd = fresh_id ctx in
          let l_done = fresh_id ctx in
          emit ctx "    cmp rdi, rsi";
@@ -3044,6 +3218,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
          emit ctx "    and rcx, 7";
          emit ctx "    rep movsb";
          emit_fresh ctx "" "mem_done" l_done ":"
+         end
      | Memset { dst; val_byte; n } ->
          load_op ctx "rdi" dst;
          load_op ctx "rax" val_byte;
@@ -3263,6 +3438,7 @@ sa_env_xdg_data_home_dir sa_env_xdg_config_home_dir
 sa_env_xdg_state_home_dir sa_env_xdg_cache_home_dir sa_env_xdg_data_dirs
 sa_env_xdg_config_dirs sa_env_buffer_data sa_env_buffer_len
 sa_env_buffer_free sa_time_instant_ns sa_time_cpu_ns sa_time_unix_s
+sa_heap_mark sa_heap_release
 sa_time_unix_ms sa_time_unix_ns sa_time_utc_now sa_time_sleep_ns
 sa_time_sleep_ms sa_time_iso_from_unix_ms sa_time_parse_iso
 sa_time_get_full_year sa_time_get_month sa_time_get_date sa_time_get_hours
@@ -21318,6 +21494,37 @@ sa_time_gmt3:
 sa_time_comma_sp:
     .byte 44,32|};
   end;
+  (* hark sla-size phase 3: per-turn heap regions (G119).
+     sa_heap_mark() returns the bump cursor; sa_heap_release(m)
+     rewinds the cursor to [m] (ignored when m is above the
+     cursor) and empties every size-class freelist, so all
+     blocks allocated since the mark are reclaimed at once and
+     no freelist entry can point into the rewound range (the
+     freelists also hold below-mark blocks; those leak, they are
+     never double-handed).  The caller guarantees nothing
+     allocated after the mark is reachable afterwards (a turn /
+     request boundary).  Single-threaded use only: the lock is
+     not taken. *)
+  if (declared "sa_heap_mark" || declared "sa_heap_release")
+     && not (defined "sa_heap_mark") && not (defined "sa_heap_release") then
+    e {|sa_heap_mark:
+    mov rax, qword ptr [rip + sa_heap_cursor]
+    ret
+sa_heap_release:
+    mov rax, qword ptr [rip + sa_heap_cursor]
+    cmp rdi, rax
+    ja .Lsa_heap_release_done
+    mov qword ptr [rip + sa_heap_cursor], rdi
+    lea rdx, [rip + sa_heap_freelist]
+    xor eax, eax
+    mov ecx, 23
+.Lsa_heap_release_fl:
+    mov qword ptr [rdx], rax
+    add rdx, 8
+    dec ecx
+    jnz .Lsa_heap_release_fl
+.Lsa_heap_release_done:
+    ret|};
   if (declared "sa_time_instant_ns" || declared "sa_time_cpu_ns" || declared "sa_time_unix_s" || declared "sa_time_unix_ms" || declared "sa_time_unix_ns" || declared "sa_time_sleep_ns" || declared "sa_time_sleep_ms") && not (defined "sa_time_instant_ns") && not (defined "sa_time_unix_s") && not (defined "sa_time_unix_ms") && not (defined "sa_time_unix_ns") && not (defined "sa_time_sleep_ns") && not (defined "sa_time_sleep_ms") then begin
       e {|sa_time_instant_ns:
     sub rsp, 16
@@ -139478,6 +139685,7 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
      (komodo ships with it set: the per-function getenv was the
      whole constprop cost there) *)
   let constprop = Constprop_asm.enabled () in
+  let regalloc = Sa_regalloc.enabled () in
   let alloc_inline =
     match Sys.getenv_opt "SA_NO_ALLOC_INLINE" with
     | None | Some "0" -> true
@@ -139547,6 +139755,45 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
            e (Printf.sprintf "    jmp .L%s" n))
         [ "sa_heap_alloc"; "sa_heap_alloc_nozero"; "sa_heap_free";
           "sa_heap_free_root"; "sa_oom_die" ];
+      (* hark sla-size: dying allocation wrappers for SA_ALLOC_DIE=1
+         unit objects (keep the caller's stack alignment) *)
+      List.iter
+        (fun (n, target) ->
+           e (Printf.sprintf "    .globl %s" n);
+           e (Printf.sprintf "%s:" n);
+           e "    sub rsp, 8";
+           e (Printf.sprintf "    call %s" target);
+           e "    add rsp, 8";
+           e "    test rax, rax";
+           e (Printf.sprintf "    jz .L%s_fail" n);
+           e "    ret";
+           e (Printf.sprintf ".L%s_fail:" n);
+           e "    mov edi, 235";
+           e "    jmp .Lsa_oom_die")
+        [ ("sa_heap_alloc_die", ".Lsa_heap_alloc");
+          ("sa_heap_alloc_nozero_die", ".Lsa_heap_alloc_nozero") ];
+      e {|    .globl sa_memmove_rcx
+sa_memmove_rcx:
+    cmp rdi, rsi
+    jbe .Lsa_mmr_fwd
+    lea rax, [rsi + rcx]
+    cmp rdi, rax
+    jae .Lsa_mmr_fwd
+    std
+    lea rdi, [rdi + rcx - 1]
+    lea rsi, [rsi + rcx - 1]
+    rep movsb
+    cld
+    ret
+.Lsa_mmr_fwd:
+    cld
+    mov r8, rcx
+    shr rcx, 3
+    rep movsq
+    mov rcx, r8
+    and rcx, 7
+    rep movsb
+    ret|};
       e "    .section .note.GNU-stack,\"\",@progbits"
     end
   end;
@@ -139647,7 +139894,49 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
          if has_body fsig
             && not (mode = Object && fsig.fkind = Test_func)
          then begin
+           (* hark sla-size: SLA copy/release helpers are generated
+              per unit from the same type layout, so in --object
+              mode each goes into its own COMDAT group keyed by
+              its symbol: the linker keeps one copy across units.
+              Whole-program output is unchanged. *)
+           let comdat =
+             mode = Object && fsig.fkind <> Test_func
+             && Sys.getenv_opt "SA_NO_COMDAT_HELPERS" = None
+             && (let n = fsig.fname in
+                 let pre p =
+                   String.length n > String.length p
+                   && String.sub n 0 (String.length p) = p
+                 in
+                 pre "__sla_deepcopy_" || pre "__sla_vcopy_"
+                 || pre "__sla_release_" || pre "__sla_reldup_"
+                 || pre "__sla_move_" || pre "__sla_relelems_")
+           in
+           (* hark sla-size: SA_FUNCTION_SECTIONS=1 (--object) puts
+              every other function in its own .text.<label> section
+              so the final link can drop unreferenced functions with
+              ld --gc-sections (the linker keeps exactly what a
+              relocation reaches from the entry).  Default off:
+              output unchanged. *)
+           let fsec =
+             (not comdat) && mode = Object && fsig.fkind <> Test_func
+             && Sys.getenv_opt "SA_FUNCTION_SECTIONS" = Some "1"
+           in
+           if comdat then begin
+             let l = fn_label fsig in
+             e (Printf.sprintf
+                  "    .pushsection .text.%s,\"axG\",@progbits,%s,comdat" l l)
+           end else if fsec then
+             e (Printf.sprintf
+                  "    .pushsection .text.%s,\"ax\",@progbits" (fn_label fsig));
+           let ra_start = Buffer.length buf in
+           Sa_regalloc.areas := [];
            emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide ~modify_inline ~alloc_st_mode ~pure_callees m fsig texts buf;
+           if regalloc then begin
+             (* hark sla-size: SA_REGALLOC=1 post-emission pass *)
+             let txt = Buffer.sub buf ra_start (Buffer.length buf - ra_start) in
+             Buffer.truncate buf ra_start;
+             Buffer.add_string buf (Sa_regalloc.optimize txt)
+           end;
            if mode = Object
              && (fsig.fkind = Exported || fsig.fkind = Ffi_wrapper)
            then begin
@@ -139663,7 +139952,8 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
              e (Printf.sprintf "    .globl %s" bare);
              e (Printf.sprintf "    .type %s, @function" bare);
              e (Printf.sprintf "    .set %s, %s" bare (fn_label fsig))
-           end
+           end;
+           if comdat || fsec then e "    .popsection"
          end)
       m.sigs;
   if mode = Object then
