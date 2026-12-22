@@ -6181,6 +6181,7 @@ static SA_UNUSED void sa_cx_guard_loud(const char *msg) {
 static SA_UNUSED int sa_cx_guard_wild(const void *p) {
   return (uintptr_t)p < (uintptr_t)1048576;
 }
+struct stat;
 #if !defined(_WIN32)
 extern int fcntl(int, int, ...);
 extern int getsockopt(int, int, int, void *, unsigned int *);
@@ -6327,9 +6328,9 @@ static SA_UNUSED void sa_cx_guard_lseek(int fd, int whence) {
   char st[144];
   unsigned mode;
   int fl;
-  extern int fstat(int, void *);
+  extern int fstat(int, struct stat *);
   if (whence != 3 && whence != 4) return;
-  if (fstat(fd, st) != 0) return;
+  if (fstat(fd, (struct stat *)st) != 0) return;
   fl = fcntl(fd, 3 /* F_GETFL */);
   if (fl >= 0 && (fl & 2097152 /* O_PATH */)) return;
   mode = *(unsigned *)(st + 24) & 0170000u;
