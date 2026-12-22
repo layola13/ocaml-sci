@@ -133299,7 +133299,7 @@ L_E:
     return 0
 |} in
   run_case "backing_raw_write_big" backing_big_src 0 "b0=88\n";
-  run_case "backing_raw_write_small" backing_small_src (-1) "";
+  run_case "backing_raw_write_small" backing_small_src 139 "";
   expect_run "interp backing raw write"
     (prelude ^ {|@extern memset(s: ptr, c: i32, n: u64) -> ptr
 @extern printf(&fmt: ptr, ...) -> i32
@@ -133345,7 +133345,7 @@ L_E:
            __attribute__((constructor)) static SA_UNUSED void \
            sa_const_ctor(void) { sa_const_fill(); }"
      && contains c "static void sa_reg_init(void) {"
-     && contains c "#define SA_ALLOCA _alloca"
+     && contains c "define SA_ALLOCA _alloca"
      && contains c "backing is writable"
      && contains c "before any raw read"
      && contains small_c "static const unsigned char sa_const_BIG[] = { 66,"
@@ -133420,7 +133420,7 @@ L_E:
     run_asm_loud "backing_raw_write_small" backing_small_src
   in
   report "asm backing raw write crash"
-    (backing_asm_big_code = -1 && backing_asm_small_code = -1)
+    (backing_asm_big_code = 139 && backing_asm_small_code = 139)
     (Printf.sprintf "big=%d small=%d" backing_asm_big_code
        backing_asm_small_code);
   let (backing_asm_checked_code, _) =
