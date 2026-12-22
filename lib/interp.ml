@@ -337,6 +337,20 @@ external recv_c :
   int -> int64 -> int -> int -> int -> int64 * int * string
   = "sa_recv"
 
+(* send for the libc-direct mirror (inventory170):
+   Unix.send accepts only MSG_OOB/MSG_DONTROUTE, so
+   MSG_NOSIGNAL/MSG_DONTWAIT/MSG_MORE and the exact flag
+   shapes go through pty_stubs.c with the caller's errno
+   preset installed.  Arguments are the i32 fd, the
+   source bytes already capped at the source block
+   remainder (the write shape; empty for a NULL buffer,
+   passed through as NULL with the uncapped length), the
+   length, the i32 flags, a NULL-buffer flag and the
+   preset.  Returns (n, errno_after). *)
+external send_c :
+  int -> string -> int64 -> int -> int -> int -> int64 * int
+  = "sa_send_bytecode" "sa_send"
+
 (* fcntl for the libc-direct mirror (inventory142): Unix has
    no fcntl binding, so the variadic call runs through
    pty_stubs.c with the caller's errno preset installed and
@@ -25521,6 +25535,116 @@ and call_builtin it name args =
          | _ ->
              raise
                (Runtime_error "recv: expected buffer pointer"))
+  | "send" ->
+      (* send (inventory170): rank 63 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 0, after recvfrom -- held for the
+         user's own release and skipped, muse relay
+         79893; opendir rank 59 likewise held); emit_c
+         is true libc send but the interpreter rejected
+         it as an unknown extern, and no preamble
+         header declared it for a send-only program
+         (the net helper chunk's <sys/socket.h> only
+         arrives with an sa_net_* name; implicit,
+         measured); emit_c now self-declares it beside
+         recv.  This is the libc direct name, not the
+         core sa_std_net_* send surface; the muse
+         63269 cap-sentinel ruling on the core
+         recv/read sites is untouched.  Semantics
+         measured on the host glibc 2.39 (errno preset
+         42, -fno-builtin): stream and dgram data cross
+         with errno untouched; MSG_NOSIGNAL,
+         MSG_DONTWAIT and MSG_MORE send normally, and
+         unknown flag bits plus MSG_PEEK/MSG_WAITALL/
+         MSG_TRUNC/MSG_CONFIRM/MSG_EOR are ignored on
+         stream; MSG_OOB sends the last byte urgent on
+         stream (the peer's MSG_OOB recv takes it, the
+         rest stays queued) but fails -1/EOPNOTSUPP 95
+         on dgram and at len 0 on a unix stream (len 0
+         MSG_OOB returns 0 on TCP); bad fd -1/EBADF 9
+         judged before flags and buffer, /dev/null and
+         pipe -1/ENOTSOCK 88; a NULL buffer with len > 0
+         fails -1/EFAULT 14, NULL at len 0 returns 0;
+         len 0 returns 0 on a valid socket with errno
+         untouched and still validates the fd; a
+         negative or over-2^31 len is a huge size_t
+         bound and the stream send returns a partial
+         count once the socket buffer fills; an
+         unconnected or listening inet stream fails
+         -1/EPIPE 32, an unconnected dgram
+         -1/EDESTADDRREQ 89, an oversize unix dgram
+         -1/EMSGSIZE 90; a closed peer, own
+         shutdown(SHUT_WR) and peer shutdown(SHUT_RD)
+         all fail -1/EPIPE 32 (TCP: the first send
+         after peer close still succeeds, the next
+         EPIPE); a full socket buffer under
+         MSG_DONTWAIT fails -1/EAGAIN 11 after partial
+         fills.  SIGPIPE: with the default disposition
+         the C process dies (measured exit 141);
+         MSG_NOSIGNAL or an ignored disposition
+         surfaces -1/EPIPE.  Unix.send accepts only
+         MSG_OOB/MSG_DONTROUTE, so the call runs
+         through the pty_stubs.c sa_send stub with the
+         modelled errno preset installed and the
+         kernel keeps its own validation order and
+         errno; the host SIGPIPE disposition is the
+         interpreter's (ignored), so a broken peer is
+         -1/EPIPE here where default-disposition C
+         dies -- the write shape, registered.  The
+         transfer caps at the source block remainder,
+         never reading past it (the write shape):
+         where C would over-read the allocation (UB)
+         this returns a legal short send, exact
+         whenever len fits; a capped dgram send is a
+         shorter datagram where C sends len bytes,
+         registered.  A NULL buffer passes through as
+         NULL with the uncapped len so the kernel
+         EFAULT/0/EOPNOTSUPP shapes surface exactly; a
+         wild or past-end buffer with any len fails
+         loudly (the write safe side), an at-end
+         buffer at len 0 still validates through the
+         stub.  Windows has send in winsock only,
+         registered. *)
+      let i32 v = Int32.to_int (Int64.to_int32 (to_int64 v)) in
+      let fd = i32 (need 0) in
+      let len = to_int64 (need 2) in
+      let flags = i32 (need 3) in
+      if is_null (need 1) then begin
+        let (n, e) = send_c fd "" len flags 1 (errno_get it) in
+        errno_set it e;
+        VInt n
+      end
+      else
+        (match decode_ptr it (need 1) with
+         | Some (b, off) when b <> 0 ->
+             let bytes = block_bytes it (b, off) in
+             if Int64.compare off 0L < 0
+                || Int64.compare off
+                     (Int64.of_int (Bytes.length bytes))
+                   > 0
+             then
+               raise
+                 (Runtime_error
+                    "send: buffer pointer out of bounds");
+             let start = Int64.to_int off in
+             let remaining = Bytes.length bytes - start in
+             let want =
+               if len < 0L
+                  || Int64.compare len
+                       (Int64.of_int remaining) > 0
+               then remaining
+               else Int64.to_int len
+             in
+             let data = Bytes.sub_string bytes start want in
+             let (n, e) =
+               send_c fd data (Int64.of_int want) flags 0
+                 (errno_get it)
+             in
+             errno_set it e;
+             VInt n
+         | _ ->
+             raise
+               (Runtime_error "send: expected buffer pointer"))
   | "fcntl" ->
       (* fcntl (inventory142): rank 35 in the muse 74375
          order of the remaining names (ococ call

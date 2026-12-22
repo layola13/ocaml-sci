@@ -995,6 +995,59 @@ CAMLprim value sa_recv(value fd, value len, value flags,
   CAMLreturn(res);
 }
 
+/* send for the libc-direct interp mirror (inventory170):
+ * Unix.send accepts only MSG_OOB/MSG_DONTROUTE, so
+ * MSG_NOSIGNAL/MSG_DONTWAIT/MSG_MORE and the exact flag
+ * shapes (measured glibc 2.39: unknown flag bits and
+ * MSG_PEEK/MSG_WAITALL/MSG_TRUNC/MSG_CONFIRM/MSG_EOR are
+ * ignored on stream; MSG_OOB sends the last byte urgent
+ * on stream and fails EOPNOTSUPP on dgram and at len 0
+ * on a unix stream; the fd is judged before the flags)
+ * cannot be mirrored through it.  The call itself runs
+ * here over a host copy of the source bytes the
+ * interpreter capped at the source block remainder (the
+ * write shape), with the caller's errno preset
+ * installed; a NULL SA buffer is passed through as NULL
+ * with the uncapped length so the kernel's own EFAULT
+ * (len > 0) / 0 (len 0) / EOPNOTSUPP (len 0 MSG_OOB on
+ * unix stream) shapes surface exactly (measured).
+ * Returns (n, errno_after): n is the raw send return.
+ * SIGPIPE keeps the host disposition: the interpreter
+ * process ignores it by default (the write shape), so a
+ * broken peer surfaces -1/EPIPE here where a C program
+ * with the default disposition dies (measured exit
+ * 141), registered.  A wild SA buffer never reaches
+ * here (the interpreter traps loudly, the write
+ * shape). */
+CAMLprim value sa_send(value fd, value data, value len,
+                       value flags, value nullbuf,
+                       value preset)
+{
+  CAMLparam5(fd, data, len, flags, nullbuf);
+  CAMLxparam1(preset);
+  CAMLlocal1(res);
+  size_t want = (size_t)Int64_val(len);
+  const char *buf = NULL;
+  ssize_t r;
+  int e;
+  if (!Int_val(nullbuf))
+    buf = String_val(data);
+  errno = Int_val(preset);
+  r = send(Int_val(fd), buf, want, Int_val(flags));
+  e = errno;
+  res = caml_alloc_tuple(2);
+  Store_field(res, 0, caml_copy_int64((int64_t)r));
+  Store_field(res, 1, Val_int(e));
+  CAMLreturn(res);
+}
+
+CAMLprim value sa_send_bytecode(value *argv, int argn)
+{
+  (void)argn;
+  return sa_send(argv[0], argv[1], argv[2], argv[3], argv[4],
+                 argv[5]);
+}
+
 /* fcntl for the libc-direct mirror (inventory142): OCaml's
  * Unix module has no fcntl binding, so the variadic call runs
  * here with the caller's errno preset installed and the

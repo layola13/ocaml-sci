@@ -3035,7 +3035,8 @@ let emit_c (m : module_) : string =
          || s.fname = "nanosleep"
          || s.fname = "ntohs"
          || s.fname = "poll"
-         || s.fname = "readdir")
+         || s.fname = "readdir"
+         || s.fname = "send")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3211,6 +3212,16 @@ let emit_c (m : module_) : string =
          compatible.  Windows has recv in winsock
          only, registered. *)
       emit "extern long recv(int, void *, size_t, int);";
+    if List.exists (fun s -> s.fname = "send") externs then
+      (* send (inventory170): POSIX name with no ISO C
+         declaration; without this a send-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         net helper chunk's <sys/socket.h> declaration
+         (ssize_t, long on Linux) beside it is
+         compatible.  Windows has send in winsock
+         only, registered. *)
+      emit "extern long send(int, const void *, size_t, int);";
     if List.exists (fun s -> s.fname = "fcntl") externs then
       (* fcntl (inventory142): POSIX name with no ISO C
          declaration; without this a fcntl-only

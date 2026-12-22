@@ -43678,6 +43678,359 @@ L_DONE:
              \    !de\n    !buf\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* send (inventory170): rank 63 in the muse 74375
+     order (ococ freq 0, after recvfrom -- held for the
+     user's own release and skipped per muse relay
+     79893, opendir rank 59 likewise held); emit_c was
+     true libc send but the interpreter rejected it as
+     an unknown extern, and the C end compiled implicit
+     without an sa_net_* name (measured with
+     -Werror=implicit-function-declaration on a minimal
+     probe; emit_c now self-declares send beside recv).
+     This is the libc direct name, not the core
+     sa_std_net_* send surface; the muse 63269
+     cap-sentinel ruling on the core recv/read sites is
+     untouched.  Measured glibc 2.39 shapes (errno
+     preset 42): stream/dgram data cross errno
+     untouched; MSG_NOSIGNAL/MSG_DONTWAIT/MSG_MORE send
+     normally, unknown flag bits and MSG_PEEK/
+     MSG_WAITALL/MSG_TRUNC/MSG_CONFIRM/MSG_EOR ignored
+     on stream; MSG_OOB sends the last byte urgent on
+     stream but fails EOPNOTSUPP 95 on dgram and at
+     len 0 on a unix stream (0 on TCP); bad fd EBADF 9
+     judged before flags/buffer, /dev/null and pipe
+     ENOTSOCK 88; NULL buffer len > 0 EFAULT 14, NULL
+     len 0 returns 0; len 0 returns 0 errno untouched
+     and still validates; negative/over-2^31 len is a
+     huge size_t bound returning a partial count;
+     unconnected/listening inet stream EPIPE 32,
+     unconnected dgram EDESTADDRREQ 89, oversize unix
+     dgram EMSGSIZE 90; closed peer / own SHUT_WR /
+     peer SHUT_RD EPIPE 32; full buffer under
+     MSG_DONTWAIT EAGAIN 11; default-disposition
+     SIGPIPE kills the C process (exit 141 measured),
+     MSG_NOSIGNAL surfaces EPIPE.  Unix.send takes only
+     OOB/DONTROUTE, so the interp call runs through
+     the pty_stubs.c sa_send stub; the transfer caps
+     at the source block remainder (the write shape,
+     interp-only check below -- C over-reads there,
+     UB).  A wild buffer traps loudly (the loud check
+     below).  errno preset before each call. *)
+  let send_src = {|@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+@extern socket(domain: i32, type: i32, protocol: i32) -> i32
+@extern send(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
+@extern recv(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
+@extern close(fd: i32) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const HELLO = utf8:"hello"
+@const AB = utf8:"ab"
+@const CD = utf8:"cd"
+@const EF = utf8:"ef"
+@const G = utf8:"g"
+@const HI = utf8:"hi"
+@const XY = utf8:"XY"
+@const DN = utf8:"/dev/null"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n\0"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    sv = alloc 8
+    buf = alloc 64
+    r = call @socketpair(1, 1, 0, sv)
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    store ep+0, 42 as i32
+    n = call @send(a, &HELLO, 5, 0)
+    e1 = load ep+0 as i32
+    ok = eq n, 5
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @recv(b, buf, 64, 0)
+    ok = eq m, 5
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+0 as u8
+    ok = eq bv, 104
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+4 as u8
+    ok = eq bv, 111
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @send(a, &AB, 2, 16384)
+    e2 = load ep+0 as i32
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @send(a, &CD, 2, 64)
+    e3 = load ep+0 as i32
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @send(a, &EF, 2, 32768)
+    e4 = load ep+0 as i32
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @send(a, &G, 1, 0)
+    e5 = load ep+0 as i32
+    ok = eq n, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @recv(b, buf, 64, 0)
+    ok = eq m, 7
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+0 as u8
+    ok = eq bv, 97
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+6 as u8
+    ok = eq bv, 103
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @send(a, &HI, 2, 1073741824)
+    e6 = load ep+0 as i32
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @recv(b, buf, 64, 0)
+    ok = eq m, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @send(a, &XY, 2, 1)
+    e7 = load ep+0 as i32
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @recv(b, buf, 64, 1)
+    ok = eq m, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+0 as u8
+    ok = eq bv, 89
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @recv(b, buf, 64, 0)
+    ok = eq m, 1
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+0 as u8
+    ok = eq bv, 88
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @send(a, &HI, 0, 0)
+    e8 = load ep+0 as i32
+    ok = eq n, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @send(a, 0, 0, 0)
+    e9 = load ep+0 as i32
+    ok = eq n, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @send(a, 0, 2, 0)
+    e10 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @send(9999, &HI, 0, 0)
+    e11 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @send(a, &HI, 0, 1)
+    e12 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @send(9999, &HI, 2, 1)
+    e13 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    fd = call @open(&DN, 2)
+    store ep+0, 42 as i32
+    n = call @send(fd, &HI, 2, 0)
+    e14 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    c = call @close(a)
+    !c
+    c = call @close(b)
+    !c
+    r = call @socketpair(1, 2, 0, sv)
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    store ep+0, 42 as i32
+    n = call @send(a, &HI, 2, 0)
+    e15 = load ep+0 as i32
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @recv(b, buf, 64, 0)
+    ok = eq m, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+1 as u8
+    ok = eq bv, 105
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @send(a, &HI, 2, 1)
+    e16 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(a)
+    !c
+    c = call @close(b)
+    !c
+    s = call @socket(2, 1, 0)
+    store ep+0, 42 as i32
+    n = call @send(s, &HI, 2, 16384)
+    e17 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(s)
+    !c
+    s = call @socket(2, 2, 0)
+    store ep+0, 42 as i32
+    n = call @send(s, &HI, 2, 0)
+    e18 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(s)
+    !c
+    r = call @socketpair(1, 1, 0, sv)
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    c = call @close(b)
+    !c
+    store ep+0, 42 as i32
+    n = call @send(a, &HI, 2, 16384)
+    e19 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(a)
+    !c
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19)
+    !q
+    !e19
+    !e18
+    !e17
+    !e16
+    !e15
+    !e14
+    !e13
+    !e12
+    !e11
+    !e10
+    !e9
+    !e8
+    !e7
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !s
+    !fd
+    !bv
+    !m
+    !n
+    !b
+    !a
+    !r
+    !bad
+    !ok
+    !buf
+    !sv
+    !ep
+    return 0
+|} in
+  run_case "send" (prelude ^ send_src) 0
+    "fails=0 e=42,42,42,42,42,42,42,42,42,14,9,95,9,88,42,95,32,89,32\n";
+  expect_run "interp send" send_src 0
+    "fails=0 e=42,42,42,42,42,42,42,42,42,14,9,95,9,88,42,95,32,89,32\n";
+  expect_run "interp send cap"
+    {|@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+@extern send(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
+@extern recv(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
+@extern close(fd: i32) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"n=%ld,%ld e=%d,%d b=%ld,%ld\n\0"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    sv = alloc 8
+    buf = alloc 8
+    out = alloc 8
+    store buf+0, 65 as u8
+    store buf+7, 72 as u8
+    r = call @socketpair(1, 1, 0, sv)
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    store ep+0, 42 as i32
+    n1 = call @send(a, buf, 100, 0)
+    e1 = load ep+0 as i32
+    m = call @recv(b, out, 8, 0)
+    b0 = load out+0 as u8
+    store ep+0, 42 as i32
+    n2 = call @send(a, buf, -1, 0)
+    e2 = load ep+0 as i32
+    m = call @recv(b, out, 8, 0)
+    b7 = load out+7 as u8
+    q = call @printf(&F, n1, n2, e1, e2, b0, b7)
+    !q
+    !b7
+    !b0
+    !m
+    !e2
+    !e1
+    !n2
+    !n1
+    !b
+    !a
+    !r
+    !out
+    !buf
+    !sv
+    !ep
+    return 0
+|} 0 "n=8,8 e=42,42 b=65,72\n";
+  check "interp send loud"
+    (try
+       ignore
+         (run_str
+            "@extern send(fd: i32, buf: ptr, len: u64, flags: i32) -> i64\n\
+             @main() -> i32:\nL_E:\n    r = call @send(0, 12345, 8, 0)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for
