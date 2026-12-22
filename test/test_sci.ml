@@ -44646,6 +44646,229 @@ L_PARENT:
     "fails=0 e=22 st=0\n";
   expect_run "interp setgid wide" setgid_wide_src 0
     "fails=0 e=22 st=0\n";
+  (* setgroups (inventory173): rank 66 in the muse
+     74375 order (ococ freq 0, after setgid); emit_c
+     was true libc setgroups but the interpreter
+     rejected it as an unknown extern and the C end
+     compiled implicit (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares
+     setgroups beside setgid).  Measured glibc 2.39
+     shapes (errno preset 42, -fno-builtin, -O1/-O2
+     identical, every group-changing call in a fork
+     child): success 0 with errno untouched, the
+     kernel sorts the supplementary groups with
+     duplicates kept, size 0 clears and never reads
+     the list (NULL or wild alike), the size
+     truncates to int in the glibc wrapper (2^32
+     clears, 2^32+1 sets one group), an
+     unprivileged caller fails -1/EPERM before any
+     argument is judged, a size truncating negative
+     or above NGROUPS_MAX 65536 fails -1/EINVAL
+     before the list is read, a NULL or wild list at
+     a valid positive size fails -1/EFAULT, and a
+     list holding the invalid gid -1 or an unmapped
+     gid fails -1/EINVAL (unmapped is this host's
+     user-namespace shape, not pinned).  The group
+     change is real at both ends, so the pin only
+     ever succeeds inside a fork child (reported via
+     its exit status) and its in-process calls are
+     the always-failing EINVAL/EFAULT shapes; host
+     groups never move.  A wild list at a valid
+     positive size is loud in the interpreter where
+     glibc fails EFAULT, pinned separately below. *)
+  let setgroups_src = {|@extern setgroups(size: i64, list: ptr) -> i32
+@extern fork() -> i32
+@extern waitpid(pid: i32, status: ptr, options: i32) -> i32
+@extern _exit(code: i32) -> void
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d st=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    stslot = alloc 8
+    lst = alloc 16
+    store lst+0, 1000 as i32
+    store lst+4, -1 as i32
+    store ep+0, 42 as i32
+    r1 = call @setgroups(-1, lst)
+    e1 = load ep+0 as i32
+    ok = eq r1, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e1, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @setgroups(65537, lst)
+    e2 = load ep+0 as i32
+    ok = eq r2, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e2, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r3 = call @setgroups(1, 0)
+    e3 = load ep+0 as i32
+    ok = eq r3, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e3, 14
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r4 = call @setgroups(2, lst)
+    e4 = load ep+0 as i32
+    ok = eq r4, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e4, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r5 = call @setgroups(2147483648, lst)
+    e5 = load ep+0 as i32
+    ok = eq r5, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e5, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    p = call @fork()
+    ischild = eq p, 0
+    br ischild -> L_CHILD, L_PARENT
+L_CHILD:
+    store lst+0, 3000 as i32
+    store lst+4, 1000 as i32
+    store lst+8, 3000 as i32
+    store ep+0, 42 as i32
+    c1 = call @setgroups(3, lst)
+    ce1 = load ep+0 as i32
+    store lst+0, 1000 as i32
+    store ep+0, 42 as i32
+    c2 = call @setgroups(4294967297, lst)
+    ce2 = load ep+0 as i32
+    store ep+0, 42 as i32
+    c3 = call @setgroups(0, 0)
+    ce3 = load ep+0 as i32
+    store ep+0, 42 as i32
+    c4 = call @setgroups(0, 12345)
+    ce4 = load ep+0 as i32
+    store ep+0, 42 as i32
+    c5 = call @setgroups(4294967296, lst)
+    ce5 = load ep+0 as i32
+    cok = eq c1, 0
+    cok2 = eq ce1, 42
+    cok3 = eq c2, 0
+    cok4 = eq ce2, 42
+    cok5 = eq c3, 0
+    cok6 = eq ce3, 42
+    cok7 = eq c4, 0
+    cok8 = eq ce4, 42
+    cok9 = eq c5, 0
+    cok10 = eq ce5, 42
+    csum = add cok, cok2
+    csum = add csum, cok3
+    csum = add csum, cok4
+    csum = add csum, cok5
+    csum = add csum, cok6
+    csum = add csum, cok7
+    csum = add csum, cok8
+    csum = add csum, cok9
+    csum = add csum, cok10
+    code = sub 10, csum
+    !code
+    !csum
+    !cok10
+    !cok9
+    !cok8
+    !cok7
+    !cok6
+    !cok5
+    !cok4
+    !cok3
+    !cok2
+    !cok
+    !ce5
+    !c5
+    !ce4
+    !c4
+    !ce3
+    !c3
+    !ce2
+    !c2
+    !ce1
+    !c1
+    !ischild
+    !p
+    !bad
+    !ok
+    !e5
+    !r5
+    !e4
+    !r4
+    !e3
+    !r3
+    !e2
+    !r2
+    !e1
+    !r1
+    !lst
+    !stslot
+    !fails
+    !ep
+    call @_exit(code)
+    return 3
+L_PARENT:
+    !ischild
+    store stslot+0, -777 as i32
+    w = call @waitpid(p, stslot, 0)
+    st = load stslot+0 as i32
+    ok = eq w, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq st, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, st)
+    !q
+    !st
+    !w
+    !p
+    !bad
+    !ok
+    !e5
+    !r5
+    !e4
+    !r4
+    !e3
+    !r3
+    !e2
+    !r2
+    !e1
+    !r1
+    !lst
+    !stslot
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "setgroups" (prelude ^ setgroups_src) 0
+    "fails=0 e=22,22,14,22,22 st=0\n";
+  expect_run "interp setgroups" setgroups_src 0
+    "fails=0 e=22,22,14,22,22 st=0\n";
+  check "interp setgroups loud"
+    (try
+       ignore
+         (run_str
+            "@extern setgroups(size: i64, list: ptr) -> i32\n\
+             @main() -> i32:\nL_E:\n    r = call @setgroups(2, 12345)\n\
+             \    !r\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for
