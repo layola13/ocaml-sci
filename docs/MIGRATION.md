@@ -7202,6 +7202,70 @@ CHECK/GENERATED/DEFAULT 子查询
 放宽，或 INSERT..SELECT 源 ORDER
 BY/LIMIT，或 pg/mysql 真服务器差分。
 
+## db 单元 164：展开列上限放宽
+
+展开列上限放宽，口径先 python3 sqlite3
+3.45.1 实测：多表 JOIN 星号展开、混排
+重复、派生/CTE/视图/复合两侧、子查询
+内层标量/IN/EXISTS 展开列数判定、
+INSERT..SELECT 目标列数匹配、RETURNING
+混排、聚合/GROUP BY 展开列在 SQLite
+均无 8/16 列上限（17 列混排、9 列派生/
+CTE/视图/CTAS、16 列复合、EXISTS 17 列、
+RETURNING 9/16 列、聚合裸列均通；标量/
+IN 多列与 INSERT 元数不符、复合元数
+不符回错）。本单元把普通 SELECT 的展开
+结果列上限由 8 抬到 16，与既有结构一致
+（每表 ≤8 列、JOIN 两表展开 ≤16、混排
+含表达式项的总数 ≤16，书写项上限 8 沿
+既有）：ASM 项数组（sel_cols/tmp_cols/
+kind/alias/qual/expr/agg roots 与 raw、
+item_colls）由 8 槽交错布局搬到 scratch
+尾部空闲区扩为 16 槽，展开例程书面项
+暂存后直写宽数组；interp 同步 cap 参数。
+主形/JOIN/LEFT JOIN/自连接别名、DISTINCT
+（collation 沿展开列）、ORDER BY 别名/
+表达式、LIMIT/OFFSET、表达式混排、生成
+列、派生/CTE/视图/CTAS 外层 d.*/vv.* 混排
+（源 8 列 + 混排至 16）、attach 源
+at.* 混排、? 与 prepare/bind/
+step/reset/clear/finalize、事务/保存点/
+FK/query_only 回 8/EXPLAIN/重开均通，
+超 16 回 1 不造行。诚实界（回 1，SQLite
+允许，均为 8 宽 staging 结构界）：聚合/
+GROUP BY/HAVING 展开总数 ≤8（agg_cells
+[32][8]；展开列须全分组键沿既有裸列
+规则）、复合分支展开 ≤8（union 行宽
+8 格；分支 lone * 与 big.* 8 列通）、
+INSERT..SELECT 源展开 ≤8（目标 ≤8 列，
+超界与元数不符同回 1）、RETURNING 混排
+展开 ≤8（缓存行宽 8 格）、派生/CTE/
+视图/CTAS 内层物化 ≤8 列（既有界，外层
+混排放宽至 16）、子查询捕获物化 ≤8 列
+（EXISTS 混排 9 列回 1，big.* 8 列通；
+标量/IN 须 1 列沿既有）。既有语料期望
+翻转 2 处（qstar161 的 *,c1 8 列表与
+big.*,u.* JOIN 9 列现按 SQLite 成功，
+改同长仍错形 *,zz 与 big.c9，保持回 1
+与状态不变；新语料覆盖成功形）。新增
+wstar164 双侧同语料 222 项检查（主形/
+JOIN/LEFT/自连接/别名、DISTINCT/ORDER/
+表达式混排、聚合分组界、复合、派生/
+CTE/视图/CTAS 内外层、子查询各位置、
+INSERT..SELECT、RETURNING、生成列、
+触发器、FK、事务/保存点、query_only、
+EXPLAIN、attach、prepare 周期、重开、
+超界坏形）与跨后端相位 write/read/
+read2 分别 18/20/14 项检查（main+aux
+文件库、双向读写，magics SCDB110U、
+载荷 94256 不变，持久化格式不变）。
+剩余偏离：上述诚实界；pg/mysql 真服务
+器差分未做；sci 引擎持久化（open 仍不
+落盘）未做。全量 test_sci 读数见提交
+说明。下一步：INSERT..SELECT 源 ORDER
+BY/LIMIT，或复合 ORDER BY 序数键，或
+pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

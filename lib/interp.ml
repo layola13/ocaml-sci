@@ -1095,7 +1095,8 @@ type my_result = {
    FROM table, an unknown column, and SELECT * expanding
    to t columns then u columns (bare JSON keys, duplicates
    kept) follow SQLite.  Explicit items stay <= 8, * may
-   expand to <= 16.  Unit 157: aggregate items, GROUP BY
+   expand to <= 16 (unit 164: mixed star items
+   too, in a plain SELECT).  Unit 157: aggregate items, GROUP BY
    and HAVING combine with JOIN over the joined row
    (group keys and aggregate arguments qualified or
    unqualified-unique, ambiguous unqualified is
@@ -1704,8 +1705,10 @@ type sqlite_limit = sqlite_value option
 type sqlite_item =
   (* unit 161: a star item, bare (None) or qualified
      t.* (Some t); expanded against the FROM tables
-     at validate / execution, at most 8 result
-     columns, no alias (SQLite measured) *)
+     at validate / execution, at most 16 result
+     columns in a plain SELECT (unit 164; 8 in the
+     8-wide staging contexts), no alias (SQLite
+     measured) *)
   | Sq_item_star of string option
   | Sq_item_col of sqlite_colref * string option
   | Sq_item_agg of sqlite_agg * string option
@@ -13751,12 +13754,21 @@ let sq_ref_name tables ref =
    errors, as SQLite; an outer-table qualifier in a
    captured subquery inner names no inner table and
    errors likewise).  Expanded columns are qualified
-   column items; the expanded list is at most 8
-   result columns (the item-slot bound; a lone bare
-   * keeps its cols=None form and may exceed it over
-   a JOIN, as before).  Generated columns expand as
-   in a lone *, rowid is not a column. *)
-let sq_expand_star_items tables items =
+   column items; unit 164: the expanded list is at
+   most cap result columns -- 16 for a plain SELECT
+   (the widened ASM item arrays; one table <= 8
+   columns, a JOIN of two <= 16, mixed expression
+   items count toward the 16), 8 where the result
+   stages through an 8-wide structure (aggregate /
+   GROUP BY / HAVING agg_cells, compound branch
+   union rows, INSERT..SELECT source, RETURNING
+   cache rows; materialized derived / CTE / view /
+   captured sources keep their existing 8-column
+   bound, scalar / IN inners their 1-column rule).
+   A lone bare * keeps its cols=None form.  Generated
+   columns expand as in a lone *, rowid is not a
+   column. *)
+let sq_expand_star_items cap tables items =
   let expanded =
     List.concat_map
       (function
@@ -13784,7 +13796,7 @@ let sq_expand_star_items tables items =
         | it -> [ it ])
       items
   in
-  if List.length expanded > 8 then raise (Sq_error 1);
+  if List.length expanded > cap then raise (Sq_error 1);
   expanded
 
 (* unit 73: index lookup by name (case-insensitive) *)
@@ -14586,7 +14598,7 @@ let sq_validate_returning tname t = function
                | _ -> false)
              items
         then raise (Sq_error 1)
-        else sq_expand_star_items [ (tname, t, 0) ] items
+        else sq_expand_star_items 8 [ (tname, t, 0) ] items
       in
       let check (qual, c) =
         (match qual with
@@ -14738,7 +14750,7 @@ let rec sq_validate_raw db = function
                     name it); written qualified columns
                     stay outside the slice *)
                  let items =
-                   sq_expand_star_items [ (src, st, 0) ]
+                   sq_expand_star_items 8 [ (src, st, 0) ]
                      items in
                  List.iter
                    (function
@@ -14800,7 +14812,7 @@ let rec sq_validate_raw db = function
               DISTINCT ORDER BY result-column check,
               alias indices) *)
            let items =
-             sq_expand_star_items tables
+             sq_expand_star_items 16 tables
                (Option.value cols ~default:[])
            in
            let is_agg = function
@@ -14811,6 +14823,13 @@ let rec sq_validate_raw db = function
            let agg_query =
              group <> [] || List.exists is_agg items
            in
+           (* unit 164: aggregate / GROUP BY / HAVING
+              results stage through agg_cells[32][8],
+              so an expanded total over 8 errors even
+              though a plain SELECT may reach 16 *)
+           if (agg_query || having <> None)
+              && List.length items > 8
+           then raise (Sq_error 1);
            (* unit 75: expression items are plain-query
               only (no aggregate/GROUP BY/HAVING mix) *)
            if agg_query
@@ -15119,7 +15138,7 @@ let rec sq_validate_raw db = function
                      | Sq_item_expr (_, raw, None) -> raw
                      | Sq_item_agg _ | Sq_item_star _ ->
                          raise (Sq_error 1))
-                   (sq_expand_star_items
+                   (sq_expand_star_items 8
                       [ (tname, t, 0) ] items))
         | _ -> raise (Sq_error 1)
       in
@@ -15207,7 +15226,7 @@ let rec sq_validate_raw db = function
                                       raise (Sq_error 1))
                            in
                            List.length
-                             (sq_expand_star_items
+                             (sq_expand_star_items 8
                                 [ (src, st, 0) ] items)
                        | None ->
                            (match from_values with
@@ -15265,7 +15284,7 @@ let sq_returning_result db binds t returning ret_rows =
       (* unit 161: bare star expands (a qualified
          star was refused at validation) *)
       let items =
-        sq_expand_star_items [ ("", t, 0) ] items in
+        sq_expand_star_items 8 [ ("", t, 0) ] items in
       let names =
         List.map
           (function
@@ -18365,7 +18384,7 @@ let rec sq_execute_raw db binds = function
                               sq_expr_eval (Some db) binds cell_of e
                           | Sq_item_agg _ | Sq_item_star _ ->
                               raise (Sq_error 1))
-                        (sq_expand_star_items
+                        (sq_expand_star_items 8
                            [ (src, st, 0) ] items))
              else None)
           st.sq_rows)
@@ -18961,7 +18980,7 @@ let sq_item_colls tables t u_opt cols group =
               | Sq_item_star _ -> raise (Sq_error 1))
             (* unit 161: expanded star columns carry
                their implicit collations *)
-            (sq_expand_star_items tables items))
+            (sq_expand_star_items 16 tables items))
 
 let rec sq_result_colls db = function
   | Sq_select (_, tname, join, cols, _, group, _, _, _,
@@ -19019,7 +19038,7 @@ let rec sq_select_raw db binds = function
       (* unit 161: expanded star items drive names,
          collations, alias indices and rows alike *)
       let items =
-        sq_expand_star_items tables
+        sq_expand_star_items 16 tables
           (Option.value cols ~default:[])
       in
       let is_agg = function
@@ -19028,6 +19047,10 @@ let rec sq_select_raw db binds = function
         | Sq_item_star _ -> false
       in
       let agg_query = group <> [] || List.exists is_agg items in
+      (* unit 164: agg_cells width bound, as validate *)
+      if (agg_query || having <> None)
+         && List.length items > 8
+      then raise (Sq_error 1);
       sq_with_resolver (sq_resolver_tables tables)
         (fun () ->
       (* unit 157: group keys resolve over the joined
@@ -19762,7 +19785,7 @@ let rec sq_select_raw db binds = function
                      | Sq_item_expr (_, raw, None) -> raw
                      | Sq_item_agg _ | Sq_item_star _ ->
                          raise (Sq_error 1))
-                   (sq_expand_star_items
+                   (sq_expand_star_items 8
                       [ (tname, t, 0) ] items))
         | Sq_union (_, lb2, rb2, _, _, _) ->
             branch_names lb2 @ branch_names rb2
@@ -20480,7 +20503,7 @@ let rec sq153_branch_names db = function
                                 List.length t.sq_cols) ]
                          | _ -> [])
                    in
-                   sq_expand_star_items tables items
+                   sq_expand_star_items 16 tables items
              else items
            in
            List.map
@@ -22166,7 +22189,7 @@ and sq_c139_candidates_expanded db db' binds stmt =
                                     binds cell_of e
                               | Sq_item_agg _ | Sq_item_star _ ->
                                   raise (Sq_error 1))
-                            (sq_expand_star_items
+                            (sq_expand_star_items 8
                                [ (src, st, 0) ] items))
                  else None)
               st.sq_rows)
