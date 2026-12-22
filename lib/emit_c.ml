@@ -3030,7 +3030,8 @@ let emit_c (m : module_) : string =
          || s.fname = "getsockopt"
          || s.fname = "htons"
          || s.fname = "if_nametoindex"
-         || s.fname = "inet_addr")
+         || s.fname = "inet_addr"
+         || s.fname = "inet_ntop")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3467,6 +3468,20 @@ let emit_c (m : module_) : string =
          Windows has inet_addr in winsock only,
          registered. *)
       emit "extern unsigned int inet_addr(const char *);";
+    if List.exists (fun s -> s.fname = "inet_ntop") externs
+    then
+      (* inet_ntop (inventory163): POSIX name with no
+         ISO C declaration; without this an
+         inet_ntop-only program's call is implicit
+         (measured under
+         -Werror=implicit-function-declaration).  The
+         net helper chunk's guarded <arpa/inet.h>
+         beside it declares the same prototype
+         (socklen_t is unsigned int) and is compatible.
+         Windows has inet_ntop in ws2tcpip only,
+         registered. *)
+      emit
+        "extern const char *inet_ntop(int, const void *, char *, unsigned int);";
     if List.exists (fun s -> s.fname = "execvpe") externs
     then
       (* execvpe (inventory136): POSIX/GNU name with no

@@ -42529,6 +42529,195 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* inet_ntop (inventory163): rank 56 in the muse 74375
+     order (ococ freq 0, after inet_addr); emit_c was
+     true libc inet_ntop but the interpreter rejected
+     it as an unknown extern and the C end compiled
+     implicit for an inet_ntop-only program (measured
+     with -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares it beside
+     inet_addr).  Measured glibc 2.39 shapes (errno
+     preset 42, -fno-builtin): success returns dst,
+     text plus NUL only, errno untouched (127.0.0.1,
+     ::1, fe80::1, ::ffff:127.0.0.1 below); size short
+     or 0 fails NULL/ENOSPC (28) with dst untouched;
+     unknown family fails NULL/EAFNOSUPPORT (97) and
+     beats zero size and NULL src/dst; NULL dst at
+     size 0 is the ENOSPC failure, not a crash; size
+     -1 truncates to a huge socklen_t and succeeds.
+     NULL src, and NULL dst when the text fits,
+     segfault in glibc (signal 11, fork-measured), the
+     interp loud trap below. *)
+  let inet_ntop_src = {|@extern inet_ntop(af: i32, src: ptr, dst: ptr, size: i64) -> ptr
+@extern memcmp(a: ptr, b: ptr, n: i64) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const A = utf8:"127.0.0.1"
+@const B = utf8:"::1"
+@const C = utf8:"fe80::1"
+@const D = utf8:"::ffff:127.0.0.1"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n\0"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    src4 = alloc 16
+    store src4+0, 127 as u8
+    store src4+1, 0 as u8
+    store src4+2, 0 as u8
+    store src4+3, 1 as u8
+    src6 = alloc 16
+    store src6+0, 0 as u64
+    store src6+8, 0 as u64
+    store src6+15, 1 as u8
+    dst = alloc 64
+    store dst+10, 170 as u8
+    store ep+0, 42 as i32
+    r1 = call @inet_ntop(2, src4, dst, 16)
+    e1 = load ep+0 as i32
+    ok = eq r1, dst
+    bad = sub 1, ok
+    fails = add fails, bad
+    cmp = call @memcmp(dst, &A, 10)
+    ok = eq cmp, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    gv = load dst+10 as u8
+    ok = eq gv, 170
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r2 = call @inet_ntop(10, src6, dst, 46)
+    e2 = load ep+0 as i32
+    ok = eq r2, dst
+    bad = sub 1, ok
+    fails = add fails, bad
+    cmp = call @memcmp(dst, &B, 4)
+    ok = eq cmp, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store src6+0, 254 as u8
+    store src6+1, 128 as u8
+    store ep+0, 42 as i32
+    r3 = call @inet_ntop(10, src6, dst, 46)
+    e3 = load ep+0 as i32
+    cmp = call @memcmp(dst, &C, 8)
+    ok = eq cmp, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store src6+0, 0 as u64
+    store src6+8, 0 as u64
+    store src6+10, 255 as u8
+    store src6+11, 255 as u8
+    store src6+12, 127 as u8
+    store src6+15, 1 as u8
+    store ep+0, 42 as i32
+    r4 = call @inet_ntop(10, src6, dst, 46)
+    e4 = load ep+0 as i32
+    cmp = call @memcmp(dst, &D, 17)
+    ok = eq cmp, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store dst+0, 170 as u8
+    store ep+0, 42 as i32
+    r5 = call @inet_ntop(2, src4, dst, 9)
+    e5 = load ep+0 as i32
+    ok = eq r5, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    gv = load dst+0 as u8
+    ok = eq gv, 170
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r6 = call @inet_ntop(2, src4, dst, 0)
+    e6 = load ep+0 as i32
+    ok = eq r6, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    gv = load dst+0 as u8
+    ok = eq gv, 170
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r7 = call @inet_ntop(999, src4, dst, 46)
+    e7 = load ep+0 as i32
+    ok = eq r7, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    gv = load dst+0 as u8
+    ok = eq gv, 170
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r8 = call @inet_ntop(999, 0, 0, 0)
+    e8 = load ep+0 as i32
+    ok = eq r8, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r9 = call @inet_ntop(2, src4, 0, 0)
+    e9 = load ep+0 as i32
+    ok = eq r9, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    r10 = call @inet_ntop(2, src4, dst, -1)
+    e10 = load ep+0 as i32
+    ok = eq r10, dst
+    bad = sub 1, ok
+    fails = add fails, bad
+    cmp = call @memcmp(dst, &A, 10)
+    ok = eq cmp, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10)
+    !q
+    !cmp
+    !gv
+    !bad
+    !ok
+    !e10
+    !r10
+    !e9
+    !r9
+    !e8
+    !r8
+    !e7
+    !r7
+    !e6
+    !r6
+    !e5
+    !r5
+    !e4
+    !r4
+    !e3
+    !r3
+    !e2
+    !r2
+    !e1
+    !r1
+    !dst
+    !src6
+    !src4
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "inet_ntop" (prelude ^ inet_ntop_src) 0
+    "fails=0 e=42,42,42,42,28,28,97,97,28,42\n";
+  expect_run "interp inet_ntop" inet_ntop_src 0
+    "fails=0 e=42,42,42,42,28,28,97,97,28,42\n";
+  check "interp inet_ntop loud"
+    (try
+       ignore
+         (run_str
+            "@extern inet_ntop(af: i32, src: ptr, dst: ptr, size: i64) -> ptr\n\
+             @main() -> i32:\nL_E:\n    dst = alloc 64\n\
+             \    r = call @inet_ntop(2, 0, dst, 16)\n\
+             \    !r\n    !dst\n    return 0\n");
+       false
+     with Interp.Runtime_error _ -> true);
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for

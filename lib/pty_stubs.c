@@ -237,6 +237,44 @@ CAMLprim value sa_inet_addr_errno(value name, value preset) {
   CAMLreturn(res);
 }
 
+/* inet_ntop for the libc-direct interp mirror
+ * (inventory163): the format runs through glibc with
+ * the modelled errno preset installed, so the IPv4 /
+ * IPv6 text shapes (zero compression, v4-mapped form)
+ * and the errno shapes are glibc's own (untouched on
+ * success, ENOSPC when size is short, EAFNOSUPPORT for
+ * an unknown family, dst untouched on every failure).
+ * src carries the raw address bytes (4 or 16; empty for
+ * an unknown family, which glibc rejects without
+ * reading src).  size is the socklen_t value already
+ * truncated to 32 bits; it is capped at the local
+ * buffer because no result exceeds 46 bytes, so any
+ * size past that succeeds exactly as glibc's does.
+ * Returns (Some text | None, errno_after). */
+CAMLprim value sa_inet_ntop_errno(value af, value src,
+                                  value size, value preset) {
+  CAMLparam4(af, src, size, preset);
+  CAMLlocal2(res, opt);
+  char dst[64];
+  int64_t sz = Int64_val(size);
+  socklen_t eff = sz > 64 ? 64 : (socklen_t)sz;
+  const char *r;
+  int e;
+  errno = Int_val(preset);
+  r = inet_ntop(Int_val(af), String_val(src), dst, eff);
+  e = errno;
+  if (r == NULL) {
+    opt = Val_int(0);
+  } else {
+    opt = caml_alloc(1, 0);
+    Store_field(opt, 0, caml_copy_string(r));
+  }
+  res = caml_alloc_tuple(2);
+  Store_field(res, 0, opt);
+  Store_field(res, 1, Val_int(e));
+  CAMLreturn(res);
+}
+
 /* CLOCK_MONOTONIC ns for sa_time_instant_ns. */
 #include <time.h>
 #include <stdint.h>

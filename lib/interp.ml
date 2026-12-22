@@ -278,6 +278,17 @@ external if_nametoindex_errno_c : string -> int -> int * int
 external inet_addr_errno_c : string -> int -> int64 * int
   = "sa_inet_addr_errno"
 
+(* inet_ntop for the libc-direct mirror (inventory163):
+   the format runs through pty_stubs.c with the caller's
+   errno preset installed, so the IPv4 / IPv6 text
+   shapes and the errno shapes are glibc's own.  Takes
+   (af, raw address bytes, socklen_t size truncated to
+   32 bits, errno preset); returns (Some text | None,
+   errno_after). *)
+external inet_ntop_errno_c :
+  int -> string -> int64 -> int -> string option * int
+  = "sa_inet_ntop_errno"
+
 (* getifaddrs for the libc-direct mirror (inventory156):
    the snapshot runs through pty_stubs.c with the caller's
    errno preset installed and the host list freed there;
@@ -26991,6 +27002,93 @@ and call_builtin it name args =
       in
       errno_set it errno_after;
       VInt addr
+  | "inet_ntop" ->
+      (* inet_ntop (inventory163): rank 56 in the muse
+         74375 order (ococ call frequency 0, after
+         inet_addr); emit_c resolved the name against
+         true libc (libc_externs, the net helper chunk
+         calls it) but the interpreter rejected it as
+         an unknown extern, and no preamble header
+         declared it for an inet_ntop-only program
+         (implicit, measured); emit_c now self-declares
+         it beside inet_addr.  Semantics measured on
+         the host glibc 2.39 (errno preset 42,
+         -fno-builtin): success returns dst itself,
+         writes the text plus NUL and nothing past it,
+         errno untouched -- AF_INET dotted quad,
+         AF_INET6 zero-compressed forms (::1, ::,
+         fe80::1, 2001:db8::1, full form,
+         ::ffff:127.0.0.1 v4-mapped).  size short of
+         text-plus-NUL (0 and 1 included) fails NULL /
+         ENOSPC (28) with dst completely untouched, no
+         partial write; size is socklen_t, so a
+         negative i64 truncates to a huge bound and
+         succeeds.  An unknown family (999, AF_UNIX, 0,
+         -1) fails NULL / EAFNOSUPPORT (97), dst
+         untouched, and the family check comes first:
+         it beats a zero size and NULL src/dst alike.
+         With a known family, NULL src segfaults even
+         at size 0 (the address is formatted before the
+         size check) and NULL dst segfaults when the
+         text fits, while NULL dst at size 0 returns
+         the ENOSPC failure (measured, signal 11 in
+         fork children); here the crash shapes are the
+         loud trap, the gethostname shape.  The format
+         runs through the pty_stubs.c sa_inet_ntop_errno
+         stub with the modelled errno preset installed,
+         so the text and errno shapes are glibc's own;
+         only the success text plus NUL is written to
+         dst, matching the untouched-on-failure and
+         untouched-past-NUL measurements.  Windows has
+         inet_ntop in ws2tcpip only, registered. *)
+      let af =
+        Int64.to_int
+          (Int64.of_int32
+             (Int64.to_int32 (to_int64 (need 0))))
+      in
+      let size =
+        Int64.logand (to_int64 (need 3)) 0xffffffffL
+      in
+      if af <> 2 && af <> 10 then begin
+        let (_text, errno_after) =
+          inet_ntop_errno_c af "" size (errno_get it)
+        in
+        errno_set it errno_after;
+        VInt 0L
+      end
+      else begin
+        let src = need 1 in
+        let dst = need 2 in
+        let raw =
+          match decode_ptr it src with
+          | None ->
+              raise
+                (Runtime_error
+                   "inet_ntop expects a pointer")
+          | Some _ ->
+              bytes_of_ptr it src (if af = 2 then 4 else 16)
+        in
+        let (text, errno_after) =
+          inet_ntop_errno_c af raw size (errno_get it)
+        in
+        errno_set it errno_after;
+        match text with
+        | None -> VInt 0L
+        | Some s ->
+            (match decode_ptr it dst with
+             | None ->
+                 raise
+                   (Runtime_error
+                      "inet_ntop expects a pointer")
+             | Some (b, off) ->
+                 let n = String.length s in
+                 let bytes = check_bounds it (b, off) (n + 1) in
+                 clear_overlay_range it b off (n + 1);
+                 Bytes.blit_string s 0 bytes
+                   (Int64.to_int off) n;
+                 Bytes.set bytes (Int64.to_int off + n) '\000';
+                 dst)
+      end
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,
