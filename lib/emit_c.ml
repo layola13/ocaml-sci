@@ -2762,6 +2762,1313 @@ let r18_guard_externs =
     "sa_global_u64_set_once"; "sa_global_u64_add";
     "sa_global_bytes_get" ]
 
+(* Residual22 (muse 82713) guard lazy emit G2: the
+   residual18 guard block split into per-helper chunks
+   (name, dependency chunks, needs registry, text) in
+   original order, which is dependency order.  Only
+   chunks reachable from actual extern call sites
+   (r22_guard_direct below, mirroring the call-site
+   r18_guard/r18_post/open-accmode matches) plus the
+   dependency closure are emitted; helper text and
+   call-site statements are unchanged, so semantics
+   and the loud shape are unchanged and a missing
+   dependency is a loud cc undefined-symbol failure,
+   never a silent wrong value.  store_out keeps
+   declaration granularity: core weak definitions
+   call it, so a declared sa_global_* name selects it
+   even with no SA call site. *)
+let r22_guard_chunks =
+  [ ("base", [], false,
+     {|/* residual18 emit_c loud guards (muse 82119, route
+   乙): mirror the interpreter Runtime_error shape --
+   stderr "error[Runtime]: <msg>", exit 1 -- for the
+   misuse surface where true libc would continue,
+   segfault or silently over-read.  A pointer is
+   "known" when the allocation registry resolves it
+   (remaining bytes), "derived" when ptr_add recorded
+   a past-end provenance, "wild" below 1 MiB (the
+   forged-integer shape; no live heap/stack/mmap
+   object sits there), otherwise unknown-foreign and
+   passed through bare (registered hole: a forged
+   large integer is indistinguishable from a host
+   pointer).  Guards never truncate silently. */
+static SA_UNUSED void sa_cx_guard_loud(const char *msg) {
+  fprintf(stderr, "error[Runtime]: %s\n", msg);
+  exit(1);
+}
+static SA_UNUSED int sa_cx_guard_wild(const void *p) {
+  return (uintptr_t)p < (uintptr_t)1048576;
+}
+struct stat;
+#if !defined(_WIN32)
+extern int fcntl(int, int, ...);
+extern int getsockopt(int, int, int, void *, unsigned int *);
+#endif|});
+    ("cap", ["base"], true,
+     {|/* cap cluster: send/sendto/write length past the
+   registered source remainder.  The interpreter caps
+   the transfer at the remainder (a legal short
+   transfer); muse 82119 rules the C side loud-rejects
+   instead of silently truncating or over-reading.
+   Null send/sendto buffers pass through (kernel
+   EFAULT shape, interpreter-identical); a wild buffer
+   is loud at any length (interpreter decode order);
+   write null/wild is loud at count > 0.  The cap
+   itself only fires when the fd would actually
+   transfer (writable fd / live socket), so a bad-fd
+   call keeps its kernel EBADF/ENOTSOCK return. */
+static SA_UNUSED void sa_cx_guard_cap(const char *name,
+                                      const void *buf,
+                                      uint64_t len, int fd,
+                                      int is_write) {
+  int64_t rem;
+  int over;
+  if (!buf) {
+    if (is_write && (int64_t)len > 0) {
+      char msg[96];
+      snprintf(msg, sizeof msg, "%s: expected buffer pointer",
+               name);
+      sa_cx_guard_loud(msg);
+    }
+    return;
+  }
+  rem = sa_reg_lookup((void *)buf);
+  if (rem < 0) {
+    if (sa_derived_find((void *)buf)) {
+      char msg[96];
+      snprintf(msg, sizeof msg,
+               "%s: buffer pointer out of bounds", name);
+      sa_cx_guard_loud(msg);
+    }
+    if (sa_cx_guard_wild(buf)) {
+      char msg[96];
+      snprintf(msg, sizeof msg, "%s: expected buffer pointer",
+               name);
+      sa_cx_guard_loud(msg);
+    }
+    return;
+  }
+  over = is_write ? ((int64_t)len > rem)
+                  : ((int64_t)len < 0 || len > (uint64_t)rem);
+  if (!over) return;
+#if !defined(_WIN32)
+  if (is_write) {
+    if (fd != 1 && fd != 2) {
+      int fl = fcntl(fd, 3 /* F_GETFL */);
+      if (fl < 0 || (fl & 3) == 0) return;
+    }
+  } else {
+    int ty = 0;
+    unsigned int tl = (unsigned int)sizeof ty;
+    if (getsockopt(fd, 1 /* SOL_SOCKET */, 3 /* SO_TYPE */,
+                   &ty, &tl) != 0)
+      return;
+  }
+#endif
+  {
+    char msg[96];
+    snprintf(msg, sizeof msg,
+             "%s: length past buffer bound", name);
+    sa_cx_guard_loud(msg);
+  }
+}|});
+    ("cap_in", ["base"], true,
+     {|/* Residual20 inbound cap (muse 82519): read/recv
+   destination length past the registered remainder.
+   The interpreter caps the transfer at the remainder
+   (legal short read); true libc writes through the
+   allocation (silent memory corruption), so the C
+   side loud-rejects like the outbound cap above.
+   Shapes the interpreter answers with an errno
+   return pass through: read count 0 (fd probe, buf
+   unvalidated) and negative count (-1/EFAULT),
+   recv NULL buffer (kernel EFAULT/EAGAIN), and an
+   over-bound call on a fd that would not transfer
+   (bad/write-only/directory read fd, non-socket
+   recv fd) keeps its kernel error.  read null/wild/
+   at-end at count > 0 and recv wild/past-end at any
+   len mirror the interpreter Runtime_error shapes.
+   fread is the same inbound shape with the
+   interpreter already loud ("buffer too small"):
+   size*count past the remainder loud-rejects before
+   libc can write through; size/count <= 0 returns
+   0 in the interpreter and passes. */
+static SA_UNUSED void sa_cx_guard_cap_in(const char *name,
+                                         const void *buf,
+                                         uint64_t len, int fd,
+                                         int is_recv) {
+  int64_t rem;
+  char msg[96];
+  if (!is_recv && (int64_t)len <= 0) return;
+  if (!buf) {
+    if (is_recv) return;
+    snprintf(msg, sizeof msg, "%s: expected buffer pointer",
+             name);
+    sa_cx_guard_loud(msg);
+  }
+  rem = sa_reg_lookup((void *)buf);
+  if (rem < 0) {
+    if (sa_derived_find((void *)buf)) {
+      snprintf(msg, sizeof msg,
+               "%s: buffer pointer out of bounds", name);
+      sa_cx_guard_loud(msg);
+    }
+    if (sa_cx_guard_wild(buf)) {
+      snprintf(msg, sizeof msg,
+               "%s: expected buffer pointer", name);
+      sa_cx_guard_loud(msg);
+    }
+    return;
+  }
+  if (!is_recv && rem == 0) {
+    snprintf(msg, sizeof msg,
+             "%s: buffer pointer out of bounds", name);
+    sa_cx_guard_loud(msg);
+  }
+  if ((int64_t)len >= 0 && len <= (uint64_t)rem) return;
+#if !defined(_WIN32)
+  if (is_recv) {
+    int ty = 0;
+    unsigned int tl = (unsigned int)sizeof ty;
+    if (getsockopt(fd, 1 /* SOL_SOCKET */, 3 /* SO_TYPE */,
+                   &ty, &tl) != 0)
+      return;
+  } else {
+    int fl = fcntl(fd, 3 /* F_GETFL */);
+    char st[144];
+    extern int fstat(int, struct stat *);
+    if (fl < 0 || (fl & 3) == 1) return;
+    if (fstat(fd, (struct stat *)st) == 0 &&
+        (*(unsigned *)(st + 24) & 0170000u) == 0040000u)
+      return;
+  }
+#endif
+  snprintf(msg, sizeof msg, "%s: length past buffer bound",
+           name);
+  sa_cx_guard_loud(msg);
+}|});
+    ("fread", ["base"], true,
+     {|static SA_UNUSED void sa_cx_guard_fread(const void *buf,
+                                        uint64_t size,
+                                        uint64_t count) {
+  int64_t rem;
+  if ((int64_t)size <= 0 || (int64_t)count <= 0) return;
+  if (size > (uint64_t)1073741824 ||
+      count > (uint64_t)1073741824 / size)
+    sa_cx_guard_loud("fread: buffer too small");
+  if (!buf) sa_cx_guard_loud("fread: null buffer");
+  rem = sa_reg_lookup((void *)buf);
+  if (rem < 0) {
+    if (sa_derived_find((void *)buf))
+      sa_cx_guard_loud("fread: buffer pointer out of bounds");
+    if (sa_cx_guard_wild(buf))
+      sa_cx_guard_loud("fread: expected buffer pointer");
+    return;
+  }
+  if (size * count > (uint64_t)rem)
+    sa_cx_guard_loud("fread: buffer too small");
+}|});
+    ("open_accmode", [], false,
+     {|/* L4 unsupported: stdio mode letters, socket
+   domain/type, lseek SEEK_DATA/SEEK_HOLE.  Predicates
+   and validation order mirror lib/interp.ml
+   file_mode / socket / lseek arms; shapes the
+   interpreter answers with an errno return pass
+   through to libc untouched. */
+/* Residual20 errno E3 (muse 82519, design E3):
+   open access mode 3 aligns to the interpreter
+   safe-side shape -1/EINVAL instead of the kernel
+   trap fd (reads/writes EBADF, CREAT side effects).
+   Conditional-call shape: the call site wraps the
+   libc call in a ternary on this predicate, so no
+   file is created/truncated.  Null path still
+   loud-rejects first (guard statement order). */
+static SA_UNUSED int sa_cx_guard_open_accmode(int flags) {
+  if ((flags & 3) != 3) return 0;
+#if !defined(_WIN32)
+  {
+    extern int *__errno_location(void);
+    *__errno_location() = 22 /* EINVAL */;
+  }
+#endif
+  return 1;
+}|});
+    ("null_string", ["base"], false,
+     {|static SA_UNUSED void sa_cx_guard_null_string(const char *name,
+                                              const void *p) {
+  if (!p || sa_cx_guard_wild(p)) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "%s: null string", name);
+    sa_cx_guard_loud(msg);
+  }
+}|});
+    ("mode", ["null_string"; "base"], false,
+     {|static SA_UNUSED void sa_cx_guard_mode(const char *name,
+                                       const void *mode) {
+  const char *m = (const char *)mode;
+  size_t i;
+  sa_cx_guard_null_string(name, mode);
+  if (!m[0]) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "%s: empty mode", name);
+    sa_cx_guard_loud(msg);
+  }
+  if (m[0] != 'r' && m[0] != 'w' && m[0] != 'a')
+    goto unsupported;
+  for (i = 1; m[i]; i++)
+    if (m[i] != '+' && m[i] != 'b' && m[i] != 'e' &&
+        m[i] != 'x')
+      goto unsupported;
+  return;
+unsupported: {
+    char msg[192];
+    /* OCaml %S quoting, common shapes */
+    char q[96];
+    size_t o = 0;
+    q[o++] = '"';
+    for (i = 0; m[i] && o + 6 < sizeof q; i++) {
+      unsigned char c = (unsigned char)m[i];
+      if (c == '"' || c == '\\') {
+        q[o++] = '\\';
+        q[o++] = (char)c;
+      } else if (c >= 32 && c < 127) {
+        q[o++] = (char)c;
+      } else {
+        o += (size_t)snprintf(q + o, sizeof q - o,
+                              "\\%03u", c);
+      }
+    }
+    q[o++] = '"';
+    q[o] = 0;
+    snprintf(msg, sizeof msg, "%s: unsupported mode %s",
+             name, q);
+    sa_cx_guard_loud(msg);
+  }
+}|});
+    ("socket", ["base"], false,
+     {|static SA_UNUSED void sa_cx_guard_socket(int domain, int typ) {
+  int base = typ & 0xf;
+  char msg[96];
+  if ((typ & ~(0xf | 524288 | 2048)) != 0 || base > 10)
+    return;
+  if (domain <= 0 || domain >= 46) return;
+  if (domain != 1 && domain != 2 && domain != 10) {
+    snprintf(msg, sizeof msg,
+             "socket: unsupported domain %d", domain);
+    sa_cx_guard_loud(msg);
+  }
+  if (base == 10)
+    sa_cx_guard_loud("socket: unsupported type SOCK_PACKET");
+}|});
+    ("lseek", ["base"], false,
+     {|static SA_UNUSED void sa_cx_guard_lseek(int fd, int whence) {
+#if !defined(_WIN32)
+  char st[144];
+  unsigned mode;
+  int fl;
+  extern int fstat(int, struct stat *);
+  if (whence != 3 && whence != 4) return;
+  if (fstat(fd, (struct stat *)st) != 0) return;
+  fl = fcntl(fd, 3 /* F_GETFL */);
+  if (fl >= 0 && (fl & 2097152 /* O_PATH */)) return;
+  mode = *(unsigned *)(st + 24) & 0170000u;
+  if (mode == 0010000u || mode == 0140000u ||
+      mode == 0040000u)
+    return;
+  sa_cx_guard_loud(
+      "lseek: SEEK_DATA/SEEK_HOLE unsupported");
+#else
+  (void)fd;
+  (void)whence;
+#endif
+}|});
+    ("execvpe", ["null_string"; "base"], false,
+     {|/* L1 null path/string: sa_cx_guard_null_string above
+   is the shared predicate (null or forged-small).
+   execvpe also walks argv/envp: a null array reads
+   empty (glibc shape, interpreter-identical), a wild
+   array or element is loud.  truncate only judges
+   the path at non-negative length. */
+static SA_UNUSED void sa_cx_guard_execvpe(const void *file,
+                                          const void *argv,
+                                          const void *envp) {
+  const void *arrs[2];
+  const char *what[2];
+  int k;
+  sa_cx_guard_null_string("execvpe", file);
+  arrs[0] = argv;
+  arrs[1] = envp;
+  what[0] = "argv";
+  what[1] = "envp";
+  for (k = 0; k < 2; k++) {
+    char *const *a = (char *const *)arrs[k];
+    long i;
+    if (!a) continue;
+    if (sa_cx_guard_wild(a)) {
+      char msg[96];
+      snprintf(msg, sizeof msg, "execvpe: %s not a pointer",
+               what[k]);
+      sa_cx_guard_loud(msg);
+    }
+    for (i = 0; i < 65536; i++) {
+      if (!a[i]) break;
+      sa_cx_guard_null_string("execvpe", a[i]);
+    }
+    if (i >= 65536) {
+      char msg[96];
+      snprintf(msg, sizeof msg, "execvpe: %s too long",
+               what[k]);
+      sa_cx_guard_loud(msg);
+    }
+  }
+}|});
+    ("truncate", ["null_string"], false,
+     {|static SA_UNUSED void sa_cx_guard_truncate(const void *path,
+                                           int64_t length) {
+  if (length >= 0) sa_cx_guard_null_string("truncate", path);
+}|});
+    ("bad_ptr", ["base"], true,
+     {|/* L6 bad/null pointer arguments.  Each predicate
+   mirrors the interpreter arm's decode order and
+   message; errno-return shapes (null buffer to the
+   kernel, invalid fd judged first, ...) pass through. */
+static SA_UNUSED void sa_cx_guard_bad_ptr(const char *msg,
+                                          const void *p,
+                                          int allow_null) {
+  if (!p) {
+    if (!allow_null) sa_cx_guard_loud(msg);
+    return;
+  }
+  if (sa_cx_guard_wild(p) || sa_derived_find((void *)p))
+    sa_cx_guard_loud(msg);
+}|});
+    ("accept", ["bad_ptr"], false,
+     {|static SA_UNUSED void sa_cx_guard_accept(const void *addr,
+                                         const void *addrlen) {
+  if (!addr) return;
+  sa_cx_guard_bad_ptr("accept: bad sockaddr pointer", addr, 0);
+  if (addrlen)
+    sa_cx_guard_bad_ptr("accept: bad addrlen pointer",
+                        addrlen, 0);
+}|});
+    ("clock", ["base"; "bad_ptr"], false,
+     {|static SA_UNUSED void sa_cx_guard_clock(int id, const void *ts) {
+  int valid = (id >= 0 && id <= 7) || id == 11 ||
+              id == -2 || id == -3 || id == -4;
+  if (!valid) return;
+  if (!ts)
+    sa_cx_guard_loud(
+        "clock_gettime: null timespec pointer");
+  sa_cx_guard_bad_ptr("clock_gettime: bad timespec pointer",
+                      ts, 0);
+}|});
+    ("fcntl", ["bad_ptr"], false,
+     {|static SA_UNUSED void sa_cx_guard_fcntl(int cmd,
+                                        const void *arg) {
+  int image = cmd == 5 || cmd == 6 || cmd == 7 ||
+              cmd == 36 || cmd == 37 || cmd == 38 ||
+              cmd == 15 || cmd == 16 ||
+              (cmd >= 1035 && cmd <= 1038);
+  if (!image || !arg) return;
+  sa_cx_guard_bad_ptr("fcntl: expected argument pointer",
+                      arg, 0);
+}|});
+    ("ioctl", ["bad_ptr"; "base"], true,
+     {|static SA_UNUSED void sa_cx_guard_ioctl(int64_t request,
+                                        const void *arg) {
+  int32_t r = (int32_t)request;
+  int image = r == 21531 || r == 21537 || r == 21521 ||
+              r == 21519 || r == 21520 || r == 21586 ||
+              r == 35077 || r == 21522 || r == 21523 ||
+              r == 21524 || r == 21505 || r == 21506 ||
+              r == 21507 || r == 21508;
+  if (image) {
+    if (arg)
+      sa_cx_guard_bad_ptr("ioctl: expected argument pointer",
+                          arg, 0);
+    return;
+  }
+  if (arg && (sa_reg_lookup((void *)arg) >= 0 ||
+              sa_derived_find((void *)arg)))
+    sa_cx_guard_loud(
+        "ioctl: unknown request with pointer argument");
+}|});
+    ("line_slots", ["base"], true,
+     {|static SA_UNUSED void sa_cx_guard_line_slots(const char *name,
+                                             const void *lp,
+                                             const void *np) {
+  const void *slots[2];
+  int k;
+  slots[0] = lp;
+  slots[1] = np;
+  for (k = 0; k < 2; k++) {
+    char msg[96];
+    int64_t rem;
+    if (!slots[k]) {
+      snprintf(msg, sizeof msg, "%s: null buffer", name);
+      sa_cx_guard_loud(msg);
+    }
+    if (sa_cx_guard_wild(slots[k]) ||
+        sa_derived_find((void *)slots[k])) {
+      snprintf(msg, sizeof msg,
+               "%s: expected buffer pointer", name);
+      sa_cx_guard_loud(msg);
+    }
+    rem = sa_reg_lookup((void *)slots[k]);
+    if (rem >= 0 && rem < 8) {
+      snprintf(msg, sizeof msg, "%s: buffer too small",
+               name);
+      sa_cx_guard_loud(msg);
+    }
+  }
+}|});
+    ("stat_buf", ["base"], false,
+     {|static SA_UNUSED void sa_cx_guard_stat_buf(const char *name,
+                                           const void *path,
+                                           const void *buf,
+                                           int is_lstat) {
+  /* wild buffer is loud only after a successful stat;
+     a null buffer keeps the kernel EFAULT return */
+  if (!buf || !sa_cx_guard_wild(buf)) return;
+#if !defined(_WIN32)
+  {
+    extern int access(const char *, int);
+    extern long readlink(const char *, char *,
+                         unsigned long);
+    extern int *__errno_location(void);
+    int saved = *__errno_location();
+    char tmp[2];
+    int ok = access((const char *)path, 0) == 0 ||
+             (is_lstat &&
+              readlink((const char *)path, tmp, 1) >= 0);
+    *__errno_location() = saved;
+    if (!ok) return;
+  }
+#endif
+  {
+    char msg[96];
+    snprintf(msg, sizeof msg, "%s: bad pointer argument",
+             name);
+    sa_cx_guard_loud(msg);
+  }
+}|});
+    ("poll", ["base"], true,
+     {|static SA_UNUSED void sa_cx_guard_poll(const void *fds,
+                                       int64_t nfds) {
+  int64_t rem;
+  if (nfds == 0) return;
+  if (!fds || sa_cx_guard_wild(fds) ||
+      sa_derived_find((void *)fds))
+    sa_cx_guard_loud("poll: bad fds pointer");
+  rem = sa_reg_lookup((void *)fds);
+  if (rem >= 0 && (nfds < 0 || nfds > rem / 8))
+    sa_cx_guard_loud("poll: fds buffer too small for nfds");
+}|});
+    ("select", ["bad_ptr"], false,
+     {|static SA_UNUSED void sa_cx_guard_select(const void *r,
+                                         const void *w,
+                                         const void *x,
+                                         const void *tv) {
+  if (r)
+    sa_cx_guard_bad_ptr("select: bad fd_set pointer", r, 0);
+  if (w)
+    sa_cx_guard_bad_ptr("select: bad fd_set pointer", w, 0);
+  if (x)
+    sa_cx_guard_bad_ptr("select: bad fd_set pointer", x, 0);
+  if (tv)
+    sa_cx_guard_bad_ptr("select: bad timeval pointer", tv, 0);
+}|});
+    ("streams_state", [], false,
+     {|/* L2 bad stream: live FILE* registry with closed
+   tombstones.  fopen/fdopen/freopen/tmpfile results
+   register, fclose and failed freopen tombstone
+   (the interpreter stream stays closed on freopen
+   failure; glibc keeps the allocation, so the
+   tombstone is what makes later use loud instead of
+   a use-after-close).  A never-seen large pointer is
+   a foreign stream (stdin/stdout/stderr, a runtime
+   FILE*) and passes; null/wild/tombstoned is loud.
+   Address reuse clears the tombstone on register. */
+static void **sa_cx_guard_streams SA_UNUSED;
+static uint64_t sa_cx_guard_streams_n SA_UNUSED;
+static uint64_t sa_cx_guard_streams_cap SA_UNUSED;
+static void **sa_cx_guard_closed SA_UNUSED;
+static uint64_t sa_cx_guard_closed_n SA_UNUSED;
+static uint64_t sa_cx_guard_closed_cap SA_UNUSED;|});
+    ("set_has", [], false,
+     {|static SA_UNUSED int sa_cx_guard_set_has(void **tab,
+                                         uint64_t n,
+                                         const void *p) {
+  uint64_t i;
+  for (i = 0; i < n; i++)
+    if (tab[i] == p) return 1;
+  return 0;
+}|});
+    ("set_add", ["set_has"], false,
+     {|static SA_UNUSED void sa_cx_guard_set_add(void ***tab,
+                                          uint64_t *n,
+                                          uint64_t *cap,
+                                          const void *p) {
+  if (sa_cx_guard_set_has(*tab, *n, p)) return;
+  if (*n == *cap) {
+    uint64_t ncap = *cap ? *cap * 2 : 16;
+    void **nt = (void **)realloc(*tab,
+                                 (size_t)ncap * sizeof *nt);
+    if (!nt) return;
+    *tab = nt;
+    *cap = ncap;
+  }
+  (*tab)[(*n)++] = (void *)p;
+}|});
+    ("set_del", [], false,
+     {|static SA_UNUSED void sa_cx_guard_set_del(void **tab,
+                                          uint64_t *n,
+                                          const void *p) {
+  uint64_t i;
+  for (i = 0; i < *n; i++)
+    if (tab[i] == p) {
+      tab[i] = tab[--(*n)];
+      return;
+    }
+}|});
+    ("stream", ["base"; "set_has"; "streams_state"], false,
+     {|static SA_UNUSED void sa_cx_guard_stream(const char *name,
+                                         const void *p) {
+  int bad;
+  sa_cx_glock();
+  bad = !p || sa_cx_guard_wild(p) ||
+        sa_cx_guard_set_has(sa_cx_guard_closed,
+                            sa_cx_guard_closed_n, p);
+  sa_cx_gunlock();
+  if (bad) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "%s: bad stream", name);
+    sa_cx_guard_loud(msg);
+  }
+}|});
+    ("stream_open", ["set_del"; "streams_state"; "set_add"], false,
+     {|static SA_UNUSED void sa_cx_guard_stream_open(const void *p) {
+  if (!p) return;
+  sa_cx_glock();
+  sa_cx_guard_set_del(sa_cx_guard_closed,
+                      &sa_cx_guard_closed_n, p);
+  sa_cx_guard_set_add(&sa_cx_guard_streams,
+                      &sa_cx_guard_streams_n,
+                      &sa_cx_guard_streams_cap, p);
+  sa_cx_gunlock();
+}|});
+    ("stream_close", ["set_del"; "streams_state"; "set_add"], false,
+     {|static SA_UNUSED void sa_cx_guard_stream_close(const void *p) {
+  if (!p) return;
+  sa_cx_glock();
+  sa_cx_guard_set_del(sa_cx_guard_streams,
+                      &sa_cx_guard_streams_n, p);
+  sa_cx_guard_set_add(&sa_cx_guard_closed,
+                      &sa_cx_guard_closed_n,
+                      &sa_cx_guard_closed_cap, p);
+  sa_cx_gunlock();
+}|});
+    ("freopen_post", ["stream_open"; "stream_close"], false,
+     {|static SA_UNUSED void sa_cx_guard_freopen_post(
+    const void *old_stream, const void *result) {
+  if (result) {
+    sa_cx_guard_stream_open(result);
+    if (result != old_stream)
+      sa_cx_guard_stream_close(old_stream);
+  } else {
+    sa_cx_guard_stream_close(old_stream);
+  }
+}|});
+    ("fmt_loud", ["base"], false,
+     {|/* L3 format conversions.  Printf-family validation
+   mirrors interp_format's parse (flags, width,
+   precision, length, conversion set, %n, positional,
+   trailing %, missing argument); snprintf/sprintf
+   also measure the formatted length with vsnprintf
+   and check the destination bound.  sscanf simulates
+   the scan over the known input so unreachable
+   conversions and destination sizes match
+   interp_scan; stream scanf validates the format and
+   destination shapes without input reachability
+   (registered divergence).  Star width/precision
+   values are counted, not cap-checked (hole). */
+#include <stdarg.h>
+static SA_UNUSED void sa_cx_guard_fmt_loud(const char *name,
+                                           const char *what) {
+  char msg[160];
+  snprintf(msg, sizeof msg, "%s: %s", name, what);
+  sa_cx_guard_loud(msg);
+}|});
+    ("fmt", ["base"; "fmt_loud"], false,
+     {|static SA_UNUSED const char *sa_cx_guard_fmt(const char *name,
+                                             const void *fmt) {
+  if (!fmt || sa_cx_guard_wild(fmt))
+    sa_cx_guard_fmt_loud(name, "null format");
+  return (const char *)fmt;
+}|});
+    ("printf_fmt", ["fmt"; "fmt_loud"], false,
+     {|static SA_UNUSED void sa_cx_guard_printf_fmt(const char *name,
+                                             const void *fmtv,
+                                             int nargs) {
+  const char *fmt = sa_cx_guard_fmt(name, fmtv);
+  size_t i = 0, n = strlen(fmt);
+  int need = 0;
+  while (i < n) {
+    int length = 0; /* 0 int 1 char 2 short 3 long 4 llong */
+    char conv;
+    if (fmt[i] != '%') {
+      i++;
+      continue;
+    }
+    i++;
+    if (i >= n)
+      sa_cx_guard_fmt_loud(name, "trailing % in format");
+    while (i < n && strchr("-+ #0'", fmt[i])) i++;
+    if (i < n && fmt[i] == 'I')
+      sa_cx_guard_fmt_loud(name, "unsupported flag 'I'");
+    if (i < n && fmt[i] == '*') {
+      i++;
+      need++;
+    } else {
+      long w = 0;
+      while (i < n && fmt[i] >= '0' && fmt[i] <= '9') {
+        w = w * 10 + (fmt[i] - '0');
+        if (w > 1000000)
+          sa_cx_guard_fmt_loud(name, "width too large");
+        i++;
+      }
+    }
+    if (i < n && fmt[i] == '$')
+      sa_cx_guard_fmt_loud(
+          name, "positional parameters unsupported");
+    if (i < n && fmt[i] == '.') {
+      i++;
+      if (i < n && fmt[i] == '*') {
+        i++;
+        need++;
+      } else {
+        long p = 0;
+        while (i < n && fmt[i] >= '0' && fmt[i] <= '9') {
+          p = p * 10 + (fmt[i] - '0');
+          if (p > 1000000)
+            sa_cx_guard_fmt_loud(name, "precision too large");
+          i++;
+        }
+      }
+    }
+    if (i < n) {
+      if (fmt[i] == 'h') {
+        i++;
+        if (i < n && fmt[i] == 'h') {
+          i++;
+          length = 1;
+        } else
+          length = 2;
+      } else if (fmt[i] == 'l') {
+        i++;
+        if (i < n && fmt[i] == 'l') {
+          i++;
+          length = 4;
+        } else
+          length = 3;
+      } else if (fmt[i] == 'z' || fmt[i] == 'j' ||
+                 fmt[i] == 't' || fmt[i] == 'q') {
+        i++;
+        length = 4;
+      } else if (fmt[i] == 'L') {
+        sa_cx_guard_fmt_loud(name, "long double unsupported");
+      }
+    }
+    if (i >= n)
+      sa_cx_guard_fmt_loud(name, "trailing % in format");
+    conv = fmt[i++];
+    if (conv == '%') continue;
+    need++;
+    if (conv == 'n')
+      sa_cx_guard_fmt_loud(name, "%n unsupported");
+    if (strchr("diuxXo", conv)) continue;
+    if (conv == 'c') {
+      if (length != 0)
+        sa_cx_guard_fmt_loud(name, "wide %lc unsupported");
+      continue;
+    }
+    if (conv == 's') {
+      if (length != 0)
+        sa_cx_guard_fmt_loud(name, "wide %ls unsupported");
+      continue;
+    }
+    if (conv == 'p') continue;
+    if (strchr("fFeEgGaA", conv)) {
+      if (length != 0 && length != 3)
+        sa_cx_guard_fmt_loud(name, "bad length for float");
+      continue;
+    }
+    {
+      char what[64];
+      snprintf(what, sizeof what,
+               "unsupported conversion '%%%c'", conv);
+      sa_cx_guard_fmt_loud(name, what);
+    }
+  }
+  if (need > nargs)
+    sa_cx_guard_fmt_loud(name, "missing argument");
+}|});
+    ("dest", ["fmt_loud"; "base"], true,
+     {|static SA_UNUSED void sa_cx_guard_dest(const char *name,
+                                       const void *dest,
+                                       int64_t write_len) {
+  int64_t rem;
+  if (!dest)
+    sa_cx_guard_fmt_loud(name, "null destination");
+  if (sa_cx_guard_wild(dest) ||
+      sa_derived_find((void *)dest))
+    sa_cx_guard_fmt_loud(name,
+                         "expected destination pointer");
+  rem = sa_reg_lookup((void *)dest);
+  if (rem >= 0 && write_len > rem)
+    sa_cx_guard_fmt_loud(name, "destination too small");
+}|});
+    ("is_ws", [], false,
+     {|static SA_UNUSED int sa_cx_guard_is_ws(char c) {
+  return c == ' ' || c == '\t' || c == '\n' || c == '\v' ||
+         c == '\f' || c == '\r';
+}|});
+    ("scan_spec", ["fmt_loud"], false,
+     {|/* one scan conversion spec; returns conv or 0 at end.
+   Advances *ip past the spec (scanset body included,
+   set filled when non-null). */
+static SA_UNUSED char sa_cx_guard_scan_spec(
+    const char *name, const char *fmt, size_t *ip,
+    int *suppress, long *width, int *length, int *nbytes,
+    unsigned char *set, int *negate) {
+  size_t i = *ip, n = strlen(fmt);
+  char conv;
+  *suppress = 0;
+  *width = -1;
+  *length = 0;
+  *nbytes = 4;
+  if (fmt[i] == '*') {
+    *suppress = 1;
+    i++;
+  }
+  {
+    long w = 0;
+    int saw = 0;
+    while (i < n && fmt[i] >= '0' && fmt[i] <= '9') {
+      saw = 1;
+      w = w * 10 + (fmt[i] - '0');
+      if (w > 1000000)
+        sa_cx_guard_fmt_loud(name, "width too large");
+      i++;
+    }
+    if (saw && w > 0) *width = w;
+  }
+  if (i < n && fmt[i] == '$')
+    sa_cx_guard_fmt_loud(
+        name, "positional parameters unsupported");
+  if (i < n) {
+    if (fmt[i] == 'h') {
+      i++;
+      if (i < n && fmt[i] == 'h') {
+        i++;
+        *length = 1;
+        *nbytes = 1;
+      } else {
+        *length = 2;
+        *nbytes = 2;
+      }
+    } else if (fmt[i] == 'l') {
+      i++;
+      if (i < n && fmt[i] == 'l') {
+        i++;
+        *length = 4;
+      } else
+        *length = 3;
+      *nbytes = 8;
+    } else if (fmt[i] == 'z' || fmt[i] == 'j' ||
+               fmt[i] == 't' || fmt[i] == 'q') {
+      i++;
+      *length = 4;
+      *nbytes = 8;
+    } else if (fmt[i] == 'L') {
+      sa_cx_guard_fmt_loud(name, "long double unsupported");
+    }
+  }
+  if (i >= n)
+    sa_cx_guard_fmt_loud(name, "trailing % in format");
+  conv = fmt[i++];
+  if (conv == '[') {
+    int first = 1, closed = 0;
+    *negate = 0;
+    if (set) memset(set, 0, 256);
+    if (i < n && fmt[i] == '^') {
+      *negate = 1;
+      i++;
+    }
+    while (i < n && !closed) {
+      char ch = fmt[i];
+      if (ch == ']' && !first) {
+        closed = 1;
+        i++;
+      } else {
+        first = 0;
+        if (i + 2 < n && fmt[i + 1] == '-' &&
+            fmt[i + 2] != ']') {
+          if (set) {
+            int k;
+            for (k = (unsigned char)ch;
+                 k <= (unsigned char)fmt[i + 2]; k++)
+              set[k] = 1;
+          }
+          i += 3;
+        } else {
+          if (set) set[(unsigned char)ch] = 1;
+          i++;
+        }
+      }
+    }
+    if (!closed)
+      sa_cx_guard_fmt_loud(name, "unterminated scanset");
+  }
+  *ip = i;
+  return conv;
+}|});
+    ("scan_conv_check", ["fmt_loud"], false,
+     {|static SA_UNUSED void sa_cx_guard_scan_conv_check(
+    const char *name, char conv, int length) {
+  if (strchr("diuxXo", conv)) return;
+  if (strchr("fFeEgGaA", conv)) {
+    if (length == 1 || length == 2)
+      sa_cx_guard_fmt_loud(name, "unsupported float length");
+    return;
+  }
+  if (conv == 's' || conv == '[') {
+    if (length == 3 || length == 4)
+      sa_cx_guard_fmt_loud(name, "wide string unsupported");
+    return;
+  }
+  if (conv == 'c') {
+    if (length == 3 || length == 4)
+      sa_cx_guard_fmt_loud(name, "wide char unsupported");
+    return;
+  }
+  if (conv == 'n') return;
+  {
+    char what[64];
+    snprintf(what, sizeof what,
+             "unsupported conversion '%%%c'", conv);
+    sa_cx_guard_fmt_loud(name, what);
+  }
+}|});
+    ("scan_stream", ["fmt"; "fmt_loud"; "scan_spec"; "scan_conv_check"; "dest"], false,
+     {|static SA_UNUSED void sa_cx_guard_scan_stream(
+    const char *name, const void *fmtv, int nargs,
+    const uint64_t *dests) {
+  const char *fmt = sa_cx_guard_fmt(name, fmtv);
+  size_t i = 0, n = strlen(fmt);
+  int di = 0;
+  while (i < n) {
+    int suppress, length, nbytes, negate;
+    long width;
+    char conv;
+    if (fmt[i] != '%') {
+      i++;
+      continue;
+    }
+    i++;
+    if (i >= n)
+      sa_cx_guard_fmt_loud(name, "trailing % in format");
+    if (fmt[i] == '%') {
+      i++;
+      continue;
+    }
+    conv = sa_cx_guard_scan_spec(name, fmt, &i, &suppress,
+                                 &width, &length, &nbytes,
+                                 (unsigned char *)0,
+                                 &negate);
+    sa_cx_guard_scan_conv_check(name, conv, length);
+    if (!suppress) {
+      int64_t wl;
+      if (di >= nargs)
+        sa_cx_guard_fmt_loud(name, "missing argument");
+      if (conv == 's' || conv == '[')
+        wl = width >= 0 ? width + 1 : 0;
+      else if (conv == 'c')
+        wl = width >= 0 ? width : 1;
+      else if (strchr("fFeEgGaA", conv))
+        wl = (length == 3 || length == 4) ? 8 : 4;
+      else
+        wl = nbytes;
+      sa_cx_guard_dest(name,
+                       (const void *)(uintptr_t)dests[di],
+                       wl);
+      di++;
+    }
+  }
+}|});
+    ("sscanf", ["base"; "fmt_loud"; "fmt"; "is_ws"; "scan_spec"; "scan_conv_check"; "dest"], false,
+     {|static SA_UNUSED void sa_cx_guard_sscanf(const void *inputv,
+                                         const void *fmtv,
+                                         int nargs, ...) {
+  const char *name = "sscanf";
+  const char *input;
+  const char *fmt;
+  uint64_t dests[64];
+  va_list ap;
+  int k;
+  size_t i = 0, n, pos = 0, ilen;
+  int di = 0;
+  if (!inputv || sa_cx_guard_wild(inputv))
+    sa_cx_guard_fmt_loud(name, "null input");
+  input = (const char *)inputv;
+  fmt = sa_cx_guard_fmt(name, fmtv);
+  if (nargs > 64) nargs = 64;
+  va_start(ap, nargs);
+  for (k = 0; k < nargs; k++) dests[k] = va_arg(ap, uint64_t);
+  va_end(ap);
+  n = strlen(fmt);
+  ilen = strlen(input);
+  while (i < n) {
+    int suppress, length, nbytes, negate;
+    long width;
+    char conv;
+    if (sa_cx_guard_is_ws(fmt[i])) {
+      while (pos < ilen && sa_cx_guard_is_ws(input[pos]))
+        pos++;
+      i++;
+      continue;
+    }
+    if (fmt[i] != '%') {
+      if (pos >= ilen || input[pos] != fmt[i]) return;
+      pos++;
+      i++;
+      continue;
+    }
+    i++;
+    if (i >= n)
+      sa_cx_guard_fmt_loud(name, "trailing % in format");
+    if (fmt[i] == '%') {
+      i++;
+      while (pos < ilen && sa_cx_guard_is_ws(input[pos]))
+        pos++;
+      if (pos >= ilen || input[pos] != '%') return;
+      pos++;
+      continue;
+    }
+    {
+      unsigned char set[256];
+      size_t start;
+      long limit;
+      conv = sa_cx_guard_scan_spec(name, fmt, &i, &suppress,
+                                   &width, &length, &nbytes,
+                                   set, &negate);
+      sa_cx_guard_scan_conv_check(name, conv, length);
+      if (conv == 'n') {
+        if (!suppress) {
+          if (di >= nargs)
+            sa_cx_guard_fmt_loud(name, "missing argument");
+          sa_cx_guard_dest(
+              name, (const void *)(uintptr_t)dests[di],
+              nbytes);
+          di++;
+        }
+        continue;
+      }
+      if (conv != 'c' && conv != '[')
+        while (pos < ilen && sa_cx_guard_is_ws(input[pos]))
+          pos++;
+      if (pos >= ilen) return;
+      start = pos;
+      limit = width >= 0 ? (long)pos + width : (long)ilen;
+      if (limit > (long)ilen) limit = (long)ilen;
+      if (strchr("diuxXo", conv)) {
+        size_t p = pos;
+        int base = conv == 'o' ? 8
+                   : (conv == 'x' || conv == 'X' ||
+                      conv == 'i')
+                       ? 16
+                       : 10;
+        int digits = 0;
+        if (p < (size_t)limit &&
+            (input[p] == '+' || input[p] == '-'))
+          p++;
+        if (base == 16 && p + 1 < (size_t)limit &&
+            input[p] == '0' &&
+            (input[p + 1] == 'x' || input[p + 1] == 'X'))
+          p += 2;
+        else if (conv == 'i' && p < (size_t)limit &&
+                 input[p] == '0')
+          base = 8;
+        while (p < (size_t)limit) {
+          char c = input[p];
+          int ok = (c >= '0' && c <= '9' &&
+                    c - '0' < base) ||
+                   (base == 16 &&
+                    ((c >= 'a' && c <= 'f') ||
+                     (c >= 'A' && c <= 'F')));
+          if (!ok) break;
+          digits++;
+          p++;
+        }
+        if (!digits) return;
+        pos = p;
+      } else if (strchr("fFeEgGaA", conv)) {
+        size_t p = pos;
+        int digits = 0;
+        if (p < (size_t)limit &&
+            (input[p] == '+' || input[p] == '-'))
+          p++;
+        while (p < (size_t)limit &&
+               ((input[p] >= '0' && input[p] <= '9') ||
+                input[p] == '.')) {
+          if (input[p] != '.') digits++;
+          p++;
+        }
+        if (!digits) {
+          /* inf/nan word shapes */
+          if (p + 2 < (size_t)limit &&
+              (strncmp(input + p, "inf", 3) == 0 ||
+               strncmp(input + p, "INF", 3) == 0 ||
+               strncmp(input + p, "nan", 3) == 0 ||
+               strncmp(input + p, "NAN", 3) == 0))
+            p += 3;
+          else
+            return;
+        }
+        if (p < (size_t)limit &&
+            (input[p] == 'e' || input[p] == 'E' ||
+             input[p] == 'p' || input[p] == 'P')) {
+          p++;
+          if (p < (size_t)limit &&
+              (input[p] == '+' || input[p] == '-'))
+            p++;
+          while (p < (size_t)limit && input[p] >= '0' &&
+                 input[p] <= '9')
+            p++;
+        }
+        pos = p;
+      } else if (conv == 's') {
+        while (pos < (size_t)limit &&
+               !sa_cx_guard_is_ws(input[pos]))
+          pos++;
+        if (pos == start) return;
+      } else if (conv == 'c') {
+        long want = width >= 0 ? width : 1;
+        long avail = (long)ilen - (long)pos;
+        if (want > avail) want = avail;
+        pos += (size_t)want;
+      } else if (conv == '[') {
+        while (pos < (size_t)limit &&
+               (set[(unsigned char)input[pos]] != 0) !=
+                   (negate != 0))
+          pos++;
+        if (pos == start) return;
+      }
+      if (!suppress) {
+        int64_t wl;
+        if (di >= nargs)
+          sa_cx_guard_fmt_loud(name, "missing argument");
+        if (conv == 's' || conv == '[')
+          wl = (int64_t)(pos - start) + 1;
+        else if (conv == 'c')
+          wl = (int64_t)(pos - start);
+        else if (strchr("fFeEgGaA", conv))
+          wl = (length == 3 || length == 4) ? 8 : 4;
+        else
+          wl = nbytes;
+        sa_cx_guard_dest(
+            name, (const void *)(uintptr_t)dests[di], wl);
+        di++;
+      }
+    }
+  }
+}|});
+    ("snprintf_buf", ["fmt_loud"; "base"], true,
+     {|static SA_UNUSED void sa_cx_guard_snprintf_buf(
+    const char *name, const void *buf, int64_t cap,
+    int is_snprintf, const char *fmt, va_list ap) {
+  va_list aq;
+  int len;
+  int64_t write_len;
+  va_copy(aq, ap);
+  len = vsnprintf((char *)0, 0, fmt, aq);
+  va_end(aq);
+  if (len < 0) return;
+  if (!is_snprintf)
+    write_len = len;
+  else if (cap == 0)
+    return;
+  else if (cap < 0 || cap > (int64_t)len + 1)
+    write_len = len;
+  else
+    write_len = cap - 1;
+  if (!buf)
+    sa_cx_guard_fmt_loud(name, "null buffer");
+  if (sa_cx_guard_wild(buf) ||
+      sa_derived_find((void *)buf))
+    sa_cx_guard_fmt_loud(name, "expected buffer pointer");
+  {
+    int64_t rem = sa_reg_lookup((void *)buf);
+    if (rem >= 0 && write_len + 1 > rem)
+      sa_cx_guard_fmt_loud(name, "buffer too small");
+  }
+}|});
+    ("snprintf", ["printf_fmt"; "snprintf_buf"], false,
+     {|static SA_UNUSED void sa_cx_guard_snprintf(const void *buf,
+                                           uint64_t cap,
+                                           const void *fmtv,
+                                           int nargs, ...) {
+  const char *fmt;
+  va_list ap;
+  sa_cx_guard_printf_fmt("snprintf", fmtv, nargs);
+  fmt = (const char *)fmtv;
+  va_start(ap, nargs);
+  sa_cx_guard_snprintf_buf("snprintf", buf, (int64_t)cap, 1,
+                           fmt, ap);
+  va_end(ap);
+}|});
+    ("sprintf", ["printf_fmt"; "snprintf_buf"], false,
+     {|static SA_UNUSED void sa_cx_guard_sprintf(const void *buf,
+                                          const void *fmtv,
+                                          int nargs, ...) {
+  const char *fmt;
+  va_list ap;
+  sa_cx_guard_printf_fmt("sprintf", fmtv, nargs);
+  fmt = (const char *)fmtv;
+  va_start(ap, nargs);
+  sa_cx_guard_snprintf_buf("sprintf", buf, 0, 0, fmt, ap);
+  va_end(ap);
+}|});
+    ("ifaddrs_state", [], false,
+     {|/* L5 registry/store: live getifaddrs list heads.
+   freeifaddrs of anything but a live head (second
+   free, interior node, wild/zeroed buffer) is loud;
+   NULL is a no-op.  readdir/closedir stay excluded
+   with inventory166 (no DIR source ruling yet). */
+static void **sa_cx_guard_ifaddrs SA_UNUSED;
+static uint64_t sa_cx_guard_ifaddrs_n SA_UNUSED;
+static uint64_t sa_cx_guard_ifaddrs_cap SA_UNUSED;|});
+    ("ifaddrs_open", ["set_add"; "ifaddrs_state"], false,
+     {|static SA_UNUSED void sa_cx_guard_ifaddrs_open(
+    const void *head) {
+  if (!head) return;
+  sa_cx_glock();
+  sa_cx_guard_set_add(&sa_cx_guard_ifaddrs,
+                      &sa_cx_guard_ifaddrs_n,
+                      &sa_cx_guard_ifaddrs_cap, head);
+  sa_cx_gunlock();
+}|});
+    ("freeifaddrs", ["set_has"; "ifaddrs_state"; "set_del"; "base"], false,
+     {|static SA_UNUSED void sa_cx_guard_freeifaddrs(
+    const void *head) {
+  int live;
+  if (!head) return;
+  sa_cx_glock();
+  live = sa_cx_guard_set_has(sa_cx_guard_ifaddrs,
+                             sa_cx_guard_ifaddrs_n, head);
+  if (live)
+    sa_cx_guard_set_del(sa_cx_guard_ifaddrs,
+                        &sa_cx_guard_ifaddrs_n, head);
+  sa_cx_gunlock();
+  if (!live)
+    sa_cx_guard_loud(
+        "freeifaddrs: not a live getifaddrs list head "
+        "(glibc double-free / invalid-pointer shape)");
+}|});
+    ("store_out", ["base"], false,
+     {|static SA_UNUSED void sa_cx_guard_store_out(const void *out) {
+  if (!out || sa_cx_guard_wild(out))
+    sa_cx_guard_loud("store to non-pointer");
+}|}) ]
+
+(* extern name -> guard chunks its call site references
+   (guard statement, post statement, open accmode).
+   Post chunks are included even when a discarded
+   result emits no post statement: one extra chunk,
+   never a missing one. *)
+let r22_guard_direct =
+  [ ("send", ["cap"]);
+    ("sendto", ["cap"; "base"]);
+    ("write", ["cap"]);
+    ("read", ["cap_in"]);
+    ("fopen", ["null_string"; "mode"; "stream_open"]);
+    ("fdopen", ["mode"; "stream_open"]);
+    ("freopen", ["base"; "null_string"; "stream"; "mode"; "freopen_post"]);
+    ("socket", ["socket"]);
+    ("lseek", ["lseek"]);
+    ("access", ["null_string"]);
+    ("chmod", ["null_string"]);
+    ("chown", ["null_string"]);
+    ("chroot", ["null_string"]);
+    ("execvpe", ["execvpe"]);
+    ("gethostbyname", ["null_string"]);
+    ("if_nametoindex", ["null_string"]);
+    ("inet_addr", ["null_string"]);
+    ("link", ["null_string"]);
+    ("mkdir", ["null_string"]);
+    ("mkfifo", ["null_string"]);
+    ("open", ["null_string"; "open_accmode"]);
+    ("remove", ["null_string"]);
+    ("rename", ["null_string"]);
+    ("rmdir", ["null_string"]);
+    ("symlink", ["null_string"]);
+    ("unlink", ["null_string"]);
+    ("chdir", ["null_string"]);
+    ("readlink", ["null_string"]);
+    ("utimes", ["null_string"]);
+    ("mkstemp", ["null_string"]);
+    ("fputs", ["null_string"; "stream"]);
+    ("stat", ["null_string"; "stat_buf"]);
+    ("lstat", ["null_string"; "stat_buf"]);
+    ("truncate", ["truncate"]);
+    ("accept", ["accept"]);
+    ("clock_gettime", ["clock"]);
+    ("fcntl", ["fcntl"]);
+    ("gethostbyaddr", ["base"]);
+    ("gethostname", ["bad_ptr"]);
+    ("getifaddrs", ["base"; "bad_ptr"; "ifaddrs_open"]);
+    ("getline", ["stream"; "line_slots"]);
+    ("getdelim", ["stream"; "line_slots"]);
+    ("inet_ntop", ["bad_ptr"]);
+    ("ioctl", ["ioctl"]);
+    ("pipe", ["bad_ptr"]);
+    ("poll", ["poll"]);
+    ("realpath", ["null_string"; "base"]);
+    ("recv", ["cap_in"]);
+    ("select", ["select"]);
+    ("setgroups", ["base"]);
+    ("waitpid", ["bad_ptr"]);
+    ("clearerr", ["stream"]);
+    ("fclose", ["stream"; "stream_close"]);
+    ("feof", ["stream"]);
+    ("ferror", ["stream"]);
+    ("fgetc", ["stream"]);
+    ("getc", ["stream"]);
+    ("fgetpos", ["stream"]);
+    ("fsetpos", ["stream"]);
+    ("fileno", ["stream"]);
+    ("fprintf", ["stream"; "printf_fmt"]);
+    ("fread", ["stream"; "fread"]);
+    ("fwrite", ["stream"]);
+    ("fgets", ["stream"]);
+    ("fputc", ["stream"]);
+    ("putc", ["stream"]);
+    ("fseek", ["stream"]);
+    ("ftell", ["stream"]);
+    ("rewind", ["stream"]);
+    ("setvbuf", ["stream"]);
+    ("setbuf", ["stream"]);
+    ("ungetc", ["stream"]);
+    ("fflush", ["stream"]);
+    ("tmpfile", ["stream_open"]);
+    ("fscanf", ["stream"; "scan_stream"]);
+    ("printf", ["printf_fmt"]);
+    ("snprintf", ["snprintf"]);
+    ("sprintf", ["sprintf"]);
+    ("sscanf", ["sscanf"]);
+    ("scanf", ["scan_stream"]);
+    ("freeifaddrs", ["freeifaddrs"]) ]
+
 (* Abort C hybrid (muse 63932): ruled strong-symbol /
    not-mirrored family prefixes.  A weak stub under one of
    these prefixes keeps the error sentinel (capability
@@ -4337,12 +5644,56 @@ static SA_UNUSED SA_INLINE void sa_cx_gunlock(void) {
          || List.mem s.fname libc_malloc_externs)
       externs
   in
-  let r18_declared =
-    List.exists (fun s -> List.mem s.fname r18_guard_externs) externs
+  (* Residual22 guard lazy emit: select guard chunks from
+     actual extern call sites (same has_body split as the
+     call-site guard emission), close over chunk
+     dependencies, and let need_registry follow the
+     selected chunks instead of any guard declaration.
+     A declared-but-uncalled guard name now pulls nothing;
+     store_out keeps declaration granularity because core
+     weak definitions reference it. *)
+  let r22_selected =
+    let sel = ref [] in
+    let add h =
+      if not (List.mem h !sel) then sel := h :: !sel
+    in
+    Array.iter
+      (fun inst ->
+         match inst.body with
+         | Call { func; _ } ->
+             (match find_sig m func with
+              | Some cs when not (has_body cs) ->
+                  (match List.assoc_opt cs.fname r22_guard_direct with
+                   | Some hs -> List.iter add hs
+                   | None -> ())
+              | _ -> ())
+         | _ -> ())
+      m.insts;
+    if
+      List.exists
+        (fun s ->
+           List.mem s.fname
+             [ "sa_global_u64_get"; "sa_global_u64_set_once";
+               "sa_global_u64_add"; "sa_global_bytes_get" ])
+        externs
+    then add "store_out";
+    let rec close () =
+      let before = List.length !sel in
+      List.iter
+        (fun (name, deps, _, _) ->
+           if List.mem name !sel then List.iter add deps)
+        r22_guard_chunks;
+      if List.length !sel <> before then close ()
+    in
+    close ();
+    !sel
   in
   let need_registry =
     has_mem_inst || has_alloc_inst || core_declared
-    || builtin_stage || mem_declared || r18_declared
+    || builtin_stage || mem_declared
+    || List.exists
+         (fun (name, _, reg, _) -> reg && List.mem name r22_selected)
+         r22_guard_chunks
   in
   let need_frame = has_stack_alloc || mem_declared in
   let need_stage =
@@ -6175,1165 +7526,10 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
   sa_cx_atomic_store_bits(base, off, width, ord, v);
 }
 |};
-  if r18_declared then emit {|/* residual18 emit_c loud guards (muse 82119, route
-   乙): mirror the interpreter Runtime_error shape --
-   stderr "error[Runtime]: <msg>", exit 1 -- for the
-   misuse surface where true libc would continue,
-   segfault or silently over-read.  A pointer is
-   "known" when the allocation registry resolves it
-   (remaining bytes), "derived" when ptr_add recorded
-   a past-end provenance, "wild" below 1 MiB (the
-   forged-integer shape; no live heap/stack/mmap
-   object sits there), otherwise unknown-foreign and
-   passed through bare (registered hole: a forged
-   large integer is indistinguishable from a host
-   pointer).  Guards never truncate silently. */
-static SA_UNUSED void sa_cx_guard_loud(const char *msg) {
-  fprintf(stderr, "error[Runtime]: %s\n", msg);
-  exit(1);
-}
-static SA_UNUSED int sa_cx_guard_wild(const void *p) {
-  return (uintptr_t)p < (uintptr_t)1048576;
-}
-struct stat;
-#if !defined(_WIN32)
-extern int fcntl(int, int, ...);
-extern int getsockopt(int, int, int, void *, unsigned int *);
-#endif
-/* cap cluster: send/sendto/write length past the
-   registered source remainder.  The interpreter caps
-   the transfer at the remainder (a legal short
-   transfer); muse 82119 rules the C side loud-rejects
-   instead of silently truncating or over-reading.
-   Null send/sendto buffers pass through (kernel
-   EFAULT shape, interpreter-identical); a wild buffer
-   is loud at any length (interpreter decode order);
-   write null/wild is loud at count > 0.  The cap
-   itself only fires when the fd would actually
-   transfer (writable fd / live socket), so a bad-fd
-   call keeps its kernel EBADF/ENOTSOCK return. */
-static SA_UNUSED void sa_cx_guard_cap(const char *name,
-                                      const void *buf,
-                                      uint64_t len, int fd,
-                                      int is_write) {
-  int64_t rem;
-  int over;
-  if (!buf) {
-    if (is_write && (int64_t)len > 0) {
-      char msg[96];
-      snprintf(msg, sizeof msg, "%s: expected buffer pointer",
-               name);
-      sa_cx_guard_loud(msg);
-    }
-    return;
-  }
-  rem = sa_reg_lookup((void *)buf);
-  if (rem < 0) {
-    if (sa_derived_find((void *)buf)) {
-      char msg[96];
-      snprintf(msg, sizeof msg,
-               "%s: buffer pointer out of bounds", name);
-      sa_cx_guard_loud(msg);
-    }
-    if (sa_cx_guard_wild(buf)) {
-      char msg[96];
-      snprintf(msg, sizeof msg, "%s: expected buffer pointer",
-               name);
-      sa_cx_guard_loud(msg);
-    }
-    return;
-  }
-  over = is_write ? ((int64_t)len > rem)
-                  : ((int64_t)len < 0 || len > (uint64_t)rem);
-  if (!over) return;
-#if !defined(_WIN32)
-  if (is_write) {
-    if (fd != 1 && fd != 2) {
-      int fl = fcntl(fd, 3 /* F_GETFL */);
-      if (fl < 0 || (fl & 3) == 0) return;
-    }
-  } else {
-    int ty = 0;
-    unsigned int tl = (unsigned int)sizeof ty;
-    if (getsockopt(fd, 1 /* SOL_SOCKET */, 3 /* SO_TYPE */,
-                   &ty, &tl) != 0)
-      return;
-  }
-#endif
-  {
-    char msg[96];
-    snprintf(msg, sizeof msg,
-             "%s: length past buffer bound", name);
-    sa_cx_guard_loud(msg);
-  }
-}
-/* Residual20 inbound cap (muse 82519): read/recv
-   destination length past the registered remainder.
-   The interpreter caps the transfer at the remainder
-   (legal short read); true libc writes through the
-   allocation (silent memory corruption), so the C
-   side loud-rejects like the outbound cap above.
-   Shapes the interpreter answers with an errno
-   return pass through: read count 0 (fd probe, buf
-   unvalidated) and negative count (-1/EFAULT),
-   recv NULL buffer (kernel EFAULT/EAGAIN), and an
-   over-bound call on a fd that would not transfer
-   (bad/write-only/directory read fd, non-socket
-   recv fd) keeps its kernel error.  read null/wild/
-   at-end at count > 0 and recv wild/past-end at any
-   len mirror the interpreter Runtime_error shapes.
-   fread is the same inbound shape with the
-   interpreter already loud ("buffer too small"):
-   size*count past the remainder loud-rejects before
-   libc can write through; size/count <= 0 returns
-   0 in the interpreter and passes. */
-static SA_UNUSED void sa_cx_guard_cap_in(const char *name,
-                                         const void *buf,
-                                         uint64_t len, int fd,
-                                         int is_recv) {
-  int64_t rem;
-  char msg[96];
-  if (!is_recv && (int64_t)len <= 0) return;
-  if (!buf) {
-    if (is_recv) return;
-    snprintf(msg, sizeof msg, "%s: expected buffer pointer",
-             name);
-    sa_cx_guard_loud(msg);
-  }
-  rem = sa_reg_lookup((void *)buf);
-  if (rem < 0) {
-    if (sa_derived_find((void *)buf)) {
-      snprintf(msg, sizeof msg,
-               "%s: buffer pointer out of bounds", name);
-      sa_cx_guard_loud(msg);
-    }
-    if (sa_cx_guard_wild(buf)) {
-      snprintf(msg, sizeof msg,
-               "%s: expected buffer pointer", name);
-      sa_cx_guard_loud(msg);
-    }
-    return;
-  }
-  if (!is_recv && rem == 0) {
-    snprintf(msg, sizeof msg,
-             "%s: buffer pointer out of bounds", name);
-    sa_cx_guard_loud(msg);
-  }
-  if ((int64_t)len >= 0 && len <= (uint64_t)rem) return;
-#if !defined(_WIN32)
-  if (is_recv) {
-    int ty = 0;
-    unsigned int tl = (unsigned int)sizeof ty;
-    if (getsockopt(fd, 1 /* SOL_SOCKET */, 3 /* SO_TYPE */,
-                   &ty, &tl) != 0)
-      return;
-  } else {
-    int fl = fcntl(fd, 3 /* F_GETFL */);
-    char st[144];
-    extern int fstat(int, struct stat *);
-    if (fl < 0 || (fl & 3) == 1) return;
-    if (fstat(fd, (struct stat *)st) == 0 &&
-        (*(unsigned *)(st + 24) & 0170000u) == 0040000u)
-      return;
-  }
-#endif
-  snprintf(msg, sizeof msg, "%s: length past buffer bound",
-           name);
-  sa_cx_guard_loud(msg);
-}
-static SA_UNUSED void sa_cx_guard_fread(const void *buf,
-                                        uint64_t size,
-                                        uint64_t count) {
-  int64_t rem;
-  if ((int64_t)size <= 0 || (int64_t)count <= 0) return;
-  if (size > (uint64_t)1073741824 ||
-      count > (uint64_t)1073741824 / size)
-    sa_cx_guard_loud("fread: buffer too small");
-  if (!buf) sa_cx_guard_loud("fread: null buffer");
-  rem = sa_reg_lookup((void *)buf);
-  if (rem < 0) {
-    if (sa_derived_find((void *)buf))
-      sa_cx_guard_loud("fread: buffer pointer out of bounds");
-    if (sa_cx_guard_wild(buf))
-      sa_cx_guard_loud("fread: expected buffer pointer");
-    return;
-  }
-  if (size * count > (uint64_t)rem)
-    sa_cx_guard_loud("fread: buffer too small");
-}
-/* L4 unsupported: stdio mode letters, socket
-   domain/type, lseek SEEK_DATA/SEEK_HOLE.  Predicates
-   and validation order mirror lib/interp.ml
-   file_mode / socket / lseek arms; shapes the
-   interpreter answers with an errno return pass
-   through to libc untouched. */
-/* Residual20 errno E3 (muse 82519, design E3):
-   open access mode 3 aligns to the interpreter
-   safe-side shape -1/EINVAL instead of the kernel
-   trap fd (reads/writes EBADF, CREAT side effects).
-   Conditional-call shape: the call site wraps the
-   libc call in a ternary on this predicate, so no
-   file is created/truncated.  Null path still
-   loud-rejects first (guard statement order). */
-static SA_UNUSED int sa_cx_guard_open_accmode(int flags) {
-  if ((flags & 3) != 3) return 0;
-#if !defined(_WIN32)
-  {
-    extern int *__errno_location(void);
-    *__errno_location() = 22 /* EINVAL */;
-  }
-#endif
-  return 1;
-}
-static SA_UNUSED void sa_cx_guard_null_string(const char *name,
-                                              const void *p) {
-  if (!p || sa_cx_guard_wild(p)) {
-    char msg[96];
-    snprintf(msg, sizeof msg, "%s: null string", name);
-    sa_cx_guard_loud(msg);
-  }
-}
-static SA_UNUSED void sa_cx_guard_mode(const char *name,
-                                       const void *mode) {
-  const char *m = (const char *)mode;
-  size_t i;
-  sa_cx_guard_null_string(name, mode);
-  if (!m[0]) {
-    char msg[96];
-    snprintf(msg, sizeof msg, "%s: empty mode", name);
-    sa_cx_guard_loud(msg);
-  }
-  if (m[0] != 'r' && m[0] != 'w' && m[0] != 'a')
-    goto unsupported;
-  for (i = 1; m[i]; i++)
-    if (m[i] != '+' && m[i] != 'b' && m[i] != 'e' &&
-        m[i] != 'x')
-      goto unsupported;
-  return;
-unsupported: {
-    char msg[192];
-    /* OCaml %S quoting, common shapes */
-    char q[96];
-    size_t o = 0;
-    q[o++] = '"';
-    for (i = 0; m[i] && o + 6 < sizeof q; i++) {
-      unsigned char c = (unsigned char)m[i];
-      if (c == '"' || c == '\\') {
-        q[o++] = '\\';
-        q[o++] = (char)c;
-      } else if (c >= 32 && c < 127) {
-        q[o++] = (char)c;
-      } else {
-        o += (size_t)snprintf(q + o, sizeof q - o,
-                              "\\%03u", c);
-      }
-    }
-    q[o++] = '"';
-    q[o] = 0;
-    snprintf(msg, sizeof msg, "%s: unsupported mode %s",
-             name, q);
-    sa_cx_guard_loud(msg);
-  }
-}
-static SA_UNUSED void sa_cx_guard_socket(int domain, int typ) {
-  int base = typ & 0xf;
-  char msg[96];
-  if ((typ & ~(0xf | 524288 | 2048)) != 0 || base > 10)
-    return;
-  if (domain <= 0 || domain >= 46) return;
-  if (domain != 1 && domain != 2 && domain != 10) {
-    snprintf(msg, sizeof msg,
-             "socket: unsupported domain %d", domain);
-    sa_cx_guard_loud(msg);
-  }
-  if (base == 10)
-    sa_cx_guard_loud("socket: unsupported type SOCK_PACKET");
-}
-static SA_UNUSED void sa_cx_guard_lseek(int fd, int whence) {
-#if !defined(_WIN32)
-  char st[144];
-  unsigned mode;
-  int fl;
-  extern int fstat(int, struct stat *);
-  if (whence != 3 && whence != 4) return;
-  if (fstat(fd, (struct stat *)st) != 0) return;
-  fl = fcntl(fd, 3 /* F_GETFL */);
-  if (fl >= 0 && (fl & 2097152 /* O_PATH */)) return;
-  mode = *(unsigned *)(st + 24) & 0170000u;
-  if (mode == 0010000u || mode == 0140000u ||
-      mode == 0040000u)
-    return;
-  sa_cx_guard_loud(
-      "lseek: SEEK_DATA/SEEK_HOLE unsupported");
-#else
-  (void)fd;
-  (void)whence;
-#endif
-}
-/* L1 null path/string: sa_cx_guard_null_string above
-   is the shared predicate (null or forged-small).
-   execvpe also walks argv/envp: a null array reads
-   empty (glibc shape, interpreter-identical), a wild
-   array or element is loud.  truncate only judges
-   the path at non-negative length. */
-static SA_UNUSED void sa_cx_guard_execvpe(const void *file,
-                                          const void *argv,
-                                          const void *envp) {
-  const void *arrs[2];
-  const char *what[2];
-  int k;
-  sa_cx_guard_null_string("execvpe", file);
-  arrs[0] = argv;
-  arrs[1] = envp;
-  what[0] = "argv";
-  what[1] = "envp";
-  for (k = 0; k < 2; k++) {
-    char *const *a = (char *const *)arrs[k];
-    long i;
-    if (!a) continue;
-    if (sa_cx_guard_wild(a)) {
-      char msg[96];
-      snprintf(msg, sizeof msg, "execvpe: %s not a pointer",
-               what[k]);
-      sa_cx_guard_loud(msg);
-    }
-    for (i = 0; i < 65536; i++) {
-      if (!a[i]) break;
-      sa_cx_guard_null_string("execvpe", a[i]);
-    }
-    if (i >= 65536) {
-      char msg[96];
-      snprintf(msg, sizeof msg, "execvpe: %s too long",
-               what[k]);
-      sa_cx_guard_loud(msg);
-    }
-  }
-}
-static SA_UNUSED void sa_cx_guard_truncate(const void *path,
-                                           int64_t length) {
-  if (length >= 0) sa_cx_guard_null_string("truncate", path);
-}
-/* L6 bad/null pointer arguments.  Each predicate
-   mirrors the interpreter arm's decode order and
-   message; errno-return shapes (null buffer to the
-   kernel, invalid fd judged first, ...) pass through. */
-static SA_UNUSED void sa_cx_guard_bad_ptr(const char *msg,
-                                          const void *p,
-                                          int allow_null) {
-  if (!p) {
-    if (!allow_null) sa_cx_guard_loud(msg);
-    return;
-  }
-  if (sa_cx_guard_wild(p) || sa_derived_find((void *)p))
-    sa_cx_guard_loud(msg);
-}
-static SA_UNUSED void sa_cx_guard_accept(const void *addr,
-                                         const void *addrlen) {
-  if (!addr) return;
-  sa_cx_guard_bad_ptr("accept: bad sockaddr pointer", addr, 0);
-  if (addrlen)
-    sa_cx_guard_bad_ptr("accept: bad addrlen pointer",
-                        addrlen, 0);
-}
-static SA_UNUSED void sa_cx_guard_clock(int id, const void *ts) {
-  int valid = (id >= 0 && id <= 7) || id == 11 ||
-              id == -2 || id == -3 || id == -4;
-  if (!valid) return;
-  if (!ts)
-    sa_cx_guard_loud(
-        "clock_gettime: null timespec pointer");
-  sa_cx_guard_bad_ptr("clock_gettime: bad timespec pointer",
-                      ts, 0);
-}
-static SA_UNUSED void sa_cx_guard_fcntl(int cmd,
-                                        const void *arg) {
-  int image = cmd == 5 || cmd == 6 || cmd == 7 ||
-              cmd == 36 || cmd == 37 || cmd == 38 ||
-              cmd == 15 || cmd == 16 ||
-              (cmd >= 1035 && cmd <= 1038);
-  if (!image || !arg) return;
-  sa_cx_guard_bad_ptr("fcntl: expected argument pointer",
-                      arg, 0);
-}
-static SA_UNUSED void sa_cx_guard_ioctl(int64_t request,
-                                        const void *arg) {
-  int32_t r = (int32_t)request;
-  int image = r == 21531 || r == 21537 || r == 21521 ||
-              r == 21519 || r == 21520 || r == 21586 ||
-              r == 35077 || r == 21522 || r == 21523 ||
-              r == 21524 || r == 21505 || r == 21506 ||
-              r == 21507 || r == 21508;
-  if (image) {
-    if (arg)
-      sa_cx_guard_bad_ptr("ioctl: expected argument pointer",
-                          arg, 0);
-    return;
-  }
-  if (arg && (sa_reg_lookup((void *)arg) >= 0 ||
-              sa_derived_find((void *)arg)))
-    sa_cx_guard_loud(
-        "ioctl: unknown request with pointer argument");
-}
-static SA_UNUSED void sa_cx_guard_line_slots(const char *name,
-                                             const void *lp,
-                                             const void *np) {
-  const void *slots[2];
-  int k;
-  slots[0] = lp;
-  slots[1] = np;
-  for (k = 0; k < 2; k++) {
-    char msg[96];
-    int64_t rem;
-    if (!slots[k]) {
-      snprintf(msg, sizeof msg, "%s: null buffer", name);
-      sa_cx_guard_loud(msg);
-    }
-    if (sa_cx_guard_wild(slots[k]) ||
-        sa_derived_find((void *)slots[k])) {
-      snprintf(msg, sizeof msg,
-               "%s: expected buffer pointer", name);
-      sa_cx_guard_loud(msg);
-    }
-    rem = sa_reg_lookup((void *)slots[k]);
-    if (rem >= 0 && rem < 8) {
-      snprintf(msg, sizeof msg, "%s: buffer too small",
-               name);
-      sa_cx_guard_loud(msg);
-    }
-  }
-}
-static SA_UNUSED void sa_cx_guard_stat_buf(const char *name,
-                                           const void *path,
-                                           const void *buf,
-                                           int is_lstat) {
-  /* wild buffer is loud only after a successful stat;
-     a null buffer keeps the kernel EFAULT return */
-  if (!buf || !sa_cx_guard_wild(buf)) return;
-#if !defined(_WIN32)
-  {
-    extern int access(const char *, int);
-    extern long readlink(const char *, char *,
-                         unsigned long);
-    extern int *__errno_location(void);
-    int saved = *__errno_location();
-    char tmp[2];
-    int ok = access((const char *)path, 0) == 0 ||
-             (is_lstat &&
-              readlink((const char *)path, tmp, 1) >= 0);
-    *__errno_location() = saved;
-    if (!ok) return;
-  }
-#endif
-  {
-    char msg[96];
-    snprintf(msg, sizeof msg, "%s: bad pointer argument",
-             name);
-    sa_cx_guard_loud(msg);
-  }
-}
-static SA_UNUSED void sa_cx_guard_poll(const void *fds,
-                                       int64_t nfds) {
-  int64_t rem;
-  if (nfds == 0) return;
-  if (!fds || sa_cx_guard_wild(fds) ||
-      sa_derived_find((void *)fds))
-    sa_cx_guard_loud("poll: bad fds pointer");
-  rem = sa_reg_lookup((void *)fds);
-  if (rem >= 0 && (nfds < 0 || nfds > rem / 8))
-    sa_cx_guard_loud("poll: fds buffer too small for nfds");
-}
-static SA_UNUSED void sa_cx_guard_select(const void *r,
-                                         const void *w,
-                                         const void *x,
-                                         const void *tv) {
-  if (r)
-    sa_cx_guard_bad_ptr("select: bad fd_set pointer", r, 0);
-  if (w)
-    sa_cx_guard_bad_ptr("select: bad fd_set pointer", w, 0);
-  if (x)
-    sa_cx_guard_bad_ptr("select: bad fd_set pointer", x, 0);
-  if (tv)
-    sa_cx_guard_bad_ptr("select: bad timeval pointer", tv, 0);
-}
-/* L2 bad stream: live FILE* registry with closed
-   tombstones.  fopen/fdopen/freopen/tmpfile results
-   register, fclose and failed freopen tombstone
-   (the interpreter stream stays closed on freopen
-   failure; glibc keeps the allocation, so the
-   tombstone is what makes later use loud instead of
-   a use-after-close).  A never-seen large pointer is
-   a foreign stream (stdin/stdout/stderr, a runtime
-   FILE*) and passes; null/wild/tombstoned is loud.
-   Address reuse clears the tombstone on register. */
-static void **sa_cx_guard_streams SA_UNUSED;
-static uint64_t sa_cx_guard_streams_n SA_UNUSED;
-static uint64_t sa_cx_guard_streams_cap SA_UNUSED;
-static void **sa_cx_guard_closed SA_UNUSED;
-static uint64_t sa_cx_guard_closed_n SA_UNUSED;
-static uint64_t sa_cx_guard_closed_cap SA_UNUSED;
-static SA_UNUSED int sa_cx_guard_set_has(void **tab,
-                                         uint64_t n,
-                                         const void *p) {
-  uint64_t i;
-  for (i = 0; i < n; i++)
-    if (tab[i] == p) return 1;
-  return 0;
-}
-static SA_UNUSED void sa_cx_guard_set_add(void ***tab,
-                                          uint64_t *n,
-                                          uint64_t *cap,
-                                          const void *p) {
-  if (sa_cx_guard_set_has(*tab, *n, p)) return;
-  if (*n == *cap) {
-    uint64_t ncap = *cap ? *cap * 2 : 16;
-    void **nt = (void **)realloc(*tab,
-                                 (size_t)ncap * sizeof *nt);
-    if (!nt) return;
-    *tab = nt;
-    *cap = ncap;
-  }
-  (*tab)[(*n)++] = (void *)p;
-}
-static SA_UNUSED void sa_cx_guard_set_del(void **tab,
-                                          uint64_t *n,
-                                          const void *p) {
-  uint64_t i;
-  for (i = 0; i < *n; i++)
-    if (tab[i] == p) {
-      tab[i] = tab[--(*n)];
-      return;
-    }
-}
-static SA_UNUSED void sa_cx_guard_stream(const char *name,
-                                         const void *p) {
-  int bad;
-  sa_cx_glock();
-  bad = !p || sa_cx_guard_wild(p) ||
-        sa_cx_guard_set_has(sa_cx_guard_closed,
-                            sa_cx_guard_closed_n, p);
-  sa_cx_gunlock();
-  if (bad) {
-    char msg[96];
-    snprintf(msg, sizeof msg, "%s: bad stream", name);
-    sa_cx_guard_loud(msg);
-  }
-}
-static SA_UNUSED void sa_cx_guard_stream_open(const void *p) {
-  if (!p) return;
-  sa_cx_glock();
-  sa_cx_guard_set_del(sa_cx_guard_closed,
-                      &sa_cx_guard_closed_n, p);
-  sa_cx_guard_set_add(&sa_cx_guard_streams,
-                      &sa_cx_guard_streams_n,
-                      &sa_cx_guard_streams_cap, p);
-  sa_cx_gunlock();
-}
-static SA_UNUSED void sa_cx_guard_stream_close(const void *p) {
-  if (!p) return;
-  sa_cx_glock();
-  sa_cx_guard_set_del(sa_cx_guard_streams,
-                      &sa_cx_guard_streams_n, p);
-  sa_cx_guard_set_add(&sa_cx_guard_closed,
-                      &sa_cx_guard_closed_n,
-                      &sa_cx_guard_closed_cap, p);
-  sa_cx_gunlock();
-}
-static SA_UNUSED void sa_cx_guard_freopen_post(
-    const void *old_stream, const void *result) {
-  if (result) {
-    sa_cx_guard_stream_open(result);
-    if (result != old_stream)
-      sa_cx_guard_stream_close(old_stream);
-  } else {
-    sa_cx_guard_stream_close(old_stream);
-  }
-}
-/* L3 format conversions.  Printf-family validation
-   mirrors interp_format's parse (flags, width,
-   precision, length, conversion set, %n, positional,
-   trailing %, missing argument); snprintf/sprintf
-   also measure the formatted length with vsnprintf
-   and check the destination bound.  sscanf simulates
-   the scan over the known input so unreachable
-   conversions and destination sizes match
-   interp_scan; stream scanf validates the format and
-   destination shapes without input reachability
-   (registered divergence).  Star width/precision
-   values are counted, not cap-checked (hole). */
-#include <stdarg.h>
-static SA_UNUSED void sa_cx_guard_fmt_loud(const char *name,
-                                           const char *what) {
-  char msg[160];
-  snprintf(msg, sizeof msg, "%s: %s", name, what);
-  sa_cx_guard_loud(msg);
-}
-static SA_UNUSED const char *sa_cx_guard_fmt(const char *name,
-                                             const void *fmt) {
-  if (!fmt || sa_cx_guard_wild(fmt))
-    sa_cx_guard_fmt_loud(name, "null format");
-  return (const char *)fmt;
-}
-static SA_UNUSED void sa_cx_guard_printf_fmt(const char *name,
-                                             const void *fmtv,
-                                             int nargs) {
-  const char *fmt = sa_cx_guard_fmt(name, fmtv);
-  size_t i = 0, n = strlen(fmt);
-  int need = 0;
-  while (i < n) {
-    int length = 0; /* 0 int 1 char 2 short 3 long 4 llong */
-    char conv;
-    if (fmt[i] != '%') {
-      i++;
-      continue;
-    }
-    i++;
-    if (i >= n)
-      sa_cx_guard_fmt_loud(name, "trailing % in format");
-    while (i < n && strchr("-+ #0'", fmt[i])) i++;
-    if (i < n && fmt[i] == 'I')
-      sa_cx_guard_fmt_loud(name, "unsupported flag 'I'");
-    if (i < n && fmt[i] == '*') {
-      i++;
-      need++;
-    } else {
-      long w = 0;
-      while (i < n && fmt[i] >= '0' && fmt[i] <= '9') {
-        w = w * 10 + (fmt[i] - '0');
-        if (w > 1000000)
-          sa_cx_guard_fmt_loud(name, "width too large");
-        i++;
-      }
-    }
-    if (i < n && fmt[i] == '$')
-      sa_cx_guard_fmt_loud(
-          name, "positional parameters unsupported");
-    if (i < n && fmt[i] == '.') {
-      i++;
-      if (i < n && fmt[i] == '*') {
-        i++;
-        need++;
-      } else {
-        long p = 0;
-        while (i < n && fmt[i] >= '0' && fmt[i] <= '9') {
-          p = p * 10 + (fmt[i] - '0');
-          if (p > 1000000)
-            sa_cx_guard_fmt_loud(name, "precision too large");
-          i++;
-        }
-      }
-    }
-    if (i < n) {
-      if (fmt[i] == 'h') {
-        i++;
-        if (i < n && fmt[i] == 'h') {
-          i++;
-          length = 1;
-        } else
-          length = 2;
-      } else if (fmt[i] == 'l') {
-        i++;
-        if (i < n && fmt[i] == 'l') {
-          i++;
-          length = 4;
-        } else
-          length = 3;
-      } else if (fmt[i] == 'z' || fmt[i] == 'j' ||
-                 fmt[i] == 't' || fmt[i] == 'q') {
-        i++;
-        length = 4;
-      } else if (fmt[i] == 'L') {
-        sa_cx_guard_fmt_loud(name, "long double unsupported");
-      }
-    }
-    if (i >= n)
-      sa_cx_guard_fmt_loud(name, "trailing % in format");
-    conv = fmt[i++];
-    if (conv == '%') continue;
-    need++;
-    if (conv == 'n')
-      sa_cx_guard_fmt_loud(name, "%n unsupported");
-    if (strchr("diuxXo", conv)) continue;
-    if (conv == 'c') {
-      if (length != 0)
-        sa_cx_guard_fmt_loud(name, "wide %lc unsupported");
-      continue;
-    }
-    if (conv == 's') {
-      if (length != 0)
-        sa_cx_guard_fmt_loud(name, "wide %ls unsupported");
-      continue;
-    }
-    if (conv == 'p') continue;
-    if (strchr("fFeEgGaA", conv)) {
-      if (length != 0 && length != 3)
-        sa_cx_guard_fmt_loud(name, "bad length for float");
-      continue;
-    }
-    {
-      char what[64];
-      snprintf(what, sizeof what,
-               "unsupported conversion '%%%c'", conv);
-      sa_cx_guard_fmt_loud(name, what);
-    }
-  }
-  if (need > nargs)
-    sa_cx_guard_fmt_loud(name, "missing argument");
-}
-static SA_UNUSED void sa_cx_guard_dest(const char *name,
-                                       const void *dest,
-                                       int64_t write_len) {
-  int64_t rem;
-  if (!dest)
-    sa_cx_guard_fmt_loud(name, "null destination");
-  if (sa_cx_guard_wild(dest) ||
-      sa_derived_find((void *)dest))
-    sa_cx_guard_fmt_loud(name,
-                         "expected destination pointer");
-  rem = sa_reg_lookup((void *)dest);
-  if (rem >= 0 && write_len > rem)
-    sa_cx_guard_fmt_loud(name, "destination too small");
-}
-static SA_UNUSED int sa_cx_guard_is_ws(char c) {
-  return c == ' ' || c == '\t' || c == '\n' || c == '\v' ||
-         c == '\f' || c == '\r';
-}
-/* one scan conversion spec; returns conv or 0 at end.
-   Advances *ip past the spec (scanset body included,
-   set filled when non-null). */
-static SA_UNUSED char sa_cx_guard_scan_spec(
-    const char *name, const char *fmt, size_t *ip,
-    int *suppress, long *width, int *length, int *nbytes,
-    unsigned char *set, int *negate) {
-  size_t i = *ip, n = strlen(fmt);
-  char conv;
-  *suppress = 0;
-  *width = -1;
-  *length = 0;
-  *nbytes = 4;
-  if (fmt[i] == '*') {
-    *suppress = 1;
-    i++;
-  }
-  {
-    long w = 0;
-    int saw = 0;
-    while (i < n && fmt[i] >= '0' && fmt[i] <= '9') {
-      saw = 1;
-      w = w * 10 + (fmt[i] - '0');
-      if (w > 1000000)
-        sa_cx_guard_fmt_loud(name, "width too large");
-      i++;
-    }
-    if (saw && w > 0) *width = w;
-  }
-  if (i < n && fmt[i] == '$')
-    sa_cx_guard_fmt_loud(
-        name, "positional parameters unsupported");
-  if (i < n) {
-    if (fmt[i] == 'h') {
-      i++;
-      if (i < n && fmt[i] == 'h') {
-        i++;
-        *length = 1;
-        *nbytes = 1;
-      } else {
-        *length = 2;
-        *nbytes = 2;
-      }
-    } else if (fmt[i] == 'l') {
-      i++;
-      if (i < n && fmt[i] == 'l') {
-        i++;
-        *length = 4;
-      } else
-        *length = 3;
-      *nbytes = 8;
-    } else if (fmt[i] == 'z' || fmt[i] == 'j' ||
-               fmt[i] == 't' || fmt[i] == 'q') {
-      i++;
-      *length = 4;
-      *nbytes = 8;
-    } else if (fmt[i] == 'L') {
-      sa_cx_guard_fmt_loud(name, "long double unsupported");
-    }
-  }
-  if (i >= n)
-    sa_cx_guard_fmt_loud(name, "trailing % in format");
-  conv = fmt[i++];
-  if (conv == '[') {
-    int first = 1, closed = 0;
-    *negate = 0;
-    if (set) memset(set, 0, 256);
-    if (i < n && fmt[i] == '^') {
-      *negate = 1;
-      i++;
-    }
-    while (i < n && !closed) {
-      char ch = fmt[i];
-      if (ch == ']' && !first) {
-        closed = 1;
-        i++;
-      } else {
-        first = 0;
-        if (i + 2 < n && fmt[i + 1] == '-' &&
-            fmt[i + 2] != ']') {
-          if (set) {
-            int k;
-            for (k = (unsigned char)ch;
-                 k <= (unsigned char)fmt[i + 2]; k++)
-              set[k] = 1;
-          }
-          i += 3;
-        } else {
-          if (set) set[(unsigned char)ch] = 1;
-          i++;
-        }
-      }
-    }
-    if (!closed)
-      sa_cx_guard_fmt_loud(name, "unterminated scanset");
-  }
-  *ip = i;
-  return conv;
-}
-static SA_UNUSED void sa_cx_guard_scan_conv_check(
-    const char *name, char conv, int length) {
-  if (strchr("diuxXo", conv)) return;
-  if (strchr("fFeEgGaA", conv)) {
-    if (length == 1 || length == 2)
-      sa_cx_guard_fmt_loud(name, "unsupported float length");
-    return;
-  }
-  if (conv == 's' || conv == '[') {
-    if (length == 3 || length == 4)
-      sa_cx_guard_fmt_loud(name, "wide string unsupported");
-    return;
-  }
-  if (conv == 'c') {
-    if (length == 3 || length == 4)
-      sa_cx_guard_fmt_loud(name, "wide char unsupported");
-    return;
-  }
-  if (conv == 'n') return;
-  {
-    char what[64];
-    snprintf(what, sizeof what,
-             "unsupported conversion '%%%c'", conv);
-    sa_cx_guard_fmt_loud(name, what);
-  }
-}
-static SA_UNUSED void sa_cx_guard_scan_stream(
-    const char *name, const void *fmtv, int nargs,
-    const uint64_t *dests) {
-  const char *fmt = sa_cx_guard_fmt(name, fmtv);
-  size_t i = 0, n = strlen(fmt);
-  int di = 0;
-  while (i < n) {
-    int suppress, length, nbytes, negate;
-    long width;
-    char conv;
-    if (fmt[i] != '%') {
-      i++;
-      continue;
-    }
-    i++;
-    if (i >= n)
-      sa_cx_guard_fmt_loud(name, "trailing % in format");
-    if (fmt[i] == '%') {
-      i++;
-      continue;
-    }
-    conv = sa_cx_guard_scan_spec(name, fmt, &i, &suppress,
-                                 &width, &length, &nbytes,
-                                 (unsigned char *)0,
-                                 &negate);
-    sa_cx_guard_scan_conv_check(name, conv, length);
-    if (!suppress) {
-      int64_t wl;
-      if (di >= nargs)
-        sa_cx_guard_fmt_loud(name, "missing argument");
-      if (conv == 's' || conv == '[')
-        wl = width >= 0 ? width + 1 : 0;
-      else if (conv == 'c')
-        wl = width >= 0 ? width : 1;
-      else if (strchr("fFeEgGaA", conv))
-        wl = (length == 3 || length == 4) ? 8 : 4;
-      else
-        wl = nbytes;
-      sa_cx_guard_dest(name,
-                       (const void *)(uintptr_t)dests[di],
-                       wl);
-      di++;
-    }
-  }
-}
-static SA_UNUSED void sa_cx_guard_sscanf(const void *inputv,
-                                         const void *fmtv,
-                                         int nargs, ...) {
-  const char *name = "sscanf";
-  const char *input;
-  const char *fmt;
-  uint64_t dests[64];
-  va_list ap;
-  int k;
-  size_t i = 0, n, pos = 0, ilen;
-  int di = 0;
-  if (!inputv || sa_cx_guard_wild(inputv))
-    sa_cx_guard_fmt_loud(name, "null input");
-  input = (const char *)inputv;
-  fmt = sa_cx_guard_fmt(name, fmtv);
-  if (nargs > 64) nargs = 64;
-  va_start(ap, nargs);
-  for (k = 0; k < nargs; k++) dests[k] = va_arg(ap, uint64_t);
-  va_end(ap);
-  n = strlen(fmt);
-  ilen = strlen(input);
-  while (i < n) {
-    int suppress, length, nbytes, negate;
-    long width;
-    char conv;
-    if (sa_cx_guard_is_ws(fmt[i])) {
-      while (pos < ilen && sa_cx_guard_is_ws(input[pos]))
-        pos++;
-      i++;
-      continue;
-    }
-    if (fmt[i] != '%') {
-      if (pos >= ilen || input[pos] != fmt[i]) return;
-      pos++;
-      i++;
-      continue;
-    }
-    i++;
-    if (i >= n)
-      sa_cx_guard_fmt_loud(name, "trailing % in format");
-    if (fmt[i] == '%') {
-      i++;
-      while (pos < ilen && sa_cx_guard_is_ws(input[pos]))
-        pos++;
-      if (pos >= ilen || input[pos] != '%') return;
-      pos++;
-      continue;
-    }
-    {
-      unsigned char set[256];
-      size_t start;
-      long limit;
-      conv = sa_cx_guard_scan_spec(name, fmt, &i, &suppress,
-                                   &width, &length, &nbytes,
-                                   set, &negate);
-      sa_cx_guard_scan_conv_check(name, conv, length);
-      if (conv == 'n') {
-        if (!suppress) {
-          if (di >= nargs)
-            sa_cx_guard_fmt_loud(name, "missing argument");
-          sa_cx_guard_dest(
-              name, (const void *)(uintptr_t)dests[di],
-              nbytes);
-          di++;
-        }
-        continue;
-      }
-      if (conv != 'c' && conv != '[')
-        while (pos < ilen && sa_cx_guard_is_ws(input[pos]))
-          pos++;
-      if (pos >= ilen) return;
-      start = pos;
-      limit = width >= 0 ? (long)pos + width : (long)ilen;
-      if (limit > (long)ilen) limit = (long)ilen;
-      if (strchr("diuxXo", conv)) {
-        size_t p = pos;
-        int base = conv == 'o' ? 8
-                   : (conv == 'x' || conv == 'X' ||
-                      conv == 'i')
-                       ? 16
-                       : 10;
-        int digits = 0;
-        if (p < (size_t)limit &&
-            (input[p] == '+' || input[p] == '-'))
-          p++;
-        if (base == 16 && p + 1 < (size_t)limit &&
-            input[p] == '0' &&
-            (input[p + 1] == 'x' || input[p + 1] == 'X'))
-          p += 2;
-        else if (conv == 'i' && p < (size_t)limit &&
-                 input[p] == '0')
-          base = 8;
-        while (p < (size_t)limit) {
-          char c = input[p];
-          int ok = (c >= '0' && c <= '9' &&
-                    c - '0' < base) ||
-                   (base == 16 &&
-                    ((c >= 'a' && c <= 'f') ||
-                     (c >= 'A' && c <= 'F')));
-          if (!ok) break;
-          digits++;
-          p++;
-        }
-        if (!digits) return;
-        pos = p;
-      } else if (strchr("fFeEgGaA", conv)) {
-        size_t p = pos;
-        int digits = 0;
-        if (p < (size_t)limit &&
-            (input[p] == '+' || input[p] == '-'))
-          p++;
-        while (p < (size_t)limit &&
-               ((input[p] >= '0' && input[p] <= '9') ||
-                input[p] == '.')) {
-          if (input[p] != '.') digits++;
-          p++;
-        }
-        if (!digits) {
-          /* inf/nan word shapes */
-          if (p + 2 < (size_t)limit &&
-              (strncmp(input + p, "inf", 3) == 0 ||
-               strncmp(input + p, "INF", 3) == 0 ||
-               strncmp(input + p, "nan", 3) == 0 ||
-               strncmp(input + p, "NAN", 3) == 0))
-            p += 3;
-          else
-            return;
-        }
-        if (p < (size_t)limit &&
-            (input[p] == 'e' || input[p] == 'E' ||
-             input[p] == 'p' || input[p] == 'P')) {
-          p++;
-          if (p < (size_t)limit &&
-              (input[p] == '+' || input[p] == '-'))
-            p++;
-          while (p < (size_t)limit && input[p] >= '0' &&
-                 input[p] <= '9')
-            p++;
-        }
-        pos = p;
-      } else if (conv == 's') {
-        while (pos < (size_t)limit &&
-               !sa_cx_guard_is_ws(input[pos]))
-          pos++;
-        if (pos == start) return;
-      } else if (conv == 'c') {
-        long want = width >= 0 ? width : 1;
-        long avail = (long)ilen - (long)pos;
-        if (want > avail) want = avail;
-        pos += (size_t)want;
-      } else if (conv == '[') {
-        while (pos < (size_t)limit &&
-               (set[(unsigned char)input[pos]] != 0) !=
-                   (negate != 0))
-          pos++;
-        if (pos == start) return;
-      }
-      if (!suppress) {
-        int64_t wl;
-        if (di >= nargs)
-          sa_cx_guard_fmt_loud(name, "missing argument");
-        if (conv == 's' || conv == '[')
-          wl = (int64_t)(pos - start) + 1;
-        else if (conv == 'c')
-          wl = (int64_t)(pos - start);
-        else if (strchr("fFeEgGaA", conv))
-          wl = (length == 3 || length == 4) ? 8 : 4;
-        else
-          wl = nbytes;
-        sa_cx_guard_dest(
-            name, (const void *)(uintptr_t)dests[di], wl);
-        di++;
-      }
-    }
-  }
-}
-static SA_UNUSED void sa_cx_guard_snprintf_buf(
-    const char *name, const void *buf, int64_t cap,
-    int is_snprintf, const char *fmt, va_list ap) {
-  va_list aq;
-  int len;
-  int64_t write_len;
-  va_copy(aq, ap);
-  len = vsnprintf((char *)0, 0, fmt, aq);
-  va_end(aq);
-  if (len < 0) return;
-  if (!is_snprintf)
-    write_len = len;
-  else if (cap == 0)
-    return;
-  else if (cap < 0 || cap > (int64_t)len + 1)
-    write_len = len;
-  else
-    write_len = cap - 1;
-  if (!buf)
-    sa_cx_guard_fmt_loud(name, "null buffer");
-  if (sa_cx_guard_wild(buf) ||
-      sa_derived_find((void *)buf))
-    sa_cx_guard_fmt_loud(name, "expected buffer pointer");
-  {
-    int64_t rem = sa_reg_lookup((void *)buf);
-    if (rem >= 0 && write_len + 1 > rem)
-      sa_cx_guard_fmt_loud(name, "buffer too small");
-  }
-}
-static SA_UNUSED void sa_cx_guard_snprintf(const void *buf,
-                                           uint64_t cap,
-                                           const void *fmtv,
-                                           int nargs, ...) {
-  const char *fmt;
-  va_list ap;
-  sa_cx_guard_printf_fmt("snprintf", fmtv, nargs);
-  fmt = (const char *)fmtv;
-  va_start(ap, nargs);
-  sa_cx_guard_snprintf_buf("snprintf", buf, (int64_t)cap, 1,
-                           fmt, ap);
-  va_end(ap);
-}
-static SA_UNUSED void sa_cx_guard_sprintf(const void *buf,
-                                          const void *fmtv,
-                                          int nargs, ...) {
-  const char *fmt;
-  va_list ap;
-  sa_cx_guard_printf_fmt("sprintf", fmtv, nargs);
-  fmt = (const char *)fmtv;
-  va_start(ap, nargs);
-  sa_cx_guard_snprintf_buf("sprintf", buf, 0, 0, fmt, ap);
-  va_end(ap);
-}
-/* L5 registry/store: live getifaddrs list heads.
-   freeifaddrs of anything but a live head (second
-   free, interior node, wild/zeroed buffer) is loud;
-   NULL is a no-op.  readdir/closedir stay excluded
-   with inventory166 (no DIR source ruling yet). */
-static void **sa_cx_guard_ifaddrs SA_UNUSED;
-static uint64_t sa_cx_guard_ifaddrs_n SA_UNUSED;
-static uint64_t sa_cx_guard_ifaddrs_cap SA_UNUSED;
-static SA_UNUSED void sa_cx_guard_ifaddrs_open(
-    const void *head) {
-  if (!head) return;
-  sa_cx_glock();
-  sa_cx_guard_set_add(&sa_cx_guard_ifaddrs,
-                      &sa_cx_guard_ifaddrs_n,
-                      &sa_cx_guard_ifaddrs_cap, head);
-  sa_cx_gunlock();
-}
-static SA_UNUSED void sa_cx_guard_freeifaddrs(
-    const void *head) {
-  int live;
-  if (!head) return;
-  sa_cx_glock();
-  live = sa_cx_guard_set_has(sa_cx_guard_ifaddrs,
-                             sa_cx_guard_ifaddrs_n, head);
-  if (live)
-    sa_cx_guard_set_del(sa_cx_guard_ifaddrs,
-                        &sa_cx_guard_ifaddrs_n, head);
-  sa_cx_gunlock();
-  if (!live)
-    sa_cx_guard_loud(
-        "freeifaddrs: not a live getifaddrs list head "
-        "(glibc double-free / invalid-pointer shape)");
-}
-static SA_UNUSED void sa_cx_guard_store_out(const void *out) {
-  if (!out || sa_cx_guard_wild(out))
-    sa_cx_guard_loud("store to non-pointer");
-}
-|};
+  List.iter
+    (fun (name, _, _, text) ->
+       if List.mem name r22_selected then emit text)
+    r22_guard_chunks;
   emit "static SA_UNUSED int sa_argc_g; static SA_UNUSED char **sa_argv_g;";
   List.iter
     (fun (s : func_sig) ->

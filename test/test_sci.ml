@@ -136113,6 +136113,112 @@ L_E:
        ignore (run_str r20_cap_fread_src);
        false
      with Interp.Runtime_error _ -> true);
+  (* residual22 guard lazy emit G2 (muse 82713): only
+     chunks reachable from actual call sites are emitted;
+     need_registry follows selected chunks.  Structural
+     pin over all 85 guard names plus emit-text shapes:
+     printf-only drops sscanf/stream/registry, access
+     with a const drops registry, send keeps cap and
+     registry, declared-but-uncalled pulls nothing,
+     feof keeps only the stream subset, declared
+     sa_global keeps store_out (core weak surface). *)
+  let r22_contains hay needle =
+    let lh = String.length hay and ln = String.length needle in
+    let rec go i =
+      i + ln <= lh && (String.sub hay i ln = needle || go (i + 1))
+    in
+    ln = 0 || go 0
+  in
+  let r22_emit src =
+    let m = Compile.load_source ~filename:"<r22>" src in
+    ignore (Compile.verify m);
+    Emit_c.emit_c m
+  in
+  check "r22 lazy guard table 85 names"
+    (let chunk_names =
+       List.map (fun (n, _, _, _) -> n) Emit_c.r22_guard_chunks
+     in
+     let idx n =
+       let rec go i = function
+         | [] -> -1
+         | x :: _ when x = n -> i
+         | _ :: t -> go (i + 1) t
+       in
+       go 0 chunk_names
+     in
+     List.length Emit_c.r18_guard_externs = 85
+     && List.for_all
+          (fun n ->
+             List.mem_assoc n Emit_c.r22_guard_direct
+             || List.mem n
+                  [ "sa_global_u64_get"; "sa_global_u64_set_once";
+                    "sa_global_u64_add"; "sa_global_bytes_get" ])
+          Emit_c.r18_guard_externs
+     && List.for_all
+          (fun (_, hs) ->
+             List.for_all (fun h -> List.mem h chunk_names) hs)
+          Emit_c.r22_guard_direct
+     && List.for_all
+          (fun (n, deps, reg, text) ->
+             List.for_all (fun d -> idx d >= 0 && idx d < idx n) deps
+             && reg
+                = (r22_contains text "sa_reg_"
+                   || r22_contains text "sa_derived_"))
+          Emit_c.r22_guard_chunks);
+  let r22_printf_c =
+    r22_emit
+      "@extern printf(&fmt: ptr, ...) -> i32\n\
+       @extern sscanf(&input: ptr, &fmt: ptr, ...) -> i32\n\
+       @const F = utf8:\"hi %ld\\n\"\n\
+       @main() -> i32:\nL_E:\n\
+       \    r = call @printf(&F, 42)\n    !r\n    return 0\n"
+  in
+  check "r22 lazy printf only emit"
+    (r22_contains r22_printf_c "sa_cx_guard_printf_fmt"
+     && not (r22_contains r22_printf_c "sa_cx_guard_sscanf")
+     && not (r22_contains r22_printf_c "sa_cx_guard_stream")
+     && not (r22_contains r22_printf_c "sa_reg_lookup"));
+  let r22_access_c =
+    r22_emit
+      "@extern access(&path: ptr, mode: i32) -> i32\n\
+       @const P = utf8:\"/tmp\"\n\
+       @main() -> i32:\nL_E:\n\
+       \    r = call @access(&P, 0)\n    return r\n"
+  in
+  check "r22 lazy access no registry emit"
+    (r22_contains r22_access_c "sa_cx_guard_null_string"
+     && not (r22_contains r22_access_c "sa_cx_guard_cap")
+     && not (r22_contains r22_access_c "sa_reg_lookup"));
+  let r22_send_c =
+    r22_emit
+      "@extern send(fd: i32, buf: ptr, len: u64, flags: i32) -> i64\n\
+       @main() -> i32:\nL_E:\n\
+       \    buf = alloc 8\n\
+       \    r = call @send(-1, buf, 8, 0)\n\
+       \    !r\n    !buf\n    return 0\n"
+  in
+  check "r22 lazy send cap registry emit"
+    (r22_contains r22_send_c "sa_cx_guard_cap"
+     && r22_contains r22_send_c "sa_reg_lookup"
+     && not (r22_contains r22_send_c "sa_cx_guard_sscanf"));
+  let r22_feof_c =
+    r22_emit
+      "@extern feof(stream: ptr) -> i32\n\
+       @main() -> i32:\nL_E:\n\
+       \    r = call @feof(4096)\n    return r\n"
+  in
+  check "r22 lazy feof stream subset emit"
+    (r22_contains r22_feof_c "sa_cx_guard_stream"
+     && r22_contains r22_feof_c "sa_cx_guard_closed"
+     && not (r22_contains r22_feof_c "sa_cx_guard_printf_fmt")
+     && not (r22_contains r22_feof_c "sa_reg_lookup"));
+  let r22_global_c =
+    r22_emit
+      "@extern sa_global_u64_get(&name: ptr, name_len: u64, &out: ptr) -> i32\n\
+       @main() -> i32:\nL_E:\n    return 0\n"
+  in
+  check "r22 lazy sa_global store_out emit"
+    (r22_contains r22_global_c "sa_cx_guard_store_out");
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
