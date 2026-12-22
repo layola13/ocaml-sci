@@ -37223,6 +37223,405 @@ let test_gc_modify_inline () =
    with e ->
      report "gc modify inline" false (Printexc.to_string e))
 
+(* Nursery alloc inline fast path (komodo 79959): call
+   @ocaml_alloc_st(st, n, tag, zero) with constant n/tag/zero,
+   zero=0, 0<=n<=256, tag<>251 inlines the bump; every
+   pre-check hit (pending, flags 72|1, expiring signal
+   countdown, nursery full) falls back to the whole call
+   with no state changed, and non-contract shapes are plain
+   calls.  The SA stub counts slow calls at st+0 and records
+   the last n/tag/zero at st+16/+24/+32; main checks header,
+   bump ptr, bitmap bits, counters st+88/+144/+1272,
+   countdown, and that st+1600 checked is never touched.
+   SA_NO_ALLOC_ST_INLINE=1 restores plain calls. *)
+let test_gc_alloc_st_inline () =
+  let contains hay needle =
+    let hn = String.length hay and nn = String.length needle in
+    let rec go i =
+      i + nn <= hn && (String.sub hay i nn = needle || go (i + 1))
+    in
+    nn = 0 || go 0
+  in
+  let buf = Buffer.create 8192 in
+  let line s = Buffer.add_string buf s; Buffer.add_char buf '\n' in
+  let uid = ref 0 in
+  let chk load want =
+    incr uid;
+    let v = Printf.sprintf "v%d" !uid and c = Printf.sprintf "c%d" !uid in
+    line (Printf.sprintf "    %s = %s" v load);
+    line (Printf.sprintf "    %s = call @chk(%s, %d)" c v want);
+    line (Printf.sprintf "    fails = add fails, %s" c);
+    line (Printf.sprintf "    !%s" v);
+    line (Printf.sprintf "    !%s" c)
+  in
+  let chk_ret reg base want =
+    incr uid;
+    let v = Printf.sprintf "v%d" !uid in
+    line (Printf.sprintf "    %s = sub %s, %s" v reg base);
+    line (Printf.sprintf "    !%s" reg);
+    chk v want
+  in
+  line "@extern sa_print_bytes(&msg: ptr, len: u64) -> void";
+  line "";
+  line "@const OK_MSG = utf8:\"ok\\n\"";
+  line "@const ERR_MSG = utf8:\"err\\n\"";
+  line "";
+  line "@chk(v: i64, want: i64) -> i64:";
+  line "L_ENTRY:";
+  line "    c = eq v, want";
+  line "    br c -> L_Y, L_N";
+  line "L_Y:";
+  line "    !c";
+  line "    return 0";
+  line "L_N:";
+  line "    !c";
+  line "    return 1";
+  line "";
+  line "@ocaml_alloc_st(st: ptr, n: i64, tag: i64, zero: i64) -> i64:";
+  line "L_ENTRY:";
+  line "    cnt = load st+0 as i64";
+  line "    cnt = add cnt, 1";
+  line "    store st+0, cnt as i64";
+  line "    !cnt";
+  line "    store st+16, n as i64";
+  line "    store st+24, tag as i64";
+  line "    store st+32, zero as i64";
+  line "    sent = load st+40 as i64";
+  line "    return sent";
+  line "";
+  line "@main() -> i32:";
+  line "L_ENTRY:";
+  line "    st = alloc 2048";
+  line "    nursery = alloc 4096";
+  line "    bitmap = alloc 256";
+  line "    old = alloc 64";
+  line "    fails = 0";
+  line "    store st+40, old as ptr";
+  line "    store st+840, nursery as ptr";
+  line "    nend = ptr_add nursery, 4096";
+  line "    store st+848, nend as ptr";
+  line "    !nend";
+  line "    store st+856, nursery as ptr";
+  line "    store st+864, bitmap as ptr";
+  line "    store st+872, 1 as i64";
+  line "    store st+792, 7 as i64";
+  line "    store st+1600, 12345 as i64";
+  (* 1: n=2 tag=0 fast *)
+  line "    a1 = call @ocaml_alloc_st(st, 2, 0, 0)";
+  chk_ret "a1" "nursery" 8;
+  chk "load nursery+0 as i64" 2048;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 32;
+  chk "load bitmap+0 as u8" 1;
+  chk "load st+88 as i64" 4;
+  chk "load st+144 as i64" 1;
+  chk "load st+1272 as i64" 4;
+  chk "load st+0 as i64" 0;
+  chk "load st+1600 as i64" 12345;
+  (* 2: n=3 tag=5, marking active, no black bit *)
+  line "    a2 = call @ocaml_alloc_st(st, 3, 5, 0)";
+  chk_ret "a2" "nursery" 40;
+  chk "load nursery+32 as i64" 3077;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 64;
+  chk "load bitmap+0 as u8" 17;
+  chk "load st+88 as i64" 8;
+  chk "load st+144 as i64" 2;
+  (* 3: n=0 *)
+  line "    a3 = call @ocaml_alloc_st(st, 0, 0, 0)";
+  chk_ret "a3" "nursery" 72;
+  chk "load nursery+64 as i64" 0;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 80;
+  chk "load bitmap+1 as u8" 1;
+  chk "load st+88 as i64" 10;
+  chk "load st+144 as i64" 3;
+  chk "load st+1272 as i64" 10;
+  (* 4: pending -> slow, no state change *)
+  line "    store st+232, 1 as i64";
+  line "    a4 = call @ocaml_alloc_st(st, 2, 0, 0)";
+  chk_ret "a4" "old" 0;
+  chk "load st+0 as i64" 1;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 80;
+  chk "load st+88 as i64" 10;
+  chk "load st+792 as i64" 7;
+  line "    store st+232, 0 as i64";
+  (* 5: flags 64 / 8 / 1 -> slow; flags 2 -> fast *)
+  line "    store st+128, 64 as i64";
+  line "    a5 = call @ocaml_alloc_st(st, 2, 0, 0)";
+  chk_ret "a5" "old" 0;
+  line "    store st+128, 8 as i64";
+  line "    a6 = call @ocaml_alloc_st(st, 2, 0, 0)";
+  chk_ret "a6" "old" 0;
+  line "    store st+128, 1 as i64";
+  line "    a7 = call @ocaml_alloc_st(st, 2, 0, 0)";
+  chk_ret "a7" "old" 0;
+  chk "load st+0 as i64" 4;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 80;
+  line "    store st+128, 2 as i64";
+  line "    a8 = call @ocaml_alloc_st(st, 1, 0, 0)";
+  chk_ret "a8" "nursery" 88;
+  chk "load nursery+80 as i64" 1024;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 96;
+  chk "load bitmap+1 as u8" 5;
+  chk "load st+88 as i64" 12;
+  chk "load st+144 as i64" 4;
+  line "    store st+128, 0 as i64";
+  (* 6: signal handler, countdown 5 -> fast, decremented *)
+  line "    store st+1104, 999 as i64";
+  line "    store st+792, 5 as i64";
+  line "    a9 = call @ocaml_alloc_st(st, 2, 1, 0)";
+  chk_ret "a9" "nursery" 104;
+  chk "load nursery+96 as i64" 2049;
+  chk "load st+792 as i64" 4;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 128;
+  chk "load bitmap+1 as u8" 21;
+  chk "load st+88 as i64" 16;
+  chk "load st+144 as i64" 5;
+  (* 7: countdown expiring -> slow, countdown untouched;
+        handler cleared -> fast, countdown untouched *)
+  line "    store st+792, 1 as i64";
+  line "    a10 = call @ocaml_alloc_st(st, 2, 0, 0)";
+  chk_ret "a10" "old" 0;
+  chk "load st+0 as i64" 5;
+  chk "load st+792 as i64" 1;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 128;
+  line "    store st+1104, 0 as i64";
+  line "    a11 = call @ocaml_alloc_st(st, 0, 0, 0)";
+  chk_ret "a11" "nursery" 136;
+  chk "load st+792 as i64" 1;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 144;
+  chk "load bitmap+2 as u8" 1;
+  chk "load st+88 as i64" 18;
+  chk "load st+144 as i64" 6;
+  (* 8: exact fit fast, then full -> slow *)
+  line "    nend = ptr_add nursery, 176";
+  line "    store st+848, nend as ptr";
+  line "    !nend";
+  line "    a12 = call @ocaml_alloc_st(st, 2, 0, 0)";
+  chk_ret "a12" "nursery" 152;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 176;
+  chk "load bitmap+2 as u8" 5;
+  chk "load st+88 as i64" 22;
+  chk "load st+144 as i64" 7;
+  line "    a13 = call @ocaml_alloc_st(st, 0, 0, 0)";
+  chk_ret "a13" "old" 0;
+  chk "load st+0 as i64" 6;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 176;
+  chk "load st+88 as i64" 22;
+  line "    nend = ptr_add nursery, 4096";
+  line "    store st+848, nend as ptr";
+  line "    !nend";
+  (* 9: non-contract shapes are plain calls *)
+  line "    a14 = call @ocaml_alloc_st(st, 2, 0, 1)";
+  chk_ret "a14" "old" 0;
+  chk "load st+32 as i64" 1;
+  line "    a15 = call @ocaml_alloc_st(st, 2, 251, 0)";
+  chk_ret "a15" "old" 0;
+  chk "load st+24 as i64" 251;
+  line "    a16 = call @ocaml_alloc_st(st, 257, 0, 0)";
+  chk_ret "a16" "old" 0;
+  chk "load st+16 as i64" 257;
+  (* runtime-valued n: a literal dyn = 2 is constprop-proven
+     and the fast path then legitimately inlines (80131) *)
+  line "    dyn0 = load old+0 as i64";
+  line "    dyn = add dyn0, 2";
+  line "    !dyn0";
+  line "    a17 = call @ocaml_alloc_st(st, dyn, 0, 0)";
+  chk_ret "a17" "old" 0;
+  line "    !dyn";
+  chk "load st+0 as i64" 10;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 176;
+  chk "load st+88 as i64" 22;
+  chk "load st+144 as i64" 7;
+  (* 10: n=256 tag=254 upper bound *)
+  line "    a18 = call @ocaml_alloc_st(st, 256, 254, 0)";
+  chk_ret "a18" "nursery" 184;
+  chk "load nursery+176 as i64" 262398;
+  line "    pp = load st+856 as i64";
+  chk_ret "pp" "nursery" 2240;
+  chk "load bitmap+2 as u8" 69;
+  chk "load st+88 as i64" 280;
+  chk "load st+144 as i64" 8;
+  chk "load st+1272 as i64" 280;
+  chk "load st+0 as i64" 10;
+  chk "load st+1600 as i64" 12345;
+  line "    !old";
+  line "    !bitmap";
+  line "    !nursery";
+  line "    !st";
+  line "    done = eq fails, 0";
+  line "    br done -> L_OK, L_ERR";
+  line "L_OK:";
+  line "    !done";
+  line "    !fails";
+  line "    call @sa_print_bytes(&OK_MSG, 3)";
+  line "    return 0";
+  line "L_ERR:";
+  line "    !done";
+  line "    call @sa_print_bytes(&ERR_MSG, 4)";
+  line "    return fails";
+  let src = Buffer.contents buf in
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     report "gc alloc_st inline shape"
+       (contains asm "cmp qword ptr [rdi+232], 0"
+        && contains asm "test qword ptr [rdi+128], 73"
+        && contains asm "cmp qword ptr [rdi+1104], 0"
+        && contains asm "mov rax, [rdi+856]"
+        && contains asm "mov [rdi+856], r8"
+        && contains asm "or byte ptr [r11+r9], r10b"
+        && contains asm "add qword ptr [rdi+1272], "
+        && contains asm "call sa_f_ocaml_alloc_st")
+       "alloc_st fast path not inlined as contracted";
+     Unix.putenv "SA_NO_ALLOC_ST_INLINE" "1";
+     let asm_off = Emit_asm.emit_asm m in
+     Unix.putenv "SA_NO_ALLOC_ST_INLINE" "0";
+     report "gc alloc_st inline env off"
+       (contains asm_off "call sa_f_ocaml_alloc_st"
+        && not (contains asm_off "[rdi+856]"))
+       "SA_NO_ALLOC_ST_INLINE=1 did not restore plain call";
+     let dir =
+       let b = Filename.temp_file "gcallocst" "" in
+       (try Sys.remove b with _ -> ());
+       Unix.mkdir b 0o755;
+       b
+     in
+     let run name asm =
+       let spath = Filename.concat dir (name ^ ".s") in
+       let oc = open_out spath in
+       output_string oc asm;
+       close_out oc;
+       let prog = Filename.concat dir name in
+       let code =
+         Sys.command
+           (Printf.sprintf "as -o %s/%s.o %s && ld -o %s %s/%s.o"
+              dir name spath prog dir name)
+       in
+       report ("gc alloc_st " ^ name ^ " assembles") (code = 0)
+         "as/ld failed";
+       Sys.command (prog ^ " > /dev/null")
+     in
+     let sem_code = run "allocst" asm in
+     report "gc alloc_st inline semantics" (sem_code = 0)
+       (Printf.sprintf
+          "header/bitmap/counter/slow-fallback check failed exit=%d"
+          sem_code);
+     (* pin-dirty regression, same shape as modify 78058:
+        dirty pinned pointer live across fast and slow
+        alloc_st, then a label, then an impure call *)
+     let src2 =
+       ""
+       ^ "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n"
+       ^ "\n"
+       ^ "@const OK_MSG = utf8:\"ok\\n\"\n"
+       ^ "@const ERR_MSG = utf8:\"err\\n\"\n"
+       ^ "\n"
+       ^ "@ocaml_alloc_st(st: ptr, n: i64, tag: i64, zero: i64) -> i64:\n"
+       ^ "L_ENTRY:\n"
+       ^ "    sent = load st+40 as i64\n"
+       ^ "    return sent\n"
+       ^ "\n"
+       ^ "@main() -> i32:\n"
+       ^ "L_ENTRY:\n"
+       ^ "    st = alloc 2048\n"
+       ^ "    nursery = alloc 4096\n"
+       ^ "    bitmap = alloc 256\n"
+       ^ "    buf = alloc 64\n"
+       ^ "    store buf+0, 777 as i64\n"
+       ^ "    store st+40, buf as ptr\n"
+       ^ "    store st+840, nursery as ptr\n"
+       ^ "    nend = ptr_add nursery, 4096\n"
+       ^ "    store st+848, nend as ptr\n"
+       ^ "    !nend\n"
+       ^ "    store st+856, nursery as ptr\n"
+       ^ "    store st+864, bitmap as ptr\n"
+       ^ "    p = buf\n"
+       ^ "    a = load p+0 as i64\n"
+       ^ "    b = load p+0 as i64\n"
+       ^ "    c = load p+0 as i64\n"
+       ^ "    d = load p+0 as i64\n"
+       ^ "    s = add a, b\n"
+       ^ "    s = add s, c\n"
+       ^ "    s = add s, d\n"
+       ^ "    !a\n"
+       ^ "    !b\n"
+       ^ "    !c\n"
+       ^ "    !d\n"
+       ^ "    x = call @ocaml_alloc_st(st, 2, 0, 0)\n"
+       ^ "L_AFTER:\n"
+       ^ "    call @sa_print_bytes(&OK_MSG, 3)\n"
+       ^ "    v = load p+0 as i64\n"
+       ^ "    ok1 = eq v, 777\n"
+       ^ "    !v\n"
+       ^ "    store st+232, 1 as i64\n"
+       ^ "    y = call @ocaml_alloc_st(st, 2, 0, 0)\n"
+       ^ "L_AFTER2:\n"
+       ^ "    call @sa_print_bytes(&OK_MSG, 3)\n"
+       ^ "    w = load p+0 as i64\n"
+       ^ "    ok2 = eq w, 777\n"
+       ^ "    !w\n"
+       ^ "    ok = and ok1, ok2\n"
+       ^ "    !ok1\n"
+       ^ "    !ok2\n"
+       ^ "    !x\n"
+       ^ "    !y\n"
+       ^ "    !p\n"
+       ^ "    !s\n"
+       ^ "    !buf\n"
+       ^ "    !bitmap\n"
+       ^ "    !nursery\n"
+       ^ "    !st\n"
+       ^ "    br ok -> L_OK, L_ERR\n"
+       ^ "L_OK:\n"
+       ^ "    !ok\n"
+       ^ "    return 0\n"
+       ^ "L_ERR:\n"
+       ^ "    !ok\n"
+       ^ "    call @sa_print_bytes(&ERR_MSG, 4)\n"
+       ^ "    return 1\n"
+     in
+     let m2 = Compile.load_source ~filename:"<test>" src2 in
+     ignore (Compile.verify m2);
+     let asm2 = Emit_asm.emit_asm m2 in
+     report "gc alloc_st pin-dirty across label"
+       (run "allocst2" asm2 = 0)
+       "dirty pin lost across alloc_st+label+impure call";
+     (* object chunk declaring only @extern ocaml_alloc_st:
+        the synthesized slow call is the function itself,
+        bare foreign name *)
+     let chunk =
+       ""
+       ^ "@extern ocaml_alloc_st(st: ptr, n: i64, tag: i64, zero: i64) -> i64\n"
+       ^ "@main() -> i32:\n"
+       ^ "L_ENTRY:\n"
+       ^ "    st = alloc 2048\n"
+       ^ "    x = call @ocaml_alloc_st(st, 2, 0, 0)\n"
+       ^ "    !x\n"
+       ^ "    !st\n"
+       ^ "    return 0\n"
+     in
+     let m3 = Compile.load_source ~filename:"<test>" chunk in
+     ignore (Compile.verify m3);
+     let asm3 = Emit_asm.emit_asm ~mode:Emit_asm.Object m3 in
+     report "gc alloc_st object chunk slow is itself"
+       (contains asm3 "call ocaml_alloc_st"
+        && contains asm3 "mov [rdi+856], r8")
+       "object chunk alloc_st inline/slow shape wrong"
+   with e ->
+     report "gc alloc_st inline" false (Printexc.to_string e))
+
 let () =
   test_tui_pty ();
   test_shaped_profile ();
@@ -37308,6 +37707,7 @@ let () =
   test_sigpipe_asm ();
   test_object_mode ();
   test_gc_modify_inline ();
+  test_gc_alloc_st_inline ();
   test_obj_parse ();
   test_pg ();
   test_mysql ();

@@ -259,7 +259,15 @@ let stack_bytes_of plan (s : func_sig) =
 
 let rec check_inlineable plan (s : func_sig) =
   let reject r = (None, Some r) in
-  if (match s.fkind with
+  (* GC intrinsics with a dedicated emit-time fast path
+     (emit_asm modify/alloc_st inline): generic splicing of a
+     same-unit definition would bypass that contract entirely
+     (komodo 79959/80131: the alloc_st test stub was spliced
+     into main, so early calls never reached the fast path).
+     The plain call stays correct under SA_NO_*_INLINE=1. *)
+  if s.fname = "ocaml_alloc_st" || s.fname = "ocaml_modify_st"
+  then reject "gc_intrinsic"
+  else if (match s.fkind with
       | Normal -> false
       | Exported -> not plan.exported
       | Ffi_wrapper | External | Exported_decl | Test_func | Gpu -> true)
