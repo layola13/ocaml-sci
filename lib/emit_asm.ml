@@ -20309,7 +20309,16 @@ sa_username_str:
   (* ---- sa_term raw/winsize/epoll (ASM) ---- *)
   if !gate_term then begin
     (* .Lsa_term_fd: rdi=handle -> rax=fd or -1.  1/2/3 are stdio,
-       fs/net handles are fd+1000000, epoll handles are >=2000000. *)
+       fs/net handles are fd+1000000, raw session handles are
+       2000000+seq (not fds), epoll handles are fd+3000000.
+       Epoll handles used to be sequential ids in a fixed 16-slot
+       table: the 17th concurrent waiter (each Unix.select holds
+       one epoll while parked) got create status 5, which the
+       frontend folds into an empty ready set, so select returned
+       instantly blind and spun.  Encoding the fd in the handle
+       (like fs/net) removes the table, the cap and the unlocked
+       slot/next races entirely; create/ctl/wait/close are now
+       stateless and thread-safe.  komodo 81653. *)
     e {|.Lsa_term_fd:
     cmp rdi, 1
     je .Lsa_term_fd0
@@ -20320,7 +20329,13 @@ sa_username_str:
     cmp rdi, 1000000
     jb .Lsa_term_fd_bad
     cmp rdi, 2000000
-    jae .Lsa_term_fd_epoll
+    jb .Lsa_term_fd_fs
+    cmp rdi, 3000000
+    jb .Lsa_term_fd_bad
+    mov rax, rdi
+    sub rax, 3000000
+    ret
+.Lsa_term_fd_fs:
     mov rax, rdi
     sub rax, 1000000
     ret
@@ -20332,22 +20347,6 @@ sa_username_str:
     ret
 .Lsa_term_fd2:
     mov eax, 2
-    ret
-.Lsa_term_fd_epoll:
-    xor ecx, ecx
-.Lsa_term_fd_eloop:
-    cmp rcx, 16
-    jae .Lsa_term_fd_bad
-    mov rax, rcx
-    shl rax, 4
-    lea rdx, [rip + sa_term_epolls]
-    add rdx, rax
-    cmp [rdx], rdi
-    je .Lsa_term_fd_efound
-    inc rcx
-    jmp .Lsa_term_fd_eloop
-.Lsa_term_fd_efound:
-    mov rax, [rdx+8]
     ret
 .Lsa_term_fd_bad:
     mov rax, -1
@@ -20677,7 +20676,6 @@ sa_term_restore_set_active:
     e {|sa_term_epoll_create:
     push r12
     push r13
-    push r14
     mov r12, rsi
     mov r13d, edi
     test r12, r12
@@ -20686,43 +20684,21 @@ sa_term_restore_set_active:
     mov eax, r13d
     and eax, -524289
     jnz .Lsa_term_epc_invalid
-    xor ecx, ecx
-.Lsa_term_epc_loop:
-    cmp rcx, 16
-    jae .Lsa_term_epc_full
-    mov rax, rcx
-    shl rax, 4
-    lea r14, [rip + sa_term_epolls]
-    add r14, rax
-    cmp qword ptr [r14], 0
-    je .Lsa_term_epc_found
-    inc rcx
-    jmp .Lsa_term_epc_loop
-.Lsa_term_epc_found:
     mov edi, r13d
     mov eax, 291
     syscall
     cmp rax, 0
     jl .Lsa_term_epc_err
-    mov [r14+8], rax
-    mov rax, [rip + sa_term_next]
-    inc rax
-    mov [rip + sa_term_next], rax
-    add rax, 2000000
-    mov [r14], rax
+    add rax, 3000000
     mov [r12], rax
     xor eax, eax
     jmp .Lsa_term_epc_ret
 .Lsa_term_epc_invalid:
     mov eax, 1
     jmp .Lsa_term_epc_ret
-.Lsa_term_epc_full:
-    mov eax, 5
-    jmp .Lsa_term_epc_ret
 .Lsa_term_epc_err:
     call .Lsa_term_err
 .Lsa_term_epc_ret:
-    pop r14
     pop r13
     pop r12
     ret|}
@@ -20878,33 +20854,20 @@ sa_term_restore_set_active:
   end;
   if declared "sa_term_epoll_close" && not (defined "sa_term_epoll_close") then begin
     e {|sa_term_epoll_close:
-    push r12
-    push r13
-    mov r12, rdi
-    xor ecx, ecx
-.Lsa_term_epclose_loop:
-    cmp rcx, 16
-    jae .Lsa_term_epclose_notfound
-    mov rax, rcx
-    shl rax, 4
-    lea r13, [rip + sa_term_epolls]
-    add r13, rax
-    cmp [r13], r12
-    je .Lsa_term_epclose_found
-    inc rcx
-    jmp .Lsa_term_epclose_loop
-.Lsa_term_epclose_found:
-    mov qword ptr [r13], 0
-    mov rdi, [r13+8]
+    cmp rdi, 3000000
+    jb .Lsa_term_epclose_badhandle
+    sub rdi, 3000000
     mov eax, 3
     syscall
+    test rax, rax
+    jnz .Lsa_term_epclose_err
     xor eax, eax
-    jmp .Lsa_term_epclose_ret
-.Lsa_term_epclose_notfound:
+    ret
+.Lsa_term_epclose_badhandle:
     mov eax, 2
-.Lsa_term_epclose_ret:
-    pop r13
-    pop r12
+    ret
+.Lsa_term_epclose_err:
+    call .Lsa_term_err
     ret|}
   end;
   (* ---- sa_growvec_* + sa_mem_copy (ASM native) ---- *)
@@ -140153,7 +140116,6 @@ sa_idset_entries: .skip 24576
 sa_idset_next: .skip 8
 sa_term_sessions: .skip 1024
 sa_term_restore_state: .skip 512
-sa_term_epolls: .skip 256
 sa_term_next: .skip 8|};
   if !tui_needed then begin
     e "sa_tui_slots: .skip 131072";
