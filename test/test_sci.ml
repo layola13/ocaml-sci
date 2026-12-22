@@ -42718,6 +42718,135 @@ L_E:
              \    !r\n    !dst\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* nanosleep (inventory164): rank 57 in the muse 74375
+     order (ococ freq 0, after inet_ntop); emit_c was
+     true libc nanosleep but the interpreter rejected
+     it as an unknown extern and the C end compiled
+     implicit for a nanosleep-only program (measured
+     with -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares it beside
+     clock_gettime).  Measured glibc 2.39 shapes (errno
+     preset 42, -fno-builtin): success 0 after actually
+     sleeping, errno and rem untouched (sentinel kept),
+     rem NULL included; tv_nsec negative or >= 1e9 and
+     tv_sec negative -1/EINVAL (22), rem untouched;
+     NULL or wild request -1/EFAULT (14), rem
+     untouched, no segfault; signal interruption
+     -1/EINTR (4) with rem the remaining time even
+     under SA_RESTART, a wild rem there turning it
+     into -1/EFAULT (not pinned: signal timing).  The
+     30 ms case brackets the sleep with
+     clock_gettime(CLOCK_MONOTONIC) and only asserts a
+     wide 10 ms..5 s band. *)
+  let nanosleep_src = {|@extern nanosleep(req: ptr, rem: ptr) -> i32
+@extern clock_gettime(id: i32, tp: ptr) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d r=%d,%d,%d,%d,%d,%d,%d rem=%ld,%ld\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    buf = stack_alloc 64
+    rem = ptr_add buf, 16
+    store buf+16, 777 as i64
+    store buf+24, 888 as i64
+    store buf+0, 0 as i64
+    store buf+8, 1000000 as i64
+    store ep+0, 42 as i32
+    r1 = call @nanosleep(buf, rem)
+    e1 = load ep+0 as i32
+    store buf+8, 0 as i64
+    store ep+0, 42 as i32
+    r2 = call @nanosleep(buf, 0)
+    e2 = load ep+0 as i32
+    store buf+8, -1 as i64
+    store ep+0, 42 as i32
+    r3 = call @nanosleep(buf, rem)
+    e3 = load ep+0 as i32
+    store buf+8, 1000000000 as i64
+    store ep+0, 42 as i32
+    r4 = call @nanosleep(buf, rem)
+    e4 = load ep+0 as i32
+    store buf+0, -1 as i64
+    store buf+8, 0 as i64
+    store ep+0, 42 as i32
+    r5 = call @nanosleep(buf, rem)
+    e5 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r6 = call @nanosleep(0, rem)
+    e6 = load ep+0 as i32
+    store ep+0, 42 as i32
+    r7 = call @nanosleep(4660, rem)
+    e7 = load ep+0 as i32
+    rs = load buf+16 as i64
+    rn = load buf+24 as i64
+    store buf+0, 0 as i64
+    store buf+8, 30000000 as i64
+    tbuf = ptr_add buf, 32
+    q0 = call @clock_gettime(1, tbuf)
+    r8 = call @nanosleep(buf, 0)
+    tbuf2 = ptr_add buf, 48
+    q1 = call @clock_gettime(1, tbuf2)
+    s0 = load buf+32 as i64
+    n0 = load buf+40 as i64
+    s1 = load buf+48 as i64
+    n1 = load buf+56 as i64
+    ds = sub s1, s0
+    dn = sub n1, n0
+    dns = mul ds, 1000000000
+    dns = add dns, dn
+    ok = eq r8, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = sge dns, 10000000
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = slt dns, 5000000000
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, r1, r2, r3, r4, r5, r6, r7, rs, rn)
+    !q
+    !ok
+    !bad
+    !dns
+    !dn
+    !ds
+    !n1
+    !s1
+    !n0
+    !s0
+    !q1
+    !tbuf2
+    !r8
+    !q0
+    !tbuf
+    !rn
+    !rs
+    !e7
+    !r7
+    !e6
+    !r6
+    !e5
+    !r5
+    !e4
+    !r4
+    !e3
+    !r3
+    !e2
+    !r2
+    !e1
+    !r1
+    !rem
+    !buf
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "nanosleep" (prelude ^ nanosleep_src) 0
+    "fails=0 e=42,42,22,22,22,14,14 r=0,0,-1,-1,-1,-1,-1 rem=777,888\n";
+  expect_run "interp nanosleep" nanosleep_src 0
+    "fails=0 e=42,42,22,22,22,14,14 r=0,0,-1,-1,-1,-1,-1 rem=777,888\n";
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for
