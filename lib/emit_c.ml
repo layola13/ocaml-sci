@@ -5544,10 +5544,45 @@ let emit_c (m : module_) : string =
   emit "  x &= ((1ULL << bits) - 1ULL);";
   emit "  return (x ^ m) - m;";
   emit "}";
-  emit "static SA_UNUSED void sa_panic(uint64_t code) {";
-  emit "  fprintf(stderr, \"panic %llu\\n\", (unsigned long long)code);";
-  emit "  exit((int)(128 + (code & 127)));";
-  emit "}";
+  (* Residual22 P1b B-lite (muse 82713): panic stderr
+     aligns the interpreter shape "PANIC: code=<n> <msg>".
+     Internal panics take the canonical interp msg for
+     their code from this table (same-code second texts
+     and the 101 block detail stay registered residuals;
+     ASM panic text is a registered residual, not here).
+     User Panic/Panic_msg/assert_eq go through
+     sa_panic_user so a user code colliding with an
+     internal code never picks up the table msg, and
+     Panic_msg keeps the interp order (code, user text,
+     one trailing newline even if the text ends with
+     one).  Unknown internal codes (fallible status)
+     print "panic". *)
+  emit {|static SA_UNUSED void sa_panic_user(uint64_t code,
+                                         const char *msg,
+                                         uint64_t len) {
+  fprintf(stderr, "PANIC: code=%lld ", (long long)(int64_t)code);
+  if (len) fwrite(msg, 1, (size_t)len, stderr);
+  fputc('\n', stderr);
+  exit((int)(128 + (code & 127)));
+}
+static SA_UNUSED void sa_panic(uint64_t code) {
+  const char *msg;
+  switch (code) {
+  case 100: msg = "division by zero"; break;
+  case 101: msg = "memory access out of bounds"; break;
+  case 105: msg = "null or invalid pointer dereference"; break;
+  case 107: msg = "allocation size out of range"; break;
+  case 109: msg = "sa_task: send on closed channel"; break;
+  case 1215: msg = "growvec push exceeds reservation"; break;
+  case 1216: msg = "growvec reservation overflow"; break;
+  case 134: msg = "abort"; break;
+  case 1402: msg = "sa_unicode_normalize: invalid form code"; break;
+  case 1704: msg = "realloc size negative"; break;
+  case 9001: msg = "arithmetic overflow"; break;
+  default: msg = "panic"; break;
+  }
+  sa_panic_user(code, msg, strlen(msg));
+}|};
   (* Data-arm over-read cap (muse 62170): the interpreter
      bytes_of_ptr bounds-checks ptr+len against its 1 GiB
      max_block_bytes and panics 101 past it (arms with a
@@ -29536,7 +29571,8 @@ static SA_UNUSED int64_t sa_cx_js_value_release(uint64_t h) {
 }
 static SA_UNUSED int64_t sa_cx_js_assert_eq(int64_t a, int64_t b,
                                             int64_t code) {
-  if (a != b) sa_panic((uint64_t)sa_cx_js_i63(code));
+  if (a != b)
+    sa_panic_user((uint64_t)sa_cx_js_i63(code), "assert_eq", 9);
   return 0;
 }
 typedef struct sa_cx_js_td {
@@ -50582,14 +50618,18 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
             if s.return_fallible then
               "return (struct sa_fallible){ 1, 0 };"
             else "return 0;"
-        | Panic code -> Printf.sprintf "sa_panic(%s);" (value_expr code)
+        | Panic code ->
+            Printf.sprintf "sa_panic_user(%s, \"panic\", 5);"
+              (value_expr code)
         | Panic_msg { code; msg; len } ->
             (match (msg, len) with
              | Some mv, Some lv ->
                  Printf.sprintf
-                   "fwrite((void *)(uintptr_t)%s, 1, (size_t)%s, stderr); sa_panic(%s);"
-                   (value_expr mv) (value_expr lv) (value_expr code)
-             | _ -> Printf.sprintf "sa_panic(%s);" (value_expr code))
+                   "sa_panic_user(%s, (const char *)(uintptr_t)%s, (uint64_t)%s);"
+                   (value_expr code) (value_expr mv) (value_expr lv)
+             | _ ->
+                 Printf.sprintf "sa_panic_user(%s, \"\", 0);"
+                   (value_expr code))
         | Return v -> ret_stmt v
         | Raw_cast { dst; src } | Assume_safe { dst; src }
         | Assume_borrow { dst; src; _ } ->

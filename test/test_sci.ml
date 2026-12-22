@@ -136306,6 +136306,78 @@ L_E:
     return 0
 |} in
   run_case "r22 snprintf null loud c" r22_snprintf_null_src 1 "";
+  (* residual22 P1b B-lite (muse 82713): panic stderr
+     text aligns interp "PANIC: code=<n> <msg>" on both
+     ends, byte for byte: internal codes take the
+     canonical table msg, user panic/panic_msg/
+     assert_eq keep their interp msg shape (including
+     a user code colliding with an internal code and
+     a panic_msg text already ending in a newline,
+     which gains the interp trailing newline).  The
+     101 block detail and same-code second texts stay
+     registered residuals, not pinned equal. *)
+  let r22_err_both name src want_code want_err =
+    let interp_err = Buffer.create 64 in
+    let interp_code =
+      let m = Compile.load_source ~filename:"<r22>" src in
+      ignore (Compile.verify m);
+      Interp.run_module m ~argv:[] ~gas_limit:None
+        ~stdout:(fun _ -> ())
+        ~stderr:(Buffer.add_string interp_err)
+    in
+    let cpath = Filename.temp_file "r22_panic" ".c" in
+    let bpath = Filename.temp_file "r22_panic" ".bin" in
+    let epath = Filename.temp_file "r22_panic" ".err" in
+    let oc = open_out cpath in
+    output_string oc (r22_emit src);
+    close_out oc;
+    let build =
+      Sys.command
+        (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>/dev/null"
+           (Filename.quote bpath) (Filename.quote cpath))
+    in
+    let c_code =
+      if build <> 0 then -1
+      else
+        Sys.command
+          (Printf.sprintf "%s >/dev/null 2>%s"
+             (Filename.quote bpath) (Filename.quote epath))
+    in
+    let c_err =
+      let ic = open_in_bin epath in
+      let s = really_input_string ic (in_channel_length ic) in
+      close_in ic;
+      s
+    in
+    List.iter Sys.remove [ cpath; bpath; epath ];
+    report name
+      (interp_code = want_code && c_code = want_code
+       && Buffer.contents interp_err = want_err && c_err = want_err)
+      (Printf.sprintf "interp %d [%s] c %d [%s]" interp_code
+         (Buffer.contents interp_err) c_code c_err)
+  in
+  r22_err_both "r22 p1b null 105 stderr" r18_nullderef_src 233
+    "PANIC: code=105 null or invalid pointer dereference\n";
+  r22_err_both "r22 p1b div0 100 stderr"
+    "@main() -> i32:\nL_E:\n    z = 0 as i64\n\
+    \    q = sdiv 10, z\n    !q\n    return 0\n"
+    228 "PANIC: code=100 division by zero\n";
+  r22_err_both "r22 p1b user panic stderr"
+    "@main() -> i32:\nL_E:\n    panic(105)\n" 233
+    "PANIC: code=105 panic\n";
+  r22_err_both "r22 p1b panic_msg stderr"
+    "@const M = utf8:\"boom\"\n\
+     @main() -> i32:\nL_E:\n    panic_msg(7, &M, 4)\n"
+    135 "PANIC: code=7 boom\n";
+  r22_err_both "r22 p1b panic_msg newline stderr"
+    "@const M = utf8:\"boom\\n\"\n\
+     @main() -> i32:\nL_E:\n    panic_msg(7, &M, 5)\n"
+    135 "PANIC: code=7 boom\n\n";
+  r22_err_both "r22 p1b assert_eq stderr"
+    "@extern sa_assert_eq_i64(a: i64, b: i64, code: i64) -> void\n\
+     @main() -> i32:\nL_E:\n\
+    \    call @sa_assert_eq_i64(5, 6, 777)\n    return 0\n"
+    (128 + (777 land 127)) "PANIC: code=777 assert_eq\n";
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
