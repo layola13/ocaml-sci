@@ -275,6 +275,45 @@ CAMLprim value sa_inet_ntop_errno(value af, value src,
   CAMLreturn(res);
 }
 
+/* nanosleep for the libc-direct interp mirror
+ * (inventory164): the sleep runs through glibc with the
+ * modelled errno preset installed, so the validation and
+ * errno shapes are glibc's own (measured glibc 2.39:
+ * success 0 with errno and rem untouched, tv_nsec out of
+ * 0..999999999 or tv_sec negative -1/EINVAL with rem
+ * untouched, signal interruption -1/EINTR with rem the
+ * remaining time even under SA_RESTART).  The request
+ * arrives as its two i64 fields (the 16-byte timespec);
+ * want_rem says whether the caller passed a rem pointer
+ * at all, and the returned rem fields keep the sentinel
+ * unless glibc wrote them.  A NULL/wild request never
+ * reaches here: the OCaml arm mirrors glibc's -1/EFAULT
+ * for it directly.  Returns (rc, errno_after, rem_sec,
+ * rem_nsec). */
+#include <time.h>
+CAMLprim value sa_nanosleep_errno(value sec, value nsec,
+                                  value want_rem, value preset) {
+  CAMLparam4(sec, nsec, want_rem, preset);
+  CAMLlocal3(res, rsec, rnsec);
+  struct timespec req, rem;
+  int rc, e;
+  req.tv_sec = (time_t)Int64_val(sec);
+  req.tv_nsec = (long)Int64_val(nsec);
+  rem.tv_sec = -777;
+  rem.tv_nsec = -888;
+  errno = Int_val(preset);
+  rc = nanosleep(&req, Int_val(want_rem) ? &rem : NULL);
+  e = errno;
+  rsec = caml_copy_int64((int64_t)rem.tv_sec);
+  rnsec = caml_copy_int64((int64_t)rem.tv_nsec);
+  res = caml_alloc_tuple(4);
+  Store_field(res, 0, Val_int(rc));
+  Store_field(res, 1, Val_int(e));
+  Store_field(res, 2, rsec);
+  Store_field(res, 3, rnsec);
+  CAMLreturn(res);
+}
+
 /* CLOCK_MONOTONIC ns for sa_time_instant_ns. */
 #include <time.h>
 #include <stdint.h>

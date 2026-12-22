@@ -3031,7 +3031,8 @@ let emit_c (m : module_) : string =
          || s.fname = "htons"
          || s.fname = "if_nametoindex"
          || s.fname = "inet_addr"
-         || s.fname = "inet_ntop")
+         || s.fname = "inet_ntop"
+         || s.fname = "nanosleep")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3276,6 +3277,32 @@ let emit_c (m : module_) : string =
       emit "struct sa_cx_timespec { long tv_sec; long tv_nsec; };";
       emit "#endif";
       emit "extern int clock_gettime(int, struct sa_cx_timespec *);";
+      emit "#endif"
+    end;
+    if List.exists (fun s -> s.fname = "nanosleep") externs
+    then begin
+      (* nanosleep (inventory164): POSIX name whose
+         prototype strict C99 hides in the preamble
+         <time.h>, the clock_gettime shape; without
+         this a nanosleep-only program's call is
+         implicit (measured under
+         -Werror=implicit-function-declaration).  When
+         CLOCK_MONOTONIC is defined the header already
+         declared it over struct timespec and no
+         second declaration is emitted; otherwise
+         self-declare over the guarded ABI-identical
+         sa_cx_timespec shape the io_time/task helper
+         chunks use, so a chunk declaration beside it
+         is identical.  Windows has no nanosleep in
+         this shape, registered. *)
+      emit "#if !defined(CLOCK_MONOTONIC)";
+      emit "#ifndef SA_CX_TIMESPEC_DEFINED";
+      emit "#define SA_CX_TIMESPEC_DEFINED 1";
+      emit "struct sa_cx_timespec { long tv_sec; long tv_nsec; };";
+      emit "#endif";
+      emit
+        "extern int nanosleep(const struct sa_cx_timespec *, \
+         struct sa_cx_timespec *);";
       emit "#endif"
     end;
     if List.exists (fun s -> s.fname = "closedir") externs

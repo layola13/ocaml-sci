@@ -289,6 +289,16 @@ external inet_ntop_errno_c :
   int -> string -> int64 -> int -> string option * int
   = "sa_inet_ntop_errno"
 
+(* nanosleep for the libc-direct mirror (inventory164):
+   the sleep runs through pty_stubs.c with the caller's
+   errno preset installed, so the validation, EINTR and
+   rem shapes are glibc's own.  Takes (tv_sec, tv_nsec,
+   want_rem, errno preset); returns (rc, errno_after,
+   rem_sec, rem_nsec). *)
+external nanosleep_errno_c :
+  int64 -> int64 -> int -> int -> int * int * int64 * int64
+  = "sa_nanosleep_errno"
+
 (* getifaddrs for the libc-direct mirror (inventory156):
    the snapshot runs through pty_stubs.c with the caller's
    errno preset installed and the host list freed there;
@@ -27089,6 +27099,84 @@ and call_builtin it name args =
                  Bytes.set bytes (Int64.to_int off + n) '\000';
                  dst)
       end
+  | "nanosleep" ->
+      (* nanosleep (inventory164): rank 57 in the muse
+         74375 order (ococ call frequency 0, after
+         inet_ntop); emit_c resolved the name against
+         true libc (libc_externs, the io_time/task
+         helper chunks call it) but the interpreter
+         rejected it as an unknown extern, and no
+         preamble declaration reached a nanosleep-only
+         program (implicit, measured); emit_c now
+         self-declares it beside clock_gettime.
+         Semantics measured on the host glibc 2.39
+         (errno preset 42, -fno-builtin): struct
+         timespec is 16 bytes, tv_sec i64 at 0 and
+         tv_nsec i64 at 8; success returns 0 after
+         actually sleeping (20 ms measured 0.0201 s),
+         errno untouched and rem untouched (sentinel
+         kept), rem NULL included; tv_nsec negative
+         or >= 1e9 and tv_sec negative fail -1/EINVAL
+         (22), rem untouched, and the request check
+         beats a NULL or wild rem alike.  A NULL or
+         wild request fails -1/EFAULT (14), rem
+         untouched -- no segfault, the kernel copies
+         the request in -- so a null or non-pointer
+         request mirrors that exactly here.  A signal
+         interruption fails -1/EINTR (4) with rem the
+         remaining time, SA_RESTART included
+         (nanosleep is not restarted), rem NULL
+         included; a wild rem on the interruption
+         turns the failure into -1/EFAULT (14), the
+         kernel copy-out failing.  The sleep runs
+         through the pty_stubs.c sa_nanosleep_errno
+         stub with the modelled errno preset installed,
+         so validation, EINTR and the rem values are
+         glibc's own; rem is written back only on the
+         EINTR shape, matching the untouched-on-success
+         and untouched-on-EINVAL measurements, and a
+         non-pointer rem there mirrors the EFAULT
+         shape.  Windows has no nanosleep (Sleep
+         shape), registered. *)
+      let unwrap = function
+        | VFallible (_, v) -> v
+        | v -> v
+      in
+      let req = unwrap (need 0) in
+      let rem = unwrap (need 1) in
+      (match decode_ptr it req with
+       | None ->
+           errno_set it 14;
+           VInt (-1L)
+       | Some _ ->
+           let sec = to_int64 (mem_load it req I64) in
+           let nsec =
+             to_int64 (mem_load it (ptr_add req 8) I64)
+           in
+           let want_rem = if is_null rem then 0 else 1 in
+           let (rc, e, rsec, rnsec) =
+             nanosleep_errno_c sec nsec want_rem
+               (errno_get it)
+           in
+           if rc = 0 then begin
+             errno_set it e;
+             VInt 0L
+           end
+           else if e = 4 && want_rem = 1 then
+             (match decode_ptr it rem with
+              | None ->
+                  errno_set it 14;
+                  VInt (-1L)
+              | Some _ ->
+                  mem_store it rem I64 (VInt rsec);
+                  mem_store it (ptr_add rem 8) I64
+                    (VInt rnsec);
+                  errno_set it e;
+                  VInt (-1L))
+           else begin
+             errno_set it e;
+             VInt (-1L)
+           end)
   | "link" ->
       (* link (inventory82): census-order next name after
          socket (muse 73199: link, then select/accept,
