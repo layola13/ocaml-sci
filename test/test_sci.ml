@@ -44869,6 +44869,212 @@ L_PARENT:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* setuid (inventory174): rank 67 in the muse 74375
+     order (ococ freq 0, after setgroups); emit_c was
+     true libc setuid but the interpreter rejected it
+     as an unknown extern and the C end compiled
+     implicit (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe; emit_c now self-declares setuid
+     beside setgroups).  Measured glibc 2.39 shapes
+     (errno preset 42, -fno-builtin, -O1/-O2
+     identical, every credential-changing call in a
+     fork child; OCaml Unix.setuid probed identical):
+     success 0 with errno untouched, privileged sets
+     real/effective/saved all, unprivileged moves
+     only the effective uid to the real or saved uid
+     and otherwise fails -1/EPERM, the invalid uid
+     -1 (4294967295) fails -1/EINVAL for every
+     caller, an unmapped uid (99999 outside this
+     host's user-namespace uid_map) fails -1/EINVAL
+     even for root (environment shape, not pinned),
+     and a wide argument truncates to uid_t.  The
+     credential change is real at both ends, so the
+     pin only ever succeeds inside a fork child
+     (identity setuid(getuid()), reported via its
+     exit status) and its in-process call is the
+     always-failing -1/EINVAL shape; host
+     credentials never move. *)
+  let setuid_src = {|@extern setuid(uid: i32) -> i32
+@extern getuid() -> i32
+@extern fork() -> i32
+@extern waitpid(pid: i32, status: ptr, options: i32) -> i32
+@extern _exit(code: i32) -> void
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e=%d,%d st=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    stslot = alloc 8
+    store ep+0, 42 as i32
+    r1 = call @setuid(-1)
+    e1 = load ep+0 as i32
+    ok = eq r1, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e1, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    p = call @fork()
+    ischild = eq p, 0
+    br ischild -> L_CHILD, L_PARENT
+L_CHILD:
+    g = call @getuid()
+    store ep+0, 42 as i32
+    r = call @setuid(g)
+    ce = load ep+0 as i32
+    g2 = call @getuid()
+    cok = eq r, 0
+    cok2 = eq ce, 42
+    cok3 = eq g2, g
+    csum = add cok, cok2
+    csum = add csum, cok3
+    code = sub 3, csum
+    !code
+    !csum
+    !cok3
+    !cok2
+    !cok
+    !g2
+    !ce
+    !r
+    !g
+    !ischild
+    !p
+    !bad
+    !ok
+    !e1
+    !r1
+    !stslot
+    !fails
+    !ep
+    call @_exit(code)
+    return 3
+L_PARENT:
+    !ischild
+    e2 = load ep+0 as i32
+    store stslot+0, -777 as i32
+    w = call @waitpid(p, stslot, 0)
+    st = load stslot+0 as i32
+    ok = eq w, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq st, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e1, e2, st)
+    !q
+    !st
+    !w
+    !e2
+    !p
+    !bad
+    !ok
+    !e1
+    !r1
+    !stslot
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "setuid" (prelude ^ setuid_src) 0
+    "fails=0 e=22,42 st=0\n";
+  expect_run "interp setuid" setuid_src 0
+    "fails=0 e=22,42 st=0\n";
+  let setuid_wide_src = {|@extern setuid(uid: i64) -> i32
+@extern getuid() -> i32
+@extern fork() -> i32
+@extern waitpid(pid: i32, status: ptr, options: i32) -> i32
+@extern _exit(code: i32) -> void
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"fails=%ld e=%d st=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    stslot = alloc 8
+    neg = sub 0, 4294967297
+    store ep+0, 42 as i32
+    r0 = call @setuid(neg)
+    e0 = load ep+0 as i32
+    ok = eq r0, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq e0, 22
+    bad = sub 1, ok
+    fails = add fails, bad
+    p = call @fork()
+    ischild = eq p, 0
+    br ischild -> L_CHILD, L_PARENT
+L_CHILD:
+    g = call @getuid()
+    wide = add g, 4294967296
+    store ep+0, 42 as i32
+    r = call @setuid(wide)
+    ce = load ep+0 as i32
+    g2 = call @getuid()
+    cok = eq r, 0
+    cok2 = eq ce, 42
+    cok3 = eq g2, g
+    csum = add cok, cok2
+    csum = add csum, cok3
+    code = sub 3, csum
+    !code
+    !csum
+    !cok3
+    !cok2
+    !cok
+    !g2
+    !ce
+    !r
+    !wide
+    !g
+    !ischild
+    !p
+    !bad
+    !ok
+    !e0
+    !r0
+    !neg
+    !stslot
+    !fails
+    !ep
+    call @_exit(code)
+    return 3
+L_PARENT:
+    !ischild
+    store stslot+0, -777 as i32
+    w = call @waitpid(p, stslot, 0)
+    st = load stslot+0 as i32
+    ok = eq w, p
+    bad = sub 1, ok
+    fails = add fails, bad
+    ok = eq st, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    q = call @printf(&F, fails, e0, st)
+    !q
+    !st
+    !w
+    !p
+    !bad
+    !ok
+    !e0
+    !r0
+    !neg
+    !stslot
+    !fails
+    !ep
+    return 0
+|} in
+  run_case "setuid wide" (prelude ^ setuid_wide_src) 0
+    "fails=0 e=22 st=0\n";
+  expect_run "interp setuid wide" setuid_wide_src 0
+    "fails=0 e=22 st=0\n";
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for
