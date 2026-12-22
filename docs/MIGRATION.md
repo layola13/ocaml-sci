@@ -7569,6 +7569,97 @@ test_sci 读数见提交说明。下一步：
 GROUP BY 序数，或复合支富形，或
 pg/mysql 真服务器差分。
 
+## db 单元 169：GROUP BY 序数收口
+
+SQLite 3.45.1 实测口径：GROUP BY 的
+int32 内整数键指结果列 1 起位置（裸/
+括号/一元加/负形，COLLATE 层最外层
+生效），按该项分组；别名遮蔽时序数仍
+指位置（group by 别名同名列则列名胜
+别名）；序数落聚合项报错 aggregate
+functions are not allowed in GROUP BY；
+0/负/越界报错；>int32 整数、实数、
+文本、NULL、true/false、? 等常量键
+单组（裸列取任意行、空表零行）；列声
+明 collation 随序数继承、显式 COLLATE
+覆盖、双重 COLLATE 最外层胜；星号展
+开位置、DISTINCT、HAVING、JOIN/LEFT/
+自连接、派生/CTE/视图/CTAS、子查询
+内层、INSERT..SELECT、触发器体均通；
+坏序数视图/触发器登记成功、引用/触发
+才报错，EXPLAIN/prepare 期校验。本单
+元双侧同语义收口：序数键落普通列项
+（含混排星号/限定星号展开项、JOIN
+项、别名遮蔽普通项）按该列分组，
+collation 取项列声明、显式 COLLATE
+覆盖；序数落聚合项回 1；常量键（字
+面量/? 形：>int32 整数、实数、文本、
+NULL、裸 true/false、负形、括号形、
+COLLATE 包裹）不分裂组，与真实键混
+排不影响分组，全常量组普通裸项取代
+表首行、空表零行。到达面靠既有
+plain/JOIN 引擎自然覆盖：主形、
+DISTINCT、HAVING、聚合全族、JOIN/
+LEFT/自连接、派生/CTE/视图/CTAS 内
+外层、子查询各位置、INSERT..SELECT
+富源（单元 168 骑 plain 引擎，含
+OR/REPLACE/UPSERT/RETURNING）、触发
+器体、EXPLAIN [QUERY PLAN]、attach
+双向、事务/保存点、query_only 回 8
+（坏键先回 1）、prepare/bind/step/
+reset/clear/finalize（? 在 WHERE/
+GROUP/HAVING/ORDER/LIMIT 按书写序，
+常量 ? 值无关）、FK 候选序、生成列、
+重开。诚实界（回 1 不造行，SQLite
+允许者明记）：序数落表达式项（含
+a collate nocase 项、字面量项、无
+FROM 项）；GROUP BY 表达式键/别名键
+（别名独有名字回 1、同名列按列分组
+同 SQLite）/CASE/子查询键；括号/带
+符号 true/false（裸形通）；lone *
+GROUP BY（既有界）；混排星号裸非分
+组列（既有裸列界，全常量组除外）；
+复合支内 GROUP BY（既有界）；全常量
+组 ORDER BY 裸列名（别名/序数 ORDER
+BY 通）；HAVING 别名/序数、窗口
+OVER/PARTITION BY、33+ 键、hex 序
+数、blob 字面量键、内层未知
+collation 被忽略形；触发器体 GROUP BY
+引用 new./old. 仍在 CREATE TRIGGER
+期回 1（双侧同然）；其余既有界随行
+（展开 ≤8、组 ≤32、键 ≤32、SQL
+≤511B 等）。既有语料期望翻转 4 处
+（subjoin156 子查询内、joingroup157
+JOIN、plainord167 主形、insjoin168
+INSERT..SELECT 的 group by 1 坏形改
+同长 group by 9 维持回 1；nofrom163
+表达式项 group by 1 仍回 1 不翻转；
+新语料覆盖成功形）。新增 grpord169
+双侧同语料 495 项检查（主形/多键/重
+复/混排、别名遮蔽、星号展开位置、
+DISTINCT、HAVING、聚合全族、
+collation 列声明/显式覆盖/双重、
+JOIN/LEFT/自连接/限定星号、派生/
+CTE/视图/CTAS/坏视图、子查询各位置、
+复合支坏形、EXPLAIN、常量键各形与
+混排/全常量裸项/空表、坏形 0/负/越
+界/聚合项/表达式项/别名键/表达式键/
+lone 星号/未知 collation/desc/nulls、
+32/33 键界、INSERT..SELECT 各形/触发
+器体/坏触发器、事务保存点、
+query_only、attach 双向、prepare 周
+期、FK、生成列、重开）与跨后端相位
+write/read/read2 分别 19/26/14 项检查
+（main+aux 文件库、视图/触发器随行、
+双向读写，magics SCDB110U、载荷
+94256 不变，持久化格式不变）。剩余
+偏离：上述诚实界；pg/mysql 真服务
+器差分未做；sci 引擎持久化（open 仍
+不落盘）未做。全量 test_sci 读数见
+提交说明。下一步：GROUP BY 表达式/
+别名键，或复合支富形，或 pg/mysql
+真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
