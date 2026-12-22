@@ -521,7 +521,8 @@ let cache_key opts flags path =
                 "noallocinline=" ^ env "SA_NO_ALLOC_INLINE";
                 "noflushelide=" ^ env "SA_NO_FLUSH_ELIDE";
                 "nomodifyinline=" ^ env "SA_NO_MODIFY_INLINE";
-                "noallocstinline=" ^ env "SA_NO_ALLOC_ST_INLINE";
+                "allocstinline=v2:" ^ env "SA_ALLOC_ST_INLINE"
+                ^ "/" ^ env "SA_NO_ALLOC_ST_INLINE";
                 "norel8=" ^ env "SA_NO_REL8";
                 "sa_path=" ^ norm_env_path "SA_PATH";
                 "sa_std_path=" ^ norm_env_path "SA_STD_PATH";

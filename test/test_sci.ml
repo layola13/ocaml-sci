@@ -21358,9 +21358,15 @@ let test_float_bit_pattern () =
   in
   expect_run "float bit pattern boxed interp" src 0 "ok\n";
   (try
+     (* semantics main is a large straight-line function: under
+        the selective default (komodo 80652) its sites are plain
+        calls, so exercise the fast path in =all mode here and
+        the selection itself separately below *)
+     Unix.putenv "SA_ALLOC_ST_INLINE" "all";
      let m = Compile.load_source ~filename:"<test>" src in
      ignore (Compile.verify m);
      let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_ALLOC_ST_INLINE" "hot";
      let dir =
        let base = Filename.temp_file "ocaml_sci_floatbits_" "" in
        (try Sys.remove base with _ -> ());
@@ -37472,6 +37478,11 @@ let test_gc_alloc_st_inline () =
   line "    return fails";
   let src = Buffer.contents buf in
   (try
+     (* semantics main is a large straight-line function: under
+        the selective default (komodo 80652) its sites are plain
+        calls, so exercise the fast path in =all mode here and
+        the selection itself separately below *)
+     Unix.putenv "SA_ALLOC_ST_INLINE" "all";
      let m = Compile.load_source ~filename:"<test>" src in
      ignore (Compile.verify m);
      let asm = Emit_asm.emit_asm m in
@@ -37488,6 +37499,7 @@ let test_gc_alloc_st_inline () =
      Unix.putenv "SA_NO_ALLOC_ST_INLINE" "1";
      let asm_off = Emit_asm.emit_asm m in
      Unix.putenv "SA_NO_ALLOC_ST_INLINE" "0";
+     Unix.putenv "SA_ALLOC_ST_INLINE" "hot";
      report "gc alloc_st inline env off"
        (contains asm_off "call sa_f_ocaml_alloc_st"
         && not (contains asm_off "[rdi+856]"))
@@ -37594,10 +37606,78 @@ let test_gc_alloc_st_inline () =
      in
      let m2 = Compile.load_source ~filename:"<test>" src2 in
      ignore (Compile.verify m2);
+     Unix.putenv "SA_ALLOC_ST_INLINE" "all";
      let asm2 = Emit_asm.emit_asm m2 in
+     Unix.putenv "SA_ALLOC_ST_INLINE" "hot";
      report "gc alloc_st pin-dirty across label"
        (run "allocst2" asm2 = 0)
        "dirty pin lost across alloc_st+label+impure call";
+     (* selective inlining (komodo 80652): default hot inlines
+        small-function and loop sites, not large straight-line
+        sites; =loop drops the small-function site; =all takes
+        every eligible site *)
+     let count_occ hay needle =
+       let hn = String.length hay and nn = String.length needle in
+       let rec go i acc =
+         if i + nn > hn then acc
+         else if String.sub hay i nn = needle then go (i + nn) (acc + 1)
+         else go (i + 1) acc
+       in
+       go 0 0
+     in
+     let sel = Buffer.create 4096 in
+     let sline t =
+       Buffer.add_string sel t; Buffer.add_char sel '\n'
+     in
+     sline "@extern ocaml_alloc_st(st: ptr, n: i64, tag: i64, zero: i64) -> i64";
+     sline "@small(st: ptr) -> i64:";
+     sline "L_ENTRY:";
+     sline "    x = call @ocaml_alloc_st(st, 2, 0, 0)";
+     sline "    return x";
+     sline "@big(st: ptr, v: i64) -> i64:";
+     sline "L_ENTRY:";
+     for _ = 1 to 80 do sline "    v = add v, 1" done;
+     sline "    x = call @ocaml_alloc_st(st, 2, 0, 0)";
+     sline "    y = add x, v";
+     sline "    !x";
+     sline "    !v";
+     sline "    return y";
+     sline "@loopy(st: ptr, cnt: i64) -> i64:";
+     sline "L_ENTRY:";
+     sline "    acc = 0";
+     sline "L_LOOP:";
+     for _ = 1 to 80 do sline "    cnt = add cnt, 1" done;
+     sline "    x = call @ocaml_alloc_st(st, 2, 0, 0)";
+     sline "    !acc";
+     sline "    acc = x";
+     sline "    c = eq cnt, 0";
+     sline "    br c -> L_DONE, L_AGAIN";
+     sline "L_AGAIN:";
+     sline "    !c";
+     sline "    jmp L_LOOP";
+     sline "L_DONE:";
+     sline "    !c";
+     sline "    !cnt";
+     sline "    return acc";
+     let msel =
+       Compile.load_source ~filename:"<test>" (Buffer.contents sel)
+     in
+     ignore (Compile.verify msel);
+     let bump = "mov [rdi+856], r8" in
+     Unix.putenv "SA_ALLOC_ST_INLINE" "hot";
+     let asm_hot = Emit_asm.emit_asm msel in
+     Unix.putenv "SA_ALLOC_ST_INLINE" "loop";
+     let asm_loop = Emit_asm.emit_asm msel in
+     Unix.putenv "SA_ALLOC_ST_INLINE" "all";
+     let asm_all = Emit_asm.emit_asm msel in
+     Unix.putenv "SA_ALLOC_ST_INLINE" "hot";
+     report "gc alloc_st selective hot/loop/all"
+       (count_occ asm_hot bump = 2
+        && count_occ asm_loop bump = 1
+        && count_occ asm_all bump = 3)
+       (Printf.sprintf "hot=%d loop=%d all=%d inlined sites, want 2/1/3"
+          (count_occ asm_hot bump) (count_occ asm_loop bump)
+          (count_occ asm_all bump));
      (* object chunk declaring only @extern ocaml_alloc_st:
         the synthesized slow call is the function itself,
         bare foreign name *)

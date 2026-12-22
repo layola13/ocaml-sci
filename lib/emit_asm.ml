@@ -146,7 +146,6 @@ type fnctx = {
   alloc_inline : bool;
   flush_elide : bool;
   modify_inline : bool;
-  alloc_st_inline : bool;
   (* slot cache: SA register whose current value is known to be in
      rax (write-through: slots always hold the value too).
      Invalidated at labels (join points) and after calls that do
@@ -1326,12 +1325,40 @@ let emit_modify_inline ctx ~args ~slow_label =
    there must see authoritative slots) and reloads every
    pin after it.  SA_NO_ALLOC_ST_INLINE=1 restores the
    plain call for A/B. *)
+(* Selective inlining (komodo 80652): inlining every eligible
+   site cost +36.14MB/+33% binary and +11-15MiB RSS on ococ
+   (154509 sites, ~234B/site) for an 8-10% alloc-dense CPU
+   signal, and startup CPU went UP ~0.12s -- cold sites pay
+   icache/page-in for a fast path they execute once.  Default
+   is now hot-only: a site inlines when it sits inside a
+   back-edge loop interval (executes per iteration), or when
+   its function is small (<= 64 insts, the repeatedly-called
+   helper shape) and the block is small (n <= 16 fields, the
+   cons/tuple/variant shape); every other eligible site is
+   the plain call.  SA_ALLOC_ST_INLINE=all restores the
+   a4352c8 every-site behaviour for A/B, =loop keeps only
+   loop sites, =off (or SA_NO_ALLOC_ST_INLINE=1) is the
+   plain call everywhere.  SA_ALLOC_ST_CENSUS=1 prints one
+   ALLOCSTCENSUS line per emit_asm call (eligible / selected
+   / loop / small-fn counts) so the retained fraction is
+   measurable on a real corpus instead of guessed. *)
+type alloc_st_mode =
+  | Alloc_st_off
+  | Alloc_st_loop
+  | Alloc_st_hot
+  | Alloc_st_all
+
+let alloc_st_census_on = ref false
+let alloc_st_census = Array.make 4 0
+(* [| eligible; selected; loop-selected; small-selected |] *)
+
 let alloc_st_shape args =
   match args with
   | [ _st; n_arg; tag_arg; zero_arg ] ->
       (match (n_arg.aval, tag_arg.aval, zero_arg.aval) with
        | ((Imm n | Imm_u n), (Imm tag | Imm_u tag), (Imm 0L | Imm_u 0L))
-         when n >= 0L && n <= 256L && tag <> 251L ->
+         when n >= 0L && n <= 256L && tag >= 0L && tag <= 255L
+              && tag <> 251L ->
            Some (Int64.to_int n, tag)
        | _ -> None)
   | _ -> None
@@ -1365,7 +1392,7 @@ let emit_alloc_st_inline ctx ~dst ~args ~n ~tag ~slow_label =
   emit_fresh ctx "    je " "alloc_st_nodec" l_nodec "";
   emit ctx "    sub qword ptr [rdi+792], 1";
   emit_fresh ctx "" "alloc_st_nodec" l_nodec ":";
-  emit_imm64 ctx "    mov r9, " header;
+  emit_imm ctx "    mov r9d, " (Int64.to_int header);
   emit ctx "    mov [rax], r9";
   emit ctx "    mov r8, rax";
   emit ctx "    sub r8, [rdi+840]";
@@ -1527,7 +1554,7 @@ let scan_reload_hint ctx insts lo hi =
   ctx.reload_hint <- hint
 
 
-let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide ~modify_inline ~alloc_st_inline ~pure_callees m fsig texts buf =
+let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide ~modify_inline ~alloc_st_mode ~pure_callees m fsig texts buf =
   (* range view: no per-function Array.sub copy of m.insts;
      inline expansion / constprop materialise only on change *)
   let (insts, lo, hi, ty_hints) =
@@ -1679,6 +1706,25 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
             (if !depth >= 2 then 31 else if !depth = 1 then 7 else 0)
         done;
         bonus
+  in
+  (* alloc_st selective-inline predicate (komodo 80652): O(1)
+     per eligible site, shared by the dirty-mask transfer and
+     the emit loop so both agree on which sites inline.  The
+     census reason is returned for counting at emit time. *)
+  let alloc_st_selected i n =
+    match alloc_st_mode with
+    | Alloc_st_off -> None
+    | Alloc_st_all -> Some `All
+    | Alloc_st_loop | Alloc_st_hot ->
+        let in_loop =
+          Array.length loop_bonus_at <> 0
+          && loop_bonus_at.(i - lo) > 0
+        in
+        if in_loop then Some `Loop
+        else if alloc_st_mode = Alloc_st_hot
+                && n_insts <= 64 && n <= 16
+        then Some `Small
+        else None
   in
   let cur_bonus = ref 0 in
   let bump_def r = let i = info_of r in i.defs <- i.defs + 1 in
@@ -2130,9 +2176,11 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
           if modify_inline && func = "ocaml_modify_st"
              && dst = None && List.length args = 3
           then m
-          else if alloc_st_inline && func = "ocaml_alloc_st"
+          else if func = "ocaml_alloc_st"
              && (match dst with Some _ -> true | None -> false)
-             && alloc_st_shape args <> None
+             && (match alloc_st_shape args with
+                 | Some (n, _) -> alloc_st_selected i n <> None
+                 | None -> false)
              && (let (fallible, ret_ty, _, _) = callee_info func in
                  not fallible && ret_ty <> F32 && ret_ty <> F64
                  && ret_ty <> Void)
@@ -2207,7 +2255,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
       label_idx
   end;
   let ctx =
-    { buf; fsig; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; alloc_inline; flush_elide; modify_inline; alloc_st_inline; rax_cache = None; pins; dirty_pins = Hashtbl.create 8; stale_pins = Hashtbl.create 8; reload_hint = Hashtbl.create 4; label_dirty; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
+    { buf; fsig; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; alloc_inline; flush_elide; modify_inline; rax_cache = None; pins; dirty_pins = Hashtbl.create 8; stale_pins = Hashtbl.create 8; reload_hint = Hashtbl.create 4; label_dirty; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
   in
   (* same value as fn_label fsig, reusing the sanitized name
      already computed for label_prefix *)
@@ -2825,23 +2873,40 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
            in
            emit_modify_inline ctx ~args ~slow_label
          end
-         else if ctx.alloc_st_inline && func = "ocaml_alloc_st"
+         else if func = "ocaml_alloc_st"
             && (match dst with Some _ -> true | None -> false)
             && alloc_st_shape args <> None
             && (let (fallible, ret_ty, _, _) = callee_info func in
                 not fallible && ret_ty <> F32 && ret_ty <> F64
                 && ret_ty <> Void)
+            && (match alloc_st_shape args with
+                | Some (n, _) -> alloc_st_selected !i n <> None
+                | None -> false)
          then begin
            let (n, tag) =
              match alloc_st_shape args with
              | Some v -> v
              | None -> assert false
            in
+           if !alloc_st_census_on then begin
+             alloc_st_census.(0) <- alloc_st_census.(0) + 1;
+             alloc_st_census.(1) <- alloc_st_census.(1) + 1;
+             (match alloc_st_selected !i n with
+              | Some `Loop ->
+                  alloc_st_census.(2) <- alloc_st_census.(2) + 1
+              | Some `Small ->
+                  alloc_st_census.(3) <- alloc_st_census.(3) + 1
+              | _ -> ())
+           end;
            let d = match dst with Some d -> d | None -> assert false in
            let (_, _, slow_label, _) = callee_info func in
            emit_alloc_st_inline ctx ~dst:d ~args ~n ~tag ~slow_label
          end
          else begin
+           if !alloc_st_census_on && func = "ocaml_alloc_st"
+              && (match dst with Some _ -> true | None -> false)
+              && alloc_st_shape args <> None
+           then alloc_st_census.(0) <- alloc_st_census.(0) + 1;
            let (fallible, ret_ty, target_label, preserve_pins) =
              callee_info func in
            emit_call ctx ~dst ~target_label ~args ~fallible ~ret_ty
@@ -139428,11 +139493,21 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
     | None | Some "0" -> true
     | Some _ -> false
   in
-  let alloc_st_inline =
+  let alloc_st_mode =
     match Sys.getenv_opt "SA_NO_ALLOC_ST_INLINE" with
-    | None | Some "0" -> true
-    | Some _ -> false
+    | Some v when v <> "0" -> Alloc_st_off
+    | _ ->
+        (match Sys.getenv_opt "SA_ALLOC_ST_INLINE" with
+         | Some "all" | Some "1" -> Alloc_st_all
+         | Some "loop" -> Alloc_st_loop
+         | Some "off" | Some "0" -> Alloc_st_off
+         | _ -> Alloc_st_hot)
   in
+  alloc_st_census_on :=
+    (match Sys.getenv_opt "SA_ALLOC_ST_CENSUS" with
+     | Some v when v <> "" && v <> "0" -> true
+     | _ -> false);
+  Array.fill alloc_st_census 0 4 0;
   let pt0 = if prof then Unix.gettimeofday () else 0.0 in
   let pt_builtins = ref pt0 in
   let pt_funcs = ref pt0 in
@@ -139572,7 +139647,7 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
          if has_body fsig
             && not (mode = Object && fsig.fkind = Test_func)
          then begin
-           emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide ~modify_inline ~alloc_st_inline ~pure_callees m fsig texts buf;
+           emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide ~modify_inline ~alloc_st_mode ~pure_callees m fsig texts buf;
            if mode = Object
              && (fsig.fkind = Exported || fsig.fkind = Ffi_wrapper)
            then begin
@@ -139595,6 +139670,11 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
     e (Printf.sprintf
          "# bare-name aliases: %d (only @export/@ffi_wrapper definitions keep one)"
          !bare_aliases);
+  if !alloc_st_census_on then
+    Printf.eprintf
+      "ALLOCSTCENSUS\teligible=%d\tselected=%d\tloop=%d\tsmall=%d\n%!"
+      alloc_st_census.(0) alloc_st_census.(1) alloc_st_census.(2)
+      alloc_st_census.(3);
   if prof then pt_funcs := Unix.gettimeofday ();
   (* float constant for uitofp *)
   if mode <> Object then e "sa_text_end:";
