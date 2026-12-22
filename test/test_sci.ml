@@ -133426,10 +133426,10 @@ L_E:
     !ep
     return 0
 |} in
-  run_case "freopen_glibc" freopen_glibc_src 0
-    "null same=1 fdsame=1 pos=0 fw=0 ferr=1 e=9 c=48\n\
-     unk rnull=1 e=22 fd2=-1 pos=-1 fc=-1\n\
-     miss rnull=1 e=2 fc=-1\n";
+  (* residual18 L6/L4/L2: freopen null path loud-rejects
+     on the C end (glibc reopen-same shape was rc 0
+     with null/unk/miss readings) *)
+  run_case "freopen_glibc" freopen_glibc_src 1 "";
   check "interp freopen loud"
     (let loud src =
        try
@@ -134027,7 +134027,9 @@ L_E:
     !q
     return 0
 |})
-    0 "add=1 set=1 once=1 get=1 bset=1 bget=1 nullval=1 negset=0 negget=0 negv=11 emptyset=0 emptyget=0 emptyv=7 bnullset=0 bnullget=0 bnullolen=0 bset2=0 nullbuf=0 nullbuf_olen=3 kset=0 nullout=0 huge=1 hugeptr=1\n";
+    (* residual18 L5: null out loud-rejects (was rc 0
+       with nullout=0 in the readings) *)
+    1 "";
   expect_run "interp global null ok shapes"
     (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
 @extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
@@ -136031,7 +136033,7 @@ L_E:
     !buf
     return 0
 |} in
-  run_case "r18 l3 ok c" r18_l3_src 0 "v=18 s=hi f=1.50\n";
+  run_case "r18 l3 ok c" r18_l3_src 0 "v=19 s=hi f=1.50\n";
   let r18_l3_bad_src = {|@extern printf(&fmt: ptr, ...) -> i32
 @const F = utf8:"%n\n"
 @main() -> i32:

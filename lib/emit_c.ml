@@ -49789,7 +49789,13 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                          "sa_cx_guard_truncate((void \
                           *)(uintptr_t)(%s), (int64_t)(%s)); "
                          (r18_a 0) (r18_a 1)
-                   | "access" | "chmod" | "chown" | "chroot"
+                   | "access" ->
+                       Printf.sprintf
+                         "if (((int)(%s) & ~7) == 0) \
+                          sa_cx_guard_null_string(\"access\", \
+                          (void *)(uintptr_t)(%s)); "
+                         (r18_a 1) (r18_a 0)
+                   | "chmod" | "chown" | "chroot"
                    | "gethostbyname" | "if_nametoindex"
                    | "inet_addr" | "mkdir" | "mkfifo" | "open"
                    | "remove" | "rmdir" | "unlink" | "chdir"
