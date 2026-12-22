@@ -90321,6 +90321,38 @@ L_N:
     !c
     return 0
 
+@wait_eq(cell: ptr, want: i64) -> i64:
+L_E:
+    i = 0
+L_LOOP:
+    v = atomic_load cell+0 as i64 acquire
+    hit = eq v, want
+    br hit -> L_Y, L_N
+L_Y:
+    !hit
+    !v
+    !i
+    !cell
+    !want
+    return 1
+L_N:
+    !hit
+    !v
+    i = add i, 1
+    over = sge i, 10000
+    br over -> L_BAD, L_SLEEP
+L_BAD:
+    !over
+    !i
+    !cell
+    !want
+    return 0
+L_SLEEP:
+    !over
+    st = call @sa_task_sleep_ms(1)
+    !st
+    jmp L_LOOP
+
 @ffi_wrapper main() -> i32:
 L_E:
     cnt = 0
@@ -90627,11 +90659,6 @@ L_E:
     c = call @chk(ph, 100004)
     cnt = add cnt, c
     !c
-    v = load cell2+0 as i64
-    c = call @chk(v, 15)
-    cnt = add cnt, c
-    !c
-    !v
     store slot+0, 777 as i64
     st = call @sa_pthread_join(ph, *slot)
     c = call @chk(st, 0)
@@ -90640,6 +90667,11 @@ L_E:
     !st
     v = load slot+0 as i64
     c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load cell2+0 as i64
+    c = call @chk(v, 15)
     cnt = add cnt, c
     !c
     !v
@@ -90693,11 +90725,9 @@ L_E:
     cnt = add cnt, c
     !c
     !st
-    v = load cell+0 as i64
-    c = call @chk(v, 168)
+    c = call @wait_eq(cell, 168)
     cnt = add cnt, c
     !c
-    !v
     st = call @pthread_spawn_detached(*zp, cell)
     c = call @chk(st, 0)
     cnt = add cnt, c
@@ -129232,6 +129262,218 @@ L_N:
   let (mt2_code, mt2_out, _, _) = run_asm_src "thr_mt2" thr_mt2_src in
   report "asm thr mutex contention mt" (mt2_code = 0 && mt2_out = "ok\n")
     (Printf.sprintf "code=%d out=[%s]" mt2_code mt2_out);
+  (* residual17 (muse 81895): emit_c pthread_spawn is a real
+     pthread_create, so the same two programs now pass on
+     the C face too (thr_mt hung deterministically under
+     the old synchronous spawn). *)
+  run_case "thr cond wake mt" thr_mt_src 0 "ok\n";
+  run_case "thr mutex contention mt" thr_mt2_src 0 "ok\n";
+  (* residual17: thr_tls/errno are per-thread under real
+     spawn; join of an unknown/zero handle answers 2 (Q2);
+     pthread_drop detaches (Q4) so a later raw_join/join
+     answers 2 while the worker still completes. *)
+  run_case "pthread_real_threads" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@const MSG = utf8:"x"
+@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
+@extern pthread_drop(handle: i64) -> void
+@extern sa_pthread_join(handle: i64, *out: ptr) -> i32
+@extern sa_thread_raw_pthread_join(raw: u64, &out: ptr) -> i32
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_fd_write(fd: i32, &buf: ptr, len: i64) -> i64
+@extern sa_last_errno() -> i64
+@extern sa_task_sleep_ms(ms: u64) -> i32
+@const W_VT = vtable { call = @worker }
+@worker(slot: ptr) -> i64:
+L_E:
+    ts = call @sa_thr_tls_set(222)
+    !ts
+    t = call @sa_thr_tls_get()
+    store slot+0, t as i64
+    !t
+    bad = call @sa_fd_write(1, &MSG, -1)
+    !bad
+    e = call @sa_last_errno()
+    store slot+8, e as i64
+    !e
+    !slot
+    return 7
+@const W2_VT = vtable { call = @worker2 }
+@worker2(cell: ptr) -> i64:
+L_E:
+    v = load cell+0 as i64
+    v2 = add v, 42
+    store cell+0, v2 as i64
+    !v
+    !v2
+    !cell
+    return v2
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wait_eq(cell: ptr, want: i64) -> i64:
+L_E:
+    i = 0
+L_LOOP:
+    v = atomic_load cell+0 as i64 acquire
+    hit = eq v, want
+    br hit -> L_Y, L_N
+L_Y:
+    !hit
+    !v
+    !i
+    !cell
+    !want
+    return 1
+L_N:
+    !hit
+    !v
+    i = add i, 1
+    over = sge i, 10000
+    br over -> L_BAD, L_SLEEP
+L_BAD:
+    !over
+    !i
+    !cell
+    !want
+    return 0
+L_SLEEP:
+    !over
+    st = call @sa_task_sleep_ms(1)
+    !st
+    jmp L_LOOP
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 32
+    out = alloc 8
+    cell = alloc 8
+    store slot+0, 0 as i64
+    store slot+8, 0 as i64
+    store cell+0, 100 as i64
+    ts = call @sa_thr_tls_set(111)
+    !ts
+    bad = call @sa_fd_write(9999, &MSG, 1)
+    !bad
+    e0 = call @sa_last_errno()
+    c = call @chk(e0, 9)
+    cnt = add cnt, c
+    !c
+    !e0
+    vt = &W_VT
+    fncell = load vt+0 as ptr
+    raw = *fncell
+    safe = assume_safe raw
+    ph = call @pthread_spawn(*safe, *slot)
+    st = call @sa_pthread_join(ph, *out)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 222)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+8 as i64
+    c = call @chk(v, 22)
+    cnt = add cnt, c
+    !c
+    !v
+    t = call @sa_thr_tls_get()
+    c = call @chk(t, 111)
+    cnt = add cnt, c
+    !c
+    !t
+    e1 = call @sa_last_errno()
+    c = call @chk(e1, 9)
+    cnt = add cnt, c
+    !c
+    !e1
+    st = call @sa_thread_raw_pthread_join(ph, &out)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_pthread_join(ph, *out)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_pthread_join(999999, *out)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_pthread_join(0, *out)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    !st
+    vt2 = &W2_VT
+    fncell2 = load vt2+0 as ptr
+    raw2 = *fncell2
+    safe2 = assume_safe raw2
+    ph2 = call @pthread_spawn(*safe2, *cell)
+    call @pthread_drop(ph2)
+    st = call @sa_thread_raw_pthread_join(ph2, &out)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    !st
+    st = call @sa_pthread_join(ph2, *out)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    !st
+    c = call @wait_eq(cell, 142)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 13
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    !ph2
+    !safe2
+    !raw2
+    !fncell2
+    !vt2
+    !ph
+    !safe
+    !raw
+    !fncell
+    !vt
+    !cell
+    !out
+    !slot
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    !ph2
+    !safe2
+    !raw2
+    !fncell2
+    !vt2
+    !ph
+    !safe
+    !raw
+    !fncell
+    !vt
+    !cell
+    !out
+    !slot
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   Array.iter
     (fun f ->
        try Sys.remove (Filename.concat thr_asm_dir f) with _ -> ())

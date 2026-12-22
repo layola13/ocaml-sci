@@ -4164,6 +4164,66 @@ let emit_c (m : module_) : string =
      zero-grows its block); that class needs an allocation
      registry and stays registered. *)
   emit "#define SA_CX_DATA_MAX 1073741824LL";
+  (* Residual17 (muse 81895 Q9): one recursive global lock
+     guards every emit_c runtime table (allocation registry,
+     shadow/derived/const, fmt/modstate, mem, task/chan/sync
+     and the pthread thread table) now that pthread_spawn
+     runs entries on real threads.  Recursion is a
+     thread-local depth counter, so helper call chains
+     (reg_add -> interval_add, mem_release -> reg_remove)
+     re-enter freely; the lock is never held across an entry
+     call, a pthread_join, a sleep or a cond_wait.  Futex
+     word on Linux (0/1/2 like the thr mutex), atomic spin
+     elsewhere; on Windows pthread spawn stays synchronous
+     (Q6 registered fork) and the depth counter is a plain
+     static.  Uncontended cost is one CAS pair. *)
+  emit {|/* residual17 global table lock (recursive, futex/spin) */
+#if defined(__linux__) && !defined(_WIN32)
+long syscall(long, ...);
+#if defined(__x86_64__)
+#define SA_CX_GLOCK_FUTEX_NR 202
+#elif defined(__aarch64__)
+#define SA_CX_GLOCK_FUTEX_NR 98
+#endif
+#endif
+static uint32_t sa_cx_glock_w SA_UNUSED;
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
+    && !defined(_WIN32)
+static _Thread_local int sa_cx_glock_depth SA_UNUSED;
+#elif defined(__GNUC__) && !defined(_WIN32)
+static __thread int sa_cx_glock_depth SA_UNUSED;
+#else
+static int sa_cx_glock_depth SA_UNUSED;
+#endif
+static SA_UNUSED SA_INLINE void sa_cx_glock(void) {
+  uint32_t exp;
+  if (sa_cx_glock_depth++ > 0) return;
+  exp = 0;
+  if (__atomic_compare_exchange_n(&sa_cx_glock_w, &exp, 1u, 0,
+                                  __ATOMIC_SEQ_CST,
+                                  __ATOMIC_SEQ_CST))
+    return;
+  for (;;) {
+    if (__atomic_exchange_n(&sa_cx_glock_w, 2u,
+                            __ATOMIC_SEQ_CST) == 0)
+      return;
+#if defined(SA_CX_GLOCK_FUTEX_NR)
+    syscall(SA_CX_GLOCK_FUTEX_NR, &sa_cx_glock_w, 0, 2u,
+            (void *)0, (void *)0, 0u);
+#endif
+  }
+}
+static SA_UNUSED SA_INLINE void sa_cx_gunlock(void) {
+  if (--sa_cx_glock_depth > 0) return;
+  if (__atomic_exchange_n(&sa_cx_glock_w, 0u,
+                          __ATOMIC_SEQ_CST) == 2u) {
+#if defined(SA_CX_GLOCK_FUTEX_NR)
+    syscall(SA_CX_GLOCK_FUTEX_NR, &sa_cx_glock_w, 1, 1u,
+            (void *)0, (void *)0, 0u);
+#endif
+  }
+}
+|};
   (* Allocation registry cut 1: exact-base hash of live alloc
      blocks plus @const arrays (registered lazily by
      sa_reg_init, defined after the const tables).  Read
@@ -12890,7 +12950,9 @@ static SA_UNUSED int32_t sa_cx_probe_unpacked(void *buf, uint64_t blen,
    numbering; distinct from the fs_next counter (base
    1000000). */
 static uint64_t sa_nh_next SA_UNUSED = 100000;
-static SA_UNUSED uint64_t sa_nh_alloc(void) { return sa_nh_next++; }
+static SA_UNUSED uint64_t sa_nh_alloc(void) {
+  return __atomic_fetch_add(&sa_nh_next, 1, __ATOMIC_RELAXED);
+}
 |};
   if multipart_present then emit {|/* E-class multipart whole-family core helpers (muse 60634, first
    of multipart/regex/json/toml/yaml; ts not mirrored): all 18
@@ -27761,12 +27823,23 @@ static SA_UNUSED int64_t sa_cx_js_test_debug(const void *name, int64_t nlen,
 |};
   if task_present then emit {|/* F-class task/thread/sync/chan/coop whole-family core
    helpers (muse 61117 order 8): all 51 names mirrored from
-   lib/interp.ml.  The interpreter is a synchronous model:
-   spawn/coop/once run the entry to completion now (its
-   writes through the shared arg block are visible before
-   join), join/yield/wait return 0, zero -lpthread; a
-   strong-symbol runtime with real threads would split the
-   observable semantics.  Handles come from the shared
+   lib/interp.ml.  Residual17 (muse 81895): the pthread
+   family (pthread_spawn/detached, sa_pthread_join,
+   sa_thread_raw_pthread_join, pthread_drop) runs on real
+   pthread_create threads -- the old synchronous spawn
+   deadlocked against the thr family's true futex
+   mutex/cond (thr_mt).  sa_task/coop/chan/sync keep the
+   interpreter's synchronous model (Q1: not expanded);
+   a worker calling them runs them synchronously on its
+   own thread.  All tk tables sit under the recursive
+   global table lock; entry calls and pthread_join waits
+   happen outside it.  Link note: pthread_create/join/
+   detach are self-declared and called directly (Q8, no
+   weak fallback); glibc >= 2.34 and macOS/BSD carry them
+   in libc, older glibc needs -pthread/-lpthread at link
+   time (loud undefined reference otherwise).  Windows
+   keeps synchronous spawn (Q6 registered fork).
+   Handles come from the shared
    next_handle counter (base 100000); handle arguments are
    truncated to 63 bits like the interpreter Int64.to_int.
    chan send/recv/select auto-create the queue on an
@@ -27789,6 +27862,16 @@ static SA_UNUSED int64_t sa_cx_js_test_debug(const void *name, int64_t nlen,
 #endif
 #ifndef SA_CX_TK_PID
 #define SA_CX_TK_PID() (0L)
+#endif
+#if !defined(_WIN32)
+/* residual17: direct pthread calls, self-declared over the
+   pointer-width pthread_t shape (glibc/musl/macOS/BSD);
+   strict C99 hides <pthread.h> prototypes. */
+int pthread_create(unsigned long *, const void *,
+                   void *(*)(void *), void *);
+int pthread_join(unsigned long, void **);
+int pthread_detach(unsigned long);
+unsigned long pthread_self(void);
 #endif
 #if defined(__has_include)
 # if __has_include(<time.h>)
@@ -27864,19 +27947,19 @@ typedef struct sa_cx_tk_done {
   struct sa_cx_tk_done *next;
 } sa_cx_tk_done;
 static sa_cx_tk_done *sa_cx_tk_dones SA_UNUSED;
-static SA_UNUSED int sa_cx_tk_done_has(int64_t h) {
+static SA_UNUSED int sa_cx_tk_done_has_impl(int64_t h) {
   sa_cx_tk_done *d;
   for (d = sa_cx_tk_dones; d; d = d->next) if (d->h == h) return 1;
   return 0;
 }
-static SA_UNUSED void sa_cx_tk_done_add(int64_t h) {
+static SA_UNUSED void sa_cx_tk_done_add_impl(int64_t h) {
   sa_cx_tk_done *d = calloc(1, sizeof *d);
   if (!d) return;
   d->h = h;
   d->next = sa_cx_tk_dones;
   sa_cx_tk_dones = d;
 }
-static SA_UNUSED int sa_cx_tk_done_del(int64_t h) {
+static SA_UNUSED int sa_cx_tk_done_del_impl(int64_t h) {
   sa_cx_tk_done **pp = &sa_cx_tk_dones;
   while (*pp) {
     if ((*pp)->h == h) {
@@ -27889,12 +27972,44 @@ static SA_UNUSED int sa_cx_tk_done_del(int64_t h) {
   }
   return 0;
 }
-typedef struct sa_cx_tk_result {
+/* residual17 thread table: state 0 running, 1 done,
+   2 joined (done, result retained for raw_join),
+   3 dropped (detached via pthread_drop, self-removes on
+   completion).  detached entries carry h=0 (no handle
+   number consumed) and self-remove on completion.
+   joining claims the single pthread_join; concurrent
+   join/raw_join/drop on a claimed entry poll by handle
+   re-lookup, never through a possibly-freed pointer.
+   created is set under the lock once pthread_create has
+   returned, so a guessed-handle join cannot read a
+   half-written tid.  All fields under sa_cx_glock. */
+typedef struct sa_cx_tk_thread {
   int64_t h;
+  unsigned long tid;
+  uint64_t entry;
+  uint64_t arg;
   int64_t result;
-  struct sa_cx_tk_result *next;
-} sa_cx_tk_result;
-static sa_cx_tk_result *sa_cx_tk_results SA_UNUSED;
+  int state;
+  int detached;
+  int joining;
+  int created;
+  struct sa_cx_tk_thread *next;
+} sa_cx_tk_thread;
+static sa_cx_tk_thread *sa_cx_tk_threads SA_UNUSED;
+static SA_UNUSED sa_cx_tk_thread *sa_cx_tk_thread_find(int64_t h) {
+  sa_cx_tk_thread *t;
+  if (h == 0) return 0;
+  for (t = sa_cx_tk_threads; t; t = t->next)
+    if (t->h == h) return t;
+  return 0;
+}
+static SA_UNUSED void sa_cx_tk_thread_unlink(sa_cx_tk_thread *t) {
+  sa_cx_tk_thread **pp = &sa_cx_tk_threads;
+  while (*pp) {
+    if (*pp == t) { *pp = t->next; return; }
+    pp = &(*pp)->next;
+  }
+}
 typedef struct sa_cx_tk_msg {
   uint64_t v;
   uint64_t second;
@@ -27911,7 +28026,7 @@ typedef struct sa_cx_tk_chan {
   struct sa_cx_tk_chan *next;
 } sa_cx_tk_chan;
 static sa_cx_tk_chan *sa_cx_tk_chans SA_UNUSED;
-static SA_UNUSED sa_cx_tk_chan *sa_cx_tk_chan_find(int64_t h,
+static SA_UNUSED sa_cx_tk_chan *sa_cx_tk_chan_find_impl(int64_t h,
                                                    int create) {
   sa_cx_tk_chan *c;
   for (c = sa_cx_tk_chans; c; c = c->next) if (c->h == h) return c;
@@ -27923,7 +28038,7 @@ static SA_UNUSED sa_cx_tk_chan *sa_cx_tk_chan_find(int64_t h,
   sa_cx_tk_chans = c;
   return c;
 }
-static SA_UNUSED void sa_cx_tk_chan_push(sa_cx_tk_chan *c, uint64_t v,
+static SA_UNUSED void sa_cx_tk_chan_push_impl(sa_cx_tk_chan *c, uint64_t v,
                                          uint64_t second) {
   sa_cx_tk_msg *m = calloc(1, sizeof *m);
   if (!m) return;
@@ -27943,7 +28058,7 @@ static sa_cx_tk_sync *sa_cx_tk_mutexes SA_UNUSED;
 static sa_cx_tk_sync *sa_cx_tk_waitgroups SA_UNUSED;
 static sa_cx_tk_sync *sa_cx_tk_rwlocks SA_UNUSED;
 static sa_cx_tk_sync *sa_cx_tk_onces SA_UNUSED;
-static SA_UNUSED sa_cx_tk_sync *sa_cx_tk_sync_find(sa_cx_tk_sync **tab,
+static SA_UNUSED sa_cx_tk_sync *sa_cx_tk_sync_find_impl(sa_cx_tk_sync **tab,
                                                    int64_t h,
                                                    int create) {
   sa_cx_tk_sync *s;
@@ -27956,7 +28071,7 @@ static SA_UNUSED sa_cx_tk_sync *sa_cx_tk_sync_find(sa_cx_tk_sync **tab,
   *tab = s;
   return s;
 }
-static SA_UNUSED int sa_cx_tk_sync_del(sa_cx_tk_sync **tab, int64_t h) {
+static SA_UNUSED int sa_cx_tk_sync_del_impl(sa_cx_tk_sync **tab, int64_t h) {
   sa_cx_tk_sync **pp = tab;
   while (*pp) {
     if ((*pp)->h == h) {
@@ -27975,6 +28090,50 @@ typedef struct sa_cx_tk_tl {
   struct sa_cx_tk_tl *next;
 } sa_cx_tk_tl;
 static sa_cx_tk_tl *sa_cx_tk_tls SA_UNUSED;
+/* residual17: tk table helpers below are *_impl bodies;
+   the public names are glock wrappers defined at the end
+   of this block (recursive lock, internal calls re-enter). */
+static SA_UNUSED int sa_cx_tk_done_has(int64_t h);
+static SA_UNUSED void sa_cx_tk_done_add(int64_t h);
+static SA_UNUSED int sa_cx_tk_done_del(int64_t h);
+static SA_UNUSED sa_cx_tk_chan *sa_cx_tk_chan_find(int64_t h,
+                                                   int create);
+static SA_UNUSED void sa_cx_tk_chan_push(sa_cx_tk_chan *c,
+                                         uint64_t v,
+                                         uint64_t second);
+static SA_UNUSED sa_cx_tk_sync *sa_cx_tk_sync_find(
+    sa_cx_tk_sync **tab, int64_t h, int create);
+static SA_UNUSED int sa_cx_tk_sync_del(sa_cx_tk_sync **tab,
+                                       int64_t h);
+static SA_UNUSED int32_t sa_cx_tk_detach(int64_t h);
+static SA_UNUSED int32_t sa_cx_tk_monitor(int64_t h, void *out);
+static SA_UNUSED int32_t sa_cx_tk_chan_make(int64_t cap,
+                                            void *out);
+static SA_UNUSED int32_t sa_cx_tk_chan_send(int64_t h,
+                                            const void *value);
+static SA_UNUSED int32_t sa_cx_tk_chan_recv(int64_t h,
+                                            void *out_value,
+                                            void *out_closed);
+static SA_UNUSED int32_t sa_cx_tk_chan_len(int64_t h, void *out);
+static SA_UNUSED int32_t sa_cx_tk_chan_cap(int64_t h, void *out);
+static SA_UNUSED int32_t sa_cx_tk_chan_destroy(int64_t h);
+static SA_UNUSED int32_t sa_cx_tk_chan_close(int64_t h);
+static SA_UNUSED int64_t sa_cx_tk_chan_select(
+    const void *cases, const void *ops, void *slots,
+    int64_t count, int64_t has_default, void *out_index,
+    void *out_closed);
+static SA_UNUSED int32_t sa_cx_tk_sync_new(sa_cx_tk_sync **tab,
+                                           void *out);
+static SA_UNUSED int32_t sa_cx_tk_mutex_lock(int64_t h,
+                                             int locked);
+static SA_UNUSED int32_t sa_cx_tk_mutex_try_lock(int64_t h,
+                                                 void *out);
+static SA_UNUSED int32_t sa_cx_tk_wg_add(int64_t h,
+                                         int64_t delta);
+static SA_UNUSED int32_t sa_cx_tk_wg_done(int64_t h);
+static SA_UNUSED int32_t sa_cx_tk_rwlock(int64_t h, int op);
+static SA_UNUSED int32_t sa_cx_tk_sync_destroy(int64_t h);
+static SA_UNUSED void *sa_cx_tk_local_slot(int64_t key);
 static SA_UNUSED int32_t sa_cx_tk_spawn(uint64_t entry, uint64_t arg,
                                         void *out) {
   uint64_t h;
@@ -27985,10 +28144,10 @@ static SA_UNUSED int32_t sa_cx_tk_spawn(uint64_t entry, uint64_t arg,
   sa_cx_tk_done_add((int64_t)h);
   return 0;
 }
-static SA_UNUSED int32_t sa_cx_tk_detach(int64_t h) {
+static SA_UNUSED int32_t sa_cx_tk_detach_impl(int64_t h) {
   return sa_cx_tk_done_del(sa_cx_tk_i63(h)) ? 0 : 2;
 }
-static SA_UNUSED int32_t sa_cx_tk_monitor(int64_t h, void *out) {
+static SA_UNUSED int32_t sa_cx_tk_monitor_impl(int64_t h, void *out) {
   int64_t hh = sa_cx_tk_i63(h);
   uint64_t ch;
   sa_cx_tk_chan *c;
@@ -28017,7 +28176,7 @@ static SA_UNUSED int32_t sa_cx_tk_sleep_ms(uint64_t ms) {
   sa_cx_tk_sleep_ns(ms * 1000000ULL);
   return 0;
 }
-static SA_UNUSED int32_t sa_cx_tk_chan_make(int64_t cap, void *out) {
+static SA_UNUSED int32_t sa_cx_tk_chan_make_impl(int64_t cap, void *out) {
   uint64_t h = sa_nh_alloc();
   sa_cx_tk_chan *c = sa_cx_tk_chan_find((int64_t)h, 1);
   if (c) {
@@ -28027,7 +28186,7 @@ static SA_UNUSED int32_t sa_cx_tk_chan_make(int64_t cap, void *out) {
   if (out) sa_cx_slot64(out, h);
   return 0;
 }
-static SA_UNUSED int32_t sa_cx_tk_chan_send(int64_t h, const void *value) {
+static SA_UNUSED int32_t sa_cx_tk_chan_send_impl(int64_t h, const void *value) {
   int64_t hh = sa_cx_tk_i63(h);
   sa_cx_tk_chan *c = sa_cx_tk_chan_find(hh, 0);
   uint64_t v = 0, second = 0;
@@ -28040,7 +28199,7 @@ static SA_UNUSED int32_t sa_cx_tk_chan_send(int64_t h, const void *value) {
   if (c) sa_cx_tk_chan_push(c, v, second);
   return 0;
 }
-static SA_UNUSED int32_t sa_cx_tk_chan_recv(int64_t h, void *out_value,
+static SA_UNUSED int32_t sa_cx_tk_chan_recv_impl(int64_t h, void *out_value,
                                             void *out_closed) {
   sa_cx_tk_chan *c = sa_cx_tk_chan_find(sa_cx_tk_i63(h), 1);
   if (!c || !c->head) {
@@ -28065,19 +28224,19 @@ static SA_UNUSED int32_t sa_cx_tk_chan_recv(int64_t h, void *out_value,
   }
   return 0;
 }
-static SA_UNUSED int32_t sa_cx_tk_chan_len(int64_t h, void *out) {
+static SA_UNUSED int32_t sa_cx_tk_chan_len_impl(int64_t h, void *out) {
   sa_cx_tk_chan *c = sa_cx_tk_chan_find(sa_cx_tk_i63(h), 0);
   if (!c) return 3;
   if (out) sa_cx_slot64(out, (uint64_t)c->len);
   return 0;
 }
-static SA_UNUSED int32_t sa_cx_tk_chan_cap(int64_t h, void *out) {
+static SA_UNUSED int32_t sa_cx_tk_chan_cap_impl(int64_t h, void *out) {
   sa_cx_tk_chan *c = sa_cx_tk_chan_find(sa_cx_tk_i63(h), 0);
   if (!c || !c->has_cap) return 3;
   if (out) sa_cx_slot64(out, (uint64_t)c->cap);
   return 0;
 }
-static SA_UNUSED int32_t sa_cx_tk_chan_destroy(int64_t h) {
+static SA_UNUSED int32_t sa_cx_tk_chan_destroy_impl(int64_t h) {
   int64_t hh = sa_cx_tk_i63(h);
   sa_cx_tk_chan **pp;
   if (hh == 0) return 1;
@@ -28099,7 +28258,7 @@ static SA_UNUSED int32_t sa_cx_tk_chan_destroy(int64_t h) {
   }
   return 3;
 }
-static SA_UNUSED int32_t sa_cx_tk_chan_close(int64_t h) {
+static SA_UNUSED int32_t sa_cx_tk_chan_close_impl(int64_t h) {
   int64_t hh = sa_cx_tk_i63(h);
   sa_cx_tk_chan *c;
   if (hh == 0) return 1;
@@ -28160,20 +28319,20 @@ static SA_UNUSED int64_t sa_cx_tk_chan_select(const void *cases,
   }
   return 1073741824LL;
 }
-static SA_UNUSED int32_t sa_cx_tk_sync_new(sa_cx_tk_sync **tab,
+static SA_UNUSED int32_t sa_cx_tk_sync_new_impl(sa_cx_tk_sync **tab,
                                            void *out) {
   uint64_t h = sa_nh_alloc();
   sa_cx_tk_sync_find(tab, (int64_t)h, 1);
   if (out) sa_cx_slot64(out, h);
   return 0;
 }
-static SA_UNUSED int32_t sa_cx_tk_mutex_lock(int64_t h, int locked) {
+static SA_UNUSED int32_t sa_cx_tk_mutex_lock_impl(int64_t h, int locked) {
   sa_cx_tk_sync *s =
       sa_cx_tk_sync_find(&sa_cx_tk_mutexes, sa_cx_tk_i63(h), 1);
   if (s) s->state = locked;
   return 0;
 }
-static SA_UNUSED int32_t sa_cx_tk_mutex_try_lock(int64_t h, void *out) {
+static SA_UNUSED int32_t sa_cx_tk_mutex_try_lock_impl(int64_t h, void *out) {
   sa_cx_tk_sync *s =
       sa_cx_tk_sync_find(&sa_cx_tk_mutexes, sa_cx_tk_i63(h), 0);
   if (s && s->state) {
@@ -28185,7 +28344,7 @@ static SA_UNUSED int32_t sa_cx_tk_mutex_try_lock(int64_t h, void *out) {
   if (out) sa_cx_slot32(out, 1);
   return 0;
 }
-static SA_UNUSED int32_t sa_cx_tk_wg_add(int64_t h, int64_t delta) {
+static SA_UNUSED int32_t sa_cx_tk_wg_add_impl(int64_t h, int64_t delta) {
   int64_t d = sa_cx_tk_i63(delta);
   sa_cx_tk_sync *s =
       sa_cx_tk_sync_find(&sa_cx_tk_waitgroups, sa_cx_tk_i63(h), 0);
@@ -28198,13 +28357,13 @@ static SA_UNUSED int32_t sa_cx_tk_wg_add(int64_t h, int64_t delta) {
   }
   return 0;
 }
-static SA_UNUSED int32_t sa_cx_tk_wg_done(int64_t h) {
+static SA_UNUSED int32_t sa_cx_tk_wg_done_impl(int64_t h) {
   sa_cx_tk_sync *s =
       sa_cx_tk_sync_find(&sa_cx_tk_waitgroups, sa_cx_tk_i63(h), 0);
   if (s && s->state > 0) s->state--;
   return 0;
 }
-static SA_UNUSED int32_t sa_cx_tk_rwlock(int64_t h, int op) {
+static SA_UNUSED int32_t sa_cx_tk_rwlock_impl(int64_t h, int op) {
   sa_cx_tk_sync *s =
       sa_cx_tk_sync_find(&sa_cx_tk_rwlocks, sa_cx_tk_i63(h), 0);
   if (!s) return 3;
@@ -28216,16 +28375,22 @@ static SA_UNUSED int32_t sa_cx_tk_rwlock(int64_t h, int op) {
 }
 static SA_UNUSED int32_t sa_cx_tk_once_do(int64_t h, uint64_t entry,
                                          uint64_t arg) {
-  sa_cx_tk_sync *s =
-      sa_cx_tk_sync_find(&sa_cx_tk_onces, sa_cx_tk_i63(h), 0);
-  if (!s) return 3;
-  if (s->state) return 0;
+  sa_cx_tk_sync *s;
+  /* residual17: state is claimed under the lock, entry runs
+     outside it; a concurrent once_do on another thread may
+     return 0 before the entry finishes (registered, the
+     synchronous model had no such shape). */
+  sa_cx_glock();
+  s = sa_cx_tk_sync_find(&sa_cx_tk_onces, sa_cx_tk_i63(h), 0);
+  if (!s) { sa_cx_gunlock(); return 3; }
+  if (s->state) { sa_cx_gunlock(); return 0; }
   s->state = 1;
+  sa_cx_gunlock();
   if (!entry) return 2;
   ((sa_cx_tk_entry)(uintptr_t)entry)(arg);
   return 0;
 }
-static SA_UNUSED int32_t sa_cx_tk_sync_destroy(int64_t h) {
+static SA_UNUSED int32_t sa_cx_tk_sync_destroy_impl(int64_t h) {
   int64_t hh = sa_cx_tk_i63(h);
   int found;
   if (hh == 0) return 1;
@@ -28253,7 +28418,7 @@ static SA_UNUSED int32_t sa_cx_tk_local_supported(void *out) {
   sa_cx_slot32(out, 1);
   return 0;
 }
-static SA_UNUSED void *sa_cx_tk_local_slot(int64_t key) {
+static SA_UNUSED void *sa_cx_tk_local_slot_impl(int64_t key) {
   sa_cx_tk_tl *t;
   for (t = sa_cx_tk_tls; t; t = t->next)
     if (t->key == key) return t->cell;
@@ -28269,40 +28434,295 @@ static SA_UNUSED int32_t sa_cx_tk_pthread_t(uint64_t h, void *out) {
   if (out) sa_cx_slot64(out, h);
   return h == 0 ? 2 : 0;
 }
+#if !defined(_WIN32)
+static SA_UNUSED void *sa_cx_tk_trampoline(void *p) {
+  sa_cx_tk_thread *t = (sa_cx_tk_thread *)p;
+  int64_t result =
+      (int64_t)((sa_cx_tk_entry)(uintptr_t)t->entry)(t->arg);
+  sa_cx_glock();
+  t->result = result;
+  if ((t->detached && t->created) || t->state == 3) {
+    t->state = 1;
+    sa_cx_tk_thread_unlink(t);
+    sa_cx_gunlock();
+    free(t);
+    return 0;
+  }
+  sa_cx_gunlock();
+  return 0;
+}
+#endif
 static SA_UNUSED int64_t sa_cx_tk_pthread_spawn(uint64_t entry,
                                                 uint64_t arg) {
-  int64_t result = 0;
-  uint64_t h;
-  sa_cx_tk_result *r;
-  if (entry) result = (int64_t)((sa_cx_tk_entry)(uintptr_t)entry)(arg);
-  h = sa_nh_alloc();
-  r = calloc(1, sizeof *r);
-  if (r) {
-    r->h = (int64_t)h;
-    r->result = result;
-    r->next = sa_cx_tk_results;
-    sa_cx_tk_results = r;
+  uint64_t h = sa_nh_alloc();
+  sa_cx_tk_thread *t = calloc(1, sizeof *t);
+  if (!t) return 0;
+  t->h = (int64_t)h;
+  t->entry = entry;
+  t->arg = arg;
+  if (!entry) {
+    t->state = 1;
+    t->created = 1;
+    sa_cx_glock();
+    t->next = sa_cx_tk_threads;
+    sa_cx_tk_threads = t;
+    sa_cx_gunlock();
+    return (int64_t)h;
   }
+#if defined(_WIN32)
+  /* Q6 registered fork: Windows keeps synchronous spawn. */
+  t->result = (int64_t)((sa_cx_tk_entry)(uintptr_t)entry)(arg);
+  t->state = 1;
+  t->created = 1;
+  sa_cx_glock();
+  t->next = sa_cx_tk_threads;
+  sa_cx_tk_threads = t;
+  sa_cx_gunlock();
   return (int64_t)h;
+#else
+  sa_cx_glock();
+  t->next = sa_cx_tk_threads;
+  sa_cx_tk_threads = t;
+  sa_cx_gunlock();
+  if (pthread_create(&t->tid, 0, sa_cx_tk_trampoline, t) != 0) {
+    sa_cx_glock();
+    sa_cx_tk_thread_unlink(t);
+    sa_cx_gunlock();
+    free(t);
+    return 0;
+  }
+  sa_cx_glock();
+  t->created = 1;
+  sa_cx_gunlock();
+  return (int64_t)h;
+#endif
 }
-static SA_UNUSED int32_t sa_cx_tk_raw_join(int64_t raw, void *out) {
-  int64_t hh = sa_cx_tk_i63(raw);
-  sa_cx_tk_result **pp;
-  if (out) sa_cx_slot32(out, 0);
-  if (raw == 0) return 2;
-  pp = &sa_cx_tk_results;
-  while (*pp) {
-    if ((*pp)->h == hh) {
-      sa_cx_tk_result *dead = *pp;
-      if (out) sa_cx_slot32(out, (uint32_t)dead->result);
-      *pp = dead->next;
-      free(dead);
+static SA_UNUSED int32_t sa_cx_tk_pthread_detached(uint64_t entry,
+                                                   uint64_t arg) {
+  if (!entry) return 0;
+#if defined(_WIN32)
+  ((sa_cx_tk_entry)(uintptr_t)entry)(arg);
+  return 0;
+#else
+  {
+    sa_cx_tk_thread *t = calloc(1, sizeof *t);
+    int rc;
+    if (!t) return 12;
+    t->entry = entry;
+    t->arg = arg;
+    t->detached = 1;
+    sa_cx_glock();
+    t->next = sa_cx_tk_threads;
+    sa_cx_tk_threads = t;
+    sa_cx_gunlock();
+    rc = pthread_create(&t->tid, 0, sa_cx_tk_trampoline, t);
+    if (rc != 0) {
+      sa_cx_glock();
+      sa_cx_tk_thread_unlink(t);
+      sa_cx_gunlock();
+      free(t);
+      return rc;
+    }
+    pthread_detach(t->tid);
+    sa_cx_glock();
+    t->created = 1;
+    if (t->state == 1) {
+      sa_cx_tk_thread_unlink(t);
+      sa_cx_gunlock();
+      free(t);
       return 0;
     }
-    pp = &(*pp)->next;
+    sa_cx_gunlock();
+    return 0;
   }
-  return 2;
+#endif
 }
+/* Claim the pthread_join for h.  Returns 1 with *tid_out set
+   (caller joins outside the lock, then calls
+   sa_cx_tk_join_finish), 0 when already done/joined
+   (entry left in table, state joined), or -2 unknown /
+   dropped / consumed.  Concurrent claimants poll. */
+static SA_UNUSED int sa_cx_tk_join_claim(int64_t h,
+                                        unsigned long *tid_out) {
+  for (;;) {
+    sa_cx_tk_thread *t;
+    sa_cx_glock();
+    t = sa_cx_tk_thread_find(sa_cx_tk_i63(h));
+    if (!t || t->state == 3) {
+      sa_cx_gunlock();
+      return -2;
+    }
+    if (t->state == 1 || t->state == 2) {
+      t->state = 2;
+      sa_cx_gunlock();
+      return 0;
+    }
+    if (!t->joining && t->created) {
+      t->joining = 1;
+      *tid_out = t->tid;
+      sa_cx_gunlock();
+      return 1;
+    }
+    sa_cx_gunlock();
+    sa_cx_tk_sleep_ns(10000);
+  }
+}
+static SA_UNUSED void sa_cx_tk_join_finish(int64_t h, int joined) {
+  sa_cx_tk_thread *t;
+  sa_cx_glock();
+  t = sa_cx_tk_thread_find(sa_cx_tk_i63(h));
+  if (t) {
+    t->joining = 0;
+    if (joined && t->state == 0) t->state = 2;
+    else if (joined) t->state = 2;
+  }
+  sa_cx_gunlock();
+}
+static SA_UNUSED int32_t sa_cx_tk_pthread_join(int64_t h) {
+  unsigned long tid = 0;
+  int claim, rc;
+  if (h == 0) return 2;
+  claim = sa_cx_tk_join_claim(h, &tid);
+  if (claim == -2) return 2;
+  if (claim == 0) return 0;
+#if defined(_WIN32)
+  rc = 0;
+#else
+  rc = pthread_join(tid, 0);
+#endif
+  sa_cx_tk_join_finish(h, rc == 0);
+  return rc;
+}
+static SA_UNUSED int32_t sa_cx_tk_raw_join(int64_t raw, void *out) {
+  unsigned long tid = 0;
+  int claim, rc;
+  sa_cx_tk_thread *t;
+  int64_t result;
+  if (out) sa_cx_slot32(out, 0);
+  if (raw == 0) return 2;
+  claim = sa_cx_tk_join_claim(raw, &tid);
+  if (claim == -2) return 2;
+  if (claim == 1) {
+#if defined(_WIN32)
+    rc = 0;
+#else
+    rc = pthread_join(tid, 0);
+#endif
+    sa_cx_tk_join_finish(raw, rc == 0);
+    if (rc != 0) return rc;
+  }
+  sa_cx_glock();
+  t = sa_cx_tk_thread_find(sa_cx_tk_i63(raw));
+  if (!t || t->state == 3) {
+    sa_cx_gunlock();
+    return 2;
+  }
+  result = t->result;
+  sa_cx_tk_thread_unlink(t);
+  sa_cx_gunlock();
+  free(t);
+  if (out) sa_cx_slot32(out, (uint32_t)result);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_tk_pthread_drop(int64_t h) {
+  sa_cx_tk_thread *t;
+  unsigned long tid = 0;
+  int detach = 0;
+  if (h == 0) return 0;
+  for (;;) {
+    sa_cx_glock();
+    t = sa_cx_tk_thread_find(sa_cx_tk_i63(h));
+    if (!t || t->state == 3) {
+      sa_cx_gunlock();
+      return 0;
+    }
+    if (t->state == 1 || t->state == 2) {
+      sa_cx_tk_thread_unlink(t);
+      sa_cx_gunlock();
+      free(t);
+      return 0;
+    }
+    if (t->joining) {
+      /* a joiner owns the thread; drop is a no-op */
+      sa_cx_gunlock();
+      return 0;
+    }
+    if (t->created) {
+      t->state = 3;
+      tid = t->tid;
+      detach = 1;
+      sa_cx_gunlock();
+      break;
+    }
+    sa_cx_gunlock();
+    sa_cx_tk_sleep_ns(10000);
+  }
+#if !defined(_WIN32)
+  if (detach) pthread_detach(tid);
+#else
+  (void)tid; (void)detach;
+#endif
+  return 0;
+}
+/* residual17 glock wrappers for the tk table helpers */
+#define SA_CX_TK_WRAP1(ret, name, t1, a1)                              \
+  static SA_UNUSED ret sa_cx_tk_##name(t1 a1) {                        \
+    ret r; sa_cx_glock(); r = sa_cx_tk_##name##_impl(a1);              \
+    sa_cx_gunlock(); return r; }
+#define SA_CX_TK_WRAP2(ret, name, t1, a1, t2, a2)                      \
+  static SA_UNUSED ret sa_cx_tk_##name(t1 a1, t2 a2) {                 \
+    ret r; sa_cx_glock(); r = sa_cx_tk_##name##_impl(a1, a2);          \
+    sa_cx_gunlock(); return r; }
+#define SA_CX_TK_WRAP3(ret, name, t1, a1, t2, a2, t3, a3)              \
+  static SA_UNUSED ret sa_cx_tk_##name(t1 a1, t2 a2, t3 a3) {          \
+    ret r; sa_cx_glock(); r = sa_cx_tk_##name##_impl(a1, a2, a3);       \
+    sa_cx_gunlock(); return r; }
+SA_CX_TK_WRAP1(int, done_has, int64_t, h)
+static SA_UNUSED void sa_cx_tk_done_add(int64_t h) {
+  sa_cx_glock(); sa_cx_tk_done_add_impl(h); sa_cx_gunlock();
+}
+SA_CX_TK_WRAP1(int, done_del, int64_t, h)
+SA_CX_TK_WRAP2(sa_cx_tk_chan *, chan_find, int64_t, h, int, create)
+static SA_UNUSED void sa_cx_tk_chan_push(sa_cx_tk_chan *c,
+                                         uint64_t v,
+                                         uint64_t second) {
+  sa_cx_glock(); sa_cx_tk_chan_push_impl(c, v, second);
+  sa_cx_gunlock();
+}
+SA_CX_TK_WRAP3(sa_cx_tk_sync *, sync_find, sa_cx_tk_sync **, tab,
+               int64_t, h, int, create)
+SA_CX_TK_WRAP2(int, sync_del, sa_cx_tk_sync **, tab, int64_t, h)
+SA_CX_TK_WRAP1(int32_t, detach, int64_t, h)
+SA_CX_TK_WRAP2(int32_t, monitor, int64_t, h, void *, out)
+SA_CX_TK_WRAP2(int32_t, chan_make, int64_t, cap, void *, out)
+SA_CX_TK_WRAP2(int32_t, chan_send, int64_t, h, const void *, value)
+SA_CX_TK_WRAP3(int32_t, chan_recv, int64_t, h, void *, out_value,
+               void *, out_closed)
+SA_CX_TK_WRAP2(int32_t, chan_len, int64_t, h, void *, out)
+SA_CX_TK_WRAP2(int32_t, chan_cap, int64_t, h, void *, out)
+SA_CX_TK_WRAP1(int32_t, chan_destroy, int64_t, h)
+SA_CX_TK_WRAP1(int32_t, chan_close, int64_t, h)
+static SA_UNUSED int64_t sa_cx_tk_chan_select_impl(
+    const void *cases, const void *ops, void *slots,
+    int64_t count, int64_t has_default, void *out_index,
+    void *out_closed) {
+  int64_t r;
+  sa_cx_glock();
+  r = sa_cx_tk_chan_select_impl(cases, ops, slots, count,
+                                has_default, out_index,
+                                out_closed);
+  sa_cx_gunlock();
+  return r;
+}
+SA_CX_TK_WRAP2(int32_t, sync_new, sa_cx_tk_sync **, tab,
+               void *, out)
+SA_CX_TK_WRAP2(int32_t, mutex_lock, int64_t, h, int, locked)
+SA_CX_TK_WRAP2(int32_t, mutex_try_lock, int64_t, h, void *, out)
+SA_CX_TK_WRAP2(int32_t, wg_add, int64_t, h, int64_t, delta)
+SA_CX_TK_WRAP1(int32_t, wg_done, int64_t, h)
+SA_CX_TK_WRAP2(int32_t, rwlock, int64_t, h, int, op)
+SA_CX_TK_WRAP1(int32_t, sync_destroy, int64_t, h)
+SA_CX_TK_WRAP1(void *, local_slot, int64_t, key)
 |};
   if mem_present then emit {|/* F-class mem/dl/signal whole-family core
    helpers (muse 61117 order 9, last of the pure order):
@@ -43006,11 +43426,16 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
             ( [],
               Printf.sprintf "sa_cx_tk_coop_take_result(%s)"
                 (ptr_p 0) )
-      | "sa_coop_run_main" | "pthread_spawn_detached" when n >= 2 ->
+      | "sa_coop_run_main" when n >= 2 ->
           Some
             ( [],
               Printf.sprintf "sa_cx_tk_run_entry(%s, %s)" (u64_p 0)
                 (u64_p 1) )
+      | "pthread_spawn_detached" when n >= 2 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_pthread_detached(%s, %s)"
+                (u64_p 0) (u64_p 1) )
       | "sa_thread_local_supported" when n >= 1 ->
           Some
             ( [],
@@ -43037,8 +43462,16 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
             ( [],
               Printf.sprintf "sa_cx_tk_pthread_spawn(%s, %s)"
                 (u64_p 0) (u64_p 1) )
-      | "pthread_drop" when n >= 1 -> Some ([], "0")
-      | "sa_pthread_join" when n >= 1 -> Some ([], "0")
+      | "pthread_drop" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_pthread_drop(%s)"
+                (int_p 0) )
+      | "sa_pthread_join" when n >= 1 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_tk_pthread_join(%s)"
+                (int_p 0) )
       (* F-class mem/dl/signal expansion (muse 61117 order
          9): only the sa_mem_* four are core; mmap/munmap/
          mprotect/signal/dlopen/dlsym/dlclose are libc
@@ -45510,7 +45943,12 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_cx_tk_i63"; "sa_cx_tk_sleep_ns"; "sa_cx_tk_done";
            "sa_cx_tk_dones"; "sa_cx_tk_done_has";
            "sa_cx_tk_done_add"; "sa_cx_tk_done_del";
-           "sa_cx_tk_result"; "sa_cx_tk_results"; "sa_cx_tk_msg";
+           "sa_cx_tk_thread"; "sa_cx_tk_threads";
+           "sa_cx_tk_thread_find"; "sa_cx_tk_thread_unlink";
+           "sa_cx_tk_trampoline"; "sa_cx_tk_pthread_detached";
+           "sa_cx_tk_join_claim"; "sa_cx_tk_join_finish";
+           "sa_cx_tk_pthread_join"; "sa_cx_tk_pthread_drop";
+           "sa_cx_tk_msg";
            "sa_cx_tk_chan"; "sa_cx_tk_chans"; "sa_cx_tk_chan_find";
            "sa_cx_tk_chan_push"; "sa_cx_tk_sync";
            "sa_cx_tk_mutexes"; "sa_cx_tk_waitgroups";
