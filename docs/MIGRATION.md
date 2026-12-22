@@ -8927,6 +8927,178 @@ table_list）仍回 1；pg/mysql 真服务器
 下一步：pg/mysql 真服务器差分，或其余
 未知 pragma 名收口。
 
+## db 单元 180：analysis_limit /
+cache_spill / journal_size_limit /
+soft_heap_limit / default_cache_size
+数值调优族收口
+
+盘点：SQLite 3.45.1 pragma_list 共 66 名，
+单元 179 后本引擎识 43 名（kind 0–42），
+未识 23 名：analysis_limit、cache_spill、
+cell_size_check、checkpoint_fullfsync、
+count_changes、default_cache_size、
+defer_foreign_keys、empty_result_callbacks、
+full_column_names、fullfsync、hard_heap_limit、
+ignore_check_constraints、journal_size_limit、
+legacy_alter_table、locking_mode、
+read_uncommitted、reverse_unordered_selects、
+short_column_names、soft_heap_limit、table_list、
+temp_store_directory、trusted_schema、
+writable_schema。本单元收数值调优五名
+（kind 43–47），interp+ASM 同语义，口径先
+经 python3 sqlite3 3.45.1 实测（默认值、
+写形/查形回行、作用域、rollback、事务/
+query_only/只读、prepare/step/EXPLAIN
+时机、? 与触发器体、temp./未知 schema
+前缀、值解析形、是否触发 save）；
+table_list 跨全部 schema 动态行、留下一
+单元；hard_heap_limit 实测设小值真强制
+（进程 MemoryError）、状态-only 偏离过大
+不收。pragma_list 扩为 48 行（kind 0–47
+字母序），list179 语料 pragma_list 期望
+随之翻转（43 名 1052 字节改 48 名 1188
+字节，双侧 17 处与跨后端 write/read/read2
+各 2 处长度与内容同改；step 逐行
+43 行改 48 行、总计数 593 改 598、
+facade 首行 application_id 改
+analysis_limit），
+原因即新识五名入列。
+
+(1) analysis_limit（kind 43）默认 0，
+连接级（main./aux./无限定同值，attach
+继承），写形与查形均回一行，不落盘、
+rollback 不撤销、事务/query_only/只读
+可改。数值 token 小数形/负数/超 int64
+静默忽略回当前值，其余 modulo 2^31
+（2147483648→0、3000000000→852516352、
+int64max→2147483647）；词忽略；串须纯
+整数形（串首 0x 十六进制全串、或带首尾
+空白的带符号十进制全串，负数/超 int64/
+尾随垃圾忽略），引号标识符同串形。
+无真实 ANALYZE 分析限额效果（本引擎
+optimize 为无操作，单元 179），只记
+状态，偏离明记。
+
+(2) cache_spill（kind 44）每 schema
+独立（无限定只改 main、不广播、attach
+不继承、detach 重开归默认），写形无
+回行、查形回一行，不落盘、rollback
+不撤销、事务/query_only/只读可改。
+查询值 off 时 0，否则 max(设值, 派生
+默认)；派生默认由 cache_size/page_size
+决定：cache_size≥0 时 max(1,cache_size)，
+cache_size<0 时
+max(1,(-cache_size*1024)/(page_size+136))
+（默认 -2000/4096→483，page 512→3160，
+cache 100→100、0→1、-100→24，实测
+逐点核对），改 cache_size/page_size 后
+派生默认随之变、设值保留。数值 token
+截断：0→off（阈值保留，ON/杂词/杂串
+再启用恢复），负数→重置派生默认，
+>2147483647→off；词/全串 OFF/FALSE/NO
+（大小写不敏感）→off，其余词与不以
+数字/符号开头的串保持并再启用；数字串
+取串首 0x 十六进制或带符号十进制前缀
+（'1000x'→1000、'-0x10'→0 off），引号
+值同串形。只记阈值状态、无真实页缓存
+溢出效果，偏离明记；cache_spill=
+-2147483648 实测查询 519617971（疑
+cast 怪象）本引擎按负数重置默认，
+属未验证边角、语料不钉该值。
+
+(3) journal_size_limit（kind 45）默认
+-1，每 schema 独立，写形与查形均回
+一行，不落盘、rollback 不撤销、事务/
+query_only/只读可改。数值 token 截断
+（1.9→1、-0.5→0），负数→-1；词→0；
+串取串首 0x 十六进制前缀或首部空白后
+带符号十进制前缀（'123x'→123、
+'-0x7b'→0、杂串/空→0），负数→-1，
+引号同串形。值封顶 4611686018427387903
+（2^62-1，OCaml int 界），SQLite int64
+全程（超 int64 饱和 int64max）处为
+偏离明记。无真实 journal 文件截断效果。
+
+(4) soft_heap_limit（kind 46）默认 0，
+连接级，写形与查形均回一行。归一同
+analysis_limit 的忽略形（小数/负数/
+超 int64/词/非纯串忽略）但不取模、
+封顶同 (3) 的 2^62-1。SQLite 中为
+进程级全局（同进程重开仍保留，实测），
+本引擎按连接状态、重开归 0；且不真
+强制堆上限，两处偏离明记。
+
+(5) default_cache_size（kind 47）默认
+-2000，每 schema 独立，写形无回行、
+查形回一行且列名 cache_size。归一同
+cache_size（单元 175：超 signed 32-bit/
+词→0，串取串首 0x 十六进制或带符号
+十进制前缀）；写形同时改 cache_size，
+存储的 default 为绝对值（设 -5→default
+5 且 cache_size -5；设 0/词/超界→
+cache_size 0、default 回 -2000；设
+-2147483648→2147483647），单独改
+cache_size 不改 default。query_only/
+只读下写形 cache_size 仍在内存生效、
+default 不变并报错 8（SQLITE_READONLY），
+同实测（内存库亦然）。SQLite 中 default
+落盘于文件头（重开 cache_size=default）、
+rollback 撤销 default，本引擎不落盘、
+rollback 不撤销、重开归 -2000，偏离
+明记（仿 cache_size 不落盘口径，不改
+文件格式/载荷）。
+
+到达面：prepare 只解析不生效、step
+生效（43/45/46 与查形回 ROW、44/47
+写形直接 DONE）、facade step_json 同、
+EXPLAIN 不生效、触发器体 pragma 回 1、
+? 值/空括号/尾随垃圾/引号 pragma 名
+回 1、temp./未知 schema 前缀回 1
+（SQLite temp. 五名同答，偏离沿单元
+174 明记）、main./aux. 限定按作用域、
+五名不触发 save（跨后端 magics/载荷
+不变）；数值字面量十六进制/指数形
+（0x10、1e3）回 1，沿既有 pragma 值
+文法（串形 0x 已支持），偏离明记。
+
+新增 tune180 双侧同语料 1061 项检查
+（五名默认值、逐名值矩阵含边界/封顶/
+取模、cache_spill 派生默认随 cache_size/
+page_size 变化与 off/keep/reset、
+default_cache_size 与 cache_size 联动及
+query_only/只读 err8、attach 作用域与
+detach 重开、事务/savepoint/rollback、
+prepare/step/facade 时机、EXPLAIN、
+触发器体、坏形、重开归默认、只读重开、
+内存库、pragma_list 48 行）与跨后端
+相位 write/read/read2 分别 20/28/28 项
+（interp↔ASM 双向写读、main+aux、
+magics SCDB110U、载荷 94256 不变、
+五值不落盘重开归默认双侧一致）。
+
+剩余偏离/未验证：其余 18 名仍回 1
+（table_list、hard_heap_limit、
+cell_size_check、checkpoint_fullfsync、
+count_changes、defer_foreign_keys、
+empty_result_callbacks、full_column_names、
+fullfsync、ignore_check_constraints、
+legacy_alter_table、locking_mode、
+read_uncommitted、reverse_unordered_selects、
+short_column_names、temp_store_directory、
+trusted_schema、writable_schema）；
+analysis_limit/cache_spill/journal_size_limit
+无真实效果、soft_heap_limit 非进程级
+且不强制、journal/soft 封顶 2^62-1、
+default_cache_size 不落盘且 rollback
+不撤销、cache_spill=-2147483648 边角
+未钉；WAL/UTF-16/清单子集等沿旧
+（单元 174/176/179）；pg/mysql 真
+服务器差分未做。全量 test_sci 读数
+见提交说明。下一步：table_list 清单族
+（跨 schema 动态行），或布尔行为族
+剩余名（defer_foreign_keys 等），或
+pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

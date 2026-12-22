@@ -2095,7 +2095,16 @@ type sqlite_parsed =
      SQLite measured; the lists answer this
      engine's honest subset, wal_checkpoint
      the non-WAL row, shrink_memory and
-     optimize no rows),
+     optimize no rows); unit 180 numeric
+     tuning: 43 analysis_limit /
+     44 cache_spill / 45 journal_size_limit /
+     46 soft_heap_limit / 47 default_cache_size
+     (value normalized at parse as SQLite
+     measured; 43/46 -1 is an ignored form,
+     44 -2 keep / -1 reset to the derived
+     default / 0 off / positive the spill
+     threshold, 45 negative already -1,
+     47 the cache_size normalization),
      with the object name in
      the third field (None = no argument, Some ""
      = a numeric argument, which matches nothing,
@@ -2367,6 +2376,24 @@ type sqlite_db = {
   mutable sq_secure : int;
   mutable sq_cslike : int;
   mutable sq_autoindex : int;
+  (* unit 180: PRAGMA analysis_limit (default
+     0) / soft_heap_limit (default 0),
+     connection-level (an aux./main. qualifier
+     routes to main, see conn_pragma in
+     sq_route), and cache_spill (per schema;
+     -1 off, else the set threshold with 0 =
+     the derived default), journal_size_limit
+     (default -1, per schema) and
+     default_cache_size (default -2000, per
+     schema; a set also sets cache_size);
+     none persisted, rollback does not undo
+     them, as SQLite measured except
+     default_cache_size (see MIGRATION) *)
+  mutable sq_analysis : int;
+  mutable sq_spill : int;
+  mutable sq_jsize : int;
+  mutable sq_soft : int;
+  mutable sq_defcache : int;
   mutable sq_dv : int;
   mutable sq_dv_token : int64 option;
 }
@@ -8318,6 +8345,11 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         | "WAL_CHECKPOINT" -> 40
         | "SHRINK_MEMORY" -> 41
         | "OPTIMIZE" -> 42
+        | "ANALYSIS_LIMIT" -> 43
+        | "CACHE_SPILL" -> 44
+        | "JOURNAL_SIZE_LIMIT" -> 45
+        | "SOFT_HEAP_LIMIT" -> 46
+        | "DEFAULT_CACHE_SIZE" -> 47
         | _ -> err ()
       in
       let parse_value () =
@@ -8368,6 +8400,16 @@ let rec sq_parse (sql : string) : sqlite_parsed =
              int32 range however the kept prefix
              reads (21474836470 is not 2147483647) *)
           let saturated = ref false in
+          (* unit 180: the token magnitude capped
+             at 2^62-1 (the OCaml int bound the
+             journal_size_limit / soft_heap_limit
+             state keeps) and an int64-overflow
+             flag (a token past int64 is a real
+             in SQLite: analysis_limit /
+             soft_heap_limit ignore it) *)
+          let mag180 = ref 0 in
+          let acc64 = ref 0L in
+          let over64 = ref false in
           while !pos < n && sql.[!pos] >= '0'
                 && sql.[!pos] <= '9' do
             (* unit 109: cap above the int32 range so
@@ -8380,6 +8422,19 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             mod32 :=
               (!mod32 * 10 + (Char.code sql.[!pos] - 48))
               land 0x7fffffff;
+            (let d = Char.code sql.[!pos] - 48 in
+             if !mag180
+                <= (4611686018427387903 - d) / 10
+             then mag180 := !mag180 * 10 + d
+             else mag180 := 4611686018427387903;
+             if !acc64 > 922337203685477580L
+                || (!acc64 = 922337203685477580L
+                    && d > 7)
+             then over64 := true
+             else
+               acc64 :=
+                 Int64.add (Int64.mul !acc64 10L)
+                   (Int64.of_int d));
             incr pos
           done;
           let frac = ref false in
@@ -8389,7 +8444,44 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             while !pos < n && sql.[!pos] >= '0'
                   && sql.[!pos] <= '9' do incr pos done
           end;
-          if kind >= 32 then
+          if kind >= 43 then
+            (* unit 180 numeric tuning number,
+               python3 sqlite3 3.45.1 measured.
+               analysis_limit: a fractional,
+               negative or past-int64 token is
+               ignored (-1), else the value
+               modulo 2^31.  cache_spill: the
+               truncated value -- 0 off, negative
+               reset to the derived default (-1),
+               past signed 32-bit off, else the
+               threshold.  journal_size_limit:
+               truncated, negative is -1, else
+               the value capped at 2^62-1.
+               soft_heap_limit: like
+               analysis_limit's ignored forms,
+               else the value capped at 2^62-1.
+               default_cache_size: the cache_size
+               form (outside signed 32-bit is 0,
+               judged in the match below) *)
+            `Num
+              (match kind with
+               | 43 ->
+                   if !frac || !over64
+                      || (sign < 0 && !mag180 > 0)
+                   then -1 else !mod32
+               | 44 ->
+                   if sign < 0 && !mag180 > 0 then -1
+                   else if !mag180 > 2147483647
+                   then 0 else !mag180
+               | 45 ->
+                   if sign < 0 && !mag180 > 0
+                   then -1 else !mag180
+               | 46 ->
+                   if !frac || !over64
+                      || (sign < 0 && !mag180 > 0)
+                   then -1 else !mag180
+               | _ -> sign * !mag)
+          else if kind >= 32 then
             (* unit 178 boolean number: a positive
                value inside signed 32-bit (fraction
                truncated) is 1, everything else
@@ -8695,7 +8787,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
            | `Num _ -> Sq_pragma (26, None, Some "")
            | `Word w -> Sq_pragma (26, None, Some w)
            | `Str t -> Sq_pragma (26, None, Some t))
-      | (19 | 20 | 22), Some v ->
+      | (19 | 20 | 22 | 47), Some v ->
           (* unit 175 cache_size / temp_store /
              max_page_count, python3 sqlite3 3.45.1
              measured.  cache_size: a number
@@ -8824,11 +8916,11 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           in
           let x =
             match kind, v with
-            | 19, `Num x ->
+            | (19 | 47), `Num x ->
                 if x < -2147483648 || x > 2147483647
                 then 0 else x
-            | 19, `Word _ -> 0
-            | 19, `Str t -> cache_str t
+            | (19 | 47), `Word _ -> 0
+            | (19 | 47), `Str t -> cache_str t
             | 20, `Num x -> x
             | 20, `Word w -> temp_word w
             | 20, `Str t ->
@@ -9152,6 +9244,209 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             | 31, `Word _ -> 0
             | _, `Str t -> wal_str t
             | _ -> 0
+          in
+          Sq_pragma (kind, Some x, None)
+      | (43 | 44 | 45 | 46), Some v ->
+          (* unit 180 analysis_limit / cache_spill /
+             journal_size_limit / soft_heap_limit,
+             python3 sqlite3 3.45.1 measured; a
+             number was normalized in parse_value.
+             analysis_limit / soft_heap_limit: a
+             word is ignored (-1); a string is a
+             pure integer only -- a 0x hex form at
+             the very start (empty after the 0x is
+             0) or a signed decimal with blanks
+             around, whole string, negative or
+             past int64 ignored; analysis_limit
+             then takes the value modulo 2^31,
+             soft_heap_limit caps at 2^62-1.
+             cache_spill: a word / exact string
+             OFF / FALSE / NO is off (0), any
+             other word or string not starting
+             with a digit or sign keeps the
+             current threshold (-2); a numeric
+             string prefix (0x hex at the start,
+             else a signed decimal prefix) is
+             the threshold, 0 off, negative
+             reset to the derived default (-1),
+             past signed 32-bit off.
+             journal_size_limit: a word is 0; a
+             string takes a 0x hex prefix at the
+             very start or a signed decimal
+             prefix after leading blanks (no
+             digits is 0), negative is -1, else
+             capped at 2^62-1.  A quoted
+             identifier reads as its string *)
+          let hex_val c =
+            if c >= '0' && c <= '9' then Char.code c - 48
+            else if c >= 'a' && c <= 'f'
+            then Char.code c - 87
+            else if c >= 'A' && c <= 'F'
+            then Char.code c - 55
+            else -1
+          in
+          let blank c =
+            c = ' ' || (c >= '\t' && c <= '\r')
+          in
+          let cap180 = 4611686018427387903 in
+          (* pure string for 43/46: Some magnitude
+             (capped, with the modulo-2^31 form)
+             or None ignored *)
+          let pure_str t =
+            let m = String.length t in
+            if m >= 2 && t.[0] = '0'
+               && (t.[1] = 'x' || t.[1] = 'X')
+            then begin
+              let acc = ref 0 in
+              let mod31 = ref 0 in
+              let sig_d = ref 0 in
+              let first = ref 0 in
+              let ok = ref true in
+              for i = 2 to m - 1 do
+                let h = hex_val t.[i] in
+                if h < 0 then ok := false
+                else begin
+                  if !sig_d > 0 || h <> 0 then begin
+                    if !sig_d = 0 then first := h;
+                    incr sig_d
+                  end;
+                  if !acc <= (cap180 - h) / 16
+                  then acc := !acc * 16 + h
+                  else acc := cap180;
+                  mod31 :=
+                    ((!mod31 * 16) + h) land 0x7fffffff
+                end
+              done;
+              if not !ok || !sig_d > 16
+                 || (!sig_d = 16 && !first >= 8)
+              then None
+              else Some (!acc, !mod31)
+            end else begin
+              let i = ref 0 in
+              while !i < m && blank t.[!i] do incr i done;
+              let sign = ref 1 in
+              if !i < m
+                 && (t.[!i] = '-' || t.[!i] = '+')
+              then begin
+                if t.[!i] = '-' then sign := -1;
+                incr i
+              end;
+              let acc = ref 0 in
+              let mod31 = ref 0 in
+              let acc64 = ref 0L in
+              let over64 = ref false in
+              let any = ref false in
+              while !i < m && t.[!i] >= '0'
+                    && t.[!i] <= '9' do
+                let d = Char.code t.[!i] - 48 in
+                any := true;
+                if !acc <= (cap180 - d) / 10
+                then acc := !acc * 10 + d
+                else acc := cap180;
+                mod31 :=
+                  (!mod31 * 10 + d) land 0x7fffffff;
+                if !acc64 > 922337203685477580L
+                   || (!acc64 = 922337203685477580L
+                       && d > 7)
+                then over64 := true
+                else
+                  acc64 :=
+                    Int64.add (Int64.mul !acc64 10L)
+                      (Int64.of_int d);
+                incr i
+              done;
+              while !i < m && blank t.[!i] do incr i done;
+              if not !any || !i <> m || !over64
+                 || (!sign < 0 && !acc > 0)
+              then None
+              else Some (!acc, !mod31)
+            end
+          in
+          (* numeric prefix for 44/45: (sign,
+             magnitude capped, any digits);
+             44 requires the digit/sign at the
+             very start, 45 skips leading blanks
+             (but its 0x form is at the very
+             start too, as measured) *)
+          let prefix_str t =
+            let m = String.length t in
+            if m >= 2 && t.[0] = '0'
+               && (t.[1] = 'x' || t.[1] = 'X')
+            then begin
+              let acc = ref 0 in
+              let i = ref 2 in
+              while !i < m && hex_val t.[!i] >= 0 do
+                let h = hex_val t.[!i] in
+                if !acc <= (cap180 - h) / 16
+                then acc := !acc * 16 + h
+                else acc := cap180;
+                incr i
+              done;
+              (1, !acc, true)
+            end else begin
+              let i = ref 0 in
+              if kind = 45 then
+                while !i < m && blank t.[!i]
+                do incr i done;
+              let sign = ref 1 in
+              if !i < m
+                 && (t.[!i] = '-' || t.[!i] = '+')
+              then begin
+                if t.[!i] = '-' then sign := -1;
+                incr i
+              end;
+              let acc = ref 0 in
+              let any = ref false in
+              while !i < m && t.[!i] >= '0'
+                    && t.[!i] <= '9' do
+                let d = Char.code t.[!i] - 48 in
+                any := true;
+                if !acc <= (cap180 - d) / 10
+                then acc := !acc * 10 + d
+                else acc := cap180;
+                incr i
+              done;
+              (!sign, !acc, !any)
+            end
+          in
+          let x =
+            match kind, v with
+            | _, `Num x -> x
+            | (43 | 46), `Word _ -> -1
+            | 45, `Word _ -> 0
+            | 44, `Word w ->
+                (match w with
+                 | "OFF" | "FALSE" | "NO" -> 0
+                 | _ -> -2)
+            | (43 | 46), `Str t ->
+                (match pure_str t with
+                 | None -> -1
+                 | Some (acc, mod31) ->
+                     if kind = 43 then mod31 else acc)
+            | 44, `Str t ->
+                (match sq_upper t with
+                 | "OFF" | "FALSE" | "NO" -> 0
+                 | _ ->
+                     if String.length t = 0
+                        || not
+                             ((t.[0] >= '0'
+                               && t.[0] <= '9')
+                              || t.[0] = '-'
+                              || t.[0] = '+')
+                     then -2
+                     else
+                       let (sign, acc, _) =
+                         prefix_str t
+                       in
+                       if sign < 0 && acc > 0 then -1
+                       else if acc > 2147483647
+                       then 0 else acc)
+            | _, `Str t ->
+                let (sign, acc, any) = prefix_str t in
+                if not any then 0
+                else if sign < 0 && acc > 0 then -1
+                else acc
+            | _ -> -1
           in
           Sq_pragma (kind, Some x, None)
       | (36 | 37 | 38 | 39 | 40 | 41 | 42), Some _ ->
@@ -19521,6 +19816,10 @@ let sq_attach_execute db binds file name =
       sq_secure = db.sq_secure;
       sq_cslike = db.sq_cslike;
       sq_autoindex = db.sq_autoindex;
+      sq_analysis = db.sq_analysis;
+      sq_spill = 0; sq_jsize = -1;
+      sq_soft = db.sq_soft;
+      sq_defcache = -2000;
       sq_dv = 1; sq_dv_token = sq_token }
   in
   attached.sq_state_token <-
@@ -21615,6 +21914,43 @@ let rec sq_execute_raw db binds = function
        | 33, Some x -> db.sq_secure <- x
        | 34, Some x -> db.sq_cslike <- x
        | 35, Some x -> db.sq_autoindex <- x
+       | 43, Some x ->
+           (* unit 180: -1 is the ignored form *)
+           if x >= 0 then db.sq_analysis <- x
+       | 44, Some x ->
+           (* unit 180 cache_spill: -2 keep /
+              re-enable, -1 reset to the derived
+              default, 0 off (the threshold is
+              kept: state -1-n while off, n
+              while on), positive the set
+              threshold *)
+           if x = -2 then begin
+             if db.sq_spill < 0
+             then db.sq_spill <- -db.sq_spill - 1
+           end else if x = -1 then db.sq_spill <- 0
+           else if x = 0 then begin
+             if db.sq_spill >= 0
+             then db.sq_spill <- -1 - db.sq_spill
+           end else if x > 0 then db.sq_spill <- x
+       | 45, Some x -> db.sq_jsize <- x
+       | 46, Some x ->
+           if x >= 0 then db.sq_soft <- x
+       | 47, Some x ->
+           (* unit 180 default_cache_size: a set
+              also sets cache_size; under
+              query_only / a read-only handle the
+              cache_size still applies in memory,
+              the stored default does not change
+              and the set errors 8, as measured.
+              The stored default is the absolute
+              value (0 resets it to -2000) *)
+           db.sq_cache <- x;
+           if db.sq_readonly || db.sq_query_only
+           then raise (Sq_error 8)
+           else
+             db.sq_defcache <-
+               (if x = 0 then -2000
+                else min 2147483647 (abs x))
        | 19, Some x -> db.sq_cache <- x
        | 20, Some x -> db.sq_temp_store <- x
        | 22, Some x ->
@@ -21633,7 +21969,7 @@ let rec sq_execute_raw db binds = function
        | _ -> ());
       (match kind, value with
        | (1 | 10 | 11 | 12 | 13 | 14 | 17 | 18 | 19
-          | 20 | 27 | 28 | 32 | 34 | 35),
+          | 20 | 27 | 28 | 32 | 34 | 35 | 44 | 47),
          Some _ -> None
        | 28, None -> None
        | 34, None -> None
@@ -21801,6 +22137,44 @@ let rec sq_execute_raw db binds = function
                  [ [ Sq_int
                        (Int64.of_int
                           db.sq_autoindex) ] ])
+       | 43, _ ->
+           Some ([ "analysis_limit" ],
+                 [ [ Sq_int
+                       (Int64.of_int db.sq_analysis) ] ])
+       | 44, None ->
+           (* unit 180 cache_spill query: 0 when
+              off, else the set threshold floored
+              at the derived default -- the cache
+              page count (cache_size pages, or
+              KiB / (page_size + 136) for a
+              negative cache_size, at least 1),
+              as SQLite measured *)
+           let derived =
+             if db.sq_cache >= 0
+             then max 1 db.sq_cache
+             else
+               max 1
+                 ((-db.sq_cache * 1024)
+                  / (db.sq_page_size + 136))
+           in
+           Some ([ "cache_spill" ],
+                 [ [ Sq_int
+                       (Int64.of_int
+                          (if db.sq_spill < 0 then 0
+                           else max db.sq_spill
+                                  derived)) ] ])
+       | 45, _ ->
+           Some ([ "journal_size_limit" ],
+                 [ [ Sq_int
+                       (Int64.of_int db.sq_jsize) ] ])
+       | 46, _ ->
+           Some ([ "soft_heap_limit" ],
+                 [ [ Sq_int
+                       (Int64.of_int db.sq_soft) ] ])
+       | 47, None ->
+           Some ([ "cache_size" ],
+                 [ [ Sq_int
+                       (Int64.of_int db.sq_defcache) ] ])
        | 36, None ->
            (* unit 179 compile_options: this
               engine's own options only (the
@@ -21860,20 +22234,25 @@ let rec sq_execute_raw db binds = function
        | 39, None ->
            (* unit 179 pragma_list: the pragma
               names this engine recognizes
-              (kinds 0-42), alphabetical, not
-              SQLite's full 66 *)
+              (kinds 0-47 since unit 180),
+              alphabetical, not SQLite's
+              full 66 *)
            Some ([ "name" ],
                  List.map
                    (fun t -> [ Sq_text t ])
-                   [ "application_id";
+                   [ "analysis_limit";
+                     "application_id";
                      "auto_vacuum";
                      "automatic_index";
                      "busy_timeout"; "cache_size";
+                     "cache_spill";
                      "case_sensitive_like";
                      "collation_list";
                      "compile_options";
                      "data_version";
-                     "database_list"; "encoding";
+                     "database_list";
+                     "default_cache_size";
+                     "encoding";
                      "foreign_key_check";
                      "foreign_key_list";
                      "foreign_keys";
@@ -21884,6 +22263,7 @@ let rec sq_execute_raw db binds = function
                      "index_xinfo";
                      "integrity_check";
                      "journal_mode";
+                     "journal_size_limit";
                      "max_page_count"; "mmap_size";
                      "module_list"; "optimize";
                      "page_count"; "page_size";
@@ -21893,6 +22273,7 @@ let rec sq_execute_raw db binds = function
                      "schema_version";
                      "secure_delete";
                      "shrink_memory";
+                     "soft_heap_limit";
                      "synchronous"; "table_info";
                      "table_xinfo"; "temp_store";
                      "threads"; "user_version";
@@ -27187,7 +27568,9 @@ let rec sq_route db sql =
         | "THREADS" | "WAL_AUTOCHECKPOINT"
         | "RECURSIVE_TRIGGERS"
         | "CASE_SENSITIVE_LIKE"
-        | "AUTOMATIC_INDEX" -> true
+        | "AUTOMATIC_INDEX"
+        | "ANALYSIS_LIMIT"
+        | "SOFT_HEAP_LIMIT" -> true
         | _ -> false
       in
       for k = 0 to nt - 1 do
@@ -27858,6 +28241,8 @@ let sq_attached_db db name =
       attached.sq_cslike <- db.sq_cslike;
       attached.sq_rectrig <- db.sq_rectrig;
       attached.sq_autoindex <- db.sq_autoindex;
+      attached.sq_analysis <- db.sq_analysis;
+      attached.sq_soft <- db.sq_soft;
       attached
 
 (* unit 115: build the borrowing write view: the
@@ -47418,6 +47803,9 @@ and call_builtin it name args =
                 sq_walac = 1000;
                 sq_rectrig = 0; sq_secure = 1;
                 sq_cslike = 0; sq_autoindex = 1;
+                sq_analysis = 0; sq_spill = 0;
+                sq_jsize = -1; sq_soft = 0;
+                sq_defcache = -2000;
                 sq_dv = 1;
                 sq_dv_token = sq_token }
             in
