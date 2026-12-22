@@ -1156,13 +1156,17 @@ let intern_text it s =
       Hashtbl.replace it.text_cache s v;
       v
 
-(* descriptor shape (komodo 68020): sa_env_get /
-   sa_env_current_exe / sa_env_current_dir return a string
+(* descriptor shape (komodo 68020; residual4 path-shaped
+   follow): sa_env_get / sa_env_current_exe /
+   sa_env_current_dir and the path-shaped getters
+   home_dir / temp_dir / xdg_* return a string
    descriptor block -- len i64 at +0, bytes at +16, no NUL
    required; borrowed, never freed by the caller, so the
-   block is immortal here.  desc_blocks marks descriptor
-   block ids so the env buffer accessors can accept them
-   beside fmt handles. *)
+   block is immortal here, so repeated calls are distinct
+   blocks; home_dir / xdg_*_home keep absent-is-0.
+   desc_blocks marks descriptor block ids so the env
+   buffer accessors can accept them beside the fmt
+   handles the JSON-shaped env getters still return. *)
 let desc_new it s =
   let id = !(it.next_block) in
   incr it.next_block;
@@ -15740,7 +15744,7 @@ and call_builtin it name args =
       match env_lookup it key with Some v when v <> "" -> Some v | _ -> None
     in
     match from_key with
-    | Some v -> fmt_new it v
+    | Some v -> desc_new it v
     | None ->
         (match env_lookup it "HOME" with
          | None -> VInt 0L
@@ -15751,12 +15755,12 @@ and call_builtin it name args =
                then home ^ subdir
                else home ^ "/" ^ subdir
              in
-             fmt_new it joined)
+             desc_new it joined)
   in
   let env_xdg_dirs key default =
     match env_lookup it key with
-    | Some v when v <> "" -> fmt_new it v
-    | _ -> fmt_new it default
+    | Some v when v <> "" -> desc_new it v
+    | _ -> desc_new it default
   in
   (* ---- MySQL/MariaDB client (wire protocol v10) ---- *)
   let my_slice ptrv lenv =
@@ -36491,7 +36495,7 @@ and call_builtin it name args =
       let pick k =
         match env_lookup it k with Some v when v <> "" -> Some v | _ -> None
       in
-      fmt_new it
+      desc_new it
         (match pick "TMPDIR" with
          | Some v -> v
          | None ->
@@ -36503,7 +36507,7 @@ and call_builtin it name args =
       desc_new it (try Unix.readlink "/proc/self/exe" with _ -> "")
   | "sa_env_home_dir" ->
       (match env_lookup it "HOME" with
-       | Some v -> fmt_new it v
+       | Some v -> desc_new it v
        | None -> VInt 0L)
   | "sa_env_args_json" ->
       let raw =

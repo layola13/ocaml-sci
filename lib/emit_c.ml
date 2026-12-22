@@ -26506,18 +26506,24 @@ static SA_UNUSED int sa_cx_env_lookup(const char *key, const char **val,
     return 1;
   }
 }
-/* descriptor shape (komodo 68020): sa_env_get /
-   sa_env_current_exe / sa_env_current_dir return a string
+/* descriptor shape (komodo 68020; residual4 path-shaped
+   follow): sa_env_get / sa_env_current_exe /
+   sa_env_current_dir and the path-shaped getters
+   home_dir / temp_dir / xdg_* return a string
    descriptor true pointer -- len i64 at +0, bytes at +16,
    no NUL required (one pad byte is allocated anyway).
    Ownership stays implementation-side: the caller borrows,
    copies out immediately and never frees, so descriptors
    are immortal here (registered for bounds-checked loads,
-   never released); env_get absent is 0 while set-empty is
-   a len=0 descriptor.  The env buffer accessors accept
-   descriptors (data = +16, len = field, free = no-op)
-   beside the fmt handles the rest of the env family
-   still returns. */
+   never released), so repeated calls are distinct
+   pointers; env_get absent is 0 while set-empty is
+   a len=0 descriptor, and home_dir / xdg_*_home keep
+   their absent-is-0 shape (empty HOME is a len=0
+   home descriptor / joined xdg path).  The env buffer
+   accessors accept descriptors (data = +16, len = field,
+   free = no-op) beside the fmt handles the JSON-shaped
+   env getters (args/vars/join/split_paths_json) still
+   return. */
 static void **sa_cx_descs SA_UNUSED;
 static uint64_t sa_cx_descs_n SA_UNUSED;
 static SA_UNUSED uint64_t sa_cx_desc_new(const char *data, uint64_t len) {
@@ -26619,7 +26625,7 @@ static SA_UNUSED uint64_t sa_cx_env_home_dir(void) {
   const char *val;
   int64_t vlen;
   if (!sa_cx_env_lookup("HOME", &val, &vlen)) return 0;
-  return sa_fmt_new(val, (uint64_t)vlen);
+  return sa_cx_desc_new(val, (uint64_t)vlen);
 }
 static SA_UNUSED uint64_t sa_cx_env_temp_dir(void) {
   static const char *keys[3] = { "TMPDIR", "TMP", "TEMP" };
@@ -26627,16 +26633,16 @@ static SA_UNUSED uint64_t sa_cx_env_temp_dir(void) {
     const char *val;
     int64_t vlen;
     if (sa_cx_env_lookup(keys[i], &val, &vlen) && vlen > 0)
-      return sa_fmt_new(val, (uint64_t)vlen);
+      return sa_cx_desc_new(val, (uint64_t)vlen);
   }
-  return sa_fmt_new("/tmp", 4);
+  return sa_cx_desc_new("/tmp", 4);
 }
 static SA_UNUSED uint64_t sa_cx_env_xdg_home(const char *key,
                                              const char *subdir) {
   const char *val;
   int64_t vlen;
   if (sa_cx_env_lookup(key, &val, &vlen) && vlen > 0)
-    return sa_fmt_new(val, (uint64_t)vlen);
+    return sa_cx_desc_new(val, (uint64_t)vlen);
   if (!sa_cx_env_lookup("HOME", &val, &vlen)) return 0;
   {
     /* home = "" reads as "/"; trailing slash joins directly */
@@ -26649,7 +26655,7 @@ static SA_UNUSED uint64_t sa_cx_env_xdg_home(const char *key,
     memcpy(joined, home, (size_t)hlen);
     if (slash) joined[hlen] = '/';
     memcpy(joined + hlen + slash, subdir, (size_t)slen);
-    h = sa_fmt_new(joined, (uint64_t)(hlen + slash + slen));
+    h = sa_cx_desc_new(joined, (uint64_t)(hlen + slash + slen));
     free(joined);
     return h;
   }
@@ -26659,8 +26665,8 @@ static SA_UNUSED uint64_t sa_cx_env_xdg_dirs(const char *key,
   const char *val;
   int64_t vlen;
   if (sa_cx_env_lookup(key, &val, &vlen) && vlen > 0)
-    return sa_fmt_new(val, (uint64_t)vlen);
-  return sa_fmt_new(dflt, (uint64_t)strlen(dflt));
+    return sa_cx_desc_new(val, (uint64_t)vlen);
+  return sa_cx_desc_new(dflt, (uint64_t)strlen(dflt));
 }
 static SA_UNUSED uint64_t sa_cx_env_current_dir(void) {
 #ifdef SA_CX_ENV_GETCWD

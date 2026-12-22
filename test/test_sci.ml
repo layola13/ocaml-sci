@@ -127841,6 +127841,203 @@ L_E:
     "len=10 s=hello-desc miss0=1 empty_ne=1 empty_len=0 exe_pos=1 dir_pos=1 bl=10 b0=104 bf=0 bl2=10\n";
   expect_run "interp descriptor a" descriptor_src 0
     "len=10 s=hello-desc miss0=1 empty_ne=1 empty_len=0 exe_pos=1 dir_pos=1 bl=10 b0=104 bf=0 bl2=10\n";
+  (* descriptor residual4 (muse 80440, option B): the
+     path-shaped env getters home_dir / temp_dir / xdg_*
+     follow the descriptor shape (len @+0, bytes @+16,
+     distinct immortal blocks, buffer accessors
+     compatible, free no-op); absent HOME / xdg home
+     stays 0, empty HOME is a len=0 home descriptor and
+     joins xdg under "/"; the JSON-shaped getters keep
+     fmt handles (join_paths_json free really frees). *)
+  let descriptor_env_paths_src =
+    {|@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_remove_var(k: ptr, klen: u64) -> i32
+@extern sa_env_home_dir() -> ptr
+@extern sa_env_temp_dir() -> ptr
+@extern sa_env_xdg_data_home_dir() -> ptr
+@extern sa_env_xdg_config_home_dir() -> ptr
+@extern sa_env_xdg_state_home_dir() -> ptr
+@extern sa_env_xdg_cache_home_dir() -> ptr
+@extern sa_env_xdg_data_dirs() -> ptr
+@extern sa_env_xdg_config_dirs() -> ptr
+@extern sa_env_join_paths_json(p: ptr, plen: u64) -> u64
+@extern sa_env_buffer_data(h: ptr) -> ptr
+@extern sa_env_buffer_len(h: ptr) -> u64
+@extern sa_env_buffer_free(h: ptr) -> i32
+@extern printf(&fmt: ptr, ...) -> i32
+@const KHOME = utf8:"HOME"
+@const VH = utf8:"/home/tester"
+@const KTMPDIR = utf8:"TMPDIR"
+@const VT = utf8:"/t1"
+@const KXDH = utf8:"XDG_DATA_HOME"
+@const KXCH = utf8:"XDG_CONFIG_HOME"
+@const KXSH = utf8:"XDG_STATE_HOME"
+@const KXAH = utf8:"XDG_CACHE_HOME"
+@const KXDD = utf8:"XDG_DATA_DIRS"
+@const KXCD = utf8:"XDG_CONFIG_DIRS"
+@const VX = utf8:"/xdg/data"
+@const VXD = utf8:"/a:/b"
+@const J1 = utf8:"[\"/a\",\"/b\"]"
+@const FO = utf8:"home=%d:%.*s distinct=%d bl=%d b0=%d bf=%d bl2=%d temp=%d:%.*s xdh=%d:%.*s xch=%d:%.*s xsh=%d:%.*s xcache=%d:%.*s xdd=%d:%.*s xcd=%d:%.*s sxdh=%d:%.*s sxdd=%d:%.*s join=%d jf=%d jl2=%d miss=%d%d%d%d%d mtemp=%d empty_ne=%d empty_len=%d exdh=%d:%.*s\n"
+@main() -> i32:
+L_E:
+    r1 = call @sa_env_set_var(&KHOME, 4, &VH, 12)
+    r2 = call @sa_env_set_var(&KTMPDIR, 6, &VT, 3)
+    r3 = call @sa_env_remove_var(&KXDH, 13)
+    r4 = call @sa_env_remove_var(&KXCH, 15)
+    r5 = call @sa_env_remove_var(&KXSH, 14)
+    r6 = call @sa_env_remove_var(&KXAH, 14)
+    r7 = call @sa_env_remove_var(&KXDD, 13)
+    r8 = call @sa_env_remove_var(&KXCD, 15)
+    home = call @sa_env_home_dir()
+    hlen = load home+0 as i64
+    hbp = add home, 16
+    home2 = call @sa_env_home_dir()
+    heq = eq home, home2
+    distinct = eq heq, 0
+    bl = call @sa_env_buffer_len(home)
+    bd = call @sa_env_buffer_data(home)
+    b0 = load bd+0 as u8
+    bf = call @sa_env_buffer_free(home)
+    bl2 = call @sa_env_buffer_len(home)
+    temp = call @sa_env_temp_dir()
+    tlen = load temp+0 as i64
+    tbp = add temp, 16
+    xdh = call @sa_env_xdg_data_home_dir()
+    xdlen = load xdh+0 as i64
+    xdbp = add xdh, 16
+    xch = call @sa_env_xdg_config_home_dir()
+    xclen = load xch+0 as i64
+    xcbp = add xch, 16
+    xsh = call @sa_env_xdg_state_home_dir()
+    xslen = load xsh+0 as i64
+    xsbp = add xsh, 16
+    xah = call @sa_env_xdg_cache_home_dir()
+    xalen = load xah+0 as i64
+    xabp = add xah, 16
+    xdd = call @sa_env_xdg_data_dirs()
+    xddlen = load xdd+0 as i64
+    xddbp = add xdd, 16
+    xcd = call @sa_env_xdg_config_dirs()
+    xcdlen = load xcd+0 as i64
+    xcdbp = add xcd, 16
+    r11 = call @sa_env_set_var(&KXDH, 13, &VX, 9)
+    sxd = call @sa_env_xdg_data_home_dir()
+    sxdlen = load sxd+0 as i64
+    sxdbp = add sxd, 16
+    r12 = call @sa_env_set_var(&KXDD, 13, &VXD, 5)
+    sxdd = call @sa_env_xdg_data_dirs()
+    sxddlen = load sxdd+0 as i64
+    sxddbp = add sxdd, 16
+    j = call @sa_env_join_paths_json(&J1, 11)
+    jl = call @sa_env_buffer_len(j)
+    jf = call @sa_env_buffer_free(j)
+    jl2 = call @sa_env_buffer_len(j)
+    r13 = call @sa_env_remove_var(&KXDH, 13)
+    r9 = call @sa_env_remove_var(&KHOME, 4)
+    mh = call @sa_env_home_dir()
+    mh0 = eq mh, 0
+    mxd = call @sa_env_xdg_data_home_dir()
+    mxd0 = eq mxd, 0
+    mxc = call @sa_env_xdg_config_home_dir()
+    mxc0 = eq mxc, 0
+    mxs = call @sa_env_xdg_state_home_dir()
+    mxs0 = eq mxs, 0
+    mxa = call @sa_env_xdg_cache_home_dir()
+    mxa0 = eq mxa, 0
+    mt = call @sa_env_temp_dir()
+    mtlen = load mt+0 as i64
+    r10 = call @sa_env_set_var(&KHOME, 4, &VH, 0)
+    eh = call @sa_env_home_dir()
+    eh0 = eq eh, 0
+    ehne = eq eh0, 0
+    ehlen = load eh+0 as i64
+    exd = call @sa_env_xdg_data_home_dir()
+    exdlen = load exd+0 as i64
+    exdbp = add exd, 16
+    q = call @printf(&FO, hlen, hlen, hbp, distinct, bl, b0, bf, bl2, tlen, tlen, tbp, xdlen, xdlen, xdbp, xclen, xclen, xcbp, xslen, xslen, xsbp, xalen, xalen, xabp, xddlen, xddlen, xddbp, xcdlen, xcdlen, xcdbp, sxdlen, sxdlen, sxdbp, sxddlen, sxddlen, sxddbp, jl, jf, jl2, mh0, mxd0, mxc0, mxs0, mxa0, mtlen, ehne, ehlen, exdlen, exdlen, exdbp)
+    !q
+    !exdbp
+    !exdlen
+    !exd
+    !ehlen
+    !ehne
+    !eh0
+    !eh
+    !r10
+    !mtlen
+    !mt
+    !mxa0
+    !mxa
+    !mxs0
+    !mxs
+    !mxc0
+    !mxc
+    !mxd0
+    !mxd
+    !mh0
+    !mh
+    !r9
+    !r13
+    !jl2
+    !jf
+    !jl
+    !j
+    !sxddbp
+    !sxddlen
+    !sxdd
+    !r12
+    !sxdbp
+    !sxdlen
+    !sxd
+    !r11
+    !xcdbp
+    !xcdlen
+    !xcd
+    !xddbp
+    !xddlen
+    !xdd
+    !xabp
+    !xalen
+    !xah
+    !xsbp
+    !xslen
+    !xsh
+    !xcbp
+    !xclen
+    !xch
+    !xdbp
+    !xdlen
+    !xdh
+    !tbp
+    !tlen
+    !temp
+    !bl2
+    !bf
+    !b0
+    !bd
+    !bl
+    !distinct
+    !heq
+    !home2
+    !hbp
+    !hlen
+    !home
+    !r8
+    !r7
+    !r6
+    !r5
+    !r4
+    !r3
+    !r2
+    !r1
+    return 0
+|}
+  in
+  run_case "descriptor_env_paths" (prelude ^ descriptor_env_paths_src) 0
+    "home=12:/home/tester distinct=1 bl=12 b0=47 bf=0 bl2=12 temp=3:/t1 xdh=25:/home/tester/.local/share xch=20:/home/tester/.config xsh=25:/home/tester/.local/state xcache=19:/home/tester/.cache xdd=29:/usr/local/share/:/usr/share/ xcd=8:/etc/xdg sxdh=9:/xdg/data sxdd=5:/a:/b join=5 jf=0 jl2=0 miss=11111 mtemp=3 empty_ne=1 empty_len=0 exdh=13:/.local/share\n";
+  expect_run "interp descriptor env paths" descriptor_env_paths_src 0
+    "home=12:/home/tester distinct=1 bl=12 b0=47 bf=0 bl2=12 temp=3:/t1 xdh=25:/home/tester/.local/share xch=20:/home/tester/.config xsh=25:/home/tester/.local/state xcache=19:/home/tester/.cache xdd=29:/usr/local/share/:/usr/share/ xcd=8:/etc/xdg sxdh=9:/xdg/data sxdd=5:/a:/b join=5 jf=0 jl2=0 miss=11111 mtemp=3 empty_ne=1 empty_len=0 exdh=13:/.local/share\n";
   (* sa_time_cpu_ns (komodo 68258 GC hole, bear 68268):
      process CPU ns, clock_gettime CLOCK_PROCESS_CPUTIME_ID
      (clockid 2) like emit_asm sa_std, interp Sys.time()*1e9.
