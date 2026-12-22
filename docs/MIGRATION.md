@@ -8331,6 +8331,112 @@ test_sci 读数见提交说明。下一步：
 pg/mysql 真服务器差分，或 cache_size
 等剩余 pragma 写形收口。
 
+## db 单元 175：cache_size / temp_store /
+max_page_count 写形收口
+
+盘点：剩余 pragma 写形分三族——已识 kind
+但写形回 1 的 encoding/page_size/page_count/
+freelist_count/auto_vacuum/cache_size/
+temp_store/max_page_count/collation_list，
+未知名的 mmap_size/threads/wal_autocheckpoint
+等，以及文件格式族 encoding/page_size/
+auto_vacuum（落盘与 VACUUM 语义）。本单元
+只收非落盘调优三名 cache_size（kind 19）/
+temp_store（20）/max_page_count（22），
+interp+ASM 同语义，口径先经 python3
+sqlite3 3.45.1 实测：
+
+(1) cache_size 真状态（原恒 -2000、写形
+回 1）：每 schema 独立（aux 与 main 互不
+影响、detach 重开归 -2000，不落盘、重开
+归 -2000，rollback/savepoint 不撤销），
+写形 = 值/(值) 无回行、查询回一行。
+归一同实测：数在 signed 32-bit 内原样
+（小数截断）、超界为 0；词为 0；串取
+串首 0x 十六进制前缀或带符号十进制数字
+前缀（'-45x' 为 -45、'0x10' 为 16、
+' 123'/''/'bogus' 为 0、超界为 0）。
+事务内、query_only、只读句柄均可改。
+
+(2) temp_store 真状态（原恒 0、写形回
+1）：连接级（aux.temp_store/main.temp_
+store 与无限定同值，attach 不重置、
+detach 后保留，不落盘、重开归 0，
+rollback 不撤销），写形无回行、查询
+回一行。归一同实测的怪形：FILE/MEMORY
+（词或全串，大小写不敏感）为 1/2，
+DEFAULT 与其余词为 0；数值 token 只看
+首位数字（20 为 2、010 为 0、负数为
+0、+2 为 2）；串只看首字符数字且须
+0..2（'20' 为 2、'02'/'+1'/'file '
+为 0）。
+
+(3) max_page_count 真状态（原恒
+4294967294、写形回 1）：每 schema 独立
+（同 cache_size 的独立/不落盘/不撤销
+口径），写形与查询均回一行结果值。
+归一同实测：正整数 token 封顶
+4294967294 并以当前 page_count 为地板
+（本引擎 page_count 为合成值 0/2，地板
+随之）；非正数、小数 token、词、以及
+非纯形的串（'100x'/'0x'/''/负串）静默
+忽略回当前值；纯十进制串（可带首尾
+空白与 + 号）与串首纯 0x 十六进制串
+生效并封顶。
+
+到达面：prepare 只解析不生效、step
+生效（cache/temp step 回 DONE、
+max_page_count step 先回行再 DONE）、
+EXPLAIN 不生效、触发器体 pragma 回 1、
+? 值 prepare/exec 均回 1、temp./未知
+schema 前缀回 1（temp schema 不存在，
+同单元 174；SQLite temp.cache_size 回
+0、temp.temp_store 与连接同值，偏离
+明记）；三名写形不触发 save，陈旧句柄
+上改值不回 BUSY、close 不覆盖他写。
+偏离明记：三值只记状态、不产生真实
+调优效果——无页缓存淘汰、临时 btree
+落点不变、max_page_count 不限制写入
+（SQLite 在 max_page_count=1 的空库建
+表回 disk full，本引擎照常建表、仅
+地板按合成 page_count）；数值字面量
+的十六进制/指数形（0x10、1e3）回 1
+（沿既有 pragma 值文法，串形 0x 已
+按实测支持）；引号 pragma 名本身不
+支持回 1（沿单元 174）。
+
+既有期望翻转（同长改写）：schema110
+语料四处——cache_size=1、temp_store=1、
+max_page_count=1、cache_size(100) 由
+回 1 改同长 ? 坏形维持回 1（现为合法
+写形，合法面由 tune175 覆盖）。新增
+tune175 双侧同语料 477 项检查（三名
+归一矩阵全形、地板、attach 独立与
+temp_store 连接级、事务/savepoint/
+query_only/只读/内存库、prepare/step/
+EXPLAIN/触发器体、陈旧句柄、重开归
+默认）与跨后端相位 write/read/read2
+分别 27/34/25 项（interp↔ASM 双向
+写读、main+aux、magics SCDB110U、
+载荷 94256 不变、三值不落盘重开归
+默认双侧一致）。
+
+剩余偏离/未验证：WAL 不支持（单元
+174）、与真 SQLite 文件格式不互读、
+cache=shared 不共享内存库、nolock 仍
+走旁车锁、encoding/page_size/auto_
+vacuum/page_count/freelist_count/
+collation_list 写形回 1、mmap_size/
+threads/wal_autocheckpoint 等未知
+pragma 名回 1、data_version 观察点
+偏离沿单元 173、integrity/fk 只报
+第一条与未限定只查 main（单元 174）；
+pg/mysql 真服务器差分未做。全量
+test_sci 读数见提交说明。下一步：
+pg/mysql 真服务器差分，或 encoding/
+page_size/auto_vacuum 文件格式族
+pragma 写形收口。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

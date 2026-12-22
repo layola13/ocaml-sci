@@ -2059,7 +2059,13 @@ type sqlite_parsed =
      name in the argument, 26 a table name in
      the argument, a numeric form naming no
      table),
-     unit 111: 27 query_only (connection flag),
+     unit 111: 27 query_only (connection flag);
+     unit 175: 19 cache_size / 20 temp_store /
+     22 max_page_count write forms (value
+     normalized at parse as SQLite measured;
+     max_page_count -1 = an ignored form, the
+     floor at the synthetic page_count applies
+     at execution),
      with the object name in
      the third field (None = no argument, Some ""
      = a numeric argument, which matches nothing,
@@ -2273,6 +2279,16 @@ type sqlite_db = {
      persisted, rollback does not undo it, as
      SQLite measured) *)
   mutable sq_journal : int;
+  (* unit 175: PRAGMA cache_size (default -2000,
+     per schema) / temp_store (default 0,
+     connection-level: an aux./main. qualifier
+     routes to main, see conn_pragma in sq_route)
+     / max_page_count (default 4294967294, per
+     schema); none persisted, rollback does not
+     undo them, as SQLite measured) *)
+  mutable sq_cache : int;
+  mutable sq_temp_store : int;
+  mutable sq_maxpage : int;
   mutable sq_dv : int;
   mutable sq_dv_token : int64 option;
 }
@@ -8243,6 +8259,10 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         then begin
           let sign = if c = '-' then -1 else 1 in
           if c = '-' || c = '+' then incr pos;
+          (* unit 175: temp_store reads the first
+             digit of the token (20 is 2, 010 is 0,
+             a negative token is 0, as measured) *)
+          let first_digit = Char.code sql.[!pos] - 48 in
           let mag = ref 0 in
           while !pos < n && sql.[!pos] >= '0'
                 && sql.[!pos] <= '9' do
@@ -8254,19 +8274,32 @@ let rec sq_parse (sql : string) : sqlite_parsed =
               mag := !mag * 10 + (Char.code sql.[!pos] - 48);
             incr pos
           done;
+          let frac = ref false in
           if !pos < n && sql.[!pos] = '.' then begin
+            frac := true;
             incr pos;
             while !pos < n && sql.[!pos] >= '0'
                   && sql.[!pos] <= '9' do incr pos done
           end;
-          `Num (sign * !mag)
+          if kind = 20 then
+            `Num (if sign < 0 || first_digit > 2
+                  then 0 else first_digit)
+          else if kind = 22 && !frac then
+            (* unit 175: a fractional max_page_count
+               token is ignored, as measured *)
+            `Num (-1)
+          else `Num (sign * !mag)
         end else if (c = '"' || c = '`' || c = '[')
                     && (kind = 2 || kind = 23
-                        || kind = 24 || kind = 26)
+                        || kind = 24 || kind = 26
+                        || kind = 19 || kind = 20
+                        || kind = 22)
         then begin
           (* unit 174: a quoted-identifier value,
              as SQLite (journal_mode="wal",
-             integrity_check("t")) *)
+             integrity_check("t")); unit 175: the
+             tuning pragmas read its content as a
+             string (cache_size="100" is 100) *)
           let close = if c = '[' then ']' else c in
           incr pos;
           let buf = Buffer.create 16 in
@@ -8278,7 +8311,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           incr pos;
           let t = Buffer.contents buf in
           if String.length t > 31 then err ();
-          `Word (sq_upper t)
+          if kind = 19 || kind = 20 || kind = 22
+          then `Str t
+          else `Word (sq_upper t)
         end else if is_ident_start c then
           `Word (sq_upper (ident ()))
         else err ()
@@ -8527,6 +8562,158 @@ let rec sq_parse (sql : string) : sqlite_parsed =
            | `Num _ -> Sq_pragma (26, None, Some "")
            | `Word w -> Sq_pragma (26, None, Some w)
            | `Str t -> Sq_pragma (26, None, Some t))
+      | (19 | 20 | 22), Some v ->
+          (* unit 175 cache_size / temp_store /
+             max_page_count, python3 sqlite3 3.45.1
+             measured.  cache_size: a number
+             outside signed 32-bit, a word, or a
+             string with no signed digit prefix is
+             0; a string takes a 0x hex prefix at
+             its very start or a signed digit
+             prefix ('-45x' -45, ' 123' 0).
+             temp_store: FILE/MEMORY (word or exact
+             string) 1/2, else the first character
+             digit when 0..2 ('20' 2, '02' 0, '+1'
+             string 0), everything else 0; a
+             numeric token was already reduced to
+             that digit in parse_value.
+             max_page_count: -1 is the ignored form
+             (a word, a non-positive or fractional
+             number, a string that is not a pure
+             optionally-signed decimal or a pure
+             0x hex at its very start, blanks
+             around a decimal allowed); a kept
+             value caps at 4294967294 and floors
+             at page_count at execution. *)
+          let hex_val c =
+            if c >= '0' && c <= '9' then Char.code c - 48
+            else if c >= 'a' && c <= 'f'
+            then Char.code c - 87
+            else if c >= 'A' && c <= 'F'
+            then Char.code c - 55
+            else -1
+          in
+          let cache_str t =
+            let m = String.length t in
+            if m >= 2 && t.[0] = '0'
+               && (t.[1] = 'x' || t.[1] = 'X')
+            then begin
+              let acc = ref 0 in
+              let i = ref 2 in
+              while !i < m && hex_val t.[!i] >= 0 do
+                if !acc <= 2147483647
+                then acc := !acc * 16 + hex_val t.[!i];
+                incr i
+              done;
+              if !acc > 2147483647 then 0 else !acc
+            end else begin
+              let i = ref 0 in
+              let sign = ref 1 in
+              if m > 0 && (t.[0] = '-' || t.[0] = '+')
+              then begin
+                if t.[0] = '-' then sign := -1;
+                incr i
+              end;
+              let mag = ref 0 in
+              let any = ref false in
+              while !i < m && t.[!i] >= '0'
+                    && t.[!i] <= '9' do
+                any := true;
+                if !mag <= 1000000000
+                then
+                  mag := !mag * 10
+                         + (Char.code t.[!i] - 48);
+                incr i
+              done;
+              if not !any then 0
+              else
+                let x = !sign * !mag in
+                if x < -2147483648 || x > 2147483647
+                then 0 else x
+            end
+          in
+          let temp_word w =
+            match w with
+            | "FILE" -> 1
+            | "MEMORY" -> 2
+            | _ -> 0
+          in
+          let max_str t =
+            let m = String.length t in
+            let cap = 4294967294 in
+            if m >= 2 && t.[0] = '0'
+               && (t.[1] = 'x' || t.[1] = 'X')
+            then begin
+              if m = 2 then -1
+              else begin
+                let acc = ref 0 in
+                let ok = ref true in
+                for i = 2 to m - 1 do
+                  let h = hex_val t.[i] in
+                  if h < 0 then ok := false
+                  else if !acc <= cap
+                  then acc := !acc * 16 + h
+                done;
+                if not !ok then -1
+                else min cap !acc
+              end
+            end else begin
+              let blank c =
+                c = ' ' || c = '\t' || c = '\n'
+                || c = '\r'
+              in
+              let lo = ref 0 in
+              let hi = ref (m - 1) in
+              while !lo < m && blank t.[!lo] do incr lo done;
+              while !hi >= !lo && blank t.[!hi]
+              do decr hi done;
+              if !lo > !hi then -1
+              else begin
+                let i = ref !lo in
+                if t.[!i] = '+' then incr i;
+                if !i > !hi then -1
+                else begin
+                  let acc = ref 0 in
+                  let ok = ref true in
+                  while !i <= !hi do
+                    let c = t.[!i] in
+                    if c < '0' || c > '9' then ok := false
+                    else if !acc <= cap
+                    then
+                      acc := !acc * 10
+                             + (Char.code c - 48);
+                    incr i
+                  done;
+                  if not !ok then -1 else min cap !acc
+                end
+              end
+            end
+          in
+          let x =
+            match kind, v with
+            | 19, `Num x ->
+                if x < -2147483648 || x > 2147483647
+                then 0 else x
+            | 19, `Word _ -> 0
+            | 19, `Str t -> cache_str t
+            | 20, `Num x -> x
+            | 20, `Word w -> temp_word w
+            | 20, `Str t ->
+                let u = sq_upper t in
+                if u = "FILE" || u = "MEMORY"
+                then temp_word u
+                else if String.length t > 0
+                        && t.[0] >= '0' && t.[0] <= '2'
+                then Char.code t.[0] - 48
+                else 0
+            | 22, `Num x ->
+                if x <= 0 then -1
+                else min 4294967294 x
+            | 22, `Word _ -> -1
+            | _, `Str t -> max_str t
+            | _ -> -1
+          in
+          Sq_pragma (kind, Some x, None)
       | kind, Some _ when kind >= 13 -> err ()
       | _, Some v ->
           (* unit 174 journal_mode value, measured:
@@ -18673,6 +18860,9 @@ let sq_attach_execute db binds file name =
       sq_attached = []; sq_txn_dirty = false;
       sq_sync = 2;
       sq_journal = (if sq_path = None then 3 else 0);
+      sq_cache = -2000;
+      sq_temp_store = db.sq_temp_store;
+      sq_maxpage = 4294967294;
       sq_dv = 1; sq_dv_token = sq_token }
   in
   attached.sq_state_token <-
@@ -20678,9 +20868,25 @@ let rec sq_execute_raw db binds = function
        | 11, Some x -> db.sq_app <- x
        | 12, Some x -> db.sq_schema <- x
        | 27, Some x -> db.sq_query_only <- x <> 0
+       | 19, Some x -> db.sq_cache <- x
+       | 20, Some x -> db.sq_temp_store <- x
+       | 22, Some x ->
+           (* unit 175: an ignored form (-1) keeps
+              the current value; a kept value
+              floors at the synthetic page_count,
+              as SQLite floors at the real one *)
+           if x > 0 then
+             db.sq_maxpage <-
+               max x
+                 (if db.sq_tables = []
+                     && db.sq_indexes = []
+                     && db.sq_views = []
+                     && db.sq_triggers = []
+                  then 0 else 2)
        | _ -> ());
       (match kind, value with
-       | (1 | 10 | 11 | 12 | 18 | 27), Some _ -> None
+       | (1 | 10 | 11 | 12 | 18 | 19 | 20 | 27),
+         Some _ -> None
        | 27, None ->
            Some ([ "query_only" ],
                  [ [ Sq_int
@@ -20733,15 +20939,20 @@ let rec sq_execute_raw db binds = function
            Some ([ "synchronous" ],
                  [ [ Sq_int (Int64.of_int db.sq_sync) ] ])
        | 19, None ->
-           Some ([ "cache_size" ], [ [ Sq_int (-2000L) ] ])
+           Some ([ "cache_size" ],
+                 [ [ Sq_int (Int64.of_int db.sq_cache) ] ])
        | 20, None ->
-           Some ([ "temp_store" ], [ [ Sq_int 0L ] ])
+           Some ([ "temp_store" ],
+                 [ [ Sq_int
+                       (Int64.of_int db.sq_temp_store) ] ])
        | 21, None ->
            Some ([ "data_version" ],
                  [ [ Sq_int (Int64.of_int db.sq_dv) ] ])
-       | 22, None ->
+       | 22, _ ->
+           (* unit 175: the set form answers the
+              resulting value, as SQLite *)
            Some ([ "max_page_count" ],
-                 [ [ Sq_int 4294967294L ] ])
+                 [ [ Sq_int (Int64.of_int db.sq_maxpage) ] ])
        | 23, _ ->
            Some ([ "integrity_check" ],
                  [ [ Sq_text
@@ -26040,7 +26251,8 @@ let rec sq_route db sql =
       let conn_pragma = function
         | "DATABASE_LIST" | "BUSY_TIMEOUT"
         | "FOREIGN_KEYS"
-        | "QUERY_ONLY" | "COLLATION_LIST" -> true
+        | "QUERY_ONLY" | "COLLATION_LIST"
+        | "TEMP_STORE" -> true
         | _ -> false
       in
       for k = 0 to nt - 1 do
@@ -46252,6 +46464,8 @@ and call_builtin it name args =
                 sq_sync = 2;
                 sq_journal =
                   (if sq_path = None then 3 else 0);
+                sq_cache = -2000; sq_temp_store = 0;
+                sq_maxpage = 4294967294;
                 sq_dv = 1;
                 sq_dv_token = sq_token }
             in
