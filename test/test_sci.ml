@@ -17752,7 +17752,7 @@ let sqlite_having_src = {|
 @const SQL_NULLVAL = utf8:"select grp from t group by grp having count(*) > null"
 @const SQL_BAD_PLAIN = utf8:"select grp from t having count(*) > 1"
 @const SQL_BAD_STAR = utf8:"select * from t having count(*) > 1"
-@const SQL_BAD_ALIAS = utf8:"select grp, count(*) as n from t group by grp having n > 1"
+@const SQL_BAD_ALIAS = utf8:"select grp, count(*) as n from t group by grp having z > 1"
 @const SQL_BAD_FUNC = utf8:"select grp, count(*) as n from t group by grp having foo(val) > 1"
 @const SQL_BAD_SUMSTAR = utf8:"select grp, count(*) as n from t group by grp having sum(*) > 1"
 @const SQL_BAD_AND3 = utf8:"select count(*) as n from t having sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1"
@@ -66026,7 +66026,7 @@ let sqlite_having2_src = {|
 @const SQL_NULLVAL_OR = utf8:"select grp from t group by grp having count(*) > null or count(*) >= 3"
 @const SQL_NULLVAL_AND = utf8:"select grp from t group by grp having count(*) >= 1 and count(*) > null"
 @const SQL_BAD3 = utf8:"select count(*) as n from t having sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1"
-@const SQL_BAD_ALIAS2 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and n > 1"
+@const SQL_BAD_ALIAS2 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and z > 1"
 @const SQL_BAD_COL2 = utf8:"select grp from t group by grp having count(*) > 1 or sum(nope) > 1"
 @const SQL_BAD_FUNC2 = utf8:"select grp from t group by grp having count(*) > 1 and foo(val) > 1"
 @const SQL_BAD_NOOP2 = utf8:"select grp from t group by grp having count(*) > 1 and sum(val)"
@@ -66616,7 +66616,7 @@ let sqlite_having3_src = {|
 @const SQL_NULL_AND3 = utf8:"select grp from u group by grp having count(*) >= 1 and sum(val) > 0 and count(*) >= 1"
 @const SQL_NULLVAL3 = utf8:"select grp from t group by grp having count(*) > null or count(*) >= 3 and sum(val) >= 40"
 @const SQL_BAD4 = utf8:"select count(*) as n from t having sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1"
-@const SQL_BAD_ALIAS3 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and n > 1"
+@const SQL_BAD_ALIAS3 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and z > 1"
 @const SQL_BAD_COL3 = utf8:"select grp from t group by grp having count(*) > 1 or sum(val) > 1 or sum(nope) > 1"
 @const SQL_BAD_FUNC3 = utf8:"select grp from t group by grp having count(*) > 1 and sum(val) > 1 and foo(val) > 1"
 @const SQL_BAD_PAREN3 = utf8:"select grp from t group by grp having (count(*) > 1) and sum(val) > 1 and count(*) > 1"
@@ -67943,7 +67943,7 @@ let sqlite_having4_src = {|
 @const SQL_NULL_AND4 = utf8:"select grp from u group by grp having count(*) >= 1 and sum(val) > 0 and count(*) >= 1 and count(val) >= 0"
 @const SQL_NULLVAL4 = utf8:"select grp from t group by grp having count(*) > null or count(*) >= 3 and sum(val) >= 40 and avg(val) >= 20"
 @const SQL_BAD5 = utf8:"select count(*) as n from t having sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1"
-@const SQL_BAD_ALIAS4 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and n > 1"
+@const SQL_BAD_ALIAS4 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and z > 1"
 @const SQL_BAD_COL4 = utf8:"select grp from t group by grp having count(*) > 1 or sum(val) > 1 or count(*) > 1 or sum(nope) > 1"
 @const SQL_BAD_FUNC4 = utf8:"select grp from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and foo(val) > 1"
 @const SQL_BAD_PAREN4 = utf8:"select grp from t group by grp having (count(*) > 1) and sum(val) > 1 and count(*) > 1 and sum(val) > 1"
@@ -69440,7 +69440,7 @@ let sqlite_having5_src = {|
 @const SQL_NULL_AND5 = utf8:"select grp from u group by grp having count(*) >= 1 and sum(val) > 0 and count(*) >= 1 and count(val) >= 0 and max(val) >= 0"
 @const SQL_NULLVAL5 = utf8:"select grp from t group by grp having count(*) > null or count(*) >= 3 and sum(val) >= 40 and avg(val) >= 20 and min(val) >= 10"
 @const SQL_BAD6 = utf8:"select count(*) as n from t having sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1"
-@const SQL_BAD_ALIAS5 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and n > 1"
+@const SQL_BAD_ALIAS5 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and z > 1"
 @const SQL_BAD_COL5 = utf8:"select grp from t group by grp having count(*) > 1 or sum(val) > 1 or count(*) > 1 or sum(val) > 1 or sum(nope) > 1"
 @const SQL_BAD_FUNC5 = utf8:"select grp from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and foo(val) > 1"
 @const SQL_BAD_PAREN5 = utf8:"select grp from t group by grp having (count(*) > 1) and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1"
@@ -70981,7 +70981,7 @@ let sqlite_having6_src = {|
 @const SQL_NULL_AND6 = utf8:"select grp from u group by grp having count(*) >= 1 and sum(val) > 0 and count(*) >= 1 and count(val) >= 0 and max(val) >= 0 and min(val) >= 0"
 @const SQL_NULLVAL6 = utf8:"select grp from t group by grp having count(*) > null or count(*) >= 3 and sum(val) >= 40 and avg(val) >= 20 and min(val) >= 10 and max(val) < 50"
 @const SQL_BAD7 = utf8:"select count(*) as n from t having sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1"
-@const SQL_BAD_ALIAS6 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and n > 1"
+@const SQL_BAD_ALIAS6 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and z > 1"
 @const SQL_BAD_COL6 = utf8:"select grp from t group by grp having count(*) > 1 or sum(val) > 1 or count(*) > 1 or sum(val) > 1 or count(*) > 1 or sum(nope) > 1"
 @const SQL_BAD_FUNC6 = utf8:"select grp from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and foo(val) > 1"
 @const SQL_BAD_PAREN6 = utf8:"select grp from t group by grp having (count(*) > 1) and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1"
@@ -72582,7 +72582,7 @@ let sqlite_having7_src = {|
 @const SQL_NULL_AND7 = utf8:"select grp from u group by grp having count(*) >= 1 and sum(val) > 0 and count(*) >= 1 and count(val) >= 0 and max(val) >= 0 and min(val) >= 0 and count(*) <= 2"
 @const SQL_NULLVAL7 = utf8:"select grp from t group by grp having count(*) > null or count(*) >= 3 and sum(val) >= 40 and avg(val) >= 20 and min(val) >= 10 and max(val) < 50 and count(val) >= 2"
 @const SQL_BAD8 = utf8:"select count(*) as n from t having sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1"
-@const SQL_BAD_ALIAS7 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and n > 1"
+@const SQL_BAD_ALIAS7 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and z > 1"
 @const SQL_BAD_COL7 = utf8:"select grp from t group by grp having count(*) > 1 or sum(val) > 1 or count(*) > 1 or sum(val) > 1 or count(*) > 1 or sum(val) > 1 or sum(nope) > 1"
 @const SQL_BAD_FUNC7 = utf8:"select grp from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and foo(val) > 1"
 @const SQL_BAD_PAREN7 = utf8:"select grp from t group by grp having (count(*) > 1) and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1"
@@ -74191,7 +74191,7 @@ let sqlite_having8_src = {|
 @const SQL_NULL_AND8 = utf8:"select grp from u group by grp having count(*) >= 1 and sum(val) > 0 and count(*) >= 1 and count(val) >= 0 and max(val) >= 0 and min(val) >= 0 and count(*) <= 2 and count(*) >= 1"
 @const SQL_NULLVAL8 = utf8:"select grp from t group by grp having count(*) > null or count(*) >= 3 and sum(val) >= 40 and avg(val) >= 20 and min(val) >= 10 and max(val) < 50 and count(val) >= 2 and count(*) >= 1"
 @const SQL_BAD9 = utf8:"select count(*) as n from t having sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1"
-@const SQL_BAD_ALIAS8 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and n > 1"
+@const SQL_BAD_ALIAS8 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and z > 1"
 @const SQL_BAD_COL8 = utf8:"select grp from t group by grp having count(*) > 1 or sum(val) > 1 or count(*) > 1 or sum(val) > 1 or count(*) > 1 or sum(val) > 1 or count(*) > 1 or sum(nope) > 1"
 @const SQL_BAD_FUNC8 = utf8:"select grp from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and foo(val) > 1"
 @const SQL_BAD_PAREN8 = utf8:"select grp from t group by grp having (count(*) > 1) and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and count(*) > 1"
@@ -75808,7 +75808,7 @@ let sqlite_having9_src = {|
 @const SQL_NULL_AND9 = utf8:"select grp from u group by grp having count(*) >= 1 and sum(val) > 0 and count(*) >= 1 and count(val) >= 0 and max(val) >= 0 and min(val) >= 0 and count(*) <= 2 and count(*) >= 1 and sum(val) <= 99"
 @const SQL_NULLVAL9 = utf8:"select grp from t group by grp having count(*) > null or count(*) >= 3 and sum(val) >= 40 and avg(val) >= 20 and min(val) >= 10 and max(val) < 50 and count(val) >= 2 and count(*) >= 1 and sum(val) <= 60"
 @const SQL_BAD10 = utf8:"select count(*) as n from t having sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1"
-@const SQL_BAD_ALIAS9 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and count(*) > 1 and n > 1"
+@const SQL_BAD_ALIAS9 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and count(*) > 1 and z > 1"
 @const SQL_BAD_COL9 = utf8:"select grp from t group by grp having count(*) > 1 or sum(val) > 1 or count(*) > 1 or sum(val) > 1 or count(*) > 1 or sum(val) > 1 or count(*) > 1 or count(*) > 1 or sum(nope) > 1"
 @const SQL_BAD_FUNC9 = utf8:"select grp from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and count(*) > 1 and foo(val) > 1"
 @const SQL_BAD_PAREN9 = utf8:"select grp from t group by grp having (count(*) > 1) and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1"
@@ -77373,7 +77373,7 @@ let sqlite_having10_src = {|
 @const SQL_NULL_AND10 = utf8:"select grp from u group by grp having count(*) >= 1 and sum(val) > 0 and count(*) >= 1 and count(val) >= 0 and max(val) >= 0 and min(val) >= 0 and count(*) <= 2 and count(*) >= 1 and sum(val) <= 99 and count(*) >= 1"
 @const SQL_NULLVAL10 = utf8:"select grp from t group by grp having count(*) > null or count(*) >= 3 and sum(val) >= 40 and avg(val) >= 20 and min(val) >= 10 and max(val) < 50 and count(val) >= 2 and count(*) >= 1 and sum(val) <= 60 and count(*) >= 1"
 @const SQL_BAD11 = utf8:"select count(*) as n from t having sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1"
-@const SQL_BAD_ALIAS10 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and n > 1"
+@const SQL_BAD_ALIAS10 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and z > 1"
 @const SQL_BAD_COL10 = utf8:"select grp from t group by grp having count(*) > 1 or sum(val) > 1 or count(*) > 1 or sum(val) > 1 or count(*) > 1 or sum(val) > 1 or count(*) > 1 or count(*) > 1 or count(*) > 1 or sum(nope) > 1"
 @const SQL_BAD_FUNC10 = utf8:"select grp from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and foo(val) > 1"
 @const SQL_BAD_PAREN10 = utf8:"select grp from t group by grp having (count(*) > 1) and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1"
@@ -78947,7 +78947,7 @@ let sqlite_having11_src = {|
 @const SQL_NULL_AND11 = utf8:"select grp from u group by grp having count(*) >= 1 and sum(val) > 0 and count(*) >= 1 and count(val) >= 0 and max(val) >= 0 and min(val) >= 0 and count(*) <= 2 and count(*) >= 1 and sum(val) <= 99 and count(*) >= 1 and max(val) >= 5"
 @const SQL_NULLVAL11 = utf8:"select grp from t group by grp having count(*) > null or count(*) >= 3 and sum(val) >= 40 and avg(val) >= 20 and min(val) >= 10 and max(val) < 50 and count(val) >= 2 and count(*) >= 1 and sum(val) <= 60 and count(*) >= 1 and max(val) < 50"
 @const SQL_BAD12 = utf8:"select count(*) as n from t having sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1"
-@const SQL_BAD_ALIAS11 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and n > 1"
+@const SQL_BAD_ALIAS11 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and z > 1"
 @const SQL_BAD_COL11 = utf8:"select grp from t group by grp having count(*) > 1 or sum(val) > 1 or count(*) > 1 or sum(val) > 1 or count(*) > 1 or sum(val) > 1 or count(*) > 1 or count(*) > 1 or count(*) > 1 or count(*) > 1 or sum(nope) > 1"
 @const SQL_BAD_FUNC11 = utf8:"select grp from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and foo(val) > 1"
 @const SQL_BAD_PAREN11 = utf8:"select grp from t group by grp having (count(*) > 1) and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1"
@@ -80369,7 +80369,7 @@ let sqlite_having12_src = {|
 @const SQL_NULL_AND12 = utf8:"select grp from u group by grp having count(*) >= 1 and sum(val) > 0 and count(*) >= 1 and count(val) >= 0 and max(val) >= 0 and min(val) >= 0 and count(*) <= 2 and count(*) >= 1 and sum(val) <= 99 and count(*) >= 1 and max(val) >= 5 and min(val) <= 5"
 @const SQL_NULLVAL12 = utf8:"select grp from t group by grp having count(*)>null or count(*)>=3 and sum(val)>=40 and avg(val)>=20 and min(val)>=10 and max(val)<50 and count(val)>=2 and count(*)>=1 and sum(val)<=60 and count(*)>=1 and max(val)<50 and min(val)<=10"
 @const SQL_BAD13 = utf8:"select count(*) as n from t having sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1 and sum(id)>1"
-@const SQL_BAD_ALIAS12 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and n > 1"
+@const SQL_BAD_ALIAS12 = utf8:"select grp, count(*) as n from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and z > 1"
 @const SQL_BAD_COL12 = utf8:"select grp from t group by grp having count(*) > 1 or sum(val) > 1 or count(*) > 1 or sum(val) > 1 or count(*) > 1 or sum(val) > 1 or count(*) > 1 or count(*) > 1 or count(*) > 1 or count(*) > 1 or count(*) > 1 or sum(nope) > 1"
 @const SQL_BAD_FUNC12 = utf8:"select grp from t group by grp having count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and foo(val) > 1"
 @const SQL_BAD_PAREN12 = utf8:"select grp from t group by grp having (count(*) > 1) and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and sum(val) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1 and count(*) > 1"
@@ -284187,14 +284187,14 @@ let sqlite_func_src = {|
 @const S117 = utf8:"select sum(a),length(c) from t"
 @const S118 = utf8:"select a from t group by abs(a)"
 @const S119 = utf8:"select abs(a) from t group by q"
-@const S120 = utf8:"select count(*) as n from t having abs(a)>1"
-@const S121 = utf8:"select count(*) as n from t having length(a)>1"
+@const S120 = utf8:"select count(*) as n from t having abs(z)>1"
+@const S121 = utf8:"select count(*) as n from t having length(z)>1"
 @const S122 = utf8:"select count(*) as n from t order by abs(n)"
 @const S123 = utf8:"select count(a,b) from t"
 @const S124 = utf8:"select min(1,2) from t"
 @const S125 = utf8:"select max(1,2) from t"
 @const S126 = utf8:"select sum(a,b) from t"
-@const S127 = utf8:"select count(*) as n from t where abs(a)>1 group by b having coalesce(n,0)>0"
+@const S127 = utf8:"select count(*) as n from t where abs(a)>1 group by b having coalesce(z,0)>0"
 @const S128 = utf8:"select nosuch(a) from t"
 @const S129 = utf8:"select sqrt(4) from t"
 @const S130 = utf8:"select abs() from t"
@@ -287299,7 +287299,7 @@ let sqlite_case_src = {|
 @const S121 = utf8:"select count(case when sum(a)=1 then 1 end) from t"
 @const S122 = utf8:"select a from t group by case when a>1 then 1 end"
 @const S123 = utf8:"select case when a>1 then 1 end from t group by q"
-@const S124 = utf8:"select count(*) as n from t having case when n>1 then 1 end"
+@const S124 = utf8:"select count(*) as n from t having case when z>1 then 1 end"
 @const S125 = utf8:"select t.a from t join u on case when t.a=1 then 1 end=u.id"
 @const S126 = utf8:"insert into u values(case when 1 then 1 end,2)"
 @const S127 = utf8:"select a from t where case when a=1 then 1 end is tru "
@@ -289987,7 +289987,7 @@ let sqlite_strfunc_src = {|
 @const S144 = utf8:"select count(substr(sum(c),1)) from t"
 @const S145 = utf8:"select a from t group by substr(c,1)"
 @const S146 = utf8:"select substr(c,1) from t group by q"
-@const S147 = utf8:"select count(*) as n from t having instr(c,'x')>0"
+@const S147 = utf8:"select count(*) as n from t having instr(z,'x')>0"
 @const S148 = utf8:"select a from t where substr(c,1) is tru "
 @const S149 = utf8:"select a from t where instr(c,'x') between 1 and +"
 @const S150 = utf8:"select a from t where substr(c,1) in ('a'+"
@@ -293044,7 +293044,7 @@ let sqlite_concatcast_src = {|
 @const S154 = utf8:"select count(cast(sum(a) as text)) from t"
 @const S155 = utf8:"select a from t group by a||b"
 @const S156 = utf8:"select cast(a as text) from t group by q"
-@const S157 = utf8:"select count(*) as n from t having cast(a as integer)>0"
+@const S157 = utf8:"select count(*) as n from t having cast(z as integer)>0"
 @const S158 = utf8:"select a from t where a||b is tru "
 @const S159 = utf8:"select a from t where cast(a as text) between '1' and+'9'"
 @const S160 = utf8:"select a from t where a||'' in ('1'+"
@@ -295580,7 +295580,7 @@ let sqlite_distinctagg_src = {|
 @const S150 = utf8:"select count(distinct v) from t join m on t.v=m.q"
 @const S151 = utf8:"select count(distinct v) from t union select count(distinct v) from t"
 @const S152 = utf8:"select v from t union select count(distinct v) from t"
-@const S153 = utf8:"select count(distinct v) as c from t having c>1"
+@const S153 = utf8:"select count(distinct v) as c from t having z>1"
 @const S154 = utf8:"select count(distinct v) as c from t having count(distinct *)>1"
 @const S155 = utf8:"select count(distinct v) as c from t having sum(distinct zzz)>1"
 @const S156 = utf8:"select g from t group by count(distinct v)"
@@ -453877,9 +453877,9 @@ let sqlite_havjoin146_src = {|
 @const S95 = utf8:"select g from t group by g having exists(select 1 from q order by id)"
 @const S96 = utf8:"select g from t group by g having exists(select 1 from q limit 1)"
 @const S97 = utf8:"select g from t group by g having g in (select id from u having count(*)>0)"
-@const S98 = utf8:"select g from t group by g having g"
-@const S99 = utf8:"select g from t group by g having g+1"
-@const S100 = utf8:"select g from t group by g having case when g=1 then 1 else 0 end"
+@const S98 = utf8:"select g from t group by g having z"
+@const S99 = utf8:"select g from t group by g having z+1"
+@const S100 = utf8:"select g from t group by g having case when z=1 then 1 else 0 end"
 @const S101 = utf8:"select g from t group by g having (select max(w) from u)"
 @const S102 = utf8:"select g from t group by g having sum(v)+1>0"
 @const S103 = utf8:"select g from t group by g having abs(sum(v))>0"
@@ -484744,7 +484744,7 @@ let sqlite_subjoin156_src = {|
 @const S90 = utf8:"select a from t where a in (select x from u having count(*)>1)"
 @const S91 = utf8:"select a from t where a in (select x from u where x>1 group by x having count(*)>1 and count(*)<9) order by a"
 @const S92 = utf8:"[{\"a\":2}]"
-@const S93 = utf8:"select a from t where a in (select x from u group by x having x<9)"
+@const S93 = utf8:"select a from t where a in (select x from u group by x having z<9)"
 @const S94 = utf8:"select a from t where a in (select x from u group by x,y) order by a"
 @const S95 = utf8:"[{\"a\":2}]"
 @const S96 = utf8:"select b from t where b in (select b from t group by b having count(*)>1) order by a"
@@ -484786,7 +484786,7 @@ let sqlite_subjoin156_src = {|
 @const S132 = utf8:"select a from t where a in (select x from u where x=t.q group by x)"
 @const S133 = utf8:"select (select count(*) from u join v on v.x=u.x where u.x=t.q) as n from t"
 @const S134 = utf8:"select a from t where exists(select 1 from u join v on v.z=t.a)"
-@const S135 = utf8:"select a from t where exists(select x from u group by x having x=t.a)"
+@const S135 = utf8:"select a from t where exists(select x from u group by x having z=t.a)"
 @const S136 = utf8:"select a from t where a in (select t.q from u)"
 @const S137 = utf8:"select a from t where exists(select 1 from u where u.x=t.a) order by a"
 @const S138 = utf8:"[{\"a\":2}]"
@@ -488891,7 +488891,7 @@ let sqlite_joingroup157_src = {|
 @const S78 = utf8:"select t.b as b,count(*) as c from t join u on u.a=t.a group by t.b having sum(u.w+1)>30 and count(distinct u.w)>=2 order by t.b"
 @const S79 = utf8:"[]"
 @const S80 = utf8:"select t.a as a from t join u on u.a=t.a having count(*)>1"
-@const S81 = utf8:"select t.a as a,count(*) as c from t join u on u.a=t.a group by t.a having t.a>0"
+@const S81 = utf8:"select t.a as a,count(*) as c from t join u on u.a=t.a group by t.a having t.z>0"
 @const S82 = utf8:"select t.b as b,sum(u.w) as s from t join u on u.a=t.a group by t.b order by s desc,t.b limit 1"
 @const S83 = utf8:"[{\"b\":\"Y\",\"s\":15}]"
 @const S84 = utf8:"select t.b as b,count(*) as c from t join u on u.a=t.a group by t.b order by b"
@@ -491653,7 +491653,7 @@ let sqlite_corrcap158_src = {|
 @const S27 = utf8:"select a from t where a in (select t.a from u join v on v.x=u.x) order by a"
 @const S28 = utf8:"select a from t where exists(select t.a from u join v on v.x=u.x where u.x=2) order by a"
 @const S29 = utf8:"[{\"a\":null},{\"a\":1},{\"a\":2},{\"a\":3}]"
-@const S30 = utf8:"select a,(select t.a+count(*) from u group by u.x having u.x=2) as n from t"
+@const S30 = utf8:"select a,(select t.a+count(*) from u group by u.x having u.z=2) as n from t"
 @const S31 = utf8:"select a from t where a in (select distinct t.a from u join v on v.x=u.x) order by a"
 @const S32 = utf8:"select a from t where a in (select x from u where x=t.a union select x from v where x=t.a) order by a"
 @const S33 = utf8:"select a from t where a in (select x from w union select x from u where x=t.a) order by a"
@@ -491672,8 +491672,8 @@ let sqlite_corrcap158_src = {|
 @const S46 = utf8:"select a from t where exists(select 1 from (select t.a as k from u) d where d.k=2) order by a"
 @const S47 = utf8:"select a from t where exists(select 1 from (select x from u) d where d.x=t.a) order by a"
 @const S48 = utf8:"select a from t where exists(select 1 from u join v on v.x=u.x and u.x=t.a)"
-@const S49 = utf8:"select a,(select sum(u.x+t.a) from u group by u.x having u.x=2) as n from t"
-@const S50 = utf8:"select a from t where exists(select x from u group by x having t.a>1)"
+@const S49 = utf8:"select a,(select sum(u.x+t.a) from u group by u.x having u.z=2) as n from t"
+@const S50 = utf8:"select a from t where exists(select x from u group by x having t.z>1)"
 @const S51 = utf8:"select a,case when exists(select 1 from u join v on v.x=u.x where u.x=t.a) then 'y' else 'n' end as f from t order by a"
 @const S52 = utf8:"[{\"a\":null,\"f\":\"n\"},{\"a\":1,\"f\":\"n\"},{\"a\":2,\"f\":\"y\"},{\"a\":3,\"f\":\"n\"}]"
 @const S53 = utf8:"select a,count(*) as n from t group by a having exists(select 1 from u join v on v.x=u.x where u.x=t.a) order by a"
@@ -528836,8 +528836,8 @@ let sqlite_insjoin168_src = {|
 @const S73 = utf8:"insert into d(x,z) select count(*),x from s having count(*)>2"
 @const S74 = utf8:"insert into d(x,z) select count(*),x from s having count(*)>9"
 @const S75 = utf8:"insert into d(x,z) select a,1 from s having count(*)>1"
-@const S76 = utf8:"insert into d(x,z) select a,count(*) as n from s group by a having n>1"
-@const S77 = utf8:"insert into d(x,z) select count(*),1 from s having a>0"
+@const S76 = utf8:"insert into d(x,z) select a,count(*) as n from s group by a having z>1"
+@const S77 = utf8:"insert into d(x,z) select count(*),1 from s having z>0"
 @const S78 = utf8:"insert into d(x,z) select a,count(*) from s group by 9"
 @const S79 = utf8:"insert into d(x,z) select a,count(*) from s group by a+1"
 @const S80 = utf8:"insert into d(x,z) select count(*)+1,1 from s"
@@ -538484,8 +538484,8 @@ let sqlite_grpexpr170_src = {|
 @const S48 = utf8:"[{\"x\":1,\"n\":4},{\"x\":0,\"n\":1},{\"x\":null,\"n\":1}]"
 @const S49 = utf8:"select a%2 as x,count(*) as n from t group by x having count(*)>1 order by x"
 @const S50 = utf8:"[{\"x\":1,\"n\":4}]"
-@const S51 = utf8:"select a%2 as x,count(*) as n from t group by x having x=1"
-@const S52 = utf8:"select a%2 as x,count(*) as n from t group by x having n>1"
+@const S51 = utf8:"select a%2 as x,count(*) as n from t group by x having y=1"
+@const S52 = utf8:"select a%2 as x,count(*) as n from t group by x having z>1"
 @const S53 = utf8:"select distinct a%2 as x,count(*) as n from t group by x order by x"
 @const S54 = utf8:"[{\"x\":null,\"n\":1},{\"x\":0,\"n\":1},{\"x\":1,\"n\":4}]"
 @const S55 = utf8:"select a+1 as x,sum(c) as s from t group by x,b order by 1,2"
@@ -543002,6 +543002,3821 @@ L_ERR:
     return 1
 |}
 
+let sqlite_havord171_src = {|@const S1 = utf8:"ok\n"
+@const S2 = utf8:"err\n"
+@const S3 = utf8:"sq171_main.db"
+@const S4 = utf8:"sq171_main.db.lock"
+@const S5 = utf8:"sq171_aux.db"
+@const S6 = utf8:"sq171_aux.db.lock"
+@const S7 = utf8:"create table t(a text, b int)"
+@const S8 = utf8:"insert into t values('p',10),('p',20),('q',5),('q',7),(null,3)"
+@const S9 = utf8:"create table tc(a text collate nocase, b int)"
+@const S10 = utf8:"insert into tc values('P',10),('p',20),('q',5)"
+@const S11 = utf8:"create table u(c int)"
+@const S12 = utf8:"insert into u values(30),(12)"
+@const S13 = utf8:"create table e(a text, b int)"
+@const S14 = utf8:"select a, sum(b) as s from t group by a having s > 15 order by a"
+@const S15 = utf8:"[{\"a\":\"p\",\"s\":30}]"
+@const S16 = utf8:"select a, sum(b) as s from t group by a having s order by a"
+@const S17 = utf8:"[{\"a\":null,\"s\":3},{\"a\":\"p\",\"s\":30},{\"a\":\"q\",\"s\":12}]"
+@const S18 = utf8:"select a, sum(b) as s from t group by a having not s > 15 order by a"
+@const S19 = utf8:"[{\"a\":null,\"s\":3},{\"a\":\"q\",\"s\":12}]"
+@const S20 = utf8:"select a, sum(b) as s from t group by a having not (s > 15) order by a"
+@const S21 = utf8:"select a, sum(b) s from t group by a having S > 15 order by a"
+@const S22 = utf8:"select a, count(*) as n, sum(b) as s from t group by a having s > n order by a"
+@const S23 = utf8:"[{\"a\":null,\"n\":1,\"s\":3},{\"a\":\"p\",\"n\":2,\"s\":30},{\"a\":\"q\",\"n\":2,\"s\":12}]"
+@const S24 = utf8:"select a, sum(b) as s from t group by a having 15 < s order by a"
+@const S25 = utf8:"select a, sum(b) as s from t group by a having s + 1 > 16 and s < 40 order by a"
+@const S26 = utf8:"select a, sum(b) as s from t group by a having abs(s) > 15 or s = 3 order by a"
+@const S27 = utf8:"[{\"a\":null,\"s\":3},{\"a\":\"p\",\"s\":30}]"
+@const S28 = utf8:"select a, sum(b) as s from t group by a having case when s > 15 then 1 else 0 end order by a"
+@const S29 = utf8:"select a, sum(b) as s from t group by a having s in (30, 12) order by a"
+@const S30 = utf8:"[{\"a\":\"p\",\"s\":30},{\"a\":\"q\",\"s\":12}]"
+@const S31 = utf8:"select a, sum(b) as s from t group by a having s not in (30, 12) order by a"
+@const S32 = utf8:"[{\"a\":null,\"s\":3}]"
+@const S33 = utf8:"select a, sum(b) as s from t group by a having s between 12 and 30 order by a"
+@const S34 = utf8:"select a, sum(b) as s from t group by a having s is not null order by a"
+@const S35 = utf8:"select a, sum(b) as s from t group by a having s is 30 order by a"
+@const S36 = utf8:"select a, sum(b) as s from t group by a having s <> 12 order by a"
+@const S37 = utf8:"select a as g, sum(b) as s from t group by a having g like 'p%' order by a"
+@const S38 = utf8:"[{\"g\":\"p\",\"s\":30}]"
+@const S39 = utf8:"select a as g, sum(b) as s from t group by a having g glob 'p*' order by a"
+@const S40 = utf8:"select a, sum(b) as s from t group by a having s collate nocase = 30 order by a"
+@const S41 = utf8:"select a, sum(b) as s, count(*) as s from t group by a having s > 15 order by a"
+@const S42 = utf8:"[{\"a\":\"p\",\"s\":30,\"s\":2}]"
+@const S43 = utf8:"select a, count(*) as s, sum(b) as s from t group by a having s > 15 order by a"
+@const S44 = utf8:"[]"
+@const S45 = utf8:"select a, sum(distinct b) as s from t group by a having s > 15 order by a"
+@const S46 = utf8:"select a, avg(b) as m from t group by a having m > 6 order by a"
+@const S47 = utf8:"[{\"a\":\"p\",\"m\":15.0}]"
+@const S48 = utf8:"select a, min(b) as lo, max(b) as hi from t group by a having hi - lo > 5 order by a"
+@const S49 = utf8:"[{\"a\":\"p\",\"lo\":10,\"hi\":20}]"
+@const S50 = utf8:"select a, count(b) as n from t group by a having n >= 2 order by a"
+@const S51 = utf8:"[{\"a\":\"p\",\"n\":2},{\"a\":\"q\",\"n\":2}]"
+@const S52 = utf8:"select a, sum(b) as s from t group by a having 2 > 15 order by a"
+@const S53 = utf8:"select a, sum(b) as s from t group by a having 2 order by a"
+@const S54 = utf8:"select a, sum(b) as s from t group by a having 0 order by a"
+@const S55 = utf8:"select a, sum(b) as s from t group by a having -1 order by a"
+@const S56 = utf8:"select a, sum(b) as s from t group by a having 99 > 0 order by a"
+@const S57 = utf8:"select a, sum(b) as s from t group by a having (2) > 15 order by a"
+@const S58 = utf8:"select a, sum(b) as s from t group by a having +2 > 15 order by a"
+@const S59 = utf8:"select a, sum(b) as s from t group by a having not 0 order by a"
+@const S60 = utf8:"select a, sum(b) as s from t group by a having 1 and s > 15 order by a"
+@const S61 = utf8:"select a, sum(b) as s from t group by a having 'x' order by a"
+@const S62 = utf8:"select a, sum(b) as s from t group by a having null order by a"
+@const S63 = utf8:"select a, sum(b) as s from t group by a having not null order by a"
+@const S64 = utf8:"select a as g, sum(b) as s from t group by a having g = 'p' order by a"
+@const S65 = utf8:"select upper(a) as g, sum(b) as s from t group by upper(a) having g = 'P' order by g"
+@const S66 = utf8:"[{\"g\":\"P\",\"s\":30}]"
+@const S67 = utf8:"select a as x, sum(b) as s from t group by a having x = 'p' order by a"
+@const S68 = utf8:"[{\"x\":\"p\",\"s\":30}]"
+@const S69 = utf8:"select b as a, sum(b) as s from t group by b having a > 15 order by b"
+@const S70 = utf8:"[{\"a\":5,\"s\":5},{\"a\":7,\"s\":7},{\"a\":10,\"s\":10},{\"a\":20,\"s\":20}]"
+@const S71 = utf8:"select a, sum(b) as b from t group by a having b > 15 order by a"
+@const S72 = utf8:"select a collate nocase as g, sum(b) as s from tc group by a having g = 'p' order by s"
+@const S73 = utf8:"select a, sum(b) as s from tc group by a having a = 'p' order by s"
+@const S74 = utf8:"[{\"a\":\"P\",\"s\":30}]"
+@const S75 = utf8:"select sum(b) as s from t having s > 15"
+@const S76 = utf8:"[{\"s\":45}]"
+@const S77 = utf8:"select sum(b) as s from t having s > 100"
+@const S78 = utf8:"select sum(b) as s from e having s is null"
+@const S79 = utf8:"[{\"s\":null}]"
+@const S80 = utf8:"select sum(b) as s from e having s"
+@const S81 = utf8:"select count(*) as n from e having n = 0"
+@const S82 = utf8:"[{\"n\":0}]"
+@const S83 = utf8:"select a, sum(b) as s from e group by a having s > 0 order by a"
+@const S84 = utf8:"drop table tc"
+@const S85 = utf8:"drop table e"
+@const S86 = utf8:"create table big(x int)"
+@const S87 = utf8:"insert into big values(9223372036854775807),(1)"
+@const S88 = utf8:"select sum(x) as s from big having 0 and s > 0"
+@const S89 = utf8:"select sum(x) as s from big having s > 0"
+@const S90 = utf8:"create table j2(a text, d int)"
+@const S91 = utf8:"insert into j2 values('p',1),('q',2)"
+@const S92 = utf8:"select a, sum(b) as s from t where b > 4 group by a having s > 15 order by s desc limit 1"
+@const S93 = utf8:"select distinct a, sum(b) as s from t group by a having s > 10 order by a"
+@const S94 = utf8:"select a, sum(b) as s from t group by 1 having s > 15 order by 2 desc"
+@const S95 = utf8:"select a, sum(b) as s from t group by a having s > 10 order by a limit 1 offset 1"
+@const S96 = utf8:"[{\"a\":\"q\",\"s\":12}]"
+@const S97 = utf8:"select *, sum(b) as s from t group by a, b having s > 15 order by a"
+@const S98 = utf8:"[{\"a\":\"p\",\"b\":20,\"s\":20}]"
+@const S99 = utf8:"select a, sum(b) as s from t group by a having s > 15 and count(*) > 1 order by a"
+@const S100 = utf8:"select a, sum(b) as s from t group by a having count(*) > 1 and s > 15 order by a"
+@const S101 = utf8:"select a, sum(b) as s from t group by a having s > 15 or count(*) = 1 order by a"
+@const S102 = utf8:"select a, sum(b) as s from t group by a having exists(select 1 from u where u.c = 30) and s > 15 order by a"
+@const S103 = utf8:"select a, sum(b) as s from t group by a having s in (select c from u) order by a"
+@const S104 = utf8:"select a, sum(b) as s from t group by a having not exists(select 1 from u where u.c = 99) and s > 15 order by a"
+@const S105 = utf8:"select a, sum(b) as s from t group by a having exists(select 1 from u) = 1 and s > 15 order by a"
+@const S106 = utf8:"select t.a, sum(t.b) as s from t join j2 on j2.a = t.a group by t.a having s > 15 order by t.a"
+@const S107 = utf8:"select t.a as g, sum(t.b) as s from t left join j2 on j2.a = t.a group by t.a having g = 'p' order by t.a"
+@const S108 = utf8:"select t.a, sum(t.b) as s from t join j2 on j2.a = t.a group by t.a having t.a = 'p' order by t.a"
+@const S109 = utf8:"select a, sum(b) as s from t join j2 on j2.a = t.a group by a having s > 15 order by a"
+@const S110 = utf8:"select a, s from (select a, sum(b) as s from t group by a having s > 15) order by a"
+@const S111 = utf8:"with w as (select a, sum(b) as s from t group by a having s > 15) select a, s from w order by a"
+@const S112 = utf8:"create view v as select a, sum(b) as s from t group by a having s > 15"
+@const S113 = utf8:"select a, s from v order by a"
+@const S114 = utf8:"create view vbad as select a, sum(b) as s from t group by a having zz > 1"
+@const S115 = utf8:"select a, s from vbad order by a"
+@const S116 = utf8:"drop view vbad"
+@const S117 = utf8:"drop table big"
+@const S118 = utf8:"drop table j2"
+@const S119 = utf8:"create table ct as select a, sum(b) as s from t group by a having s > 10"
+@const S120 = utf8:"select a, s from ct order by a"
+@const S121 = utf8:"select a from t where b in (select sum(b) as s from t group by a having s > 15) order by a, b"
+@const S122 = utf8:"select a, b from t where exists(select 1 from t t2 group by t2.a having sum(t2.b) > 15) order by a, b"
+@const S123 = utf8:"[{\"a\":null,\"b\":3},{\"a\":\"p\",\"b\":10},{\"a\":\"p\",\"b\":20},{\"a\":\"q\",\"b\":5},{\"a\":\"q\",\"b\":7}]"
+@const S124 = utf8:"select (select sum(b) as s from t having s > 15) as v"
+@const S125 = utf8:"[{\"v\":45}]"
+@const S126 = utf8:"select a, sum(b) as s from t group by a having s > 15 union select a, b from t"
+@const S127 = utf8:"explain select a, sum(b) as s from t group by a having s > 15"
+@const S128 = utf8:"[{\"addr\":0,\"opcode\":\"Init\",\"p1\":0,\"p2\":3,\"p3\":0,\"p4\":null,\"p5\":0,\"comment\":null},{\"addr\":1,\"opcode\":\"OpenRead\",\"p1\":0,\"p2\":0,\"p3\":0,\"p4\":\"t\",\"p5\":0,\"comment\":null},{\"addr\":2,\"opcode\":\"Scan\",\"p1\":0,\"p2\":0,\"p3\":0,\"p4\":\"t\",\"p5\":0,\"comment\":null},{\"addr\":3,\"opcode\":\"Halt\",\"p1\":0,\"p2\":0,\"p3\":0,\"p4\":null,\"p5\":0,\"comment\":null}]"
+@const S129 = utf8:"create table dest(x text, z int)"
+@const S130 = utf8:"insert into dest select a, sum(b) as s from t group by a having s > 10"
+@const S131 = utf8:"select x, z from dest order by x"
+@const S132 = utf8:"[{\"x\":\"p\",\"z\":30},{\"x\":\"q\",\"z\":12}]"
+@const S133 = utf8:"insert into dest select a, sum(b) as s from t group by a having zz > 1"
+@const S134 = utf8:"select count(*) as n from dest"
+@const S135 = utf8:"[{\"n\":2}]"
+@const S136 = utf8:"drop table ct"
+@const S137 = utf8:"create table log(x text, z int)"
+@const S138 = utf8:"create trigger trg after insert on u begin insert into log select a, sum(b) as s from t group by a having s > 15; end"
+@const S139 = utf8:"insert into u values(7)"
+@const S140 = utf8:"select x, z from log order by x"
+@const S141 = utf8:"[{\"x\":\"p\",\"z\":30}]"
+@const S142 = utf8:"create trigger trgbad after insert on u begin insert into log select a, sum(b) as s from t group by a having zz > 1; end"
+@const S143 = utf8:"insert into u values(8)"
+@const S144 = utf8:"drop trigger trgbad"
+@const S145 = utf8:"select count(*) as n from u"
+@const S146 = utf8:"[{\"n\":3}]"
+@const S147 = utf8:"begin"
+@const S148 = utf8:"insert into dest select a, sum(b) as s from t group by a having s > 15"
+@const S149 = utf8:"rollback"
+@const S150 = utf8:"savepoint sp"
+@const S151 = utf8:"insert into dest values('w', 1)"
+@const S152 = utf8:"rollback to sp"
+@const S153 = utf8:"release sp"
+@const S154 = utf8:"commit"
+@const S155 = utf8:"drop table log"
+@const S156 = utf8:"create table gen(a text, b int, c int generated always as (b + 1))"
+@const S157 = utf8:"insert into gen(a, b) values('p', 10),('p', 20),('q', 5)"
+@const S158 = utf8:"select a, sum(c) as s from gen group by a having s > 15 order by a"
+@const S159 = utf8:"[{\"a\":\"p\",\"s\":32}]"
+@const S160 = utf8:"drop table gen"
+@const S161 = utf8:"create table par(id int primary key)"
+@const S162 = utf8:"drop table dest"
+@const S163 = utf8:"create table chi(pid int references par(id), v int)"
+@const S164 = utf8:"insert into par values(1),(2)"
+@const S165 = utf8:"insert into chi values(1,10),(1,20),(2,5)"
+@const S166 = utf8:"select pid, sum(v) as s from chi group by pid having s > 15 order by pid"
+@const S167 = utf8:"[{\"pid\":1,\"s\":30}]"
+@const S168 = utf8:"select a, sum(b) as s from t group by a having zz > 1 order by a"
+@const S169 = utf8:"select a, sum(b) as s from t group by a having 1 or zz > 1 order by a"
+@const S170 = utf8:"select a, sum(b) as s from t group by a having t.s > 15 order by a"
+@const S171 = utf8:"select a, sum(b) as s from t group by a having s collate bogus = 30 order by a"
+@const S172 = utf8:"select b as e from t having e > 15"
+@const S173 = utf8:"select 1 as one having one"
+@const S174 = utf8:"select a, sum(b) as s from t group by a having abs(sum(b)) > 1 order by a"
+@const S175 = utf8:"select a, sum(b) as s from t group by a having 15 < sum(b) order by a"
+@const S176 = utf8:"select a, sum(b) as s from t group by a having (s > 15) order by a"
+@const S177 = utf8:"select a, sum(b) as s from t group by a having s == 30 order by a"
+@const S178 = utf8:"select a, sum(b) as s from t group by a having (select 15) < s order by a"
+@const S179 = utf8:"select a, sum(b) as s from t group by a having s in (n, 30) order by a"
+@const S180 = utf8:"select a, sum(b) as s from t group by a having sum(s) > 1 order by a"
+@const S181 = utf8:"select a, sum(b) as \"s s\" from t group by a having \"s s\" > 15 order by a"
+@const S182 = utf8:"select a, sum(b) as s from t group by a having s > 0 and s > 1 and s > 2 and s > 3 and s > 4 and s > 5 and s > 6 and s > 7 and s > 8 and s > 9 and s > 10 and s > 11 and s > 12 and s > 13 and s > 14 and s > 15 and s > 16 and s > 17 and s > 18 and s > 19 and s > 20 and s > 21 and s > 22 and s > 23 and s > 24 and s > 25 and s > 26 and s > 27 and s > 28 and s > 29 and s > 30 and s > 31 order by a"
+@const S183 = utf8:"select a, sum(b) as s from t group by a having s > 0 and s > 1 and s > 2 and s > 3 and s > 4 and s > 5 and s > 6 and s > 7 and s > 8 and s > 9 and s > 10 and s > 11 and s > 12 and s > 13 and s > 14 and s > 15 and s > 16 and s > 17 and s > 18 and s > 19 and s > 20 and s > 21 and s > 22 and s > 23 and s > 24 and s > 25 and s > 26 and s > 27 and s > 28 and s > 29 and s > 30 and s > 31 and s > 32 order by a"
+@const S184 = utf8:"select a, sum(b) as s from t where b > ? group by a having s > ? order by a limit ?"
+@const S185 = utf8:"{\"a\":\"p\",\"s\":30}"
+@const S186 = utf8:"{\"a\":\"q\",\"s\":12}"
+@const S187 = utf8:"select a, sum(b) as s from t group by a having s > ? order by a"
+@const S188 = utf8:"select a, sum(b) as s from t group by a having zz > ? order by a"
+@const S189 = utf8:"drop table chi"
+@const S190 = utf8:"drop table par"
+@const S191 = utf8:"pragma query_only=1"
+@const S192 = utf8:"insert into dest values('z', 9)"
+@const S193 = utf8:"pragma query_only=0"
+@const S194 = utf8:"attach 'sq171_aux.db' as aux"
+@const S195 = utf8:"create table aux.at(p text, q int)"
+@const S196 = utf8:"insert into aux.at values('p',10),('p',20),('q',5)"
+@const S197 = utf8:"select p, sum(q) as s from aux.at group by p having s > 15 order by p"
+@const S198 = utf8:"[{\"p\":\"p\",\"s\":30}]"
+@const S199 = utf8:"insert into aux.at select a, sum(b) as s from t group by a having s > 15"
+@const S200 = utf8:"select p, q from aux.at order by p, q"
+@const S201 = utf8:"[{\"p\":\"p\",\"q\":10},{\"p\":\"p\",\"q\":20},{\"p\":\"p\",\"q\":30},{\"p\":\"q\",\"q\":5}]"
+@const S202 = utf8:"detach aux"
+@extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
+@extern sa_node_plugin_sqlite_close(db: u64) -> i32
+@extern sa_node_plugin_sqlite_exec(db: u64, &sql: ptr, sql_len: u64) -> i32
+@extern sa_node_plugin_sqlite_query_json(db: u64, &sql: ptr, sql_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_prepare(db: u64, &sql: ptr, sql_len: u64, &out_stmt: ptr) -> i32
+@extern sa_node_plugin_sqlite_bind_int(stmt: u64, index: u64, value: i64) -> i32
+@extern sa_node_plugin_sqlite_bind_double(stmt: u64, index: u64, value: f64) -> i32
+@extern sa_node_plugin_sqlite_bind_text(stmt: u64, index: u64, &txt: ptr, txt_len: u64) -> i32
+@extern sa_node_plugin_sqlite_bind_blob(stmt: u64, index: u64, &txt: ptr, txt_len: u64) -> i32
+@extern sa_node_plugin_sqlite_bind_null(stmt: u64, index: u64) -> i32
+@extern sa_node_plugin_sqlite_step_json(stmt: u64, &out_ready: ptr, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_reset(stmt: u64) -> i32
+@extern sa_node_plugin_sqlite_clear_bindings(stmt: u64) -> i32
+@extern sa_node_plugin_sqlite_finalize(stmt: u64) -> i32
+@extern sa_std_fs_remove(&path: ptr, path_len: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chks(&p: ptr, &e: ptr, len: i64) -> i64:
+L_ENTRY:
+    i = 0
+    jmp L_H
+L_H:
+    done = uge i, len
+    br done -> L_Y, L_B
+L_B:
+    q = add p, i
+    a = load q+0 as u8
+    !q
+    q = add e, i
+    b = load q+0 as u8
+    !q
+    same = eq a, b
+    !a
+    !b
+    br same -> L_NX, L_N
+L_NX:
+    !same
+    !done
+    i = add i, 1
+    jmp L_H
+L_Y:
+    !done
+    !i
+    return 1
+L_N:
+    !same
+    !done
+    !i
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    buf = alloc 64
+    db = 0
+    st = 0
+    r = call @sa_std_fs_remove(&S3, 13)
+    !r
+    r = call @sa_std_fs_remove(&S4, 18)
+    !r
+    r = call @sa_std_fs_remove(&S5, 12)
+    !r
+    r = call @sa_std_fs_remove(&S6, 17)
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S3, 13, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S7, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S8, 62)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S9, 45)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S10, 46)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S11, 21)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S12, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S13, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S14, 64, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO1, L_QB1
+L_QO1:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX1
+L_QB1:
+    !d
+L_QX1:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S16, 59, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO2, L_QB2
+L_QO2:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 52)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S17, 52)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX2
+L_QB2:
+    !d
+L_QX2:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S18, 68, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO3, L_QB3
+L_QO3:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S19, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX3
+L_QB3:
+    !d
+L_QX3:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S20, 70, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO4, L_QB4
+L_QO4:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S19, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX4
+L_QB4:
+    !d
+L_QX4:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S21, 61, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO5, L_QB5
+L_QO5:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX5
+L_QB5:
+    !d
+L_QX5:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S22, 78, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO6, L_QB6
+L_QO6:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 70)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S23, 70)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX6
+L_QB6:
+    !d
+L_QX6:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S24, 64, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO7, L_QB7
+L_QO7:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX7
+L_QB7:
+    !d
+L_QX7:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S25, 79, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO8, L_QB8
+L_QO8:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX8
+L_QB8:
+    !d
+L_QX8:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S26, 78, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO9, L_QB9
+L_QO9:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S27, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX9
+L_QB9:
+    !d
+L_QX9:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S28, 92, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO10, L_QB10
+L_QO10:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX10
+L_QB10:
+    !d
+L_QX10:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S29, 71, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO11, L_QB11
+L_QO11:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S30, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX11
+L_QB11:
+    !d
+L_QX11:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S31, 75, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO12, L_QB12
+L_QO12:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S32, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX12
+L_QB12:
+    !d
+L_QX12:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S33, 77, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO13, L_QB13
+L_QO13:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S30, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX13
+L_QB13:
+    !d
+L_QX13:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S34, 71, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO14, L_QB14
+L_QO14:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 52)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S17, 52)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX14
+L_QB14:
+    !d
+L_QX14:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S35, 65, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO15, L_QB15
+L_QO15:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX15
+L_QB15:
+    !d
+L_QX15:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S36, 65, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO16, L_QB16
+L_QO16:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S27, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX16
+L_QB16:
+    !d
+L_QX16:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S37, 74, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO17, L_QB17
+L_QO17:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S38, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX17
+L_QB17:
+    !d
+L_QX17:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S39, 74, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO18, L_QB18
+L_QO18:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S38, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX18
+L_QB18:
+    !d
+L_QX18:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S40, 79, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO19, L_QB19
+L_QO19:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX19
+L_QB19:
+    !d
+L_QX19:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S41, 79, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO20, L_QB20
+L_QO20:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 24)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S42, 24)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX20
+L_QB20:
+    !d
+L_QX20:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S43, 79, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO21, L_QB21
+L_QO21:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S44, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX21
+L_QB21:
+    !d
+L_QX21:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S45, 73, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO22, L_QB22
+L_QO22:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX22
+L_QB22:
+    !d
+L_QX22:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S46, 63, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO23, L_QB23
+L_QO23:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 20)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 20)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX23
+L_QB23:
+    !d
+L_QX23:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S48, 84, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO24, L_QB24
+L_QO24:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S49, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX24
+L_QB24:
+    !d
+L_QX24:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S50, 66, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO25, L_QB25
+L_QO25:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 33)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S51, 33)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX25
+L_QB25:
+    !d
+L_QX25:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S52, 64, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO26, L_QB26
+L_QO26:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S44, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX26
+L_QB26:
+    !d
+L_QX26:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S53, 59, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO27, L_QB27
+L_QO27:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 52)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S17, 52)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX27
+L_QB27:
+    !d
+L_QX27:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S54, 59, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO28, L_QB28
+L_QO28:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S44, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX28
+L_QB28:
+    !d
+L_QX28:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S55, 60, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO29, L_QB29
+L_QO29:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 52)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S17, 52)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX29
+L_QB29:
+    !d
+L_QX29:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S56, 64, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO30, L_QB30
+L_QO30:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 52)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S17, 52)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX30
+L_QB30:
+    !d
+L_QX30:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S57, 66, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO31, L_QB31
+L_QO31:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S44, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX31
+L_QB31:
+    !d
+L_QX31:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S58, 65, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO32, L_QB32
+L_QO32:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S44, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX32
+L_QB32:
+    !d
+L_QX32:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S59, 63, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO33, L_QB33
+L_QO33:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 52)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S17, 52)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX33
+L_QB33:
+    !d
+L_QX33:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S60, 70, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO34, L_QB34
+L_QO34:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX34
+L_QB34:
+    !d
+L_QX34:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S61, 61, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO35, L_QB35
+L_QO35:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S44, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX35
+L_QB35:
+    !d
+L_QX35:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S62, 62, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO36, L_QB36
+L_QO36:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S44, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX36
+L_QB36:
+    !d
+L_QX36:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S63, 66, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO37, L_QB37
+L_QO37:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S44, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX37
+L_QB37:
+    !d
+L_QX37:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S64, 70, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO38, L_QB38
+L_QO38:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S38, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX38
+L_QB38:
+    !d
+L_QX38:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S65, 84, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO39, L_QB39
+L_QO39:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S66, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX39
+L_QB39:
+    !d
+L_QX39:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S67, 70, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO40, L_QB40
+L_QO40:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S68, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX40
+L_QB40:
+    !d
+L_QX40:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S69, 69, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO41, L_QB41
+L_QO41:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 61)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S70, 61)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX41
+L_QB41:
+    !d
+L_QX41:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S71, 64, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO42, L_QB42
+L_QO42:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S44, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX42
+L_QB42:
+    !d
+L_QX42:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S72, 86, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO43, L_QB43
+L_QO43:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S66, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX43
+L_QB43:
+    !d
+L_QX43:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 66, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO44, L_QB44
+L_QO44:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX44
+L_QB44:
+    !d
+L_QX44:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S75, 39, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO45, L_QB45
+L_QO45:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S76, 10)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX45
+L_QB45:
+    !d
+L_QX45:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S77, 40, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO46, L_QB46
+L_QO46:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S44, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX46
+L_QB46:
+    !d
+L_QX46:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S78, 42, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO47, L_QB47
+L_QO47:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 12)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S79, 12)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX47
+L_QB47:
+    !d
+L_QX47:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S80, 34, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO48, L_QB48
+L_QO48:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S44, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX48
+L_QB48:
+    !d
+L_QX48:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S81, 40, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO49, L_QB49
+L_QO49:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S82, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX49
+L_QB49:
+    !d
+L_QX49:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S83, 63, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO50, L_QB50
+L_QO50:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S44, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX50
+L_QB50:
+    !d
+L_QX50:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S84, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S85, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S86, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S87, 47)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S88, 46, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S89, 40, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S90, 30)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S91, 36)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S92, 89, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO53, L_QB53
+L_QO53:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX53
+L_QB53:
+    !d
+L_QX53:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S93, 73, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO54, L_QB54
+L_QO54:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S30, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX54
+L_QB54:
+    !d
+L_QX54:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S94, 69, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO55, L_QB55
+L_QO55:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX55
+L_QB55:
+    !d
+L_QX55:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S95, 81, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO56, L_QB56
+L_QO56:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S96, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX56
+L_QB56:
+    !d
+L_QX56:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S97, 67, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO57, L_QB57
+L_QO57:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 25)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S98, 25)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX57
+L_QB57:
+    !d
+L_QX57:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S99, 81, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO58, L_QB58
+L_QO58:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX58
+L_QB58:
+    !d
+L_QX58:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S100, 81, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO59, L_QB59
+L_QO59:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX59
+L_QB59:
+    !d
+L_QX59:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S101, 80, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO60, L_QB60
+L_QO60:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S27, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX60
+L_QB60:
+    !d
+L_QX60:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S102, 107, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO61, L_QB61
+L_QO61:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX61
+L_QB61:
+    !d
+L_QX61:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S103, 80, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO62, L_QB62
+L_QO62:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S30, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX62
+L_QB62:
+    !d
+L_QX62:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S104, 111, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO63, L_QB63
+L_QO63:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX63
+L_QB63:
+    !d
+L_QX63:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S105, 96, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO64, L_QB64
+L_QO64:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX64
+L_QB64:
+    !d
+L_QX64:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S106, 94, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO65, L_QB65
+L_QO65:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX65
+L_QB65:
+    !d
+L_QX65:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S107, 105, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO66, L_QB66
+L_QO66:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S38, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX66
+L_QB66:
+    !d
+L_QX66:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S108, 97, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO67, L_QB67
+L_QO67:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX67
+L_QB67:
+    !d
+L_QX67:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S109, 86, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S110, 83, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO69, L_QB69
+L_QO69:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX69
+L_QB69:
+    !d
+L_QX69:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S111, 95, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO70, L_QB70
+L_QO70:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX70
+L_QB70:
+    !d
+L_QX70:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S112, 70)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S113, 29, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO71, L_QB71
+L_QO71:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX71
+L_QB71:
+    !d
+L_QX71:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S114, 73)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S115, 32, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S116, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S117, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S118, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S119, 72)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S120, 30, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO73, L_QB73
+L_QO73:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S30, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX73
+L_QB73:
+    !d
+L_QX73:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S121, 93, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO74, L_QB74
+L_QO74:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S44, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX74
+L_QB74:
+    !d
+L_QX74:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S122, 101, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO75, L_QB75
+L_QO75:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 84)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S123, 84)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX75
+L_QB75:
+    !d
+L_QX75:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S124, 53, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO76, L_QB76
+L_QO76:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S125, 10)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX76
+L_QB76:
+    !d
+L_QX76:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S126, 78, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S127, 61, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO78, L_QB78
+L_QO78:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 323)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S128, 323)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX78
+L_QB78:
+    !d
+L_QX78:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S129, 32)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S130, 70)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S131, 32, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO79, L_QB79
+L_QO79:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S132, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX79
+L_QB79:
+    !d
+L_QX79:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S133, 70)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S134, 30, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO80, L_QB80
+L_QO80:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S135, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX80
+L_QB80:
+    !d
+L_QX80:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S136, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S137, 31)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S138, 117)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S139, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S140, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO81, L_QB81
+L_QO81:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S141, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX81
+L_QB81:
+    !d
+L_QX81:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S142, 120)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S143, 23)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S144, 19)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S145, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO82, L_QB82
+L_QO82:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S146, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX82
+L_QB82:
+    !d
+L_QX82:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S147, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S148, 70)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S149, 8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S134, 30, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO83, L_QB83
+L_QO83:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S135, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX83
+L_QB83:
+    !d
+L_QX83:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S147, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S150, 12)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S151, 31)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S152, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S153, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S154, 6)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S134, 30, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO84, L_QB84
+L_QO84:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S135, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX84
+L_QB84:
+    !d
+L_QX84:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S155, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S156, 66)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S157, 56)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S158, 66, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO85, L_QB85
+L_QO85:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S159, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX85
+L_QB85:
+    !d
+L_QX85:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S160, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S161, 36)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S162, 15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S163, 51)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S164, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S165, 41)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S166, 72, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO86, L_QB86
+L_QO86:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S167, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX86
+L_QB86:
+    !d
+L_QX86:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S168, 64, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S169, 69, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S170, 66, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S171, 78, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S172, 34, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S173, 26, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S174, 73, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S175, 69, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S176, 66, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S177, 65, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S178, 73, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S179, 70, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S180, 68, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S181, 72, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S182, 395, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO101, L_QB101
+L_QO101:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S44, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX101
+L_QB101:
+    !d
+L_QX101:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S183, 406, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_prepare(db, &S184, 83, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    st = load slot3+0 as u64
+    r = call @sa_node_plugin_sqlite_bind_int(st, 1, 4)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_bind_int(st, 2, 15)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_bind_int(st, 3, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_step_json(st, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_SO103, L_SB103
+L_SO103:
+    !d
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot2+0 as ptr
+    c = call @chks(&p, &S185, 16)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_SX103
+L_SB103:
+    !d
+L_SX103:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_step_json(st, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_SO104, L_SB104
+L_SO104:
+    !d
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    jmp L_SX104
+L_SB104:
+    !d
+L_SX104:
+    !r
+    r = call @sa_node_plugin_sqlite_reset(st)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_clear_bindings(st)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_bind_int(st, 1, 0)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_bind_int(st, 2, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_bind_int(st, 3, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_step_json(st, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_SO105, L_SB105
+L_SO105:
+    !d
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot2+0 as ptr
+    c = call @chks(&p, &S185, 16)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_SX105
+L_SB105:
+    !d
+L_SX105:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_step_json(st, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_SO106, L_SB106
+L_SO106:
+    !d
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot2+0 as ptr
+    c = call @chks(&p, &S186, 16)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_SX106
+L_SB106:
+    !d
+L_SX106:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_step_json(st, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_SO107, L_SB107
+L_SO107:
+    !d
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    jmp L_SX107
+L_SB107:
+    !d
+L_SX107:
+    !r
+    r = call @sa_node_plugin_sqlite_finalize(st)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_prepare(db, &S187, 63, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    st = load slot3+0 as u64
+    r = call @sa_node_plugin_sqlite_bind_null(st, 1)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_step_json(st, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_SO108, L_SB108
+L_SO108:
+    !d
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    jmp L_SX108
+L_SB108:
+    !d
+L_SX108:
+    !r
+    r = call @sa_node_plugin_sqlite_finalize(st)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot3+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_prepare(db, &S188, 64, &slot3)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S189, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S190, 14)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S129, 32)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S191, 19)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S14, 64, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO109, L_QB109
+L_QO109:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX109
+L_QB109:
+    !d
+L_QX109:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S168, 64, &slot, &slot2)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S192, 31)
+    c = call @chk(r, 8)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S193, 19)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S194, 28)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S195, 34)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S196, 50)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S197, 69, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO111, L_QB111
+L_QO111:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S198, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX111
+L_QB111:
+    !d
+L_QX111:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S199, 72)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S200, 37, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO112, L_QB112
+L_QO112:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 68)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S201, 68)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX112
+L_QB112:
+    !d
+L_QX112:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S202, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S3, 13, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S113, 29, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO113, L_QB113
+L_QO113:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX113
+L_QB113:
+    !d
+L_QX113:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S14, 64, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO114, L_QB114
+L_QO114:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX114
+L_QB114:
+    !d
+L_QX114:
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !st
+    !slot
+    !slot2
+    !slot3
+    !buf
+    !db
+    c = call @chk(cnt, 378)
+    br c -> L_OK, L_ERR
+L_OK:
+    !c
+    call @sa_print_bytes(&S1, 3)
+    return 0
+L_ERR:
+    !c
+    call @sa_print_bytes(&S2, 4)
+    return 1
+|}
+
+let sqlite_havord171_write_src = {|@const S1 = utf8:"ok\n"
+@const S2 = utf8:"err\n"
+@const S3 = utf8:"sq171x_main.db"
+@const S4 = utf8:"sq171x_main.db.lock"
+@const S5 = utf8:"sq171x_aux.db"
+@const S6 = utf8:"sq171x_aux.db.lock"
+@const S7 = utf8:"create table t(a text, b int)"
+@const S8 = utf8:"insert into t values('p',10),('p',20),('q',5),('q',7),(null,3)"
+@const S9 = utf8:"create view vv as select a, sum(b) as s from t group by a having s > 10"
+@const S10 = utf8:"create table log(x text, z int)"
+@const S11 = utf8:"create trigger trg after insert on t begin insert into log select a, sum(b) as s from t group by a having s > 15; end"
+@const S12 = utf8:"select a, s from vv order by a"
+@const S13 = utf8:"[{\"a\":\"p\",\"s\":30},{\"a\":\"q\",\"s\":12}]"
+@const S14 = utf8:"attach 'sq171x_aux.db' as aux"
+@const S15 = utf8:"create table aux.at(p text, q int)"
+@const S16 = utf8:"insert into aux.at select a, sum(b) as s from t group by a having s > 10"
+@const S17 = utf8:"select p, q from aux.at order by p"
+@const S18 = utf8:"[{\"p\":\"p\",\"q\":30},{\"p\":\"q\",\"q\":12}]"
+@const S19 = utf8:"detach aux"
+@extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
+@extern sa_node_plugin_sqlite_close(db: u64) -> i32
+@extern sa_node_plugin_sqlite_exec(db: u64, &sql: ptr, sql_len: u64) -> i32
+@extern sa_node_plugin_sqlite_query_json(db: u64, &sql: ptr, sql_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_prepare(db: u64, &sql: ptr, sql_len: u64, &out_stmt: ptr) -> i32
+@extern sa_node_plugin_sqlite_bind_int(stmt: u64, index: u64, value: i64) -> i32
+@extern sa_node_plugin_sqlite_bind_double(stmt: u64, index: u64, value: f64) -> i32
+@extern sa_node_plugin_sqlite_bind_text(stmt: u64, index: u64, &txt: ptr, txt_len: u64) -> i32
+@extern sa_node_plugin_sqlite_bind_blob(stmt: u64, index: u64, &txt: ptr, txt_len: u64) -> i32
+@extern sa_node_plugin_sqlite_bind_null(stmt: u64, index: u64) -> i32
+@extern sa_node_plugin_sqlite_step_json(stmt: u64, &out_ready: ptr, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_reset(stmt: u64) -> i32
+@extern sa_node_plugin_sqlite_clear_bindings(stmt: u64) -> i32
+@extern sa_node_plugin_sqlite_finalize(stmt: u64) -> i32
+@extern sa_std_fs_remove(&path: ptr, path_len: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chks(&p: ptr, &e: ptr, len: i64) -> i64:
+L_ENTRY:
+    i = 0
+    jmp L_H
+L_H:
+    done = uge i, len
+    br done -> L_Y, L_B
+L_B:
+    q = add p, i
+    a = load q+0 as u8
+    !q
+    q = add e, i
+    b = load q+0 as u8
+    !q
+    same = eq a, b
+    !a
+    !b
+    br same -> L_NX, L_N
+L_NX:
+    !same
+    !done
+    i = add i, 1
+    jmp L_H
+L_Y:
+    !done
+    !i
+    return 1
+L_N:
+    !same
+    !done
+    !i
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    buf = alloc 64
+    db = 0
+    st = 0
+    r = call @sa_std_fs_remove(&S3, 14)
+    !r
+    r = call @sa_std_fs_remove(&S4, 19)
+    !r
+    r = call @sa_std_fs_remove(&S5, 13)
+    !r
+    r = call @sa_std_fs_remove(&S6, 18)
+    !r
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S3, 14, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    r = call @sa_node_plugin_sqlite_exec(db, &S7, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S8, 62)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S9, 71)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S10, 31)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S11, 117)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S12, 30, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO1, L_QB1
+L_QO1:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S13, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX1
+L_QB1:
+    !d
+L_QX1:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S14, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S15, 34)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S16, 72)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S17, 34, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO2, L_QB2
+L_QO2:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S18, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX2
+L_QB2:
+    !d
+L_QX2:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S19, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !st
+    !slot
+    !slot2
+    !slot3
+    !buf
+    !db
+    c = call @chk(cnt, 18)
+    br c -> L_OK, L_ERR
+L_OK:
+    !c
+    call @sa_print_bytes(&S1, 3)
+    return 0
+L_ERR:
+    !c
+    call @sa_print_bytes(&S2, 4)
+    return 1
+|}
+
+let sqlite_havord171_read_src = {|@const S1 = utf8:"ok\n"
+@const S2 = utf8:"err\n"
+@const S3 = utf8:"sq171x_main.db"
+@const S4 = utf8:"select a, s from vv order by a"
+@const S5 = utf8:"[{\"a\":\"p\",\"s\":30},{\"a\":\"q\",\"s\":12}]"
+@const S6 = utf8:"select a, sum(b) as s from t group by a having s > 15 order by a"
+@const S7 = utf8:"[{\"a\":\"p\",\"s\":30}]"
+@const S8 = utf8:"insert into t values('r', 1)"
+@const S9 = utf8:"select x, z from log order by x"
+@const S10 = utf8:"[{\"x\":\"p\",\"z\":30}]"
+@const S11 = utf8:"attach 'sq171x_aux.db' as aux"
+@const S12 = utf8:"select p, q from aux.at order by p"
+@const S13 = utf8:"[{\"p\":\"p\",\"q\":30},{\"p\":\"q\",\"q\":12}]"
+@const S14 = utf8:"detach aux"
+@extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
+@extern sa_node_plugin_sqlite_close(db: u64) -> i32
+@extern sa_node_plugin_sqlite_exec(db: u64, &sql: ptr, sql_len: u64) -> i32
+@extern sa_node_plugin_sqlite_query_json(db: u64, &sql: ptr, sql_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_prepare(db: u64, &sql: ptr, sql_len: u64, &out_stmt: ptr) -> i32
+@extern sa_node_plugin_sqlite_bind_int(stmt: u64, index: u64, value: i64) -> i32
+@extern sa_node_plugin_sqlite_bind_double(stmt: u64, index: u64, value: f64) -> i32
+@extern sa_node_plugin_sqlite_bind_text(stmt: u64, index: u64, &txt: ptr, txt_len: u64) -> i32
+@extern sa_node_plugin_sqlite_bind_blob(stmt: u64, index: u64, &txt: ptr, txt_len: u64) -> i32
+@extern sa_node_plugin_sqlite_bind_null(stmt: u64, index: u64) -> i32
+@extern sa_node_plugin_sqlite_step_json(stmt: u64, &out_ready: ptr, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_reset(stmt: u64) -> i32
+@extern sa_node_plugin_sqlite_clear_bindings(stmt: u64) -> i32
+@extern sa_node_plugin_sqlite_finalize(stmt: u64) -> i32
+@extern sa_std_fs_remove(&path: ptr, path_len: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chks(&p: ptr, &e: ptr, len: i64) -> i64:
+L_ENTRY:
+    i = 0
+    jmp L_H
+L_H:
+    done = uge i, len
+    br done -> L_Y, L_B
+L_B:
+    q = add p, i
+    a = load q+0 as u8
+    !q
+    q = add e, i
+    b = load q+0 as u8
+    !q
+    same = eq a, b
+    !a
+    !b
+    br same -> L_NX, L_N
+L_NX:
+    !same
+    !done
+    i = add i, 1
+    jmp L_H
+L_Y:
+    !done
+    !i
+    return 1
+L_N:
+    !same
+    !done
+    !i
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    buf = alloc 64
+    db = 0
+    st = 0
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S3, 14, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S4, 30, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO1, L_QB1
+L_QO1:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S5, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX1
+L_QB1:
+    !d
+L_QX1:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S6, 64, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO2, L_QB2
+L_QO2:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S7, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX2
+L_QB2:
+    !d
+L_QX2:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S8, 28)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S9, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO3, L_QB3
+L_QO3:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S10, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX3
+L_QB3:
+    !d
+L_QX3:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S11, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S12, 34, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO4, L_QB4
+L_QO4:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S13, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX4
+L_QB4:
+    !d
+L_QX4:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S14, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !st
+    !slot
+    !slot2
+    !slot3
+    !buf
+    !db
+    c = call @chk(cnt, 18)
+    br c -> L_OK, L_ERR
+L_OK:
+    !c
+    call @sa_print_bytes(&S1, 3)
+    return 0
+L_ERR:
+    !c
+    call @sa_print_bytes(&S2, 4)
+    return 1
+|}
+
+let sqlite_havord171_read2_src = {|@const S1 = utf8:"ok\n"
+@const S2 = utf8:"err\n"
+@const S3 = utf8:"sq171x_main.db"
+@const S4 = utf8:"select a, s from vv order by a"
+@const S5 = utf8:"[{\"a\":\"p\",\"s\":30},{\"a\":\"q\",\"s\":12}]"
+@const S6 = utf8:"select x, z from log order by x"
+@const S7 = utf8:"[{\"x\":\"p\",\"z\":30}]"
+@const S8 = utf8:"attach 'sq171x_aux.db' as aux"
+@const S9 = utf8:"select p, sum(q) as s from aux.at group by p having s > 15 order by p"
+@const S10 = utf8:"[{\"p\":\"p\",\"s\":30}]"
+@const S11 = utf8:"detach aux"
+@extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
+@extern sa_node_plugin_sqlite_close(db: u64) -> i32
+@extern sa_node_plugin_sqlite_exec(db: u64, &sql: ptr, sql_len: u64) -> i32
+@extern sa_node_plugin_sqlite_query_json(db: u64, &sql: ptr, sql_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_prepare(db: u64, &sql: ptr, sql_len: u64, &out_stmt: ptr) -> i32
+@extern sa_node_plugin_sqlite_bind_int(stmt: u64, index: u64, value: i64) -> i32
+@extern sa_node_plugin_sqlite_bind_double(stmt: u64, index: u64, value: f64) -> i32
+@extern sa_node_plugin_sqlite_bind_text(stmt: u64, index: u64, &txt: ptr, txt_len: u64) -> i32
+@extern sa_node_plugin_sqlite_bind_blob(stmt: u64, index: u64, &txt: ptr, txt_len: u64) -> i32
+@extern sa_node_plugin_sqlite_bind_null(stmt: u64, index: u64) -> i32
+@extern sa_node_plugin_sqlite_step_json(stmt: u64, &out_ready: ptr, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_reset(stmt: u64) -> i32
+@extern sa_node_plugin_sqlite_clear_bindings(stmt: u64) -> i32
+@extern sa_node_plugin_sqlite_finalize(stmt: u64) -> i32
+@extern sa_std_fs_remove(&path: ptr, path_len: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chks(&p: ptr, &e: ptr, len: i64) -> i64:
+L_ENTRY:
+    i = 0
+    jmp L_H
+L_H:
+    done = uge i, len
+    br done -> L_Y, L_B
+L_B:
+    q = add p, i
+    a = load q+0 as u8
+    !q
+    q = add e, i
+    b = load q+0 as u8
+    !q
+    same = eq a, b
+    !a
+    !b
+    br same -> L_NX, L_N
+L_NX:
+    !same
+    !done
+    i = add i, 1
+    jmp L_H
+L_Y:
+    !done
+    !i
+    return 1
+L_N:
+    !same
+    !done
+    !i
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    buf = alloc 64
+    db = 0
+    st = 0
+    store slot+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_open(&S3, 14, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    db = load slot+0 as u64
+    c = ne db, 0
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S4, 30, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO1, L_QB1
+L_QO1:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S5, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX1
+L_QB1:
+    !d
+L_QX1:
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S6, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO2, L_QB2
+L_QO2:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S7, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX2
+L_QB2:
+    !d
+L_QX2:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S8, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    store slot+0, 77 as i64
+    store slot2+0, 77 as i64
+    r = call @sa_node_plugin_sqlite_query_json(db, &S9, 69, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    d = eq r, 0
+    br d -> L_QO3, L_QB3
+L_QO3:
+    !d
+    v = load slot2+0 as u64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S10, 18)
+    cnt = add cnt, c
+    !c
+    !p
+    jmp L_QX3
+L_QB3:
+    !d
+L_QX3:
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S11, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !st
+    !slot
+    !slot2
+    !slot3
+    !buf
+    !db
+    c = call @chk(cnt, 14)
+    br c -> L_OK, L_ERR
+L_OK:
+    !c
+    call @sa_print_bytes(&S1, 3)
+    return 0
+L_ERR:
+    !c
+    call @sa_print_bytes(&S2, 4)
+    return 1
+|}
+
 let test_sqlite () =
   let run_asm name src =
     try
@@ -543200,7 +547015,8 @@ let test_sqlite () =
     ("sqlite plainord167", sqlite_plainord167_src);
     ("sqlite insjoin168", sqlite_insjoin168_src);
     ("sqlite grpord169", sqlite_grpord169_src);
-    ("sqlite grpexpr170", sqlite_grpexpr170_src) ];
+    ("sqlite grpexpr170", sqlite_grpexpr170_src);
+    ("sqlite havord171", sqlite_havord171_src) ];
 
   (* unit 129 legacy reserved objects: rewrite the
      pre-unit file before each side *)
@@ -545638,6 +549454,36 @@ let test_sqlite () =
     sqlite_grpexpr170_read2_src;
   gc132_remove ge170_main;
   gc132_remove ge170_aux;
+  let ho171_main = "sq171x_main.db" in
+  let ho171_aux = "sq171x_aux.db" in
+  let ho171_magics () =
+    gc132_magic ho171_main = "SCDB110U"
+    && gc132_size ho171_main = 94256
+    && gc132_magic ho171_aux = "SCDB110U"
+    && gc132_size ho171_aux = 94256
+  in
+  expect_run "sqlite havord171 interp write"
+    sqlite_havord171_write_src 0 "ok\n";
+  check "sqlite havord171 interp magics"
+    (ho171_magics ());
+  run_asm "sqlite havord171 asm reads"
+    sqlite_havord171_read_src;
+  check "sqlite havord171 asm magics"
+    (ho171_magics ());
+  expect_run "sqlite havord171 interp reads back"
+    sqlite_havord171_read2_src 0 "ok\n";
+  run_asm "sqlite havord171 asm write"
+    sqlite_havord171_write_src;
+  check "sqlite havord171 asm write magics"
+    (ho171_magics ());
+  expect_run "sqlite havord171 interp reads"
+    sqlite_havord171_read_src 0 "ok\n";
+  check "sqlite havord171 interp magics 2"
+    (ho171_magics ());
+  run_asm "sqlite havord171 asm reads back"
+    sqlite_havord171_read2_src;
+  gc132_remove ho171_main;
+  gc132_remove ho171_aux;
   (* unit 99 multi-process lock: a child process
      holds the sidecar fcntl lock; open must time
      out BUSY on both backends, and must wait and

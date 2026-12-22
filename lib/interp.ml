@@ -1113,7 +1113,14 @@ type my_result = {
    AND/OR to a second, a third, a fourth, a fifth, a
    sixth, ... up to a thirty-second such condition
    (unit 67 unified bound)
-   (aggregates written out, never aliases, and may differ;
+   (aggregates written out, and may differ; unit 171
+   adds a general predicate condition -- comparison /
+   IS / BETWEEN / IN / LIKE / GLOB / bare expression,
+   NOT <pred> keeping three-valued logic -- where a
+   bare name that is no column but a SELECT alias
+   stands for its item (column, expression, or
+   aggregate cell; a same-name column wins), and an
+   integer literal is a constant, never an ordinal;
    values literals or ? parameters in written order; mixed
    AND/OR follows SQLite precedence, AND binding tighter
    than OR) after GROUP BY, or after WHERE for a pure
@@ -1574,6 +1581,9 @@ and sqlite_case_when =
 
 and sqlite_pred =
   | Sq_pred_truthy of sqlite_expr
+  (* unit 171: NOT <expr> in HAVING (numeric zero,
+     NULL unknown) *)
+  | Sq_pred_falsy of sqlite_expr
   | Sq_pred_cmp of sqlite_expr * sqlite_op * sqlite_expr
   | Sq_pred_is of sqlite_expr * bool * sqlite_expr option
   | Sq_pred_between of sqlite_expr * bool
@@ -1831,6 +1841,12 @@ type sqlite_having_cond =
   | Sq_having_expr of sqlite_expr
                       * (sqlite_op * sqlite_value
                          * int option) option
+  (* unit 171: a general predicate condition (the
+     CASE WHEN predicate grammar) with alias
+     references substituted at resolution; an
+     integer literal is a constant here, never an
+     ordinal, as SQLite measured *)
+  | Sq_having_pred of sqlite_pred
 type sqlite_having =
   (sqlite_having_cond list * bool list) option
 
@@ -2532,6 +2548,7 @@ let sq_persist_decode payload =
           let e = r_expr () in
           let neg = r_b () in
           Sq_pred_glob (e, neg, r_value ())
+      | 7 -> Sq_pred_falsy (r_expr ())
       | _ -> bad ()
     in
     decr depth;
@@ -3001,7 +3018,7 @@ let rec sq_expr_cols = function
          | None -> [])
 
 and sq_pred_cols = function
-  | Sq_pred_truthy e -> sq_expr_cols e
+  | Sq_pred_truthy e | Sq_pred_falsy e -> sq_expr_cols e
   | Sq_pred_cmp (a, _, b) -> sq_expr_cols a @ sq_expr_cols b
   | Sq_pred_is (a, _, b) ->
       sq_expr_cols a
@@ -3062,7 +3079,7 @@ let rec sq_expr_values_sub = function
        | None -> acc)
 
 and sq_pred_values_sub = function
-  | Sq_pred_truthy e -> sq_expr_values_sub e
+  | Sq_pred_truthy e | Sq_pred_falsy e -> sq_expr_values_sub e
   | Sq_pred_cmp (a, _, b) ->
       let (h1, b1) = sq_expr_values_sub a in
       let (h2, b2) = sq_expr_values_sub b in
@@ -3118,7 +3135,7 @@ let rec sq_expr_values_agg_bad = function
           | None -> false)
 
 and sq_pred_values_agg_bad = function
-  | Sq_pred_truthy e -> sq_expr_values_agg_bad e
+  | Sq_pred_truthy e | Sq_pred_falsy e -> sq_expr_values_agg_bad e
   | Sq_pred_cmp (a, _, b) ->
       sq_expr_values_agg_bad a
       || sq_expr_values_agg_bad b
@@ -4118,7 +4135,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             whens;
           Option.iter const_expr els
     and const_pred = function
-      | Sq_pred_truthy e -> const_expr e
+      | Sq_pred_truthy e | Sq_pred_falsy e -> const_expr e
       | Sq_pred_cmp (a, _, b) -> const_expr a; const_expr b
       | Sq_pred_is (a, _, b) ->
           const_expr a; Option.iter const_expr b
@@ -5478,7 +5495,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                      | Sq_when_val e -> has_sub e
                      | Sq_when_pred p ->
                          (match p with
-                          | Sq_pred_truthy e -> has_sub e
+                          | Sq_pred_truthy e | Sq_pred_falsy e -> has_sub e
                           | Sq_pred_cmp (a, _, b) ->
                               has_sub a || has_sub b
                           | Sq_pred_is (a, _, b) ->
@@ -5935,8 +5952,128 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                     let vcoll = collate_opt () in
                     Sq_having_agg (agg, acoll, op, v, vcoll)
               end else begin
-                let (e, cmp) = expr_cond () in
-                Sq_having_expr (e, cmp)
+                (* unit 171: try the unit-146 EXISTS / IN
+                   expression condition first (its shapes
+                   keep their meaning); otherwise a
+                   general predicate condition, where an
+                   integer literal is a constant, never
+                   an ordinal, and a bare name may be a
+                   SELECT alias (substituted later).
+                   NOT <pred> negates the predicate
+                   itself, keeping three-valued logic *)
+                let neg_pred = function
+                  | Sq_pred_truthy e -> Sq_pred_falsy e
+                  | Sq_pred_falsy e -> Sq_pred_truthy e
+                  | Sq_pred_cmp (a, op, b) ->
+                      let op =
+                        match op with
+                        | Sq_eq -> Sq_ne | Sq_ne -> Sq_eq
+                        | Sq_lt -> Sq_ge | Sq_ge -> Sq_lt
+                        | Sq_le -> Sq_gt | Sq_gt -> Sq_le
+                      in
+                      Sq_pred_cmp (a, op, b)
+                  | Sq_pred_is (a, neg, b) ->
+                      Sq_pred_is (a, not neg, b)
+                  | Sq_pred_between (a, neg, lo, hi) ->
+                      Sq_pred_between (a, not neg, lo, hi)
+                  | Sq_pred_in (a, neg, vs) ->
+                      Sq_pred_in (a, not neg, vs)
+                  | Sq_pred_like (a, neg, v, esc) ->
+                      Sq_pred_like (a, not neg, v, esc)
+                  | Sq_pred_glob (a, neg, v) ->
+                      Sq_pred_glob (a, not neg, v)
+                in
+                let rec pred_cond () =
+                  let save = !pos in
+                  if accept_kw "NOT" then begin
+                    let save2 = !pos in
+                    if accept_kw "EXISTS" then begin
+                      pos := save;
+                      pred_once ()
+                    end else begin
+                      pos := save2;
+                      (* NOT (<pred>): a parenthesised
+                         predicate, unless a predicate
+                         tail follows the close paren
+                         (then the parens group the
+                         left expression) *)
+                      let state =
+                        (!pos, !params, !expr_pool,
+                         !scalar_count, !expr_excluded)
+                      in
+                      let restore () =
+                        let (a, b, c, d, e) = state in
+                        pos := a; params := b;
+                        expr_pool := c; scalar_count := d;
+                        expr_excluded := e
+                      in
+                      let paren =
+                        if accept_char '(' then
+                          try
+                            let p = pred_once () in
+                            expect_char ')';
+                            skip ();
+                            if !pos < n
+                               && List.mem sql.[!pos]
+                                    [ '='; '<'; '>'; '!' ]
+                            then err ();
+                            let save3 = !pos in
+                            let tail =
+                              List.exists accept_kw
+                                [ "IS"; "BETWEEN"; "IN";
+                                  "LIKE"; "GLOB"; "NOT" ]
+                            in
+                            pos := save3;
+                            if tail then err ();
+                            Some p
+                          with Sq_error _ -> None
+                        else None
+                      in
+                      match paren with
+                      | Some p -> neg_pred p
+                      | None ->
+                          restore ();
+                          neg_pred (pred_cond ())
+                    end
+                  end else pred_once ()
+                and pred_once () =
+                  let start = !expr_pool in
+                  let excl = !expr_excluded in
+                  let p = expr_pred 0 in
+                  if !expr_pool - start
+                     - (!expr_excluded - excl) > 32
+                  then err ();
+                  p
+                in
+                let state =
+                  (!pos, !params, !expr_pool,
+                   !scalar_count, !expr_excluded)
+                in
+                let restore () =
+                  let (a, b, c, d, e) = state in
+                  pos := a; params := b; expr_pool := c;
+                  scalar_count := d; expr_excluded := e
+                in
+                let pred_tail () =
+                  let save = !pos in
+                  let hit =
+                    List.exists accept_kw
+                      [ "IS"; "BETWEEN"; "IN"; "LIKE";
+                        "GLOB"; "NOT" ]
+                  in
+                  pos := save;
+                  hit
+                in
+                (match
+                   (try Some (expr_cond ())
+                    with Sq_error _ -> None)
+                 with
+                 | Some (e, cmp)
+                   when cmp <> None || not (pred_tail ()) ->
+                     Sq_having_expr (e, cmp)
+                 | _ ->
+                     restore ();
+                     Sq_having_pred (pred_cond ()))
               end
             in
             let first = cond () in
@@ -8492,6 +8629,7 @@ let sq_render_check (where : sqlite_where) : string =
          | Sq_avg (e, raw, d) -> call "avg" e raw d)
   and pred = function
     | Sq_pred_truthy e -> expr 0 e
+    | Sq_pred_falsy e -> add "not "; expr 0 e
     | Sq_pred_cmp (a, o, b) ->
         expr 0 a; add (op o); expr 0 b
     | Sq_pred_is (e, neg, v) ->
@@ -10375,6 +10513,13 @@ let sq141_sub_cache
     : (sqlite_sub * int * int * sqlite_cell list) list
       ref = ref []
 let sq141_aggcell : sqlite_cell option ref = ref None
+
+(* unit 171: aggregate cells for HAVING alias
+   references, keyed by the aggregate shape; set
+   per group before condition evaluation and
+   cleared while a scalar template evaluates *)
+let sq171_aggcells
+    : (sqlite_agg * sqlite_cell) list ref = ref []
 let sq141_pending
     : (sqlite_db * (int, sqlite_cell) Hashtbl.t
        * sqlite_table * sqlite_returning
@@ -11207,7 +11352,7 @@ let rec sq_expr_explicit = function
               | None -> None) ])
 
 and sq_pred_explicit = function
-  | Sq_pred_truthy e -> sq_expr_explicit e
+  | Sq_pred_truthy e | Sq_pred_falsy e -> sq_expr_explicit e
   | Sq_pred_cmp (a, _, b) ->
       (match sq_expr_explicit a with
        | Some _ as r -> r
@@ -11827,10 +11972,13 @@ and sq_expr_eval db binds cell_of = function
       (match db with
        | Some db -> sq_scalar_value db binds cell_of sc
        | None -> raise (Sq_error 1))
-  | Sq_expr_aggcell _ ->
-      (match !sq141_aggcell with
+  | Sq_expr_aggcell agg ->
+      (match List.assoc_opt agg !sq171_aggcells with
        | Some c -> c
-       | None -> raise (Sq_error 1))
+       | None ->
+           (match !sq141_aggcell with
+            | Some c -> c
+            | None -> raise (Sq_error 1)))
   | Sq_expr_exists (neg, sub) ->
       (* unit 145: 1/0 by whether any inner row
          matches, on the sq_sub_vals timing *)
@@ -11919,6 +12067,11 @@ and sq_pred_eval db binds cell_of = function
        | Sq_num_null -> false
        | Sq_num_int x -> x <> 0L
        | Sq_num_real x -> x <> 0.0)
+  | Sq_pred_falsy e ->
+      (match sq_cell_numeric (sq_expr_eval db binds cell_of e) with
+       | Sq_num_null -> false
+       | Sq_num_int x -> x = 0L
+       | Sq_num_real x -> x = 0.0)
   | Sq_pred_cmp (a, op, b) ->
       (match
          sq_cmp_coll
@@ -12475,7 +12628,7 @@ and sq_expr_aggcells = function
          | None -> [])
 
 and sq_pred_aggcells = function
-  | Sq_pred_truthy e -> sq_expr_aggcells e
+  | Sq_pred_truthy e | Sq_pred_falsy e -> sq_expr_aggcells e
   | Sq_pred_cmp (a, _, b) ->
       sq_expr_aggcells a @ sq_expr_aggcells b
   | Sq_pred_is (a, _, b) ->
@@ -13109,7 +13262,9 @@ and sq_scalar_value db binds outer_cell_of sc =
                      (List.length matching)
                  in
                  let saved = !sq141_aggcell in
+                 let saved171 = !sq171_aggcells in
                  sq141_aggcell := Some agg_cell;
+                 sq171_aggcells := [];
                  (match
                     sq_expr_eval (Some db) binds
                       (sq_inner_cell_of st
@@ -13124,9 +13279,11 @@ and sq_scalar_value db binds outer_cell_of sc =
                   with
                   | x ->
                       sq141_aggcell := saved;
+                      sq171_aggcells := saved171;
                       x
                   | exception e ->
                       sq141_aggcell := saved;
+                      sq171_aggcells := saved171;
                       raise e)
              | _ -> raise (Sq_error 1))
       in
@@ -13704,7 +13861,7 @@ and sq_expr_scalars = function
          | None -> [])
 
 and sq_pred_scalars = function
-  | Sq_pred_truthy e -> sq_expr_scalars e
+  | Sq_pred_truthy e | Sq_pred_falsy e -> sq_expr_scalars e
   | Sq_pred_cmp (a, _, b) ->
       sq_expr_scalars a @ sq_expr_scalars b
   | Sq_pred_is (a, _, b) ->
@@ -13870,7 +14027,9 @@ let rec sq_parsed_scalars db = function
                        | Some rows -> sq_values_scalars rows
                        | None -> [])
                 | Sq_having_expr (e, _) ->
-                    sq_expr_scalars e)
+                    sq_expr_scalars e
+                | Sq_having_pred p ->
+                    sq_pred_scalars p)
               conds
       in
       let join_scalars =
@@ -13984,7 +14143,7 @@ let rec sq_expr_template_cols = function
          | None -> [])
 
 and sq_pred_template_cols = function
-  | Sq_pred_truthy e -> sq_expr_template_cols e
+  | Sq_pred_truthy e | Sq_pred_falsy e -> sq_expr_template_cols e
   | Sq_pred_cmp (a, _, b) ->
       sq_expr_template_cols a @ sq_expr_template_cols b
   | Sq_pred_is (a, _, b) ->
@@ -14431,7 +14590,7 @@ let rec sq_expr_has_sub = function
           | None -> false)
 
 and sq_pred_has_sub = function
-  | Sq_pred_truthy e -> sq_expr_has_sub e
+  | Sq_pred_truthy e | Sq_pred_falsy e -> sq_expr_has_sub e
   | Sq_pred_cmp (a, _, b) ->
       sq_expr_has_sub a || sq_expr_has_sub b
   | Sq_pred_is (a, _, b) ->
@@ -14484,6 +14643,7 @@ let sq_expr_struct_eq tables a b =
   and pred_eq p q =
     match p, q with
     | Sq_pred_truthy e, Sq_pred_truthy f -> eq e f
+    | Sq_pred_falsy e, Sq_pred_falsy f -> eq e f
     | Sq_pred_cmp (a, o, b), Sq_pred_cmp (c, o2, d) ->
         o = o2 && eq a c && eq b d
     | Sq_pred_is (a, n, b), Sq_pred_is (c, n2, d) ->
@@ -14621,6 +14781,7 @@ let sq_group_resolve tables items group =
            Option.map subst els)
   and subst_pred = function
     | Sq_pred_truthy a -> Sq_pred_truthy (subst a)
+    | Sq_pred_falsy a -> Sq_pred_falsy (subst a)
     | Sq_pred_cmp (a, o, b) ->
         Sq_pred_cmp (subst a, o, subst b)
     | Sq_pred_is (a, n, b) ->
@@ -14689,6 +14850,165 @@ let sq_group_resolve tables items group =
           check_expr e;
           Sq_gr_expr (e, expl))
     group
+
+(* Unit 171: resolve HAVING conditions against the
+   expanded items.  A bare name that is a column
+   stays the column (an ambiguous JOIN column errors
+   even when an alias matches, as SQLite); a bare
+   name that is no column but a SELECT alias (first
+   such item, case-insensitive) stands for that
+   item: a column item for its column, an expression
+   item for its expression, an aggregate item for
+   its aggregate cell.  Substitution reaches every
+   expression position of the unit-146 expression
+   condition and the predicate condition, CASE WHEN
+   predicates included, and the left side of an IN
+   subquery; it does not enter a subquery, an
+   aggregate argument, or a value position (IN list,
+   LIKE / GLOB pattern), which keep their bounds.
+   A scalar subquery with no EXISTS / IN subquery
+   beside it in a predicate condition stays the
+   honest bound.  Every remaining column reference
+   must resolve. *)
+let sq_having_resolve tables items conds =
+  let item_alias = function
+    | Sq_item_col (_, a) -> a
+    | Sq_item_agg (_, a) -> a
+    | Sq_item_expr (_, _, a) -> a
+    | Sq_item_star _ -> None
+  in
+  let alias_item name =
+    List.find_opt
+      (fun it ->
+         match item_alias it with
+         | Some a -> sq_upper a = sq_upper name
+         | None -> false)
+      items
+  in
+  let col_exists name =
+    List.exists
+      (fun (_, t, _) -> sq_col_index t name <> None)
+      tables
+  in
+  let alias_expr name =
+    match alias_item name with
+    | Some (Sq_item_col (ref, _)) ->
+        Some (Sq_expr_col ref)
+    | Some (Sq_item_expr (e, _, _)) -> Some e
+    | Some (Sq_item_agg (agg, _)) ->
+        Some (Sq_expr_aggcell agg)
+    | Some (Sq_item_star _) | None -> None
+  in
+  let rec subst e =
+    match e with
+    | Sq_expr_col (None, name)
+      when not (col_exists name) ->
+        (match alias_expr name with
+         | Some e2 -> e2
+         | None -> e)
+    | Sq_expr_col _ | Sq_expr_lit _ | Sq_expr_param _
+    | Sq_expr_scalar _ | Sq_expr_exists _
+    | Sq_expr_aggcell _ -> e
+    | Sq_expr_neg a -> Sq_expr_neg (subst a)
+    | Sq_expr_bin (o, a, b) ->
+        Sq_expr_bin (o, subst a, subst b)
+    | Sq_expr_func (i, args) ->
+        Sq_expr_func (i, List.map subst args)
+    | Sq_expr_cast (i, a) -> Sq_expr_cast (i, subst a)
+    | Sq_expr_collate (c, a) ->
+        Sq_expr_collate (c, subst a)
+    | Sq_expr_in_sub (a, n, sub) ->
+        Sq_expr_in_sub (subst a, n, sub)
+    | Sq_expr_case (base, whens, els) ->
+        Sq_expr_case
+          (Option.map subst base,
+           List.map
+             (fun (w, t) ->
+                ( (match w with
+                   | Sq_when_val a -> Sq_when_val (subst a)
+                   | Sq_when_pred p ->
+                       Sq_when_pred (subst_pred p)),
+                  subst t ))
+             whens,
+           Option.map subst els)
+  and subst_pred = function
+    | Sq_pred_truthy a -> Sq_pred_truthy (subst a)
+    | Sq_pred_falsy a -> Sq_pred_falsy (subst a)
+    | Sq_pred_cmp (a, o, b) ->
+        Sq_pred_cmp (subst a, o, subst b)
+    | Sq_pred_is (a, n, b) ->
+        Sq_pred_is (subst a, n, Option.map subst b)
+    | Sq_pred_between (a, n, lo, hi) ->
+        Sq_pred_between
+          (subst a, n, subst lo, subst hi)
+    | Sq_pred_in (a, n, vs) ->
+        Sq_pred_in (subst a, n, vs)
+    | Sq_pred_like (a, n, v, esc) ->
+        Sq_pred_like (subst a, n, v, esc)
+    | Sq_pred_glob (a, n, v) ->
+        Sq_pred_glob (subst a, n, v)
+  in
+  let check_cols e =
+    List.iter
+      (fun r -> ignore (sq_resolve_ref tables r))
+      (sq_expr_cols e)
+  in
+  let rec has_exists_in e =
+    match e with
+    | Sq_expr_exists _ | Sq_expr_in_sub _ -> true
+    | Sq_expr_neg a | Sq_expr_cast (_, a)
+    | Sq_expr_collate (_, a) -> has_exists_in a
+    | Sq_expr_bin (_, a, b) ->
+        has_exists_in a || has_exists_in b
+    | Sq_expr_func (_, args) ->
+        List.exists has_exists_in args
+    | Sq_expr_case (base, whens, els) ->
+        (match base with
+         | Some e -> has_exists_in e | None -> false)
+        || List.exists
+             (fun (w, t) ->
+                (match w with
+                 | Sq_when_val e -> has_exists_in e
+                 | Sq_when_pred p -> pred_exists_in p)
+                || has_exists_in t)
+             whens
+        || (match els with
+            | Some e -> has_exists_in e | None -> false)
+    | Sq_expr_lit _ | Sq_expr_param _ | Sq_expr_col _
+    | Sq_expr_scalar _ | Sq_expr_aggcell _ -> false
+  and pred_exists_in = function
+    | Sq_pred_truthy e | Sq_pred_falsy e ->
+        has_exists_in e
+    | Sq_pred_cmp (a, _, b) ->
+        has_exists_in a || has_exists_in b
+    | Sq_pred_is (a, _, b) ->
+        has_exists_in a
+        || (match b with
+            | Some e -> has_exists_in e | None -> false)
+    | Sq_pred_between (a, _, lo, hi) ->
+        has_exists_in a || has_exists_in lo
+        || has_exists_in hi
+    | Sq_pred_in (a, _, _)
+    | Sq_pred_like (a, _, _, _)
+    | Sq_pred_glob (a, _, _) -> has_exists_in a
+  in
+  List.map
+    (function
+      | Sq_having_expr (e, cmp) ->
+          let e = subst e in
+          check_cols e;
+          Sq_having_expr (e, cmp)
+      | Sq_having_pred p ->
+          let p = subst_pred p in
+          if sq_pred_scalars p <> []
+             && not (pred_exists_in p)
+          then raise (Sq_error 1);
+          List.iter
+            (fun r -> ignore (sq_resolve_ref tables r))
+            (sq_pred_cols p);
+          Sq_having_pred p
+      | c -> c)
+    conds
 
 (* Effective group slots (unit 170): at most eight
    written keys ride as written (duplicates never
@@ -15772,6 +16092,11 @@ let rec sq_validate_raw db = function
             | None -> ()
             | Some (conds, _) ->
                 if not agg_query then raise (Sq_error 1);
+                (* unit 171: alias references in the
+                   expression / predicate conditions
+                   resolve against the expanded items;
+                   every remaining column must resolve *)
+                ignore (sq_having_resolve tables items conds);
                 List.iter
                   (function
                     | Sq_having_agg (agg, _, _, _, _)
@@ -15792,15 +16117,8 @@ let rec sq_validate_raw db = function
                                     (sq_resolve_ref
                                        tables r))
                                (sq_expr_cols e))
-                    | Sq_having_expr (e, _) ->
-                        (* unit 146: expression columns
-                           resolve over the FROM table
-                           (qualified must name it) *)
-                        List.iter
-                          (fun r ->
-                             ignore
-                               (sq_resolve_ref tables r))
-                          (sq_expr_cols e))
+                    | Sq_having_expr _ | Sq_having_pred _ ->
+                        ())
                   conds);
            (* unit 146: JOIN ON expression columns
               resolve over both tables (ambiguous
@@ -16439,6 +16757,9 @@ and sq_rename_pred is_table old new_name = function
   | Sq_pred_truthy e ->
       let (e, d) = sq_rename_expr is_table old new_name e in
       (Sq_pred_truthy e, d)
+  | Sq_pred_falsy e ->
+      let (e, d) = sq_rename_expr is_table old new_name e in
+      (Sq_pred_falsy e, d)
   | Sq_pred_cmp (a, op, b) ->
       let (a, da) = sq_rename_expr is_table old new_name a in
       let (b, db) = sq_rename_expr is_table old new_name b in
@@ -17508,6 +17829,11 @@ and sq_vac_pred_eval db binds p =
        | Sq_num_null -> false
        | Sq_num_int x -> x <> 0L
        | Sq_num_real x -> x <> 0.0)
+  | Sq_pred_falsy e ->
+      (match sq_cell_numeric (eval e) with
+       | Sq_num_null -> false
+       | Sq_num_int x -> x = 0L
+       | Sq_num_real x -> x = 0.0)
   | Sq_pred_cmp (a, op, b) ->
       (match
          sq_cmp_coll
@@ -20437,6 +20763,9 @@ let rec sq_select_raw db binds = function
             match having with
             | None -> groups
             | Some (conds, conns) ->
+                let conds =
+                  sq_having_resolve tables items conds
+                in
                 List.filter
                   (fun (_, rows) ->
                      (* unit 146: every HAVING aggregate
@@ -20457,7 +20786,8 @@ let rec sq_select_raw db binds = function
                            | Sq_having_agg_in (agg, _, _,
                                                _) ->
                                Some (agg_cell agg rows)
-                           | Sq_having_expr _ -> None)
+                           | Sq_having_expr _
+                           | Sq_having_pred _ -> None)
                          conds
                      in
                      let rep =
@@ -20473,6 +20803,25 @@ let rec sq_select_raw db binds = function
                      let cell_of ref =
                        List.nth rep
                          (sq_resolve_ref tables ref)
+                     in
+                     (* unit 171: aggregate alias cells
+                        compute unconditionally, like the
+                        written aggregates above *)
+                     let alias_cells =
+                       let aggs =
+                         List.concat_map
+                           (function
+                             | Sq_having_expr (e, _) ->
+                                 sq_expr_aggcells e
+                             | Sq_having_pred p ->
+                                 sq_pred_aggcells p
+                             | Sq_having_agg _
+                             | Sq_having_agg_in _ -> [])
+                           conds
+                       in
+                       List.map
+                         (fun agg -> (agg, agg_cell agg rows))
+                         (List.sort_uniq compare aggs)
                      in
                      let cond_true (cond, aggcell) =
                        match cond, aggcell with
@@ -20522,11 +20871,23 @@ let rec sq_select_raw db binds = function
                        | Sq_having_expr (e, cmp), _ ->
                            sq_expr_cond_true db binds
                              cell_of (e, cmp)
+                       | Sq_having_pred p, _ ->
+                           sq_pred_eval (Some db) binds
+                             cell_of p
                        | _ -> false
                      in
-                     sq_conds_short_circuit cond_true
-                       (List.combine conds agg_cells)
-                       conns)
+                     let saved171 = !sq171_aggcells in
+                     sq171_aggcells := alias_cells;
+                     (match
+                        sq_conds_short_circuit cond_true
+                          (List.combine conds agg_cells)
+                          conns
+                      with
+                      | x ->
+                          sq171_aggcells := saved171; x
+                      | exception e ->
+                          sq171_aggcells := saved171;
+                          raise e))
                   groups
           in
           (* ORDER BY key source: >= 0 an item index (alias

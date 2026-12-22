@@ -7766,6 +7766,114 @@ sci 引擎持久化（open 仍不落盘）未
 下一步：复合支富形，或 HAVING 别名/
 序数，或 pg/mysql 真服务器差分。
 
+## db 单元 171：HAVING 别名/序数收口
+
+SQLite 3.45.1 实测口径：HAVING 中
+整数不是序数、是字面量（having
+2>15 为假、having 2/-1/99>0 为真、
+having 0 为假，括号/带符号/hex 同
+字面量，0/负/越界都不报错）；无限定
+名先按列解析（同名列胜别名、JOIN
+歧义列胜别名并报错），非列而命中项
+别名时按该项求值（列项按该列、表达
+式项按该表达式、聚合项按该聚合值），
+同名别名取第一个、大小写不敏感、裸
+别名（无 AS）通；别名可出现在表达
+式任意位置（算术/函数/CASE/IN 值
+表/LIKE 模式/聚合参数/子查询内引
+用外层别名 SQLite 均通）；HAVING
+无 GROUP BY 时纯聚合通、非聚合查
+询报错；裸列/裸表达式项取任意行；
+聚合别名项无条件计算（溢出即使连接
+词已决定也报错）；未知别名校验期报
+错（1 or zz>1 亦报错）。本单元双侧
+同语义收口：HAVING 条件在既有聚合
+形/聚合 IN 子查询形/EXISTS-IN 表
+达式形之外新增谓词形（既有 CASE
+WHEN 谓词文法：比较/IS [NOT]
+NULL 与表达式/[NOT] BETWEEN/
+[NOT] IN 值表与子查询/[NOT]
+LIKE/GLOB/裸表达式真值，表达式为
+既有文法含算术/函数/CASE/cast/拼
+接/COLLATE/?/字面量/列/EXISTS/
+IN 子查询），NOT <pred>（含双重
+NOT 与 NOT (<pred>)）按谓词取反保
+三值语义；整数/常量条件按字面量真
+值（即序数实测语义）；别名替换按上
+口径到达表达式任意位置与 IN 子查
+询左端，不进子查询内部；聚合别名读
+该项聚合 cell 且无条件计算；裸列/裸
+表达式读代表首行（纯聚合空组读全
+NULL 行，任意行偏离沿既有明记）。
+到达面靠既有 plain/JOIN 引擎自然覆
+盖：主形、DISTINCT、聚合全族与
+distinct 聚合、WHERE/ORDER BY
+别名序数/LIMIT/OFFSET、JOIN/
+LEFT/自连接/歧义、派生/CTE/视图/
+CTAS/坏视图（CREATE 通、SELECT
+回 1，SQLite 延迟口径）、子查询各
+位置、INSERT..SELECT、触发器体/
+坏触发器（CREATE 通、触发回 1 且
+插入回滚）、EXPLAIN、attach 双
+向、事务/保存点、query_only 回 8
+（坏别名先回 1）、prepare/bind/
+step/reset/clear/finalize（? 在
+WHERE/HAVING 谓词/ORDER/LIMIT
+按书写序）、FK、生成列、重开。诚实
+界（回 1 不造行，SQLite 允许者明
+记）：书面聚合出现在表达式内
+（abs(sum(v))>1、15<sum(b)、裸
+sum(b)）；聚合参数内别名；IN 值表/
+LIKE/GLOB 模式位置的别名；子查询
+内部的外层别名；标量子查询单独形
+（无 EXISTS/IN 相伴）；括号条件
+(s>15)（(s)>15 与 not (s>15)
+通）；==；带空格等非常规别名（既有
+别名界）；复合支内 HAVING；与组键
+不匹配的表达式项/裸非分组列项的别
+名（项本身既有界）；LIKE/GLOB 整
+数左端按既有谓词语义为假（SQLite
+转文本）；其余既有界随行（条件
+≤32、展开 ≤8、组 ≤32、SQL
+≤511B、表达式节点 ≤32 等）。既有
+语料期望翻转 32 处同长改写维持回 1
+（having/having2-12 别名 n 改未知
+列 z 共 12 处；func/case/strfunc/
+concatcast/distinctagg 的
+abs(a)/length(a)/coalesce(n,0)/
+case when n/instr(c/cast(a/
+having c 改 z 7 处；havjoin146 裸
+列 g 三形改 z；insjoin168 别名 n 与
+裸列 a 改 z 2 处；grpexpr170 别名
+x/n 改 y/z 2 处；corrcap158 内层
+u.x=2 两处与 t.a>1 改 z；joingroup
+157 t.a>0 改 z；subjoin156 内层
+x<9 与 x=t.a 改 z；新语料覆盖成功
+形）。新增 havord171 双侧同语料
+378 项检查（别名各位置/序数字面量
+各形、别名遮蔽/首个别名/大小写/裸
+别名、聚合/表达式/列项别名、星号混
+排、DISTINCT、聚合全族、组合、
+JOIN/LEFT/歧义、派生/CTE/视图/
+CTAS/坏视图、子查询各位置、复合支
+坏形、EXPLAIN、INSERT..SELECT/
+触发器体/坏触发器、事务保存点、
+query_only、attach 双向、prepare
+周期、FK、生成列、32/33 条件界、
+坏形未知别名/书面聚合/标量单独/括
+号条件/非常规别名/未知 collation、
+空表/纯聚合空组/溢出、重开）与跨后
+端相位 write/read/read2 分别
+18/18/14 项检查（main+aux 文件
+库、视图/触发器随行、双向读写，
+magics SCDB110U、载荷 94256 不
+变，持久化格式不变）。剩余偏离：上
+述诚实界；pg/mysql 真服务器差分未
+做；sci 引擎持久化（open 仍不落
+盘）未做。全量 test_sci 读数见提交
+说明。下一步：复合支富形，或
+pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
