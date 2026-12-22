@@ -133465,7 +133465,1599 @@ L_N:
   in
   report "asm backing checked"
     (backing_asm_checked_code = 0)
-    (Printf.sprintf "code=%d" backing_asm_checked_code)
+    (Printf.sprintf "code=%d" backing_asm_checked_code);
+
+  (* residual14 global null / vars_json / os table
+     (2026-12-22): residual table #14, ruled keep-A,
+     zero implementation -- (1) global null: C keeps
+     return 1 on null key/value and over-cap length
+     (sa_cx_st_in bad shape, safer side), null out slot
+     skipped return 0; the interpreter raises Runtime
+     expected pointer (store to non-pointer for null
+     out, PANIC 101 for a huge length on a valid
+     pointer).  Empty key/value, negative length
+     (63-bit truncation to empty) and null bytes_get
+     buffer agree on both ends.  (2) vars_json extra
+     keys: C (and asm slot order) keep insertion
+     order, the interpreter folds a Hashtbl (order
+     unspecified); base segment is environ order with
+     overrides in place on both ends, set and values
+     agree, only extra order forks.  (3) os_user_info
+     table split: the interpreter shares one handles
+     table across ee/os/hash (cross-family reads see
+     the other family's string), C keeps separate
+     tables so cross-family ui_username misses to
+     "user" and buf_length misses to 0; handle numbers
+     agree (next_handle base 100000).  Cross-family
+     reads are handle misuse; normal programs do not
+     cross families.  asm forks measured and pinned
+     as-is: null key first call stores the null
+     pointer and returns 0 (add/set/set_once; get and
+     bytes_get on an empty table miss 3, bytes_set
+     name copy and a later get dereference the stored
+     null and die by signal), null value / null out /
+     null bytes_get buffer die by signal, negative
+     key length stores an unmatched length (empty-key
+     get misses), huge null key returns 0; empty
+     key/value shapes agree.  asm os handles are
+     pointer-shaped fakes: os buf_length reads the
+     username length, hash_update returns the same
+     pointer, hash_digest length 32, hash/ee ui reads
+     length 0, release is a no-op. *)
+  run_case "global_null_forks" (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@const F = utf8:"add=%d set=%d once=%d get=%d bset=%d bget=%d nullval=%d negset=%d negget=%d negv=%lld emptyset=%d emptyget=%d emptyv=%lld bnullset=%d bnullget=%d bnullolen=%lld bset2=%d nullbuf=%d nullbuf_olen=%lld kset=%d nullout=%d huge=%d hugeptr=%d\n"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    neg = sub 0, 1
+    huge = 1099511627776
+    a1 = call @sa_global_u64_add(zp, 3, 5, &slot)
+    a2 = call @sa_global_u64_set(zp, 3, 5)
+    a3 = call @sa_global_u64_set_once(zp, 3, 5, &slot)
+    a4 = call @sa_global_u64_get(zp, 3, &slot)
+    a5 = call @sa_global_bytes_set(zp, 3, &VAL, 3)
+    a6 = call @sa_global_bytes_get(zp, 3, buf, 16, &slot)
+    b1 = call @sa_global_bytes_set(&KB, 2, zp, 3)
+    n1 = call @sa_global_u64_set(&K, neg, 11)
+    n2 = call @sa_global_u64_get(zp, 0, &slot)
+    nv = load slot+0 as i64
+    e1 = call @sa_global_u64_set(zp, 0, 7)
+    e2 = call @sa_global_u64_get(zp, 0, &slot)
+    ev = load slot+0 as i64
+    c1 = call @sa_global_bytes_set(&KB, 2, zp, 0)
+    c2 = call @sa_global_bytes_get(&KB, 2, buf, 16, &slot)
+    co = load slot+0 as i64
+    d1 = call @sa_global_bytes_set(&KB2, 3, &VAL, 3)
+    d2 = call @sa_global_bytes_get(&KB2, 3, zp, 16, &slot)
+    do_ = load slot+0 as i64
+    k1 = call @sa_global_u64_set(&K, 2, 9)
+    k2 = call @sa_global_u64_get(&K, 2, zp)
+    h1 = call @sa_global_u64_set(zp, huge, 5)
+    h2 = call @sa_global_u64_set(&K, huge, 5)
+    q = call @printf(&F, a1, a2, a3, a4, a5, a6, b1, n1, n2, nv, e1, e2, ev, c1, c2, co, d1, d2, do_, k1, k2, h1, h2)
+    !q
+    return 0
+|})
+    0 "add=1 set=1 once=1 get=1 bset=1 bget=1 nullval=1 negset=0 negget=0 negv=11 emptyset=0 emptyget=0 emptyv=7 bnullset=0 bnullget=0 bnullolen=0 bset2=0 nullbuf=0 nullbuf_olen=3 kset=0 nullout=0 huge=1 hugeptr=1\n";
+  expect_run "interp global null ok shapes"
+    (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@const F = utf8:"negset=%d negget=%d negv=%lld emptyset=%d emptyget=%d emptyv=%lld bnullset=%d bnullget=%d bnullolen=%lld bset2=%d nullbuf=%d nullbuf_olen=%lld\n"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    neg = sub 0, 1
+    n1 = call @sa_global_u64_set(&K, neg, 11)
+    n2 = call @sa_global_u64_get(zp, 0, &slot)
+    nv = load slot+0 as i64
+    e1 = call @sa_global_u64_set(zp, 0, 7)
+    e2 = call @sa_global_u64_get(zp, 0, &slot)
+    ev = load slot+0 as i64
+    c1 = call @sa_global_bytes_set(&KB, 2, zp, 0)
+    c2 = call @sa_global_bytes_get(&KB, 2, buf, 16, &slot)
+    co = load slot+0 as i64
+    d1 = call @sa_global_bytes_set(&KB2, 3, &VAL, 3)
+    d2 = call @sa_global_bytes_get(&KB2, 3, zp, 16, &slot)
+    do_ = load slot+0 as i64
+    q = call @printf(&F, n1, n2, nv, e1, e2, ev, c1, c2, co, d1, d2, do_)
+    !q
+    return 0
+|})
+    0 "negset=0 negget=0 negv=11 emptyset=0 emptyget=0 emptyv=7 bnullset=0 bnullget=0 bnullolen=0 bset2=0 nullbuf=0 nullbuf_olen=3\n";
+  check "interp global null loud"
+    (let loud src =
+       try
+         ignore (run_str src);
+         false
+       with Interp.Runtime_error msg -> msg = "expected pointer"
+     in
+     loud (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    r = call @sa_global_u64_add(zp, 3, 5, &slot)
+    !r
+    !buf
+    !slot
+    !zp
+    return 0
+|})
+     &&      loud (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    r = call @sa_global_u64_set(zp, 3, 5)
+    !r
+    !buf
+    !slot
+    !zp
+    return 0
+|})
+     &&      loud (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    r = call @sa_global_u64_set_once(zp, 3, 5, &slot)
+    !r
+    !buf
+    !slot
+    !zp
+    return 0
+|})
+     &&      loud (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    r = call @sa_global_u64_get(zp, 3, &slot)
+    !r
+    !buf
+    !slot
+    !zp
+    return 0
+|})
+     &&      loud (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    r = call @sa_global_bytes_set(zp, 3, &VAL, 3)
+    !r
+    !buf
+    !slot
+    !zp
+    return 0
+|})
+     &&      loud (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    r = call @sa_global_bytes_get(zp, 3, buf, 16, &slot)
+    !r
+    !buf
+    !slot
+    !zp
+    return 0
+|})
+     &&      loud (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    r = call @sa_global_bytes_set(&KB, 2, zp, 3)
+    !r
+    !buf
+    !slot
+    !zp
+    return 0
+|})
+     &&      loud (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    huge = 1099511627776
+    r = call @sa_global_u64_set(zp, huge, 5)
+    !r
+    !huge
+    !buf
+    !slot
+    !zp
+    return 0
+|})
+     && (try
+        ignore (run_str (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    s = call @sa_global_u64_set(&K, 2, 9)
+    !s
+    r = call @sa_global_u64_get(&K, 2, zp)
+    !r
+    !buf
+    !slot
+    !zp
+    return 0
+|}));
+        false
+      with Interp.Runtime_error msg -> msg = "store to non-pointer")
+     && (try
+           ignore (run_str (prelude ^ {|@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    huge = 1099511627776
+    r = call @sa_global_u64_set(&K, huge, 5)
+    !r
+    !huge
+    !buf
+    !slot
+    !zp
+    return 0
+|}));
+           false
+         with Interp.Panic_exn (101, _) -> true));
+  let gasm_src name = prelude ^ name in
+  let (gasm_crash_codes, _) =
+    List.fold_left
+      (fun (acc, _) src ->
+         let (code, _) = run_asm_loud "global_null_crash" src in
+         (code :: acc, ()))
+      ([], ())
+      [
+        gasm_src {|@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    r = call @sa_global_bytes_set(&KB, 2, zp, 3)
+    x = r
+    !buf
+    !slot
+    !zp
+    return x
+|};
+        gasm_src {|@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    s = call @sa_global_u64_set(&K, 2, 9)
+    !s
+    r = call @sa_global_u64_get(&K, 2, zp)
+    x = r
+    !buf
+    !slot
+    !zp
+    return x
+|};
+        gasm_src {|@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    s = call @sa_global_bytes_set(&KB2, 3, &VAL, 3)
+    g = call @sa_global_bytes_get(&KB2, 3, zp, 16, &slot)
+    v = load slot+0 as i64
+    a = eq s, 0
+    b = eq g, 0
+    c = eq v, 3
+    t1 = add a, b
+    t = add t1, c
+    ok = eq t, 3
+    !buf
+    !slot
+    !zp
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 0
+L_N:
+    !ok
+    return 1
+|};
+        gasm_src {|@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    r = call @sa_global_bytes_set(zp, 3, &VAL, 3)
+    x = r
+    !buf
+    !slot
+    !zp
+    return x
+|};
+        gasm_src {|@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    s = call @sa_global_u64_set(zp, 3, 5)
+    !s
+    r = call @sa_global_u64_get(zp, 3, &slot)
+    x = r
+    !buf
+    !slot
+    !zp
+    return x
+|};
+      ]
+  in
+  report "asm global null crash"
+    (gasm_crash_codes = [ 139; 139; 139; 139; 139 ])
+    (Printf.sprintf "codes=%s"
+       (String.concat "," (List.map string_of_int gasm_crash_codes)));
+  let gasm_store_codes =
+    List.map
+      (fun src -> fst (run_asm_loud "global_null_store" src))
+      [
+        gasm_src {|@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    r = call @sa_global_u64_set(zp, 3, 5)
+    x = r
+    !buf
+    !slot
+    !zp
+    return x
+|};
+        gasm_src {|@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    r = call @sa_global_u64_add(zp, 3, 5, &slot)
+    x = r
+    !buf
+    !slot
+    !zp
+    return x
+|};
+        gasm_src {|@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    r = call @sa_global_u64_set_once(zp, 3, 5, &slot)
+    x = r
+    !buf
+    !slot
+    !zp
+    return x
+|};
+        gasm_src {|@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    r = call @sa_global_u64_get(zp, 3, &slot)
+    x = r
+    !buf
+    !slot
+    !zp
+    return x
+|};
+        gasm_src {|@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    r = call @sa_global_bytes_get(zp, 3, buf, 16, &slot)
+    x = r
+    !buf
+    !slot
+    !zp
+    return x
+|};
+        gasm_src {|@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    huge = 1099511627776
+    r = call @sa_global_u64_set(zp, huge, 5)
+    x = r
+    !buf
+    !slot
+    !zp
+    return x
+|};
+      ]
+  in
+  report "asm global null store miss"
+    (gasm_store_codes = [ 0; 0; 0; 3; 3; 0 ])
+    (Printf.sprintf "codes=%s"
+       (String.concat "," (List.map string_of_int gasm_store_codes)));
+  let gasm_empty_codes =
+    List.map
+      (fun src -> fst (run_asm_loud "global_empty" src))
+      [
+        gasm_src {|@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    neg = sub 0, 1
+    s = call @sa_global_u64_set(&K, neg, 11)
+    g = call @sa_global_u64_get(zp, 0, &slot)
+    v = load slot+0 as i64
+    a = eq s, 0
+    b = eq g, 0
+    c = eq v, 11
+    t1 = add a, b
+    t = add t1, c
+    ok = eq t, 3
+    !buf
+    !slot
+    !zp
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 0
+L_N:
+    !ok
+    return 1
+|};
+        gasm_src {|@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    s = call @sa_global_u64_set(zp, 0, 7)
+    g = call @sa_global_u64_get(zp, 0, &slot)
+    v = load slot+0 as i64
+    a = eq s, 0
+    b = eq g, 0
+    c = eq v, 7
+    t1 = add a, b
+    t = add t1, c
+    ok = eq t, 3
+    !buf
+    !slot
+    !zp
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 0
+L_N:
+    !ok
+    return 1
+|};
+        gasm_src {|@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+@extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
+@extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
+@extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
+@extern sa_global_bytes_set(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_global_bytes_get(k: ptr, klen: u64, out: ptr, cap: u64, olen: ptr) -> i32
+@const K = utf8:"kk"
+@const KB = utf8:"kb"
+@const KB2 = utf8:"kb2"
+@const VAL = utf8:"val"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    slot = alloc 8
+    zp = 0
+    s = call @sa_global_bytes_set(&KB, 2, zp, 0)
+    g = call @sa_global_bytes_get(&KB, 2, buf, 16, &slot)
+    v = load slot+0 as i64
+    a = eq s, 0
+    b = eq g, 0
+    c = eq v, 0
+    t1 = add a, b
+    t = add t1, c
+    ok = eq t, 3
+    !buf
+    !slot
+    !zp
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 0
+L_N:
+    !ok
+    return 1
+|};
+      ]
+  in
+  report "asm global empty shapes"
+    (gasm_empty_codes = [ 1; 0; 0 ])
+    (Printf.sprintf "codes=%s"
+       (String.concat "," (List.map string_of_int gasm_empty_codes)));
+  run_case "vars_json_extra_order" (prelude ^ {|@const K0 = utf8:"SA_R14_ZZA"
+@const V0 = utf8:"1"
+@const N0 = utf8:"{\"key\":\"SA_R14_ZZA\",\"value\":\"1\"}"
+@const K1 = utf8:"SA_R14_ZZB"
+@const V1 = utf8:"2"
+@const N1 = utf8:"{\"key\":\"SA_R14_ZZB\",\"value\":\"2\"}"
+@const K2 = utf8:"SA_R14_ZZC"
+@const V2 = utf8:"3"
+@const N2 = utf8:"{\"key\":\"SA_R14_ZZC\",\"value\":\"3\"}"
+@const K3 = utf8:"SA_R14_ZZD"
+@const V3 = utf8:"4"
+@const N3 = utf8:"{\"key\":\"SA_R14_ZZD\",\"value\":\"4\"}"
+@const K4 = utf8:"SA_R14_ZZE"
+@const V4 = utf8:"5"
+@const N4 = utf8:"{\"key\":\"SA_R14_ZZE\",\"value\":\"5\"}"
+@const K5 = utf8:"SA_R14_ZZF"
+@const V5 = utf8:"6"
+@const N5 = utf8:"{\"key\":\"SA_R14_ZZF\",\"value\":\"6\"}"
+@const K6 = utf8:"SA_R14_ZZG"
+@const V6 = utf8:"7"
+@const N6 = utf8:"{\"key\":\"SA_R14_ZZG\",\"value\":\"7\"}"
+@const K7 = utf8:"SA_R14_ZZH"
+@const V7 = utf8:"8"
+@const N7 = utf8:"{\"key\":\"SA_R14_ZZH\",\"value\":\"8\"}"
+@const KHOME = utf8:"HOME"
+@const VHOME = utf8:"r14home"
+@const NHOME = utf8:"{\"key\":\"HOME\",\"value\":\"r14home\"}"
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_remove_var(k: ptr, klen: u64) -> i32
+@extern sa_env_vars_json() -> u64
+@extern sa_env_buffer_data(h: u64) -> ptr
+@extern sa_env_buffer_len(h: u64) -> u64
+@extern sa_string_index_of(h: ptr, hlen: u64, n: ptr, nlen: u64, from: u64) -> i64
+@main() -> i32:
+L_E:
+    neg = sub 0, 1
+    cnt = 0
+    r = call @sa_env_set_var(&K0, 10, &V0, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K1, 10, &V1, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K2, 10, &V2, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K3, 10, &V3, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K4, 10, &V4, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K5, 10, &V5, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K6, 10, &V6, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K7, 10, &V7, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&KHOME, 4, &VHOME, 7)
+    cnt = add cnt, r
+    !r
+    h = call @sa_env_vars_json()
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    i0 = call @sa_string_index_of(d, l, &N0, 32, 0)
+    i1 = call @sa_string_index_of(d, l, &N1, 32, 0)
+    i2 = call @sa_string_index_of(d, l, &N2, 32, 0)
+    i3 = call @sa_string_index_of(d, l, &N3, 32, 0)
+    i4 = call @sa_string_index_of(d, l, &N4, 32, 0)
+    i5 = call @sa_string_index_of(d, l, &N5, 32, 0)
+    i6 = call @sa_string_index_of(d, l, &N6, 32, 0)
+    i7 = call @sa_string_index_of(d, l, &N7, 32, 0)
+    ih = call @sa_string_index_of(d, l, &NHOME, 32, 0)
+    r = call @sa_env_remove_var(&K3, 10)
+    cnt = add cnt, r
+    !r
+    h2 = call @sa_env_vars_json()
+    d2 = call @sa_env_buffer_data(h2)
+    l2 = call @sa_env_buffer_len(h2)
+    i3b = call @sa_string_index_of(d2, l2, &N3, 32, 0)
+    i0b = call @sa_string_index_of(d2, l2, &N0, 32, 0)
+    c0 = eq cnt, 0
+    c1 = sge i0, 0
+    c2 = slt i0, i1
+    c3 = slt i1, i2
+    c4 = slt i2, i3
+    c5 = slt i3, i4
+    c6 = slt i4, i5
+    c7 = slt i5, i6
+    c8 = slt i6, i7
+    c9 = sge ih, 0
+    c10 = slt ih, i0
+    c11 = eq i3b, neg
+    c12 = eq i0b, i0
+    t0 = c0
+    t1 = add t0, c1
+    t2 = add t1, c2
+    t3 = add t2, c3
+    t4 = add t3, c4
+    t5 = add t4, c5
+    t6 = add t5, c6
+    t7 = add t6, c7
+    t8 = add t7, c8
+    t9 = add t8, c9
+    t10 = add t9, c10
+    t11 = add t10, c11
+    t12 = add t11, c12
+    ok = eq t12, 13
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  expect_run "interp vars_json extra set"
+    (prelude ^ {|@const K0 = utf8:"SA_R14_ZZA"
+@const V0 = utf8:"1"
+@const N0 = utf8:"{\"key\":\"SA_R14_ZZA\",\"value\":\"1\"}"
+@const K1 = utf8:"SA_R14_ZZB"
+@const V1 = utf8:"2"
+@const N1 = utf8:"{\"key\":\"SA_R14_ZZB\",\"value\":\"2\"}"
+@const K2 = utf8:"SA_R14_ZZC"
+@const V2 = utf8:"3"
+@const N2 = utf8:"{\"key\":\"SA_R14_ZZC\",\"value\":\"3\"}"
+@const K3 = utf8:"SA_R14_ZZD"
+@const V3 = utf8:"4"
+@const N3 = utf8:"{\"key\":\"SA_R14_ZZD\",\"value\":\"4\"}"
+@const K4 = utf8:"SA_R14_ZZE"
+@const V4 = utf8:"5"
+@const N4 = utf8:"{\"key\":\"SA_R14_ZZE\",\"value\":\"5\"}"
+@const K5 = utf8:"SA_R14_ZZF"
+@const V5 = utf8:"6"
+@const N5 = utf8:"{\"key\":\"SA_R14_ZZF\",\"value\":\"6\"}"
+@const K6 = utf8:"SA_R14_ZZG"
+@const V6 = utf8:"7"
+@const N6 = utf8:"{\"key\":\"SA_R14_ZZG\",\"value\":\"7\"}"
+@const K7 = utf8:"SA_R14_ZZH"
+@const V7 = utf8:"8"
+@const N7 = utf8:"{\"key\":\"SA_R14_ZZH\",\"value\":\"8\"}"
+@const KHOME = utf8:"HOME"
+@const VHOME = utf8:"r14home"
+@const NHOME = utf8:"{\"key\":\"HOME\",\"value\":\"r14home\"}"
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_remove_var(k: ptr, klen: u64) -> i32
+@extern sa_env_vars_json() -> u64
+@extern sa_env_buffer_data(h: u64) -> ptr
+@extern sa_env_buffer_len(h: u64) -> u64
+@extern sa_string_index_of(h: ptr, hlen: u64, n: ptr, nlen: u64, from: u64) -> i64
+@main() -> i32:
+L_E:
+    neg = sub 0, 1
+    cnt = 0
+    r = call @sa_env_set_var(&K0, 10, &V0, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K1, 10, &V1, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K2, 10, &V2, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K3, 10, &V3, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K4, 10, &V4, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K5, 10, &V5, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K6, 10, &V6, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K7, 10, &V7, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&KHOME, 4, &VHOME, 7)
+    cnt = add cnt, r
+    !r
+    h = call @sa_env_vars_json()
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    i0 = call @sa_string_index_of(d, l, &N0, 32, 0)
+    i1 = call @sa_string_index_of(d, l, &N1, 32, 0)
+    i2 = call @sa_string_index_of(d, l, &N2, 32, 0)
+    i3 = call @sa_string_index_of(d, l, &N3, 32, 0)
+    i4 = call @sa_string_index_of(d, l, &N4, 32, 0)
+    i5 = call @sa_string_index_of(d, l, &N5, 32, 0)
+    i6 = call @sa_string_index_of(d, l, &N6, 32, 0)
+    i7 = call @sa_string_index_of(d, l, &N7, 32, 0)
+    ih = call @sa_string_index_of(d, l, &NHOME, 32, 0)
+    r = call @sa_env_remove_var(&K3, 10)
+    cnt = add cnt, r
+    !r
+    h2 = call @sa_env_vars_json()
+    d2 = call @sa_env_buffer_data(h2)
+    l2 = call @sa_env_buffer_len(h2)
+    i3b = call @sa_string_index_of(d2, l2, &N3, 32, 0)
+    i0b = call @sa_string_index_of(d2, l2, &N0, 32, 0)
+    c0 = eq cnt, 0
+    c1 = sge i0, 0
+    c2 = sge i1, 0
+    c3 = sge i2, 0
+    c4 = sge i3, 0
+    c5 = sge i4, 0
+    c6 = sge i5, 0
+    c7 = sge i6, 0
+    c8 = sge i7, 0
+    c9 = sge ih, 0
+    c10 = slt ih, i0
+    c11 = slt ih, i1
+    c12 = slt ih, i2
+    c13 = slt ih, i3
+    c14 = slt ih, i4
+    c15 = slt ih, i5
+    c16 = slt ih, i6
+    c17 = slt ih, i7
+    c18 = eq i3b, neg
+    c19 = sge i0b, 0
+    e0 = eq i0, i1
+    c20 = sub 1, e0
+    e1 = eq i3, i4
+    c21 = sub 1, e1
+    t0 = c0
+    t1 = add t0, c1
+    t2 = add t1, c2
+    t3 = add t2, c3
+    t4 = add t3, c4
+    t5 = add t4, c5
+    t6 = add t5, c6
+    t7 = add t6, c7
+    t8 = add t7, c8
+    t9 = add t8, c9
+    t10 = add t9, c10
+    t11 = add t10, c11
+    t12 = add t11, c12
+    t13 = add t12, c13
+    t14 = add t13, c14
+    t15 = add t14, c15
+    t16 = add t15, c16
+    t17 = add t16, c17
+    t18 = add t17, c18
+    t19 = add t18, c19
+    t20 = add t19, c20
+    t21 = add t20, c21
+    ok = eq t21, 22
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  let (vars_asm_code, _) =
+    run_asm_loud "vars_json_extra_order" (prelude ^ {|@const K0 = utf8:"SA_R14_ZZA"
+@const V0 = utf8:"1"
+@const N0 = utf8:"{\"key\":\"SA_R14_ZZA\",\"value\":\"1\"}"
+@const K1 = utf8:"SA_R14_ZZB"
+@const V1 = utf8:"2"
+@const N1 = utf8:"{\"key\":\"SA_R14_ZZB\",\"value\":\"2\"}"
+@const K2 = utf8:"SA_R14_ZZC"
+@const V2 = utf8:"3"
+@const N2 = utf8:"{\"key\":\"SA_R14_ZZC\",\"value\":\"3\"}"
+@const K3 = utf8:"SA_R14_ZZD"
+@const V3 = utf8:"4"
+@const N3 = utf8:"{\"key\":\"SA_R14_ZZD\",\"value\":\"4\"}"
+@const K4 = utf8:"SA_R14_ZZE"
+@const V4 = utf8:"5"
+@const N4 = utf8:"{\"key\":\"SA_R14_ZZE\",\"value\":\"5\"}"
+@const K5 = utf8:"SA_R14_ZZF"
+@const V5 = utf8:"6"
+@const N5 = utf8:"{\"key\":\"SA_R14_ZZF\",\"value\":\"6\"}"
+@const K6 = utf8:"SA_R14_ZZG"
+@const V6 = utf8:"7"
+@const N6 = utf8:"{\"key\":\"SA_R14_ZZG\",\"value\":\"7\"}"
+@const K7 = utf8:"SA_R14_ZZH"
+@const V7 = utf8:"8"
+@const N7 = utf8:"{\"key\":\"SA_R14_ZZH\",\"value\":\"8\"}"
+@const KHOME = utf8:"HOME"
+@const VHOME = utf8:"r14home"
+@const NHOME = utf8:"{\"key\":\"HOME\",\"value\":\"r14home\"}"
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_remove_var(k: ptr, klen: u64) -> i32
+@extern sa_env_vars_json() -> u64
+@extern sa_env_buffer_data(h: u64) -> ptr
+@extern sa_env_buffer_len(h: u64) -> u64
+@extern sa_string_index_of(h: ptr, hlen: u64, n: ptr, nlen: u64, from: u64) -> i64
+@main() -> i32:
+L_E:
+    cnt = 0
+    r = call @sa_env_set_var(&K0, 10, &V0, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K1, 10, &V1, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K2, 10, &V2, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K3, 10, &V3, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K4, 10, &V4, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K5, 10, &V5, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K6, 10, &V6, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K7, 10, &V7, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&KHOME, 4, &VHOME, 7)
+    cnt = add cnt, r
+    !r
+    h = call @sa_env_vars_json()
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    i0 = call @sa_string_index_of(d, l, &N0, 32, 0)
+    i1 = call @sa_string_index_of(d, l, &N1, 32, 0)
+    i2 = call @sa_string_index_of(d, l, &N2, 32, 0)
+    i3 = call @sa_string_index_of(d, l, &N3, 32, 0)
+    i4 = call @sa_string_index_of(d, l, &N4, 32, 0)
+    i5 = call @sa_string_index_of(d, l, &N5, 32, 0)
+    i6 = call @sa_string_index_of(d, l, &N6, 32, 0)
+    i7 = call @sa_string_index_of(d, l, &N7, 32, 0)
+    ih = call @sa_string_index_of(d, l, &NHOME, 32, 0)
+    r = call @sa_env_remove_var(&K3, 10)
+    cnt = add cnt, r
+    !r
+    h2 = call @sa_env_vars_json()
+    d2 = call @sa_env_buffer_data(h2)
+    l2 = call @sa_env_buffer_len(h2)
+    i3b = call @sa_string_index_of(d2, l2, &N3, 32, 0)
+    i0b = call @sa_string_index_of(d2, l2, &N0, 32, 0)
+    c1 = slt i0, i1
+    c2 = slt i1, i2
+    c3 = slt i2, i3
+    c4 = slt i3, i4
+    c5 = slt i4, i5
+    c6 = slt i5, i6
+    c7 = slt i6, i7
+    ch = sge ih, 0
+    neg = sub 0, 1
+    cr = eq i3b, neg
+    cc = eq cnt, 0
+    c0 = eq i0b, i0
+    ch0 = slt ih, i0
+    s1 = add c1, c2
+    s2 = add s1, c3
+    s3 = add s2, c4
+    s4 = add s3, c5
+    s5 = add s4, c6
+    s6 = add s5, c7
+    s7 = add s6, ch
+    s8 = add s7, cr
+    s9 = add s8, cc
+    s10 = add s9, c0
+    s11 = add s10, ch0
+    ok = eq s11, 12
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|})
+  in
+  report "asm vars_json extra order" (vars_asm_code = 0)
+    (Printf.sprintf "code=%d" vars_asm_code);
+  run_case "os_cross_family" (prelude ^ {|@extern os_user_info() -> u64
+@extern ui_username(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@extern hash_new() -> u64
+@extern hash_update(h: u64, d: ptr, len: u64) -> u64
+@extern hash_digest(h: u64) -> u64
+@extern buf_length(h: u64) -> u64
+@extern ee_new() -> u64
+@extern sa_js_value_release(h: u64) -> i64
+@const X = utf8:"X"
+@main() -> i32:
+L_E:
+    buf = alloc 512
+    slot = alloc 8
+    h1 = call @hash_new()
+    r1 = call @ui_username(h1, buf, 512, &slot)
+    l1 = load slot+0 as i64
+    bl1 = call @buf_length(h1)
+    e1 = call @ee_new()
+    r2 = call @ui_username(e1, buf, 512, &slot)
+    l2 = load slot+0 as i64
+    bl2 = call @buf_length(e1)
+    o1 = call @os_user_info()
+    r3 = call @ui_username(o1, buf, 512, &slot)
+    l3 = load slot+0 as i64
+    bl3 = call @buf_length(o1)
+    o2 = call @os_user_info()
+    hu = call @hash_update(o2, &X, 1)
+    r4 = call @ui_username(o2, buf, 512, &slot)
+    l4 = load slot+0 as i64
+    r5 = call @ui_username(hu, buf, 512, &slot)
+    l5 = load slot+0 as i64
+    o3 = call @os_user_info()
+    hd = call @hash_digest(o3)
+    r6 = call @ui_username(o3, buf, 512, &slot)
+    l6 = load slot+0 as i64
+    r7 = call @ui_username(hd, buf, 512, &slot)
+    l7 = load slot+0 as i64
+    o4 = call @os_user_info()
+    rel = call @sa_js_value_release(o4)
+    r8 = call @ui_username(o4, buf, 512, &slot)
+    l8 = load slot+0 as i64
+    c0 = eq h1, 100000
+    c1 = eq r1, 0
+    c2 = eq l1, 4
+    c3 = eq bl1, 0
+    c4 = eq e1, 100001
+    c5 = eq r2, 0
+    c6 = eq l2, 4
+    c7 = eq bl2, 0
+    c8 = eq o1, 100002
+    c9 = eq r3, 0
+    c10 = sge l3, 1
+    c11 = eq bl3, 0
+    c12 = eq o2, 100003
+    c13 = eq hu, 100004
+    c14 = eq r4, 0
+    c15 = eq l4, l3
+    c16 = eq r5, 0
+    c17 = eq l5, 4
+    c18 = eq o3, 100005
+    c19 = eq hd, 100006
+    c20 = eq r6, 0
+    c21 = eq l6, l3
+    c22 = eq r7, 0
+    c23 = eq l7, 4
+    c24 = eq o4, 100007
+    c25 = eq rel, 0
+    c26 = eq r8, 0
+    c27 = eq l8, l3
+    t0 = c0
+    t1 = add t0, c1
+    t2 = add t1, c2
+    t3 = add t2, c3
+    t4 = add t3, c4
+    t5 = add t4, c5
+    t6 = add t5, c6
+    t7 = add t6, c7
+    t8 = add t7, c8
+    t9 = add t8, c9
+    t10 = add t9, c10
+    t11 = add t10, c11
+    t12 = add t11, c12
+    t13 = add t12, c13
+    t14 = add t13, c14
+    t15 = add t14, c15
+    t16 = add t15, c16
+    t17 = add t16, c17
+    t18 = add t17, c18
+    t19 = add t18, c19
+    t20 = add t19, c20
+    t21 = add t20, c21
+    t22 = add t21, c22
+    t23 = add t22, c23
+    t24 = add t23, c24
+    t25 = add t24, c25
+    t26 = add t25, c26
+    t27 = add t26, c27
+    ok = eq t27, 28
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  expect_run "interp os cross family"
+    (prelude ^ {|@extern os_user_info() -> u64
+@extern ui_username(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@extern hash_new() -> u64
+@extern hash_update(h: u64, d: ptr, len: u64) -> u64
+@extern hash_digest(h: u64) -> u64
+@extern buf_length(h: u64) -> u64
+@extern ee_new() -> u64
+@extern sa_js_value_release(h: u64) -> i64
+@const X = utf8:"X"
+@main() -> i32:
+L_E:
+    buf = alloc 512
+    slot = alloc 8
+    h1 = call @hash_new()
+    r1 = call @ui_username(h1, buf, 512, &slot)
+    l1 = load slot+0 as i64
+    bl1 = call @buf_length(h1)
+    e1 = call @ee_new()
+    r2 = call @ui_username(e1, buf, 512, &slot)
+    l2 = load slot+0 as i64
+    bl2 = call @buf_length(e1)
+    o1 = call @os_user_info()
+    r3 = call @ui_username(o1, buf, 512, &slot)
+    l3 = load slot+0 as i64
+    bl3 = call @buf_length(o1)
+    lp1 = add l3, 1
+    o2 = call @os_user_info()
+    hu = call @hash_update(o2, &X, 1)
+    r4 = call @ui_username(o2, buf, 512, &slot)
+    l4 = load slot+0 as i64
+    r5 = call @ui_username(hu, buf, 512, &slot)
+    l5 = load slot+0 as i64
+    o3 = call @os_user_info()
+    hd = call @hash_digest(o3)
+    r6 = call @ui_username(o3, buf, 512, &slot)
+    l6 = load slot+0 as i64
+    r7 = call @ui_username(hd, buf, 512, &slot)
+    l7 = load slot+0 as i64
+    o4 = call @os_user_info()
+    rel = call @sa_js_value_release(o4)
+    r8 = call @ui_username(o4, buf, 512, &slot)
+    l8 = load slot+0 as i64
+    c0 = eq h1, 100000
+    c1 = eq r1, 0
+    c2 = eq l1, 0
+    c3 = eq bl1, 0
+    c4 = eq e1, 100001
+    c5 = eq r2, 0
+    c6 = eq l2, 0
+    c7 = eq bl2, 0
+    c8 = eq o1, 100002
+    c9 = eq r3, 0
+    c10 = sge l3, 1
+    c11 = eq bl3, l3
+    c12 = eq o2, 100003
+    c13 = eq hu, 100004
+    c14 = eq r4, 0
+    c15 = eq l4, l3
+    c16 = eq r5, 0
+    c17 = eq l5, lp1
+    c18 = eq o3, 100005
+    c19 = eq hd, 100006
+    c20 = eq r6, 0
+    c21 = eq l6, l3
+    c22 = eq r7, 0
+    c23 = eq l7, 32
+    c24 = eq o4, 100007
+    c25 = eq rel, 0
+    c26 = eq r8, 0
+    c27 = eq l8, 4
+    t0 = c0
+    t1 = add t0, c1
+    t2 = add t1, c2
+    t3 = add t2, c3
+    t4 = add t3, c4
+    t5 = add t4, c5
+    t6 = add t5, c6
+    t7 = add t6, c7
+    t8 = add t7, c8
+    t9 = add t8, c9
+    t10 = add t9, c10
+    t11 = add t10, c11
+    t12 = add t11, c12
+    t13 = add t12, c13
+    t14 = add t13, c14
+    t15 = add t14, c15
+    t16 = add t15, c16
+    t17 = add t16, c17
+    t18 = add t17, c18
+    t19 = add t18, c19
+    t20 = add t19, c20
+    t21 = add t20, c21
+    t22 = add t21, c22
+    t23 = add t22, c23
+    t24 = add t23, c24
+    t25 = add t24, c25
+    t26 = add t25, c26
+    t27 = add t26, c27
+    ok = eq t27, 28
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
+  let (os_asm_code, _) =
+    run_asm_loud "os_cross_shape" (prelude ^ {|@extern os_user_info() -> u64
+@extern ui_username(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@extern hash_new() -> u64
+@extern hash_update(h: u64, d: ptr, len: u64) -> u64
+@extern hash_digest(h: u64) -> u64
+@extern buf_length(h: u64) -> u64
+@extern ee_new() -> u64
+@extern sa_js_value_release(h: u64) -> i64
+@const X = utf8:"X"
+@main() -> i32:
+L_E:
+    buf = alloc 512
+    slot = alloc 8
+    o1 = call @os_user_info()
+    r3 = call @ui_username(o1, buf, 512, &slot)
+    l3 = load slot+0 as i64
+    bl3 = call @buf_length(o1)
+    o2 = call @os_user_info()
+    hu = call @hash_update(o2, &X, 1)
+    r4 = call @ui_username(o2, buf, 512, &slot)
+    l4 = load slot+0 as i64
+    hd = call @hash_digest(o2)
+    blhd = call @buf_length(hd)
+    r5 = call @ui_username(hu, buf, 512, &slot)
+    l5 = load slot+0 as i64
+    r7 = call @ui_username(hd, buf, 512, &slot)
+    l7 = load slot+0 as i64
+    h9 = call @hash_new()
+    r9 = call @ui_username(h9, buf, 512, &slot)
+    l9 = load slot+0 as i64
+    e9 = call @ee_new()
+    r10 = call @ui_username(e9, buf, 512, &slot)
+    l10 = load slot+0 as i64
+    rel = call @sa_js_value_release(o1)
+    r8 = call @ui_username(o1, buf, 512, &slot)
+    l8 = load slot+0 as i64
+    a = eq r3, 0
+    b = eq l3, 4
+    c = eq bl3, 4
+    d = eq r4, 0
+    e = eq l4, 4
+    f = eq blhd, 32
+    g = eq rel, 0
+    h = eq r8, 0
+    i = eq l8, 4
+    j = eq r5, 0
+    k = eq l5, 4
+    m = eq r7, 0
+    n = eq l7, 32
+    o = eq r9, 0
+    p = eq l9, 0
+    q2 = eq r10, 0
+    r_ = eq l10, 0
+    t1 = add a, b
+    t2 = add t1, c
+    t3 = add t2, d
+    t4 = add t3, e
+    t5 = add t4, f
+    t6 = add t5, g
+    t7 = add t6, h
+    t8 = add t7, i
+    t9 = add t8, j
+    t10 = add t9, k
+    t11 = add t10, m
+    t12 = add t11, n
+    t13 = add t12, o
+    t14 = add t13, p
+    t15 = add t14, q2
+    t16 = add t15, r_
+    ok = eq t16, 17
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 1
+|})
+  in
+  report "asm os cross shape" (os_asm_code = 0)
+    (Printf.sprintf "code=%d" os_asm_code);
+  check "emit_c global vars os header note"
+    (let c = emit_src (prelude ^ {|@extern printf(&fmt: ptr, ...) -> i32
+@extern os_user_info() -> u64
+@extern ui_username(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@extern hash_new() -> u64
+@extern hash_update(h: u64, d: ptr, len: u64) -> u64
+@extern hash_digest(h: u64) -> u64
+@extern buf_length(h: u64) -> u64
+@extern ee_new() -> u64
+@extern sa_js_value_release(h: u64) -> i64
+@const X = utf8:"X"
+@const F = utf8:"h1=%lld ui_h=%d lh=%lld bl_h=%lld e1=%lld ui_e=%d le=%lld bl_e=%lld o1=%lld ui_o=%d lo=%lld bl_o=%lld o2=%lld hu=%lld ui_o2=%d lo2=%lld ui_hu=%d lhu=%lld o3=%lld hd=%lld ui_o3=%d lo3=%lld ui_hd=%d lhd=%lld o4=%lld rel=%lld ui_o4=%d lo4=%lld\n"
+@main() -> i32:
+L_E:
+    buf = alloc 512
+    slot = alloc 8
+    h1 = call @hash_new()
+    r1 = call @ui_username(h1, buf, 512, &slot)
+    l1 = load slot+0 as i64
+    bl1 = call @buf_length(h1)
+    e1 = call @ee_new()
+    r2 = call @ui_username(e1, buf, 512, &slot)
+    l2 = load slot+0 as i64
+    bl2 = call @buf_length(e1)
+    o1 = call @os_user_info()
+    r3 = call @ui_username(o1, buf, 512, &slot)
+    l3 = load slot+0 as i64
+    bl3 = call @buf_length(o1)
+    o2 = call @os_user_info()
+    hu = call @hash_update(o2, &X, 1)
+    r4 = call @ui_username(o2, buf, 512, &slot)
+    l4 = load slot+0 as i64
+    r5 = call @ui_username(hu, buf, 512, &slot)
+    l5 = load slot+0 as i64
+    o3 = call @os_user_info()
+    hd = call @hash_digest(o3)
+    r6 = call @ui_username(o3, buf, 512, &slot)
+    l6 = load slot+0 as i64
+    r7 = call @ui_username(hd, buf, 512, &slot)
+    l7 = load slot+0 as i64
+    o4 = call @os_user_info()
+    rel = call @sa_js_value_release(o4)
+    r8 = call @ui_username(o4, buf, 512, &slot)
+    l8 = load slot+0 as i64
+    q = call @printf(&F, h1, r1, l1, bl1, e1, r2, l2, bl2, o1, r3, l3, bl3, o2, hu, r4, l4, r5, l5, o3, hd, r6, l6, r7, l7, o4, rel, r8, l8)
+    !q
+    return 0
+|}) in
+     let v = emit_src (prelude ^ {|@const K0 = utf8:"SA_R14_ZZA"
+@const V0 = utf8:"1"
+@const N0 = utf8:"{\"key\":\"SA_R14_ZZA\",\"value\":\"1\"}"
+@const K1 = utf8:"SA_R14_ZZB"
+@const V1 = utf8:"2"
+@const N1 = utf8:"{\"key\":\"SA_R14_ZZB\",\"value\":\"2\"}"
+@const K2 = utf8:"SA_R14_ZZC"
+@const V2 = utf8:"3"
+@const N2 = utf8:"{\"key\":\"SA_R14_ZZC\",\"value\":\"3\"}"
+@const K3 = utf8:"SA_R14_ZZD"
+@const V3 = utf8:"4"
+@const N3 = utf8:"{\"key\":\"SA_R14_ZZD\",\"value\":\"4\"}"
+@const K4 = utf8:"SA_R14_ZZE"
+@const V4 = utf8:"5"
+@const N4 = utf8:"{\"key\":\"SA_R14_ZZE\",\"value\":\"5\"}"
+@const K5 = utf8:"SA_R14_ZZF"
+@const V5 = utf8:"6"
+@const N5 = utf8:"{\"key\":\"SA_R14_ZZF\",\"value\":\"6\"}"
+@const K6 = utf8:"SA_R14_ZZG"
+@const V6 = utf8:"7"
+@const N6 = utf8:"{\"key\":\"SA_R14_ZZG\",\"value\":\"7\"}"
+@const K7 = utf8:"SA_R14_ZZH"
+@const V7 = utf8:"8"
+@const N7 = utf8:"{\"key\":\"SA_R14_ZZH\",\"value\":\"8\"}"
+@const KHOME = utf8:"HOME"
+@const VHOME = utf8:"r14home"
+@const NHOME = utf8:"{\"key\":\"HOME\",\"value\":\"r14home\"}"
+@extern printf(&fmt: ptr, ...) -> i32
+@extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32
+@extern sa_env_remove_var(k: ptr, klen: u64) -> i32
+@extern sa_env_vars_json() -> u64
+@extern sa_env_buffer_data(h: u64) -> ptr
+@extern sa_env_buffer_len(h: u64) -> u64
+@extern sa_string_index_of(h: ptr, hlen: u64, n: ptr, nlen: u64, from: u64) -> i64
+@const F = utf8:"cnt=%lld i=%lld,%lld,%lld,%lld,%lld,%lld,%lld,%lld home=%lld rm3=%lld i0b=%lld\n"
+@main() -> i32:
+L_E:
+    cnt = 0
+    r = call @sa_env_set_var(&K0, 10, &V0, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K1, 10, &V1, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K2, 10, &V2, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K3, 10, &V3, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K4, 10, &V4, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K5, 10, &V5, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K6, 10, &V6, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&K7, 10, &V7, 1)
+    cnt = add cnt, r
+    !r
+    r = call @sa_env_set_var(&KHOME, 4, &VHOME, 7)
+    cnt = add cnt, r
+    !r
+    h = call @sa_env_vars_json()
+    d = call @sa_env_buffer_data(h)
+    l = call @sa_env_buffer_len(h)
+    i0 = call @sa_string_index_of(d, l, &N0, 32, 0)
+    i1 = call @sa_string_index_of(d, l, &N1, 32, 0)
+    i2 = call @sa_string_index_of(d, l, &N2, 32, 0)
+    i3 = call @sa_string_index_of(d, l, &N3, 32, 0)
+    i4 = call @sa_string_index_of(d, l, &N4, 32, 0)
+    i5 = call @sa_string_index_of(d, l, &N5, 32, 0)
+    i6 = call @sa_string_index_of(d, l, &N6, 32, 0)
+    i7 = call @sa_string_index_of(d, l, &N7, 32, 0)
+    ih = call @sa_string_index_of(d, l, &NHOME, 32, 0)
+    r = call @sa_env_remove_var(&K3, 10)
+    cnt = add cnt, r
+    !r
+    h2 = call @sa_env_vars_json()
+    d2 = call @sa_env_buffer_data(h2)
+    l2 = call @sa_env_buffer_len(h2)
+    i3b = call @sa_string_index_of(d2, l2, &N3, 32, 0)
+    i0b = call @sa_string_index_of(d2, l2, &N0, 32, 0)
+    q = call @printf(&F, cnt, i0, i1, i2, i3, i4, i5, i6, i7, ih, i3b, i0b)
+    !q
+    return 0
+|}) in
+     contains c "separate from the crypto hash table"
+     && contains c "cross-family"
+     && contains c "registered divergence"
+     && contains c "len > 0 with a null pointer is the failure"
+     && contains c "safer"
+     && contains v "insertion order kept for vars_json"
+     && contains v "the interpreter folds a Hashtbl, order unspecified")
 
 
 let () =
