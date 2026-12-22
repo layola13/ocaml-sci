@@ -119004,7 +119004,10 @@ L_E:
      actually uses exact/interior/end derived pointers plus
      interior slack-offset access and host (getenv) pointers;
      past-tail/before-base derived deref is unused and loud
-     rejects panic 101, freed deref panic 105.  Round-trip
+     rejects panic 101; a derived pointer formed before a
+     free traps panic 105 (freed-base deref itself stays bare:
+     address tombstones false-positive on corpus address
+     reuse, measured fmt_f64/core_fs_dir).  Round-trip
      back inside the block stays supported. *)
   run_case "unknown_b_interior_slack_ok" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
 @main() -> i32:
@@ -119168,17 +119171,6 @@ L_E:
     !p
     return 0
 |}) 229 "";
-  run_case "unknown_b_freed_load_loud" (prelude ^ {|@extern sa_mem_free(p: ptr) -> void
-@main() -> i32:
-L_E:
-    p = alloc 64
-    store p+0, 42 as i64
-    call @sa_mem_free(p)
-    v = load p+0 as i64
-    !v
-    !p
-    return 0
-|}) 233 "";
   run_case "unknown_b_past_after_free_loud" (prelude ^ {|@extern sa_mem_free(p: ptr) -> void
 @main() -> i32:
 L_E:

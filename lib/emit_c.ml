@@ -4310,10 +4310,11 @@ static SA_UNUSED SA_INLINE int64_t sa_reg_exact(void *p) {
    base (distinct allocations / const arrays; retained
    helper buffers stay allocated), so the first containing
    entry is the block.  Unknown pointers (host, libc,
-   stack_alloc) still fall back bare: a past-end pointer
-   formed by arithmetic (base + 4096 on an 8-byte block,
-   then dereferenced at offset 0) is indistinguishable
-   from a host pointer and remains the registered hole.
+   stack_alloc) still fall back bare.  A past-end pointer
+   formed by arithmetic from a registered base is recorded
+   by the derived table below (unknown B minimal surface)
+   and its dereference loud-rejects; only provenance-free
+   host/wild pointers remain indistinguishable.
    Registry tables are malloc'd and old tables leaked on
    grow, same alloc/free accounting as the exact table. */
 struct sa_reg_page_ent { uint64_t page; void *base;
@@ -4824,6 +4825,104 @@ static SA_UNUSED int64_t sa_reg_interior_ex(void *p, void **out_base,
   }
   return -1;
 }
+/* Unknown-pointer B, minimal surface (muse 80248): corpus
+   programs form exact/interior/end derived pointers and
+   access slack through interior bases (registry + shadow
+   above) and dereference host pointers (getenv) bare.  A
+   derived pointer formed outside its registered block
+   (past-tail or before-base, via ptr_add or pointer
+   add/sub) is unused surface: sa_derived_ptr records it
+   here and every checked path loud-rejects its dereference
+   with panic 101 instead of bare heap-slack access.  Only
+   out-of-range formations insert, so supported interior
+   arithmetic pays one inline resolve and no table growth;
+   the table is capped (8192 entries, formation past the
+   cap panics 101) so loop-formed past-tail pointers cannot
+   grow it without bound.  Invalidation: an entry is valid
+   only while its base stays registered at the same size;
+   base freed -> deref panics 105 like the interpreter,
+   base re-registered at another size (address reuse /
+   resize) drops the stale entry and the address falls back
+   to the ordinary exact/interior/unknown resolution, which
+   runs first in any case.  Freed-base dereference itself
+   stays bare, measured: an address tombstone false-positives
+   on corpus surface (core helper buffers and released alloc
+   roots are unregistered, freed and address-reused, then
+   legitimately staged/loaded through the new allocation;
+   fmt_f64 and core_fs_dir both tripped it), and double-free
+   is pinned corpus behaviour.  A derived pointer formed
+   before the free still traps 105 above.  Wild/forged and
+   host pointers carry no
+   provenance and stay bare: host dereference is used
+   surface and the two are indistinguishable. */
+struct sa_derived_ent { void *key; void *base; uint64_t size; };
+static struct sa_derived_ent *sa_derived_tab SA_UNUSED;
+static uint64_t sa_derived_cap SA_UNUSED;
+static uint64_t sa_derived_n SA_UNUSED;
+static SA_UNUSED struct sa_derived_ent *sa_derived_find(void *p) {
+  uint64_t j;
+  if (!p || !sa_derived_cap) return 0;
+  j = sa_reg_hash(p) & (sa_derived_cap - 1);
+  while (sa_derived_tab[j].key) {
+    if (sa_derived_tab[j].key == p) return &sa_derived_tab[j];
+    j = (j + 1) & (sa_derived_cap - 1);
+  }
+  return 0;
+}
+static SA_UNUSED void sa_derived_insert(void *key, void *base,
+                                        uint64_t size) {
+  uint64_t j;
+  if (sa_derived_find(key)) {
+    struct sa_derived_ent *e = sa_derived_find(key);
+    e->base = base;
+    e->size = size;
+    return;
+  }
+  if (sa_derived_n >= 8192) sa_panic(101);
+  if (!sa_derived_cap || (sa_derived_n + 1) * 2 > sa_derived_cap) {
+    uint64_t ncap = sa_derived_cap ? sa_derived_cap * 2 : 256;
+    struct sa_derived_ent *nt =
+      (struct sa_derived_ent *)malloc((size_t)ncap * sizeof *nt);
+    if (!nt) sa_panic(101);
+    memset(nt, 0, (size_t)ncap * sizeof *nt);
+    for (uint64_t i = 0; i < sa_derived_cap; i++) {
+      void *k = sa_derived_tab[i].key;
+      if (k && k != (void *)(uintptr_t)1) {
+        uint64_t m = sa_reg_hash(k) & (ncap - 1);
+        while (nt[m].key) m = (m + 1) & (ncap - 1);
+        nt[m] = sa_derived_tab[i];
+      }
+    }
+    sa_derived_tab = nt;
+    sa_derived_cap = ncap;
+  }
+  j = sa_reg_hash(key) & (sa_derived_cap - 1);
+  while (sa_derived_tab[j].key &&
+         sa_derived_tab[j].key != (void *)(uintptr_t)1)
+    j = (j + 1) & (sa_derived_cap - 1);
+  if (!sa_derived_tab[j].key) sa_derived_n++;
+  sa_derived_tab[j].key = key;
+  sa_derived_tab[j].base = base;
+  sa_derived_tab[j].size = size;
+}
+/* Called only after exact/interior resolution missed: a
+   known out-of-range derived pointer or freed base loud-
+   rejects here, so every checked path (load/store/atomic/
+   memcpy/memset, funnel stage/out) inherits the trap. */
+static SA_UNUSED void sa_derived_check(void *p) {
+  struct sa_derived_ent *e = sa_derived_find(p);
+  if (e) {
+    int64_t cur = sa_reg_exact(e->base);
+    if (cur < 0) sa_panic(105);
+    if ((uint64_t)cur != e->size) {
+      e->key = (void *)(uintptr_t)1;
+      e->base = 0;
+      e->size = 0;
+      return;
+    }
+    sa_panic(101);
+  }
+}
 static SA_UNUSED void sa_reg_add(void *p, uint64_t size) {
   int64_t old;
   if (!p) return;
@@ -4871,7 +4970,7 @@ static SA_UNUSED void sa_reg_remove(void *p) {
     j = (j + 1) & (sa_reg_cap - 1);
   }
 }
-static SA_UNUSED int64_t sa_reg_lookup_ex(void *p, void **out_base,
+static SA_UNUSED int64_t sa_reg_lookup_raw(void *p, void **out_base,
                                           uint64_t *out_size) {
   int64_t exact;
   uintptr_t a = (uintptr_t)p;
@@ -4909,6 +5008,37 @@ static SA_UNUSED int64_t sa_reg_lookup_ex(void *p, void **out_base,
     return 0;
   }
   return sa_reg_interior_ex(p, out_base, out_size);
+}
+static SA_UNUSED int64_t sa_reg_lookup_ex(void *p, void **out_base,
+                                          uint64_t *out_size) {
+  int64_t r = sa_reg_lookup_raw(p, out_base, out_size);
+  if (r < 0 && p) sa_derived_check(p);
+  return r;
+}
+/* Pointer arithmetic formation: resolve the base without
+   trapping (a past-tail base may legitimately round-trip
+   back inside its block), record only out-of-range results.
+   Unknown/host bases stay bare. */
+static SA_UNUSED SA_INLINE void *sa_derived_ptr(void *base,
+                                                int64_t off) {
+  void *blk = 0;
+  uint64_t blk_size = 0;
+  void *res = (void *)((uintptr_t)base + (uintptr_t)off);
+  uintptr_t b, r;
+  if (!base) return res;
+  if (sa_reg_lookup_raw(base, &blk, &blk_size) < 0) {
+    struct sa_derived_ent *e = sa_derived_find(base);
+    if (e) {
+      blk = e->base;
+      blk_size = e->size;
+    } else
+      return res;
+  }
+  b = (uintptr_t)blk;
+  r = (uintptr_t)res;
+  if (r >= b && r - b <= blk_size) return res;
+  sa_derived_insert(res, blk, blk_size);
+  return res;
 }
 static SA_UNUSED int64_t sa_reg_lookup(void *p) {
   void *blk;
@@ -28332,7 +28462,7 @@ static SA_UNUSED int sa_cx_libc_free(void *ptr) {
   uint64_t blk_size;
   sa_cx_mem_ent *e;
   if (!ptr) return 0;
-  if (sa_reg_lookup_ex(ptr, &blk, &blk_size) >= 0) {
+  if (sa_reg_lookup_raw(ptr, &blk, &blk_size) >= 0) {
     /* const/stack blocks are never freed: the interpreter
        removes the block, leaving it registered and live is
        the safe-side divergence (registered) */
@@ -28348,6 +28478,9 @@ static SA_UNUSED int sa_cx_libc_free(void *ptr) {
       return 0;
     }
   }
+  /* double-free of a plain base stays pinned-ok, but freeing
+     a known out-of-range derived pointer loud-rejects */
+  sa_derived_check(ptr);
   sa_cx_mem_release(ptr);
   return 0;
 }
@@ -28370,7 +28503,7 @@ static SA_UNUSED void *sa_cx_libc_realloc(void *ptr,
     /* interior/dead realloc is a fresh zero block in the
        interpreter, the old block untouched */
     return sa_cx_libc_malloc(size);
-  if (sa_reg_lookup_ex(ptr, &blk, &blk_size) >= 0) {
+  if (sa_reg_lookup_raw(ptr, &blk, &blk_size) >= 0) {
     if (blk != ptr) return sa_cx_libc_malloc(size);
   } else if (e) {
     /* tracked sa_mem_realloc block, never registered */
@@ -28417,6 +28550,7 @@ static SA_UNUSED void *sa_cx_libc_realloc(void *ptr,
     sa_reg_add(np, nsize);
     return np;
   }
+  sa_derived_check(ptr);
   /* unknown host pointer: bare realloc, then register */
   np = realloc(ptr, nsize ? (size_t)nsize : 1);
   if (np) {
@@ -45110,7 +45244,10 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       "sa_reg_large_add"; "sa_reg_large_remove";
       "sa_reg_interval_add"; "sa_reg_interval_remove";
       "sa_reg_memo_base"; "sa_reg_memo_size";
-      "sa_reg_memo_invalidate";
+      "sa_reg_memo_invalidate"; "sa_reg_lookup_raw";
+      "sa_derived_ent"; "sa_derived_tab"; "sa_derived_cap";
+      "sa_derived_n"; "sa_derived_find"; "sa_derived_insert";
+      "sa_derived_check"; "sa_derived_ptr";
       "sa_stage_buf"; "sa_stage_cap"; "sa_stage_next";
       "sa_cx_stage"; "sa_cx_stage_slow"; "sa_cx_out_ok";
       "sa_cx_out_ok_slow"; "sa_cx_out_copy"; "sa_cx_out_copy_slow";
@@ -46814,8 +46951,18 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
     in
     let e =
       match op with
-      | Op_add -> Printf.sprintf "(%s + %s)" ea eb
-      | Op_sub -> Printf.sprintf "(%s - %s)" ea eb
+      | Op_add ->
+          if need_registry && lhs_tys = [ Ptr ] then
+            Printf.sprintf
+              "((uint64_t)(uintptr_t)sa_derived_ptr((void *)(uintptr_t)%s, (int64_t)%s))"
+              ea eb
+          else Printf.sprintf "(%s + %s)" ea eb
+      | Op_sub ->
+          if need_registry && lhs_tys = [ Ptr ] then
+            Printf.sprintf
+              "((uint64_t)(uintptr_t)sa_derived_ptr((void *)(uintptr_t)%s, (int64_t)(0ULL - %s)))"
+              ea eb
+          else Printf.sprintf "(%s - %s)" ea eb
       | Op_mul -> Printf.sprintf "(%s * %s)" ea eb
       | Op_sdiv -> signed_div
       | Op_div -> if lhs_unsigned "div" then unsigned_div else signed_div
@@ -47459,8 +47606,13 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
         | Op { dst; op; a; b; c; target_ty } ->
             op_expr dst op a b c target_ty ~lhs_tys:(value_tys_at i a)
         | Ptr_add { dst; base; off } ->
-            Printf.sprintf "%s = %s + %s;" (reg_name dst) (reg_name base)
-              (value_expr off)
+            if need_registry then
+              Printf.sprintf
+                "%s = (uint64_t)(uintptr_t)sa_derived_ptr((void *)(uintptr_t)%s, (int64_t)%s);"
+                (reg_name dst) (reg_name base) (value_expr off)
+            else
+              Printf.sprintf "%s = %s + %s;" (reg_name dst)
+                (reg_name base) (value_expr off)
         | Jmp label -> Printf.sprintf "goto %s;" (sanitize label)
         | Br { cond; then_label; else_label } ->
             Printf.sprintf "if (%s) goto %s; else goto %s;" (reg_name cond)
