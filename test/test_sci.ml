@@ -9828,6 +9828,108 @@ let test_asm_e2e () =
              return 1\n\
          ",
          0, "ok\n");
+        (* komodo 81653: 64 epolls held at once.  The old fixed
+           16-slot waiter table failed create #17 with status 5,
+           which Unix.select folds into an empty ready set. *)
+        ("epollmany",
+         prelude ^
+         "@extern sa_term_epoll_create(flags: u32, &out_handle: ptr) -> i32\n\
+         @extern sa_term_epoll_ctl(epoll: u64, op: u32, target: u64, events: u32, data: u64) -> i32\n\
+         @extern sa_term_epoll_wait(epoll: u64, &events: ptr, max_events: u64, timeout_ms: i32, &out_count: ptr) -> i32\n\
+         @extern sa_term_epoll_close(epoll: u64) -> i32\n\
+         @ffi_wrapper main() -> i32:\n\
+         L_E:\n\
+             hs = alloc 512\n\
+             slot = alloc 8\n\
+             evbuf = alloc 32\n\
+             i = 0 as i64\n\
+             okc = 0 as i64\n\
+         L_C:\n\
+             more = slt i, 64\n\
+             br more -> L_CB, L_CE\n\
+         L_CB:\n\
+             st = call @sa_term_epoll_create(524288, &slot)\n\
+             z = eq st, 0\n\
+             br z -> L_COK, L_CNX\n\
+         L_COK:\n\
+             h = load slot+0 as u64\n\
+             off = mul i, 8\n\
+             q = ptr_add hs, off\n\
+             store q+0, h as i64\n\
+             okc = add okc, 1\n\
+             !h\n\
+             !q\n\
+             !off\n\
+         L_CNX:\n\
+             !st\n\
+             !z\n\
+             i = add i, 1\n\
+             jmp L_C\n\
+         L_CE:\n\
+             !more\n\
+             all = eq okc, 64\n\
+             br all -> L_W, L_BAD\n\
+         L_W:\n\
+             last = load hs+504 as u64\n\
+             st = call @sa_term_epoll_ctl(last, 1, 2, 4, 777)\n\
+             z = eq st, 0\n\
+             br z -> L_W2, L_BAD2\n\
+         L_W2:\n\
+             st2 = call @sa_term_epoll_wait(last, &evbuf, 4, 100, &slot)\n\
+             cnt = load slot+0 as i64\n\
+             dat = load evbuf+8 as i64\n\
+             good = eq cnt, 1\n\
+             good2 = eq dat, 777\n\
+             both = and good, good2\n\
+             br both -> L_CL, L_BAD3\n\
+         L_CL:\n\
+             i = 0 as i64\n\
+             clc = 0 as i64\n\
+         L_X:\n\
+             more2 = slt i, 64\n\
+             br more2 -> L_XB, L_XE\n\
+         L_XB:\n\
+             off2 = mul i, 8\n\
+             q2 = ptr_add hs, off2\n\
+             h2 = load q2+0 as u64\n\
+             st3 = call @sa_term_epoll_close(h2)\n\
+             z3 = eq st3, 0\n\
+             br z3 -> L_XOK, L_XNX\n\
+         L_XOK:\n\
+             clc = add clc, 1\n\
+         L_XNX:\n\
+             !st3\n\
+             !z3\n\
+             !h2\n\
+             !q2\n\
+             !off2\n\
+             i = add i, 1\n\
+             jmp L_X\n\
+         L_XE:\n\
+             !more2\n\
+             h3 = load hs+504 as u64\n\
+             st4 = call @sa_term_epoll_close(h3)\n\
+             dbl = eq st4, 2\n\
+             clall = eq clc, 64\n\
+             fin = and dbl, clall\n\
+             br fin -> L_OK, L_BAD4\n\
+         L_OK:\n\
+             call @sa_print_bytes(&OK_MSG, 3)\n\
+             return 0\n\
+         L_BAD:\n\
+             call @sa_print_bytes(&ERR_MSG, 4)\n\
+             return okc\n\
+         L_BAD2:\n\
+             call @sa_print_bytes(&ERR_MSG, 4)\n\
+             return 101\n\
+         L_BAD3:\n\
+             call @sa_print_bytes(&ERR_MSG, 4)\n\
+             return 102\n\
+         L_BAD4:\n\
+             call @sa_print_bytes(&ERR_MSG, 4)\n\
+             return 103\n\
+         ",
+         0, "ok\n");
         ("hash",
          prelude ^
          "@extern sa_md5(&data: ptr, data_len: u64, &out: ptr) -> i32\n\
