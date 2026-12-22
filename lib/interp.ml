@@ -6717,6 +6717,193 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         Sq_insert (mode, tname, None, [ [] ], None,
                    returning, true, talias)
       end else if accept_kw "SELECT" then begin
+        (* unit 168: a direct DISTINCT / ALL / aggregate
+           / JOIN / GROUP BY / HAVING source rides the
+           plain SELECT machinery whole (the derived-
+           source slot, as unit 165's ORDER BY / LIMIT
+           tail does; the ASM side captures the same
+           text span into its materialized source slot,
+           so the result bounds are the derived ones:
+           at most 8 columns, 32 rows, result names at
+           most 15 bytes).  A token scan from just
+           after SELECT decides: a leading DISTINCT /
+           ALL, an aggregate call in the item list, or
+           a depth-zero JOIN / GROUP BY / HAVING in
+           clause position in the first branch.  The
+           scan also reports whether the final branch
+           carries a clause that disambiguates an
+           UPSERT ON (WHERE / GROUP BY / HAVING /
+           JOIN / ORDER BY / LIMIT, python3 sqlite3
+           3.45.1 measured: DISTINCT / ALL / a bare
+           aggregate alone do not, and a compound
+           resets it, so only the last branch counts).
+           A compound after a rich branch is the plain
+           compound form (DISTINCT branches pass, JOIN
+           / GROUP BY / aggregate branches error, as
+           the plain compound bound has it). *)
+        let scan_rich () =
+          let i = ref !pos in
+          let depth = ref 0 in
+          let state = ref 0 in
+          let rich = ref false in
+          let disambig = ref false in
+          let compound = ref false in
+          let first = ref true in
+          let prev_end = ref false in
+          let stop = ref false in
+          let is_ws c =
+            c = ' ' || c = '\t' || c = '\n' || c = '\r'
+          in
+          let peek_word j =
+            let j = ref j in
+            while !j < n && is_ws sql.[!j] do incr j done;
+            if !j < n && is_ident_start sql.[!j] then begin
+              let k = ref !j in
+              while !k < n && is_ident sql.[!k] do incr k done;
+              (sq_upper (String.sub sql !j (!k - !j)), !k)
+            end else ("", !j)
+          in
+          let peek_char j =
+            let j = ref j in
+            while !j < n && is_ws sql.[!j] do incr j done;
+            if !j < n then sql.[!j] else '\000'
+          in
+          while not !stop && !i < n do
+            let c = sql.[!i] in
+            if is_ws c then incr i
+            else if c = '\'' then begin
+              incr i;
+              let rec go () =
+                if !i < n then
+                  if sql.[!i] = '\'' then begin
+                    if !i + 1 < n && sql.[!i + 1] = '\''
+                    then begin i := !i + 2; go () end
+                    else incr i
+                  end else begin incr i; go () end
+              in
+              go ();
+              if !depth = 0 then prev_end := true;
+              first := false
+            end else if c = '"' || c = '`' then begin
+              incr i;
+              while !i < n && sql.[!i] <> c do incr i done;
+              if !i < n then incr i;
+              if !depth = 0 then prev_end := true;
+              first := false
+            end else if c = '[' then begin
+              incr i;
+              while !i < n && sql.[!i] <> ']' do incr i done;
+              if !i < n then incr i;
+              if !depth = 0 then prev_end := true;
+              first := false
+            end else if c = '(' then begin
+              incr depth; incr i;
+              if !depth = 1 then prev_end := false;
+              first := false
+            end else if c = ')' then begin
+              if !depth = 0 then stop := true
+              else begin
+                decr depth; incr i;
+                if !depth = 0 then prev_end := true;
+                first := false
+              end
+            end else if c = ';' && !depth = 0 then
+              stop := true
+            else if is_ident_start c then begin
+              let j = ref !i in
+              while !j < n && is_ident sql.[!j] do incr j done;
+              let w =
+                sq_upper (String.sub sql !i (!j - !i))
+              in
+              let next = !j in
+              if !depth > 0 then begin
+                i := next; first := false
+              end else if w = "RETURNING" && !prev_end
+              then stop := true
+              else if w = "ON"
+                      && (let (w2, k) = peek_word next in
+                          w2 = "CONFLICT"
+                          && (peek_char k = '('
+                              || fst (peek_word k) = "DO"))
+              then stop := true
+              else if (w = "UNION" || w = "INTERSECT"
+                       || w = "EXCEPT") && !prev_end
+              then begin
+                compound := true;
+                disambig := false;
+                state := 0;
+                first := true;
+                prev_end := false;
+                i := next
+              end else begin
+                if not !compound then begin
+                  if !first
+                     && (w = "DISTINCT" || w = "ALL")
+                  then rich := true
+                  else if !state = 0
+                          && List.mem w
+                               [ "COUNT"; "SUM"; "MIN";
+                                 "MAX"; "AVG" ]
+                          && peek_char next = '('
+                  then rich := true
+                  else if !state = 1 && w = "JOIN"
+                  then rich := true
+                  else if (!state = 1 || !state = 2)
+                          && w = "GROUP"
+                  then rich := true
+                  else if !state >= 1 && !state <= 3
+                          && w = "HAVING"
+                  then rich := true
+                end;
+                (match w with
+                 | "FROM" when !state = 0 -> state := 1
+                 | "WHERE" when !state = 1 ->
+                     state := 2; disambig := true
+                 | "GROUP"
+                   when !state = 1 || !state = 2 ->
+                     state := 3; disambig := true
+                 | "HAVING"
+                   when !state >= 1 && !state <= 3 ->
+                     state := 4; disambig := true
+                 | "JOIN" when !state = 1 ->
+                     disambig := true
+                 | ("ORDER" | "LIMIT")
+                   when !state <> 5 && !prev_end ->
+                     state := 5; disambig := true
+                 | _ -> ());
+                first := false;
+                prev_end := true;
+                i := next
+              end
+            end else begin
+              if !depth = 0 then
+                prev_end :=
+                  c = '?' || c = '*'
+                  || (c >= '0' && c <= '9');
+              first := false;
+              incr i
+            end
+          done;
+          (!rich, !disambig)
+        in
+        let (rich168, disambig168) = scan_rich () in
+        if rich168 then begin
+          let query = parse_query false in
+          let upsert = opt_upsert disambig168 in
+          let returning = opt_returning () in
+          match query with
+          | Sq_union _ ->
+              Sq_insert_compound
+                (mode, tname, cols, query, upsert,
+                 returning, talias)
+          | Sq_select _ ->
+              Sq_insert_select
+                (mode, tname, cols, "", None, ([], [], 0),
+                 upsert, returning,
+                 Some (Sq_from_compound ("", query)),
+                 talias)
+          | _ -> err ()
+        end else begin
         (* unit 165: a source item may carry an [AS]
            alias (the plain SELECT item shape, unit
            159, plus the INSERT-only clause words ON /
@@ -6790,9 +6977,10 @@ let rec sq_parse (sql : string) : sqlite_parsed =
            | None, base -> base
            | _ -> err ())
         in
-        (* unit 165: a leading DISTINCT / ALL is the
-           quantifier, not a column with a bare alias;
-           the direct form's bound rejects it *)
+        (* unit 165/168: a leading DISTINCT / ALL is
+           the quantifier, not a column with a bare
+           alias; the unit-168 scan routes it to the
+           plain form above, so this stays a guard *)
         if accept_kw "DISTINCT" || accept_kw "ALL"
         then err ();
         let src_cols =
@@ -6922,6 +7110,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         Sq_insert_select
           (mode, tname, cols, src, src_cols, where, upsert,
            returning, src_values, talias)
+        end
         end
       end else begin
       expect_kw "VALUES";

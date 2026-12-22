@@ -7497,6 +7497,78 @@ SCDB110U、载荷 94256 不变，持久化格式
 BY/JOIN 的 INSERT..SELECT，或 GROUP BY
 序数，或 pg/mysql 真服务器差分。
 
+## db 单元 168：直源 DISTINCT/GROUP BY/JOIN 的 INSERT..SELECT 收口
+
+INSERT/REPLACE INTO ... SELECT 的直源
+DISTINCT/ALL、GROUP BY/HAVING/聚合项、
+JOIN/LEFT JOIN（含 INNER/LEFT OUTER、
+表别名、自连接、限定星号）由回 1 收口
+到真语义（interp+ASM 同语义；口径先
+python3 sqlite3 3.45.1 实测）。实现：
+双侧镜像 token 扫描（子句状态机，首支
+深度 0 的 DISTINCT/ALL、聚合调用、
+JOIN、GROUP、HAVING 触发）判定富源，
+整源走既有 plain SELECT 引擎并经派生
+物化槽作候选（interp 骑 Sq_from_compound
+槽，ASM 以 capture 物化进 FROM 槽后按
+单星号源暂存），候选顺序、OR IGNORE/
+REPLACE、UPSERT、RETURNING、触发器体
+（NEW 引用）、FK 候选序、生成列目标、
+attach 双向与跨 schema JOIN、CTE/视图/
+派生/VALUES/catalog 源、EXPLAIN [QUERY
+PLAN]、事务/保存点、query_only 回 8
+（坏源先回 1）、prepare/bind/step/reset/
+clear/finalize（? 在 WHERE/HAVING/JOIN
+ON/ORDER/LIMIT 按书写序）、重开均组合
+通。UPSERT 消歧同 SQLite 实测：末支
+WHERE/GROUP BY/HAVING/JOIN/ORDER BY/
+LIMIT 在场才认 ON CONFLICT，DISTINCT/
+ALL/裸聚合单独在场回 1（复合看末支/
+复合尾）。诚实界（回 1 不造行，SQLite
+允许者明记）：富源结果 ≤8 列、≤32 行
+（JOIN 候选 36 行回 1、LIMIT 32 通）、
+结果名 ≤15B（无别名长聚合名回 1、加
+别名通，重名按派生口径改名）；复合支
+内 JOIN/GROUP BY/HAVING/聚合回 1
+（DISTINCT 支通）；plain 引擎既有界
+随行——GROUP BY 键仅列引用（序数/表达
+式/别名回 1）、HAVING 须 GROUP BY 在
+场且仅聚合/子查询条件（别名/裸列回
+1）、聚合项不得入表达式、DISTINCT+
+聚合、裸非分组列、无 FROM 聚合、
+DISTINCT 下 ORDER BY 未选列、ORDER BY
+聚合调用、CROSS/NATURAL/RIGHT/逗号/
+USING JOIN、ON 非等值条件（EXISTS 通、
+OR/比较回 1）、LIMIT 既有界。触发器体
+GROUP BY/JOIN ON 引用 new./old. 仍在
+CREATE TRIGGER 期回 1（双侧同然）。
+既有语料期望翻转 15 处（富源坏形改同
+长未知列维持回 1 与状态不变，触发器
+体 DISTINCT/HAVING 两处改创建成功后
+即删；新语料覆盖成功形）。新增 insjoin168 双侧同语料 578
+项检查（DISTINCT/ALL/星号/表达式项/
+collate/序数键/LIMIT/复合 DISTINCT/
+catalog/标量子查询/EXISTS、GROUP BY
+单多键/限定键/collate 键/HAVING/聚合
+全族/空源/32 与 33 键界/名长界、JOIN/
+LEFT/自连接/限定星号/派生/VALUES/CTE/
+视图/JOIN 聚合与 DISTINCT/坏形、OR/
+REPLACE/UPSERT 消歧/RETURNING/自拷贝/
+EXPLAIN/query_only/事务保存点/prepare
+周期/attach/触发器体/FK/生成列/JOIN
+36 行与宽星号界/重开）与跨后端相位
+write/read/read2 分别 19/20/16 项检查
+（main+aux 文件库、视图/触发器随行、
+双向读写，magics SCDB110U、载荷 94256
+不变，持久化格式不变）。剩余偏离：上
+述诚实界；INSERT..SELECT 文本列亲和
+既有偏离（count(*) 入 text 列仍整数）；
+pg/mysql 真服务器差分未做；sci 引擎
+持久化（open 仍不落盘）未做。全量
+test_sci 读数见提交说明。下一步：
+GROUP BY 序数，或复合支富形，或
+pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
