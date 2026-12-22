@@ -1122,6 +1122,56 @@ CAMLprim value sa_sendto_bytecode(value *argv, int argn)
                    argv[8]);
 }
 
+/* setgroups for the libc-direct interp mirror
+ * (inventory173): OCaml's Unix.setgroups takes an int
+ * array and cannot express the NULL-list or
+ * out-of-range-size shapes, so the call runs here over a
+ * host copy of the gid list image with the caller's
+ * errno preset installed and the kernel keeps its own
+ * validation order and errno (measured glibc 2.39: an
+ * unprivileged caller fails EPERM before any argument
+ * is judged; privileged, a size truncating to a
+ * negative int or above NGROUPS_MAX 65536 fails EINVAL
+ * before the list is read, a NULL or wild list at a
+ * valid positive size fails EFAULT, a list holding the
+ * invalid gid 4294967295 or an unmapped gid fails
+ * EINVAL; size 0 clears the supplementary groups and
+ * never reads the list; success sorts the groups,
+ * duplicates kept).  The size arrives verbatim as the
+ * SA i64 so the glibc wrapper's own truncation to int
+ * is exact (2^32+1 sets one group, measured).
+ * listmode: 0 the list string holds the size*4-byte
+ * gid image (zero-grown by the interpreter past the
+ * block end, the bind shape); 1 a NULL list passed
+ * through with the size verbatim (NULL at a valid size
+ * is the kernel's EFAULT shape; at size 0 or an
+ * invalid size the kernel judges privilege and size
+ * without reading the list, measured, so a wild SA
+ * list at those sizes never reaches here).  Returns
+ * (rc, errno_after).  The group change is real, as in
+ * the C end; the pin only ever succeeds inside a fork
+ * child. */
+#include <grp.h>
+#include <unistd.h>
+CAMLprim value sa_setgroups(value size, value list,
+                            value listmode, value preset)
+{
+  CAMLparam4(size, list, listmode, preset);
+  CAMLlocal1(res);
+  const gid_t *groups = NULL;
+  int r;
+  int e;
+  if (!Int_val(listmode))
+    groups = (const gid_t *)String_val(list);
+  errno = Int_val(preset);
+  r = setgroups((size_t)Int64_val(size), groups);
+  e = errno;
+  res = caml_alloc_tuple(2);
+  Store_field(res, 0, caml_copy_int64((int64_t)r));
+  Store_field(res, 1, Val_int(e));
+  CAMLreturn(res);
+}
+
 /* fcntl for the libc-direct mirror (inventory142): OCaml's
  * Unix module has no fcntl binding, so the variadic call runs
  * here with the caller's errno preset installed and the

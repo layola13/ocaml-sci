@@ -369,6 +369,20 @@ external sendto_c :
   int -> int -> int64 * int
   = "sa_sendto_bytecode" "sa_sendto"
 
+(* setgroups for the libc-direct mirror (inventory173):
+   Unix.setgroups takes an int array and cannot express
+   the NULL-list or out-of-range-size shapes, so the
+   call runs through pty_stubs.c with the caller's errno
+   preset installed.  Arguments are the raw i64 size
+   (the glibc wrapper truncates it to int, measured),
+   the gid list image (size*4 bytes when listmode 0,
+   empty otherwise), the listmode (0 image, 1 NULL list
+   passed through with the size verbatim) and the
+   preset.  Returns (rc, errno_after). *)
+external setgroups_c :
+  int64 -> string -> int -> int -> int64 * int
+  = "sa_setgroups"
+
 (* fcntl for the libc-direct mirror (inventory142): Unix has
    no fcntl binding, so the variadic call runs through
    pty_stubs.c with the caller's errno preset installed and
@@ -25870,6 +25884,88 @@ and call_builtin it name args =
        | Error code ->
            errno_set it code;
            VInt (-1L))
+  | "setgroups" ->
+      (* setgroups (inventory173): rank 66 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 0, after setgid); emit_c is true
+         libc setgroups but the interpreter rejected
+         it as an unknown extern, and no preamble
+         header declared it (implicit, measured; the
+         proc helper chunk's own declaration only
+         arrives with an sa_std_process name); emit_c
+         now self-declares it beside setgid.  Semantics
+         measured on the host glibc 2.39 (errno preset
+         42, -fno-builtin, -O1/-O2 identical; every
+         group-changing call in a fork child, the
+         probe parent untouched): success returns 0,
+         errno untouched, and the kernel sorts the
+         supplementary groups, duplicates kept
+         ({3000,1000,3000} reads back [1000,3000,
+         3000]); size 0 clears the groups and never
+         reads the list (NULL or wild alike); the
+         size truncates to int in the glibc wrapper
+         (2^32 clears, 2^32+1 sets one group, 2^31 and
+         -1 fail); an unprivileged caller fails
+         -1/EPERM 1 before any argument is judged
+         (set, clear, negative size and NULL list
+         alike); privileged, a size truncating to a
+         negative int or above NGROUPS_MAX 65536
+         fails -1/EINVAL 22 before the list is read
+         (65536 itself succeeds), a NULL or wild list
+         at a valid positive size fails -1/EFAULT 14,
+         and a list holding the invalid gid
+         4294967295 or an unmapped gid (65536 and
+         99999 on this host, outside the
+         user-namespace gid_map 0..65535; 65535
+         succeeds) fails -1/EINVAL 22, the unmapped
+         shape registered as environment shape, not
+         pinned.  The call runs through the
+         pty_stubs.c sa_setgroups stub with the
+         modelled errno preset installed and the
+         kernel keeps its own validation order and
+         errno; the raw i64 size passes verbatim so
+         the wrapper truncation is exact.  The list
+         image is the size*4 bytes at the pointer,
+         zero-grown past the block end (the bind
+         shape), for a truncated size in 1..65536; a
+         NULL list passes through as NULL with the
+         size verbatim, and at a truncated size of 0
+         or out of range a NULL list likewise passes
+         through, where the kernel judges privilege
+         and size without reading the list (a wild
+         list at those sizes succeeds or fails exactly
+         as measured); a wild list at a valid positive
+         size fails loudly here where glibc fails
+         -1/EFAULT 14 (measured), the accept safe
+         side.  The group change is real and,
+         unprivileged, can be irreversible, exactly as
+         in the C end (the setgid shape); the pin
+         therefore only ever succeeds inside a fork
+         child and its in-process calls are the
+         always-failing -1/EINVAL and -1/EFAULT
+         shapes.  Windows has no supplementary groups,
+         registered. *)
+      let size = to_int64 (need 0) in
+      let size32 = Int32.to_int (Int64.to_int32 size) in
+      let (list, listmode) =
+        if is_null (need 1) then ("", 1)
+        else if size32 <= 0 || size32 > 65536 then ("", 1)
+        else
+          (match decode_ptr it (need 1) with
+           | Some (b, off) when b <> 0 ->
+               let bytes = check_bounds it (b, off) (size32 * 4) in
+               let base = Int64.to_int off in
+               (Bytes.sub_string bytes base (size32 * 4), 0)
+           | _ ->
+               raise
+                 (Runtime_error
+                    "setgroups: bad list pointer"))
+      in
+      let (rc, e) =
+        setgroups_c size list listmode (errno_get it)
+      in
+      errno_set it e;
+      VInt rc
   | "fcntl" ->
       (* fcntl (inventory142): rank 35 in the muse 74375
          order of the remaining names (ococ call
