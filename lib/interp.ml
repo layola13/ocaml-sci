@@ -2065,7 +2065,17 @@ type sqlite_parsed =
      normalized at parse as SQLite measured;
      max_page_count -1 = an ignored form, the
      floor at the synthetic page_count applies
-     at execution),
+     at execution); unit 176: 13 encoding /
+     14 page_size / 17 auto_vacuum write forms
+     (value normalized at parse: encoding
+     0 UTF-8 / 1 UTF-16 family / -1 bogus,
+     page_size the valid size or -1, auto_
+     vacuum 0/1/2 or -1; -1 clears any pending
+     value and keeps the current one), 15
+     page_count / 16 freelist_count / 25
+     collation_list take a value and ignore it
+     (the query row answers, as SQLite), 28
+     incremental_vacuum (any value ignored),
      with the object name in
      the third field (None = no argument, Some ""
      = a numeric argument, which matches nothing,
@@ -2289,6 +2299,27 @@ type sqlite_db = {
   mutable sq_cache : int;
   mutable sq_temp_store : int;
   mutable sq_maxpage : int;
+  (* unit 176: PRAGMA page_size (default 4096)
+     and auto_vacuum (default 0) per schema,
+     persisted in the SCDB176U extension region
+     when either differs from its default;
+     sq_page_pending / sq_av_pending are the
+     values a plain VACUUM applies (0 / -1 =
+     none, never persisted, rollback does not
+     undo them).  sq_fmt_header records that
+     the database header exists (a loaded
+     non-empty file, or any schema/data/user-
+     version write, a plain VACUUM, or a
+     nonzero auto_vacuum set on an empty db):
+     page_size / auto_vacuum sets apply at
+     once only while it is false, as SQLite's
+     page_count = 0 rule measured.  Encoding
+     is always UTF-8 (see sq_execute) *)
+  mutable sq_page_size : int;
+  mutable sq_page_pending : int;
+  mutable sq_auto_vacuum : int;
+  mutable sq_av_pending : int;
+  mutable sq_fmt_header : bool;
   mutable sq_dv : int;
   mutable sq_dv_token : int64 option;
 }
@@ -8225,6 +8256,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         | "COLLATION_LIST" -> 25
         | "FOREIGN_KEY_CHECK" -> 26
         | "QUERY_ONLY" -> 27
+        | "INCREMENTAL_VACUUM" -> 28
         | _ -> err ()
       in
       let parse_value () =
@@ -8293,7 +8325,10 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                     && (kind = 2 || kind = 23
                         || kind = 24 || kind = 26
                         || kind = 19 || kind = 20
-                        || kind = 22)
+                        || kind = 22 || kind = 13
+                        || kind = 14 || kind = 17
+                        || kind = 15 || kind = 16
+                        || kind = 25 || kind = 28)
         then begin
           (* unit 174: a quoted-identifier value,
              as SQLite (journal_mode="wal",
@@ -8312,6 +8347,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           let t = Buffer.contents buf in
           if String.length t > 31 then err ();
           if kind = 19 || kind = 20 || kind = 22
+             || kind = 13 || kind = 14 || kind = 17
+             || kind = 15 || kind = 16 || kind = 25
+             || kind = 28
           then `Str t
           else `Word (sq_upper t)
         end else if is_ident_start c then
@@ -8714,6 +8752,123 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             | _ -> -1
           in
           Sq_pragma (kind, Some x, None)
+      | (15 | 16 | 25), Some _ ->
+          (* unit 176: page_count / freelist_count /
+             collation_list take a value form and
+             ignore it, answering the query row,
+             as SQLite measured *)
+          Sq_pragma (kind, None, None)
+      | 28, Some _ -> Sq_pragma (28, Some 0, None)
+      | (13 | 14 | 17), Some v ->
+          (* unit 176 encoding / page_size /
+             auto_vacuum, python3 sqlite3 3.45.1
+             measured.  encoding: UTF-8 / UTF8 is
+             0, UTF-16 / UTF16 / UTF-16LE /
+             UTF-16BE (word, string or quoted
+             identifier, case-insensitive) is 1,
+             anything else (a number, another
+             word/string) is -1.  page_size: a
+             number truncated, or a string's 0x
+             hex / signed digit prefix at its very
+             start ('8192x' 8192, ' 8192' none),
+             kept only as a power of two in
+             512..65536, else -1; a word is -1.
+             auto_vacuum: NONE / FULL /
+             INCREMENTAL (exact word/string) or a
+             numeric / string-prefix value in
+             0..2, else -1.  -1 is the ignored
+             form: execution clears any pending
+             value and keeps the current one *)
+          let hex_val c =
+            if c >= '0' && c <= '9' then Char.code c - 48
+            else if c >= 'a' && c <= 'f'
+            then Char.code c - 87
+            else if c >= 'A' && c <= 'F'
+            then Char.code c - 55
+            else -1
+          in
+          let str_num t =
+            (* 0x hex or signed digit prefix at the
+               very start; None when no digits *)
+            let m = String.length t in
+            if m >= 2 && t.[0] = '0'
+               && (t.[1] = 'x' || t.[1] = 'X')
+            then begin
+              let acc = ref 0 in
+              let i = ref 2 in
+              while !i < m && hex_val t.[!i] >= 0 do
+                if !acc <= 100000000
+                then acc := !acc * 16 + hex_val t.[!i];
+                incr i
+              done;
+              Some !acc
+            end else begin
+              let i = ref 0 in
+              let sign = ref 1 in
+              if m > 0 && (t.[0] = '-' || t.[0] = '+')
+              then begin
+                if t.[0] = '-' then sign := -1;
+                incr i
+              end;
+              let mag = ref 0 in
+              let any = ref false in
+              while !i < m && t.[!i] >= '0'
+                    && t.[!i] <= '9' do
+                any := true;
+                if !mag <= 1000000000
+                then
+                  mag := !mag * 10
+                         + (Char.code t.[!i] - 48);
+                incr i
+              done;
+              if !any then Some (!sign * !mag) else None
+            end
+          in
+          let x =
+            match kind, v with
+            | 13, `Num _ -> -1
+            | 13, (`Word w | `Str w) ->
+                (match sq_upper w with
+                 | "UTF-8" | "UTF8" -> 0
+                 | "UTF-16" | "UTF16" | "UTF-16LE"
+                 | "UTF-16BE" | "UTF16LE"
+                 | "UTF16BE" -> 1
+                 | _ -> -1)
+            | 14, `Word _ -> -1
+            | 14, `Num x ->
+                if List.mem x
+                     [ 512; 1024; 2048; 4096; 8192;
+                       16384; 32768; 65536 ]
+                then x else -1
+            | 14, `Str t ->
+                (match str_num t with
+                 | Some x
+                   when List.mem x
+                          [ 512; 1024; 2048; 4096;
+                            8192; 16384; 32768;
+                            65536 ] -> x
+                 | _ -> -1)
+            | 17, `Word w ->
+                (match w with
+                 | "NONE" -> 0
+                 | "FULL" -> 1
+                 | "INCREMENTAL" -> 2
+                 | _ -> -1)
+            | 17, `Num x ->
+                if x >= 0 && x <= 2 then x else -1
+            | 17, `Str t ->
+                (match sq_upper t with
+                 | "NONE" -> 0
+                 | "FULL" -> 1
+                 | "INCREMENTAL" -> 2
+                 | _ ->
+                     (match str_num t with
+                      | Some x when x >= 0 && x <= 2
+                        -> x
+                      | _ -> -1))
+            | _ -> -1
+          in
+          Sq_pragma (kind, Some x, None)
       | kind, Some _ when kind >= 13 -> err ()
       | _, Some v ->
           (* unit 174 journal_mode value, measured:
@@ -8824,6 +8979,27 @@ let sq_persist_magic109 = "SCDB109U"
    extension value, or an all-zero extension is
    corruption (26). *)
 let sq_persist_magic110 = "SCDB110U"
+(* unit 176: a db whose page_size differs from
+   4096 or whose auto_vacuum is nonzero writes
+   magic SCDB176U and a 48-byte extension region
+   (user_version / application_id / schema_
+   version as in 110U, then page_size, auto_
+   vacuum and the header flag as i64; payload
+   94256, or 102448 with generated columns;
+   collation bits may ride along).  Default
+   page_size and zero auto_vacuum keep the
+   98U/104U/105U/110U file byte-for-byte.  Load
+   accepts 176U at either length plus every
+   older magic (page_size then 4096, auto_vacuum
+   0, header true for any non-empty file); a
+   magic/length disagreement, a page_size
+   outside 512..65536 powers of two, an auto_
+   vacuum outside 0..2, a header flag outside
+   0/1, or a default page_size with zero auto_
+   vacuum in the extension is corruption (26).
+   Pending page_size / auto_vacuum values are
+   never persisted. *)
+let sq_persist_magic176 = "SCDB176U"
 let sq_persist_payload_len = 94208
 let sq_persist_payload_len104 = 102400
 
@@ -9170,6 +9346,9 @@ let sq_persist_encode_raw db : string * string =
       (fun t -> List.exists (fun g -> g <> None) t.sq_gen)
       db.sq_tables
   in
+  let has_ext176 =
+    db.sq_page_size <> 4096
+    || db.sq_auto_vacuum <> 0 in
   let has_ext =
     db.sq_user <> 0 || db.sq_app <> 0
     || db.sq_schema <> 0 in
@@ -9177,7 +9356,8 @@ let sq_persist_encode_raw db : string * string =
     Bytes.make
       ((if has_gen then sq_persist_payload_len104
         else sq_persist_payload_len)
-       + if has_ext then 24 else 0)
+       + if has_ext176 then 48
+         else if has_ext then 24 else 0)
       '\000'
   in
   let fail () = raise (Sq_error 14) in
@@ -9449,13 +9629,23 @@ let sq_persist_encode_raw db : string * string =
        Bytes.blit_string body 0 out (rec_ + 336)
          (String.length body))
     db.sq_triggers;
-  if has_ext then begin
+  if has_ext176 then begin
+    let base = Bytes.length out - 48 in
+    put_i base db.sq_user;
+    put_i (base + 8) db.sq_app;
+    put_i (base + 16) db.sq_schema;
+    put_i (base + 24) db.sq_page_size;
+    put_i (base + 32) db.sq_auto_vacuum;
+    put_i (base + 40)
+      (if db.sq_fmt_header then 1 else 0)
+  end else if has_ext then begin
     let base = Bytes.length out - 24 in
     put_i base db.sq_user;
     put_i (base + 8) db.sq_app;
     put_i (base + 16) db.sq_schema
   end;
-  ((if has_ext then sq_persist_magic110
+  ((if has_ext176 then sq_persist_magic176
+    else if has_ext then sq_persist_magic110
     else if sq_persist_has_coll db then sq_persist_magic105
     else if has_gen then sq_persist_magic104
     else sq_persist_magic98),
@@ -9464,7 +9654,7 @@ let sq_persist_encode_raw db : string * string =
 let sq_persist_decode_raw allow_coll (payload : string) =
   let bad () = raise (Sq_error 26) in
   (* ext: 0 none, 1 unit-109 16-byte, 2 unit-110
-     24-byte *)
+     24-byte, 3 unit-176 48-byte *)
   let (has_gen, ext) =
     match String.length payload with
     | 94208 -> (false, 0)
@@ -9473,6 +9663,8 @@ let sq_persist_decode_raw allow_coll (payload : string) =
     | 102416 -> (true, 1)
     | 94232 -> (false, 2)
     | 102424 -> (true, 2)
+    | 94256 -> (false, 3)
+    | 102448 -> (true, 3)
     | _ -> bad ()
   in
   let get_i64 off =
@@ -9882,26 +10074,46 @@ let sq_persist_decode_raw allow_coll (payload : string) =
   in
   (* unit 109/110 extension region (see
      magic110) *)
-  let (user, app, schema) =
-    if ext = 0 then (0, 0, 0)
+  let (user, app, schema, page_size, auto_vacuum,
+       header) =
+    if ext = 0 then (0, 0, 0, 4096, 0, true)
     else begin
       let base =
-        String.length payload - (if ext = 1 then 16 else 24)
+        String.length payload
+        - (if ext = 1 then 16
+           else if ext = 2 then 24 else 48)
       in
       let u = get_i64 base in
       let a = get_i64 (base + 8) in
       let v =
         if ext = 1 then 0L else get_i64 (base + 16)
       in
+      let (ps, av, hd) =
+        if ext = 3 then
+          (get_i64 (base + 24), get_i64 (base + 32),
+           get_i64 (base + 40))
+        else (4096L, 0L, 1L)
+      in
       if u < -2147483648L || u > 2147483647L
          || a < -2147483648L || a > 2147483647L
          || v < -2147483648L || v > 2147483647L
-         || (u = 0L && a = 0L && v = 0L)
+         || (ext < 3 && u = 0L && a = 0L && v = 0L)
+         || (ext = 3
+             && (not
+                   (List.mem ps
+                      [ 512L; 1024L; 2048L; 4096L;
+                        8192L; 16384L; 32768L;
+                        65536L ])
+                 || av < 0L || av > 2L
+                 || (hd <> 0L && hd <> 1L)
+                 || (ps = 4096L && av = 0L)))
       then bad ();
-      (Int64.to_int u, Int64.to_int a, Int64.to_int v)
+      (Int64.to_int u, Int64.to_int a, Int64.to_int v,
+       Int64.to_int ps, Int64.to_int av, hd = 1L)
     end
   in
-  (!tables, indexes, !views, triggers, user, app, schema)
+  (!tables, indexes, !views, triggers, user, app,
+   schema, page_size, auto_vacuum, header)
 
 (* unit 99: file lock + content token.  The token is
    FNV-1a over the whole file mixed with its length;
@@ -10140,6 +10352,20 @@ let sq_persist_state_token db =
 let sq_persist_save db =
   match db.sq_path with
   | None -> ()
+  | Some _ when not db.sq_fmt_header
+                && db.sq_tables = []
+                && db.sq_indexes = []
+                && db.sq_views = []
+                && db.sq_triggers = []
+                && db.sq_user = 0 && db.sq_app = 0
+                && db.sq_schema = 0
+                && db.sq_auto_vacuum = 0 ->
+      (* unit 176: a headerless empty db writes
+         nothing, as SQLite leaves the file empty
+         until the first header write; a pending
+         or empty-set page_size is lost on close,
+         as measured *)
+      ()
   | Some path ->
       (* unit 111: encode first; a state whose
          canonical encoding matches the loaded /
@@ -10244,7 +10470,7 @@ let sq_persist_load_locked path resolved create
         with _ -> false
       in
       if absent_empty && not via_link then
-        ([], [], [], [], 0, 0, 0, None)
+        ([], [], [], [], 0, 0, 0, 4096, 0, false, None)
       else if not create && not absent_empty then
         raise (Sq_error 14)
       else begin
@@ -10257,7 +10483,7 @@ let sq_persist_load_locked path resolved create
            in
            Unix.close fd
          with _ -> raise (Sq_error 14));
-        ([], [], [], [], 0, 0, 0,
+        ([], [], [], [], 0, 0, 0, 4096, 0, false,
          Some (sq_persist_token ""))
       end
     end
@@ -10278,7 +10504,7 @@ let sq_persist_load_locked path resolved create
     in
     let n = String.length data in
     if n = 0 then
-      ([], [], [], [], 0, 0, 0,
+      ([], [], [], [], 0, 0, 0, 4096, 0, false,
        Some (sq_persist_token data))
     else if n >= 8
             && (String.sub data 0 8 = sq_persist_magic98
@@ -10291,7 +10517,9 @@ let sq_persist_load_locked path resolved create
                 || String.sub data 0 8
                    = sq_persist_magic109
                 || String.sub data 0 8
-                   = sq_persist_magic110)
+                   = sq_persist_magic110
+                || String.sub data 0 8
+                   = sq_persist_magic176)
     then begin
       let plen = ref 0L in
       for k = 7 downto 0 do
@@ -10307,6 +10535,8 @@ let sq_persist_load_locked path resolved create
         | 102416L -> 102416
         | 94232L -> 94232
         | 102424L -> 102424
+        | 94256L -> 94256
+        | 102448L -> 102448
         | _ -> raise (Sq_error 26)
       in
       (* the magic and the payload length must agree:
@@ -10320,14 +10550,17 @@ let sq_persist_load_locked path resolved create
       let magic = String.sub data 0 8 in
       let has_gen =
         plen = 102400 || plen = 102416 || plen = 102424
+        || plen = 102448
       in
       let ext =
         if plen = 94224 || plen = 102416 then 1
         else if plen = 94232 || plen = 102424 then 2
+        else if plen = 94256 || plen = 102448 then 3
         else 0
       in
       if (magic = sq_persist_magic109) <> (ext = 1)
          || (magic = sq_persist_magic110) <> (ext = 2)
+         || (magic = sq_persist_magic176) <> (ext = 3)
          || (magic = sq_persist_magic104 && not has_gen)
          || ((magic = sq_persist_magic98
               || magic = sq_persist_magic97a)
@@ -10343,14 +10576,16 @@ let sq_persist_load_locked path resolved create
       done;
       if sq_fnv1a payload <> !stored
       then raise (Sq_error 26);
-      let (t, i, v, tr, user, app, schema) =
+      let (t, i, v, tr, user, app, schema, ps, av,
+           header) =
         sq_persist_decode_raw
           (magic = sq_persist_magic105
            || magic = sq_persist_magic109
-           || magic = sq_persist_magic110)
+           || magic = sq_persist_magic110
+           || magic = sq_persist_magic176)
           payload
       in
-      (t, i, v, tr, user, app, schema,
+      (t, i, v, tr, user, app, schema, ps, av, header,
        Some (sq_persist_token data))
     end
     else begin
@@ -10363,7 +10598,7 @@ let sq_persist_load_locked path resolved create
          <> String.sub data (n - 16) 16
       then raise (Sq_error 26);
       let (t, i, v, tr) = sq_persist_decode payload in
-      (t, i, v, tr, 0, 0, 0,
+      (t, i, v, tr, 0, 0, 0, 4096, 0, true,
        Some (sq_persist_token data))
     end
     end
@@ -10403,9 +10638,10 @@ let sq_persist_load path readonly create absent_empty =
          with _ -> true)
     | None -> false
   in
-  let finish (t, i, v, tr, user, app, schema, token) =
-    (t, i, v, tr, user, app, schema, token,
-     perm_readonly)
+  let finish (t, i, v, tr, user, app, schema, ps, av,
+              header, token) =
+    (t, i, v, tr, user, app, schema, ps, av, header,
+     token, perm_readonly)
   in
   if readonly || perm_readonly then
     (* unit 111: a read-only open takes no sidecar
@@ -18601,7 +18837,7 @@ and sq_vac_pred_eval db binds p =
        | _ -> false)
 
 let sq_vacuum_target_valid path size =
-  if size > 102448 then false
+  if size > 102472 then false
   else
     try
       let ic = open_in_bin path in
@@ -18626,6 +18862,7 @@ let sq_vacuum_target_valid path size =
           | "SCDB105U", (94208L | 102400L) -> true
           | "SCDB109U", (94224L | 102416L) -> true
           | "SCDB110U", (94232L | 102424L) -> true
+          | "SCDB176U", (94256L | 102448L) -> true
           | _ -> false
         in
         plen_ok
@@ -18718,11 +18955,31 @@ let sq_vacuum_into db raw =
   db.sq_schema <-
     (if saved = 2147483647 then -2147483648
      else saved + 1);
+  (* unit 176: the copy carries the pending
+     page_size / auto_vacuum applied; the source
+     keeps its current and pending values, as
+     SQLite measured *)
+  let saved_ps = db.sq_page_size in
+  let saved_av = db.sq_auto_vacuum in
+  let saved_header = db.sq_fmt_header in
+  if db.sq_page_pending <> 0
+  then db.sq_page_size <- db.sq_page_pending;
+  if db.sq_av_pending >= 0
+  then db.sq_auto_vacuum <- db.sq_av_pending;
+  db.sq_fmt_header <- true;
   let content =
     try sq_persist_content db
-    with e -> db.sq_schema <- saved; raise e
+    with e ->
+      db.sq_schema <- saved;
+      db.sq_page_size <- saved_ps;
+      db.sq_auto_vacuum <- saved_av;
+      db.sq_fmt_header <- saved_header;
+      raise e
   in
   db.sq_schema <- saved;
+  db.sq_page_size <- saved_ps;
+  db.sq_auto_vacuum <- saved_av;
+  db.sq_fmt_header <- saved_header;
   sq_persist_write db.sq_sync resolved content
 
 let sq_vacuum_execute db binds schema into =
@@ -18735,6 +18992,22 @@ let sq_vacuum_execute db binds schema into =
        | None ->
            if db.sq_readonly || db.sq_query_only
            then raise (Sq_error 8);
+           (* unit 176: a plain VACUUM applies the
+              pending auto_vacuum always and the
+              pending page_size on a file db (an
+              in-memory VACUUM leaves the pending
+              page_size unapplied, as measured)
+              and creates the header *)
+           if db.sq_av_pending >= 0 then begin
+             db.sq_auto_vacuum <- db.sq_av_pending;
+             db.sq_av_pending <- -1
+           end;
+           if db.sq_path <> None
+              && db.sq_page_pending <> 0 then begin
+             db.sq_page_size <- db.sq_page_pending;
+             db.sq_page_pending <- 0
+           end;
+           db.sq_fmt_header <- true;
            sq_schema_bump db
        | Some into ->
            let cell =
@@ -18839,10 +19112,13 @@ let sq_attach_execute db binds file name =
     sq_parse_open_path path
   in
   let (tables, indexes, views, triggers,
-       sq_user, sq_app, sq_schema, sq_token,
+       sq_user, sq_app, sq_schema, sq_page_size,
+       sq_auto_vacuum, sq_fmt_header, sq_token,
        perm_readonly) =
     match sq_path with
-    | None -> ([], [], [], [], 0, 0, 0, None, false)
+    | None ->
+        ([], [], [], [], 0, 0, 0, 4096, 0, false,
+         None, false)
     | Some file ->
         sq_persist_load file sq_readonly create
           absent_empty
@@ -18863,6 +19139,9 @@ let sq_attach_execute db binds file name =
       sq_cache = -2000;
       sq_temp_store = db.sq_temp_store;
       sq_maxpage = 4294967294;
+      sq_page_size; sq_page_pending = 0;
+      sq_auto_vacuum; sq_av_pending = -1;
+      sq_fmt_header;
       sq_dv = 1; sq_dv_token = sq_token }
   in
   attached.sq_state_token <-
@@ -20868,6 +21147,87 @@ let rec sq_execute_raw db binds = function
        | 11, Some x -> db.sq_app <- x
        | 12, Some x -> db.sq_schema <- x
        | 27, Some x -> db.sq_query_only <- x <> 0
+       | 13, Some x ->
+           (* unit 176 encoding: always UTF-8 here.
+              A UTF-8 set is a no-op everywhere; a
+              UTF-16-family or bogus set is silently
+              ignored once any schema (main or
+              attached) holds an object or a nonzero
+              schema_version, as SQLite measured,
+              and errors 1 on a schema-empty
+              connection -- for a bogus value that
+              matches SQLite's unsupported-encoding
+              error; for UTF-16 it is the documented
+              deviation (no UTF-16 text storage
+              here, as WAL in unit 174), never a
+              pretended transcode *)
+           if x <> 0 then begin
+             let schema_empty d =
+               d.sq_tables = [] && d.sq_indexes = []
+               && d.sq_views = [] && d.sq_triggers = []
+               && d.sq_schema = 0
+             in
+             if schema_empty db
+                && List.for_all
+                     (fun (_, attached) ->
+                        schema_empty attached)
+                     db.sq_attached
+             then raise (Sq_error 1)
+           end
+       | 14, Some x ->
+           (* unit 176 page_size: an invalid form
+              (-1) clears any pending value and
+              keeps the current one; a valid size
+              applies at once on a headerless db
+              and otherwise pends for VACUUM, as
+              measured; never saves by itself *)
+           if x < 0 then db.sq_page_pending <- 0
+           else if not db.sq_fmt_header then begin
+             db.sq_page_size <- x;
+             db.sq_page_pending <- 0
+           end else db.sq_page_pending <- x
+       | 17, Some x ->
+           (* unit 176 auto_vacuum: an invalid form
+              (-1) clears any pending value; a
+              valid value applies at once on a
+              headerless db (a nonzero value
+              creates the header) and, with a
+              header, at once between FULL and
+              INCREMENTAL while crossing to or from
+              NONE pends for VACUUM, as measured.
+              On a headerless db under query_only /
+              a read-only handle a nonzero set
+              still applies in memory and then
+              errors 8, as measured *)
+           if x < 0 then db.sq_av_pending <- -1
+           else if not db.sq_fmt_header then begin
+             db.sq_auto_vacuum <- x;
+             db.sq_av_pending <- -1;
+             if x <> 0 then begin
+               db.sq_fmt_header <- true;
+               if db.sq_readonly || db.sq_query_only
+               then raise (Sq_error 8)
+             end
+           end else if (db.sq_auto_vacuum = 0)
+                       = (x = 0) then begin
+             db.sq_auto_vacuum <- x;
+             db.sq_av_pending <- -1;
+             (* an immediate nonzero set under
+                query_only / read-only still
+                applies in memory, then errors 8
+                and is not persisted, as measured *)
+             if x <> 0
+                && (db.sq_readonly || db.sq_query_only)
+             then raise (Sq_error 8)
+           end else db.sq_av_pending <- x
+       | 28, _ ->
+           (* unit 176 incremental_vacuum: no
+              freelist exists here, so it is a
+              no-op except that query_only / a
+              read-only handle errors 8, as
+              SQLite measured *)
+           if db.sq_readonly || db.sq_query_only
+           then raise (Sq_error 8)
        | 19, Some x -> db.sq_cache <- x
        | 20, Some x -> db.sq_temp_store <- x
        | 22, Some x ->
@@ -20885,8 +21245,10 @@ let rec sq_execute_raw db binds = function
                   then 0 else 2)
        | _ -> ());
       (match kind, value with
-       | (1 | 10 | 11 | 12 | 18 | 19 | 20 | 27),
+       | (1 | 10 | 11 | 12 | 13 | 14 | 17 | 18 | 19
+          | 20 | 27 | 28),
          Some _ -> None
+       | 28, None -> None
        | 27, None ->
            Some ([ "query_only" ],
                  [ [ Sq_int
@@ -20918,7 +21280,9 @@ let rec sq_execute_raw db binds = function
        | 13, None ->
            Some ([ "encoding" ], [ [ Sq_text "UTF-8" ] ])
        | 14, None ->
-           Some ([ "page_size" ], [ [ Sq_int 4096L ] ])
+           Some ([ "page_size" ],
+                 [ [ Sq_int
+                       (Int64.of_int db.sq_page_size) ] ])
        | 15, None ->
            (* unit 110: synthetic page_count -- 0
               with no schema object, else 2 (the
@@ -20934,7 +21298,10 @@ let rec sq_execute_raw db binds = function
        | 16, None ->
            Some ([ "freelist_count" ], [ [ Sq_int 0L ] ])
        | 17, None ->
-           Some ([ "auto_vacuum" ], [ [ Sq_int 0L ] ])
+           Some ([ "auto_vacuum" ],
+                 [ [ Sq_int
+                       (Int64.of_int
+                          db.sq_auto_vacuum) ] ])
        | 18, None ->
            Some ([ "synchronous" ],
                  [ [ Sq_int (Int64.of_int db.sq_sync) ] ])
@@ -25570,6 +25937,25 @@ let sq_execute_top db binds stmt =
    | Sq_vacuum _ ->
        if db.sq_txn <> None then db.sq_txn_dirty <- true
    | _ -> ());
+  (* unit 176: a successful schema/data write, a
+     plain VACUUM (in sq_vacuum_execute) or a
+     user/application/schema version set creates
+     the database header; page_size / encoding /
+     tuning pragma sets and transactions do not,
+     as SQLite measured *)
+  (match sq153_with_main stmt with
+   | Sq_insert _ | Sq_insert_select _
+   | Sq_insert_compound _
+   | Sq_update _ | Sq_delete _
+   | Sq_create _ | Sq_drop _
+   | Sq_create_index _ | Sq_drop_index _
+   | Sq_alter_add _ | Sq_alter_rename_table _
+   | Sq_alter_rename_col _ | Sq_alter_drop_col _
+   | Sq_ctas _ | Sq_create_view _ | Sq_drop_view _
+   | Sq_create_trigger _ | Sq_drop_trigger _
+   | Sq_pragma ((10 | 11 | 12), Some _, _) ->
+       db.sq_fmt_header <- true
+   | _ -> ());
   (match sq153_with_main stmt with
    | Sq_select _ | Sq_union _ | Sq_values _ -> ()
    (* unit 109: only a user_version/application_id
@@ -25577,6 +25963,13 @@ let sq_execute_top db binds stmt =
       other PRAGMA stays connection-level (unit 100)
       or read-only (unit 101) *)
    | Sq_pragma ((10 | 11 | 12), Some _, _) ->
+       if db.sq_txn = None then sq_persist_save db
+   (* unit 176: an auto_vacuum set saves like a
+      user_version set (an immediate value is
+      database state; a pending-only set leaves
+      the canonical content unchanged and the
+      save is skipped inside sq_persist_save) *)
+   | Sq_pragma (17, Some _, _) ->
        if db.sq_txn = None then sq_persist_save db
    | Sq_pragma _ -> ()
    (* unit 113: ATTACH loads its own file, DETACH
@@ -26252,7 +26645,7 @@ let rec sq_route db sql =
         | "DATABASE_LIST" | "BUSY_TIMEOUT"
         | "FOREIGN_KEYS"
         | "QUERY_ONLY" | "COLLATION_LIST"
-        | "TEMP_STORE" -> true
+        | "TEMP_STORE" | "ENCODING" -> true
         | _ -> false
       in
       for k = 0 to nt - 1 do
@@ -46437,10 +46830,13 @@ and call_builtin it name args =
               sq_parse_open_path path in
             let (tables, indexes, views, triggers,
                  sq_user, sq_app, sq_schema,
-                 sq_token, perm_readonly) =
+                 sq_page_size, sq_auto_vacuum,
+                 sq_fmt_header, sq_token,
+                 perm_readonly) =
               match sq_path with
               | None ->
-                  ([], [], [], [], 0, 0, 0, None, false)
+                  ([], [], [], [], 0, 0, 0, 4096, 0,
+                   false, None, false)
               | Some file ->
                   sq_persist_load file sq_readonly
                     create absent_empty
@@ -46466,6 +46862,9 @@ and call_builtin it name args =
                   (if sq_path = None then 3 else 0);
                 sq_cache = -2000; sq_temp_store = 0;
                 sq_maxpage = 4294967294;
+                sq_page_size; sq_page_pending = 0;
+                sq_auto_vacuum; sq_av_pending = -1;
+                sq_fmt_header;
                 sq_dv = 1;
                 sq_dv_token = sq_token }
             in

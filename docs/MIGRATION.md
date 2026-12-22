@@ -8437,6 +8437,151 @@ pg/mysql 真服务器差分，或 encoding/
 page_size/auto_vacuum 文件格式族
 pragma 写形收口。
 
+## db 单元 176：encoding / page_size /
+auto_vacuum 文件格式族写形收口
+
+盘点：单元 175 后已识 kind 但写形回 1
+的只剩文件格式族 encoding（kind 13）/
+page_size（14）/page_count（15）/
+freelist_count（16）/auto_vacuum（17）/
+collation_list（25）。本单元收三名
+encoding/page_size/auto_vacuum，并顺带
+同族小面 page_count/freelist_count/
+collation_list 写形（SQLite 值忽略、
+按查询回行，实测 =5/('x')/(bogus)
+均回查询行）与新识 incremental_
+vacuum（kind 28，SQLite 无回行、
+query_only/只读回 readonly 8，其余
+无操作）。口径先经 python3 sqlite3
+3.45.1 实测，interp+ASM 同语义：
+
+(1) encoding 恒 UTF-8（读形不变）：
+写形 UTF-8/UTF8（词/串/引号值，
+大小写不敏感）无操作回 0；UTF-16
+族（UTF-16/UTF16/UTF-16le/UTF-16be
+等）与非法值（bogus/空串/数值/带
+空白）在 schema 非空（任一附加
+schema 有对象或 schema_version
+非零，连接级判定，aux.encoding 路由
+main 同实测）时静默忽略回 0，同
+SQLite；schema 全空时回 1——SQLite
+此时真切换 UTF-16 或对非法值报
+unsupported encoding，本引擎无
+UTF-16 文本存储/转码，诚实回 1
+不假装转码（仿单元 174 WAL 回 1），
+偏离明记。写形无回行、不触发 save。
+
+(2) page_size 真状态（原恒 4096）：
+每 schema 独立，默认 4096，合法值
+512..65536 的 2 的幂；非法值（非
+幂/越界/词/空串/串首空白）静默
+忽略并清 pending；串取串首 0x
+十六进制或带符号十进制数字前缀
+（'8192x'/'0x2000' 生效，数值小数
+截断），引号值同串形。无 header
+（空库未写）时合法写立即生效；
+有 header（建表/user_version/
+auto_vacuum 非零/vacuum 等写后，
+含建后删表）时只记 pending、读形
+不变，普通 VACUUM 后生效（内存库
+VACUUM 不应用 pending、保留，同
+实测）；VACUUM INTO 副本带 pending
+生效、源不变。pending 不落盘、
+rollback/savepoint 不撤销、重开
+丢失；空库只设 page_size 不写文件
+（关后重开归 4096，同实测），建表
+后随库落盘重开保留。写形无回行、
+不触发 save。
+
+(3) auto_vacuum 真状态（原恒 0）：
+每 schema 独立，合法值 0/1/2 与
+NONE/FULL/INCREMENTAL（词/全串，
+大小写不敏感；串另取数字前缀，
+数值小数截断）；非法值静默忽略
+并清 pending（当前值不归零）。无
+header 时立即生效，非零写即建
+header 并落盘（重开保留、第二句柄
+可见），写 0 不建 header；有 header
+时 0 与非零之间跨越只记 pending、
+VACUUM 后生效（内存库亦然），
+1 与 2 之间立即生效。pending
+口径同 page_size。query_only/只读
+下：pending 写回 0，incremental_
+vacuum 回 8，无 header 非零写先
+生效再回 8（同实测，值已改）。
+
+落盘格式：page_size 非 4096 或
+auto_vacuum 非零时写新扩展
+SCDB176U（48 字节扩展：user_
+version/application_id/schema_
+version/page_size/auto_vacuum/
+header 标记，载荷 94256、文件
+94280；生成列形载荷 102448、文件
+102472），否则旧 SCIDB98U/
+SCDB104U/SCDB105U/SCDB110U 逐字
+不变；读侧接受全部旧格式（旧文件
+page_size 4096/auto_vacuum 0/header
+已建），扩展值非法（page_size 非
+合法集/auto_vacuum 越界/header
+非 0/1/双默认）回 corrupt 26。
+无 header 空库 save 跳过（文件保持
+空，同 SQLite 空库不写 header）。
+
+到达面：prepare 只解析不生效、step
+生效（写形 step 回 DONE 无行、
+查询 step 回行、incremental_vacuum
+step 无行）、EXPLAIN 不生效、触发
+器体 pragma 回 1、? 值 prepare/
+exec 均回 1、temp./未知 schema
+前缀回 1（temp schema 不存在，
+同单元 174；SQLite temp.page_size
+等回 temp 库值，偏离明记）、引号
+pragma 名本身不支持回 1（沿单元
+174，引号值已支持）。偏离明记：
+本引擎无真页结构——page_size/
+auto_vacuum 只记状态并按实测时机
+生效/落盘，SCDB 载荷布局不随之
+改变、无页回收效果，page_count
+仍合成值 0/2、freelist_count 恒
+0；encoding 无 UTF-16 转码（见上）。
+
+既有期望翻转（同长改写）：schema110
+语料七处——encoding=1、page_size=1、
+page_count=1、freelist_count=1、
+auto_vacuum=1、collation_list=1、
+encoding='UTF-8' 由回 1 改同长 ?
+坏形维持回 1（现为合法写形，合法
+面由 fmt176 覆盖）。新增 fmt176
+双侧同语料 473 项检查（三名归一
+矩阵、header/pending/VACUUM/
+VACUUM INTO、attach 独立与
+encoding 连接级、事务/savepoint/
+query_only/只读/内存库、prepare/
+step/EXPLAIN/触发器体、空库关后
+丢失与落盘重开）与跨后端相位
+write/read/read2 分别 12/37/16 项
+（interp↔ASM 双向写读、main+aux
+page_size/auto_vacuum 落盘、
+pending 不落盘、magics SCDB176U、
+文件 94280）。
+
+剩余偏离/未验证：WAL 不支持（单元
+174）、UTF-16 encoding 不支持（本
+单元）、与真 SQLite 文件格式不互
+读、cache=shared 不共享内存库、
+nolock 仍走旁车锁、mmap_size/
+threads/wal_autocheckpoint 等未知
+pragma 名回 1、data_version 观察点
+偏离沿单元 173、integrity/fk 只报
+第一条与未限定只查 main（单元
+174）；生成列+SCDB176U 组合形
+读侧已按载荷长接受、未单独语料
+覆盖；pg/mysql 真服务器差分未做。
+全量 test_sci 读数见提交说明。
+下一步：pg/mysql 真服务器差分，
+或 mmap_size/threads 等未知 pragma
+名收口。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
