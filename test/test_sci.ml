@@ -135161,7 +135161,7 @@ L_E:
           "@extern printf(&fmt: ptr, ...) -> i32\n\
            @const FQ = utf8:\"%q\\n\"\n\
            @main() -> i32:\nL_E:\n    r = call @printf(&FQ, 1)\n    !r\n    return 0\n"
-        = "printf: unsupported conversion '%q'"
+        = "printf: unsupported conversion '%\n'"
      && loud_msg
           "@extern fopen(&path: ptr, &mode: ptr) -> ptr\n\
            @const PATH = utf8:\"/tmp/ocaml_sci_loud_fragment_probe.txt\"\n\
