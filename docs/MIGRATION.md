@@ -8692,6 +8692,123 @@ main（单元 174）；pg/mysql 真服务器
 （recursive_triggers/secure_delete
 等）收口。
 
+## db 单元 178：recursive_triggers /
+secure_delete / case_sensitive_like /
+automatic_index 布尔行为族收口
+
+盘点：单元 177 后未知 pragma 名剩余布尔行为族
+automatic_index/case_sensitive_like/recursive_triggers/secure_delete（本单元收此四名，kind
+32–35）、清单族与动作族。本单元口径先经 python3
+sqlite3 3.45.1 实测，interp+ASM
+同语义：
+
+(1) recursive_triggers（kind
+32）真状态，默认 0，连接级（aux./main.
+限定与无限定同值，attach 继承、detach
+后保留，不落盘、重开归
+0，rollback/savepoint 不撤销），写形 =
+值/(值) 无回行、查询回一行。
+
+(2) secure_delete（kind
+33）真状态，默认 1（本机 sqlite3 编译默认），每
+schema 独立（aux 与 main 互不影响，新附加
+schema 继承 main 当前值，同实测；不落盘、重开归
+1，rollback
+不撤销），写形与查询均回一行结果值；FAST（词/全串/引号值，大小写不敏感）为
+2，数值 2 仍为 1。
+
+(3) case_sensitive_like（kind
+34）真状态且真效果，默认 0，连接级（同
+recursive_triggers
+路由与不落盘口径），写形与查询均无回行（SQLite
+只写形）；置 1 后 LIKE
+真变大小写敏感——表达式、WHERE、NOT
+LIKE、ESCAPE、CHECK、视图、触发器
+WHEN、aux 表与跨 schema JOIN
+均按执行时标志判定（视图/CHECK
+在切换后按新标志求值，同实测），GLOB 不受影响，置 0
+恢复 ASCII 不敏感。
+
+(4) automatic_index（kind
+35）真状态，默认
+1，连接级（同上），写形无回行、查询回一行。
+
+归一四名同实测的布尔形：数值 token 小数截断后正数且在
+signed 32-bit 内为 1，其余（0、负数、超
+int32，含 21474836470 这类饱和前缀形）为
+0；词与全串 ON/YES/TRUE（大小写不敏感）为
+1，FAST 仅 secure_delete 为 2、其余为
+0；其余串取串首 0x
+十六进制前缀或裸十进制数字前缀（无符号无首空白：'+1'/'-1'/'
+1' 为 0，'1x'/'0x1' 为 1，超 int32
+为 0）；引号值同串形。
+
+到达面：prepare 只解析不生效、step
+生效（secure_delete 写形 step 先回行再
+DONE，其余写形与 case_sensitive_like
+查询 step 直接 DONE，查询形 step
+回行），EXPLAIN 不生效，触发器体 pragma 回
+1，? 值 prepare/exec 均回
+1，temp./未知 schema 前缀回 1（temp
+schema 不存在，同单元 174；SQLite
+temp. 四名与连接/ temp
+库同值，偏离明记）；四名写形不触发
+save，事务/savepoint/query_only/只读句柄/内存库均可改，同实测。
+
+偏离明记：recursive_triggers
+只记状态——触发器行为仍是既有 recursive=ON
+式（自触发/互触发至深度界 8），置 OFF
+不抑制自触发，与 SQLite 默认 OFF 抑制已在
+firing
+栈中的触发器不同，此偏离沿既有语料钉死、改默认会翻大量既有期望；automatic_index
+只记状态、无自动索引计划效果（本引擎本就全表扫描，EXPLAIN
+QUERY PLAN 不随之变，SQLite
+会）；secure_delete
+只记状态、无删页清零效果（SCDB
+载荷布局不变），且无限定写形只改 main（SQLite
+广播全部 schema，仿单元 177 mmap_size
+偏离；attach
+继承已同实测）；case_sensitive_like
+按执行时标志判定，prepare 后切换、step
+时按新标志（SQLite 在编译期定 LIKE
+敏感性）；数值字面量的十六进制/指数形（0x1、1e2）回
+1（沿既有 pragma 值文法，串形 0x
+已按实测支持）；引号 pragma 名本身不支持回
+1（沿单元 174）；prepare/EXPLAIN
+时机沿既有 pragma 弧（SQLite
+在编译期即应用部分 pragma，本引擎 step
+才生效）。
+
+新增 bool178 双侧同语料 967
+项检查（四名归一矩阵、secure_delete FAST
+与 attach
+独立/继承、连接级三名路由、case_sensitive_like
+真效果全表面、recursive
+行为偏离钉、事务/savepoint/query_only/只读/内存库、prepare/step/EXPLAIN/触发器体、重开归默认）与跨后端相位
+write/read/read2 分别 32/33/22
+项（interp↔ASM
+双向写读、main+aux、magics
+SCDB110U、载荷 94256
+不变、四值不落盘重开归默认双侧一致）。既有期望无翻转（旧语料未用四名，LIKE
+默认不敏感不变）。
+
+剩余偏离/未验证：WAL 不支持（单元
+174）、UTF-16 encoding 不支持（单元
+176）、与真 SQLite
+文件格式不互读、cache=shared
+不共享内存库、nolock 仍走旁车锁、其余未知
+pragma 名（清单族
+compile_options/function_list/module_list/pragma_list、动作族
+wal_checkpoint/shrink_memory/optimize
+等）回 1、mmap_size 广播与附加继承偏离（单元
+177）、recursive_triggers/automatic_index/secure_delete
+效果偏离如上、data_version 观察点偏离沿单元
+173、integrity/fk 只报第一条与未限定只查
+main（单元 174）；pg/mysql
+真服务器差分未做。全量 test_sci
+读数见提交说明。下一步：pg/mysql
+真服务器差分，或清单族/动作族未知 pragma 名收口。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

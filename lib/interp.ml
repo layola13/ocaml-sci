@@ -2080,7 +2080,13 @@ type sqlite_parsed =
      31 wal_autocheckpoint (value normalized
      at parse as SQLite measured; threads -1
      is an ignored form, mmap_size answers
-     no row on an in-memory schema),
+     no row on an in-memory schema);
+     unit 178: 32 recursive_triggers /
+     33 secure_delete / 34 case_sensitive_like /
+     35 automatic_index (boolean value
+     normalized at parse as SQLite measured,
+     secure_delete FAST is 2; case_sensitive_
+     like answers no row, set or query),
      with the object name in
      the third field (None = no argument, Some ""
      = a numeric argument, which matches nothing,
@@ -2336,6 +2342,22 @@ type sqlite_db = {
   mutable sq_mmap : int;
   mutable sq_threads : int;
   mutable sq_walac : int;
+  (* unit 178: PRAGMA recursive_triggers
+     (default 0) / case_sensitive_like
+     (default 0, really switches LIKE to
+     case-sensitive) / automatic_index
+     (default 1), connection-level (an aux./
+     main. qualifier routes to main, see
+     conn_pragma in sq_route), and
+     secure_delete (default 1, FAST is 2,
+     per schema; a newly attached schema
+     inherits main's value, as SQLite);
+     none persisted, rollback does not undo
+     them, as SQLite measured) *)
+  mutable sq_rectrig : int;
+  mutable sq_secure : int;
+  mutable sq_cslike : int;
+  mutable sq_autoindex : int;
   mutable sq_dv : int;
   mutable sq_dv_token : int64 option;
 }
@@ -8276,6 +8298,10 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         | "MMAP_SIZE" -> 29
         | "THREADS" -> 30
         | "WAL_AUTOCHECKPOINT" -> 31
+        | "RECURSIVE_TRIGGERS" -> 32
+        | "SECURE_DELETE" -> 33
+        | "CASE_SENSITIVE_LIKE" -> 34
+        | "AUTOMATIC_INDEX" -> 35
         | _ -> err ()
       in
       let parse_value () =
@@ -8321,6 +8347,11 @@ let rec sq_parse (sql : string) : sqlite_parsed =
              digit by digit past the saturation
              cap *)
           let mod32 = ref 0 in
+          (* unit 178: a digit past the saturation
+             cap means the magnitude is past the
+             int32 range however the kept prefix
+             reads (21474836470 is not 2147483647) *)
+          let saturated = ref false in
           while !pos < n && sql.[!pos] >= '0'
                 && sql.[!pos] <= '9' do
             (* unit 109: cap above the int32 range so
@@ -8328,7 +8359,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                exact bound; busy_timeout clamps and
                foreign_keys only tests the sign *)
             if !mag <= 1000000000 then
-              mag := !mag * 10 + (Char.code sql.[!pos] - 48);
+              mag := !mag * 10 + (Char.code sql.[!pos] - 48)
+            else saturated := true;
             mod32 :=
               (!mod32 * 10 + (Char.code sql.[!pos] - 48))
               land 0x7fffffff;
@@ -8341,7 +8373,16 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             while !pos < n && sql.[!pos] >= '0'
                   && sql.[!pos] <= '9' do incr pos done
           end;
-          if kind = 30 then
+          if kind >= 32 then
+            (* unit 178 boolean number: a positive
+               value inside signed 32-bit (fraction
+               truncated) is 1, everything else
+               (0, negative, past int32) is 0, as
+               SQLite measured *)
+            `Num (if sign > 0 && not !saturated
+                     && !mag > 0 && !mag <= 2147483647
+                  then 1 else 0)
+          else if kind = 30 then
             (* unit 177: a fractional or negative
                threads token is ignored (-1), else
                the token modulo 2^31 clamped to 8,
@@ -8365,7 +8406,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                         || kind = 15 || kind = 16
                         || kind = 25 || kind = 28
                         || kind = 29 || kind = 30
-                        || kind = 31)
+                        || kind = 31 || kind >= 32)
         then begin
           (* unit 174: a quoted-identifier value,
              as SQLite (journal_mode="wal",
@@ -8387,7 +8428,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
              || kind = 13 || kind = 14 || kind = 17
              || kind = 15 || kind = 16 || kind = 25
              || kind = 28 || kind = 29 || kind = 30
-             || kind = 31
+             || kind = 31 || kind >= 32
           then `Str t
           else `Word (sq_upper t)
         end else if is_ident_start c then
@@ -9095,6 +9136,75 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             | 31, `Word _ -> 0
             | _, `Str t -> wal_str t
             | _ -> 0
+          in
+          Sq_pragma (kind, Some x, None)
+      | (32 | 33 | 34 | 35), Some v ->
+          (* unit 178 boolean pragmas, python3
+             sqlite3 3.45.1 measured.  A number was
+             normalized in parse_value.  A word or
+             an exact string ON / YES / TRUE
+             (case-insensitive) is 1 and FAST is 2
+             for secure_delete only (0 for the
+             others); any other word/string takes
+             its numeric prefix -- a 0x hex prefix
+             at the very start or a bare decimal
+             digit prefix (no sign, no leading
+             blank: '+1' / '-1' / ' 1' are 0,
+             '1x' / '0x1' are 1) -- inside signed
+             32-bit, else 0.  A quoted identifier
+             reads as its string *)
+          let hex_val c =
+            if c >= '0' && c <= '9' then Char.code c - 48
+            else if c >= 'a' && c <= 'f'
+            then Char.code c - 87
+            else if c >= 'A' && c <= 'F'
+            then Char.code c - 55
+            else -1
+          in
+          let bool_str t =
+            match sq_upper t with
+            | "ON" | "YES" | "TRUE" -> 1
+            | "FAST" -> if kind = 33 then 2 else 0
+            | _ ->
+                let m = String.length t in
+                if m >= 2 && t.[0] = '0'
+                   && (t.[1] = 'x' || t.[1] = 'X')
+                then begin
+                  let acc = ref 0 in
+                  let over = ref false in
+                  let i = ref 2 in
+                  while !i < m && hex_val t.[!i] >= 0 do
+                    if !acc > 2147483647 then over := true
+                    else
+                      acc := !acc * 16 + hex_val t.[!i];
+                    incr i
+                  done;
+                  if !over || !acc > 2147483647
+                     || !acc = 0
+                  then 0 else 1
+                end else begin
+                  let acc = ref 0 in
+                  let over = ref false in
+                  let i = ref 0 in
+                  while !i < m && t.[!i] >= '0'
+                        && t.[!i] <= '9' do
+                    if !acc > 2147483647 then over := true
+                    else
+                      acc :=
+                        !acc * 10
+                        + (Char.code t.[!i] - 48);
+                    incr i
+                  done;
+                  if !over || !acc > 2147483647
+                     || !acc = 0
+                  then 0 else 1
+                end
+          in
+          let x =
+            match v with
+            | `Num x -> x
+            | `Word w -> bool_str w
+            | `Str t -> bool_str t
           in
           Sq_pragma (kind, Some x, None)
       | kind, Some _ when kind >= 13 -> err ()
@@ -11113,6 +11223,14 @@ let sq_cell_rank = function
    leaves the binary default) for the duration. *)
 let sq_active_coll = ref 0
 
+(* unit 178: PRAGMA case_sensitive_like of the
+   connection whose statement is executing (set
+   at sq_execute_conn / sq_select_conn /
+   prepare from the main db, as sq153_binds);
+   sq_like_matches folds ASCII case only while
+   it is 0, as SQLite measured *)
+let sq_cslike178 = ref 0
+
 let sq_with_coll c f =
   let old = !sq_active_coll in
   sq_active_coll := c;
@@ -11173,7 +11291,9 @@ let sq_cell_is_null = function
 
 (* LIKE matcher over bytes: % any run, _ one byte, the
    escape byte (if any) makes the next pattern byte
-   literal; ASCII letters fold case.  Iterative greedy
+   literal; ASCII letters fold case unless
+   case_sensitive_like is on (unit 178).
+   Iterative greedy
    scan with one %-backtrack point, so no exponential
    blowup on %-heavy patterns.  A dangling escape raises
    Sq_error 1 (literal patterns are already rejected at
@@ -11181,7 +11301,8 @@ let sq_cell_is_null = function
 let sq_like_matches text pat esc =
   let n = String.length text and m = String.length pat in
   let fold c =
-    if c >= 'A' && c <= 'Z' then Char.chr (Char.code c + 32) else c
+    if !sq_cslike178 = 0 && c >= 'A' && c <= 'Z'
+    then Char.chr (Char.code c + 32) else c
   in
   (* token at pattern index j: (kind, byte, width);
      kind 0 literal, 1 any-one, 2 any-run *)
@@ -19372,6 +19493,10 @@ let sq_attach_execute db binds file name =
       sq_fmt_header;
       sq_mmap = 0; sq_threads = db.sq_threads;
       sq_walac = db.sq_walac;
+      sq_rectrig = db.sq_rectrig;
+      sq_secure = db.sq_secure;
+      sq_cslike = db.sq_cslike;
+      sq_autoindex = db.sq_autoindex;
       sq_dv = 1; sq_dv_token = sq_token }
   in
   attached.sq_state_token <-
@@ -21462,6 +21587,10 @@ let rec sq_execute_raw db binds = function
        | 30, Some x ->
            if x >= 0 then db.sq_threads <- x
        | 31, Some x -> db.sq_walac <- x
+       | 32, Some x -> db.sq_rectrig <- x
+       | 33, Some x -> db.sq_secure <- x
+       | 34, Some x -> db.sq_cslike <- x
+       | 35, Some x -> db.sq_autoindex <- x
        | 19, Some x -> db.sq_cache <- x
        | 20, Some x -> db.sq_temp_store <- x
        | 22, Some x ->
@@ -21480,9 +21609,10 @@ let rec sq_execute_raw db binds = function
        | _ -> ());
       (match kind, value with
        | (1 | 10 | 11 | 12 | 13 | 14 | 17 | 18 | 19
-          | 20 | 27 | 28),
+          | 20 | 27 | 28 | 32 | 34 | 35),
          Some _ -> None
        | 28, None -> None
+       | 34, None -> None
        | 27, None ->
            Some ([ "query_only" ],
                  [ [ Sq_int
@@ -21631,6 +21761,22 @@ let rec sq_execute_raw db binds = function
            Some ([ "wal_autocheckpoint" ],
                  [ [ Sq_int
                        (Int64.of_int db.sq_walac) ] ])
+       | 32, None ->
+           Some ([ "recursive_triggers" ],
+                 [ [ Sq_int
+                       (Int64.of_int db.sq_rectrig) ] ])
+       | 33, _ ->
+           (* unit 178: the secure_delete set form
+              answers the resulting value, as
+              SQLite *)
+           Some ([ "secure_delete" ],
+                 [ [ Sq_int
+                       (Int64.of_int db.sq_secure) ] ])
+       | 35, None ->
+           Some ([ "automatic_index" ],
+                 [ [ Sq_int
+                       (Int64.of_int
+                          db.sq_autoindex) ] ])
        | _ -> Some (sq_pragma101_rows db kind arg))
   | Sq_vacuum (schema, into) ->
       sq_vacuum_execute db binds schema into
@@ -26897,7 +27043,10 @@ let rec sq_route db sql =
         | "FOREIGN_KEYS"
         | "QUERY_ONLY" | "COLLATION_LIST"
         | "TEMP_STORE" | "ENCODING"
-        | "THREADS" | "WAL_AUTOCHECKPOINT" -> true
+        | "THREADS" | "WAL_AUTOCHECKPOINT"
+        | "RECURSIVE_TRIGGERS"
+        | "CASE_SENSITIVE_LIKE"
+        | "AUTOMATIC_INDEX" -> true
         | _ -> false
       in
       for k = 0 to nt - 1 do
@@ -27565,6 +27714,9 @@ let sq_attached_db db name =
   | Some (_, attached) ->
       attached.sq_query_only <- db.sq_query_only;
       attached.sq_busy <- db.sq_busy;
+      attached.sq_cslike <- db.sq_cslike;
+      attached.sq_rectrig <- db.sq_rectrig;
+      attached.sq_autoindex <- db.sq_autoindex;
       attached
 
 (* unit 115: build the borrowing write view: the
@@ -27965,6 +28117,7 @@ let sq_execute_conn db binds schema stmt =
   sq153_binds := binds;
   sq153_sub_cache := [];
   sq153_scalar_cache := [];
+  sq_cslike178 := db.sq_cslike;
   match stmt with
   | Sq_explain (qp, inner, text) ->
       (* unit 119: validate the inner statement
@@ -28086,6 +28239,7 @@ let sq_execute_conn db binds schema stmt =
 
 let sq_select_conn db binds schema stmt =
   sq142_refreshers := [];
+  sq_cslike178 := db.sq_cslike;
   sq153_binds := binds;
   sq153_sub_cache := [];
   sq153_scalar_cache := [];
@@ -46884,6 +47038,7 @@ and call_builtin it name args =
               else
                 try
                   sq142_refreshers := [];
+                  sq_cslike178 := db.sq_cslike;
                   let (schema, routed) =
                     sq_route db sql in
                   let parsed = sq_parse routed in
@@ -47119,6 +47274,8 @@ and call_builtin it name args =
                 sq_fmt_header;
                 sq_mmap = 0; sq_threads = 0;
                 sq_walac = 1000;
+                sq_rectrig = 0; sq_secure = 1;
+                sq_cslike = 0; sq_autoindex = 1;
                 sq_dv = 1;
                 sq_dv_token = sq_token }
             in
