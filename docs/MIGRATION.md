@@ -7874,6 +7874,218 @@ magics SCDB110U、载荷 94256 不
 说明。下一步：复合支富形，或
 pg/mysql 真服务器差分。
 
+## db 单元 172：pg/mysql 真服务器差分方案与 mock 扩面
+
+本单元硬约束：不装任何软件、不连任何外部服务/真服务器、
+不下载。只做三件事：盘点现有 pg/mysql mock 差分语料与
+覆盖面；把真服务器差分方案写成本节（待用户确认确切
+范围后另行执行）；本地 mock 扩面一批不依赖真服务器、
+但按真服务器线形构造的语料，interp+ASM 同语料双跑。
+
+### 现有语料盘点（扩面前）
+
+语料全部内嵌 `test/test_sci.ml`，无独立语料文件：
+pg 侧 `pg_mock_py`（python 线协议 mock）+
+`pg_src_template`（SA 语料程序）+ `pg_fail_src_template`
++ `test_pg` 驱动；mysql 侧 `my_mock_py` +
+`my_src_template` + `my_fail_src_template` +
+`test_mysql` 驱动。驱动形态相同：起 mock 子进程读
+端口、把 `PORT_PLACEHOLDER` 填入模板、同一语料
+interp 与 ASM（as/ld 原生）各跑一遍，语料内
+`@chk` 计数全对才回 ok。
+
+- pg：语料 373 项检查 × 6 个全量模式（trust/clear/
+  md5/scram/scramuser/scramlist）+ 2 个失败模式
+  （autherr 回 12、saslplus 回 8）双跑。extern 面
+  31 个（connect/close/version/txn/sqlstate/error/
+  detail/exec/prepare/param_count/stmt_free/bind
+  null/text/i64/bool/f64/execute/rows/cols/col_name/
+  col_oid/cell is_null/len/copy/i64/f64/bool/
+  rows_affected/copy_in data/done/fail）。覆盖面：
+  四种认证与 SCRAM 机制列表/用户名转义、简单查询与
+  扩展协议（Parse/Describe/Bind/Execute/Sync、Bind
+  段与 Execute 段错误、Close 错误）、多语句多结果、
+  Notice/Notification 夹杂、事务状态 I/T/E 与回滚
+  恢复、COPY OUT/IN 数据面与失败、多类
+  CommandComplete tag 与 affected 解析（含 u64 极值
+  饱和）、文本格式类型极值矩阵、32 字段×128 行×
+  16 格满界与 arena 65536 界点、超界形（33 字段/
+  17 格/129 行/arena 超）回 7 毒连接后重连、槽位界
+  conn4/stmt16。客户端界：参数 ≤16、bind_text
+  ≤255B、字段 ≤32、DataRow 格 ≤16、行 ≤128、
+  arena ≤64K、SQL ≤60000B、ssl_mode≠0 回 8（从不
+  发 SSLRequest）、IPv4 only。
+- mysql：语料 324 项检查 × 4 个全量模式（native/
+  caching/switch/switchcache）+ 3 个失败模式
+  （fullauth 回 -103、badplugin 回 -104、autherr
+  回 -101）双跑。extern 面 29 个（supported/
+  connect/close/ping/query/prepare/bind null/i64/
+  u64/f64/bytes/param_count/execute/stmt_close/
+  errno/sqlstate/error_message/server_version/
+  connection_id/result free/has_set/col_count/
+  col_name/col_type/row_count/next/value/affected/
+  insert_id/warnings）。覆盖面：native/caching_sha2
+  快路径/双向 auth switch/全量认证拒绝/未知插件
+  拒绝、文本行与二进制行类型矩阵、prepare/execute
+  参数绑定类型与 NULL 位图、多结果与第二结果错误、
+  OK 包 info 串、旧式无 sqlstate ERR 归一、列名
+  截 63、32 列×128 行文本/二进制极值、arena 界、
+  超界回 -102 毒连接、槽位界 conn4/stmt16/result8、
+  空 database 不发 CONNECT_WITH_DB、LOAD DATA
+  LOCAL 拒绝。客户端界：列 ≤32、行 ≤128、arena
+  ≤64K、参数 ≤16、bind_bytes ≤255B、SQL ≤60000B；
+  握手 caps 只发 LONG_PASSWORD/LONG_FLAG/
+  PROTOCOL_41/TRANSACTIONS/SECURE_CONNECTION/
+  PLUGIN_AUTH（+有库时 CONNECT_WITH_DB），不发
+  MULTI_STATEMENTS/MULTI_RESULTS/PS_MULTI_RESULTS/
+  DEPRECATE_EOF/SESSION_TRACK/CONNECT_ATTRS/SSL；
+  max_packet 字段填 0、charset 填 45
+  （utf8mb4_general_ci）、IPv4 only。
+
+### 本地 mock 扩面（本单元）
+
+pg 语料 373->463 项（新增 90 项检查，7 个全量模式
+双跑；新增 clearempty 全量模式与 authgss 失败模式
+回 8）：启动 ParameterStatus 全批（真服务器
+GUC_REPORT 十三项，server_version 仍可读）；空密码
+clear 认证（密码帧只发 NUL）；GSS 认证请求回 8 且
+不发任何响应帧；ErrorResponse 全字段集（S/V/C/M/
+D/H/P/W/s/t/c/n/F/L/R，sqlstate 23505/msg/detail
+照读、其余字段忽略、事务 E 后 rollback 恢复）与
+只有 S 字段的极小错误（sqlstate 归一 00000、msg
+长 0）；tag 族 UPDATE 0/DELETE 3/SELECT 0（0 行
+1 列）/SET/TRUNCATE TABLE（affected 回 3）；
+BEGIN/SAVEPOINT/ROLLBACK TO/RELEASE/COMMIT 事务
+状态流转；会话中 ParameterStatus 批（client_
+encoding/DateStyle 变更不扰、server_version 回
+16.2 内容校验）；零列 RowDescription+零格
+DataRow；binary format 列（format=1）原始字节
+照存（cell_len 4、cell_i64 回 1，偏离明记）；
+CopyBothResponse+CopyData 吞掉只认 COPY 2 tag；
+RowDescription 真元数据（table oid/attr/typmod
+54/varchar oid 1043）；prepare 真
+ParameterDescription oid 推断形（23/1043）+ 真
+RowDescription 元数据 + Execute 段 Notice/
+ParameterStatus 夹杂 + Bind 参数 mock 侧断言；
+PortalSuspended 静默收已到行（tag 空、affected
+回 3，偏离明记）；同 SQL 两次 prepare 两 stmt
+并存交错 bind/execute、free 后 execute 回 2；
+FunctionCallResponse 回 7 毒连接、续 exec 回 7、
+close 后重连可用。扩面暴露并修复真分叉一处：ASM
+sa_pg_connect 空密码原要求 password ptr 必须为
+NULL（非空 ptr+len0 回 1），interp 允许任意 ptr；
+现 ASM 改为 len0 任意 ptr 放行、len>0 且 ptr 为
+NULL 回 1，双侧同语义（clearempty 模式双跑固化）。
+
+mysql 语料 324->375 项（新增 51 项检查，6 个全量
+模式双跑；新增 mariadb 与 emptypass 全量模式）：
+MariaDB 形握手（版本串 10.11.8-MDB、charset 255、
+服务端 caps 多出 DEPRECATE_EOF/SESSION_TRACK/
+MULTI_*/CONNECT_ATTRS/PLUGIN_AUTH_LENENC/
+CAN_HANDLE_EXPIRED，mock 断言客户端回 caps 恰为
+既有七位（空库连接少 CONNECT_WITH_DB）、
+max_packet=0、charset 45 不跟随）；空密码 native
+（auth response 长 0）；OK-as-EOF 终止符（未协商
+DEPRECATE_EOF 时的线形，行照收、warnings 按 EOF
+布局误读为 0，偏离明记）；OK 包 info+session
+state 尾随照收 affected/insert/warnings；列定义
+真元数据（catalog/schema/table/org_table/
+org_name/charset 255/column_length 11/flags
+0x33）；EOF status IN_TRANS|AUTOCOMMIT 与
+warnings；文本行 lenenc 250/251 界；errno 0 的
+ERR（回 -101、errno 0、sqlstate/msg 照读）；
+CALL 形多结果（结果集 EOF 带 MORE_RESULTS|
+PS_OUT_PARAMS + 尾随 OK，首结果行/affected
+保留、连接不失步）；prepare 真形（warning_count
+2、参数定义+列定义双 EOF、execute 二进制行）；
+二进制行 lenenc 251 界。
+
+偏离明记（双侧同行为、非 interp/ASM 分叉）：pg
+binary format 格按原始字节当文本存（客户端 Bind
+result format count=0、简单查询恒文本，真服务器
+按请求不会发 binary；拒绝 format≠0 是后续硬化
+候选）；PortalSuspended 静默收部分行（客户端
+Execute limit=0，真服务器不会 suspend）；
+CopyBoth 数据吞掉（复制协议面未做）；未知后端
+消息（如 FunctionCallResponse）回 7 毒连接；
+mysql OK-as-EOF warnings/status 按 EOF 布局
+误读（客户端不协商 DEPRECATE_EOF，真服务器不
+会发；启用该 cap 前须先修终止符解析）；
+mysql max_packet=0 与 pg ssl_mode 恒不支持、
+双侧 IPv4 only 均待真服务器验证/定版。
+
+### 真服务器差分方案（待确认后执行）
+
+目标与判定：同一 SA 语料程序 interp/ASM 双跑对
+真服务器，期望以服务器官方语义为准、psql/mysql
+CLI 同操作交叉核对，不拿 mock 期望反推真服务器。
+每项差异四分类：一致；客户端有界偏离（界内明记、
+不修）；真分叉（修客户端或语料）；服务器版本
+差异（矩阵内标注）。错误断言只钉 sqlstate/errno
+与回码，不断言错误文案全文；server_version 只钉
+前缀/长度界；浮点文本、DateStyle/TimeZone 等
+会话相关输出先固定会话参数再断言。
+
+服务器矩阵：一期 PostgreSQL 16 + MySQL 8.0 单
+版本冒烟；二期 PG 14/15/17 与 MySQL 8.4、
+MariaDB 10.11/11.4 auth 矩阵（PG scram 默认/
+md5 须改 password_encryption/trust/password
+clear 四种 pg_hba；MySQL caching_sha2 默认、
+8.4 native 默认禁用须显式开启、MariaDB native/
+ed25519 不支持回 -104）；三期类型矩阵/极值/超界
+与 mock 对齐。起法（确认后）：本机一次性实例，
+独立数据目录、非默认端口、最小权限一次性账号；
+客户端 TCP+IPv4 only（unix socket/IPv6 不可用）；
+PG 须放行非 SSL host 行（ssl_mode≠0 回 8、无
+SSLRequest，hostssl-only 不可用）；MySQL 须
+require_secure_transport=OFF，caching_sha2 慢
+路径需 RSA/TLS 客户端回 -103，须预热缓存或用
+native 账号对照。账号密码只用一次性本地值、
+不进仓库/日志；不连任何外部/生产服务。
+
+语料喂法：现 mock 语料 SQL 是关键字假 SQL，不能
+直喂真服务器；另写 real 语料模板（建表/插数据/
+查询/prepare/bind/事务/COPY/错误/清理），驱动
+复用现 harness 形态但由环境变量给 host/port/
+user/pass/db，未设即 skip、不进默认全量；每模式
+独立库/schema、跑前清表跑后删库；结果规模守
+客户端界（pg 列 ≤32/格 ≤16/行 ≤128/arena 64K/
+bind_text ≤255B/参数 ≤16，mysql 列 ≤32/行
+≤128/arena 64K），超界形单独成组断言回 7/-102
+毒连接+重连。重点验证 mock 测不到的面：pg 真
+ParameterStatus 批与 SCRAM 真 iterations、错误
+全字段、tag 全族、RowDescription/
+ParameterDescription 真 oid 与 typmod、Parse
+参数类型全 unspecified 时 bind 文本对 int/bool/
+bytea/float 的服务端解析、COPY 真数据与错误
+回滚、LISTEN/NOTIFY、prepared 语句名 sa_pg_N
+单调不复用与计划缓存、空密码、大结果超界；
+mysql 真握手 caps/charset/版本串、max_packet=0
+的服务端反应（重点）、charset 45 会话字符集、
+caching_sha2 快/慢路径、auth switch 真盐、OK/
+EOF/session state 真形、列定义真 flags/charset/
+column_length、文本/二进制行真类型值（decimal/
+bit/json/enum/date/time）、prepare 真参数/列
+定义与 warning_count、COM_STMT_CLOSE 后 stmt
+失效、无 MULTI_RESULTS cap 时 CALL 多结果的
+服务端行为、LOAD DATA LOCAL 拒绝、affected
+真语义（未设 CLIENT_FOUND_ROWS，UPDATE 同值
+affected=0）、空密码、超界毒连接。
+
+风险与前置确认：装服务器软件或拉镜像、起监听
+进程、建账号均属敏感动作，须用户在主聊天确认
+确切范围（版本、来源、端口、数据目录、清理
+方式）后才做；mysqld/PG 默认内存占用须调小；
+跑完停进程删数据目录并核无残留；差异分类不
+擅自改期望，改客户端语义另起单元。分期：一期
+冒烟（连接/CRUD/prepare/事务/错误/COPY），
+二期 auth 矩阵+MariaDB，三期极值/超界/类型
+矩阵，四期 env 门控纳入可选回归。
+
+全量 test_sci 读数见提交说明。下一步：用户确认
+后按方案一期起 PG16+MySQL8.0 真差分，或 sci
+引擎持久化/剩余 sqlite 面。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
