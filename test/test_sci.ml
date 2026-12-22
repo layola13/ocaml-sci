@@ -37092,7 +37092,47 @@ let test_gc_modify_inline () =
        "as/ld failed";
      let code = Sys.command (prog2 ^ " > /dev/null") in
      report "gc modify inline pin-dirty across label" (code = 0)
-       "dirty pin lost across modify+label+impure call (78058)"
+       "dirty pin lost across modify+label+impure call (78058)";
+     (* komodo 79183 regression: a separate-compilation chunk
+        declares only @extern ocaml_modify_st and never mentions
+        ocaml_modify_slow; the backend-synthesized slow call must
+        still name the cross-unit SA definition
+        sa_f_ocaml_modify_slow (dual-alias phase 1 removed the
+        bare-name alias), not the bare name.  An explicit
+        @extern ocaml_modify_slow declaration keeps the bare
+        foreign contract. *)
+     let chunk =
+       ""
+       ^ "@extern ocaml_modify_st(st: ptr, slot: ptr, val: u64) -> void\n"
+       ^ "@main() -> i32:\n"
+       ^ "L_ENTRY:\n"
+       ^ "    st = alloc 1024\n"
+       ^ "    slot = alloc 64\n"
+       ^ "    val = alloc 64\n"
+       ^ "    call @ocaml_modify_st(st, slot, val)\n"
+       ^ "    !val\n"
+       ^ "    !slot\n"
+       ^ "    !st\n"
+       ^ "    return 0\n"
+     in
+     let m3 = Compile.load_source ~filename:"<test>" chunk in
+     ignore (Compile.verify m3);
+     let asm3 = Emit_asm.emit_asm ~mode:Emit_asm.Object m3 in
+     report "gc modify inline undeclared slow is sa_f_ (79183)"
+       (contains asm3 "call sa_f_ocaml_modify_slow"
+        && not (contains asm3 "call ocaml_modify_slow"))
+       "synthesized slow call used bare name in object chunk";
+     let chunk_extern =
+       "@extern ocaml_modify_slow(st: ptr, slot: ptr, val: u64) -> void\n"
+       ^ chunk
+     in
+     let m4 = Compile.load_source ~filename:"<test>" chunk_extern in
+     ignore (Compile.verify m4);
+     let asm4 = Emit_asm.emit_asm ~mode:Emit_asm.Object m4 in
+     report "gc modify inline declared extern slow stays bare"
+       (contains asm4 "call ocaml_modify_slow"
+        && not (contains asm4 "call sa_f_ocaml_modify_slow"))
+       "explicit @extern slow declaration not honoured"
    with e ->
      report "gc modify inline" false (Printexc.to_string e))
 

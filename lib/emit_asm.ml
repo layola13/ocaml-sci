@@ -2671,8 +2671,24 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
      | Call { dst; func; args } ->
          if ctx.modify_inline && func = "ocaml_modify_st"
             && dst = None && List.length args = 3 then begin
-           let (_, _, slow_label, _) =
-             callee_info "ocaml_modify_slow" in
+           (* The slow call is synthesized here, so the chunk text
+              may never mention ocaml_modify_slow (komodo 79183:
+              separate hello, chunk declares only
+              @extern ocaml_modify_st).  An undeclared slow is the
+              cross-unit SA sibling definition, which since the
+              dual-alias phase 1 exports sa_f_ocaml_modify_slow
+              only -- defaulting to the bare name left it
+              undefined at link.  A declared slow keeps its
+              declared contract: body/@export decl -> sa_f_ name,
+              explicit @extern -> bare foreign name. *)
+           let slow_label =
+             match find_sig m "ocaml_modify_slow" with
+             | Some _ ->
+                 let (_, _, label, _) =
+                   callee_info "ocaml_modify_slow" in
+                 label
+             | None -> "sa_f_ocaml_modify_slow"
+           in
            emit_modify_inline ctx ~args ~slow_label
          end
          else begin
