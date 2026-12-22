@@ -132205,6 +132205,140 @@ L_E:
          && read_all epath = mkstemp_err
        end
      with _ -> false);
+  (* residual9 tmpnam/tempnam pins (2026-12-22): residual
+     table #9, race-prone name-only APIs stay registered,
+     not mirrored (glibc itself warns); the safe form
+     mkstemp is in surface (pins above), tmpfile likewise.
+     Neither name is in libc_externs or the interp dispatch,
+     so every face is loud, never a silent name: interp
+     raises unknown extern, emit_c emits a fatal weak stub
+     (diagnostic + exit(1); tmpnam's stub signature also
+     conflicts with the <stdio.h> prototype, so cc rejects
+     the generated C outright, declared-but-uncalled
+     included -- measured), emit_asm exits 99.  A strong
+     user runtime can still override the tempnam weak stub
+     (the ruled strong-symbol route, residual7/8); that
+     opens no race surface from this side. *)
+  let tmpnam_src = prelude ^ {|@extern tmpnam(&s: ptr) -> ptr
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    p = call @tmpnam(&buf)
+    !p
+    !buf
+    return 0
+|} in
+  let tempnam_src = prelude ^ {|@extern tempnam(&dir: ptr, &pfx: ptr) -> ptr
+@const TDIR = utf8:"/tmp"
+@const TPFX = utf8:"pfx"
+@main() -> i32:
+L_E:
+    p = call @tempnam(&TDIR, &TPFX)
+    !p
+    return 0
+|} in
+  check "interp tmpnam tempnam loud"
+    (let loud name src =
+       try
+         ignore (run_str src);
+         false
+       with Interp.Runtime_error msg ->
+         let needle = "unknown extern '" ^ name ^ "'" in
+         let n = String.length needle and h = String.length msg in
+         let rec find i =
+           i + n <= h && (String.sub msg i n = needle || find (i + 1))
+         in
+         find 0
+     in
+     loud "tmpnam" tmpnam_src && loud "tempnam" tempnam_src);
+  check "emit_c tmpnam tempnam stub text"
+    (try
+       let contains hay needle =
+         let n = String.length needle and h = String.length hay in
+         let rec find i =
+           i + n <= h && (String.sub hay i n = needle || find (i + 1))
+         in
+         find 0
+       in
+       let emit src =
+         let m = Compile.load_source ~filename:"<tmpnam>" src in
+         ignore (Compile.verify m);
+         Emit_c.emit_c m
+       in
+       let c1 = emit tmpnam_src and c2 = emit tempnam_src in
+       contains c1 "SA_WEAK void * tmpnam(void * sa_p0) {"
+       && contains c1
+            "sa: unimplemented extern tmpnam (weak stub; link the sa_std runtime to override)"
+       && contains c2 "SA_WEAK void * tempnam(void * sa_p0, void * sa_p1) {"
+       && contains c2
+            "sa: unimplemented extern tempnam (weak stub; link the sa_std runtime to override)"
+       && not (contains c1 "extern char *tmpnam")
+       && not (contains c2 "extern char *tempnam")
+     with _ -> false);
+  check "emit_c tmpnam cc loud"
+    (try
+       let m = Compile.load_source ~filename:"<tmpnam>" tmpnam_src in
+       ignore (Compile.verify m);
+       let cpath = Filename.concat dir "tmpnam_loud.c" in
+       let bpath = Filename.concat dir "tmpnam_loud.bin" in
+       let oc = open_out cpath in
+       output_string oc (Emit_c.emit_c m);
+       close_out oc;
+       Sys.command
+         (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>%s.err"
+            (Filename.quote bpath) (Filename.quote cpath)
+            (Filename.quote cpath))
+       <> 0
+     with _ -> false);
+  run_case "tempnam_stub_exit" tempnam_src 1 "";
+  (* run_asm_src's thr_asm_dir is removed after the thr
+     block, so assemble/run here against [dir] directly *)
+  let run_asm_loud name src =
+    try
+      let m = Compile.load_source ~filename:"<tmpnam-asm>" src in
+      ignore (Compile.verify m);
+      let asm = Emit_asm.emit_asm m in
+      let spath = Filename.concat dir (name ^ ".s") in
+      let opath = Filename.concat dir (name ^ ".o") in
+      let bpath = Filename.concat dir (name ^ ".bin") in
+      let oc = open_out spath in
+      output_string oc asm;
+      close_out oc;
+      let build =
+        Sys.command
+          (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath bpath opath)
+      in
+      if build <> 0 then (-1, asm)
+      else begin
+        let ic = Unix.open_process_in (bpath ^ " 2>/dev/null") in
+        (try
+           while true do
+             ignore (input_char ic)
+           done
+         with End_of_file -> ());
+        let status = Unix.close_process_in ic in
+        ((match status with Unix.WEXITED c -> c | _ -> -1), asm)
+      end
+    with _ -> (-1, "")
+  in
+  let (tmpnam_asm_code, tmpnam_asm) = run_asm_loud "tmpnam_exit99" tmpnam_src in
+  let (tempnam_asm_code, tempnam_asm) =
+    run_asm_loud "tempnam_exit99" tempnam_src
+  in
+  let asm_stub_contains hay name =
+    let needle = "stub for extern " ^ name ^ ": exits 99" in
+    let n = String.length needle and h = String.length hay in
+    let rec find i =
+      i + n <= h && (String.sub hay i n = needle || find (i + 1))
+    in
+    find 0
+  in
+  report "asm tmpnam exit99"
+    (tmpnam_asm_code = 99 && asm_stub_contains tmpnam_asm "tmpnam")
+    (Printf.sprintf "code=%d" tmpnam_asm_code);
+  report "asm tempnam exit99"
+    (tempnam_asm_code = 99 && asm_stub_contains tempnam_asm "tempnam")
+    (Printf.sprintf "code=%d" tempnam_asm_code);
   (* errno-location A (errno-loc-eval option A): numeric
      errno model -- __errno_location returns the one slot
      (initial 0, same address every call), modelled
