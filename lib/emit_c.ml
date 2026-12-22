@@ -3037,7 +3037,8 @@ let emit_c (m : module_) : string =
          || s.fname = "poll"
          || s.fname = "readdir"
          || s.fname = "send"
-         || s.fname = "sendto")
+         || s.fname = "sendto"
+         || s.fname = "setgid")
       externs
   then begin
     emit "#if !defined(_WIN32)";
@@ -3243,6 +3244,19 @@ let emit_c (m : module_) : string =
         "extern long sendto(int, const void *, size_t, \
          int, const struct sockaddr *, unsigned int);"
     end;
+    if List.exists (fun s -> s.fname = "setgid") externs
+    then
+      (* setgid (inventory172): POSIX name with no ISO C
+         declaration; without this a setgid-only
+         program's call is implicit (measured under
+         -Werror=implicit-function-declaration).  The
+         proc helper chunk's identical declaration
+         beside it is compatible (gid_t is unsigned
+         int, so a -1 argument reads as the invalid
+         gid 4294967295 and fails EINVAL, matching
+         the interpreter's Unix.setgid (-1) shape).
+         Windows has no gid, registered. *)
+      emit "extern int setgid(unsigned int);";
     if List.exists (fun s -> s.fname = "fcntl") externs then
       (* fcntl (inventory142): POSIX name with no ISO C
          declaration; without this a fcntl-only

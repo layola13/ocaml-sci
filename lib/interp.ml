@@ -25813,6 +25813,63 @@ and call_builtin it name args =
              raise
                (Runtime_error
                   "sendto: expected buffer pointer"))
+  | "setgid" ->
+      (* setgid (inventory172): rank 65 in the muse
+         74375 order of the remaining names (ococ call
+         frequency 0, after sendto); emit_c is true
+         libc setgid but the interpreter rejected it
+         as an unknown extern, and no preamble header
+         declared it (implicit, measured; the proc
+         helper chunk's own declaration only arrives
+         with an sa_std_process name); emit_c now
+         self-declares it beside sendto.  Semantics
+         measured on the host glibc 2.39 (errno preset
+         42, -fno-builtin, -O1/-O2 identical; every
+         credential-changing call in a fork child,
+         the probe parent untouched; OCaml's
+         Unix.setgid probed identical): success
+         returns 0, errno untouched; a privileged
+         caller sets real, effective and saved gid
+         all to the argument (after setregid(1000,
+         2000) a setgid(3000) reads getgid=getegid=
+         3000); an unprivileged caller may only set
+         the effective gid to its real or saved gid
+         (setregid(1000,2000) then setuid(65534):
+         setgid(1000) and setgid(2000) succeed and
+         move only the effective gid, setgid(3000)
+         fails -1/EPERM 1); the invalid gid
+         4294967295 (passed as -1) fails -1/EINVAL 22
+         for privileged and unprivileged callers
+         alike, and on this host an unmapped gid
+         (99999, outside the user-namespace gid_map
+         0..65535) likewise fails -1/EINVAL even for
+         root, registered as environment shape, not
+         pinned.  A wide argument truncates to
+         gid_t at both ends (2^32+egid succeeds as
+         the identity).  One Unix.setgid on the host
+         process: the credential change is real and,
+         unprivileged, can be irreversible, exactly
+         as in the C end (the chroot/setsid shape);
+         the pin therefore only ever succeeds inside
+         a fork child (the fork segment's
+         forked_child boundary ends that child with
+         Unix._exit, so the suite host credentials
+         never move) and its in-process call is the
+         always-failing -1/EINVAL shape.  Windows
+         has no gid, registered. *)
+      (match
+         (try
+            Unix.setgid (Int64.to_int (to_int64 (need 0)));
+            Ok ()
+          with
+          | Unix.Unix_error (e, _, _) ->
+              Error (unix_errno_code e)
+          | _ -> Error 5)
+       with
+       | Ok () -> VInt 0L
+       | Error code ->
+           errno_set it code;
+           VInt (-1L))
   | "fcntl" ->
       (* fcntl (inventory142): rank 35 in the muse 74375
          order of the remaining names (ococ call
