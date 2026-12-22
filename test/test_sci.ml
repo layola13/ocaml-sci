@@ -128276,6 +128276,438 @@ L_BAD:
      end
    with e ->
      report "asm mirror plain/cpu/descriptor" false (Printexc.to_string e));
+  (* residual5 thr family + fd/errno/signal gaps on the asm
+     face (muse 80509): the nine names emit_c/interp already
+     implement were loud stubs (exit 99) in emit_asm.  Now
+     tls is one slot (unset 0, set answers 0; clone threads
+     share it, interp is single-slot too), mutex/cond futex
+     the zeroed slot's first word (cond_wait -1 unbounded,
+     timed ETIMEDOUT 110, mutex re-held), sa_fd_write is a
+     raw write(2) (-1/EINVAL 22 for len<0, -1 with the errno
+     slot set otherwise), sa_last_errno reads that slot, and
+     sa_signal_pending lazily installs rt_sigaction handlers
+     for emit_c's curated async set and drains the mask
+     (bit = signo).  Same source through interp, emit_c and
+     emit_asm+as/ld must agree byte for byte; the signal pin
+     additionally kills both native binaries with SIGUSR1
+     after their ready byte and checks the drained bit, and
+     the mt pins exercise the futex wake/contention paths
+     single-thread shapes cannot reach. *)
+  let thr_gaps_src =
+    {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_thr_mutex_lock(&m: ptr) -> i32
+@extern sa_thr_mutex_unlock(&m: ptr) -> i32
+@extern sa_thr_cond_wait(&c: ptr, &m: ptr, timeout_ms: i64) -> i32
+@extern sa_thr_cond_broadcast(&c: ptr) -> i32
+@extern sa_fd_write(fd: i32, &buf: ptr, len: i64) -> i64
+@extern sa_last_errno() -> i64
+@extern sa_signal_pending() -> i64
+@const OK_MSG = utf8:"ok\n"
+@const MSG = utf8:"fdw"
+@main() -> i32:
+L_E:
+    e0 = call @sa_last_errno()
+    k1 = eq e0, 0
+    t0 = call @sa_thr_tls_get()
+    k2 = eq t0, 0
+    ts = call @sa_thr_tls_set(41041)
+    k3 = eq ts, 0
+    t1 = call @sa_thr_tls_get()
+    k4 = eq t1, 41041
+    ts2 = call @sa_thr_tls_set(7)
+    t2 = call @sa_thr_tls_get()
+    k5 = eq t2, 7
+    m = stack_alloc 32
+    c = stack_alloc 32
+    l = call @sa_thr_mutex_lock(&m)
+    k6 = eq l, 0
+    w = call @sa_thr_cond_wait(&c, &m, 0)
+    k7 = eq w, 110
+    b = call @sa_thr_cond_broadcast(&c)
+    k8 = eq b, 0
+    u = call @sa_thr_mutex_unlock(&m)
+    k9 = eq u, 0
+    l2 = call @sa_thr_mutex_lock(&m)
+    w2 = call @sa_thr_cond_wait(&c, &m, 30)
+    k10 = eq w2, 110
+    u2 = call @sa_thr_mutex_unlock(&m)
+    k11 = eq u2, 0
+    fw = call @sa_fd_write(1, &MSG, 3)
+    k12 = eq fw, 3
+    bad = call @sa_fd_write(9999, &MSG, 3)
+    k13 = eq bad, -1
+    e1 = call @sa_last_errno()
+    k14 = eq e1, 9
+    neg = call @sa_fd_write(1, &MSG, -1)
+    k15 = eq neg, -1
+    e2 = call @sa_last_errno()
+    k16 = eq e2, 22
+    sig = call @sa_signal_pending()
+    k17 = eq sig, 0
+    sig2 = call @sa_signal_pending()
+    k18 = eq sig2, 0
+    s = add k1, k2
+    s = add s, k3
+    s = add s, k4
+    s = add s, k5
+    s = add s, k6
+    s = add s, k7
+    s = add s, k8
+    s = add s, k9
+    s = add s, k10
+    s = add s, k11
+    s = add s, k12
+    s = add s, k13
+    s = add s, k14
+    s = add s, k15
+    s = add s, k16
+    s = add s, k17
+    s = add s, k18
+    ok = eq s, 18
+    br ok -> L_Y, L_N
+L_Y:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    return 7
+|}
+  in
+  run_case "thr_gaps" thr_gaps_src 0 "fdwok\n";
+  expect_run "interp thr gaps" thr_gaps_src 0 "fdwok\n";
+  let thr_asm_dir =
+    let base = Filename.temp_file "ocaml_sci_thr_asm_" "" in
+    (try Sys.remove base with _ -> ());
+    Unix.mkdir base 0o755;
+    base
+  in
+  let run_asm_src name src =
+    try
+      let m = Compile.load_source ~filename:"<thr-asm>" src in
+      ignore (Compile.verify m);
+      let asm = Emit_asm.emit_asm m in
+      let spath = Filename.concat thr_asm_dir (name ^ ".s") in
+      let opath = Filename.concat thr_asm_dir (name ^ ".o") in
+      let bpath = Filename.concat thr_asm_dir (name ^ ".bin") in
+      let oc = open_out spath in
+      output_string oc asm;
+      close_out oc;
+      let build =
+        Sys.command
+          (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath bpath opath)
+      in
+      if build <> 0 then (-1, "as/ld failed", asm, bpath)
+      else begin
+        let ic = Unix.open_process_in (bpath ^ " 2>/dev/null") in
+        let buf = Buffer.create 64 in
+        (try
+           while true do
+             Buffer.add_channel buf ic 128
+           done
+         with End_of_file -> ());
+        let status = Unix.close_process_in ic in
+        let code = match status with Unix.WEXITED c -> c | _ -> -1 in
+        (code, Buffer.contents buf, asm, bpath)
+      end
+    with e -> (-1, Printexc.to_string e, "", "")
+  in
+  let (thr_code, thr_out, thr_asm, _) = run_asm_src "thr_gaps" thr_gaps_src in
+  report "asm thr gaps" (thr_code = 0 && thr_out = "fdwok\n")
+    (Printf.sprintf "code=%d out=[%s]" thr_code thr_out);
+  let thr_contains needle =
+    let n = String.length needle and h = String.length thr_asm in
+    let rec find i =
+      i + n <= h && (String.sub thr_asm i n = needle || find (i + 1))
+    in
+    find 0
+  in
+  check "asm thr gaps no stub"
+    (List.for_all
+       (fun nm ->
+          not (thr_contains ("stub for extern " ^ nm ^ ":"))
+          && thr_contains ("\n" ^ nm ^ ":\n"))
+       [ "sa_thr_tls_get"; "sa_thr_tls_set"; "sa_thr_mutex_lock";
+         "sa_thr_mutex_unlock"; "sa_thr_cond_wait";
+         "sa_thr_cond_broadcast"; "sa_fd_write"; "sa_last_errno";
+         "sa_signal_pending" ]);
+  (* signal drain: ready byte after handler install, then an
+     external SIGUSR1 must surface as bit 10 exactly once.
+     Runs on both native faces; interp models no async
+     signals (pending always 0, registered divergence). *)
+  let thr_sig_src =
+    {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern sa_fd_write(fd: i32, &buf: ptr, len: i64) -> i64
+@extern sa_signal_pending() -> i64
+@const OK_MSG = utf8:"ok\n"
+@const RDY = utf8:"R"
+@main() -> i32:
+L_E:
+    sig0 = call @sa_signal_pending()
+    k0 = eq sig0, 0
+    fw = call @sa_fd_write(1, &RDY, 1)
+    i = 0
+    hit = 0
+L_LOOP:
+    sig = call @sa_signal_pending()
+    nz = eq sig, 0
+    got = eq nz, 0
+    hit = add hit, got
+    i = add i, 1
+    done = eq hit, 1
+    br done -> L_OUT, L_CHK
+L_CHK:
+    over = eq i, 200000000
+    br over -> L_BAD, L_LOOP
+L_OUT:
+    bit = and sig, 1024
+    kb = eq bit, 1024
+    sig2 = call @sa_signal_pending()
+    k2 = eq sig2, 0
+    s = add k0, kb
+    s = add s, k2
+    ok = eq s, 3
+    br ok -> L_Y, L_N
+L_Y:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    return 7
+L_BAD:
+    return 8
+|}
+  in
+  let run_sig_bin bpath =
+    let (rd, wr) = Unix.pipe () in
+    let pid = Unix.create_process bpath [| bpath |] Unix.stdin wr Unix.stderr in
+    Unix.close wr;
+    let first = Bytes.create 1 in
+    let n = Unix.read rd first 0 1 in
+    Unix.kill pid Sys.sigusr1;
+    let out = Buffer.create 16 in
+    let chunk = Bytes.create 128 in
+    (try
+       while true do
+         let k = Unix.read rd chunk 0 128 in
+         if k = 0 then raise End_of_file;
+         Buffer.add_subbytes out chunk 0 k
+       done
+     with End_of_file -> ());
+    Unix.close rd;
+    let (_, status) = Unix.waitpid [] pid in
+    let code = match status with Unix.WEXITED c -> c | _ -> -1 in
+    (Bytes.sub_string first 0 n, Buffer.contents out, code)
+  in
+  (try
+     let m = Compile.load_source ~filename:"<thr-sig>" thr_sig_src in
+     ignore (Compile.verify m);
+     let spath = Filename.concat thr_asm_dir "thr_sig.s" in
+     let opath = Filename.concat thr_asm_dir "thr_sig.o" in
+     let bpath = Filename.concat thr_asm_dir "thr_sig.bin" in
+     let oc = open_out spath in
+     output_string oc (Emit_asm.emit_asm m);
+     close_out oc;
+     let cpath = Filename.concat thr_asm_dir "thr_sig.c" in
+     let cbin = Filename.concat thr_asm_dir "thr_sig_c.bin" in
+     let oc = open_out cpath in
+     output_string oc (Emit_c.emit_c m);
+     close_out oc;
+     let build =
+       Sys.command
+         (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath bpath opath)
+     in
+     let cbuild =
+       Sys.command
+         (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>/dev/null" cbin cpath)
+     in
+     if build <> 0 || cbuild <> 0 then
+       report "thr signal drain asm+c" false "build failed"
+     else begin
+       let (r1, o1, c1) = run_sig_bin bpath in
+       let (r2, o2, c2) = run_sig_bin cbin in
+       report "thr signal drain asm+c"
+         (r1 = "R" && o1 = "ok\n" && c1 = 0 && r2 = "R" && o2 = "ok\n" && c2 = 0)
+         (Printf.sprintf "asm r=[%s] out=[%s] code=%d c r=[%s] out=[%s] code=%d"
+            r1 o1 c1 r2 o2 c2)
+     end
+   with e -> report "thr signal drain asm+c" false (Printexc.to_string e));
+  (* futex wake + contention, asm face: a clone worker takes
+     the mutex, broadcasts and releases while main sits in an
+     unbounded cond_wait; then both sides increment a shared
+     counter 100k times under the mutex. *)
+  let thr_mt_src =
+    {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
+@extern sa_pthread_join(handle: i64, *out: ptr) -> i32
+@extern sa_thr_mutex_lock(&m: ptr) -> i32
+@extern sa_thr_mutex_unlock(&m: ptr) -> i32
+@extern sa_thr_cond_wait(&c: ptr, &m: ptr, timeout_ms: i64) -> i32
+@extern sa_thr_cond_broadcast(&c: ptr) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const WORKER_VT = vtable { call = @worker }
+@worker(&slot: ptr) -> i32:
+L_E:
+    mp = load slot+0 as ptr
+    cp = load slot+8 as ptr
+    l = call @sa_thr_mutex_lock(&mp)
+    b = call @sa_thr_cond_broadcast(&cp)
+    store slot+16, 42 as i64
+    u = call @sa_thr_mutex_unlock(&mp)
+    s = add l, b
+    s = add s, u
+    !l
+    !b
+    !u
+    !mp
+    !cp
+    !slot
+    return s
+@ffi_wrapper spawn_w(*slot: ptr) -> i64:
+L_E:
+    vt = &WORKER_VT
+    fn = load vt+0 as ptr
+    safe = assume_safe fn
+    h = call @pthread_spawn(*safe, *slot)
+    return h
+@main() -> i32:
+L_E:
+    m = stack_alloc 32
+    c = stack_alloc 32
+    slot = alloc 32
+    store slot+0, &m as ptr
+    store slot+8, &c as ptr
+    store slot+16, 0 as i64
+    l = call @sa_thr_mutex_lock(&m)
+    h = call @spawn_w(*slot)
+    w = call @sa_thr_cond_wait(&c, &m, -1)
+    v = load slot+16 as i64
+    u = call @sa_thr_mutex_unlock(&m)
+    out = alloc 8
+    j = call @sa_pthread_join(h, *out)
+    k1 = eq l, 0
+    k2 = eq w, 0
+    k3 = eq v, 42
+    k4 = eq u, 0
+    s = add k1, k2
+    s = add s, k3
+    s = add s, k4
+    ok = eq s, 4
+    !l
+    !h
+    !w
+    !v
+    !u
+    !j
+    !k1
+    !k2
+    !k3
+    !k4
+    !s
+    !slot
+    !out
+    !m
+    !c
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 7
+|}
+  in
+  let (mt_code, mt_out, _, _) = run_asm_src "thr_mt" thr_mt_src in
+  report "asm thr cond wake mt" (mt_code = 0 && mt_out = "ok\n")
+    (Printf.sprintf "code=%d out=[%s]" mt_code mt_out);
+  let thr_mt2_src =
+    {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
+@extern sa_pthread_join(handle: i64, *out: ptr) -> i32
+@extern sa_thr_mutex_lock(&m: ptr) -> i32
+@extern sa_thr_mutex_unlock(&m: ptr) -> i32
+@const OK_MSG = utf8:"ok\n"
+@const WORKER_VT = vtable { call = @worker }
+@worker(&slot: ptr) -> i32:
+L_E:
+    mp = load slot+0 as ptr
+    i = 0
+L_LOOP:
+    l = call @sa_thr_mutex_lock(&mp)
+    v = load slot+16 as i64
+    v = add v, 1
+    store slot+16, v as i64
+    u = call @sa_thr_mutex_unlock(&mp)
+    !l
+    !u
+    !v
+    i = add i, 1
+    done = eq i, 100000
+    br done -> L_OUT, L_LOOP
+L_OUT:
+    !done
+    !i
+    !mp
+    !slot
+    return 0
+@ffi_wrapper spawn_w(*slot: ptr) -> i64:
+L_E:
+    vt = &WORKER_VT
+    fn = load vt+0 as ptr
+    safe = assume_safe fn
+    h = call @pthread_spawn(*safe, *slot)
+    return h
+@main() -> i32:
+L_E:
+    m = stack_alloc 32
+    slot = alloc 32
+    store slot+0, &m as ptr
+    store slot+16, 0 as i64
+    h = call @spawn_w(*slot)
+    i = 0
+L_LOOP:
+    l = call @sa_thr_mutex_lock(&m)
+    v = load slot+16 as i64
+    v = add v, 1
+    store slot+16, v as i64
+    u = call @sa_thr_mutex_unlock(&m)
+    !l
+    !u
+    !v
+    i = add i, 1
+    done = eq i, 100000
+    br done -> L_OUT, L_LOOP
+L_OUT:
+    !done
+    !i
+    out = alloc 8
+    j = call @sa_pthread_join(h, *out)
+    total = load slot+16 as i64
+    ok = eq total, 200000
+    !j
+    !h
+    !total
+    !slot
+    !out
+    !m
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    return 7
+|}
+  in
+  let (mt2_code, mt2_out, _, _) = run_asm_src "thr_mt2" thr_mt2_src in
+  report "asm thr mutex contention mt" (mt2_code = 0 && mt2_out = "ok\n")
+    (Printf.sprintf "code=%d out=[%s]" mt2_code mt2_out);
+  Array.iter
+    (fun f ->
+       try Sys.remove (Filename.concat thr_asm_dir f) with _ -> ())
+    (try Sys.readdir thr_asm_dir with _ -> [||]);
+  (try Unix.rmdir thr_asm_dir with _ -> ());
   (* fileno family (fileno-eval option A): fileno returns the
      stream fd, fdopen wraps an fd (bad fd and mode/access
      mismatch NULL like glibc, "w" does not truncate, "a"

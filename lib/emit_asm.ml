@@ -1853,6 +1853,10 @@ let builtin_externs =
     "sa_b64dec_simd"; "sa_deno_btoa"; "sa_deno_atob";
     "sa_modstate_get_u64"; "sa_modstate_set_u64";
     "sa_modstate_get"; "sa_modstate_set";
+    "sa_thr_tls_get"; "sa_thr_tls_set";
+    "sa_thr_mutex_lock"; "sa_thr_mutex_unlock";
+    "sa_thr_cond_wait"; "sa_thr_cond_broadcast";
+    "sa_fd_write"; "sa_last_errno"; "sa_signal_pending";
     "sa_std_println"; "sa_sys_exit";
     "sa_bytes_buffer_new";
     "sa_regex_compile";
@@ -12303,6 +12307,276 @@ let emit_builtins m buf =
     e ".Lmod_set_full:";
     e "    mov eax, 5";
     e "    ret";
+  end;
+  (* thr family + fd/errno/signal gaps (residual5, mirroring
+     emit_c/interp semantics): one TLS slot, unset reads 0
+     (interp is single-slot too; emit_c is _Thread_local, so
+     clone-spawned asm threads share the slot -- registered);
+     mutex/cond live in zeroed 32-byte slots, first word is a
+     futex word (mutex 0/1/2 unlocked/locked/locked with
+     waiters, cond a sequence counter).  cond_wait timeout
+     -1 waits without bound, spurious wakeups allowed; a
+     timed wait answers ETIMEDOUT 110, mutex re-held either
+     way.  sa_fd_write is a raw write(2), len<0 answers -1
+     with EINVAL 22, other failures -1 with the errno slot
+     set from the syscall result; sa_last_errno reads that
+     slot (asm has no libc errno -- only this family sets
+     it, registered).  sa_signal_pending lazily installs
+     rt_sigaction handlers for the same curated async set
+     as emit_c (fatal synchronous and stop signals keep
+     their default disposition) and drains the pending
+     mask with a locked exchange, bit = signo. *)
+  let thr_declared n = declared n && not (defined n) in
+  if List.exists thr_declared
+       [ "sa_thr_tls_get"; "sa_thr_tls_set";
+         "sa_thr_mutex_lock"; "sa_thr_mutex_unlock";
+         "sa_thr_cond_wait"; "sa_thr_cond_broadcast";
+         "sa_fd_write"; "sa_last_errno"; "sa_signal_pending" ]
+  then begin
+    if thr_declared "sa_thr_tls_get" then begin
+      e "sa_thr_tls_get:";
+      e "    mov rax, [rip + sa_thr_tls_slot]";
+      e "    ret"
+    end;
+    if thr_declared "sa_thr_tls_set" then begin
+      e "sa_thr_tls_set:";
+      e "    mov [rip + sa_thr_tls_slot], rdi";
+      e "    xor eax, eax";
+      e "    ret"
+    end;
+    if List.exists thr_declared
+         [ "sa_thr_mutex_lock"; "sa_thr_mutex_unlock";
+           "sa_thr_cond_wait"; "sa_thr_cond_broadcast" ]
+    then begin
+      e ".Lthr_mutex_lock:";
+      e "    xor eax, eax";
+      e "    mov ecx, 1";
+      e "    lock cmpxchg dword ptr [rdi], ecx";
+      e "    je .Lthr_ml_done";
+      e ".Lthr_ml_loop:";
+      e "    mov eax, 2";
+      e "    xchg dword ptr [rdi], eax";
+      e "    test eax, eax";
+      e "    jz .Lthr_ml_done";
+      e "    push rdi";
+      e "    xor esi, esi";
+      e "    mov edx, 2";
+      e "    xor r10d, r10d";
+      e "    xor r8d, r8d";
+      e "    xor r9d, r9d";
+      e "    mov eax, 202";
+      e "    syscall";
+      e "    pop rdi";
+      e "    jmp .Lthr_ml_loop";
+      e ".Lthr_ml_done:";
+      e "    xor eax, eax";
+      e "    ret";
+      e ".Lthr_mutex_unlock:";
+      e "    xor eax, eax";
+      e "    xchg dword ptr [rdi], eax";
+      e "    cmp eax, 2";
+      e "    jne .Lthr_mu_done";
+      e "    mov esi, 1";
+      e "    mov edx, 1";
+      e "    xor r10d, r10d";
+      e "    xor r8d, r8d";
+      e "    xor r9d, r9d";
+      e "    mov eax, 202";
+      e "    syscall";
+      e ".Lthr_mu_done:";
+      e "    xor eax, eax";
+      e "    ret"
+    end;
+    if thr_declared "sa_thr_mutex_lock" then begin
+      e "sa_thr_mutex_lock:";
+      e "    jmp .Lthr_mutex_lock"
+    end;
+    if thr_declared "sa_thr_mutex_unlock" then begin
+      e "sa_thr_mutex_unlock:";
+      e "    jmp .Lthr_mutex_unlock"
+    end;
+    if thr_declared "sa_thr_cond_broadcast" then begin
+      e "sa_thr_cond_broadcast:";
+      e "    lock add dword ptr [rdi], 1";
+      e "    mov esi, 1";
+      e "    mov edx, 0x7fffffff";
+      e "    xor r10d, r10d";
+      e "    xor r8d, r8d";
+      e "    xor r9d, r9d";
+      e "    mov eax, 202";
+      e "    syscall";
+      e "    xor eax, eax";
+      e "    ret"
+    end;
+    if thr_declared "sa_thr_cond_wait" then begin
+      e "sa_thr_cond_wait:";
+      e "    push rbx";
+      e "    push r12";
+      e "    push r13";
+      e "    push r14";
+      e "    push r15";
+      e "    sub rsp, 40";
+      e "    mov rbx, rdi";
+      e "    mov r12, rsi";
+      e "    mov r13, rdx";
+      e "    mov r15d, dword ptr [rbx]";
+      e "    mov qword ptr [rsp+32], 0";
+      e "    mov rdi, r12";
+      e "    call .Lthr_mutex_unlock";
+      e "    cmp r13, 0";
+      e "    jl .Lthr_cw_inf";
+      (* deadline = CLOCK_MONOTONIC now + timeout_ms *)
+      e "    mov edi, 1";
+      e "    mov rsi, rsp";
+      e "    mov eax, 228";
+      e "    syscall";
+      e "    mov rax, r13";
+      e "    xor edx, edx";
+      e "    mov rcx, 1000";
+      e "    div rcx";
+      e "    add rax, [rsp]";
+      e "    imul rdx, rdx, 1000000";
+      e "    add rdx, [rsp+8]";
+      e "    cmp rdx, 1000000000";
+      e "    jb .Lthr_cw_dl_ok";
+      e "    inc rax";
+      e "    sub rdx, 1000000000";
+      e ".Lthr_cw_dl_ok:";
+      e "    mov r13, rax";
+      e "    mov r14, rdx";
+      e ".Lthr_cw_timed:";
+      e "    cmp dword ptr [rbx], r15d";
+      e "    jne .Lthr_cw_done";
+      e "    mov edi, 1";
+      e "    mov rsi, rsp";
+      e "    mov eax, 228";
+      e "    syscall";
+      e "    mov rax, r13";
+      e "    sub rax, [rsp]";
+      e "    imul rax, rax, 1000";
+      e "    mov r8, rax";
+      e "    mov rax, r14";
+      e "    sub rax, [rsp+8]";
+      e "    cqo";
+      e "    mov rcx, 1000000";
+      e "    idiv rcx";
+      e "    add rax, r8";
+      e "    cmp rax, 0";
+      e "    jle .Lthr_cw_timeout";
+      e "    xor edx, edx";
+      e "    mov rcx, 1000";
+      e "    div rcx";
+      e "    mov [rsp+16], rax";
+      e "    imul rdx, rdx, 1000000";
+      e "    mov [rsp+24], rdx";
+      e "    mov rdi, rbx";
+      e "    xor esi, esi";
+      e "    mov edx, r15d";
+      e "    lea r10, [rsp+16]";
+      e "    xor r8d, r8d";
+      e "    xor r9d, r9d";
+      e "    mov eax, 202";
+      e "    syscall";
+      e "    jmp .Lthr_cw_timed";
+      e ".Lthr_cw_timeout:";
+      e "    mov qword ptr [rsp+32], 110";
+      e "    jmp .Lthr_cw_done";
+      e ".Lthr_cw_inf:";
+      e "    cmp dword ptr [rbx], r15d";
+      e "    jne .Lthr_cw_done";
+      e "    mov rdi, rbx";
+      e "    xor esi, esi";
+      e "    mov edx, r15d";
+      e "    xor r10d, r10d";
+      e "    xor r8d, r8d";
+      e "    xor r9d, r9d";
+      e "    mov eax, 202";
+      e "    syscall";
+      e "    jmp .Lthr_cw_inf";
+      e ".Lthr_cw_done:";
+      e "    mov rdi, r12";
+      e "    call .Lthr_mutex_lock";
+      e "    mov eax, dword ptr [rsp+32]";
+      e "    add rsp, 40";
+      e "    pop r15";
+      e "    pop r14";
+      e "    pop r13";
+      e "    pop r12";
+      e "    pop rbx";
+      e "    ret"
+    end;
+    if thr_declared "sa_fd_write" then begin
+      e "sa_fd_write:";
+      e "    test rdx, rdx";
+      e "    js .Lthr_fdw_einval";
+      e "    mov eax, 1";
+      e "    syscall";
+      e "    test rax, rax";
+      e "    jns .Lthr_fdw_done";
+      e "    neg rax";
+      e "    mov [rip + sa_thr_errno_slot], rax";
+      e "    mov rax, -1";
+      e "    ret";
+      e ".Lthr_fdw_einval:";
+      e "    mov qword ptr [rip + sa_thr_errno_slot], 22";
+      e "    mov rax, -1";
+      e "    ret";
+      e ".Lthr_fdw_done:";
+      e "    ret"
+    end;
+    if thr_declared "sa_last_errno" then begin
+      e "sa_last_errno:";
+      e "    mov rax, [rip + sa_thr_errno_slot]";
+      e "    ret"
+    end;
+    if thr_declared "sa_signal_pending" then begin
+      e "sa_signal_pending:";
+      e "    cmp qword ptr [rip + sa_thr_sig_installed], 0";
+      e "    jne .Lthr_sig_drain";
+      e "    mov qword ptr [rip + sa_thr_sig_installed], 1";
+      e "    push rbx";
+      e "    push r12";
+      e "    sub rsp, 40";
+      e "    lea rax, [rip + .Lthr_sig_handler]";
+      e "    mov [rsp], rax";
+      e "    mov qword ptr [rsp+8], 0x04000000";
+      e "    lea rax, [rip + .Lthr_sig_restorer]";
+      e "    mov [rsp+16], rax";
+      e "    mov qword ptr [rsp+24], 0";
+      e "    lea rbx, [rip + .Lthr_sig_list]";
+      e "    xor r12d, r12d";
+      e ".Lthr_sig_install_loop:";
+      e "    cmp r12, 17";
+      e "    jae .Lthr_sig_install_done";
+      e "    movzx edi, byte ptr [rbx+r12]";
+      e "    mov rsi, rsp";
+      e "    xor edx, edx";
+      e "    mov r10d, 8";
+      e "    mov eax, 13";
+      e "    syscall";
+      e "    inc r12";
+      e "    jmp .Lthr_sig_install_loop";
+      e ".Lthr_sig_install_done:";
+      e "    add rsp, 40";
+      e "    pop r12";
+      e "    pop rbx";
+      e ".Lthr_sig_drain:";
+      e "    xor eax, eax";
+      e "    xchg qword ptr [rip + sa_thr_sig_mask], rax";
+      e "    ret";
+      e ".Lthr_sig_handler:";
+      e "    mov ecx, edi";
+      e "    mov rax, 1";
+      e "    shl rax, cl";
+      e "    lock or qword ptr [rip + sa_thr_sig_mask], rax";
+      e "    ret";
+      e ".Lthr_sig_restorer:";
+      e "    mov eax, 15";
+      e "    syscall";
+      e "    ud2";
+      e ".Lthr_sig_list:";
+      e "    .byte 1, 2, 3, 10, 12, 13, 14, 15, 16, 17, 23, 26, 27, 28, 29, 30, 31"
+    end
   end;
   if (declared "sa_deno_btoa" || declared "sa_deno_atob" || declared "sa_b64dec_simd") then begin
     e ".Lb64_val:";
@@ -127374,6 +127648,10 @@ let emit_asm m =
   e "sa_once_state: .skip 512";
   e "sa_modstate_tab: .skip 1024";
   e "sa_modstate_count: .skip 8";
+  e "sa_thr_tls_slot: .skip 8";
+  e "sa_thr_errno_slot: .skip 8";
+  e "sa_thr_sig_mask: .skip 8";
+  e "sa_thr_sig_installed: .skip 8";
   e "sa_task_state: .skip 512";
   e "sa_glob_tab: .skip 2048";
   e "sa_glob_bytes_tab: .skip 2560";
