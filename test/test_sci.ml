@@ -133468,6 +133468,7 @@ L_N:
     (Printf.sprintf "code=%d" backing_asm_checked_code);
 
 
+
   (* residual14 global null / vars_json / os table
      (2026-12-22): residual table #14, ruled keep-A,
      zero implementation -- (1) global null: C keeps
@@ -133817,8 +133818,8 @@ L_E:
     return 0
 |})); false
      with Interp.Runtime_error msg -> msg = "store to non-pointer");
-  check "interp global huge ptr panic"
-    (try ignore (run_str (prelude ^ {|@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
+  expect_run "interp global huge ptr panic"
+    (prelude ^ {|@extern sa_global_u64_add(k: ptr, klen: u64, delta: u64, out: ptr) -> i32
 @extern sa_global_u64_set(k: ptr, klen: u64, v: u64) -> i32
 @extern sa_global_u64_set_once(k: ptr, klen: u64, v: u64, out: ptr) -> i32
 @extern sa_global_u64_get(k: ptr, klen: u64, out: ptr) -> i32
@@ -133840,8 +133841,7 @@ L_E:
     !slot
     !zp
     return 0
-|})); false
-     with Interp.Panic_exn (101, _) -> true);
+|}) 229 "";
   let gasm_src name = prelude ^ name in
   let (gasm_crash_codes, _) =
     List.fold_left
