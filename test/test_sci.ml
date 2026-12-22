@@ -132631,7 +132631,612 @@ L_E:
     (Printf.sprintf "code=%d" errno_asm_code);
   report "asm _errno exit99"
     (win_errno_asm_code = 99 && asm_stub_contains win_errno_asm "_errno")
-    (Printf.sprintf "code=%d" win_errno_asm_code)
+    (Printf.sprintf "code=%d" win_errno_asm_code);
+  (* residual12 fdopen/freopen/getline forks (2026-12-22):
+     residual table #12, the divergences registered at
+     fileno-a / scanf-c stay registered, verified not
+     re-implemented.  (1) fdopen ownership mixing: after
+     an external close(fd) the fdopen stream reads/writes
+     0 with ferror set and errno EBADF and its fclose
+     fails -1 -- byte-identical to glibc (unbuffered via
+     setvbuf _IONBF, so no buffered stale bytes either
+     end); double fdopen on one fd, closing one stream
+     leaves the other in the same EBADF error shape both
+     ends; dup before fclose keeps the dup fd readable
+     while the original number is dead (ownership reaches
+     only the wrapped fd); double fclose and fread after
+     fclose fail loudly here where glibc crashes (double
+     free / segfault measured) -- safe side.  fdopen bad
+     fd NULL/EBADF and mode/access mismatch NULL/EINVAL
+     both ends.  (2) freopen: null path and unknown mode
+     fail loudly here (mode is parsed before the old fd
+     is closed in interp_freopen, so the stream is
+     untouched by construction; the trap leaves nothing
+     observable after it) where glibc keeps the fd and
+     changes mode on null path (same stream/fd, position
+     reset, write then fails EBADF) and returns
+     NULL/EINVAL with the stream closed on unknown mode;
+     a missing path returns NULL/ENOENT both ends, and
+     later use of the closed stream is loud here vs
+     glibc -1 shapes.  (3) getline/getdelim cap: only
+     cap >= need, verbatim content and the EOF shape are
+     pinned (exact caps measured: interp 120 short /
+     202 grown-to-fit / 202 from an 8-byte buffer / 120
+     empty-file / 152 getdelim vs glibc 120 / 240 / 202 /
+     120 / 240 -- not value-aligned, registered); EOF
+     with an existing buffer keeps ptr/cap/content, an
+     empty file still allocates.  emit_asm: all three
+     names are exit-99 stubs. *)
+  let fdopen_own_src = prelude ^ {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fread(buf: ptr, size: u64, n: u64, stream: ptr) -> u64
+@extern fwrite(&buf: ptr, size: u64, n: u64, stream: ptr) -> u64
+@extern ferror(stream: ptr) -> i32
+@extern rewind(stream: ptr) -> void
+@extern setvbuf(stream: ptr, buf: ptr, mode: i32, size: u64) -> i32
+@extern fileno(stream: ptr) -> i32
+@extern fdopen(fd: i32, &mode: ptr) -> ptr
+@extern freopen(path: ptr, &mode: ptr, stream: ptr) -> ptr
+@extern close(fd: i32) -> i32
+@extern dup(fd: i32) -> i32
+@extern read(fd: i32, buf: ptr, count: u64) -> i64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const P1 = utf8:"/tmp/ocaml_sci_r12_probe1.txt"
+@const P2 = utf8:"/tmp/ocaml_sci_r12_probe2.txt"
+@const MISS = utf8:"/tmp/ocaml_sci_r12_missing.txt"
+@const MWP = utf8:"w+"
+@const MRP = utf8:"r+"
+@const MR = utf8:"r"
+@const MW = utf8:"w"
+@const DIG = utf8:"0123456789"
+@const ABC = utf8:"abc"
+@const F1 = utf8:"a close=%d fr=%ld fe=%d e=%d fw=%ld fe2=%d fc=%d\n"
+@const F2 = utf8:"b fc1=%d fr=%ld fe=%d e=%d fc2=%d\n"
+@const F3 = utf8:"c duppos=%d fc=%d rd=%ld b0=%d rdorig=%ld e=%d cl=%d\n"
+@const F4 = utf8:"errno badnull=%d e1=%d mismnull=%d e2=%d missnull=%d e3=%d\n"
+@main() -> i32:
+L_E:
+    buf = alloc 64
+    ep = call @__errno_location()
+    f0 = call @fopen(&P1, &MWP)
+    sv = call @setvbuf(f0, 0, 2, 0)
+    !sv
+    w = call @fputs(&DIG, f0)
+    !w
+    call @rewind(f0)
+    fd = call @fileno(f0)
+    g = call @fdopen(fd, &MRP)
+    sv = call @setvbuf(g, 0, 2, 0)
+    !sv
+    store ep+0, 42 as i32
+    cl = call @close(fd)
+    fr = call @fread(buf, 1, 4, g)
+    e = load ep+0 as i32
+    fe = call @ferror(g)
+    fw = call @fwrite(&ABC, 1, 3, g)
+    fe2 = call @ferror(g)
+    fc = call @fclose(g)
+    q = call @printf(&F1, cl, fr, fe, e, fw, fe2, fc)
+    !q
+    !cl
+    !fr
+    !fe
+    !e
+    !fw
+    !fe2
+    !fc
+    !g
+    !f0
+    !fd
+    f1 = call @fopen(&P1, &MWP)
+    sv = call @setvbuf(f1, 0, 2, 0)
+    !sv
+    w = call @fputs(&DIG, f1)
+    !w
+    call @rewind(f1)
+    fd1 = call @fileno(f1)
+    g1 = call @fdopen(fd1, &MRP)
+    sv = call @setvbuf(g1, 0, 2, 0)
+    !sv
+    g2 = call @fdopen(fd1, &MRP)
+    sv = call @setvbuf(g2, 0, 2, 0)
+    !sv
+    store ep+0, 42 as i32
+    fc1 = call @fclose(g1)
+    fr1 = call @fread(buf, 1, 4, g2)
+    e1 = load ep+0 as i32
+    fe1 = call @ferror(g2)
+    fc2 = call @fclose(g2)
+    q = call @printf(&F2, fc1, fr1, fe1, e1, fc2)
+    !q
+    !fc1
+    !fr1
+    !fe1
+    !e1
+    !fc2
+    !g1
+    !g2
+    !f1
+    !fd1
+    f2 = call @fopen(&P1, &MWP)
+    sv = call @setvbuf(f2, 0, 2, 0)
+    !sv
+    w = call @fputs(&DIG, f2)
+    !w
+    call @rewind(f2)
+    fd2 = call @fileno(f2)
+    g3 = call @fdopen(fd2, &MRP)
+    sv = call @setvbuf(g3, 0, 2, 0)
+    !sv
+    dfd = call @dup(fd2)
+    duppos = sge dfd, 0
+    fc3 = call @fclose(g3)
+    rd = call @read(dfd, buf, 4)
+    b0 = load buf+0 as i8
+    store ep+0, 42 as i32
+    rdorig = call @read(fd2, buf, 4)
+    e2 = load ep+0 as i32
+    cl2 = call @close(dfd)
+    q = call @printf(&F3, duppos, fc3, rd, b0, rdorig, e2, cl2)
+    !q
+    !duppos
+    !fc3
+    !rd
+    !b0
+    !rdorig
+    !e2
+    !cl2
+    !g3
+    !f2
+    !fd2
+    !dfd
+    store ep+0, 42 as i32
+    bad = call @fdopen(9999, &MR)
+    e3 = load ep+0 as i32
+    badnull = eq bad, 0
+    f3 = call @fopen(&P1, &MR)
+    fd3 = call @fileno(f3)
+    store ep+0, 42 as i32
+    mism = call @fdopen(fd3, &MW)
+    e4 = load ep+0 as i32
+    mismnull = eq mism, 0
+    store ep+0, 42 as i32
+    r = call @freopen(&MISS, &MR, f3)
+    e5 = load ep+0 as i32
+    missnull = eq r, 0
+    q = call @printf(&F4, badnull, e3, mismnull, e4, missnull, e5)
+    !q
+    !badnull
+    !e3
+    !mismnull
+    !e4
+    !missnull
+    !e5
+    !bad
+    !mism
+    !r
+    !f3
+    !fd3
+    !buf
+    !ep
+    return 0
+|} in
+  run_case "fdopen_ownership" fdopen_own_src 0
+    "a close=0 fr=0 fe=1 e=9 fw=0 fe2=1 fc=-1\n\
+     b fc1=0 fr=0 fe=1 e=9 fc2=-1\n\
+     c duppos=1 fc=0 rd=4 b0=48 rdorig=-1 e=9 cl=0\n\
+     errno badnull=1 e1=9 mismnull=1 e2=22 missnull=1 e3=2\n";
+  expect_run "interp fdopen ownership" fdopen_own_src 0
+    "a close=0 fr=0 fe=1 e=9 fw=0 fe2=1 fc=-1\n\
+     b fc1=0 fr=0 fe=1 e=9 fc2=-1\n\
+     c duppos=1 fc=0 rd=4 b0=48 rdorig=-1 e=9 cl=0\n\
+     errno badnull=1 e1=9 mismnull=1 e2=22 missnull=1 e3=2\n";
+  check "interp fdopen closed loud"
+    (let loud src =
+       try
+         ignore (run_str src);
+         false
+       with Interp.Runtime_error _ -> true
+     in
+     loud
+       "@extern fopen(&path: ptr, &mode: ptr) -> ptr\n\
+        @extern fclose(stream: ptr) -> i32\n\
+        @const PATH = utf8:\"/tmp/ocaml_sci_r12_loud.txt\"\n\
+        @const MW = utf8:\"w\"\n\
+        @main() -> i32:\nL_E:\n    f = call @fopen(&PATH, &MW)\n\
+        \    r = call @fclose(f)\n    !r\n\
+        \    r2 = call @fclose(f)\n    !r2\n    !f\n    return 0\n"
+     && loud
+          "@extern fopen(&path: ptr, &mode: ptr) -> ptr\n\
+           @extern fclose(stream: ptr) -> i32\n\
+           @extern fread(buf: ptr, size: u64, n: u64, stream: ptr) -> u64\n\
+           @const PATH = utf8:\"/tmp/ocaml_sci_r12_loud.txt\"\n\
+           @const MW = utf8:\"w\"\n\
+           @main() -> i32:\nL_E:\n    buf = alloc 16\n\
+           \    f = call @fopen(&PATH, &MW)\n\
+           \    r = call @fclose(f)\n    !r\n\
+           \    n = call @fread(buf, 1, 4, f)\n\
+           \    !n\n    !f\n    !buf\n    return 0\n");
+  let freopen_glibc_src = prelude ^ {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fgetc(stream: ptr) -> i32
+@extern fwrite(&buf: ptr, size: u64, n: u64, stream: ptr) -> u64
+@extern ferror(stream: ptr) -> i32
+@extern ftell(stream: ptr) -> i64
+@extern rewind(stream: ptr) -> void
+@extern fileno(stream: ptr) -> i32
+@extern freopen(path: ptr, &mode: ptr, stream: ptr) -> ptr
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const P1 = utf8:"/tmp/ocaml_sci_r12_probe1.txt"
+@const MISS = utf8:"/tmp/ocaml_sci_r12_missing.txt"
+@const MWP = utf8:"w+"
+@const MR = utf8:"r"
+@const MQ = utf8:"q"
+@const DIG = utf8:"0123456789"
+@const F1 = utf8:"null same=%d fdsame=%d pos=%ld fw=%ld ferr=%d e=%d c=%d\n"
+@const F2 = utf8:"unk rnull=%d e=%d fd2=%d pos=%ld fc=%d\n"
+@const F3 = utf8:"miss rnull=%d e=%d fc=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    f0 = call @fopen(&P1, &MWP)
+    w = call @fputs(&DIG, f0)
+    !w
+    call @rewind(f0)
+    fd = call @fileno(f0)
+    c0 = call @fgetc(f0)
+    !c0
+    store ep+0, 42 as i32
+    r = call @freopen(0, &MR, f0)
+    same = eq r, f0
+    fd1 = call @fileno(f0)
+    fdsame = eq fd1, fd
+    pos = call @ftell(f0)
+    fw = call @fwrite(&DIG, 1, 3, f0)
+    e = load ep+0 as i32
+    ferr = call @ferror(f0)
+    c = call @fgetc(f0)
+    q = call @printf(&F1, same, fdsame, pos, fw, ferr, e, c)
+    !q
+    !same
+    !fdsame
+    !pos
+    !fw
+    !ferr
+    !e
+    !c
+    !r
+    !fd1
+    !fd
+    x = call @fclose(f0)
+    !x
+    !f0
+    f1 = call @fopen(&P1, &MWP)
+    w = call @fputs(&DIG, f1)
+    !w
+    call @rewind(f1)
+    store ep+0, 42 as i32
+    r1 = call @freopen(&P1, &MQ, f1)
+    e1 = load ep+0 as i32
+    rnull1 = eq r1, 0
+    fd2 = call @fileno(f1)
+    pos1 = call @ftell(f1)
+    fc1 = call @fclose(f1)
+    q = call @printf(&F2, rnull1, e1, fd2, pos1, fc1)
+    !q
+    !rnull1
+    !e1
+    !fd2
+    !pos1
+    !fc1
+    !r1
+    !f1
+    f2 = call @fopen(&P1, &MWP)
+    store ep+0, 42 as i32
+    r2 = call @freopen(&MISS, &MR, f2)
+    e2 = load ep+0 as i32
+    rnull2 = eq r2, 0
+    fc2 = call @fclose(f2)
+    q = call @printf(&F3, rnull2, e2, fc2)
+    !q
+    !rnull2
+    !e2
+    !fc2
+    !r2
+    !f2
+    !ep
+    return 0
+|} in
+  run_case "freopen_glibc" freopen_glibc_src 0
+    "null same=1 fdsame=1 pos=0 fw=0 ferr=1 e=9 c=48\n\
+     unk rnull=1 e=22 fd2=-1 pos=-1 fc=-1\n\
+     miss rnull=1 e=2 fc=-1\n";
+  check "interp freopen loud"
+    (let loud src =
+       try
+         ignore (run_str src);
+         false
+       with Interp.Runtime_error _ -> true
+     in
+     loud
+       "@extern fopen(&path: ptr, &mode: ptr) -> ptr\n\
+        @extern freopen(path: ptr, &mode: ptr, stream: ptr) -> ptr\n\
+        @const PATH = utf8:\"/tmp/ocaml_sci_r12_loud.txt\"\n\
+        @const MW = utf8:\"w\"\n\
+        @const MR = utf8:\"r\"\n\
+        @main() -> i32:\nL_E:\n    f = call @fopen(&PATH, &MW)\n\
+        \    r = call @freopen(0, &MR, f)\n    !r\n    !f\n    return 0\n"
+     && loud
+          "@extern fopen(&path: ptr, &mode: ptr) -> ptr\n\
+           @extern freopen(&path: ptr, &mode: ptr, stream: ptr) -> ptr\n\
+           @const PATH = utf8:\"/tmp/ocaml_sci_r12_loud.txt\"\n\
+           @const MWP = utf8:\"w+\"\n\
+           @const MQ = utf8:\"q\"\n\
+           @main() -> i32:\nL_E:\n    f = call @fopen(&PATH, &MWP)\n\
+           \    r = call @freopen(&PATH, &MQ, f)\n\
+           \    !r\n    !f\n    return 0\n"
+     && loud
+          "@extern fopen(&path: ptr, &mode: ptr) -> ptr\n\
+           @extern freopen(&path: ptr, &mode: ptr, stream: ptr) -> ptr\n\
+           @extern fgetc(stream: ptr) -> i32\n\
+           @const PATH = utf8:\"/tmp/ocaml_sci_r12_loud.txt\"\n\
+           @const MISS = utf8:\"/tmp/ocaml_sci_r12_missing.txt\"\n\
+           @const MWP = utf8:\"w+\"\n\
+           @const MR = utf8:\"r\"\n\
+           @main() -> i32:\nL_E:\n    f = call @fopen(&PATH, &MWP)\n\
+           \    r = call @freopen(&MISS, &MR, f)\n    !r\n\
+           \    c = call @fgetc(f)\n    !c\n    !f\n    return 0\n"
+     && loud
+          "@extern fopen(&path: ptr, &mode: ptr) -> ptr\n\
+           @extern freopen(&path: ptr, &mode: ptr, stream: ptr) -> ptr\n\
+           @extern fclose(stream: ptr) -> i32\n\
+           @const PATH = utf8:\"/tmp/ocaml_sci_r12_loud.txt\"\n\
+           @const MISS = utf8:\"/tmp/ocaml_sci_r12_missing.txt\"\n\
+           @const MWP = utf8:\"w+\"\n\
+           @const MR = utf8:\"r\"\n\
+           @main() -> i32:\nL_E:\n    f = call @fopen(&PATH, &MWP)\n\
+           \    r = call @freopen(&MISS, &MR, f)\n    !r\n\
+           \    x = call @fclose(f)\n    !x\n    !f\n    return 0\n");
+  let getline_cap_src = prelude ^ {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
+@extern fclose(stream: ptr) -> i32
+@extern fputs(&s: ptr, stream: ptr) -> i32
+@extern fgetc(stream: ptr) -> i32
+@extern fwrite(&buf: ptr, size: u64, n: u64, stream: ptr) -> u64
+@extern ferror(stream: ptr) -> i32
+@extern feof(stream: ptr) -> i32
+@extern ftell(stream: ptr) -> i64
+@extern rewind(stream: ptr) -> void
+@extern fileno(stream: ptr) -> i32
+@extern fdopen(fd: i32, &mode: ptr) -> ptr
+@extern freopen(path: ptr, &mode: ptr, stream: ptr) -> ptr
+@extern getline(lineptr: ptr, n: ptr, stream: ptr) -> i64
+@extern getdelim(lineptr: ptr, n: ptr, delim: i32, stream: ptr) -> i64
+@extern malloc(n: u64) -> ptr
+@extern free(p: ptr) -> void
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const P1 = utf8:"/tmp/ocaml_sci_r12_getline1.txt"
+@const P2 = utf8:"/tmp/ocaml_sci_r12_getline2.txt"
+@const MISS = utf8:"/tmp/ocaml_sci_r12_missing.txt"
+@const MWP = utf8:"w+"
+@const MRP = utf8:"r+"
+@const MR = utf8:"r"
+@const MQ = utf8:"q"
+@const MW = utf8:"w"
+@const DIG = utf8:"0123456789"
+@const SHORT = utf8:"hi\n"
+@const LONG = utf8:"|} ^ String.make 200 'a' ^ {|\nZ"
+@const SEG = utf8:"|} ^ String.make 150 'b' ^ {|;tail"
+@const F1 = utf8:"short n=%ld capok=%d s=[%s]\n"
+@const F2 = utf8:"long n=%ld capok=%d first=%d last=%d\n"
+@const F3 = utf8:"small n=%ld capok=%d first=%d last=%d\n"
+@const F4 = utf8:"eof n=%ld capsame=%d same=%d first=%d fe=%d\n"
+@const F5 = utf8:"empty n=%ld capok=%d nonnull=%d fe=%d\n"
+@const F6 = utf8:"delim n=%ld capok=%d first=%d last=%d\n"
+@main() -> i32:
+L_E:
+    slot = alloc 16
+    p8 = ptr_add slot, 8
+    store slot+0, 0 as i64
+    store slot+8, 0 as i64
+    f = call @fopen(&P1, &MWP)
+    w1 = call @fputs(&SHORT, f)
+    !w1
+    w2 = call @fputs(&LONG, f)
+    !w2
+    call @rewind(f)
+    n1 = call @getline(slot, p8, f)
+    line1 = load slot+0 as ptr
+    cap1 = load slot+8 as i64
+    need1 = add n1, 1
+    capok1 = sge cap1, need1
+    q1 = call @printf(&F1, n1, capok1, line1)
+    !q1
+    !n1
+    !cap1
+    !need1
+    !capok1
+    n2 = call @getline(slot, p8, f)
+    line2 = load slot+0 as ptr
+    cap2 = load slot+8 as i64
+    need2 = add n2, 1
+    capok2 = sge cap2, need2
+    lp2 = ptr_add line2, 0
+    first2 = load lp2+0 as i8
+    last2 = load lp2+199 as i8
+    q2 = call @printf(&F2, n2, capok2, first2, last2)
+    !q2
+    !n2
+    !cap2
+    !need2
+    !capok2
+    !first2
+    !last2
+    !lp2
+    !line1
+    n3 = call @getline(slot, p8, f)
+    line3 = load slot+0 as ptr
+    cap3 = load slot+8 as i64
+    !n3
+    n4 = call @getline(slot, p8, f)
+    line4 = load slot+0 as ptr
+    cap4 = load slot+8 as i64
+    same4 = eq line4, line3
+    capsame4 = eq cap4, cap3
+    lp4 = ptr_add line4, 0
+    first4 = load lp4+0 as i8
+    fe4 = call @feof(f)
+    q4 = call @printf(&F4, n4, capsame4, same4, first4, fe4)
+    !q4
+    !n4
+    !cap4
+    !cap3
+    !capsame4
+    !same4
+    !first4
+    !fe4
+    !lp4
+    !line4
+    !line2
+    call @free(line3)
+    !line3
+    x1 = call @fclose(f)
+    !x1
+    !f
+    f2 = call @fopen(&P1, &MWP)
+    w3 = call @fputs(&LONG, f2)
+    !w3
+    call @rewind(f2)
+    m = call @malloc(8)
+    store slot+0, m as i64
+    store slot+8, 8 as i64
+    !m
+    n5 = call @getline(slot, p8, f2)
+    line5 = load slot+0 as ptr
+    cap5 = load slot+8 as i64
+    need5 = add n5, 1
+    capok5 = sge cap5, need5
+    lp5 = ptr_add line5, 0
+    first5 = load lp5+0 as i8
+    last5 = load lp5+199 as i8
+    q5 = call @printf(&F3, n5, capok5, first5, last5)
+    !q5
+    !n5
+    !cap5
+    !need5
+    !capok5
+    !first5
+    !last5
+    !lp5
+    call @free(line5)
+    !line5
+    x2 = call @fclose(f2)
+    !x2
+    !f2
+    f3 = call @fopen(&P2, &MWP)
+    store slot+0, 0 as i64
+    store slot+8, 0 as i64
+    n6 = call @getline(slot, p8, f3)
+    line6 = load slot+0 as ptr
+    cap6 = load slot+8 as i64
+    capok6 = sge cap6, 1
+    nonnull6 = ne line6, 0
+    fe6 = call @feof(f3)
+    q6 = call @printf(&F5, n6, capok6, nonnull6, fe6)
+    !q6
+    !n6
+    !cap6
+    !capok6
+    !nonnull6
+    !fe6
+    call @free(line6)
+    !line6
+    x3 = call @fclose(f3)
+    !x3
+    !f3
+    f4 = call @fopen(&P1, &MWP)
+    w4 = call @fputs(&SEG, f4)
+    !w4
+    call @rewind(f4)
+    store slot+0, 0 as i64
+    store slot+8, 0 as i64
+    n7 = call @getdelim(slot, p8, 59, f4)
+    line7 = load slot+0 as ptr
+    cap7 = load slot+8 as i64
+    need7 = add n7, 1
+    capok7 = sge cap7, need7
+    lp7 = ptr_add line7, 0
+    first7 = load lp7+0 as i8
+    last7 = load lp7+150 as i8
+    q7 = call @printf(&F6, n7, capok7, first7, last7)
+    !q7
+    !n7
+    !cap7
+    !need7
+    !capok7
+    !first7
+    !last7
+    !lp7
+    call @free(line7)
+    !line7
+    x4 = call @fclose(f4)
+    !x4
+    !f4
+    !p8
+    !slot
+    return 0
+|} in
+  run_case "getline_cap" getline_cap_src 0
+    "short n=3 capok=1 s=[hi\n]\n\
+     long n=201 capok=1 first=97 last=97\n\
+     eof n=-1 capsame=1 same=1 first=90 fe=1\n\
+     small n=201 capok=1 first=97 last=97\n\
+     empty n=-1 capok=1 nonnull=1 fe=1\n\
+     delim n=151 capok=1 first=98 last=59\n";
+  expect_run "interp getline cap" getline_cap_src 0
+    "short n=3 capok=1 s=[hi\n]\n\
+     long n=201 capok=1 first=97 last=97\n\
+     eof n=-1 capsame=1 same=1 first=90 fe=1\n\
+     small n=201 capok=1 first=97 last=97\n\
+     empty n=-1 capok=1 nonnull=1 fe=1\n\
+     delim n=151 capok=1 first=98 last=59\n";
+  let (fdopen_asm_code, fdopen_asm) =
+    run_asm_loud "fdopen_exit99"
+      (prelude
+       ^ "@extern fdopen(fd: i32, &mode: ptr) -> ptr\n\
+          @const MR = utf8:\"r\"\n\
+          @main() -> i32:\nL_E:\n    g = call @fdopen(1, &MR)\n\
+          \    !g\n    return 0\n")
+  in
+  let (freopen_asm_code, freopen_asm) =
+    run_asm_loud "freopen_exit99"
+      (prelude
+       ^ "@extern freopen(path: ptr, &mode: ptr, stream: ptr) -> ptr\n\
+          @const MR = utf8:\"r\"\n\
+          @main() -> i32:\nL_E:\n    r = call @freopen(0, &MR, 0)\n\
+          \    !r\n    return 0\n")
+  in
+  let (getline_asm_code, getline_asm) =
+    run_asm_loud "getline_exit99"
+      (prelude
+       ^ "@extern getline(lineptr: ptr, n: ptr, stream: ptr) -> i64\n\
+          @main() -> i32:\nL_E:\n    slot = alloc 16\n\
+          \    n = call @getline(slot, slot, 0)\n\
+          \    !n\n    !slot\n    return 0\n")
+  in
+  report "asm fdopen exit99"
+    (fdopen_asm_code = 99 && asm_stub_contains fdopen_asm "fdopen")
+    (Printf.sprintf "code=%d" fdopen_asm_code);
+  report "asm freopen exit99"
+    (freopen_asm_code = 99 && asm_stub_contains freopen_asm "freopen")
+    (Printf.sprintf "code=%d" freopen_asm_code);
+  report "asm getline exit99"
+    (getline_asm_code = 99 && asm_stub_contains getline_asm "getline")
+    (Printf.sprintf "code=%d" getline_asm_code)
 
 
 let () =
