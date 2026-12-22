@@ -129274,6 +129274,117 @@ L_N:
      answers 2 while the worker still completes. *)
   (* residual17 step2: thread_local_slot cells are
      per-thread and current_id is a per-thread tid. *)
+  (* residual17 step3 (Q9): worker and main churn
+     alloc/store/load/release + modstate concurrently;
+     registry/modstate tables under the global lock,
+     memo/stage/frame per-thread. *)
+  run_case "pthread_alloc_pressure" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
+@extern sa_pthread_join(handle: i64, *out: ptr) -> i32
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_modstate_set_u64(key: u64, value: u64) -> i32
+@const W_VT = vtable { call = @worker }
+@churn(base: i64, key: u64) -> i64:
+L_E:
+    ok = 0
+    i = 0
+L_LOOP:
+    p = alloc 64
+    v = add base, i
+    store p+0, v as i64
+    store p+56, v as i64
+    a = load p+0 as i64
+    b = load p+56 as i64
+    e1 = eq a, v
+    e2 = eq b, v
+    e = add e1, e2
+    ok = add ok, e
+    !e
+    !e2
+    !e1
+    !b
+    !a
+    !v
+    !p
+    st = call @sa_modstate_set_u64(key, i)
+    !st
+    g = call @sa_modstate_get_u64(key)
+    ge = eq g, i
+    ok = add ok, ge
+    !ge
+    !g
+    i = add i, 1
+    done = eq i, 20000
+    br done -> L_OUT, L_LOOP
+L_OUT:
+    !done
+    !i
+    !base
+    !key
+    return ok
+@worker(slot: ptr) -> i64:
+L_E:
+    ok = call @churn(1000000, 777001)
+    store slot+0, ok as i64
+    !ok
+    !slot
+    return ok
+@ffi_wrapper main() -> i32:
+L_E:
+    slot = alloc 8
+    out = alloc 8
+    store slot+0, 0 as i64
+    vt = &W_VT
+    fncell = load vt+0 as ptr
+    raw = *fncell
+    safe = assume_safe raw
+    ph = call @pthread_spawn(*safe, *slot)
+    ok = call @churn(2000000, 777002)
+    st = call @sa_pthread_join(ph, *out)
+    w = load slot+0 as i64
+    total = add ok, w
+    good = eq total, 120000
+    stz = eq st, 0
+    both = add good, stz
+    done = eq both, 2
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    !both
+    !stz
+    !good
+    !total
+    !w
+    !st
+    !ok
+    !ph
+    !safe
+    !raw
+    !fncell
+    !vt
+    !out
+    !slot
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    !both
+    !stz
+    !good
+    !total
+    !w
+    !st
+    !ok
+    !ph
+    !safe
+    !raw
+    !fncell
+    !vt
+    !out
+    !slot
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   run_case "pthread_tls_slot" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
 @extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
 @extern sa_pthread_join(handle: i64, *out: ptr) -> i32

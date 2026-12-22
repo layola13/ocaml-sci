@@ -4403,11 +4403,45 @@ static uint64_t sa_reg_large_cap SA_UNUSED;
    sa_mem_free/sa_mem_realloc paths call sa_reg_remove
    before freeing so an alloc block freed through them
    cannot leave a stale memo (or stale table entries). */
+/* residual17 step3 (Q9): the memo is per-thread and
+   stamped with the registry generation; every registry
+   mutation bumps the generation, so a memo left by a
+   block another thread freed/re-registered can never
+   prove an access in-bounds.  The fast predicate stays
+   lock-free (one relaxed atomic load); slow paths take
+   sa_cx_glock.  Windows: plain statics (Q6 fork). */
+static uint64_t sa_reg_gen SA_UNUSED;
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
+    && !defined(_WIN32)
+static _Thread_local void *sa_reg_memo_base SA_UNUSED;
+static _Thread_local uint64_t sa_reg_memo_size SA_UNUSED;
+static _Thread_local uint64_t sa_reg_memo_gen SA_UNUSED;
+#elif defined(__GNUC__) && !defined(_WIN32)
+static __thread void *sa_reg_memo_base SA_UNUSED;
+static __thread uint64_t sa_reg_memo_size SA_UNUSED;
+static __thread uint64_t sa_reg_memo_gen SA_UNUSED;
+#else
 static void *sa_reg_memo_base SA_UNUSED;
 static uint64_t sa_reg_memo_size SA_UNUSED;
+static uint64_t sa_reg_memo_gen SA_UNUSED;
+#endif
+static SA_UNUSED SA_INLINE void sa_reg_gen_bump(void) {
+  __atomic_fetch_add(&sa_reg_gen, 1, __ATOMIC_RELAXED);
+}
+static SA_UNUSED SA_INLINE void sa_reg_memo_stamp(void) {
+  sa_reg_memo_gen =
+      __atomic_load_n(&sa_reg_gen, __ATOMIC_RELAXED);
+}
 /* whether the memo block is a byte @const (shadow-routed):
    the inline fast paths below must not bare-access it */
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
+    && !defined(_WIN32)
+static _Thread_local int sa_reg_memo_const SA_UNUSED;
+#elif defined(__GNUC__) && !defined(_WIN32)
+static __thread int sa_reg_memo_const SA_UNUSED;
+#else
 static int sa_reg_memo_const SA_UNUSED;
+#endif
 static SA_INLINE void sa_reg_memo_invalidate(void *p,
                                              uint64_t size) {
   uintptr_t a = (uintptr_t)p;
@@ -4452,6 +4486,9 @@ static SA_UNUSED SA_INLINE int sa_cx_inbound_fast(void *base,
   uintptr_t b = (uintptr_t)sa_reg_memo_base;
   uintptr_t d;
   if (!b || sa_reg_memo_const || off < 0 || need < 0) return 0;
+  if (sa_reg_memo_gen !=
+      __atomic_load_n(&sa_reg_gen, __ATOMIC_RELAXED))
+    return 0;
   d = a - b;
   return d <= sa_reg_memo_size &&
          (uint64_t)off + (uint64_t)need <= sa_reg_memo_size - d;
@@ -4471,9 +4508,10 @@ static SA_UNUSED int64_t sa_const_size(void *base) {
   }
   return -1;
 }
-static SA_UNUSED void sa_const_add(void *base, uint64_t size) {
+static SA_UNUSED void sa_const_add_impl(void *base, uint64_t size) {
   uint64_t j;
   if (!base) return;
+  sa_reg_gen_bump();
   if (!sa_const_cap || (sa_const_n + 1) * 2 > sa_const_cap) {
     uint64_t ncap = sa_const_cap ? sa_const_cap * 2 : 64;
     struct sa_const_ent *nt = (struct sa_const_ent *)
@@ -4498,6 +4536,12 @@ static SA_UNUSED void sa_const_add(void *base, uint64_t size) {
   sa_const_tab[j].base = base;
   sa_const_tab[j].size = size;
 }
+static SA_UNUSED void sa_const_add(void *base, uint64_t size) {
+  sa_cx_glock();
+  sa_const_add_impl(base, size);
+  sa_cx_gunlock();
+}
+
 /* Exact-base funnel predicate: the alternating in/out
    funnel shape thrashes the 1-entry memo (stage input sets
    it, out_copy output replaces it), so the stage/out
@@ -4511,10 +4555,14 @@ static SA_UNUSED void sa_const_add(void *base, uint64_t size) {
 static SA_UNUSED SA_INLINE int sa_cx_exact_inbound(void *p,
                                                    int64_t need) {
   int64_t exact;
+  int r;
   if (!p || need <= 0) return 0;
+  sa_cx_glock();
   exact = sa_reg_exact(p);
-  return exact >= need &&
-         !(sa_const_n && sa_const_size(p) >= 0);
+  r = exact >= need &&
+      !(sa_const_n && sa_const_size(p) >= 0);
+  sa_cx_gunlock();
+  return r;
 }
 /* Slack-store shadow overflow table: bytes at block offsets
    >= the registered size live in a side buffer keyed by block
@@ -4632,7 +4680,7 @@ static void *(*volatile sa_raw_memset)(void *, int, size_t)
   SA_UNUSED = memset;
 static void *(*volatile sa_raw_memmove)(void *, const void *, size_t)
   SA_UNUSED = memmove;
-static SA_UNUSED void sa_shadow_write(void *blk, uint64_t blk_size,
+static SA_UNUSED void sa_shadow_write_impl(void *blk, uint64_t blk_size,
                                       uint64_t at, const void *src,
                                       uint64_t n) {
   if (sa_const_size(blk) >= 0) {
@@ -4653,7 +4701,13 @@ static SA_UNUSED void sa_shadow_write(void *blk, uint64_t blk_size,
     sa_raw_memcpy(e->buf + at, src, (size_t)n);
   }
 }
-static SA_UNUSED void sa_shadow_read(void *blk, uint64_t blk_size,
+static SA_UNUSED void sa_shadow_write(void *blk, uint64_t blk_size, uint64_t at, const void *src, uint64_t n) {
+  sa_cx_glock();
+  sa_shadow_write_impl(blk, blk_size, at, src, n);
+  sa_cx_gunlock();
+}
+
+static SA_UNUSED void sa_shadow_read_impl(void *blk, uint64_t blk_size,
                                      uint64_t at, void *dst,
                                      uint64_t n) {
   memset(dst, 0, (size_t)n);
@@ -4686,7 +4740,13 @@ static SA_UNUSED void sa_shadow_read(void *blk, uint64_t blk_size,
     }
   }
 }
-static SA_UNUSED void sa_shadow_memset(void *blk,
+static SA_UNUSED void sa_shadow_read(void *blk, uint64_t blk_size, uint64_t at, void *dst, uint64_t n) {
+  sa_cx_glock();
+  sa_shadow_read_impl(blk, blk_size, at, dst, n);
+  sa_cx_gunlock();
+}
+
+static SA_UNUSED void sa_shadow_memset_impl(void *blk,
                                        uint64_t blk_size,
                                        uint64_t at, int byte,
                                        uint64_t n) {
@@ -4707,6 +4767,12 @@ static SA_UNUSED void sa_shadow_memset(void *blk,
     sa_raw_memset(e->buf + at, byte, (size_t)n);
   }
 }
+static SA_UNUSED void sa_shadow_memset(void *blk, uint64_t blk_size, uint64_t at, int byte, uint64_t n) {
+  sa_cx_glock();
+  sa_shadow_memset_impl(blk, blk_size, at, byte, n);
+  sa_cx_gunlock();
+}
+
 #define SA_REG_PAGE_SHIFT 12
 #define SA_REG_LARGE_MIN 65536ULL
 static SA_INLINE uint64_t sa_reg_page_hash(uint64_t page) {
@@ -4855,6 +4921,7 @@ static SA_UNUSED int64_t sa_reg_interior_ex(void *p, void **out_base,
         sa_reg_memo_base = b;
         sa_reg_memo_size = sa_reg_ptab[j].size;
         sa_reg_memo_const = sa_const_size(b) >= 0;
+        sa_reg_memo_stamp();
         *out_base = b;
         *out_size = sa_reg_ptab[j].size;
         return (int64_t)(sa_reg_ptab[j].size -
@@ -4876,6 +4943,7 @@ static SA_UNUSED int64_t sa_reg_interior_ex(void *p, void **out_base,
         sa_reg_memo_base = b;
         sa_reg_memo_size = sa_reg_large[lo - 1].size;
         sa_reg_memo_const = sa_const_size(b) >= 0;
+        sa_reg_memo_stamp();
         *out_base = b;
         *out_size = sa_reg_large[lo - 1].size;
         return (int64_t)(sa_reg_large[lo - 1].size -
@@ -4983,9 +5051,10 @@ static SA_UNUSED void sa_derived_check(void *p) {
     sa_panic(101);
   }
 }
-static SA_UNUSED void sa_reg_add(void *p, uint64_t size) {
+static SA_UNUSED void sa_reg_add_impl(void *p, uint64_t size) {
   int64_t old;
   if (!p) return;
+  sa_reg_gen_bump();
   old = sa_reg_exact(p);
   if (p == sa_reg_memo_base) sa_reg_memo_size = size;
   else {
@@ -5007,9 +5076,16 @@ static SA_UNUSED void sa_reg_add(void *p, uint64_t size) {
   sa_reg_tab[j].ptr = p;
   sa_reg_tab[j].size = size;
 }
-static SA_UNUSED void sa_reg_remove(void *p) {
+static SA_UNUSED void sa_reg_add(void *p, uint64_t size) {
+  sa_cx_glock();
+  sa_reg_add_impl(p, size);
+  sa_cx_gunlock();
+}
+
+static SA_UNUSED void sa_reg_remove_impl(void *p) {
   int64_t old;
   if (!p) return;
+  sa_reg_gen_bump();
   sa_shadow_drop(p);
   old = sa_reg_exact(p);
   if (p == sa_reg_memo_base) {
@@ -5030,6 +5106,12 @@ static SA_UNUSED void sa_reg_remove(void *p) {
     j = (j + 1) & (sa_reg_cap - 1);
   }
 }
+static SA_UNUSED void sa_reg_remove(void *p) {
+  sa_cx_glock();
+  sa_reg_remove_impl(p);
+  sa_cx_gunlock();
+}
+
 static SA_UNUSED int64_t sa_reg_lookup_raw(void *p, void **out_base,
                                           uint64_t *out_size) {
   int64_t exact;
@@ -5044,7 +5126,9 @@ static SA_UNUSED int64_t sa_reg_lookup_raw(void *p, void **out_base,
      identical base, so no exact base hides strictly inside
      the memo block.  The invalidation protocol in
      sa_reg_add/sa_reg_remove keeps the memo sound. */
-  if (b && a >= b) {
+  if (b && a >= b &&
+      sa_reg_memo_gen ==
+          __atomic_load_n(&sa_reg_gen, __ATOMIC_RELAXED)) {
     uintptr_t d = a - b;
     if (d < sa_reg_memo_size || d == 0) {
       *out_base = sa_reg_memo_base;
@@ -5058,28 +5142,39 @@ static SA_UNUSED int64_t sa_reg_lookup_raw(void *p, void **out_base,
     sa_reg_memo_base = p;
     sa_reg_memo_size = (uint64_t)exact;
     sa_reg_memo_const = sa_const_size(p) >= 0;
+    sa_reg_memo_stamp();
     *out_base = p;
     *out_size = (uint64_t)exact;
     return exact;
   }
-  if (b && a > b && a - b == sa_reg_memo_size) {
+  if (b && a > b && a - b == sa_reg_memo_size &&
+      sa_reg_memo_gen ==
+          __atomic_load_n(&sa_reg_gen, __ATOMIC_RELAXED)) {
     *out_base = sa_reg_memo_base;
     *out_size = sa_reg_memo_size;
     return 0;
   }
   return sa_reg_interior_ex(p, out_base, out_size);
 }
-static SA_UNUSED int64_t sa_reg_lookup_ex(void *p, void **out_base,
+static SA_UNUSED int64_t sa_reg_lookup_ex_impl(void *p, void **out_base,
                                           uint64_t *out_size) {
   int64_t r = sa_reg_lookup_raw(p, out_base, out_size);
   if (r < 0 && p) sa_derived_check(p);
   return r;
 }
+static SA_UNUSED int64_t sa_reg_lookup_ex(void *p, void **out_base, uint64_t *out_size) {
+  int64_t r;
+  sa_cx_glock();
+  r = sa_reg_lookup_ex_impl(p, out_base, out_size);
+  sa_cx_gunlock();
+  return r;
+}
+
 /* Pointer arithmetic formation: resolve the base without
    trapping (a past-tail base may legitimately round-trip
    back inside its block), record only out-of-range results.
    Unknown/host bases stay bare. */
-static SA_UNUSED SA_INLINE void *sa_derived_ptr(void *base,
+static SA_UNUSED SA_INLINE void *sa_derived_ptr_impl(void *base,
                                                 int64_t off) {
   void *blk = 0;
   uint64_t blk_size = 0;
@@ -5100,11 +5195,27 @@ static SA_UNUSED SA_INLINE void *sa_derived_ptr(void *base,
   sa_derived_insert(res, blk, blk_size);
   return res;
 }
-static SA_UNUSED int64_t sa_reg_lookup(void *p) {
+static SA_UNUSED void * sa_derived_ptr(void *base, int64_t off) {
+  void * r;
+  sa_cx_glock();
+  r = sa_derived_ptr_impl(base, off);
+  sa_cx_gunlock();
+  return r;
+}
+
+static SA_UNUSED int64_t sa_reg_lookup_impl(void *p) {
   void *blk;
   uint64_t blk_size;
   return sa_reg_lookup_ex(p, &blk, &blk_size);
 }
+static SA_UNUSED int64_t sa_reg_lookup(void *p) {
+  int64_t r;
+  sa_cx_glock();
+  r = sa_reg_lookup_impl(p);
+  sa_cx_gunlock();
+  return r;
+}
+
 /* Alloc/free inline fast path (perf baseline suggestion 3:
    allocfree 128 ns/iter gcc, registry helper call chain the
    dominant cost after calloc/free themselves; the exact
@@ -5125,8 +5236,9 @@ static SA_UNUSED int64_t sa_reg_lookup(void *p) {
    the release/free accounting surface counts live calloc
    blocks via --wrap, and registry tables deliberately use
    malloc so they never enter that count. */
-static SA_UNUSED SA_INLINE void *sa_reg_alloc(uint64_t size) {
+static SA_UNUSED SA_INLINE void *sa_reg_alloc_impl(uint64_t size) {
   void *p;
+  sa_reg_gen_bump();
   if (size <= 4096) {
     p = calloc(1, (size_t)(size ? size : 1));
     if (p && sa_reg_cap && (sa_reg_n + 1) * 2 <= sa_reg_cap &&
@@ -5168,6 +5280,7 @@ static SA_UNUSED SA_INLINE void *sa_reg_alloc(uint64_t size) {
         sa_reg_memo_base = p;
         sa_reg_memo_size = size;
         sa_reg_memo_const = 0;
+        sa_reg_memo_stamp();
         return p;
       }
     }
@@ -5180,10 +5293,20 @@ static SA_UNUSED SA_INLINE void *sa_reg_alloc(uint64_t size) {
     sa_reg_memo_base = p;
     sa_reg_memo_size = size;
     sa_reg_memo_const = 0;
+    sa_reg_memo_stamp();
   }
   return p;
 }
-static SA_UNUSED SA_INLINE void sa_reg_free(void *p) {
+static SA_UNUSED void * sa_reg_alloc(uint64_t size) {
+  void * r;
+  sa_cx_glock();
+  r = sa_reg_alloc_impl(size);
+  sa_cx_gunlock();
+  return r;
+}
+
+static SA_UNUSED SA_INLINE void sa_reg_free_impl(void *p) {
+  sa_reg_gen_bump();
   if (p && sa_reg_cap && sa_reg_pcap) {
     uint64_t j = sa_reg_hash(p) & (sa_reg_cap - 1);
     while (sa_reg_tab[j].ptr && sa_reg_tab[j].ptr != p)
@@ -5234,6 +5357,12 @@ static SA_UNUSED SA_INLINE void sa_reg_free(void *p) {
   sa_reg_remove(p);
   free(p);
 }
+static SA_UNUSED void sa_reg_free(void *p) {
+  sa_cx_glock();
+  sa_reg_free_impl(p);
+  sa_cx_gunlock();
+}
+
 |};
   if need_frame then emit {|/* stack_alloc registration: alloca blocks register on the
    frame stack; every return path pops to the frame mark and
@@ -5242,9 +5371,22 @@ static SA_UNUSED SA_INLINE void sa_reg_free(void *p) {
    memset and the size guard in sa_reg_stack_check mirror
    both.  Escaped stack pointers unregister at return and
    fall back bare afterwards (dangling alloca, as before). */
+/* residual17: frame stack is per-thread (stack_alloc in a
+   worker must not pop the main thread's frames). */
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
+    && !defined(_WIN32)
+static _Thread_local void **sa_reg_frame_tab SA_UNUSED;
+static _Thread_local uint64_t sa_reg_frame_n SA_UNUSED;
+static _Thread_local uint64_t sa_reg_frame_cap SA_UNUSED;
+#elif defined(__GNUC__) && !defined(_WIN32)
+static __thread void **sa_reg_frame_tab SA_UNUSED;
+static __thread uint64_t sa_reg_frame_n SA_UNUSED;
+static __thread uint64_t sa_reg_frame_cap SA_UNUSED;
+#else
 static void **sa_reg_frame_tab SA_UNUSED;
 static uint64_t sa_reg_frame_n SA_UNUSED;
 static uint64_t sa_reg_frame_cap SA_UNUSED;
+#endif
 static SA_UNUSED uint64_t sa_reg_frame_mark(void) {
   return sa_reg_frame_n;
 }
@@ -5264,6 +5406,7 @@ static SA_UNUSED void *sa_reg_stack(void *p, uint64_t size) {
   sa_reg_memo_base = p;
   sa_reg_memo_size = size;
   sa_reg_memo_const = 0;
+  sa_reg_memo_stamp();
   if (sa_reg_frame_n == sa_reg_frame_cap) {
     uint64_t ncap = sa_reg_frame_cap ? sa_reg_frame_cap * 2 : 64;
     void **nt = (void **)malloc((size_t)ncap * sizeof(void *));
@@ -5278,10 +5421,24 @@ static SA_UNUSED void *sa_reg_stack(void *p, uint64_t size) {
   return p;
 }
 |};
-  if need_stage then emit {|static char *sa_stage_buf[4] SA_UNUSED;
+  if need_stage then emit {|/* residual17: staging ring is
+   per-thread; a staged pointer is only held within one
+   funnel call on one thread. */
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
+    && !defined(_WIN32)
+static _Thread_local char *sa_stage_buf[4] SA_UNUSED;
+static _Thread_local uint64_t sa_stage_cap[4] SA_UNUSED;
+static _Thread_local unsigned sa_stage_next SA_UNUSED;
+#elif defined(__GNUC__) && !defined(_WIN32)
+static __thread char *sa_stage_buf[4] SA_UNUSED;
+static __thread uint64_t sa_stage_cap[4] SA_UNUSED;
+static __thread unsigned sa_stage_next SA_UNUSED;
+#else
+static char *sa_stage_buf[4] SA_UNUSED;
 static uint64_t sa_stage_cap[4] SA_UNUSED;
 static unsigned sa_stage_next SA_UNUSED;
-static SA_UNUSED void *sa_cx_stage_slow(const void *p, int64_t len) {
+#endif
+static SA_UNUSED void *sa_cx_stage_slow_impl(const void *p, int64_t len) {
   void *blk;
   uint64_t blk_size;
   if (!p || len <= 0) return (void *)p;
@@ -5312,6 +5469,14 @@ static SA_UNUSED void *sa_cx_stage_slow(const void *p, int64_t len) {
                  (uint64_t)(len - avail));
   return sa_stage_buf[slot];
 }
+static SA_UNUSED void * sa_cx_stage_slow(const void *p, int64_t len) {
+  void * r;
+  sa_cx_glock();
+  r = sa_cx_stage_slow_impl(p, len);
+  sa_cx_gunlock();
+  return r;
+}
+
 /* Staging fast path (perf baseline suggestion 4 split:
    stage+out_copy tax ~30 of 60 ns/iter gcc on a cheap
    esc_html funnel, ~35 of 948 on sha256): an in-bounds
@@ -5396,7 +5561,7 @@ static SA_UNUSED void *sa_cx_alias_snapshot(const void *src,
    NULL is a no-op here (arms keep their own NULL codes).
    Recv/read cap destinations keep the muse-ruled
    sentinel-on-cap (datagram retained), not converted. */
-static SA_UNUSED void sa_cx_out_copy_slow(void *out, const void *src,
+static SA_UNUSED void sa_cx_out_copy_slow_impl(void *out, const void *src,
                                      int64_t n) {
   void *blk;
   uint64_t blk_size;
@@ -5422,6 +5587,12 @@ static SA_UNUSED void sa_cx_out_copy_slow(void *out, const void *src,
                   src, (uint64_t)n);
   free(snap);
 }
+static SA_UNUSED void sa_cx_out_copy_slow(void *out, const void *src, int64_t n) {
+  sa_cx_glock();
+  sa_cx_out_copy_slow_impl(out, src, n);
+  sa_cx_gunlock();
+}
+
 /* Funnel-out fast path: an in-bounds non-const destination
    with a non-overlapping source is a bare memmove, exactly
    what the slow path's shadow_write reduces to there; the
@@ -5439,7 +5610,7 @@ static SA_UNUSED SA_INLINE void sa_cx_out_copy(void *out,
   }
   sa_cx_out_copy_slow(out, src, n);
 }
-static SA_UNUSED void sa_cx_out_zero_slow(void *out, int64_t n) {
+static SA_UNUSED void sa_cx_out_zero_slow_impl(void *out, int64_t n) {
   void *blk;
   uint64_t blk_size;
   int64_t avail;
@@ -5452,6 +5623,12 @@ static SA_UNUSED void sa_cx_out_zero_slow(void *out, int64_t n) {
   sa_shadow_memset(blk, blk_size, blk_size - (uint64_t)avail,
                    0, (uint64_t)n);
 }
+static SA_UNUSED void sa_cx_out_zero_slow(void *out, int64_t n) {
+  sa_cx_glock();
+  sa_cx_out_zero_slow_impl(out, n);
+  sa_cx_gunlock();
+}
+
 static SA_UNUSED SA_INLINE void sa_cx_out_zero(void *out,
                                                int64_t n) {
   if (!out || n <= 0) return;
@@ -5469,7 +5646,7 @@ static SA_UNUSED SA_INLINE void sa_cx_out_zero(void *out,
    out itself otherwise).  End syncs the in-bounds prefix
    back.  Arms must end on every path after begin, error
    paths included, to preserve partial-write visibility. */
-static SA_UNUSED void *sa_cx_out_begin_slow(void *out, int64_t need) {
+static SA_UNUSED void *sa_cx_out_begin_slow_impl(void *out, int64_t need) {
   void *blk;
   uint64_t blk_size, at;
   int64_t avail;
@@ -5489,6 +5666,14 @@ static SA_UNUSED void *sa_cx_out_begin_slow(void *out, int64_t need) {
     sa_raw_memcpy(e->buf + at, out, (size_t)avail);
   return e->buf + at;
 }
+static SA_UNUSED void * sa_cx_out_begin_slow(void *out, int64_t need) {
+  void * r;
+  sa_cx_glock();
+  r = sa_cx_out_begin_slow_impl(out, need);
+  sa_cx_gunlock();
+  return r;
+}
+
 static SA_UNUSED SA_INLINE void *sa_cx_out_begin(void *out,
                                                  int64_t need) {
   if (!out || need <= 0) return out;
@@ -5497,7 +5682,7 @@ static SA_UNUSED SA_INLINE void *sa_cx_out_begin(void *out,
     return out;
   return sa_cx_out_begin_slow(out, need);
 }
-static SA_UNUSED void sa_cx_out_end_slow(void *out, int64_t need,
+static SA_UNUSED void sa_cx_out_end_slow_impl(void *out, int64_t need,
                                     void *w) {
   void *blk;
   uint64_t blk_size, k;
@@ -5512,6 +5697,12 @@ static SA_UNUSED void sa_cx_out_end_slow(void *out, int64_t need,
                                        : (uint64_t)need;
   if (k) sa_raw_memcpy(out, w, (size_t)k);
 }
+static SA_UNUSED void sa_cx_out_end_slow(void *out, int64_t need, void *w) {
+  sa_cx_glock();
+  sa_cx_out_end_slow_impl(out, need, w);
+  sa_cx_gunlock();
+}
+
 static SA_UNUSED SA_INLINE void sa_cx_out_end(void *out,
                                               int64_t need,
                                               void *w) {
@@ -5550,7 +5741,7 @@ static SA_UNUSED SA_INLINE void sa_cx_slotptr(void *p, void *v) {
    straddling/overshoot atomic load reads through the shadow
    table non-atomically (a racing slack store is not
    hardware-atomic, registered). */
-static SA_UNUSED uint64_t sa_cx_load_bits(void *base, int64_t off,
+static SA_UNUSED uint64_t sa_cx_load_bits_impl(void *base, int64_t off,
                                           int width) {
   uint64_t v = 0;
   int64_t avail;
@@ -5572,7 +5763,15 @@ static SA_UNUSED uint64_t sa_cx_load_bits(void *base, int64_t off,
                  &v, (uint64_t)width);
   return v;
 }
-static SA_UNUSED uint64_t sa_cx_atomic_load_bits(void *base,
+static SA_UNUSED uint64_t sa_cx_load_bits(void *base, int64_t off, int width) {
+  uint64_t r;
+  sa_cx_glock();
+  r = sa_cx_load_bits_impl(base, off, width);
+  sa_cx_gunlock();
+  return r;
+}
+
+static SA_UNUSED uint64_t sa_cx_atomic_load_bits_impl(void *base,
                                                  int64_t off,
                                                  int width, int ord) {
   int64_t avail;
@@ -5600,6 +5799,14 @@ static SA_UNUSED uint64_t sa_cx_atomic_load_bits(void *base,
     return __atomic_load_n((uint64_t *)((char *)base + off), ord);
   }
 }
+static SA_UNUSED uint64_t sa_cx_atomic_load_bits(void *base, int64_t off, int width, int ord) {
+  uint64_t r;
+  sa_cx_glock();
+  r = sa_cx_atomic_load_bits_impl(base, off, width, ord);
+  sa_cx_gunlock();
+  return r;
+}
+
 /* Slack-store shadow writes (muse ruled do, closing the
    cut 4b panic-101 divergence): instruction-level stores
    past a registered block land in the shadow overflow table
@@ -5629,7 +5836,7 @@ static SA_UNUSED int sa_cx_resolve(void *base, int64_t off,
   *at = (*blk_size - (uint64_t)avail) + (uint64_t)off;
   return 1;
 }
-static SA_UNUSED void sa_cx_store_bits(void *base, int64_t off,
+static SA_UNUSED void sa_cx_store_bits_impl(void *base, int64_t off,
                                        int width, uint64_t v) {
   void *blk;
   uint64_t blk_size, at;
@@ -5639,7 +5846,13 @@ static SA_UNUSED void sa_cx_store_bits(void *base, int64_t off,
   }
   sa_shadow_write(blk, blk_size, at, &v, (uint64_t)width);
 }
-static SA_UNUSED void sa_cx_atomic_store_bits(void *base,
+static SA_UNUSED void sa_cx_store_bits(void *base, int64_t off, int width, uint64_t v) {
+  sa_cx_glock();
+  sa_cx_store_bits_impl(base, off, width, v);
+  sa_cx_gunlock();
+}
+
+static SA_UNUSED void sa_cx_atomic_store_bits_impl(void *base,
                                               int64_t off,
                                               int width, int ord,
                                               uint64_t v) {
@@ -5669,6 +5882,12 @@ static SA_UNUSED void sa_cx_atomic_store_bits(void *base,
     break;
   }
 }
+static SA_UNUSED void sa_cx_atomic_store_bits(void *base, int64_t off, int width, int ord, uint64_t v) {
+  sa_cx_glock();
+  sa_cx_atomic_store_bits_impl(base, off, width, ord, v);
+  sa_cx_gunlock();
+}
+
 /* Slack rmw/cmpxchg: return 1 when the access straddles or
    sits in the slack (handled through the shadow), 0 when
    unknown or fully in-bounds (caller emits the bare atomic
@@ -5678,7 +5897,7 @@ static SA_UNUSED void sa_cx_atomic_store_bits(void *base,
    (sign for signed ty, zero otherwise); min/max compare the
    extended old against the full 64-bit operand and store
    the winner truncated, mirroring the interpreter. */
-static SA_UNUSED int sa_cx_rmw_slack(void *base, int64_t off,
+static SA_UNUSED int sa_cx_rmw_slack_impl(void *base, int64_t off,
                                      int width, int is_signed,
                                      int op, uint64_t operand,
                                      uint64_t *old_out) {
@@ -5709,7 +5928,15 @@ static SA_UNUSED int sa_cx_rmw_slack(void *base, int64_t off,
   *old_out = ext;
   return 1;
 }
-static SA_UNUSED int sa_cx_cmpxchg_slack(void *base, int64_t off,
+static SA_UNUSED int sa_cx_rmw_slack(void *base, int64_t off, int width, int is_signed, int op, uint64_t operand, uint64_t *old_out) {
+  int r;
+  sa_cx_glock();
+  r = sa_cx_rmw_slack_impl(base, off, width, is_signed, op, operand, old_out);
+  sa_cx_gunlock();
+  return r;
+}
+
+static SA_UNUSED int sa_cx_cmpxchg_slack_impl(void *base, int64_t off,
                                          int width, int is_signed,
                                          uint64_t expected,
                                          uint64_t new_value,
@@ -5734,7 +5961,15 @@ static SA_UNUSED int sa_cx_cmpxchg_slack(void *base, int64_t off,
   }
   return 1;
 }
-static SA_UNUSED void sa_cx_memcpy_dst(void *dst, const void *src,
+static SA_UNUSED int sa_cx_cmpxchg_slack(void *base, int64_t off, int width, int is_signed, uint64_t expected, uint64_t new_value, uint64_t *old_out, int *ok_out) {
+  int r;
+  sa_cx_glock();
+  r = sa_cx_cmpxchg_slack_impl(base, off, width, is_signed, expected, new_value, old_out, ok_out);
+  sa_cx_gunlock();
+  return r;
+}
+
+static SA_UNUSED void sa_cx_memcpy_dst_impl(void *dst, const void *src,
                                        int64_t n) {
   void *blk;
   uint64_t blk_size, at;
@@ -5762,7 +5997,13 @@ static SA_UNUSED void sa_cx_memcpy_dst(void *dst, const void *src,
   }
   sa_shadow_write(blk, blk_size, at, src, (uint64_t)n);
 }
-static SA_UNUSED void sa_cx_memset_dst(void *dst, int byte,
+static SA_UNUSED void sa_cx_memcpy_dst(void *dst, const void *src, int64_t n) {
+  sa_cx_glock();
+  sa_cx_memcpy_dst_impl(dst, src, n);
+  sa_cx_gunlock();
+}
+
+static SA_UNUSED void sa_cx_memset_dst_impl(void *dst, int byte,
                                        int64_t n) {
   void *blk;
   uint64_t blk_size, at;
@@ -5773,6 +6014,12 @@ static SA_UNUSED void sa_cx_memset_dst(void *dst, int byte,
   }
   sa_shadow_memset(blk, blk_size, at, byte, (uint64_t)n);
 }
+static SA_UNUSED void sa_cx_memset_dst(void *dst, int byte, int64_t n) {
+  sa_cx_glock();
+  sa_cx_memset_dst_impl(dst, byte, n);
+  sa_cx_gunlock();
+}
+
 |};
   if need_fast then emit {|/* Inline mem fast path (perf baseline 2026-12-18: per-word
    load/store paid a registry hash probe plus shadow
@@ -6009,7 +6256,7 @@ static SA_INLINE void sa_cx_atomic_store_fast(void *base,
       {|static char **sa_fmt_bufs SA_UNUSED;
 static uint64_t *sa_fmt_lens SA_UNUSED;
 static uint64_t sa_fmt_n SA_UNUSED;
-static SA_UNUSED uint64_t sa_fmt_new(const char *data, uint64_t len) {
+static SA_UNUSED uint64_t sa_fmt_new_impl(const char *data, uint64_t len) {
   if ((int64_t)len > SA_CX_DATA_MAX) sa_panic(101);
   data = (const char *)sa_cx_stage(data, (int64_t)len);
   sa_fmt_bufs = realloc(sa_fmt_bufs, (sa_fmt_n + 1) * sizeof(char *));
@@ -6020,21 +6267,61 @@ static SA_UNUSED uint64_t sa_fmt_new(const char *data, uint64_t len) {
   sa_fmt_lens[sa_fmt_n] = len;
   return ++sa_fmt_n;
 }
-static SA_UNUSED int sa_fmt_valid(uint64_t h) {
+static SA_UNUSED uint64_t sa_fmt_new(const char *data, uint64_t len) {
+  uint64_t r;
+  sa_cx_glock();
+  r = sa_fmt_new_impl(data, len);
+  sa_cx_gunlock();
+  return r;
+}
+
+static SA_UNUSED int sa_fmt_valid_impl(uint64_t h) {
   return h >= 1 && h <= sa_fmt_n && sa_fmt_bufs[h - 1] != 0;
 }
-static SA_UNUSED void *sa_fmt_data(uint64_t h) {
+static SA_UNUSED int sa_fmt_valid(uint64_t h) {
+  int r;
+  sa_cx_glock();
+  r = sa_fmt_valid_impl(h);
+  sa_cx_gunlock();
+  return r;
+}
+
+static SA_UNUSED void *sa_fmt_data_impl(uint64_t h) {
   if (!sa_fmt_valid(h)) return (void *)0;
   sa_reg_add(sa_fmt_bufs[h - 1], sa_fmt_lens[h - 1]);
   return (void *)sa_fmt_bufs[h - 1];
 }
-static SA_UNUSED uint64_t sa_fmt_len(uint64_t h) {
+static SA_UNUSED void * sa_fmt_data(uint64_t h) {
+  void * r;
+  sa_cx_glock();
+  r = sa_fmt_data_impl(h);
+  sa_cx_gunlock();
+  return r;
+}
+
+static SA_UNUSED uint64_t sa_fmt_len_impl(uint64_t h) {
   return sa_fmt_valid(h) ? sa_fmt_lens[h - 1] : 0;
 }
-static SA_UNUSED int32_t sa_fmt_free(uint64_t h) {
+static SA_UNUSED uint64_t sa_fmt_len(uint64_t h) {
+  uint64_t r;
+  sa_cx_glock();
+  r = sa_fmt_len_impl(h);
+  sa_cx_gunlock();
+  return r;
+}
+
+static SA_UNUSED int32_t sa_fmt_free_impl(uint64_t h) {
   if (sa_fmt_valid(h)) { sa_reg_remove(sa_fmt_bufs[h - 1]); free(sa_fmt_bufs[h - 1]); sa_fmt_bufs[h - 1] = 0; sa_fmt_lens[h - 1] = 0; }
   return 0;
 }
+static SA_UNUSED int32_t sa_fmt_free(uint64_t h) {
+  int32_t r;
+  sa_cx_glock();
+  r = sa_fmt_free_impl(h);
+  sa_cx_gunlock();
+  return r;
+}
+
 static SA_UNUSED int32_t sa_fmt_into(const char *data, uint64_t len, void *out, int64_t cap, void *out_len) {
   if (out_len) sa_cx_slot64(out_len, len);
   uint64_t n = cap <= 0 ? 0 : ((uint64_t)cap < len ? (uint64_t)cap : len);
@@ -6118,12 +6405,20 @@ static SA_UNUSED int sa_fmt_shortest(char *buf, size_t cap, double v) {
 static uint64_t *sa_mod_keys SA_UNUSED;
 static uint64_t *sa_mod_vals SA_UNUSED;
 static uint64_t sa_mod_n SA_UNUSED;
-static SA_UNUSED uint64_t sa_cx_modstate_get(uint64_t key) {
+static SA_UNUSED uint64_t sa_cx_modstate_get_impl(uint64_t key) {
   for (uint64_t i = 0; i < sa_mod_n; i++)
     if (sa_mod_keys[i] == key) return sa_mod_vals[i];
   return 0;
 }
-static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
+static SA_UNUSED uint64_t sa_cx_modstate_get(uint64_t key) {
+  uint64_t r;
+  sa_cx_glock();
+  r = sa_cx_modstate_get_impl(key);
+  sa_cx_gunlock();
+  return r;
+}
+
+static SA_UNUSED int32_t sa_cx_modstate_set_impl(uint64_t key, uint64_t val) {
   for (uint64_t i = 0; i < sa_mod_n; i++)
     if (sa_mod_keys[i] == key) { sa_mod_vals[i] = val; return 0; }
   sa_mod_keys = realloc(sa_mod_keys, (sa_mod_n + 1) * sizeof(uint64_t));
@@ -6132,7 +6427,15 @@ static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
   sa_mod_vals[sa_mod_n] = val;
   sa_mod_n++;
   return 0;
-}|}
+}
+static SA_UNUSED int32_t sa_cx_modstate_set(uint64_t key, uint64_t val) {
+  int32_t r;
+  sa_cx_glock();
+  r = sa_cx_modstate_set_impl(key, val);
+  sa_cx_gunlock();
+  return r;
+}
+|}
   end;
   let thr_present =
     List.exists
@@ -28832,12 +29135,20 @@ static SA_UNUSED int sa_cx_mem_is_dead(void *ptr) {
   }
   return 0;
 }
-static SA_UNUSED void *sa_cx_mem_block(uint64_t len) {
+static SA_UNUSED void *sa_cx_mem_block_impl(uint64_t len) {
   void *ptr = calloc(1, len ? (size_t)len : 1);
   if (ptr) sa_cx_mem_track(ptr, len);
   return ptr;
 }
-static SA_UNUSED void sa_cx_mem_release(void *ptr) {
+static SA_UNUSED void * sa_cx_mem_block(uint64_t len) {
+  void * r;
+  sa_cx_glock();
+  r = sa_cx_mem_block_impl(len);
+  sa_cx_gunlock();
+  return r;
+}
+
+static SA_UNUSED void sa_cx_mem_release_impl(void *ptr) {
   sa_cx_mem_ent *e;
   if (!ptr) return;
   e = sa_cx_mem_find(ptr);
@@ -28852,7 +29163,13 @@ static SA_UNUSED void sa_cx_mem_release(void *ptr) {
   sa_reg_remove(ptr);
   free(ptr);
 }
-static SA_UNUSED void *sa_cx_mem_realloc(void *ptr, int64_t size) {
+static SA_UNUSED void sa_cx_mem_release(void *ptr) {
+  sa_cx_glock();
+  sa_cx_mem_release_impl(ptr);
+  sa_cx_gunlock();
+}
+
+static SA_UNUSED void *sa_cx_mem_realloc_impl(void *ptr, int64_t size) {
   int64_t n = sa_cx_mem_i63(size);
   uint64_t nsize;
   sa_cx_mem_ent *e;
@@ -28885,7 +29202,15 @@ static SA_UNUSED void *sa_cx_mem_realloc(void *ptr, int64_t size) {
   if (np) sa_cx_mem_track(np, nsize);
   return np;
 }
-static SA_UNUSED void sa_cx_mem_copy(void *dst, void *src,
+static SA_UNUSED void * sa_cx_mem_realloc(void *ptr, int64_t size) {
+  void * r;
+  sa_cx_glock();
+  r = sa_cx_mem_realloc_impl(ptr, size);
+  sa_cx_gunlock();
+  return r;
+}
+
+static SA_UNUSED void sa_cx_mem_copy_impl(void *dst, void *src,
                                      int64_t count) {
   int64_t n = sa_cx_mem_i63(count);
   if (n <= 0 || !dst || !src) return;
@@ -28895,13 +29220,19 @@ static SA_UNUSED void sa_cx_mem_copy(void *dst, void *src,
   if (n > SA_CX_DATA_MAX) sa_panic(101);
   sa_cx_memcpy_dst(dst, sa_cx_stage(src, n), n);
 }
+static SA_UNUSED void sa_cx_mem_copy(void *dst, void *src, int64_t n) {
+  sa_cx_glock();
+  sa_cx_mem_copy_impl(dst, src, n);
+  sa_cx_gunlock();
+}
+
 static SA_UNUSED int sa_cx_libc_is_stack(void *base) {
   uint64_t i;
   for (i = 0; i < sa_reg_frame_n; i++)
     if (sa_reg_frame_tab[i] == base) return 1;
   return 0;
 }
-static SA_UNUSED void *sa_cx_libc_malloc(uint64_t size) {
+static SA_UNUSED void *sa_cx_libc_malloc_impl(uint64_t size) {
   int64_t n = sa_cx_mem_i63((int64_t)size);
   void *ptr;
   if (n < 0) {
@@ -28912,7 +29243,15 @@ static SA_UNUSED void *sa_cx_libc_malloc(uint64_t size) {
   if (ptr) sa_reg_add(ptr, (uint64_t)n);
   return ptr;
 }
-static SA_UNUSED int sa_cx_libc_free(void *ptr) {
+static SA_UNUSED void * sa_cx_libc_malloc(uint64_t size) {
+  void * r;
+  sa_cx_glock();
+  r = sa_cx_libc_malloc_impl(size);
+  sa_cx_gunlock();
+  return r;
+}
+
+static SA_UNUSED int sa_cx_libc_free_impl(void *ptr) {
   void *blk;
   uint64_t blk_size;
   sa_cx_mem_ent *e;
@@ -28939,7 +29278,15 @@ static SA_UNUSED int sa_cx_libc_free(void *ptr) {
   sa_cx_mem_release(ptr);
   return 0;
 }
-static SA_UNUSED void *sa_cx_libc_realloc(void *ptr,
+static SA_UNUSED int sa_cx_libc_free(void *ptr) {
+  int r;
+  sa_cx_glock();
+  r = sa_cx_libc_free_impl(ptr);
+  sa_cx_gunlock();
+  return r;
+}
+
+static SA_UNUSED void *sa_cx_libc_realloc_impl(void *ptr,
                                           uint64_t size) {
   int64_t n = sa_cx_mem_i63((int64_t)size);
   uint64_t nsize, blk_size = 0;
@@ -29014,6 +29361,14 @@ static SA_UNUSED void *sa_cx_libc_realloc(void *ptr,
   }
   return np;
 }
+static SA_UNUSED void * sa_cx_libc_realloc(void *ptr, uint64_t size) {
+  void * r;
+  sa_cx_glock();
+  r = sa_cx_libc_realloc_impl(ptr, size);
+  sa_cx_gunlock();
+  return r;
+}
+
 |};
   if (fs_present || proc_present || net_present
       || http_server_present || http_client_present
@@ -45713,6 +46068,28 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       "sa_reg_interval_add"; "sa_reg_interval_remove";
       "sa_reg_memo_base"; "sa_reg_memo_size";
       "sa_reg_memo_invalidate"; "sa_reg_lookup_raw";
+      "sa_cx_glock"; "sa_cx_gunlock"; "sa_cx_glock_w";
+      "sa_cx_glock_depth"; "sa_reg_gen"; "sa_reg_memo_gen";
+      "sa_reg_gen_bump"; "sa_reg_memo_stamp";
+      "sa_const_add_impl"; "sa_shadow_write_impl";
+      "sa_shadow_read_impl"; "sa_shadow_memset_impl";
+      "sa_reg_add_impl"; "sa_reg_remove_impl";
+      "sa_reg_lookup_ex_impl"; "sa_derived_ptr_impl";
+      "sa_reg_lookup_impl"; "sa_reg_alloc_impl";
+      "sa_reg_free_impl"; "sa_cx_stage_slow_impl";
+      "sa_cx_out_copy_slow_impl"; "sa_cx_out_zero_slow_impl";
+      "sa_cx_out_begin_slow_impl"; "sa_cx_out_end_slow_impl";
+      "sa_cx_load_bits_impl"; "sa_cx_atomic_load_bits_impl";
+      "sa_cx_store_bits_impl"; "sa_cx_atomic_store_bits_impl";
+      "sa_cx_rmw_slack_impl"; "sa_cx_cmpxchg_slack_impl";
+      "sa_cx_memcpy_dst_impl"; "sa_cx_memset_dst_impl";
+      "sa_fmt_new_impl"; "sa_fmt_valid_impl";
+      "sa_fmt_data_impl"; "sa_fmt_len_impl";
+      "sa_fmt_free_impl"; "sa_cx_modstate_get_impl";
+      "sa_cx_modstate_set_impl"; "sa_cx_mem_block_impl";
+      "sa_cx_mem_release_impl"; "sa_cx_mem_realloc_impl";
+      "sa_cx_mem_copy_impl"; "sa_cx_libc_malloc_impl";
+      "sa_cx_libc_free_impl"; "sa_cx_libc_realloc_impl";
       "sa_derived_ent"; "sa_derived_tab"; "sa_derived_cap";
       "sa_derived_n"; "sa_derived_find"; "sa_derived_insert";
       "sa_derived_check"; "sa_derived_ptr";
