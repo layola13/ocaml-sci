@@ -49,13 +49,20 @@ builtin 发射实现。声明了非 builtin extern 也不会生成 exit-99
    含 main 的单元不必是运行时那份。`.L*` 内部助手仍是运行时
    本地符号。动态链接的运行时加 `--link=dynamic`（dlopen 家族
    照旧）；`--object` 只支持静态，动态直接报错。
-3. **调用名与定义名对齐**：调用点是裸名（`call ocaml_alloc`），
-   定义标签是 `sa_f_ocaml_alloc`。对象模式下定义单元同时导出
-   裸名别名（`.globl ocaml_alloc` + `.set ocaml_alloc,
-   sa_f_ocaml_alloc`，同址），调用方与 vtable 槽（写 `sa_f_`）
-   都不用改。裸名即导出名：勿与 libc 同名（`main`/`malloc`…）
-   除非有意截获。同一单元内 `foo` 与 `sa_f_foo` 并存会别名
-   碰撞，发射期直接报错点名。
+3. **调用名与定义名对齐（双别名契约，muse 78808）**：跨单元 SA
+   函数在调用单元用无冒号 `@export helper(x: i64) -> i64` 声明，
+   调用点与 vtable 槽都写定义标签 `sa_f_helper`；`@extern` 只留
+   builtin 与真外来 C 符号，调用点写裸名。普通定义只导出
+   `sa_f_<name>`，不再补裸名别名（`.set` 双别名已删，省
+   symtab/strtab）；只有带体 `@export` 与 `@ffi_wrapper` 定义（有意 C 可见/C 入口）保留
+   裸名别名逃生口，对象模式输出尾注 `# bare-name aliases: N`
+   计数。整程序模式下未定义的无冒号 `@export` 声明生成
+   `sa_f_<name>` exit-99 响亮桩。混链注意：旧前端把跨单元声明
+   写成 `@extern` 的单元（裸名引用）与新定义单元链接会
+   undefined 裸名响亮失败，前端须先把跨单元声明翻成无冒号
+   `@export`（二期分类清单），全单元同后端版本重编。带体
+   `@export` 的裸名勿与 libc 同名（`main`/`malloc`…）除非有意
+   截获；其别名与另一定义标签碰撞时发射期报错点名。
 4. **代码指针校验**：整程序模式保留
    `sa_task_spawn`/`sa_task_spawn_supervised` 的
    `[sa_text_begin, sa_text_end]` 范围校验（字节不变）；运行时

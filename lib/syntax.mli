@@ -40,6 +40,7 @@ type func_sig = {
 
 val is_ffi_wrapper : func_sig -> bool
 val is_extern : func_sig -> bool
+val is_export_decl : func_sig -> bool
 val is_test : func_sig -> bool
 val has_body : func_sig -> bool
 val write_header : func_sig -> string

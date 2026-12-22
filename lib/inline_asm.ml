@@ -262,11 +262,12 @@ let rec check_inlineable plan (s : func_sig) =
   if (match s.fkind with
       | Normal -> false
       | Exported -> not plan.exported
-      | Ffi_wrapper | External | Test_func | Gpu -> true)
+      | Ffi_wrapper | External | Exported_decl | Test_func | Gpu -> true)
   then reject
       ("sig_kind_" ^ (match s.fkind with
                       | Normal -> "normal" | Exported -> "exported"
                       | External -> "external"
+                      | Exported_decl -> "export_decl"
                       | Ffi_wrapper -> "ffi" | Test_func -> "test"
                       | Gpu -> "gpu"))
   else if s.is_variadic then reject "variadic"
@@ -381,7 +382,8 @@ let rec check_inlineable plan (s : func_sig) =
                                  (fun p -> p.pty = V128) g.params
                        then Some "inner_v128_param"
                        else if (match g.fkind with
-                                | Normal | External | Exported -> false
+                                | Normal | External | Exported
+                                | Exported_decl -> false
                                 | Ffi_wrapper | Test_func | Gpu -> true)
                        then Some "inner_kind"
                        else if List.length args > max_inner_args then

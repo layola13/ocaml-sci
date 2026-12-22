@@ -7058,8 +7058,11 @@ L_N:\n\
    programs must keep the normal disposition). *)
 (* Object/runtime separate compilation (komodo relay 63146,
    docs/OBJECT_MODE.md): unit objects carry only their own
-   functions (bare-name alias + sa_f_ definition) and read-only
-   constants; externs and heap helpers stay undefined; one runtime
+   functions (sa_f_ definition; bare-name alias only for @export
+   definitions, muse 78808) and read-only constants; cross-unit
+   callees are declared colon-less @export and referenced as
+   sa_f_<name>, @extern stays bare (builtin / foreign); externs
+   and heap helpers stay undefined; one runtime
    object provides _start, builtin globals and state.  The worker
    entry lives in unit A while sa_task_spawn lives in the runtime,
    which also covers the dropped text-bounds check. *)
@@ -7073,7 +7076,7 @@ let test_object_mode () =
   in
   let unit_a =
     "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n"
-    ^ "@extern helper(x: i64) -> i64\n"
+    ^ "@export helper(x: i64) -> i64\n"
     ^ "@extern sa_task_spawn(*entry: ptr, arg: ptr, &out_handle: ptr) -> i32\n"
     ^ "@const OK_MSG = utf8:\"ok\\n\"\n"
     ^ "@const ERR_MSG = utf8:\"err\\n\"\n"
@@ -7123,13 +7126,15 @@ let test_object_mode () =
        (asm, spath)
      in
      let (a_asm, a_s) = emit "a" Emit_asm.Object unit_a in
-     let (_b_asm, b_s) = emit "b" Emit_asm.Object unit_b in
+     let (b_asm, b_s) = emit "b" Emit_asm.Object unit_b in
      let (rt_asm, rt_s) = emit "rt" Emit_asm.Runtime runtime_src in
      report "object mode unit has no prelude"
        (not (contains a_asm "_start:")
         && not (contains a_asm "sa_heap:")
         && not (contains a_asm "exits 99")
-        && contains a_asm "call helper"
+        && contains a_asm "call sa_f_helper"
+        && not (contains a_asm "call helper\n")
+        && contains a_asm "call sa_print_bytes"
         && contains a_asm "call sa_heap_alloc")
        "object unit carries runtime material";
      report "runtime mode exports builtin globals"
@@ -7146,6 +7151,56 @@ let test_object_mode () =
        ignore (Compile.verify m);
        Emit_asm.emit_asm m
      in
+     report "object mode ordinary definition has no bare alias"
+       (contains b_asm "sa_f_helper:"
+        && not (contains b_asm ".set helper,")
+        && contains b_asm "# bare-name aliases: 0")
+       "ordinary definition still exports a bare-name alias";
+     (* @export definition keeps the bare-name escape hatch, counted *)
+     let exp_asm =
+       let m =
+         Compile.load_source ~filename:"<test>"
+           ("@export helper(x: i64) -> i64:\nL_E:\n"
+            ^ "    r = add x, 2\n    !x\n    return r\n")
+       in
+       ignore (Compile.verify m);
+       Emit_asm.emit_asm ~mode:Emit_asm.Object m
+     in
+     report "object mode @export definition keeps counted bare alias"
+       (contains exp_asm ".set helper, sa_f_helper"
+        && contains exp_asm "# bare-name aliases: 1")
+       "@export definition lost its bare-name alias or count";
+     let ffi_asm =
+       let m =
+         Compile.load_source ~filename:"<test>"
+           ("@ffi_wrapper ocaml_thr_create_os(x: i64) -> i64:\nL_E:\n"
+            ^ "    return x\n")
+       in
+       ignore (Compile.verify m);
+       Emit_asm.emit_asm ~mode:Emit_asm.Object m
+     in
+     report "object mode @ffi_wrapper keeps counted bare alias"
+       (contains ffi_asm ".set ocaml_thr_create_os, sa_f_ocaml_thr_create_os"
+        && contains ffi_asm "# bare-name aliases: 1")
+       "@ffi_wrapper definition lost its bare-name alias or count";
+     (* whole mode: undefined cross-unit @export decl gets a loud
+        sa_f_ exit-99 stub, not a bare-name one *)
+     let stub_asm =
+       let m =
+         Compile.load_source ~filename:"<test>"
+           ("@export helper(x: i64) -> i64\n"
+            ^ "@ffi_wrapper main() -> i32:\nL_E:\n"
+            ^ "    r = call @helper(40)\n    !r\n    return 0\n")
+       in
+       ignore (Compile.verify m);
+       Emit_asm.emit_asm m
+     in
+     report "whole mode cross-unit decl stub is sa_f_ exit 99"
+       (contains stub_asm "call sa_f_helper"
+        && contains stub_asm "sa_f_helper:"
+        && contains stub_asm "exits 99"
+        && not (contains stub_asm "\nhelper:"))
+       "cross-unit decl stub missing or bare-named";
      report "gnu-stack note in object/runtime/whole modes"
        (contains a_asm ".note.GNU-stack"
         && contains rt_asm ".note.GNU-stack"
@@ -7237,7 +7292,7 @@ let test_object_mode () =
        (Printf.sprintf "ld %d run %d out %S" code run_code got_dyn);
      let dup_src =
        "@foo(x: i64) -> i64:\nL_E:\n    return x\n"
-       ^ "@sa_f_foo(x: i64) -> i64:\nL_E:\n    return x\n"
+       ^ "@export sa_f_foo(x: i64) -> i64:\nL_E:\n    return x\n"
      in
      let dup_rejected =
        try

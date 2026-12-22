@@ -725,7 +725,8 @@ let do_call st fctx inst ~dst ~func ~args ~callee_info =
          func nargs nparams) ();
   (* zip params/args in one pass: List.nth + List.length per arg
      made wide calls O(arity^2) in verify *)
-  let boundary = is_extern callee || is_ffi_wrapper callee in
+  let boundary =
+    is_extern callee || is_export_decl callee || is_ffi_wrapper callee in
   let rec go idx params args =
     match args with
     | [] -> ()
@@ -768,7 +769,7 @@ let do_call st fctx inst ~dst ~func ~args ~callee_info =
                         if walk rid0 r0 0 then
                           fail fctx inst Trap.Interior_ptr_escape
                             (Printf.sprintf "interior pointer '%s' cannot cross the %s boundary"
-                               rname (if is_extern callee then "extern" else "ffi_wrapper"))
+                               rname (if is_ffi_wrapper callee then "ffi_wrapper" else "extern"))
                             ~reg:rname ()
                       end)
                  | None -> ())
@@ -832,7 +833,7 @@ let do_call st fctx inst ~dst ~func ~args ~callee_info =
          fail fctx inst Trap.Capability_mismatch
            (Printf.sprintf "'@%s' returns void but a destination register was given" func) ();
        let mask =
-         if is_extern callee then begin
+         if is_extern callee || is_export_decl callee then begin
            let base =
              match callee.return_cap with
              | Some Move -> Cap.mask_active

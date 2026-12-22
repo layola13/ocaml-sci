@@ -19,8 +19,11 @@ open Sa_types
 
 let is_ffi_wrapper s = s.fkind = Ffi_wrapper
 let is_extern s = s.fkind = External
+let is_export_decl s = s.fkind = Exported_decl
 let is_test s = s.fkind = Test_func
-let has_body s = s.fkind <> External
+(* bodiless declarations: @extern (bare) and colon-less @export
+   (cross-unit, sa_f_ references) *)
+let has_body s = s.fkind <> External && s.fkind <> Exported_decl
 
 let write_header s =
   let b = Buffer.create 64 in
@@ -64,7 +67,7 @@ let write_header s =
      | None -> Buffer.add_string b (prim_type_name s.return_ty));
     if s.return_fallible then Buffer.add_char b '!'
   end;
-  if s.fkind <> External then Buffer.add_char b ':';
+  if has_body s then Buffer.add_char b ':';
   Buffer.contents b
 
 type value =
@@ -368,7 +371,7 @@ let find_const m name =
   Hashtbl.find_opt consts name
 
 let func_range m s =
-  if s.fkind = External then (s.entry, s.entry)
+  if not (has_body s) then (s.entry, s.entry)
   else begin
     let (_, _, entries) = module_indexes m in
     (* first entry strictly greater than s.entry (upper bound) *)

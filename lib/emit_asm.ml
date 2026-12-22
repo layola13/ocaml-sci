@@ -1643,7 +1643,8 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
           | Some cs ->
               ( cs.return_fallible,
                 cs.return_ty,
-                (if has_body cs then fn_label cs else sanitize func),
+                (if has_body cs || is_export_decl cs then fn_label cs
+                 else sanitize func),
                 has_body cs && Hashtbl.mem pure_callees func )
           | None -> (false, I64, sanitize func, false)
         in
@@ -139204,19 +139205,25 @@ sa_mysql_result_warnings:
     let builtin_set = ref None in
     List.iter
       (fun fsig ->
-         if is_extern fsig && not (defined fsig.fname)
-          && (let bs =
-                match !builtin_set with
-                | Some bs -> bs
-                | None ->
-                    let bs = Lazy.force builtin_extern_set in
-                    builtin_set := Some bs; bs
-              in
-              not (Hashtbl.mem bs fsig.fname))
+         if (is_export_decl fsig
+             || (is_extern fsig
+                 && (let bs =
+                       match !builtin_set with
+                       | Some bs -> bs
+                       | None ->
+                           let bs = Lazy.force builtin_extern_set in
+                           builtin_set := Some bs; bs
+                     in
+                     not (Hashtbl.mem bs fsig.fname))))
+          && not (defined fsig.fname)
        then begin
-         e ("# ocaml-sci stub for extern " ^ fsig.fname
+         e ("# ocaml-sci stub for "
+            ^ (if is_export_decl fsig then "cross-unit @export "
+               else "extern ")
+            ^ fsig.fname
             ^ ": exits 99 (link a real runtime to replace)");
-         e (sanitize fsig.fname ^ ":");
+         e ((if is_export_decl fsig then fn_label fsig
+             else sanitize fsig.fname) ^ ":");
          e "    mov edi, 99";
          e "    mov eax, 231";
          e "    syscall";
@@ -139311,7 +139318,9 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
                        "--object: symbol %s defined twice (bare-name alias collision)"
                        lbl);
                 Hashtbl.replace seen lbl ())
-             [ fn_label fsig; sanitize fsig.fname ])
+             (fn_label fsig
+              :: (if fsig.fkind = Exported || fsig.fkind = Ffi_wrapper
+                  then [ sanitize fsig.fname ] else [])))
       m.sigs
   end;
   (* Pure SA callees for the pin-preservation exemption
@@ -139385,6 +139394,7 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
            Hashtbl.replace pure_callees fsig.fname ())
       m.sigs
   end;
+  let bare_aliases = ref 0 in
   if mode <> Runtime then
     List.iter
       (fun fsig ->
@@ -139392,10 +139402,17 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
             && not (mode = Object && fsig.fkind = Test_func)
          then begin
            emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide ~modify_inline ~pure_callees m fsig texts buf;
-           if mode = Object && fsig.fkind <> Test_func then begin
-             (* bare-name alias: extern call sites use the bare name,
-                definitions are sa_f_<name> (komodo 63146 point 3);
-                the defining unit exports both *)
+           if mode = Object
+             && (fsig.fkind = Exported || fsig.fkind = Ffi_wrapper)
+           then begin
+             (* bare-name alias escape hatch (muse 78808): only a
+                definition written @export (with body) or
+                @ffi_wrapper (C entry point, komodo 78850) keeps
+                the bare name for intentional C visibility; ordinary
+                definitions export sa_f_<name> only and cross-unit
+                callers declare colon-less @export.  Counted below
+                so the escape-hatch population stays measurable. *)
+             incr bare_aliases;
              let bare = sanitize fsig.fname in
              e (Printf.sprintf "    .globl %s" bare);
              e (Printf.sprintf "    .type %s, @function" bare);
@@ -139403,6 +139420,10 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
            end
          end)
       m.sigs;
+  if mode = Object then
+    e (Printf.sprintf
+         "# bare-name aliases: %d (only @export/@ffi_wrapper definitions keep one)"
+         !bare_aliases);
   if prof then pt_funcs := Unix.gettimeofday ();
   (* float constant for uitofp *)
   if mode <> Object then e "sa_text_end:";
@@ -139437,8 +139458,9 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
               (fun (_slot, fname) ->
                  let lbl =
                    match find_sig m fname with
-                   | Some fs -> fn_label fs
-                   | None -> sanitize fname
+                   | Some fs when has_body fs || is_export_decl fs ->
+                       fn_label fs
+                   | Some _ | None -> sanitize fname
                  in
                  e (Printf.sprintf "    .quad %s" lbl))
               c.vtable_slots

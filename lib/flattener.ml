@@ -1482,10 +1482,13 @@ let parse_header ctx ln ~entry =
         trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
           ~msg:(Printf.sprintf "unrecognized declaration '%s'" t) ()
   in
-  (* colon-less @export lines are contract declarations (.sai
-     sidecars), treated like @extern declarations *)
+  (* colon-less @export lines are cross-unit contract declarations
+     (.sai sidecars / frontend cross-unit decls, muse 78808): keep
+     them as Exported_decl, bodiless like @extern but references
+     emit sa_f_<name> instead of the bare name *)
   let (kind, require_colon) =
-    if kind = Exported && not (Util.ends_with t ":") then (External, false)
+    if kind = Exported && not (Util.ends_with t ":")
+    then (Exported_decl, false)
     else (kind, kind <> External)
   in
   let body =
@@ -3094,9 +3097,13 @@ let rec classify_line ctx ln =
          Hashtbl.replace ctx.sig_tbl fsig.fname fsig;
          ctx.sigs_rev <- fsig.fname :: ctx.sigs_rev
      | Some old ->
-         if old.fkind = External && fsig.fkind <> External then
+         let bodiless k = k = External || k = Exported_decl in
+         if bodiless old.fkind && not (bodiless fsig.fkind) then
            Hashtbl.replace ctx.sig_tbl fsig.fname fsig
-         else if fsig.fkind = External || old.fkind = External then
+         else if old.fkind = External && fsig.fkind = Exported_decl then
+           (* cross-unit marker is stronger than a bare @extern *)
+           Hashtbl.replace ctx.sig_tbl fsig.fname fsig
+         else if bodiless fsig.fkind || bodiless old.fkind then
            () (* keep the first declaration *)
          else
            trap_at Trap.Duplicate_def ~file:ln.file ~lineno:ln.lineno
