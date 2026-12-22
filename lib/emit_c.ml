@@ -28089,7 +28089,19 @@ typedef struct sa_cx_tk_tl {
   void *cell;
   struct sa_cx_tk_tl *next;
 } sa_cx_tk_tl;
+/* residual17 step2: slot list head is per-thread, so the
+   same key resolves to a different cell on each thread
+   (interp keeps one global model list, registered fork);
+   Windows keeps the plain static (Q6).  Cells leak at
+   thread exit, as before. */
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L \
+    && !defined(_WIN32)
+static _Thread_local sa_cx_tk_tl *sa_cx_tk_tls SA_UNUSED;
+#elif defined(__GNUC__) && !defined(_WIN32)
+static __thread sa_cx_tk_tl *sa_cx_tk_tls SA_UNUSED;
+#else
 static sa_cx_tk_tl *sa_cx_tk_tls SA_UNUSED;
+#endif
 /* residual17: tk table helpers below are *_impl bodies;
    the public names are glock wrappers defined at the end
    of this block (recursive lock, internal calls re-enter). */
@@ -28452,6 +28464,23 @@ static SA_UNUSED void *sa_cx_tk_trampoline(void *p) {
   return 0;
 }
 #endif
+/* residual17 Q7: current_id is the kernel tid on Linux
+   (asm face gettid shape), pthread_self truncated on
+   other POSIX, pid on Windows (Q6 fork).  Interp keeps
+   getpid, registered fork. */
+static SA_UNUSED int64_t sa_cx_tk_current_id(void) {
+#if defined(_WIN32)
+  return (int64_t)SA_CX_TK_PID();
+#elif defined(__linux__) && defined(__x86_64__)
+  return (int64_t)syscall(186);
+#elif defined(__linux__) && defined(__aarch64__)
+  return (int64_t)syscall(178);
+#elif defined(__linux__)
+  return (int64_t)(uintptr_t)pthread_self();
+#else
+  return (int64_t)(uintptr_t)pthread_self();
+#endif
+}
 static SA_UNUSED int64_t sa_cx_tk_pthread_spawn(uint64_t entry,
                                                 uint64_t arg) {
   uint64_t h = sa_nh_alloc();
@@ -43445,7 +43474,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
           Some
             ([], Printf.sprintf "sa_cx_tk_local_slot(%s)" (int_p 0))
       | "sa_thread_current_id" when n >= 0 ->
-          Some ([], "SA_CX_TK_PID()")
+          Some ([], "sa_cx_tk_current_id()")
       | "sa_thread_as_pthread_t" | "sa_thread_into_pthread_t"
         when n >= 2 ->
           Some
@@ -45948,6 +45977,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_cx_tk_trampoline"; "sa_cx_tk_pthread_detached";
            "sa_cx_tk_join_claim"; "sa_cx_tk_join_finish";
            "sa_cx_tk_pthread_join"; "sa_cx_tk_pthread_drop";
+           "sa_cx_tk_current_id";
            "sa_cx_tk_msg";
            "sa_cx_tk_chan"; "sa_cx_tk_chans"; "sa_cx_tk_chan_find";
            "sa_cx_tk_chan_push"; "sa_cx_tk_sync";

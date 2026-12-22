@@ -129272,6 +129272,128 @@ L_N:
      spawn; join of an unknown/zero handle answers 2 (Q2);
      pthread_drop detaches (Q4) so a later raw_join/join
      answers 2 while the worker still completes. *)
+  (* residual17 step2: thread_local_slot cells are
+     per-thread and current_id is a per-thread tid. *)
+  run_case "pthread_tls_slot" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
+@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
+@extern sa_pthread_join(handle: i64, *out: ptr) -> i32
+@extern sa_thread_local_slot(key: i64) -> ptr
+@extern sa_thread_current_id() -> i64
+@const W_VT = vtable { call = @worker }
+@worker(slot: ptr) -> i64:
+L_E:
+    p = call @sa_thread_local_slot(7)
+    v = load p+0 as i64
+    store slot+0, v as i64
+    !v
+    store p+0, 456 as i64
+    store slot+8, p as ptr
+    id = call @sa_thread_current_id()
+    store slot+16, id as i64
+    !id
+    !p
+    !slot
+    return 0
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 32
+    out = alloc 8
+    store slot+0, -1 as i64
+    store slot+8, 0 as i64
+    store slot+16, 0 as i64
+    p1 = call @sa_thread_local_slot(7)
+    store p1+0, 123 as i64
+    id1 = call @sa_thread_current_id()
+    c = call @chkne(id1, 0)
+    cnt = add cnt, c
+    !c
+    vt = &W_VT
+    fncell = load vt+0 as ptr
+    raw = *fncell
+    safe = assume_safe raw
+    ph = call @pthread_spawn(*safe, *slot)
+    st = call @sa_pthread_join(ph, *out)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    wp = load slot+8 as ptr
+    same = eq wp, p1
+    c = call @chk(same, 0)
+    cnt = add cnt, c
+    !c
+    !same
+    !wp
+    wid = load slot+16 as i64
+    c = call @chkne(wid, 0)
+    cnt = add cnt, c
+    !c
+    diff = eq wid, id1
+    c = call @chk(diff, 0)
+    cnt = add cnt, c
+    !c
+    !diff
+    !wid
+    !id1
+    v = load p1+0 as i64
+    c = call @chk(v, 123)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 7
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    !ph
+    !safe
+    !raw
+    !fncell
+    !vt
+    !p1
+    !out
+    !slot
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    !ph
+    !safe
+    !raw
+    !fncell
+    !vt
+    !p1
+    !out
+    !slot
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}) 0 "ok\n";
   run_case "pthread_real_threads" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
 @const MSG = utf8:"x"
 @extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
