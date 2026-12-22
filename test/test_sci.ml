@@ -135701,11 +135701,9 @@ L_E:
      encoding registered closed, no code change then;
      residual20 E3 aligns accmode 3 to -1/EINVAL both
      ends (pins below).  S2: abort interp exit 134 vs C
-     SIGABRT (shell 134, pinned above), null deref interp
-     PANIC 105 exit 233 vs C panic 101 exit 229 (pinned
-     here).  Both ends loud, stdout identical; the fork is
-     encoding only and stays registered, sweep still counts
-     them mismatch. *)
+     SIGABRT (shell 134, pinned above) stays registered;
+     null deref aligned by residual20 P1 to PANIC 105
+     exit 233 both ends (pins below). *)
   let r18_acc_src = {|@extern open(path: ptr, flags: i32, ...) -> i32
 @extern __errno_location() -> ptr
 @extern printf(&fmt: ptr, ...) -> i32
@@ -135759,8 +135757,23 @@ L_E:
     !p
     return 0
 |} in
-  run_case "r18 panic encoding c" r18_nullderef_src 229 "";
+  (* residual20 panic P1 (muse 82519): emit_c null-base
+     code 101 -> 105 aligns interp exit 233 (was 229);
+     OOB/data-cap 101 pins audited unchanged *)
+  run_case "r18 panic encoding c" r18_nullderef_src 233 "";
   expect_run "r18 panic encoding interp" r18_nullderef_src 233 "";
+  let r20_nullstore_src = {|@extern getenv(name: ptr) -> ptr
+@const K = utf8:"SA_R20_MISS_XYZ"
+@main() -> i32:
+L_E:
+    p = call @getenv(&K)
+    store p+0, 65 as u8
+    !p
+    return 0
+|} in
+  run_case "r20 panic null store c" r20_nullstore_src 233 "";
+  expect_run "r20 panic null store interp" r20_nullstore_src
+    233 "";
   (* residual18 cap cluster: exact-fit transfers pass,
      over-bound and negative-length send/write loud-
      reject on the C end (exit 1, no silent truncation,

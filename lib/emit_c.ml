@@ -5776,7 +5776,7 @@ static SA_UNUSED SA_INLINE void sa_cx_slotptr(void *p, void *v) {
    Exact-base registered block: in-bounds bytes read raw, the
    past-end part zero-fills (interpreter zero-grow, exact);
    negative / past-cap offsets panic 101 like check_bounds;
-   null base panics 101.  Interior bases resolve through
+   null base panics 105 (residual20 P1, interp null/invalid code; OOB stays 101).  Interior bases resolve through
    the cut 4c interval index; unknown bases fall back to
    the bare dereference (registered hole).
    Atomic in-bounds/unknown keep __atomic_load_n; a
@@ -5789,7 +5789,7 @@ static SA_UNUSED uint64_t sa_cx_load_bits_impl(void *base, int64_t off,
   int64_t avail;
   void *blk;
   uint64_t blk_size;
-  if (!base) sa_panic(101);
+  if (!base) sa_panic(105);
   avail = sa_reg_lookup_ex(base, &blk, &blk_size);
   if (avail < 0) {
     sa_raw_memcpy(&v, (char *)base + off, (size_t)width);
@@ -5819,7 +5819,7 @@ static SA_UNUSED uint64_t sa_cx_atomic_load_bits_impl(void *base,
   int64_t avail;
   void *blk;
   uint64_t blk_size;
-  if (!base) sa_panic(101);
+  if (!base) sa_panic(105);
   avail = sa_reg_lookup_ex(base, &blk, &blk_size);
   if (avail >= 0) {
     if (off < 0 || off > SA_CX_DATA_MAX ||
@@ -5853,8 +5853,8 @@ static SA_UNUSED uint64_t sa_cx_atomic_load_bits(void *base, int64_t off, int wi
    cut 4b panic-101 divergence): instruction-level stores
    past a registered block land in the shadow overflow table
    and read back exactly like the interpreter zero-grown
-   block.  Null base and negative / past-cap offsets panic
-   101 like check_bounds; unknown bases fall back bare
+   block.  Null base panics 105 (residual20 P1); negative /
+   past-cap offsets panic 101 like check_bounds; unknown bases fall back bare
    (registered hole).  Atomic stores keep __atomic_store_n
    when fully in-bounds; straddling/slack atomic writes and
    slack rmw/cmpxchg go through the shadow non-atomically
@@ -5868,7 +5868,7 @@ static SA_UNUSED int sa_cx_resolve(void *base, int64_t off,
                                    uint64_t *blk_size,
                                    uint64_t *at) {
   int64_t avail;
-  if (!base) sa_panic(101);
+  if (!base) sa_panic(105);
   avail = sa_reg_lookup_ex(base, blk, blk_size);
   if (avail < 0) return 0;
   if (off < 0 || off > SA_CX_DATA_MAX ||
