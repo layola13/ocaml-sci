@@ -7426,6 +7426,77 @@ DISTINCT/GROUP BY/JOIN 的
 INSERT..SELECT，或 pg/mysql 真服务器
 差分。
 
+## db 单元 167：plain ORDER BY 序数键收口
+
+plain SELECT 与 INSERT..SELECT 直源的
+ORDER BY 序数键由回 1 收口到真语义
+（interp+ASM 同语义；口径先 python3
+sqlite3 3.45.1 实测）：int32 范围内整数
+字面量键（裸形、括号形、一元加形、负形，
+可带 COLLATE 后缀，多重 COLLATE 最外层
+生效——复合尾同享，单元 166 的双重
+COLLATE 界随之解除）指结果列 1 起位置，
+与列名/别名/表达式键任意混排多键，
+ASC/DESC、NULL ASC 在前 DESC 在后、
+同键稳定；collation 取结果项的（列
+nocase、表达式项、星号展开项均然），
+显式 COLLATE 覆盖。别名遮蔽同名列时
+序数仍指结果位置。到达面：主形、星号/
+混排星号/限定星号、DISTINCT、GROUP
+BY/HAVING/纯聚合、JOIN/LEFT JOIN/自
+连接/JOIN 聚合与 DISTINCT、表达式项、
+无 FROM、VALUES 派生源、派生表/CTE/
+视图/CTAS（坏序数视图登记成功、引用才
+报错，同 SQLite）、子查询内层（IN/标量/
+EXISTS/CASE/HAVING IN/UPDATE WHERE）、
+INSERT..SELECT 直源/星号源/表达式项/
+RETURNING/UPSERT/OR IGNORE/REPLACE/
+无 FROM 源、触发器体、EXPLAIN [QUERY
+PLAN]、attach 跨 schema、事务/保存点、
+query_only 回 8 与坏键回 1、prepare 期
+校验序数范围、? 在 WHERE/LIMIT 按书写
+序绑定 bind/step/reset/clear/finalize。
+关键口径：超过 int32 的整数（2147483648
+起）不是序数——plain 下是常量键不排序
+不报错、复合下报错，实测一致，双侧同
+然；实数/文本/表达式/? 键（-?、? collate
+亦然，绑定整数不冒充序数）是常量/表达
+式键。坏形回 1 且不造行/不落行：序数
+0、负数（含 -0/+0）、超结果列数（含
+2147483647）、DISTINCT/聚合/星号/JOIN
+越界、未知列名、未知 collation。界沿
+既有：ORDER BY 键 ≤32（32 通、33 回
+1）、每表 ≤8 列、JOIN 星号展开 ≤16 列
+（语料验 11 列序数）、聚合项 ≤8、SQL
+≤511B 等。诚实界（回 1，SQLite 允许）：
+聚合下大整数常量键（聚合表达式键既有
+界）、GROUP BY 序数、NULLS FIRST/LAST、
+窗口函数 OVER (ORDER BY 1)。派生/CTE
+内层 ORDER BY 的序在本引擎物化保留、
+外层稳定排序续排，SQLite 扁平化时可能
+不同（既有物化口径，非序数特有）。既有
+语料期望翻转 16 处（plain 序数坏形改同
+长 order by 9 维持回 1 与状态不变，
+compord166 双重 COLLATE 复合坏形改
+成功形；新语料覆盖成功形）。新增 plainord167 双侧
+同语料 436 项检查（主形/混排/collation
+与显式覆盖/星号/DISTINCT/GROUP BY/
+聚合/JOIN/无 FROM/派生/CTE/视图/CTAS/
+坏视图/子查询各位置/常量键/坏形/32 与
+33 键界/INSERT..SELECT 各形/触发器/
+EXPLAIN/prepare 校验与 ? step 周期/
+事务/query_only/attach/宽星号与聚合
+8 项/生成列/FK 候选序）与跨后端相位
+write/read/read2 分别 22/19/14 项检查
+（main+aux 文件库、双向读写，magics
+SCDB110U、载荷 94256 不变，持久化格式
+不变）。剩余偏离：上述诚实界；pg/mysql
+真服务器差分未做；sci 引擎持久化（open
+仍不落盘）未做。全量 test_sci 读数见
+提交说明。下一步：直源 DISTINCT/GROUP
+BY/JOIN 的 INSERT..SELECT，或 GROUP BY
+序数，或 pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

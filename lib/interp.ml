@@ -840,9 +840,27 @@ type my_result = {
    negative, past the arity) errors 1, as do
    a real / text / expression / ? key.  A
    plain SELECT or INSERT..SELECT source
-   ordinal stays error 1 (existing bound,
-   SQLite allows), as do NULLS FIRST/LAST
-   and a qualified compound key.
+   ordinal stayed error 1 until unit 167
+   closed it (see below); NULLS FIRST/LAST
+   and a qualified compound key stay bounds.
+   Unit 167 closes the plain ORDER BY ordinal
+   key (measured): the same integer-literal
+   forms name the 1-based plain result position
+   (expanded star items count, a lone * its
+   columns) at every plain position -- DISTINCT,
+   GROUP BY / HAVING / aggregate, JOIN / LEFT
+   JOIN, derived / CTE / view / CTAS outer and
+   inner, subquery inner, INSERT..SELECT source
+   (direct, compound left branch tail aside),
+   trigger body -- mixed with column / alias /
+   expression keys, ASC/DESC, the result item
+   collation with explicit COLLATE override;
+   out of range (0, negative, past the arity)
+   errors 1 at prepare, a real / text /
+   expression / ? key stays a constant or
+   expression key as before, and a literal past
+   the int32 range is a constant key plain /
+   an error compound, as SQLite.
    Unit 84 adds INSERT OR IGNORE / OR
    REPLACE (and the REPLACE verb, = OR REPLACE; OR
    ABORT is plain INSERT, OR FAIL / OR ROLLBACK are
@@ -1711,11 +1729,11 @@ type sqlite_order_key =
   | Sq_order_expr of sqlite_expr
   (* unit 166: an integer-literal key (optionally
      negated, optionally COLLATE-wrapped) is a
-     compound ORDER BY ordinal: 1-based result
-     position, validated against the compound
-     arity; a plain SELECT / INSERT..SELECT source
-     ordinal stays error 1 (the existing bound,
-     SQLite allows it there too) *)
+     ORDER BY ordinal (compound unit 166, plain
+     unit 167): 1-based result position, validated
+     against the result arity; past the int32
+     range the literal parses as a constant
+     expression key instead, as SQLite *)
   | Sq_order_ord of int64 * int option
 type sqlite_order = (sqlite_order_key * bool) list
 type sqlite_limit = sqlite_value option
@@ -5091,10 +5109,20 @@ let rec sq_parse (sql : string) : sqlite_parsed =
              (out of range unless the compound arity
              somehow fits, it never does), each with
              an optional COLLATE suffix *)
-          let ordinal = function
-            | Sq_expr_lit (Sq_int k) -> Some k
-            | Sq_expr_neg (Sq_expr_lit (Sq_int k)) ->
+          (* unit 167: past the int32 range the
+             literal is no ordinal in SQLite: a plain
+             ORDER BY treats it as a constant key,
+             a compound ORDER BY errors (the
+             expression key does both here) *)
+          let rec ordinal = function
+            | Sq_expr_lit (Sq_int k)
+              when k <= 2147483647L -> Some k
+            | Sq_expr_neg (Sq_expr_lit (Sq_int k))
+              when k <= 2147483647L ->
                 Some (Int64.neg k)
+            (* unit 167: nested COLLATE layers
+               unwrap, the outermost wins *)
+            | Sq_expr_collate (_, inner) -> ordinal inner
             | _ -> None
           in
           let col =
@@ -15131,10 +15159,23 @@ let rec sq_validate_raw db = function
            List.iter
              (fun (key, _) ->
                 match key with
-                | Sq_order_ord _ ->
-                    (* unit 166: a plain ordinal key
-                       stays error 1 (existing bound) *)
-                    raise (Sq_error 1)
+                | Sq_order_ord (k, _) ->
+                    (* unit 167: 1-based result
+                       position (expanded items, or
+                       the star columns); out of range
+                       errors 1, as SQLite *)
+                    let arity =
+                      match cols with
+                      | None ->
+                          List.fold_left
+                            (fun acc (_, t, _) ->
+                               acc + List.length t.sq_cols)
+                            0 tables
+                      | Some _ -> List.length items
+                    in
+                    if k < 1L
+                       || k > Int64.of_int arity
+                    then raise (Sq_error 1)
                 | Sq_order_expr e ->
                     (* unit 75: expression key, plain only *)
                     if agg_query then raise (Sq_error 1);
@@ -19373,7 +19414,19 @@ let rec sq_select_raw db binds = function
         List.map
           (fun (key, _) ->
              match key with
-             | Sq_order_ord _ -> raise (Sq_error 1)
+             | Sq_order_ord (k, expl) ->
+                 (* unit 167: the result item's
+                    collation, explicit COLLATE
+                    overrides, as SQLite *)
+                 (match expl with
+                  | Some coll -> coll
+                  | None ->
+                      if k < 1L
+                         || k > Int64.of_int
+                                  (List.length item_colls)
+                      then raise (Sq_error 1);
+                      snd (List.nth item_colls
+                             (Int64.to_int k - 1)))
              | Sq_order_expr e -> snd (sq_expr_coll e)
              | Sq_order_col (((qual, c) as ref), expl) ->
                  (match expl with
@@ -19507,7 +19560,13 @@ let rec sq_select_raw db binds = function
             List.map
               (fun (key, _) ->
                  match key with
-                 | Sq_order_ord _ -> raise (Sq_error 1)
+                 | Sq_order_ord (k, _) ->
+                     (* unit 167: the result cell *)
+                     if k < 1L
+                        || k > Int64.of_int
+                                 (List.length names)
+                     then raise (Sq_error 1);
+                     `Item (Int64.to_int k - 1)
                  | Sq_order_expr e -> `Expr e
                  | Sq_order_col (((qual, c) as ref), _) ->
                      let alias_idx =
@@ -19697,12 +19756,17 @@ let rec sq_select_raw db binds = function
           let order_items =
             List.map
               (fun (key, _) ->
-                 let (qual, c) =
-                   match key with
-                   | Sq_order_col (ref, _) -> ref
-                   | Sq_order_expr _ | Sq_order_ord _ ->
-                       (None, "")
-                 in
+                 match key with
+                 | Sq_order_ord (k, _) ->
+                     (* unit 167: the result item *)
+                     if k < 1L
+                        || k > Int64.of_int
+                                 (List.length items)
+                     then raise (Sq_error 1);
+                     Int64.to_int k - 1
+                 | Sq_order_expr _ -> raise (Sq_error 1)
+                 | Sq_order_col (ref, _) ->
+                 let (qual, c) = ref in
                  let rec find i = function
                    | [] -> None
                    | it :: rest ->
