@@ -6367,6 +6367,24 @@ static SA_UNUSED void sa_cx_guard_fread(const void *buf,
    file_mode / socket / lseek arms; shapes the
    interpreter answers with an errno return pass
    through to libc untouched. */
+/* Residual20 errno E3 (muse 82519, design E3):
+   open access mode 3 aligns to the interpreter
+   safe-side shape -1/EINVAL instead of the kernel
+   trap fd (reads/writes EBADF, CREAT side effects).
+   Conditional-call shape: the call site wraps the
+   libc call in a ternary on this predicate, so no
+   file is created/truncated.  Null path still
+   loud-rejects first (guard statement order). */
+static SA_UNUSED int sa_cx_guard_open_accmode(int flags) {
+  if ((flags & 3) != 3) return 0;
+#if !defined(_WIN32)
+  {
+    extern int *__errno_location(void);
+    *__errno_location() = 22 /* EINVAL */;
+  }
+#endif
+  return 1;
+}
 static SA_UNUSED void sa_cx_guard_null_string(const char *name,
                                               const void *p) {
   if (!p || sa_cx_guard_wild(p)) {
@@ -49802,6 +49820,17 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                    match List.nth_opt arg_strs i with
                    | Some e -> e
                    | None -> "0"
+                 in
+                 (* residual20 errno E3: open accmode 3
+                    conditional call (see helper) *)
+                 let call =
+                   if cs.fname = "open" && cs.fkind = External
+                   then
+                     Printf.sprintf
+                       "(sa_cx_guard_open_accmode((int)(%s)) \
+                        ? -1 : %s)"
+                       (r18_a 1) call
+                   else call
                  in
                  let r18_guard =
                    match cs.fname with
