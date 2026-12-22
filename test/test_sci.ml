@@ -135814,6 +135814,153 @@ L_E:
     return 0
 |} in
   run_case "r18 cap write over c" r18_cap_write_src 1 "";
+  (* residual19 cap probe (muse 82412): unified shapes
+     (write negative count -1/EFAULT, send null buffer
+     -1/EFAULT, at-end send len 0, write null count 0)
+     agree on both ends; write wild buffer at count 0
+     forks loud (interp validates fd first rc 0, C guard
+     rejects the wild pointer rc 1); a const source is
+     registry-known, so const over-bound send caps in
+     the interpreter and loud-rejects in C like alloc
+     sources.  Inbound read/recv over-bound is pinned
+     interpreter-side only (caps at 8): the C end still
+     transfers 100 into an 8-byte buffer, a silent
+     divergence registered in the residual19 RESULT,
+     deliberately not pinned as expected C behaviour. *)
+  let r19_cap_unified_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern __errno_location() -> ptr
+@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+@extern send(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
+@extern pipe(fds: ptr) -> i32
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@const F = utf8:"wn=%ld e=%d sn=%ld e=%d az=%ld wz=%ld\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fds = alloc 8
+    buf = alloc 8
+    pp = call @pipe(fds)
+    !pp
+    wfd = load fds+4 as i32
+    store ep+0, 42 as i32
+    wn = call @write(wfd, buf, -1)
+    e1 = load ep+0 as i32
+    sv = alloc 8
+    sp = call @socketpair(1, 1, 0, sv)
+    !sp
+    a = load sv+0 as i32
+    store ep+0, 42 as i32
+    sn = call @send(a, 0, 8, 0)
+    e2 = load ep+0 as i32
+    sbuf = stack_alloc 64
+    inner = ptr_add sbuf, 64
+    az = call @send(a, inner, 0, 0)
+    wz = call @write(wfd, 0, 0)
+    q = call @printf(&F, wn, e1, sn, e2, az, wz)
+    !q
+    !wz
+    !az
+    !inner
+    !sbuf
+    !e2
+    !sn
+    !a
+    !sv
+    !e1
+    !wn
+    !wfd
+    !buf
+    !fds
+    !ep
+    return 0|} in
+  run_case "r19 cap unified c" r19_cap_unified_src 0
+    "wn=-1 e=14 sn=-1 e=14 az=0 wz=0\n";
+  expect_run "r19 cap unified interp" r19_cap_unified_src 0
+    "wn=-1 e=14 sn=-1 e=14 az=0 wz=0\n";
+  let r19_cap_wildzero_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern pipe(fds: ptr) -> i32
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@const F = utf8:"r=%ld\n"
+@main() -> i32:
+L_E:
+    fds = alloc 8
+    pp = call @pipe(fds)
+    !pp
+    wfd = load fds+4 as i32
+    r = call @write(wfd, 4096, 0)
+    q = call @printf(&F, r)
+    !q
+    !r
+    !wfd
+    !fds
+    return 0|} in
+  run_case "r19 cap write wild zero c" r19_cap_wildzero_src 1 "";
+  expect_run "r19 cap write wild zero interp"
+    r19_cap_wildzero_src 0 "r=0\n";
+  let r19_cap_const_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+@extern send(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
+@const MSG = utf8:"ABCDEFGH"
+@const F = utf8:"r=%ld\n"
+@main() -> i32:
+L_E:
+    sv = alloc 8
+    sp = call @socketpair(1, 1, 0, sv)
+    !sp
+    a = load sv+0 as i32
+    r = call @send(a, &MSG, 100, 0)
+    q = call @printf(&F, r)
+    !q
+    !r
+    !a
+    !sv
+    return 0|} in
+  run_case "r19 cap const over c" r19_cap_const_src 1 "";
+  expect_run "r19 cap const over interp" r19_cap_const_src 0
+    "r=8\n";
+  let r19_cap_inbound_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+@extern send(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
+@extern recv(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
+@extern pipe(fds: ptr) -> i32
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern read(fd: i32, buf: ptr, count: u64) -> i64
+@const F = utf8:"rd=%ld rc=%ld\n"
+@main() -> i32:
+L_E:
+    fds = alloc 8
+    src = alloc 128
+    dst = alloc 8
+    pp = call @pipe(fds)
+    !pp
+    wfd = load fds+4 as i32
+    rfd = load fds+0 as i32
+    w = call @write(wfd, src, 100)
+    !w
+    rd = call @read(rfd, dst, 100)
+    sv = alloc 8
+    sp = call @socketpair(1, 1, 0, sv)
+    !sp
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    w2 = call @send(a, src, 100, 0)
+    !w2
+    rc = call @recv(b, dst, 100, 0)
+    q = call @printf(&F, rd, rc)
+    !q
+    !rc
+    !b
+    !a
+    !sv
+    !rd
+    !rfd
+    !wfd
+    !dst
+    !src
+    !fds
+    return 0|} in
+  expect_run "r19 cap inbound interp" r19_cap_inbound_src 0
+    "rd=8 rc=8\n";
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
