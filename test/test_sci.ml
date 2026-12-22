@@ -44031,6 +44031,415 @@ L_E:
              \    !r\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* sendto (inventory171): rank 64 in the muse 74375
+     order (ococ freq 0, after send; opendir and
+     recvfrom held for the user's own release and
+     skipped); true libc sendto on the C end but
+     the interpreter rejected it as an unknown
+     extern and a sendto-only program compiled
+     implicit (measured with
+     -Werror=implicit-function-declaration on a
+     minimal probe); emit_c now self-declares it
+     beside send with a guarded <sys/socket.h>
+     include (the bind shape).  Host glibc 2.39
+     semantics (errno preset 42): unix dgram and
+     connected inet dgram deliver to the
+     destination, len 0 an empty datagram, errno
+     untouched; a NULL buffer at len > 0 EFAULT
+     before the destination is judged; a NULL
+     destination or addrlen 0 on an unconnected
+     unix dgram ENOTCONN, addrlen 2/negative/above
+     128 EINVAL, MSG_OOB on dgram EOPNOTSUPP,
+     unknown flag bits ignored, an inet-family
+     destination on a unix socket EINVAL; on a
+     connected stream a NULL destination at any
+     addrlen and a non-NULL one at addrlen 0 are
+     ignored (plain send), addrlen >= 1 EISCONN,
+     above 128 EINVAL; bad fd EBADF before buffer
+     and destination, /dev/null ENOTSOCK; an
+     unconnected inet stream with a destination
+     EPIPE, an unconnected inet dgram with a NULL
+     destination EDESTADDRREQ; a closed stream
+     peer EPIPE under MSG_NOSIGNAL.  An
+     unconnected inet dgram sendto to loopback
+     fails EPERM in this sandbox (measured, the
+     dtls comment shape), so the inet case here
+     is the connected form.  The interp arm runs
+     the pty_stubs.c sa_sendto stub with the
+     modelled errno preset; the source caps at
+     the block remainder (the write shape), the
+     destination image zero-grows past the block
+     end (the bind shape), a wild destination at
+     addrlen 1..128 traps loudly where glibc
+     EFAULTs. *)
+  let sendto_src = {|@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+@extern socket(domain: i32, type: i32, protocol: i32) -> i32
+@extern bind(fd: i32, addr: ptr, len: i32) -> i32
+@extern getsockname(fd: i32, addr: ptr, len: ptr) -> i32
+@extern connect(fd: i32, addr: ptr, len: i32) -> i32
+@extern sendto(fd: i32, buf: ptr, len: u64, flags: i32, dest: ptr, addrlen: i32) -> i64
+@extern recv(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
+@extern close(fd: i32) -> i32
+@extern open(path: ptr, flags: i32, ...) -> i32
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const HI = utf8:"hi"
+@const DN = utf8:"/dev/null"
+@const F = utf8:"fails=%ld e=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n\0"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fails = 0
+    sv = alloc 8
+    buf = alloc 64
+    ua = alloc 128
+    ia = alloc 16
+    ga = alloc 16
+    glen = alloc 4
+    store ua+0, 1 as u16
+    store ua+2, 0 as u8
+    store ua+3, 112 as u8
+    store ua+4, 114 as u8
+    store ua+5, 111 as u8
+    store ua+6, 98 as u8
+    store ua+7, 101 as u8
+    store ua+8, 49 as u8
+    store ua+9, 55 as u8
+    store ua+10, 49 as u8
+    store ua+11, 112 as u8
+    store ua+12, 105 as u8
+    store ua+13, 110 as u8
+    store ia+0, 2 as u16
+    store ia+4, 127 as u8
+    store ia+7, 1 as u8
+    urx = call @socket(1, 2, 0)
+    r = call @bind(urx, ua, 14)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    utx = call @socket(1, 2, 0)
+    store ep+0, 42 as i32
+    n = call @sendto(utx, &HI, 2, 0, ua, 14)
+    e1 = load ep+0 as i32
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @recv(urx, buf, 64, 0)
+    ok = eq m, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+0 as u8
+    ok = eq bv, 104
+    bad = sub 1, ok
+    fails = add fails, bad
+    bv = load buf+1 as u8
+    ok = eq bv, 105
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @sendto(utx, &HI, 0, 0, ua, 14)
+    e2 = load ep+0 as i32
+    ok = eq n, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @recv(urx, buf, 64, 0)
+    ok = eq m, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @sendto(utx, 0, 2, 0, ua, 14)
+    e3 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @sendto(utx, &HI, 2, 0, 0, 0)
+    e4 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @sendto(utx, &HI, 2, 0, ua, 0)
+    e5 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @sendto(utx, &HI, 2, 0, ua, 2)
+    e6 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @sendto(utx, &HI, 2, 0, ua, -1)
+    e7 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @sendto(utx, &HI, 2, 0, ua, 129)
+    e8 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @sendto(utx, &HI, 2, 1, ua, 14)
+    e9 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @sendto(utx, &HI, 2, 1073741824, ua, 14)
+    e10 = load ep+0 as i32
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @recv(urx, buf, 64, 0)
+    ok = eq m, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @sendto(utx, &HI, 2, 0, ia, 16)
+    e11 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(utx)
+    !c
+    c = call @close(urx)
+    !c
+    r = call @socketpair(1, 1, 0, sv)
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    store ep+0, 42 as i32
+    n = call @sendto(a, &HI, 2, 0, 0, 0)
+    e12 = load ep+0 as i32
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @recv(b, buf, 64, 0)
+    ok = eq m, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @sendto(a, &HI, 2, 0, 0, 16)
+    e13 = load ep+0 as i32
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @recv(b, buf, 64, 0)
+    ok = eq m, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @sendto(a, &HI, 2, 0, ua, 0)
+    e14 = load ep+0 as i32
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @recv(b, buf, 64, 0)
+    ok = eq m, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @sendto(a, &HI, 2, 0, ua, 16)
+    e15 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @sendto(a, &HI, 2, 0, ua, 129)
+    e16 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @sendto(9999, &HI, 2, 0, ua, 14)
+    e17 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    fd = call @open(&DN, 2)
+    store ep+0, 42 as i32
+    n = call @sendto(fd, &HI, 2, 0, ua, 14)
+    e18 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(fd)
+    !c
+    s = call @socket(2, 1, 0)
+    store ep+0, 42 as i32
+    n = call @sendto(s, &HI, 2, 16384, ia, 16)
+    e19 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(s)
+    !c
+    s = call @socket(2, 2, 0)
+    store ep+0, 42 as i32
+    n = call @sendto(s, &HI, 2, 0, 0, 0)
+    e20 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(s)
+    !c
+    rx = call @socket(2, 2, 0)
+    r = call @bind(rx, ia, 16)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store glen+0, 16 as i32
+    r = call @getsockname(rx, ga, glen)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    tx = call @socket(2, 2, 0)
+    r = call @connect(tx, ga, 16)
+    ok = eq r, 0
+    bad = sub 1, ok
+    fails = add fails, bad
+    store ep+0, 42 as i32
+    n = call @sendto(tx, &HI, 2, 0, ga, 16)
+    e21 = load ep+0 as i32
+    ok = eq n, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    m = call @recv(rx, buf, 64, 0)
+    ok = eq m, 2
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(tx)
+    !c
+    c = call @close(rx)
+    !c
+    c = call @close(b)
+    !c
+    store ep+0, 42 as i32
+    n = call @sendto(a, &HI, 2, 16384, 0, 0)
+    e22 = load ep+0 as i32
+    ok = eq n, -1
+    bad = sub 1, ok
+    fails = add fails, bad
+    c = call @close(a)
+    !c
+    q = call @printf(&F, fails, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22)
+    !q
+    !e22
+    !e21
+    !e20
+    !e19
+    !e18
+    !e17
+    !e16
+    !e15
+    !e14
+    !e13
+    !e12
+    !e11
+    !e10
+    !e9
+    !e8
+    !e7
+    !e6
+    !e5
+    !e4
+    !e3
+    !e2
+    !e1
+    !tx
+    !rx
+    !s
+    !fd
+    !b
+    !a
+    !utx
+    !urx
+    !bv
+    !m
+    !n
+    !r
+    !bad
+    !ok
+    !glen
+    !ga
+    !ia
+    !ua
+    !buf
+    !sv
+    !ep
+    return 0
+|} in
+  run_case "sendto" (prelude ^ sendto_src) 0
+    "fails=0 e=42,42,14,107,107,22,22,22,95,42,22,42,42,42,106,22,9,88,32,89,42,32\n";
+  expect_run "interp sendto" sendto_src 0
+    "fails=0 e=42,42,14,107,107,22,22,22,95,42,22,42,42,42,106,22,9,88,32,89,42,32\n";
+  expect_run "interp sendto cap"
+    {|@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+@extern sendto(fd: i32, buf: ptr, len: u64, flags: i32, dest: ptr, addrlen: i32) -> i64
+@extern recv(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
+@extern __errno_location() -> ptr
+@extern printf(&fmt: ptr, ...) -> i32
+@const F = utf8:"n=%ld,%ld e=%d,%d b=%ld,%ld\n\0"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    sv = alloc 8
+    buf = alloc 8
+    out = alloc 8
+    store buf+0, 65 as u8
+    store buf+7, 72 as u8
+    r = call @socketpair(1, 1, 0, sv)
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    store ep+0, 42 as i32
+    n1 = call @sendto(a, buf, 100, 0, 0, 0)
+    e1 = load ep+0 as i32
+    m = call @recv(b, out, 8, 0)
+    b0 = load out+0 as u8
+    store ep+0, 42 as i32
+    n2 = call @sendto(a, buf, -1, 0, 0, 0)
+    e2 = load ep+0 as i32
+    m = call @recv(b, out, 8, 0)
+    b7 = load out+7 as u8
+    q = call @printf(&F, n1, n2, e1, e2, b0, b7)
+    !q
+    !b7
+    !b0
+    !m
+    !e2
+    !e1
+    !n2
+    !n1
+    !b
+    !a
+    !r
+    !out
+    !buf
+    !sv
+    !ep
+    return 0
+|} 0 "n=8,8 e=42,42 b=65,72\n";
+  check "interp sendto loud"
+    ((try
+        ignore
+          (run_str
+             "@extern sendto(fd: i32, buf: ptr, len: u64, flags: i32, dest: ptr, addrlen: i32) -> i64\n\
+              @main() -> i32:\nL_E:\n    r = call @sendto(0, 12345, 8, 0, 0, 0)\n\
+              \    !r\n    return 0\n");
+        false
+      with Interp.Runtime_error _ -> true)
+     && (try
+           ignore
+             (run_str
+                "@extern sendto(fd: i32, buf: ptr, len: u64, flags: i32, dest: ptr, addrlen: i32) -> i64\n\
+                 @const HI = utf8:\"hi\"\n\
+                 @main() -> i32:\nL_E:\n    r = call @sendto(0, &HI, 2, 0, 12345, 16)\n\
+                 \    !r\n    return 0\n");
+           false
+         with Interp.Runtime_error _ -> true));
   (* _getpid (inventory146): rank 39 in the muse 74375
      order (ococ freq 0, after _Exit); the Windows CRT
      spelling of getpid, already in libc_externs for
