@@ -6647,6 +6647,84 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         Sq_insert (mode, tname, None, [ [] ], None,
                    returning, true, talias)
       end else if accept_kw "SELECT" then begin
+        (* unit 165: a source item may carry an [AS]
+           alias (the plain SELECT item shape, unit
+           159, plus the INSERT-only clause words ON /
+           RETURNING / JOIN and friends as no bare
+           alias, and the core clause words refused
+           after AS, as SQLite 3.45 measured); a star
+           item takes no alias.  The alias names the
+           item for a source ORDER BY key and for a
+           compound tail key, and shadows a same-named
+           source column there, as SQLite. *)
+        let item () =
+          match star_item_opt () with
+          | Some it -> it
+          | None ->
+          let e = expr () in
+          let base =
+            match e with
+            | Sq_expr_col (None, _ as r) ->
+                Sq_item_col (r, None)
+            | Sq_expr_col (Some _, _) -> err ()
+            | _ -> Sq_item_expr (e, "", None)
+          in
+          let alias =
+            if accept_kw "AS" then begin
+              let w = name () in
+              (match sq_upper w with
+               | "FROM" | "WHERE" | "GROUP" | "HAVING"
+               | "ORDER" | "LIMIT" | "UNION"
+               | "INTERSECT" | "EXCEPT" | "ON"
+               | "RETURNING" | "JOIN" | "VALUES"
+               | "SELECT" | "AS" | "COLLATE"
+               | "DISTINCT" | "ALL" -> err ()
+               | _ -> ());
+              Some w
+            end else begin
+              let save = !pos in
+              skip ();
+              if !pos < n
+                 && (!pos > save
+                     || (save > 0
+                         && List.mem sql.[save - 1]
+                              [ ')'; '\''; '"'; '`'; ']';
+                                ' '; '\t'; '\n'; '\r' ]))
+                 && is_ident_start sql.[!pos]
+              then begin
+                let w =
+                  try Some (name ())
+                  with Sq_error _ -> None
+                in
+                match w with
+                | Some w
+                  when not
+                         (List.mem (sq_upper w)
+                            [ "FROM"; "UNION"; "INTERSECT";
+                              "EXCEPT"; "WHERE"; "GROUP";
+                              "HAVING"; "ORDER"; "LIMIT";
+                              "OFFSET"; "ON"; "RETURNING";
+                              "JOIN"; "LEFT"; "INNER";
+                              "CROSS"; "NATURAL"; "RIGHT";
+                              "FULL"; "USING"; "INDEXED" ]) ->
+                    Some w
+                | _ -> pos := save; None
+              end else begin pos := save; None end
+            end
+          in
+          (match alias, base with
+           | Some a, Sq_item_col (c, _) ->
+               Sq_item_col (c, Some a)
+           | Some a, Sq_item_expr (e, raw, _) ->
+               Sq_item_expr (e, raw, Some a)
+           | None, base -> base
+           | _ -> err ())
+        in
+        (* unit 165: a leading DISTINCT / ALL is the
+           quantifier, not a column with a bare alias;
+           the direct form's bound rejects it *)
+        if accept_kw "DISTINCT" || accept_kw "ALL"
+        then err ();
         let src_cols =
           skip ();
           let save = !pos in
@@ -6654,17 +6732,6 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             skip ();
             if !pos < n && sql.[!pos] = ',' then begin
               pos := save;
-              let item () =
-                match star_item_opt () with
-                | Some it -> it
-                | None ->
-                let e = expr () in
-                match e with
-                | Sq_expr_col (None, _ as r) ->
-                    Sq_item_col (r, None)
-                | Sq_expr_col (Some _, _) -> err ()
-                | _ -> Sq_item_expr (e, "", None)
-              in
               let rec go acc =
                 let it = item () in
                 let acc = it :: acc in
@@ -6675,16 +6742,6 @@ let rec sq_parse (sql : string) : sqlite_parsed =
               Some (go [])
             end else None
           end else begin
-            let item () =
-              match star_item_opt () with
-              | Some it -> it
-              | None ->
-              let e = expr () in
-              match e with
-              | Sq_expr_col (None, _ as r) -> Sq_item_col (r, None)
-              | Sq_expr_col (Some _, _) -> err ()
-              | _ -> Sq_item_expr (e, "", None)
-            in
             let rec go acc =
               let it = item () in
               let acc = it :: acc in
@@ -6700,6 +6757,74 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           else ("", Some Sq_from_nofrom)
         in
         let where = opt_where () in
+        (* unit 165: a source ORDER BY / LIMIT /
+           OFFSET tail (the plain SELECT key shape
+           and bounds: column / alias / expression /
+           COLLATE keys, at most 32, an integer
+           ordinal key errors, LIMIT / OFFSET a
+           non-negative integer literal or ?).  With
+           the tail present no compound operator may
+           follow (SQLite: ORDER BY comes after the
+           compound), and the whole source rides the
+           derived-source slot as the plain SELECT it
+           is, so sorting, the LIMIT window, alias
+           shadowing and collation are the plain
+           machinery's; the candidate snapshot,
+           trigger / FK / UPSERT / RETURNING paths
+           are unchanged.  A written qualified
+           column inside an item expression stays
+           the existing bound (the direct form's
+           validate rejects it), so it errors here
+           too rather than riding the plain form. *)
+        let (order, limit, offset) = opt_order_limit () in
+        if order <> [] || limit <> None then begin
+          (match src_cols with
+           | Some items ->
+               List.iter
+                 (function
+                   | Sq_item_expr (e, _, _) ->
+                       List.iter
+                         (function
+                           | (Some _, _) -> err ()
+                           | (None, _) -> ())
+                         (sq_expr_cols e)
+                   | _ -> ())
+                 items
+           | None -> ());
+          (* the direct form's WHERE qualifier bound
+             (unit 162: only a source alias may be
+             named) rides along unchanged; an ORDER
+             BY key, by contrast, may name the
+             written source, as SQLite and the plain
+             form do *)
+          (let (conds, _, _) = where in
+           List.iter
+             (fun cond ->
+                List.iter
+                  (function
+                    | (Some q, _) ->
+                        (match src_values with
+                         | Some (Sq_from_alias (a, _))
+                           when sq_upper q
+                                = sq_upper a -> ()
+                         | _ -> err ())
+                    | (None, _) -> ())
+                  (sq_cond_cols cond))
+             conds);
+          let upsert = opt_upsert true in
+          let returning = opt_returning () in
+          Sq_insert_select
+            (mode, tname, cols, "", None, ([], [], 0),
+             upsert, returning,
+             Some
+               (Sq_from_compound
+                  ("",
+                   Sq_select
+                     (false, src, None, src_cols, where,
+                      [], None, order, limit, offset,
+                      src_values, None))),
+             talias)
+        end else
         match compound_op () with
         | Some op -> begin
           (* unit 150: INSERT .. SELECT .. compound

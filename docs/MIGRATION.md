@@ -7266,6 +7266,91 @@ read2 分别 18/20/14 项检查（main+aux
 BY/LIMIT，或复合 ORDER BY 序数键，或
 pg/mysql 真服务器差分。
 
+## db 单元 165：INSERT..SELECT 源 ORDER BY/LIMIT 收口
+
+INSERT..SELECT 源 ORDER BY/LIMIT 收口，
+口径先 python3 sqlite3 3.45.1 实测：
+INSERT INTO t SELECT ... ORDER BY ...
+LIMIT .../OFFSET 合法，排序键可为未选
+列、表达式、项别名（别名遮蔽同名列）、
+限定列（须命名源书写名/别名）、COLLATE、
+ASC/DESC 多键，NULL ASC 在前 DESC 在
+后，同键稳定；LIMIT/OFFSET 可为表达式
+与 ?，负 LIMIT 为无上限、逗号形与负
+OFFSET 亦通；与 WHERE、星号/限定星号、
+表别名、派生/CTE/视图/VALUES 源、无
+FROM、REPLACE、OR IGNORE/REPLACE、
+UPSERT（WHERE 或 ORDER BY/LIMIT 后接
+ON CONFLICT 均通）、RETURNING、触发器
+体内、FK 候选顺序、attach 跨 schema、
+EXPLAIN 均组合通；直源 DISTINCT/GROUP
+BY/HAVING/JOIN/LEFT JOIN/聚合在 SQLite
+亦通，复合尾 ORDER BY/LIMIT 通而左分
+支 ORDER BY 后接复合算子报错，序数键
+通。本单元双侧同语义落地直源尾部：
+源仍既有单源（普通表/别名、派生、CTE、
+视图、VALUES、无 FROM、attach/catalog
+源），项新增 [AS] 别名（星号项不吃别
+名，裸别名排除子句词、AS 后核心子句
+词拒绝，沿实测），WHERE 后 ORDER BY
+多键（列/别名/表达式/限定列/COLLATE，
+≤32 键）与 LIMIT/OFFSET（非负整数字
+面量或 ?，? 须绑非负整数，未绑/NULL/
+real/text/负数回 1），稳定排序、NULL/
+NaN 最小、collation 沿 plain SELECT；
+interp 把带尾源骑派生源槽走 plain 机
+械，ASM 对 WHERE 命中源行索引排序后
+按窗口快照候选，候选分解/触发器/FK/
+UPSERT/RETURNING/事务路径不变，prepare
+期校验坏键/坏 LIMIT、step 期判 ? 绑定。
+复合尾沿既有，左分支项别名现命名复合
+结果列供尾键引用；左分支 ORDER BY/
+LIMIT 后接复合算子回 1。诚实界（回 1
+不造行，SQLite 允许）：序数键（plain
+既有界）、LIMIT/OFFSET 表达式/负数/
+文本/逗号形/单独 OFFSET/NULLS FIRST/
+LAST（plain 既有界）、直源 DISTINCT/
+GROUP BY/HAVING/JOIN/LEFT JOIN/聚合
+（经派生/CTE/视图源组合通）、书写限定
+普通列项与项表达式内限定列、WHERE
+限定引用只认源别名（单元 162 界；ORDER
+BY 键可命名源书写名）、无 WHERE 且无
+ORDER BY/LIMIT 的 INSERT..SELECT UPSERT
+（无 FROM 形 SQLite 通、此处同界）、
+三段限定 aux.at.v、源展开 ≤8 与其余
+既有界（每 db 四表、每表 ≤8 列 ≤32
+行、格 ≤31B、SQL ≤511B、? ≤64、键
+≤32 等）。既有语料期望翻转 5 处（旧
+ins_sel 的 ORDER BY/LIMIT/别名坏形、
+valfrom152 的 VALUES 源 ORDER BY/
+LIMIT、abs 项别名形现按 SQLite 成功，
+改同长仍错形 order by ix / limit x /
+as 1 / column2，保持回 1 与状态不变；
+新语料覆盖成功形）。新增 insord165 双
+侧同语料 510 项检查（主形/未选列/表达
+式/多键/稳定/NULL/collation、别名遮蔽/
+重复/混排星号、限定键与源别名、派生/
+CTE/视图/VALUES/无 FROM/catalog 源、
+复合尾与左别名、REPLACE/OR 形/UPSERT/
+RETURNING、自拷贝、触发器、生成列、
+FK 顺序、事务/保存点、query_only 回 8
+与坏键回 1、EXPLAIN、attach 双向、
+prepare/bind/step/reset/clear/finalize
+与坏绑定、重开、坏形与 32/33 键界）与
+跨后端相位 write/read/read2 分别
+17/17/14 项检查（main+aux 文件库、双
+向读写，magics SCDB110U、载荷 94256
+不变，持久化格式不变）。剩余偏离：上
+述诚实界；INSERT..SELECT 落 text 列时
+整数格不做 affinity 转换（既有偏离，
+SQLite 转 text，语料按现行双侧一致
+记）；pg/mysql 真服务器差分未做；sci
+引擎持久化（open 仍不落盘）未做。全
+量 test_sci 读数见提交说明。下一步：
+复合 ORDER BY 序数键，或直源 DISTINCT/
+GROUP BY/JOIN 的 INSERT..SELECT，或
+pg/mysql 真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
