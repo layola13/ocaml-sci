@@ -148389,6 +148389,803 @@ L_E:
      && panb1_count t "cmp rcx, 4096" = 2
      && panb1_count t "cmp r12, 1073741824" = 1
      && panb1_count t "sa_bb_tab: .skip 131072" = 1);
+  (* KF-NBR-01 sa_env guards (88739,
+     self-selected weakest face segment 18):
+     seven names.  Bad key (empty/NUL/'=',
+     negative or over-DATA_MAX klen, null key
+     with positive len) returns get 0 / has 1 /
+     set+remove 1 without storing; negative
+     vlen and null nonpositive value store
+     empty, null positive value and over-
+     DATA_MAX vlen reject; set copies key and
+     value, get returns an immortal descriptor
+     (len at +0, bytes at +16), buffer free
+     always 0, unknown handle data null len 0.
+     ASM has returned 3 for bad keys, null
+     slices segfaulted, buffer_data returned
+     h+16, and the override table capped at
+     32 slots (now 4096); interp raised on null
+     positive slices and panicked over DATA_MAX
+     (now mirrors emit_c sa_cx_env_in).  Probe
+     64 shapes match37/fork27/silent11 ->
+     match63/fork1 (live-table cap residual)/
+     segment silent0. *)
+  let env1_pre =
+    "@const OK = utf8:\"ok\\n\"\n\
+     @const BAD = utf8:\"bad\\n\"\n\
+     @const K = utf8:\"SA_ENV1_K\"\n\
+     @const K2 = utf8:\"SA_ENV1_K2\"\n\
+     @const KM = utf8:\"SA_ENV1_MISS_XYZ\"\n\
+     @const V = utf8:\"val\"\n\
+     @const V2 = utf8:\"xy\"\n\
+     @const KEQ = utf8:\"SA_ENV1_K=x\"\n\
+     @extern sa_print_bytes(&m: ptr, len: u64) -> void\n\
+     @extern sa_env_get(k: ptr, klen: u64) -> u64\n\
+     @extern sa_env_has(k: ptr, klen: u64) -> i32\n\
+     @extern sa_env_set_var(k: ptr, klen: u64, v: ptr, vlen: u64) -> i32\n\
+     @extern sa_env_remove_var(k: ptr, klen: u64) -> i32\n\
+     @extern sa_env_buffer_data(h: u64) -> ptr\n\
+     @extern sa_env_buffer_len(h: u64) -> u64\n\
+     @extern sa_env_buffer_free(h: u64) -> i32\n\
+     @chk(v: i64, want: i64) -> i64:\n\
+     L_ENTRY:\n\
+         c = eq v, want\n\
+         br c -> L_Y, L_N\n\
+     L_Y:\n\
+         !c\n\
+         return 1\n\
+     L_N:\n\
+         !c\n\
+         return 0\n\
+     @chkp(p: ptr, idx: i64, want: i64) -> i64:\n\
+     L_ENTRY:\n\
+         q = add p, idx\n\
+         v = load q+0 as u8\n\
+         !q\n\
+         c = call @chk(v, want)\n\
+         !v\n\
+         return c\n\
+     "
+  in
+  try4_all "env1 set get has forms"
+    (env1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        huge62 = 4611686018427387904\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        s = call @sa_env_set_var(&K, 9, &V, 3)\n\
+        \        !s\n\
+        \        s = call @sa_env_has(&K, 9)\n\
+        \        t = call @chk(s, 0)\n\
+        \        !s\n\
+        \        s = call @sa_env_has(&KM, 16)\n\
+        \        u = call @chk(s, 3)\n\
+        \        !s\n\
+        \        h = call @sa_env_get(&KM, 16)\n\
+        \        v = call @chk(h, 0)\n\
+        \        !h\n\
+        \        h = call @sa_env_get(&K, 9)\n\
+        \        d = call @sa_env_buffer_data(h)\n\
+        \        r = call @sa_env_buffer_len(h)\n\
+        \        r = add r, t\n\
+        \        r = add r, u\n\
+        \        r = add r, v\n\
+        \        !t\n\
+        \        !u\n\
+        \        !v\n\
+        \        c = call @chk(r, 6)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 0, 118)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 1, 97)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 2, 108)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !d\n\
+        \        !h\n\
+        \        done = eq cnt, 4\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        !huge62\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "env1 empty vs miss overwrite remove"
+    (env1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        huge62 = 4611686018427387904\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        s = call @sa_env_set_var(&K, 9, &V, 0)\n\
+        \        !s\n\
+        \        h = call @sa_env_get(&K, 9)\n\
+        \        t = ne h, 0\n\
+        \        !h\n\
+        \        s = call @sa_env_set_var(&K, 9, &V2, 2)\n\
+        \        !s\n\
+        \        s = call @sa_env_remove_var(&K, 9)\n\
+        \        !s\n\
+        \        s = call @sa_env_has(&K, 9)\n\
+        \        u = call @chk(s, 3)\n\
+        \        !s\n\
+        \        s = call @sa_env_set_var(&K, 9, &V, 3)\n\
+        \        !s\n\
+        \        h = call @sa_env_get(&K, 9)\n\
+        \        d = call @sa_env_buffer_data(h)\n\
+        \        r = call @sa_env_buffer_len(h)\n\
+        \        r = add r, t\n\
+        \        r = add r, u\n\
+        \        !t\n\
+        \        !u\n\
+        \        c = call @chk(r, 5)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 0, 118)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 1, 97)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 2, 108)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !d\n\
+        \        !h\n\
+        \        done = eq cnt, 4\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        !huge62\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "env1 bad key has get"
+    (env1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        huge62 = 4611686018427387904\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        s = call @sa_env_has(&K, 0)\n\
+        \        t = call @chk(s, 1)\n\
+        \        !s\n\
+        \        s = call @sa_env_has(&KEQ, 11)\n\
+        \        u = call @chk(s, 1)\n\
+        \        !s\n\
+        \        s = call @sa_env_has(&K, neg)\n\
+        \        v = call @chk(s, 1)\n\
+        \        !s\n\
+        \        s = call @sa_env_has(np, 9)\n\
+        \        w = call @chk(s, 1)\n\
+        \        !s\n\
+        \        s = call @sa_env_has(&K, huge)\n\
+        \        x = call @chk(s, 1)\n\
+        \        !s\n\
+        \        h = call @sa_env_get(np, 9)\n\
+        \        y = call @chk(h, 0)\n\
+        \        !h\n\
+        \        h = call @sa_env_get(&K, huge62)\n\
+        \        z = call @chk(h, 0)\n\
+        \        !h\n\
+        \        r = add t, u\n\
+        \        r = add r, v\n\
+        \        r = add r, w\n\
+        \        r = add r, x\n\
+        \        r = add r, y\n\
+        \        r = add r, z\n\
+        \        !t\n\
+        \        !u\n\
+        \        !v\n\
+        \        !w\n\
+        \        !x\n\
+        \        !y\n\
+        \        !z\n\
+        \        c = call @chk(r, 7)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        done = eq cnt, 1\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        !huge62\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "env1 set bad key value guards"
+    (env1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        huge62 = 4611686018427387904\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        s = call @sa_env_set_var(&K, 9, &V, 3)\n\
+        \        !s\n\
+        \        s = call @sa_env_set_var(&K, neg, &V2, 2)\n\
+        \        t = call @chk(s, 1)\n\
+        \        !s\n\
+        \        s = call @sa_env_set_var(np, 9, &V2, 2)\n\
+        \        u = call @chk(s, 1)\n\
+        \        !s\n\
+        \        s = call @sa_env_set_var(&K, 9, np, 3)\n\
+        \        v = call @chk(s, 1)\n\
+        \        !s\n\
+        \        s = call @sa_env_set_var(&K, 9, &V, huge)\n\
+        \        w = call @chk(s, 1)\n\
+        \        !s\n\
+        \        h = call @sa_env_get(&K, 9)\n\
+        \        d = call @sa_env_buffer_data(h)\n\
+        \        r = call @sa_env_buffer_len(h)\n\
+        \        r = add r, t\n\
+        \        r = add r, u\n\
+        \        r = add r, v\n\
+        \        r = add r, w\n\
+        \        !t\n\
+        \        !u\n\
+        \        !v\n\
+        \        !w\n\
+        \        c = call @chk(r, 7)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 0, 118)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 1, 97)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 2, 108)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !d\n\
+        \        !h\n\
+        \        done = eq cnt, 4\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        !huge62\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "env1 set neg null value empty"
+    (env1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        huge62 = 4611686018427387904\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        s = call @sa_env_set_var(&K, 9, &V, neg)\n\
+        \        !s\n\
+        \        h = call @sa_env_get(&K, 9)\n\
+        \        d = call @sa_env_buffer_data(h)\n\
+        \        r = call @sa_env_buffer_len(h)\n\
+        \        s = call @sa_env_buffer_free(h)\n\
+        \        !s\n\
+        \        !d\n\
+        \        !h\n\
+        \        s = call @sa_env_set_var(&K, 9, np, neg5)\n\
+        \        !s\n\
+        \        h = call @sa_env_get(&K, 9)\n\
+        \        d = call @sa_env_buffer_data(h)\n\
+        \        t = ne h, 0\n\
+        \        u = ne d, 0\n\
+        \        r = call @sa_env_buffer_len(h)\n\
+        \        r = add r, t\n\
+        \        r = add r, u\n\
+        \        !t\n\
+        \        !u\n\
+        \        c = call @chk(r, 2)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !d\n\
+        \        !h\n\
+        \        done = eq cnt, 1\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        !huge62\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "env1 remove bad keeps value"
+    (env1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        huge62 = 4611686018427387904\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        s = call @sa_env_set_var(&K, 9, &V, 3)\n\
+        \        !s\n\
+        \        s = call @sa_env_remove_var(&K, neg)\n\
+        \        t = call @chk(s, 1)\n\
+        \        !s\n\
+        \        s = call @sa_env_remove_var(np, 9)\n\
+        \        u = call @chk(s, 1)\n\
+        \        !s\n\
+        \        s = call @sa_env_remove_var(&KEQ, 11)\n\
+        \        v = call @chk(s, 1)\n\
+        \        !s\n\
+        \        h = call @sa_env_get(&K, 9)\n\
+        \        d = call @sa_env_buffer_data(h)\n\
+        \        r = call @sa_env_buffer_len(h)\n\
+        \        r = add r, t\n\
+        \        r = add r, u\n\
+        \        r = add r, v\n\
+        \        !t\n\
+        \        !u\n\
+        \        !v\n\
+        \        c = call @chk(r, 6)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 0, 118)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 1, 97)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 2, 108)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !d\n\
+        \        !h\n\
+        \        done = eq cnt, 4\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        !huge62\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "env1 buffer unknown null handle"
+    (env1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        huge62 = 4611686018427387904\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        s = call @sa_env_buffer_len(999)\n\
+        \        t = call @chk(s, 0)\n\
+        \        !s\n\
+        \        d = call @sa_env_buffer_data(999)\n\
+        \        u = call @chk(d, 0)\n\
+        \        !d\n\
+        \        d = call @sa_env_buffer_data(0)\n\
+        \        v = call @chk(d, 0)\n\
+        \        !d\n\
+        \        s = call @sa_env_buffer_len(huge62)\n\
+        \        w = call @chk(s, 0)\n\
+        \        !s\n\
+        \        s = call @sa_env_buffer_free(999)\n\
+        \        x = call @chk(s, 0)\n\
+        \        !s\n\
+        \        r = add t, u\n\
+        \        r = add r, v\n\
+        \        r = add r, w\n\
+        \        r = add r, x\n\
+        \        !t\n\
+        \        !u\n\
+        \        !v\n\
+        \        !w\n\
+        \        !x\n\
+        \        c = call @chk(r, 5)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        done = eq cnt, 1\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        !huge62\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "env1 descriptor direct free immortal"
+    (env1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        huge62 = 4611686018427387904\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        s = call @sa_env_set_var(&K, 9, &V, 3)\n\
+        \        !s\n\
+        \        h = call @sa_env_get(&K, 9)\n\
+        \        s = call @sa_env_buffer_free(h)\n\
+        \        t = call @chk(s, 0)\n\
+        \        !s\n\
+        \        v = load h+0 as i64\n\
+        \        q = add h, 16\n\
+        \        d = q\n\
+        \        r = v\n\
+        \        r = add r, t\n\
+        \        !t\n\
+        \        c = call @chk(r, 4)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 0, 118)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 1, 97)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 2, 108)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !d\n\
+        \        !h\n\
+        \        done = eq cnt, 4\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        !huge62\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "env1 key value copy big"
+    (env1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        huge62 = 4611686018427387904\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+0, 83 as u8\n\
+        \        store buf+1, 65 as u8\n\
+        \        store buf+2, 95 as u8\n\
+        \        store buf+3, 69 as u8\n\
+        \        store buf+4, 78 as u8\n\
+        \        store buf+5, 86 as u8\n\
+        \        store buf+6, 49 as u8\n\
+        \        store buf+7, 95 as u8\n\
+        \        store buf+8, 75 as u8\n\
+        \        big = alloc 8192\n\
+        \        memset big, 65, 8192\n\
+        \        s = call @sa_env_set_var(&buf, 9, &big, 5000)\n\
+        \        !s\n\
+        \        store buf+8, 90 as u8\n\
+        \        store big+0, 66 as u8\n\
+        \        h = call @sa_env_get(&K, 9)\n\
+        \        d = call @sa_env_buffer_data(h)\n\
+        \        r = call @sa_env_buffer_len(h)\n\
+        \        c = call @chk(r, 5000)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 0, 65)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 4999, 65)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !d\n\
+        \        !big\n\
+        \        !h\n\
+        \        done = eq cnt, 3\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        !huge62\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "env1 asm guard text"
+    (let t =
+       panb1_asm_text
+         (env1_pre
+          ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        a = call @sa_env_get(&K, 9)\n\
+        \        b = call @sa_env_has(&K, 9)\n\
+        \        c = call @sa_env_set_var(&K, 9, &V, 3)\n\
+        \        e = call @sa_env_remove_var(&K, 9)\n\
+        \        d = call @sa_env_buffer_data(a)\n\
+        \        l = call @sa_env_buffer_len(a)\n\
+        \        f = call @sa_env_buffer_free(a)\n\
+        \        !a\n\
+        \        !b\n\
+        \        !c\n\
+        \        !e\n\
+        \        !d\n\
+        \        !l\n\
+        \        !f\n\
+        \        return 0\n\
+        ")
+     in
+     panb1_count t ".Lenv_key_bad:" = 1
+     && panb1_count t "call .Lenv_key_bad" = 4
+     && panb1_count t ".Lenv_buf_valid:" = 1
+     && panb1_count t "call .Lenv_buf_valid" = 2
+     && panb1_count t "cmp r14, 4096" = 3
+     && panb1_count t "sa_env_tab: .skip 196608" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
