@@ -1520,7 +1520,8 @@ let collect_regs_in_inst add inst =
   | Rdtsc dst -> add dst
   | Va_op { operands; _ } -> List.iter add operands
   | Fence _ | Jmp _ | Early_return | Label _ | Native _ -> ()
-  | Assume_cap _ | Assert_cap _ -> ()
+  | Assume_cap _ | Assert_cap _ | Register_contract _ | Assume_pred _ -> ()
+  | Assert_pred { reg; bound; _ } -> add reg; addv bound
 
 (* Approximate next-use scan for lazy pin reload: within a short
    linear window after a call/alloc/release, a pin read before
@@ -1572,8 +1573,10 @@ let inst_reads_writes inst =
    | Memset { dst; val_byte; n; _ } -> rv dst; rv val_byte; rv n
    | Rdtsc dst -> w dst
    | Va_op { operands; _ } -> List.iter r operands
+   | Assert_pred { reg; bound; _ } -> r reg; rv bound
    | Return None | Fence _ | Jmp _ | Early_return | Label _
-   | Native _ | Assume_cap _ | Assert_cap _ -> ());
+   | Native _ | Assume_cap _ | Assert_cap _ | Register_contract _
+   | Assume_pred _ -> ());
   (!reads, !writes)
 
 (* hark sla-size r20m SA_ZERO_ELIDE: stack_alloc zero-init elision.
@@ -2436,9 +2439,10 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
          mark_target then_label;
          mark_target else_label
      | Jmp l -> mark_target l
+     | Assert_pred { reg; bound; _ } -> use reg; usev bound
      | Release _ | Move_inst _ | Label _ | Fence _
      | Early_return | Return None | Native _ | Assume_cap _
-     | Assert_cap _ -> ());
+     | Assert_cap _ | Register_contract _ | Assume_pred _ -> ());
     match inst.body with
     | Alloc { dst; _ } -> set_ty dst Ptr
     | Load { dst; ty; _ } -> set_ty dst ty
@@ -3733,7 +3737,27 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
      | Raw_cast { dst; src } | Assume_safe { dst; src } | Assume_borrow { dst; src; _ } ->
          load_op ctx "rax" (Reg src);
          store_op ctx "rax" dst
-     | Transfer _ | Assume_cap _ | Assert_cap _ -> ()
+     | Transfer _ | Assume_cap _ | Assert_cap _ | Register_contract _
+     | Assume_pred _ -> ()
+     | Assert_pred { reg; op; bound } ->
+         (* cap-contract runtime predicate check: trap (exit 128+63)
+            when reg op bound does not hold, signed compare *)
+         load_op ctx "rax" (Reg reg);
+         load_op ctx "rcx" bound;
+         ctx.rax_cache <- None;
+         emit ctx "    cmp rax, rcx";
+         let jcc =
+           match op with
+           | "lt" -> "    jl " | "le" -> "    jle " | "gt" -> "    jg "
+           | "ge" -> "    jge " | "eq" -> "    je " | _ -> "    jne "
+         in
+         let l_ok = fresh_id ctx in
+         emit_fresh ctx jcc "assert_pred_ok" l_ok "";
+         emit ctx "    mov edi, 191";
+         emit ctx "    mov eax, 231";
+         emit ctx "    syscall";
+         emit ctx "    ud2";
+         emit_fresh ctx "" "assert_pred_ok" l_ok ":" 
      | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
          load_op ctx "rdi" dst;
          load_op ctx "rsi" src;

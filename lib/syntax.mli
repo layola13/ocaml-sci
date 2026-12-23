@@ -133,6 +133,9 @@ type body =
   | Assume_borrow of { dst : string; src : string; mut : bool }
   | Assume_cap of { cap : string; source : string }
   | Assert_cap of { cap : string }
+  | Register_contract of { id : string; kind : string; line : int }
+  | Assume_pred of { reg : string; op : string; bound : value; source : string }
+  | Assert_pred of { reg : string; op : string; bound : value }
   | Transfer of { container : string; value_reg : string }
   | Memcpy of { dst : value; src : value; n : value }
   | Memset of { dst : value; val_byte : value; n : value }

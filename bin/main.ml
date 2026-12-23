@@ -28,6 +28,9 @@ let usage =
   \n\
   commands:\n\
   \  check <file.sa> [--emit-sab <path>]      flatten + verify (.sa)\n\
+  \  dump-cap <file.sa> [--format text|json]  capability stats per function:\n\
+  \        declared/required/used sets, call-chain source, entry coverage;\n\
+  \        exit 1 if any function is uncovered (analysis, not the gate)\n\
   \  run <file.sa> [args...] [--gas N]        interpret the program\n\
   \  build-asm <file.sa>... [-o out.s] [--link=static|dynamic] [--object|--runtime]\n\
   \        [--emit-obj]  with --object: write .o directly (fallback to as)\n\
@@ -224,6 +227,28 @@ let do_check opts flags pos =
     Printf.printf "%s: OK (%d instructions, gas %d)\n%!" path
       (Array.length m.Syntax.insts) gas;
   0
+
+let do_dump_cap opts pos =
+  let path = file_arg pos "dump-cap" in
+  let format =
+    match opt_value opts "format" with
+    | Some f -> f
+    | None -> if !json_mode then "json" else "text"
+  in
+  if format <> "text" && format <> "json" then begin
+    Printf.eprintf "error: dump-cap --format expects text|json (got '%s')\n%!"
+      format;
+    2
+  end
+  else begin
+    let m = Compile.load_path path in
+    let rows = Cap_contract.dump_rows m in
+    print_string
+      (if format = "json" then Cap_contract.dump_json rows
+       else Cap_contract.dump_text rows);
+    flush stdout;
+    if Cap_contract.dump_has_uncovered rows then 1 else 0
+  end
 
 let do_run opts pos =
   let path = file_arg pos "run" in
@@ -1256,6 +1281,7 @@ let run argv =
       let (opts, flags, pos) = split_options rest in
       (match cmd with
        | "check" -> do_check opts flags pos
+       | "dump-cap" -> do_dump_cap opts pos
        | "run" -> do_run opts pos
        | "build-asm" -> do_build_asm opts flags pos
        | "build-js" -> do_build_js opts pos

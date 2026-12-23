@@ -1350,7 +1350,8 @@ let process_inst st fctx idx =
       ignore
         (bind st fctx inst (rid fctx inst dst) Cap.mask_active ~ephemeral:true ())
   | Native _ -> ()
-  | Assume_cap _ | Assert_cap _ -> ()
+  | Assume_cap _ | Assert_cap _ | Register_contract _ | Assume_pred _
+  | Assert_pred _ -> ()
 
 (* Join of two predecessor states at a phi point. *)
 type join_result =
@@ -1639,7 +1640,8 @@ let collect_setup m fsig lo hi =
     | Va_op { operands; _ } -> List.iter add operands
     | Rdtsc dst -> add dst
     | Fence _ | Jmp _ | Early_return | Label _ | Native _ -> ()
-    | Assume_cap _ | Assert_cap _ -> ()
+    | Assume_cap _ | Assert_cap _ | Register_contract _ | Assume_pred _
+    | Assert_pred _ -> ()
   done;
   let names = Array.of_list (List.rev !order) in
   let ids = Hashtbl.create 64 in

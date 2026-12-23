@@ -38006,7 +38006,123 @@ let test_cap_contract () =
   expect_trap "cap-contract token double use rejected"
     ("@sink(c: cap_fs(i64)) -> i64:\nL_ENTRY:\n    return c\n"
      ^ "@fwd(c: cap_fs(i64)) -> i64:\nL_ENTRY:\n    a = call @sink(c)\n    b = call @sink(c)\n    r = add a, b\n    return r\n")
-    Trap.Capability_mismatch
+    Trap.Capability_mismatch;
+
+  (* --- unit 2: registration provenance + predicates --- *)
+  (* registered contract assume grants annotated non-root *)
+  expect_ok "cap-contract registered contract assume passes"
+    ("contract reader_fs cap_fs line 12\n" ^ fs_extern
+     ^ "@reader(c: cap_fs_none(i64), &p: ptr) -> i64:\nL_ENTRY:\n    assume_cap cap_fs from contract:reader_fs:12\n    r = call @sa_fs_file_open(&p, 1, 0)\n    !c\n    return r\n");
+  (* unregistered contract source is forged *)
+  expect_trap "cap-contract unregistered contract assume rejected"
+    (fs_extern
+     ^ "@reader(c: cap_fs_none(i64), &p: ptr) -> i64:\nL_ENTRY:\n    assume_cap cap_fs from contract:ghost:12\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n")
+    Trap.Capability_mismatch;
+  (* wrong line does not trace *)
+  expect_trap "cap-contract contract wrong line rejected"
+    ("contract reader_fs cap_fs line 12\n" ^ fs_extern
+     ^ "@reader(c: cap_fs_none(i64), &p: ptr) -> i64:\nL_ENTRY:\n    assume_cap cap_fs from contract:reader_fs:99\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n")
+    Trap.Capability_mismatch;
+  (* pred contract cannot grant a capability *)
+  expect_trap "cap-contract pred contract cap assume rejected"
+    ("contract bounds pred line 3\n" ^ fs_extern
+     ^ "@reader(c: cap_fs_none(i64), &p: ptr) -> i64:\nL_ENTRY:\n    assume_cap cap_fs from contract:bounds:3\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n")
+    Trap.Capability_mismatch;
+  (* duplicate registration rejected *)
+  expect_trap "cap-contract duplicate registration rejected"
+    ("contract a cap_fs line 1\ncontract a cap_fs line 1\n"
+     ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n")
+    Trap.Capability_mismatch;
+  (* registration inside a function body rejected *)
+  expect_trap "cap-contract in-body registration rejected"
+    "@main() -> i32:\nL_ENTRY:\n    contract a cap_fs line 1\n    return 0\n"
+    Trap.Capability_mismatch;
+  (* assume grant is not retroactive over an earlier call *)
+  expect_trap "cap-contract assume after call rejected"
+    ("contract reader_fs cap_fs line 12\n" ^ fs_extern
+     ^ "@reader(c: cap_fs_none(i64), &p: ptr) -> i64:\nL_ENTRY:\n    r = call @sa_fs_file_open(&p, 1, 0)\n    assume_cap cap_fs from contract:reader_fs:12\n    return r\n")
+    Trap.Capability_mismatch;
+  (* macro-generated assume / registration rejected *)
+  expect_trap "cap-contract macro assume rejected"
+    ("[MACRO] MINT\n    assume_cap cap_fs from entry_policy\n[END_MACRO]\n"
+     ^ fs_extern
+     ^ "@main(c: cap_fs_none(i64)) -> i32:\nL_ENTRY:\n    EXPAND MINT\n    buf = alloc 8\n    r = call @sa_fs_file_open(&buf, 1, 0)\n    !r\n    !buf\n    !c\n    return 0\n")
+    Trap.Capability_mismatch;
+  expect_trap "cap-contract macro registration rejected"
+    ("[MACRO] REG\n    contract a cap_fs line 1\n[END_MACRO]\nEXPAND REG\n"
+     ^ "@main() -> i32:\nL_ENTRY:\n    return 0\n")
+    Trap.Capability_mismatch;
+  (* predicate: assume bounds, assert entailed + runtime ok *)
+  expect_run "cap-contract assert_pred proven runs"
+    ("contract bounds pred line 3\n"
+     ^ "@main() -> i32:\nL_ENTRY:\n    x = add 40, 2\n    assume_pred x le 100 from contract:bounds:3\n    assert_pred x lt 101\n    assert_pred x ge 0\n    return 0\n")
+    0 "";
+  (* predicate: transitive difference constraints x<=y, y<=10 |- x<=10;
+     contradicting assert rejected *)
+  expect_trap "cap-contract assert_pred contradicting rejected"
+    ("contract bounds pred line 3\n"
+     ^ "@f(x: i64, y: i64) -> i64:\nL_ENTRY:\n    assume_pred x le y from contract:bounds:3\n    assume_pred y le 10 from contract:bounds:3\n    assert_pred x gt 10\n    return x\n")
+    Trap.Capability_mismatch;
+  (* inconsistent assumes rejected *)
+  expect_trap "cap-contract inconsistent assume_pred rejected"
+    ("contract bounds pred line 3\n"
+     ^ "@f(x: i64) -> i64:\nL_ENTRY:\n    assume_pred x le 0 from contract:bounds:3\n    assume_pred x ge 1 from contract:bounds:3\n    return x\n")
+    Trap.Capability_mismatch;
+  (* forged assume_pred rejected *)
+  expect_trap "cap-contract forged assume_pred rejected"
+    "@f(x: i64) -> i64:\nL_ENTRY:\n    assume_pred x le 0 from contract:ghost:1\n    return x\n"
+    Trap.Capability_mismatch;
+  (* ne cannot be assumed *)
+  expect_trap "cap-contract assume_pred ne rejected"
+    ("contract bounds pred line 3\n"
+     ^ "@f(x: i64) -> i64:\nL_ENTRY:\n    assume_pred x ne 0 from contract:bounds:3\n    return x\n")
+    Trap.Capability_mismatch;
+  (* writing the register drops the assumed fact: assert that would
+     contradict the stale fact is now a plain runtime check *)
+  expect_run "cap-contract pred dropped on write runs"
+    ("contract bounds pred line 3\n"
+     ^ "@main() -> i32:\nL_ENTRY:\n    x = add 1, 1\n    assume_pred x le 10 from contract:bounds:3\n    x = add x, 100\n    assert_pred x gt 10\n    return 0\n")
+    0 "";
+  (* assert_pred runtime failure traps in interp: panic 63, which
+     run_module maps to exit 128 + 63 = 191 (same as ASM exit) *)
+  expect_run "cap-contract assert_pred runtime trap"
+    "@main() -> i32:\nL_ENTRY:\n    x = add 40, 2\n    assert_pred x lt 10\n    return 0\n"
+    191 "";
+  (* dump-cap: per-function sets, call-chain source, entry verdict *)
+  let dump_src =
+    fs_extern ^ net_extern
+    ^ "@helper(&p: ptr) -> i64:\nL_ENTRY:\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n"
+    ^ "@main() -> i32:\nL_ENTRY:\n    buf = alloc 8\n    r = call @helper(&buf)\n    !r\n    !buf\n    return 0\n"
+    ^ "@reader(c: cap_fs_none(i64), &p: ptr) -> i64:\nL_ENTRY:\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n"
+  in
+  let rows =
+    Cap_contract.dump_rows
+      (Compile.load_source ~filename:"<test>" dump_src)
+  in
+  let row name = List.find (fun r -> r.Cap_contract.d_name = name) rows in
+  check "cap-dump main entry covered by entry policy"
+    ((row "main").Cap_contract.d_entry_coverage = Some true
+     && (row "main").Cap_contract.d_verdict = "covered_entry_policy"
+     && (row "main").Cap_contract.d_required = 1);
+  check "cap-dump helper propagates requirement"
+    ((row "helper").Cap_contract.d_verdict = "propagated_to_caller"
+     && (row "helper").Cap_contract.d_entry_coverage = None);
+  check "cap-dump annotated none uncovered, no trap"
+    ((row "reader").Cap_contract.d_verdict = "uncovered"
+     && (row "reader").Cap_contract.d_missing = 1
+     && Cap_contract.dump_has_uncovered rows);
+  check "cap-dump call-chain source main to extern"
+    (List.assoc_opt "cap_fs" (row "main").Cap_contract.d_sources
+     = Some [ "main"; "helper"; "sa_fs_file_open" ]);
+  let text = Cap_contract.dump_text rows in
+  let json = Cap_contract.dump_json rows in
+  check "cap-dump text carries verdict and chain"
+    (Util.contains text "verdict=uncovered"
+     && Util.contains text "main -> helper -> sa_fs_file_open");
+  check "cap-dump json schema and verdict"
+    (Util.contains json "\"schema\":\"sa.cap-dump/1\""
+     && Util.contains json "\"entry_coverage\":true"
+     && Util.contains json "\"verdict\":\"uncovered\"")
 
 let () =
   test_hark_density ();

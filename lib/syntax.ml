@@ -253,6 +253,9 @@ type body =
   | Assume_borrow of { dst : string; src : string; mut : bool }
   | Assume_cap of { cap : string; source : string }
   | Assert_cap of { cap : string }
+  | Register_contract of { id : string; kind : string; line : int }
+  | Assume_pred of { reg : string; op : string; bound : value; source : string }
+  | Assert_pred of { reg : string; op : string; bound : value }
   | Transfer of { container : string; value_reg : string }
   | Memcpy of { dst : value; src : value; n : value }
   | Memset of { dst : value; val_byte : value; n : value }
@@ -297,6 +300,9 @@ let kind_tag (b : body) : inst_kind_tag =
   | Assume_borrow _ -> Assume_borrow
   | Assume_cap _ -> Assume_safe
   | Assert_cap _ -> Assume_safe
+  | Register_contract _ -> Assume_safe
+  | Assume_pred _ -> Assume_safe
+  | Assert_pred _ -> Assume_safe
   | Transfer _ -> Transfer
   | Memcpy _ -> Memcpy
   | Memset _ -> Memset

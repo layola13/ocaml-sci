@@ -3120,19 +3120,54 @@ let rec classify_line ctx ln =
     let inner = String.sub t 1 (String.length t - 2) in
     append_inst ctx ln (Native (String.trim inner)) ln.text
   end
-  else if starts_word t "assume_cap" || starts_word t "assert_cap" then begin
+  else if starts_word t "assume_cap" || starts_word t "assert_cap"
+          || starts_word t "assume_pred" || starts_word t "assert_pred"
+          || starts_word t "contract" then begin
     let words =
       String.split_on_char ' ' (String.trim t)
       |> List.map String.trim |> List.filter (fun w -> w <> "")
+    in
+    let pred_op op =
+      List.mem op [ "lt"; "le"; "gt"; "ge"; "eq"; "ne" ]
+    in
+    let pred_bound w =
+      match parse_int_token w with
+      | Some v -> Imm v
+      | None when Util.is_ident w -> Reg w
+      | None ->
+          trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+            ~msg:"predicate bound must be an integer or a register" ()
     in
     (match words with
      | [ "assume_cap"; cap; "from"; source ] ->
          append_inst ctx ln (Assume_cap { cap; source }) ln.text
      | [ "assert_cap"; cap ] ->
          append_inst ctx ln (Assert_cap { cap }) ln.text
+     | [ "contract"; id; kind; "line"; n ]
+       when Util.is_ident id
+            && List.mem kind [ "cap_fs"; "cap_net"; "pred" ] ->
+         (match parse_int_token n with
+          | Some v when v > 0L && v <= 100000000L ->
+              append_inst ctx ln
+                (Register_contract
+                   { id; kind; line = Int64.to_int v })
+                ln.text
+          | _ ->
+              trap_at Trap.Forbidden_syntax ~file:ln.file
+                ~lineno:ln.lineno
+                ~msg:"contract <id> <cap_fs|cap_net|pred> line <n>" ())
+     | [ "assume_pred"; reg; op; bound; "from"; source ]
+       when Util.is_ident reg && pred_op op ->
+         append_inst ctx ln
+           (Assume_pred { reg; op; bound = pred_bound bound; source })
+           ln.text
+     | [ "assert_pred"; reg; op; bound ]
+       when Util.is_ident reg && pred_op op ->
+         append_inst ctx ln
+           (Assert_pred { reg; op; bound = pred_bound bound }) ln.text
      | _ ->
          trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
-           ~msg:"assume_cap <cap_fs|cap_net> from <source> / assert_cap <cap_fs|cap_net>" ())
+           ~msg:"assume_cap/assert_cap/assume_pred/assert_pred/contract form" ())
   end
   else if classify_fast ctx ln t then begin
     if ctx.expand_prof then ctx.fast_hit <- ctx.fast_hit + 1
