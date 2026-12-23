@@ -1789,7 +1789,7 @@ let scan_reload_hint ctx insts lo hi =
    - cov_analysis proves all N bytes of *t written before any read of
      *t, so the stack_alloc zeroing (now absent) was unobservable and
      d is fully written, as the move wrote it. *)
-let move_elide_on = Sys.getenv_opt "SA_MOVE_ELIDE" <> Some "0"
+let move_elide_on = Sys.getenv_opt "SA_MOVE_ELIDE" = Some "1" (* BEAR gate: alias/escape proof incomplete, explicit opt-in only; ZFILL likewise *)
 let me_dbg = Sys.getenv_opt "SA_MOVE_ELIDE_DEBUG" = Some "1"
 let me_stats : (string, int) Hashtbl.t = Hashtbl.create 8
 let me_why k = if me_dbg then Hashtbl.replace me_stats k (1 + (try Hashtbl.find me_stats k with Not_found -> 0))

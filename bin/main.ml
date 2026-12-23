@@ -32,6 +32,9 @@ let usage =
   \  build-asm <file.sa>... [-o out.s] [--link=static|dynamic] [--object|--runtime]\n\
   \        [--emit-obj]  with --object: write .o directly (fallback to as)\n\
   \        [--jobs N] [--cache-dir DIR] [--out-dir DIR]  batch parallel + cache\n\
+  \        [--strip]  release density mode (H18 regalloc+density switches;\n\
+  \                   ~4.7x build-asm time, smaller .text; NOT default;\n\
+  \                   symbol stripping stays a packaging step)\n\
   \                                           x86-64 GNU assembler output\n\
   \  build-js <file.sa> [-o out.mjs] [--format esm|cjs]\n\
   \  build-ll <file.sa> [-o out.ll]           LLVM IR text\n\
@@ -1308,9 +1311,36 @@ let strip_fn_size_flag argv =
          (Compile.fn_size_warn ()) (Compile.fn_size_limit ()));
   argv
 
+(* --strip (user ruling 2026-12-23): H18 density mode is a release/
+   packaging tier only, never default (build-asm ~4.7x).  Density
+   switches are read at module init, so re-exec self with the bundle
+   in env and --strip removed.  Explicit user env wins.  Symbol
+   stripping itself remains a packaging step after link. *)
+let strip_density_reexec argv =
+  if List.mem "--strip" argv
+     && Sys.getenv_opt "SA_STRIP_DENSITY" = None then begin
+    let set k v =
+      if Sys.getenv_opt k = None then Unix.putenv k v in
+    set "SA_STRIP_DENSITY" "1";
+    set "SA_REGALLOC" "1";
+    set "SA_SLOT_SHARE" "1";
+    set "SA_IMM32_MOV" "1";
+    set "SA_ALLOC_DIE" "1";
+    set "SA_MEMCPY_CALL" "1";
+    set "SA_FUNCTION_SECTIONS" "1";
+    if not (List.mem "--object" argv || List.mem "--runtime" argv
+            || List.mem "--link=dynamic" argv) then
+      set "SA_XMM15_ZERO" "1";
+    let argv' = List.filter (fun a -> a <> "--strip") argv in
+    Unix.execv Sys.executable_name
+      (Array.of_list (Sys.executable_name :: argv'))
+  end
+
 let () =
+  let argv = List.tl (Array.to_list Sys.argv) in
+  strip_density_reexec argv;
   let code =
-    try run (strip_fn_size_flag (List.tl (Array.to_list Sys.argv))) with
+    try run (strip_fn_size_flag argv) with
     | Invalid_argument msg ->
         Printf.eprintf "error: %s\n%!" msg;
         2
