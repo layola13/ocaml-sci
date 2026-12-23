@@ -1,0 +1,12 @@
+{"phase": "before", "shape": "t1_tryop_s3_nonfall", "interp": [3, "", ""], "emit_c": [131, "", "PANIC: code=3 panic\n"], "asm": [3, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "t2_trybare_s3_nonfall", "interp": [3, "", ""], "emit_c": [131, "", "PANIC: code=3 panic\n"], "asm": [3, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "t3_tryop_s3_fallmain", "interp": [3, "", ""], "emit_c": [3, "", ""], "asm": [3, "", ""], "match": true, "silent": false}
+{"phase": "before", "shape": "t4_trybare_s3_fallmain", "interp": [3, "", ""], "emit_c": [3, "", ""], "asm": [3, "", ""], "match": true, "silent": false}
+{"phase": "before", "shape": "t5_tryop_ok_nonfall", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [0, "", ""], "match": true, "silent": false}
+{"phase": "before", "shape": "t6_trybare_ok_nonfall", "interp": [42, "", ""], "emit_c": [42, "", ""], "asm": [42, "", ""], "match": true, "silent": false}
+{"phase": "before", "shape": "t7_stdout_pre_tryop_s3", "interp": [3, "pre\n", ""], "emit_c": [131, "pre\n", "PANIC: code=3 panic\n"], "asm": [3, "pre\n", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "t8_tryop_s3_nonfall_helper", "interp": [3, "", ""], "emit_c": [131, "", "PANIC: code=3 panic\n"], "asm": [3, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "t9_tryop_s3_fall_helper_nonfall_main", "interp": [3, "", ""], "emit_c": [131, "", "PANIC: code=3 panic\n"], "asm": [3, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "t10_early_return_dead", "interp": [1, "", "error[ForbiddenSyntax]: unrecognized line 'early_return '\n"], "emit_c": ["buildc_reject", "", "error[ForbiddenSyntax]: unrecognized line 'early_return '\n"], "asm": ["buildasm_reject", "", "error[ForbiddenSyntax]: unrecognized line 'early_return '\n"], "match": false, "silent": false}
+{"phase": "before", "shape": "t11_try_nonfallible_value", "interp": [1, "", "error[FallibleContractMismatch]: '?' applied to non-fallible register 'x'\n  register: x\n"], "emit_c": ["buildc_reject", "", "error[FallibleContractMismatch]: '?' applied to non-fallible register 'x'\n  register: x\n"], "asm": ["buildasm_reject", "", "error[FallibleContractMismatch]: '?' applied to non-fallible register 'x'\n  register: x\n"], "match": false, "silent": false}
+{"phase": "before", "shape": "t12_tryop_s3_fall_helper_fall_main", "interp": [3, "", ""], "emit_c": [3, "", ""], "asm": [3, "", ""], "match": true, "silent": false}
