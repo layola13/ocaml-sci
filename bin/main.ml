@@ -440,6 +440,12 @@ let () =
     | Interp.Runtime_error msg ->
         Printf.eprintf "error[Runtime]: %s\n%!" msg;
         1
+    | Interp.Abort_exn ->
+        (* PQ8: abort reached outside run_module
+           (call_named/test path): same line, same
+           SIGABRT death. *)
+        Printf.eprintf "PANIC: code=134 abort\n%!";
+        Interp.die_abort ()
     | Interp.Panic_exn (code, msg) ->
         Printf.eprintf "PANIC: code=%d %s\n%!" code msg;
         128 + (code land 0x7F)

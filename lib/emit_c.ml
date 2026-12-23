@@ -4309,9 +4309,9 @@ static SA_UNUSED void sa_cx_guard_dir(const char *name,
    line verbatim before the true libc abort() call at
    the call site, so stderr matches while the signal
    death (SIGABRT, buffered stdio dropped, atexit not
-   run) keeps the glibc shape.  The exit-form fork
-   (interpreter exited 134 vs signaled 6) stays the
-   registered equivalent shape KF-ABT-01. */
+   run) keeps the glibc shape.  PQ8 (muse 86547)
+   unified the exit form three-end signaled 6 and
+   retired KF-ABT-01. */
 static SA_UNUSED void sa_cx_abort_text(void) {
   fprintf(stderr, "PANIC: code=134 abort\n");
 }|});
@@ -37408,7 +37408,13 @@ done:
   return rc;
 }
 static SA_UNUSED int32_t sa_cx_proc_abort(void) {
-  sa_panic(134);
+  /* PQ8 (muse 86547): write the PANIC line verbatim
+     (inlined, not the abort-name abort_text chunk),
+     then the true libc abort(), so this name dies
+     signaled 6 like abort/ASM/interp instead of the
+     old sa_panic(134) exited 134. */
+  fprintf(stderr, "PANIC: code=134 abort\n");
+  abort();
   return 0;
 }
 |};

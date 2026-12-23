@@ -70585,9 +70585,9 @@ end;
      before dying by SIGABRT, mirroring emit_c AB1
      (mismatch9).  libc abort was the unknown-extern
      stub99 and sa_std_process_abort died signaled
-     with no text; the exit-form fork (interpreter
-     exited 134 vs signaled 6) stays the registered
-     equivalent shape KF-ABT-01.  The exit131
+     with no text; PQ8 (muse 86547) unified the
+     exit form three-end signaled 6 and retired
+     KF-ABT-01.  The exit131
      fallback keeps the pre-AB2 process_abort shape
      for a blocked/ignored SIGABRT. *)
   if (declared "abort" && not (defined "abort"))

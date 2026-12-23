@@ -20,6 +20,9 @@ let rand_state = Random.State.make [| 42; 2048 |]
 exception Runtime_error of string
 exception Panic_exn of int * string
 exception Exit_exn of int
+(* PQ8 (muse 86547): abort-entry death, distinct from
+   Panic_exn so a user panic 134 keeps its exited shape. *)
+exception Abort_exn
 
 type tvalue =
   | VInt of int64
@@ -22369,24 +22372,24 @@ and call_builtin it name args =
          the child dies signaled (sig 6) with its copy
          of buffered output dropped, the parent
          flushing its own once.  Mirror shape is the
-         sa_std_process_abort one: raise Panic_exn
-         (134, "abort"), so execution stops at the
-         call, run_module prints the PANIC line on
-         stderr and reports 128 + (134 land 0x7F) =
-         134, the SIGABRT shell code.  Registered
-         divergences: the embedding host survives
-         where the C end dies by signal (the panic
-         shape generally), interpreter stdout and
-         streams are unbuffered so the dropped-buffer
-         half has no observable counterpart (the
-         file-model registered divergence), no atexit
-         registry or SIGABRT handler is reachable from
-         SA externs, and in a fork child
-         (inventory118) Panic_exn reaches run_module,
-         whose forked_child path ends the child with
-         Unix._exit 134 (exited/134) where glibc's
-         child dies signaled by SIGABRT. *)
-      raise (Panic_exn (134, "abort"))
+         sa_std_process_abort one: raise Abort_exn,
+         so execution stops at the call and run_module
+         prints the PANIC line on stderr, flushes and
+         dies by SIGABRT (PQ8, muse 86547; before it
+         reported exited 134, the KF-ABT-01 registered
+         equivalent shape, now retired).  Registered
+         divergences: interpreter stdout and streams
+         are unbuffered so the dropped-buffer half has
+         no observable counterpart (the file-model
+         registered divergence), and no atexit registry
+         or SIGABRT handler is reachable from SA
+         externs.  The embedding host process dies at
+         the run_module boundary like the C end; a
+         call_named host may catch Abort_exn.  In a
+         fork child (inventory118) Abort_exn reaches
+         run_module and the child dies signaled by
+         SIGABRT, the glibc shape. *)
+      raise Abort_exn
   | "read" ->
       (* read (inventory75): first fd-family name (muse
          72954 priced read/write/open/close/dup, then
@@ -32553,7 +32556,7 @@ and call_builtin it name args =
            Hashtbl.remove it.proc_procs h;
            VInt 0L)
   | "sa_std_process_abort" ->
-      raise (Panic_exn (134, "abort"))
+      raise Abort_exn
   | "sa_std_process_run_command_ext" ->
       let alen = Int64.to_int (to_int64 (need 1)) in
       mem_store it (need 11) U64 (VInt 0L);
@@ -43055,6 +43058,20 @@ let rec exit_code_of_result v =
   | VFallible (st, inner) -> if st <> 0L then Int64.to_int st else exit_code_of_result inner
   | _ -> 0
 
+(* PQ8 (muse 86547): the abort process boundary.  Flush
+   the host channels, restore the default SIGABRT
+   disposition, unblock it and die by the signal, so the
+   wait shape is signaled 6 like emit_c/ASM; _exit 134
+   only if the signal somehow does not kill. *)
+let die_abort () =
+  (try flush stdout with _ -> ());
+  (try flush stderr with _ -> ());
+  (try ignore (Unix.sigprocmask Unix.SIG_UNBLOCK [ Sys.sigabrt ])
+   with _ -> ());
+  (try Sys.set_signal Sys.sigabrt Sys.Signal_default with _ -> ());
+  (try Unix.kill (Unix.getpid ()) Sys.sigabrt with _ -> ());
+  Unix._exit 134
+
 let run_module m ~argv ~gas_limit ~stdout ~stderr =
   let it = create ~argv ~gas_limit ~stdout_cb:stdout ~stderr_cb:stderr m in
   let main_sig =
@@ -43073,6 +43090,15 @@ let run_module m ~argv ~gas_limit ~stdout ~stderr =
           exit_code_of_result rv
         with
         | Exit_exn code -> code
+        | Abort_exn ->
+            (* PQ8: write the PANIC line verbatim, then die
+               by SIGABRT (also in a fork child, whose wait
+               shape becomes signaled 6).  The embedding
+               host process dies with the program, the
+               C/ASM shape; call_named hosts may catch
+               Abort_exn before this boundary. *)
+            stderr "PANIC: code=134 abort\n";
+            die_abort ()
         | Panic_exn (code, msg) ->
             stderr
               (Printf.sprintf "PANIC: code=%d %s\n" code msg);
