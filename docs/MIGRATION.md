@@ -9271,6 +9271,120 @@ temp_store_directory）；状态-only 偏离
 已弃用串形），或 pg/mysql 真服务器
 差分。
 
+## 单元 183：hard_heap_limit / locking_mode /
+temp_store_directory 收口（pragma 全识）
+
+盘点：SQLite 3.45.1 pragma_list 共 66 名，
+此前未识只剩 3 名，本单元全收（kind
+63/64/65，interp+ASM 同语义），pragma_list
+扩为 66 行、66 名全识。口径经 python3
+sqlite3 3.45.1 实测（hard 小值真强制会
+毒化进程，逐例隔离子进程、大值测）。
+
+hard_heap_limit（63，数值族）：默认 0
+（无上限），query/set 均回一行当前值；
+只降不升——降低生效，升高、0、负值不
+解除也不改值，set 回行 = 尝试后的当前
+值。括号形同 = 形；纯整数串（含空白/
+符号/0x）生效，尾随 junk 串、词形、
+分数、指数、超 int64 忽略。main./aux.
+限定同值（连接级）。本引擎状态-only：
+不真强制堆上限（真 SQLite 超限回
+SQLITE_NOMEM，本引擎永不回 NOMEM），
+不做进程全局（真 SQLite 进程全局、第二
+连接可见，本引擎连接级、attach 继承/
+detach 保留），上限 cap 2^62-1（真
+SQLite 接受至 2^63-1），指数形 1e8
+真 SQLite 忽略、本引擎回 1（数值 token
+不收指数，沿既有口径），以上偏离明记。
+引号标识符/方括号数值（"40000000"/
+[30000000]）按串读、降低生效，同实测。
+
+locking_mode（64，字符串枚举）：默认
+normal，set/query 均回一行小写
+normal/exclusive。模型为每 schema
+实际模式 + 连接默认：无限定 query 回
+默认，无限定有效 set 写默认并写到所有
+schema、回行 = main 实际模式，无限定
+无效 set 不变回默认；schema 限定
+（main./aux.）query/set 为该 schema
+实际模式，限定 set 不改默认不改他
+schema；内存 schema 实际模式恒为
+exclusive（内存 main 无限定 set NORMAL
+回 exclusive 但默认变 normal、随后
+query 回 normal）；attach 新 schema
+继承连接默认，detach 保留默认。值形
+NORMAL/EXCLUSIVE 大小写不敏感，串、
+引号标识、括号形有效；BOGUS/数字/
+分数/带空格串无效忽略。事务内可切换、
+rollback 不撤销，query_only/只读可设。
+本引擎只记状态、不真改锁行为（偏离
+明记）。
+
+temp_store_directory（65，已弃用串形）：
+本 build 非无操作：默认 query 回零行
+（列名存在），set 有效目录回零行、
+随后 query 回一行该串，set '' 清除回
+零行；真 SQLite 以 access(W_OK) 判据，
+不存在/不可写目录 set 回 error 1
+not a writable directory 且状态不变
+（数字/分数形亦 error 1，词形按目录名
+判）。本引擎连接级串状态（≤31 字节）：
+不做 writable 检查（不存在串、词形
+一律接受存文本，偏离明记），数字形
+error 1 同实测，空串清除、set 零行、
+未设 query 零行同实测；不做进程全局
+（真 SQLite 进程全局，本引擎连接级、
+attach 继承）。串中引号/反斜杠 JSON
+转义同实测形状。
+
+三名共同口径：prepare 只解析、step 才
+生效，EXPLAIN 不生效，触发器体回 1，
+事务/savepoint/query_only/只读/内存库
+可跑，不落盘、不触发 save，rollback/
+savepoint 不撤销；temp./未知 schema
+限定回 1、引号 pragma 名回 1、串值超
+31 字节回 1、?/()/尾随 junk 回 1
+（既有偏离沿旧；NULL 词形本引擎按
+无效词/目录文本处理、真 SQLite 回
+语法错，偏离明记；真 SQLite temp. 限定
+locking_mode 回 exclusive、hard/tempdir
+同全局值）。
+
+pragma_list 扩为 66 行（3 名按字母序
+插入：hard_heap_limit 在 function_list
+后、locking_mode 在 legacy_alter_table
+后、temp_store_directory 在 temp_store
+后）；既有期望翻转：list179/tune180/
+tlist181/bool182 等语料 pragma_list
+JSON 1622→1705 字节、list179 facade
+step 行数 63→66、总计数 613→616。
+
+新增 pragma183 双侧同语料 495 项检查
+（pragma_list 66 行全表、hard 只降不升
+序列与各值形/坏形、locking 默认 vs
+实际含文件/内存 main 与 aux、attach
+继承与无限定广播、detach 保留、tempdir
+设/清/数字 error/词形/转义、main./aux./
+temp./未知 schema、引号名、串超 31、
+事务/savepoint 不撤销、query_only、
+EXPLAIN、触发器体回 1、prepare/step 与
+facade step、只读重开默认值、内存库）
+与跨后端相位 write/read/read2 分别
+34/30/42 项（interp↔ASM 双向写读、
+main+aux、magics SCDB110U、载荷 94256
+不变、三值不落盘、重开归默认）。
+
+剩余偏离/未验证：pragma 名已全识
+（66/66）；状态-only 偏离见上（hard
+不强制 NOMEM/不进程全局、locking
+不真改锁、tempdir 无 writable 检查/
+不进程全局）；pg/mysql 真服务器差分
+未做。全量 test_sci 读数见提交说明。
+下一步：pg/mysql 真服务器差分，或
+pragma 值形长尾（如 hard 引号数值形）
+收口。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

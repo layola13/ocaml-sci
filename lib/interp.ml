@@ -2118,7 +2118,17 @@ type sqlite_parsed =
      names / 61 trusted_schema / 62
      writable_schema (boolean value
      normalized as unit 178, connection-
-     level, set answers no row),
+     level, set answers no row); unit 183
+     the last three names: 63
+     hard_heap_limit (value normalized as
+     soft_heap_limit, -1 ignored, only a
+     lowering set applies), 64 locking_
+     mode (0 normal / 1 exclusive / -1 an
+     unrecognized value, ignored), 65
+     temp_store_directory (the string in
+     the third field with its length as
+     the value, -1 a numeric form, which
+     errors 1 at execution),
      with the object name in
      the third field (None = no argument, Some ""
      = a numeric argument, which matches nothing,
@@ -2424,6 +2434,28 @@ type sqlite_db = {
      none persisted, rollback does not
      undo them, as SQLite measured) *)
   sq_bool182 : int array;
+  (* unit 183: PRAGMA hard_heap_limit
+     (default 0 = no limit, connection-
+     level, only lowering applies, never
+     enforced and not process-global as
+     SQLite's is; see MIGRATION) /
+     locking_mode (sq_lock per schema,
+     sq_lock_default the connection
+     default an unqualified set writes to
+     every schema and a newly attached
+     schema inherits; an in-memory schema
+     always answers exclusive when
+     qualified, as SQLite; state only, no
+     real lock change) / temp_store_
+     directory (connection-level string,
+     None = unset, no writable-directory
+     check; SQLite's is process-global);
+     none persisted, rollback does not
+     undo them, as SQLite measured) *)
+  mutable sq_hard : int;
+  mutable sq_lock : int;
+  mutable sq_lock_default : int;
+  mutable sq_tempdir : string option;
   mutable sq_dv : int;
   mutable sq_dv_token : int64 option;
 }
@@ -8395,6 +8427,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         | "SHORT_COLUMN_NAMES" -> 60
         | "TRUSTED_SCHEMA" -> 61
         | "WRITABLE_SCHEMA" -> 62
+        | "HARD_HEAP_LIMIT" -> 63
+        | "LOCKING_MODE" -> 64
+        | "TEMP_STORE_DIRECTORY" -> 65
         | _ -> err ()
       in
       let parse_value () =
@@ -8489,7 +8524,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             while !pos < n && sql.[!pos] >= '0'
                   && sql.[!pos] <= '9' do incr pos done
           end;
-          if kind >= 43 && kind <= 48 then
+          if (kind >= 43 && kind <= 48)
+             || kind = 63 then
             (* unit 180 numeric tuning number,
                python3 sqlite3 3.45.1 measured.
                analysis_limit: a fractional,
@@ -8521,7 +8557,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                | 45 ->
                    if sign < 0 && !mag180 > 0
                    then -1 else !mag180
-               | 46 ->
+               | 46 | 63 ->
                    if !frac || !over64
                       || (sign < 0 && !mag180 > 0)
                    then -1 else !mag180
@@ -8585,7 +8621,11 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           then `Str t
           else `Word (sq_upper t)
         end else if is_ident_start c then
-          `Word (sq_upper (ident ()))
+          (* unit 183: temp_store_directory's
+             word form is directory text, case
+             preserved as SQLite *)
+          if kind = 65 then `Word (ident ())
+          else `Word (sq_upper (ident ()))
         else err ()
       in
       let raw =
@@ -9296,7 +9336,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             | _ -> 0
           in
           Sq_pragma (kind, Some x, None)
-      | (43 | 44 | 45 | 46), Some v ->
+      | (43 | 44 | 45 | 46 | 63), Some v ->
           (* unit 180 analysis_limit / cache_spill /
              journal_size_limit / soft_heap_limit,
              python3 sqlite3 3.45.1 measured; a
@@ -9462,13 +9502,13 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           let x =
             match kind, v with
             | _, `Num x -> x
-            | (43 | 46), `Word _ -> -1
+            | (43 | 46 | 63), `Word _ -> -1
             | 45, `Word _ -> 0
             | 44, `Word w ->
                 (match w with
                  | "OFF" | "FALSE" | "NO" -> 0
                  | _ -> -2)
-            | (43 | 46), `Str t ->
+            | (43 | 46 | 63), `Str t ->
                 (match pure_str t with
                  | None -> -1
                  | Some (acc, mod31) ->
@@ -9507,9 +9547,40 @@ let rec sq_parse (sql : string) : sqlite_parsed =
              as the bare form, as SQLite measured
              for all seven names *)
           Sq_pragma (kind, None, None)
+      | 64, Some v ->
+          (* unit 183 locking_mode: NORMAL /
+             EXCLUSIVE (word, string or quoted
+             identifier, case-insensitive) is
+             0 / 1; anything else (another
+             word/string, any number) is -1,
+             silently ignored at execution,
+             answering as SQLite measured *)
+          let code =
+            match v with
+            | `Num _ -> -1
+            | `Word w | `Str w ->
+                (match sq_upper w with
+                 | "NORMAL" -> 0
+                 | "EXCLUSIVE" -> 1
+                 | _ -> -1)
+          in
+          Sq_pragma (64, Some code, None)
+      | 65, Some v ->
+          (* unit 183 temp_store_directory: a
+             string / quoted identifier / word
+             is the directory text (at most 31
+             bytes); a number is -1 and errors
+             1 at execution, as SQLite's
+             not-a-writable-directory *)
+          (match v with
+           | `Num _ -> Sq_pragma (65, Some (-1), None)
+           | `Word w | `Str w ->
+               if String.length w > 31 then err ();
+               Sq_pragma (65, Some (String.length w),
+                          Some w))
       | kind, Some v
         when (kind >= 32 && kind <= 35)
-             || kind >= 49 ->
+             || (kind >= 49 && kind <= 62) ->
           (* unit 178/182 boolean pragmas,
              python3
              sqlite3 3.45.1 measured.  A number was
@@ -20010,6 +20081,10 @@ let sq_attach_execute db binds file name =
       sq_soft = db.sq_soft;
       sq_defcache = -2000;
       sq_bool182 = Array.copy db.sq_bool182;
+      sq_hard = db.sq_hard;
+      sq_lock = db.sq_lock_default;
+      sq_lock_default = db.sq_lock_default;
+      sq_tempdir = db.sq_tempdir;
       sq_dv = 1; sq_dv_token = sq_token }
   in
   attached.sq_state_token <-
@@ -22134,8 +22209,30 @@ let rec sq_execute_raw db binds = function
        | 45, Some x -> db.sq_jsize <- x
        | 46, Some x ->
            if x >= 0 then db.sq_soft <- x
-       | kind, Some x when kind >= 49 ->
+       | kind, Some x
+         when kind >= 49 && kind <= 62 ->
            db.sq_bool182.(kind - 49) <- x
+       | 63, Some x ->
+           (* unit 183: only a lowering set
+              applies (0 / -1 / a raise keep
+              the current limit), as SQLite;
+              the limit is never enforced *)
+           if x > 0
+              && (db.sq_hard = 0 || x < db.sq_hard)
+           then db.sq_hard <- x
+       | 64, Some x ->
+           (* unit 183 nested fallback: the
+              schema-scoped form (the top-level
+              dispatch in sq_execute_conn owns
+              the unqualified form) *)
+           if x >= 0 then db.sq_lock <- x
+       | 65, Some x ->
+           if x < 0 then raise (Sq_error 1)
+           else
+             db.sq_tempdir <-
+               (match arg with
+                | Some "" | None -> None
+                | Some t -> Some t)
        | 47, Some x ->
            (* unit 180 default_cache_size: a set
               also sets cache_size; under
@@ -22172,7 +22269,9 @@ let rec sq_execute_raw db binds = function
        | (1 | 10 | 11 | 12 | 13 | 14 | 17 | 18 | 19
           | 20 | 27 | 28 | 32 | 34 | 35 | 44 | 47),
          Some _ -> None
-       | kind, Some _ when kind >= 49 -> None
+       | kind, Some _
+         when kind >= 49 && kind <= 62 -> None
+       | 65, Some _ -> None
        | 28, None -> None
        | 34, None -> None
        | 27, None ->
@@ -22339,7 +22438,8 @@ let rec sq_execute_raw db binds = function
                  [ [ Sq_int
                        (Int64.of_int
                           db.sq_autoindex) ] ])
-       | kind, None when kind >= 49 ->
+       | kind, None
+         when kind >= 49 && kind <= 62 ->
            Some
              ([ (match kind with
                  | 49 -> "cell_size_check"
@@ -22359,6 +22459,25 @@ let rec sq_execute_raw db binds = function
               [ [ Sq_int
                     (Int64.of_int
                        db.sq_bool182.(kind - 49)) ] ])
+       | 63, _ ->
+           Some ([ "hard_heap_limit" ],
+                 [ [ Sq_int
+                       (Int64.of_int db.sq_hard) ] ])
+       | 64, _ ->
+           (* unit 183 nested fallback row: the
+              schema actual (exclusive on an
+              in-memory schema) *)
+           Some ([ "locking_mode" ],
+                 [ [ Sq_text
+                       (if db.sq_path = None
+                           || db.sq_lock <> 0
+                        then "exclusive"
+                        else "normal") ] ])
+       | 65, None ->
+           Some ([ "temp_store_directory" ],
+                 (match db.sq_tempdir with
+                  | None -> []
+                  | Some t -> [ [ Sq_text t ] ]))
        | 43, _ ->
            Some ([ "analysis_limit" ],
                  [ [ Sq_int
@@ -22456,9 +22575,9 @@ let rec sq_execute_raw db binds = function
        | 39, None ->
            (* unit 179 pragma_list: the pragma
               names this engine recognizes
-              (kinds 0-62 since unit 182),
-              alphabetical, not SQLite's
-              full 66 *)
+              (kinds 0-65 since unit 183: the
+              full SQLite 3.45.1 list of 66),
+              alphabetical *)
            Some ([ "name" ],
                  List.map
                    (fun t -> [ Sq_text t ])
@@ -22476,11 +22595,13 @@ let rec sq_execute_raw db binds = function
                      "foreign_key_list"; "foreign_keys";
                      "freelist_count"; "full_column_names";
                      "fullfsync"; "function_list";
+                    "hard_heap_limit";
                      "ignore_check_constraints"; "incremental_vacuum";
                      "index_info"; "index_list";
                      "index_xinfo"; "integrity_check";
                      "journal_mode"; "journal_size_limit";
-                     "legacy_alter_table"; "max_page_count";
+                     "legacy_alter_table"; "locking_mode";
+                    "max_page_count";
                      "mmap_size"; "module_list";
                      "optimize"; "page_count";
                      "page_size"; "pragma_list";
@@ -22491,7 +22612,8 @@ let rec sq_execute_raw db binds = function
                      "shrink_memory"; "soft_heap_limit";
                      "synchronous"; "table_info";
                      "table_list"; "table_xinfo";
-                     "temp_store"; "threads";
+                     "temp_store"; "temp_store_directory";
+                    "threads";
                      "trusted_schema"; "user_version";
                      "wal_autocheckpoint"; "wal_checkpoint";
                      "writable_schema" ])
@@ -27805,7 +27927,9 @@ let rec sq_route db sql =
         | "REVERSE_UNORDERED_SELECTS"
         | "SHORT_COLUMN_NAMES"
         | "TRUSTED_SCHEMA"
-        | "WRITABLE_SCHEMA" -> true
+        | "WRITABLE_SCHEMA"
+        | "HARD_HEAP_LIMIT"
+        | "TEMP_STORE_DIRECTORY" -> true
         | _ -> false
       in
       for k = 0 to nt - 1 do
@@ -27993,7 +28117,8 @@ let rec sq_route db sql =
                           the blanking would lose *)
                        set_target
                          (if prev = Some "PRAGMA"
-                             && w2 = "TABLE_LIST"
+                             && (w2 = "TABLE_LIST"
+                                 || w2 = "LOCKING_MODE")
                              && schema = None
                           then Some "main"
                           else schema);
@@ -28492,6 +28617,8 @@ let sq_attached_db db name =
       attached.sq_soft <- db.sq_soft;
       Array.blit db.sq_bool182 0
         attached.sq_bool182 0 14;
+      attached.sq_hard <- db.sq_hard;
+      attached.sq_tempdir <- db.sq_tempdir;
       attached
 
 (* unit 115: build the borrowing write view: the
@@ -29011,6 +29138,58 @@ let sq_execute_conn db binds schema stmt =
            result
        | Sq_attach _ | Sq_detach _ ->
            sq_execute_top db binds stmt
+       | Sq_pragma (64, value, _) ->
+           (* unit 183 locking_mode: unqualified
+              reads the connection default and a
+              valid set writes it to every
+              schema, answering main's actual
+              mode; a qualified form reads /
+              writes that schema's actual mode
+              (exclusive on an in-memory
+              schema); an unrecognized value
+              changes nothing and answers the
+              default (unqualified) or the
+              actual mode (qualified), all as
+              SQLite measured *)
+           let actual d =
+             if d.sq_path = None || d.sq_lock <> 0
+             then "exclusive" else "normal"
+           in
+           let qualified =
+             match schema with
+             | Sq_route_main -> None
+             | Sq_route_schema name -> Some name
+             | _ -> Some "main"
+           in
+           let answer =
+             match qualified, value with
+             | None, None ->
+                 if db.sq_lock_default <> 0
+                 then "exclusive" else "normal"
+             | None, Some x when x >= 0 ->
+                 db.sq_lock_default <- x;
+                 db.sq_lock <- x;
+                 List.iter
+                   (fun (_, attached) ->
+                      attached.sq_lock <- x)
+                   db.sq_attached;
+                 actual db
+             | None, Some _ ->
+                 if db.sq_lock_default <> 0
+                 then "exclusive" else "normal"
+             | Some name, _ ->
+                 let target =
+                   if sq_upper name = "MAIN" then db
+                   else sq_attached_db db name
+                 in
+                 (match value with
+                  | Some x when x >= 0 ->
+                      target.sq_lock <- x
+                  | _ -> ());
+                 actual target
+           in
+           Some ([ "locking_mode" ],
+                 [ [ Sq_text answer ] ])
        | Sq_pragma (48, _, arg) ->
            (* unit 181 table_list: unqualified
               over every schema, a qualifier
@@ -48078,6 +48257,9 @@ and call_builtin it name args =
                 sq_bool182 =
                   [| 0; 0; 0; 0; 0; 0; 0; 0;
                      0; 0; 0; 1; 1; 0 |];
+                sq_hard = 0; sq_lock = 0;
+                sq_lock_default = 0;
+                sq_tempdir = None;
                 sq_dv = 1;
                 sq_dv_token = sq_token }
             in

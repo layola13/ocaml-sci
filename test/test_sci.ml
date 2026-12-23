@@ -566543,7 +566543,7 @@ let sqlite_list179_src = {|
 @const S9 = utf8:"pragma module_list"
 @const S10 = utf8:"[]"
 @const S11 = utf8:"pragma pragma_list"
-@const S12 = utf8:"[{\"name\":\"analysis_limit\"},{\"name\":\"application_id\"},{\"name\":\"auto_vacuum\"},{\"name\":\"automatic_index\"},{\"name\":\"busy_timeout\"},{\"name\":\"cache_size\"},{\"name\":\"cache_spill\"},{\"name\":\"case_sensitive_like\"},{\"name\":\"cell_size_check\"},{\"name\":\"checkpoint_fullfsync\"},{\"name\":\"collation_list\"},{\"name\":\"compile_options\"},{\"name\":\"count_changes\"},{\"name\":\"data_version\"},{\"name\":\"database_list\"},{\"name\":\"default_cache_size\"},{\"name\":\"defer_foreign_keys\"},{\"name\":\"empty_result_callbacks\"},{\"name\":\"encoding\"},{\"name\":\"foreign_key_check\"},{\"name\":\"foreign_key_list\"},{\"name\":\"foreign_keys\"},{\"name\":\"freelist_count\"},{\"name\":\"full_column_names\"},{\"name\":\"fullfsync\"},{\"name\":\"function_list\"},{\"name\":\"ignore_check_constraints\"},{\"name\":\"incremental_vacuum\"},{\"name\":\"index_info\"},{\"name\":\"index_list\"},{\"name\":\"index_xinfo\"},{\"name\":\"integrity_check\"},{\"name\":\"journal_mode\"},{\"name\":\"journal_size_limit\"},{\"name\":\"legacy_alter_table\"},{\"name\":\"max_page_count\"},{\"name\":\"mmap_size\"},{\"name\":\"module_list\"},{\"name\":\"optimize\"},{\"name\":\"page_count\"},{\"name\":\"page_size\"},{\"name\":\"pragma_list\"},{\"name\":\"query_only\"},{\"name\":\"quick_check\"},{\"name\":\"read_uncommitted\"},{\"name\":\"recursive_triggers\"},{\"name\":\"reverse_unordered_selects\"},{\"name\":\"schema_version\"},{\"name\":\"secure_delete\"},{\"name\":\"short_column_names\"},{\"name\":\"shrink_memory\"},{\"name\":\"soft_heap_limit\"},{\"name\":\"synchronous\"},{\"name\":\"table_info\"},{\"name\":\"table_list\"},{\"name\":\"table_xinfo\"},{\"name\":\"temp_store\"},{\"name\":\"threads\"},{\"name\":\"trusted_schema\"},{\"name\":\"user_version\"},{\"name\":\"wal_autocheckpoint\"},{\"name\":\"wal_checkpoint\"},{\"name\":\"writable_schema\"}]"
+@const S12 = utf8:"[{\"name\":\"analysis_limit\"},{\"name\":\"application_id\"},{\"name\":\"auto_vacuum\"},{\"name\":\"automatic_index\"},{\"name\":\"busy_timeout\"},{\"name\":\"cache_size\"},{\"name\":\"cache_spill\"},{\"name\":\"case_sensitive_like\"},{\"name\":\"cell_size_check\"},{\"name\":\"checkpoint_fullfsync\"},{\"name\":\"collation_list\"},{\"name\":\"compile_options\"},{\"name\":\"count_changes\"},{\"name\":\"data_version\"},{\"name\":\"database_list\"},{\"name\":\"default_cache_size\"},{\"name\":\"defer_foreign_keys\"},{\"name\":\"empty_result_callbacks\"},{\"name\":\"encoding\"},{\"name\":\"foreign_key_check\"},{\"name\":\"foreign_key_list\"},{\"name\":\"foreign_keys\"},{\"name\":\"freelist_count\"},{\"name\":\"full_column_names\"},{\"name\":\"fullfsync\"},{\"name\":\"function_list\"},{\"name\":\"hard_heap_limit\"},{\"name\":\"ignore_check_constraints\"},{\"name\":\"incremental_vacuum\"},{\"name\":\"index_info\"},{\"name\":\"index_list\"},{\"name\":\"index_xinfo\"},{\"name\":\"integrity_check\"},{\"name\":\"journal_mode\"},{\"name\":\"journal_size_limit\"},{\"name\":\"legacy_alter_table\"},{\"name\":\"locking_mode\"},{\"name\":\"max_page_count\"},{\"name\":\"mmap_size\"},{\"name\":\"module_list\"},{\"name\":\"optimize\"},{\"name\":\"page_count\"},{\"name\":\"page_size\"},{\"name\":\"pragma_list\"},{\"name\":\"query_only\"},{\"name\":\"quick_check\"},{\"name\":\"read_uncommitted\"},{\"name\":\"recursive_triggers\"},{\"name\":\"reverse_unordered_selects\"},{\"name\":\"schema_version\"},{\"name\":\"secure_delete\"},{\"name\":\"short_column_names\"},{\"name\":\"shrink_memory\"},{\"name\":\"soft_heap_limit\"},{\"name\":\"synchronous\"},{\"name\":\"table_info\"},{\"name\":\"table_list\"},{\"name\":\"table_xinfo\"},{\"name\":\"temp_store\"},{\"name\":\"temp_store_directory\"},{\"name\":\"threads\"},{\"name\":\"trusted_schema\"},{\"name\":\"user_version\"},{\"name\":\"wal_autocheckpoint\"},{\"name\":\"wal_checkpoint\"},{\"name\":\"writable_schema\"}]"
 @const S13 = utf8:"pragma wal_checkpoint"
 @const S14 = utf8:"[{\"busy\":0,\"log\":-1,\"checkpointed\":-1}]"
 @const S15 = utf8:"pragma shrink_memory"
@@ -566860,12 +566860,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S12, 1622)
+    c = call @chks(&p, &S12, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -567345,12 +567345,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S12, 1622)
+    c = call @chks(&p, &S12, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -567360,12 +567360,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S12, 1622)
+    c = call @chks(&p, &S12, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -567375,12 +567375,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S12, 1622)
+    c = call @chks(&p, &S12, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -567390,12 +567390,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S12, 1622)
+    c = call @chks(&p, &S12, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -567405,12 +567405,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S12, 1622)
+    c = call @chks(&p, &S12, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -567420,12 +567420,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S12, 1622)
+    c = call @chks(&p, &S12, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -567435,12 +567435,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S12, 1622)
+    c = call @chks(&p, &S12, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -567450,12 +567450,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S12, 1622)
+    c = call @chks(&p, &S12, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -567465,12 +567465,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S12, 1622)
+    c = call @chks(&p, &S12, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -568095,12 +568095,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S12, 1622)
+    c = call @chks(&p, &S12, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -568465,12 +568465,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S12, 1622)
+    c = call @chks(&p, &S12, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -568779,6 +568779,21 @@ L_ENTRY:
     v = load slot+0 as u64
     stmt = add v, 0
     !v
+    r = call @sqlite3_step(stmt)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sqlite3_step(stmt)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sqlite3_step(stmt)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
     r = call @sqlite3_step(stmt)
     c = call @chk(r, 100)
     cnt = add cnt, c
@@ -569476,12 +569491,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S12, 1622)
+    c = call @chks(&p, &S12, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -569576,12 +569591,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S12, 1622)
+    c = call @chks(&p, &S12, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -569700,12 +569715,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S12, 1622)
+    c = call @chks(&p, &S12, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -569819,12 +569834,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S12, 1622)
+    c = call @chks(&p, &S12, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -569908,12 +569923,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S12, 1622)
+    c = call @chks(&p, &S12, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -569923,7 +569938,7 @@ L_ENTRY:
     !c
     !r
     !db
-    c = call @chk(cnt, 613)
+    c = call @chk(cnt, 616)
     !cnt
     br c -> L_OK, L_ERR
 L_OK:
@@ -569956,7 +569971,7 @@ let sqlite_list179_write_src = {|
 @const S17 = utf8:"[]"
 @const S18 = utf8:"pragma aux.module_list"
 @const S19 = utf8:"pragma pragma_list"
-@const S20 = utf8:"[{\"name\":\"analysis_limit\"},{\"name\":\"application_id\"},{\"name\":\"auto_vacuum\"},{\"name\":\"automatic_index\"},{\"name\":\"busy_timeout\"},{\"name\":\"cache_size\"},{\"name\":\"cache_spill\"},{\"name\":\"case_sensitive_like\"},{\"name\":\"cell_size_check\"},{\"name\":\"checkpoint_fullfsync\"},{\"name\":\"collation_list\"},{\"name\":\"compile_options\"},{\"name\":\"count_changes\"},{\"name\":\"data_version\"},{\"name\":\"database_list\"},{\"name\":\"default_cache_size\"},{\"name\":\"defer_foreign_keys\"},{\"name\":\"empty_result_callbacks\"},{\"name\":\"encoding\"},{\"name\":\"foreign_key_check\"},{\"name\":\"foreign_key_list\"},{\"name\":\"foreign_keys\"},{\"name\":\"freelist_count\"},{\"name\":\"full_column_names\"},{\"name\":\"fullfsync\"},{\"name\":\"function_list\"},{\"name\":\"ignore_check_constraints\"},{\"name\":\"incremental_vacuum\"},{\"name\":\"index_info\"},{\"name\":\"index_list\"},{\"name\":\"index_xinfo\"},{\"name\":\"integrity_check\"},{\"name\":\"journal_mode\"},{\"name\":\"journal_size_limit\"},{\"name\":\"legacy_alter_table\"},{\"name\":\"max_page_count\"},{\"name\":\"mmap_size\"},{\"name\":\"module_list\"},{\"name\":\"optimize\"},{\"name\":\"page_count\"},{\"name\":\"page_size\"},{\"name\":\"pragma_list\"},{\"name\":\"query_only\"},{\"name\":\"quick_check\"},{\"name\":\"read_uncommitted\"},{\"name\":\"recursive_triggers\"},{\"name\":\"reverse_unordered_selects\"},{\"name\":\"schema_version\"},{\"name\":\"secure_delete\"},{\"name\":\"short_column_names\"},{\"name\":\"shrink_memory\"},{\"name\":\"soft_heap_limit\"},{\"name\":\"synchronous\"},{\"name\":\"table_info\"},{\"name\":\"table_list\"},{\"name\":\"table_xinfo\"},{\"name\":\"temp_store\"},{\"name\":\"threads\"},{\"name\":\"trusted_schema\"},{\"name\":\"user_version\"},{\"name\":\"wal_autocheckpoint\"},{\"name\":\"wal_checkpoint\"},{\"name\":\"writable_schema\"}]"
+@const S20 = utf8:"[{\"name\":\"analysis_limit\"},{\"name\":\"application_id\"},{\"name\":\"auto_vacuum\"},{\"name\":\"automatic_index\"},{\"name\":\"busy_timeout\"},{\"name\":\"cache_size\"},{\"name\":\"cache_spill\"},{\"name\":\"case_sensitive_like\"},{\"name\":\"cell_size_check\"},{\"name\":\"checkpoint_fullfsync\"},{\"name\":\"collation_list\"},{\"name\":\"compile_options\"},{\"name\":\"count_changes\"},{\"name\":\"data_version\"},{\"name\":\"database_list\"},{\"name\":\"default_cache_size\"},{\"name\":\"defer_foreign_keys\"},{\"name\":\"empty_result_callbacks\"},{\"name\":\"encoding\"},{\"name\":\"foreign_key_check\"},{\"name\":\"foreign_key_list\"},{\"name\":\"foreign_keys\"},{\"name\":\"freelist_count\"},{\"name\":\"full_column_names\"},{\"name\":\"fullfsync\"},{\"name\":\"function_list\"},{\"name\":\"hard_heap_limit\"},{\"name\":\"ignore_check_constraints\"},{\"name\":\"incremental_vacuum\"},{\"name\":\"index_info\"},{\"name\":\"index_list\"},{\"name\":\"index_xinfo\"},{\"name\":\"integrity_check\"},{\"name\":\"journal_mode\"},{\"name\":\"journal_size_limit\"},{\"name\":\"legacy_alter_table\"},{\"name\":\"locking_mode\"},{\"name\":\"max_page_count\"},{\"name\":\"mmap_size\"},{\"name\":\"module_list\"},{\"name\":\"optimize\"},{\"name\":\"page_count\"},{\"name\":\"page_size\"},{\"name\":\"pragma_list\"},{\"name\":\"query_only\"},{\"name\":\"quick_check\"},{\"name\":\"read_uncommitted\"},{\"name\":\"recursive_triggers\"},{\"name\":\"reverse_unordered_selects\"},{\"name\":\"schema_version\"},{\"name\":\"secure_delete\"},{\"name\":\"short_column_names\"},{\"name\":\"shrink_memory\"},{\"name\":\"soft_heap_limit\"},{\"name\":\"synchronous\"},{\"name\":\"table_info\"},{\"name\":\"table_list\"},{\"name\":\"table_xinfo\"},{\"name\":\"temp_store\"},{\"name\":\"temp_store_directory\"},{\"name\":\"threads\"},{\"name\":\"trusted_schema\"},{\"name\":\"user_version\"},{\"name\":\"wal_autocheckpoint\"},{\"name\":\"wal_checkpoint\"},{\"name\":\"writable_schema\"}]"
 @const S21 = utf8:"pragma aux.pragma_list"
 @const S22 = utf8:"pragma wal_checkpoint"
 @const S23 = utf8:"[{\"busy\":0,\"log\":-1,\"checkpointed\":-1}]"
@@ -570165,12 +570180,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S20, 1622)
+    c = call @chks(&p, &S20, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -570180,12 +570195,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S20, 1622)
+    c = call @chks(&p, &S20, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -570314,7 +570329,7 @@ let sqlite_list179_read_src = {|
 @const S8 = utf8:"pragma module_list"
 @const S9 = utf8:"[]"
 @const S10 = utf8:"pragma pragma_list"
-@const S11 = utf8:"[{\"name\":\"analysis_limit\"},{\"name\":\"application_id\"},{\"name\":\"auto_vacuum\"},{\"name\":\"automatic_index\"},{\"name\":\"busy_timeout\"},{\"name\":\"cache_size\"},{\"name\":\"cache_spill\"},{\"name\":\"case_sensitive_like\"},{\"name\":\"cell_size_check\"},{\"name\":\"checkpoint_fullfsync\"},{\"name\":\"collation_list\"},{\"name\":\"compile_options\"},{\"name\":\"count_changes\"},{\"name\":\"data_version\"},{\"name\":\"database_list\"},{\"name\":\"default_cache_size\"},{\"name\":\"defer_foreign_keys\"},{\"name\":\"empty_result_callbacks\"},{\"name\":\"encoding\"},{\"name\":\"foreign_key_check\"},{\"name\":\"foreign_key_list\"},{\"name\":\"foreign_keys\"},{\"name\":\"freelist_count\"},{\"name\":\"full_column_names\"},{\"name\":\"fullfsync\"},{\"name\":\"function_list\"},{\"name\":\"ignore_check_constraints\"},{\"name\":\"incremental_vacuum\"},{\"name\":\"index_info\"},{\"name\":\"index_list\"},{\"name\":\"index_xinfo\"},{\"name\":\"integrity_check\"},{\"name\":\"journal_mode\"},{\"name\":\"journal_size_limit\"},{\"name\":\"legacy_alter_table\"},{\"name\":\"max_page_count\"},{\"name\":\"mmap_size\"},{\"name\":\"module_list\"},{\"name\":\"optimize\"},{\"name\":\"page_count\"},{\"name\":\"page_size\"},{\"name\":\"pragma_list\"},{\"name\":\"query_only\"},{\"name\":\"quick_check\"},{\"name\":\"read_uncommitted\"},{\"name\":\"recursive_triggers\"},{\"name\":\"reverse_unordered_selects\"},{\"name\":\"schema_version\"},{\"name\":\"secure_delete\"},{\"name\":\"short_column_names\"},{\"name\":\"shrink_memory\"},{\"name\":\"soft_heap_limit\"},{\"name\":\"synchronous\"},{\"name\":\"table_info\"},{\"name\":\"table_list\"},{\"name\":\"table_xinfo\"},{\"name\":\"temp_store\"},{\"name\":\"threads\"},{\"name\":\"trusted_schema\"},{\"name\":\"user_version\"},{\"name\":\"wal_autocheckpoint\"},{\"name\":\"wal_checkpoint\"},{\"name\":\"writable_schema\"}]"
+@const S11 = utf8:"[{\"name\":\"analysis_limit\"},{\"name\":\"application_id\"},{\"name\":\"auto_vacuum\"},{\"name\":\"automatic_index\"},{\"name\":\"busy_timeout\"},{\"name\":\"cache_size\"},{\"name\":\"cache_spill\"},{\"name\":\"case_sensitive_like\"},{\"name\":\"cell_size_check\"},{\"name\":\"checkpoint_fullfsync\"},{\"name\":\"collation_list\"},{\"name\":\"compile_options\"},{\"name\":\"count_changes\"},{\"name\":\"data_version\"},{\"name\":\"database_list\"},{\"name\":\"default_cache_size\"},{\"name\":\"defer_foreign_keys\"},{\"name\":\"empty_result_callbacks\"},{\"name\":\"encoding\"},{\"name\":\"foreign_key_check\"},{\"name\":\"foreign_key_list\"},{\"name\":\"foreign_keys\"},{\"name\":\"freelist_count\"},{\"name\":\"full_column_names\"},{\"name\":\"fullfsync\"},{\"name\":\"function_list\"},{\"name\":\"hard_heap_limit\"},{\"name\":\"ignore_check_constraints\"},{\"name\":\"incremental_vacuum\"},{\"name\":\"index_info\"},{\"name\":\"index_list\"},{\"name\":\"index_xinfo\"},{\"name\":\"integrity_check\"},{\"name\":\"journal_mode\"},{\"name\":\"journal_size_limit\"},{\"name\":\"legacy_alter_table\"},{\"name\":\"locking_mode\"},{\"name\":\"max_page_count\"},{\"name\":\"mmap_size\"},{\"name\":\"module_list\"},{\"name\":\"optimize\"},{\"name\":\"page_count\"},{\"name\":\"page_size\"},{\"name\":\"pragma_list\"},{\"name\":\"query_only\"},{\"name\":\"quick_check\"},{\"name\":\"read_uncommitted\"},{\"name\":\"recursive_triggers\"},{\"name\":\"reverse_unordered_selects\"},{\"name\":\"schema_version\"},{\"name\":\"secure_delete\"},{\"name\":\"short_column_names\"},{\"name\":\"shrink_memory\"},{\"name\":\"soft_heap_limit\"},{\"name\":\"synchronous\"},{\"name\":\"table_info\"},{\"name\":\"table_list\"},{\"name\":\"table_xinfo\"},{\"name\":\"temp_store\"},{\"name\":\"temp_store_directory\"},{\"name\":\"threads\"},{\"name\":\"trusted_schema\"},{\"name\":\"user_version\"},{\"name\":\"wal_autocheckpoint\"},{\"name\":\"wal_checkpoint\"},{\"name\":\"writable_schema\"}]"
 @const S12 = utf8:"pragma wal_checkpoint"
 @const S13 = utf8:"[{\"busy\":0,\"log\":-1,\"checkpointed\":-1}]"
 @const S14 = utf8:"pragma shrink_memory"
@@ -570466,12 +570481,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S11, 1622)
+    c = call @chks(&p, &S11, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -570591,12 +570606,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S11, 1622)
+    c = call @chks(&p, &S11, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -570676,7 +570691,7 @@ let sqlite_list179_read2_src = {|
 @const S4 = utf8:"pragma compile_options"
 @const S5 = utf8:"[{\"compile_options\":\"DEFAULT_CACHE_SIZE=-2000\"},{\"compile_options\":\"DEFAULT_MMAP_SIZE=0\"},{\"compile_options\":\"DEFAULT_PAGE_SIZE=4096\"},{\"compile_options\":\"DEFAULT_SYNCHRONOUS=2\"},{\"compile_options\":\"DEFAULT_WAL_AUTOCHECKPOINT=1000\"},{\"compile_options\":\"MAX_ATTACHED=10\"},{\"compile_options\":\"MAX_COLUMN=8\"},{\"compile_options\":\"MAX_FUNCTION_ARG=8\"},{\"compile_options\":\"MAX_PAGE_SIZE=65536\"},{\"compile_options\":\"MAX_SQL_LENGTH=511\"},{\"compile_options\":\"MAX_TRIGGER_DEPTH=8\"}]"
 @const S6 = utf8:"pragma pragma_list"
-@const S7 = utf8:"[{\"name\":\"analysis_limit\"},{\"name\":\"application_id\"},{\"name\":\"auto_vacuum\"},{\"name\":\"automatic_index\"},{\"name\":\"busy_timeout\"},{\"name\":\"cache_size\"},{\"name\":\"cache_spill\"},{\"name\":\"case_sensitive_like\"},{\"name\":\"cell_size_check\"},{\"name\":\"checkpoint_fullfsync\"},{\"name\":\"collation_list\"},{\"name\":\"compile_options\"},{\"name\":\"count_changes\"},{\"name\":\"data_version\"},{\"name\":\"database_list\"},{\"name\":\"default_cache_size\"},{\"name\":\"defer_foreign_keys\"},{\"name\":\"empty_result_callbacks\"},{\"name\":\"encoding\"},{\"name\":\"foreign_key_check\"},{\"name\":\"foreign_key_list\"},{\"name\":\"foreign_keys\"},{\"name\":\"freelist_count\"},{\"name\":\"full_column_names\"},{\"name\":\"fullfsync\"},{\"name\":\"function_list\"},{\"name\":\"ignore_check_constraints\"},{\"name\":\"incremental_vacuum\"},{\"name\":\"index_info\"},{\"name\":\"index_list\"},{\"name\":\"index_xinfo\"},{\"name\":\"integrity_check\"},{\"name\":\"journal_mode\"},{\"name\":\"journal_size_limit\"},{\"name\":\"legacy_alter_table\"},{\"name\":\"max_page_count\"},{\"name\":\"mmap_size\"},{\"name\":\"module_list\"},{\"name\":\"optimize\"},{\"name\":\"page_count\"},{\"name\":\"page_size\"},{\"name\":\"pragma_list\"},{\"name\":\"query_only\"},{\"name\":\"quick_check\"},{\"name\":\"read_uncommitted\"},{\"name\":\"recursive_triggers\"},{\"name\":\"reverse_unordered_selects\"},{\"name\":\"schema_version\"},{\"name\":\"secure_delete\"},{\"name\":\"short_column_names\"},{\"name\":\"shrink_memory\"},{\"name\":\"soft_heap_limit\"},{\"name\":\"synchronous\"},{\"name\":\"table_info\"},{\"name\":\"table_list\"},{\"name\":\"table_xinfo\"},{\"name\":\"temp_store\"},{\"name\":\"threads\"},{\"name\":\"trusted_schema\"},{\"name\":\"user_version\"},{\"name\":\"wal_autocheckpoint\"},{\"name\":\"wal_checkpoint\"},{\"name\":\"writable_schema\"}]"
+@const S7 = utf8:"[{\"name\":\"analysis_limit\"},{\"name\":\"application_id\"},{\"name\":\"auto_vacuum\"},{\"name\":\"automatic_index\"},{\"name\":\"busy_timeout\"},{\"name\":\"cache_size\"},{\"name\":\"cache_spill\"},{\"name\":\"case_sensitive_like\"},{\"name\":\"cell_size_check\"},{\"name\":\"checkpoint_fullfsync\"},{\"name\":\"collation_list\"},{\"name\":\"compile_options\"},{\"name\":\"count_changes\"},{\"name\":\"data_version\"},{\"name\":\"database_list\"},{\"name\":\"default_cache_size\"},{\"name\":\"defer_foreign_keys\"},{\"name\":\"empty_result_callbacks\"},{\"name\":\"encoding\"},{\"name\":\"foreign_key_check\"},{\"name\":\"foreign_key_list\"},{\"name\":\"foreign_keys\"},{\"name\":\"freelist_count\"},{\"name\":\"full_column_names\"},{\"name\":\"fullfsync\"},{\"name\":\"function_list\"},{\"name\":\"hard_heap_limit\"},{\"name\":\"ignore_check_constraints\"},{\"name\":\"incremental_vacuum\"},{\"name\":\"index_info\"},{\"name\":\"index_list\"},{\"name\":\"index_xinfo\"},{\"name\":\"integrity_check\"},{\"name\":\"journal_mode\"},{\"name\":\"journal_size_limit\"},{\"name\":\"legacy_alter_table\"},{\"name\":\"locking_mode\"},{\"name\":\"max_page_count\"},{\"name\":\"mmap_size\"},{\"name\":\"module_list\"},{\"name\":\"optimize\"},{\"name\":\"page_count\"},{\"name\":\"page_size\"},{\"name\":\"pragma_list\"},{\"name\":\"query_only\"},{\"name\":\"quick_check\"},{\"name\":\"read_uncommitted\"},{\"name\":\"recursive_triggers\"},{\"name\":\"reverse_unordered_selects\"},{\"name\":\"schema_version\"},{\"name\":\"secure_delete\"},{\"name\":\"short_column_names\"},{\"name\":\"shrink_memory\"},{\"name\":\"soft_heap_limit\"},{\"name\":\"synchronous\"},{\"name\":\"table_info\"},{\"name\":\"table_list\"},{\"name\":\"table_xinfo\"},{\"name\":\"temp_store\"},{\"name\":\"temp_store_directory\"},{\"name\":\"threads\"},{\"name\":\"trusted_schema\"},{\"name\":\"user_version\"},{\"name\":\"wal_autocheckpoint\"},{\"name\":\"wal_checkpoint\"},{\"name\":\"writable_schema\"}]"
 @const S8 = utf8:"pragma wal_checkpoint"
 @const S9 = utf8:"[{\"busy\":0,\"log\":-1,\"checkpointed\":-1}]"
 @const S10 = utf8:"pragma shrink_memory"
@@ -570797,12 +570812,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S7, 1622)
+    c = call @chks(&p, &S7, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -570892,12 +570907,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S7, 1622)
+    c = call @chks(&p, &S7, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -570994,7 +571009,7 @@ let sqlite_tune180_src = {|
 @const S14 = utf8:"[{\"cache_size\":-2000}]"
 @const S15 = utf8:"pragma cache_size"
 @const S16 = utf8:"pragma pragma_list"
-@const S17 = utf8:"[{\"name\":\"analysis_limit\"},{\"name\":\"application_id\"},{\"name\":\"auto_vacuum\"},{\"name\":\"automatic_index\"},{\"name\":\"busy_timeout\"},{\"name\":\"cache_size\"},{\"name\":\"cache_spill\"},{\"name\":\"case_sensitive_like\"},{\"name\":\"cell_size_check\"},{\"name\":\"checkpoint_fullfsync\"},{\"name\":\"collation_list\"},{\"name\":\"compile_options\"},{\"name\":\"count_changes\"},{\"name\":\"data_version\"},{\"name\":\"database_list\"},{\"name\":\"default_cache_size\"},{\"name\":\"defer_foreign_keys\"},{\"name\":\"empty_result_callbacks\"},{\"name\":\"encoding\"},{\"name\":\"foreign_key_check\"},{\"name\":\"foreign_key_list\"},{\"name\":\"foreign_keys\"},{\"name\":\"freelist_count\"},{\"name\":\"full_column_names\"},{\"name\":\"fullfsync\"},{\"name\":\"function_list\"},{\"name\":\"ignore_check_constraints\"},{\"name\":\"incremental_vacuum\"},{\"name\":\"index_info\"},{\"name\":\"index_list\"},{\"name\":\"index_xinfo\"},{\"name\":\"integrity_check\"},{\"name\":\"journal_mode\"},{\"name\":\"journal_size_limit\"},{\"name\":\"legacy_alter_table\"},{\"name\":\"max_page_count\"},{\"name\":\"mmap_size\"},{\"name\":\"module_list\"},{\"name\":\"optimize\"},{\"name\":\"page_count\"},{\"name\":\"page_size\"},{\"name\":\"pragma_list\"},{\"name\":\"query_only\"},{\"name\":\"quick_check\"},{\"name\":\"read_uncommitted\"},{\"name\":\"recursive_triggers\"},{\"name\":\"reverse_unordered_selects\"},{\"name\":\"schema_version\"},{\"name\":\"secure_delete\"},{\"name\":\"short_column_names\"},{\"name\":\"shrink_memory\"},{\"name\":\"soft_heap_limit\"},{\"name\":\"synchronous\"},{\"name\":\"table_info\"},{\"name\":\"table_list\"},{\"name\":\"table_xinfo\"},{\"name\":\"temp_store\"},{\"name\":\"threads\"},{\"name\":\"trusted_schema\"},{\"name\":\"user_version\"},{\"name\":\"wal_autocheckpoint\"},{\"name\":\"wal_checkpoint\"},{\"name\":\"writable_schema\"}]"
+@const S17 = utf8:"[{\"name\":\"analysis_limit\"},{\"name\":\"application_id\"},{\"name\":\"auto_vacuum\"},{\"name\":\"automatic_index\"},{\"name\":\"busy_timeout\"},{\"name\":\"cache_size\"},{\"name\":\"cache_spill\"},{\"name\":\"case_sensitive_like\"},{\"name\":\"cell_size_check\"},{\"name\":\"checkpoint_fullfsync\"},{\"name\":\"collation_list\"},{\"name\":\"compile_options\"},{\"name\":\"count_changes\"},{\"name\":\"data_version\"},{\"name\":\"database_list\"},{\"name\":\"default_cache_size\"},{\"name\":\"defer_foreign_keys\"},{\"name\":\"empty_result_callbacks\"},{\"name\":\"encoding\"},{\"name\":\"foreign_key_check\"},{\"name\":\"foreign_key_list\"},{\"name\":\"foreign_keys\"},{\"name\":\"freelist_count\"},{\"name\":\"full_column_names\"},{\"name\":\"fullfsync\"},{\"name\":\"function_list\"},{\"name\":\"hard_heap_limit\"},{\"name\":\"ignore_check_constraints\"},{\"name\":\"incremental_vacuum\"},{\"name\":\"index_info\"},{\"name\":\"index_list\"},{\"name\":\"index_xinfo\"},{\"name\":\"integrity_check\"},{\"name\":\"journal_mode\"},{\"name\":\"journal_size_limit\"},{\"name\":\"legacy_alter_table\"},{\"name\":\"locking_mode\"},{\"name\":\"max_page_count\"},{\"name\":\"mmap_size\"},{\"name\":\"module_list\"},{\"name\":\"optimize\"},{\"name\":\"page_count\"},{\"name\":\"page_size\"},{\"name\":\"pragma_list\"},{\"name\":\"query_only\"},{\"name\":\"quick_check\"},{\"name\":\"read_uncommitted\"},{\"name\":\"recursive_triggers\"},{\"name\":\"reverse_unordered_selects\"},{\"name\":\"schema_version\"},{\"name\":\"secure_delete\"},{\"name\":\"short_column_names\"},{\"name\":\"shrink_memory\"},{\"name\":\"soft_heap_limit\"},{\"name\":\"synchronous\"},{\"name\":\"table_info\"},{\"name\":\"table_list\"},{\"name\":\"table_xinfo\"},{\"name\":\"temp_store\"},{\"name\":\"temp_store_directory\"},{\"name\":\"threads\"},{\"name\":\"trusted_schema\"},{\"name\":\"user_version\"},{\"name\":\"wal_autocheckpoint\"},{\"name\":\"wal_checkpoint\"},{\"name\":\"writable_schema\"}]"
 @const S18 = utf8:"pragma analysis_limit=777"
 @const S19 = utf8:"[{\"analysis_limit\":777}]"
 @const S20 = utf8:"pragma analysis_limit=0"
@@ -571440,12 +571455,12 @@ L_ENTRY:
     cnt = add cnt, c
     !c
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S17, 1622)
+    c = call @chks(&p, &S17, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -576876,7 +576891,7 @@ let sqlite_tlist181_src = {|
 @const S9 = utf8:"pragma temp.table_list"
 @const S10 = utf8:"pragma nosuch.table_list"
 @const S11 = utf8:"pragma pragma_list"
-@const S12 = utf8:"[{\"name\":\"analysis_limit\"},{\"name\":\"application_id\"},{\"name\":\"auto_vacuum\"},{\"name\":\"automatic_index\"},{\"name\":\"busy_timeout\"},{\"name\":\"cache_size\"},{\"name\":\"cache_spill\"},{\"name\":\"case_sensitive_like\"},{\"name\":\"cell_size_check\"},{\"name\":\"checkpoint_fullfsync\"},{\"name\":\"collation_list\"},{\"name\":\"compile_options\"},{\"name\":\"count_changes\"},{\"name\":\"data_version\"},{\"name\":\"database_list\"},{\"name\":\"default_cache_size\"},{\"name\":\"defer_foreign_keys\"},{\"name\":\"empty_result_callbacks\"},{\"name\":\"encoding\"},{\"name\":\"foreign_key_check\"},{\"name\":\"foreign_key_list\"},{\"name\":\"foreign_keys\"},{\"name\":\"freelist_count\"},{\"name\":\"full_column_names\"},{\"name\":\"fullfsync\"},{\"name\":\"function_list\"},{\"name\":\"ignore_check_constraints\"},{\"name\":\"incremental_vacuum\"},{\"name\":\"index_info\"},{\"name\":\"index_list\"},{\"name\":\"index_xinfo\"},{\"name\":\"integrity_check\"},{\"name\":\"journal_mode\"},{\"name\":\"journal_size_limit\"},{\"name\":\"legacy_alter_table\"},{\"name\":\"max_page_count\"},{\"name\":\"mmap_size\"},{\"name\":\"module_list\"},{\"name\":\"optimize\"},{\"name\":\"page_count\"},{\"name\":\"page_size\"},{\"name\":\"pragma_list\"},{\"name\":\"query_only\"},{\"name\":\"quick_check\"},{\"name\":\"read_uncommitted\"},{\"name\":\"recursive_triggers\"},{\"name\":\"reverse_unordered_selects\"},{\"name\":\"schema_version\"},{\"name\":\"secure_delete\"},{\"name\":\"short_column_names\"},{\"name\":\"shrink_memory\"},{\"name\":\"soft_heap_limit\"},{\"name\":\"synchronous\"},{\"name\":\"table_info\"},{\"name\":\"table_list\"},{\"name\":\"table_xinfo\"},{\"name\":\"temp_store\"},{\"name\":\"threads\"},{\"name\":\"trusted_schema\"},{\"name\":\"user_version\"},{\"name\":\"wal_autocheckpoint\"},{\"name\":\"wal_checkpoint\"},{\"name\":\"writable_schema\"}]"
+@const S12 = utf8:"[{\"name\":\"analysis_limit\"},{\"name\":\"application_id\"},{\"name\":\"auto_vacuum\"},{\"name\":\"automatic_index\"},{\"name\":\"busy_timeout\"},{\"name\":\"cache_size\"},{\"name\":\"cache_spill\"},{\"name\":\"case_sensitive_like\"},{\"name\":\"cell_size_check\"},{\"name\":\"checkpoint_fullfsync\"},{\"name\":\"collation_list\"},{\"name\":\"compile_options\"},{\"name\":\"count_changes\"},{\"name\":\"data_version\"},{\"name\":\"database_list\"},{\"name\":\"default_cache_size\"},{\"name\":\"defer_foreign_keys\"},{\"name\":\"empty_result_callbacks\"},{\"name\":\"encoding\"},{\"name\":\"foreign_key_check\"},{\"name\":\"foreign_key_list\"},{\"name\":\"foreign_keys\"},{\"name\":\"freelist_count\"},{\"name\":\"full_column_names\"},{\"name\":\"fullfsync\"},{\"name\":\"function_list\"},{\"name\":\"hard_heap_limit\"},{\"name\":\"ignore_check_constraints\"},{\"name\":\"incremental_vacuum\"},{\"name\":\"index_info\"},{\"name\":\"index_list\"},{\"name\":\"index_xinfo\"},{\"name\":\"integrity_check\"},{\"name\":\"journal_mode\"},{\"name\":\"journal_size_limit\"},{\"name\":\"legacy_alter_table\"},{\"name\":\"locking_mode\"},{\"name\":\"max_page_count\"},{\"name\":\"mmap_size\"},{\"name\":\"module_list\"},{\"name\":\"optimize\"},{\"name\":\"page_count\"},{\"name\":\"page_size\"},{\"name\":\"pragma_list\"},{\"name\":\"query_only\"},{\"name\":\"quick_check\"},{\"name\":\"read_uncommitted\"},{\"name\":\"recursive_triggers\"},{\"name\":\"reverse_unordered_selects\"},{\"name\":\"schema_version\"},{\"name\":\"secure_delete\"},{\"name\":\"short_column_names\"},{\"name\":\"shrink_memory\"},{\"name\":\"soft_heap_limit\"},{\"name\":\"synchronous\"},{\"name\":\"table_info\"},{\"name\":\"table_list\"},{\"name\":\"table_xinfo\"},{\"name\":\"temp_store\"},{\"name\":\"temp_store_directory\"},{\"name\":\"threads\"},{\"name\":\"trusted_schema\"},{\"name\":\"user_version\"},{\"name\":\"wal_autocheckpoint\"},{\"name\":\"wal_checkpoint\"},{\"name\":\"writable_schema\"}]"
 @const S13 = utf8:"pragma table_list(sqlite_schema)"
 @const S14 = utf8:"[]"
 @const S15 = utf8:"pragma table_list(t)"
@@ -577094,12 +577109,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S12, 1622)
+    c = call @chks(&p, &S12, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -578696,7 +578711,7 @@ let sqlite_bool182_src = {|
 @const S5 = utf8:"sq182_aux2.db"
 @const S6 = utf8:"sq182_aux2.db.lock"
 @const S7 = utf8:"pragma pragma_list"
-@const S8 = utf8:"[{\"name\":\"analysis_limit\"},{\"name\":\"application_id\"},{\"name\":\"auto_vacuum\"},{\"name\":\"automatic_index\"},{\"name\":\"busy_timeout\"},{\"name\":\"cache_size\"},{\"name\":\"cache_spill\"},{\"name\":\"case_sensitive_like\"},{\"name\":\"cell_size_check\"},{\"name\":\"checkpoint_fullfsync\"},{\"name\":\"collation_list\"},{\"name\":\"compile_options\"},{\"name\":\"count_changes\"},{\"name\":\"data_version\"},{\"name\":\"database_list\"},{\"name\":\"default_cache_size\"},{\"name\":\"defer_foreign_keys\"},{\"name\":\"empty_result_callbacks\"},{\"name\":\"encoding\"},{\"name\":\"foreign_key_check\"},{\"name\":\"foreign_key_list\"},{\"name\":\"foreign_keys\"},{\"name\":\"freelist_count\"},{\"name\":\"full_column_names\"},{\"name\":\"fullfsync\"},{\"name\":\"function_list\"},{\"name\":\"ignore_check_constraints\"},{\"name\":\"incremental_vacuum\"},{\"name\":\"index_info\"},{\"name\":\"index_list\"},{\"name\":\"index_xinfo\"},{\"name\":\"integrity_check\"},{\"name\":\"journal_mode\"},{\"name\":\"journal_size_limit\"},{\"name\":\"legacy_alter_table\"},{\"name\":\"max_page_count\"},{\"name\":\"mmap_size\"},{\"name\":\"module_list\"},{\"name\":\"optimize\"},{\"name\":\"page_count\"},{\"name\":\"page_size\"},{\"name\":\"pragma_list\"},{\"name\":\"query_only\"},{\"name\":\"quick_check\"},{\"name\":\"read_uncommitted\"},{\"name\":\"recursive_triggers\"},{\"name\":\"reverse_unordered_selects\"},{\"name\":\"schema_version\"},{\"name\":\"secure_delete\"},{\"name\":\"short_column_names\"},{\"name\":\"shrink_memory\"},{\"name\":\"soft_heap_limit\"},{\"name\":\"synchronous\"},{\"name\":\"table_info\"},{\"name\":\"table_list\"},{\"name\":\"table_xinfo\"},{\"name\":\"temp_store\"},{\"name\":\"threads\"},{\"name\":\"trusted_schema\"},{\"name\":\"user_version\"},{\"name\":\"wal_autocheckpoint\"},{\"name\":\"wal_checkpoint\"},{\"name\":\"writable_schema\"}]"
+@const S8 = utf8:"[{\"name\":\"analysis_limit\"},{\"name\":\"application_id\"},{\"name\":\"auto_vacuum\"},{\"name\":\"automatic_index\"},{\"name\":\"busy_timeout\"},{\"name\":\"cache_size\"},{\"name\":\"cache_spill\"},{\"name\":\"case_sensitive_like\"},{\"name\":\"cell_size_check\"},{\"name\":\"checkpoint_fullfsync\"},{\"name\":\"collation_list\"},{\"name\":\"compile_options\"},{\"name\":\"count_changes\"},{\"name\":\"data_version\"},{\"name\":\"database_list\"},{\"name\":\"default_cache_size\"},{\"name\":\"defer_foreign_keys\"},{\"name\":\"empty_result_callbacks\"},{\"name\":\"encoding\"},{\"name\":\"foreign_key_check\"},{\"name\":\"foreign_key_list\"},{\"name\":\"foreign_keys\"},{\"name\":\"freelist_count\"},{\"name\":\"full_column_names\"},{\"name\":\"fullfsync\"},{\"name\":\"function_list\"},{\"name\":\"hard_heap_limit\"},{\"name\":\"ignore_check_constraints\"},{\"name\":\"incremental_vacuum\"},{\"name\":\"index_info\"},{\"name\":\"index_list\"},{\"name\":\"index_xinfo\"},{\"name\":\"integrity_check\"},{\"name\":\"journal_mode\"},{\"name\":\"journal_size_limit\"},{\"name\":\"legacy_alter_table\"},{\"name\":\"locking_mode\"},{\"name\":\"max_page_count\"},{\"name\":\"mmap_size\"},{\"name\":\"module_list\"},{\"name\":\"optimize\"},{\"name\":\"page_count\"},{\"name\":\"page_size\"},{\"name\":\"pragma_list\"},{\"name\":\"query_only\"},{\"name\":\"quick_check\"},{\"name\":\"read_uncommitted\"},{\"name\":\"recursive_triggers\"},{\"name\":\"reverse_unordered_selects\"},{\"name\":\"schema_version\"},{\"name\":\"secure_delete\"},{\"name\":\"short_column_names\"},{\"name\":\"shrink_memory\"},{\"name\":\"soft_heap_limit\"},{\"name\":\"synchronous\"},{\"name\":\"table_info\"},{\"name\":\"table_list\"},{\"name\":\"table_xinfo\"},{\"name\":\"temp_store\"},{\"name\":\"temp_store_directory\"},{\"name\":\"threads\"},{\"name\":\"trusted_schema\"},{\"name\":\"user_version\"},{\"name\":\"wal_autocheckpoint\"},{\"name\":\"wal_checkpoint\"},{\"name\":\"writable_schema\"}]"
 @const S9 = utf8:"pragma cell_size_check"
 @const S10 = utf8:"[{\"cell_size_check\":0}]"
 @const S11 = utf8:"pragma cell_size_check=OFF"
@@ -579046,12 +579061,12 @@ L_ENTRY:
     !c
     !r
     v = load slot2+0 as u64
-    c = call @chk(v, 1622)
+    c = call @chk(v, 1705)
     cnt = add cnt, c
     !c
     !v
     p = load slot+0 as ptr
-    c = call @chks(&p, &S8, 1622)
+    c = call @chks(&p, &S8, 1705)
     cnt = add cnt, c
     !c
     !p
@@ -584403,6 +584418,3603 @@ L_ERR:
     call @sa_print_bytes(&ERR_MSG, 4)
     return 1|}
 
+(* unit 183 hard_heap_limit / locking_mode /
+   temp_store_directory dual corpus: pragma_list
+   66 names, every name known *)
+let sqlite_pragma183_src = {|
+@const S1 = utf8:"sq183_main.db"
+@const S2 = utf8:"sq183_main.db.lock"
+@const S3 = utf8:"sq183_aux.db"
+@const S4 = utf8:"sq183_aux.db.lock"
+@const S5 = utf8:"sq183_aux2.db"
+@const S6 = utf8:"sq183_aux2.db.lock"
+@const S7 = utf8:"pragma pragma_list"
+@const S8 = utf8:"[{\"name\":\"analysis_limit\"},{\"name\":\"application_id\"},{\"name\":\"auto_vacuum\"},{\"name\":\"automatic_index\"},{\"name\":\"busy_timeout\"},{\"name\":\"cache_size\"},{\"name\":\"cache_spill\"},{\"name\":\"case_sensitive_like\"},{\"name\":\"cell_size_check\"},{\"name\":\"checkpoint_fullfsync\"},{\"name\":\"collation_list\"},{\"name\":\"compile_options\"},{\"name\":\"count_changes\"},{\"name\":\"data_version\"},{\"name\":\"database_list\"},{\"name\":\"default_cache_size\"},{\"name\":\"defer_foreign_keys\"},{\"name\":\"empty_result_callbacks\"},{\"name\":\"encoding\"},{\"name\":\"foreign_key_check\"},{\"name\":\"foreign_key_list\"},{\"name\":\"foreign_keys\"},{\"name\":\"freelist_count\"},{\"name\":\"full_column_names\"},{\"name\":\"fullfsync\"},{\"name\":\"function_list\"},{\"name\":\"hard_heap_limit\"},{\"name\":\"ignore_check_constraints\"},{\"name\":\"incremental_vacuum\"},{\"name\":\"index_info\"},{\"name\":\"index_list\"},{\"name\":\"index_xinfo\"},{\"name\":\"integrity_check\"},{\"name\":\"journal_mode\"},{\"name\":\"journal_size_limit\"},{\"name\":\"legacy_alter_table\"},{\"name\":\"locking_mode\"},{\"name\":\"max_page_count\"},{\"name\":\"mmap_size\"},{\"name\":\"module_list\"},{\"name\":\"optimize\"},{\"name\":\"page_count\"},{\"name\":\"page_size\"},{\"name\":\"pragma_list\"},{\"name\":\"query_only\"},{\"name\":\"quick_check\"},{\"name\":\"read_uncommitted\"},{\"name\":\"recursive_triggers\"},{\"name\":\"reverse_unordered_selects\"},{\"name\":\"schema_version\"},{\"name\":\"secure_delete\"},{\"name\":\"short_column_names\"},{\"name\":\"shrink_memory\"},{\"name\":\"soft_heap_limit\"},{\"name\":\"synchronous\"},{\"name\":\"table_info\"},{\"name\":\"table_list\"},{\"name\":\"table_xinfo\"},{\"name\":\"temp_store\"},{\"name\":\"temp_store_directory\"},{\"name\":\"threads\"},{\"name\":\"trusted_schema\"},{\"name\":\"user_version\"},{\"name\":\"wal_autocheckpoint\"},{\"name\":\"wal_checkpoint\"},{\"name\":\"writable_schema\"}]"
+@const S9 = utf8:"pragma hard_heap_limit"
+@const S10 = utf8:"[{\"hard_heap_limit\":0}]"
+@const S11 = utf8:"pragma hard_heap_limit=200000000"
+@const S12 = utf8:"[{\"hard_heap_limit\":200000000}]"
+@const S13 = utf8:"pragma hard_heap_limit=250000000"
+@const S14 = utf8:"pragma hard_heap_limit=100000000"
+@const S15 = utf8:"[{\"hard_heap_limit\":100000000}]"
+@const S16 = utf8:"pragma hard_heap_limit=0"
+@const S17 = utf8:"pragma hard_heap_limit=-5"
+@const S18 = utf8:"pragma hard_heap_limit=100000000.5"
+@const S19 = utf8:"pragma hard_heap_limit=1e8"
+@const S20 = utf8:"pragma hard_heap_limit='90000000'"
+@const S21 = utf8:"[{\"hard_heap_limit\":90000000}]"
+@const S22 = utf8:"pragma hard_heap_limit=' 80000000 '"
+@const S23 = utf8:"[{\"hard_heap_limit\":80000000}]"
+@const S24 = utf8:"pragma hard_heap_limit='+70000000'"
+@const S25 = utf8:"[{\"hard_heap_limit\":70000000}]"
+@const S26 = utf8:"pragma hard_heap_limit='0x3b9aca0'"
+@const S27 = utf8:"[{\"hard_heap_limit\":62500000}]"
+@const S28 = utf8:"pragma hard_heap_limit='60000000x'"
+@const S29 = utf8:"pragma hard_heap_limit='abc'"
+@const S30 = utf8:"pragma hard_heap_limit=ON"
+@const S31 = utf8:"pragma hard_heap_limit(50000000)"
+@const S32 = utf8:"[{\"hard_heap_limit\":50000000}]"
+@const S33 = utf8:"pragma hard_heap_limit=\"40000000\""
+@const S34 = utf8:"pragma hard_heap_limit=[30000000]"
+@const S35 = utf8:"pragma hard_heap_limit=9999999999999999999"
+@const S36 = utf8:"pragma main.hard_heap_limit"
+@const S37 = utf8:"pragma aux.hard_heap_limit"
+@const S38 = utf8:"pragma temp.hard_heap_limit"
+@const S39 = utf8:"pragma nope.hard_heap_limit"
+@const S40 = utf8:"pragma \"hard_heap_limit\""
+@const S41 = utf8:"pragma hard_heap_limit='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'"
+@const S42 = utf8:"pragma hard_heap_limit=?"
+@const S43 = utf8:"pragma hard_heap_limit()"
+@const S44 = utf8:"pragma hard_heap_limit=1+2"
+@const S45 = utf8:"pragma hard_heap_limit junk"
+@const S46 = utf8:"pragma locking_mode"
+@const S47 = utf8:"[{\"locking_mode\":\"normal\"}]"
+@const S48 = utf8:"pragma main.locking_mode"
+@const S49 = utf8:"pragma locking_mode=EXCLUSIVE"
+@const S50 = utf8:"[{\"locking_mode\":\"exclusive\"}]"
+@const S51 = utf8:"pragma locking_mode=normal"
+@const S52 = utf8:"pragma locking_mode='EXCLUSIVE'"
+@const S53 = utf8:"pragma locking_mode=\"normal\""
+@const S54 = utf8:"pragma locking_mode(EXCLUSIVE)"
+@const S55 = utf8:"pragma locking_mode=NORMAL"
+@const S56 = utf8:"pragma locking_mode=BOGUS"
+@const S57 = utf8:"pragma locking_mode='bogus'"
+@const S58 = utf8:"pragma locking_mode=1"
+@const S59 = utf8:"pragma locking_mode=0"
+@const S60 = utf8:"pragma locking_mode=1.5"
+@const S61 = utf8:"pragma locking_mode='EXCLUSIVE '"
+@const S62 = utf8:"pragma locking_mode=' exclusive'"
+@const S63 = utf8:"pragma locking_mode=''"
+@const S64 = utf8:"pragma main.locking_mode=EXCLUSIVE"
+@const S65 = utf8:"pragma temp.locking_mode"
+@const S66 = utf8:"pragma nope.locking_mode"
+@const S67 = utf8:"pragma \"locking_mode\""
+@const S68 = utf8:"pragma locking_mode=?"
+@const S69 = utf8:"pragma locking_mode()"
+@const S70 = utf8:"pragma locking_mode=NULL"
+@const S71 = utf8:"pragma locking_mode=EXCLUSIVE junk"
+@const S72 = utf8:"pragma locking_mode='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'"
+@const S73 = utf8:"pragma temp_store_directory"
+@const S74 = utf8:"[]"
+@const S75 = utf8:"pragma temp_store_directory='/tmp'"
+@const S76 = utf8:"[{\"temp_store_directory\":\"/tmp\"}]"
+@const S77 = utf8:"pragma temp_store_directory=''"
+@const S78 = utf8:"pragma temp_store_directory=someword183"
+@const S79 = utf8:"[{\"temp_store_directory\":\"someword183\"}]"
+@const S80 = utf8:"pragma temp_store_directory=123"
+@const S81 = utf8:"pragma temp_store_directory=1.5"
+@const S82 = utf8:"pragma temp_store_directory='/no/such/dir183'"
+@const S83 = utf8:"[{\"temp_store_directory\":\"/no/such/dir183\"}]"
+@const S84 = utf8:"pragma main.temp_store_directory"
+@const S85 = utf8:"pragma temp_store_directory('rel183')"
+@const S86 = utf8:"[{\"temp_store_directory\":\"rel183\"}]"
+@const S87 = utf8:"pragma temp_store_directory=\"quoted183\""
+@const S88 = utf8:"[{\"temp_store_directory\":\"quoted183\"}]"
+@const S89 = utf8:"pragma temp_store_directory='a''b'"
+@const S90 = utf8:"[{\"temp_store_directory\":\"a'b\"}]"
+@const S91 = utf8:"pragma temp_store_directory='a\\b'"
+@const S92 = utf8:"[{\"temp_store_directory\":\"a\\\\b\"}]"
+@const S93 = utf8:"pragma temp.temp_store_directory"
+@const S94 = utf8:"pragma nope.temp_store_directory"
+@const S95 = utf8:"pragma \"temp_store_directory\""
+@const S96 = utf8:"pragma temp_store_directory=?"
+@const S97 = utf8:"pragma temp_store_directory()"
+@const S98 = utf8:"pragma temp_store_directory=NULL"
+@const S99 = utf8:"pragma temp_store_directory='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'"
+@const S100 = utf8:"pragma temp_store_directory='x' junk"
+@const S101 = utf8:"pragma temp_store_directory='/tmp183'"
+@const S102 = utf8:"attach 'sq183_aux.db' as aux"
+@const S103 = utf8:"pragma aux.locking_mode"
+@const S104 = utf8:"pragma aux.temp_store_directory"
+@const S105 = utf8:"[{\"temp_store_directory\":\"/tmp183\"}]"
+@const S106 = utf8:"pragma aux.locking_mode=NORMAL"
+@const S107 = utf8:"pragma aux.locking_mode=EXCLUSIVE"
+@const S108 = utf8:"detach aux"
+@const S109 = utf8:"pragma aux.hard_heap_limit=40000000"
+@const S110 = utf8:"[{\"hard_heap_limit\":40000000}]"
+@const S111 = utf8:"pragma aux.temp_store_directory='/aux183'"
+@const S112 = utf8:"[{\"temp_store_directory\":\"/aux183\"}]"
+@const S113 = utf8:"attach ':memory:' as aux2"
+@const S114 = utf8:"pragma aux2.locking_mode"
+@const S115 = utf8:"pragma aux2.locking_mode=NORMAL"
+@const S116 = utf8:"detach aux2"
+@const S117 = utf8:"create table t183(a integer)"
+@const S118 = utf8:"begin"
+@const S119 = utf8:"pragma hard_heap_limit=30000000"
+@const S120 = utf8:"[{\"hard_heap_limit\":30000000}]"
+@const S121 = utf8:"pragma temp_store_directory='/txn183'"
+@const S122 = utf8:"rollback"
+@const S123 = utf8:"[{\"temp_store_directory\":\"/txn183\"}]"
+@const S124 = utf8:"savepoint s"
+@const S125 = utf8:"rollback to s"
+@const S126 = utf8:"release s"
+@const S127 = utf8:"pragma query_only=1"
+@const S128 = utf8:"pragma hard_heap_limit=20000000"
+@const S129 = utf8:"[{\"hard_heap_limit\":20000000}]"
+@const S130 = utf8:"pragma temp_store_directory='/qo183'"
+@const S131 = utf8:"pragma query_only=0"
+@const S132 = utf8:"explain pragma locking_mode=NORMAL"
+@const S133 = utf8:"explain query plan pragma hard_heap_limit=10000000"
+@const S134 = utf8:"explain pragma temp_store_directory='/ex183'"
+@const S135 = utf8:"[{\"temp_store_directory\":\"/qo183\"}]"
+@const S136 = utf8:"create trigger bad183a after insert on t183 begin pragma locking_mode; end"
+@const S137 = utf8:"create trigger bad183b after insert on t183 begin pragma hard_heap_limit; end"
+@const S138 = utf8:"create trigger bad183c after insert on t183 begin pragma temp_store_directory; end"
+@const S139 = utf8:"{\"locking_mode\":\"normal\"}"
+@const S140 = utf8:"{\"hard_heap_limit\":20000000}"
+@const S141 = utf8:"pragma temp_store_directory='/step183'"
+@const S142 = utf8:"[{\"temp_store_directory\":\"/step183\"}]"
+@const S143 = utf8:"{\"temp_store_directory\":\"/step183\"}"
+@const S144 = utf8:"file:sq183_main.db?mode=ro"
+@const S145 = utf8:"pragma hard_heap_limit=10000000"
+@const S146 = utf8:"[{\"hard_heap_limit\":10000000}]"
+@const S147 = utf8:"pragma temp_store_directory='/ro183'"
+@const S148 = utf8:"[{\"temp_store_directory\":\"/ro183\"}]"
+@const S149 = utf8:":memory:"
+@const S150 = utf8:"pragma main.locking_mode=NORMAL"
+@const S151 = utf8:"pragma temp_store_directory='/mem183'"
+@const S152 = utf8:"[{\"temp_store_directory\":\"/mem183\"}]"
+@const S900 = utf8:"[{\"hard_heap_limit\":40000000}]"
+@const S901 = utf8:"[{\"hard_heap_limit\":30000000}]"
+@const S920 = utf8:"[{\"temp_store_directory\":\"NULL\"}]"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
+@extern sa_node_plugin_sqlite_close(db: u64) -> i32
+@extern sa_node_plugin_sqlite_exec(db: u64, &sql: ptr, sql_len: u64) -> i32
+@extern sa_node_plugin_sqlite_query_json(db: u64, &sql: ptr, sql_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_prepare(db: u64, &sql: ptr, sql_len: u64, &out_stmt: ptr) -> i32
+@extern sa_node_plugin_sqlite_step_json(stmt: u64, &out_ready: ptr, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_finalize(stmt: u64) -> i32
+@extern sqlite3_prepare(db: u64, &sql: ptr, len: i32, &out_stmt: ptr) -> i32
+@extern sqlite3_step(stmt: u64) -> i32
+@extern sqlite3_finalize(stmt: u64) -> i32
+@extern sa_std_fs_remove(&path: ptr, path_len: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chks(&p: ptr, &e: ptr, len: i64) -> i64:
+L_ENTRY:
+    i = 0
+    jmp L_H
+L_H:
+    done = uge i, len
+    br done -> L_Y, L_B
+L_B:
+    q = add p, i
+    a = load q+0 as u8
+    !q
+    q = add e, i
+    b = load q+0 as u8
+    !q
+    same = eq a, b
+    !a
+    !b
+    br same -> L_NX, L_N
+L_NX:
+    !same
+    !done
+    i = add i, 1
+    jmp L_H
+L_Y:
+    !done
+    !i
+    return 1
+L_N:
+    !same
+    !done
+    !i
+    return 0
+@main() -> i32:
+L_ENTRY:
+    slot = stack_alloc 8
+    slot2 = stack_alloc 8
+    slot3 = stack_alloc 8
+    cnt = 0
+    r = call @sa_std_fs_remove(&S1, 13)
+    !r
+    r = call @sa_std_fs_remove(&S2, 18)
+    !r
+    r = call @sa_std_fs_remove(&S3, 12)
+    !r
+    r = call @sa_std_fs_remove(&S4, 17)
+    !r
+    r = call @sa_std_fs_remove(&S5, 13)
+    !r
+    r = call @sa_std_fs_remove(&S6, 18)
+    !r
+    r = call @sa_node_plugin_sqlite_open(&S1, 13, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    db = add v, 0
+    !v
+    r = call @sa_node_plugin_sqlite_query_json(db, &S7, 18, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 1705)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S8, 1705)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S9, 22, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 23)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S10, 23)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S11, 32, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 31)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S12, 31)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S13, 32, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 31)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S12, 31)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S14, 32, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 31)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 31)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S16, 24, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 31)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 31)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S17, 25, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 31)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 31)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S18, 34, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 31)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S15, 31)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S19, 26)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S20, 33, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S21, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S22, 35, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S23, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S24, 34, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S25, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S26, 34, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S27, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S28, 34, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S27, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S29, 28, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S27, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S30, 25, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S27, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S31, 32, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S32, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S33, 33, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S110, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S34, 33, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S120, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S35, 42, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S120, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S36, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S120, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S37, 26)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S38, 27)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S39, 27)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S40, 24)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S41, 57)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S42, 24)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S43, 24)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S44, 26)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S45, 27)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S46, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S48, 24, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S49, 29, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S46, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S48, 24, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S51, 26, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S52, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S53, 28, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S54, 30, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S55, 26, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S56, 25, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S57, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S58, 21, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S59, 21, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S60, 23, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S61, 32, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S62, 32, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S63, 22, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S64, 34, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S46, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S48, 24, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S55, 26, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S48, 24, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S65, 24)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S66, 24)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S67, 21)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S68, 21)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S69, 21)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S70, 24, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S71, 34)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S72, 54)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S75, 34, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 33)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S76, 33)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S77, 30, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S78, 39, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 40)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S79, 40)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S80, 31)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 40)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S79, 40)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S81, 31)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S82, 45, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 44)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S83, 44)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S84, 32, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 44)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S83, 44)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S85, 37, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S86, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S87, 39, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 38)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S88, 38)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S89, 34, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S90, 32)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S91, 33, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 33)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S92, 33)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S93, 32)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S94, 32)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S95, 29)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S96, 29)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S97, 29)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S98, 32, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 33)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S920, 33)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S99, 62)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S100, 36)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S49, 29, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S101, 37, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S102, 28)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S103, 23, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S37, 26, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S120, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S104, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 36)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S105, 36)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S106, 30, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S46, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S48, 24, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S103, 23, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S55, 26, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S103, 23, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S107, 33, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S108, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S46, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S102, 28)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S103, 23, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S109, 35, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S120, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S36, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S120, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S111, 41, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S84, 32, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 36)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S112, 36)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S113, 25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S114, 24, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S115, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S114, 24, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S49, 29, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S114, 24, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S55, 26, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S114, 24, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S103, 23, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S116, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S108, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S117, 28)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S118, 5)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S49, 29, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S119, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S120, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S121, 37, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S122, 8)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S46, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S9, 22, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S120, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 36)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S123, 36)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S124, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S55, 26, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S125, 13)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S126, 9)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S46, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S127, 19)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S49, 29, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S128, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S129, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S130, 36, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S131, 19)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S132, 34)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S46, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S133, 50)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S9, 22, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S129, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S134, 44)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S135, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S136, 74)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S137, 77)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S138, 82)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_prepare(db, &S55, 26, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    stmt = add v, 0
+    !v
+    r = call @sa_node_plugin_sqlite_query_json(db, &S46, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u64
+    c = call @chk(v, 25)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot2+0 as ptr
+    c = call @chks(&p, &S139, 25)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_finalize(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !stmt
+    r = call @sa_node_plugin_sqlite_query_json(db, &S46, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_prepare(db, &S9, 22, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    stmt = add v, 0
+    !v
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot2+0 as ptr
+    c = call @chks(&p, &S140, 28)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_finalize(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !stmt
+    r = call @sa_node_plugin_sqlite_prepare(db, &S141, 38, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    stmt = add v, 0
+    !v
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_finalize(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !stmt
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 37)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S142, 37)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_prepare(db, &S73, 27, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    stmt = add v, 0
+    !v
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot3+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot2+0 as ptr
+    c = call @chks(&p, &S143, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_step_json(stmt, &slot, &slot2, &slot3)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    r = call @sa_node_plugin_sqlite_finalize(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !stmt
+    r = call @sqlite3_prepare(db, &S49, 29, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    stmt = add v, 0
+    !v
+    r = call @sa_node_plugin_sqlite_query_json(db, &S46, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sqlite3_step(stmt)
+    c = call @chk(r, 100)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sqlite3_step(stmt)
+    c = call @chk(r, 101)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sqlite3_finalize(stmt)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !stmt
+    r = call @sa_node_plugin_sqlite_query_json(db, &S46, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sqlite3_prepare(db, &S80, 31, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    stmt = add v, 0
+    !v
+    r = call @sqlite3_step(stmt)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sqlite3_finalize(stmt)
+    !r
+    !stmt
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 37)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S142, 37)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    r = call @sa_node_plugin_sqlite_open(&S144, 26, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    db = add v, 0
+    !v
+    r = call @sa_node_plugin_sqlite_query_json(db, &S9, 22, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 23)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S10, 23)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S46, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S48, 24, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S49, 29, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S145, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S146, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S147, 36, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S148, 35)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    r = call @sa_node_plugin_sqlite_open(&S149, 8, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    db = add v, 0
+    !v
+    r = call @sa_node_plugin_sqlite_query_json(db, &S46, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S48, 24, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S55, 26, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S46, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S49, 29, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S150, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S46, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S9, 22, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 23)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S10, 23)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S145, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S146, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S73, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S151, 37, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S74, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S102, 28)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S103, 23, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S37, 26, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S146, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S104, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 36)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S152, 36)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S55, 26, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S50, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S103, 23, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S46, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S47, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    c = call @chk(cnt, 495)
+    !cnt
+    br c -> L_OK, L_ERR
+L_OK:
+    !c
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !c
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1|}
+
+(* unit 183 cross-backend write: values never
+   persist, rows do *)
+let sqlite_pragma183_write_src = {|
+@const S1 = utf8:"sq183x_main.db"
+@const S2 = utf8:"sq183x_main.db.lock"
+@const S3 = utf8:"sq183x_aux.db"
+@const S4 = utf8:"sq183x_aux.db.lock"
+@const S5 = utf8:"create table t(x integer)"
+@const S6 = utf8:"insert into t values(1)"
+@const S7 = utf8:"pragma hard_heap_limit=12345678"
+@const S8 = utf8:"[{\"hard_heap_limit\":12345678}]"
+@const S9 = utf8:"pragma locking_mode=EXCLUSIVE"
+@const S10 = utf8:"[{\"locking_mode\":\"exclusive\"}]"
+@const S11 = utf8:"pragma temp_store_directory='/cross183'"
+@const S12 = utf8:"[]"
+@const S13 = utf8:"attach 'sq183x_aux.db' as aux"
+@const S14 = utf8:"create table aux.t(x integer)"
+@const S15 = utf8:"insert into aux.t values(2)"
+@const S16 = utf8:"pragma aux.locking_mode"
+@const S17 = utf8:"pragma aux.locking_mode=NORMAL"
+@const S18 = utf8:"[{\"locking_mode\":\"normal\"}]"
+@const S19 = utf8:"pragma aux.hard_heap_limit=10000000"
+@const S20 = utf8:"[{\"hard_heap_limit\":10000000}]"
+@const S21 = utf8:"pragma hard_heap_limit"
+@const S22 = utf8:"pragma locking_mode"
+@const S23 = utf8:"pragma temp_store_directory"
+@const S24 = utf8:"[{\"temp_store_directory\":\"/cross183\"}]"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
+@extern sa_node_plugin_sqlite_close(db: u64) -> i32
+@extern sa_node_plugin_sqlite_exec(db: u64, &sql: ptr, sql_len: u64) -> i32
+@extern sa_node_plugin_sqlite_query_json(db: u64, &sql: ptr, sql_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_prepare(db: u64, &sql: ptr, sql_len: u64, &out_stmt: ptr) -> i32
+@extern sa_node_plugin_sqlite_step_json(stmt: u64, &out_ready: ptr, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_finalize(stmt: u64) -> i32
+@extern sqlite3_prepare(db: u64, &sql: ptr, len: i32, &out_stmt: ptr) -> i32
+@extern sqlite3_step(stmt: u64) -> i32
+@extern sqlite3_finalize(stmt: u64) -> i32
+@extern sa_std_fs_remove(&path: ptr, path_len: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chks(&p: ptr, &e: ptr, len: i64) -> i64:
+L_ENTRY:
+    i = 0
+    jmp L_H
+L_H:
+    done = uge i, len
+    br done -> L_Y, L_B
+L_B:
+    q = add p, i
+    a = load q+0 as u8
+    !q
+    q = add e, i
+    b = load q+0 as u8
+    !q
+    same = eq a, b
+    !a
+    !b
+    br same -> L_NX, L_N
+L_NX:
+    !same
+    !done
+    i = add i, 1
+    jmp L_H
+L_Y:
+    !done
+    !i
+    return 1
+L_N:
+    !same
+    !done
+    !i
+    return 0
+@main() -> i32:
+L_ENTRY:
+    slot = stack_alloc 8
+    slot2 = stack_alloc 8
+    slot3 = stack_alloc 8
+    cnt = 0
+    r = call @sa_std_fs_remove(&S1, 14)
+    !r
+    r = call @sa_std_fs_remove(&S2, 19)
+    !r
+    r = call @sa_std_fs_remove(&S3, 13)
+    !r
+    r = call @sa_std_fs_remove(&S4, 18)
+    !r
+    r = call @sa_node_plugin_sqlite_open(&S1, 14, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    db = add v, 0
+    !v
+    r = call @sa_node_plugin_sqlite_exec(db, &S5, 25)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S6, 23)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S7, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S8, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S9, 29, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S10, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S11, 39, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S12, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S13, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S14, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_exec(db, &S15, 27)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S16, 23, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S10, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S17, 30, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S18, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S19, 35, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S20, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S21, 22, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S20, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S22, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S10, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S23, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 38)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S24, 38)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    c = call @chk(cnt, 34)
+    !cnt
+    br c -> L_OK, L_ERR
+L_OK:
+    !c
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !c
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1|}
+
+let sqlite_pragma183_read_src = {|
+@const S1 = utf8:"sq183x_main.db"
+@const S2 = utf8:"pragma hard_heap_limit"
+@const S3 = utf8:"[{\"hard_heap_limit\":0}]"
+@const S4 = utf8:"pragma locking_mode"
+@const S5 = utf8:"[{\"locking_mode\":\"normal\"}]"
+@const S6 = utf8:"pragma main.locking_mode"
+@const S7 = utf8:"pragma temp_store_directory"
+@const S8 = utf8:"[]"
+@const S9 = utf8:"select x from t"
+@const S10 = utf8:"[{\"x\":1}]"
+@const S11 = utf8:"attach 'sq183x_aux.db' as aux"
+@const S12 = utf8:"pragma aux.locking_mode"
+@const S13 = utf8:"pragma aux.hard_heap_limit"
+@const S14 = utf8:"pragma aux.temp_store_directory"
+@const S15 = utf8:"select x from aux.t"
+@const S16 = utf8:"[{\"x\":2}]"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
+@extern sa_node_plugin_sqlite_close(db: u64) -> i32
+@extern sa_node_plugin_sqlite_exec(db: u64, &sql: ptr, sql_len: u64) -> i32
+@extern sa_node_plugin_sqlite_query_json(db: u64, &sql: ptr, sql_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_prepare(db: u64, &sql: ptr, sql_len: u64, &out_stmt: ptr) -> i32
+@extern sa_node_plugin_sqlite_step_json(stmt: u64, &out_ready: ptr, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_finalize(stmt: u64) -> i32
+@extern sqlite3_prepare(db: u64, &sql: ptr, len: i32, &out_stmt: ptr) -> i32
+@extern sqlite3_step(stmt: u64) -> i32
+@extern sqlite3_finalize(stmt: u64) -> i32
+@extern sa_std_fs_remove(&path: ptr, path_len: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chks(&p: ptr, &e: ptr, len: i64) -> i64:
+L_ENTRY:
+    i = 0
+    jmp L_H
+L_H:
+    done = uge i, len
+    br done -> L_Y, L_B
+L_B:
+    q = add p, i
+    a = load q+0 as u8
+    !q
+    q = add e, i
+    b = load q+0 as u8
+    !q
+    same = eq a, b
+    !a
+    !b
+    br same -> L_NX, L_N
+L_NX:
+    !same
+    !done
+    i = add i, 1
+    jmp L_H
+L_Y:
+    !done
+    !i
+    return 1
+L_N:
+    !same
+    !done
+    !i
+    return 0
+@main() -> i32:
+L_ENTRY:
+    slot = stack_alloc 8
+    slot2 = stack_alloc 8
+    slot3 = stack_alloc 8
+    cnt = 0
+    r = call @sa_node_plugin_sqlite_open(&S1, 14, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    db = add v, 0
+    !v
+    r = call @sa_node_plugin_sqlite_query_json(db, &S2, 22, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 23)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S3, 23)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S4, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S5, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S6, 24, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S5, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S7, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S8, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S9, 15, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S10, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S11, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S12, 23, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S5, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S13, 26, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 23)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S3, 23)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S14, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S8, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S15, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S16, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    c = call @chk(cnt, 30)
+    !cnt
+    br c -> L_OK, L_ERR
+L_OK:
+    !c
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !c
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1|}
+
+let sqlite_pragma183_read2_src = {|
+@const S1 = utf8:"sq183x_main.db"
+@const S2 = utf8:"pragma hard_heap_limit"
+@const S3 = utf8:"[{\"hard_heap_limit\":0}]"
+@const S4 = utf8:"pragma locking_mode"
+@const S5 = utf8:"[{\"locking_mode\":\"normal\"}]"
+@const S6 = utf8:"pragma main.locking_mode"
+@const S7 = utf8:"pragma temp_store_directory"
+@const S8 = utf8:"[]"
+@const S9 = utf8:"select x from t"
+@const S10 = utf8:"[{\"x\":1}]"
+@const S11 = utf8:"attach 'sq183x_aux.db' as aux"
+@const S12 = utf8:"pragma aux.locking_mode"
+@const S13 = utf8:"pragma aux.hard_heap_limit"
+@const S14 = utf8:"pragma aux.temp_store_directory"
+@const S15 = utf8:"select x from aux.t"
+@const S16 = utf8:"[{\"x\":2}]"
+@const S17 = utf8:"pragma locking_mode=EXCLUSIVE"
+@const S18 = utf8:"[{\"locking_mode\":\"exclusive\"}]"
+@const S19 = utf8:"pragma hard_heap_limit=777"
+@const S20 = utf8:"[{\"hard_heap_limit\":777}]"
+@const S21 = utf8:"pragma temp_store_directory='/again183'"
+@const S22 = utf8:"[{\"temp_store_directory\":\"/again183\"}]"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_node_plugin_sqlite_open(&path: ptr, path_len: u64, &out_db: ptr) -> i32
+@extern sa_node_plugin_sqlite_close(db: u64) -> i32
+@extern sa_node_plugin_sqlite_exec(db: u64, &sql: ptr, sql_len: u64) -> i32
+@extern sa_node_plugin_sqlite_query_json(db: u64, &sql: ptr, sql_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_prepare(db: u64, &sql: ptr, sql_len: u64, &out_stmt: ptr) -> i32
+@extern sa_node_plugin_sqlite_step_json(stmt: u64, &out_ready: ptr, &out_ptr: ptr, &out_len: ptr) -> i32
+@extern sa_node_plugin_sqlite_finalize(stmt: u64) -> i32
+@extern sqlite3_prepare(db: u64, &sql: ptr, len: i32, &out_stmt: ptr) -> i32
+@extern sqlite3_step(stmt: u64) -> i32
+@extern sqlite3_finalize(stmt: u64) -> i32
+@extern sa_std_fs_remove(&path: ptr, path_len: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chks(&p: ptr, &e: ptr, len: i64) -> i64:
+L_ENTRY:
+    i = 0
+    jmp L_H
+L_H:
+    done = uge i, len
+    br done -> L_Y, L_B
+L_B:
+    q = add p, i
+    a = load q+0 as u8
+    !q
+    q = add e, i
+    b = load q+0 as u8
+    !q
+    same = eq a, b
+    !a
+    !b
+    br same -> L_NX, L_N
+L_NX:
+    !same
+    !done
+    i = add i, 1
+    jmp L_H
+L_Y:
+    !done
+    !i
+    return 1
+L_N:
+    !same
+    !done
+    !i
+    return 0
+@main() -> i32:
+L_ENTRY:
+    slot = stack_alloc 8
+    slot2 = stack_alloc 8
+    slot3 = stack_alloc 8
+    cnt = 0
+    r = call @sa_node_plugin_sqlite_open(&S1, 14, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot+0 as u64
+    db = add v, 0
+    !v
+    r = call @sa_node_plugin_sqlite_query_json(db, &S2, 22, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 23)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S3, 23)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S4, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S5, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S6, 24, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S5, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S7, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S8, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S9, 15, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S10, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_exec(db, &S11, 29)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_node_plugin_sqlite_query_json(db, &S12, 23, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S5, 27)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S13, 26, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 23)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S3, 23)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S14, 31, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S8, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S15, 19, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S16, 9)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S17, 29, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S18, 30)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S19, 26, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 25)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S20, 25)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S21, 39, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S8, 2)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_query_json(db, &S7, 27, &slot, &slot2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    v = load slot2+0 as u64
+    c = call @chk(v, 38)
+    cnt = add cnt, c
+    !c
+    !v
+    p = load slot+0 as ptr
+    c = call @chks(&p, &S22, 38)
+    cnt = add cnt, c
+    !c
+    !p
+    r = call @sa_node_plugin_sqlite_close(db)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !db
+    c = call @chk(cnt, 42)
+    !cnt
+    br c -> L_OK, L_ERR
+L_OK:
+    !c
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    !c
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1|}
+
 let test_sqlite () =
   let run_asm name src =
     try
@@ -584612,7 +588224,8 @@ let test_sqlite () =
     ("sqlite list179", sqlite_list179_src);
     ("sqlite tune180", sqlite_tune180_src);
     ("sqlite tlist181", sqlite_tlist181_src);
-    ("sqlite bool182", sqlite_bool182_src) ];
+    ("sqlite bool182", sqlite_bool182_src);
+    ("sqlite pragma183", sqlite_pragma183_src) ];
 
   (* unit 129 legacy reserved objects: rewrite the
      pre-unit file before each side *)
@@ -587386,6 +590999,39 @@ let test_sqlite () =
     sqlite_bool182_read2_src;
   gc132_remove bo182_main;
   gc132_remove bo182_aux;
+  (* unit 183 cross-backend: hard/locking/
+     tempdir values never persist; format
+     unchanged *)
+  let pr183_main = "sq183x_main.db" in
+  let pr183_aux = "sq183x_aux.db" in
+  let pr183_magics () =
+    gc132_magic pr183_main = "SCDB110U"
+    && gc132_size pr183_main = 94256
+    && gc132_magic pr183_aux = "SCDB110U"
+    && gc132_size pr183_aux = 94256
+  in
+  expect_run "sqlite pragma183 interp write"
+    sqlite_pragma183_write_src 0 "ok\n";
+  check "sqlite pragma183 interp magics"
+    (pr183_magics ());
+  run_asm "sqlite pragma183 asm reads"
+    sqlite_pragma183_read_src;
+  check "sqlite pragma183 asm magics"
+    (pr183_magics ());
+  expect_run "sqlite pragma183 interp reads back"
+    sqlite_pragma183_read2_src 0 "ok\n";
+  run_asm "sqlite pragma183 asm write"
+    sqlite_pragma183_write_src;
+  check "sqlite pragma183 asm write magics"
+    (pr183_magics ());
+  expect_run "sqlite pragma183 interp reads"
+    sqlite_pragma183_read_src 0 "ok\n";
+  check "sqlite pragma183 interp magics 2"
+    (pr183_magics ());
+  run_asm "sqlite pragma183 asm reads back"
+    sqlite_pragma183_read2_src;
+  gc132_remove pr183_main;
+  gc132_remove pr183_aux;
   (* unit 99 multi-process lock: a child process
      holds the sidecar fcntl lock; open must time
      out BUSY on both backends, and must wait and
