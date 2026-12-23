@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=39 candidates=1 tombstones=0 change_log=22
+counts: entries=40 candidates=0 tombstones=0 change_log=23
 layers: A=23 B=12 C=5
-registry_sha256: 3799cfc83f26517c15fb13fb7ca15aff7a9782dc459d987be1c257ce8516ad49
+registry_sha256: b9b58f2e388dfda9968b5b3abf7e6d8b0d290db586ad09c2b6e1a1d15c346235
 
 ## entries
 
@@ -414,6 +414,64 @@ registry_sha256: 3799cfc83f26517c15fb13fb7ca15aff7a9782dc459d987be1c257ce8516ad4
     "consecutive_red": null
   },
   "first_seen": "残项20/23 mismatch9",
+  "last_seen": "P-K6对账四法(84169)",
+  "gaps": []
+}
+```
+
+### KF-CAP-05
+```json
+{
+  "id": "KF-CAP-05",
+  "layer": "A",
+  "class": "cap-loud",
+  "key_type": "hash",
+  "key": "9d8c7d5e5b",
+  "name": "recv 负 len",
+  "shapes": {
+    "interp": {
+      "rc": 0,
+      "wait": null,
+      "stdout": "fails=0 e=42,42,42,11,42,42,42,42,42,14,42,11,42,22,42,42,11,42,42,42,42,11,88,9,107,22\n",
+      "stderr": ""
+    },
+    "emit_c": {
+      "rc": 1,
+      "wait": null,
+      "stdout": "",
+      "stderr": "error[Runtime]: recv: length past buffer bound\n"
+    }
+  },
+  "cause": "规格端响亮拒",
+  "normalize": {
+    "equiv_class": "cap-loud",
+    "allow_fields": [
+      "rc",
+      "stderr_text",
+      "short_transfer"
+    ],
+    "short_transfer_scope": "per-entry"
+  },
+  "status": "登记等价",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83372,
+    "ruling_relay": 84169,
+    "files": [
+      "DESIGN-ruili-c-cap-loud5-closure-20261223.md",
+      "RESULT-ruili-c-cap-loud5-closure-20261223.md"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "残项20",
   "last_seen": "P-K6对账四法(84169)",
   "gaps": []
 }
@@ -2257,67 +2315,6 @@ registry_sha256: 3799cfc83f26517c15fb13fb7ca15aff7a9782dc459d987be1c257ce8516ad4
 
 ## candidates
 
-### KF-CAP-05
-```json
-{
-  "id": "KF-CAP-05",
-  "layer": "A",
-  "class": "cap-loud",
-  "key_type": "hash",
-  "key": "9d8c7d5e5b",
-  "name": "recv 负 len",
-  "shapes": {
-    "interp": {
-      "rc": 0,
-      "wait": null,
-      "stdout": "截余界短传输",
-      "stderr": ""
-    },
-    "emit_c": {
-      "rc": 1,
-      "wait": null,
-      "stdout": "",
-      "stderr": "error[Runtime]: recv: length past buffer bound"
-    }
-  },
-  "cause": "规格端响亮拒",
-  "normalize": {
-    "equiv_class": "cap-loud",
-    "allow_fields": [
-      "rc",
-      "stderr_text",
-      "short_transfer"
-    ],
-    "short_transfer_scope": "per-entry"
-  },
-  "status": "登记等价",
-  "batch": null,
-  "ruling": {
-    "dispatch_relay": 83372,
-    "ruling_relay": 83402,
-    "files": [
-      "DESIGN-ruili-c-cap-loud5-closure-20261223.md",
-      "RESULT-ruili-c-cap-loud5-closure-20261223.md"
-    ]
-  },
-  "ruling_gap": "G1 cap例5语料副本出处未定位,定位后评估转正",
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "残项20",
-  "last_seen": "cap-loud5段",
-  "gaps": [
-    "G1 语料副本出处未定位(SQ4定位不到入候选)"
-  ]
-}
-```
-
 ## tombstones
 
 ## change_log
@@ -2543,6 +2540,17 @@ registry_sha256: 3799cfc83f26517c15fb13fb7ca15aff7a9782dc459d987be1c257ce8516ad4
   "ruling_relay": 84169,
   "segment": "pk6-reconcile",
   "type": "改"
+}
+```
+
+```json
+{
+  "entry_id": "KF-CAP-05",
+  "from_key": "9d8c7d5e5b",
+  "note": "法三候选转正:candidates1->0 entries39->40,登记形同步回填P-K6实测全文(interp stdout原文/emit_c stderr含尾换行),去ruling_gap与G1出处缺口(语料副本出处仍未定位,转正依据84169裁定+P-K6实测形逐字合)",
+  "ruling_relay": 84169,
+  "segment": "pk6-reconcile",
+  "type": "转正"
 }
 ```
 
