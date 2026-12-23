@@ -593,6 +593,51 @@ let () =
   check "unknown type falls back"
     (not
        (encodes (hdr ^ "    ret\n    .type f, @tls_object\n")));
+  (* header / unknown-directive guards + quad extremes + fill
+     patterns (muse 88267 next section): only .intel_syntax
+     noprefix and bare .text are modelled, unmodelled symbol
+     directives (.global/.local/.weak/.size) fall back rather
+     than being silently dropped; .quad takes full int64 range
+     but not beyond, .fill repeats multi-byte patterns. *)
+  check "quad int64 extremes encode"
+    (contains
+       (encoded_bytes
+          (hdr
+           ^ "    ret\n    .section .rodata\nt:\n"
+           ^ "    .quad 0x7fffffffffffffff\n    .quad -1\n"
+           ^ "    .quad -9223372036854775808\n"))
+       "\xff\xff\xff\xff\xff\xff\xff\x7f\xff\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x80");
+  check "quad overflow falls back"
+    (not
+       (encodes
+          (hdr ^ "    ret\n    .section .rodata\nt:\n"
+           ^ "    .quad 0x10000000000000000\n")));
+  check "fill multi-byte patterns encode"
+    (contains
+       (encoded_bytes
+          (hdr
+           ^ "    ret\n    .section .rodata\nt:\n"
+           ^ "    .fill 2, 2, 0x1234\n    .fill 1, 4, 0x11223344\n"
+           ^ "    .fill 1, 8, -1\n"))
+       "\x34\x12\x34\x12\x44\x33\x22\x11\xff\xff\xff\xff\xff\xff\xff\xff");
+  check "intel_syntax non-noprefix falls back"
+    (not (encodes ".intel_syntax att\n.text\nf:\n    ret\n")
+     && not (encodes ".intel_syntax\n.text\nf:\n    ret\n"));
+  check "text with args falls back, bare text return encodes"
+    (not (encodes ".intel_syntax noprefix\n.text foo\nf:\n    ret\n")
+     && encodes
+          (hdr
+           ^ "    .section .rodata\nt:\n    .byte 1\n"
+           ^ "    .text\ng:\n    ret\n"));
+  check "unknown symbol directives fall back"
+    (not (encodes (hdr ^ "    .global g\ng:\n    ret\n"))
+     && not (encodes (hdr ^ "    .local g\ng:\n    ret\n"))
+     && not (encodes (hdr ^ "    .weak g\ng:\n    ret\n"))
+     && not (encodes (hdr ^ "    .size f, 1\n")));
+  check "globl multi falls back, duplicate globl encodes"
+    (not
+       (encodes (hdr ^ "    .globl g, h\ng:\n    ret\nh:\n    ret\n"))
+     && encodes (hdr ^ "    .globl f\n"));
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1
