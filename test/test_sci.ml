@@ -26075,21 +26075,19 @@ L_E:
      print before the call lands on both ends
      (sa_print_bytes is unbuffered), abort() stops
      execution before the second print, both ends
-     rc 134 (C end dies by SIGABRT, shell code
-     128+6; interpreter raises Panic_exn 134, the
-     sa_std_process_abort shape, and run_module
-     reports 134).  Measured glibc shapes not pinned
+     shell code 134 (C end dies by SIGABRT;
+     interpreter raises Abort_exn and run_module
+     dies by SIGABRT too, PQ8 muse 86547).
+     Measured glibc shapes not pinned
      because the ends diverge by registration:
      buffered stdio output is dropped and atexit
      handlers do not run (the interpreter is
      unbuffered with no atexit registry), a SIGABRT
      handler runs first but returning from it, or
      ignoring the signal, still ends in SIGABRT
-     death (no handler reachable from SA externs),
-     the embedding host survives the interpreter
-     panic where the C process dies by signal, and
-     a fork child ends exited/134 in the interpreter
-     where glibc's child dies signaled (sig 6). *)
+     death (no handler reachable from SA externs).
+     PQ8 pins below lock the signaled death; a fork
+     child likewise dies signaled (probe f1/f2). *)
   let abort_src = {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
 @const BEFORE_MSG = utf8:"before\n"
 @const AFTER_MSG = utf8:"after\n"
@@ -26102,7 +26100,112 @@ L_E:
     return 0
 |} in
   run_case "abort" abort_src 134 "before\n";
-  expect_run "interp abort" abort_src 134 "before\n";
+  (* PQ8 (muse 86547): interp abort death is signaled
+     SIGABRT at the run_module boundary, so the pin runs
+     in a forked child (in-process would kill the suite
+     host, the C/ASM shape); parent locks WSIGNALED
+     sigabrt plus stdout/stderr files byte-exact for
+     both abort names, and the emit_c proc name (old
+     sa_panic(134) exited 134) the same way.  A user
+     panic 134 keeps its exited shape. *)
+  let pq8_read path =
+    let ic = open_in_bin path in
+    let s = really_input_string ic (in_channel_length ic) in
+    close_in ic; s
+  in
+  let pq8_interp_case name src =
+    let outpath = Filename.concat dir (name ^ ".out") in
+    let errpath = Filename.concat dir (name ^ ".err") in
+    let ok =
+      try
+        let m = Compile.load_source ~filename:"<pq8>" src in
+        ignore (Compile.verify m);
+        flush stdout; flush stderr;
+        (match Unix.fork () with
+         | 0 ->
+             let outfd =
+               Unix.openfile outpath
+                 [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o644 in
+             let errfd =
+               Unix.openfile errpath
+                 [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o644 in
+             Unix.dup2 outfd Unix.stdout;
+             Unix.dup2 errfd Unix.stderr;
+             ignore
+               (Interp.run_module m ~argv:[] ~gas_limit:None
+                  ~stdout:(fun s -> output_string stdout s; flush stdout)
+                  ~stderr:(fun s -> output_string stderr s; flush stderr));
+             Unix._exit 99
+         | pid ->
+             (match snd (Unix.waitpid [] pid) with
+              | Unix.WSIGNALED n -> n = Sys.sigabrt
+              | _ -> false))
+        && pq8_read outpath = "before\n"
+        && pq8_read errpath = "PANIC: code=134 abort\n"
+      with _ -> false
+    in
+    check ("pq8 interp " ^ name ^ " sigabrt") ok
+  in
+  pq8_interp_case "abort" abort_src;
+  pq8_interp_case "proc_abort"
+    {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const BEFORE_MSG = utf8:"before\n"
+@const AFTER_MSG = utf8:"after\n"
+@extern sa_std_process_abort() -> i32
+@main() -> i32:
+L_E:
+    call @sa_print_bytes(&BEFORE_MSG, 7)
+    r = call @sa_std_process_abort()
+    !r
+    call @sa_print_bytes(&AFTER_MSG, 6)
+    return 0
+|};
+  check "pq8 emit_c proc_abort sigabrt"
+    (try
+       let src =
+         {|@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@const BEFORE_MSG = utf8:"before\n"
+@extern sa_std_process_abort() -> i32
+@main() -> i32:
+L_E:
+    call @sa_print_bytes(&BEFORE_MSG, 7)
+    r = call @sa_std_process_abort()
+    !r
+    return 0
+|} in
+       let m = Compile.load_source ~filename:"<pq8-c>" src in
+       ignore (Compile.verify m);
+       let cpath = Filename.concat dir "pq8_proc_abort.c" in
+       let bpath = Filename.concat dir "pq8_proc_abort.bin" in
+       let outpath = Filename.concat dir "pq8_proc_abort.out" in
+       let errpath = Filename.concat dir "pq8_proc_abort.err" in
+       let oc = open_out cpath in
+       output_string oc (Emit_c.emit_c m);
+       close_out oc;
+       Sys.command
+         (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>/dev/null"
+            (Filename.quote bpath) (Filename.quote cpath)) = 0
+       && (let outfd =
+             Unix.openfile outpath
+               [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o644 in
+           let errfd =
+             Unix.openfile errpath
+               [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o644 in
+           let pid =
+             Unix.create_process bpath [| bpath |] Unix.stdin
+               outfd errfd in
+           Unix.close outfd;
+           Unix.close errfd;
+           match snd (Unix.waitpid [] pid) with
+           | Unix.WSIGNALED n -> n = Sys.sigabrt
+           | _ -> false)
+       && pq8_read outpath = "before\n"
+       && pq8_read errpath = "PANIC: code=134 abort\n"
+     with _ -> false);
+  expect_run "pq8 interp user panic134 exited"
+    (prelude
+     ^ "@main() -> i32:\nL_E:\n    panic 134\n    return 0\n")
+    134 "";
   (* AB1 (mismatch9, muse 84320): emit_c writes the
      interpreter PANIC line before the true abort();
      the C run_case above locks shell code 134 and
