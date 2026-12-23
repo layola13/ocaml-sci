@@ -150067,6 +150067,971 @@ L_E:
      && panb1_count t "sa_idmap_colls: .skip 65536" = 1
      && panb1_count t "sa_idmap_entries: .skip 655360" = 1
      && panb1_count t "sa_idset_entries: .skip 393216" = 1);
+  (* gv1 (89059): sa_growvec nine names.  elem_size=1
+     new panicked 1216 in interp/emit_c (i63 of
+     INT64_MAX/1) while ASM succeeded; null gv and
+     freed gv segfaulted or read the stale header
+     in ASM/emit_c (now interp bad-pointer text /
+     panic105, header poisoned rsv=-1); push writes
+     past the reservation were interp panic101 /
+     ASM SIGSEGV / emit_c silent heap write (now
+     panic1215 all ends).  Probe 64 shapes
+     match31/fork33/silent3 -> match63/fork1
+     (over-cap mmap residual)/segment silent0.
+     Panic/Runtime shapes are probe-covered;
+     try4_all takes neither Trap nor Runtime. *)
+  try4_all "gv1 elem1 new push trunc"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const SRC = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_growvec_new(elem: u64, max: u64) -> ptr
+@extern sa_growvec_len(gv: ptr) -> u64
+@extern sa_growvec_reserved(gv: ptr) -> u64
+@extern sa_growvec_capacity(gv: ptr) -> u64
+@extern sa_growvec_is_empty(gv: ptr) -> i32
+@extern sa_growvec_data_ptr(gv: ptr) -> ptr
+@extern sa_growvec_push(gv: ptr, v: u64, elem: u64) -> ptr
+@extern sa_growvec_extend_from_slice(gv: ptr, slice: ptr, elem: u64) -> ptr
+@extern sa_growvec_free(gv: ptr) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 512
+    slot = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge = 1099511627776
+    huge62 = 4611686018427387904
+    slice = alloc 16
+    store slice+0, &SRC as ptr
+    store slice+8, 0 as u64
+    store buf+0, 170 as u8
+    store buf+1, 170 as u8
+    store buf+2, 170 as u8
+    store buf+3, 170 as u8
+    store buf+4, 170 as u8
+    store buf+5, 170 as u8
+    store buf+6, 170 as u8
+    store buf+7, 170 as u8
+    store buf+8, 170 as u8
+    store buf+9, 170 as u8
+    store buf+10, 170 as u8
+    store buf+11, 170 as u8
+    store buf+12, 170 as u8
+    store buf+13, 170 as u8
+    store buf+14, 170 as u8
+    store buf+15, 170 as u8
+    store slot+0, 77 as u64
+    gv = call @sa_growvec_new(1, 4)
+    q = call @sa_growvec_push(gv, 321, 1)
+    !q
+    q = call @sa_growvec_push(gv, 66, 1)
+    !q
+    d = call @sa_growvec_data_ptr(gv)
+    r = call @sa_growvec_len(gv)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 1, 66)
+    cnt = add cnt, c
+    !c
+    !d
+    !gv
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !r
+    !buf
+    !slot
+    !slice
+    !neg
+    !np
+    !huge
+    !huge62
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "gv1 null free noop"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const SRC = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_growvec_new(elem: u64, max: u64) -> ptr
+@extern sa_growvec_len(gv: ptr) -> u64
+@extern sa_growvec_reserved(gv: ptr) -> u64
+@extern sa_growvec_capacity(gv: ptr) -> u64
+@extern sa_growvec_is_empty(gv: ptr) -> i32
+@extern sa_growvec_data_ptr(gv: ptr) -> ptr
+@extern sa_growvec_push(gv: ptr, v: u64, elem: u64) -> ptr
+@extern sa_growvec_extend_from_slice(gv: ptr, slice: ptr, elem: u64) -> ptr
+@extern sa_growvec_free(gv: ptr) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 512
+    slot = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge = 1099511627776
+    huge62 = 4611686018427387904
+    slice = alloc 16
+    store slice+0, &SRC as ptr
+    store slice+8, 0 as u64
+    store buf+0, 170 as u8
+    store buf+1, 170 as u8
+    store buf+2, 170 as u8
+    store buf+3, 170 as u8
+    store buf+4, 170 as u8
+    store buf+5, 170 as u8
+    store buf+6, 170 as u8
+    store buf+7, 170 as u8
+    store buf+8, 170 as u8
+    store buf+9, 170 as u8
+    store buf+10, 170 as u8
+    store buf+11, 170 as u8
+    store buf+12, 170 as u8
+    store buf+13, 170 as u8
+    store buf+14, 170 as u8
+    store buf+15, 170 as u8
+    store slot+0, 77 as u64
+    call @sa_growvec_free(np)
+    r = 7
+    c = call @chk(r, 7)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !r
+    !buf
+    !slot
+    !slice
+    !neg
+    !np
+    !huge
+    !huge62
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "gv1 elem1 capacity"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const SRC = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_growvec_new(elem: u64, max: u64) -> ptr
+@extern sa_growvec_len(gv: ptr) -> u64
+@extern sa_growvec_reserved(gv: ptr) -> u64
+@extern sa_growvec_capacity(gv: ptr) -> u64
+@extern sa_growvec_is_empty(gv: ptr) -> i32
+@extern sa_growvec_data_ptr(gv: ptr) -> ptr
+@extern sa_growvec_push(gv: ptr, v: u64, elem: u64) -> ptr
+@extern sa_growvec_extend_from_slice(gv: ptr, slice: ptr, elem: u64) -> ptr
+@extern sa_growvec_free(gv: ptr) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 512
+    slot = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge = 1099511627776
+    huge62 = 4611686018427387904
+    slice = alloc 16
+    store slice+0, &SRC as ptr
+    store slice+8, 0 as u64
+    store buf+0, 170 as u8
+    store buf+1, 170 as u8
+    store buf+2, 170 as u8
+    store buf+3, 170 as u8
+    store buf+4, 170 as u8
+    store buf+5, 170 as u8
+    store buf+6, 170 as u8
+    store buf+7, 170 as u8
+    store buf+8, 170 as u8
+    store buf+9, 170 as u8
+    store buf+10, 170 as u8
+    store buf+11, 170 as u8
+    store buf+12, 170 as u8
+    store buf+13, 170 as u8
+    store buf+14, 170 as u8
+    store buf+15, 170 as u8
+    store slot+0, 77 as u64
+    gv = call @sa_growvec_new(1, 4)
+    r = call @sa_growvec_capacity(gv)
+    c = call @chk(r, 4)
+    cnt = add cnt, c
+    !c
+    !gv
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !r
+    !buf
+    !slot
+    !slice
+    !neg
+    !np
+    !huge
+    !huge62
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "gv1 null extend empty returns null"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const SRC = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_growvec_new(elem: u64, max: u64) -> ptr
+@extern sa_growvec_len(gv: ptr) -> u64
+@extern sa_growvec_reserved(gv: ptr) -> u64
+@extern sa_growvec_capacity(gv: ptr) -> u64
+@extern sa_growvec_is_empty(gv: ptr) -> i32
+@extern sa_growvec_data_ptr(gv: ptr) -> ptr
+@extern sa_growvec_push(gv: ptr, v: u64, elem: u64) -> ptr
+@extern sa_growvec_extend_from_slice(gv: ptr, slice: ptr, elem: u64) -> ptr
+@extern sa_growvec_free(gv: ptr) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 512
+    slot = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge = 1099511627776
+    huge62 = 4611686018427387904
+    slice = alloc 16
+    store slice+0, &SRC as ptr
+    store slice+8, 0 as u64
+    store buf+0, 170 as u8
+    store buf+1, 170 as u8
+    store buf+2, 170 as u8
+    store buf+3, 170 as u8
+    store buf+4, 170 as u8
+    store buf+5, 170 as u8
+    store buf+6, 170 as u8
+    store buf+7, 170 as u8
+    store buf+8, 170 as u8
+    store buf+9, 170 as u8
+    store buf+10, 170 as u8
+    store buf+11, 170 as u8
+    store buf+12, 170 as u8
+    store buf+13, 170 as u8
+    store buf+14, 170 as u8
+    store buf+15, 170 as u8
+    store slot+0, 77 as u64
+    q = call @sa_growvec_extend_from_slice(np, &slice, 1)
+    c2 = eq q, np
+    !q
+    r = c2
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !r
+    !buf
+    !slot
+    !slice
+    !neg
+    !np
+    !huge
+    !huge62
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "gv1 push8 two data"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const SRC = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_growvec_new(elem: u64, max: u64) -> ptr
+@extern sa_growvec_len(gv: ptr) -> u64
+@extern sa_growvec_reserved(gv: ptr) -> u64
+@extern sa_growvec_capacity(gv: ptr) -> u64
+@extern sa_growvec_is_empty(gv: ptr) -> i32
+@extern sa_growvec_data_ptr(gv: ptr) -> ptr
+@extern sa_growvec_push(gv: ptr, v: u64, elem: u64) -> ptr
+@extern sa_growvec_extend_from_slice(gv: ptr, slice: ptr, elem: u64) -> ptr
+@extern sa_growvec_free(gv: ptr) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 512
+    slot = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge = 1099511627776
+    huge62 = 4611686018427387904
+    slice = alloc 16
+    store slice+0, &SRC as ptr
+    store slice+8, 0 as u64
+    store buf+0, 170 as u8
+    store buf+1, 170 as u8
+    store buf+2, 170 as u8
+    store buf+3, 170 as u8
+    store buf+4, 170 as u8
+    store buf+5, 170 as u8
+    store buf+6, 170 as u8
+    store buf+7, 170 as u8
+    store buf+8, 170 as u8
+    store buf+9, 170 as u8
+    store buf+10, 170 as u8
+    store buf+11, 170 as u8
+    store buf+12, 170 as u8
+    store buf+13, 170 as u8
+    store buf+14, 170 as u8
+    store buf+15, 170 as u8
+    store slot+0, 77 as u64
+    gv = call @sa_growvec_new(8, 4)
+    q = call @sa_growvec_push(gv, 111, 8)
+    !q
+    q = call @sa_growvec_push(gv, 222, 8)
+    !q
+    d = call @sa_growvec_data_ptr(gv)
+    r = call @sa_growvec_len(gv)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 8, 222)
+    cnt = add cnt, c
+    !c
+    !d
+    !gv
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !r
+    !buf
+    !slot
+    !slice
+    !neg
+    !np
+    !huge
+    !huge62
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "gv1 push elem0 width8"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const SRC = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_growvec_new(elem: u64, max: u64) -> ptr
+@extern sa_growvec_len(gv: ptr) -> u64
+@extern sa_growvec_reserved(gv: ptr) -> u64
+@extern sa_growvec_capacity(gv: ptr) -> u64
+@extern sa_growvec_is_empty(gv: ptr) -> i32
+@extern sa_growvec_data_ptr(gv: ptr) -> ptr
+@extern sa_growvec_push(gv: ptr, v: u64, elem: u64) -> ptr
+@extern sa_growvec_extend_from_slice(gv: ptr, slice: ptr, elem: u64) -> ptr
+@extern sa_growvec_free(gv: ptr) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 512
+    slot = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge = 1099511627776
+    huge62 = 4611686018427387904
+    slice = alloc 16
+    store slice+0, &SRC as ptr
+    store slice+8, 0 as u64
+    store buf+0, 170 as u8
+    store buf+1, 170 as u8
+    store buf+2, 170 as u8
+    store buf+3, 170 as u8
+    store buf+4, 170 as u8
+    store buf+5, 170 as u8
+    store buf+6, 170 as u8
+    store buf+7, 170 as u8
+    store buf+8, 170 as u8
+    store buf+9, 170 as u8
+    store buf+10, 170 as u8
+    store buf+11, 170 as u8
+    store buf+12, 170 as u8
+    store buf+13, 170 as u8
+    store buf+14, 170 as u8
+    store buf+15, 170 as u8
+    store slot+0, 77 as u64
+    gv = call @sa_growvec_new(0, 5)
+    q = call @sa_growvec_push(gv, 7, 0)
+    !q
+    q = call @sa_growvec_push(gv, 9, 0)
+    !q
+    d = call @sa_growvec_data_ptr(gv)
+    r = call @sa_growvec_len(gv)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 9)
+    cnt = add cnt, c
+    !c
+    !d
+    !gv
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !r
+    !buf
+    !slot
+    !slice
+    !neg
+    !np
+    !huge
+    !huge62
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "gv1 extend empty elem1"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const SRC = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_growvec_new(elem: u64, max: u64) -> ptr
+@extern sa_growvec_len(gv: ptr) -> u64
+@extern sa_growvec_reserved(gv: ptr) -> u64
+@extern sa_growvec_capacity(gv: ptr) -> u64
+@extern sa_growvec_is_empty(gv: ptr) -> i32
+@extern sa_growvec_data_ptr(gv: ptr) -> ptr
+@extern sa_growvec_push(gv: ptr, v: u64, elem: u64) -> ptr
+@extern sa_growvec_extend_from_slice(gv: ptr, slice: ptr, elem: u64) -> ptr
+@extern sa_growvec_free(gv: ptr) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 512
+    slot = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge = 1099511627776
+    huge62 = 4611686018427387904
+    slice = alloc 16
+    store slice+0, &SRC as ptr
+    store slice+8, 0 as u64
+    store buf+0, 170 as u8
+    store buf+1, 170 as u8
+    store buf+2, 170 as u8
+    store buf+3, 170 as u8
+    store buf+4, 170 as u8
+    store buf+5, 170 as u8
+    store buf+6, 170 as u8
+    store buf+7, 170 as u8
+    store buf+8, 170 as u8
+    store buf+9, 170 as u8
+    store buf+10, 170 as u8
+    store buf+11, 170 as u8
+    store buf+12, 170 as u8
+    store buf+13, 170 as u8
+    store buf+14, 170 as u8
+    store buf+15, 170 as u8
+    store slot+0, 77 as u64
+    gv = call @sa_growvec_new(1, 8)
+    q = call @sa_growvec_push(gv, 97, 1)
+    !q
+    q = call @sa_growvec_extend_from_slice(gv, &slice, 1)
+    !q
+    r = call @sa_growvec_len(gv)
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !gv
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !r
+    !buf
+    !slot
+    !slice
+    !neg
+    !np
+    !huge
+    !huge62
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "gv1 free then new"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const SRC = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_growvec_new(elem: u64, max: u64) -> ptr
+@extern sa_growvec_len(gv: ptr) -> u64
+@extern sa_growvec_reserved(gv: ptr) -> u64
+@extern sa_growvec_capacity(gv: ptr) -> u64
+@extern sa_growvec_is_empty(gv: ptr) -> i32
+@extern sa_growvec_data_ptr(gv: ptr) -> ptr
+@extern sa_growvec_push(gv: ptr, v: u64, elem: u64) -> ptr
+@extern sa_growvec_extend_from_slice(gv: ptr, slice: ptr, elem: u64) -> ptr
+@extern sa_growvec_free(gv: ptr) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 512
+    slot = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge = 1099511627776
+    huge62 = 4611686018427387904
+    slice = alloc 16
+    store slice+0, &SRC as ptr
+    store slice+8, 0 as u64
+    store buf+0, 170 as u8
+    store buf+1, 170 as u8
+    store buf+2, 170 as u8
+    store buf+3, 170 as u8
+    store buf+4, 170 as u8
+    store buf+5, 170 as u8
+    store buf+6, 170 as u8
+    store buf+7, 170 as u8
+    store buf+8, 170 as u8
+    store buf+9, 170 as u8
+    store buf+10, 170 as u8
+    store buf+11, 170 as u8
+    store buf+12, 170 as u8
+    store buf+13, 170 as u8
+    store buf+14, 170 as u8
+    store buf+15, 170 as u8
+    store slot+0, 77 as u64
+    gv = call @sa_growvec_new(8, 4)
+    q = call @sa_growvec_push(gv, 11, 8)
+    !q
+    call @sa_growvec_free(gv)
+    gv2 = call @sa_growvec_new(8, 4)
+    r = call @sa_growvec_len(gv2)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !gv2
+    !gv
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !r
+    !buf
+    !slot
+    !slice
+    !neg
+    !np
+    !huge
+    !huge62
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "gv1 extend empty after free"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const SRC = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_growvec_new(elem: u64, max: u64) -> ptr
+@extern sa_growvec_len(gv: ptr) -> u64
+@extern sa_growvec_reserved(gv: ptr) -> u64
+@extern sa_growvec_capacity(gv: ptr) -> u64
+@extern sa_growvec_is_empty(gv: ptr) -> i32
+@extern sa_growvec_data_ptr(gv: ptr) -> ptr
+@extern sa_growvec_push(gv: ptr, v: u64, elem: u64) -> ptr
+@extern sa_growvec_extend_from_slice(gv: ptr, slice: ptr, elem: u64) -> ptr
+@extern sa_growvec_free(gv: ptr) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 512
+    slot = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge = 1099511627776
+    huge62 = 4611686018427387904
+    slice = alloc 16
+    store slice+0, &SRC as ptr
+    store slice+8, 0 as u64
+    store buf+0, 170 as u8
+    store buf+1, 170 as u8
+    store buf+2, 170 as u8
+    store buf+3, 170 as u8
+    store buf+4, 170 as u8
+    store buf+5, 170 as u8
+    store buf+6, 170 as u8
+    store buf+7, 170 as u8
+    store buf+8, 170 as u8
+    store buf+9, 170 as u8
+    store buf+10, 170 as u8
+    store buf+11, 170 as u8
+    store buf+12, 170 as u8
+    store buf+13, 170 as u8
+    store buf+14, 170 as u8
+    store buf+15, 170 as u8
+    store slot+0, 77 as u64
+    gv = call @sa_growvec_new(8, 4)
+    call @sa_growvec_free(gv)
+    q = call @sa_growvec_extend_from_slice(gv, &slice, 1)
+    c2 = eq q, gv
+    !q
+    r = c2
+    c = call @chk(r, 1)
+    cnt = add cnt, c
+    !c
+    !gv
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !r
+    !buf
+    !slot
+    !slice
+    !neg
+    !np
+    !huge
+    !huge62
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "gv1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const SRC = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_growvec_new(elem: u64, max: u64) -> ptr
+@extern sa_growvec_len(gv: ptr) -> u64
+@extern sa_growvec_reserved(gv: ptr) -> u64
+@extern sa_growvec_capacity(gv: ptr) -> u64
+@extern sa_growvec_is_empty(gv: ptr) -> i32
+@extern sa_growvec_data_ptr(gv: ptr) -> ptr
+@extern sa_growvec_push(gv: ptr, v: u64, elem: u64) -> ptr
+@extern sa_growvec_extend_from_slice(gv: ptr, slice: ptr, elem: u64) -> ptr
+@extern sa_growvec_free(gv: ptr) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    buf = alloc 512
+    slot = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge = 1099511627776
+    huge62 = 4611686018427387904
+    slice = alloc 16
+    store slice+0, &SRC as ptr
+    store slice+8, 0 as u64
+    store buf+0, 170 as u8
+    store buf+1, 170 as u8
+    store buf+2, 170 as u8
+    store buf+3, 170 as u8
+    store buf+4, 170 as u8
+    store buf+5, 170 as u8
+    store buf+6, 170 as u8
+    store buf+7, 170 as u8
+    store buf+8, 170 as u8
+    store buf+9, 170 as u8
+    store buf+10, 170 as u8
+    store buf+11, 170 as u8
+    store buf+12, 170 as u8
+    store buf+13, 170 as u8
+    store buf+14, 170 as u8
+    store buf+15, 170 as u8
+    store slot+0, 77 as u64
+    gv = call @sa_growvec_new(8, 4)
+    q = call @sa_growvec_push(gv, 111, 8)
+    !q
+    q = call @sa_growvec_push(gv, 222, 8)
+    !q
+    d = call @sa_growvec_data_ptr(gv)
+    r = call @sa_growvec_len(gv)
+    c = call @chk(r, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 0, 111)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(d, 8, 222)
+    cnt = add cnt, c
+    !c
+    !d
+    !gv
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !r
+    !buf
+    !slot
+    !slice
+    !neg
+    !np
+    !huge
+    !huge62
+    return 42
+|} in
+     panb1_count t ".Lgv_loud:" = 1
+     && panb1_count t ".Lgv_panic105:" = 1
+     && panb1_count t "cmp qword ptr [rdi+24], -1" >= 5
+     && panb1_count t "sa_growvec_len: bad pointer argument" = 1
+     && panb1_count t "sa_growvec_extend_from_slice: bad pointer argument" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
