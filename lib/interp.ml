@@ -2035,7 +2035,8 @@ type sqlite_parsed =
   (* unit 100: PRAGMA, kind 0 busy_timeout /
      1 foreign_keys / 2 journal_mode, value None =
      query, Some v = set (busy_timeout already
-     normalized 0..60000 at parse; foreign_keys
+     normalized to signed 32-bit clamped
+     below at 0 at parse (unit 184); foreign_keys
      only Some 1 survives parse; unit 174
      journal_mode Some code 0 delete / 1 truncate
      / 2 persist / 3 memory / 4 off / 5 WAL /
@@ -8454,154 +8455,253 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           in
           go ();
           let t = Buffer.contents buf in
-          if String.length t > 31 then err ();
+          if String.length t > 255 then err ();
           `Str t
         end else if (c >= '0' && c <= '9')
-                    || ((c = '-' || c = '+')
-                        && !pos + 1 < n
+                    || (c = '.' && !pos + 1 < n
                         && sql.[!pos + 1] >= '0'
                         && sql.[!pos + 1] <= '9')
+                    || ((c = '-' || c = '+')
+                        && (let j = ref (!pos + 1) in
+                            while !j < n
+                                  && (sql.[!j] = ' '
+                                      || sql.[!j] = '\t'
+                                      || sql.[!j] = '\n'
+                                      || sql.[!j] = '\r')
+                            do incr j done;
+                            !j < n
+                            && ((sql.[!j] >= '0'
+                                 && sql.[!j] <= '9')
+                                || (sql.[!j] = '.'
+                                    && !j + 1 < n
+                                    && sql.[!j + 1] >= '0'
+                                    && sql.[!j + 1] <= '9'))))
         then begin
+          (* unit 184 numeric token, python3
+             sqlite3 3.45.1 measured: a signed
+             decimal integer, a 0x hex integer, or
+             a real form (fraction and/or exponent,
+             a leading dot allowed, blanks between
+             the sign and the digits allowed).
+             Conversion is by the integer part for
+             a real form (1e3 is 1, .5 is 0, as
+             SQLite's token-text conversion), the
+             exact hex value for a hex form, and
+             a negative hex form reads 0 for most
+             families (the sign still counts for
+             synchronous / the ignoring families).
+             mag180 caps at 2^62-1, mod32 is the
+             value modulo 2^31, over64 marks a
+             magnitude past signed 64-bit (a hex
+             form at or past 2^63), and the
+             generic magnitude caps at 10000000000
+             so every int32-range judgement is
+             exact (21474836470 is past int32, not
+             2147483647) *)
           let sign = if c = '-' then -1 else 1 in
-          if c = '-' || c = '+' then incr pos;
-          (* unit 175: temp_store reads the first
-             digit of the token (20 is 2, 010 is 0,
-             a negative token is 0, as measured) *)
-          let first_digit = Char.code sql.[!pos] - 48 in
-          let mag = ref 0 in
-          (* unit 177: threads takes the numeric
-             token modulo 2^31 (2147483648 is 0,
-             2147483649 is 1, as measured), tracked
-             digit by digit past the saturation
-             cap *)
+          if c = '-' || c = '+' then begin
+            incr pos; skip ()
+          end;
+          (* unit 184: a leading-dot token is a
+             table name for the check kinds
+             (no such table: .5), not a limit *)
+          if (kind = 23 || kind = 24 || kind = 26)
+             && !pos < n && sql.[!pos] = '.'
+          then err ();
+          let hex =
+            !pos + 1 < n && sql.[!pos] = '0'
+            && (sql.[!pos + 1] = 'x'
+                || sql.[!pos + 1] = 'X')
+          in
+          let first_digit =
+            if sql.[!pos] = '.' then 0
+            else Char.code sql.[!pos] - 48
+          in
           let mod32 = ref 0 in
-          (* unit 178: a digit past the saturation
-             cap means the magnitude is past the
-             int32 range however the kept prefix
-             reads (21474836470 is not 2147483647) *)
-          let saturated = ref false in
-          (* unit 180: the token magnitude capped
-             at 2^62-1 (the OCaml int bound the
-             journal_size_limit / soft_heap_limit
-             state keeps) and an int64-overflow
-             flag (a token past int64 is a real
-             in SQLite: analysis_limit /
-             soft_heap_limit ignore it) *)
           let mag180 = ref 0 in
           let acc64 = ref 0L in
           let over64 = ref false in
-          while !pos < n && sql.[!pos] >= '0'
-                && sql.[!pos] <= '9' do
-            (* unit 109: cap above the int32 range so
-               user_version/application_id judge the
-               exact bound; busy_timeout clamps and
-               foreign_keys only tests the sign *)
-            if !mag <= 1000000000 then
-              mag := !mag * 10 + (Char.code sql.[!pos] - 48)
-            else saturated := true;
-            mod32 :=
-              (!mod32 * 10 + (Char.code sql.[!pos] - 48))
-              land 0x7fffffff;
-            (let d = Char.code sql.[!pos] - 48 in
-             if !mag180
-                <= (4611686018427387903 - d) / 10
-             then mag180 := !mag180 * 10 + d
-             else mag180 := 4611686018427387903;
-             if !acc64 > 922337203685477580L
-                || (!acc64 = 922337203685477580L
-                    && d > 7)
-             then over64 := true
-             else
-               acc64 :=
-                 Int64.add (Int64.mul !acc64 10L)
-                   (Int64.of_int d));
-            incr pos
-          done;
           let frac = ref false in
-          if !pos < n && sql.[!pos] = '.' then begin
-            frac := true;
-            incr pos;
+          let hex_val ch =
+            if ch >= '0' && ch <= '9'
+            then Char.code ch - 48
+            else if ch >= 'a' && ch <= 'f'
+            then Char.code ch - 87
+            else if ch >= 'A' && ch <= 'F'
+            then Char.code ch - 55
+            else -1
+          in
+          let accum base d =
+            mod32 := (!mod32 * base + d)
+                     land 0x7fffffff;
+            if !mag180
+               <= (4611686018427387903 - d) / base
+            then mag180 := !mag180 * base + d
+            else mag180 := 4611686018427387903;
+            if base = 16 then
+              acc64 :=
+                Int64.add (Int64.mul !acc64 16L)
+                  (Int64.of_int d)
+            else if !acc64 > 922337203685477580L
+                    || (!acc64
+                        = 922337203685477580L
+                        && d > 7)
+            then over64 := true
+            else
+              acc64 :=
+                Int64.add (Int64.mul !acc64 10L)
+                  (Int64.of_int d)
+          in
+          if hex then begin
+            pos := !pos + 2;
+            if !pos >= n || hex_val sql.[!pos] < 0
+            then err ();
+            let sig_d = ref 0 in
+            let first = ref 0 in
+            while !pos < n
+                  && hex_val sql.[!pos] >= 0 do
+              let d = hex_val sql.[!pos] in
+              if !sig_d > 0 || d <> 0 then begin
+                if !sig_d = 0 then first := d;
+                incr sig_d
+              end;
+              accum 16 d;
+              incr pos
+            done;
+            if !sig_d > 16
+               || (!sig_d = 16 && !first >= 8)
+            then over64 := true
+          end else begin
             while !pos < n && sql.[!pos] >= '0'
-                  && sql.[!pos] <= '9' do incr pos done
+                  && sql.[!pos] <= '9' do
+              accum 10 (Char.code sql.[!pos] - 48);
+              incr pos
+            done;
+            if !pos < n && sql.[!pos] = '.' then begin
+              frac := true;
+              incr pos;
+              while !pos < n && sql.[!pos] >= '0'
+                    && sql.[!pos] <= '9' do incr pos done
+            end;
+            if !pos < n
+               && (sql.[!pos] = 'e'
+                   || sql.[!pos] = 'E')
+            then begin
+              frac := true;
+              incr pos;
+              if !pos < n
+                 && (sql.[!pos] = '-'
+                     || sql.[!pos] = '+')
+              then incr pos;
+              if !pos >= n || sql.[!pos] < '0'
+                 || sql.[!pos] > '9'
+              then err ();
+              while !pos < n && sql.[!pos] >= '0'
+                    && sql.[!pos] <= '9' do incr pos done
+            end
           end;
+          let mag = min !mag180 10000000000 in
           if (kind >= 43 && kind <= 48)
              || kind = 63 then
-            (* unit 180 numeric tuning number,
-               python3 sqlite3 3.45.1 measured.
-               analysis_limit: a fractional,
-               negative or past-int64 token is
-               ignored (-1), else the value
-               modulo 2^31.  cache_spill: the
-               truncated value -- 0 off, negative
-               reset to the derived default (-1),
-               past signed 32-bit off, else the
-               threshold.  journal_size_limit:
-               truncated, negative is -1, else
-               the value capped at 2^62-1.
-               soft_heap_limit: like
-               analysis_limit's ignored forms,
-               else the value capped at 2^62-1.
-               default_cache_size: the cache_size
-               form (outside signed 32-bit is 0,
-               judged in the match below) *)
+            (* unit 180 numeric tuning number (see
+               the unit-180 note), unit 184 forms:
+               a hex token feeds the same
+               accumulators, a real token is the
+               fractional form, a negative hex
+               token is ignored by 43/46/63 and
+               reads 0 for 44/45, and a hex
+               journal_size_limit wraps int64
+               (0xffffffffffffffff is -1) *)
             `Num
               (match kind with
                | 43 ->
                    if !frac || !over64
-                      || (sign < 0 && !mag180 > 0)
+                      || (sign < 0
+                          && (hex || !mag180 > 0))
                    then -1 else !mod32
                | 44 ->
-                   if sign < 0 && !mag180 > 0 then -1
+                   if sign < 0 && hex then 0
+                   else if sign < 0 && !mag180 > 0
+                   then -1
                    else if !mag180 > 2147483647
                    then 0 else !mag180
                | 45 ->
-                   if sign < 0 && !mag180 > 0
-                   then -1 else !mag180
+                   if sign < 0 && hex then 0
+                   else if sign < 0 && !mag180 > 0
+                   then -1
+                   else if hex && !acc64 < 0L then -1
+                   else if hex && !acc64 = 0L
+                           && !mag180 > 0
+                   then 0
+                   else !mag180
                | 46 | 63 ->
                    if !frac || !over64
-                      || (sign < 0 && !mag180 > 0)
+                      || (sign < 0
+                          && (hex || !mag180 > 0))
                    then -1 else !mag180
-               | _ -> sign * !mag)
+               | _ ->
+                   if sign < 0 && hex then 0
+                   else sign * mag)
           else if kind >= 32 then
             (* unit 178 boolean number: a positive
                value inside signed 32-bit (fraction
                truncated) is 1, everything else
                (0, negative, past int32) is 0, as
                SQLite measured *)
-            `Num (if sign > 0 && not !saturated
-                     && !mag > 0 && !mag <= 2147483647
+            `Num (if sign > 0 && mag > 0
+                     && mag <= 2147483647
                   then 1 else 0)
           else if kind = 30 then
-            (* unit 177: a fractional or negative
-               threads token is ignored (-1), else
-               the token modulo 2^31 clamped to 8,
-               as SQLite measured *)
-            `Num (if !frac || (sign < 0 && !mag <> 0)
+            (* unit 177: a fractional, negative or
+               past-int64 threads token is ignored
+               (-1), else the token modulo 2^31
+               clamped to 8, as SQLite measured;
+               a negative hex token is ignored
+               even at 0, a -0 decimal token sets
+               0 (unit 184) *)
+            `Num (if !frac || !over64
+                     || (sign < 0
+                         && (hex || mag <> 0))
                   then -1 else min 8 !mod32)
           else if kind = 20 then
             `Num (if sign < 0 || first_digit > 2
                   then 0 else first_digit)
-          else if kind = 22 && !frac then
-            (* unit 175: a fractional max_page_count
-               token is ignored, as measured *)
-            `Num (-1)
-          else `Num (sign * !mag)
-        end else if (c = '"' || c = '`' || c = '[')
-                    && (kind = 2 || kind = 23
-                        || kind = 24 || kind = 26
-                        || kind = 19 || kind = 20
-                        || kind = 22 || kind = 13
-                        || kind = 14 || kind = 17
-                        || kind = 15 || kind = 16
-                        || kind = 25 || kind = 28
-                        || kind = 29 || kind = 30
-                        || kind = 31 || kind >= 32)
+          else if kind = 22 then
+            (* unit 175: a fractional
+               max_page_count token is ignored, as
+               measured; unit 184: a past-int64
+               token is ignored too *)
+            `Num (if !frac || !over64 then -1
+                  else if sign < 0 && hex then 0
+                  else sign * mag)
+          else if kind = 18 then
+            (* unit 184 synchronous number: any
+               negative token is 1 (even -0 / -.5 /
+               -0x10), a value past signed 32-bit
+               is 0, else the value modulo 8 with
+               7 answering 0 (unit 173) *)
+            `Num (if sign < 0 then 1
+                  else if mag > 2147483647 then 0
+                  else
+                    let m = mag mod 8 in
+                    if m = 7 then 0 else m)
+          else if kind = 29 && hex && !over64 then
+            (* unit 184: a hex mmap_size at or
+               past 2^63 reads negative, hence 0 *)
+            `Num 0
+          else `Num (if sign < 0 && hex then 0
+                     else sign * mag)
+        end else if c = '"' || c = '`' || c = '['
         then begin
           (* unit 174: a quoted-identifier value,
              as SQLite (journal_mode="wal",
              integrity_check("t")); unit 175: the
              tuning pragmas read its content as a
-             string (cache_size="100" is 100) *)
+             string (cache_size="100" is 100);
+             unit 184: every kind takes it, the
+             journal / check kinds as a word and
+             the rest as its string, at most 255
+             bytes like a string value *)
           let close = if c = '[' then ']' else c in
           incr pos;
           let buf = Buffer.create 16 in
@@ -8612,20 +8712,22 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           if !pos >= n then err ();
           incr pos;
           let t = Buffer.contents buf in
-          if String.length t > 31 then err ();
-          if kind = 19 || kind = 20 || kind = 22
-             || kind = 13 || kind = 14 || kind = 17
-             || kind = 15 || kind = 16 || kind = 25
-             || kind = 28 || kind = 29 || kind = 30
-             || kind = 31 || kind >= 32
-          then `Str t
-          else `Word (sq_upper t)
+          if String.length t > 255 then err ();
+          if kind = 2 || kind = 23 || kind = 24
+             || kind = 26
+          then `Word (sq_upper t)
+          else `Str t
         end else if is_ident_start c then
           (* unit 183: temp_store_directory's
              word form is directory text, case
-             preserved as SQLite *)
-          if kind = 65 then `Word (ident ())
-          else `Word (sq_upper (ident ()))
+             preserved as SQLite; unit 184: a
+             bare NULL word is a syntax error for
+             every kind, as SQLite (a quoted or
+             string 'null' is an ordinary value) *)
+          let w = ident () in
+          if sq_upper w = "NULL" then err ();
+          if kind = 65 then `Word w
+          else `Word (sq_upper w)
         else err ()
       in
       let raw =
@@ -8636,41 +8738,108 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           Some v
         end else None
       in
-      (* a pure signed-integer string, saturated;
-         anything else is None (SQLite: busy_timeout
-         of a non-numeric word/string is 0) *)
-      let str_int t =
+      (* unit 184 string conversions for the
+         early families, python3 sqlite3 3.45.1
+         measured: str_cache184 is the
+         cache_size string form (a 0x hex prefix
+         at the very start or a signed decimal
+         digit prefix, outside signed 32-bit is
+         0) that busy_timeout and
+         user_version / application_id /
+         schema_version also take ('1x' is 1,
+         '0x10' is 16, ' 1' is 0, '+0x10' is
+         0); bool_str184 is the unit-178
+         boolean string form (exact ON / YES /
+         TRUE is 1, else a 0x hex or bare
+         decimal digit prefix inside signed
+         32-bit, '+1' / ' 1' are 0) that
+         foreign_keys and query_only also take *)
+      let str_cache184 t =
+        let hex_val c =
+          if c >= '0' && c <= '9' then Char.code c - 48
+          else if c >= 'a' && c <= 'f'
+          then Char.code c - 87
+          else if c >= 'A' && c <= 'F'
+          then Char.code c - 55
+          else -1
+        in
         let m = String.length t in
-        let i = ref 0 in
-        let sign = ref 1 in
-        if m > 0 && (t.[0] = '-' || t.[0] = '+') then begin
-          if t.[0] = '-' then sign := -1;
-          incr i
-        end;
-        if !i >= m then None
-        else begin
-          let mag = ref 0 in
-          let ok = ref true in
-          while !i < m do
-            let ch = t.[!i] in
-            if ch >= '0' && ch <= '9' then begin
-              if !mag <= 1000000000 then
-                mag := !mag * 10 + (Char.code ch - 48)
-            end else ok := false;
+        if m >= 2 && t.[0] = '0'
+           && (t.[1] = 'x' || t.[1] = 'X')
+        then begin
+          let acc = ref 0 in
+          let i = ref 2 in
+          while !i < m && hex_val t.[!i] >= 0 do
+            if !acc <= 2147483647
+            then acc := !acc * 16 + hex_val t.[!i];
             incr i
           done;
-          if !ok then Some (!sign * !mag) else None
+          if !acc > 2147483647 then 0 else !acc
+        end else begin
+          let i = ref 0 in
+          let sign = ref 1 in
+          if m > 0 && (t.[0] = '-' || t.[0] = '+')
+          then begin
+            if t.[0] = '-' then sign := -1;
+            incr i
+          end;
+          let mag = ref 0 in
+          let any = ref false in
+          while !i < m && t.[!i] >= '0'
+                && t.[!i] <= '9' do
+            any := true;
+            (if !mag <= 1000000000
+            then
+              mag := !mag * 10
+                     + (Char.code t.[!i] - 48) else mag := 10000000000);
+            incr i
+          done;
+          if not !any then 0
+          else
+            let x = !sign * !mag in
+            if x < -2147483648 || x > 2147483647
+            then 0 else x
         end
+      in
+      let bool_str184 t =
+        match sq_upper t with
+        | "ON" | "YES" | "TRUE" -> 1
+        | _ ->
+            let hex_val c =
+              if c >= '0' && c <= '9'
+              then Char.code c - 48
+              else if c >= 'a' && c <= 'f'
+              then Char.code c - 87
+              else if c >= 'A' && c <= 'F'
+              then Char.code c - 55
+              else -1
+            in
+            let m = String.length t in
+            let base, i0 =
+              if m >= 2 && t.[0] = '0'
+                 && (t.[1] = 'x' || t.[1] = 'X')
+              then (16, 2) else (10, 0)
+            in
+            let acc = ref 0 in
+            let i = ref i0 in
+            let digit () =
+              if base = 16 then hex_val t.[!i]
+              else if t.[!i] >= '0' && t.[!i] <= '9'
+              then Char.code t.[!i] - 48
+              else -1
+            in
+            while !i < m && digit () >= 0 do
+              if !acc <= 2147483647
+              then acc := !acc * base + digit ();
+              incr i
+            done;
+            if !acc > 2147483647 || !acc = 0
+            then 0 else 1
       in
       match kind, raw with
       | 6, _ -> Sq_pragma (6, None, None)
       | (3 | 4 | 5 | 7 | 8 | 9 | 48), None ->
           Sq_pragma (kind, None, None)
-      | 48, Some (`Word "NULL") ->
-          (* unit 181: a NULL argument is a
-             syntax error in SQLite, unlike a
-             bare word name *)
-          raise (Sq_error 1)
       | (3 | 4 | 5 | 7 | 8 | 9 | 48), Some v ->
           let arg =
             match v with
@@ -8681,25 +8850,32 @@ let rec sq_parse (sql : string) : sqlite_parsed =
           Sq_pragma (kind, None, Some arg)
       | _, None -> Sq_pragma (kind, None, None)
       | 0, Some v ->
+          (* unit 184: busy_timeout is the
+             signed 32-bit value clamped below
+             at 0 (no 60000 cap; past int32 is
+             0), a string in the cache_size
+             string form *)
           let ms =
             match v with
             | `Num x -> x
             | `Word _ -> 0
-            | `Str t ->
-                (match str_int t with
-                 | Some x -> x | None -> 0)
+            | `Str t -> str_cache184 t
           in
-          Sq_pragma (0, Some (max 0 (min 60000 ms)), None)
+          Sq_pragma
+            (0,
+             Some (if ms < 0 || ms > 2147483647
+                   then 0 else ms),
+             None)
       | 1, Some v ->
+          (* unit 184: the boolean number /
+             string forms of unit 178 (a value
+             past signed 32-bit is off, hence
+             the standing off-form error) *)
           let on =
             match v with
-            | `Num x -> x > 0
+            | `Num x -> x > 0 && x <= 2147483647
             | `Word w -> w = "ON" || w = "TRUE" || w = "YES"
-            | `Str t ->
-                let u = sq_upper t in
-                u = "ON" || u = "TRUE" || u = "YES"
-                || (match str_int t with
-                    | Some x -> x > 0 | None -> false)
+            | `Str t -> bool_str184 t = 1
           in
           if on then Sq_pragma (1, Some 1, None) else err ()
       | (10 | 11 | 12), Some v ->
@@ -8707,38 +8883,18 @@ let rec sq_parse (sql : string) : sqlite_parsed =
              signed 32-bit integer; anything outside
              that range, a non-numeric word, or a
              string with no digit prefix becomes 0.
-             A string parses its signed digit prefix
-             ('42x' is 42, as measured). *)
+             Unit 184: a string takes the
+             cache_size string form ('0x10' is
+             16, '42x' is 42, as measured) *)
           let norm x =
             if x < -2147483648 || x > 2147483647
             then 0 else x
-          in
-          let str_prefix t =
-            let m = String.length t in
-            let i = ref 0 in
-            let sign = ref 1 in
-            if m > 0 && (t.[0] = '-' || t.[0] = '+')
-            then begin
-              if t.[0] = '-' then sign := -1;
-              incr i
-            end;
-            let mag = ref 0 in
-            let any = ref false in
-            while !i < m && t.[!i] >= '0'
-                  && t.[!i] <= '9' do
-              any := true;
-              if !mag <= 1000000000 then
-                mag := !mag * 10
-                       + (Char.code t.[!i] - 48);
-              incr i
-            done;
-            if !any then norm (!sign * !mag) else 0
           in
           let x =
             match v with
             | `Num x -> norm x
             | `Word _ -> 0
-            | `Str t -> str_prefix t
+            | `Str t -> str_cache184 t
           in
           Sq_pragma (kind, Some x, None)
       | 21, Some _ ->
@@ -8758,6 +8914,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
              a bare 0x is 0) *)
           let norm x =
             if x < 0 then 1
+            else if x > 2147483647 then 0
             else
               let m = x mod 8 in
               if m = 7 then 0 else m
@@ -8780,7 +8937,8 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                  | "EXTRA" -> word u
                  | _ ->
                      let m = String.length t in
-                     if m >= 2 && t.[0] = '0'
+                     if m > 0 && t.[0] = '-' then 1
+                     else if m >= 2 && t.[0] = '0'
                         && (t.[1] = 'x' || t.[1] = 'X')
                      then begin
                        let acc = ref 0 in
@@ -8795,7 +8953,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                          else -1
                        in
                        while !i < m && hex t.[!i] >= 0 do
-                         if !acc <= 100000000
+                         if !acc <= 2147483647
                          then
                            acc :=
                              !acc * 16 + hex t.[!i];
@@ -8807,7 +8965,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                        let i = ref 0 in
                        while !i < m && t.[!i] >= '0'
                              && t.[!i] <= '9' do
-                         if !acc <= 100000000
+                         if !acc <= 2147483647
                          then
                            acc :=
                              !acc * 10
@@ -8825,13 +8983,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
              (0, negative, other words) is 0 *)
           let on =
             match v with
-            | `Num x -> x > 0
+            | `Num x -> x > 0 && x <= 2147483647
             | `Word w -> w = "ON" || w = "TRUE" || w = "YES"
-            | `Str t ->
-                let u = sq_upper t in
-                u = "ON" || u = "TRUE" || u = "YES"
-                || (match str_int t with
-                    | Some x -> x > 0 | None -> false)
+            | `Str t -> bool_str184 t = 1
           in
           Sq_pragma (27, Some (if on then 1 else 0), None)
       | (23 | 24), Some v ->
@@ -8860,9 +9014,9 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                  let i = ref i0 in
                  while !i < m && t.[!i] >= '0'
                        && t.[!i] <= '9' do
-                   if !mag <= 1000000000 then
+                   (if !mag <= 1000000000 then
                      mag := !mag * 10
-                            + (Char.code t.[!i] - 48);
+                            + (Char.code t.[!i] - 48) else mag := 10000000000);
                    incr i
                  done;
                  Sq_pragma (kind, Some (sign * !mag), None)
@@ -8934,10 +9088,10 @@ let rec sq_parse (sql : string) : sqlite_parsed =
               while !i < m && t.[!i] >= '0'
                     && t.[!i] <= '9' do
                 any := true;
-                if !mag <= 1000000000
+                (if !mag <= 1000000000
                 then
                   mag := !mag * 10
-                         + (Char.code t.[!i] - 48);
+                         + (Char.code t.[!i] - 48) else mag := 10000000000);
                 incr i
               done;
               if not !any then 0
@@ -8963,13 +9117,25 @@ let rec sq_parse (sql : string) : sqlite_parsed =
               else begin
                 let acc = ref 0 in
                 let ok = ref true in
+                let nsig = ref 0 in
+                let first = ref 0 in
                 for i = 2 to m - 1 do
                   let h = hex_val t.[i] in
                   if h < 0 then ok := false
-                  else if !acc <= cap
-                  then acc := !acc * 16 + h
+                  else begin
+                    if !nsig = 0 && h <> 0 then
+                      first := h;
+                    if h <> 0 || !nsig > 0 then
+                      incr nsig;
+                    if !acc <= cap
+                    then acc := !acc * 16 + h
+                  end
                 done;
-                if not !ok then -1
+                (* unit 184: a past-int64 string
+                   is ignored, as the token form *)
+                if not !ok || !nsig > 16
+                   || (!nsig = 16 && !first >= 8)
+                then -1
                 else min cap !acc
               end
             end else begin
@@ -8990,16 +9156,28 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                 else begin
                   let acc = ref 0 in
                   let ok = ref true in
+                  let digits = ref "" in
                   while !i <= !hi do
                     let c = t.[!i] in
                     if c < '0' || c > '9' then ok := false
-                    else if !acc <= cap
-                    then
-                      acc := !acc * 10
-                             + (Char.code c - 48);
+                    else begin
+                      if !digits <> "" || c <> '0'
+                      then
+                        digits := !digits
+                                  ^ String.make 1 c;
+                      if !acc <= cap
+                      then
+                        acc := !acc * 10
+                               + (Char.code c - 48)
+                    end;
                     incr i
                   done;
-                  if not !ok then -1 else min cap !acc
+                  if not !ok
+                     || String.length !digits > 19
+                     || (String.length !digits = 19
+                         && !digits
+                            > "9223372036854775807")
+                  then -1 else min cap !acc
                 end
               end
             end
@@ -9092,10 +9270,10 @@ let rec sq_parse (sql : string) : sqlite_parsed =
               while !i < m && t.[!i] >= '0'
                     && t.[!i] <= '9' do
                 any := true;
-                if !mag <= 1000000000
+                (if !mag <= 1000000000
                 then
                   mag := !mag * 10
-                         + (Char.code t.[!i] - 48);
+                         + (Char.code t.[!i] - 48) else mag := 10000000000);
                 incr i
               done;
               if !any then Some (!sign * !mag) else None
@@ -9309,9 +9487,10 @@ let rec sq_parse (sql : string) : sqlite_parsed =
               while !i < m && t.[!i] >= '0'
                     && t.[!i] <= '9' do
                 any := true;
-                if !mag <= 1000000000 then
-                  mag :=
-                    !mag * 10 + (Char.code t.[!i] - 48);
+                (if !mag <= 1000000000 then
+                   mag :=
+                     !mag * 10 + (Char.code t.[!i] - 48)
+                 else mag := 10000000000);
                 incr i
               done;
               if not !any then 0
@@ -9464,15 +9643,26 @@ let rec sq_parse (sql : string) : sqlite_parsed =
                && (t.[1] = 'x' || t.[1] = 'X')
             then begin
               let acc = ref 0 in
+              let wrap = ref 0L in
               let i = ref 2 in
               while !i < m && hex_val t.[!i] >= 0 do
                 let h = hex_val t.[!i] in
+                wrap := Int64.add
+                          (Int64.shift_left !wrap 4)
+                          (Int64.of_int h);
                 if !acc <= (cap180 - h) / 16
                 then acc := !acc * 16 + h
                 else acc := cap180;
                 incr i
               done;
-              (1, !acc, true)
+              (* unit 184: the journal hex string
+                 wraps int64, as the token form *)
+              if kind = 45 && !wrap < 0L
+              then (1, -1, true)
+              else if kind = 45 && !wrap = 0L
+                      && !acc > 0
+              then (1, 0, true)
+              else (1, !acc, true)
             end else begin
               let i = ref 0 in
               if kind = 45 then

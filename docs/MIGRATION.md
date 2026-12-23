@@ -9385,6 +9385,93 @@ main+aux、magics SCDB110U、载荷 94256
 pragma 值形长尾（如 hard 引号数值形）
 收口。
 
+## 单元 184：pragma 值形长尾收口
+
+盘点：66 名全识后逐族以 python3 sqlite3
+3.45.1 实测值形（指数形、十六进制字面量、
+前导点、符号后空格、负十六进制、浮点、
+溢出超 int32/int64、引号标识符、布尔串、
+长串、NULL 裸词、blob、绑定参数 ?），
+与本引擎对照。收六族，interp+ASM 同语义。
+
+数值 token 文法：0x 十六进制字面量、
+指数后缀（1e3 转换取整数部 1、1.5e1
+取 1、.5e2 取 0）、前导点实数、符号后
+空格（- 1、+ 0x10）均合法；1e/1e+/0x/
+0xg/1a/00x10/1_000 语法错；符号后接词/
+串/NULL 语法错。逐族转换同实测：负
+十六进制多数族读 0、analysis/soft/hard/
+threads/max_page_count 忽略、synchronous
+读 1；synchronous 任一负 token（含 -0）
+读 1、超 int32 读 0；threads 超 int64
+忽略；max_page_count 超 int64 忽略（串形
+同）；journal_size_limit 十六进制 int64
+回绕（0xffffffffffffffff 读 -1、
+0x10000000000000000 读 0，串形同）；
+mmap_size 十六进制 ≥2^63 读 0；
+cache_spill/default_cache_size 负十六进制
+读 0；temp_store 十六进制/前导点读 0；
+溢出哨兵修正 crafted 值 21474836470
+（原饱和读 2147483647，现按超 int32
+读 0，数值与串形同）。
+
+NULL 裸词：全部 kind 语法错（原按无效
+词/目录文本处理）；引号 'null'/"NULL"
+仍为普通值。blob x'31' 与绑定参数 ?
+全部语法错（原已报错，语料钉住）。
+
+引号标识符："1"/[1]/`1` 全部 kind 合法
+按串读（原仅部分 kind），journal/check
+族作词/表名。长串/长引号上限 31→255
+字节（'000…01' 41 字节读 1 等），
+temp_store_directory 仍 31 字节状态界
+报错；超 255 字节仍报错（真 SQLite
+接受、SQL 总界 511，偏离明记）。
+
+早期族串形：busy_timeout/user_version/
+application_id/schema_version 串形改
+cache_size 串形（'1x' 读 1、'0x10' 读
+16、' 1' 读 0、'+0x10' 读 0）；
+foreign_keys/query_only 串形改布尔串形
+（'1x'/'0x1'/'2'/'on'/'yes'/'true' 为
+1，' 1'/'+1'/'-1'/'off'/'' 为 0）；
+busy_timeout 去 60000 钳、改 signed
+32-bit 钳下界 0（100000/2147483647
+原样、超 int32 读 0）；foreign_keys/
+query_only 数值超 int32 读 0（fk 随之
+走既有 off 报错偏离，真 SQLite 允许
+关）；synchronous 串形首字符 '-' 读
+1、超 int32 读 0。
+
+既有期望翻转：pragma100 busy 999999
+由钳 60000 改原样、bool182 defer 长串、
+tlist181 table_list 长串、pragma183
+hard/locking 长串由 error 改合法；
+pragma183 locking/tempdir 的 NULL 词形
+改同长无效词形（BOGU/NULX，计数不变，
+NULL 口径由本单元语料覆盖）。
+
+新增 valform184 双侧同语料 608 项检查
+与跨后端相位 write/read/read2 分别
+17/22/22 项（interp
+↔ASM 双向、main+aux、magics SCDB110U、
+载荷 94256 不变、user_version 十六进制
+形落盘、调优值不落盘）。
+
+剩余偏离/未验证：串/引号超 255 字节
+报错；tempdir 31 字节界/无 writable
+检查/非进程全局；foreign_keys off 报错；
+hard/soft 状态-only 与 2^62-1 封顶；
+journal 十进制超 int64 封顶 2^62-1；
+auto_vacuum 无效值写 pending 0、VACUUM
+后归 0（本引擎清 pending 保当前，
+盘点新发现、明记未收）；temp. 限定回
+1、清单子集、WAL/UTF-16 等沿旧；
+pg/mysql 真服务器差分未做。全量
+test_sci 读数见提交说明。下一步：
+pg/mysql 真服务器差分，或 auto_vacuum
+pending 收口。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
