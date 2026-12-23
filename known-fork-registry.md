@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=39 candidates=1 tombstones=0 change_log=20
+counts: entries=39 candidates=1 tombstones=0 change_log=21
 layers: A=23 B=12 C=5
-registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc5
+registry_sha256: 4f91593a00ba7f75a71f32de397f4d0926a4520bdd340e754815b3a24153c0dc
 
 ## entries
 
@@ -22,7 +22,7 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
       "rc": 134,
       "wait": null,
       "stdout": "before\n",
-      "stderr": "abort文"
+      "stderr": "PANIC: code=134 abort\n"
     },
     "emit_c": {
       "rc": null,
@@ -60,7 +60,7 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
     "consecutive_red": null
   },
   "first_seen": "abort段",
-  "last_seen": "segment2闭合(83929补号)",
+  "last_seen": "P-K6对账四法(84169)",
   "gaps": [
     "G4 ASM stub99静态推断未实测"
   ]
@@ -200,14 +200,14 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
     "interp": {
       "rc": 0,
       "wait": null,
-      "stdout": "截余界短传输",
+      "stdout": "n=8,8 e=42,42 b=65,72\n",
       "stderr": ""
     },
     "emit_c": {
       "rc": 1,
       "wait": null,
       "stdout": "",
-      "stderr": "error[Runtime]: send cap: length past buffer bound"
+      "stderr": "error[Runtime]: send: length past buffer bound\n"
     }
   },
   "cause": "规格端响亮拒",
@@ -240,10 +240,8 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
     "consecutive_red": null
   },
   "first_seen": "残项20/23 mismatch9",
-  "last_seen": "cap-loud5段",
-  "gaps": [
-    "G5 cap stderr文锁待补"
-  ]
+  "last_seen": "P-K6对账四法(84169)",
+  "gaps": []
 }
 ```
 
@@ -260,14 +258,14 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
     "interp": {
       "rc": 0,
       "wait": null,
-      "stdout": "截余界短传输",
+      "stdout": "n=8,8 e=42,42 b=65,72\n",
       "stderr": ""
     },
     "emit_c": {
       "rc": 1,
       "wait": null,
       "stdout": "",
-      "stderr": "error[Runtime]: sendto cap: length past buffer bound"
+      "stderr": "error[Runtime]: sendto: length past buffer bound\n"
     }
   },
   "cause": "规格端响亮拒",
@@ -300,10 +298,8 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
     "consecutive_red": null
   },
   "first_seen": "残项20/23 mismatch9",
-  "last_seen": "cap-loud5段",
-  "gaps": [
-    "G5 cap stderr文锁待补"
-  ]
+  "last_seen": "P-K6对账四法(84169)",
+  "gaps": []
 }
 ```
 
@@ -320,14 +316,14 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
     "interp": {
       "rc": 0,
       "wait": null,
-      "stdout": "截余界短传输",
+      "stdout": "abcdr=4 e=42\n",
       "stderr": ""
     },
     "emit_c": {
       "rc": 1,
       "wait": null,
       "stdout": "",
-      "stderr": "error[Runtime]: write short: length past buffer bound"
+      "stderr": "error[Runtime]: write: length past buffer bound\n"
     }
   },
   "cause": "规格端响亮拒",
@@ -360,10 +356,8 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
     "consecutive_red": null
   },
   "first_seen": "残项20/23 mismatch9",
-  "last_seen": "cap-loud5段",
-  "gaps": [
-    "G5 cap stderr文锁待补"
-  ]
+  "last_seen": "P-K6对账四法(84169)",
+  "gaps": []
 }
 ```
 
@@ -380,14 +374,14 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
     "interp": {
       "rc": 0,
       "wait": null,
-      "stdout": "截余界短传输",
+      "stdout": "sendgt=0 sendn=8 wr=4\n",
       "stderr": ""
     },
     "emit_c": {
       "rc": 1,
       "wait": null,
       "stdout": "",
-      "stderr": "error[Runtime]: loud_cap_src: length past buffer bound"
+      "stderr": "error[Runtime]: send: length past buffer bound\n"
     }
   },
   "cause": "规格端响亮拒",
@@ -420,10 +414,8 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
     "consecutive_red": null
   },
   "first_seen": "残项20/23 mismatch9",
-  "last_seen": "cap-loud5段",
-  "gaps": [
-    "G5 cap stderr文锁待补"
-  ]
+  "last_seen": "P-K6对账四法(84169)",
+  "gaps": []
 }
 ```
 
@@ -441,13 +433,13 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
       "rc": 1,
       "wait": null,
       "stdout": "",
-      "stderr": "响亮"
+      "stderr": "error[Runtime]: closedir: no DIR source in the interpreter yet (opendir unimplemented)\n"
     },
     "emit_c": {
       "rc": null,
       "wait": "-6",
       "stdout": "",
-      "stderr": ""
+      "stderr": "munmap_chunk(): invalid pointer\n"
     }
   },
   "cause": "held 缺口",
@@ -480,7 +472,7 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
     "consecutive_red": null
   },
   "first_seen": "dir-held3段",
-  "last_seen": "segment2闭合(83929补号)",
+  "last_seen": "P-K6对账四法(84169)",
   "gaps": [
     "held随inventory166"
   ]
@@ -501,7 +493,7 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
       "rc": 1,
       "wait": null,
       "stdout": "",
-      "stderr": "响亮"
+      "stderr": "error[Runtime]: readdir: no DIR source in the interpreter yet (opendir unimplemented)\n"
     },
     "emit_c": {
       "rc": null,
@@ -540,7 +532,7 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
     "consecutive_red": null
   },
   "first_seen": "dir-held3段",
-  "last_seen": "segment2闭合(83929补号)",
+  "last_seen": "P-K6对账四法(84169)",
   "gaps": [
     "held随inventory166"
   ]
@@ -561,7 +553,7 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
       "rc": 1,
       "wait": null,
       "stdout": "",
-      "stderr": "响亮"
+      "stderr": "error[Runtime]: readdir: no DIR source in the interpreter yet (opendir unimplemented)\n"
     },
     "emit_c": {
       "rc": 0,
@@ -602,7 +594,7 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
     "consecutive_red": null
   },
   "first_seen": "dir-held3段",
-  "last_seen": "segment2闭合(83929补号)",
+  "last_seen": "P-K6对账四法(84169)",
   "gaps": [
     "held随inventory166"
   ]
@@ -1826,14 +1818,15 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
       "rc": null,
       "wait": "timeout",
       "stdout": "",
-      "stderr": ""
+      "stderr": "sa: unimplemented extern sa_std_ssh_supported (weak stub; link the sa_std runtime to override)\nsa: unimplemented extern sa_std_ssh_server_listen (weak stub; link the sa_std runtime to override)\nsa: unimplemented extern sa_std_ssh_server_accept (weak stub; link the sa_std runtime to override)\nsa: unimplemented extern sa_std_ssh_server_auth_accept (weak stub; link the sa_std runtime to override)\nsa: unimplemented extern sa_std_ssh_server_auth_deny (weak stub; link the sa_std runtime to override)\nsa: unimplemented extern sa_std_ssh_server_auth_next (weak stub; link the sa_std runtime to override)\n+时序相关重复后缀(weak-stub诊断文重复,计数随时长漂移)"
     }
   },
   "cause": "不终止语料形",
   "normalize": {
     "equiv_class": "timeout",
     "allow_fields": [
-      "timeout_shape"
+      "timeout_shape",
+      "stderr_prefix"
     ],
     "short_transfer_scope": null
   },
@@ -1857,7 +1850,7 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
     "consecutive_red": null
   },
   "first_seen": "corpus-timeout段",
-  "last_seen": "corpus-timeout段",
+  "last_seen": "P-K6对账四法(84169)",
   "gaps": [
     "G2 server三例源码差异未定位"
   ]
@@ -1884,14 +1877,15 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
       "rc": null,
       "wait": "timeout",
       "stdout": "",
-      "stderr": ""
+      "stderr": "sa: unimplemented extern sa_std_ssh_supported (weak stub; link the sa_std runtime to override)\nsa: unimplemented extern sa_std_ssh_server_listen (weak stub; link the sa_std runtime to override)\nsa: unimplemented extern sa_std_ssh_server_accept (weak stub; link the sa_std runtime to override)\nsa: unimplemented extern sa_std_ssh_server_auth_accept (weak stub; link the sa_std runtime to override)\nsa: unimplemented extern sa_std_ssh_server_channel_exec (weak stub; link the sa_std runtime to override)\nsa: unimplemented extern sa_std_ssh_server_auth_next (weak stub; link the sa_std runtime to override)\n+时序相关重复后缀(weak-stub诊断文重复,计数随时长漂移)"
     }
   },
   "cause": "不终止语料形",
   "normalize": {
     "equiv_class": "timeout",
     "allow_fields": [
-      "timeout_shape"
+      "timeout_shape",
+      "stderr_prefix"
     ],
     "short_transfer_scope": null
   },
@@ -1915,7 +1909,7 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
     "consecutive_red": null
   },
   "first_seen": "corpus-timeout段",
-  "last_seen": "corpus-timeout段",
+  "last_seen": "P-K6对账四法(84169)",
   "gaps": [
     "G2 server三例源码差异未定位"
   ]
@@ -1942,14 +1936,15 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
       "rc": null,
       "wait": "timeout",
       "stdout": "",
-      "stderr": ""
+      "stderr": "sa: unimplemented extern sa_std_ssh_server_listen (weak stub; link the sa_std runtime to override)\nsa: unimplemented extern sa_std_ssh_server_accept (weak stub; link the sa_std runtime to override)\nsa: unimplemented extern sa_std_ssh_server_auth_next (weak stub; link the sa_std runtime to override)\n+时序相关重复后缀(weak-stub诊断文重复,计数随时长漂移)"
     }
   },
   "cause": "不终止语料形",
   "normalize": {
     "equiv_class": "timeout",
     "allow_fields": [
-      "timeout_shape"
+      "timeout_shape",
+      "stderr_prefix"
     ],
     "short_transfer_scope": null
   },
@@ -1973,7 +1968,7 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
     "consecutive_red": null
   },
   "first_seen": "corpus-timeout段",
-  "last_seen": "corpus-timeout段",
+  "last_seen": "P-K6对账四法(84169)",
   "gaps": [
     "G2 server三例源码差异未定位"
   ]
@@ -2528,6 +2523,16 @@ registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc
   "ruling_relay": 83996,
   "segment": "segment3",
   "type": "期望放宽"
+}
+```
+
+```json
+{
+  "entry_id": "KF-ABT-01/KF-CAP-01..04/KF-DIR-01..03/KF-TMO-06..08",
+  "note": "法一登记形实测文化:P-K6实测(471b0fe证据)11例抽象登记文回填实测全文(abort文/截余界短传输/cap文形/响亮),server三例emit_c stderr为时序相关重复文全文不可登记,按既有C3-3前缀形登记实测确定性前缀+stderr_prefix;不改期望不放宽判定,形变仍冻结",
+  "ruling_relay": 84169,
+  "segment": "pk6-reconcile",
+  "type": "改"
 }
 ```
 
