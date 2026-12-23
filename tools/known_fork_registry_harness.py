@@ -1161,7 +1161,32 @@ def u5():
     ok &= good
     return ok
 
-USTEPS = {1: u1, 2: u2, 3: u3, 4: u4, 5: u5}
+def u6():
+    # P-U6 最终状态全量重跑不抽样: U1(段一17+P-S/段二13+P-T)+U2-U5(段三8+P-U2..U5)
+    ok = True
+    for name, fn in [("U1", u1), ("U2", u2), ("U3", u3), ("U4", u4), ("U5", u5)]:
+        r = fn(); print(f"  U6 rerun {name}: {'PASS' if r else 'FAIL'}"); ok &= bool(r)
+    probes = json.loads(PROBES.read_text(encoding="utf-8"))["cases"]
+    covered = {ln["case_id"].split("-")[0] + "-" + ln["case_id"].split("-")[1]
+               for ln in LINES if ln["case_id"].startswith("N-")}
+    missing = [c["case_id"] for c in probes if c["case_id"] not in covered]
+    fields = ["case_id", "construction_layer", "input_key", "input_shape", "lookup_result",
+              "non_whitelist_diff", "column", "silent_delta", "actual", "expected",
+              "evidence_anchor"]
+    fields_ok = all(all(ln.get(f) not in (None, "") for f in fields) for ln in LINES)
+    reg = load_reg()
+    counts_ok = (len(reg["entries"]), len(reg["candidates"]), len(reg["tombstones"])) == (39, 1, 0)
+    good = ok and not missing and fields_ok and counts_ok
+    ev("P-U6", "计数", "-",
+       f"段一17+P-S/段二13+P-T/段三8+P-U1..U5最终状态全量重跑;38例覆盖缺={missing};"
+       f"证据11字段齐={fields_ok};条数终点39/1/0Δ0={counts_ok};"
+       "P-K6就绪清单:全扫另派才跑(XQ7开跑前重锚mismatch构成/suite锚,锚时点残项23 mismatch9/suite1428可能漂移UG6);"
+       "期望锚未解释mismatch0/等价列cap5+abort1/aa997非等价列/held列/timeout基集10边缘3/静默0;本步不跑全扫不冒认",
+       "不适用-对账", "-", "不适用-对账", 0,
+       "通过" if good else "V-FAIL", "通过", "GM-U6")
+    return good
+
+USTEPS = {1: u1, 2: u2, 3: u3, 4: u4, 5: u5, 6: u6}
 
 def main_segment3(step=None):
     global EVIDENCE_NAME

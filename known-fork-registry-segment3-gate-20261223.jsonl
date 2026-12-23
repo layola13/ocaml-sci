@@ -1,0 +1,1 @@
+{"gate": "GM-U6", "checks": {"GM-RUL/MAT-validate": true, "GM-NUM-条数对账39,1,0": true, "GM-S4-check-view": true, "GM-S4-sha256登记": true, "证据11字段齐": true, "未验0无判定词": true, "已验无V-FAIL": true}, "ok": true, "expect": "39,1,0", "untested": 0, "evidence_lines": 139, "note": "段三gate机检:validate/条数39,1,0/check-view/sha256/11字段/未验0(8例全跑)/无V-FAIL;P-K6另派未跑"}
