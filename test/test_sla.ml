@@ -5031,6 +5031,108 @@ let test_unit21_s4b4 () =
        let h = Holder { s: m }; return h.me(); } \
      fn main() -> i32 { return bad().s.len as i32; }"
     "BorrowEscape"
+(* Capability contract attributes (muse 84677/84954, bear 85048
+   spelling): @capability/@fails/@handle expansion, linear token
+   call-site checks, contract registration provenance, and the
+   user-macro forgery negatives.  SA-side assume/handle checking
+   lives in bear's cap-contract branch; here the emitted SA text
+   is asserted byte-wise for the contract lines. *)
+let sa_contains name src needles =
+  match (try `Ok (Sla_frontend.compile_to_sa src)
+         with Sla_error.Error (_, msg) -> `Err msg) with
+  | `Err msg -> report name false ("compile error: " ^ msg)
+  | `Ok sa ->
+      let contains needle =
+        let n = String.length needle and m = String.length sa in
+        let rec go i =
+          i + n <= m && (String.sub sa i n = needle || go (i + 1))
+        in
+        go 0
+      in
+      report name (List.for_all contains needles)
+        ("SA was:\n" ^ sa)
+
+let test_cap_contract () =
+  sa_contains "capability token param + registration + root assume"
+    "@capability(fs) fn read_it() -> i32 { return 7; }\n\
+     @capability(fs) fn main() -> i32 { return read_it(); }"
+    [ "contract sla_read_it_cap_fs cap_fs line 1";
+      "contract sla_main_cap_fs cap_fs line 2";
+      "@read_it(__sla_cap_fs: cap_fs(i64), \
+       __sla_cap_net_none: cap_net_none(i64)) -> i32:";
+      "assume_cap cap_fs from contract:sla_main_cap_fs:2";
+      "call @read_it(0, 0)" ];
+  sa_contains "capability linear token pass-through"
+    "@capability(net) fn ping() -> i32 { return 1; }\n\
+     @capability(net) fn mid() -> i32 { return ping(); }\n\
+     @capability(net) fn main() -> i32 { return mid(); }"
+    [ "@mid(__sla_cap_fs_none: cap_fs_none(i64), \
+       __sla_cap_net: cap_net(i64)) -> i32:";
+      "call @ping(0, __sla_cap_net)" ];
+  sa_contains "capability(none) renounces both"
+    "@capability(none) fn pure() -> i32 { return 3; }\n\
+     fn main() -> i32 { return pure(); }"
+    [ "@pure(__sla_cap_fs_none: cap_fs_none(i64), \
+       __sla_cap_net_none: cap_net_none(i64)) -> i32:";
+      "call @pure(0, 0)" ];
+  sa_contains "fails declaration + handle discharge + registration"
+    "@fails(io, net) fn fetch() -> i32 { @handle(io); return 5; }\n\
+     fn main() -> i32 { return fetch(); }"
+    [ "contract sla_fetch_fails fails line 1";
+      "@fetch() -> i32 fails io,net:";
+      "handle fails=io from contract:sla_fetch_fails:1" ];
+  sa_contains "fails(none) + root handle from entry_policy"
+    "@fails(none) fn pure() -> i32 { return 3; }\n\
+     fn main() -> i32 { @handle(io); return pure(); }"
+    [ "@pure() -> i32 fails none:";
+      "handle fails=io from entry_policy" ];
+  expect_sla_error "reject token used twice (linear)"
+    "@capability(fs) fn a() -> i32 { return 1; }\n\
+     @capability(fs) fn b() -> i32 { return a() + a(); }\n\
+     fn main() -> i32 { return 0; }"
+    "used more than once";
+  expect_sla_error "reject unannotated caller laundering cap"
+    "@capability(fs) fn a() -> i32 { return 1; }\n\
+     fn b() -> i32 { return a(); }\n\
+     fn main() -> i32 { return b(); }"
+    "does not hold it";
+  expect_sla_error "reject caller holding wrong cap"
+    "@capability(fs) fn a() -> i32 { return 1; }\n\
+     @capability(net) fn b() -> i32 { return a(); }\n\
+     fn main() -> i32 { return 0; }"
+    "does not hold it";
+  expect_sla_error "reject unknown capability kind"
+    "@capability(gpu) fn a() -> i32 { return 1; }\n\
+     fn main() -> i32 { return 0; }"
+    "unknown @capability kind";
+  expect_sla_error "reject unknown fails kind"
+    "@fails(disk) fn a() -> i32 { return 1; }\n\
+     fn main() -> i32 { return 0; }"
+    "unknown @fails kind";
+  expect_sla_error "reject handle of undeclared kind"
+    "@fails(io) fn a() -> i32 { @handle(net); return 1; }\n\
+     fn main() -> i32 { return a(); }"
+    "not declared";
+  expect_sla_error "reject handle without @fails"
+    "fn a() -> i32 { @handle(io); return 1; }\n\
+     fn main() -> i32 { return a(); }"
+    "requires an @fails declaration";
+  expect_sla_error "reject user macro generating @handle"
+    "macro evil() { @handle(io); }\n\
+     @fails(io) fn a() -> i32 { evil(); return 1; }\n\
+     fn main() -> i32 { return a(); }"
+    "user macro cannot generate @handle";
+  expect_sla_error "reject user macro named capability"
+    "macro capability() { }\nfn main() -> i32 { return 0; }"
+    "builtin capability-contract name";
+  expect_sla_error "reject calling assume_cap directly"
+    "fn main() -> i32 { assume_cap(); return 0; }"
+    "builtin capability-contract surface";
+  expect_sla_error "reject duplicate @capability"
+    "@capability(fs) @capability(net) fn a() -> i32 { return 1; }\n\
+     fn main() -> i32 { return 0; }"
+    "duplicate @capability"
+
 
 let () =
   match Array.to_list Sys.argv with
@@ -5058,5 +5160,6 @@ let () =
       test_unit20 ();
       test_s4d ();
       test_unit21_s4b4 ();
+      test_cap_contract ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1

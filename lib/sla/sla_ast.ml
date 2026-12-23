@@ -283,6 +283,14 @@ and stmt_desc =
       (* loop variable, range start, range end (exclusive), body *)
   | Break
   | Continue
+  | Handle_fails of string list
+      (* [@handle(io, net);] (capability contract, muse
+         84677/84954, bear 85048 spelling): discharge the
+         named failure kinds for the rest of the function.
+         Only the builtin [@handle] surface may produce this
+         node; a user macro body containing it is rejected at
+         expansion, so user macros cannot mint handle /
+         assume / token / registration nodes. *)
 
 and block = { stmts : stmt list; tail : expr option }
 
@@ -318,6 +326,22 @@ type func_decl = {
       (* trailing variadic marker (unit 21 S1c2): [params]
          holds only the fixed parameters *)
   va_name : string option;
+  fcaps : string list option;
+      (* [@capability(fs, net)] (muse 84677): [Some caps] is
+         an annotated function holding exactly [caps] (subset
+         of ["fs"; "net"], [] = @capability(none)); [None] is
+         unannotated legacy.  Lowering appends hidden linear
+         token parameters [__sla_cap_fs: cap_fs(i64)] etc.
+         (bear 85048 spelling), except on [main], which is a
+         root and instead gets contract-registered
+         [assume_cap] grants at entry. *)
+  ffails : string list option;
+      (* [@fails(io, net)] (muse 84954, bear 85048): declared
+         failure set (closed kinds io/net/oom/parse/arith/
+         unknown, [] = @fails(none)); [None] unannotated.
+         Lowering emits the SA [fails ...] signature clause
+         plus a contract registration; it never generates
+         assume/token nodes. *)
       (* the [args: ...] binding name of a variadic
          definition; [None] for a bare [...] prototype and
          for non-variadic functions *)
