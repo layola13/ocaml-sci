@@ -147650,6 +147650,745 @@ L_E:
      && panb1_count t "_keycopy:" = 3
      && panb1_count t "jz .Lsa_glob_loud" = 4
      && panb1_count t ".Lsa_glob_loud:" = 1);
+  (* KF-NBR-01 sa_bytes_buffer guards (88672,
+     self-selected weakest face segment 17):
+     seven names.  Table semantics on all ends:
+     unknown/dead handle returns 2 (len 0, data
+     null), negative append len is empty, null
+     positive len and len > DATA_MAX return 1,
+     append copies in, data points into the
+     table (mutations sync across append), and
+     storage grows.  ASM was a bare pointer with
+     a fixed 65528 cap and no-op free (silent);
+     interp data used the shared intern cache
+     (aliasing).  Probe 58 shapes
+     match29/fork29/silent19 -> match56/fork2
+     (i63 len and live-table cap residual)/
+     segment silent0. *)
+  let bb1_pre =
+    "@const OK = utf8:\"ok\\n\"\n\
+     @const BAD = utf8:\"bad\\n\"\n\
+     @const K = utf8:\"abc\"\n\
+     @const K2 = utf8:\"xy\"\n\
+     @const K10 = utf8:\"0123456789\"\n\
+     @extern sa_print_bytes(&m: ptr, len: u64) -> void\n\
+     @extern sa_bytes_buffer_new() -> u64\n\
+     @extern sa_bytes_buffer_append(h: u64, d: ptr, len: u64) -> i32\n\
+     @extern sa_bytes_buffer_append_byte(h: u64, b: u64) -> i32\n\
+     @extern sa_bytes_buffer_data(h: u64) -> ptr\n\
+     @extern sa_bytes_buffer_len(h: u64) -> u64\n\
+     @extern sa_bytes_buffer_clear(h: u64) -> i32\n\
+     @extern sa_bytes_buffer_free(h: u64) -> i32\n\
+     @chk(v: i64, want: i64) -> i64:\n\
+     L_ENTRY:\n\
+         c = eq v, want\n\
+         br c -> L_Y, L_N\n\
+     L_Y:\n\
+         !c\n\
+         return 1\n\
+     L_N:\n\
+         !c\n\
+         return 0\n\
+     @chkp(p: ptr, idx: i64, want: i64) -> i64:\n\
+     L_ENTRY:\n\
+         q = add p, idx\n\
+         v = load q+0 as u8\n\
+         !q\n\
+         c = call @chk(v, want)\n\
+         !v\n\
+         return c\n\
+     "
+  in
+  try4_all "bb1 append len data byte forms"
+    (bb1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        store slot+0, 777 as i64\n\
+        \        h = call @sa_bytes_buffer_new()\n\
+        \        s = call @sa_bytes_buffer_append(h, &K, 3)\n\
+        \        !s\n\
+        \        s = call @sa_bytes_buffer_append_byte(h, 100)\n\
+        \        !s\n\
+        \        s = call @sa_bytes_buffer_append_byte(h, 321)\n\
+        \        !s\n\
+        \        r = call @sa_bytes_buffer_append_byte(h, neg)\n\
+        \        d = call @sa_bytes_buffer_data(h)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = call @sa_bytes_buffer_len(h)\n\
+        \        c = call @chk(v, 6)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 0, 97)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 1, 98)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 2, 99)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 3, 100)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 4, 65)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 5, 255)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !d\n\
+        \        !h\n\
+        \        done = eq cnt, 8\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "bb1 neg null append guards"
+    (bb1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        store slot+0, 777 as i64\n\
+        \        h = call @sa_bytes_buffer_new()\n\
+        \        s = call @sa_bytes_buffer_append(h, &K10, 10)\n\
+        \        !s\n\
+        \        s = call @sa_bytes_buffer_append(h, &K, neg5)\n\
+        \        !s\n\
+        \        s = call @sa_bytes_buffer_append(h, np, neg)\n\
+        \        !s\n\
+        \        s = call @sa_bytes_buffer_append(h, np, 0)\n\
+        \        !s\n\
+        \        s = call @sa_bytes_buffer_append(h, np, 3)\n\
+        \        t = call @chk(s, 1)\n\
+        \        !s\n\
+        \        s = call @sa_bytes_buffer_append(h, &K, huge)\n\
+        \        r = call @chk(s, 1)\n\
+        \        r = add r, t\n\
+        \        !s\n\
+        \        !t\n\
+        \        d = call @sa_bytes_buffer_data(h)\n\
+        \        c = call @chk(r, 2)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = call @sa_bytes_buffer_len(h)\n\
+        \        c = call @chk(v, 10)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 0, 48)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 1, 49)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 2, 50)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 3, 51)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 4, 52)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 5, 53)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 6, 54)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 7, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 8, 56)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 9, 57)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !d\n\
+        \        !h\n\
+        \        done = eq cnt, 12\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "bb1 unknown null handle rc2"
+    (bb1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        store slot+0, 777 as i64\n\
+        \        s = call @sa_bytes_buffer_append(999, &K, 2)\n\
+        \        t = call @chk(s, 2)\n\
+        \        !s\n\
+        \        s = call @sa_bytes_buffer_append_byte(999, 65)\n\
+        \        u = call @chk(s, 2)\n\
+        \        !s\n\
+        \        s = call @sa_bytes_buffer_clear(0)\n\
+        \        v = call @chk(s, 2)\n\
+        \        !s\n\
+        \        s = call @sa_bytes_buffer_free(999)\n\
+        \        r = call @chk(s, 2)\n\
+        \        !s\n\
+        \        r = add r, t\n\
+        \        r = add r, u\n\
+        \        r = add r, v\n\
+        \        !t\n\
+        \        !u\n\
+        \        !v\n\
+        \        d = call @sa_bytes_buffer_data(999)\n\
+        \        c = call @chk(r, 4)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = call @sa_bytes_buffer_len(999)\n\
+        \        c = call @chk(v, 0)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chk(d, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !d\n\
+        \        done = eq cnt, 3\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "bb1 free dead semantics"
+    (bb1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        store slot+0, 777 as i64\n\
+        \        h = call @sa_bytes_buffer_new()\n\
+        \        s = call @sa_bytes_buffer_append(h, &K, 3)\n\
+        \        !s\n\
+        \        s = call @sa_bytes_buffer_free(h)\n\
+        \        !s\n\
+        \        s = call @sa_bytes_buffer_free(h)\n\
+        \        t = call @chk(s, 2)\n\
+        \        !s\n\
+        \        s = call @sa_bytes_buffer_append(h, &K2, 2)\n\
+        \        u = call @chk(s, 2)\n\
+        \        !s\n\
+        \        s = call @sa_bytes_buffer_append_byte(h, 65)\n\
+        \        v = call @chk(s, 2)\n\
+        \        !s\n\
+        \        s = call @sa_bytes_buffer_clear(h)\n\
+        \        r = call @chk(s, 2)\n\
+        \        !s\n\
+        \        r = add r, t\n\
+        \        r = add r, u\n\
+        \        r = add r, v\n\
+        \        !t\n\
+        \        !u\n\
+        \        !v\n\
+        \        d = call @sa_bytes_buffer_data(h)\n\
+        \        c = call @chk(r, 4)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = call @sa_bytes_buffer_len(h)\n\
+        \        c = call @chk(v, 0)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chk(d, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !d\n\
+        \        !h\n\
+        \        done = eq cnt, 3\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "bb1 growth big append byte"
+    (bb1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        store slot+0, 777 as i64\n\
+        \        h = call @sa_bytes_buffer_new()\n\
+        \        big = alloc 262144\n\
+        \        memset big, 65, 262144\n\
+        \        s = call @sa_bytes_buffer_append(h, &big, 70000)\n\
+        \        !s\n\
+        \        s = call @sa_bytes_buffer_append_byte(h, 66)\n\
+        \        !s\n\
+        \        r = call @sa_bytes_buffer_append(h, &K, 3)\n\
+        \        d = call @sa_bytes_buffer_data(h)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = call @sa_bytes_buffer_len(h)\n\
+        \        c = call @chk(v, 70004)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 0, 65)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 69999, 65)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 70000, 66)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 70003, 99)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !d\n\
+        \        !big\n\
+        \        !h\n\
+        \        done = eq cnt, 6\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "bb1 exact cap growth"
+    (bb1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        store slot+0, 777 as i64\n\
+        \        h = call @sa_bytes_buffer_new()\n\
+        \        big = alloc 262144\n\
+        \        memset big, 68, 262144\n\
+        \        s = call @sa_bytes_buffer_append(h, &big, 65528)\n\
+        \        !s\n\
+        \        r = call @sa_bytes_buffer_append_byte(h, 67)\n\
+        \        d = call @sa_bytes_buffer_data(h)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = call @sa_bytes_buffer_len(h)\n\
+        \        c = call @chk(v, 65529)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 65527, 68)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 65528, 67)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !d\n\
+        \        !big\n\
+        \        !h\n\
+        \        done = eq cnt, 4\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "bb1 data mutate sync copy"
+    (bb1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        store slot+0, 777 as i64\n\
+        \        h = call @sa_bytes_buffer_new()\n\
+        \        h2 = call @sa_bytes_buffer_new()\n\
+        \        s = call @sa_bytes_buffer_append(h, &K, 3)\n\
+        \        !s\n\
+        \        d = call @sa_bytes_buffer_data(h)\n\
+        \        s = call @sa_bytes_buffer_append(h2, &d, 3)\n\
+        \        !s\n\
+        \        store d+0, 90 as u8\n\
+        \        !d\n\
+        \        s = call @sa_bytes_buffer_append_byte(h, 100)\n\
+        \        !s\n\
+        \        d = call @sa_bytes_buffer_data(h)\n\
+        \        r = call @sa_bytes_buffer_len(h)\n\
+        \        c = call @chk(r, 4)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 0, 90)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 1, 98)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 2, 99)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 3, 100)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = call @sa_bytes_buffer_len(h2)\n\
+        \        c = call @chk(v, 3)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !d\n\
+        \        !h2\n\
+        \        !h\n\
+        \        done = eq cnt, 6\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "bb1 self append overlap"
+    (bb1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        store slot+0, 777 as i64\n\
+        \        h = call @sa_bytes_buffer_new()\n\
+        \        s = call @sa_bytes_buffer_append(h, &K10, 6)\n\
+        \        !s\n\
+        \        d = call @sa_bytes_buffer_data(h)\n\
+        \        q = add d, 2\n\
+        \        s = call @sa_bytes_buffer_append(h, &q, 4)\n\
+        \        !s\n\
+        \        !q\n\
+        \        !d\n\
+        \        d = call @sa_bytes_buffer_data(h)\n\
+        \        r = call @sa_bytes_buffer_append(h, &d, 10)\n\
+        \        !d\n\
+        \        d = call @sa_bytes_buffer_data(h)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = call @sa_bytes_buffer_len(h)\n\
+        \        c = call @chk(v, 20)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 0, 48)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 1, 49)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 2, 50)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 3, 51)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 4, 52)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 5, 53)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 6, 50)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 7, 51)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 8, 52)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 9, 53)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 10, 48)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 11, 49)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 12, 50)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 13, 51)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 14, 52)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 15, 53)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 16, 50)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 17, 51)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 18, 52)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 19, 53)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !d\n\
+        \        !h\n\
+        \        done = eq cnt, 22\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "bb1 clear reuse two buffers"
+    (bb1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        store slot+0, 777 as i64\n\
+        \        h = call @sa_bytes_buffer_new()\n\
+        \        h2 = call @sa_bytes_buffer_new()\n\
+        \        store buf+0, 104 as u8\n\
+        \        store buf+1, 105 as u8\n\
+        \        s = call @sa_bytes_buffer_append(h, &buf, 2)\n\
+        \        !s\n\
+        \        store buf+0, 122 as u8\n\
+        \        store buf+1, 122 as u8\n\
+        \        s = call @sa_bytes_buffer_append(h2, &K2, 2)\n\
+        \        !s\n\
+        \        s = call @sa_bytes_buffer_clear(h2)\n\
+        \        !s\n\
+        \        r = call @sa_bytes_buffer_append(h2, &K, 3)\n\
+        \        d = call @sa_bytes_buffer_data(h)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = call @sa_bytes_buffer_len(h)\n\
+        \        c = call @chk(v, 2)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = call @sa_bytes_buffer_len(h2)\n\
+        \        c = call @chk(v, 3)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 0, 104)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(d, 1, 105)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !d\n\
+        \        !h2\n\
+        \        !h\n\
+        \        done = eq cnt, 5\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "bb1 asm guard text"
+    (let t =
+       panb1_asm_text
+         (bb1_pre
+          ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        h = call @sa_bytes_buffer_new()\n\
+        \        a = call @sa_bytes_buffer_append(h, &K, 3)\n\
+        \        b = call @sa_bytes_buffer_append_byte(h, 65)\n\
+        \        d = call @sa_bytes_buffer_data(h)\n\
+        \        l = call @sa_bytes_buffer_len(h)\n\
+        \        c = call @sa_bytes_buffer_clear(h)\n\
+        \        f = call @sa_bytes_buffer_free(h)\n\
+        \        !a\n\
+        \        !b\n\
+        \        !d\n\
+        \        !l\n\
+        \        !c\n\
+        \        !f\n\
+        \        !h\n\
+        \        return 0\n\
+        ")
+     in
+     panb1_count t ".Lbb_find:" = 1
+     && panb1_count t "call .Lbb_find" = 6
+     && panb1_count t "cmp rcx, 4096" = 2
+     && panb1_count t "cmp r12, 1073741824" = 1
+     && panb1_count t "sa_bb_tab: .skip 131072" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
