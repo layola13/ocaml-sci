@@ -4285,7 +4285,8 @@ sa_ed25519_public_key_from_spki sa_ed25519_seed_from_pkcs8
 sa_rsa_jwk_to_spki sa_rsa_spki_to_jwk sa_rsa_pkcs1_verify sa_rsa_pkcs1_sign
 sa_rsa_oaep_sha256_decrypt sa_rsa_generate_keypair
 sa_ecdsa_p256_public_key_from_spki sa_ecdsa_p256_verify
-sa_ecdsa_p256_verify_prehashed sa_ecdsa_p256_sign sa_bytes_buffer_append
+sa_ecdsa_p256_verify_prehashed sa_ecdsa_p256_sign sa_ecdsa_p384_verify
+sa_ecdsa_p384_verify_prehashed sa_x25519 sa_bytes_buffer_append
 sa_bytes_buffer_append_byte sa_bytes_buffer_data sa_bytes_buffer_len
 sa_bytes_buffer_clear sa_bytes_buffer_free sa_fmt_buffer_write_to
 sa_std_net_udp_set_nonblocking sa_std_net_udp_set_only_v6
@@ -5166,9 +5167,11 @@ let emit_dtls_server_asm e =
     call .Laes_gcm_core
     lea rsi, [r13+r14-16]
     lea rdi, [rsp+96]
-    mov ecx, 16
-    cld
-    repe cmpsb
+    mov rax, qword ptr [rdi]
+    xor rax, qword ptr [rsi]
+    mov rcx, qword ptr [rdi+8]
+    xor rcx, qword ptr [rsi+8]
+    or rax, rcx
     jne .Ldtdr_bad
     mov rax, [rsp+136]
     jmp .Ldtdr_out
@@ -54240,7 +54243,7 @@ sa_http_client_req_websocket_connect_unix_v2
 sa_http_server_websocket_upgrade sa_http_server_websocket_upgrade_v2
 sa_md5 sa_sha1 sa_sha256 sa_sha384 sa_sha512 sa_hmac_sha1 sa_hmac_sha256
 sa_hmac_sha512 sa_hmac_sha1_hex sa_hmac_sha256_hex sa_pbkdf2_hmac_sha256
-sa_hkdf_sha256 sa_ecdsa_p256_verify sa_ecdsa_p256_sign
+sa_hkdf_sha256 sa_ecdsa_p256_verify sa_ecdsa_p256_sign sa_ecdsa_p384_verify sa_ecdsa_p384_verify_prehashed sa_x25519
 sa_ed25519_public_key sa_rsa_oaep_sha256_decrypt sa_ed25519_sign
 sa_ed25519_verify sa_pg_connect sa_mysql_connect
 sa_std_ws_client_connect sa_std_ws_client_send_text
@@ -63019,7 +63022,7 @@ sa_http_server_stop_serving sa_http_server_serve_threaded sa_http_server
 _v2 sa_http_server_websocket sa_md5 sa_sha1 sa_sha256 sa_sha384
 sa_sha512 sa_hmac_sha1 sa_hmac_sha256 sa_hmac_sha512 sa_hmac_sha1_hex
 sa_hmac_sha256_hex sa_pbkdf2_hmac_sha256 sa_hkdf_sha256
-sa_ecdsa_p256_sign sa_ed25519_public_key sa_ed25519_sign
+sa_ecdsa_p384_verify sa_ecdsa_p384_verify_prehashed sa_x25519 sa_ecdsa_p256_sign sa_ed25519_public_key sa_ed25519_sign
 sa_ed25519_verify sa_rsa_oaep_sha256_decrypt sa_std_ssh_auth_keyfile
 sa_pg_connect sa_mysql_connect sa_std_ws_client_connect
 sa_std_ws_client_send_text sa_std_ws_client_send_binary
@@ -95858,9 +95861,11 @@ sa_std_tls_server_session_verify_result|} || !gate_http_server_v2 then begin
     add rsi, [rsp+248]
     sub rsi, 16
     lea rdi, [rsp+128]
-    mov ecx, 16
-    cld
-    repe cmpsb
+    mov rax, qword ptr [rdi]
+    xor rax, qword ptr [rsi]
+    mov rcx, qword ptr [rdi+8]
+    xor rcx, qword ptr [rsi+8]
+    or rax, rcx
     jne .Lt_rd_fail
     mov rcx, [rsp+248]
     sub rcx, 17
@@ -112329,9 +112334,11 @@ sa_std_ssh_supported:
         mov rsi, [rbx+520]
         add rsi, r14
         lea rdi, [rsp+160]
-        mov ecx, 16
-        cld
-        repe cmpsb
+        mov rax, qword ptr [rdi]
+        xor rax, qword ptr [rsi]
+        mov rcx, qword ptr [rdi+8]
+        xor rcx, qword ptr [rsi+8]
+        or rax, rcx
         jne .Lssh_rpg_fail
         mov rax, [rbx+520]
         movzx eax, byte ptr [rax+20000]
@@ -122075,7 +122082,8 @@ sa_x509_subject_cn sa_x509_public_key sa_x509_validity
 sa_ecdsa_signature_der_to_raw sa_ecdsa_signature_raw_to_der
 sa_ed25519_public_key_from_spki sa_ed25519_seed_from_pkcs8
 sa_ecdsa_p256_public_key_from_spki sa_ecdsa_p256_verify
-sa_ecdsa_p256_verify_prehashed sa_ecdsa_p256_sign sa_ed25519_public_key
+sa_ecdsa_p256_verify_prehashed sa_ecdsa_p256_sign sa_ecdsa_p384_verify
+sa_ecdsa_p384_verify_prehashed sa_x25519 sa_ed25519_public_key
 sa_ed25519_sign sa_ed25519_verify sa_aes_gcm_encrypt sa_aes_gcm_decrypt
 sa_rsa_jwk_to_spki sa_rsa_spki_to_jwk sa_rsa_pkcs1_verify
 sa_rsa_pkcs1_sign sa_rsa_oaep_sha256_decrypt sa_rsa_generate_keypair
@@ -123950,7 +123958,7 @@ sa_ecdsa_p256_public_key_from_spki:
     add rsp, 1024
     ret|};
 
-    if (declared "sa_ecdsa_p256_sign" && not (defined "sa_ecdsa_p256_sign")) || !gate_ecdsa_pfx_undef then begin
+    if (declared "sa_ecdsa_p256_sign" && not (defined "sa_ecdsa_p256_sign")) || (declared "sa_ecdsa_p384_verify" && not (defined "sa_ecdsa_p384_verify")) || (declared "sa_ecdsa_p384_verify_prehashed" && not (defined "sa_ecdsa_p384_verify_prehashed")) || !gate_ecdsa_pfx_undef then begin
     (* ---- ECDSA P-384 sign/verify: 6-limb Jacobian, a=-3 ---- *)
     let qsl n = Printf.sprintf "[rsp+%d]" n in
     let qcall routine dst a b =
@@ -125227,6 +125235,604 @@ sa_ecdsa_p256_public_key_from_spki:
 .Lp_vp_bad:
     mov eax, 1
     add rsp, 128
+    ret|};
+    end;
+    if declared "sa_ecdsa_p384_verify" && not (defined "sa_ecdsa_p384_verify") then begin
+    e {|sa_ecdsa_p384_verify:
+    sub rsp, 128
+    mov qword ptr [rsp], rdi
+    mov qword ptr [rsp+8], rsi
+    mov qword ptr [rsp+16], rdx
+    mov qword ptr [rsp+24], rcx
+    mov qword ptr [rsp+32], r8
+    test r8, r8
+    jz .Lq_v_bad
+    mov dword ptr [r8], 0
+    test rdi, rdi
+    jz .Lq_v_bad
+    test rcx, rcx
+    jz .Lq_v_bad
+    test rdx, rdx
+    jz .Lq_v_hash
+    test rsi, rsi
+    jz .Lq_v_bad
+.Lq_v_hash:
+    mov rdi, qword ptr [rsp+8]
+    mov rsi, qword ptr [rsp+16]
+    lea rdx, [rsp+48]
+    lea rcx, [rip+.Lsha384_h0]
+    mov r8d, 6
+    call .Lsa_sha512_digest_gen
+    mov rdi, qword ptr [rsp]
+    lea rsi, [rsp+48]
+    mov rdx, qword ptr [rsp+24]
+    call .Lq_verify_core
+    cmp eax, 1
+    je .Lq_v_bad
+    test eax, eax
+    jnz .Lq_v_done
+    mov rax, qword ptr [rsp+32]
+    mov dword ptr [rax], 1
+.Lq_v_done:
+    xor eax, eax
+    add rsp, 128
+    ret
+.Lq_v_bad:
+    mov eax, 1
+    add rsp, 128
+    ret|};
+    end;
+    if declared "sa_ecdsa_p384_verify_prehashed" && not (defined "sa_ecdsa_p384_verify_prehashed") then begin
+    e {|sa_ecdsa_p384_verify_prehashed:
+    sub rsp, 128
+    mov qword ptr [rsp], rdi
+    mov qword ptr [rsp+8], rsi
+    mov qword ptr [rsp+16], rdx
+    mov qword ptr [rsp+24], rcx
+    test rcx, rcx
+    jz .Lq_vp_bad
+    mov dword ptr [rcx], 0
+    test rdi, rdi
+    jz .Lq_vp_bad
+    test rsi, rsi
+    jz .Lq_vp_bad
+    test rdx, rdx
+    jz .Lq_vp_bad
+    call .Lq_verify_core
+    cmp eax, 1
+    je .Lq_vp_bad
+    test eax, eax
+    jnz .Lq_vp_done
+    mov rax, qword ptr [rsp+24]
+    mov dword ptr [rax], 1
+.Lq_vp_done:
+    xor eax, eax
+    add rsp, 128
+    ret
+.Lq_vp_bad:
+    mov eax, 1
+    add rsp, 128
+    ret|};
+    end;
+    if declared "sa_x25519" && not (defined "sa_x25519") then begin
+    (* X25519 (RFC 7748): 4x64 limbs mod 2^255-19, schoolbook mul
+       with pseudo-Mersenne fold, Montgomery ladder with constant-time
+       cswap.  sa_x25519(scalar32, u32, out32) -> 0 ok / 1 null arg.
+       Scalar is clamped and u top bit masked inside, per RFC;
+       all-zero output (small-order u) is returned as-is for the
+       caller to reject, matching the TLS client posture. *)
+    e {|.Lx19_p: .quad 0xffffffffffffffed, 0xffffffffffffffff, 0xffffffffffffffff, 0x7fffffffffffffff
+.Lx19_a24: .quad 121665, 0, 0, 0
+.Lx19_pm2: .quad 0xffffffffffffffeb, 0xffffffffffffffff, 0xffffffffffffffff, 0x7fffffffffffffff
+# .Lx19_add(rdi=out, rsi=a, rdx=b): out = a+b mod p, a,b < p
+.Lx19_add:
+    sub rsp, 64
+    mov qword ptr [rsp+32], rdi
+    mov rax, qword ptr [rsi]
+    add rax, qword ptr [rdx]
+    mov qword ptr [rsp], rax
+    mov rax, qword ptr [rsi+8]
+    adc rax, qword ptr [rdx+8]
+    mov qword ptr [rsp+8], rax
+    mov rax, qword ptr [rsi+16]
+    adc rax, qword ptr [rdx+16]
+    mov qword ptr [rsp+16], rax
+    mov rax, qword ptr [rsi+24]
+    adc rax, qword ptr [rdx+24]
+    mov qword ptr [rsp+24], rax
+    jc .Lx19_add_sub
+    mov rax, qword ptr [rsp+24]
+    cmp rax, qword ptr [rip+.Lx19_p+24]
+    ja .Lx19_add_sub
+    jb .Lx19_add_copy
+    mov rax, qword ptr [rsp+16]
+    cmp rax, qword ptr [rip+.Lx19_p+16]
+    ja .Lx19_add_sub
+    jb .Lx19_add_copy
+    mov rax, qword ptr [rsp+8]
+    cmp rax, qword ptr [rip+.Lx19_p+8]
+    ja .Lx19_add_sub
+    jb .Lx19_add_copy
+    mov rax, qword ptr [rsp]
+    cmp rax, qword ptr [rip+.Lx19_p]
+    jb .Lx19_add_copy
+.Lx19_add_sub:
+    mov rax, qword ptr [rsp]
+    sub rax, qword ptr [rip+.Lx19_p]
+    mov qword ptr [rsp], rax
+    mov rax, qword ptr [rsp+8]
+    sbb rax, qword ptr [rip+.Lx19_p+8]
+    mov qword ptr [rsp+8], rax
+    mov rax, qword ptr [rsp+16]
+    sbb rax, qword ptr [rip+.Lx19_p+16]
+    mov qword ptr [rsp+16], rax
+    mov rax, qword ptr [rsp+24]
+    sbb rax, qword ptr [rip+.Lx19_p+24]
+    mov qword ptr [rsp+24], rax
+.Lx19_add_copy:
+    mov rdi, qword ptr [rsp+32]
+    mov rax, qword ptr [rsp]
+    mov qword ptr [rdi], rax
+    mov rax, qword ptr [rsp+8]
+    mov qword ptr [rdi+8], rax
+    mov rax, qword ptr [rsp+16]
+    mov qword ptr [rdi+16], rax
+    mov rax, qword ptr [rsp+24]
+    mov qword ptr [rdi+24], rax
+    add rsp, 64
+    ret
+# .Lx19_sub(rdi=out, rsi=a, rdx=b): out = a-b mod p, a,b < p
+.Lx19_sub:
+    sub rsp, 64
+    mov qword ptr [rsp+32], rdi
+    mov rax, qword ptr [rsi]
+    sub rax, qword ptr [rdx]
+    mov qword ptr [rsp], rax
+    mov rax, qword ptr [rsi+8]
+    sbb rax, qword ptr [rdx+8]
+    mov qword ptr [rsp+8], rax
+    mov rax, qword ptr [rsi+16]
+    sbb rax, qword ptr [rdx+16]
+    mov qword ptr [rsp+16], rax
+    mov rax, qword ptr [rsi+24]
+    sbb rax, qword ptr [rdx+24]
+    mov qword ptr [rsp+24], rax
+    jnc .Lx19_sub_copy
+    mov rax, qword ptr [rsp]
+    add rax, qword ptr [rip+.Lx19_p]
+    mov qword ptr [rsp], rax
+    mov rax, qword ptr [rsp+8]
+    adc rax, qword ptr [rip+.Lx19_p+8]
+    mov qword ptr [rsp+8], rax
+    mov rax, qword ptr [rsp+16]
+    adc rax, qword ptr [rip+.Lx19_p+16]
+    mov qword ptr [rsp+16], rax
+    mov rax, qword ptr [rsp+24]
+    adc rax, qword ptr [rip+.Lx19_p+24]
+    mov qword ptr [rsp+24], rax
+.Lx19_sub_copy:
+    mov rdi, qword ptr [rsp+32]
+    mov rax, qword ptr [rsp]
+    mov qword ptr [rdi], rax
+    mov rax, qword ptr [rsp+8]
+    mov qword ptr [rdi+8], rax
+    mov rax, qword ptr [rsp+16]
+    mov qword ptr [rdi+16], rax
+    mov rax, qword ptr [rsp+24]
+    mov qword ptr [rdi+24], rax
+    add rsp, 64
+    ret
+# .Lx19_mul(rdi=out, rsi=a, rdx=b): out = a*b mod p, a,b < p
+.Lx19_mul:
+    push rbx
+    push r12
+    push r13
+    sub rsp, 256
+    mov qword ptr [rsp+128], rdi
+    mov rbx, rsi
+    mov r12, rdx
+    xor eax, eax
+    mov qword ptr [rsp], rax
+    mov qword ptr [rsp+8], rax
+    mov qword ptr [rsp+16], rax
+    mov qword ptr [rsp+24], rax
+    mov qword ptr [rsp+32], rax
+    mov qword ptr [rsp+40], rax
+    mov qword ptr [rsp+48], rax
+    mov qword ptr [rsp+56], rax
+    mov qword ptr [rsp+136], 0
+.Lx19_mul_i:
+    mov rcx, qword ptr [rsp+136]
+    cmp rcx, 4
+    jae .Lx19_mul_reduce
+    mov r13, qword ptr [rbx+rcx*8]
+    mov qword ptr [rsp+144], 0
+    mov qword ptr [rsp+152], 0
+.Lx19_mul_j:
+    mov rcx, qword ptr [rsp+144]
+    cmp rcx, 4
+    jae .Lx19_mul_carry
+    mov rax, qword ptr [r12+rcx*8]
+    mul r13
+    mov rcx, qword ptr [rsp+136]
+    add rcx, qword ptr [rsp+144]
+    add rax, qword ptr [rsp+rcx*8]
+    adc rdx, 0
+    add rax, qword ptr [rsp+152]
+    adc rdx, 0
+    mov qword ptr [rsp+rcx*8], rax
+    mov qword ptr [rsp+152], rdx
+    inc qword ptr [rsp+144]
+    jmp .Lx19_mul_j
+.Lx19_mul_carry:
+    mov rcx, qword ptr [rsp+136]
+    add rcx, 4
+    mov rax, qword ptr [rsp+152]
+    add qword ptr [rsp+rcx*8], rax
+    jnc .Lx19_mul_next
+.Lx19_mul_carry_loop:
+    inc rcx
+    add qword ptr [rsp+rcx*8], 1
+    jc .Lx19_mul_carry_loop
+.Lx19_mul_next:
+    inc qword ptr [rsp+136]
+    jmp .Lx19_mul_i
+.Lx19_mul_reduce:
+    # hi = t >> 255 into [rsp+176..207], r = t & (2^255-1) at [rsp+64..]
+    mov rax, qword ptr [rsp+24]
+    shr rax, 63
+    mov rcx, qword ptr [rsp+32]
+    shl rcx, 1
+    or rax, rcx
+    mov qword ptr [rsp+176], rax
+    mov rax, qword ptr [rsp+32]
+    shr rax, 63
+    mov rcx, qword ptr [rsp+40]
+    shl rcx, 1
+    or rax, rcx
+    mov qword ptr [rsp+184], rax
+    mov rax, qword ptr [rsp+40]
+    shr rax, 63
+    mov rcx, qword ptr [rsp+48]
+    shl rcx, 1
+    or rax, rcx
+    mov qword ptr [rsp+192], rax
+    mov rax, qword ptr [rsp+48]
+    shr rax, 63
+    mov rcx, qword ptr [rsp+56]
+    shl rcx, 1
+    or rax, rcx
+    mov qword ptr [rsp+200], rax
+    mov rax, qword ptr [rsp]
+    mov qword ptr [rsp+64], rax
+    mov rax, qword ptr [rsp+8]
+    mov qword ptr [rsp+72], rax
+    mov rax, qword ptr [rsp+16]
+    mov qword ptr [rsp+80], rax
+    mov rax, qword ptr [rsp+24]
+    mov rcx, 0x7fffffffffffffff
+    and rax, rcx
+    mov qword ptr [rsp+88], rax
+    mov qword ptr [rsp+96], 0
+    # r += 19 * hi
+    mov qword ptr [rsp+152], 0
+    mov qword ptr [rsp+136], 0
+.Lx19_mul_fold:
+    mov rcx, qword ptr [rsp+136]
+    cmp rcx, 4
+    jae .Lx19_mul_fold_done
+    mov rax, qword ptr [rsp+176+rcx*8]
+    mov ecx, 19
+    mul rcx
+    mov rcx, qword ptr [rsp+136]
+    add rax, qword ptr [rsp+64+rcx*8]
+    adc rdx, 0
+    add rax, qword ptr [rsp+152]
+    adc rdx, 0
+    mov qword ptr [rsp+64+rcx*8], rax
+    mov qword ptr [rsp+152], rdx
+    inc qword ptr [rsp+136]
+    jmp .Lx19_mul_fold
+.Lx19_mul_fold_done:
+    mov rax, qword ptr [rsp+152]
+    mov qword ptr [rsp+96], rax
+    # fold bits >= 255 twice: r = (r & mask) + 19 * (r >> 255)
+    mov r8d, 2
+.Lx19_mul_fold2:
+    mov rax, qword ptr [rsp+88]
+    shr rax, 63
+    mov rdx, qword ptr [rsp+96]
+    shl rdx, 1
+    or rax, rdx
+    mov rcx, 0x7fffffffffffffff
+    and qword ptr [rsp+88], rcx
+    mov qword ptr [rsp+96], 0
+    imul rax, rax, 19
+    add qword ptr [rsp+64], rax
+    adc qword ptr [rsp+72], 0
+    adc qword ptr [rsp+80], 0
+    adc qword ptr [rsp+88], 0
+    dec r8d
+    jnz .Lx19_mul_fold2
+    # conditional subtract p (r < p + 1024 here)
+    mov rax, qword ptr [rsp+88]
+    cmp rax, qword ptr [rip+.Lx19_p+24]
+    ja .Lx19_mul_subp
+    jb .Lx19_mul_copy
+    mov rax, qword ptr [rsp+80]
+    cmp rax, qword ptr [rip+.Lx19_p+16]
+    ja .Lx19_mul_subp
+    jb .Lx19_mul_copy
+    mov rax, qword ptr [rsp+72]
+    cmp rax, qword ptr [rip+.Lx19_p+8]
+    ja .Lx19_mul_subp
+    jb .Lx19_mul_copy
+    mov rax, qword ptr [rsp+64]
+    cmp rax, qword ptr [rip+.Lx19_p]
+    jb .Lx19_mul_copy
+.Lx19_mul_subp:
+    mov rax, qword ptr [rsp+64]
+    sub rax, qword ptr [rip+.Lx19_p]
+    mov qword ptr [rsp+64], rax
+    mov rax, qword ptr [rsp+72]
+    sbb rax, qword ptr [rip+.Lx19_p+8]
+    mov qword ptr [rsp+72], rax
+    mov rax, qword ptr [rsp+80]
+    sbb rax, qword ptr [rip+.Lx19_p+16]
+    mov qword ptr [rsp+80], rax
+    mov rax, qword ptr [rsp+88]
+    sbb rax, qword ptr [rip+.Lx19_p+24]
+    mov qword ptr [rsp+88], rax
+.Lx19_mul_copy:
+    mov rdi, qword ptr [rsp+128]
+    mov rax, qword ptr [rsp+64]
+    mov qword ptr [rdi], rax
+    mov rax, qword ptr [rsp+72]
+    mov qword ptr [rdi+8], rax
+    mov rax, qword ptr [rsp+80]
+    mov qword ptr [rdi+16], rax
+    mov rax, qword ptr [rsp+88]
+    mov qword ptr [rdi+24], rax
+    add rsp, 256
+    pop r13
+    pop r12
+    pop rbx
+    ret
+# .Lx19_cswap(rdi=swap 0/1, rsi=a, rdx=b): constant-time swap of 32B
+.Lx19_cswap:
+    neg rdi
+    mov rax, qword ptr [rsi]
+    xor rax, qword ptr [rdx]
+    and rax, rdi
+    xor qword ptr [rsi], rax
+    xor qword ptr [rdx], rax
+    mov rax, qword ptr [rsi+8]
+    xor rax, qword ptr [rdx+8]
+    and rax, rdi
+    xor qword ptr [rsi+8], rax
+    xor qword ptr [rdx+8], rax
+    mov rax, qword ptr [rsi+16]
+    xor rax, qword ptr [rdx+16]
+    and rax, rdi
+    xor qword ptr [rsi+16], rax
+    xor qword ptr [rdx+16], rax
+    mov rax, qword ptr [rsi+24]
+    xor rax, qword ptr [rdx+24]
+    and rax, rdi
+    xor qword ptr [rsi+24], rax
+    xor qword ptr [rdx+24], rax
+    ret
+sa_x25519:
+    test rdi, rdi
+    jz .Lx19_bad
+    test rsi, rsi
+    jz .Lx19_bad
+    test rdx, rdx
+    jz .Lx19_bad
+    sub rsp, 1024
+    mov qword ptr [rsp+544], rdx
+    mov rax, qword ptr [rdi]
+    mov qword ptr [rsp], rax
+    mov rax, qword ptr [rdi+8]
+    mov qword ptr [rsp+8], rax
+    mov rax, qword ptr [rdi+16]
+    mov qword ptr [rsp+16], rax
+    mov rax, qword ptr [rdi+24]
+    mov qword ptr [rsp+24], rax
+    and byte ptr [rsp], 248
+    and byte ptr [rsp+31], 127
+    or byte ptr [rsp+31], 64
+    mov rax, qword ptr [rsi]
+    mov qword ptr [rsp+32], rax
+    mov rax, qword ptr [rsi+8]
+    mov qword ptr [rsp+40], rax
+    mov rax, qword ptr [rsi+16]
+    mov qword ptr [rsp+48], rax
+    mov rax, qword ptr [rsi+24]
+    mov qword ptr [rsp+56], rax
+    and byte ptr [rsp+63], 127
+    # if x1 >= p: x1 -= p
+    mov rax, qword ptr [rsp+56]
+    cmp rax, qword ptr [rip+.Lx19_p+24]
+    jb .Lx19_init
+    ja .Lx19_ureduce
+    mov rax, qword ptr [rsp+48]
+    cmp rax, qword ptr [rip+.Lx19_p+16]
+    jb .Lx19_init
+    ja .Lx19_ureduce
+    mov rax, qword ptr [rsp+40]
+    cmp rax, qword ptr [rip+.Lx19_p+8]
+    jb .Lx19_init
+    ja .Lx19_ureduce
+    mov rax, qword ptr [rsp+32]
+    cmp rax, qword ptr [rip+.Lx19_p]
+    jb .Lx19_init
+.Lx19_ureduce:
+    lea rdi, [rsp+32]
+    lea rsi, [rsp+32]
+    lea rdx, [rip+.Lx19_p]
+    call .Lx19_sub
+.Lx19_init:
+    xor eax, eax
+    mov qword ptr [rsp+64], 1
+    mov qword ptr [rsp+72], rax
+    mov qword ptr [rsp+80], rax
+    mov qword ptr [rsp+88], rax
+    mov qword ptr [rsp+96], rax
+    mov qword ptr [rsp+104], rax
+    mov qword ptr [rsp+112], rax
+    mov qword ptr [rsp+120], rax
+    mov rax, qword ptr [rsp+32]
+    mov qword ptr [rsp+128], rax
+    mov rax, qword ptr [rsp+40]
+    mov qword ptr [rsp+136], rax
+    mov rax, qword ptr [rsp+48]
+    mov qword ptr [rsp+144], rax
+    mov rax, qword ptr [rsp+56]
+    mov qword ptr [rsp+152], rax
+    mov qword ptr [rsp+160], 1
+    mov qword ptr [rsp+168], 0
+    mov qword ptr [rsp+176], 0
+    mov qword ptr [rsp+184], 0
+    mov qword ptr [rsp+560], 0
+    mov qword ptr [rsp+552], 254
+.Lx19_loop:
+    mov rax, qword ptr [rsp+552]
+    mov rcx, rax
+    shr rax, 3
+    movzx eax, byte ptr [rsp+rax]
+    and ecx, 7
+    shr eax, cl
+    and eax, 1
+    mov qword ptr [rsp+568], rax
+    xor qword ptr [rsp+560], rax
+    mov rdi, qword ptr [rsp+560]
+    lea rsi, [rsp+64]
+    lea rdx, [rsp+128]
+    call .Lx19_cswap
+    mov rdi, qword ptr [rsp+560]
+    lea rsi, [rsp+96]
+    lea rdx, [rsp+160]
+    call .Lx19_cswap
+    lea rdi, [rsp+192]
+    lea rsi, [rsp+64]
+    lea rdx, [rsp+96]
+    call .Lx19_add
+    lea rdi, [rsp+224]
+    lea rsi, [rsp+192]
+    lea rdx, [rsp+192]
+    call .Lx19_mul
+    lea rdi, [rsp+256]
+    lea rsi, [rsp+64]
+    lea rdx, [rsp+96]
+    call .Lx19_sub
+    lea rdi, [rsp+288]
+    lea rsi, [rsp+256]
+    lea rdx, [rsp+256]
+    call .Lx19_mul
+    lea rdi, [rsp+320]
+    lea rsi, [rsp+224]
+    lea rdx, [rsp+288]
+    call .Lx19_sub
+    lea rdi, [rsp+352]
+    lea rsi, [rsp+128]
+    lea rdx, [rsp+160]
+    call .Lx19_add
+    lea rdi, [rsp+384]
+    lea rsi, [rsp+128]
+    lea rdx, [rsp+160]
+    call .Lx19_sub
+    lea rdi, [rsp+416]
+    lea rsi, [rsp+384]
+    lea rdx, [rsp+192]
+    call .Lx19_mul
+    lea rdi, [rsp+448]
+    lea rsi, [rsp+352]
+    lea rdx, [rsp+256]
+    call .Lx19_mul
+    lea rdi, [rsp+480]
+    lea rsi, [rsp+416]
+    lea rdx, [rsp+448]
+    call .Lx19_add
+    lea rdi, [rsp+128]
+    lea rsi, [rsp+480]
+    lea rdx, [rsp+480]
+    call .Lx19_mul
+    lea rdi, [rsp+480]
+    lea rsi, [rsp+416]
+    lea rdx, [rsp+448]
+    call .Lx19_sub
+    lea rdi, [rsp+512]
+    lea rsi, [rsp+480]
+    lea rdx, [rsp+480]
+    call .Lx19_mul
+    lea rdi, [rsp+160]
+    lea rsi, [rsp+32]
+    lea rdx, [rsp+512]
+    call .Lx19_mul
+    lea rdi, [rsp+64]
+    lea rsi, [rsp+224]
+    lea rdx, [rsp+288]
+    call .Lx19_mul
+    lea rdi, [rsp+480]
+    lea rsi, [rsp+320]
+    lea rdx, [rip+.Lx19_a24]
+    call .Lx19_mul
+    lea rdi, [rsp+480]
+    lea rsi, [rsp+224]
+    lea rdx, [rsp+480]
+    call .Lx19_add
+    lea rdi, [rsp+96]
+    lea rsi, [rsp+320]
+    lea rdx, [rsp+480]
+    call .Lx19_mul
+    mov rax, qword ptr [rsp+568]
+    mov qword ptr [rsp+560], rax
+    dec qword ptr [rsp+552]
+    jns .Lx19_loop
+    mov rdi, qword ptr [rsp+560]
+    lea rsi, [rsp+64]
+    lea rdx, [rsp+128]
+    call .Lx19_cswap
+    mov rdi, qword ptr [rsp+560]
+    lea rsi, [rsp+96]
+    lea rdx, [rsp+160]
+    call .Lx19_cswap
+    # invert z2: tmp1 = z2^(p-2), public exponent
+    mov qword ptr [rsp+480], 1
+    mov qword ptr [rsp+488], 0
+    mov qword ptr [rsp+496], 0
+    mov qword ptr [rsp+504], 0
+    mov qword ptr [rsp+552], 254
+.Lx19_inv_loop:
+    lea rdi, [rsp+480]
+    lea rsi, [rsp+480]
+    lea rdx, [rsp+480]
+    call .Lx19_mul
+    mov rax, qword ptr [rsp+552]
+    mov rcx, rax
+    shr rax, 6
+    lea rdx, [rip+.Lx19_pm2]
+    mov rax, qword ptr [rdx+rax*8]
+    and ecx, 63
+    bt rax, rcx
+    jnc .Lx19_inv_next
+    lea rdi, [rsp+480]
+    lea rsi, [rsp+480]
+    lea rdx, [rsp+96]
+    call .Lx19_mul
+.Lx19_inv_next:
+    dec qword ptr [rsp+552]
+    jns .Lx19_inv_loop
+    mov rdi, qword ptr [rsp+544]
+    lea rsi, [rsp+64]
+    lea rdx, [rsp+480]
+    call .Lx19_mul
+    xor eax, eax
+    add rsp, 1024
+    ret
+.Lx19_bad:
+    mov eax, 1
     ret|};
     end;
 
@@ -126555,15 +127161,22 @@ sa_aes_gcm_decrypt:
     mov rsi, qword ptr [rsp+40]
     add rsi, qword ptr [rsp+48]
     sub rsi, 16
-    lea rdi, [rsp+80]
-    mov ecx, 16
-    cld
-    repe cmpsb
-    jne .Laes_w_access0
+    mov rax, qword ptr [rsp+80]
+    xor rax, qword ptr [rsi]
+    mov rcx, qword ptr [rsp+88]
+    xor rcx, qword ptr [rsi+8]
+    or rax, rcx
+    jnz .Laes_w_access0
     xor eax, eax
     add rsp, 128
     ret
 .Laes_w_access0:
+    mov rdi, qword ptr [rsp+56]
+    mov rcx, qword ptr [rsp+48]
+    sub rcx, 16
+    xor eax, eax
+    cld
+    rep stosb
     mov eax, 4
     add rsp, 128
     ret
