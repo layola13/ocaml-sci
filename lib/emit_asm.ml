@@ -1358,7 +1358,7 @@ let builtin_externs =
     "sa_fmt_i64_into"; "sa_fmt_u64_into"; "sa_fmt_bool_into"; "sa_fmt_bytes_into";
     "sa_fmt_f64"; "sa_fmt_f64_into";
     "sa_fmt_f64_shortest"; "sa_fmt_f64_shortest_into";
-    "fd_open"; "fd_read"; "fd_close"; "signal";
+    "fd_open"; "fd_read"; "fd_close"; "signal"; "abort";
     "sqlite3_prepare"; "sqlite3_step"; "sqlite3_finalize";
     "dlopen"; "dlsym"; "dlclose";
     "npm_totalmem"; "npm_parallelism"; "npm_isabs"; "npm_ns_isabs";
@@ -70364,8 +70364,27 @@ end;
     e "    mov eax, 2";
     e "    ret"
   end;
-  if declared "sa_std_process_abort" && not (defined "sa_std_process_abort") then begin
-    e "sa_std_process_abort:";
+  (* abort text AB2 (muse 84518; AQ1-AQ8 ruling
+     83243): both ASM abort names write the
+     interpreter PANIC line verbatim to stderr
+     before dying by SIGABRT, mirroring emit_c AB1
+     (mismatch9).  libc abort was the unknown-extern
+     stub99 and sa_std_process_abort died signaled
+     with no text; the exit-form fork (interpreter
+     exited 134 vs signaled 6) stays the registered
+     equivalent shape KF-ABT-01.  The exit131
+     fallback keeps the pre-AB2 process_abort shape
+     for a blocked/ignored SIGABRT. *)
+  if (declared "abort" && not (defined "abort"))
+     || (declared "sa_std_process_abort"
+         && not (defined "sa_std_process_abort")) then begin
+    e ".Lsa_abort_text: .ascii \"PANIC: code=134 abort\\n\"";
+    e ".Lsa_abort_die:";
+    e "    mov edi, 2";
+    e "    lea rsi, [rip + .Lsa_abort_text]";
+    e "    mov edx, 22";
+    e "    mov eax, 1";
+    e "    syscall";
     e "    mov eax, 39";
     e "    syscall";
     e "    mov rdi, rax";
@@ -70376,6 +70395,14 @@ end;
     e "    mov eax, 60";
     e "    syscall";
     e "    ud2"
+  end;
+  if declared "abort" && not (defined "abort") then begin
+    e "abort:";
+    e "    jmp .Lsa_abort_die"
+  end;
+  if declared "sa_std_process_abort" && not (defined "sa_std_process_abort") then begin
+    e "sa_std_process_abort:";
+    e "    jmp .Lsa_abort_die"
   end;
   List.iter
     (fun (nm, kind) ->

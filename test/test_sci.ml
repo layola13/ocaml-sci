@@ -6631,6 +6631,61 @@ let test_asm_e2e () =
     check "asm atomic lock/xchg/mfence text"
       (asm_contains "lock xadd" && asm_contains "lock cmpxchg"
        && asm_contains "xchg" && mfence_count = 1);
+    (* abort text AB2 (muse 84518): both ASM abort
+       names write the interpreter PANIC line to
+       stderr, then die by SIGABRT (shell code
+       128+6=134); libc abort must not fall back to
+       the unknown-extern stub99 and
+       sa_std_process_abort keeps its signal death.
+       stdout before the call lands, the print after
+       never runs. *)
+    let asm_abort_case name decl call =
+      let src =
+        "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n\
+         @const BEFORE_MSG = utf8:\"before\\n\"\n\
+         @const AFTER_MSG = utf8:\"after\\n\"\n" ^ decl
+        ^ "@main() -> i32:\nL_E:\n\
+           \    call @sa_print_bytes(&BEFORE_MSG, 7)\n" ^ call
+        ^ "    call @sa_print_bytes(&AFTER_MSG, 6)\n\
+           \    return 0\n"
+      in
+      let spath = Filename.concat dir (name ^ ".s") in
+      let opath = Filename.concat dir (name ^ ".o") in
+      let bpath = Filename.concat dir (name ^ ".bin") in
+      let outpath = Filename.concat dir (name ^ ".out") in
+      let errpath = Filename.concat dir (name ^ ".err") in
+      let ok =
+        try
+          let m = Compile.load_source ~filename:"<asm-abort-ab2>" src in
+          ignore (Compile.verify m);
+          let asm = Emit_asm.emit_asm m in
+          let oc = open_out spath in
+          output_string oc asm;
+          close_out oc;
+          Util.contains asm "PANIC: code=134 abort"
+          && not (Util.contains asm "stub for extern abort")
+          && Sys.command
+               (Printf.sprintf "as -o %s %s && ld -o %s %s"
+                  (Filename.quote opath) (Filename.quote spath)
+                  (Filename.quote bpath) (Filename.quote opath)) = 0
+          && Sys.command
+               (Printf.sprintf "%s > %s 2> %s" (Filename.quote bpath)
+                  (Filename.quote outpath) (Filename.quote errpath)) = 134
+          && (let ic = open_in_bin outpath in
+              let s = really_input_string ic (in_channel_length ic) in
+              close_in ic; s = "before\n")
+          && (let ic = open_in_bin errpath in
+              let s = really_input_string ic (in_channel_length ic) in
+              close_in ic; s = "PANIC: code=134 abort\n")
+        with _ -> false
+      in
+      check ("asm abort text AB2 " ^ name) ok
+    in
+    asm_abort_case "abort" "@extern abort() -> void\n"
+      "    call @abort()\n";
+    asm_abort_case "proc_abort"
+      "@extern sa_std_process_abort() -> i32\n"
+      "    r = call @sa_std_process_abort()\n    !r\n";
     (* tracked-type merge (merge A): emit_asm must mirror emit_c's
        flow-sensitive may-analysis -- a register carrying different
        tracked types on merging paths has no single correct
