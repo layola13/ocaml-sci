@@ -110,7 +110,7 @@
       "first_seen": "segment2 T4形锁入表",
       "last_seen": "segment2 T4",
       "gaps": [
-        "PQ4/PQ5 B0修rc(growvec现191/192目标255/128,checked现169目标239)->B1动态文->B2固定码;G4 inferred标注沿用"
+        "PQ4/PQ5 B1动态文->B2固定码待实施;B0修rc经84911段实测修正:rc公式128+(code&127)下1215=191/1216=192/9001=169,ASM裸mov现形已与interp/C全等(设计稿255/128/239为算术误),残差只剩无文本;G4 inferred标注沿用"
       ]
     },
     {
@@ -748,62 +748,6 @@
       "last_seen": "panic-residual段",
       "gaps": [
         "SG2 applicability缺省仅检索,类级覆盖未明示(SQ5)"
-      ]
-    },
-    {
-      "id": "KF-PAN-02",
-      "layer": "C",
-      "class": "second-text",
-      "key_type": "class-rule",
-      "key": "panic-second-text",
-      "name": "panic第二文本(P-B)",
-      "shapes": {
-        "interp": {
-          "rc": null,
-          "wait": "panic101",
-          "stdout": "",
-          "stderr": "规范文前缀+真实细节文"
-        },
-        "emit_c": {
-          "rc": null,
-          "wait": "panic101",
-          "stdout": "",
-          "stderr": "规范文前缀+借码文(定点传文14点未落地)"
-        }
-      },
-      "cause": "待实施消除",
-      "normalize": {
-        "equiv_class": "second-text",
-        "allow_fields": [
-          "rc",
-          "wait",
-          "stderr_text"
-        ],
-        "short_transfer_scope": null
-      },
-      "status": "待实施批",
-      "batch": "P-B",
-      "ruling": {
-        "dispatch_relay": 83159,
-        "ruling_relay": 83211,
-        "files": [
-          "DESIGN-ruili-c-panic-residual-closure-20261223.md",
-          "RESULT-ruili-c-panic-residual-closure-20261223.md"
-        ]
-      },
-      "pin_lock": null,
-      "applicability": "仅检索",
-      "review": {
-        "shape_change_alarm": "形变即新缺陷冻结待裁",
-        "retest": "定向复测",
-        "retire": "对应批落地退役墓碑",
-        "stale": null,
-        "consecutive_red": null
-      },
-      "first_seen": "segment2 T4形锁入表",
-      "last_seen": "segment2 T4",
-      "gaps": [
-        "PQ2/PQ3定点传文14点+借码文4点正名未实施;形锁批落地前现形"
       ]
     },
     {
@@ -2213,6 +2157,66 @@
       "gaps": [
         "D1窄守卫已实施(mismatch9 84320):双端响亮同形match,退役墓碑;旧分叉形再现入未解释"
       ]
+    },
+    {
+      "id": "KF-PAN-02",
+      "layer": "C",
+      "class": "second-text",
+      "key_type": "class-rule",
+      "key": "panic-second-text",
+      "name": "panic第二文本(P-B)",
+      "shapes": {
+        "interp": {
+          "rc": null,
+          "wait": "panic101",
+          "stdout": "",
+          "stderr": "规范文前缀+真实细节文"
+        },
+        "emit_c": {
+          "rc": null,
+          "wait": "panic101",
+          "stdout": "",
+          "stderr": "规范文前缀+借码文(定点传文14点未落地)"
+        }
+      },
+      "cause": "待实施消除",
+      "normalize": {
+        "equiv_class": "second-text",
+        "allow_fields": [
+          "rc",
+          "wait",
+          "stderr_text"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "已消除",
+      "batch": "P-B",
+      "ruling": {
+        "dispatch_relay": 83159,
+        "ruling_relay": 83211,
+        "files": [
+          "DESIGN-ruili-c-panic-residual-closure-20261223.md",
+          "PROBE-ruili-c-panic-second-text-20261223.md",
+          "RESULT-ruili-c-panic-second-text-20261223.md"
+        ],
+        "closure_relay": 84911
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "对应批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "segment2 T4形锁入表",
+      "last_seen": "panic第二文本P-A实施(84911)",
+      "gaps": [
+        "P-A定点传文14点已实施(84911自选,PQ2 83211):sa_panic_msg逐字传interp第二文(malloc107/gv extend1215+1216/unicode UTF-8x11),probe17形16match+1登记静默0,pin pan2 16名双端锁;1215 extend点因i63 extend恒1216 quirk双端不可达,字面已改;旧分叉形再现入未解释",
+        "借码文4点待裁文案(PQ3荐正名但文案未定):unicode null/OOMx2借1402 form文、yaml throw借100 division文,本段未硬翻",
+        "邻面待裁:heap alloc超1GiB interp panic107/C rc0返null(stack_alloc双端107同文),非第二文本面"
+      ]
     }
   ],
   "change_log": [
@@ -2423,6 +2427,13 @@
       "entry_id": "KF-TMO-14",
       "ruling_relay": 84911,
       "note": "478全扫第一跑9167d8f1f9 interp单端timeout/C端rc0未解释,单例复跑rc0第二跑match,muse84911裁决登记flaky边缘;entries30->31/tombstones10不变,flaky边缘3->4;证据412MB jsonl改.gz入仓(推送write timeout根源)"
+    },
+    {
+      "segment": "panic-second-text",
+      "type": "退役",
+      "entry_id": "KF-PAN-02",
+      "ruling_relay": 84911,
+      "note": "panic第二文本P-A定点传文14点实施(muse84911自选派单,PQ2裁定83211):sa_panic_msg逐字第二文,probe16match+1登记静默0,pin pan2 16名;KF-PAN-02退役墓碑entries31->30/tombstones10->11,借码文4点+heap alloc邻面待裁留gaps,KF-ASM-01 gaps rc修正(B0三码现形已等)"
     }
   ]
 }

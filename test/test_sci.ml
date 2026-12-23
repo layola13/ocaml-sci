@@ -136931,6 +136931,113 @@ L_E:
      @main() -> i32:\nL_E:\n\
     \    call @sa_assert_eq_i64(5, 6, 777)\n    return 0\n"
     (128 + (777 land 127)) "PANIC: code=777 assert_eq\n";
+  (* panic second text P-A (KF-PAN-02, muse 84911
+     self-picked cluster; PQ2 83211): same-code second
+     texts pass the exact interp msg through
+     sa_panic_msg at 14 sites (malloc 107, growvec
+     extend 1215/1216, unicode UTF-8 1402 x11).
+     Canonical shapes pinned against collateral, user
+     panic colliding codes keep the "panic" msg.
+     rc = 128 + (code & 127): 1215 -> 191, 1216 ->
+     192.  Growvec extend with add_len != 0 always
+     panics 1216 on both ends (i63 quirk mirrored),
+     so the 1215 extend site is unreachable; the
+     reachable extend shape locks the 1216 text.
+     Borrowed-code sites (unicode null/OOM, yaml
+     throw) stay registered, not pinned here. *)
+  let pan2_gv =
+    "@extern sa_growvec_new(elem: u64, max: u64) -> ptr\n\
+     @extern sa_growvec_push(gv: ptr, v: u64, elem: u64) -> ptr\n\
+     @extern sa_growvec_extend_from_slice(gv: ptr, slice: ptr, elem: u64) -> ptr\n\
+     @const SRC = utf8:\"xyz\"\n"
+  in
+  let pan2_uni hexs ln form =
+    Printf.sprintf
+      "@const T = hex:%s\n\
+       @extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64\n\
+       @main() -> i32:\nL_E:\n    buf = alloc 64\n\
+       \    r = call @sa_unicode_normalize(&T, %d, %d, &buf, 64)\n\
+       \    !r\n    !buf\n    return 0\n"
+      hexs ln form
+  in
+  r22_err_both "pan2 malloc neg 107 second stderr"
+    "@extern malloc(size: u64) -> ptr\n\
+     @main() -> i32:\nL_E:\n    p = call @malloc(-1)\n\
+     \    !p\n    return 0\n"
+    235 "PANIC: code=107 malloc size negative\n";
+  r22_err_both "pan2 stack alloc 107 canon stderr"
+    "@main() -> i32:\nL_E:\n\
+     \    buf = stack_alloc 1073741825\n    !buf\n    return 0\n"
+    235 "PANIC: code=107 allocation size out of range\n";
+  r22_err_both "pan2 gv push 1215 canon stderr"
+    (pan2_gv
+     ^ "@main() -> i32:\nL_E:\n\
+        \    gv = call @sa_growvec_new(8, 1)\n\
+        \    r = call @sa_growvec_push(gv, 111, 8)\n    !r\n\
+        \    r = call @sa_growvec_push(gv, 222, 8)\n    !r\n\
+        \    !gv\n    return 0\n")
+    191 "PANIC: code=1215 growvec push exceeds reservation\n";
+  r22_err_both "pan2 gv extend neg 1216 second stderr"
+    (pan2_gv
+     ^ "@main() -> i32:\nL_E:\n\
+        \    gv = call @sa_growvec_new(8, 4)\n\
+        \    slice = alloc 16\n\
+        \    store slice+0, &SRC as ptr\n\
+        \    store slice+8, -1 as i64\n\
+        \    r = call @sa_growvec_extend_from_slice(gv, &slice, 8)\n\
+        \    !r\n    !slice\n    !gv\n    return 0\n")
+    192 "PANIC: code=1216 growvec extend overflow\n";
+  r22_err_both "pan2 gv extend huge 1216 second stderr"
+    (pan2_gv
+     ^ "@main() -> i32:\nL_E:\n\
+        \    gv = call @sa_growvec_new(8, 4)\n\
+        \    r = call @sa_growvec_push(gv, 111, 8)\n    !r\n\
+        \    slice = alloc 16\n\
+        \    store slice+0, &SRC as ptr\n\
+        \    store slice+8, 9223372036854775807 as i64\n\
+        \    r = call @sa_growvec_extend_from_slice(gv, &slice, 8)\n\
+        \    !r\n    !slice\n    !gv\n    return 0\n")
+    192 "PANIC: code=1216 growvec extend overflow\n";
+  r22_err_both "pan2 gv new 1216 canon stderr"
+    (pan2_gv
+     ^ "@main() -> i32:\nL_E:\n\
+        \    gv = call @sa_growvec_new(8, 1152921504606846976)\n\
+        \    !gv\n    return 0\n")
+    192 "PANIC: code=1216 growvec reservation overflow\n";
+  r22_err_both "pan2 uni form 1402 canon stderr"
+    (pan2_uni "\\x65" 1 99) 250
+    "PANIC: code=1402 sa_unicode_normalize: invalid form code\n";
+  r22_err_both "pan2 uni ff 1402 second stderr"
+    (pan2_uni "\\xff" 1 0) 250
+    "PANIC: code=1402 sa_unicode_normalize: invalid UTF-8 input\n";
+  r22_err_both "pan2 uni trunc 1402 second stderr"
+    (pan2_uni "\\xe2\\x82" 2 0) 250
+    "PANIC: code=1402 sa_unicode_normalize: invalid UTF-8 input\n";
+  r22_err_both "pan2 uni overlong 1402 second stderr"
+    (pan2_uni "\\xc0\\x80" 2 0) 250
+    "PANIC: code=1402 sa_unicode_normalize: invalid UTF-8 input\n";
+  r22_err_both "pan2 uni surrogate 1402 second stderr"
+    (pan2_uni "\\xed\\xa0\\x80" 3 0) 250
+    "PANIC: code=1402 sa_unicode_normalize: invalid UTF-8 input\n";
+  r22_err_both "pan2 uni len0 form99 ok"
+    (pan2_uni "\\x65" 0 99) 0 "";
+  r22_err_both "pan2 user panic 1402 stderr"
+    "@main() -> i32:\nL_E:\n    panic(1402)\n" 250
+    "PANIC: code=1402 panic\n";
+  r22_err_both "pan2 user panic 1215 stderr"
+    "@main() -> i32:\nL_E:\n    panic(1215)\n" 191
+    "PANIC: code=1215 panic\n";
+  let pan2_pre_src =
+    "@const PRE = utf8:\"pre\\n\"\n@const T = hex:\\xff\n\
+     @extern sa_print_bytes(&msg: ptr, len: u64) -> void\n\
+     @extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64\n\
+     @main() -> i32:\nL_E:\n    call @sa_print_bytes(&PRE, 4)\n\
+     \    buf = alloc 64\n\
+     \    r = call @sa_unicode_normalize(&T, 1, 0, &buf, 64)\n\
+     \    !r\n    !buf\n    return 0\n"
+  in
+  run_case "pan2 stdout pre uni ff c" pan2_pre_src 250 "pre\n";
+  expect_run "pan2 stdout pre uni ff interp" pan2_pre_src 250 "pre\n";
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
