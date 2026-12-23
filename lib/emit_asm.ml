@@ -4938,7 +4938,10 @@ let emit_builtins m buf =
         "sa_unicode_normalize"; "sa_chan_send";
         "sa_num_add_checked"; "sa_num_sub_checked";
         "sa_num_mul_checked"; "sa_growvec_new";
-        "sa_growvec_push"; "sa_growvec_extend_from_slice" ]
+        "sa_growvec_push"; "sa_growvec_extend_from_slice";
+        (* KF-NBR-01 malloc/realloc negative-size guards
+           (87279) jump to .Lsa_panic_dyn like B2 sites *)
+        "malloc"; "realloc"; "sa_mem_realloc" ]
   in
   if has_panic_inst || has_assert_stub then begin
     e ".Lsa_panic_prefix: .ascii \"PANIC: code=\"";
@@ -4956,6 +4959,8 @@ let emit_builtins m buf =
     e ".Lsa_panic_msg_uni_utf8: .ascii \"sa_unicode_normalize: invalid UTF-8 input\"";
     e ".Lsa_panic_msg_uni_oom: .ascii \"sa_unicode_normalize: out of memory\"";
     e ".Lsa_panic_msg_checked: .ascii \"arithmetic overflow\"";
+    e ".Lsa_panic_msg_malloc_neg: .ascii \"malloc size negative\"";
+    e ".Lsa_panic_msg_realloc_neg: .ascii \"realloc size negative\"";
     e ".Lsa_panic_nl: .ascii \"\\n\"";
     e ".Lsa_panic_dyn:";
     e "    shl rdi, 1";
@@ -5059,6 +5064,20 @@ let emit_builtins m buf =
   end;
   if (declared "sa_mem_realloc" || declared "realloc") then begin
     e ".Lsa_realloc_impl:";
+    (* KF-NBR-01 (87279): negative size panics 1704 like
+       interp/emit_c; i63-normalise first (2^62 truncates
+       negative, 2^63 truncates 0). Guard precedes the
+       [rdi-8] header read so realloc(null, -1) panics
+       too. Over-cap exit 40 below is unchanged. *)
+    e "    shl rsi, 1";
+    e "    sar rsi, 1";
+    e "    test rsi, rsi";
+    e "    jns .Lsa_realloc_nonneg";
+    e "    mov edi, 1704";
+    e "    lea rsi, [rip + .Lsa_panic_msg_realloc_neg]";
+    e "    mov edx, 21";
+    e "    jmp .Lsa_panic_dyn";
+    e ".Lsa_realloc_nonneg:";
     e "    test rdi, rdi";
     e "    jz .Lsa_realloc_alloc";
     e "    mov rcx, [rdi-8]";
@@ -5189,6 +5208,20 @@ let emit_builtins m buf =
   end;
   if declared "malloc" && not (defined "malloc") then begin
     e "malloc:";
+    (* KF-NBR-01 (87279): negative size panics 107 like
+       interp/emit_c instead of wrapping the cursor check
+       and returning a pointer; i63-normalise first
+       (2^62 truncates negative, 2^63 truncates 0).
+       Over-cap still returns null below. *)
+    e "    shl rdi, 1";
+    e "    sar rdi, 1";
+    e "    test rdi, rdi";
+    e "    jns .Lmalloc_nonneg";
+    e "    mov edi, 107";
+    e "    lea rsi, [rip + .Lsa_panic_msg_malloc_neg]";
+    e "    mov edx, 20";
+    e "    jmp .Lsa_panic_dyn";
+    e ".Lmalloc_nonneg:";
     e "    mov r8, rdi";
     e "    mov rcx, [rip + sa_heap_cursor]";
     e "    mov rdx, rcx";
