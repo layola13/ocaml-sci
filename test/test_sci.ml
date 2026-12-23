@@ -138854,6 +138854,119 @@ L_E:
      panb1_count t "cmp rsi, 200000" = 0
      && panb1_count t "cmp rsi, 1090519040" = 1
      && panb1_count t "imul rcx, rcx, 32" = 1);
+  (* KF-NBR-01 peer compare helpers guards (87527,
+     self-selected weakest face segment 6): interp/
+     emit_c guard negative len/cnt and null in/out/
+     hay/needle in hexdec/esc_html/b64dec/mfind_u8/
+     mfind_u32; the ASM stubs ran unsigned loops out
+     of bounds (silent wrong values) or dereferenced
+     null (SIGSEGV), and interp b64dec raised on null
+     in.  Probe 25 shapes match10/fork15/silent10 ->
+     match24/fork1 (fork = i63 len residual, ruling
+     pending), in-scope silent 0. *)
+  let mf1_pre =
+    "@const OK = utf8:\"ok\\n\"\n\
+     @const BAD = utf8:\"bad\\n\"\n\
+     @const HEX = utf8:\"48656c6c6f\"\n\
+     @const HTML = utf8:\"<a>&\"\n\
+     @const B64 = utf8:\"aGVsbG8=\"\n\
+     @const HAY = utf8:\"abcd\"\n\
+     @const NDL = utf8:\"cd\"\n\
+     @extern sa_print_bytes(&m: ptr, len: u64) -> void\n\
+     @extern sa_hexdec(&in: ptr, len: u64, &out: ptr) -> u64\n\
+     @extern sa_esc_html(&in: ptr, len: u64, &out: ptr) -> u64\n\
+     @extern sa_b64dec(&in: ptr, len: u64, &out: ptr) -> u64\n\
+     @extern sa_mfind_u8(&hay: ptr, hlen: u64, &ndl: ptr, nlen: u64) -> u64\n\
+     @extern sa_mfind_u32(&data: ptr, cnt: u64, needle: u32) -> u64\n"
+  in
+  let mf1_verdict cond releases =
+    Printf.sprintf
+      "    c = %s\n    br c -> L_OK, L_BAD\n\
+       L_OK:\n    call @sa_print_bytes(&OK, 3)\n    br c -> L_D, L_D\n\
+       L_BAD:\n    call @sa_print_bytes(&BAD, 4)\n    br c -> L_D, L_D\n\
+       L_D:\n    !c\n%s    return 42\n"
+      cond releases
+  in
+  let mf1_ok = (42, "ok\n", "") in
+  let mf1_sent call =
+    mf1_pre
+    ^ "@main() -> i32:\nL_E:\n    out = alloc 64\n\
+       \    store out+0, 170 as u8\n    neg = sub 0, 1\n"
+    ^ call
+    ^ "    v = load out+0 as u8\n    c1 = eq r, 0\n\
+       \    c2 = eq v, 170\n    s = add c1, c2\n\
+       \    !c1\n    !c2\n    !v\n"
+    ^ mf1_verdict "eq s, 2" "    !s\n    !r\n    !neg\n    !out\n"
+  in
+  try4_all "mf1 hex len neg return0"
+    (mf1_sent "    r = call @sa_hexdec(&HEX, neg, &out)\n")
+    mf1_ok mf1_ok mf1_ok;
+  try4_all "mf1 esc len neg return0"
+    (mf1_sent "    r = call @sa_esc_html(&HTML, neg, &out)\n")
+    mf1_ok mf1_ok mf1_ok;
+  try4_all "mf1 b64 len neg return0"
+    (mf1_sent "    r = call @sa_b64dec(&B64, neg, &out)\n")
+    mf1_ok mf1_ok mf1_ok;
+  try4_all "mf1 b64 null in return0"
+    (mf1_pre
+     ^ "@main() -> i32:\nL_E:\n    out = alloc 64\n\
+        \    store out+0, 170 as u8\n    np = 0 as ptr\n\
+        \    r = call @sa_b64dec(&np, 8, &out)\n\
+        \    v = load out+0 as u8\n    c1 = eq r, 0\n\
+        \    c2 = eq v, 170\n    s = add c1, c2\n\
+        \    !c1\n    !c2\n    !v\n"
+     ^ mf1_verdict "eq s, 2" "    !s\n    !r\n    !np\n    !out\n")
+    mf1_ok mf1_ok mf1_ok;
+  try4_all "mf1 b64 null out count5"
+    (mf1_pre
+     ^ "@main() -> i32:\nL_E:\n    np = 0 as ptr\n\
+        \    r = call @sa_b64dec(&B64, 8, &np)\n"
+     ^ mf1_verdict "eq r, 5" "    !r\n    !np\n")
+    mf1_ok mf1_ok mf1_ok;
+  try4_all "mf1 mf8 nlen neg return0"
+    (mf1_pre
+     ^ "@main() -> i32:\nL_E:\n    neg = sub 0, 1\n\
+        \    r = call @sa_mfind_u8(&HAY, 4, &NDL, neg)\n"
+     ^ mf1_verdict "eq r, 0" "    !r\n    !neg\n")
+    mf1_ok mf1_ok mf1_ok;
+  try4_all "mf1 mf8 nullhay nlen0 return hlen"
+    (mf1_pre
+     ^ "@main() -> i32:\nL_E:\n    np = 0 as ptr\n\
+        \    r = call @sa_mfind_u8(&np, 4, &NDL, 0)\n"
+     ^ mf1_verdict "eq r, 4" "    !r\n    !np\n")
+    mf1_ok mf1_ok mf1_ok;
+  try4_all "mf1 mf32 cnt neg return cnt"
+    (mf1_pre
+     ^ "@main() -> i32:\nL_E:\n    arr = alloc 64\n\
+        \    store arr+0, 10 as u32\n    store arr+4, 20 as u32\n\
+        \    neg = sub 0, 1\n\
+        \    r = call @sa_mfind_u32(&arr, neg, 20)\n"
+     ^ mf1_verdict "eq r, neg" "    !r\n    !neg\n    !arr\n")
+    mf1_ok mf1_ok mf1_ok;
+  try4_all "mf1 mf32 null return cnt"
+    (mf1_pre
+     ^ "@main() -> i32:\nL_E:\n    np = 0 as ptr\n\
+        \    r = call @sa_mfind_u32(&np, 3, 20)\n"
+     ^ mf1_verdict "eq r, 3" "    !r\n    !np\n")
+    mf1_ok mf1_ok mf1_ok;
+  check "mf1 asm guard text"
+    (let t =
+       panb1_asm_text
+         (mf1_pre
+          ^ "@main() -> i32:\nL_E:\n    out = alloc 64\n\
+             \    r = call @sa_hexdec(&HEX, 10, &out)\n\
+             \    q = call @sa_esc_html(&HTML, 4, &out)\n\
+             \    z = call @sa_b64dec(&B64, 8, &out)\n\
+             \    a = call @sa_mfind_u8(&HAY, 4, &NDL, 2)\n\
+             \    b = call @sa_mfind_u32(&out, 3, 20)\n\
+             \    !r\n    !q\n    !z\n    !a\n    !b\n    !out\n\
+             \    return 0\n")
+     in
+     panb1_count t "jle .Lmfhex_done" = 1
+     && panb1_count t "jle .Lesc_done" = 1
+     && panb1_count t "jle .Lb64dec_done" = 1
+     && panb1_count t "jle .Lmf32_miss" = 1
+     && panb1_count t ".Lmf8_lenchk:" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
