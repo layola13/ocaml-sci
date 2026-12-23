@@ -11900,6 +11900,14 @@ let emit_builtins m buf =
     e "    sub rsp, 64";
     e "    mov r8, rdi";
     e "    xor r9d, r9d";
+    (* fm1 (88536): interp/emit_c base16 hex / base8 octal on raw
+       bits (negative = two's complement), any other base decimal
+       signed; arbitrary base was silent wrong / base1 stack smash *)
+    e "    cmp rsi, 16";
+    e "    je .Lfmt_i64_go";
+    e "    cmp rsi, 8";
+    e "    je .Lfmt_i64_go";
+    e "    mov esi, 10";
     e "    test rdi, rdi";
     e "    jns .Lfmt_i64_go";
     e "    neg rdi";
@@ -11917,6 +11925,10 @@ let emit_builtins m buf =
     e "    sub rsp, 64";
     e "    mov r8, rdi";
     e "    xor r9d, r9d";
+    e "    cmp rsi, 16";
+    e "    je .Lfmt_u64_go";
+    e "    mov esi, 10";
+    e ".Lfmt_u64_go:";
     e "    lea r10, [rsp+64]";
     e "    call .Lsa_fmt_core";
     e "    call .Lsa_fmt_finish";
@@ -11939,6 +11951,9 @@ let emit_builtins m buf =
     e "sa_fmt_bytes:";
     e "    mov r10, rdi";
     e "    mov r11, rsi";
+    e "    xor eax, eax";
+    e "    test r11, r11";
+    e "    cmovs r11, rax";
     e "    jmp .Lsa_fmt_finish"
   end;
   (* _into variants -> i32 status; i64/u64/f64/bytes five-arg
@@ -11948,6 +11963,10 @@ let emit_builtins m buf =
      (interp min(cap, slen) with to_copy > 0 gate). *)
   if declared "sa_fmt_u64_into" && not (defined "sa_fmt_u64_into") then begin
     e "sa_fmt_u64_into:";
+    e "    cmp rsi, 16";
+    e "    je .Lfmt_u64_into_base";
+    e "    mov esi, 10";
+    e ".Lfmt_u64_into_base:";
     e "    sub rsp, 64";
     e "    push r8";
     e "    push rdx";
@@ -11959,7 +11978,10 @@ let emit_builtins m buf =
     e "    pop rcx";
     e "    pop rdx";
     e "    pop r8";
+    e "    test r8, r8";
+    e "    jz .Lfmt_u64i_noslot";
     e "    mov [r8], r11";
+    e ".Lfmt_u64i_noslot:";
     e "    xor eax, eax";
     e "    test rcx, rcx";
     e "    cmovs rcx, rax";
@@ -11967,6 +11989,10 @@ let emit_builtins m buf =
     e "    cmovae rcx, r11";
     e "    mov rsi, r10";
     e "    mov rdi, rdx";
+    e "    test rdi, rdi";
+    e "    jnz .Lfmt_u64i_outok";
+    e "    xor ecx, ecx";
+    e ".Lfmt_u64i_outok:";
     e "    cld";
     e "    rep movsb";
     e "    xor eax, eax";
@@ -11981,6 +12007,9 @@ let emit_builtins m buf =
     e "    push rcx";
     e "    mov r8, rdi";
     e "    xor r9d, r9d";
+    e "    cmp rsi, 16";
+    e "    je .Lfmt_i64_into_go";
+    e "    mov esi, 10";
     e "    test rdi, rdi";
     e "    jns .Lfmt_i64_into_go";
     e "    neg rdi";
@@ -11992,7 +12021,10 @@ let emit_builtins m buf =
     e "    pop rcx";
     e "    pop rdx";
     e "    pop r8";
+    e "    test r8, r8";
+    e "    jz .Lfmt_i64i_noslot";
     e "    mov [r8], r11";
+    e ".Lfmt_i64i_noslot:";
     e "    xor eax, eax";
     e "    test rcx, rcx";
     e "    cmovs rcx, rax";
@@ -12000,6 +12032,10 @@ let emit_builtins m buf =
     e "    cmovae rcx, r11";
     e "    mov rsi, r10";
     e "    mov rdi, rdx";
+    e "    test rdi, rdi";
+    e "    jnz .Lfmt_i64i_outok";
+    e "    xor ecx, ecx";
+    e ".Lfmt_i64i_outok:";
     e "    cld";
     e "    rep movsb";
     e "    xor eax, eax";
@@ -12017,7 +12053,10 @@ let emit_builtins m buf =
     e "    lea r10, [rip + sa_fmt_true_str]";
     e "    mov r11d, 4";
     e ".Lfmt_into_copy:";
+    e "    test rcx, rcx";
+    e "    jz .Lfmt_booli_noslot";
     e "    mov [rcx], r11";
+    e ".Lfmt_booli_noslot:";
     e "    xor eax, eax";
     e "    test rdx, rdx";
     e "    cmovs rdx, rax";
@@ -12026,6 +12065,10 @@ let emit_builtins m buf =
     e "    mov rdi, rsi";
     e "    mov rsi, r10";
     e "    mov rcx, rdx";
+    e "    test rdi, rdi";
+    e "    jnz .Lfmt_booli_outok";
+    e "    xor ecx, ecx";
+    e ".Lfmt_booli_outok:";
     e "    cld";
     e "    rep movsb";
     e "    xor eax, eax";
@@ -12038,7 +12081,10 @@ let emit_builtins m buf =
     e "    xor eax, eax";
     e "    test r11, r11";
     e "    cmovs r11, rax";
+    e "    test r8, r8";
+    e "    jz .Lfmt_bytesi_noslot";
     e "    mov [r8], r11";
+    e ".Lfmt_bytesi_noslot:";
     e "    xor eax, eax";
     e "    test rcx, rcx";
     e "    cmovs rcx, rax";
@@ -12046,6 +12092,10 @@ let emit_builtins m buf =
     e "    cmovae rcx, r11";
     e "    mov rsi, r10";
     e "    mov rdi, rdx";
+    e "    test rdi, rdi";
+    e "    jnz .Lfmt_bytesi_outok";
+    e "    xor ecx, ecx";
+    e ".Lfmt_bytesi_outok:";
     e "    cld";
     e "    rep movsb";
     e "    xor eax, eax";
@@ -31847,6 +31897,11 @@ e ".Lmp_fin_fail1:";
      ((List.exists (fun n -> declared n) ["sa_json_parse"; "sa_json_kind"; "sa_json_object_get"; "sa_json_array_get"; "sa_json_object_key_at"; "sa_json_object_get_string"; "sa_json_object_get_bool"; "sa_json_as_bool"; "sa_json_object_get_i64"; "sa_json_as_i64"; "sa_json_object_get_f64"; "sa_json_as_f64"; "sa_json_object_set_string"; "sa_json_object_set_i64"; "sa_json_object_set_f64"; "sa_json_object_set_bool"; "sa_json_object_set_null"; "sa_json_object_set_node"; "sa_json_object_remove"; "sa_json_array_push_string"; "sa_json_array_push_i64"; "sa_json_array_push_f64"; "sa_json_array_push_bool"; "sa_json_array_push_null"; "sa_json_array_push_node"; "sa_json_string_ptr"; "sa_json_string_len"; "sa_json_value_count"; "sa_json_free"; "sa_json_stringify"; "sa_json_buffer_data"; "sa_json_buffer_len"; "sa_json_buffer_free"; "sa_json_writer_new"; "sa_json_writer_begin_object"; "sa_json_writer_begin_array"; "sa_json_writer_end_object"; "sa_json_writer_end_array"; "sa_json_writer_object_field"; "sa_json_writer_field_string"; "sa_json_writer_field_bool"; "sa_json_writer_field_i64"; "sa_json_writer_field_f64"; "sa_json_writer_field_null"; "sa_json_writer_field_node"; "sa_json_writer_write_bool"; "sa_json_writer_write_i64"; "sa_json_writer_write_f64"; "sa_json_writer_write_string"; "sa_json_writer_write_null"; "sa_json_writer_write_node"; "sa_json_writer_finish"; "sa_json_writer_finish_buffer"; "sa_json_writer_free"]) || (List.exists (fun n -> declared n) ["sa_toml_parse"; "sa_toml_free"; "sa_toml_last_error"; "sa_toml_kind"; "sa_toml_get_string"; "sa_toml_get_datetime"; "sa_toml_get_i64"; "sa_toml_get_f64"; "sa_toml_get_bool"; "sa_toml_array_len"; "sa_toml_table_len"; "sa_toml_array_get_string"; "sa_toml_array_get_i64"; "sa_toml_new"; "sa_toml_table_key_at"; "sa_toml_set_string"; "sa_toml_set_datetime"; "sa_toml_set_i64"; "sa_toml_set_f64"; "sa_toml_set_bool"; "sa_toml_set_table"; "sa_toml_remove"; "sa_toml_array_push_string"; "sa_toml_array_push_datetime"; "sa_toml_array_push_i64"; "sa_toml_array_push_f64"; "sa_toml_array_push_bool"; "sa_toml_array_push_table"; "sa_toml_stringify"]) || declared "sa_yaml_stringify" || declared "sa_yaml_to_json" || declared "sa_json_writer_write_f64" || declared "sa_json_writer_field_f64" || declared "sa_json_writer_write_node" || declared "sa_json_writer_field_node") then begin
     e ".Lsa_fmt_f64_core:";
     e "    sub rsp, 64";
+    (* fm1 (88536): negative prec = abs (interp Printf/emit_c) *)
+    e "    test rsi, rsi";
+    e "    jns .Lfmt64_prec_ok";
+    e "    neg rsi";
+    e ".Lfmt64_prec_ok:";
     e "    movq xmm0, rdi";
     e "    mov rax, rdi";
     e "    shr rax, 63";
@@ -31921,7 +31976,10 @@ e ".Lmp_fin_fail1:";
     e "    pop r8";
     e "    pop rcx";
     e "    pop rdx";
+    e "    test r8, r8";
+    e "    jz .Lfmt_f64i_noslot";
     e "    mov [r8], r11";
+    e ".Lfmt_f64i_noslot:";
     e "    xor eax, eax";
     e "    test rcx, rcx";
     e "    cmovs rcx, rax";
@@ -31929,6 +31987,10 @@ e ".Lmp_fin_fail1:";
     e "    cmovae rcx, r11";
     e "    mov rsi, r10";
     e "    mov rdi, rdx";
+    e "    test rdi, rdi";
+    e "    jnz .Lfmt_f64i_outok";
+    e "    xor ecx, ecx";
+    e ".Lfmt_f64i_outok:";
     e "    cld";
     e "    rep movsb";
     e "    xor eax, eax";
@@ -32106,7 +32168,10 @@ e ".Lmp_fin_fail1:";
     e "    pop rcx";
     e "    pop rdx";
     e "    pop rsi";
+    e "    test rcx, rcx";
+    e "    jz .Lfmt_shorti_noslot";
     e "    mov [rcx], r11";
+    e ".Lfmt_shorti_noslot:";
     e "    xor eax, eax";
     e "    test rdx, rdx";
     e "    cmovs rdx, rax";
@@ -32115,6 +32180,10 @@ e ".Lmp_fin_fail1:";
     e "    mov rdi, rsi";
     e "    mov rsi, r10";
     e "    mov rcx, rdx";
+    e "    test rdi, rdi";
+    e "    jnz .Lfmt_shorti_outok";
+    e "    xor ecx, ecx";
+    e ".Lfmt_shorti_outok:";
     e "    cld";
     e "    rep movsb";
     e "    xor eax, eax";

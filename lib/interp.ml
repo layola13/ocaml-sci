@@ -21152,7 +21152,11 @@ and call_builtin it name args =
       in
       let cap = Int64.to_int (to_int64 capv) in
       let slen = String.length text in
-      mem_store it lenv U64 (VInt (Int64.of_int slen));
+      (* fm1 (88536): null out_len slot is a no-op returning 0,
+         mirroring emit_c sa_fmt_into's out_len guard *)
+      (match lenv with
+       | VPtr (0, _) | VInt 0L -> ()
+       | _ -> mem_store it lenv U64 (VInt (Int64.of_int slen)));
       let to_copy = min cap slen in
       if to_copy > 0 then
         (match decode_ptr it outv with
