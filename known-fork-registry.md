@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=28 candidates=0 tombstones=13 change_log=36
+counts: entries=28 candidates=0 tombstones=13 change_log=37
 layers: A=24 B=12 C=5
-registry_sha256: 0e2f8976a248ab26816bff17b307d086e7d954ccd86a4259492d25ab7992b79f
+registry_sha256: 1b8b33ae51c772b7778487cf4fdc6d5dae787d67e1dfd7f58dd0883b0068598a
 
 ## entries
 
@@ -785,7 +785,8 @@ registry_sha256: 0e2f8976a248ab26816bff17b307d086e7d954ccd86a4259492d25ab7992b79
     "ruling_relay": 83467,
     "files": [
       "DESIGN-ruili-c-tls-flaky-attribution-20261223.md",
-      "RESULT-ruili-c-tls-flaky-attribution-20261223.md"
+      "RESULT-ruili-c-tls-flaky-attribution-20261223.md",
+      "RESULT-ruili-c-tls-fq-closure-20261223.md"
     ]
   },
   "pin_lock": null,
@@ -798,9 +799,11 @@ registry_sha256: 0e2f8976a248ab26816bff17b307d086e7d954ccd86a4259492d25ab7992b79
     "consecutive_red": 3
   },
   "first_seen": "tls-flaky段",
-  "last_seen": "tls-flaky段",
+  "last_seen": "tls-fq收口段 suite1534/0 mtls首跑绿无flaky行(85892)",
   "gaps": [
-    "G5 emit_c端无pin(无观测非已证绿)"
+    "G5已补观测pin tls server emit_c 1302 mtls weak-stub:emit_c tls_server族未镜像,weak-stub响亮+err+rc1 exact锁,不再无观测",
+    "C根因已修:ASM accept ALPN/SNI提前栈拷贝(rbp+2048/2304,ALPN表选后死区),negotiated_json alpn=h2 probe6/6 exact,bl72垃圾静默形消除;SNI>768不拷贝仍借ClientHello缓冲,超长SNI negotiated sni垃圾面未验登记",
+    "A/B已落地:driver就绪轮询(refused重连)/等Verification与回显/失败四分类F-conn/F-hs/F-io/F-srv+chk_cnt分段码,登记名仅F-conn retry-once且flaky-first/flaky-retry双计数,其余类不重试;首跑失败率待后续段观察,stale=2/consecutive_red=3不变,连绿销登记N未裁不退役"
   ]
 }
 ```
@@ -2775,6 +2778,16 @@ registry_sha256: 0e2f8976a248ab26816bff17b307d086e7d954ccd86a4259492d25ab7992b79
   "note": "PQ7 heap帽评估先行(muse85892):probe21形match9/fork12精修静默3形4端(1217/负数邻面),pin pq7 10名,lib零改;KF-NBR-01 gaps细化+KF-ASM-01墓碑gaps追加,entries/candidates/tombstones 28/0/13不变,change_log35->36;扩容/1217补文推荐待muse裁,TLS FQ/SQ5排后,PQ8维持登记",
   "ruling_relay": 85892,
   "segment": "pq7-heap-cap-assessment",
+  "type": "改"
+}
+```
+
+```json
+{
+  "entry_id": "KF-TLS-01",
+  "note": "TLS FQ按序收口(muse83467 FQ1-FQ6按荐A到B到C+85892 TLS FQ按序):C ASM ALPN/SNI提前栈拷贝消negotiated_json alpn垃圾静默/bl72 flaky根因,probe mtls json alpn=h2 6/6 exact;B driver就绪轮询/等Verification与回显/四分类/chk_cnt分段码,A登记名F-conn retry-once双计数;G5 emit_c weak-stub观测pin新增1名(suite两跑rc124裸连接python缩进根因修正后绿);suite1533+1=1534/0 rc0 mtls首跑绿无flaky行,静默0;entries/candidates/tombstones 28/0/13不变,change_log36->37,SNI>768借缓冲面登记gaps",
+  "ruling_relay": 85892,
+  "segment": "tls-fq-closure",
   "type": "改"
 }
 ```
