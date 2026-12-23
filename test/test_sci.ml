@@ -139095,6 +139095,157 @@ L_E:
      panb1_count t "jle .Lgv_memcpy_done" = 1
      && panb1_count t "jle .Lgv_memset_done" = 1
      && panb1_count t ".Lgv_memcpy_fwd:" = 1);
+  (* KF-NBR-01 sa_str_* cluster guards (87825,
+     self-selected weakest face segment 8): interp
+     bytes_of_ptr treats len <= 0 as the empty string
+     and each name catches null with len > 0 into a
+     guard value; emit_c sa_cx_st_in mirrors both.
+     The ASM stubs ran unsigned loops out of bounds
+     on negative len (silent wrong values) and
+     dereferenced null (SIGSEGV), and eq compared
+     raw negative lens.  Probe 34 shapes match12/
+     fork22/silent11 -> match33/fork1 (fork = i63
+     len residual, ruling pending), in-scope
+     silent 0. *)
+  let st1_pre =
+    "@const OK = utf8:\"ok\\n\"\n\
+     @const BAD = utf8:\"bad\\n\"\n\
+     @const ABC = utf8:\"AbC\"\n\
+     @const abc = utf8:\"aBc\"\n\
+     @const U = hex:\\xc3\\xa9\\x61\n\
+     @const WS = hex:\\x20\\x09\\x61\\x62\\x0a\\x0d\n\
+     @extern sa_print_bytes(&m: ptr, len: u64) -> void\n\
+     @extern sa_str_is_ascii(p: ptr, len: u64) -> i32\n\
+     @extern sa_str_eq_ignore_ascii_case(a: ptr, alen: u64, b: ptr, blen: u64) -> i32\n\
+     @extern sa_str_utf8_char_count(p: ptr, len: u64) -> u64\n\
+     @extern sa_str_utf8_validate(p: ptr, len: u64) -> i32\n\
+     @extern sa_str_utf8_char_at(p: ptr, len: u64, idx: u64, out: ptr) -> i32\n\
+     @extern sa_str_utf8_char_at_byte(p: ptr, len: u64, idx: u64, out: ptr, outw: ptr) -> i32\n\
+     @extern sa_str_utf8_lossy_next(p: ptr, len: u64, idx: u64, out: ptr, outw: ptr) -> i32\n\
+     @extern sa_str_utf8_char_range_at(p: ptr, len: u64, idx: u64, out: ptr, outw: ptr) -> i32\n\
+     @extern sa_str_trim_ascii_start_index(p: ptr, len: u64) -> u64\n\
+     @extern sa_str_trim_ascii_end_len(p: ptr, len: u64) -> u64\n"
+  in
+  let st1_verdict cond releases =
+    Printf.sprintf
+      "    c = %s\n    br c -> L_OK, L_BAD\n\
+       L_OK:\n    call @sa_print_bytes(&OK, 3)\n    br c -> L_D, L_D\n\
+       L_BAD:\n    call @sa_print_bytes(&BAD, 4)\n    br c -> L_D, L_D\n\
+       L_D:\n    !c\n%s    return 42\n"
+      cond releases
+  in
+  let st1_ok = (42, "ok\n", "") in
+  let st1_simple setup call want =
+    st1_pre ^ "@main() -> i32:\nL_E:\n" ^ setup ^ call
+    ^ Printf.sprintf
+        "    c1 = eq r, %d\n    s = add c1, 1\n    !c1\n" want
+    ^ st1_verdict "eq s, 2" "    !s\n    !r\n    !neg\n    !neg5\n    !np\n"
+  in
+  let st1_neg =
+    "    neg = sub 0, 1\n    neg5 = sub 0, 5\n    np = 0 as ptr\n"
+  in
+  try4_all "st1 ascii len neg return1"
+    (st1_simple st1_neg "    r = call @sa_str_is_ascii(&ABC, neg)\n" 1)
+    st1_ok st1_ok st1_ok;
+  try4_all "st1 ascii null return0"
+    (st1_simple st1_neg "    r = call @sa_str_is_ascii(np, 3)\n" 0)
+    st1_ok st1_ok st1_ok;
+  try4_all "st1 eq both neg unequal return1"
+    (st1_simple st1_neg
+       "    r = call @sa_str_eq_ignore_ascii_case(&ABC, neg, &abc, neg5)\n" 1)
+    st1_ok st1_ok st1_ok;
+  try4_all "st1 validate neg0 null1"
+    (st1_pre
+     ^ "@main() -> i32:\nL_E:\n" ^ st1_neg
+     ^ "    r = call @sa_str_utf8_validate(&U, neg)\n\
+        \    q = call @sa_str_utf8_validate(np, 3)\n\
+        \    c1 = eq r, 0\n    c2 = eq q, 1\n    s = add c1, c2\n\
+        \    !c1\n    !c2\n"
+     ^ st1_verdict "eq s, 2" "    !s\n    !r\n    !q\n    !neg\n    !neg5\n    !np\n")
+    st1_ok st1_ok st1_ok;
+  try4_all "st1 count neg null return0"
+    (st1_pre
+     ^ "@main() -> i32:\nL_E:\n" ^ st1_neg
+     ^ "    r = call @sa_str_utf8_char_count(&U, neg)\n\
+        \    q = call @sa_str_utf8_char_count(np, 3)\n\
+        \    c1 = eq r, 0\n    c2 = eq q, 0\n    s = add c1, c2\n\
+        \    !c1\n    !c2\n"
+     ^ st1_verdict "eq s, 2" "    !s\n    !r\n    !q\n    !neg\n    !neg5\n    !np\n")
+    st1_ok st1_ok st1_ok;
+  let st1_slot =
+    "    slot = alloc 8\n    slot2 = alloc 8\n\
+     \    store slot+0, 99 as i64\n    store slot2+0, 99 as i64\n"
+  in
+  try4_all "st1 char_at len neg rc3 slot0"
+    (st1_pre
+     ^ "@main() -> i32:\nL_E:\n" ^ st1_neg ^ st1_slot
+     ^ "    r = call @sa_str_utf8_char_at(&U, neg, 0, &slot)\n\
+        \    t1 = load slot+0 as i64\n\
+        \    c1 = eq r, 3\n    c2 = eq t1, 0\n    s = add c1, c2\n\
+        \    !c1\n    !c2\n    !t1\n"
+     ^ st1_verdict "eq s, 2"
+         "    !s\n    !r\n    !neg\n    !neg5\n    !np\n    !slot\n    !slot2\n")
+    st1_ok st1_ok st1_ok;
+  try4_all "st1 char_at_byte null rc3 slots0"
+    (st1_pre
+     ^ "@main() -> i32:\nL_E:\n" ^ st1_neg ^ st1_slot
+     ^ "    r = call @sa_str_utf8_char_at_byte(np, 3, 0, &slot, &slot2)\n\
+        \    t1 = load slot+0 as i64\n    t2 = load slot2+0 as i64\n\
+        \    c1 = eq r, 3\n    c2 = eq t1, 0\n    c3 = eq t2, 0\n\
+        \    s = add c1, c2\n    s = add s, c3\n\
+        \    !c1\n    !c2\n    !c3\n    !t1\n    !t2\n"
+     ^ st1_verdict "eq s, 3"
+         "    !s\n    !r\n    !neg\n    !neg5\n    !np\n    !slot\n    !slot2\n")
+    st1_ok st1_ok st1_ok;
+  try4_all "st1 lossy range len neg rc1 rc3"
+    (st1_pre
+     ^ "@main() -> i32:\nL_E:\n" ^ st1_neg ^ st1_slot
+     ^ "    r = call @sa_str_utf8_lossy_next(&U, neg, 0, &slot, &slot2)\n\
+        \    q = call @sa_str_utf8_char_range_at(np, 3, 0, &slot, &slot2)\n\
+        \    t1 = load slot+0 as i64\n\
+        \    c1 = eq r, 1\n    c2 = eq q, 3\n    c3 = eq t1, 0\n\
+        \    s = add c1, c2\n    s = add s, c3\n\
+        \    !c1\n    !c2\n    !c3\n    !t1\n"
+     ^ st1_verdict "eq s, 3"
+         "    !s\n    !r\n    !q\n    !neg\n    !neg5\n    !np\n    !slot\n    !slot2\n")
+    st1_ok st1_ok st1_ok;
+  try4_all "st1 trim neg null return0"
+    (st1_pre
+     ^ "@main() -> i32:\nL_E:\n" ^ st1_neg
+     ^ "    r = call @sa_str_trim_ascii_start_index(&WS, neg)\n\
+        \    q = call @sa_str_trim_ascii_end_len(np, 6)\n\
+        \    c1 = eq r, 0\n    c2 = eq q, 0\n    s = add c1, c2\n\
+        \    !c1\n    !c2\n"
+     ^ st1_verdict "eq s, 2" "    !s\n    !r\n    !q\n    !neg\n    !neg5\n    !np\n")
+    st1_ok st1_ok st1_ok;
+  check "st1 asm guard text"
+    (let t =
+       panb1_asm_text
+         (st1_pre
+          ^ "@main() -> i32:\nL_E:\n    slot = alloc 8\n\
+             \    a = call @sa_str_is_ascii(&ABC, 3)\n\
+             \    b = call @sa_str_eq_ignore_ascii_case(&ABC, 3, &abc, 3)\n\
+             \    c = call @sa_str_utf8_validate(&U, 3)\n\
+             \    d = call @sa_str_utf8_char_count(&U, 3)\n\
+             \    e = call @sa_str_utf8_char_at(&U, 3, 0, &slot)\n\
+             \    f = call @sa_str_utf8_char_at_byte(&U, 3, 0, &slot, &slot)\n\
+             \    g = call @sa_str_utf8_lossy_next(&U, 3, 0, &slot, &slot)\n\
+             \    h = call @sa_str_utf8_char_range_at(&U, 3, 0, &slot, &slot)\n\
+             \    i = call @sa_str_trim_ascii_start_index(&WS, 6)\n\
+             \    j = call @sa_str_trim_ascii_end_len(&WS, 6)\n\
+             \    !a\n    !b\n    !c\n    !d\n    !e\n    !f\n    !g\n    !h\n\
+             \    !i\n    !j\n    !slot\n    return 0\n")
+     in
+     panb1_count t "jle .Lsascii_true" = 1
+     && panb1_count t ".Lseq_a_pos:" = 1
+     && panb1_count t "jle .Lsvalidate_empty" = 1
+     && panb1_count t "jle .Lscount_empty" = 1
+     && panb1_count t "jle .Lscat_fail" = 1
+     && panb1_count t "jle .Lscab_fail3" = 1
+     && panb1_count t "jle .Lslossy_fail1" = 1
+     && panb1_count t "jle .Lscrange_fail" = 1
+     && panb1_count t "jle .Ltrim_s_zero" = 1
+     && panb1_count t "jle .Ltrim_e_zero" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
