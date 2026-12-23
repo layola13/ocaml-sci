@@ -16690,7 +16690,7 @@ let test_tls_server_emit_c_weak () =
        let rc =
          Sys.command
            (Printf.sprintf
-              "timeout 15 %s >%s 2>&1 & pid=$!;                python3 -c \"import socket,time\n               deadline=time.time()+12\n               while time.time()<deadline:\n               \    try:\n               \        socket.create_connection(('127.0.0.1',%d),1).close(); break\n               \    except OSError:\n               \        time.sleep(0.05)\" ; wait $pid"
+              "timeout 15 %s >%s 2>&1 & pid=$!; python3 -c \"import socket,time\ndeadline=time.time()+12\nwhile time.time()<deadline:\n\ttry:\n\t\tsocket.create_connection(('127.0.0.1',%d),1).close();break\n\texcept OSError:\n\t\ttime.sleep(0.05)\" ; wait $pid"
               bpath outpath port)
        in
        let ic = open_in_bin outpath in
