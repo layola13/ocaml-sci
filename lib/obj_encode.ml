@@ -14,7 +14,13 @@
    symbol + label offset - 4 for local labels, symbol - 4 for
    global/undefined), R_X86_64_64 for .quad label, R_X86_64_32S
    for absolute [label] memory.  .L* labels resolve internally
-   and never enter the symbol table, as with as.
+   and never enter the symbol table, as with as.  Explicit-flags
+   sections (.pushsection/.section "ax"/"axG"/"aG",@progbits
+   with optional ,<sig>,comdat) are emitted with their flags,
+   SHF_GROUP plus one SHT_GROUP (.group, GRP_COMDAT) per
+   signature, and .hidden visibility; the group signature must
+   be a defined global, anything outside these shapes falls
+   back whole-unit.
 
    Contract: any shape outside the encoder's table raises the
    internal fallback and [encode] returns [Error why] for the
@@ -143,6 +149,9 @@ type section = {
   sbuf : Buffer.t;
   mutable salign : int; (* bytes *)
   mutable spresent : bool;
+  sty : int; (* ELF sh_type *)
+  sflags : int; (* ELF sh_flags, incl. SHF_GROUP 0x200 *)
+  sgroup : string option; (* COMDAT group signature symbol *)
 }
 
 (* relocation against a label name; resolved to a symbol or a
@@ -184,6 +193,8 @@ type state = {
   labels : (string, string * int) Hashtbl.t;
   mutable label_order : string list;
   globals : (string, unit) Hashtbl.t;
+  hidden : (string, unit) Hashtbl.t;
+  mutable sec_stack : string list; (* .pushsection return stack *)
   types : (string, string) Hashtbl.t;
   aliases : (string, string) Hashtbl.t;
   mutable alias_order : string list;
@@ -229,9 +240,34 @@ let get_section st name =
   match Hashtbl.find_opt st.sections name with
   | Some s -> s
   | None ->
-      ignore (section_props name);
+      let (ty, flags) = section_props name in
       let s = { sname = name; sbuf = Buffer.create 16384;
-                salign = 1; spresent = false } in
+                salign = 1; spresent = false;
+                sty = ty; sflags = flags; sgroup = None } in
+      Hashtbl.replace st.sections name s;
+      st.sec_order <- name :: st.sec_order;
+      s
+
+(* Section created by an explicit flags directive
+   (.pushsection/.section with "axG" etc.): flags come from the
+   directive, never guessed from the name.  Re-entering the same
+   section must agree on flags and group, as with as. *)
+let get_section_flags st name flag_letters group =
+  let flags =
+    (if String.contains flag_letters 'w' then 0x1 else 0)
+    lor (if String.contains flag_letters 'a' then 0x2 else 0)
+    lor (if String.contains flag_letters 'x' then 0x4 else 0)
+    lor (if group <> None then 0x200 else 0)
+  in
+  match Hashtbl.find_opt st.sections name with
+  | Some s ->
+      if s.sflags <> flags || s.sgroup <> group then
+        fail "section %s redeclared with different flags/group" name;
+      s
+  | None ->
+      let s = { sname = name; sbuf = Buffer.create 1024;
+                salign = 1; spresent = false;
+                sty = 1; sflags = flags; sgroup = group } in
       Hashtbl.replace st.sections name s;
       st.sec_order <- name :: st.sec_order;
       s
@@ -1377,7 +1413,26 @@ let encode_directive st = function
       s.spresent <- true;
       st.cur <- name;
       st.cur_sec <- Some s
+  | D_section_flags (name, flag_letters, group) ->
+      let s = get_section_flags st name flag_letters group in
+      s.spresent <- true;
+      st.cur <- name;
+      st.cur_sec <- Some s
+  | D_pushsection (name, flag_letters, group) ->
+      let s = get_section_flags st name flag_letters group in
+      s.spresent <- true;
+      st.sec_stack <- st.cur :: st.sec_stack;
+      st.cur <- name;
+      st.cur_sec <- Some s
+  | D_popsection ->
+      (match st.sec_stack with
+       | [] -> fail ".popsection without .pushsection"
+       | prev :: rest ->
+           st.sec_stack <- rest;
+           st.cur <- prev;
+           st.cur_sec <- None)
   | D_globl name -> Hashtbl.replace st.globals name ()
+  | D_hidden name -> Hashtbl.replace st.hidden name ()
   | D_type (name, ty) -> Hashtbl.replace st.types name ty
   | D_set (name, target) ->
       (match Hashtbl.find_opt st.aliases name with
@@ -1398,7 +1453,9 @@ let encode_directive st = function
       st.aligns <-
         { asec = st.cur; astart = len; apad = pad; aalign = align;
           aseq = st.seq } :: st.aligns;
-      let fill = if st.cur = ".text" then '\x90' else '\x00' in
+      let fill =
+        if String.starts_with ~prefix:".text" st.cur then '\x90'
+        else '\x00' in
       add_fill_char sec.sbuf fill pad
   | D_ascii bytes ->
       if st.cur = ".note.GNU-stack" || st.cur = ".bss" then
@@ -1454,7 +1511,9 @@ let encode_directive st = function
       st.aligns <-
         { asec = st.cur; astart = len; apad = pad; aalign = align;
           aseq = st.seq } :: st.aligns;
-      let fill = if st.cur = ".text" then '\x90' else '\x00' in
+      let fill =
+        if String.starts_with ~prefix:".text" st.cur then '\x90'
+        else '\x00' in
       add_fill_char sec.sbuf fill pad
   | D_fill (count, size, value) ->
       if st.cur = ".note.GNU-stack" || st.cur = ".bss" then
@@ -1489,6 +1548,7 @@ type symbol = {
   sym_name : string;
   mutable sym_name_off : int; (* strtab offset, backfilled *)
   sym_info : int; (* bind lsl 4 lor type *)
+  sym_other : int; (* visibility: 0 default, 2 hidden *)
   sym_shndx : int;
   sym_value : int64;
 }
@@ -1873,6 +1933,14 @@ let build_elf st =
           && not (Hashtbl.mem st.referenced name)
        then fail "type-only symbol %s" name)
     st.types;
+  Hashtbl.iter
+    (fun name _ ->
+       if not (Hashtbl.mem st.labels name)
+          && not (Hashtbl.mem st.aliases name)
+          && not (Hashtbl.mem st.globals name)
+          && not (Hashtbl.mem st.referenced name)
+       then fail "hidden-only symbol %s" name)
+    st.hidden;
   (* materialise the always-present sections before snapshotting *)
   List.iter (fun name -> ignore (get_section st name))
     [ ".text"; ".data"; ".bss" ];
@@ -1916,6 +1984,8 @@ let build_elf st =
     [ ".text"; ".data"; ".bss"; ".rodata"; ".data.rel.ro";
       ".note.GNU-stack" ]
   in
+  if st.sec_stack <> [] then
+    fail "unclosed .pushsection at end of unit";
   let content_names =
     List.filter
       (fun name ->
@@ -1924,8 +1994,47 @@ let build_elf st =
                      || name = ".bss"
          | None -> name = ".text" || name = ".data" || name = ".bss")
       preferred
+    (* explicit-flags sections (.text.<l> COMDAT/function
+       sections, .rodata.<k> const COMDAT) in creation order *)
+    @ List.filter
+        (fun name ->
+           not (List.mem name preferred)
+           && (Hashtbl.find st.sections name).spresent)
+        (List.rev st.sec_order)
   in
   List.iter (fun name -> ignore (get_section st name)) content_names;
+  (* COMDAT groups: signature -> member sections, first-seen
+     order.  The signature must be a defined global (the
+     emitted stub/const shape: .globl + .hidden + label in the
+     group section); anything else falls back.  Internal key
+     carries a NUL so several .group sections can share the
+     ELF name ".group" while staying distinct in our tables. *)
+  let group_members : (string, string list) Hashtbl.t =
+    Hashtbl.create 8 in
+  let group_order = ref [] in
+  List.iter
+    (fun name ->
+       match (Hashtbl.find st.sections name).sgroup with
+       | None -> ()
+       | Some sig_ ->
+           if not (Hashtbl.mem st.labels sig_)
+              || not (Hashtbl.mem st.globals sig_) then
+             fail "COMDAT group signature %s not a defined global" sig_;
+           (match Hashtbl.find_opt group_members sig_ with
+            | Some ms ->
+                Hashtbl.replace group_members sig_ (ms @ [ name ])
+            | None ->
+                Hashtbl.replace group_members sig_ [ name ];
+                group_order := sig_ :: !group_order))
+    content_names;
+  let group_order = List.rev !group_order in
+  let group_key sig_ = ".group\x00" ^ sig_ in
+  let is_group_key name =
+    String.length name > 7 && String.sub name 0 7 = ".group\x00"
+  in
+  let group_sig_of_key name =
+    String.sub name 7 (String.length name - 7)
+  in
   (* decide which relocations use a section symbol; returns
      (addend, section-symbol section if any, symbol-index cell).
      Classification is a pure function of rlabel (globals and
@@ -2033,7 +2142,9 @@ let build_elf st =
          final_names := (".rela" ^ name) :: !final_names)
     content_names;
   let final_names =
-    List.rev !final_names @ [ ".symtab"; ".strtab"; ".shstrtab" ]
+    List.rev !final_names
+    @ List.map group_key group_order
+    @ [ ".symtab"; ".strtab"; ".shstrtab" ]
   in
   let sec_index_tbl = Hashtbl.create 16 in
   List.iteri
@@ -2096,22 +2207,25 @@ let build_elf st =
     match resolve_alias [] name with
     | Some (sec, off) ->
         { sym_name = name; sym_name_off = 0; sym_info = (bind lsl 4) lor ty;
+          sym_other = (if Hashtbl.mem st.hidden name then 2 else 0);
           sym_shndx = sec_index sec; sym_value = Int64.of_int off }
     | None ->
         { sym_name = name; sym_name_off = 0; sym_info = (bind lsl 4) lor ty;
+          sym_other = (if Hashtbl.mem st.hidden name then 2 else 0);
           sym_shndx = 0; sym_value = 0L }
   in
   let section_syms =
     List.map
       (fun sec ->
          { sym_name = sec; sym_name_off = 0; sym_info = 3 (* LOCAL SECTION *);
-           sym_shndx = sec_index sec; sym_value = 0L })
+           sym_other = 0; sym_shndx = sec_index sec; sym_value = 0L })
       needed_section_syms
   in
   let n_section_syms = List.length section_syms in
   let n_symbols = 1 + n_local + n_section_syms + n_global in
   let symbols =
-    { sym_name = ""; sym_name_off = 0; sym_info = 0; sym_shndx = 0; sym_value = 0L }
+    { sym_name = ""; sym_name_off = 0; sym_info = 0; sym_other = 0;
+      sym_shndx = 0; sym_value = 0L }
     :: List.map (mk_symbol 0) local_names
     @ section_syms
     @ List.map (mk_symbol 1) global_names
@@ -2172,6 +2286,7 @@ let build_elf st =
   let align_of name =
     if name = ".symtab" || is_rela name then 8
     else if name = ".strtab" || name = ".shstrtab" then 1
+    else if is_group_key name then 4
     else (get_section st name).salign
   in
   let size_of name =
@@ -2179,13 +2294,17 @@ let build_elf st =
     else if name = ".strtab" then String.length strtab
     else if name = ".shstrtab" then String.length shstrtab
     else if is_rela name then 24 * reloc_count_by_sec (rela_target name)
+    else if is_group_key name then
+      4 * (1 + List.length
+             (Hashtbl.find group_members (group_sig_of_key name)))
     else Buffer.length (get_section st name).sbuf
   in
   let type_of name =
     if name = ".symtab" then 2
     else if name = ".strtab" || name = ".shstrtab" then 3
     else if is_rela name then 4
-    else fst (section_props name)
+    else if is_group_key name then 17 (* SHT_GROUP *)
+    else (get_section st name).sty
   in
   let align_up len align = len + ((align - (len mod align)) mod align) in
   let sec_offsets = Hashtbl.create 16 in
@@ -2250,7 +2369,9 @@ let build_elf st =
                  visibility and st_size ride the zero fill *)
               Bytes.set_int32_le out !cur (Int32.of_int s.sym_name_off);
               Bytes.set_int32_le out (!cur + 4)
-                (Int32.of_int (s.sym_info lor (s.sym_shndx lsl 16)));
+                (Int32.of_int
+                   (s.sym_info lor (s.sym_other lsl 8)
+                    lor (s.sym_shndx lsl 16)));
               Bytes.set_int64_le out (!cur + 8) s.sym_value;
               cur := !cur + 24)
            symbols
@@ -2284,6 +2405,13 @@ let build_elf st =
              in
              go (List.rev !fbucket) !dbucket
        end
+       else if is_group_key name then begin
+         (* GRP_COMDAT flag word, then member section indices *)
+         put 4 1L;
+         List.iter
+           (fun member -> put 4 (Int64.of_int (sec_index member)))
+           (Hashtbl.find group_members (group_sig_of_key name))
+       end
        else if type_of name <> 8 (* not NOBITS *) then
          add_buffer (get_section st name).sbuf)
     final_names;
@@ -2293,7 +2421,10 @@ let build_elf st =
   List.iter
     (fun (fsec, foff, rel, width) ->
        match Hashtbl.find_opt sec_offsets fsec with
-       | Some off when fst (section_props fsec) <> 8 ->
+       | Some off
+         when (match Hashtbl.find_opt st.sections fsec with
+               | Some s -> s.sty <> 8
+               | None -> false) ->
            if width = 1 then
              Bytes.set_int8 out (off + foff) rel
            else
@@ -2334,9 +2465,26 @@ let build_elf st =
            ~link:(sec_index ".symtab")
            ~info:(sec_index (rela_target name))
            ~align:8 ~entsize:24
+       else if is_group_key name then
+         (* SHT_GROUP: link = symtab, info = signature symbol
+            index (validated defined global above, so present) *)
+         let sig_ = group_sig_of_key name in
+         let sig_idx =
+           let rec go i = function
+             | [] -> fail "internal: group signature %s missing" sig_
+             | s :: _ when s.sym_name = sig_ && s.sym_info <> 3 -> i
+             | _ :: rest -> go (i + 1) rest
+           in
+           go 0 symbols
+         in
+         write_shdr ~name_off:(shstr_off name) ~ty:17 ~flags:0 ~off
+           ~size:(size_of name)
+           ~link:(sec_index ".symtab") ~info:sig_idx ~align:4
+           ~entsize:4
        else begin
-         let (ty, flags) = section_props name in
-         write_shdr ~name_off:(shstr_off name) ~ty ~flags ~off
+         let sec = get_section st name in
+         write_shdr ~name_off:(shstr_off name) ~ty:sec.sty
+           ~flags:sec.sflags ~off
            ~size:(size_of name)
            ~link:0 ~info:0 ~align:(align_of name) ~entsize:0
        end)
@@ -2410,7 +2558,8 @@ let new_state () =
   { sections = Hashtbl.create 8; sec_order = []; cur = ".text";
     cur_sec = None;
     labels = Hashtbl.create 256; label_order = [];
-    globals = Hashtbl.create 64; types = Hashtbl.create 64;
+    globals = Hashtbl.create 64; hidden = Hashtbl.create 16;
+    sec_stack = []; types = Hashtbl.create 64;
     aliases = Hashtbl.create 64; alias_order = [];
     relocs = []; fixups = []; aligns = [];
     label_seq = Hashtbl.create 256; seq = 0;
