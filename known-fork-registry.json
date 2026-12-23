@@ -330,22 +330,22 @@
       "name": "Try_op非fallible三端形(PQ9)",
       "shapes": {
         "interp": {
-          "rc": 0,
-          "wait": null,
-          "stdout": "fallible",
-          "stderr": ""
-        },
-        "emit_c": {
-          "rc": 1,
+          "rc": 3,
           "wait": null,
           "stdout": "",
-          "stderr": "panic status文"
+          "stderr": "非fallible包裹status3返status无文(实测try4);fallible包裹同3"
+        },
+        "emit_c": {
+          "rc": 131,
+          "wait": null,
+          "stdout": "",
+          "stderr": "PANIC: code=3 panic\\n(非fallible包裹sa_panic(status);fallible包裹rc3无文)"
         },
         "asm": {
-          "rc": 0,
+          "rc": 3,
           "wait": null,
-          "stdout": "返status",
-          "stderr": ""
+          "stdout": "",
+          "stderr": "非fallible包裹status3返status无文(实测try4);fallible包裹同3"
         }
       },
       "cause": "等价形分叉",
@@ -361,7 +361,9 @@
         "ruling_relay": 83211,
         "files": [
           "DESIGN-ruili-c-panic-residual-closure-20261223.md",
-          "RESULT-ruili-c-panic-residual-closure-20261223.md"
+          "RESULT-ruili-c-panic-residual-closure-20261223.md",
+          "PROBE-ruili-c-tryop-fourth-cluster-20261223.md",
+          "RESULT-ruili-c-tryop-fourth-cluster-20261223.md"
         ]
       },
       "pin_lock": null,
@@ -374,9 +376,10 @@
         "consecutive_red": null
       },
       "first_seen": "segment2 T3入表评估",
-      "last_seen": "segment2 T3",
+      "last_seen": "tryop-fourth-cluster probe12形+pin try4 12名",
       "gaps": [
-        "PQ9登记另议先探针锁现形;邻面不构成归一资格"
+        "PQ9方向待裁(C panic vs interp/ASM返status);现形已锁try4 pin12名(s3 fork/fallible match/ok match/stdout前缀/非fall helper/fall helper),形变即红;邻面不构成归一资格",
+        "early_return源行死形:fold_defs尾空格致classify_direct精确匹配恒假,三端同拒ForbiddenSyntax,pin try4 early_return dead reject锁之;启用+非fallible语义待裁(ASM裸跳不设rax/rdx,C非fallible return 0,interp VFallible(1,void))"
       ]
     },
     {
@@ -2453,6 +2456,13 @@
       "entry_id": "KF-ASM-01",
       "ruling_relay": 85088,
       "note": "panic第三簇实施(muse84911续派+85088裁决):ASM B2固定码文+extend i63 quirk镜像、heap alloc[0,1GiB]外三端panic107、借码4点exact oracle文,probe20match+2登记形静默0,pin panb2 23名;KF-ASM-01退役墓碑entries30->29/tombstones11->12,change_log31->32,KF-PAN-02墓碑借码/heap gaps闭合更新"
+    },
+    {
+      "segment": "tryop-fourth-cluster",
+      "type": "改",
+      "entry_id": "KF-NBR-03",
+      "ruling_relay": 85088,
+      "note": "第四簇KF-NBR-03现形锁(muse84911自选+85088续下一簇,PQ9先探针锁现形):12形三端probe match5/fork5/拒2静默0,fork仅非fallible包裹status<>0(interp/ASM rc=status无文,emit_c sa_panic(status)),pin try4 12名suite1513/0;shapes实测化,gaps更新现形已锁+early_return死形登记,entries29/0/12不变,change_log32->33"
     }
   ]
 }
