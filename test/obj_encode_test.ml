@@ -498,6 +498,64 @@ let () =
           (encodes
              (hdr ^ "    ret\n    .section .rodata\nt:\n"
               ^ "    .zero 16777217\n")));
+  (* data-directive aliases / escapes (muse 88242 next section):
+     .int/.short/.value are .long/.word aliases, .byte takes a
+     single signed byte, .ascii decodes quote/backslash/octal
+     escapes only; multi-value .byte, .quad label+addend and
+     unknown .ascii escapes fall back whole-unit. *)
+  check "int short value aliases encode"
+    (contains
+       (encoded_bytes
+          (hdr
+           ^ "    ret\n    .section .rodata\nt:\n"
+           ^ "    .int 0x11223344\n    .short -2\n    .value 0x5566\n"))
+       "\x44\x33\x22\x11\xfe\xff\x66\x55");
+  check "short overflow falls back"
+    (not
+       (encodes
+          (hdr ^ "    ret\n    .section .rodata\nt:\n"
+           ^ "    .short 65536\n"))
+     && not
+          (encodes
+             (hdr ^ "    ret\n    .section .rodata\nt:\n"
+              ^ "    .value -32769\n")));
+  check "byte negative encodes"
+    (contains
+       (encoded_bytes
+          (hdr
+           ^ "    ret\n    .section .rodata\nt:\n"
+           ^ "    .byte -1\n    .byte -128\n    .byte 255\n"))
+       "\xff\x80\xff");
+  check "byte multi value falls back"
+    (not
+       (encodes
+          (hdr ^ "    ret\n    .section .rodata\nt:\n"
+           ^ "    .byte 1, 2\n")));
+  check "quad label addend falls back"
+    (not
+       (encodes
+          (hdr ^ "    ret\n    .section .data.rel.ro\nt:\n"
+           ^ "    .quad f + 8\n"))
+     && not
+          (encodes
+             (hdr ^ "    ret\n    .section .data.rel.ro\nt:\n"
+              ^ "    .quad f, f\n")));
+  check "ascii octal and quote escapes encode"
+    (contains
+       (encoded_bytes
+          (hdr
+           ^ "    ret\n    .section .rodata\nt:\n"
+           ^ "    .ascii \"a\\101\\012\\\"\\\\z\"\n"))
+       "aA\n\"\\z");
+  check "ascii unknown escape falls back"
+    (not
+       (encodes
+          (hdr ^ "    ret\n    .section .rodata\nt:\n"
+           ^ "    .ascii \"a\\nb\"\n"))
+     && not
+          (encodes
+             (hdr ^ "    ret\n    .section .rodata\nt:\n"
+              ^ "    .ascii \"a\\x41\"\n")));
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1
