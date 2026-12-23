@@ -137409,6 +137409,150 @@ L_E:
      in
      panb1_count t ".Lsa_panic_dyn:" = 1
      && panb1_count t "PANIC: code=" = 1);
+  (* fourth cluster (KF-NBR-03, muse 84911/85088;
+     PQ9 registered-neighbor): Try_op/Try_bare in a
+     non-fallible enclosing function with status<>0
+     forks -- interp and ASM return the status
+     (rc=status, no text), emit_c alone panics
+     sa_panic(status).  Direction stays registered
+     for a muse PQ9 ruling; these pins lock the
+     measured shape per end so drift alarms instead
+     of passing silently (fork rc always differs,
+     silent 0).  Fallible enclosing and success
+     shapes match on all three ends.  Status source
+     is the deterministic missing-file fs status 3.
+     early_return source lines are currently
+     rejected (fold_defs trailing space defeats the
+     exact match in classify_direct); the reject
+     pin locks that dead shape until a ruling
+     enables it. *)
+  let try4_all name src want_i want_c want_a =
+    let interp_out = Buffer.create 64 in
+    let interp_err = Buffer.create 64 in
+    let interp_code =
+      let m = Compile.load_source ~filename:"<try4>" src in
+      ignore (Compile.verify m);
+      Interp.run_module m ~argv:[] ~gas_limit:None
+        ~stdout:(Buffer.add_string interp_out)
+        ~stderr:(Buffer.add_string interp_err)
+    in
+    let run_bin bpath =
+      let opath = Filename.temp_file "try4" ".out" in
+      let epath = Filename.temp_file "try4" ".err" in
+      let code =
+        Sys.command
+          (Printf.sprintf "%s >%s 2>%s" (Filename.quote bpath)
+             (Filename.quote opath) (Filename.quote epath))
+      in
+      let out = panb1_read opath in
+      let err = panb1_read epath in
+      List.iter Sys.remove [ opath; epath ];
+      (code, out, err)
+    in
+    let cpath = Filename.temp_file "try4" ".c" in
+    let cbpath = Filename.temp_file "try4" ".cbin" in
+    let oc = open_out cpath in
+    output_string oc (r22_emit src);
+    close_out oc;
+    let cbuild =
+      Sys.command
+        (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>/dev/null"
+           (Filename.quote cbpath) (Filename.quote cpath))
+    in
+    let c_res = if cbuild <> 0 then (-1, "", "") else run_bin cbpath in
+    let spath = Filename.temp_file "try4" ".s" in
+    let aopath = Filename.temp_file "try4" ".o" in
+    let abpath = Filename.temp_file "try4" ".abin" in
+    let oc = open_out spath in
+    output_string oc
+      (Emit_asm.emit_asm
+         (Compile.load_source ~filename:"<try4>" src));
+    close_out oc;
+    let abuild =
+      Sys.command
+        (Printf.sprintf "as -o %s %s 2>/dev/null && ld -o %s %s 2>/dev/null"
+           (Filename.quote aopath) (Filename.quote spath)
+           (Filename.quote abpath) (Filename.quote aopath))
+    in
+    let a_res = if abuild <> 0 then (-1, "", "") else run_bin abpath in
+    List.iter Sys.remove [ cpath; cbpath; spath; aopath; abpath ];
+    let i_res =
+      (interp_code, Buffer.contents interp_out,
+       Buffer.contents interp_err)
+    in
+    report name (i_res = want_i && c_res = want_c && a_res = want_a)
+      (Printf.sprintf "interp %d c %d asm %d"
+         interp_code (let (c, _, _) = c_res in c)
+         (let (c, _, _) = a_res in c))
+  in
+  let try4_fs =
+    "@extern sa_fs_read_file(p: ptr, plen: u64, maxb: u64) -> u64!\n\
+     @const PM = utf8:\"sa_c_try4_missing_xyz.txt\"\n"
+  in
+  let try4_call =
+    "    r = call @sa_fs_read_file(&PM, 25, 100)\n"
+  in
+  let try4_fork_c = (131, "", "PANIC: code=3 panic\n") in
+  try4_all "try4 tryop s3 nonfall fork"
+    (try4_fs ^ "@main() -> i32:\nL_E:\n" ^ try4_call
+     ^ "    v = ? r\n    !r\n    return 42\n")
+    (3, "", "") try4_fork_c (3, "", "");
+  try4_all "try4 trybare s3 nonfall fork"
+    (try4_fs ^ "@main() -> i32:\nL_E:\n" ^ try4_call
+     ^ "    ? r\n    !r\n    return 42\n")
+    (3, "", "") try4_fork_c (3, "", "");
+  try4_all "try4 tryop s3 fallmain match"
+    (try4_fs ^ "@main() -> i32!:\nL_E:\n" ^ try4_call
+     ^ "    v = ? r\n    !r\n    return 42\n")
+    (3, "", "") (3, "", "") (3, "", "");
+  try4_all "try4 trybare s3 fallmain match"
+    (try4_fs ^ "@main() -> i32!:\nL_E:\n" ^ try4_call
+     ^ "    ? r\n    !r\n    return 42\n")
+    (3, "", "") (3, "", "") (3, "", "");
+  try4_all "try4 tryop ok nonfall match"
+    "@h() -> i64!:\nL_E:\n    return 9\n\
+     @main() -> i32:\nL_E:\n    r = call @h()\n\
+     \    v = ? r\n    !r\n    w = sub v, 9\n    !v\n    return w\n"
+    (0, "", "") (0, "", "") (0, "", "");
+  try4_all "try4 trybare ok nonfall match"
+    "@h() -> i64!:\nL_E:\n    return 9\n\
+     @main() -> i32:\nL_E:\n    r = call @h()\n\
+     \    ? r\n    !r\n    return 42\n"
+    (42, "", "") (42, "", "") (42, "", "");
+  try4_all "try4 stdout pre tryop s3 fork"
+    (try4_fs
+     ^ "@const PRE = utf8:\"pre\\n\"\n\
+        @extern sa_print_bytes(&msg: ptr, len: u64) -> void\n\
+        @main() -> i32:\nL_E:\n    call @sa_print_bytes(&PRE, 4)\n"
+     ^ try4_call ^ "    v = ? r\n    !r\n    return 42\n")
+    (3, "pre\n", "") (131, "pre\n", "PANIC: code=3 panic\n")
+    (3, "pre\n", "");
+  try4_all "try4 tryop s3 nonfall helper fork"
+    (try4_fs ^ "@h() -> i64:\nL_E:\n" ^ try4_call
+     ^ "    v = ? r\n    !r\n    return v\n\
+        @main() -> i32:\nL_E:\n    r = call @h()\n    return r\n")
+    (3, "", "") try4_fork_c (3, "", "");
+  try4_all "try4 fall helper nonfall main fork"
+    (try4_fs ^ "@h() -> u64!:\nL_E:\n" ^ try4_call
+     ^ "    v = ? r\n    !r\n    return v\n\
+        @main() -> i32:\nL_E:\n    r = call @h()\n\
+        \    v = ? r\n    !r\n    return 42\n")
+    (3, "", "") try4_fork_c (3, "", "");
+  try4_all "try4 fall helper fall main match"
+    (try4_fs ^ "@h() -> u64!:\nL_E:\n" ^ try4_call
+     ^ "    v = ? r\n    !r\n    return v\n\
+        @main() -> i32!:\nL_E:\n    r = call @h()\n\
+        \    v = ? r\n    !r\n    return 42\n")
+    (3, "", "") (3, "", "") (3, "", "");
+  expect_trap "try4 early_return dead reject"
+    "@h() -> i64!:\nL_E:\n    early_return\n\
+     @main() -> i32:\nL_E:\n    r = call @h()\n\
+     \    v = ? r\n    !r\n    return 42\n"
+    Trap.Forbidden_syntax;
+  expect_trap "try4 try nonfallible value reject"
+    "@main() -> i32:\nL_E:\n    x = alloc 8\n    !x\n\
+     \    v = ? x\n    return 0\n"
+    Trap.Fallible_contract_mismatch;
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
