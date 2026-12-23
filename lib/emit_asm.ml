@@ -178,6 +178,18 @@ type fnctx = {
   const_labels : (string, string) Hashtbl.t option ref;
 }
 
+(* hark sla-size r20m: SA_CONST_COMDAT (--object, default on; =0 off).
+   Every non-vtable const is emitted under a content-hash symbol
+   sa_k_<md5> in its own COMDAT group, so the link keeps one copy of
+   each distinct constant across all units.  Filled per module before
+   any function is emitted; maps the const name to that symbol. *)
+let const_alias : (string, string) Hashtbl.t = Hashtbl.create 64
+
+let const_sym n =
+  match Hashtbl.find_opt const_alias n with
+  | Some l -> l
+  | None -> "sa_const_" ^ sanitize n
+
 let const_ref_label ctx n =
   let tbl =
     match !(ctx.const_labels) with
@@ -190,7 +202,7 @@ let const_ref_label ctx n =
   match Hashtbl.find_opt tbl n with
   | Some l -> l
   | None ->
-      let l = "sa_const_" ^ sanitize n in
+      let l = const_sym n in
       Hashtbl.replace tbl n l;
       l
 
@@ -462,6 +474,17 @@ let emit_mov_slot ctx reg name =
    mov rcx, n (7 bytes sign-extended imm32, 10 bytes movabs
    above 2^31).  Same register value, same flags. *)
 let imm32_mov_on = Sys.getenv_opt "SA_IMM32_MOV" = Some "1"
+(* hark sla-size (SA_CS_PRESERVE, default on): whole-program callee-saved
+   contract.  Every SA frame only writes the pin registers it
+   push/pops itself (body emission never uses rbx/r12-r15 as
+   scratch, Native with a non-empty template is an emit error),
+   and every runtime entry preserves rbx/rbp/r12-r15 (audited by
+   tools/cscheck_rt.py over runtime.s: reachable CS writes are all
+   pushed).  So every call -- cross-unit externals and
+   call_indirect included -- preserves pins, exactly like the
+   in-unit pure-callee exemption: no flush before, no reload
+   after.  Default on; SA_CS_PRESERVE=0 restores the per-unit closure. *)
+let cs_preserve_all = Sa_regalloc.cs_preserve_all && (Sys.getenv_opt "SA_REGALLOC" = Some "1" || Sys.getenv_opt "SA_CS_PRESERVE" = Some "1") (* BEAR gate: density only, default off *)
 let alloc_die_on = Sys.getenv_opt "SA_ALLOC_DIE" = Some "1"
 let memcpy_call_on = Sys.getenv_opt "SA_MEMCPY_CALL" = Some "1"
 let reg32_of = function
@@ -1552,6 +1575,178 @@ let inst_reads_writes inst =
    | Native _ -> ());
   (!reads, !writes)
 
+(* hark sla-size r20m SA_ZERO_ELIDE: stack_alloc zero-init elision.
+   A stack area is zeroed on every execution of its stack_alloc.  A
+   word of it need not be zeroed when, on every path from the
+   stack_alloc, the word is written before anything can observe the
+   area: a load of a byte not yet written, the pointer escaping
+   (passed anywhere but as first argument of a callee with a known
+   out-coverage, copied, offset, compared, returned), or (for a
+   callee) the function returning.  Calls that do not name the
+   pointer cannot touch the area: its address has not escaped.
+   [out_cov] holds, per function of this module whose first
+   parameter is a pointer, the bytes of *param0 that function
+   writes before observing them (same analysis, return observes);
+   filled by a fixpoint before any function is emitted.
+   SA_ZERO_ELIDE=0 keeps every zero store. *)
+let zero_elide_on = Sys.getenv_opt "SA_ZERO_ELIDE" <> Some "0" && (Sys.getenv_opt "SA_REGALLOC" = Some "1" || Sys.getenv_opt "SA_ZERO_ELIDE" = Some "1") (* BEAR gate: density only *)
+let panic_stub_on = Sys.getenv_opt "SA_PANIC_STUB" <> Some "0"
+let panic_stubs : (int, unit) Hashtbl.t = Hashtbl.create 8
+let out_cov : (string, Bytes.t) Hashtbl.t = Hashtbl.create 64
+exception Cov_abort
+
+let cov_store_width = function
+  | I1 | I8 | U8 -> 1 | I16 | U16 -> 2 | I32 | U32 | F32 -> 4 | _ -> 8
+
+let cov_labels insts lo hi =
+  let t = Hashtbl.create 64 in
+  for i = lo to hi - 1 do
+    match insts.(i).body with
+    | Label l -> if Hashtbl.mem t l then raise Cov_abort else Hashtbl.replace t l i
+    | _ -> ()
+  done;
+  t
+
+(* bytes [0,cap) of *p covered before any observation, on every path
+   starting at [start] with nothing covered *)
+let cov_analysis ~callee_mode ~labels insts _lo hi start p cap budget =
+  let res = Bytes.make cap '\001' in
+  let observe s =
+    for b = 0 to cap - 1 do
+      if Bytes.unsafe_get s b = '\000' then Bytes.unsafe_set res b '\000'
+    done in
+  let cover s off w =
+    let lo_b = max 0 off and hi_b = min cap (off + w) in
+    for b = lo_b to hi_b - 1 do Bytes.unsafe_set s b '\001' done in
+  let covered s off w =
+    off >= 0 && off + w <= cap &&
+    (let ok = ref true in
+     for b = off to off + w - 1 do if Bytes.unsafe_get s b = '\000' then ok := false done;
+     !ok) in
+  let is_full s = not (Bytes.contains s '\000') in
+  let entry : (string, Bytes.t) Hashtbl.t = Hashtbl.create 16 in
+  let work = Queue.create () in
+  let steps = ref 0 in
+  let merge l s =
+    match Hashtbl.find_opt labels l with
+    | None -> raise Cov_abort
+    | Some idx ->
+        (match Hashtbl.find_opt entry l with
+         | None -> Hashtbl.replace entry l (Bytes.copy s); Queue.push (idx + 1, l) work
+         | Some old ->
+             let ch = ref false in
+             for b = 0 to cap - 1 do
+               if Bytes.unsafe_get old b = '\001' && Bytes.unsafe_get s b = '\000'
+               then (Bytes.unsafe_set old b '\000'; ch := true)
+             done;
+             if !ch then Queue.push (idx + 1, l) work)
+  in
+  let is_p = function Reg r -> r = p | _ -> false in
+  let rec run i s =
+    incr steps;
+    if !steps > budget then raise Cov_abort;
+    if is_full s then ()
+    else if i >= hi then (if callee_mode then observe s)
+    else begin
+      let inst = insts.(i) in
+      let (reads, writes) = inst_reads_writes inst in
+      let mentions = List.mem p reads and defines = List.mem p writes in
+      match inst.body with
+      | Label l -> merge l s
+      | Native _ | Va_op _ -> raise Cov_abort
+      | Alloc { dst; _ } when dst = p ->
+          if callee_mode then observe s
+      | Store { base; offset; value; ty = Some t; _ }
+        when base = p && not (is_p value) ->
+          cover s (Int64.to_int offset) (cov_store_width t); run (i + 1) s
+      | Load { dst; base; offset; ty; _ } when base = p && dst <> p ->
+          if not (covered s (Int64.to_int offset) (cov_store_width ty)) then observe s;
+          run (i + 1) s
+      | Call { func; args = a0 :: rest; dst }
+        when is_p a0.aval && not (List.exists (fun a -> is_p a.aval) rest)
+             && dst <> Some p ->
+          (match Hashtbl.find_opt out_cov func with
+           | Some c ->
+               let s' = Bytes.copy s in
+               for b = 0 to min cap (Bytes.length c) - 1 do
+                 if Bytes.unsafe_get c b = '\001' then Bytes.unsafe_set s' b '\001'
+               done;
+               observe s'; run (i + 1) s'
+           | None -> observe s)
+      | Memcpy { dst = Reg d; src; n = (Imm k | Imm_u k) }
+        when d = p && not (is_p src) && k >= 0L && k <= 1048576L ->
+          cover s 0 (Int64.to_int k); run (i + 1) s
+      | Memset { dst = Reg d; val_byte; n = (Imm k | Imm_u k) }
+        when d = p && not (is_p val_byte) && k >= 0L && k <= 1048576L ->
+          cover s 0 (Int64.to_int k); run (i + 1) s
+      | Jmp l -> if mentions then observe s; merge l s
+      | Br { then_label; else_label; _ } ->
+          if mentions then observe s;
+          merge then_label s; merge else_label s
+      | Br_null { null_label; notnull_label; _ } ->
+          if mentions then observe s;
+          merge null_label s; merge notnull_label s
+      | Return _ -> if callee_mode || mentions then observe s
+      | Early_return -> if callee_mode then observe s
+      | Try_op _ | Try_bare _ ->
+          if callee_mode || mentions then observe s;
+          if defines then () else run (i + 1) s
+      | Panic _ | Panic_msg _ -> if mentions then observe s
+      | _ -> if mentions || defines then observe s else run (i + 1) s
+    end
+  in
+  run start (Bytes.make cap '\000');
+  while not (Queue.is_empty work) do
+    let (idx, l) = Queue.pop work in
+    run idx (Bytes.copy (Hashtbl.find entry l))
+  done;
+  res
+
+let compute_out_cov (m : module_) =
+  Hashtbl.reset out_cov;
+  if zero_elide_on then begin
+    let count = Hashtbl.create 256 in
+    List.iter (fun fs -> Hashtbl.replace count fs.fname
+                  (1 + (try Hashtbl.find count fs.fname with Not_found -> 0))) m.sigs;
+    let cands =
+      List.filter
+        (fun fs ->
+           has_body fs && Hashtbl.find count fs.fname = 1 && not fs.is_variadic
+           && (match fs.params with p0 :: _ -> p0.pty = Ptr | [] -> false))
+        m.sigs in
+    let changed = ref true and rounds = ref 0 in
+    while !changed && !rounds < 6 do
+      changed := false; incr rounds;
+      List.iter
+        (fun fs ->
+           let (lo, hi) = func_range m fs in
+           let p = (List.hd fs.params).pname in
+           match
+             (try
+                let labels = cov_labels m.insts lo hi in
+                Some (cov_analysis ~callee_mode:true ~labels m.insts lo hi lo p 512 20000)
+              with Cov_abort -> None)
+           with
+           | Some c when Bytes.contains c '\001' ->
+               let old = Hashtbl.find_opt out_cov fs.fname in
+               (match old with
+                | Some o when Bytes.equal o c -> ()
+                | _ ->
+                    (* monotone: rounds only grow coverage *)
+                    (match old with
+                     | Some o ->
+                         for b = 0 to 511 do
+                           if Bytes.get o b = '\001' then Bytes.set c b '\001'
+                         done
+                     | None -> ());
+                    if (match old with Some o -> not (Bytes.equal o c) | None -> true) then begin
+                      Hashtbl.replace out_cov fs.fname c; changed := true
+                    end)
+           | _ -> ())
+        cands
+    done
+  end
+
 let scan_reload_hint ctx insts lo hi =
   let hint = Hashtbl.create 4 in
   if ctx.pins <> [] then begin
@@ -1576,6 +1771,322 @@ let scan_reload_hint ctx insts lo hi =
   ctx.reload_hint <- hint
 
 
+(* hark sla-size r20m SA_MOVE_ELIDE (default on; =0 off): destination
+   passing for out-parameter temporaries.  In
+     t = stack_alloc N; ...writes into *t...; call __sla_move_N(d, t)
+   with t dead after the move, t becomes d itself (t = d, or
+   t = ptr_add b, k when d is that ptr_add of a base defined before
+   the alloc) and the move goes.  Only when:
+   - alloc .. move is straight-line (no label, branch, try, return);
+   - t and everything ptr_add-derived from it are single-def and not
+     mentioned outside alloc .. move;
+   - d is a Ptr parameter never redefined, or rooted at a local
+     stack_alloc defined before the alloc; nothing rooted at d's root
+     is mentioned between alloc and move (except d's own ptr_add);
+   - every pointer operand between alloc and move is t-derived or
+     rooted at another local stack_alloc (no parameter, load, call
+     result or cast pointer that could alias d);
+   - cov_analysis proves all N bytes of *t written before any read of
+     *t, so the stack_alloc zeroing (now absent) was unobservable and
+     d is fully written, as the move wrote it. *)
+let move_elide_on = Sys.getenv_opt "SA_MOVE_ELIDE" <> Some "0"
+let me_dbg = Sys.getenv_opt "SA_MOVE_ELIDE_DEBUG" = Some "1"
+let me_stats : (string, int) Hashtbl.t = Hashtbl.create 8
+let me_why k = if me_dbg then Hashtbl.replace me_stats k (1 + (try Hashtbl.find me_stats k with Not_found -> 0))
+let () = if me_dbg then at_exit (fun () ->
+    Hashtbl.iter (fun k v -> Printf.eprintf "move_elide %s %d\n" k v) me_stats)
+
+let move_elide (fsig : func_sig) (insts : instruction array) lo hi =
+  let n = hi - lo in
+  let arr = ref (Array.sub insts lo n) in
+  let changed = ref false in
+  let pnames = Hashtbl.create 8 in
+  List.iter (fun p -> Hashtbl.replace pnames p.pname p.pty) fsig.params;
+  let move_n func =
+    let pre = "__sla_move_" in
+    let lp = String.length pre in
+    if String.length func > lp && String.sub func 0 lp = pre then
+      int_of_string_opt (String.sub func lp (String.length func - lp))
+    else None in
+  let barrier b = match b with
+    | Label _ | Jmp _ | Br _ | Br_null _ | Try_op _ | Try_bare _ | Return _
+    | Early_return | Panic _ | Panic_msg _ | Native _ | Va_op _ -> true
+    | _ -> false in
+  let start = ref 0 in
+  let continue_ = ref true in
+  while !continue_ do
+    let a = !arr in
+    let n = Array.length a in
+    (* tables *)
+    let ndefs = Hashtbl.create 256 and defidx = Hashtbl.create 256 in
+    let defbody = Hashtbl.create 256 in
+    Array.iteri
+      (fun i ins ->
+         let (_, ws) = inst_reads_writes ins in
+         List.iter
+           (fun w ->
+              Hashtbl.replace ndefs w (1 + (try Hashtbl.find ndefs w with Not_found -> 0));
+              Hashtbl.replace defidx w i; Hashtbl.replace defbody w ins.body)
+           ws)
+      a;
+    let single r = (try Hashtbl.find ndefs r with Not_found -> 0) = 1 in
+    let undef r = not (Hashtbl.mem ndefs r) in
+    let rec root r depth =
+      if depth > 64 then r
+      else if single r then
+        match Hashtbl.find defbody r with
+        | Ptr_add { base; _ } -> root base (depth + 1)
+        | Assign { src = Reg s; _ } -> root s (depth + 1)
+        | _ -> r
+      else r in
+    let root r = root r 0 in
+    let is_local_alloc r =
+      single r && (match Hashtbl.find defbody r with
+          | Alloc { stack = true; size = (Imm _ | Imm_u _); _ } -> true | _ -> false) in
+    (* classify a read register: `T | `Local of root | `Int | `Other *)
+    let classify r =
+      let rt = root r in
+      if is_local_alloc rt then `Local rt
+      else if undef rt then
+        (match Hashtbl.find_opt pnames rt with
+         | Some Ptr -> `Other | Some _ -> `Int | None -> `Other)
+      else if single rt then
+        (match Hashtbl.find defbody rt with
+         | Load { ty; _ } -> if ty = Ptr then `Other else `Int
+         | Op { target_ty = Some Ptr; _ } -> `Other
+         | Op _ -> `Int
+         | Alloc { stack = false; _ } -> `Local rt   (* fresh heap block *)
+         | _ -> `Other)
+      else `Other in
+    (* constant byte offset of r from its root *)
+    let rec off_of r depth =
+      if depth > 64 then None
+      else if single r then
+        match Hashtbl.find defbody r with
+        | Ptr_add { base; off = (Imm k | Imm_u k); _ } ->
+            Option.map (fun o -> o + Int64.to_int k) (off_of base (depth + 1))
+        | Ptr_add _ -> None
+        | Assign { src = Reg s; _ } -> off_of s (depth + 1)
+        | _ -> Some 0
+      else Some 0 in
+    let off_of r = off_of r 0 in
+    let found = ref None in
+    let j = ref !start in
+    while !found = None && !j < n do
+      (match a.(!j).body with
+       | Call { dst = None; func; args = [ { aval = Reg d; _ }; { aval = Reg t; _ } ] } ->
+           (match move_n func with
+            | Some nb when nb > 0 && nb <= 4096 && t <> d && is_local_alloc t
+                           && (match Hashtbl.find defbody t with
+                               | Alloc { size = (Imm s | Imm_u s); _ } -> Int64.to_int s = nb
+                               | _ -> false) ->
+                let a0 = Hashtbl.find defidx t in
+                let zfill = ref [] in
+                let ok = ref (a0 < !j) in
+                for k = a0 + 1 to !j - 1 do if !ok && barrier a.(k).body then ok := false done;
+                if not !ok then me_why "barrier";
+                (* replacement for the alloc *)
+                let repl =
+                  if not !ok then None
+                  else if undef d && Hashtbl.find_opt pnames d = Some Ptr then
+                    Some (Assign { dst = t; src = Reg d }, root d, -1)
+                  else if single d then begin
+                    let di = Hashtbl.find defidx d in
+                    match Hashtbl.find defbody d with
+                    | Ptr_add { base = b; off = (Imm _ | Imm_u _) as off; _ }
+                      when di > a0 && di < !j
+                           && ((single b && Hashtbl.find defidx b < a0 && is_local_alloc (root b))
+                               || (undef b && Hashtbl.find_opt pnames b = Some Ptr)) ->
+                        Some (Ptr_add { dst = t; base = b; off }, root b, di)
+                    | _ when di < a0 && is_local_alloc (root d) ->
+                        Some (Assign { dst = t; src = Reg d }, root d, -1)
+                    | _ -> None
+                  end else None in
+                (match repl with
+                 | None -> if !ok then me_why "d_shape"
+                 | Some (rbody, rootd, dskip) ->
+                     let tset = Hashtbl.create 8 in
+                     Hashtbl.replace tset t ();
+                     Array.iter
+                       (fun ins -> match ins.body with
+                          | Ptr_add { dst; base; _ } when Hashtbl.mem tset base -> Hashtbl.replace tset dst ()
+                          | Assign { dst; src = Reg s } when Hashtbl.mem tset s -> Hashtbl.replace tset dst ()
+                          | _ -> ())
+                       a;
+                     let good = ref (rootd <> t) in
+                     Hashtbl.iter (fun r () -> if not (single r) && r <> t then good := false) tset;
+                     Array.iteri
+                       (fun k ins ->
+                          if !good && (k < a0 || k > !j) then begin
+                            let (rs, ws) = inst_reads_writes ins in
+                            if List.exists (fun r -> Hashtbl.mem tset r) rs
+                               || List.exists (fun r -> Hashtbl.mem tset r) ws then good := false
+                          end)
+                       a;
+                     if not !good then me_why "t_outside";
+                     (* before the first write through t nothing of d is
+                        written yet and every byte of d is written later,
+                        so only [first write, move) must avoid pointers
+                        that could alias d (SA_MOVE_ELIDE_FW=0: from the
+                        alloc) *)
+                     let writes_t (ins : instruction) =
+                       let ints v = match v with Reg r -> Hashtbl.mem tset r | _ -> false in
+                       match ins.body with
+                       | Store { base; _ } | Atomic_store { base; _ } | Cmpxchg { base; _ }
+                       | Atomic_rmw { base; _ } -> Hashtbl.mem tset base
+                       | Call { args = x :: _; _ } | Call_indirect { args = x :: _; _ } -> ints x.aval
+                       | Memcpy { dst; _ } | Memset { dst; _ } | Memmove { dst; _ } -> ints dst
+                       | _ -> false in
+                     let fw =
+                       if Sys.getenv_opt "SA_MOVE_ELIDE_FW" = Some "0" then a0 + 1
+                       else begin
+                         let r = ref !j in
+                         for k = !j - 1 downto a0 + 1 do if writes_t a.(k) then r := k done;
+                         !r
+                       end in
+                     (* d's byte range inside its root (rooted-at-root
+                        accesses outside it are harmless) *)
+                     let drange =
+                       match rbody with
+                       | Ptr_add { base; off = (Imm k | Imm_u k); _ } ->
+                           Option.map (fun o -> (o + Int64.to_int k, o + Int64.to_int k + nb)) (off_of base)
+                       | Assign { src = Reg s; _ } ->
+                           if undef s then None
+                           else Option.map (fun o -> (o, o + nb)) (off_of s)
+                       | _ -> None in
+                     let disjoint_access (ins : instruction) r =
+                       match drange with
+                       | None -> false
+                       | Some (dlo, dhi) ->
+                           (match ins.body with
+                            | Load { base; offset; ty; dst; _ } when base = r && dst <> r ->
+                                (match off_of r with
+                                 | Some o -> let lo = o + Int64.to_int offset in
+                                     lo + cov_store_width ty <= dlo || lo >= dhi
+                                 | None -> false)
+                            | Store { base; offset; ty = Some t; value; _ }
+                              when base = r && value <> Reg r ->
+                                (match off_of r with
+                                 | Some o -> let lo = o + Int64.to_int offset in
+                                     lo + cov_store_width t <= dlo || lo >= dhi
+                                 | None -> false)
+                            | Ptr_add { base; _ } when base = r -> true
+                            | _ -> false) in
+                     let dlocal_ok = Sys.getenv_opt "SA_MOVE_ELIDE_DLOCAL" <> Some "0" in
+                     let good_head = ref true in
+                     let region lo_ hi_ good =
+                     for k = lo_ to hi_ - 1 do
+                       if !good && k <> dskip then begin
+                         let (rs, ws) = inst_reads_writes a.(k) in
+                         List.iter
+                           (fun r ->
+                              if not (Hashtbl.mem tset r) then
+                                match classify r with
+                                | `Int -> ()
+                                | `Local rt ->
+                                    if rt = rootd && not (dlocal_ok && disjoint_access a.(k) r) then
+                                      (if !good then me_why "a_dlocal"; good := false)
+                                | `Other ->
+                                    if !good then me_why (if Hashtbl.mem pnames (root r) then "a_param"
+                                                          else if single (root r) then (match Hashtbl.find defbody (root r) with
+                                                              | Load _ -> "a_load" | Call _ | Call_indirect _ -> "a_call" | _ -> "a_otherdef")
+                                                          else "a_multidef");
+                                    good := false)
+                           rs;
+                         List.iter
+                           (fun w ->
+                              let addr_only = dlocal_ok && drange <> None
+                                              && (match a.(k).body with Ptr_add _ -> true | _ -> false) in
+                              if w = d || (root w = rootd && not addr_only) then
+                                (if !good then me_why "a_dwrite"; good := false))
+                           ws
+                       end
+                     done in
+                     region fw !j good;
+                     if !good then begin
+                       let saved = Hashtbl.copy me_stats in
+                       region (a0 + 1) fw good_head;
+                       Hashtbl.reset me_stats; Hashtbl.iter (Hashtbl.replace me_stats) saved
+                     end;
+                     if not !good then me_why "alias_or_d";
+                     if !good then begin
+                       let cov =
+                         try
+                           let labels = cov_labels a 0 n in
+                           Some (cov_analysis ~callee_mode:false ~labels a 0 n (a0 + 1) t nb 4000)
+                         with Cov_abort -> None in
+                       (* SA_MOVE_ELIDE_ZFILL (default 4; 0 = off): up to that
+                          many 8-byte words of *t not written before a read
+                          are zeroed explicitly at the alloc point (what the
+                          stack_alloc zeroing did); then the whole alloc..move
+                          range must pass the alias check *)
+                       let zmax = match Sys.getenv_opt "SA_MOVE_ELIDE_ZFILL" with
+                         | Some v -> (match int_of_string_opt v with Some x -> x | None -> 4)
+                         | None -> 4 in
+                       let zwords c =
+                         let ws = ref [] and bad = ref false in
+                         for w = 0 to (nb + 7) / 8 - 1 do
+                           let un = ref false in
+                           for b = w * 8 to min nb (w * 8 + 8) - 1 do
+                             if Bytes.get c b = '\000' then un := true done;
+                           if !un then (if w * 8 + 8 > nb then bad := true else ws := w :: !ws)
+                         done;
+                         if !bad then None else Some (List.rev !ws) in
+                       let cov = match cov with
+                         | Some c when Bytes.contains c '\000' && zmax > 0 && !good_head ->
+                             (match zwords c with
+                              | Some ws when List.length ws <= zmax -> zfill := ws; Some (Bytes.make nb '\001')
+                              | _ -> cov)
+                         | _ -> cov in
+                       match cov with
+                       | Some c when not (Bytes.contains c '\000') ->
+                           (* d's own ptr_add goes too when the move was its only reader *)
+                           let dk =
+                             if dskip < 0 then -1
+                             else begin
+                               let used = ref false in
+                               Array.iteri
+                                 (fun k ins ->
+                                    if k <> !j && List.mem d (fst (inst_reads_writes ins)) then used := true)
+                                 a;
+                               if !used then -1 else dskip
+                             end in
+                           me_why (if !zfill = [] then "ok" else "ok_zfill"); found := Some (a0, !j, dk, rbody, !zfill)
+                       | _ -> me_why "cov"
+                     end)
+            | Some _ -> me_why "t_not_alloc"
+            | _ -> ())
+       | _ -> ());
+      incr j
+    done;
+    match !found with
+    | None -> continue_ := false
+    | Some (a0, jm, dk, rbody, zs) ->
+        changed := true;
+        let nz = List.length zs in
+        let b = Array.make (n - (if dk >= 0 then 2 else 1) + nz) a.(0) in
+        let p = ref 0 in
+        Array.iteri
+          (fun k ins ->
+             if k = jm || k = dk then ()
+             else begin
+               b.(!p) <- (if k = a0 then { ins with body = rbody } else ins);
+               incr p;
+               if k = a0 then
+                 List.iter
+                   (fun w ->
+                      let tv = match rbody with Assign { dst; _ } | Ptr_add { dst; _ } -> dst | _ -> assert false in
+                      b.(!p) <- { ins with body = Store { base = tv; offset = Int64.of_int (w * 8);
+                                                          value = Imm 0L; ty = Some I64; move = false } };
+                      incr p)
+                   zs
+             end)
+          a;
+        arr := b;
+        start := max 0 (jm - 2)
+  done;
+  if !changed then Some (!arr, 0, Array.length !arr) else None
+
 let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide ~modify_inline ~alloc_st_mode ~pure_callees m fsig texts buf =
   (* range view: no per-function Array.sub copy of m.insts;
      inline expansion / constprop materialise only on change *)
@@ -1588,6 +2099,12 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
         let (lo, hi) = func_range m fsig in
         (m.insts, lo, hi, [])
   in
+  let (insts, lo, hi) =
+    if move_elide_on && Sys.getenv_opt "SA_REGALLOC" = Some "1" then
+      match move_elide fsig insts lo hi with
+      | Some (a, lo', hi') -> (a, lo', hi')
+      | None -> (insts, lo, hi)
+    else (insts, lo, hi) in
   let n_insts = hi - lo in
   (* One fused prescan (compile perf): register collection with
      immediate slot allocation (discovery order is slot order),
@@ -1824,8 +2341,9 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
                 cs.return_ty,
                 (if has_body cs || is_export_decl cs then fn_label cs
                  else sanitize func),
-                has_body cs && Hashtbl.mem pure_callees func )
-          | None -> (false, I64, sanitize func, false)
+                cs_preserve_all
+                || (has_body cs && Hashtbl.mem pure_callees func) )
+          | None -> (false, I64, sanitize func, cs_preserve_all)
         in
         Hashtbl.replace callee_cache func v;
         v
@@ -1847,7 +2365,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
     | None ->
         let v =
           if find_const m src <> None then
-            Some ("sa_const_" ^ sanitize src)
+            Some (const_sym src)
           else None
         in
         Hashtbl.replace const_cache src v;
@@ -2113,7 +2631,9 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
         let clobbers = ref 0 and pure_calls = ref 0 in
         for i = lo to hi - 1 do
           match insts.(i).body with
-          | Call_indirect _ -> leaf := false; incr clobbers
+          | Call_indirect _ ->
+              leaf := false;
+              if cs_preserve_all then incr pure_calls else incr clobbers
           | Call { func; _ } ->
               leaf := false;
               let (_, _, _, preserve) = callee_info func in
@@ -2218,7 +2738,9 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
           then m lor (match dst with Some d -> bit_of d | None -> 0)
           else (match dst with Some d -> bit_of d | None -> 0)
       | Call_indirect { dst; _ } ->
-          (match dst with Some d -> bit_of d | None -> 0)
+          if flush_elide && cs_preserve_all
+          then m lor (match dst with Some d -> bit_of d | None -> 0)
+          else (match dst with Some d -> bit_of d | None -> 0)
       | Alloc { dst; stack; _ } ->
           if stack || flush_elide then m lor bit_of dst else bit_of dst
       | Try_op { dst; _ } ->
@@ -2464,6 +2986,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
       Buffer.add_char ctx.buf '\n'
     end
   in
+  let zlabels = lazy (try Some (cov_labels insts lo hi) with Cov_abort -> None) in
   let i = ref lo in
   while !i < hi do
     let inst = insts.(!i) in
@@ -2806,9 +3329,28 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
           | Some (off, _area_sz), (Imm n | Imm_u n)
             when n > 0L && n <= 1048576L ->
               let sz = ((Int64.to_int n + 15) / 16) * 16 in
+              (* SA_ZERO_ELIDE: words written before any observation *)
+              let skip =
+                if not zero_elide_on then None
+                else match Lazy.force zlabels with
+                  | None -> None
+                  | Some labels ->
+                      (try
+                         let c = cov_analysis ~callee_mode:false ~labels insts lo hi
+                             (!i + 1) dst sz 4000 in
+                         Some (Array.init (sz / 8) (fun k ->
+                             let ok = ref true in
+                             for b = k * 8 to k * 8 + 7 do
+                               if Bytes.get c b = '\000' then ok := false done;
+                             !ok))
+                       with Cov_abort -> None) in
+              let need k = match skip with None -> true | Some a -> not a.(k) in
+              let n_need = ref 0 in
+              for k = 0 to sz / 8 - 1 do if need k then incr n_need done;
               emit_imm_sfx ctx "    lea rax, [rbp" (-off) "]";
-              if sz <= 64 then
+              if sz <= 64 || (skip <> None && !n_need <= 8) then
                 for k = 0 to sz / 8 - 1 do
+                  if need k then
                   emit3 ctx "    mov qword ptr [rax"
                     (if k = 0 then "" else "+" ^ string_of_int (k * 8))
                     "], 0"
@@ -3070,7 +3612,8 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
              ~preserve_pins
          end
      | Call_indirect { dst; fn; args; _ } ->
-         flush_pins ctx;
+         let preserve_pins = ctx.flush_elide && cs_preserve_all in
+         if not preserve_pins then flush_pins ctx;
          let cleanup = emit_call_args ctx args in
          (* apply shape (komodo startup): call straight through
             the fn home -- pin register or frame slot -- instead
@@ -3091,7 +3634,8 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
               emit ctx "    call rax");
          if cleanup > 0 then
            emit_imm ctx "    add rsp, " cleanup;
-         invalidate_pins ctx;
+         if preserve_pins then ctx.reload_hint <- Hashtbl.create 4
+         else invalidate_pins ctx;
          (match dst with
           | Some d -> store_op ctx "rax" d
           | None -> ctx.rax_cache <- None)
@@ -3119,6 +3663,14 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
          load_op ctx "rax" (Reg src);
          store_op ctx "rax" dst
      | Early_return -> emit2 ctx "    jmp " (ret_label ctx)
+     | Panic (Imm n | Imm_u n) when imm32_mov_on && panic_stub_on ->
+         (* hark sla-size r20m SA_PANIC_STUB: one shared
+            [sa_pk_<status>: mov edi, status; mov eax, 231; syscall;
+            ud2] per status (COMDAT in --object), reached by jmp *)
+         ctx.rax_cache <- None;
+         let st = (Int64.to_int (Int64.logand n 127L)) + 128 in
+         Hashtbl.replace panic_stubs st ();
+         emit ctx (Printf.sprintf "    jmp sa_pk_%d" st)
      | Panic (Imm n | Imm_u n) when imm32_mov_on ->
          (* hark sla-size (SA_IMM32_MOV=1): constant panic code
             folds to its exit status, same exit_group(status) *)
@@ -7203,6 +7755,12 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
   if has_main || mode = Runtime then begin
     e "    .globl _start";
     e "_start:";
+    (* hark sla-size SA_XMM15_ZERO=1: establish the xmm15 = 0
+       invariant before any SA code runs (static links only) *)
+    if Sa_regalloc.xmm15_zero then begin
+      if dynamic then emit_error "SA_XMM15_ZERO=1 needs a static link (libc may clobber xmm15)";
+      e "    xorps xmm15, xmm15"
+    end;
     if dynamic then begin
       (* __libc_start_main(main, argc, argv, init, fini, rtld_fini,
          stack_end): rdx on entry is rtld_fini, [rsp]=argc. *)
@@ -139858,6 +140416,24 @@ sa_memmove_rcx:
      the original graph, so pre-expansion closure holds.
      Cross-unit object callees resolve external here and get
      no exemption.  One O(insts) pass plus reverse fixpoint. *)
+  Hashtbl.reset const_alias;
+  if mode <> Runtime then compute_out_cov m;
+  if mode = Object && Sys.getenv_opt "SA_CONST_COMDAT" <> Some "0" && (Sys.getenv_opt "SA_REGALLOC" = Some "1" || Sys.getenv_opt "SA_CONST_COMDAT" = Some "1") then (* BEAR gate: density only, obj_parse lacks rodata COMDAT *)
+    List.iter
+      (fun c ->
+         if c.ckind <> VTable then begin
+           let key =
+             c.cbytes ^ "\000"
+             ^ (match c.crepeat_count with
+                | Some n ->
+                    Printf.sprintf "r%d:%d" n
+                      (match c.crepeat_byte with Some b -> b | None -> 0)
+                | None -> "-")
+           in
+           Hashtbl.replace const_alias c.cname
+             ("sa_k_" ^ Digest.to_hex (Digest.string key))
+         end)
+      m.consts;
   let pure_callees : (string, unit) Hashtbl.t = Hashtbl.create 64 in
   if mode <> Runtime then begin
     let impure : (string, unit) Hashtbl.t = Hashtbl.create 64 in
@@ -139934,7 +140510,14 @@ sa_memmove_rcx:
                  in
                  pre "__sla_deepcopy_" || pre "__sla_vcopy_"
                  || pre "__sla_release_" || pre "__sla_reldup_"
-                 || pre "__sla_move_" || pre "__sla_relelems_")
+                 || pre "__sla_move_" || pre "__sla_relelems_"
+                 (* hark sla-size r20m: every other generated __sla_
+                    helper (vidx/vpush/vgrow, write_/len helpers, ...)
+                    too.  They were weak duplicates: the link already
+                    bound every call to one definition, but the other
+                    units' copies stayed in .text.  SA_COMDAT_ALL_SLA=0
+                    keeps them weak. *)
+                 || (pre "__sla_" && Sys.getenv_opt "SA_COMDAT_ALL_SLA" <> Some "0"))
            in
            (* hark sla-size: SA_FUNCTION_SECTIONS=1 (--object) puts
               every other function in its own .text.<label> section
@@ -139955,6 +140538,10 @@ sa_memmove_rcx:
                   "    .pushsection .text.%s,\"ax\",@progbits" (fn_label fsig));
            let ra_start = Buffer.length buf in
            Sa_regalloc.areas := [];
+           Sa_regalloc.ret_void :=
+             Sys.getenv_opt "SA_RET_VOID" <> Some "0"
+             && fsig.fkind = Normal && fsig.return_ty = Sa_types.Void
+             && not fsig.return_fallible && fsig.fname <> "main";
            emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide ~modify_inline ~alloc_st_mode ~pure_callees m fsig texts buf;
            if regalloc then begin
              (* hark sla-size: SA_REGALLOC=1 post-emission pass *)
@@ -139990,6 +140577,54 @@ sa_memmove_rcx:
       "ALLOCSTCENSUS\teligible=%d\tselected=%d\tloop=%d\tsmall=%d\n%!"
       alloc_st_census.(0) alloc_st_census.(1) alloc_st_census.(2)
       alloc_st_census.(3);
+  begin
+    let sts = List.sort compare (Hashtbl.fold (fun k () acc -> k :: acc) panic_stubs []) in
+    List.iter
+      (fun st ->
+         let l = Printf.sprintf "sa_pk_%d" st in
+         if mode = Object then begin
+           e (Printf.sprintf "    .pushsection .text.%s,\"axG\",@progbits,%s,comdat" l l);
+           e (Printf.sprintf "    .globl %s" l);
+           e (Printf.sprintf "    .hidden %s" l)
+         end;
+         e (l ^ ":");
+         e (Printf.sprintf "    mov edi, %d" st);
+         e "    mov eax, 231";
+         e "    syscall";
+         e "    ud2";
+         if mode = Object then e "    .popsection")
+      sts
+  end;
+  Hashtbl.reset panic_stubs;
+  begin
+    (* hark sla-size r20m SA_PRO_STUB / SA_EPI_STUB: shared prologue and
+       epilogue stubs (Sa_regalloc.pushimm_pass), one COMDAT per key *)
+    let stub l body =
+      if mode = Object then begin
+        e (Printf.sprintf "    .pushsection .text.%s,\"axG\",@progbits,%s,comdat" l l);
+        e (Printf.sprintf "    .globl %s" l);
+        e (Printf.sprintf "    .hidden %s" l)
+      end;
+      e (l ^ ":");
+      List.iter (fun x -> e ("    " ^ x)) body;
+      if mode = Object then e "    .popsection" in
+    let sorted t = List.sort compare (Hashtbl.fold (fun k v acc -> (k, v) :: acc) t []) in
+    List.iter
+      (fun (k, cs) ->
+         stub ("sa_pr_" ^ k)
+           (List.map (fun r -> "push " ^ r) cs
+            @ [ "push rbp"; "mov rbp, rsp";
+                Printf.sprintf "push qword ptr [rsp+%d]" (8 * (List.length cs + 1)); "ret" ]))
+      (sorted Sa_regalloc.pro_stubs);
+    List.iter
+      (fun (k, seq) ->
+         stub ("sa_ep_" ^ k)
+           (List.map (fun x -> if x = "L" then "leave" else if x = "bp" then "pop rbp" else "pop " ^ x) seq
+            @ [ "ret" ]))
+      (sorted Sa_regalloc.epi_stubs);
+    Hashtbl.reset Sa_regalloc.pro_stubs;
+    Hashtbl.reset Sa_regalloc.epi_stubs
+  end;
   if prof then pt_funcs := Unix.gettimeofday ();
   (* float constant for uitofp *)
   if mode <> Object then e "sa_text_end:";
@@ -140017,7 +140652,14 @@ sa_memmove_rcx:
           keeps the historical .rodata placement byte-for-byte. *)
        if (dynamic || mode = Object) && c.ckind = VTable then
          e "    .section .data.rel.ro";
-       e (Printf.sprintf "sa_const_%s:" (sanitize c.cname));
+       (match Hashtbl.find_opt const_alias c.cname with
+        | Some k ->
+            e (Printf.sprintf "    .section .rodata.%s,\"aG\",@progbits,%s,comdat" k k);
+            e (Printf.sprintf "    .globl %s" k);
+            e (Printf.sprintf "    .hidden %s" k);
+            e (Printf.sprintf "%s:" k)
+        | None ->
+       e (Printf.sprintf "sa_const_%s:" (sanitize c.cname)));
        (match c.ckind with
         | VTable ->
             List.iter
