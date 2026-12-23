@@ -140436,6 +140436,818 @@ L_E:
      && panb1_count t ".Lhw_hex_mpos:" = 1
      && panb1_count t "jl .Lhw_hex_trunc" = 1
      && panb1_count t "jb .Lhw_hex_trunc" = 0);
+  (* KF-NBR-01 crypto rest guards (88205,
+     self-selected weakest face segment 12):
+     pbkdf2/hkdf/random/timing_safe_equal/pem/
+     base64url/aes_gcm nine names.  interp and
+     emit_c agree: negative input lens normalize
+     to empty (null with negative len passes),
+     pbkdf2 iter<1/out_len<0 return 1 first and
+     out_len=0 still checks null-positive lens,
+     random negative len returns 6, timing equal
+     negative lens compare equal, pem slot
+     untouched on bad1 and signed cap, base64url
+     negative dlen returns 1 slot untouched with
+     unsigned cap, aes signed cap, klen<=0 skips
+     key null check (slot=olen first), decrypt
+     writes nothing on tag failure.  ASM diverged
+     on all of these (unsigned compares, null
+     checks on negative lens, slot pre-write,
+     plaintext written before tag verify).
+     Probe 62 shapes match35/fork27/silent18 ->
+     match61/fork1 (i63 len residual), silent 0. *)
+  let cr1_pre =
+    "@const OK = utf8:\"ok\\n\"\n\
+     @const BAD = utf8:\"bad\\n\"\n\
+     @const ABC = utf8:\"abc\"\n\
+     @const KEY = utf8:\"key\"\n\
+     @const PW = utf8:\"pw\"\n\
+     @const SALT = utf8:\"salt\"\n\
+     @const IKM = utf8:\"ikm\"\n\
+     @const INFO = utf8:\"info\"\n\
+     @const LABEL = utf8:\"TEST\"\n\
+     @const B64 = utf8:\"YWJj\"\n\
+     @const PEM = utf8:\"-----BEGIN TEST-----\\nYWJj\\n-----END TEST-----\\n\"\n\
+     @const KEY128 = hex:\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n\
+     @const NONCE = hex:\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n\
+     @const PT16 = hex:\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n\
+     @const CT32 = hex:\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\n\
+     @extern sa_print_bytes(&m: ptr, len: u64) -> void\n\
+     @extern sa_pbkdf2_hmac_sha256(pw: ptr, pwlen: u64, salt: ptr, slen: u64, iter: u64, out: ptr, outlen: u64) -> i32\n\
+     @extern sa_hkdf_sha256(salt: ptr, slen: u64, ikm: ptr, ilen: u64, info: ptr, flen: u64, out: ptr, outlen: u64) -> i32\n\
+     @extern sa_crypto_random_bytes(out: ptr, len: u64) -> i32\n\
+     @extern sa_crypto_timing_safe_equal(a: ptr, alen: u64, b: ptr, blen: u64, out: ptr) -> i32\n\
+     @extern sa_pem_decode(pem: ptr, pemlen: u64, label: ptr, labellen: u64, out: ptr, cap: u64, olen: ptr) -> i32\n\
+     @extern sa_base64url_encode(d: ptr, dlen: u64, out: ptr, cap: u64, olen: ptr) -> i32\n\
+     @extern sa_base64url_decode(d: ptr, dlen: u64, out: ptr, cap: u64, olen: ptr) -> i32\n\
+     @extern sa_aes_gcm_encrypt(key: ptr, klen: u64, nonce: ptr, aad: ptr, alen: u64, data: ptr, dlen: u64, out: ptr, cap: u64, olen: ptr) -> i32\n\
+     @extern sa_aes_gcm_decrypt(key: ptr, klen: u64, nonce: ptr, aad: ptr, alen: u64, data: ptr, dlen: u64, out: ptr, cap: u64, olen: ptr) -> i32\n\
+     @chk(v: i64, want: i64) -> i64:\n\
+     L_ENTRY:\n\
+         c = eq v, want\n\
+         br c -> L_Y, L_N\n\
+     L_Y:\n\
+         !c\n\
+         return 1\n\
+     L_N:\n\
+         !c\n\
+         return 0\n\
+     @chkb(&p: ptr, idx: i64, want: i64) -> i64:\n\
+     L_ENTRY:\n\
+         q = add p, idx\n\
+         v = load q+0 as u8\n\
+         !q\n\
+         c = call @chk(v, want)\n\
+         !v\n\
+         return c\n"
+  in
+  try4_all "cr1 pbkdf2 pwlen neg nulls neg"
+    (cr1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_pbkdf2_hmac_sha256(&PW, neg, &SALT, 4, 1, &buf, 16)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 241)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 53)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 194)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 121)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_pbkdf2_hmac_sha256(np, neg, np, neg5, 1, &buf, 16)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 247)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 206)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 11)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 101)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    done = eq cnt, 10\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "cr1 pbkdf2 iter neg outlen0 nullpw normal"
+    (cr1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_pbkdf2_hmac_sha256(&PW, 2, &SALT, 4, neg, &buf, 16)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_pbkdf2_hmac_sha256(np, 2, &SALT, 4, 1, np, 0)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_pbkdf2_hmac_sha256(&PW, 2, &SALT, 4, 2, &buf, 32)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 6)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 29)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 246)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 22)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    done = eq cnt, 11\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "cr1 hkdf slen ilen flen neg"
+    (cr1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hkdf_sha256(&SALT, neg, &IKM, 3, &INFO, 4, &buf, 32)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 37)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 52)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 113)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 209)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hkdf_sha256(&SALT, 4, &IKM, neg, &INFO, 4, &buf, 32)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 122)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 172)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 123)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 129)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hkdf_sha256(&SALT, 4, &IKM, 3, &INFO, neg5, &buf, 32)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 62)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 158)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 17)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 108)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    done = eq cnt, 15\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "cr1 hkdf nulls neg outlen0 nullsalt"
+    (cr1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hkdf_sha256(np, neg, np, neg5, np, neg, &buf, 16)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 235)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 112)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 240)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 29)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hkdf_sha256(np, 4, &IKM, 3, &INFO, 4, np, 0)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    done = eq cnt, 8\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "cr1 random neg null neg tse both neg"
+    (cr1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_crypto_random_bytes(&buf, neg)\n\
+        \    c = call @chk(r, 6)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_crypto_random_bytes(np, neg)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_crypto_timing_safe_equal(&ABC, neg, &KEY, neg, &slot)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    done = eq cnt, 8\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "cr1 tse null neg neg vs 0 null pos"
+    (cr1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_crypto_timing_safe_equal(np, neg, np, neg, &slot)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_crypto_timing_safe_equal(&ABC, neg, &ABC, 0, &slot)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_crypto_timing_safe_equal(np, 3, &ABC, 3, &slot)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    done = eq cnt, 6\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "cr1 pem len neg cap neg null pos"
+    (cr1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_pem_decode(&PEM, neg, &LABEL, 4, &buf, 64, &slot)\n\
+        \    c = call @chk(r, 3)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_pem_decode(&PEM, 45, &LABEL, 4, &buf, neg, &slot)\n\
+        \    c = call @chk(r, 9)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 3)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_pem_decode(np, 3, &LABEL, 4, &buf, 64, &slot)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 777)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    done = eq cnt, 12\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "cr1 b64url len neg cap neg"
+    (cr1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_base64url_encode(&ABC, neg, &buf, 64, &slot)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 777)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_base64url_encode(&ABC, 3, &buf, neg, &slot)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 89)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 87)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 74)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 106)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 4)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_base64url_decode(&B64, neg, &buf, 64, &slot)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 777)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_base64url_decode(&B64, 4, &buf, neg, &slot)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 97)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 98)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 99)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 3)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    done = eq cnt, 19\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "cr1 aes cap neg klen neg null badtag normal"
+    (cr1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_aes_gcm_encrypt(&KEY128, 16, &NONCE, &ABC, 0, &PT16, 16, &buf, neg, &slot)\n\
+        \    c = call @chk(r, 9)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 32)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_aes_gcm_encrypt(np, neg, &NONCE, &ABC, 0, &PT16, 16, &buf, 64, &slot)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 32)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_aes_gcm_decrypt(&KEY128, 16, &NONCE, &ABC, 0, &CT32, 32, &buf, 64, &slot)\n\
+        \    c = call @chk(r, 4)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 16)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_aes_gcm_encrypt(&KEY128, 16, &NONCE, &ABC, 0, &PT16, 16, &buf, 64, &slot)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 3)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 32)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    done = eq cnt, 15\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "cr1 asm guard text"
+    (let t =
+       panb1_asm_text
+         (cr1_pre
+          ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    a = call @sa_pbkdf2_hmac_sha256(&PW, 2, &SALT, 4, 1, &buf, 16)\n\
+        \    b = call @sa_hkdf_sha256(&SALT, 4, &IKM, 3, &INFO, 4, &buf, 16)\n\
+        \    c = call @sa_crypto_random_bytes(&buf, 16)\n\
+        \    d = call @sa_crypto_timing_safe_equal(&ABC, 3, &ABC, 3, &slot)\n\
+        \    e = call @sa_pem_decode(&PEM, 45, &LABEL, 4, &buf, 64, &slot)\n\
+        \    f = call @sa_base64url_encode(&ABC, 3, &buf, 64, &slot)\n\
+        \    g = call @sa_base64url_decode(&B64, 4, &buf, 64, &slot)\n\
+        \    h = call @sa_aes_gcm_encrypt(&KEY128, 16, &NONCE, &ABC, 0, &PT16, 16, &buf, 64, &slot)\n\
+        \    i = call @sa_aes_gcm_decrypt(&KEY128, 16, &NONCE, &ABC, 0, &CT32, 32, &buf, 64, &slot)\n\
+        \    !a\n\
+        \    !b\n\
+        \    !c\n\
+        \    !d\n\
+        \    !e\n\
+        \    !f\n\
+        \    !g\n\
+        \    !h\n\
+        \    !i\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    return 0\n")
+     in
+     panb1_count t ".Lpb_pwcheck:" = 1
+     && panb1_count t ".Lpb_norm:" = 1
+     && panb1_count t ".Lhk_saltcheck:" = 1
+     && panb1_count t ".Lhk_norm:" = 1
+     && panb1_count t ".Lcr_bad6:" = 1
+     && panb1_count t ".Ltse_eq1:" = 1
+     && panb1_count t ".Lpem_norm:" = 1
+     && panb1_count t "jl .Lb64e_bad1" = 1
+     && panb1_count t "jl .Lb64d_bad1" = 1
+     && panb1_count t "jg .Lpem_trunc" = 1
+     && panb1_count t "jb .Lpem_trunc" = 0
+     && panb1_count t "jg .Laes_w_trunc1" = 1
+     && panb1_count t "jg .Laes_w_trunc0" = 1
+     && panb1_count t "ja .Laes_w_trunc1" = 0
+     && panb1_count t "ja .Laes_w_trunc0" = 0);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
