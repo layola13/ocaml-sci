@@ -137409,23 +137409,18 @@ L_E:
      in
      panb1_count t ".Lsa_panic_dyn:" = 1
      && panb1_count t "PANIC: code=" = 1);
-  (* fourth cluster (KF-NBR-03, muse 84911/85088;
-     PQ9 registered-neighbor): Try_op/Try_bare in a
-     non-fallible enclosing function with status<>0
-     forks -- interp and ASM return the status
-     (rc=status, no text), emit_c alone panics
-     sa_panic(status).  Direction stays registered
-     for a muse PQ9 ruling; these pins lock the
-     measured shape per end so drift alarms instead
-     of passing silently (fork rc always differs,
-     silent 0).  Fallible enclosing and success
-     shapes match on all three ends.  Status source
-     is the deterministic missing-file fs status 3.
-     early_return source lines are currently
-     rejected (fold_defs trailing space defeats the
-     exact match in classify_direct); the reject
-     pin locks that dead shape until a ruling
-     enables it. *)
+  (* fourth cluster (KF-NBR-03, muse 84911/85088)
+     pins, retargeted by the PQ9 ruling (muse
+     85701): emit_c aligns with interp/ASM --
+     Try_op/Try_bare in a non-fallible enclosing
+     function with status<>0 returns the status
+     on all three ends (rc=status, no panic text,
+     stdout prefix kept; was emit_c sa_panic).
+     early_return is enabled (flattener trim fix):
+     fallible status 1, non-fallible plain return
+     1, all three ends; [early_return <arg>] still
+     rejects.  Status source is the deterministic
+     missing-file fs status 3. *)
   let try4_all name src want_i want_c want_a =
     let interp_out = Buffer.create 64 in
     let interp_err = Buffer.create 64 in
@@ -137492,15 +137487,14 @@ L_E:
   let try4_call =
     "    r = call @sa_fs_read_file(&PM, 25, 100)\n"
   in
-  let try4_fork_c = (131, "", "PANIC: code=3 panic\n") in
-  try4_all "try4 tryop s3 nonfall fork"
+  try4_all "try4 tryop s3 nonfall pq9 match"
     (try4_fs ^ "@main() -> i32:\nL_E:\n" ^ try4_call
      ^ "    v = ? r\n    !r\n    return 42\n")
-    (3, "", "") try4_fork_c (3, "", "");
-  try4_all "try4 trybare s3 nonfall fork"
+    (3, "", "") (3, "", "") (3, "", "");
+  try4_all "try4 trybare s3 nonfall pq9 match"
     (try4_fs ^ "@main() -> i32:\nL_E:\n" ^ try4_call
      ^ "    ? r\n    !r\n    return 42\n")
-    (3, "", "") try4_fork_c (3, "", "");
+    (3, "", "") (3, "", "") (3, "", "");
   try4_all "try4 tryop s3 fallmain match"
     (try4_fs ^ "@main() -> i32!:\nL_E:\n" ^ try4_call
      ^ "    v = ? r\n    !r\n    return 42\n")
@@ -137519,35 +137513,77 @@ L_E:
      @main() -> i32:\nL_E:\n    r = call @h()\n\
      \    ? r\n    !r\n    return 42\n"
     (42, "", "") (42, "", "") (42, "", "");
-  try4_all "try4 stdout pre tryop s3 fork"
+  try4_all "try4 stdout pre tryop s3 pq9 match"
     (try4_fs
      ^ "@const PRE = utf8:\"pre\\n\"\n\
         @extern sa_print_bytes(&msg: ptr, len: u64) -> void\n\
         @main() -> i32:\nL_E:\n    call @sa_print_bytes(&PRE, 4)\n"
      ^ try4_call ^ "    v = ? r\n    !r\n    return 42\n")
-    (3, "pre\n", "") (131, "pre\n", "PANIC: code=3 panic\n")
+    (3, "pre\n", "") (3, "pre\n", "")
     (3, "pre\n", "");
-  try4_all "try4 tryop s3 nonfall helper fork"
+  try4_all "try4 tryop s3 nonfall helper pq9 match"
     (try4_fs ^ "@h() -> i64:\nL_E:\n" ^ try4_call
      ^ "    v = ? r\n    !r\n    return v\n\
         @main() -> i32:\nL_E:\n    r = call @h()\n    return r\n")
-    (3, "", "") try4_fork_c (3, "", "");
-  try4_all "try4 fall helper nonfall main fork"
+    (3, "", "") (3, "", "") (3, "", "");
+  try4_all "try4 fall helper nonfall main pq9 match"
     (try4_fs ^ "@h() -> u64!:\nL_E:\n" ^ try4_call
      ^ "    v = ? r\n    !r\n    return v\n\
         @main() -> i32:\nL_E:\n    r = call @h()\n\
         \    v = ? r\n    !r\n    return 42\n")
-    (3, "", "") try4_fork_c (3, "", "");
+    (3, "", "") (3, "", "") (3, "", "");
   try4_all "try4 fall helper fall main match"
     (try4_fs ^ "@h() -> u64!:\nL_E:\n" ^ try4_call
      ^ "    v = ? r\n    !r\n    return v\n\
         @main() -> i32!:\nL_E:\n    r = call @h()\n\
         \    v = ? r\n    !r\n    return 42\n")
     (3, "", "") (3, "", "") (3, "", "");
-  expect_trap "try4 early_return dead reject"
+  try4_all "pq9 tryop s3 nonfall helper arith match"
+    (try4_fs ^ "@h() -> i64:\nL_E:\n" ^ try4_call
+     ^ "    v = ? r\n    !r\n    return v\n\
+        @main() -> i32:\nL_E:\n    r = call @h()\n\
+        \    w = add r, 41\n    !r\n    return w\n")
+    (44, "", "") (44, "", "") (44, "", "");
+  try4_all "pq9 early fall helper tryop match"
     "@h() -> i64!:\nL_E:\n    early_return\n\
      @main() -> i32:\nL_E:\n    r = call @h()\n\
      \    v = ? r\n    !r\n    return 42\n"
+    (1, "", "") (1, "", "") (1, "", "");
+  try4_all "pq9 early fall helper trybare match"
+    "@h() -> i64!:\nL_E:\n    early_return\n\
+     @main() -> i32:\nL_E:\n    r = call @h()\n\
+     \    ? r\n    !r\n    return 42\n"
+    (1, "", "") (1, "", "") (1, "", "");
+  try4_all "pq9 early nonfall helper match"
+    "@h() -> i64:\nL_E:\n    early_return\n\
+     @main() -> i32:\nL_E:\n    r = call @h()\n\
+     \    return r\n"
+    (1, "", "") (1, "", "") (1, "", "");
+  try4_all "pq9 early nonfall main match"
+    "@main() -> i32:\nL_E:\n    early_return\n"
+    (1, "", "") (1, "", "") (1, "", "");
+  try4_all "pq9 early fall main match"
+    "@main() -> i32!:\nL_E:\n    early_return\n"
+    (1, "", "") (1, "", "") (1, "", "");
+  try4_all "pq9 early stdout pre nonfall main match"
+    ("@const PRE = utf8:\"pre\\n\"\n\
+      @extern sa_print_bytes(&msg: ptr, len: u64) -> void\n\
+      @main() -> i32:\nL_E:\n\
+      \    call @sa_print_bytes(&PRE, 4)\n\
+      \    early_return\n")
+    (1, "pre\n", "") (1, "pre\n", "") (1, "pre\n", "");
+  try4_all "pq9 early nonfall helper arith match"
+    "@h() -> i64:\nL_E:\n    early_return\n\
+     @main() -> i32:\nL_E:\n    r = call @h()\n\
+     \    w = add r, 41\n    !r\n    return w\n"
+    (42, "", "") (42, "", "") (42, "", "");
+  try4_all "pq9 early fall helper fall main match"
+    "@h() -> i64!:\nL_E:\n    early_return\n\
+     @main() -> i32!:\nL_E:\n    r = call @h()\n\
+     \    v = ? r\n    !r\n    return 42\n"
+    (1, "", "") (1, "", "") (1, "", "");
+  expect_trap "pq9 early_return arg reject"
+    "@main() -> i32:\nL_E:\n    early_return 5\n"
     Trap.Forbidden_syntax;
   expect_trap "try4 try nonfallible value reject"
     "@main() -> i32:\nL_E:\n    x = alloc 8\n    !x\n\
