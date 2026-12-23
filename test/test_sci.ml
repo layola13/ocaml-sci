@@ -138764,6 +138764,96 @@ L_E:
         \    !n\n    !p\n    !q\n    return 0\n")
     (168, "", nbr1neg_p1704) (168, "", nbr1neg_p1704)
     (168, "", nbr1neg_p1704);
+  (* KF-NBR-01 unicode len cap (87387, self-selected
+     weakest face segment 5): interp/emit_c return 0 for
+     len <= 0 (before form validation) and normalize
+     large inputs; the ASM stub hard-capped len at
+     200000 with panic 1402, panicked on negative len,
+     and treated a negative out_cap as huge (unsigned
+     compare, silent write).  Probe 17 shapes
+     match4/fork13/silent1 -> match16/fork1/silent0
+     (fork = 40M arena-residual OOM).  Scratch factor
+     80 -> 32: worst table expansion is compat U+FDFA
+     18 cps/3B = 6 cps/byte, scratch needs <= 24*len. *)
+  let uni1_pre =
+    "@const OK = utf8:\"ok\\n\"\n\
+     @const BAD = utf8:\"bad\\n\"\n\
+     @const EDEC = hex:\\x65\\xcc\\x81\n\
+     @extern sa_print_bytes(&m: ptr, len: u64) -> void\n\
+     @extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64\n\
+     @extern memset(p: ptr, v: i32, n: u64) -> ptr\n"
+  in
+  let uni1_verdict cond releases =
+    Printf.sprintf
+      "    c = %s\n    br c -> L_OK, L_BAD\n\
+       L_OK:\n    call @sa_print_bytes(&OK, 3)\n    br c -> L_D, L_D\n\
+       L_BAD:\n    call @sa_print_bytes(&BAD, 4)\n    br c -> L_D, L_D\n\
+       L_D:\n    !c\n%s    return 42\n"
+      cond releases
+  in
+  let uni1_big n form cap =
+    uni1_pre
+    ^ Printf.sprintf
+        "@main() -> i32:\nL_E:\n    buf = alloc %d\n    out = alloc %d\n\
+         \    q = call @memset(buf, 97, %d)\n    !q\n\
+         \    r = call @sa_unicode_normalize(&buf, %d, %d, &out, %d)\n"
+        n (max cap 16) n n form cap
+  in
+  let uni1_ok = (42, "ok\n", "") in
+  try4_all "uni1 len200001 ok"
+    (uni1_big 200001 0 200001
+     ^ "    v = load out+0 as u8\n    w = load out+200000 as u8\n\
+        \    c1 = eq v, 97\n    c2 = eq w, 97\n    s = add c1, c2\n\
+        \    !c1\n    !c2\n    !v\n    !w\n\
+        \    c3 = eq r, 200001\n    s = add s, c3\n    !c3\n"
+     ^ uni1_verdict "eq s, 3" "    !s\n    !r\n    !buf\n    !out\n")
+    uni1_ok uni1_ok uni1_ok;
+  try4_all "uni1 len1000000 cap0 needed"
+    (uni1_big 1000000 0 0
+     ^ uni1_verdict "eq r, 1000000" "    !r\n    !buf\n    !out\n")
+    uni1_ok uni1_ok uni1_ok;
+  try4_all "uni1 len neg return0"
+    (uni1_pre
+     ^ "@main() -> i32:\nL_E:\n    neg = sub 0, 1\n    out = alloc 64\n\
+        \    r = call @sa_unicode_normalize(&EDEC, neg, 0, &out, 64)\n"
+     ^ uni1_verdict "eq r, 0" "    !r\n    !neg\n    !out\n")
+    uni1_ok uni1_ok uni1_ok;
+  try4_all "uni1 len neg form99 return0"
+    (uni1_pre
+     ^ "@main() -> i32:\nL_E:\n    neg = sub 0, 100\n    out = alloc 64\n\
+        \    r = call @sa_unicode_normalize(&EDEC, neg, 99, &out, 64)\n"
+     ^ uni1_verdict "eq r, 0" "    !r\n    !neg\n    !out\n")
+    uni1_ok uni1_ok uni1_ok;
+  try4_all "uni1 cap neg no write"
+    (uni1_pre
+     ^ "@main() -> i32:\nL_E:\n    out = alloc 64\n\
+        \    store out+0, 170 as u8\n    neg = sub 0, 1\n\
+        \    r = call @sa_unicode_normalize(&EDEC, 3, 0, &out, neg)\n\
+        \    v = load out+0 as u8\n    c1 = eq r, 2\n    c2 = eq v, 170\n\
+        \    s = add c1, c2\n    !c1\n    !c2\n    !v\n"
+     ^ uni1_verdict "eq s, 2" "    !s\n    !r\n    !neg\n    !out\n")
+    uni1_ok uni1_ok uni1_ok;
+  try4_all "uni1 fdfa70000 nfkd needed exact"
+    ("@const BIG = hex:"
+     ^ String.concat "" (List.init 70000 (fun _ -> "\\xef\\xb7\\xba"))
+     ^ "\n" ^ uni1_pre
+     ^ "@main() -> i32:\nL_E:\n    out = alloc 64\n\
+        \    r = call @sa_unicode_normalize(&BIG, 210000, 3, &out, 0)\n"
+     ^ uni1_verdict "eq r, 2310000" "    !r\n    !out\n")
+    uni1_ok uni1_ok uni1_ok;
+  let uni1_pform =
+    "PANIC: code=1402 sa_unicode_normalize: invalid form code\n"
+  in
+  try4_all "uni1 len200001 form99 panic1402"
+    (uni1_big 200001 99 200001
+     ^ "    !r\n    !buf\n    !out\n    return 0\n")
+    (250, "", uni1_pform) (250, "", uni1_pform)
+    (250, "", uni1_pform);
+  check "uni1 asm cap text"
+    (let t = panb1_asm_text (uni1_big 200001 0 0 ^ "    !r\n    !buf\n    !out\n    return 0\n") in
+     panb1_count t "cmp rsi, 200000" = 0
+     && panb1_count t "cmp rsi, 1090519040" = 1
+     && panb1_count t "imul rcx, rcx, 32" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
