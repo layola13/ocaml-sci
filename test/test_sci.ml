@@ -136472,7 +136472,7 @@ L_E:
     ignore (Compile.verify m);
     Emit_c.emit_c m
   in
-  check "r22 lazy guard table 85 names"
+  check "r22 lazy guard table 89 names"
     (let chunk_names =
        List.map (fun (n, _, _, _) -> n) Emit_c.r22_guard_chunks
      in
@@ -136484,7 +136484,7 @@ L_E:
        in
        go 0 chunk_names
      in
-     List.length Emit_c.r18_guard_externs = 86
+     List.length Emit_c.r18_guard_externs = 89
      && List.for_all
           (fun n ->
              List.mem_assoc n Emit_c.r22_guard_direct
