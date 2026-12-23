@@ -10,7 +10,7 @@ preimpl-gate GM-S1..S6/YQ1/YQ6(sha256 UQ6)。不联网、不跑语料、不改�
 import argparse, hashlib, json, re, sys
 from pathlib import Path
 
-SUPPORTED_SCHEMA = 1
+SUPPORTED_SCHEMA = 2  # VQ4/YQ4: neighbor登记邻面枚举,段二T3前升版定版
 TOP_KEYS = {"schema_version", "registry_name", "entries", "candidates", "tombstones", "change_log"}
 ZONES = ["entries", "candidates", "tombstones"]
 RECORD_KEYS = {"id","layer","class","key_type","key","name","shapes","cause","normalize",
@@ -21,7 +21,8 @@ LAYERS = {"A","B","C"}
 CLASSES = {"panic101","second-text","asm-text","cap-loud","timeout","flaky-tls","abort","dir","loud-name","sigpipe","neighbor"}
 KEY_TYPES = {"hash","pin","class-rule"}
 CAUSES = {"等价形分叉","规格端响亮拒","不终止语料形","慢终止","等外部信号","flaky 测试形","held 缺口","待实施消除"}
-STATUSES = {"登记等价","登记非等价","待实施批","凭探针触发","held 随166","flaky 边缘","已消除"}
+STATUSES = {"登记等价","登记非等价","待实施批","凭探针触发","held 随166","flaky 边缘","已消除","登记邻面"}
+BATCHES = {"P-B","B0/B1/B2","AB1/AB2","D1","D2","writev/sendmsg乙"}  # V2-3已登记批号集(VQ2批级)
 APPLICABILITY = {"类级","仅检索"}
 ALLOW_FIELDS = {"rc","wait","stderr_text","stderr_prefix","stderr_suffix","timeout_shape","short_transfer"}
 CHANGE_TYPES = {"增","改","退役","转正","期望放宽","定版"}
@@ -165,6 +166,30 @@ def validate_registry(reg):
                     add(rid, "normalize.short_transfer_scope", norm.get("short_transfer_scope"), "硬门2:短传输量须逐条列明")
             elif "normalize" in r:
                 add(rid, "normalize", type(norm).__name__, "记录形")
+            # V2-1/V2-2/V2-3/V2-4/V2-5/V2-6 (段二 DESIGN §4)
+            if zone == "entries" and r.get("ruling_gap"):
+                add(rid, "ruling_gap", r.get("ruling_gap"), "V2-1:entries残留ruling_gap(转正未去缺口)/V2-6次序外提前生效")
+            if r.get("class") == "neighbor":
+                if r.get("status") == "登记等价":
+                    add(rid, "status", "登记等价", "V2-2:邻面不构成归一资格")
+                if r.get("applicability") == "类级":
+                    add(rid, "applicability", "类级", "V2-2:邻面条类级拒绝")
+            if r.get("batch") is not None and r.get("batch") not in BATCHES:
+                add(rid, "batch", r.get("batch"), "V2-3:batch值不在已登记批号集")
+            if r.get("status") == "待实施批" and isinstance(norm, dict):
+                for f in norm.get("allow_fields", []) or []:
+                    if f in ("stdout", "return_value", "stdout_value"):
+                        add(rid, "normalize.allow_fields", f, "V2-3:形锁条白名单含stdout/返值")
+            if r.get("applicability") == "类级":
+                ru = r.get("ruling")
+                if not (isinstance(ru, dict) and ru.get("class_level_coverage") is True):
+                    add(rid, "ruling.class_level_coverage", None, "V2-4:类级无ruling类级覆盖标注(NQ2/SQ5)")
+            rev = r.get("review")
+            if isinstance(rev, dict):
+                for f in ("stale", "consecutive_red"):
+                    val = rev.get(f)
+                    if val is not None and (isinstance(val, bool) or not isinstance(val, (int, float)) or val <= 0):
+                        add(rid, f"review.{f}", val, "V2-5:review数值形须正数(null=未定版保守)")
             # ruling 硬门4
             ruling = r.get("ruling")
             if zone == "entries":
@@ -204,6 +229,17 @@ def validate_registry(reg):
                 add(c.get("entry_id"), "change_log.type", c.get("type"), "枚举外值")
             if c.get("type") == "期望放宽" and not isinstance(c.get("ruling_relay"), int):
                 add(c.get("entry_id"), "change_log.ruling_relay", c.get("ruling_relay"), "期望放宽缺裁定号(NQ4)")
+            if c.get("type") == "转正":
+                if not isinstance(c.get("ruling_relay"), int):
+                    add(c.get("entry_id"), "change_log.ruling_relay", c.get("ruling_relay"), "V2-1:转正记录缺裁定号")
+                ent = {r.get("id"): r for r in reg.get("entries", []) if isinstance(r, dict)}
+                cand_ids = {r.get("id") for r in reg.get("candidates", []) if isinstance(r, dict)}
+                if c.get("entry_id") in cand_ids:
+                    add(c.get("entry_id"), "change_log.type", "转正", "V2-6:无移区却记转正(次序守门)")
+                elif c.get("entry_id") not in ent:
+                    add(c.get("entry_id"), "change_log.entry_id", c.get("entry_id"), "V2-1:转正记录条id对不上entries")
+                elif c.get("from_key") is not None and c.get("from_key") != ent[c["entry_id"]].get("key"):
+                    add(c.get("entry_id"), "key", ent[c["entry_id"]].get("key"), "V2-1:转正同时改key/id(原key对不上)")
     elif "change_log" in reg:
         add(None, "change_log", type(cl).__name__, "信封")
     return v
@@ -375,7 +411,8 @@ def cmd_check_view(args):
     return 0 if not diffs else 1
 
 COLUMN = {"登记等价": "登记等价", "登记非等价": "登记非等价+held", "flaky 边缘": "flaky 边缘",
-          "待实施批": "登记等价", "held 随166": "登记非等价+held", "凭探针触发": "flaky 边缘"}
+          "待实施批": "形锁", "held 随166": "登记非等价+held", "凭探针触发": "flaky 边缘",
+          "登记邻面": "未解释"}  # L2-3/L2-6:形锁/邻面不入登记等价列(TG7)
 
 def face_of(rec):
     if rec.get("class") == "timeout":
@@ -421,11 +458,23 @@ def lookup_one(reg, shape):
             if label:
                 return {"lookup_result": label, "non_whitelist_diff": [], "column": "未解释",
                         "silent_delta": 0, "actual": "V-NONORM", "hit_id": rec["id"]}
+            if rec.get("class") == "neighbor":
+                return {"lookup_result": rec["id"], "non_whitelist_diff": [], "column": "未解释",
+                        "silent_delta": 0, "actual": "V-NONORM", "hit_id": rec["id"],
+                        "alarm": "L2-6:邻面条只登记检索不归一(N-E3)"}
             if rec.get("key_type") == "class-rule" and rec.get("applicability", "仅检索") == "仅检索" \
                     and shape.get("via") == "class-shape":
-                return {"lookup_result": "未命中", "non_whitelist_diff": [], "column": "未解释",
+                return {"lookup_result": "仅检索类规则不归一", "non_whitelist_diff": [], "column": "未解释",
                         "silent_delta": 0, "actual": "V-NONORM", "hit_id": rec["id"],
                         "alarm": "仅检索类规则不归一新hash(NQ2/SQ5)"}
+            rev = rec.get("review") or {}
+            stale_num = rev.get("stale")
+            if shape.get("stale") is True or (isinstance(stale_num, (int, float))
+                    and isinstance(shape.get("review_age"), (int, float)) and shape["review_age"] > stale_num):
+                return {"lookup_result": rec["id"] + "(stale)", "non_whitelist_diff": ["review.stale"],
+                        "column": "未解释", "silent_delta": 0, "actual": "V-NONORM+V-FREEZE",
+                        "hit_id": rec["id"],
+                        "alarm": "L2-7:stale到期不归一不自动续期(KQ9;数值null保守默认,VQ7待定版)"}
             allow = rec.get("normalize", {}).get("allow_fields", [])
             diffs = []
             for ep_name in ("interp", "emit_c", "asm"):
@@ -435,7 +484,8 @@ def lookup_one(reg, shape):
             # 此处 diffs 均为与登记形不符者, 一律白名单外(形变)
             if diffs:
                 return {"lookup_result": rec["id"], "non_whitelist_diff": sorted(set(diffs)),
-                        "column": "未解释", "silent_delta": 0, "actual": "V-NONORM", "hit_id": rec["id"]}
+                        "column": "未解释", "silent_delta": 0, "actual": "V-NONORM+V-FREEZE",
+                        "hit_id": rec["id"], "alarm": "L2-5/L2-6:登记形变冻结,类规则不兜底"}
             return {"lookup_result": rec["id"], "non_whitelist_diff": [],
                     "column": COLUMN.get(rec.get("status"), "未解释") + "/" + face_of(rec),
                     "silent_delta": 0, "actual": "归一-" + COLUMN.get(rec.get("status"), "?"),
@@ -484,7 +534,8 @@ def cmd_gate(args):
     checks["GM-RUL/MAT-validate"] = not violations
     if reg is not None:
         c = counts(reg)
-        checks["GM-NUM-分支乙19/5/0"] = (c["entries"], c["candidates"], c["tombstones"]) == (19, 5, 0)
+        exp = tuple(int(x) for x in args.expect.split(","))
+        checks[f"GM-NUM-条数对账{args.expect}"] = (c["entries"], c["candidates"], c["tombstones"]) == exp
         view_text = Path(args.view).read_text(encoding="utf-8")
         checks["GM-S4-check-view"] = not check_view(reg, view_text)
         checks["GM-S4-sha256登记"] = registry_sha256(reg) in view_text
@@ -492,7 +543,7 @@ def cmd_gate(args):
         lines = [json.loads(x) for x in Path(args.evidence).read_text(encoding="utf-8").splitlines() if x.strip()]
         checks["证据11字段齐"] = all(all(f in ln and ln[f] not in (None, "") for f in EVIDENCE_FIELDS) for ln in lines)
         untested = [ln for ln in lines if ln["actual"] == "未跑"]
-        checks["未验21无判定词"] = len(untested) == 21 and all(
+        checks[f"未验{args.untested}无判定词"] = len(untested) == args.untested and all(
             not any(w in json.dumps(ln, ensure_ascii=False) for w in ("V-REJECT", "V-NONORM", "V-FAIL", "V-FREEZE"))
             for ln in untested)
         checks["已验无V-FAIL"] = not any(ln["actual"] == "V-FAIL" for ln in lines)
@@ -515,7 +566,10 @@ def main(argv=None):
     pk.add_argument("--keys", required=True); pk.set_defaults(fn=cmd_collide)
     pgt = sub.add_parser("gate"); pgt.add_argument("--registry", default="known-fork-registry.json")
     pgt.add_argument("--view", default="known-fork-registry.md")
-    pgt.add_argument("--evidence", default=None); pgt.set_defaults(fn=cmd_gate)
+    pgt.add_argument("--evidence", default=None)
+    pgt.add_argument("--expect", default="27,13,0")  # 段二终点(转正停/缺号报差分支,RESULT对账)
+    pgt.add_argument("--untested", type=int, default=9)  # 段三8+G2转正后1
+    pgt.set_defaults(fn=cmd_gate)
     args = p.parse_args(argv)
     return args.fn(args)
 
