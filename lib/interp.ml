@@ -36730,41 +36730,79 @@ and call_builtin it name args =
       end
       else finish_std 2L
   | "sa_env_get" ->
-      let klen = Int64.to_int (to_int64 (need 1)) in
-      let key = bytes_of_ptr it (need 0) klen in
-      if key = "" || String.contains key '\000' || String.contains key '='
-      then VInt 0L
-      else (match env_lookup it key with
+      (* env1 (88739): slice guard mirrors emit_c sa_cx_env_in:
+         len over DATA_MAX or null ptr with positive len is a bad
+         key (get 0 / has 1 / set+remove 1), negative len reads
+         as empty; value slice likewise (negative/null-nonpositive
+         stores empty, null positive / over DATA_MAX rejects). *)
+      let env_slice ptr len_raw =
+        let plen = Int64.to_int len_raw in
+        if plen > 1073741824 then None
+        else if plen <= 0 then Some ""
+        else if is_null ptr then None
+        else Some (bytes_of_ptr it ptr plen)
+      in
+      let env_key_bad = function
+        | None -> true
+        | Some key ->
+            key = "" || String.contains key '\000'
+            || String.contains key '='
+      in
+      (match env_slice (need 0) (to_int64 (need 1)) with
+       | key when env_key_bad key -> VInt 0L
+       | Some key ->
+           (match env_lookup it key with
             | Some v -> desc_new it v
             | None -> VInt 0L)
+       | None -> VInt 0L)
   | "sa_env_has" ->
-      let klen = Int64.to_int (to_int64 (need 1)) in
-      let key = bytes_of_ptr it (need 0) klen in
-      if key = "" || String.contains key '\000' || String.contains key '='
-      then VInt 1L
-      else (match env_lookup it key with
-            | Some _ -> VInt 0L
-            | None -> VInt 3L)
+      let env_slice ptr len_raw =
+        let plen = Int64.to_int len_raw in
+        if plen > 1073741824 then None
+        else if plen <= 0 then Some ""
+        else if is_null ptr then None
+        else Some (bytes_of_ptr it ptr plen)
+      in
+      (match env_slice (need 0) (to_int64 (need 1)) with
+       | None -> VInt 1L
+       | Some key ->
+           if key = "" || String.contains key '\000'
+              || String.contains key '='
+           then VInt 1L
+           else (match env_lookup it key with
+                 | Some _ -> VInt 0L
+                 | None -> VInt 3L))
   | "sa_env_set_var" ->
-      let klen = Int64.to_int (to_int64 (need 1)) in
-      let vlen = Int64.to_int (to_int64 (need 3)) in
-      let key = bytes_of_ptr it (need 0) klen in
-      let value = bytes_of_ptr it (need 2) vlen in
-      if key = "" || String.contains key '\000' || String.contains key '='
-      then VInt 1L
-      else begin
-        Hashtbl.replace it.env_overrides key (Some value);
-        VInt 0L
-      end
+      let env_slice ptr len_raw =
+        let plen = Int64.to_int len_raw in
+        if plen > 1073741824 then None
+        else if plen <= 0 then Some ""
+        else if is_null ptr then None
+        else Some (bytes_of_ptr it ptr plen)
+      in
+      (match (env_slice (need 0) (to_int64 (need 1)),
+              env_slice (need 2) (to_int64 (need 3))) with
+       | (Some key, Some value)
+         when key <> "" && not (String.contains key '\000')
+              && not (String.contains key '=') ->
+           Hashtbl.replace it.env_overrides key (Some value);
+           VInt 0L
+       | _ -> VInt 1L)
   | "sa_env_remove_var" ->
-      let klen = Int64.to_int (to_int64 (need 1)) in
-      let key = bytes_of_ptr it (need 0) klen in
-      if key = "" || String.contains key '\000' || String.contains key '='
-      then VInt 1L
-      else begin
-        Hashtbl.replace it.env_overrides key None;
-        VInt 0L
-      end
+      let env_slice ptr len_raw =
+        let plen = Int64.to_int len_raw in
+        if plen > 1073741824 then None
+        else if plen <= 0 then Some ""
+        else if is_null ptr then None
+        else Some (bytes_of_ptr it ptr plen)
+      in
+      (match env_slice (need 0) (to_int64 (need 1)) with
+       | Some key
+         when key <> "" && not (String.contains key '\000')
+              && not (String.contains key '=') ->
+           Hashtbl.replace it.env_overrides key None;
+           VInt 0L
+       | _ -> VInt 1L)
   | "sa_env_current_dir" ->
       desc_new it (try Unix.getcwd () with _ -> "")
   | "sa_env_set_current_dir" ->

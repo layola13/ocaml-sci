@@ -17782,7 +17782,7 @@ let emit_builtins m buf =
       e "    mov r13, rcx";
       e "    xor r14, r14";
       e ".Lenv_ov_loop:";
-      e "    cmp r14, 32";
+      e "    cmp r14, 4096";
       e "    jae .Lenv_scan_envp";
       e "    mov rax, r14";
       e "    imul rax, rax, 48";
@@ -18033,8 +18033,41 @@ let emit_builtins m buf =
       e "sa_env_json_value:";
       e "    .byte 44,34,118,97,108,117,101,34,58";
   end;
+  if (declared "sa_env_get" || declared "sa_env_has" || declared "sa_env_set_var" || declared "sa_env_remove_var") && not (defined "sa_env_get") && not (defined "sa_env_has") then begin
+      (* env1 (88739): key guard mirrors emit_c sa_cx_env_in/key_bad
+         and interp: klen<=0, klen>DATA_MAX, null key, or a NUL/'='
+         byte in the key is bad.  In rdi=ptr rsi=len, out eax 0/1,
+         clobbers rax/rcx only. *)
+      e ".Lenv_key_bad:";
+      e "    cmp rsi, 1";
+      e "    jl .Lenv_kb_bad";
+      e "    cmp rsi, 1073741824";
+      e "    jg .Lenv_kb_bad";
+      e "    test rdi, rdi";
+      e "    jz .Lenv_kb_bad";
+      e "    xor ecx, ecx";
+      e ".Lenv_kb_scan:";
+      e "    cmp rcx, rsi";
+      e "    jae .Lenv_kb_ok";
+      e "    movzx eax, byte ptr [rdi+rcx]";
+      e "    test al, al";
+      e "    jz .Lenv_kb_bad";
+      e "    cmp al, 61";
+      e "    je .Lenv_kb_bad";
+      e "    inc rcx";
+      e "    jmp .Lenv_kb_scan";
+      e ".Lenv_kb_ok:";
+      e "    xor eax, eax";
+      e "    ret";
+      e ".Lenv_kb_bad:";
+      e "    mov eax, 1";
+      e "    ret";
+  end;
   if (declared "sa_env_get" || declared "sa_env_has") && not (defined "sa_env_get") && not (defined "sa_env_has") then begin
       e "sa_env_get:";
+      e "    call .Lenv_key_bad";
+      e "    test eax, eax";
+      e "    jnz .Lenv_get_zero";
       e "    mov rcx, rsi";
       e "    mov rsi, rdi";
       e "    call .Lenv_lookup";
@@ -18048,6 +18081,9 @@ let emit_builtins m buf =
       e "    xor eax, eax";
       e "    ret";
       e "sa_env_has:";
+      e "    call .Lenv_key_bad";
+      e "    test eax, eax";
+      e "    jnz .Lenv_has_bad";
       e "    mov rcx, rsi";
       e "    mov rsi, rdi";
       e "    call .Lenv_lookup";
@@ -18057,6 +18093,9 @@ let emit_builtins m buf =
       e "    ret";
       e ".Lenv_has_no:";
       e "    mov eax, 3";
+      e "    ret";
+      e ".Lenv_has_bad:";
+      e "    mov eax, 1";
       e "    ret";
   end;
   if (declared "sa_env_set_var" || declared "sa_env_remove_var") && not (defined "sa_env_set_var") && not (defined "sa_env_remove_var") then begin
@@ -18072,23 +18111,25 @@ let emit_builtins m buf =
       e "    mov r14, rdx";
       e "    mov r15, rcx";
       e "    mov [rsp+16], rdx";
-      e "    test rsi, rsi";
-      e "    jz .Lenv_set_inv";
-      e "    xor r8, r8";
-      e ".Lenv_set_keyscan:";
-      e "    cmp r8, rsi";
-      e "    jae .Lenv_set_keyok";
-      e "    movzx eax, byte ptr [r12+r8]";
-      e "    test al, al";
-      e "    jz .Lenv_set_inv";
-      e "    cmp al, 61";
+      e "    call .Lenv_key_bad";
+      e "    test eax, eax";
+      e "    jnz .Lenv_set_inv";
+      (* value slice: vlen<0 reads empty, vlen>DATA_MAX or null
+         value with positive vlen rejects, null nonpositive
+         stores empty (emit_c sa_cx_env_in) *)
+      e "    cmp r15, 1073741824";
+      e "    jg .Lenv_set_inv";
+      e "    cmp r15, 0";
+      e "    jg .Lenv_set_vpos";
+      e "    xor r15d, r15d";
+      e "    jmp .Lenv_set_keyok";
+      e ".Lenv_set_vpos:";
+      e "    cmp qword ptr [rsp+16], 0";
       e "    je .Lenv_set_inv";
-      e "    inc r8";
-      e "    jmp .Lenv_set_keyscan";
       e ".Lenv_set_keyok:";
       e "    xor r14, r14";
       e ".Lenv_set_findslot:";
-      e "    cmp r14, 32";
+      e "    cmp r14, 4096";
       e "    jae .Lenv_set_nomem";
       e "    mov rax, r14";
       e "    imul rax, rax, 48";
@@ -18173,24 +18214,13 @@ let emit_builtins m buf =
       e "    sub rsp, 32";
       e "    mov r12, rdi";
       e "    mov r13, rsi";
-      e "    test rsi, rsi";
-      e "    jz .Lenv_rm_inv";
-      e "    xor r8, r8";
-      e ".Lenv_rm_keyscan:";
-      e "    cmp r8, rsi";
-      e "    jae .Lenv_rm_keyok";
-      e "    movzx eax, byte ptr [r12+r8]";
-      e "    test al, al";
-      e "    jz .Lenv_rm_inv";
-      e "    cmp al, 61";
-      e "    je .Lenv_rm_inv";
-      e "    inc r8";
-      e "    jmp .Lenv_rm_keyscan";
-      e ".Lenv_rm_keyok:";
+      e "    call .Lenv_key_bad";
+      e "    test eax, eax";
+      e "    jnz .Lenv_rm_inv";
       e "    xor r14, r14";
       e "    mov qword ptr [rsp+8], -1";
       e ".Lenv_rm_loop:";
-      e "    cmp r14, 32";
+      e "    cmp r14, 4096";
       e "    jae .Lenv_rm_apply";
       e "    mov rax, r14";
       e "    imul rax, rax, 48";
@@ -18580,7 +18610,7 @@ let emit_builtins m buf =
       e "    xor r9, r9";
       e "    mov qword ptr [rsp+32], -1";
       e ".Lenv_vj_ovscan:";
-      e "    cmp r9, 32";
+      e "    cmp r9, 4096";
       e "    jae .Lenv_vj_ovdone";
       e "    mov rax, r9";
       e "    imul rax, rax, 48";
@@ -18675,7 +18705,7 @@ let emit_builtins m buf =
       e ".Lenv_vj_overrides:";
       e "    xor r9, r9";
       e ".Lenv_vj_ovloop2:";
-      e "    cmp r9, 32";
+      e "    cmp r9, 4096";
       e "    jae .Lenv_vj_end";
       e "    mov rax, r9";
       e "    imul rax, rax, 48";
@@ -19446,16 +19476,55 @@ let emit_builtins m buf =
       e "    ret";
   end;
   if (declared "sa_env_buffer_data" || declared "sa_env_buffer_len" || declared "sa_env_buffer_free") && not (defined "sa_env_buffer_data") && not (defined "sa_env_buffer_len") && not (defined "sa_env_buffer_free") then begin
+      (* env1 (88739): unknown/null/huge handle data null len 0,
+         mirroring interp desc/fmt table miss and emit_c desc/fmt
+         miss.  A live descriptor (or fmt handle, same layout) is
+         heap+8 mod 16 with len at +0 and bytes at +16 inside the
+         heap cursor; free stays always 0 on all three ends. *)
+      e ".Lenv_buf_valid:";
+      e "    mov rax, rdi";
+      e "    lea rcx, [rip + sa_heap]";
+      e "    sub rax, rcx";
+      e "    cmp rax, 8";
+      e "    jb .Lenv_bv_bad";
+      e ( "    cmp rax, " ^ heap_cap_s);
+      e "    jae .Lenv_bv_bad";
+      e "    and eax, 15";
+      e "    cmp eax, 8";
+      e "    jne .Lenv_bv_bad";
+      e "    mov rax, [rdi]";
+      e "    cmp rax, 1073741824";
+      e "    ja .Lenv_bv_bad";
+      e "    mov rcx, rdi";
+      e "    lea rdx, [rip + sa_heap]";
+      e "    sub rcx, rdx";
+      e "    add rcx, 16";
+      e "    add rcx, rax";
+      e "    cmp rcx, [rip + sa_heap_cursor]";
+      e "    ja .Lenv_bv_bad";
+      e "    xor eax, eax";
+      e "    ret";
+      e ".Lenv_bv_bad:";
+      e "    mov eax, 1";
+      e "    ret";
       e "sa_env_buffer_data:";
+      e "    call .Lenv_buf_valid";
+      e "    test eax, eax";
+      e "    jnz .Lenv_bdata_null";
       e "    lea rax, [rdi+16]";
       e "    ret";
+      e ".Lenv_bdata_null:";
+      e "    xor eax, eax";
+      e "    ret";
       e "sa_env_buffer_len:";
-      e "    test rdi, rdi";
-      e "    jz .Lenv_blen_zero";
+      e "    call .Lenv_buf_valid";
+      e "    test eax, eax";
+      e "    jnz .Lenv_blen_zero";
       e "    mov rax, [rdi]";
       e "    ret";
       e ".Lenv_blen_zero:";
       e "    xor eax, eax";
+      e "    ret";
       e "sa_env_buffer_free:";
       e "    xor eax, eax";
       e "    ret";
@@ -129198,7 +129267,7 @@ let emit_asm m =
   e "sa_h2_custom_vals: .skip 256";
   e "sa_http_sreqs: .skip 3072";
   e "sa_http_sresps: .skip 3072";
-  e "sa_env_tab: .skip 1536";
+  e "sa_env_tab: .skip 196608";
   e "sa_cookie_tab: .skip 12288";
   e "sa_cookie_next: .skip 8";
   e "sa_cookie_err_ptr: .skip 8";
