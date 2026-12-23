@@ -113,7 +113,7 @@ let () =
   check "pause with operand falls back"
     (not (encodes (hdr ^ "    pause rax\n    ret\n")));
   check "section flags fall back"
-    (not (encodes (hdr ^ "    ret\n    .section .rodata,\"aw\",@progbits\nmsg:\n    .byte 1\n")));
+    (not (encodes (hdr ^ "    ret\n    .section .rodata,\"aw\",@nobits\nmsg:\n    .byte 1\n")));
   check "bss byte falls back"
     (not (encodes (hdr ^ "    ret\n    .section .bss\nx:\n    .byte 1\n")));
   check "bss quad imm falls back"
@@ -247,6 +247,119 @@ let () =
     (contains (encoded_bytes (hdr ^ "    jmp .Lx\n    ret\n.Lx:\n    ret\n"))
        "\xe9\x01\x00\x00\x00\xc3\xc3");
   Unix.putenv "SA_NO_REL8" "";
+  (* push/pop byte samples (muse 88009): imm8/imm32, reg incl.
+     REX.B, mem forms incl. the pro-stub [rsp+disp] shape *)
+  check "push imm8 samples"
+    (contains (encoded_bytes (hdr ^ "    push 7\n    push -1\n    push 127\n    ret\n"))
+       "\x6a\x07\x6a\xff\x6a\x7f");
+  check "push imm32 sample"
+    (contains (encoded_bytes (hdr ^ "    push 128\n    ret\n"))
+       "\x68\x80\x00\x00\x00");
+  check "push/pop reg samples"
+    (contains
+       (encoded_bytes
+          (hdr ^ "    push rax\n    push r8\n    pop rcx\n    pop r15\n    ret\n"))
+       "\x50\x41\x50\x59\x41\x5f");
+  check "push/pop mem samples"
+    (contains
+       (encoded_bytes
+          (hdr
+           ^ "    push qword ptr [rbp-8]\n"
+           ^ "    push qword ptr [rsp+8]\n"
+           ^ "    pop qword ptr [rbp-8]\n    ret\n"))
+       "\xff\x75\xf8\xff\x74\x24\x08\x8f\x45\xf8");
+  (* COMDAT (muse 88009): helper/stub pushsection axG, const
+     rodata aG, function-section ax, .hidden visibility.
+     Encoded .o must carry .group sections and the member
+     section names; link-level dedup is verified against ld
+     in the evidence run, not by byte search here. *)
+  let comdat_src =
+    hdr
+    ^ "    call sa_pk_1\n    lea rax, [rip + sa_k_abc]\n    ret\n"
+    ^ "    .pushsection .text.sa_pk_1,\"axG\",@progbits,sa_pk_1,comdat\n"
+    ^ "    .globl sa_pk_1\n    .hidden sa_pk_1\nsa_pk_1:\n"
+    ^ "    push rbp\n    mov edi, 1\n    pop rbp\n    ret\n"
+    ^ "    .popsection\n"
+    ^ "    .pushsection .text.f2,\"ax\",@progbits\n"
+    ^ "    .globl f2\nf2:\n    ret\n    .popsection\n"
+    ^ "    .section .rodata.sa_k_abc,\"aG\",@progbits,sa_k_abc,comdat\n"
+    ^ "    .globl sa_k_abc\n    .hidden sa_k_abc\nsa_k_abc:\n"
+    ^ "    .ascii \"xy\"\n    .byte 0\n"
+    ^ "    .section .note.GNU-stack,\"\",@progbits\n"
+  in
+  check "comdat stub+const+function-section encodes"
+    (let b = encoded_bytes comdat_src in
+     b <> "" && contains b ".group" && contains b ".text.sa_pk_1"
+     && contains b ".rodata.sa_k_abc" && contains b ".text.f2");
+  check "popsection without pushsection falls back"
+    (not (encodes (hdr ^ "    ret\n    .popsection\n")));
+  check "unclosed pushsection falls back"
+    (not
+       (encodes
+          (hdr
+           ^ "    .pushsection .text.g,\"axG\",@progbits,g,comdat\n"
+           ^ "    .globl g\ng:\n    ret\n")));
+  check "comdat signature not defined global falls back"
+    (not
+       (encodes
+          (hdr
+           ^ "    .pushsection .text.g,\"axG\",@progbits,g,comdat\n"
+           ^ "g:\n    ret\n    .popsection\n")));
+  check "section flags without alloc falls back"
+    (not
+       (encodes
+          (hdr
+           ^ "    .pushsection .text.g,\"xG\",@progbits,g,comdat\n"
+           ^ "    .globl g\ng:\n    ret\n    .popsection\n")));
+  check "hidden-only symbol falls back"
+    (not (encodes (hdr ^ "    ret\n    .hidden ghost\n")));
+  (* .data/.bss/.data.rel.ro emitted shapes (muse 88172 next
+     section): WA progbits, WA nobits via .zero only, and
+     rel.ro quad-label relocation; unknown section and a
+     flags redeclare that disagrees with the plain section
+     fall back whole-unit. *)
+  let data_src =
+    hdr
+    ^ "    lea rax, [rip + dval]\n    lea rcx, [rip + bbuf]\n"
+    ^ "    lea rdx, [rip + rptr]\n    ret\n"
+    ^ "    .section .data\n    .globl dval\ndval:\n"
+    ^ "    .quad 7\n    .byte 1\n    .align 8\n"
+    ^ "    .section .bss\n    .globl bbuf\nbbuf:\n"
+    ^ "    .zero 32\n"
+    ^ "    .section .data.rel.ro\n    .globl rptr\nrptr:\n"
+    ^ "    .quad dval\n"
+    ^ "    .section .note.GNU-stack,\"\",@progbits\n"
+  in
+  check "data/bss/data.rel.ro sections encode"
+    (let b = encoded_bytes data_src in
+     b <> "" && contains b ".data" && contains b ".bss"
+     && contains b ".data.rel.ro" && contains b "dval"
+     && contains b "bbuf" && contains b "rptr");
+  check "data flags redeclare agreeing encodes"
+    (encodes
+       (hdr
+        ^ "    ret\n    .section .data\nd1:\n    .quad 1\n"
+        ^ "    .section .data,\"aw\",@progbits\nd2:\n    .quad 2\n"));
+  check "data flags redeclare disagreeing falls back"
+    (not
+       (encodes
+          (hdr
+           ^ "    ret\n    .section .data\nd1:\n    .quad 1\n"
+           ^ "    .section .data,\"a\",@progbits\nd2:\n    .quad 2\n")));
+  check "unknown plain section falls back"
+    (not
+       (encodes
+          (hdr ^ "    ret\n    .section .foo\nx:\n    .quad 1\n")));
+  check "ascii in bss falls back"
+    (not
+       (encodes
+          (hdr
+           ^ "    ret\n    .section .bss\nx:\n    .ascii \"a\"\n")));
+  check "fill in bss falls back"
+    (not
+       (encodes
+          (hdr
+           ^ "    ret\n    .section .bss\nx:\n    .fill 4,1,0\n")));
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1
