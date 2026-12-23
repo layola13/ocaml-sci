@@ -16837,6 +16837,13 @@ and call_builtin it name args =
        with Invalid_argument _ -> VInt 0L)
   | "sa_b64dec" | "sa_b64dec_simd" ->
       let len = Int64.to_int (to_int64 (need 1)) in
+      (* KF-NBR-01 peer guards (87527): null in with
+         len > 0 returns 0 like emit_c and the sibling
+         hexdec/esc_html guards above/below; it used to
+         raise Runtime "expected pointer".  Null out
+         already counts without writing. *)
+      if len > 0 && to_int64 (need 0) = 0L then VInt 0L
+      else
       let data = bytes_of_ptr it (need 0) len in
       let val_of c =
         match c with

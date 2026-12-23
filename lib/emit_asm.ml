@@ -83434,8 +83434,12 @@ end;
     e "    mov r13, rsi";
     e "    mov r14, rdx";
     e "    xor r15d, r15d";
+    (* KF-NBR-01 peer guards (87527): signed len <= 0
+       returns 0 like interp/emit_c; the old test/jz let
+       a negative len run the unsigned loop out of bounds
+       and return a decoded count (silent). *)
     e "    test r13, r13";
-    e "    jz .Lmfhex_done";
+    e "    jle .Lmfhex_done";
     e "    test r12, r12";
     e "    jz .Lmfhex_done";
     e "    test r14, r14";
@@ -83481,12 +83485,24 @@ end;
     e "    mov r13, rsi";
     e "    mov r14, rdx";
     e "    mov r15, rcx";
-    e "    test r15, r15";
-    e "    jz .Lmf8_empty";
-    e "    cmp r15, r13";
-    e "    ja .Lmf8_miss";
+    (* KF-NBR-01 peer guards (87527): guard order mirrors
+       interp/emit_c -- null hay with hlen > 0 returns
+       hlen before the nlen checks (even nlen 0/negative),
+       then nlen <= 0 and hlen <= 0 return 0, nlen > hlen
+       and null needle return hlen.  The old unsigned
+       compares searched out of bounds on negative
+       hlen and returned hlen on negative nlen (silent). *)
+    e "    test r13, r13";
+    e "    jle .Lmf8_lenchk";
     e "    test r12, r12";
     e "    jz .Lmf8_miss";
+    e ".Lmf8_lenchk:";
+    e "    test r15, r15";
+    e "    jle .Lmf8_empty";
+    e "    test r13, r13";
+    e "    jle .Lmf8_empty";
+    e "    cmp r15, r13";
+    e "    ja .Lmf8_miss";
     e "    test r14, r14";
     e "    jz .Lmf8_miss";
     e "    xor r8d, r8d";
@@ -83536,6 +83552,14 @@ end;
     e "    mov r12, rdi";
     e "    mov r13, rsi";
     e "    mov r14d, edx";
+    (* KF-NBR-01 peer guards (87527): cnt <= 0 or null
+       hay returns cnt like interp/emit_c; the old
+       unsigned loop searched out of bounds on a
+       negative cnt (silent) and dereferenced null. *)
+    e "    test r13, r13";
+    e "    jle .Lmf32_miss";
+    e "    test r12, r12";
+    e "    jz .Lmf32_miss";
     e "    xor ecx, ecx";
     e ".Lmf32_loop:";
     e "    cmp rcx, r13";
@@ -83569,8 +83593,12 @@ end;
     e "    mov [rsp], rdx";
     e "    mov qword ptr [rsp+8], 0";
     e "    xor r15d, r15d";
+    (* KF-NBR-01 peer guards (87527): signed len <= 0
+       returns 0 like interp/emit_c; the old test/jz
+       let a negative len run the unsigned loop out
+       of bounds (SIGSEGV). *)
     e "    test r13, r13";
-    e "    jz .Lesc_done";
+    e "    jle .Lesc_done";
     e "    test r12, r12";
     e "    jz .Lesc_done";
     e "    test r14, r14";
@@ -83656,6 +83684,15 @@ end;
     e "    sub rsp, 16";
     e "    mov qword ptr [rsp], 0";
     e "    mov qword ptr [rsp+8], 0";
+    (* KF-NBR-01 peer guards (87527): len <= 0 or null
+       in returns 0, null out counts without writing,
+       like interp/emit_c; the old stub ran the
+       unsigned loop out of bounds on a negative len
+       (silent) and dereferenced null in/out. *)
+    e "    test r12, r12";
+    e "    jle .Lb64dec_done";
+    e "    test rbx, rbx";
+    e "    jz .Lb64dec_done";
     e ".Lb64dec_loop:";
     e "    cmp r14, r12";
     e "    jae .Lb64dec_flush";
@@ -83672,6 +83709,8 @@ end;
     e "    inc r14";
     e "    cmp qword ptr [rsp+8], 4";
     e "    jne .Lb64dec_loop";
+    e "    test r13, r13";
+    e "    jz .Lb64dec_skip3";
     e "    mov rax, [rsp]";
     e "    shr rax, 16";
     e "    mov [r13+r15], al";
@@ -83680,6 +83719,7 @@ end;
     e "    mov [r13+r15+1], al";
     e "    mov rax, [rsp]";
     e "    mov [r13+r15+2], al";
+    e ".Lb64dec_skip3:";
     e "    add r15, 3";
     e "    mov qword ptr [rsp], 0";
     e "    mov qword ptr [rsp+8], 0";
@@ -83691,18 +83731,24 @@ end;
     e "    je .Lb64dec_f3";
     e "    jmp .Lb64dec_done";
     e ".Lb64dec_f2:";
+    e "    test r13, r13";
+    e "    jz .Lb64dec_skip1";
     e "    mov rax, [rsp]";
     e "    shr rax, 4";
     e "    mov [r13+r15], al";
+    e ".Lb64dec_skip1:";
     e "    inc r15";
     e "    jmp .Lb64dec_done";
     e ".Lb64dec_f3:";
+    e "    test r13, r13";
+    e "    jz .Lb64dec_skip2";
     e "    mov rax, [rsp]";
     e "    shr rax, 10";
     e "    mov [r13+r15], al";
     e "    mov rax, [rsp]";
     e "    shr rax, 2";
     e "    mov [r13+r15+1], al";
+    e ".Lb64dec_skip2:";
     e "    add r15, 2";
     e ".Lb64dec_done:";
     e "    mov rax, r15";
