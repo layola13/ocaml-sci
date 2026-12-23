@@ -149186,6 +149186,887 @@ L_E:
      && panb1_count t "call .Lenv_buf_valid" = 2
      && panb1_count t "cmp r14, 4096" = 3
      && panb1_count t "sa_env_tab: .skip 196608" = 1);
+  (* KF-NBR-01 sa_idmap/sa_idset guards
+     (88842, self-selected weakest face
+     segment 19): seventeen names.  Handles
+     share one counter base 100000 across
+     map/set, 0 returns 1, unknown/dead/cross
+     returns 3; set negative vlen and null
+     nonpositive value store empty, null
+     positive value and over-DATA_MAX vlen
+     return 1 keeping the old value; get cap
+     small/0/negative returns 9 with olen
+     written first and no copy on negative
+     cap, null out buf skips the copy; null
+     out slot/olen is loud store-to-non-
+     pointer at the interp write points while
+     unknown handles return 3 first.  ASM
+     handles started at 1 per table, colls
+     capped at 16 and entries at 1024 (now
+     4096/16384), values went to the unbounded
+     64K glob arena (now heap bump), cap was
+     unsigned and null slots segfaulted;
+     interp raised on null positive value and
+     panicked over DATA_MAX (now mirrors
+     emit_c sa_cx_st_in), emit_c skipped null
+     slots (now loud).  Probe 64 shapes
+     match39/fork25/silent10 -> match62/
+     fork2 (i63 residuals)/segment silent0. *)
+  let id1_pre =
+    "@const OK = utf8:\"ok\\n\"\n\
+     @const BAD = utf8:\"bad\\n\"\n\
+     @const V = utf8:\"val\"\n\
+     @const V2 = utf8:\"xy\"\n\
+     @const EIGHT = utf8:\"12345678\"\n\
+     @extern sa_print_bytes(&m: ptr, len: u64) -> void\n\
+     @extern sa_idmap_new(out: ptr) -> i32\n\
+     @extern sa_idmap_free(h: u64) -> i32\n\
+     @extern sa_idmap_set(h: u64, k: u64, v: ptr, vlen: u64) -> i32\n\
+     @extern sa_idmap_set_u64(h: u64, k: u64, v: u64) -> i32\n\
+     @extern sa_idmap_get(h: u64, k: u64, out: ptr, cap: u64, olen: ptr) -> i32\n\
+     @extern sa_idmap_get_u64(h: u64, k: u64, out: ptr) -> i32\n\
+     @extern sa_idmap_has(h: u64, k: u64, out: ptr) -> i32\n\
+     @extern sa_idmap_remove(h: u64, k: u64) -> i32\n\
+     @extern sa_idmap_len(h: u64, out: ptr) -> i32\n\
+     @extern sa_idmap_clear(h: u64) -> i32\n\
+     @extern sa_idset_new(out: ptr) -> i32\n\
+     @extern sa_idset_free(h: u64) -> i32\n\
+     @extern sa_idset_add(h: u64, k: u64) -> i32\n\
+     @extern sa_idset_has(h: u64, k: u64, out: ptr) -> i32\n\
+     @extern sa_idset_remove(h: u64, k: u64) -> i32\n\
+     @extern sa_idset_len(h: u64, out: ptr) -> i32\n\
+     @extern sa_idset_clear(h: u64) -> i32\n\
+     @chk(v: i64, want: i64) -> i64:\n\
+     L_ENTRY:\n\
+         c = eq v, want\n\
+         br c -> L_Y, L_N\n\
+     L_Y:\n\
+         !c\n\
+         return 1\n\
+     L_N:\n\
+         !c\n\
+         return 0\n\
+     @chkp(p: ptr, idx: i64, want: i64) -> i64:\n\
+     L_ENTRY:\n\
+         q = add p, idx\n\
+         v = load q+0 as u8\n\
+         !q\n\
+         c = call @chk(v, want)\n\
+         !v\n\
+         return c\n\
+     "
+  in
+  try4_all "id1 handle exact shared set get"
+    (id1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        slot2 = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        huge62 = 4611686018427387904\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store slot+0, 77 as u64\n\
+        \        store slot2+0, 88 as u64\n\
+        \        s = call @sa_idmap_new(&slot)\n\
+        \        t = call @chk(s, 0)\n\
+        \        !s\n\
+        \        mh = load slot+0 as i64\n\
+        \        u = call @chk(mh, 100000)\n\
+        \        s = call @sa_idset_new(&slot2)\n\
+        \        !s\n\
+        \        sh = load slot2+0 as i64\n\
+        \        v = call @chk(sh, 100001)\n\
+        \        s = call @sa_idmap_set(mh, 7, &V, 3)\n\
+        \        !s\n\
+        \        r = call @sa_idmap_get(mh, 7, &buf, 16, &slot)\n\
+        \        r = add r, t\n\
+        \        r = add r, u\n\
+        \        r = add r, v\n\
+        \        !t\n\
+        \        !u\n\
+        \        !v\n\
+        \        c = call @chk(r, 3)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 3)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(buf, 0, 118)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(buf, 1, 97)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(buf, 2, 108)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !sh\n\
+        \        !mh\n\
+        \        done = eq cnt, 5\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !slot2\n\
+        \        !neg\n\
+        \        !np\n\
+        \        !huge\n\
+        \        !huge62\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "id1 overwrite remove clear setops"
+    (id1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        slot2 = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        huge62 = 4611686018427387904\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store slot+0, 77 as u64\n\
+        \        store slot2+0, 88 as u64\n\
+        \        s = call @sa_idmap_new(&slot)\n\
+        \        !s\n\
+        \        mh = load slot+0 as i64\n\
+        \        s = call @sa_idmap_set(mh, 7, &V, 3)\n\
+        \        !s\n\
+        \        s = call @sa_idmap_set(mh, 7, &V2, 2)\n\
+        \        !s\n\
+        \        s = call @sa_idmap_remove(mh, 7)\n\
+        \        t = call @chk(s, 0)\n\
+        \        !s\n\
+        \        s = call @sa_idmap_remove(mh, 7)\n\
+        \        u = call @chk(s, 3)\n\
+        \        !s\n\
+        \        s = call @sa_idset_new(&slot2)\n\
+        \        !s\n\
+        \        sh = load slot2+0 as i64\n\
+        \        s = call @sa_idset_add(sh, 7)\n\
+        \        !s\n\
+        \        s = call @sa_idset_add(sh, 7)\n\
+        \        !s\n\
+        \        s = call @sa_idset_len(sh, &slot)\n\
+        \        !s\n\
+        \        r = call @sa_idmap_len(mh, &slot2)\n\
+        \        r = add r, t\n\
+        \        r = add r, u\n\
+        \        !t\n\
+        \        !u\n\
+        \        c = call @chk(r, 2)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 1)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot2+0 as i64\n\
+        \        c = call @chk(v, 0)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !sh\n\
+        \        !mh\n\
+        \        done = eq cnt, 3\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !slot2\n\
+        \        !neg\n\
+        \        !np\n\
+        \        !huge\n\
+        \        !huge62\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "id1 set value guards keeps old"
+    (id1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        slot2 = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        huge62 = 4611686018427387904\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store slot+0, 77 as u64\n\
+        \        store slot2+0, 88 as u64\n\
+        \        s = call @sa_idmap_new(&slot)\n\
+        \        !s\n\
+        \        mh = load slot+0 as i64\n\
+        \        s = call @sa_idmap_set(mh, 7, &V, 3)\n\
+        \        !s\n\
+        \        s = call @sa_idmap_set(mh, 7, np, 3)\n\
+        \        t = call @chk(s, 1)\n\
+        \        !s\n\
+        \        s = call @sa_idmap_set(mh, 7, &V, huge)\n\
+        \        u = call @chk(s, 1)\n\
+        \        !s\n\
+        \        r = call @sa_idmap_get(mh, 7, &buf, 16, &slot)\n\
+        \        r = add r, t\n\
+        \        r = add r, u\n\
+        \        !t\n\
+        \        !u\n\
+        \        s = call @sa_idmap_set(mh, 8, &V, neg)\n\
+        \        !s\n\
+        \        s = call @sa_idmap_set(mh, 9, np, neg)\n\
+        \        !s\n\
+        \        s = call @sa_idmap_len(mh, &slot2)\n\
+        \        !s\n\
+        \        c = call @chk(r, 2)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 3)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(buf, 0, 118)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(buf, 1, 97)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(buf, 2, 108)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot2+0 as i64\n\
+        \        c = call @chk(v, 3)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !mh\n\
+        \        done = eq cnt, 6\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !slot2\n\
+        \        !neg\n\
+        \        !np\n\
+        \        !huge\n\
+        \        !huge62\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "id1 get cap neg small null out"
+    (id1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        slot2 = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        huge62 = 4611686018427387904\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store slot+0, 77 as u64\n\
+        \        store slot2+0, 88 as u64\n\
+        \        s = call @sa_idmap_new(&slot)\n\
+        \        !s\n\
+        \        mh = load slot+0 as i64\n\
+        \        s = call @sa_idmap_set(mh, 7, &V, 3)\n\
+        \        !s\n\
+        \        s = call @sa_idmap_get(mh, 7, &buf, neg, &slot)\n\
+        \        t = call @chk(s, 9)\n\
+        \        !s\n\
+        \        s = call @sa_idmap_get(mh, 7, &buf, 2, &slot)\n\
+        \        u = call @chk(s, 9)\n\
+        \        !s\n\
+        \        r = call @sa_idmap_get(mh, 7, np, 16, &slot)\n\
+        \        r = add r, t\n\
+        \        r = add r, u\n\
+        \        !t\n\
+        \        !u\n\
+        \        c = call @chk(r, 2)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 3)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(buf, 0, 118)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(buf, 1, 97)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(buf, 2, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !mh\n\
+        \        done = eq cnt, 5\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !slot2\n\
+        \        !neg\n\
+        \        !np\n\
+        \        !huge\n\
+        \        !huge62\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "id1 null slot unknown order rc3"
+    (id1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        slot2 = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        huge62 = 4611686018427387904\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store slot+0, 77 as u64\n\
+        \        store slot2+0, 88 as u64\n\
+        \        s = call @sa_idmap_new(&slot)\n\
+        \        !s\n\
+        \        mh = load slot+0 as i64\n\
+        \        s = call @sa_idmap_set(mh, 7, &V, 3)\n\
+        \        !s\n\
+        \        s = call @sa_idmap_has(999, 7, np)\n\
+        \        t = call @chk(s, 3)\n\
+        \        !s\n\
+        \        s = call @sa_idmap_get(999, 7, &buf, 16, np)\n\
+        \        u = call @chk(s, 3)\n\
+        \        !s\n\
+        \        r = call @sa_idmap_get_u64(mh, 8, np)\n\
+        \        r = add r, t\n\
+        \        r = add r, u\n\
+        \        !t\n\
+        \        !u\n\
+        \        c = call @chk(r, 5)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !mh\n\
+        \        done = eq cnt, 1\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !slot2\n\
+        \        !neg\n\
+        \        !np\n\
+        \        !huge\n\
+        \        !huge62\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "id1 unknown dead cross zero"
+    (id1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        slot2 = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        huge62 = 4611686018427387904\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store slot+0, 77 as u64\n\
+        \        store slot2+0, 88 as u64\n\
+        \        s = call @sa_idmap_new(&slot)\n\
+        \        !s\n\
+        \        mh = load slot+0 as i64\n\
+        \        s = call @sa_idmap_set(mh, 7, &V, 3)\n\
+        \        !s\n\
+        \        s = call @sa_idmap_has(0, 7, &slot)\n\
+        \        t = call @chk(s, 1)\n\
+        \        !s\n\
+        \        s = call @sa_idset_has(mh, 7, &slot)\n\
+        \        u = call @chk(s, 3)\n\
+        \        !s\n\
+        \        s = call @sa_idmap_free(mh)\n\
+        \        !s\n\
+        \        s = call @sa_idmap_free(mh)\n\
+        \        v = call @chk(s, 3)\n\
+        \        !s\n\
+        \        r = call @sa_idmap_has(mh, 7, &slot)\n\
+        \        r = add r, t\n\
+        \        r = add r, u\n\
+        \        r = add r, v\n\
+        \        !t\n\
+        \        !u\n\
+        \        !v\n\
+        \        c = call @chk(r, 6)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 100000)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !mh\n\
+        \        done = eq cnt, 2\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !slot2\n\
+        \        !neg\n\
+        \        !np\n\
+        \        !huge\n\
+        \        !huge62\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "id1 u64 roundtrip len not8"
+    (id1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        slot2 = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        huge62 = 4611686018427387904\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store slot+0, 77 as u64\n\
+        \        store slot2+0, 88 as u64\n\
+        \        s = call @sa_idmap_new(&slot)\n\
+        \        !s\n\
+        \        mh = load slot+0 as i64\n\
+        \        s = call @sa_idmap_set_u64(mh, 7, 305419896)\n\
+        \        !s\n\
+        \        s = call @sa_idmap_get_u64(mh, 7, &slot)\n\
+        \        t = call @chk(s, 0)\n\
+        \        !s\n\
+        \        s = call @sa_idmap_set(mh, 8, &V, 3)\n\
+        \        !s\n\
+        \        r = call @sa_idmap_get_u64(mh, 8, &slot2)\n\
+        \        r = add r, t\n\
+        \        !t\n\
+        \        c = call @chk(r, 2)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 305419896)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot2+0 as i64\n\
+        \        c = call @chk(v, 88)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !mh\n\
+        \        done = eq cnt, 3\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !slot2\n\
+        \        !neg\n\
+        \        !np\n\
+        \        !huge\n\
+        \        !huge62\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "id1 big value copy mutate"
+    (id1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        slot2 = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        huge62 = 4611686018427387904\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store slot+0, 77 as u64\n\
+        \        store slot2+0, 88 as u64\n\
+        \        s = call @sa_idmap_new(&slot)\n\
+        \        !s\n\
+        \        mh = load slot+0 as i64\n\
+        \        big = alloc 80000\n\
+        \        memset big, 65, 80000\n\
+        \        s = call @sa_idmap_set(mh, 7, &big, 70000)\n\
+        \        !s\n\
+        \        store big+0, 66 as u8\n\
+        \        r = call @sa_idmap_get(mh, 7, &buf, 16, &slot)\n\
+        \        c = call @chk(r, 9)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 70000)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkp(buf, 0, 65)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !big\n\
+        \        !mh\n\
+        \        done = eq cnt, 3\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !slot2\n\
+        \        !neg\n\
+        \        !np\n\
+        \        !huge\n\
+        \        !huge62\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "id1 many colls entries"
+    (id1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        slot2 = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        np = 0 as ptr\n\
+        \        huge = 1099511627776\n\
+        \        huge62 = 4611686018427387904\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store slot+0, 77 as u64\n\
+        \        store slot2+0, 88 as u64\n\
+        \        i = 0\n\
+        \        okc = 0\n\
+        \    L_LOOP:\n\
+        \        cc = slt i, 20\n\
+        \        br cc -> L_BODY, L_DONE\n\
+        \    L_BODY:\n\
+        \        !cc\n\
+        \        s = call @sa_idmap_new(&slot)\n\
+        \        t = eq s, 0\n\
+        \        okc = add okc, t\n\
+        \        !t\n\
+        \        !s\n\
+        \        i = add i, 1\n\
+        \        jmp L_LOOP\n\
+        \    L_DONE:\n\
+        \        !cc\n\
+        \        !i\n\
+        \        mh = load slot+0 as i64\n\
+        \        i = 0\n\
+        \    L_LOOP2:\n\
+        \        cc = slt i, 2000\n\
+        \        br cc -> L_BODY2, L_DONE2\n\
+        \    L_BODY2:\n\
+        \        !cc\n\
+        \        s = call @sa_idmap_set(mh, i, &V, 3)\n\
+        \        t = eq s, 0\n\
+        \        okc = add okc, t\n\
+        \        !t\n\
+        \        !s\n\
+        \        i = add i, 1\n\
+        \        jmp L_LOOP2\n\
+        \    L_DONE2:\n\
+        \        !cc\n\
+        \        !i\n\
+        \        r = okc\n\
+        \        c = call @chk(r, 2020)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !mh\n\
+        \        done = eq cnt, 1\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !slot2\n\
+        \        !neg\n\
+        \        !np\n\
+        \        !huge\n\
+        \        !huge62\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "id1 asm guard text"
+    (let t =
+       panb1_asm_text
+         (id1_pre
+          ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        slot = alloc 8\n\
+        \        buf = alloc 16\n\
+        \        a = call @sa_idmap_new(&slot)\n\
+        \        b = call @sa_idmap_free(1)\n\
+        \        c = call @sa_idmap_set(1, 7, &V, 3)\n\
+        \        d = call @sa_idmap_set_u64(1, 7, 42)\n\
+        \        e = call @sa_idmap_get(1, 7, &buf, 16, &slot)\n\
+        \        f = call @sa_idmap_get_u64(1, 7, &slot)\n\
+        \        g = call @sa_idmap_has(1, 7, &slot)\n\
+        \        h = call @sa_idmap_remove(1, 7)\n\
+        \        i = call @sa_idmap_len(1, &slot)\n\
+        \        j = call @sa_idmap_clear(1)\n\
+        \        k = call @sa_idset_new(&slot)\n\
+        \        l = call @sa_idset_free(1)\n\
+        \        m = call @sa_idset_add(1, 7)\n\
+        \        n = call @sa_idset_has(1, 7, &slot)\n\
+        \        o = call @sa_idset_remove(1, 7)\n\
+        \        p = call @sa_idset_len(1, &slot)\n\
+        \        q = call @sa_idset_clear(1)\n\
+        \        !a\n\
+        \        !b\n\
+        \        !c\n\
+        \        !d\n\
+        \        !e\n\
+        \        !f\n\
+        \        !g\n\
+        \        !h\n\
+        \        !i\n\
+        \        !j\n\
+        \        !k\n\
+        \        !l\n\
+        \        !m\n\
+        \        !n\n\
+        \        !o\n\
+        \        !p\n\
+        \        !q\n\
+        \        !slot\n\
+        \        !buf\n\
+        \        return 0\n\
+        ")
+     in
+     panb1_count t ".Lsa_id_loud:" = 1
+     && panb1_count t "cmp rax, 100000" = 2
+     && panb1_count t "cmp r8, 4096" = 17
+     && panb1_count t "cmp r8, 16384" = 16
+     && panb1_count t "sa_idmap_colls: .skip 65536" = 1
+     && panb1_count t "sa_idmap_entries: .skip 655360" = 1
+     && panb1_count t "sa_idset_entries: .skip 393216" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
