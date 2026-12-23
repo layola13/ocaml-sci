@@ -144321,6 +144321,2083 @@ L_E:
      && panb1_count t "jg .Lnsa4_fail" = 1
      && panb1_count t "jl .Lnsa6_fail" = 2
      && panb1_count t "jg .Lnsa6_fail" = 1);
+  (* KF-NBR-01 sa_fmt guards (88536,
+     self-selected weakest face segment 15):
+     i64/u64/bool/bytes producers plus six
+     _into names.  interp and emit_c agree:
+     base16 hex and i64-producer base8 octal
+     on raw bits (negative two's complement),
+     any other base decimal; into null out
+     returns 0 writing slot, null slot returns
+     0 writing out (emit_c guard, interp now
+     mirrors), cap negative copies nothing;
+     bytes len<=0 empty; f64 prec negative is
+     abs.  ASM used arbitrary base (silent,
+     base1 stack smash), sign-magnitude hex,
+     and dereferenced null out/slot.  Probe
+     57 shapes match29/fork28/silent10 ->
+     match55/fork2 (bytes null positive len
+     residual)/silent0. *)
+  let fm1_pre =
+    "@const OK = utf8:\"ok\\n\"\n\
+     @const BAD = utf8:\"bad\\n\"\n\
+     @const HELLO = utf8:\"hello\"\n\
+     @extern sa_print_bytes(&m: ptr, len: u64) -> void\n\
+     @extern sa_fmt_i64(v: i64, base: i64) -> u64\n\
+     @extern sa_fmt_u64(v: u64, base: i64) -> u64\n\
+     @extern sa_fmt_bool(v: i64) -> u64\n\
+     @extern sa_fmt_bytes(m: ptr, len: i64) -> u64\n\
+     @extern sa_fmt_i64_into(v: i64, base: i64, out: ptr, cap: i64, out_len: ptr) -> i32\n\
+     @extern sa_fmt_u64_into(v: u64, base: i64, out: ptr, cap: i64, out_len: ptr) -> i32\n\
+     @extern sa_fmt_bool_into(v: i64, out: ptr, cap: i64, out_len: ptr) -> i32\n\
+     @extern sa_fmt_bytes_into(m: ptr, len: i64, out: ptr, cap: i64, out_len: ptr) -> i32\n\
+     @extern sa_fmt_f64_into(v: f64, prec: i64, out: ptr, cap: i64, out_len: ptr) -> i32\n\
+     @extern sa_fmt_f64_shortest_into(v: f64, out: ptr, cap: i64, out_len: ptr) -> i32\n\
+     @extern sa_fmt_buffer_data(buffer: u64) -> &ptr\n\
+     @extern sa_fmt_buffer_len(buffer: u64) -> u64\n\
+     @chk(v: i64, want: i64) -> i64:\n\
+     L_ENTRY:\n\
+         c = eq v, want\n\
+         br c -> L_Y, L_N\n\
+     L_Y:\n\
+         !c\n\
+         return 1\n\
+     L_N:\n\
+         !c\n\
+         return 0\n\
+     @chkb(&p: ptr, idx: i64, want: i64) -> i64:\n\
+     L_ENTRY:\n\
+         q = add p, idx\n\
+         v = load q+0 as u8\n\
+         !q\n\
+         c = call @chk(v, want)\n\
+         !v\n\
+         return c\n\
+     "
+  in
+  try4_all "fm1 i64_into base hex neg other decimal"
+    (fm1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        v = sub 0, 255\n\
+        \        r = call @sa_fmt_i64_into(v, 16, &buf, 512, &slot)\n\
+        \        !v\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 3, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 4, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 5, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 6, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 7, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 8, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 9, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 10, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 11, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 12, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 13, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 14, 48)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 15, 49)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 16, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 16)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_i64_into(64, 8, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 54)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 52)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 2)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_i64_into(5, 2, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 53)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 1)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_i64_into(5, 1, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 53)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 1)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_i64_into(42, 10, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 52)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 50)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 2)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        done = eq cnt, 37\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "fm1 i64_into null cap"
+    (fm1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_i64_into(42, 10, np, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 2)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_i64_into(42, 10, &buf, 512, np)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 52)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 50)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_i64_into(42, 10, &buf, neg, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 2)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_i64_into(4242, 10, &buf, 2, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 52)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 50)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 4)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        done = eq cnt, 14\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "fm1 u64_into base null"
+    (fm1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_u64_into(64, 8, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 54)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 52)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 2)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_u64_into(neg, 16, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 3, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 4, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 5, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 6, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 7, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 8, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 9, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 10, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 11, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 12, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 13, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 14, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 15, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 16, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 16)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_u64_into(42, 10, np, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 2)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_u64_into(42, 10, &buf, 512, np)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 52)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 50)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        done = eq cnt, 30\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "fm1 bool_into null cap"
+    (fm1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_bool_into(1, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 116)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 114)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 117)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 3, 101)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 4, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 4)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_bool_into(0, &buf, neg, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 5)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_bool_into(1, np, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 4)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_bool_into(1, &buf, 512, np)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 116)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 114)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 117)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 3, 101)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 4, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        done = eq cnt, 18\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "fm1 bytes_into len null cap"
+    (fm1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_bytes_into(&HELLO, 5, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 104)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 101)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 108)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 3, 108)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 4, 111)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 5, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 5)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_bytes_into(&HELLO, neg5, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 0)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_bytes_into(np, neg5, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 0)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_bytes_into(&HELLO, 5, np, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 5)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_bytes_into(&HELLO, 5, &buf, 512, np)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 104)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 101)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 108)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 3, 108)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 4, 111)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 5, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        done = eq cnt, 23\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "fm1 f64_into prec neg null"
+    (fm1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_f64_into(1.5, 2, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 49)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 46)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 53)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 3, 48)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 4, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 4)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_f64_into(1.5, neg, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 49)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 46)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 53)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 3, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 3)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_f64_into(1.5, 2, np, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 4)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_f64_into(1.5, 2, &buf, 512, np)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 49)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 46)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 53)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 3, 48)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 4, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        done = eq cnt, 21\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "fm1 shortest_into null cap"
+    (fm1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_f64_shortest_into(1.5, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 49)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 46)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 53)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 3, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 3)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_f64_shortest_into(1.5, &buf, neg, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 3)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_f64_shortest_into(1.5, np, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 3)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_f64_shortest_into(1.5, &buf, 512, np)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 49)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 46)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 53)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 3, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        done = eq cnt, 16\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "fm1 i64 u64 producer base"
+    (fm1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        v = sub 0, 255\n\
+        \        r = call @sa_fmt_i64(v, 16)\n\
+        \        !v\n\
+        \        n = call @sa_fmt_buffer_len(r)\n\
+        \        dp = call @sa_fmt_buffer_data(r)\n\
+        \        c = call @chk(n, 16)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 0, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 1, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 2, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 3, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 4, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 5, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 6, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 7, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 8, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 9, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 10, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 11, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 12, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 13, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 14, 48)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 15, 49)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !n\n\
+        \        !dp\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        v = sub 0, 64\n\
+        \        r = call @sa_fmt_i64(v, 8)\n\
+        \        !v\n\
+        \        n = call @sa_fmt_buffer_len(r)\n\
+        \        dp = call @sa_fmt_buffer_data(r)\n\
+        \        c = call @chk(n, 22)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 0, 49)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 1, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 2, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 3, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 4, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 5, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 6, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 7, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 8, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 9, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 10, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 11, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 12, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 13, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 14, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 15, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 16, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 17, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 18, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 19, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 20, 48)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 21, 48)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !n\n\
+        \        !dp\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_i64(5, 2)\n\
+        \        n = call @sa_fmt_buffer_len(r)\n\
+        \        dp = call @sa_fmt_buffer_data(r)\n\
+        \        c = call @chk(n, 1)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 0, 53)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !n\n\
+        \        !dp\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_u64(64, 8)\n\
+        \        n = call @sa_fmt_buffer_len(r)\n\
+        \        dp = call @sa_fmt_buffer_data(r)\n\
+        \        c = call @chk(n, 2)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 0, 54)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 1, 52)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !n\n\
+        \        !dp\n\
+        \        done = eq cnt, 45\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "fm1 bytes bool producer len neg"
+    (fm1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_bytes(&HELLO, 5)\n\
+        \        n = call @sa_fmt_buffer_len(r)\n\
+        \        dp = call @sa_fmt_buffer_data(r)\n\
+        \        c = call @chk(n, 5)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 0, 104)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 1, 101)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 2, 108)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 3, 108)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 4, 111)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !n\n\
+        \        !dp\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_bytes(&HELLO, neg5)\n\
+        \        n = call @sa_fmt_buffer_len(r)\n\
+        \        dp = call @sa_fmt_buffer_data(r)\n\
+        \        c = call @chk(n, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !n\n\
+        \        !dp\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_bytes(np, neg5)\n\
+        \        n = call @sa_fmt_buffer_len(r)\n\
+        \        dp = call @sa_fmt_buffer_data(r)\n\
+        \        c = call @chk(n, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !n\n\
+        \        !dp\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store buf+20, 170 as u8\n\
+        \        store buf+21, 170 as u8\n\
+        \        store buf+22, 170 as u8\n\
+        \        store buf+23, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_fmt_bool(1)\n\
+        \        n = call @sa_fmt_buffer_len(r)\n\
+        \        dp = call @sa_fmt_buffer_data(r)\n\
+        \        c = call @chk(n, 4)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 0, 116)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 1, 114)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 2, 117)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&dp, 3, 101)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        !n\n\
+        \        !dp\n\
+        \        done = eq cnt, 13\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "fm1 asm guard text"
+    (let t =
+       panb1_asm_text
+         (fm1_pre
+          ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        buf = alloc 512\n\
+        \        slot = alloc 8\n\
+        \        a = call @sa_fmt_i64_into(42, 10, &buf, 512, &slot)\n\
+        \        b = call @sa_fmt_u64_into(42, 10, &buf, 512, &slot)\n\
+        \        c = call @sa_fmt_bool_into(1, &buf, 512, &slot)\n\
+        \        d = call @sa_fmt_bytes_into(&HELLO, 5, &buf, 512, &slot)\n\
+        \        e = call @sa_fmt_f64_into(1.5, 2, &buf, 512, &slot)\n\
+        \        f = call @sa_fmt_f64_shortest_into(1.5, &buf, 512, &slot)\n\
+        \        g = call @sa_fmt_i64(42, 10)\n\
+        \        h = call @sa_fmt_u64(42, 10)\n\
+        \        i = call @sa_fmt_bytes(&HELLO, 5)\n\
+        \        !a\n\
+        \        !b\n\
+        \        !c\n\
+        \        !d\n\
+        \        !e\n\
+        \        !f\n\
+        \        !g\n\
+        \        !h\n\
+        \        !i\n\
+        \        !buf\n\
+        \        !slot\n\
+        \        return 0\n\
+        ")
+     in
+     panb1_count t "cmp rsi, 16" = 4
+     && panb1_count t "cmp rsi, 8" = 1
+     && panb1_count t "mov esi, 10" >= 5
+     && panb1_count t "_noslot:" = 6
+     && panb1_count t "_outok:" = 6
+     && panb1_count t ".Lfmt64_prec_ok:" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
