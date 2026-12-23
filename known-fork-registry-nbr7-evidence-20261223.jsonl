@@ -1,0 +1,16 @@
+{"phase": "before", "shape": "a1_old_chain_dfl_ign", "interp": [7, "", ""], "emit_c": [0, "ok\n", ""], "asm": [7, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "a2_invalid_signum", "interp": [7, "", ""], "emit_c": [0, "ok\n", ""], "asm": [7, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "a3_kill_stop_reject", "interp": [7, "", ""], "emit_c": [0, "ok\n", ""], "asm": [7, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "a4_reserved_realtime_mask", "interp": [0, "before\n", ""], "emit_c": [14, "before\n", ""], "asm": [0, "before\n", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "a5_ign_term_delivery", "interp": [-15, "", ""], "emit_c": [0, "ok\n", ""], "asm": [-15, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "a6_ign_abrt_kill_alive", "interp": [-6, "", ""], "emit_c": [0, "ok\n", ""], "asm": [-6, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "a7_dfl_restore_term_death", "interp": [-15, "before\n", ""], "emit_c": [-15, "before\n", ""], "asm": [-15, "before\n", ""], "match": true, "silent": false}
+{"phase": "before", "shape": "a8_custom_handler_delivery", "interp": [-10, "", ""], "emit_c": [0, "H\nok\n", ""], "asm": [-10, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "a9_errno_fail_and_success_keeps", "interp": [7, "", ""], "emit_c": [-999, "", "/home/hatch/workspace/ocaml-sci-panic-residual-design/.tmp/nbr7/work/a9_errno_fail_and_success_keeps.c:1787:8: error: conflicting types for ‘signal’; have ‘void (*(int,  void (*)(int)))(int)’\n 1787 | void (*signal(int, void (*)(int)))(int);\n      |        ^~~~~~\n/home/hatch/workspace/ocaml-sci-panic"], "asm": [7, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "a10_signum_i32_trunc", "interp": [7, "", ""], "emit_c": [0, "ok\n", ""], "asm": [7, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "a11_handler_minus1_reject", "interp": [7, "", ""], "emit_c": [0, "ok\n", ""], "asm": [7, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "a12_handler_alloc_ptr_chain", "interp": [7, "", ""], "emit_c": [0, "ok\n", ""], "asm": [7, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "a13_custom_abrt_then_abort", "interp": [-6, "before\n", "PANIC: code=134 abort\n"], "emit_c": [-6, "before\nH\n", "PANIC: code=134 abort\n"], "asm": [-6, "before\n", "PANIC: code=134 abort\n"], "match": false, "silent": true}
+{"phase": "before", "shape": "a14_ign_abrt_then_abort", "interp": [-6, "before\n", "PANIC: code=134 abort\n"], "emit_c": [-6, "before\n", "PANIC: code=134 abort\n"], "asm": [-6, "before\n", "PANIC: code=134 abort\n"], "match": true, "silent": false}
+{"phase": "before", "shape": "a15_defined_signal", "interp": [42, "", ""], "emit_c": [42, "", ""], "asm": [42, "", ""], "match": true, "silent": false}
+{"phase": "before", "shape": "a16_sigpipe_old_initial", "interp": [7, "", ""], "emit_c": [0, "ok\n", ""], "asm": [7, "", ""], "match": false, "silent": false}
