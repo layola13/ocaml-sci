@@ -25813,6 +25813,17 @@ L_E:
 |} in
   run_case "abort" abort_src 134 "before\n";
   expect_run "interp abort" abort_src 134 "before\n";
+  (* AB1 (mismatch9, muse 84320): emit_c writes the
+     interpreter PANIC line before the true abort();
+     the C run_case above locks shell code 134 and
+     stdout, this locks the stderr text in emission
+     (run_case discards stderr). *)
+  check "emit_c abort text AB1"
+    (let m = Compile.load_source ~filename:"<abort-ab1>" abort_src in
+     ignore (Compile.verify m);
+     let c = Emit_c.emit_c m in
+     Util.contains c "sa_cx_abort_text();"
+     && Util.contains c "PANIC: code=134 abort\\n");
   (* read (inventory75): first fd-family name after the
      muse 72954 pricing of read/write/open/close/dup;
      emit_c is true libc read but the interpreter
@@ -43678,6 +43689,35 @@ L_DONE:
              \    !de\n    !buf\n    return 0\n");
        false
      with Interp.Runtime_error _ -> true);
+  (* D1 narrow guard (mismatch9, muse 84320; DQ ruling
+     83278): emit_c mirrors the interpreter loud shape
+     (exit 1, no stdout) for provably non-DIR shapes --
+     stack_alloc/alloc buffers and readdir(NULL) --
+     while closedir(NULL) above keeps -1/EINVAL and
+     the rt-supplied true DIR enumeration above passes
+     through.  These three sources are the corpus
+     mismatch9 DIR shapes verbatim (0222a233a8 /
+     ede20be5ee / aa9973f338). *)
+  run_case "dir_d1_closedir_stack"
+    "@extern closedir(dirp: ptr) -> i32\n\
+     @main() -> i32:\nL_E:\n    buf = stack_alloc 16\n\
+     \    r = call @closedir(buf)\n    !r\n    !buf\n    return 0\n"
+    1 "";
+  run_case "dir_d1_readdir_null"
+    "@extern readdir(dirp: ptr) -> ptr\n\
+     @main() -> i32:\nL_E:\n    de = call @readdir(0)\n\
+     \    !de\n    return 0\n"
+    1 "";
+  run_case "dir_d1_readdir_stack"
+    "@extern readdir(dirp: ptr) -> ptr\n\
+     @main() -> i32:\nL_E:\n    buf = stack_alloc 16\n\
+     \    de = call @readdir(buf)\n    !de\n    !buf\n    return 0\n"
+    1 "";
+  run_case "dir_d1_closedir_alloc"
+    "@extern closedir(dirp: ptr) -> i32\n\
+     @main() -> i32:\nL_E:\n    buf = alloc 16\n\
+     \    r = call @closedir(buf)\n    !r\n    !buf\n    return 0\n"
+    1 "";
   (* send (inventory170): rank 63 in the muse 74375
      order (ococ freq 0, after recvfrom -- held for the
      user's own release and skipped per muse relay

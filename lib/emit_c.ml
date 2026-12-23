@@ -2759,8 +2759,11 @@ let r18_guard_externs =
     "tmpfile"; "fscanf";
     (* L3 format conversions *)
     "printf"; "snprintf"; "sprintf"; "sscanf"; "scanf";
-    (* L5 registry/store (DIR 3 excluded, inventory166) *)
-    "freeifaddrs"; "sa_global_u64_get";
+    (* L5 registry/store; DIR narrow guard D1 and abort
+       text AB1 (mismatch9, muse 84320; AQ/DQ rulings
+       83243/83278) *)
+    "freeifaddrs"; "closedir"; "readdir"; "abort";
+    "sa_global_u64_get";
     "sa_global_u64_set_once"; "sa_global_u64_add";
     "sa_global_bytes_get" ]
 
@@ -4233,8 +4236,9 @@ static SA_UNUSED char sa_cx_guard_scan_spec(
      {|/* L5 registry/store: live getifaddrs list heads.
    freeifaddrs of anything but a live head (second
    free, interior node, wild/zeroed buffer) is loud;
-   NULL is a no-op.  readdir/closedir stay excluded
-   with inventory166 (no DIR source ruling yet). */
+   NULL is a no-op.  readdir/closedir carry the D1
+   narrow guard below (mismatch9); a true DIR
+   registry stays with inventory166. */
 static void **sa_cx_guard_ifaddrs SA_UNUSED;
 static uint64_t sa_cx_guard_ifaddrs_n SA_UNUSED;
 static uint64_t sa_cx_guard_ifaddrs_cap SA_UNUSED;|});
@@ -4264,6 +4268,52 @@ static uint64_t sa_cx_guard_ifaddrs_cap SA_UNUSED;|});
     sa_cx_guard_loud(
         "freeifaddrs: not a live getifaddrs list head "
         "(glibc double-free / invalid-pointer shape)");
+}|});
+    ("dir", ["base"], true,
+     {|/* DIR narrow guard D1 (mismatch9, muse 84320;
+   DQ1-DQ7 ruling 83278): the interpreter has no DIR
+   source (opendir held with inventory166) and loudly
+   rejects closedir of any non-null pointer and
+   readdir of any pointer.  The C end mirrors that
+   only for provably non-DIR shapes -- readdir(NULL)
+   and pointers the allocation registry resolves
+   (stack_alloc/alloc buffers, incl. derived past-end
+   provenance) -- with the interpreter text verbatim.
+   closedir(NULL) keeps the true -1/EINVAL shape and
+   foreign DIR pointers (rt/FFI supplied, never in the
+   SA registry) pass through to true libc; wild
+   forged pointers stay the registered guard hole. */
+static SA_UNUSED void sa_cx_guard_dir(const char *name,
+                                      const void *p,
+                                      int is_readdir) {
+  char msg[128];
+  if (!p) {
+    if (is_readdir)
+      sa_cx_guard_loud(
+          "readdir: no DIR source in the interpreter "
+          "yet (opendir unimplemented)");
+    return;
+  }
+  if (sa_reg_lookup((void *)p) >= 0
+      || sa_derived_find((void *)p)) {
+    snprintf(msg, sizeof msg,
+             "%s: no DIR source in the interpreter yet "
+             "(opendir unimplemented)",
+             name);
+    sa_cx_guard_loud(msg);
+  }
+}|});
+    ("abort_text", [], false,
+     {|/* abort text AB1 (mismatch9, muse 84320;
+   AQ1-AQ8 ruling 83243): write the interpreter PANIC
+   line verbatim before the true libc abort() call at
+   the call site, so stderr matches while the signal
+   death (SIGABRT, buffered stdio dropped, atexit not
+   run) keeps the glibc shape.  The exit-form fork
+   (interpreter exited 134 vs signaled 6) stays the
+   registered equivalent shape KF-ABT-01. */
+static SA_UNUSED void sa_cx_abort_text(void) {
+  fprintf(stderr, "PANIC: code=134 abort\n");
 }|});
     ("store_out", ["base"], false,
      {|static SA_UNUSED void sa_cx_guard_store_out(const void *out) {
@@ -4358,7 +4408,10 @@ let r22_guard_direct =
     ("sprintf", ["sprintf"]);
     ("sscanf", ["sscanf"]);
     ("scanf", ["scan_stream"]);
-    ("freeifaddrs", ["freeifaddrs"]) ]
+    ("freeifaddrs", ["freeifaddrs"]);
+    ("closedir", ["dir"]);
+    ("readdir", ["dir"]);
+    ("abort", ["abort_text"]) ]
 
 (* Abort C hybrid (muse 63932): ruled strong-symbol /
    not-mirrored family prefixes.  A weak stub under one of
@@ -50798,6 +50851,17 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                          "sa_cx_guard_freeifaddrs((void \
                           *)(uintptr_t)(%s)); "
                          (r18_a 0)
+                   | "closedir" ->
+                       Printf.sprintf
+                         "sa_cx_guard_dir(\"closedir\", \
+                          (void *)(uintptr_t)(%s), 0); "
+                         (r18_a 0)
+                   | "readdir" ->
+                       Printf.sprintf
+                         "sa_cx_guard_dir(\"readdir\", \
+                          (void *)(uintptr_t)(%s), 1); "
+                         (r18_a 0)
+                   | "abort" -> "sa_cx_abort_text(); "
                    | _ -> ""
                  in
                  let r18_post =
