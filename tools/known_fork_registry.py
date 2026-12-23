@@ -174,6 +174,9 @@ def validate_registry(reg):
                     add(rid, "status", "登记等价", "V2-2:邻面不构成归一资格")
                 if r.get("applicability") == "类级":
                     add(rid, "applicability", "类级", "V2-2:邻面条类级拒绝")
+            if r.get("status") == "登记邻面" and isinstance(norm, dict) and norm.get("allow_fields"):
+                add(rid, "normalize.allow_fields", norm.get("allow_fields"),
+                    "V3-2:登记邻面白名单非空含归一字段(邻面不产生归一资格)")
             if r.get("batch") is not None and r.get("batch") not in BATCHES:
                 add(rid, "batch", r.get("batch"), "V2-3:batch值不在已登记批号集")
             if r.get("status") == "待实施批" and isinstance(norm, dict):
@@ -229,6 +232,9 @@ def validate_registry(reg):
                 add(c.get("entry_id"), "change_log.type", c.get("type"), "枚举外值")
             if c.get("type") == "期望放宽" and not isinstance(c.get("ruling_relay"), int):
                 add(c.get("entry_id"), "change_log.ruling_relay", c.get("ruling_relay"), "期望放宽缺裁定号(NQ4)")
+            if c.get("segment") == "segment3" and not isinstance(c.get("ruling_relay"), int):
+                add(c.get("entry_id"), "change_log.ruling_relay", c.get("ruling_relay"),
+                    "V3-1:段三消费切换/D6期望变更记录缺裁定号(NQ4机检面)")
             if c.get("type") == "转正":
                 if not isinstance(c.get("ruling_relay"), int):
                     add(c.get("entry_id"), "change_log.ruling_relay", c.get("ruling_relay"), "V2-1:转正记录缺裁定号")
@@ -425,15 +431,29 @@ def _ep_match(reg_ep, in_ep, allow):
     """登记形 vs 输入形: rc/wait 须同; stderr 按白名单口径; stdout 差异永不放行
     (cap 短传输量逐条形以登记 stdout 原文为准)。返回差异字段集。"""
     diffs = []
-    if reg_ep.get("rc") != in_ep.get("rc"):
-        diffs.append("rc")
-    if reg_ep.get("wait") != in_ep.get("wait"):
-        diffs.append("wait")
+    def _signal(ep):
+        w = ep.get("wait")
+        if isinstance(w, str) and w.lstrip("-").isdigit() and int(w) < 0:
+            return int(w)
+        rc = ep.get("rc")
+        if isinstance(rc, int) and rc > 128:
+            return -(rc - 128)
+        return None
+    reg_sig, in_sig = _signal(reg_ep), _signal(in_ep)
+    if reg_sig is not None and in_sig is not None:
+        if reg_sig != in_sig:  # XQ4 判定以信号号为准，shell 形 134 为呈现
+            diffs += ["rc", "wait"]
+    else:
+        if reg_ep.get("rc") != in_ep.get("rc"):
+            diffs.append("rc")
+        if reg_ep.get("wait") != in_ep.get("wait"):
+            diffs.append("wait")
     rs, is_ = reg_ep.get("stderr", ""), in_ep.get("stderr", "")
     if rs != is_:
-        if "stderr_prefix" in allow and is_.startswith(rs.split("+")[0].replace("规范文前缀", "")) and rs.startswith("规范文前缀"):
-            pass
-        elif "stderr_suffix" in allow and rs.startswith("规范文前缀") and is_.startswith("规范文前缀"):
+        # C3-3 前缀+可选后缀：规范前缀取登记文 + 前段，前缀变不被后缀掩盖
+        canon_prefix = rs.split("+")[0]
+        if ("stderr_prefix" in allow or "stderr_suffix" in allow) \
+                and canon_prefix and is_.startswith(canon_prefix):
             pass
         else:
             diffs.append("stderr_text")

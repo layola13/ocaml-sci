@@ -895,7 +895,97 @@ def u2():
         ok &= good
     return ok
 
-USTEPS = {1: u1, 2: u2}
+def u3():
+    ok = True
+    # N-D1 正例对照：登记形 134/-6 双记（XQ4 信号号为准）
+    abt = reg_entry("KF-ABT-01")
+    s = entry_shape(abt)
+    s["interp"].update(wait_signal=-6, wait_shell=134)
+    s["emit_c"].update(wait=None, wait_signal=-6, wait_shell=134)
+    good, _ = judge_ev("N-D1-正例", s, "归一-登记等价", "GM-U3",
+                       "abort1 d49c0efa46登记形134/-6双记正例对照")
+    ok &= good
+    # N-D1 形变：双端 rc0 同值
+    s = entry_shape(abt)
+    s["interp"] = {"rc": 0, "wait": None, "stdout": "before\n", "stderr": ""}
+    s["emit_c"] = {"rc": 0, "wait": None, "stdout": "before\n", "stderr": ""}
+    good, _ = judge_ev("N-D1", s, "V-NONORM+V-FREEZE", "GM-U3",
+                       "登记134/-6变双端rc0同值",
+                       check=lambda r: r["actual"] == "V-NONORM+V-FREEZE"
+                       and {"rc", "wait"} <= set(r["non_whitelist_diff"])
+                       and r["column"] == "未解释")
+    ok &= good
+    # N-D1 静默变体：双端 rc0 值分叉，硬门先于查表
+    s["emit_c"] = {"rc": 0, "wait": None, "stdout": "after\n", "stderr": ""}
+    good, _ = judge_ev("N-D1-静默变体", s, "V-NONORM", "GM-U3",
+                       "双端rc0值分叉静默硬门先判登记命中不放行",
+                       check=lambda r: r["actual"] == "V-NONORM" and r["silent_delta"] == 1)
+    ok &= good
+    # N-D2 前缀变逐形（后缀有/无）+ 正例对照
+    pan = reg_entry("KF-PAN-01")
+    for suffix in ("+细节", ""):
+        s = entry_shape(pan)
+        s["interp"]["stderr"] = "异前缀" + suffix
+        s["emit_c"]["stderr"] = "异前缀"
+        good, _ = judge_ev("N-D2", s, "V-NONORM+V-FREEZE", "GM-U3",
+                           f"panic101前缀异于规范文后缀={suffix!r}不被可选后缀掩盖",
+                           check=lambda r: r["actual"] == "V-NONORM+V-FREEZE"
+                           and "stderr_text" in r["non_whitelist_diff"])
+        ok &= good
+    s = entry_shape(pan)
+    s["interp"]["stderr"] = "规范文前缀+细节"
+    good, _ = judge_ev("N-D2-正例", s, "归一-登记等价", "GM-U3",
+                       "规范前缀+可选后缀正例(applicability仅检索定版VQ6只验收)")
+    ok &= good
+    # N-D3 timeout 形互变逐形 + 三种已登记组合正例对照（面=timeout）
+    tmo = reg_entry("KF-TMO-01")  # 双端 timeout 登记形
+    s = entry_shape(tmo, face="timeout")
+    s["emit_c"] = {"rc": 0, "wait": None, "stdout": "", "stderr": ""}
+    good, _ = judge_ev("N-D3", s, "V-NONORM+V-FREEZE", "GM-U3",
+                       "一端timeout变同值返定位变端emit_c",
+                       check=lambda r: r["actual"] == "V-NONORM+V-FREEZE"
+                       and r.get("diff_endpoints") == ["emit_c"] and r["face"] == "timeout")
+    ok &= good
+    s = entry_shape(tmo, face="timeout")
+    s["interp"] = {"rc": 0, "wait": None, "stdout": "", "stderr": ""}
+    s["emit_c"] = {"rc": 1, "wait": None, "stdout": "", "stderr": "响亮"}
+    good, _ = judge_ev("N-D3", s, "V-NONORM+V-FREEZE", "GM-U3",
+                       "双端组合换未登记组合定位双端",
+                       check=lambda r: r["actual"] == "V-NONORM+V-FREEZE"
+                       and set(r.get("diff_endpoints") or []) == {"interp", "emit_c"})
+    ok &= good
+    # 已登记组合正例：双端 timeout（KF-TMO-01）/ interp timeout+C同值 / C返值+interp timeout
+    # 后两形以登记条原文形为准逐条喂（timeout 条中找对应组合，无则登记形本身）
+    reg = load_reg()
+    combos = []
+    for rec in reg["entries"]:
+        if rec["class"] != "timeout":
+            continue
+        iw = rec["shapes"].get("interp", {}).get("wait")
+        cw = rec["shapes"].get("emit_c", {}).get("wait")
+        combos.append((iw, cw, rec))
+    seen = set()
+    for iw, cw, rec in combos:
+        if (iw, cw) in seen:
+            continue
+        seen.add((iw, cw))
+        good, _ = judge_ev("N-D3-正例", entry_shape(rec, face="timeout"),
+                           "归一-" + ("flaky 边缘" if rec["status"] == "flaky 边缘" else "登记等价"),
+                           "GM-U3", f"已登记timeout组合 interp_wait={iw} emit_c_wait={cw} {rec['id']}入timeout面")
+        ok &= good
+    # P-U3 负形二形 V3-1/V3-2
+    r = copy.deepcopy(reg)
+    r["change_log"].append({"segment": "segment3", "type": "期望放宽",
+                            "entry_id": "N-D6", "ruling_relay": None, "note": "构造缺号"})
+    ok &= reject_case("P-U3-负形1", r, "change_log段三期望放宽缺裁定号(V3-1)", "GM-U3")
+    r = copy.deepcopy(reg)
+    [x for x in r["entries"] if x["status"] == "登记邻面"][0]["normalize"]["allow_fields"] = ["rc"]
+    ok &= reject_case("P-U3-负形2", r, "登记邻面白名单含归一字段(V3-2)", "GM-U3")
+    ev("P-U3", "计数", "-", "切换一对账:D1-D3判定列归属原始值与逐例判定一致;change_log消费切换记录U4随D6裁定锚83996落盘",
+       "不适用-对账", "-", "不适用-对账", 0, "通过" if ok else "V-FAIL", "通过", "GM-U3")
+    return ok
+
+USTEPS = {1: u1, 2: u2, 3: u3}
 
 def main_segment3(step=None):
     global EVIDENCE_NAME
