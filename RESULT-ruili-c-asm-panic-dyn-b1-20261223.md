@@ -66,21 +66,33 @@ null 指针 -> 空文），write-all 写
 - full suite：前一 worker 落盘日志
   .tmp/panb1/suite.log（1659 行，md5
   e205153041f9447198be53e5ad610db5）尾行原文
-  `1477 passed; 1 failed; 0 skipped`，收尾
-  引用原文未重跑。唯一 FAIL 原文
-  `FAIL asm panic masks code to 7 bits
-  (condition false)`——非 tls flaky 族，不冒充
-  全绿。根因现读核实：该旧 pin 在 test_sci.ml
-  以字面量 `and eax, 127` 查 panic(200) 的 ASM
-  文本，B1 后掩码移入 helper 为 `and edi, 127`
-  （lib/emit_asm.ml 现读），字面量过期致确定性
-  FAIL；掩码语义本身由 panb1 三端 pin 的
-  rc/stderr 逐字节读数覆盖（panic7/105/neg1
-  等全 ok），非静默错值。本收尾按派单只加
-  RESULT、不改 pin，该 FAIL 留待 watch 裁定
-  随下一簇或单独小修更新 pin 字面量。上一段
-  基线 1457/1（tls flaky 同名）+20 panb1
-  = 1477，tls 族本跑全 ok。
+  `1477 passed; 1 failed; 0 skipped`，唯一 FAIL
+  原文 `FAIL asm panic masks code to 7 bits
+  (condition false)`。根因现读核实：该旧 pin 在
+  test_sci.ml 以字面量 `and eax, 127` 查
+  panic(200) 的 ASM 文本，B1 后掩码移入 helper
+  为 `and edi, 127`（lib/emit_asm.ml 现读：
+  `mov edi, r8d` / `and edi, 127` /
+  `add edi, 128` / exit syscall，掩码语义完整），
+  字面量过期致确定性 FAIL，非静默错值。
+  B1 收尾小修（watch 派单）：pin 字面量改
+  `and edi, 127`（最小改动，仍查 panic 路径
+  7 bits 掩码，不放宽语义），无定向过滤故跑
+  full suite 一次，日志 .tmp/panb1-fix/suite.log
+  （1660 行，md5 3fb3a6ec64277f98ca098fe29f038371）
+  尾行原文 `1477 passed; 1 failed; 0 skipped`；
+  `ok   asm panic masks code to 7 bits` 已 PASS，
+  panb1 20 名全 ok。唯一 FAIL 为登记在案的
+  tls flaky 同名 `tls server asm 1302 mtls
+  openssl`（server out=[err] client failed，
+  历段 RESULT 同名登记），与本修无关、无新
+  FAIL 名；前跑 tls 族全 ok 而 pin FAIL，本跑
+  pin PASS 而 tls flaky 复现，passed 同为 1477，
+  不冒充全绿。上一段基线 1457/1（tls flaky
+  同名）+20 panb1 = 1477。首跑曾因 /tmp 满
+  （512M tmpfs，ocaml_sci_* scratch 堆积）中途
+  Sys_error No space left 终止，清理自有
+  scratch 后重跑得上读数。
 - 登记表：KF-ASM-01 不退役，残差收窄为 B2
   固定码文，entries/candidates/tombstones
   30/0/11 不变，change_log 30 -> 31（末条
@@ -103,8 +115,9 @@ null 指针 -> 空文），write-all 写
   heap>1GiB 双端 panic107）：并入下一簇，
   本段未做。
 - 子帽过读/守卫面（PQ7）仍登记未收。
-- suite 唯一 FAIL 旧 pin 字面量（上）：未修，
-  待 watch 裁定。
+- suite 旧 pin 字面量 FAIL（上）：B1 收尾小修
+  已修并 full suite 验证 PASS；本跑唯一 FAIL
+  为登记 tls flaky 同名，非本段残差。
 - 478 全扫未跑（口径见上）。
 - 未推送、未发 relay、未改水位；待 watch
   核推回读并汇报 muse。

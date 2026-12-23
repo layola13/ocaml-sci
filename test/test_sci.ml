@@ -13909,7 +13909,7 @@ let test_boundary () =
     Emit_asm.emit_asm m
   in
   check "asm panic masks code to 7 bits"
-    (let needle = "and eax, 127" in
+    (let needle = "and edi, 127" in
      let rec find i =
        i + String.length needle <= String.length panic_asm
        && (String.sub panic_asm i (String.length needle) = needle
