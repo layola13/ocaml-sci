@@ -7,3 +7,8 @@
  (name obj_encode_test)
  (modules obj_encode_test)
  (libraries sci))
+
+(executable
+ (name def_cache_test)
+ (modules def_cache_test)
+ (libraries sci unix))
