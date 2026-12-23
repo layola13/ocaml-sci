@@ -177,6 +177,8 @@ def validate_registry(reg):
             if r.get("status") == "登记邻面" and isinstance(norm, dict) and norm.get("allow_fields"):
                 add(rid, "normalize.allow_fields", norm.get("allow_fields"),
                     "V3-2:登记邻面白名单非空含归一字段(邻面不产生归一资格)")
+            if r.get("status") == "待实施批" and r.get("applicability") == "类级":
+                add(rid, "applicability", "类级", "V3-3:形锁条类级拒绝(只锁现形不扩围)")
             if r.get("batch") is not None and r.get("batch") not in BATCHES:
                 add(rid, "batch", r.get("batch"), "V2-3:batch值不在已登记批号集")
             if r.get("status") == "待实施批" and isinstance(norm, dict):

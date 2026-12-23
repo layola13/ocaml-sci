@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=39 candidates=1 tombstones=0 change_log=18
+counts: entries=39 candidates=1 tombstones=0 change_log=20
 layers: A=23 B=12 C=5
-registry_sha256: 3f912b297ecd4308df1ce025029403a8968cafa2daa8ad3026ada528a5f0afa4
+registry_sha256: 2ed58d8ec4e6ff6125af9208c8af148ebbe150da8ddd3bd7f6a9da9e5f65cbc5
 
 ## entries
 
@@ -2508,6 +2508,26 @@ registry_sha256: 3f912b297ecd4308df1ce025029403a8968cafa2daa8ad3026ada528a5f0afa
   "ruling_relay": 83929,
   "segment": "segment2",
   "type": "定版"
+}
+```
+
+```json
+{
+  "entry_id": "-",
+  "note": "段三消费切换定版:XQ1-XQ8按荐83743+83996段三实施派单;U2影子判定先行U3正式切换(XQ2),扩corpus_runner采emit_c端(XQ3),wait双记信号号为准(XQ4),连红=3承VQ7(XQ5),形锁/邻面分列子列held并非等价+held(XQ6),回退开关保留至P-K6对账(XQ8);条数Δ0 entries39/candidates1/tombstones0,cap例5留候选",
+  "ruling_relay": 83996,
+  "segment": "segment3",
+  "type": "定版"
+}
+```
+
+```json
+{
+  "entry_id": "N-D6",
+  "note": "PQ10 stderr面纳入:D6期望由未纳入期V-NONORM转为纳入后按条内stderr白名单判定(落白名单归一/超白名单V-NONORM+V-FREEZE),双面预注册;裁定锚83996段三实施+83743 XQ1按荐(NQ4);P-B形锁KF-PAN-02仍待实施批未退役",
+  "ruling_relay": 83996,
+  "segment": "segment3",
+  "type": "期望放宽"
 }
 ```
 

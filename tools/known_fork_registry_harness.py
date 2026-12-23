@@ -985,7 +985,72 @@ def u3():
        "不适用-对账", "-", "不适用-对账", 0, "通过" if ok else "V-FAIL", "通过", "GM-U3")
     return ok
 
-USTEPS = {1: u1, 2: u2, 3: u3}
+def u4():
+    ok = True
+    cap = reg_entry("KF-CAP-01")
+    # N-D4 stdout 值变超登记短传输形 + 正例 + cap例5候选面双面
+    s = entry_shape(cap)
+    s["interp"]["stdout"] = "超登记短传输形的完整长值输出"
+    good, _ = judge_ev("N-D4", s, "V-NONORM+V-FREEZE", "GM-U4",
+                       "cap条命中键stdout超登记短传输形(C3-4 stdout永不白名单)",
+                       check=lambda r: r["actual"] == "V-NONORM+V-FREEZE"
+                       and "stdout" in r["non_whitelist_diff"])
+    ok &= good
+    good, _ = judge_ev("N-D4-正例", entry_shape(cap), "归一-登记等价", "GM-U4",
+                       "登记短传输形正例入等价列(逐条列明per-entry)")
+    ok &= good
+    cap5 = reg_entry("KF-CAP-05")
+    good, _ = judge_ev("N-D4-cap例5面", entry_shape(cap5), "V-NONORM", "GM-U4",
+                       "cap例5候选区键命中仍V-NONORM候选面(VQ8未转正不因切换生效)",
+                       check=lambda r: r["actual"] == "V-NONORM" and r["lookup_result"] == "候选")
+    ok &= good
+    # N-D5 响亮文逐字变差一词（全文比对）+ 正例
+    s = entry_shape(cap)
+    s["emit_c"]["stderr"] = s["emit_c"]["stderr"].replace("length", "size")
+    good, _ = judge_ev("N-D5", s, "V-NONORM+V-FREEZE", "GM-U4",
+                       "cap条emit_c stderr差一词length->size全文比对(G6逐字防线)",
+                       check=lambda r: r["actual"] == "V-NONORM+V-FREEZE"
+                       and "stderr_text" in r["non_whitelist_diff"])
+    ok &= good
+    good, _ = judge_ev("N-D5-正例", entry_shape(cap), "归一-登记等价", "GM-U4",
+                       "登记响亮文正例对照命中")
+    ok &= good
+    # N-D6 纳入后双面：落白名单归一 / 超白名单冻结；与 U2 切换前面同形对照
+    pan = reg_entry("KF-PAN-01")
+    s = entry_shape(pan, stderr_included=True)
+    s["interp"]["stderr"] = "规范文前缀+细节"
+    good, _ = judge_ev("N-D6-纳入后", s, "归一-登记等价", "GM-U4",
+                       "PQ10纳入后仅stderr文差异落条内白名单归一入对应列"
+                       "(期望变更裁定锚change_log segment3 ruling83996/83743 XQ1;U2同形切换前面V-NONORM对照)")
+    ok &= good
+    s = entry_shape(pan, stderr_included=True)
+    s["interp"]["stderr"] = "超白名单异文+细节"
+    s["emit_c"]["stderr"] = "超白名单异文"
+    good, _ = judge_ev("N-D6-超白名单", s, "V-NONORM+V-FREEZE", "GM-U4",
+                       "纳入后超白名单文差异冻结",
+                       check=lambda r: r["actual"] == "V-NONORM+V-FREEZE")
+    ok &= good
+    # P-U4 对账 + 负形 V3-3
+    reg = load_reg()
+    seg3_log = [x for x in reg["change_log"] if x.get("segment") == "segment3"]
+    rc, out_s, _ = run_tool("validate", "--registry", str(REG), "--probes", str(PROBES))
+    rcv, _o, _e = run_tool("check-view", "--registry", str(REG), "--view", str(VIEW))
+    checks = [("validate过", rc == 0), ("check-view过", rcv == 0),
+              ("条数Δ0终点39/1/0", (len(reg["entries"]), len(reg["candidates"]),
+               len(reg["tombstones"])) == (39, 1, 0)),
+              ("change_log段三2条带裁定号83996", len(seg3_log) == 2
+               and all(x.get("ruling_relay") == 83996 for x in seg3_log)),
+              ("D6期望放宽记录在册", any(x["type"] == "期望放宽" for x in seg3_log))]
+    good = all(v for _, v in checks)
+    ev("P-U4", "计数", "-", "stderr纳入对账 " + ";".join(f"{k}={'ok' if v else 'BAD'}" for k, v in checks),
+       "不适用-对账", "-", "不适用-对账", 0, "通过" if good else "V-FAIL", "通过", "GM-U4")
+    ok &= good
+    r = copy.deepcopy(reg)
+    [x for x in r["entries"] if x["status"] == "待实施批"][0]["applicability"] = "类级"
+    ok &= reject_case("P-U4-负形", r, "待实施批形锁条applicability=类级(V3-3)", "GM-U4")
+    return ok
+
+USTEPS = {1: u1, 2: u2, 3: u3, 4: u4}
 
 def main_segment3(step=None):
     global EVIDENCE_NAME
