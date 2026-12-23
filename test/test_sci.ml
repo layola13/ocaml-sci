@@ -139663,6 +139663,779 @@ L_E:
      && panb1_count t ".Lrep_nlen0:" = 1
      && panb1_count t ".Lrep_rlen0:" = 1
      && panb1_count t "movsxd rdi, edi" = 0);
+  (* KF-NBR-01 crypto hash/hmac guards
+     (88144, self-selected weakest face segment 11):
+     interp bytes_of_ptr treats len <= 0 as the empty
+     string, null with len > 0 and null out return 1,
+     and hmac_hex writes out_len = need before the
+     signed cap < need return 9 (cap before null
+     out); emit_c sa_cx_cr_hash/hmac_entry/hmac_hex
+     mirror all of it (len < 0 normalized to 0 in
+     digest/hmac).  The ASM .Lhw_* wrappers only
+     tested len for zero: negative len ran the
+     digest out of bounds (SIGSEGV), null with
+     negative len returned 1 instead of the empty
+     digest (silent), and hmac_hex compared cap
+     unsigned so a negative cap passed and wrote
+     hex instead of returning 9 (silent).  Probe 47
+     shapes match22/fork25/silent10 -> match46/
+     fork1 (fork = i63 len residual, ruling
+     pending), in-scope silent 0. *)
+  let hw1_pre =
+    "@const OK = utf8:\"ok\\n\"\n\
+     @const BAD = utf8:\"bad\\n\"\n\
+     @const ABC = utf8:\"abc\"\n\
+     @const KEY = utf8:\"key\"\n\
+     @const MSG = utf8:\"msg\"\n\
+     @extern sa_print_bytes(&m: ptr, len: u64) -> void\n\
+     @extern sa_md5(d: ptr, len: u64, out: ptr) -> i32\n\
+     @extern sa_sha1(d: ptr, len: u64, out: ptr) -> i32\n\
+     @extern sa_sha256(d: ptr, len: u64, out: ptr) -> i32\n\
+     @extern sa_sha384(d: ptr, len: u64, out: ptr) -> i32\n\
+     @extern sa_sha512(d: ptr, len: u64, out: ptr) -> i32\n\
+     @extern sa_hmac_sha1(k: ptr, klen: u64, m: ptr, mlen: u64, out: ptr) -> i32\n\
+     @extern sa_hmac_sha256(k: ptr, klen: u64, m: ptr, mlen: u64, out: ptr) -> i32\n\
+     @extern sa_hmac_sha512(k: ptr, klen: u64, m: ptr, mlen: u64, out: ptr) -> i32\n\
+     @extern sa_hmac_sha1_hex(k: ptr, klen: u64, m: ptr, mlen: u64, out: ptr, cap: u64, olen: ptr) -> i32\n\
+     @extern sa_hmac_sha256_hex(k: ptr, klen: u64, m: ptr, mlen: u64, out: ptr, cap: u64, olen: ptr) -> i32\n\
+     @chk(v: i64, want: i64) -> i64:\n\
+     L_ENTRY:\n\
+         c = eq v, want\n\
+         br c -> L_Y, L_N\n\
+     L_Y:\n\
+         !c\n\
+         return 1\n\
+     L_N:\n\
+         !c\n\
+         return 0\n\
+     @chkb(&p: ptr, idx: i64, want: i64) -> i64:\n\
+     L_ENTRY:\n\
+         q = add p, idx\n\
+         v = load q+0 as u8\n\
+         !q\n\
+         c = call @chk(v, want)\n\
+         !v\n\
+         return c\n"
+  in
+  try4_all "hw1 md5 sha1 len neg null neg"
+    (hw1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_md5(&ABC, neg, &buf)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 212)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 29)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 140)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 217)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_sha1(np, neg5, &buf)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 218)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 57)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 163)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 238)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    done = eq cnt, 10\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "hw1 sha256 sha384 len neg null neg"
+    (hw1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_sha256(&ABC, neg, &buf)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 227)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 176)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 196)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 66)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_sha384(np, neg, &buf)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 56)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 176)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 96)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 167)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    done = eq cnt, 10\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "hw1 sha512 len neg null pos normal"
+    (hw1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_sha512(&ABC, neg5, &buf)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 207)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 131)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 225)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 53)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_sha256(np, 3, &buf)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_md5(&ABC, 3, &buf)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 144)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 80)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 152)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    done = eq cnt, 13\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "hw1 hmac sha1 klen mlen neg"
+    (hw1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hmac_sha1(&KEY, neg, &MSG, 3, &buf)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 29)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 245)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 82)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 185)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hmac_sha1(&KEY, 3, &MSG, neg5, &buf)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 244)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 43)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 176)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 238)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    done = eq cnt, 10\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "hw1 hmac sha256 512 neg nulls neg"
+    (hw1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hmac_sha256(&KEY, neg, &MSG, 3, &buf)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 95)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 87)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 106)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 141)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hmac_sha512(&KEY, 3, &MSG, neg, &buf)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 132)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 250)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 90)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 160)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hmac_sha1(np, neg, np, neg5, &buf)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 251)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 219)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 29)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 27)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    done = eq cnt, 15\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "hw1 hmac null pos null out"
+    (hw1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hmac_sha256(np, 3, &MSG, 3, &buf)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hmac_sha512(&KEY, 3, &MSG, 3, np)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hmac_sha512(&KEY, 3, &MSG, 3, &buf)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 30)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 75)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 85)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 185)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    done = eq cnt, 11\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "hw1 hex1 klen neg cap neg"
+    (hw1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hmac_sha1_hex(&KEY, neg, &MSG, 3, &buf, 64, &slot)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 49)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 100)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 102)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 53)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 40)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hmac_sha1_hex(&KEY, 3, &MSG, 3, &buf, neg, &slot)\n\
+        \    c = call @chk(r, 9)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 40)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    done = eq cnt, 10\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "hw1 hex256 mlen neg cap neg null out"
+    (hw1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hmac_sha256_hex(&KEY, 3, &MSG, neg, &buf, 64, &slot)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 53)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 100)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 53)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 100)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 64)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hmac_sha256_hex(&KEY, 3, &MSG, 3, &buf, neg5, &slot)\n\
+        \    c = call @chk(r, 9)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 64)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hmac_sha256_hex(&KEY, 3, &MSG, 3, np, neg, &slot)\n\
+        \    c = call @chk(r, 9)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 64)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    done = eq cnt, 14\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "hw1 hex null olen null msg normal"
+    (hw1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hmac_sha1_hex(&KEY, 3, &MSG, 3, &buf, 64, np)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hmac_sha256_hex(&KEY, 3, np, 3, &buf, 64, &slot)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 64)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    r = call @sa_hmac_sha256_hex(&KEY, 3, &MSG, 3, &buf, 64, &slot)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 50)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 100)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 2, 57)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 3, 51)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 64)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    done = eq cnt, 13\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "hw1 asm guard text"
+    (let t =
+       panb1_asm_text
+         (hw1_pre
+          ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    buf = alloc 256\n\
+        \    slot = alloc 8\n\
+        \    a = call @sa_md5(&ABC, 3, &buf)\n\
+        \    b = call @sa_sha1(&ABC, 3, &buf)\n\
+        \    c = call @sa_sha256(&ABC, 3, &buf)\n\
+        \    d = call @sa_sha384(&ABC, 3, &buf)\n\
+        \    e = call @sa_sha512(&ABC, 3, &buf)\n\
+        \    f = call @sa_hmac_sha1(&KEY, 3, &MSG, 3, &buf)\n\
+        \    g = call @sa_hmac_sha256(&KEY, 3, &MSG, 3, &buf)\n\
+        \    h = call @sa_hmac_sha512(&KEY, 3, &MSG, 3, &buf)\n\
+        \    i = call @sa_hmac_sha1_hex(&KEY, 3, &MSG, 3, &buf, 64, &slot)\n\
+        \    j = call @sa_hmac_sha256_hex(&KEY, 3, &MSG, 3, &buf, 64, &slot)\n\
+        \    !a\n\
+        \    !b\n\
+        \    !c\n\
+        \    !d\n\
+        \    !e\n\
+        \    !f\n\
+        \    !g\n\
+        \    !h\n\
+        \    !i\n\
+        \    !j\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    return 0\n")
+     in
+     panb1_count t ".Lhw_md5_pos:" = 1
+     && panb1_count t ".Lhw_sha1_pos:" = 1
+     && panb1_count t ".Lhw_sha256_pos:" = 1
+     && panb1_count t ".Lhw_sha384_pos:" = 1
+     && panb1_count t ".Lhw_sha512_pos:" = 1
+     && panb1_count t ".Lhw_hmac_kpos:" = 1
+     && panb1_count t ".Lhw_hmac_mpos:" = 1
+     && panb1_count t ".Lhw_hex_kpos:" = 1
+     && panb1_count t ".Lhw_hex_mpos:" = 1
+     && panb1_count t "jl .Lhw_hex_trunc" = 1
+     && panb1_count t "jb .Lhw_hex_trunc" = 0);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
