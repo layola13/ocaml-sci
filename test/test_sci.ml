@@ -16448,55 +16448,55 @@ let test_tls_server_suite_run suite mtls asm_route =
            "import os, select, subprocess, sys, time\n\
             outpath = sys.argv[1]\n\
             cmd = ['openssl', 's_client', '-tls1_3', '-ciphersuites',\n\
-            \\       %S, '-connect', '127.0.0.1:%d',\n\
-            \\       '-CAfile', %S, '-servername', 'localhost',\n\
-            \\       '-verify_hostname', 'localhost', '-verify_return_error',\n\
-            \\       '-brief', '-alpn', 'h2,http/1.1'%s]\n\
+            \       %S, '-connect', '127.0.0.1:%d',\n\
+            \       '-CAfile', %S, '-servername', 'localhost',\n\
+            \       '-verify_hostname', 'localhost', '-verify_return_error',\n\
+            \       '-brief', '-alpn', 'h2,http/1.1'%s]\n\
             deadline = time.time() + 15\n\
             out = ''\n\
             while True:\n\
-            \\    p = subprocess.Popen(cmd, stdin=subprocess.PIPE,\n\
-            \\                         stdout=subprocess.PIPE,\n\
-            \\                         stderr=subprocess.STDOUT)\n\
-            \\    buf = b''\n\
-            \\    sent = False\n\
-            \\    start = time.time()\n\
-            \\    while time.time() - start < 10:\n\
-            \\        r, _, _ = select.select([p.stdout], [], [], 0.1)\n\
-            \\        if r:\n\
-            \\            chunk = os.read(p.stdout.fileno(), 4096)\n\
-            \\            if not chunk:\n\
-            \\                break\n\
-            \\            buf += chunk\n\
-            \\            if not sent and b'Verification: OK' in buf:\n\
-            \\                p.stdin.write(b'hello-srv')\n\
-            \\                p.stdin.flush()\n\
-            \\                sent = True\n\
-            \\            if sent and b'hello-srv' in buf:\n\
-            \\                break\n\
-            \\        if p.poll() is not None:\n\
-            \\            break\n\
-            \\    try:\n\
-            \\        p.stdin.close()\n\
-            \\    except Exception:\n\
-            \\        pass\n\
-            \\    try:\n\
-            \\        rest = p.stdout.read()\n\
-            \\        if rest:\n\
-            \\            buf += rest\n\
-            \\    except Exception:\n\
-            \\        pass\n\
-            \\    try:\n\
-            \\        p.wait(timeout=5)\n\
-            \\    except Exception:\n\
-            \\        p.kill()\n\
-            \\    out = buf.decode(errors='replace')\n\
-            \\    if 'Connection refused' not in out or time.time() > deadline:\n\
-            \\        break\n\
-            \\    time.sleep(0.1)\n\
+            \    p = subprocess.Popen(cmd, stdin=subprocess.PIPE,\n\
+            \                         stdout=subprocess.PIPE,\n\
+            \                         stderr=subprocess.STDOUT)\n\
+            \    buf = b''\n\
+            \    sent = False\n\
+            \    start = time.time()\n\
+            \    while time.time() - start < 10:\n\
+            \        r, _, _ = select.select([p.stdout], [], [], 0.1)\n\
+            \        if r:\n\
+            \            chunk = os.read(p.stdout.fileno(), 4096)\n\
+            \            if not chunk:\n\
+            \                break\n\
+            \            buf += chunk\n\
+            \            if not sent and b'Verification: OK' in buf:\n\
+            \                p.stdin.write(b'hello-srv')\n\
+            \                p.stdin.flush()\n\
+            \                sent = True\n\
+            \            if sent and b'hello-srv' in buf:\n\
+            \                break\n\
+            \        if p.poll() is not None:\n\
+            \            break\n\
+            \    try:\n\
+            \        p.stdin.close()\n\
+            \    except Exception:\n\
+            \        pass\n\
+            \    try:\n\
+            \        rest = p.stdout.read()\n\
+            \        if rest:\n\
+            \            buf += rest\n\
+            \    except Exception:\n\
+            \        pass\n\
+            \    try:\n\
+            \        p.wait(timeout=5)\n\
+            \    except Exception:\n\
+            \        p.kill()\n\
+            \    out = buf.decode(errors='replace')\n\
+            \    if 'Connection refused' not in out or time.time() > deadline:\n\
+            \        break\n\
+            \    time.sleep(0.1)\n\
             open(outpath, 'w').write(out)\n\
             ok = (%S in out and 'Verification: OK' in out\n\
-            \\      and 'hello-srv' in out)\n\
+            \      and 'hello-srv' in out)\n\
             sys.exit(0 if ok else 1)\n"
            suite_name port cert
            (if mtls then
