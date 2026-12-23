@@ -14718,15 +14718,72 @@ sa_json_scanner_free:
     ret|}
   end;
   (* ---- sa_fmt_* buffer trio (descriptor: [len][cap][bytes]) ---- *)
+  (* Unproduced handles must not segfault (muse 80817, ruili
+     residual8: len(2^32+3) rc139 vs interp/emit_c 0).  Every real
+     producer (fmt_finish/btoa/atob core allocator, random_uuid and
+     env bump) places the descriptor in the sa_heap arena below the
+     bump cursor, 8-aligned (core payloads 16-aligned, bump handles
+     at +8), with [len] fitting the arena.  Validate that shape
+     before dereferencing; anything else is an unproduced handle:
+     len 0, data null, write_to 2, matching the interpreter.
+     .Lsa_fmt_buf_valid: rdi=handle -> eax=0 valid / 1 invalid,
+     preserves rdi, clobbers rax/rcx. *)
+  if (declared "sa_fmt_buffer_data" && not (defined "sa_fmt_buffer_data"))
+     || (declared "sa_fmt_buffer_len" && not (defined "sa_fmt_buffer_len"))
+     || (declared "sa_fmt_buffer_write_to"
+         && not (defined "sa_fmt_buffer_write_to"))
+  then begin
+    e {|.Lsa_fmt_buf_valid:
+    test rdi, 7
+    jnz .Lfmt_bv_bad
+    lea rax, [rip + sa_heap]
+    cmp rdi, rax
+    jb .Lfmt_bv_bad
+    add rax, SA_HEAP_BYTES-16
+    cmp rdi, rax
+    ja .Lfmt_bv_bad
+    mov rcx, [rip + sa_heap_cursor]
+    lea rax, [rip + sa_heap]
+    add rcx, rax
+    lea rax, [rdi+16]
+    cmp rax, rcx
+    ja .Lfmt_bv_bad
+    mov rax, [rdi]
+    cmp rax, SA_HEAP_BYTES
+    ja .Lfmt_bv_bad
+    lea rcx, [rdi+16]
+    add rcx, rax
+    lea rax, [rip + sa_heap]
+    add rax, SA_HEAP_BYTES
+    cmp rcx, rax
+    ja .Lfmt_bv_bad
+    xor eax, eax
+    ret
+.Lfmt_bv_bad:
+    mov eax, 1
+    ret|}
+  end;
   if declared "sa_fmt_buffer_data" && not (defined "sa_fmt_buffer_data") then begin
-    e "sa_fmt_buffer_data:";
-    e "    lea rax, [rdi+16]";
-    e "    ret"
+    e {|sa_fmt_buffer_data:
+    call .Lsa_fmt_buf_valid
+    test eax, eax
+    jnz .Lfmt_bdata_null
+    lea rax, [rdi+16]
+    ret
+.Lfmt_bdata_null:
+    xor eax, eax
+    ret|}
   end;
   if declared "sa_fmt_buffer_len" && not (defined "sa_fmt_buffer_len") then begin
-    e "sa_fmt_buffer_len:";
-    e "    mov rax, [rdi]";
-    e "    ret"
+    e {|sa_fmt_buffer_len:
+    call .Lsa_fmt_buf_valid
+    test eax, eax
+    jnz .Lfmt_blen_zero
+    mov rax, [rdi]
+    ret
+.Lfmt_blen_zero:
+    xor eax, eax
+    ret|}
   end;
   if declared "sa_fmt_buffer_free" && not (defined "sa_fmt_buffer_free") then begin
     (* core-allocator descriptors (fmt_finish/btoa/atob) are really
@@ -14815,8 +14872,11 @@ sa_std_http2_perform_server_handshake|}
     push r12
     mov r12, r10
     mov rcx, rsi
-    test rcx, rcx
-    jnz .Lfmt_core_base_ok
+    cmp rcx, 2
+    jb .Lfmt_core_base10
+    cmp rcx, 36
+    jbe .Lfmt_core_base_ok
+.Lfmt_core_base10:
     mov ecx, 10
 .Lfmt_core_base_ok:
     test r8, r8
@@ -68840,8 +68900,10 @@ end;
     sub rsp, 48
     mov [rsp], rdi
     mov [rsp+8], rsi
-    test rdi, rdi
-    jz .Lfbw_bad2
+    call .Lsa_fmt_buf_valid
+    test eax, eax
+    jnz .Lfbw_bad2
+    mov rdi, [rsp]
     mov rax, [rdi+8]
     mov [rsp+16], rax
     lea rax, [rdi+16]

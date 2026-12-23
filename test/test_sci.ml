@@ -20436,6 +20436,94 @@ let test_fmt_b64_recycling () =
        (Printf.sprintf "code=%d out=[%s]" build out)
    with e -> report "fmt b64 recycling asm" false (Printexc.to_string e))
 
+(* Unproduced fmt handles (muse 80817, ruili residual8): ASM
+   sa_fmt_buffer_len(2^32+3) segfaulted rc139 while interp/emit_c
+   return 0.  len/data/write_to now validate the descriptor shape
+   (in-arena, below bump cursor, 8-aligned, len fits arena) and
+   answer 0/null/2 for unproduced handles; real core-allocator
+   (fmt_i64) and bump (random_uuid) handles still work. *)
+let test_fmt_buffer_unproduced () =
+  let src =
+    prelude
+    ^ {|@extern sa_fmt_i64(v: i64, base: u32) -> u64
+@extern sa_fmt_buffer_data(buffer: u64) -> &ptr
+@extern sa_fmt_buffer_len(buffer: u64) -> u64
+@extern sa_fmt_buffer_free(buffer: u64) -> i32
+@extern sa_fmt_buffer_write_to(buffer: u64, fd: u64) -> i32
+@extern sa_deno_random_uuid() -> u64
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    n0 = call @sa_fmt_buffer_len(0)
+    n1 = call @sa_fmt_buffer_len(4294967299)
+    n2 = call @sa_fmt_buffer_len(1)
+    p0 = call @sa_fmt_buffer_data(4294967299)
+    w0 = call @sa_fmt_buffer_write_to(4294967299, 1)
+    h = call @sa_fmt_i64(-42, 10)
+    nh = call @sa_fmt_buffer_len(h)
+    ph = call @sa_fmt_buffer_data(h)
+    b0 = load ph+0 as u8
+    u = call @sa_deno_random_uuid()
+    nu = call @sa_fmt_buffer_len(u)
+    f1 = call @sa_fmt_buffer_free(h)
+    ok1 = eq n0, 0
+    ok2 = eq n1, 0
+    ok3 = eq n2, 0
+    ok4 = eq p0, 0
+    ok5 = eq w0, 2
+    ok6 = eq nh, 3
+    ok7 = eq b0, 45
+    ok8 = eq nu, 36
+    ok9 = eq f1, 0
+    a1 = and ok1, ok2
+    a2 = and ok3, ok4
+    a3 = and ok5, ok6
+    a4 = and a1, a2
+    a5 = and a3, ok7
+    a6 = and a5, ok8
+    all = and a4, a6
+    all2 = and all, ok9
+    br all2 -> L_OK, L_ERR
+L_OK:
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_ERR:
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+  in
+  expect_run "fmt buffer unproduced interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let dir =
+       let b = Filename.temp_file "fmtunp" "" in
+       (try Sys.remove b with _ -> ());
+       Unix.mkdir b 0o755;
+       b
+     in
+     let spath = Filename.concat dir "h.s" in
+     let opath = Filename.concat dir "h.o" in
+     let bpath = Filename.concat dir "h" in
+     let outpath = Filename.concat dir "out" in
+     let oc = open_out spath in
+     output_string oc (Emit_asm.emit_asm m);
+     close_out oc;
+     let build =
+       Sys.command
+         (Printf.sprintf "as -o %s %s && ld -o %s %s && %s > %s"
+            opath spath bpath opath bpath outpath)
+     in
+     let out =
+       try
+         let ic = open_in outpath in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "fmt buffer unproduced asm" (build = 0 && out = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" build out)
+   with e -> report "fmt buffer unproduced asm" false (Printexc.to_string e))
+
 (* sa_fmt_bytes_into is five-arg (buf, len, out, cap, &out_len); the
    interp shared _into tail must not treat it as four-arg like
    bool/f64_shortest, which misread cap as out_len and copied nothing. *)
@@ -37992,6 +38080,7 @@ let () =
   test_json_dom_recycling ();
   test_handle_fakes_recycling ();
   test_fmt_b64_recycling ();
+  test_fmt_buffer_unproduced ();
   test_fmt_bytes_into ();
   test_compress_recycling ();
   test_multipart_recycling ();
