@@ -26348,6 +26348,219 @@ L_E:
                  ("stub for extern " ^ nm ^ ":"))
           && Util.contains nbr8_asm ("\n" ^ nm ^ ":\n"))
        [ "fork"; "waitpid"; "abort" ]);
+  (* KF-NBR-07 (muse 86837 self-selected weakest face,
+     round 2): signal() was canned in interp and ASM
+     (returned the signum, installed nothing) while
+     emit_c is true libc.  Pins lock the probe shapes
+     (16 shapes three-end match): old-handler chain,
+     invalid/kill/stop/reserved rejection, SIG_IGN and
+     custom-handler delivery, ASM abort under SIG_IGN
+     still signaled 6, and emit_c signal+sa_last_errno
+     compiling (declaration-shape conflict fixed). *)
+  expect_run "nbr7 interp signal old-chain invalid"
+    (prelude
+     ^ "@extern signal(signum: i32, handler: ptr) -> i64\n"
+     ^ "@main() -> i32:\nL_E:\n"
+     ^ "    r1 = call @signal(15, 0)\n"
+     ^ "    r2 = call @signal(15, 1)\n"
+     ^ "    r3 = call @signal(15, 0)\n"
+     ^ "    m1 = sub 0, 1\n"
+     ^ "    r4 = call @signal(0, 0)\n"
+     ^ "    r5 = call @signal(999, 1)\n"
+     ^ "    r6 = call @signal(9, 1)\n"
+     ^ "    r7 = call @signal(19, 1)\n"
+     ^ "    r8 = call @signal(32, 1)\n"
+     ^ "    r9 = call @signal(33, 1)\n"
+     ^ "    r10 = call @signal(65, 1)\n"
+     ^ "    r11 = call @signal(64, 1)\n"
+     ^ "    r12 = call @signal(64, 0)\n"
+     ^ "    a = eq r1, 0\n    b = eq r2, 0\n"
+     ^ "    c = eq r3, 1\n    d = eq r4, m1\n"
+     ^ "    e = eq r5, m1\n    f = eq r6, m1\n"
+     ^ "    g = eq r7, m1\n    h = eq r8, m1\n"
+     ^ "    i = eq r9, m1\n    j = eq r10, m1\n"
+     ^ "    k = eq r11, 0\n    l = eq r12, 1\n"
+     ^ "    ab = and a, b\n    cd = and c, d\n"
+     ^ "    ef = and e, f\n    gh = and g, h\n"
+     ^ "    ij = and i, j\n    kl = and k, l\n"
+     ^ "    abcd = and ab, cd\n    efgh = and ef, gh\n"
+     ^ "    ijkl = and ij, kl\n"
+     ^ "    all1 = and abcd, efgh\n"
+     ^ "    both = and all1, ijkl\n"
+     ^ "    !a\n    !b\n    !c\n    !d\n    !e\n    !f\n"
+     ^ "    !g\n    !h\n    !i\n    !j\n    !k\n    !l\n"
+     ^ "    !ab\n    !cd\n    !ef\n    !gh\n    !ij\n    !kl\n"
+     ^ "    !abcd\n    !efgh\n    !ijkl\n    !all1\n"
+     ^ "    !r1\n    !r2\n    !r3\n    !r4\n    !r5\n    !r6\n"
+     ^ "    !r7\n    !r8\n    !r9\n    !r10\n    !r11\n    !r12\n"
+     ^ "    !m1\n"
+     ^ "    br both -> L_OK, L_BAD\n"
+     ^ "L_OK:\n    !both\n"
+     ^ "    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n"
+     ^ "L_BAD:\n    !both\n    return 7\n")
+    0 "ok\n";
+  expect_run "nbr7 interp signal ign custom delivery"
+    (prelude
+     ^ "@const H_MSG = utf8:\"H\\n\"\n"
+     ^ "@extern signal(signum: i32, handler: ptr) -> i64\n"
+     ^ "@extern kill(pid: i32, sig: i32) -> i32\n"
+     ^ "@extern getpid() -> i32\n"
+     ^ "@const VT = vtable { call = @handler }\n"
+     ^ "@handler(sig: i64) -> i64:\nL_E:\n"
+     ^ "    call @sa_print_bytes(&H_MSG, 2)\n    !sig\n"
+     ^ "    return 0\n"
+     ^ "@main() -> i32:\nL_E:\n"
+     ^ "    r1 = call @signal(15, 1)\n"
+     ^ "    me = call @getpid()\n"
+     ^ "    r2 = call @kill(me, 15)\n"
+     ^ "    r3 = call @signal(15, 0)\n"
+     ^ "    vt = &VT\n    fn = load vt+0 as ptr\n"
+     ^ "    slot = alloc 8\n    store slot+0, fn as ptr\n"
+     ^ "    hp = load slot+0 as ptr\n"
+     ^ "    r4 = call @signal(10, hp)\n"
+     ^ "    r5 = call @kill(me, 10)\n"
+     ^ "    old = call @signal(10, 0)\n"
+     ^ "    a = eq r1, 0\n    b = eq r2, 0\n"
+     ^ "    c = eq r3, 1\n    d = eq r4, 0\n"
+     ^ "    e = eq r5, 0\n    f = eq old, hp\n"
+     ^ "    ab = and a, b\n    cd = and c, d\n"
+     ^ "    ef = and e, f\n    abcd = and ab, cd\n"
+     ^ "    both = and abcd, ef\n"
+     ^ "    !a\n    !b\n    !c\n    !d\n    !e\n    !f\n"
+     ^ "    !ab\n    !cd\n    !ef\n    !abcd\n"
+     ^ "    !old\n    !r5\n    !r4\n    !hp\n    !slot\n"
+     ^ "    !fn\n    !vt\n    !r3\n    !r2\n    !me\n    !r1\n"
+     ^ "    br both -> L_OK, L_BAD\n"
+     ^ "L_OK:\n    !both\n"
+     ^ "    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n"
+     ^ "L_BAD:\n    !both\n    return 7\n")
+    0 "H\nok\n";
+  let nbr7_pre =
+    nbr8_pre ^ "@const H_MSG = utf8:\"H\\n\"\n"
+  in
+  let (nbr7_st, nbr7_out, nbr7_err, nbr7_asm) =
+    nbr8_asm_run "nbr7_signal_chain"
+      (nbr7_pre
+       ^ "@extern signal(signum: i32, handler: ptr) -> i64\n"
+       ^ "@main() -> i32:\nL_E:\n"
+       ^ "    r1 = call @signal(15, 0)\n"
+       ^ "    r2 = call @signal(15, 1)\n"
+       ^ "    r3 = call @signal(15, 0)\n"
+       ^ "    m1 = sub 0, 1\n"
+       ^ "    r4 = call @signal(999, 1)\n"
+       ^ "    r5 = call @signal(9, 1)\n"
+       ^ "    r6 = call @signal(32, 1)\n"
+       ^ "    r7 = call @signal(15, m1)\n"
+       ^ "    a = eq r1, 0\n    b = eq r2, 0\n"
+       ^ "    c = eq r3, 1\n    d = eq r4, m1\n"
+       ^ "    e = eq r5, m1\n    f = eq r6, m1\n"
+       ^ "    g = eq r7, m1\n"
+       ^ "    ab = and a, b\n    cd = and c, d\n"
+       ^ "    ef = and e, f\n    abcd = and ab, cd\n"
+       ^ "    efg = and ef, g\n    both = and abcd, efg\n"
+       ^ "    !a\n    !b\n    !c\n    !d\n    !e\n    !f\n    !g\n"
+       ^ "    !ab\n    !cd\n    !ef\n    !abcd\n    !efg\n"
+       ^ "    !r1\n    !r2\n    !r3\n    !r4\n    !r5\n    !r6\n"
+       ^ "    !r7\n    !m1\n"
+       ^ "    br both -> L_OK, L_BAD\n"
+       ^ "L_OK:\n    !both\n"
+       ^ "    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n"
+       ^ "L_BAD:\n    !both\n    return 7\n")
+  in
+  check "nbr7 asm signal old-chain invalid reserved"
+    (nbr7_st = Some (Unix.WEXITED 0)
+     && nbr7_out = "ok\n" && nbr7_err = ""
+     && Util.contains nbr7_asm "\nsignal:\n"
+     && not (Util.contains nbr7_asm "stub for extern signal:"));
+  let (nbr7_st, nbr7_out, nbr7_err, _) =
+    nbr8_asm_run "nbr7_signal_delivery"
+      (nbr7_pre
+       ^ "@extern signal(signum: i32, handler: ptr) -> i64\n"
+       ^ "@extern kill(pid: i32, sig: i32) -> i32\n"
+       ^ "@extern getpid() -> i32\n"
+       ^ "@const VT = vtable { call = @handler }\n"
+       ^ "@handler(sig: i64) -> i64:\nL_E:\n"
+       ^ "    call @sa_print_bytes(&H_MSG, 2)\n    !sig\n"
+       ^ "    return 0\n"
+       ^ "@main() -> i32:\nL_E:\n"
+       ^ "    r1 = call @signal(15, 1)\n"
+       ^ "    me = call @getpid()\n"
+       ^ "    r2 = call @kill(me, 15)\n"
+       ^ "    r3 = call @signal(15, 0)\n"
+       ^ "    vt = &VT\n    fn = load vt+0 as ptr\n"
+       ^ "    slot = alloc 8\n    store slot+0, fn as ptr\n"
+       ^ "    hp = load slot+0 as ptr\n"
+       ^ "    r4 = call @signal(10, hp)\n"
+       ^ "    r5 = call @kill(me, 10)\n"
+       ^ "    old = call @signal(10, 0)\n"
+       ^ "    a = eq r1, 0\n    b = eq r2, 0\n"
+       ^ "    c = eq r3, 1\n    d = eq r4, 0\n"
+       ^ "    e = eq r5, 0\n    f = eq old, hp\n"
+       ^ "    ab = and a, b\n    cd = and c, d\n"
+       ^ "    ef = and e, f\n    abcd = and ab, cd\n"
+       ^ "    both = and abcd, ef\n"
+       ^ "    !a\n    !b\n    !c\n    !d\n    !e\n    !f\n"
+       ^ "    !ab\n    !cd\n    !ef\n    !abcd\n"
+       ^ "    !old\n    !r5\n    !r4\n    !hp\n    !slot\n"
+       ^ "    !fn\n    !vt\n    !r3\n    !r2\n    !me\n    !r1\n"
+       ^ "    br both -> L_OK, L_BAD\n"
+       ^ "L_OK:\n    !both\n"
+       ^ "    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n"
+       ^ "L_BAD:\n    !both\n    return 7\n")
+  in
+  check "nbr7 asm signal ign custom delivery"
+    (nbr7_st = Some (Unix.WEXITED 0)
+     && nbr7_out = "H\nok\n" && nbr7_err = "");
+  let (nbr7_st, nbr7_out, nbr7_err, _) =
+    nbr8_asm_run "nbr7_abort_ign"
+      (nbr7_pre
+       ^ "@extern signal(signum: i32, handler: ptr) -> i64\n"
+       ^ "@extern abort() -> void\n"
+       ^ "@main() -> i32:\nL_E:\n"
+       ^ "    call @sa_print_bytes(&BEFORE_MSG, 7)\n"
+       ^ "    r1 = call @signal(6, 1)\n    !r1\n"
+       ^ "    call @abort()\n    return 7\n")
+  in
+  check "nbr7 asm abort under sigign signaled"
+    (nbr7_st = Some (Unix.WSIGNALED Sys.sigabrt)
+     && nbr7_out = "before\n"
+     && nbr7_err = "PANIC: code=134 abort\n");
+  check "nbr7 emit_c signal sa_last_errno compiles"
+    (try
+       let m =
+         Compile.load_source ~filename:"<nbr7-emit-c>"
+           (nbr7_pre
+            ^ "@extern signal(signum: i32, handler: ptr) -> i64\n"
+            ^ "@extern sa_last_errno() -> i64\n"
+            ^ "@main() -> i32:\nL_E:\n"
+            ^ "    r1 = call @signal(999, 1)\n"
+            ^ "    e1 = call @sa_last_errno()\n"
+            ^ "    m1 = sub 0, 1\n"
+            ^ "    a = eq r1, m1\n    b = eq e1, 22\n"
+            ^ "    both = and a, b\n"
+            ^ "    !a\n    !b\n    !e1\n    !r1\n    !m1\n"
+            ^ "    br both -> L_OK, L_BAD\n"
+            ^ "L_OK:\n    !both\n"
+            ^ "    call @sa_print_bytes(&OK_MSG, 3)\n"
+            ^ "    return 0\n"
+            ^ "L_BAD:\n    !both\n    return 7\n")
+       in
+       ignore (Compile.verify m);
+       let cpath = Filename.concat dir "nbr7_emit_c.c" in
+       let bpath = Filename.concat dir "nbr7_emit_c.bin" in
+       let outpath = Filename.concat dir "nbr7_emit_c.out" in
+       let oc = open_out cpath in
+       output_string oc (Emit_c.emit_c m);
+       close_out oc;
+       Sys.command
+         (Printf.sprintf
+            "cc -std=c99 -pedantic-errors -O1 -o %s %s -lm 2>/dev/null"
+            (Filename.quote bpath) (Filename.quote cpath)) = 0
+       && Sys.command
+            (Printf.sprintf "%s > %s 2>/dev/null"
+               (Filename.quote bpath) (Filename.quote outpath)) = 0
+       && pq8_read outpath = "ok\n"
+     with _ -> false);
   (* AB1 (mismatch9, muse 84320): emit_c writes the
      interpreter PANIC line before the true abort();
      the C run_case above locks shell code 134 and

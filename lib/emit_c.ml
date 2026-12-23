@@ -8453,7 +8453,7 @@ static SA_UNUSED int64_t sa_cx_signal_pending(void) {
     size_t i;
     sa_cx_sig_installed = 1;
     for (i = 0; i < sizeof sigs / sizeof sigs[0]; i++)
-      signal(sigs[i], (void *)sa_cx_sig_handler);
+      signal(sigs[i], (void *)(uintptr_t)sa_cx_sig_handler);
   }
   return (int64_t)__atomic_exchange_n(&sa_cx_sig_mask, 0,
                                       __ATOMIC_SEQ_CST);
