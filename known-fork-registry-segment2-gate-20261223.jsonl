@@ -1,3 +1,4 @@
 {"gate": "GM-RUL", "segment": "segment2", "date": "20261223", "ruling_chain": "KQ1-KQ10/NQ1-NQ8/SQ1-SQ8/UQ1-UQ8/VQ1-VQ8(83664按荐)/XQ1-XQ8(83743按荐)/YQ1-YQ8(83785按荐);段二实施派单83843", "anchor": "segment2 DESIGN §9 VQ + preimpl-gate GM-T1..T6", "result": "齐备(AQ/DQ号未齐,VQ1 T2停)"}
 {"gate": "GM-MAT", "segment": "segment2", "date": "20261223", "note": "B余11/C6原文材料清单:panic邻面3(83159/83211)/响亮名2+SIGPIPE(83112/83159)/abort邻面5(AQ号未载入候选报差)/C6(第二文本+ASM panic段,AB/D1/D2缺号入候选,乙同记录VQ3)", "result": "齐备"}
 {"gate": "GM-T1", "segment": "segment2", "date": "20261223", "note": "P-T1段一17例+P-S1..S5开工全量重跑PASS不借绿;起点分支乙19/5/0;AQ/DQ未齐预注册;段三8例跳过", "result": "PASS"}
+{"gate": "GM-T2", "segment": "segment2", "date": "20261223", "note": "转正停(VQ1 AQ/DQ裁定号未载,cap例5定位未齐VQ8);G2转正前候选面/G5/P-T2负形三形守门PASS;G2转正后正例对照未跑待补号;段二不算完成", "result": "停-守门PASS"}
