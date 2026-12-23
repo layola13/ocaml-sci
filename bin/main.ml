@@ -527,6 +527,42 @@ let cache_key opts flags path =
                 "allocstinline=v2:" ^ env "SA_ALLOC_ST_INLINE"
                 ^ "/" ^ env "SA_NO_ALLOC_ST_INLINE";
                 "norel8=" ^ env "SA_NO_REL8";
+                (* Every other env switch that can change emitted
+                   bytes (muse 84480): the H18 density bundle is
+                   injected by --strip re-exec, which strips the
+                   flag itself, so without these the density tier
+                   and the default tier collided on one cache
+                   entry.  Pure timing/stats switches
+                   (SA_PROFILE, SA_OBJ_STATS, SA_REGALLOC_TIMING,
+                   census/debug prints) stay out: they do not
+                   change output (SA_PIN_CENSUS is in: it forces the
+                   clobber scan and can drop the fifth pin).  When
+                   adding a new emit switch,
+                   add it here. *)
+                String.concat ","
+                  (List.map
+                     (fun k -> k ^ "=" ^ env k)
+                     [ "SA_ABS32_K"; "SA_ALLOC_DIE";
+                       "SA_COMDAT_ALL_SLA"; "SA_CONST_COMDAT";
+                       "SA_CS_FRAME"; "SA_CS_MIN_GAIN";
+                       "SA_CS_PRESERVE"; "SA_CS_PROMOTE"; "SA_DEAD";
+                       "SA_DTLS_DEBUG"; "SA_EPI_STUB";
+                       "SA_FRAME_SHRINK"; "SA_FRAME_SORT";
+                       "SA_FUNCTION_SECTIONS"; "SA_IMM32_MOV";
+                       "SA_IMM32_ZX"; "SA_INLINE_SLA_COPY";
+                       "SA_MEMCPY_CALL"; "SA_MOVE_ELIDE";
+                       "SA_MOVE_ELIDE_DLOCAL"; "SA_MOVE_ELIDE_FW";
+                       "SA_MOVE_ELIDE_ZFILL"; "SA_NARROW";
+                       "SA_NOFRAME"; "SA_NO_COMDAT_HELPERS";
+                       "SA_PANIC_STUB"; "SA_PEEP"; "SA_PIN_CENSUS";
+                       "SA_PRO_STUB";
+                       "SA_PUSH_IMM"; "SA_REGALLOC";
+                       "SA_REGALLOC_PROMOTE"; "SA_REGALLOC_XZ";
+                       "SA_REMAT"; "SA_RETARGET_FAR"; "SA_RET_VOID";
+                       "SA_RSP_FRAME"; "SA_SLOT_SHARE";
+                       "SA_STRIP_DENSITY"; "SA_XCHG";
+                       "SA_XMM15_ZERO"; "SA_ZERO_ELIDE";
+                       "SA_ZERO_PAIR" ]);
                 "sa_path=" ^ norm_env_path "SA_PATH";
                 "sa_std_path=" ^ norm_env_path "SA_STD_PATH";
                 "maxsrc=" ^ env "SA_MAX_SOURCE_BYTES";
