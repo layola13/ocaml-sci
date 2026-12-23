@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=28 candidates=0 tombstones=13 change_log=35
+counts: entries=28 candidates=0 tombstones=13 change_log=36
 layers: A=24 B=12 C=5
-registry_sha256: 5507f0c3e1560207eefe5036332d95e5d57116600dc3290e43c68615286f3eb6
+registry_sha256: 0e2f8976a248ab26816bff17b307d086e7d954ccd86a4259492d25ab7992b79f
 
 ## entries
 
@@ -288,9 +288,12 @@ registry_sha256: 5507f0c3e1560207eefe5036332d95e5d57116600dc3290e43c68615286f3eb
     "consecutive_red": null
   },
   "first_seen": "segment2 T3入表评估",
-  "last_seen": "segment2 T3",
+  "last_seen": "PQ7 heap帽评估 probe21形+pin10名(85892)",
   "gaps": [
-    "PQ7登记另议不混panic文段;邻面不构成归一资格"
+    "PQ7登记另议不混panic文段;邻面不构成归一资格",
+    "PQ7 heap帽评估先行已做(muse85892,评估段lib零改):ASM 16MiB .bss bump arena累积帽(Release no-op,churn撞帽实证)单块精确界16777208,interp/C仅[0,1GiB]单块帽;probe21形match9/fork12,pin pq7 10名锁现形;扩容三案评估与推荐序见RESULT-ruili-c-pq7-heap-cap-20261223.md,实施待muse裁",
+    "growvec new OOM 1217现形细化(85892 probe):ASM独有exit193无文(头arena满),mmap真失败-errno不认落穿静默(g10),emit_c malloc/calloc不查null静默(g04/g10),interp Fatal rc2;neg max push ASM无符号cap比静默叉(g13,pin锁);1217补文+守卫推荐序见RESULT,本段未实施",
+    "unicode len帽/null-OOB SIGSEGV/malloc负守卫面维持登记未动(PQ7其余点);PQ8邻面维持登记(85892)"
   ]
 }
 ```
@@ -1729,7 +1732,8 @@ registry_sha256: 5507f0c3e1560207eefe5036332d95e5d57116600dc3290e43c68615286f3eb
   "gaps": [
     "B1动态文已落地(84911第二簇):.Lsa_panic_dyn条件发射helper,Panic/Panic_msg/assert_eq三端逐字节等,probe27match静默0,pin panb1 20名;码/len i63归一+PQ6守卫emit_c同归一;B0 rc三码现形已等(1215=191/1216=192/9001=169)",
     "B2固定码文已落地(84911/85088第三簇):100/107(heap+stack)/109/1215push/1216reservation/1402form-UTF8拆标签/9001经B1 helper rodata文三端逐字节等,ASM growvec extend镜像i63 quirk(非零add_len恒1216 extend overflow,1215 extend标签不可达镜像),probe22形20match+2登记形静默0,pin panb2 23名;旧无文形再现入未解释",
-    "邻面登记不随本条退役消失:ASM heap 16MiB arena帽(alloc>16MiB且<=1GiB ASM panic107/interp+C ok)、unicode len>200000/arena帽1402 OOM文、growvec new OOM 1217无文、null/OOB SIGSEGV与malloc负守卫面(PQ7);heap alloc>1GiB/负数三端统一panic107(85088),借码4点exact oracle文同簇闭合(见KF-PAN-02墓碑gaps更新)"
+    "邻面登记不随本条退役消失:ASM heap 16MiB arena帽(alloc>16MiB且<=1GiB ASM panic107/interp+C ok)、unicode len>200000/arena帽1402 OOM文、growvec new OOM 1217无文、null/OOB SIGSEGV与malloc负守卫面(PQ7);heap alloc>1GiB/负数三端统一panic107(85088),借码4点exact oracle文同簇闭合(见KF-PAN-02墓碑gaps更新)",
+    "PQ7 heap帽评估(85892):邻面heap帽/1217现形probe21形+pin10名锁,评估推荐见RESULT-ruili-c-pq7-heap-cap-20261223.md;本条墓碑不变,邻面仍登记于KF-NBR-01 gaps"
   ]
 }
 ```
@@ -2762,6 +2766,16 @@ registry_sha256: 5507f0c3e1560207eefe5036332d95e5d57116600dc3290e43c68615286f3eb
   "ruling_relay": 85701,
   "segment": "pq9-try-early-return",
   "type": "退役"
+}
+```
+
+```json
+{
+  "entry_id": "KF-NBR-01/KF-ASM-01",
+  "note": "PQ7 heap帽评估先行(muse85892):probe21形match9/fork12精修静默3形4端(1217/负数邻面),pin pq7 10名,lib零改;KF-NBR-01 gaps细化+KF-ASM-01墓碑gaps追加,entries/candidates/tombstones 28/0/13不变,change_log35->36;扩容/1217补文推荐待muse裁,TLS FQ/SQ5排后,PQ8维持登记",
+  "ruling_relay": 85892,
+  "segment": "pq7-heap-cap-assessment",
+  "type": "改"
 }
 ```
 
