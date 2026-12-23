@@ -26206,6 +26206,148 @@ L_E:
     (prelude
      ^ "@main() -> i32:\nL_E:\n    panic 134\n    return 0\n")
     134 "";
+  (* KF-NBR-08/06 (muse 86688 self-selected weakest
+     face): ASM fork/waitpid/kill/getpid were the loud
+     stub99 while interp/emit_c are true libc (PQ8
+     fork2).  True syscalls now; pins lock the ASM
+     shapes the probe measured (17 shapes three-end
+     match): fork child abort reaped st=6, waitpid
+     no-child/bad-options -1 with status untouched,
+     kill self SIGABRT signaled death, getpid
+     positive/stable with kill(self,0)=0, and no
+     stub text for the four names. *)
+  let nbr8_asm_run name src =
+    try
+      let m = Compile.load_source ~filename:"<nbr8-asm>" src in
+      ignore (Compile.verify m);
+      let asm = Emit_asm.emit_asm m in
+      let spath = Filename.concat dir (name ^ ".s") in
+      let opath = Filename.concat dir (name ^ ".o") in
+      let bpath = Filename.concat dir (name ^ ".bin") in
+      let outpath = Filename.concat dir (name ^ ".out") in
+      let errpath = Filename.concat dir (name ^ ".err") in
+      let oc = open_out spath in
+      output_string oc asm;
+      close_out oc;
+      if Sys.command
+           (Printf.sprintf "as -o %s %s && ld -o %s %s"
+              (Filename.quote opath) (Filename.quote spath)
+              (Filename.quote bpath) (Filename.quote opath)) <> 0
+      then (None, "", "", asm)
+      else begin
+        let outfd =
+          Unix.openfile outpath
+            [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o644 in
+        let errfd =
+          Unix.openfile errpath
+            [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o644 in
+        let pid =
+          Unix.create_process bpath [| bpath |] Unix.stdin
+            outfd errfd in
+        Unix.close outfd;
+        Unix.close errfd;
+        let status = snd (Unix.waitpid [] pid) in
+        (Some status, pq8_read outpath, pq8_read errpath, asm)
+      end
+    with _ -> (None, "", "", "")
+  in
+  let nbr8_pre =
+    "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n"
+    ^ "@const BEFORE_MSG = utf8:\"before\\n\"\n"
+    ^ "@const OK_MSG = utf8:\"ok\\n\"\n"
+  in
+  let (nbr8_st, nbr8_out, nbr8_err, nbr8_asm) =
+    nbr8_asm_run "nbr8_fork_abort"
+      (nbr8_pre
+       ^ "@extern fork() -> i32\n"
+       ^ "@extern waitpid(pid: i32, status: ptr, options: i32) -> i32\n"
+       ^ "@extern abort() -> void\n"
+       ^ "@main() -> i32:\nL_E:\n"
+       ^ "    call @sa_print_bytes(&BEFORE_MSG, 7)\n"
+       ^ "    stslot = alloc 8\n    store stslot+0, -777 as i32\n"
+       ^ "    p = call @fork()\n    ischild = eq p, 0\n"
+       ^ "    br ischild -> L_CHILD, L_PARENT\n"
+       ^ "L_CHILD:\n    !ischild\n    !p\n    !stslot\n"
+       ^ "    call @abort()\n    return 3\n"
+       ^ "L_PARENT:\n    !ischild\n"
+       ^ "    w = call @waitpid(p, stslot, 0)\n"
+       ^ "    st = load stslot+0 as i32\n"
+       ^ "    steq = eq st, 6\n    weq = eq w, p\n"
+       ^ "    both = and steq, weq\n    !steq\n    !weq\n"
+       ^ "    !st\n    !w\n    !p\n    !stslot\n"
+       ^ "    br both -> L_OK, L_BAD\n"
+       ^ "L_OK:\n    !both\n"
+       ^ "    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n"
+       ^ "L_BAD:\n    !both\n    return 7\n")
+  in
+  check "nbr8 asm fork child abort waitpid st6"
+    (nbr8_st = Some (Unix.WEXITED 0)
+     && nbr8_out = "before\nok\n"
+     && nbr8_err = "PANIC: code=134 abort\n");
+  let (nbr8_st, nbr8_out, nbr8_err, _) =
+    nbr8_asm_run "nbr8_waitpid_fail"
+      (nbr8_pre
+       ^ "@extern waitpid(pid: i32, status: ptr, options: i32) -> i32\n"
+       ^ "@main() -> i32:\nL_E:\n"
+       ^ "    stslot = alloc 8\n    store stslot+0, -777 as i32\n"
+       ^ "    m1 = sub 0, 1\n"
+       ^ "    w1 = call @waitpid(m1, stslot, 0)\n"
+       ^ "    w2 = call @waitpid(m1, stslot, 1073741824)\n"
+       ^ "    st = load stslot+0 as i32\n"
+       ^ "    a = eq w1, m1\n    b = eq w2, m1\n"
+       ^ "    c = eq st, -777\n"
+       ^ "    ab = and a, b\n    both = and ab, c\n"
+       ^ "    !a\n    !b\n    !c\n    !ab\n"
+       ^ "    !st\n    !w2\n    !w1\n    !m1\n    !stslot\n"
+       ^ "    br both -> L_OK, L_BAD\n"
+       ^ "L_OK:\n    !both\n"
+       ^ "    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n"
+       ^ "L_BAD:\n    !both\n    return 7\n")
+  in
+  check "nbr8 asm waitpid no-child bad-options -1"
+    (nbr8_st = Some (Unix.WEXITED 0)
+     && nbr8_out = "ok\n" && nbr8_err = "");
+  let (nbr8_st, nbr8_out, nbr8_err, _) =
+    nbr8_asm_run "nbr8_kill_sigabrt"
+      (nbr8_pre
+       ^ "@extern kill(pid: i32, sig: i32) -> i32\n"
+       ^ "@extern getpid() -> i32\n"
+       ^ "@main() -> i32:\nL_E:\n"
+       ^ "    call @sa_print_bytes(&BEFORE_MSG, 7)\n"
+       ^ "    me = call @getpid()\n"
+       ^ "    r = call @kill(me, 6)\n    !r\n    !me\n    return 7\n")
+  in
+  check "nbr8 asm kill self sigabrt signaled"
+    (nbr8_st = Some (Unix.WSIGNALED Sys.sigabrt)
+     && nbr8_out = "before\n" && nbr8_err = "");
+  let (nbr8_st, nbr8_out, nbr8_err, _) =
+    nbr8_asm_run "nbr8_getpid_kill0"
+      (nbr8_pre
+       ^ "@extern kill(pid: i32, sig: i32) -> i32\n"
+       ^ "@extern getpid() -> i32\n"
+       ^ "@main() -> i32:\nL_E:\n"
+       ^ "    a = call @getpid()\n    b = call @getpid()\n"
+       ^ "    r = call @kill(a, 0)\n"
+       ^ "    pos = sgt a, 0\n    seq = eq a, b\n"
+       ^ "    req = eq r, 0\n"
+       ^ "    ps = and pos, seq\n    both = and ps, req\n"
+       ^ "    !pos\n    !seq\n    !req\n    !ps\n"
+       ^ "    !r\n    !b\n    !a\n"
+       ^ "    br both -> L_OK, L_BAD\n"
+       ^ "L_OK:\n    !both\n"
+       ^ "    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n"
+       ^ "L_BAD:\n    !both\n    return 7\n")
+  in
+  check "nbr8 asm getpid stable kill sig0"
+    (nbr8_st = Some (Unix.WEXITED 0)
+     && nbr8_out = "ok\n" && nbr8_err = "");
+  check "nbr8 asm proc family no stub"
+    (List.for_all
+       (fun nm ->
+          not (Util.contains nbr8_asm
+                 ("stub for extern " ^ nm ^ ":"))
+          && Util.contains nbr8_asm ("\n" ^ nm ^ ":\n"))
+       [ "fork"; "waitpid"; "abort" ]);
   (* AB1 (mismatch9, muse 84320): emit_c writes the
      interpreter PANIC line before the true abort();
      the C run_case above locks shell code 134 and
