@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=36 candidates=0 tombstones=4 change_log=26
+counts: entries=35 candidates=0 tombstones=5 change_log=27
 layers: A=23 B=12 C=5
-registry_sha256: 1e3f3a0eb92ff0fd527281346da5d7e7fe5512dc83de7691e1eede5047a4b7df
+registry_sha256: 46abfeef07b2120cb26ac82a49ca2b195066bd51bf36c6f235af8a9daa2befb7
 
 ## entries
 
@@ -60,69 +60,9 @@ registry_sha256: 1e3f3a0eb92ff0fd527281346da5d7e7fe5512dc83de7691e1eede5047a4b7d
     "consecutive_red": null
   },
   "first_seen": "abort段",
-  "last_seen": "mismatch9逐名归因修复(84320)",
+  "last_seen": "AB2 ASM abort补齐(84518)",
   "gaps": [
-    "G4 ASM stub99静态推断未实测"
-  ]
-}
-```
-
-### KF-ABT-02
-```json
-{
-  "id": "KF-ABT-02",
-  "layer": "C",
-  "class": "abort",
-  "key_type": "class-rule",
-  "key": "abort-ab1-ab2",
-  "name": "abort AB1/AB2",
-  "shapes": {
-    "interp": {
-      "rc": 134,
-      "wait": null,
-      "stdout": "before\n",
-      "stderr": "abort文"
-    },
-    "emit_c": {
-      "rc": null,
-      "wait": "-6",
-      "stdout": "before\n",
-      "stderr": "PANIC: code=134 abort\n"
-    }
-  },
-  "cause": "待实施消除",
-  "normalize": {
-    "equiv_class": "abort",
-    "allow_fields": [
-      "rc",
-      "wait",
-      "stderr_text"
-    ],
-    "short_transfer_scope": null
-  },
-  "status": "待实施批",
-  "batch": "AB1/AB2",
-  "ruling": {
-    "dispatch_relay": 83211,
-    "ruling_relay": 83243,
-    "closure_relay": 83929,
-    "files": [
-      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
-    ]
-  },
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "对应批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "segment2 T4形锁入表",
-  "last_seen": "mismatch9逐名归因修复(84320)",
-  "gaps": [
-    "AB1已实施(mismatch9 84320);AB2 ASM写整行去stub99未实施"
+    "AB2已实施(84518):ASM两名(abort/sa_std_process_abort)写PANIC整行后SIGABRT信号死,stderr与interp/emit_c逐字同;exit形134/-6登记等价留存"
   ]
 }
 ```
@@ -2075,6 +2015,66 @@ registry_sha256: 1e3f3a0eb92ff0fd527281346da5d7e7fe5512dc83de7691e1eede5047a4b7d
 
 ## tombstones
 
+### KF-ABT-02
+```json
+{
+  "id": "KF-ABT-02",
+  "layer": "C",
+  "class": "abort",
+  "key_type": "class-rule",
+  "key": "abort-ab1-ab2",
+  "name": "abort AB1/AB2",
+  "shapes": {
+    "interp": {
+      "rc": 134,
+      "wait": null,
+      "stdout": "before\n",
+      "stderr": "abort文"
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "before\n",
+      "stderr": "PANIC: code=134 abort\n"
+    }
+  },
+  "cause": "待实施消除",
+  "normalize": {
+    "equiv_class": "abort",
+    "allow_fields": [
+      "rc",
+      "wait",
+      "stderr_text"
+    ],
+    "short_transfer_scope": null
+  },
+  "status": "已消除",
+  "batch": "AB1/AB2",
+  "ruling": {
+    "dispatch_relay": 83211,
+    "ruling_relay": 83243,
+    "closure_relay": 83929,
+    "files": [
+      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "对应批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T4形锁入表",
+  "last_seen": "AB2 ASM abort补齐(84518)",
+  "gaps": [
+    "AB1已实施(mismatch9 84320);AB2已实施(84518):ASM写整行去stub99,批落地退役墓碑;旧分叉形(stub99/信号无文)再现入未解释"
+  ]
+}
+```
+
 ### KF-DIR-01
 ```json
 {
@@ -2580,6 +2580,16 @@ registry_sha256: 1e3f3a0eb92ff0fd527281346da5d7e7fe5512dc83de7691e1eede5047a4b7d
   "note": "D1窄守卫实施(muse84320派单,DQ裁定83278):closedir/readdir可证非DIR形(readdir NULL+registry inbound缓冲)emit_c响亮同文rc1,语料三例转match;DIR-01..03与D1形锁DIR-04退役墓碑entries40->36/tombstones0->4,D2随166(KF-DIR-05)不变;旧分叉形再现按墓碑入未解释",
   "ruling_relay": 84320,
   "segment": "mismatch9",
+  "type": "退役"
+}
+```
+
+```json
+{
+  "entry_id": "KF-ABT-02",
+  "note": "AB2实施(muse84518派单,AQ裁定83243):ASM abort去stub99+sa_std_process_abort补PANIC整行,双名stderr逐字同后SIGABRT信号死(-6);AB1/AB2批落地KF-ABT-02退役墓碑entries36->35/tombstones4->5,KF-ABT-01 exit形134/-6登记等价留存gaps更新",
+  "ruling_relay": 84518,
+  "segment": "ab2-capb",
   "type": "退役"
 }
 ```
