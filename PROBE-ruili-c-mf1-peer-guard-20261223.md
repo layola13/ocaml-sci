@@ -91,6 +91,16 @@ known-fork-registry-mf1-evidence-
 20261223.jsonl（before 段，after 补
 同文件）。
 
+补记（pin 抽块时发现，同簇）：p25
+sa_b64dec 单独声明（无 simd/deno）正常
+形，ASM stub 调用 .Lb64_val 而其发射
+条件只认 deno_btoa/atob/b64dec_simd，
+ld undefined reference 对两端 ok。
+before fork 非静默，修发射条件含
+sa_b64dec。合计 25 形 before match10/
+fork15/静默10，after match24/fork1
+（p23 i63 残差）/段内静默0。
+
 ## 实施口径（镜像既有两端，不翻规格）
 
 - ASM sa_hexdec/sa_esc_html：len 有符号

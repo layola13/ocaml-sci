@@ -12871,7 +12871,10 @@ let emit_builtins m buf =
       e "    .byte 1, 2, 3, 10, 12, 13, 14, 15, 16, 17, 23, 26, 27, 28, 29, 30, 31"
     end
   end;
-  if (declared "sa_deno_btoa" || declared "sa_deno_atob" || declared "sa_b64dec_simd") then begin
+  (* KF-NBR-01 peer guards (87527): sa_b64dec alone
+     also needs .Lb64_val; without it the ASM stub
+     failed to link (undefined reference). *)
+  if (declared "sa_deno_btoa" || declared "sa_deno_atob" || declared "sa_b64dec" || declared "sa_b64dec_simd") then begin
     e ".Lb64_val:";
     e "    movzx eax, al";
     e "    cmp eax, 65";
