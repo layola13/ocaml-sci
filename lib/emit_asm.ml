@@ -5892,14 +5892,22 @@ let emit_builtins m buf =
       "    xor eax, eax";
       "    ret";
       "sa_unicode_normalize:";
+      (* len <= 0 returns 0 before form validation, mirroring
+         interp/emit_c (87387: negative len used to fall into
+         the unsigned cap check and panic 1402).  The old
+         200000 hard cap is replaced by a heap_cap pre-bound
+         (overflow guard for the scratch multiply); the
+         cursor+scratch <= heap_cap check below is the real
+         gate, so arena-resident inputs up to ~34M normalize
+         like the other ends. *)
       "    test rsi, rsi";
-      "    jnz .Luni_main";
+      "    jg .Luni_main";
       "    xor eax, eax";
       "    ret";
       ".Luni_main:";
       "    cmp edx, 3";
       "    ja .Luni_panic_form";
-      "    cmp rsi, 200000";
+      ("    cmp rsi, " ^ heap_cap_s);
       "    ja .Luni_panic_oom";
       "    push rbp";
       "    mov rbp, rsp";
@@ -5921,7 +5929,12 @@ let emit_builtins m buf =
       "    mov rax, [rip + sa_heap_cursor]";
       "    mov [rbp-88], rax";
       "    mov rcx, rsi";
-      "    imul rcx, rcx, 80";
+      (* scratch factor 32 (was 80): worst decomposition
+         expansion in the fully-expanded tables is compat
+         U+FDFA 18 cps / 3 input bytes = 6 cps/byte, so
+         count <= 6*len and the u32 scratch needs <= 24*len
+         bytes; 32*len+256 keeps a 33% margin (87387). *)
+      "    imul rcx, rcx, 32";
       "    add rcx, 256";
       "    add rcx, rax";
       ("    cmp rcx, " ^ heap_cap_s);
@@ -6218,8 +6231,11 @@ let emit_builtins m buf =
       "    inc r14";
       "    jmp .Luni_measure_loop";
       ".Luni_maybe_write:";
+      (* signed cap compare: a negative cap must not write,
+         mirroring interp/emit_c cap >= needed (87387: the
+         unsigned jb treated cap=-1 as huge and wrote). *)
       "    cmp [rbp-80], r12";
-      "    jb .Luni_done";
+      "    jl .Luni_done";
       "    cmp qword ptr [rbp-72], 0";
       "    je .Luni_done";
       "    mov r13, [rbp-72]";
