@@ -36465,6 +36465,235 @@ let test_signal () =
    with e -> report "signal asm" false (Printexc.to_string e))
 
 
+(* muse 84189: sa_signal_default must restore the true old
+   disposition, and interp sa_term_winsize must query the real tty.
+   The signal driver ignores SIGUSR1 before exec (ignored
+   dispositions survive exec), so each watch/ignore + default cycle
+   must bring back SIG_IGN: the self-kill is then harmless.  The
+   old always-SIG_DFL restore dies on the first kill.  The winsize
+   driver puts the child on a 33x111 pty (640x480 pixels) with
+   bogus LINES/COLUMNS in env; env must not override the tty. *)
+let test_signal_restore_winsize () =
+  let sig_src = prelude ^ {|@extern sa_signal_watch(sig: i32) -> i32
+@extern sa_signal_ignore(sig: i32) -> i32
+@extern sa_signal_default(sig: i32) -> i32
+@extern sa_unix_kill(pid: i32, sig: i32) -> i32
+@extern sa_std_process_id() -> u32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    me = call @sa_std_process_id()
+    r = call @sa_signal_watch(10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_signal_watch(10)
+    !r
+    r = call @sa_signal_default(10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_unix_kill(me, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_signal_watch(10)
+    !r
+    r = call @sa_signal_ignore(10)
+    !r
+    r = call @sa_signal_default(10)
+    !r
+    r = call @sa_unix_kill(me, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    r = call @sa_signal_ignore(10)
+    !r
+    r = call @sa_signal_watch(10)
+    !r
+    r = call @sa_signal_default(10)
+    !r
+    r = call @sa_unix_kill(me, 10)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !r
+    !me
+    ok = eq cnt, 5
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|} in
+  let win_src = prelude ^ {|@extern sa_term_winsize(handle: u64, &out_size: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_E:
+    ok = eq v, want
+    !v
+    !want
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    return 1
+L_N:
+    !ok
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0 as i64
+    slot = alloc 8
+    st = call @sa_term_winsize(1, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !st
+    v = load slot+0 as u16
+    c = call @chk(v, 33)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+2 as u16
+    c = call @chk(v, 111)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+4 as u16
+    c = call @chk(v, 640)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+6 as u16
+    c = call @chk(v, 480)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_term_winsize(999, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    !st
+    !slot
+    ok = eq cnt, 6
+    !cnt
+    br ok -> L_Y, L_N
+L_Y:
+    !ok
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_N:
+    !ok
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|} in
+  let dir =
+    let base = Filename.temp_file "ocaml_sci_sigwin_" "" in
+    (try Sys.remove base with _ -> ());
+    Unix.mkdir base 0o755; base
+  in
+  let write name content =
+    let path = Filename.concat dir name in
+    let oc = open_out path in output_string oc content; close_out oc;
+    path
+  in
+  let sig_driver = write "sig_drive.py" {|import signal, subprocess, sys
+signal.signal(signal.SIGUSR1, signal.SIG_IGN)
+p = subprocess.Popen(sys.argv[1:], stdout=subprocess.PIPE,
+                     stderr=subprocess.STDOUT)
+out = p.communicate(timeout=20)[0]
+assert p.returncode == 0, (p.returncode, out)
+assert b"ok" in out, out
+|} in
+  let win_driver = write "win_drive.py" {|import fcntl, os, pty, select, struct, subprocess, sys, termios, time
+master, slave = pty.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 33, 111, 640, 480))
+env = dict(os.environ, LINES="7", COLUMNS="9")
+p = subprocess.Popen(sys.argv[1:], stdin=slave, stdout=slave,
+                     stderr=slave, env=env, close_fds=True)
+os.close(slave)
+data = b""
+deadline = time.time() + 20
+while time.time() < deadline:
+    r, _, _ = select.select([master], [], [], 0.2)
+    if r:
+        try:
+            chunk = os.read(master, 65536)
+        except OSError:
+            break
+        if not chunk:
+            break
+        data += chunk
+    if p.poll() is not None:
+        break
+rc = p.wait(timeout=5)
+assert rc == 0, (rc, data)
+assert b"ok" in data, data
+|} in
+  let run_case name slug driver src =
+    let sapath = write (slug ^ ".sa") src in
+    (try
+       let m = Compile.load_source ~filename:"<test>" src in
+       ignore (Compile.verify m);
+       let spath = Filename.concat dir (slug ^ ".s") in
+       let opath = Filename.concat dir (slug ^ ".o") in
+       let bpath = Filename.concat dir (slug ^ ".bin") in
+       let oc = open_out spath in
+       output_string oc (Emit_asm.emit_asm m); close_out oc;
+       let build =
+         Sys.command
+           (Printf.sprintf "as -o %s %s && ld -o %s %s"
+              (Filename.quote opath) (Filename.quote spath)
+              (Filename.quote bpath) (Filename.quote opath))
+       in
+       if build <> 0 then report (name ^ " asm") false "as/ld failed"
+       else
+         let rc =
+           Sys.command
+             (Printf.sprintf "python3 %s %s"
+                (Filename.quote driver) (Filename.quote bpath))
+         in
+         report (name ^ " asm") (rc = 0) (Printf.sprintf "rc=%d" rc)
+     with e -> report (name ^ " asm") false (Printexc.to_string e));
+    let main_exe =
+      Filename.concat
+        (Filename.dirname Sys.argv.(0))
+        (Filename.concat ".." (Filename.concat "bin" "main.exe"))
+    in
+    if Sys.file_exists main_exe then
+      let rc =
+        Sys.command
+          (Printf.sprintf "python3 %s %s run %s"
+             (Filename.quote driver) (Filename.quote main_exe)
+             (Filename.quote sapath))
+      in
+      report (name ^ " interp") (rc = 0) (Printf.sprintf "rc=%d" rc)
+    else report (name ^ " interp") false "main.exe not found"
+  in
+  run_case "signal restore old handler" "sig_restore" sig_driver sig_src;
+  run_case "term winsize real tty" "win_tty" win_driver win_src
+
+
 let test_itimer () =
   let src = prelude ^ {|@extern sa_setitimer(which: i64, interval_ns: i64, value_ns: i64, &old_interval: ptr, &old_value: ptr) -> i64
 @extern sa_getitimer(which: i64, &interval: ptr, &value: ptr) -> i64
@@ -38030,6 +38259,7 @@ let () =
   test_unix_fdstat ();
   test_unix_lockf ();
   test_signal ();
+  test_signal_restore_winsize ();
   test_itimer ();
   test_thr_s1 ();
   test_thr_s2 ();

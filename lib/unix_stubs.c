@@ -73,15 +73,34 @@ static int sa_signal_valid(int sig)
   return sig >= 1 && sig <= 64 && sig != 9 && sig != 19
          && sig != 32 && sig != 33;
 }
+/* Disposition displaced by the first watch/ignore per signal, so
+ * sa_signal_default restores the true old handler (which may be
+ * SIG_IGN inherited across exec, or a runtime handler) instead of
+ * always resetting to SIG_DFL.  Repeated watch/ignore keeps the
+ * first saved disposition; a restore clears it, so the next
+ * watch/ignore captures afresh.  default with nothing saved is
+ * SIG_DFL, as before. */
+static struct sigaction sa_signal_old_act[64];
+static int sa_signal_old_valid[64];
 static int sa_signal_install(int sig, int mode)
 {
-  struct sigaction act;
+  struct sigaction act, displaced;
   if (!sa_signal_valid(sig)) return -22;
-  act.sa_handler = mode == 0 ? sa_signal_handler
-                   : mode == 1 ? SIG_IGN : SIG_DFL;
-  sigemptyset(&act.sa_mask);
-  act.sa_flags = 0;
-  if (sigaction(sig, &act, NULL) < 0) return -errno;
+  if (mode == 2 && sa_signal_old_valid[sig - 1]) {
+    act = sa_signal_old_act[sig - 1];
+  } else {
+    act.sa_handler = mode == 0 ? sa_signal_handler
+                     : mode == 1 ? SIG_IGN : SIG_DFL;
+    sigemptyset(&act.sa_mask);
+    act.sa_flags = 0;
+  }
+  if (sigaction(sig, &act, &displaced) < 0) return -errno;
+  if (mode == 2)
+    sa_signal_old_valid[sig - 1] = 0;
+  else if (!sa_signal_old_valid[sig - 1]) {
+    sa_signal_old_act[sig - 1] = displaced;
+    sa_signal_old_valid[sig - 1] = 1;
+  }
   if (mode != 0)
     atomic_fetch_and_explicit(&sa_signal_pending_bits,
                               ~((uint64_t)1 << (sig - 1)),

@@ -15290,7 +15290,16 @@ sa_setitimer sa_getitimer|}
     mov eax, 15
     syscall
     ud2|};
-      (* .Lsignal_install: edi=signum esi=mode(0 watch 1 ign 2 dfl) *)
+      (* .Lsignal_install: edi=signum esi=mode(0 watch 1 ign
+         2 restore).  The first watch/ignore per signal saves the
+         displaced kernel sigaction in sa_signal_old_state
+         (64 slots x 40B: valid flag + handler/flags/restorer/mask)
+         and mode 2 restores it verbatim -- the true old handler,
+         e.g. SIG_IGN inherited across exec -- instead of always
+         resetting to SIG_DFL.  Repeated watch/ignore keeps the
+         first saved disposition; restore clears the slot so the
+         next watch/ignore captures afresh.  Mode 2 with nothing
+         saved is SIG_DFL, as before. *)
       e {|.Lsignal_install:
     cmp edi, 1
     jl .Lsignal_einval
@@ -15306,37 +15315,75 @@ sa_setitimer sa_getitimer|}
     je .Lsignal_einval
     push rbx
     push r12
+    push r13
     mov ebx, edi
     mov r12d, esi
-    sub rsp, 32
+    lea r13, [rip + sa_signal_old_state]
+    mov eax, ebx
+    dec eax
+    imul rax, rax, 40
+    add r13, rax
+    sub rsp, 64
+    cmp esi, 2
+    jne .Lsignal_new_act
+    cmp qword ptr [r13], 0
+    je .Lsignal_dfl_act
+    mov rax, [r13+8]
+    mov [rsp], rax
+    mov rax, [r13+16]
+    mov [rsp+8], rax
+    mov rax, [r13+24]
+    mov [rsp+16], rax
+    mov rax, [r13+32]
+    mov [rsp+24], rax
+    jmp .Lsignal_do
+.Lsignal_dfl_act:
+    xor eax, eax
+    jmp .Lsignal_store_handler
+.Lsignal_new_act:
     cmp esi, 0
     je .Lsignal_watch_act
     mov eax, 1
-    cmp esi, 1
-    je .Lsignal_store_handler
-    xor eax, eax
 .Lsignal_store_handler:
     mov [rsp], rax
     mov qword ptr [rsp+8], 0
     mov qword ptr [rsp+16], 0
-    jmp .Lsignal_mask
+    mov qword ptr [rsp+24], 0
+    jmp .Lsignal_do
 .Lsignal_watch_act:
     lea rax, [rip + .Lsa_signal_handler]
     mov [rsp], rax
     mov qword ptr [rsp+8], 67108864
     lea rax, [rip + .Lsa_signal_restorer]
     mov [rsp+16], rax
-.Lsignal_mask:
     mov qword ptr [rsp+24], 0
+.Lsignal_do:
     mov edi, ebx
     mov rsi, rsp
-    xor edx, edx
+    lea rdx, [rsp+32]
     mov r10d, 8
     mov eax, 13
     syscall
-    add rsp, 32
     cmp rax, 0
-    jl .Lsignal_err
+    jl .Lsignal_err_sp
+    cmp r12d, 2
+    je .Lsignal_restored
+    cmp qword ptr [r13], 0
+    jne .Lsignal_pending_clear
+    mov rax, [rsp+32]
+    mov [r13+8], rax
+    mov rax, [rsp+40]
+    mov [r13+16], rax
+    mov rax, [rsp+48]
+    mov [r13+24], rax
+    mov rax, [rsp+56]
+    mov [r13+32], rax
+    mov qword ptr [r13], 1
+    jmp .Lsignal_pending_clear
+.Lsignal_restored:
+    mov qword ptr [r13], 0
+.Lsignal_pending_clear:
+    add rsp, 64
     cmp r12d, 0
     je .Lsignal_ok
     mov ecx, ebx
@@ -15347,10 +15394,14 @@ sa_setitimer sa_getitimer|}
     lock and [rip + sa_signal_pending_state], rax
 .Lsignal_ok:
     xor eax, eax
+    pop r13
     pop r12
     pop rbx
     ret
+.Lsignal_err_sp:
+    add rsp, 64
 .Lsignal_err:
+    pop r13
     pop r12
     pop rbx
     jmp .Lunix_err
@@ -140177,6 +140228,7 @@ sa_idset_colls: .skip 256
 sa_idset_entries: .skip 24576
 sa_idset_next: .skip 8
 sa_term_sessions: .skip 1024
+sa_signal_old_state: .skip 2560
 sa_term_restore_state: .skip 512
 sa_term_next: .skip 8|};
   if !tui_needed then begin

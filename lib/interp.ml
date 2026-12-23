@@ -33015,19 +33015,22 @@ and call_builtin it name args =
            (match term_fd_of_handle it (to_int64 (need 0)) with
             | None -> VInt 2L
             | Some fd ->
-                if Unix.isatty fd then begin
-                  let rows =
-                    try int_of_string (Sys.getenv "LINES") with _ -> 24
-                  in
-                  let cols =
-                    try int_of_string (Sys.getenv "COLUMNS") with _ -> 80
-                  in
-                  mem_store it (VPtr (b, off)) U16 (VInt (Int64.of_int rows));
-                  mem_store it (VPtr (b, Int64.add off 2L)) U16
-                    (VInt (Int64.of_int cols));
+                (* Real TIOCGWINSZ on the fd, same as the ASM path:
+                   LINES/COLUMNS env must not override the tty, or
+                   pty differential runs report a false size. *)
+                let buf = Bytes.make 64 '\000' in
+                let r = ioctl_buf_c (Obj.magic fd) 0x5413 buf in
+                if r >= 0 then begin
+                  for i = 0 to 3 do
+                    mem_store it
+                      (VPtr (b, Int64.add off (Int64.of_int (2 * i)))) U16
+                      (VInt (Int64.of_int (Bytes.get_uint16_le buf (2 * i))))
+                  done;
                   VInt 0L
                 end
-                else VInt 8L))
+                else if r = -25 then VInt 8L
+                else if r = -9 then VInt 2L
+                else VInt 6L))
   | "sa_term_epoll_create" ->
       (match decode_ptr it (need 1) with
        | None -> VInt 1L
