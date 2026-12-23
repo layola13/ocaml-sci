@@ -235,7 +235,7 @@
           "rc": null,
           "wait": "SIGSEGV",
           "stdout": "",
-          "stderr": "null/OOB SIGSEGV;malloc负返null;heap帽16MiB"
+          "stderr": "null/OOB SIGSEGV;malloc负返null;heap累积帽1GiB+16MiB"
         }
       },
       "cause": "等价形分叉",
@@ -264,12 +264,11 @@
         "consecutive_red": null
       },
       "first_seen": "segment2 T3入表评估",
-      "last_seen": "PQ7 heap帽评估 probe21形+pin10名(85892)",
+      "last_seen": "PQ7 heap帽实施 probe29形+pin17名(86022)",
       "gaps": [
         "PQ7登记另议不混panic文段;邻面不构成归一资格",
-        "PQ7 heap帽评估先行已做(muse85892,评估段lib零改):ASM 16MiB .bss bump arena累积帽(Release no-op,churn撞帽实证)单块精确界16777208,interp/C仅[0,1GiB]单块帽;probe21形match9/fork12,pin pq7 10名锁现形;扩容三案评估与推荐序见RESULT-ruili-c-pq7-heap-cap-20261223.md,实施待muse裁",
-        "growvec new OOM 1217现形细化(85892 probe):ASM独有exit193无文(头arena满),mmap真失败-errno不认落穿静默(g10),emit_c malloc/calloc不查null静默(g04/g10),interp Fatal rc2;neg max push ASM无符号cap比静默叉(g13,pin锁);1217补文+守卫推荐序见RESULT,本段未实施",
-        "unicode len帽/null-OOB SIGSEGV/malloc负守卫面维持登记未动(PQ7其余点);PQ8邻面维持登记(85892)"
+        "PQ7 heap帽实施已落地(muse86022裁1217文案growvec out of memory/neg-max panic1216/扩帽1GiB+16MiB):ASM heap_cap=1090519040常量化40处(字面只剩无关16MiB协议帽10处),单块fork全消,累积>1090519040仍ASM panic107登记残差(probe n02精确填满1GiB+16777192 ok/16777200 fork107);1217三端整行文rc193+OOM守卫(ASM mmap[-4095,-1]判/emit_c null查/interp Bytes捕获),neg/max/i63 panic1216三端,ASM push有符号比;probe29形before match9/fork20->after match25/fork4静默0(fork=g04/g05 ASM NORESERVE真预留/n02累积超帽/n03头1217),pin pq7 17名;动态扩容后续设计段未做,RLIMIT_AS 256MiB下ASM启动segfault登记代价",
+        "unicode len帽/null-OOB SIGSEGV/malloc负守卫面维持登记未动(PQ7其余点);PQ8邻面维持登记(85892/86022未动)"
       ]
     },
     {
@@ -1611,7 +1610,8 @@
         "B1动态文已落地(84911第二簇):.Lsa_panic_dyn条件发射helper,Panic/Panic_msg/assert_eq三端逐字节等,probe27match静默0,pin panb1 20名;码/len i63归一+PQ6守卫emit_c同归一;B0 rc三码现形已等(1215=191/1216=192/9001=169)",
         "B2固定码文已落地(84911/85088第三簇):100/107(heap+stack)/109/1215push/1216reservation/1402form-UTF8拆标签/9001经B1 helper rodata文三端逐字节等,ASM growvec extend镜像i63 quirk(非零add_len恒1216 extend overflow,1215 extend标签不可达镜像),probe22形20match+2登记形静默0,pin panb2 23名;旧无文形再现入未解释",
         "邻面登记不随本条退役消失:ASM heap 16MiB arena帽(alloc>16MiB且<=1GiB ASM panic107/interp+C ok)、unicode len>200000/arena帽1402 OOM文、growvec new OOM 1217无文、null/OOB SIGSEGV与malloc负守卫面(PQ7);heap alloc>1GiB/负数三端统一panic107(85088),借码4点exact oracle文同簇闭合(见KF-PAN-02墓碑gaps更新)",
-        "PQ7 heap帽评估(85892):邻面heap帽/1217现形probe21形+pin10名锁,评估推荐见RESULT-ruili-c-pq7-heap-cap-20261223.md;本条墓碑不变,邻面仍登记于KF-NBR-01 gaps"
+        "PQ7 heap帽评估(85892):邻面heap帽/1217现形probe21形+pin10名锁,评估推荐见RESULT-ruili-c-pq7-heap-cap-20261223.md;本条墓碑不变,邻面仍登记于KF-NBR-01 gaps",
+        "PQ7 heap帽实施(86022):1217补文+三端守卫/neg-max panic1216/扩帽1GiB+16MiB已落地,probe29形after match25/fork4静默0,pin17名;本条墓碑不变,邻面残差仍登记于KF-NBR-01 gaps"
       ]
     },
     {
@@ -2509,6 +2509,13 @@
       "entry_id": "KF-TLS-01",
       "ruling_relay": 85892,
       "note": "TLS FQ按序收口(muse83467 FQ1-FQ6按荐A到B到C+85892 TLS FQ按序):C ASM ALPN/SNI提前栈拷贝消negotiated_json alpn垃圾静默/bl72 flaky根因,probe mtls json alpn=h2 6/6 exact;B driver就绪轮询/等Verification与回显/四分类/chk_cnt分段码,A登记名F-conn retry-once双计数;G5 emit_c weak-stub观测pin新增1名(suite两跑rc124裸连接python缩进根因修正后绿);suite1533+1=1534/0 rc0 mtls首跑绿无flaky行,静默0;entries/candidates/tombstones 28/0/13不变,change_log36->37,SNI>768借缓冲面登记gaps"
+    },
+    {
+      "segment": "pq7-heap-cap-impl",
+      "type": "改",
+      "entry_id": "KF-NBR-01/KF-ASM-01",
+      "ruling_relay": 86022,
+      "note": "PQ7 heap帽实施(muse86022裁1217文案growvec out of memory/neg-max panic1216/扩帽1GiB+16MiB):三端OOM守卫+neg/i63 panic1216+heap_cap1090519040常量化40处,probe29形before match9/fork20->after match25/fork4静默0,pin pq7 10->17名;entries/candidates/tombstones 28/0/13不变,change_log37->38;累积超帽fork107/NORESERVE fork/RLIMIT_AS代价登记gaps,动态扩容后续,SQ5/PQ8未动"
     }
   ]
 }
