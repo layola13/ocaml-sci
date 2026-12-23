@@ -833,6 +833,42 @@ let () =
           "\x69\xc0\xff\xff\xff\xff"
      && encodes (hdr ^ "    test rax, -2147483648\n    ret\n")
      && encodes (hdr ^ "    imul rax, rax, 2147483647\n    ret\n"));
+  (* imm8 unsigned group (muse 88823): shift/rotate counts,
+     bt-family bit index, roundsd/roundss mode and int vector
+     are unsigned imm8 in GNU as: -1 is rejected, 255 encodes
+     as 0xff.  check_imm_width 8 also accepted -128..-1
+     (signed-or-unsigned, right for byte ALU/mov/test), so
+     e.g. shl rax, -1 silently encoded shl rax, 255 instead
+     of falling back to as, which errors loudly.  Negative
+     and >255 must fall back; 0/255 boundaries and the
+     signed byte forms must keep encoding. *)
+  check "imm8 unsigned group negative or over falls back"
+    (not (encodes (hdr ^ "    shl rax, -1\n    ret\n"))
+     && not (encodes (hdr ^ "    shr rax, -128\n    ret\n"))
+     && not (encodes (hdr ^ "    rol rax, 256\n    ret\n"))
+     && not (encodes (hdr ^ "    bt rax, -1\n    ret\n"))
+     && not (encodes (hdr ^ "    bts qword ptr [rbx], 256\n    ret\n"))
+     && not (encodes (hdr ^ "    roundsd xmm0, xmm1, -1\n    ret\n"))
+     && not (encodes (hdr ^ "    roundss xmm0, xmm1, 256\n    ret\n"))
+     && not (encodes (hdr ^ "    int -1\n    ret\n"))
+     && not (encodes (hdr ^ "    int 256\n    ret\n")));
+  check "imm8 unsigned boundaries and signed byte forms encode"
+    (contains
+       (encoded_bytes (hdr ^ "    shl rax, 255\n    ret\n"))
+       "\x48\xc1\xe0\xff"
+     && contains
+          (encoded_bytes (hdr ^ "    bt rax, 255\n    ret\n"))
+          "\x48\x0f\xba\xe0\xff"
+     && contains
+          (encoded_bytes (hdr ^ "    int 255\n    ret\n"))
+          "\xcd\xff"
+     && contains
+          (encoded_bytes (hdr ^ "    roundsd xmm0, xmm1, 255\n    ret\n"))
+          "\x66\x0f\x3a\x0b\xc1\xff"
+     && encodes (hdr ^ "    shl rax, 0\n    ret\n")
+     && encodes (hdr ^ "    add al, -1\n    ret\n")
+     && encodes (hdr ^ "    mov al, -128\n    ret\n")
+     && encodes (hdr ^ "    test al, -1\n    ret\n"));
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1

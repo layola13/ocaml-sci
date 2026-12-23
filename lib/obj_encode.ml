@@ -155,6 +155,15 @@ let check_imm_rm width v =
   end else
     check_imm_width width v
 
+(* unsigned imm8 fields (shift/rotate count, bt-family bit
+   index, roundsd/roundss mode, int vector): GNU as rejects
+   negatives here, unlike byte ALU/mov/test where -1 is the
+   0xff pattern.  check_imm_width 8 accepted -128..-1, so
+   e.g. shl rax, -1 silently encoded shl rax, 255. *)
+let check_imm_u8 v =
+  if v < 0L || v > 255L then
+    fail "immediate %Ld does not fit unsigned 8 bits" v
+
 (* ---------- state ---------- *)
 
 type section = {
@@ -1003,7 +1012,7 @@ let encode_inst st mnem prefix ops =
       emit_packed st (pack1 (0xcc))
   | "int" ->
       (match ops with
-       | [ Imm v ] -> check_imm_width 8 v;
+       | [ Imm v ] -> check_imm_u8 v;
                       emit_packed_imm st (pack1 0xcd) 1 v
        | _ -> fail "unsupported int shape")
   | "cqo" ->
@@ -1037,7 +1046,7 @@ let encode_inst st mnem prefix ops =
                ~opcode:(pack1 (if width = 8 then 0xd0 else 0xd1))
                ~rm ~imm_n:0 ~imm_v:0L ~force_rex:false
            else begin
-             check_imm_width 8 v;
+             check_imm_u8 v;
              emit_rm st ~legacy:(append_packed legacy (width_packed width))
                ~w:(width_w width) ~reg_idx:ext
                ~opcode:(pack1 (if width = 8 then 0xc0 else 0xc1))
@@ -1126,7 +1135,7 @@ let encode_inst st mnem prefix ops =
        | [ (Reg _ | Mem _) as rm; Imm v ] ->
            let width = operand_width rm in
            if width = 0 then fail "%s mem,imm without size qualifier" mnem;
-           check_imm_width 8 v;
+           check_imm_u8 v;
            emit_rm st ~legacy:(append_packed legacy (width_packed width))
              ~w:(width_w width) ~reg_idx:ext
              ~opcode:(pack2 (0x0f) (0xba)) ~rm ~imm_n:1 ~imm_v:v
@@ -1277,7 +1286,7 @@ let encode_inst st mnem prefix ops =
       let opcode = if mnem = "roundsd" then 0x0b else 0x0a in
       (match ops with
        | [ Reg d; (Reg _ | Mem _) as src; Imm v ] when is_xmm d ->
-           check_imm_width 8 v;
+           check_imm_u8 v;
            emit_rm st ~legacy:(append_packed legacy (pack1 (0x66))) ~w:false
              ~reg_idx:(reg_index d) ~opcode:(pack3 0x0f 0x3a (opcode))
              ~rm:src ~imm_n:1 ~imm_v:v ~force_rex:false
