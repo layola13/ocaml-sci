@@ -255,7 +255,7 @@ let extend ~single ~roots insts lo hi =
             escape reg;
             escape_value bound
         | Assume_cap _ | Assert_cap _ | Register_contract _
-        | Assume_pred _ -> ()
+        | Assume_pred _ | Handle_fails _ -> ()
       done;
       (* per-slot store values, for slots that have a load and a
          non-escaping home; [None] marks a disqualified slot *)

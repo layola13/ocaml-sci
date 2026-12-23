@@ -51,7 +51,25 @@
 
    The check runs inside [Referee.verify], so build-asm and interp
    share it.  It is a single scan plus a worklist fixpoint over the
-   call graph. *)
+   call graph.
+
+   Fails effect (unit 3, muse 84953): a sibling effect set
+   io/net/oom/parse/arith/unknown (bitmask in Syntax).  A function
+   may declare [fails io,net] (empty: [fails none]) in its
+   signature; an extern may declare its set the same way on its
+   [@extern]/cross-unit declaration, otherwise the backend table
+   [extern_fails_mask] classifies it and anything unclassified is
+   [unknown], never silently failure-free.  [handle fails=io,net
+   from contract:<id>:<line>] (kind [fails] registration, or
+   [entry_policy] in a root) subtracts those kinds from failures
+   raised by call sites after the handle; macro-generated or
+   untraceable handles are rejected like forged assumes.  The
+   per-function required set is derived over the call graph
+   (legacy helpers do not launder failures) and reported by
+   dump-cap as fails_* fields.  Entry/declared-set enforcement
+   (unhandled failure at a narrowed root or beyond a declared
+   set) is unit 4; unit 3 derives and reports, legacy roots are
+   accepted-all by entry policy so the stock corpus passes. *)
 
 open Syntax
 
@@ -93,6 +111,49 @@ let extern_cap_mask name =
   if List.exists (starts_with name) net_prefixes then
     mask := !mask lor cap_net_bit;
   !mask
+
+let contains_sub s sub =
+  let n = String.length s and m = String.length sub in
+  let rec go i =
+    i + m <= n && (String.sub s i m = sub || go (i + 1))
+  in
+  m = 0 || go 0
+
+(* Backend extern failure table (unit 3 layer (a)).  Conservative:
+   only clear families are classified; an unclassified extern is
+   [unknown] (top), so a [fails none] claim over it shows up as
+   unhandled in the dump instead of being silently believed.
+   Pure libc memory/string primitives are the one explicit
+   failure-free family. *)
+let extern_fails_mask name =
+  let name =
+    if starts_with name "sa_f_" then
+      String.sub name 5 (String.length name - 5)
+    else name
+  in
+  if
+    List.mem name
+      [ "free"; "memcpy"; "memset"; "memmove"; "memcmp"; "strlen";
+        "strcmp"; "strncmp" ]
+  then 0
+  else begin
+    let mask = ref 0 in
+    let add bit = mask := !mask lor bit in
+    if List.exists (starts_with name) fs_prefixes
+       || List.exists (starts_with name)
+            [ "sa_io_"; "sa_std_io_"; "sa_print"; "sa_write"; "sa_read";
+              "sa_proc_"; "sa_spawn"; "sa_exec"; "sa_pty_" ]
+    then add fails_io_bit;
+    if List.exists (starts_with name) net_prefixes then add fails_net_bit;
+    if List.mem name [ "malloc"; "calloc"; "realloc"; "strdup" ]
+       || contains_sub name "_alloc"
+       || starts_with name "sa_alloc" || starts_with name "ocaml_alloc"
+    then add fails_oom_bit;
+    if contains_sub name "_parse" || starts_with name "sa_parse"
+    then add fails_parse_bit;
+    if starts_with name "sa_math_" then add fails_arith_bit;
+    if !mask = 0 then fails_unknown_bit else !mask
+  end
 
 let cap_of_nominal = function
   | Some "cap_fs" -> Some (cap_fs_bit, true)
@@ -481,6 +542,25 @@ let check (m : module_) =
                       cap s.fname (mask_names info.declared))
              end
              else info.required <- info.required lor bit
+         | Handle_fails { mask; source } ->
+             if inst.from_macro then
+               fail_at s inst
+                 (Printf.sprintf
+                    "cap-contract: macro-generated handle fails=%s in \
+                     function '%s' is forbidden (user macros cannot \
+                     mint failure handles)"
+                    (fails_mask_csv mask) s.fname)
+             else if
+               not
+                 ((source = "entry_policy" && is_root s)
+                  || contract_source_ok source "fails")
+             then
+               fail_at s inst
+                 (Printf.sprintf
+                    "cap-contract: forged handle fails=%s from '%s' in \
+                     function '%s': source does not trace to entry \
+                     policy or a registered fails contract"
+                    (fails_mask_csv mask) source s.fname)
          | Assume_pred { reg; op; bound; source } ->
              if not (Hashtbl.mem defined reg) then
                fail_at s inst
@@ -652,7 +732,26 @@ type dump_row = {
   d_callees : string list;
   d_sources : (string * string list) list;
   d_invalid_assumes : string list;
+  (* fails effect (unit 3): declared = signature clause if any;
+     direct = extern/indirect kinds at own call sites before
+     handles; required = derived set charged upward after valid
+     handles at each site; accepted = declared set, or all for a
+     legacy root, else none; unhandled is only charged where a
+     declaration or root exists (legacy helpers propagate). *)
+  d_fails_declared : int option;
+  d_fails_direct : int;
+  d_fails_required : int;
+  d_fails_handled : int;
+  d_fails_accepted : int;
+  d_fails_unhandled : int;
+  d_fails_verdict : string;
+  d_fails_sources : (string * string list) list;
 }
+
+let fails_list mask =
+  List.filter_map
+    (fun (kind, bit) -> if mask land bit <> 0 then Some kind else None)
+    fails_kind_bits
 
 let cap_list mask =
   (if mask land cap_fs_bit <> 0 then [ "cap_fs" ] else [])
@@ -671,6 +770,13 @@ type dump_info = {
   mutable di_callees : string list;
   mutable di_direct_sources : (int * string) list;
   mutable di_invalid : string list;
+  mutable di_fails_direct : int;
+  mutable di_fails_handled : int;
+  mutable di_fails_required : int;
+  (* (mask, handled-at-site, source) direct failure sites *)
+  mutable di_fails_sites : (int * int * string) list;
+  (* (callee, handled-at-site) edges *)
+  mutable di_fails_edges : (string * int) list;
 }
 
 let dump_rows (m : module_) : dump_row list =
@@ -684,7 +790,10 @@ let dump_rows (m : module_) : dump_row list =
            { di_sig = s; di_annotated = annotated; di_declared = declared;
              di_renounced = renounced; di_grant = 0; di_entry_grant = 0;
              di_direct = 0; di_asserted = 0; di_required = 0;
-             di_callees = []; di_direct_sources = []; di_invalid = [] }
+             di_callees = []; di_direct_sources = []; di_invalid = [];
+             di_fails_direct = 0; di_fails_handled = 0;
+             di_fails_required = 0; di_fails_sites = [];
+             di_fails_edges = [] }
          in
          Hashtbl.add infos s.fname info;
          order := info :: !order
@@ -714,19 +823,45 @@ let dump_rows (m : module_) : dump_row list =
          | _ -> false)
     | _ -> false
   in
+  (* extern / cross-unit declarations may register their failure
+     set in the signature (unit 3 layer (b)); that declaration
+     wins over the backend classification table *)
+  let extern_fails_declared : (string, int) Hashtbl.t =
+    Hashtbl.create 16
+  in
+  List.iter
+    (fun s ->
+       match s.fails_declared with
+       | Some mask when not (has_body s) ->
+           if not (Hashtbl.mem extern_fails_declared s.fname) then
+             Hashtbl.add extern_fails_declared s.fname mask
+       | _ -> ())
+    m.sigs;
   List.iter
     (fun info ->
        let s = info.di_sig in
        let (lo, hi) = func_range m s in
+       let handled = ref 0 in (* valid handles seen so far *)
        for i = lo to hi - 1 do
          let inst = m.insts.(i) in
          match inst.body with
          | Call { func; _ } ->
              (match Hashtbl.find_opt infos func with
               | Some _ ->
+                  info.di_fails_edges <-
+                    info.di_fails_edges @ [ (func, !handled) ];
                   if not (List.mem func info.di_callees) then
                     info.di_callees <- info.di_callees @ [ func ]
               | None ->
+                  let fmask =
+                    match Hashtbl.find_opt extern_fails_declared func with
+                    | Some mask -> mask
+                    | None -> extern_fails_mask func
+                  in
+                  info.di_fails_direct <-
+                    info.di_fails_direct lor fmask;
+                  info.di_fails_sites <-
+                    info.di_fails_sites @ [ (fmask, !handled, func) ];
                   let mask = extern_cap_mask func in
                   info.di_direct <- info.di_direct lor mask;
                   List.iter
@@ -735,6 +870,33 @@ let dump_rows (m : module_) : dump_row list =
                          info.di_direct_sources <-
                            info.di_direct_sources @ [ (bit, func) ])
                     [ cap_fs_bit; cap_net_bit ])
+         | Call_indirect _ ->
+             info.di_fails_direct <-
+               info.di_fails_direct lor fails_unknown_bit;
+             info.di_fails_sites <-
+               info.di_fails_sites
+               @ [ (fails_unknown_bit, !handled, "indirect call") ]
+         | Handle_fails { mask; source } ->
+             if inst.from_macro then
+               info.di_invalid <-
+                 info.di_invalid
+                 @ [ Printf.sprintf "handle fails=%s from %s"
+                       (fails_mask_csv mask) source ]
+             else if source = "entry_policy" && is_root s then begin
+               handled := !handled lor mask;
+               info.di_fails_handled <-
+                 info.di_fails_handled lor mask
+             end
+             else if contract_ok source "fails" then begin
+               handled := !handled lor mask;
+               info.di_fails_handled <-
+                 info.di_fails_handled lor mask
+             end
+             else
+               info.di_invalid <-
+                 info.di_invalid
+                 @ [ Printf.sprintf "handle fails=%s from %s"
+                       (fails_mask_csv mask) source ]
          | Assume_cap { cap; source } ->
              let bit =
                match cap with
@@ -796,6 +958,66 @@ let dump_rows (m : module_) : dump_row list =
          end)
       infos_list
   done;
+  (* fails fixpoint: required = direct sites and callees' required,
+     each minus the handles in effect at that call site *)
+  let fchanged = ref true in
+  while !fchanged do
+    fchanged := false;
+    List.iter
+      (fun info ->
+         let want =
+           List.fold_left
+             (fun acc (mask, handled_at, _) ->
+                acc lor (mask land lnot handled_at))
+             0 info.di_fails_sites
+         in
+         let want =
+           List.fold_left
+             (fun acc (callee, handled_at) ->
+                match Hashtbl.find_opt infos callee with
+                | Some ci ->
+                    acc lor (ci.di_fails_required land lnot handled_at)
+                | None -> acc)
+             want info.di_fails_edges
+         in
+         if want <> info.di_fails_required then begin
+           info.di_fails_required <- want;
+           fchanged := true
+         end)
+      infos_list
+  done;
+  (* shortest call chain sourcing fails kind [bit] for [start] *)
+  let fails_source_chain start bit =
+    let queue = Queue.create () in
+    let seen = Hashtbl.create 16 in
+    Queue.add (start, [ start.di_sig.fname ]) queue;
+    Hashtbl.add seen start.di_sig.fname ();
+    let found = ref None in
+    while !found = None && not (Queue.is_empty queue) do
+      let (info, path) = Queue.pop queue in
+      let direct =
+        List.find_opt
+          (fun (mask, handled_at, _) ->
+             mask land bit <> 0 && handled_at land bit = 0)
+          info.di_fails_sites
+      in
+      (match direct with
+       | Some (_, _, src) -> found := Some (path @ [ src ])
+       | None ->
+           List.iter
+             (fun (callee, handled_at) ->
+                match Hashtbl.find_opt infos callee with
+                | Some ci
+                  when (not (Hashtbl.mem seen callee))
+                       && handled_at land bit = 0
+                       && ci.di_fails_required land bit <> 0 ->
+                    Hashtbl.add seen callee ();
+                    Queue.add (ci, path @ [ callee ]) queue
+                | _ -> ())
+             info.di_fails_edges)
+    done;
+    !found
+  in
   let used_of info =
     List.fold_left
       (fun acc callee ->
@@ -863,6 +1085,33 @@ let dump_rows (m : module_) : dump_row list =
                 | None -> Some (cap_name bit, [ info.di_sig.fname ]))
            [ cap_fs_bit; cap_net_bit ]
        in
+       let fails_declared = info.di_sig.fails_declared in
+       let fails_accepted =
+         match fails_declared with
+         | Some mask -> mask
+         | None -> if entry then fails_all else 0
+       in
+       let fails_unhandled =
+         if fails_declared <> None || entry then
+           info.di_fails_required land lnot fails_accepted
+         else 0
+       in
+       let fails_verdict =
+         if fails_unhandled <> 0 then "fails_unhandled"
+         else if fails_declared <> None then "fails_covered"
+         else if entry then "fails_covered_entry_policy"
+         else "fails_propagated_to_caller"
+       in
+       let fails_sources =
+         List.filter_map
+           (fun (kind, bit) ->
+              if info.di_fails_required land bit = 0 then None
+              else
+                match fails_source_chain info bit with
+                | Some chain -> Some (kind, chain)
+                | None -> Some (kind, [ info.di_sig.fname ]))
+           fails_kind_bits
+       in
        { d_name = info.di_sig.fname; d_annotated = info.di_annotated;
          d_entry = entry; d_declared = info.di_declared;
          d_renounced = info.di_renounced; d_grant = info.di_grant;
@@ -871,12 +1120,22 @@ let dump_rows (m : module_) : dump_row list =
          d_entry_coverage =
            (if entry then Some (missing = 0) else None);
          d_callees = info.di_callees; d_sources = sources;
-         d_invalid_assumes = info.di_invalid })
+         d_invalid_assumes = info.di_invalid;
+         d_fails_declared = fails_declared;
+         d_fails_direct = info.di_fails_direct;
+         d_fails_required = info.di_fails_required;
+         d_fails_handled = info.di_fails_handled;
+         d_fails_accepted = fails_accepted;
+         d_fails_unhandled = fails_unhandled;
+         d_fails_verdict = fails_verdict;
+         d_fails_sources = fails_sources })
     infos_list
 
 let dump_has_uncovered rows =
   List.exists
-    (fun r -> r.d_missing <> 0 || r.d_invalid_assumes <> [])
+    (fun r ->
+       r.d_missing <> 0 || r.d_invalid_assumes <> []
+       || r.d_fails_unhandled <> 0)
     rows
 
 let dump_text rows =
@@ -914,6 +1173,24 @@ let dump_text rows =
             Printf.bprintf buf "  %s source: %s\n" cap
               (String.concat " -> " chain))
          r.d_sources;
+       Printf.bprintf buf
+         "  fails_declared=%s fails_direct=%s fails_required=%s \
+          fails_handled=%s fails_accepted=%s fails_unhandled=%s \
+          fails_verdict=%s\n"
+         (match r.d_fails_declared with
+          | Some mask -> fails_mask_names mask
+          | None -> "-")
+         (fails_mask_names r.d_fails_direct)
+         (fails_mask_names r.d_fails_required)
+         (fails_mask_names r.d_fails_handled)
+         (fails_mask_names r.d_fails_accepted)
+         (fails_mask_names r.d_fails_unhandled)
+         r.d_fails_verdict;
+       List.iter
+         (fun (kind, chain) ->
+            Printf.bprintf buf "  fails %s source: %s\n" kind
+              (String.concat " -> " chain))
+         r.d_fails_sources;
        List.iter
          (fun bad ->
             Printf.bprintf buf "  invalid_assume: %s\n" bad)
@@ -926,13 +1203,20 @@ let dump_json rows =
   let caps mask =
     "[" ^ String.concat "," (List.map q (cap_list mask)) ^ "]"
   in
+  let fails mask =
+    "[" ^ String.concat "," (List.map q (fails_list mask)) ^ "]"
+  in
   let strs xs = "[" ^ String.concat "," (List.map q xs) ^ "]" in
   let row_json r =
     Printf.sprintf
       "{\"name\":%s,\"annotated\":%b,\"entry\":%b,\"declared\":%s,\
        \"renounced\":%s,\"grant\":%s,\"direct\":%s,\"required\":%s,\
        \"used\":%s,\"missing\":%s,\"verdict\":%s,\"entry_coverage\":%s,\
-       \"callees\":%s,\"sources\":{%s},\"invalid_assumes\":%s}"
+       \"callees\":%s,\"sources\":{%s},\"invalid_assumes\":%s,\
+       \"fails_declared\":%s,\"fails_direct\":%s,\"fails_required\":%s,\
+       \"fails_handled\":%s,\"fails_accepted\":%s,\
+       \"fails_unhandled\":%s,\"fails_verdict\":%s,\
+       \"fails_sources\":{%s}}"
       (q r.d_name) r.d_annotated r.d_entry (caps r.d_declared)
       (caps r.d_renounced) (caps r.d_grant) (caps r.d_direct)
       (caps r.d_required) (caps r.d_used) (caps r.d_missing)
@@ -946,6 +1230,16 @@ let dump_json rows =
             (fun (cap, chain) -> q cap ^ ":" ^ strs chain)
             r.d_sources))
       (strs r.d_invalid_assumes)
+      (match r.d_fails_declared with
+       | Some mask -> fails mask
+       | None -> "null")
+      (fails r.d_fails_direct) (fails r.d_fails_required)
+      (fails r.d_fails_handled) (fails r.d_fails_accepted)
+      (fails r.d_fails_unhandled) (q r.d_fails_verdict)
+      (String.concat ","
+         (List.map
+            (fun (kind, chain) -> q kind ^ ":" ^ strs chain)
+            r.d_fails_sources))
   in
   Printf.sprintf
     "{\"schema\":\"sa.cap-dump/1\",\"functions\":[%s],\"summary\":{\

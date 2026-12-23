@@ -38122,7 +38122,86 @@ let test_cap_contract () =
   check "cap-dump json schema and verdict"
     (Util.contains json "\"schema\":\"sa.cap-dump/1\""
      && Util.contains json "\"entry_coverage\":true"
-     && Util.contains json "\"verdict\":\"uncovered\"")
+     && Util.contains json "\"verdict\":\"uncovered\"");
+  (* --- unit 3: fails registration + derivation + dump fields --- *)
+  (* declared fails io over an FS extern: derivation matches *)
+  expect_ok "fails declared io fs call passes"
+    (fs_extern
+     ^ "@reader(&p: ptr) -> i64 fails io:\nL_ENTRY:\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n");
+  (* invalid kind / none mixed with kinds are forbidden syntax *)
+  expect_trap "fails unknown kind rejected"
+    "@f(x: i64) -> i64 fails bogus:\nL_ENTRY:\n    return x\n"
+    Trap.Forbidden_syntax;
+  expect_trap "fails none mixed rejected"
+    "@f(x: i64) -> i64 fails none,io:\nL_ENTRY:\n    return x\n"
+    Trap.Forbidden_syntax;
+  (* forged / macro / wrong-kind handle rejected *)
+  expect_trap "fails forged handle rejected"
+    (fs_extern
+     ^ "@reader(&p: ptr) -> i64 fails none:\nL_ENTRY:\n    handle fails=io from contract:ghost:1\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n")
+    Trap.Capability_mismatch;
+  expect_trap "fails cap contract cannot authorize handle"
+    ("contract a cap_fs line 1\n" ^ fs_extern
+     ^ "@reader(&p: ptr) -> i64 fails none:\nL_ENTRY:\n    handle fails=io from contract:a:1\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n")
+    Trap.Capability_mismatch;
+  expect_trap "fails macro handle rejected"
+    ("[MACRO] H\n    handle fails=io from entry_policy\n[END_MACRO]\n"
+     ^ fs_extern
+     ^ "@main() -> i32:\nL_ENTRY:\n    EXPAND H\n    buf = alloc 8\n    r = call @sa_fs_file_open(&buf, 1, 0)\n    !r\n    !buf\n    return 0\n")
+    Trap.Capability_mismatch;
+  (* derivation: helper io propagates to main (legacy root accepts
+     all), handle before the call subtracts, handle after does not,
+     unclassified extern is unknown, declared extern wins *)
+  let fails_src =
+    "contract h1 fails line 7\n" ^ fs_extern ^ net_extern
+    ^ "@extern my_foreign(&p: ptr) -> i64 fails parse\n"
+    ^ "@extern mystery(&p: ptr) -> i64\n"
+    ^ "@helper(&p: ptr) -> i64 fails io:\nL_ENTRY:\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n"
+    ^ "@safe(&p: ptr) -> i64 fails none:\nL_ENTRY:\n    handle fails=io from contract:h1:7\n    r = call @helper(&p)\n    return r\n"
+    ^ "@late(&p: ptr) -> i64 fails none:\nL_ENTRY:\n    r = call @helper(&p)\n    handle fails=io from contract:h1:7\n    return r\n"
+    ^ "@dialer(&p: ptr) -> i64 fails io:\nL_ENTRY:\n    r = call @sa_net_tcp_connect(&p, 1, 80)\n    return r\n"
+    ^ "@main() -> i32:\nL_ENTRY:\n    buf = alloc 8\n    a = call @helper(&buf)\n    b = call @my_foreign(&buf)\n    c = call @mystery(&buf)\n    !a\n    !b\n    !c\n    !buf\n    return 0\n"
+  in
+  let frows =
+    Cap_contract.dump_rows
+      (Compile.load_source ~filename:"<test>" fails_src)
+  in
+  let frow name = List.find (fun r -> r.Cap_contract.d_name = name) frows in
+  check "fails helper required io covered by declaration"
+    ((frow "helper").Cap_contract.d_fails_required = Syntax.fails_io_bit
+     && (frow "helper").Cap_contract.d_fails_unhandled = 0
+     && (frow "helper").Cap_contract.d_fails_verdict = "fails_covered");
+  check "fails handle before call subtracts"
+    ((frow "safe").Cap_contract.d_fails_required = 0
+     && (frow "safe").Cap_contract.d_fails_handled = Syntax.fails_io_bit
+     && (frow "safe").Cap_contract.d_fails_unhandled = 0);
+  check "fails handle after call does not subtract"
+    ((frow "late").Cap_contract.d_fails_required = Syntax.fails_io_bit
+     && (frow "late").Cap_contract.d_fails_unhandled
+        = Syntax.fails_io_bit
+     && (frow "late").Cap_contract.d_fails_verdict = "fails_unhandled");
+  check "fails net extern beyond declared io is unhandled in dump"
+    ((frow "dialer").Cap_contract.d_fails_required
+     = Syntax.fails_net_bit
+     && (frow "dialer").Cap_contract.d_fails_unhandled
+        = Syntax.fails_net_bit);
+  check "fails main derives io+parse+unknown, legacy root accepts all"
+    ((frow "main").Cap_contract.d_fails_required
+     = (Syntax.fails_io_bit lor Syntax.fails_parse_bit
+        lor Syntax.fails_unknown_bit)
+     && (frow "main").Cap_contract.d_fails_unhandled = 0
+     && (frow "main").Cap_contract.d_fails_verdict
+        = "fails_covered_entry_policy");
+  check "fails source chain main to fs extern"
+    (List.assoc_opt "io" (frow "main").Cap_contract.d_fails_sources
+     = Some [ "main"; "helper"; "sa_fs_file_open" ]);
+  let ftext = Cap_contract.dump_text frows in
+  let fjson = Cap_contract.dump_json frows in
+  check "fails dump text and json fields"
+    (Util.contains ftext "fails_required=io+parse+unknown"
+     && Util.contains ftext "fails io source: main -> helper"
+     && Util.contains fjson "\"fails_required\":[\"io\",\"parse\",\"unknown\"]"
+     && Util.contains fjson "\"fails_verdict\":\"fails_unhandled\"")
 
 let () =
   test_hark_density ();

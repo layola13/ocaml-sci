@@ -787,7 +787,7 @@ let expand_function plan (caller : func_sig) =
                    Some (Assume_safe { dst = rn dst; src = rn src })
                | Assume_borrow { dst; src; mut } ->
                    Some (Assume_borrow { dst = rn dst; src = rn src; mut })
-               | Assume_cap _ | Assert_cap _ | Register_contract _ as b ->
+               | Assume_cap _ | Assert_cap _ | Register_contract _ | Handle_fails _ as b ->
                    Some b
                | Assume_pred { reg; op; bound; source } ->
                    Some

@@ -32,11 +32,23 @@ type func_sig = {
   return_ty : prim_type;
   return_nominal : string option;
   return_fallible : bool;
+  fails_declared : int option;
   entry : int;
   is_variadic : bool;
   ignored : bool;
   should_panic : bool;
 }
+
+val fails_io_bit : int
+val fails_net_bit : int
+val fails_oom_bit : int
+val fails_parse_bit : int
+val fails_arith_bit : int
+val fails_unknown_bit : int
+val fails_all : int
+val fails_kind_bits : (string * int) list
+val fails_mask_names : int -> string
+val fails_mask_csv : int -> string
 
 val is_ffi_wrapper : func_sig -> bool
 val is_extern : func_sig -> bool
@@ -136,6 +148,7 @@ type body =
   | Register_contract of { id : string; kind : string; line : int }
   | Assume_pred of { reg : string; op : string; bound : value; source : string }
   | Assert_pred of { reg : string; op : string; bound : value }
+  | Handle_fails of { mask : int; source : string }
   | Transfer of { container : string; value_reg : string }
   | Memcpy of { dst : value; src : value; n : value }
   | Memset of { dst : value; val_byte : value; n : value }

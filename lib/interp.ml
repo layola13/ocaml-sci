@@ -13995,7 +13995,7 @@ and exec_body it fsig args =
          set_ty dst Ptr;
          incr pc
      | Transfer _ | Assume_cap _ | Assert_cap _ | Register_contract _
-     | Assume_pred _ -> incr pc
+     | Assume_pred _ | Handle_fails _ -> incr pc
      | Assert_pred { reg; op; bound } ->
          let x = to_int64 (eval_value it frame (Reg reg)) in
          let y = to_int64 (eval_value it frame bound) in

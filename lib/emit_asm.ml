@@ -1520,7 +1520,8 @@ let collect_regs_in_inst add inst =
   | Rdtsc dst -> add dst
   | Va_op { operands; _ } -> List.iter add operands
   | Fence _ | Jmp _ | Early_return | Label _ | Native _ -> ()
-  | Assume_cap _ | Assert_cap _ | Register_contract _ | Assume_pred _ -> ()
+  | Assume_cap _ | Assert_cap _ | Register_contract _ | Assume_pred _
+  | Handle_fails _ -> ()
   | Assert_pred { reg; bound; _ } -> add reg; addv bound
 
 (* Approximate next-use scan for lazy pin reload: within a short
@@ -1576,7 +1577,7 @@ let inst_reads_writes inst =
    | Assert_pred { reg; bound; _ } -> r reg; rv bound
    | Return None | Fence _ | Jmp _ | Early_return | Label _
    | Native _ | Assume_cap _ | Assert_cap _ | Register_contract _
-   | Assume_pred _ -> ());
+   | Assume_pred _ | Handle_fails _ -> ());
   (!reads, !writes)
 
 (* hark sla-size r20m SA_ZERO_ELIDE: stack_alloc zero-init elision.
@@ -2442,7 +2443,8 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
      | Assert_pred { reg; bound; _ } -> use reg; usev bound
      | Release _ | Move_inst _ | Label _ | Fence _
      | Early_return | Return None | Native _ | Assume_cap _
-     | Assert_cap _ | Register_contract _ | Assume_pred _ -> ());
+     | Assert_cap _ | Register_contract _ | Assume_pred _
+     | Handle_fails _ -> ());
     match inst.body with
     | Alloc { dst; _ } -> set_ty dst Ptr
     | Load { dst; ty; _ } -> set_ty dst ty
@@ -3738,7 +3740,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
          load_op ctx "rax" (Reg src);
          store_op ctx "rax" dst
      | Transfer _ | Assume_cap _ | Assert_cap _ | Register_contract _
-     | Assume_pred _ -> ()
+     | Assume_pred _ | Handle_fails _ -> ()
      | Assert_pred { reg; op; bound } ->
          (* cap-contract runtime predicate check: trap (exit 128+63)
             when reg op bound does not hold, signed compare *)
