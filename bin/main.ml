@@ -41,6 +41,15 @@ let usage =
   \  build-wasm <file.sa> [-o out.wasm]       WebAssembly binary\n\
   \  build-c <file.sa> [-o out.c]             deferred\n\
   \  test <file.sa> [--list] [--filter SUB]   run @test functions\n\
+  \  def-cache <file.sa> --def-cache-dir DIR -o out.sa [--store duck|file]\n\
+  \          definition-level incremental cache (opt-in; section = SA\n\
+  \          definition block, duck-db storage; docs/DEF_CACHE.md)\n\
+  \  def-cache-asm <file.sa> --def-cache-dir DIR -o out.s [--store duck|file]\n\
+  \          [--unit-id ID]  (shared DIR = std hot package)\n\
+  \  def-cache-pack <file.sa> --def-cache-dir DIR  seed hot package\n\
+  \          per-definition ASM section cache (opt-in, object mode;\n\
+  \          only the invalidation closure is re-emitted, the rest is\n\
+  \          spliced from duck-db; docs/DEF_CACHE.md)\n\
   \  layout --name N --fields a:u32,b:f64     struct layout as #def dict\n\
   \  explain <code-or-name>                    explain a trap code\n\
   \  sab-disasm <file.sab>                     deferred (SAB phase 3)\n\
@@ -171,6 +180,21 @@ let split_options args =
         go rest
     | "--out-dir" :: v :: rest ->
         value_opts := ("out-dir", v) :: !value_opts; go rest
+    | "--def-cache-dir" :: v :: rest ->
+        value_opts := ("def-cache-dir", v) :: !value_opts; go rest
+    | x :: rest when String.length x > 16 && String.sub x 0 16 = "--def-cache-dir=" ->
+        value_opts := ("def-cache-dir", String.sub x 16 (String.length x - 16)) :: !value_opts;
+        go rest
+    | "--store" :: v :: rest ->
+        value_opts := ("store", v) :: !value_opts; go rest
+    | "--unit-id" :: v :: rest ->
+        value_opts := ("unit-id", v) :: !value_opts; go rest
+    | x :: rest when String.length x > 10 && String.sub x 0 10 = "--unit-id=" ->
+        value_opts := ("unit-id", String.sub x 10 (String.length x - 10)) :: !value_opts;
+        go rest
+    | x :: rest when String.length x > 8 && String.sub x 0 8 = "--store=" ->
+        value_opts := ("store", String.sub x 8 (String.length x - 8)) :: !value_opts;
+        go rest
     | x :: rest when String.length x > 7 && String.sub x 0 7 = "--link=" ->
         value_opts := ("link", String.sub x 7 (String.length x - 7)) :: !value_opts;
         go rest
@@ -1263,6 +1287,112 @@ let do_test opts flags pos =
     if !failed = 0 then 0 else 1
   end
 
+(* Definition-level incremental cache (opt-in subcommand; default
+   build-asm behaviour and output are untouched).  Assembles the
+   unit from per-definition sections: only the invalidation
+   closure of changed definitions is rebuilt/re-stored, the rest
+   is fetched from the store (duck-db by default).  Section = SA
+   definition block in this unit; per-definition ASM section emit
+   is the next unit (docs/DEF_CACHE.md). *)
+let do_def_cache opts _flags pos =
+  let path = file_arg pos "def-cache" in
+  let dir =
+    match opt_value opts "def-cache-dir" with
+    | Some d -> d
+    | None ->
+        Printf.eprintf "error: def-cache requires --def-cache-dir DIR\n%!";
+        exit 2
+  in
+  let out =
+    match opt_value opts "o" with
+    | Some o -> o
+    | None ->
+        Printf.eprintf "error: def-cache requires -o out.sa\n%!";
+        exit 2
+  in
+  let store_mod : (module Def_cache.STORE) =
+    match opt_value opts "store" with
+    | None | Some "duck" -> (module Def_cache.Duck_store)
+    | Some "file" -> (module Def_cache.File_store)
+    | Some other ->
+        Printf.eprintf "error: unknown --store '%s' (duck|file)\n%!" other;
+        exit 2
+  in
+  let source = read_file path in
+  let t0 = Unix.gettimeofday () in
+  let (assembled, st) = Def_cache.assemble store_mod ~dir ~source in
+  write_file out assembled;
+  Printf.eprintf
+    "[def-cache] store=%s defs=%d edges=%d changed=%d deleted=%d closure=%d reused=%d wall=%.3fs\n%!"
+    st.Def_cache.store_name st.Def_cache.defs st.Def_cache.edges
+    st.Def_cache.changed st.Def_cache.deleted st.Def_cache.closure
+    st.Def_cache.reused (Unix.gettimeofday () -. t0);
+  0
+
+(* def-cache-asm: per-definition ASM sections in duck-db.  The
+   envtag digests the backend build fingerprint plus every SA_*
+   environment switch, so any regime change rekeys to a full
+   emit instead of splicing sections from another regime. *)
+let do_def_cache_asm ?(pack = false) opts _flags pos =
+  let path = file_arg pos "def-cache-asm" in
+  let dir =
+    match opt_value opts "def-cache-dir" with
+    | Some d -> d
+    | None ->
+        Printf.eprintf "error: def-cache-asm requires --def-cache-dir DIR\n%!";
+        exit 2
+  in
+  let out =
+    match opt_value opts "o" with
+    | Some o -> Some o
+    | None when pack -> None
+    | None ->
+        Printf.eprintf "error: def-cache-asm requires -o out.s\n%!";
+        exit 2
+  in
+  let store_mod : (module Def_cache.STORE) =
+    match opt_value opts "store" with
+    | None | Some "duck" -> (module Def_cache.Duck_store)
+    | Some "file" -> (module Def_cache.File_store)
+    | Some other ->
+        Printf.eprintf "error: unknown --store '%s' (duck|file)\n%!" other;
+        exit 2
+  in
+  let source = read_file path in
+  let envtag =
+    let sa_env =
+      Unix.environment ()
+      |> Array.to_list
+      |> List.filter (fun kv ->
+             String.length kv > 3 && String.sub kv 0 3 = "SA_")
+      |> List.sort compare
+    in
+    let fp =
+      match Lazy.force build_fingerprint with
+      | Some f -> f
+      | None -> version_string
+    in
+    Digest.to_hex
+      (Digest.string
+         (fp ^ "|object|hash-text-labels|" ^ String.concat ";" sa_env))
+  in
+  let t0 = Unix.gettimeofday () in
+  let (asm, st) =
+    Def_cache.assemble_asm store_mod ~dir ~source ~envtag
+      ~unit_id:(match opt_value opts "unit-id" with
+                | Some u -> u | None -> path)
+      ~load_source:(fun src -> Compile.load_source ~filename:path src)
+      ~verify:Compile.verify
+  in
+  (match out with Some o -> write_file o asm | None -> ());
+  Printf.eprintf
+    "[def-cache-asm] store=%s defs=%d funcs=%d changed=%d closure=%d reused=%d full=%b reason=%s wall=%.3fs\n%!"
+    st.Def_cache.asm_store_name st.Def_cache.asm_defs
+    st.Def_cache.asm_funcs st.Def_cache.asm_changed
+    st.Def_cache.asm_closure st.Def_cache.asm_reused st.Def_cache.asm_full
+    st.Def_cache.asm_reason (Unix.gettimeofday () -. t0);
+  0
+
 let run argv =
   let argv =
     List.filter
@@ -1302,6 +1432,9 @@ let run argv =
        | "layout" -> do_layout opts pos
        | "explain" -> do_explain pos
        | "test" -> do_test opts flags pos
+       | "def-cache" -> do_def_cache opts flags pos
+       | "def-cache-asm" -> do_def_cache_asm opts flags pos
+       | "def-cache-pack" -> do_def_cache_asm ~pack:true opts flags pos
        | _ ->
            Printf.eprintf "error: unknown command '%s'\n%!" cmd;
            prerr_string usage;

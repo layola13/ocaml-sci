@@ -448,11 +448,24 @@ let pin_operand ctx name =
       pin
   | None -> slot_op ctx name
 
+(* def-cache ASM sections (2026-12-23): when set, text literal
+   labels are content-derived instead of insertion-ordered, so a
+   per-definition section emitted in isolation references the same
+   label as in a whole-module emit.  Default off: historical
+   output byte-identical. *)
+let text_hash_labels = ref false
+
 let text_label ctx s =
   match Hashtbl.find_opt ctx.texts s with
   | Some l -> l
   | None ->
-      let l = Printf.sprintf "sa_text_%d" (Hashtbl.length ctx.texts) in
+      let l =
+        if !text_hash_labels then
+          Printf.sprintf "sa_text_%s_%d"
+            (String.sub (Digest.to_hex (Digest.string s)) 0 16)
+            (String.length s)
+        else Printf.sprintf "sa_text_%d" (Hashtbl.length ctx.texts)
+      in
       Hashtbl.replace ctx.texts s l;
       l
 
@@ -141443,7 +141456,34 @@ sa_mysql_result_warnings:
   end;
   !tui_needed
 
-let emit_asm ?(link = Static) ?(mode = Whole) m =
+(* Per-definition ASM section capture for the definition-level
+   incremental cache (lib/def_cache.ml): with [capture] set,
+   emit_asm records the prefix before the function loop, each
+   emitted function's exact byte slice (COMDAT wrapper and bare
+   alias included) plus the text literals / panic stubs that
+   function introduced, and the suffix after the loop.
+   [only_funcs] restricts function emission to the named
+   definitions while every module-level fact (inline plan,
+   pure-callee closure, const aliasing) is still computed on the
+   full module, so a re-emitted section is byte-identical to the
+   same section of a full emit under the same regime. *)
+type section_info = {
+  sec_name : string;
+  sec_text : string;
+  sec_texts : (string * string) list; (* literal, label *)
+  sec_panics : int list;
+}
+
+type capture_info = {
+  cap_prefix : string;
+  cap_sections : section_info list;
+  cap_suffix : string;
+  cap_bare_aliases : int;
+}
+
+let emit_asm ?(link = Static) ?(mode = Whole) ?only_funcs ?capture
+    ?(hash_text_labels = false) m =
+  text_hash_labels := hash_text_labels;
   let inline_plan =
     match Sys.getenv_opt "SA_NO_INLINE" with
     | None | Some "0" -> Some (Inline_asm.prepare m)
@@ -141607,7 +141647,7 @@ sa_memmove_rcx:
      no exemption.  One O(insts) pass plus reverse fixpoint. *)
   Hashtbl.reset const_alias;
   if mode <> Runtime then compute_out_cov m;
-  if mode = Object && Sys.getenv_opt "SA_CONST_COMDAT" <> Some "0" && (Sys.getenv_opt "SA_REGALLOC" = Some "1" || Sys.getenv_opt "SA_CONST_COMDAT" = Some "1") then (* BEAR gate: density only, obj_parse lacks rodata COMDAT *)
+  if mode = Object && Sys.getenv_opt "SA_CONST_COMDAT" <> Some "0" && (Sys.getenv_opt "SA_REGALLOC" = Some "1" || Sys.getenv_opt "SA_CONST_COMDAT" = Some "1" || hash_text_labels) then (* BEAR gate: density + def-cache-asm regime (content-hash const symbols make sections cross-unit reusable); obj_parse lacks rodata COMDAT *)
     List.iter
       (fun c ->
          if c.ckind <> VTable then begin
@@ -141678,12 +141718,44 @@ sa_memmove_rcx:
       m.sigs
   end;
   let bare_aliases = ref 0 in
+  let cap_loop_start = Buffer.length buf in
+  let cap_sections = ref [] in
+  let only_set =
+    match only_funcs with
+    | None -> None
+    | Some names ->
+        let t = Hashtbl.create 64 in
+        List.iter (fun n -> Hashtbl.replace t n ()) names;
+        Some t
+  in
   if mode <> Runtime then
     List.iter
       (fun fsig ->
          if has_body fsig
             && not (mode = Object && fsig.fkind = Test_func)
+            && (match only_set with
+                | None -> true
+                | Some t ->
+                    if Hashtbl.mem t fsig.fname then true
+                    else begin
+                      (* skipped sections still count toward the
+                         suffix bare-alias tally *)
+                      if mode = Object
+                         && (fsig.fkind = Exported
+                             || fsig.fkind = Ffi_wrapper)
+                      then incr bare_aliases;
+                      false
+                    end)
          then begin
+           let cap_start = Buffer.length buf in
+           let cap_texts_before =
+             if capture = None then [] else
+             Hashtbl.fold (fun k _ acc -> k :: acc) texts []
+           in
+           let cap_panics_before =
+             if capture = None then [] else
+             Hashtbl.fold (fun k () acc -> k :: acc) panic_stubs []
+           in
            (* hark sla-size: SLA copy/release helpers are generated
               per unit from the same type layout, so in --object
               mode each goes into its own COMDAT group keyed by
@@ -141754,9 +141826,37 @@ sa_memmove_rcx:
              e (Printf.sprintf "    .type %s, @function" bare);
              e (Printf.sprintf "    .set %s, %s" bare (fn_label fsig))
            end;
-           if comdat || fsec then e "    .popsection"
+           if comdat || fsec then e "    .popsection";
+           (match capture with
+            | None -> ()
+            | Some _ ->
+                let before_t = Hashtbl.create 16 in
+                List.iter (fun k -> Hashtbl.replace before_t k ())
+                  cap_texts_before;
+                let before_p = Hashtbl.create 16 in
+                List.iter (fun k -> Hashtbl.replace before_p k ())
+                  cap_panics_before;
+                cap_sections :=
+                  { sec_name = fsig.fname;
+                    sec_text =
+                      Buffer.sub buf cap_start
+                        (Buffer.length buf - cap_start);
+                    sec_texts =
+                      Hashtbl.fold
+                        (fun k v acc ->
+                           if Hashtbl.mem before_t k then acc
+                           else (k, v) :: acc)
+                        texts [];
+                    sec_panics =
+                      Hashtbl.fold
+                        (fun k () acc ->
+                           if Hashtbl.mem before_p k then acc
+                           else k :: acc)
+                        panic_stubs [] }
+                  :: !cap_sections)
          end)
       m.sigs;
+  let cap_loop_end = Buffer.length buf in
   if mode = Object then
     e (Printf.sprintf
          "# bare-name aliases: %d (only @export/@ffi_wrapper definitions keep one)"
@@ -141828,12 +141928,22 @@ sa_memmove_rcx:
   e (Printf.sprintf "    .quad %Ld" (Int64.bits_of_float 10.0));
   end;
   if mode <> Runtime then begin
-  Hashtbl.iter
-    (fun s label ->
-       e (Printf.sprintf "%s:" label);
-       e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii s));
-       e "    .byte 0")
-    texts;
+  (if !text_hash_labels then
+     (* deterministic rodata order for section splicing *)
+     List.iter
+       (fun (s, label) ->
+          e (Printf.sprintf "%s:" label);
+          e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii s));
+          e "    .byte 0")
+       (List.sort (fun (_, a) (_, b) -> compare a b)
+          (Hashtbl.fold (fun s l acc -> (s, l) :: acc) texts []))
+   else
+     Hashtbl.iter
+       (fun s label ->
+          e (Printf.sprintf "%s:" label);
+          e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii s));
+          e "    .byte 0")
+       texts);
   List.iter
     (fun c ->
        (* U0 hygiene: function-pointer tables need dynamic relocations
@@ -142159,6 +142269,18 @@ sa_yaml_q_col: .skip 8
 sa_yaml_prev_ptr: .skip 8
 sa_yaml_prev_len: .skip 8|};
   end;
+  (match capture with
+   | None -> ()
+   | Some r ->
+       r :=
+         Some
+           { cap_prefix = Buffer.sub buf 0 cap_loop_start;
+             cap_sections = List.rev !cap_sections;
+             cap_suffix =
+               Buffer.sub buf cap_loop_end
+                 (Buffer.length buf - cap_loop_end);
+             cap_bare_aliases = !bare_aliases });
+  text_hash_labels := false;
   let src = Buffer.contents buf in
   let result =
   if mode <> Runtime then src

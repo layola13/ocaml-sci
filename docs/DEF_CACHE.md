@@ -1,0 +1,208 @@
+# Definition-level SA incremental cache (duck-db)
+
+2026-12-23, user order: refine the incremental cache from
+module/chunk level to definition level, storage via ugly
+duckling's (chouxiaoya) duck-db.  duck-db phase41 `a1a98fb` was
+BEAR-verified usable first (real graph 935 defs / 3040 call edges:
+cold open ~0, reverse closure 0.0002s vs sqlite 0.0085s,
+upsert+save faster, lookup tied; torn-tail load ok, mid-file byte
+flip detected by checksum, garbage tail errors loudly).
+
+## What this unit is / is not
+
+Real in this unit:
+
+- `lib/def_cache.ml`: SA source split into top-level definitions
+  (`@const` / `@extern` / `@name(...)` functions / other `@word`
+  directives / preamble), sections partition the source
+  byte-for-byte.
+- Per-definition hash (Digest hex of the section).
+- Reference graph: `call @name` = Call edge; any other `@name`
+  mention = Inline edge (**approximation**: SA text has no
+  explicit inline marker here, so address-of / table / tail
+  references count as inline; conservative over-approximation,
+  closure only ever widens); `&CONST` or a bare token naming a
+  `@const` = Const_ref edge.
+- Invalidation closure = changed/new/deleted definitions plus
+  reverse dependents over the union of stored and current edges
+  (an edge removed in this edit still invalidates once).
+- Replaceable storage (`Def_cache.STORE` module type):
+  `Duck_store` (production; vendored `lib/duck_db.ml`, phase41
+  `a1a98fb`, unmodified below the provenance header; tables
+  `defs(name,hash,section)` + `edges(src,dst,kind)`, indexes on
+  `defs.name`, `edges.dst`, `edges.src`; only the closure is
+  upserted via `upsert_changed_rows`, reuse fetched via
+  `lookup_many_by`, reverse dependents via `lookup_many_by` on
+  `edges.dst`) and `File_store` (naive Marshal whole-state file,
+  correctness witness that the interface is not duck-shaped).
+- Opt-in CLI: `sa def-cache <file.sa> --def-cache-dir DIR -o
+  out.sa [--store duck|file]`.  Default `build-asm` behaviour and
+  output are untouched.  Stats line on stderr:
+  `[def-cache] store=duck defs=N edges=N changed=N deleted=N
+  closure=N reused=N wall=Ts`.
+
+**Unit boundary (not claimed):** a cached section is the SA
+definition block, not a per-definition ASM/object section.
+Assembly concatenates reused (hash-verified, fetched from duck)
++ rebuilt sections in source order and is byte-identical to the
+input source.  Reuse therefore does not yet skip ASM emit work;
+per-definition ASM section emit + assembly is the next unit, and
+that is where the compile-time saving lands.  End-to-end today,
+def-cache + build-asm on a one-definition change is *not* faster
+than the module cache (numbers below) — the invalidation
+granularity and the duck storage path are what this unit proves.
+
+## Real-unit validation (2026-12-23, BEAR local)
+
+Unit: `sla-native/out/tool_updates.sa`, 5,349,201 bytes,
+290 definitions (98 @const + 56 @extern + 135 functions +
+preamble), 640 edges.
+
+- Cold: changed=290 closure=290 reused=0; assembled SA
+  byte-identical to source (`cmp` clean).
+- Hot (unchanged): changed=0 closure=0 reused=290; assembled
+  byte-identical.
+- One definition changed (`@run_folds` body immediate 8 -> 9):
+  changed=1, **closure=2** (`run_folds` + its caller `@main`),
+  reused=288/290 sections fetched from duck; assembled SA
+  byte-identical to the modified source; `build-asm` of the
+  assembled SA byte-identical to `build-asm` of the modified
+  source directly (16.1 MB `.s`, `cmp` clean).
+- duck file: 5,424,261 bytes for the 5.35 MB unit.
+
+Probe: `test/def_cache_test.exe` (synthetic unit, both backends
+must agree: cold/hot/leaf-change closure=3/const-change
+closure=3, partition exactness, edge classification) — 37/0.
+
+## Timing vs module cache (same unit, wall clock, median of 3)
+
+Module cache = `build-asm big.sa --cache-dir DIR --out-dir DIR`
+(whole-chunk key; one changed definition recompiles the chunk).
+Def-cache = `def-cache` assemble only (no ASM emit — see
+boundary above); add ~0.95s build-asm for end-to-end `.s`.
+
+| tier | module cache | def-cache (assemble only) |
+|---|---|---|
+| cold | 0.985s | 0.130s |
+| hot (unchanged) | 0.076s | 0.149s |
+| one def changed | 0.929s (whole chunk) | ~0.13-0.23s, closure 2/290 |
+
+Reading: module-cache hot is just a `.s` copy, so it wins the
+unchanged tier.  On a one-definition change the module cache
+pays a full recompile; def-cache pays only split/hash/closure/
+fetch/store for 2/290 definitions — but until per-definition ASM
+sections exist, the subsequent build-asm still emits the whole
+unit, so end-to-end changed-tier is not yet a win.  Next unit:
+per-definition ASM section emit keyed by definition hash +
+closure, assembled from duck, which converts the 2/290 rebuild
+set into skipped emit work.
+
+Known costs/observations: hot def-cache (0.149s) is dominated by
+hashing the whole source, `select_all` hash listing (materializes
+sections), fetching + hash-verifying all reused sections, and
+writing the assembled SA.  A hash-only listing path in duck-db
+and skipping the assembled-SA write would cut this; not done
+here.  duck-db garbage-tail load error and large-graph first
+index parse (~0.43s at 32k defs) remain observation items from
+the phase41 verification.
+
+## Unit 2: per-definition ASM sections (2026-12-23)
+
+`sa def-cache-asm <file.sa> --def-cache-dir DIR -o out.s
+[--store duck|file]` — object mode.  Each function's exact ASM
+byte slice (COMDAT wrapper / bare alias included) plus the text
+literals and panic stubs it introduced is stored in duck-db
+(`asm_defs` table; `asm_meta` holds the regime envtag).  On a
+change, only the invalidation closure is re-emitted; the rest is
+spliced from the store, and the suffix panic/text regions are
+rebuilt as the union over reused + re-emitted sections.
+
+Route: in-process emit.  The module is parsed and verified
+whole and module-level emit facts (inline plan, pure-callee
+closure) are computed on the full module; `Emit_asm.emit_asm`
+gained `?only_funcs` / `?capture` / `?hash_text_labels` for
+this.  Text-literal labels are content-hash derived in this
+regime (default emit unchanged, byte-identical), so a section
+references the same label whether emitted alone or in a full
+emit.  A spliced result is therefore byte-identical to a full
+emit in the same regime — verified by `cmp`, by `as` object
+identity, and by linked-run output identity on the real unit.
+
+Fallback to full emit (reason reported on stderr, never
+hidden): cold/envtag mismatch (envtag digests backend build
+fingerprint + all `SA_*` switches), closure covers all
+functions, @test functions, duplicate function names,
+regalloc/density regime, missing/mismatched cached section,
+text-label conflict, suffix markers absent.
+
+Real unit `tool_updates.sa` (290 defs / 135 funcs, 16.0MB `.s`),
+wall clock, BEAR local:
+
+| tier | def-cache-asm | module cache |
+|---|---|---|
+| cold | 1.12s (full emit + store 135 sections) | 0.98s |
+| hot unchanged | 0.69s (splice, closure 0, reused 135) | 0.084s |
+| one def changed | **0.66s (closure 2/135, reused 133)** | 0.99s (whole chunk) |
+
+Changed-tier is a real end-to-end win (~1.5x vs module cache,
+~1.7x vs full emit 1.09s) and the output is byte-identical to
+full emit.  Honest limits: unchanged-hot still loses to the
+module cache (which is just a `.s` copy), because route A pays
+whole-module parse+verify (~0.49s of the 0.66s) plus fetching
+16MB of sections from duck.  Skipping verify for hash-unchanged
+definitions is a referee-semantics question, not done here.
+Cold pays section storage on top of full emit.  Whole mode is
+not spliced (object + runtime link is the unit posture);
+density/regalloc sections are not spliced yet.
+
+Probe: `test/def_cache_test.exe` 67/0 (both stores; ASM cold /
+hot / leaf+text change closure=2 / revert / const change, each
+byte-identical to full emit, panic-stub + text-literal union
+exercised under SA_IMM32_MOV/SA_PANIC_STUB).
+
+## Unit 3: hot unchanged fast path + std hot package
+
+User priority 2026-12-23 23:08: hot-cache incremental and the
+std precompiled hot-package direction.
+
+Hot unchanged: each unit stores a hot record in meta (source
+digest, envtag, prefix, final suffix, ordered section keys)
+under `asm_hot:<unit-id>`; a digest+envtag match reassembles
+prefix+sections+suffix with no split/parse/verify and no store
+write (reason=hot).  Per-unit manifest (`asm_manifest:<unit-id>`)
+keeps changed/closure accounting separate when several units
+share one directory.  Persistence is batched: one duck save at
+close per assemble.
+
+Content-addressed sections (asm_sections keyed by fingerprint,
+not name): fingerprint = digest(envtag, name, normalized own
+hash, sorted transitive dependency fingerprints over
+call/inline/const_ref edges; cycle back-edge contributes own
+hash).  Emit set = functions with no fingerprint hit, so a
+section seeded by another unit (std hot package:
+`def-cache-pack std.sa --def-cache-dir DIR`, then app units use
+the same DIR) is reused on first compile.  Deleted definitions
+no longer evict sections.  Normalization for cross-unit hits:
+const identity is content (emit regime labels consts by content
+hash COMDAT, `sa_k_*`), const names in bodies hash by content,
+frontend-generated `sla_tNNNN` temps and `L_..._NNNN` labels
+canonicalize by first appearance.  Reused sections may differ
+from a fresh emit only in local label numbering; the assembled
+object is byte-identical (verified below).
+
+Real units, BEAR local, wall clock (validate_hot.sh in
+defcache-asm-evidence): seed `tool_updates.sa` (290 defs/135
+funcs) 1.28-1.70s cold full; hot unchanged 0.105-0.153s process
+wall vs module-cache hot 0.115-0.129s (parity, was 0.69s).
+Cross-unit: `ai_job_outcomes.sa` (292 defs/101 funcs) first
+compile in the seeded package reused 63/101 sections, 0.533s vs
+0.571s fresh-dir full; assembled `.o` byte-identical to fresh,
+linked run output byte-identical (45 lines, same rc).  One-def
+changed splice closure 2/135 reused 133, byte-identical to full
+emit; wall readings 0.86-1.01s under shared load vs module
+changed ~1.01s (unit-2 reading was 0.66s on a quieter machine;
+parse+verify+fingerprint+fetch of 16MB sections is the floor).
+Revert is a pure section hit (closure 0, reused 135).
+
+Probe: 83/0 (adds hot reason=hot, cross-unit package seed/app
+reuse 2/3 with closure=1, per-unit hot records, both stores).

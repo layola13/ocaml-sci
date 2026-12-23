@@ -1,0 +1,250 @@
+(* Definition-level cache probe: splitting, closure invalidation,
+   section reuse, and store replaceability (duck + file backends
+   must agree).  Run: dune exec test/def_cache_test.exe *)
+
+let passed = ref 0
+let failed = ref 0
+
+let check name ok =
+  if ok then begin incr passed; Printf.printf "ok   %s\n%!" name end
+  else begin incr failed; Printf.printf "FAIL %s\n%!" name end
+
+let src_v1 =
+  "// preamble comment\n\
+   @const K = utf8:\"hello\"\n\
+   \n\
+   @extern sa_print_bytes(buf: ptr, len: u64) -> void\n\
+   \n\
+   @leaf(x: u64) -> u64:\n\
+   L_ENTRY:\n\
+   \    y = add x, 1\n\
+   \    return y\n\
+   \n\
+   @mid(x: u64) -> u64:\n\
+   L_ENTRY:\n\
+   \    a = call @leaf(x)\n\
+   \    b = load &K+0 as u64\n\
+   \    c = add a, b\n\
+   \    return c\n\
+   \n\
+   @top(x: u64) -> u64:\n\
+   L_ENTRY:\n\
+   \    r = call @mid(x)\n\
+   \    return r\n\
+   \n\
+   @alone(x: u64) -> u64:\n\
+   L_ENTRY:\n\
+   \    return x\n"
+
+(* v2: only @leaf body changes *)
+let src_v2 =
+  let buf = Buffer.create (String.length src_v1) in
+  let pat = "y = add x, 1" in
+  let i = ref 0 in
+  let n = String.length src_v1 in
+  while !i < n do
+    if !i + String.length pat <= n
+       && String.sub src_v1 !i (String.length pat) = pat then begin
+      Buffer.add_string buf "y = add x, 2";
+      i := !i + String.length pat
+    end else begin
+      Buffer.add_char buf src_v1.[!i];
+      incr i
+    end
+  done;
+  Buffer.contents buf
+
+(* v3: only @const K changes *)
+let src_v3 =
+  let pat = "\"hello\"" in
+  let i = ref 0 in
+  let n = String.length src_v1 in
+  let buf = Buffer.create n in
+  while !i < n do
+    if !i + String.length pat <= n
+       && String.sub src_v1 !i (String.length pat) = pat then begin
+      Buffer.add_string buf "\"world\"";
+      i := !i + String.length pat
+    end else begin
+      Buffer.add_char buf src_v1.[!i];
+      incr i
+    end
+  done;
+  Buffer.contents buf
+
+let tmpdir tag =
+  let d =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "defcache-test-%s-%d" tag (Unix.getpid ()))
+  in
+  (try Unix.mkdir d 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+  d
+
+let run_backend label (module S : Def_cache.STORE) =
+  let dir = tmpdir label in
+  let (out1, st1) = Def_cache.assemble (module S) ~dir ~source:src_v1 in
+  check (label ^ " cold assembled = source") (out1 = src_v1);
+  check (label ^ " cold defs=7") (st1.Def_cache.defs = 7);
+  check (label ^ " cold changed=all") (st1.Def_cache.changed = 7);
+  check (label ^ " cold reused=0") (st1.Def_cache.reused = 0);
+  let (out1b, st1b) = Def_cache.assemble (module S) ~dir ~source:src_v1 in
+  check (label ^ " hot assembled = source") (out1b = src_v1);
+  check (label ^ " hot changed=0") (st1b.Def_cache.changed = 0);
+  check (label ^ " hot closure=0") (st1b.Def_cache.closure = 0);
+  check (label ^ " hot reused=all") (st1b.Def_cache.reused = 7);
+  (* change @leaf: closure = leaf,mid,top (3); K/extern/alone/preamble reused *)
+  let (out2, st2) = Def_cache.assemble (module S) ~dir ~source:src_v2 in
+  check (label ^ " leaf-change assembled = v2") (out2 = src_v2);
+  check (label ^ " leaf-change changed=1") (st2.Def_cache.changed = 1);
+  check (label ^ " leaf-change closure=3") (st2.Def_cache.closure = 3);
+  check (label ^ " leaf-change reused=4") (st2.Def_cache.reused = 4);
+  (* back to v1 then change @const K: closure = K,mid,top (3) *)
+  let _ = Def_cache.assemble (module S) ~dir ~source:src_v1 in
+  let (out3, st3) = Def_cache.assemble (module S) ~dir ~source:src_v3 in
+  check (label ^ " const-change assembled = v3") (out3 = src_v3);
+  check (label ^ " const-change changed=1") (st3.Def_cache.changed = 1);
+  check (label ^ " const-change closure=3") (st3.Def_cache.closure = 3);
+  check (label ^ " const-change reused=4") (st3.Def_cache.reused = 4)
+
+(* ---- per-definition ASM sections (unit 2) ---- *)
+
+let asm_src_v1 =
+  "@const K = utf8:\"hello\"\n\
+   @extern sa_print_bytes(buf: ptr, len: u64) -> void\n\
+   @leaf(x: u64) -> u64:\n\
+   L_ENTRY:\n\
+   \    c = eq x, 0\n\
+   \    br c -> L_P, L_OK\n\
+   L_P:\n\
+   \    !c\n\
+   \    panic(1701)\n\
+   L_OK:\n\
+   \    !c\n\
+   \    call @sa_print_bytes(\"hi-leaf\", 7)\n\
+   \    y = add x, 1\n\
+   \    return y\n\
+   @mid(x: u64) -> u64:\n\
+   L_ENTRY:\n\
+   \    a = call @leaf(x)\n\
+   \    call @sa_print_bytes(&K, 5)\n\
+   \    return a\n\
+   @alone(x: u64) -> u64:\n\
+   L_ENTRY:\n\
+   \    call @sa_print_bytes(\"alone-text\", 10)\n\
+   \    return x\n"
+
+let replace_once src pat rep =
+  let n = String.length src and m = String.length pat in
+  let rec go i =
+    if i + m > n then src
+    else if String.sub src i m = pat then
+      String.sub src 0 i ^ rep ^ String.sub src (i + m) (n - i - m)
+    else go (i + 1)
+  in
+  go 0
+
+(* leaf body + its text literal change; mid is the only caller *)
+let asm_src_v2 =
+  replace_once
+    (replace_once asm_src_v1 "\"hi-leaf\", 7" "\"hi-leaf2\", 8")
+    "y = add x, 1" "y = add x, 2"
+
+(* const change: mid (const_ref) + leaf? no: closure K,mid *)
+let asm_src_v3 = replace_once asm_src_v1 "\"hello\"" "\"hallo\""
+
+let run_asm_backend label (module S : Def_cache.STORE) =
+  Unix.putenv "SA_IMM32_MOV" "1";
+  Unix.putenv "SA_PANIC_STUB" "1";
+  let dir = tmpdir ("asm-" ^ label) in
+  let assemble source =
+    Def_cache.assemble_asm (module S) ~dir ~source ~envtag:"probe1"
+      ~unit_id:("probe-" ^ label)
+      ~load_source:(fun src -> Compile.load_source src)
+      ~verify:Compile.verify
+  in
+  let full source =
+    let m = Compile.load_source source in
+    ignore (Compile.verify m);
+    Emit_asm.emit_asm ~mode:Emit_asm.Object ~hash_text_labels:true m
+  in
+  let (cold, st) = assemble asm_src_v1 in
+  check (label ^ " asm cold full") st.Def_cache.asm_full;
+  check (label ^ " asm cold = full emit") (cold = full asm_src_v1);
+  let (hot, st) = assemble asm_src_v1 in
+  check (label ^ " asm hot splice") (not st.Def_cache.asm_full);
+  check (label ^ " asm hot reason=hot") (st.Def_cache.asm_reason = "hot");
+  check (label ^ " asm hot closure=0") (st.Def_cache.asm_closure = 0);
+  check (label ^ " asm hot reused=3") (st.Def_cache.asm_reused = 3);
+  check (label ^ " asm hot = full emit") (hot = full asm_src_v1);
+  let (chg, st) = assemble asm_src_v2 in
+  check (label ^ " asm leaf-change splice") (not st.Def_cache.asm_full);
+  check (label ^ " asm leaf-change changed=1")
+    (st.Def_cache.asm_changed = 1);
+  check (label ^ " asm leaf-change closure=2")
+    (st.Def_cache.asm_closure = 2);
+  check (label ^ " asm leaf-change reused=1")
+    (st.Def_cache.asm_reused = 1);
+  check (label ^ " asm leaf-change = full emit") (chg = full asm_src_v2);
+  let (back, st) = assemble asm_src_v1 in
+  check (label ^ " asm revert splice") (not st.Def_cache.asm_full);
+  check (label ^ " asm revert = full emit") (back = full asm_src_v1);
+  let (cst, st) = assemble asm_src_v3 in
+  check (label ^ " asm const-change splice") (not st.Def_cache.asm_full);
+  check (label ^ " asm const-change = full emit") (cst = full asm_src_v3);
+  (* std hot package: seed a shared dir with a std unit holding
+     K/extern/leaf/alone, then the app unit (adds mid) reuses
+     leaf+alone sections on its first compile in that dir *)
+  let pkg_dir = tmpdir ("pkg-" ^ label) in
+  let std_src =
+    replace_once asm_src_v1
+      "@mid(x: u64) -> u64:\nL_ENTRY:\n    a = call @leaf(x)\n    call @sa_print_bytes(&K, 5)\n    return a\n"
+      ""
+  in
+  let assemble_pkg source unit_id =
+    Def_cache.assemble_asm (module S) ~dir:pkg_dir ~source
+      ~envtag:"probe1" ~unit_id
+      ~load_source:(fun src -> Compile.load_source src)
+      ~verify:Compile.verify
+  in
+  let (_seed, st) = assemble_pkg std_src "std" in
+  check (label ^ " pkg seed full") st.Def_cache.asm_full;
+  let (app, st) = assemble_pkg asm_src_v1 "app" in
+  check (label ^ " pkg app splice") (not st.Def_cache.asm_full);
+  check (label ^ " pkg app closure=1 (mid only)")
+    (st.Def_cache.asm_closure = 1);
+  check (label ^ " pkg app reused=2 (leaf+alone)")
+    (st.Def_cache.asm_reused = 2);
+  check (label ^ " pkg app = full emit") (app = full asm_src_v1);
+  let (app_hot, st) = assemble_pkg asm_src_v1 "app" in
+  check (label ^ " pkg app hot reason=hot")
+    (st.Def_cache.asm_reason = "hot");
+  check (label ^ " pkg app hot = full emit") (app_hot = full asm_src_v1);
+  Unix.putenv "SA_IMM32_MOV" "0";
+  Unix.putenv "SA_PANIC_STUB" "0"
+
+
+let () =
+  (* partition exactness on the synthetic source *)
+  let defs = Def_cache.split_definitions src_v1 in
+  check "split partition = source"
+    (String.concat "" (List.map (fun d -> d.Def_cache.section) defs) = src_v1);
+  let names = List.map (fun d -> d.Def_cache.name) defs in
+  check "split names"
+    (names = [ "__preamble__"; "K"; "sa_print_bytes"; "leaf"; "mid"; "top";
+               "alone" ]);
+  let edges = Def_cache.extract_edges defs in
+  let has src dst k =
+    List.exists
+      (fun e -> e.Def_cache.src = src && e.Def_cache.dst = dst
+                && e.Def_cache.ekind = k)
+      edges
+  in
+  check "edge mid->leaf call" (has "mid" "leaf" Def_cache.Call);
+  check "edge top->mid call" (has "top" "mid" Def_cache.Call);
+  check "edge mid->K const_ref" (has "mid" "K" Def_cache.Const_ref);
+  run_backend "duck" (module Def_cache.Duck_store);
+  run_backend "file" (module Def_cache.File_store);
+  run_asm_backend "duck" (module Def_cache.Duck_store);
+  run_asm_backend "file" (module Def_cache.File_store);
+  Printf.printf "def_cache_test: %d passed; %d failed\n%!" !passed !failed;
+  exit (if !failed = 0 then 0 else 1)
