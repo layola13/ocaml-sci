@@ -788,13 +788,64 @@ def main_segment2(step=None):
     print(f"evidence lines={len(LINES)} -> {SEG2_EVIDENCE}")
     return 0 if ok else 1
 
+SEG3_EVIDENCE = ROOT / "known-fork-registry-segment3-evidence-20261223.jsonl"
+SEG3_GATE = ROOT / "known-fork-registry-segment3-gate-20261223.jsonl"
+
+def u1():
+    # P-U1: 段一17+P-S/段二13+P-T开工状态全量重跑 + 条数分支预注册 + P-A/P-B状态留证
+    ok = True
+    for name, fn in [("S1", step1), ("S2", step2), ("S3", step3), ("S4", step4), ("S5", step5),
+                     ("T1", t1), ("T2闭合", t2_closure), ("T3", t3), ("T4", t4), ("T5", t5)]:
+        r = fn(); print(f"  U1 rerun {name}: {'PASS' if r else 'FAIL'}"); ok &= bool(r)
+    reg = load_reg()
+    probes = json.loads(PROBES.read_text(encoding="utf-8"))["cases"]
+    seg3 = [c["case_id"] for c in probes if c["segment"] == 3]
+    view_text = VIEW.read_text(encoding="utf-8")
+    pb = [r for r in reg["entries"] if r.get("batch") == "P-B"]
+    checks = [("条数39/1/0落乙支cap未转正+VQ3-1分支", (len(reg["entries"]), len(reg["candidates"]),
+               len(reg["tombstones"])) == (39, 1, 0)),
+              ("cap例5 KF-CAP-05留候选不硬转正", [r["id"] for r in reg["candidates"]] == ["KF-CAP-05"]),
+              ("段三8例segment=3可跑", seg3 == ["N-D1", "N-D2", "N-D3", "N-D4", "N-D5", "N-D6", "N-H2", "N-H3"]),
+              ("38例归属17+13+8无未分配", [sum(1 for c in probes if c["segment"] == s) for s in (1, 2, 3)] == [17, 13, 8]),
+              ("视图摘要与段二终点一致", "entries=39 candidates=1 tombstones=0" in view_text),
+              ("schema_version=2定版只消费", reg["schema_version"] == 2),
+              ("VQ7连红=3定版条4", sum(1 for r in reg["entries"]
+               if r["review"].get("consecutive_red") == 3) == 4)]
+    good = all(v for _, v in checks)
+    ev("P-U1", "计数", "-", "段三开工基线 " + ";".join(f"{k}={'ok' if v else 'BAD'}" for k, v in checks)
+       + f";P-B形锁状态={[(r['id'], r['status']) for r in pb]}(待实施批未退役,stderr纳入以83996派单+83743 XQ1为裁定锚)"
+       + f";消费方现形corpus_runner257行无登记表读取(段三U2接缝);suite面tls pin接缝UG8随XQ3并裁",
+       "不适用-对账", "-", "不适用-对账", 0, "通过" if good and ok else "V-FAIL", "通过", "GM-U1")
+    return ok and good
+
+USTEPS = {1: u1}
+
+def main_segment3(step=None):
+    global EVIDENCE_NAME
+    EVIDENCE_NAME = SEG3_EVIDENCE.name
+    steps = [step] if step else [6]
+    ok = True
+    for s in steps:
+        r = USTEPS[s]()
+        print(f"U{s}: {'PASS' if r else 'FAIL'}")
+        ok &= bool(r)
+    for i, line in enumerate(LINES, 1):
+        line["evidence_anchor"] = f"{SEG3_EVIDENCE.name}:{i}"
+    SEG3_EVIDENCE.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in LINES),
+                             encoding="utf-8")
+    print(f"evidence lines={len(LINES)} -> {SEG3_EVIDENCE}")
+    return 0 if ok else 1
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--step", type=int, default=None)
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--evidence", default=str(EVIDENCE))
     ap.add_argument("--segment2", action="store_true")
+    ap.add_argument("--segment3", action="store_true")
     args = ap.parse_args()
+    if args.segment3:
+        return main_segment3(args.step)
     if args.segment2:
         return main_segment2(args.step)
     steps = [6] if args.all else [args.step]
