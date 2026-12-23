@@ -99,9 +99,18 @@ _KF = {"reg": None, "consumer": None}
 
 
 def known_fork_judge(case_path, args, endpoints, original_status):
-    """段三消费切换叠加层（XQ2/XQ3/XQ8）：只经加载器接口判定，
-    原 status 保留；mode=off 不判定（回退开关），shadow 只产证据。"""
-    if getattr(args, "known_fork_mode", "off") == "off":
+    """known-fork 正式判定叠加层（回退开关已移除 84256，唯一路径）：
+    只经加载器接口判定，原 status 保留双记。适用面：判定形需
+    interp+emit_c 双端形齐备（即 --diff 且 --emit-c 的跑次）且
+    双端分叉或任一端 timeout（对账面 mismatch/timeout 人群）；
+    无双端形或双端一致的 match 例不判定、不入计数（返回 None），
+    不冒充判定、不污染未解释列。"""
+    if not ("interp" in endpoints and "emit_c" in endpoints):
+        return None
+    i, c = endpoints["interp"], endpoints["emit_c"]
+    fork = (i.get("rc") is None or c.get("rc") is None
+            or any(i.get(k) != c.get(k) for k in ("rc", "stdout", "stderr")))
+    if not fork:
         return None
     if _KF["consumer"] is None:
         import importlib.util
@@ -118,7 +127,7 @@ def known_fork_judge(case_path, args, endpoints, original_status):
     face = "timeout" if original_status == "timeout" else "mismatch"
     shape = consumer.shape_record(key, "hash", face, endpoints,
                                   name=os.path.basename(case_path))
-    return consumer.judge(_KF["reg"], shape, mode=args.known_fork_mode,
+    return consumer.judge(_KF["reg"], shape,
                           original_status=original_status)
 
 
@@ -195,6 +204,8 @@ def run_case(case, args, env):
                                       args.timeout, env=env, cwd=work)
             rec["interp_exit"] = irc
             rec["interp_stdout_tail"] = tail(iout, 200)
+            endpoints["interp"] = {"rc": irc, "wait": None,
+                                   "stdout": iout, "stderr": ierr}
             rec["diff"] = not (irc == rc and iout == out)
             if rc == 0 and irc is None:
                 rec.update(status="timeout", stage="interp")
@@ -209,10 +220,6 @@ def run_case(case, args, env):
         return rec
     finally:
         if endpoints is not None:
-            if args.diff and "interp_exit" in rec:
-                endpoints.setdefault("interp", {"rc": rec["interp_exit"], "wait": None,
-                                                "stdout": rec.get("interp_stdout_tail", ""),
-                                                "stderr": ""})
             verdict = known_fork_judge(path, args, endpoints, rec.get("status"))
             if verdict is not None:
                 rec["known_fork"] = verdict
@@ -239,9 +246,10 @@ def main():
                     help="per-stage timeout in seconds")
     ap.add_argument("--diff", action="store_true",
                     help="also run the interpreter and compare exit/stdout")
-    ap.add_argument("--known-fork-mode", choices=["off", "shadow", "on"], default="off",
-                    help="known-fork registry consumption (segment3; off=rollback switch XQ8)")
-    ap.add_argument("--known-fork-registry", default="known-fork-registry.json")
+    ap.add_argument("--known-fork-registry",
+                    default=os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                         "..", "known-fork-registry.json"),
+                    help="known-fork registry (default: repo-root file, cwd-independent)")
     ap.add_argument("--emit-c", action="store_true",
                     help="also collect emit_c endpoint shape (build-c + cc + run)")
     ap.add_argument("--out", default="",
@@ -294,10 +302,9 @@ def main():
         bucket[rec["status"]] = bucket.get(rec["status"], 0) + 1
         if rec.get("stub_externs"):
             bucket["with_stub_externs"] = bucket.get("with_stub_externs", 0) + 1
-    if args.known_fork_mode == "on":
-        verdicts = [r["known_fork"] for r in results if r.get("known_fork")]
-        if verdicts and _KF["consumer"] is not None:
-            summary["known_fork_counts"] = _KF["consumer"].count_export(verdicts)
+    verdicts = [r["known_fork"] for r in results if r.get("known_fork")]
+    if verdicts and _KF["consumer"] is not None:
+        summary["known_fork_counts"] = _KF["consumer"].count_export(verdicts)
     if args.summary:
         with open(args.summary, "w", encoding="utf-8") as f:
             json.dump(summary, f, ensure_ascii=False, indent=2)

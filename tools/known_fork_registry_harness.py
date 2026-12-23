@@ -844,10 +844,10 @@ def entry_shape(rec, face="mismatch", **kw):
     c = consumer_mod()
     return c.shape_record(rec["key"], rec["key_type"], face, eps, name=rec.get("name"), **kw)
 
-def judge_ev(case_id, shape, expected, gate, desc, mode="on", check=None, layer="实测形"):
+def judge_ev(case_id, shape, expected, gate, desc, check=None, layer="实测形"):
     c = consumer_mod()
     reg = c.load_registry(str(REG))
-    r = c.judge(reg, shape, mode=mode, original_status="diff_mismatch")
+    r = c.judge(reg, shape, original_status="diff_mismatch")
     good = (r["actual"] == expected) if check is None else check(r)
     ev(case_id, layer, shape.get("key", "-"), desc + " " + json.dumps(r, ensure_ascii=False),
        r.get("lookup_result", "-"), ",".join(r.get("non_whitelist_diff") or []) or "-",
@@ -859,34 +859,38 @@ def u2():
     ok = True
     c = consumer_mod()
     reg = c.load_registry(str(REG))
-    # N-D6 切换前面（对照面，主步 U4）：仅 stderr 文差异影子判定不归一
+    # N-D6 正式判定（回退开关已移除 84256）：仅 stderr 文差异不归一
     pan = reg_entry("KF-PAN-01")
     shape = entry_shape(pan, stderr_included=False)
     shape["interp"]["stderr"] = "规范文前缀+细节"
     good, _ = judge_ev("N-D6-切换前", shape, "V-NONORM", "GM-U2",
-                       "仅stderr文差异影子判定不以文白名单归一,stderr面未纳入状态锚",
-                       mode="shadow",
-                       check=lambda r: r["actual"] == "V-NONORM" and r["shadow_column"] == "未解释"
+                       "仅stderr文差异正式判定不以文白名单归一,stderr面未纳入状态锚",
+                       check=lambda r: r["actual"] == "V-NONORM" and r["column"] == "未解释"
+                       and "shadow_column" not in r and "mode" not in r
                        and r["original_status"] == "diff_mismatch")
     ok &= good
-    # P-U2 影子与离线 lookup 同形逐例一致（entries 逐条登记形）
+    # P-U2 正式判定与离线 lookup 同形逐例一致（entries 逐条登记形；开关移除后唯一路径）
     shapes = []
     for rec in reg["entries"]:
         face = "timeout" if rec["class"] == "timeout" else ("suite" if rec["class"] == "flaky-tls" else "mismatch")
         shapes.append(entry_shape(rec, face=face))
     rc, out = lookup_shapes([{k: v for k, v in s.items() if k not in ("face", "name", "stderr_included")}
                              for s in shapes])
-    shadow = [c.judge(reg, s, mode="shadow", original_status="ok") for s in shapes]
-    consistent = all(s["actual"] == o["actual"] and s["shadow_column"] == o["column"]
-                     for s, o in zip(shadow, out))
+    formal = [c.judge(reg, s, original_status="ok") for s in shapes]
+    import inspect
+    no_switch = ("mode" not in inspect.signature(c.judge).parameters
+                 and all("shadow_column" not in s and "mode" not in s for s in formal))
+    consistent = all(s["actual"] == o["actual"] and s["column"] == o["column"]
+                     for s, o in zip(formal, out))
     hash_ok = all(c.hash_key(b"x") == hashlib.md5(b"x").hexdigest()[:10] for _ in [0])
     cols = {}
-    for s in shadow:
-        cols[s["shadow_column"]] = cols.get(s["shadow_column"], 0) + 1
-    good = consistent and hash_ok and all(s["original_status"] == "ok" for s in shadow)
+    for s in formal:
+        cols[s["column"]] = cols.get(s["column"], 0) + 1
+    good = (consistent and hash_ok and no_switch
+            and all(s["original_status"] == "ok" for s in formal))
     ev("P-U2", "实测形", f"entries{len(shapes)}键",
-       f"影子判定与离线lookup同形逐例一致={consistent} hash键现算口径={hash_ok} "
-       f"原status保留={all(s['original_status'] == 'ok' for s in shadow)} 列={json.dumps(cols, ensure_ascii=False)} "
+       f"正式判定与离线lookup同形逐例一致={consistent} 无开关形(judge无mode参/判定无shadow_column)={no_switch} hash键现算口径={hash_ok} "
+       f"原status保留={all(s['original_status'] == 'ok' for s in formal)} 列={json.dumps(cols, ensure_ascii=False)} "
        "加载器边界:judge只经load_registry+lookup_one,不读视图/candidates归一",
        "命中id逐条", "-", json.dumps(cols, ensure_ascii=False), 0,
        "通过" if good else "V-FAIL", "通过", "GM-U2")
@@ -1120,12 +1124,12 @@ def u5():
                       ("KF-PAN-02", "mismatch"), ("KF-DIR-05", "mismatch"),
                       ("KF-CAP-01", "mismatch")]:
         verdicts.append(c.judge(reg, entry_shape(reg_entry(rid), face=face),
-                                mode="on", original_status="diff_mismatch"))
+                                original_status="diff_mismatch"))
     silent = c.judge(reg, c.shape_record(
         "abcdef0131", "hash", "mismatch",
         {"interp": {"rc": 0, "wait": None, "stdout": "1", "stderr": ""},
          "emit_c": {"rc": 0, "wait": None, "stdout": "2", "stderr": ""}}),
-        mode="on", original_status="diff_mismatch")
+        original_status="diff_mismatch")
     verdicts.append(silent)
     export = c.count_export(verdicts)
     correct_rows = [{"column": c.export_column(v)[0], "face": c.export_column(v)[1]}
@@ -1185,11 +1189,13 @@ def u6():
               "evidence_anchor"]
     fields_ok = all(all(ln.get(f) not in (None, "") for f in fields) for ln in LINES)
     reg = load_reg()
-    counts_ok = (len(reg["entries"]), len(reg["candidates"]), len(reg["tombstones"])) == (40, 0, 0)
+    counts_ok = ((len(reg["entries"]), len(reg["candidates"]), len(reg["tombstones"])) == (40, 0, 0)
+                 and len(reg["change_log"]) == 24
+                 and reg["change_log"][-1].get("ruling_relay") == 84256)
     good = ok and not missing and fields_ok and counts_ok
     ev("P-U6", "计数", "-",
        f"段一17+P-S/段二13+P-T/段三8+P-U1..U5最终状态全量重跑;38例覆盖缺={missing};"
-       f"证据11字段齐={fields_ok};条数终点40/0/0(四法84169)={counts_ok};"
+       f"证据11字段齐={fields_ok};条数终点40/0/0+change_log24末条84256开关移除(四法84169/84256)={counts_ok};"
        "P-K6就绪清单:全扫另派才跑(XQ7开跑前重锚mismatch构成/suite锚,锚时点残项23 mismatch9/suite1428可能漂移UG6);"
        "期望锚未解释mismatch0/等价列cap5+abort1/aa997非等价列/held列/timeout基集10边缘3/静默0;本步不跑全扫不冒认",
        "不适用-对账", "-", "不适用-对账", 0,

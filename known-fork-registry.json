@@ -2316,6 +2316,13 @@
       "ruling_relay": 84169,
       "from_key": "9d8c7d5e5b",
       "note": "法三候选转正:candidates1->0 entries39->40,登记形同步回填P-K6实测全文(interp stdout原文/emit_c stderr含尾换行),去ruling_gap与G1出处缺口(语料副本出处仍未定位,转正依据84169裁定+P-K6实测形逐字合)"
+    },
+    {
+      "segment": "switch-removal",
+      "type": "定版",
+      "entry_id": "known-fork-registry(回退开关)",
+      "ruling_relay": 84256,
+      "note": "回退开关移除(YQ7双签):对账证据四法头7781702未解释15->0+muse确认84256;tools/corpus_runner.py删--known-fork-mode off/shadow分支、tools/known_fork_consumer.py删mode=off/shadow判定路径,正式判定为唯一路径(适用面interp+emit_c双端形齐备且双端分叉或任一端timeout才判定,无双端形/match例不判定不入计数,原status双记保留);entries/candidates/tombstones条数与条目区不变40/0/0"
     }
   ]
 }

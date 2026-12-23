@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=40 candidates=0 tombstones=0 change_log=23
+counts: entries=40 candidates=0 tombstones=0 change_log=24
 layers: A=23 B=12 C=5
-registry_sha256: b9b58f2e388dfda9968b5b3abf7e6d8b0d290db586ad09c2b6e1a1d15c346235
+registry_sha256: 0f7719d9bcb97080896b04635d68f78c701909f031c1cf6ba2983521f6ddfec5
 
 ## entries
 
@@ -2551,6 +2551,16 @@ registry_sha256: b9b58f2e388dfda9968b5b3abf7e6d8b0d290db586ad09c2b6e1a1d15c34623
   "ruling_relay": 84169,
   "segment": "pk6-reconcile",
   "type": "转正"
+}
+```
+
+```json
+{
+  "entry_id": "known-fork-registry(回退开关)",
+  "note": "回退开关移除(YQ7双签):对账证据四法头7781702未解释15->0+muse确认84256;tools/corpus_runner.py删--known-fork-mode off/shadow分支、tools/known_fork_consumer.py删mode=off/shadow判定路径,正式判定为唯一路径(适用面interp+emit_c双端形齐备且双端分叉或任一端timeout才判定,无双端形/match例不判定不入计数,原status双记保留);entries/candidates/tombstones条数与条目区不变40/0/0",
+  "ruling_relay": 84256,
+  "segment": "switch-removal",
+  "type": "定版"
 }
 ```
 

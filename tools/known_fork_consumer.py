@@ -6,7 +6,7 @@
 （load_json + lookup_one 同一判定逻辑，不复制），不直读视图、
 不读 candidates/tombstones 作归一依据（候选/墓碑命中 V-NONORM
 由 lookup_one 保证）。原 status 语义保留，known-fork 判定为叠加层。
-回退开关 XQ8：mode=off/shadow/on，保留至 P-K6 对账通过。
+回退开关已移除（84256，YQ7 双签：四法对账头 7781702 未解释 0 + muse 确认）：正式判定为唯一路径。
 """
 import hashlib, importlib.util, re
 from pathlib import Path
@@ -68,27 +68,21 @@ def validate_shape_record(rec):
     return v
 
 
-def judge(reg, rec, mode="on", original_status=None):
-    """消费层判定：叠加层，原 status 保留双记。mode=off 不判定，
-    shadow 只产证据不改计数呈现（column 标影子面），on 正式切换。"""
-    if mode == "off":
-        return {"mode": "off", "original_status": original_status, "actual": "未判定-回退开关off"}
+def judge(reg, rec, original_status=None):
+    """消费层正式判定（唯一路径，回退开关已移除 84256）：
+    叠加层，原 status 保留双记。"""
     bad = validate_shape_record(rec)
     if bad:
-        return {"mode": mode, "original_status": original_status, "actual": "V-REJECT",
+        return {"original_status": original_status, "actual": "V-REJECT",
                 "violations": bad, "column": "未解释", "silent_delta": 0}
     r = kfr.lookup_one(reg, rec)
     r = dict(r)
-    r["mode"] = mode
     r["original_status"] = original_status
     r["face"] = rec.get("face")
     hit = next((x for x in reg["entries"] if x["id"] == r.get("hit_id")), None)
     if hit:
         r["hit_status"] = hit["status"]
         r["hit_class"] = hit["class"]
-    if mode == "shadow":
-        r["shadow_column"] = r["column"]
-        r["column"] = "影子面-不入计数"
     return r
 
 
@@ -99,7 +93,7 @@ def export_column(verdict):
     face = verdict.get("face") or "mismatch"
     if verdict.get("hit_status") == "登记邻面":
         return "登记邻面", face
-    col = (verdict.get("shadow_column") or verdict.get("column") or "未解释").split("/")[0]
+    col = (verdict.get("column") or "未解释").split("/")[0]
     if col not in COLUMNS:
         col = "未解释"
     return col, face
