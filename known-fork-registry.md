@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=23 candidates=0 tombstones=18 change_log=47
+counts: entries=23 candidates=0 tombstones=18 change_log=48
 layers: A=24 B=12 C=5
-registry_sha256: a486ae8cae83aa58bbfd26d00a39ea597950574501db4373aa18c3e04492857a
+registry_sha256: acb75ab3ebec82481a88273aded8768088dba6f87ed6eca5850e35145841b568
 
 ## entries
 
@@ -229,11 +229,11 @@ registry_sha256: a486ae8cae83aa58bbfd26d00a39ea597950574501db4373aa18c3e04492857
     "consecutive_red": null
   },
   "first_seen": "segment2 T3入表评估",
-  "last_seen": "87691自选最弱面第七段 mem_copy守卫修 probe19形段内静默0 pin10 suite1595/0",
+  "last_seen": "87825自选最弱面第八段 sa_str守卫修 probe34形段内静默0 pin10 suite1605/0",
   "gaps": [
     "PQ7登记另议不混panic文段;邻面不构成归一资格",
     "PQ7 heap帽实施已落地(muse86022裁1217文案growvec out of memory/neg-max panic1216/扩帽1GiB+16MiB):ASM heap_cap=1090519040常量化40处(字面只剩无关16MiB协议帽10处),单块fork全消,累积>1090519040仍ASM panic107登记残差(probe n02精确填满1GiB+16777192 ok/16777200 fork107);1217三端整行文rc193+OOM守卫(ASM mmap[-4095,-1]判/emit_c null查/interp Bytes捕获),neg/max/i63 panic1216三端,ASM push有符号比;probe29形before match9/fork20->after match25/fork4静默0(fork=g04/g05 ASM NORESERVE真预留/n02累积超帽/n03头1217),pin pq7 17名;动态扩容后续设计段未做,RLIMIT_AS 256MiB下ASM启动segfault登记代价",
-    "null-OOB SIGSEGV维持登记未动(PQ7其余点);mem_copy簇守卫已修(87691自选最弱面第七段):ASM sa_mem_copy/nonoverlapping负count有符号no-op/null dst-src no-op/重叠memmove方向(dst>src后向,旧前向涂抹静默),sa_mem_set负count/null no-op且补interp/emit_c镜像(旧仅ASM有名,两端响亮unknown/weak-stub),interp sa_mem_copy null src no-op同emit_c(旧抛Runtime),probe19形match5/fork14/静默1->match18/fork1/段内静默0,pin mc1 10名,suite1595/0;残差count极大正数与i63截断形(p16 copy count2^62)ASM越界SIGSEGV对两端no-op,len/cnt极大/i63待裁登记;peer compare helpers守卫已修(87527自选最弱面第六段):ASM sa_hexdec(+simd)/sa_esc_html负len有符号返0,sa_b64dec(+simd)负len/null in返0且null out只计数,sa_mfind_u8守卫序(null hay hlen>0返hlen先于nlen判定/nlen<=0与hlen<=0返0),sa_mfind_u32 cnt<=0/null返cnt,interp sa_b64dec null in返0同emit_c与同簇守卫,sa_b64dec单独声明.Lb64_val发射漏项补;probe25形match10/fork15/静默10->match24/fork1/段内静默0,pin mf1 10名,suite1585/0;残差len/cnt极大正数与i63截断形(p23 hex len2^62)ASM越界对两端守卫值,len极大/i63待裁登记;unicode len帽已修(87387自选最弱面第五段):ASM sa_unicode_normalize len<=0返0前置(form校验前)/200000硬帽改heap_cap预界+scratch系数80->32(最坏展开compat U+FDFA 18cp/3B=6cp/字节,scratch需<=24*len)/out_cap有符号比(cap负不写,旧无符号误写静默),probe17形match4/fork13/静默1->match16/fork1/静默0,pin uni1 8名,suite1575/0;残差len使cursor+32*len超heap_cap(40M形)ASM panic1402 OOM对interp/emit_c ok,arena累积帽登记类;malloc负守卫已修(87279自选最弱面第四段):ASM malloc/realloc/sa_mem_realloc负/i63截断负panic107/1704 exact三端(probe15形match4/fork11/静默1->match13/fork2/静默0,pin nbr1neg 7名,suite1567/0),旧登记shapes malloc负返null核正为返nz;残差超帽正数malloc(2^40) interp Fatal Out of memory rc2/ASM+emit_c null,realloc(2^40) interp Fatal rc2/ASM exit40/emit_c null,语义未裁登记明列;PQ8邻面已实施退役KF-ABT-01/KF-NBR-02(86547)"
+    "null-OOB SIGSEGV维持登记未动(PQ7其余点);sa_str簇守卫已修(87825自选最弱面第八段):ASM sa_str十名(is_ascii/eq_ignore_ascii_case/utf8_validate/utf8_char_count/utf8_char_at/utf8_char_at_byte/utf8_lossy_next/utf8_char_range_at/trim_ascii_start_index/trim_ascii_end_len)负len有符号空串语义(is_ascii1/eq双空1一空0/validate0/count0/char_at3/char_at_byte3/lossy1/range3/trim0)与null正len bad守卫值镜像interp bytes_of_ptr/emit_c sa_cx_st_in,eq双负不等长归一相等,旧无符号循环越界静默错值/null解引用SIGSEGV,probe34形match12/fork22/静默11->match33/fork1/段内静默0,pin st1 10名,suite1605/0;残差len极大正数与i63截断形(p32 ascii len2^62)ASM越界扫返0对两端空串返1,len极大/i63待裁登记;mem_copy簇守卫已修(87691自选最弱面第七段):ASM sa_mem_copy/nonoverlapping负count有符号no-op/null dst-src no-op/重叠memmove方向(dst>src后向,旧前向涂抹静默),sa_mem_set负count/null no-op且补interp/emit_c镜像(旧仅ASM有名,两端响亮unknown/weak-stub),interp sa_mem_copy null src no-op同emit_c(旧抛Runtime),probe19形match5/fork14/静默1->match18/fork1/段内静默0,pin mc1 10名,suite1595/0;残差count极大正数与i63截断形(p16 copy count2^62)ASM越界SIGSEGV对两端no-op,len/cnt极大/i63待裁登记;peer compare helpers守卫已修(87527自选最弱面第六段):ASM sa_hexdec(+simd)/sa_esc_html负len有符号返0,sa_b64dec(+simd)负len/null in返0且null out只计数,sa_mfind_u8守卫序(null hay hlen>0返hlen先于nlen判定/nlen<=0与hlen<=0返0),sa_mfind_u32 cnt<=0/null返cnt,interp sa_b64dec null in返0同emit_c与同簇守卫,sa_b64dec单独声明.Lb64_val发射漏项补;probe25形match10/fork15/静默10->match24/fork1/段内静默0,pin mf1 10名,suite1585/0;残差len/cnt极大正数与i63截断形(p23 hex len2^62)ASM越界对两端守卫值,len极大/i63待裁登记;unicode len帽已修(87387自选最弱面第五段):ASM sa_unicode_normalize len<=0返0前置(form校验前)/200000硬帽改heap_cap预界+scratch系数80->32(最坏展开compat U+FDFA 18cp/3B=6cp/字节,scratch需<=24*len)/out_cap有符号比(cap负不写,旧无符号误写静默),probe17形match4/fork13/静默1->match16/fork1/静默0,pin uni1 8名,suite1575/0;残差len使cursor+32*len超heap_cap(40M形)ASM panic1402 OOM对interp/emit_c ok,arena累积帽登记类;malloc负守卫已修(87279自选最弱面第四段):ASM malloc/realloc/sa_mem_realloc负/i63截断负panic107/1704 exact三端(probe15形match4/fork11/静默1->match13/fork2/静默0,pin nbr1neg 7名,suite1567/0),旧登记shapes malloc负返null核正为返nz;残差超帽正数malloc(2^40) interp Fatal Out of memory rc2/ASM+emit_c null,realloc(2^40) interp Fatal rc2/ASM exit40/emit_c null,语义未裁登记明列;PQ8邻面已实施退役KF-ABT-01/KF-NBR-02(86547)"
   ]
 }
 ```
@@ -2930,6 +2930,16 @@ registry_sha256: a486ae8cae83aa58bbfd26d00a39ea597950574501db4373aa18c3e04492857
   "note": "自选最弱面第七段(muse87691):KF-NBR-01 gaps mem_copy簇(sa_mem_copy/sa_mem_copy_nonoverlapping/sa_mem_set)负count与null守卫真修复,ASM无符号rep movsb/stosb越界与null解引用改有符号守卫镜像interp/emit_c,重叠dst>src改memmove后向修静默涂抹,interp null src no-op,sa_mem_set补interp/emit_c镜像(旧仅ASM有名),probe19形before match5/fork14/静默1->after match18/fork1/段内静默0,pin mc1 10名suite1595/0;entries/candidates/tombstones 23/0/18不变(邻面其余点null-OOB/累积帽仍在,不退役),change_log46->47;残差count极大/i63形ASM越界登记待裁",
   "ruling_relay": 87691,
   "segment": "mc1-mem-copy-guard",
+  "type": "改"
+}
+```
+
+```json
+{
+  "entry_id": "KF-NBR-01",
+  "note": "自选最弱面第八段(muse87825):KF-NBR-01 gaps sa_str簇十名(is_ascii/eq_ignore_ascii_case/utf8_validate/utf8_char_count/utf8_char_at/utf8_char_at_byte/utf8_lossy_next/utf8_char_range_at/trim_ascii_start_index/trim_ascii_end_len)负len与null守卫真修复,ASM无符号循环越界静默错值与null解引用SIGSEGV改有符号空串/bad守卫镜像interp/emit_c,eq双负不等长归一相等,probe34形before match12/fork22/静默11->after match33/fork1/段内静默0,pin st1 10名suite1605/0;entries/candidates/tombstones 23/0/18不变(邻面其余点null-OOB/累积帽仍在,不退役),change_log47->48;残差len极大/i63形ASM越界登记待裁",
+  "ruling_relay": 87825,
+  "segment": "st1-str-guard",
   "type": "改"
 }
 ```
