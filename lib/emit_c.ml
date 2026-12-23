@@ -8304,7 +8304,13 @@ int clock_gettime(int, struct sa_cx_timespec *);
 #define SA_CX_THR_CLOCK_MONO 1
 #endif
 long write(int, const void *, unsigned long);
-void (*signal(int, void (*)(int)))(int);
+/* KF-NBR-07 (muse 86837): the SA-shape void* declaration,
+   the same shape the mem_direct chunk emits for a declared
+   signal extern; the ISO fn-pointer shape here conflicted
+   with it when both chunks were present (signal +
+   sa_last_errno failed to compile).  The ABI is the same
+   pointer either way. */
+void *signal(int, void *);
 #if defined(__linux__)
 long syscall(long, ...);
 #if defined(SYS_futex)
@@ -8447,7 +8453,7 @@ static SA_UNUSED int64_t sa_cx_signal_pending(void) {
     size_t i;
     sa_cx_sig_installed = 1;
     for (i = 0; i < sizeof sigs / sizeof sigs[0]; i++)
-      signal(sigs[i], sa_cx_sig_handler);
+      signal(sigs[i], (void *)sa_cx_sig_handler);
   }
   return (int64_t)__atomic_exchange_n(&sa_cx_sig_mask, 0,
                                       __ATOMIC_SEQ_CST);

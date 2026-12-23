@@ -774,6 +774,7 @@ type interp = {
   gas_limit : int option;
   depth : int ref;
   forked_child : bool ref;
+  sig_dispositions : (int, tvalue) Hashtbl.t;
 }
 
 let null_ptr = VPtr (0, 0L)
@@ -900,7 +901,8 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
       gas = ref 0;
       gas_limit;
       depth = ref 0;
-      forked_child = ref false }
+      forked_child = ref false;
+      sig_dispositions = Hashtbl.create 8 }
   in
   (* materialize @const blocks *)
   List.iter
@@ -14354,6 +14356,58 @@ let errno_set_unix it e = errno_set it (unix_errno_code e)
 let interp_errno_location it =
   VPtr (errno_slot it, 0L)
 
+(* signal() dispositions (KF-NBR-07, muse 86837): the
+   per-interp table is the program-visible truth, initial
+   all SIG_DFL (the fresh-process shape emit_c/ASM start
+   from; an ignored disposition inherited across exec, or
+   left on the embedding host by an earlier program, is a
+   registered divergence).  Installing also sets the host
+   disposition so kill/abort delivery in this process
+   follows the program's table: SIG_DFL/SIG_IGN map
+   directly, a VFn handler runs the SA function with the
+   signum, and any other custom value (a data pointer or
+   integer the C end would jump to) installs a loud
+   placeholder instead of silently swallowing delivery.
+   Handler identity is the value itself (0/1/VFn/VPtr/
+   VInt stored and returned verbatim); a VFn compares
+   equal to itself through the fn-ptr model (to_int64 0),
+   so old != 0 does not hold for it here, registered. *)
+let sig_valid signum =
+  signum >= 1 && signum <= 64 && signum <> 9 && signum <> 19
+  && signum <> 32 && signum <> 33
+
+let sig_install_host it signum handler call_handler =
+  let behavior =
+    match handler with
+    | VInt 0L | VPtr (0, _) | VVoid -> Sys.Signal_default
+    | VInt 1L -> Sys.Signal_ignore
+    | VFn name ->
+        Sys.Signal_handle (fun _ -> call_handler name signum)
+    | _ ->
+        Sys.Signal_handle
+          (fun _ ->
+             raise
+               (Runtime_error
+                  "signal: handler is not a function"))
+  in
+  (try Sys.set_signal signum behavior with _ -> ());
+  ignore it
+
+let sig_old it signum =
+  match Hashtbl.find_opt it.sig_dispositions signum with
+  | Some v -> v
+  | None -> VInt 0L
+
+(* glibc abort raises SIGABRT first: a custom handler
+   runs, and termination follows even if it returns or
+   the signal is ignored (KF-NBR-07).  Only a VFn handler
+   is callable here; other custom values are the loud
+   placeholder case above, registered. *)
+let sig_run_abort_handler it call_handler =
+  match sig_old it 6 with
+  | VFn name -> call_handler name 6
+  | _ -> ()
+
 (* one input byte: >= 0 byte (pushback first), -1 EOF,
    -2 read error; sets the EOF/error indicators like glibc,
    and the modelled errno on a read error (an EOF read
@@ -22388,7 +22442,11 @@ and call_builtin it name args =
          call_named host may catch Abort_exn.  In a
          fork child (inventory118) Abort_exn reaches
          run_module and the child dies signaled by
-         SIGABRT, the glibc shape. *)
+         SIGABRT, the glibc shape.  A custom SIGABRT
+         handler installed through signal() runs first
+         (KF-NBR-07, muse 86837). *)
+      sig_run_abort_handler it (fun name sig_ ->
+          ignore (call_by_name it name [ VInt (Int64.of_int sig_) ]));
       raise Abort_exn
   | "read" ->
       (* read (inventory75): first fd-family name (muse
@@ -30004,7 +30062,40 @@ and call_builtin it name args =
   | "fd_open" -> VInt 3L
   | "fd_read" -> VInt 3L
   | "fd_close" -> VInt 0L
-  | "signal" -> VInt (to_int64 (need 0))
+  | "signal" ->
+      (* signal (KF-NBR-07, muse 86837): emit_c is true
+         libc signal (core_mem_copy pins signal(2,0)=0 and
+         signal(0/-1/999,.)=-1) but the interpreter and
+         ASM were canned, returning the signum and
+         installing nothing -- silent wrong values and
+         SIG_IGN/custom handlers that never took effect.
+         Mirror glibc measured on the host: signum is
+         i32-truncated; valid 1..64 except SIGKILL 9,
+         SIGSTOP 19 and the glibc-reserved 32/33;
+         handler SIG_ERR (-1) is rejected too.  Failure
+         returns -1 with errno EINVAL and leaves the
+         disposition unchanged; success returns the
+         previous handler identity and leaves errno
+         untouched.  Windows has no signal, registered. *)
+      let signum =
+        Int32.to_int (Int64.to_int32 (to_int64 (need 0)))
+      in
+      let handler = need 1 in
+      if (not (sig_valid signum)) || handler = VInt (-1L) then begin
+        errno_set it 22;
+        VInt (-1L)
+      end else begin
+        let old = sig_old it signum in
+        let stored =
+          match handler with
+          | VPtr (0, _) | VVoid -> VInt 0L
+          | v -> v
+        in
+        Hashtbl.replace it.sig_dispositions signum stored;
+        sig_install_host it signum stored (fun name sig_ ->
+            ignore (call_by_name it name [ VInt (Int64.of_int sig_) ]));
+        old
+      end
   | "sqlite3_prepare" -> VInt 0L
   | "sqlite3_step" -> VInt 1L
   | "sqlite3_finalize" -> VInt 0L
@@ -32556,6 +32647,8 @@ and call_builtin it name args =
            Hashtbl.remove it.proc_procs h;
            VInt 0L)
   | "sa_std_process_abort" ->
+      sig_run_abort_handler it (fun name sig_ ->
+          ignore (call_by_name it name [ VInt (Int64.of_int sig_) ]));
       raise Abort_exn
   | "sa_std_process_run_command_ext" ->
       let alen = Int64.to_int (to_int64 (need 1)) in

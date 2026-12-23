@@ -14,3 +14,19 @@
 {"phase": "before", "shape": "a14_ign_abrt_then_abort", "interp": [-6, "before\n", "PANIC: code=134 abort\n"], "emit_c": [-6, "before\n", "PANIC: code=134 abort\n"], "asm": [-6, "before\n", "PANIC: code=134 abort\n"], "match": true, "silent": false}
 {"phase": "before", "shape": "a15_defined_signal", "interp": [42, "", ""], "emit_c": [42, "", ""], "asm": [42, "", ""], "match": true, "silent": false}
 {"phase": "before", "shape": "a16_sigpipe_old_initial", "interp": [7, "", ""], "emit_c": [0, "ok\n", ""], "asm": [7, "", ""], "match": false, "silent": false}
+{"phase": "after", "shape": "a1_old_chain_dfl_ign", "interp": [0, "ok\n", ""], "emit_c": [0, "ok\n", ""], "asm": [0, "ok\n", ""], "match": true, "silent": false}
+{"phase": "after", "shape": "a2_invalid_signum", "interp": [0, "ok\n", ""], "emit_c": [0, "ok\n", ""], "asm": [0, "ok\n", ""], "match": true, "silent": false}
+{"phase": "after", "shape": "a3_kill_stop_reject", "interp": [0, "ok\n", ""], "emit_c": [0, "ok\n", ""], "asm": [0, "ok\n", ""], "match": true, "silent": false}
+{"phase": "after", "shape": "a4_reserved_realtime_mask", "interp": [14, "before\n", ""], "emit_c": [14, "before\n", ""], "asm": [14, "before\n", ""], "match": true, "silent": false}
+{"phase": "after", "shape": "a5_ign_term_delivery", "interp": [0, "ok\n", ""], "emit_c": [0, "ok\n", ""], "asm": [0, "ok\n", ""], "match": true, "silent": false}
+{"phase": "after", "shape": "a6_ign_abrt_kill_alive", "interp": [0, "ok\n", ""], "emit_c": [0, "ok\n", ""], "asm": [0, "ok\n", ""], "match": true, "silent": false}
+{"phase": "after", "shape": "a7_dfl_restore_term_death", "interp": [-15, "before\n", ""], "emit_c": [-15, "before\n", ""], "asm": [-15, "before\n", ""], "match": true, "silent": false}
+{"phase": "after", "shape": "a8_custom_handler_delivery", "interp": [0, "H\nok\n", ""], "emit_c": [0, "H\nok\n", ""], "asm": [0, "H\nok\n", ""], "match": true, "silent": false}
+{"phase": "after", "shape": "a9_errno_fail_and_success_keeps", "interp": [0, "ok\n", ""], "emit_c": [0, "ok\n", ""], "asm": [0, "ok\n", ""], "match": true, "silent": false}
+{"phase": "after", "shape": "a10_signum_i32_trunc", "interp": [0, "ok\n", ""], "emit_c": [0, "ok\n", ""], "asm": [0, "ok\n", ""], "match": true, "silent": false}
+{"phase": "after", "shape": "a11_handler_minus1_reject", "interp": [0, "ok\n", ""], "emit_c": [0, "ok\n", ""], "asm": [0, "ok\n", ""], "match": true, "silent": false}
+{"phase": "after", "shape": "a12_handler_alloc_ptr_chain", "interp": [0, "ok\n", ""], "emit_c": [0, "ok\n", ""], "asm": [0, "ok\n", ""], "match": true, "silent": false}
+{"phase": "after", "shape": "a13_custom_abrt_then_abort", "interp": [-6, "before\nH\n", "PANIC: code=134 abort\n"], "emit_c": [-6, "before\nH\n", "PANIC: code=134 abort\n"], "asm": [-6, "before\nH\n", "PANIC: code=134 abort\n"], "match": true, "silent": false}
+{"phase": "after", "shape": "a14_ign_abrt_then_abort", "interp": [-6, "before\n", "PANIC: code=134 abort\n"], "emit_c": [-6, "before\n", "PANIC: code=134 abort\n"], "asm": [-6, "before\n", "PANIC: code=134 abort\n"], "match": true, "silent": false}
+{"phase": "after", "shape": "a15_defined_signal", "interp": [42, "", ""], "emit_c": [42, "", ""], "asm": [42, "", ""], "match": true, "silent": false}
+{"phase": "after", "shape": "a16_sigpipe_old_initial", "interp": [0, "ok\n", ""], "emit_c": [0, "ok\n", ""], "asm": [0, "ok\n", ""], "match": true, "silent": false}

@@ -12006,7 +12006,63 @@ let emit_builtins m buf =
   if declared "fd_open" && not (defined "fd_open") then begin e "fd_open:"; e "    mov eax, 3"; e "    ret" end;
   if declared "fd_read" && not (defined "fd_read") then begin e "fd_read:"; e "    mov eax, 3"; e "    ret" end;
   if declared "fd_close" && not (defined "fd_close") then begin e "fd_close:"; e "    xor eax, eax"; e "    ret" end;
-  if declared "signal" && not (defined "signal") then begin e "signal:"; e "    mov rax, rdi"; e "    ret" end;
+  (* signal (KF-NBR-07, muse 86837): was canned returning
+     the signum and installing nothing, while emit_c is
+     true libc signal.  rt_sigaction(13) mirrors by
+     construction: handler verbatim (0 SIG_DFL, 1
+     SIG_IGN, else code address), flags SA_RESTORER|
+     SA_RESTART (glibc signal BSD semantics), empty mask,
+     oldact returns the previous handler.  The kernel
+     rejects signum 0/>64/SIGKILL/SIGSTOP and the
+     glibc-reserved 32/33 with EINVAL, the measured glibc
+     shape; handler SIG_ERR (-1) and the reserved 32/33
+     are rejected by glibc above the kernel (the raw
+     syscall accepts 32/33), so reject all three
+     explicitly.  Failure
+     is -errno in [-4095,-1]: store errno into
+     sa_thr_errno_slot and return -1, success leaves the
+     slot untouched (proc family shape).  signum is
+     i32-truncated then sign-extended. *)
+  if declared "signal" && not (defined "signal") then begin
+    e "signal:";
+    e "    cmp rsi, -1";
+    e "    je .Lsa_signal_einval";
+    e "    movsxd rdi, edi";
+    e "    cmp edi, 32";
+    e "    je .Lsa_signal_einval";
+    e "    cmp edi, 33";
+    e "    je .Lsa_signal_einval";
+    e "    sub rsp, 72";
+    e "    mov [rsp], rsi";
+    e "    mov qword ptr [rsp+8], 0x14000000";
+    e "    lea rax, [rip + .Lsa_signal_restorer]";
+    e "    mov [rsp+16], rax";
+    e "    mov qword ptr [rsp+24], 0";
+    e "    mov rsi, rsp";
+    e "    lea rdx, [rsp+32]";
+    e "    mov r10d, 8";
+    e "    mov eax, 13";
+    e "    syscall";
+    e "    cmp rax, -4095";
+    e "    jae .Lsa_signal_fail";
+    e "    mov rax, [rsp+32]";
+    e "    add rsp, 72";
+    e "    ret";
+    e ".Lsa_signal_fail:";
+    e "    neg rax";
+    e "    mov [rip + sa_thr_errno_slot], rax";
+    e "    mov rax, -1";
+    e "    add rsp, 72";
+    e "    ret";
+    e ".Lsa_signal_einval:";
+    e "    mov qword ptr [rip + sa_thr_errno_slot], 22";
+    e "    mov rax, -1";
+    e "    ret";
+    e ".Lsa_signal_restorer:";
+    e "    mov eax, 15";
+    e "    syscall";
+    e "    ud2"
+  end;
   if declared "sqlite3_prepare" && not (defined "sqlite3_prepare") then begin e "sqlite3_prepare:"; e "    xor eax, eax"; e "    ret" end;
   if declared "sqlite3_step" && not (defined "sqlite3_step") then begin e "sqlite3_step:"; e "    mov eax, 1"; e "    ret" end;
   if declared "sqlite3_finalize" && not (defined "sqlite3_finalize") then begin e "sqlite3_finalize:"; e "    xor eax, eax"; e "    ret" end;
@@ -70588,9 +70644,13 @@ end;
      stub99 and sa_std_process_abort died signaled
      with no text; PQ8 (muse 86547) unified the
      exit form three-end signaled 6 and retired
-     KF-ABT-01.  The exit131
-     fallback keeps the pre-AB2 process_abort shape
-     for a blocked/ignored SIGABRT. *)
+     KF-ABT-01.  KF-NBR-07 (muse 86837): with signal()
+     now true, SIGABRT may be ignored or handled, so
+     mirror the glibc abort steps -- unblock SIGABRT,
+     raise it (a custom handler runs), then reset
+     SIG_DFL and raise again so termination is still
+     signaled 6; the exit131 fallback keeps the pre-AB2
+     shape if even that fails. *)
   if (declared "abort" && not (defined "abort"))
      || (declared "sa_std_process_abort"
          && not (defined "sa_std_process_abort")) then begin
@@ -70601,6 +70661,31 @@ end;
     e "    mov edx, 22";
     e "    mov eax, 1";
     e "    syscall";
+    e "    sub rsp, 72";
+    e "    mov qword ptr [rsp], 32";
+    e "    mov edi, 1";
+    e "    mov rsi, rsp";
+    e "    xor edx, edx";
+    e "    mov r10d, 8";
+    e "    mov eax, 14";
+    e "    syscall";
+    e "    mov eax, 39";
+    e "    syscall";
+    e "    mov rdi, rax";
+    e "    mov esi, 6";
+    e "    mov eax, 62";
+    e "    syscall";
+    e "    mov qword ptr [rsp], 0";
+    e "    mov qword ptr [rsp+8], 0x04000000";
+    e "    lea rax, [rip + .Lsa_abort_restorer]";
+    e "    mov [rsp+16], rax";
+    e "    mov qword ptr [rsp+24], 0";
+    e "    mov edi, 6";
+    e "    mov rsi, rsp";
+    e "    xor edx, edx";
+    e "    mov r10d, 8";
+    e "    mov eax, 13";
+    e "    syscall";
     e "    mov eax, 39";
     e "    syscall";
     e "    mov rdi, rax";
@@ -70609,6 +70694,10 @@ end;
     e "    syscall";
     e "    mov edi, 131";
     e "    mov eax, 60";
+    e "    syscall";
+    e "    ud2";
+    e ".Lsa_abort_restorer:";
+    e "    mov eax, 15";
     e "    syscall";
     e "    ud2"
   end;
