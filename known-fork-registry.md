@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=24 candidates=0 tombstones=17 change_log=41
+counts: entries=23 candidates=0 tombstones=18 change_log=42
 layers: A=24 B=12 C=5
-registry_sha256: bd07332b3286f2d62b1ce40072c229d39207c182b634ed240bb1156cf7835370
+registry_sha256: f67a29b6aa0018630442732b7ef1303cd63e4380a183ae6867706c1814aa766d
 
 ## entries
 
@@ -309,62 +309,6 @@ registry_sha256: bd07332b3286f2d62b1ce40072c229d39207c182b634ed240bb1156cf783537
       "wait": null,
       "stdout": "",
       "stderr": "panic文"
-    },
-    "emit_c": {
-      "rc": null,
-      "wait": "-6",
-      "stdout": "",
-      "stderr": ""
-    }
-  },
-  "cause": "等价形分叉",
-  "normalize": {
-    "equiv_class": "neighbor",
-    "allow_fields": [],
-    "short_transfer_scope": null
-  },
-  "status": "登记邻面",
-  "batch": null,
-  "ruling": {
-    "dispatch_relay": 83211,
-    "ruling_relay": 83243,
-    "closure_relay": 83929,
-    "files": [
-      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
-    ]
-  },
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "segment2 T3入表评估",
-  "last_seen": "segment2闭合(83929补号)",
-  "gaps": [
-    "邻面不构成归一资格"
-  ]
-}
-```
-
-### KF-NBR-07
-```json
-{
-  "id": "KF-NBR-07",
-  "layer": "B",
-  "class": "neighbor",
-  "key_type": "class-rule",
-  "key": "abort-signal-no-handler",
-  "name": "signal()无handler",
-  "shapes": {
-    "interp": {
-      "rc": 134,
-      "wait": null,
-      "stdout": "",
-      "stderr": "abort文"
     },
     "emit_c": {
       "rc": null,
@@ -2319,6 +2263,71 @@ registry_sha256: bd07332b3286f2d62b1ce40072c229d39207c182b634ed240bb1156cf783537
 }
 ```
 
+### KF-NBR-07
+```json
+{
+  "id": "KF-NBR-07",
+  "layer": "B",
+  "class": "neighbor",
+  "key_type": "class-rule",
+  "key": "abort-signal-no-handler",
+  "name": "signal()真实现",
+  "shapes": {
+    "interp": {
+      "rc": 0,
+      "wait": null,
+      "stdout": "H\nok\n",
+      "stderr": ""
+    },
+    "emit_c": {
+      "rc": 0,
+      "wait": null,
+      "stdout": "H\nok\n",
+      "stderr": ""
+    },
+    "asm": {
+      "rc": 0,
+      "wait": null,
+      "stdout": "H\nok\n",
+      "stderr": ""
+    }
+  },
+  "cause": "等价形分叉",
+  "normalize": {
+    "equiv_class": "neighbor",
+    "allow_fields": [],
+    "short_transfer_scope": null
+  },
+  "status": "已消除",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83211,
+    "ruling_relay": 83243,
+    "closure_relay": 86837,
+    "files": [
+      "DESIGN abort-signal-text(ocaml-sci-abort-design)",
+      "PROBE-ruili-c-nbr7-signal-20261223.md",
+      "RESULT-ruili-c-nbr7-signal-20261223.md"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "KF-NBR-07 signal实施(86837)",
+  "gaps": [
+    "86837自选最弱面第二段已实施:interp处置表+宿主Sys装处置/ASM rt_sigaction13真syscall(SA_RESTORER|SA_RESTART,32/33/handler-1显式拒,失败-1+errno槽)/emit_c声明形统一消signal+sa_last_errno编译冲突,abort补glibc步(IGN/自定义handler后仍-6),probe16形before match3/fork13/静默1->after match16静默0,pin6名;旧canned返signum形再现入未解释",
+    "残差:interp初始处置全DFL(继承IGN/宿主残留处置不镜像),VFn handler身份eq同但old!=0不成立(fn-ptr模型),非VFn自定义handler投递响亮占位(C端跳地址),sa_signal_pending与signal()处置互覆未探,Windows无signal"
+  ]
+}
+```
+
 ### KF-NBR-08
 ```json
 {
@@ -2861,6 +2870,16 @@ registry_sha256: bd07332b3286f2d62b1ce40072c229d39207c182b634ed240bb1156cf783537
   "note": "自选最弱面(muse86688):ASM fork/waitpid/kill/getpid stub99改真syscall57/61/62/39(失败-errno归一-1+errno槽,i32截断符号扩展,用户自定同名不覆盖),probe17形before match3/fork14->after match17静默0,pin5名;KF-NBR-08/KF-NBR-06退役墓碑entries/candidates/tombstones 26/0/15->24/0/17,change_log40->41;signal canned静默面无裁定不硬翻留残差,__errno_location/printf/exit ASM stub99邻面未动",
   "ruling_relay": 86688,
   "segment": "nbr8-asm-proc",
+  "type": "退役"
+}
+```
+
+```json
+{
+  "entry_id": "KF-NBR-07",
+  "note": "自选最弱面第二段(muse86837):signal() interp/ASM canned返signum不装处置改真实现(interp处置表+宿主装处置,ASM rt_sigaction13,旧值身份/无效-1+errno22/IGN/自定义handler投递/abort glibc步,emit_c signal+sa_last_errno声明冲突修),probe16形before match3/fork13/静默1->after match16静默0,pin6名;KF-NBR-07退役墓碑entries/candidates/tombstones 24/0/17->23/0/18,change_log41->42",
+  "ruling_relay": 86837,
+  "segment": "nbr7-signal",
   "type": "退役"
 }
 ```
