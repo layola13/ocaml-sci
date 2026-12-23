@@ -2104,7 +2104,21 @@ type sqlite_parsed =
      44 -2 keep / -1 reset to the derived
      default / 0 off / positive the spill
      threshold, 45 negative already -1,
-     47 the cache_size normalization),
+     47 the cache_size normalization);
+     unit 181: 48 table_list; unit 182
+     boolean behavior family: 49
+     cell_size_check / 50 checkpoint_
+     fullfsync / 51 count_changes / 52
+     defer_foreign_keys / 53 empty_result_
+     callbacks / 54 full_column_names /
+     55 fullfsync / 56 ignore_check_
+     constraints / 57 legacy_alter_table /
+     58 read_uncommitted / 59 reverse_
+     unordered_selects / 60 short_column_
+     names / 61 trusted_schema / 62
+     writable_schema (boolean value
+     normalized as unit 178, connection-
+     level, set answers no row),
      with the object name in
      the third field (None = no argument, Some ""
      = a numeric argument, which matches nothing,
@@ -2394,6 +2408,22 @@ type sqlite_db = {
   mutable sq_jsize : int;
   mutable sq_soft : int;
   mutable sq_defcache : int;
+  (* unit 182: the boolean behavior family
+     kinds 49-62 in one array indexed
+     kind-49 (defaults 0 except
+     short_column_names / trusted_schema
+     1), connection-level (an aux./main.
+     qualifier routes to main, see
+     conn_pragma in sq_route; a newly
+     attached schema inherits main's
+     values); ignore_check_constraints
+     really skips CHECK enforcement,
+     defer_foreign_keys resets when an
+     explicit transaction ends, the rest
+     are state only (see MIGRATION);
+     none persisted, rollback does not
+     undo them, as SQLite measured) *)
+  sq_bool182 : int array;
   mutable sq_dv : int;
   mutable sq_dv_token : int64 option;
 }
@@ -8351,6 +8381,20 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         | "SOFT_HEAP_LIMIT" -> 46
         | "DEFAULT_CACHE_SIZE" -> 47
         | "TABLE_LIST" -> 48
+        | "CELL_SIZE_CHECK" -> 49
+        | "CHECKPOINT_FULLFSYNC" -> 50
+        | "COUNT_CHANGES" -> 51
+        | "DEFER_FOREIGN_KEYS" -> 52
+        | "EMPTY_RESULT_CALLBACKS" -> 53
+        | "FULL_COLUMN_NAMES" -> 54
+        | "FULLFSYNC" -> 55
+        | "IGNORE_CHECK_CONSTRAINTS" -> 56
+        | "LEGACY_ALTER_TABLE" -> 57
+        | "READ_UNCOMMITTED" -> 58
+        | "REVERSE_UNORDERED_SELECTS" -> 59
+        | "SHORT_COLUMN_NAMES" -> 60
+        | "TRUSTED_SCHEMA" -> 61
+        | "WRITABLE_SCHEMA" -> 62
         | _ -> err ()
       in
       let parse_value () =
@@ -8445,7 +8489,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
             while !pos < n && sql.[!pos] >= '0'
                   && sql.[!pos] <= '9' do incr pos done
           end;
-          if kind >= 43 then
+          if kind >= 43 && kind <= 48 then
             (* unit 180 numeric tuning number,
                python3 sqlite3 3.45.1 measured.
                analysis_limit: a fractional,
@@ -9463,8 +9507,11 @@ let rec sq_parse (sql : string) : sqlite_parsed =
              as the bare form, as SQLite measured
              for all seven names *)
           Sq_pragma (kind, None, None)
-      | (32 | 33 | 34 | 35), Some v ->
-          (* unit 178 boolean pragmas, python3
+      | kind, Some v
+        when (kind >= 32 && kind <= 35)
+             || kind >= 49 ->
+          (* unit 178/182 boolean pragmas,
+             python3
              sqlite3 3.45.1 measured.  A number was
              normalized in parse_value.  A word or
              an exact string ON / YES / TRUE
@@ -11555,6 +11602,13 @@ let sq_active_coll = ref 0
    sq_like_matches folds ASCII case only while
    it is 0, as SQLite measured *)
 let sq_cslike178 = ref 0
+
+(* unit 182: PRAGMA ignore_check_constraints
+   of the executing connection (set beside
+   sq_cslike178); sq_check_row skips CHECK
+   enforcement while it is on, as SQLite
+   measured *)
+let sq_ignore182 = ref 0
 
 let sq_with_coll c f =
   let old = !sq_active_coll in
@@ -14645,7 +14699,8 @@ let sq_expr_cond_true db binds cell_of (e, cmp) =
        | Some c -> sq_op_matches op c)
 
 let sq_check_row t row =
-  if t.sq_checks = [] then ()
+  if t.sq_checks = [] || !sq_ignore182 <> 0
+  then ()
   else begin
     let binds = Hashtbl.create 1 in
     let cell_of (_, c) =
@@ -19954,6 +20009,7 @@ let sq_attach_execute db binds file name =
       sq_spill = 0; sq_jsize = -1;
       sq_soft = db.sq_soft;
       sq_defcache = -2000;
+      sq_bool182 = Array.copy db.sq_bool182;
       sq_dv = 1; sq_dv_token = sq_token }
   in
   attached.sq_state_token <-
@@ -21851,9 +21907,15 @@ let rec sq_execute_raw db binds = function
            db.sq_sp <- [];
            db.sq_sp_origin <- false
        | 0, Some _ -> raise (Sq_error 1)
-       | 1, Some _ -> clear_txn ()
+       | 1, Some _ ->
+           (* unit 182: defer_foreign_keys
+              resets when the transaction ends,
+              as SQLite measured *)
+           db.sq_bool182.(3) <- 0;
+           clear_txn ()
        | 2, Some snap ->
            restore snap;
+           db.sq_bool182.(3) <- 0;
            clear_txn ()
        | 3, _ ->
            (* SAVEPOINT: at most 8 per db (the 9th
@@ -21880,8 +21942,11 @@ let rec sq_execute_raw db binds = function
             | None -> raise (Sq_error 1)
             | Some (_ :: older) ->
                 db.sq_sp <- older;
-                if older = [] && db.sq_sp_origin then
+                if older = [] && db.sq_sp_origin
+                then begin
+                  db.sq_bool182.(3) <- 0;
                   clear_txn ()
+                end
             | Some [] -> raise (Sq_error 1))
        | 5, Some _ ->
            (* ROLLBACK TO: restore the named snapshot,
@@ -22069,6 +22134,8 @@ let rec sq_execute_raw db binds = function
        | 45, Some x -> db.sq_jsize <- x
        | 46, Some x ->
            if x >= 0 then db.sq_soft <- x
+       | kind, Some x when kind >= 49 ->
+           db.sq_bool182.(kind - 49) <- x
        | 47, Some x ->
            (* unit 180 default_cache_size: a set
               also sets cache_size; under
@@ -22105,6 +22172,7 @@ let rec sq_execute_raw db binds = function
        | (1 | 10 | 11 | 12 | 13 | 14 | 17 | 18 | 19
           | 20 | 27 | 28 | 32 | 34 | 35 | 44 | 47),
          Some _ -> None
+       | kind, Some _ when kind >= 49 -> None
        | 28, None -> None
        | 34, None -> None
        | 27, None ->
@@ -22271,6 +22339,26 @@ let rec sq_execute_raw db binds = function
                  [ [ Sq_int
                        (Int64.of_int
                           db.sq_autoindex) ] ])
+       | kind, None when kind >= 49 ->
+           Some
+             ([ (match kind with
+                 | 49 -> "cell_size_check"
+                 | 50 -> "checkpoint_fullfsync"
+                 | 51 -> "count_changes"
+                 | 52 -> "defer_foreign_keys"
+                 | 53 -> "empty_result_callbacks"
+                 | 54 -> "full_column_names"
+                 | 55 -> "fullfsync"
+                 | 56 -> "ignore_check_constraints"
+                 | 57 -> "legacy_alter_table"
+                 | 58 -> "read_uncommitted"
+                 | 59 -> "reverse_unordered_selects"
+                 | 60 -> "short_column_names"
+                 | 61 -> "trusted_schema"
+                 | _ -> "writable_schema") ],
+              [ [ Sq_int
+                    (Int64.of_int
+                       db.sq_bool182.(kind - 49)) ] ])
        | 43, _ ->
            Some ([ "analysis_limit" ],
                  [ [ Sq_int
@@ -22368,52 +22456,45 @@ let rec sq_execute_raw db binds = function
        | 39, None ->
            (* unit 179 pragma_list: the pragma
               names this engine recognizes
-              (kinds 0-48 since unit 181),
+              (kinds 0-62 since unit 182),
               alphabetical, not SQLite's
               full 66 *)
            Some ([ "name" ],
                  List.map
                    (fun t -> [ Sq_text t ])
-                   [ "analysis_limit";
-                     "application_id";
-                     "auto_vacuum";
-                     "automatic_index";
+                   [
+                     "analysis_limit"; "application_id";
+                     "auto_vacuum"; "automatic_index";
                      "busy_timeout"; "cache_size";
-                     "cache_spill";
-                     "case_sensitive_like";
-                     "collation_list";
-                     "compile_options";
-                     "data_version";
-                     "database_list";
-                     "default_cache_size";
-                     "encoding";
-                     "foreign_key_check";
-                     "foreign_key_list";
-                     "foreign_keys";
-                     "freelist_count";
-                     "function_list";
-                     "incremental_vacuum";
+                     "cache_spill"; "case_sensitive_like";
+                     "cell_size_check"; "checkpoint_fullfsync";
+                     "collation_list"; "compile_options";
+                     "count_changes"; "data_version";
+                     "database_list"; "default_cache_size";
+                     "defer_foreign_keys"; "empty_result_callbacks";
+                     "encoding"; "foreign_key_check";
+                     "foreign_key_list"; "foreign_keys";
+                     "freelist_count"; "full_column_names";
+                     "fullfsync"; "function_list";
+                     "ignore_check_constraints"; "incremental_vacuum";
                      "index_info"; "index_list";
-                     "index_xinfo";
-                     "integrity_check";
-                     "journal_mode";
-                     "journal_size_limit";
-                     "max_page_count"; "mmap_size";
-                     "module_list"; "optimize";
-                     "page_count"; "page_size";
-                     "pragma_list"; "query_only";
-                     "quick_check";
-                     "recursive_triggers";
-                     "schema_version";
-                     "secure_delete";
-                     "shrink_memory";
-                     "soft_heap_limit";
+                     "index_xinfo"; "integrity_check";
+                     "journal_mode"; "journal_size_limit";
+                     "legacy_alter_table"; "max_page_count";
+                     "mmap_size"; "module_list";
+                     "optimize"; "page_count";
+                     "page_size"; "pragma_list";
+                     "query_only"; "quick_check";
+                     "read_uncommitted"; "recursive_triggers";
+                     "reverse_unordered_selects"; "schema_version";
+                     "secure_delete"; "short_column_names";
+                     "shrink_memory"; "soft_heap_limit";
                      "synchronous"; "table_info";
                      "table_list"; "table_xinfo";
-                     "temp_store";
-                     "threads"; "user_version";
-                     "wal_autocheckpoint";
-                     "wal_checkpoint" ])
+                     "temp_store"; "threads";
+                     "trusted_schema"; "user_version";
+                     "wal_autocheckpoint"; "wal_checkpoint";
+                     "writable_schema" ])
        | 40, None ->
            (* unit 179 wal_checkpoint: no WAL
               exists here, so the measured
@@ -27711,7 +27792,20 @@ let rec sq_route db sql =
         | "CASE_SENSITIVE_LIKE"
         | "AUTOMATIC_INDEX"
         | "ANALYSIS_LIMIT"
-        | "SOFT_HEAP_LIMIT" -> true
+        | "SOFT_HEAP_LIMIT"
+        | "CELL_SIZE_CHECK"
+        | "CHECKPOINT_FULLFSYNC"
+        | "COUNT_CHANGES"
+        | "DEFER_FOREIGN_KEYS"
+        | "EMPTY_RESULT_CALLBACKS"
+        | "FULL_COLUMN_NAMES" | "FULLFSYNC"
+        | "IGNORE_CHECK_CONSTRAINTS"
+        | "LEGACY_ALTER_TABLE"
+        | "READ_UNCOMMITTED"
+        | "REVERSE_UNORDERED_SELECTS"
+        | "SHORT_COLUMN_NAMES"
+        | "TRUSTED_SCHEMA"
+        | "WRITABLE_SCHEMA" -> true
         | _ -> false
       in
       for k = 0 to nt - 1 do
@@ -28396,6 +28490,8 @@ let sq_attached_db db name =
       attached.sq_autoindex <- db.sq_autoindex;
       attached.sq_analysis <- db.sq_analysis;
       attached.sq_soft <- db.sq_soft;
+      Array.blit db.sq_bool182 0
+        attached.sq_bool182 0 14;
       attached
 
 (* unit 115: build the borrowing write view: the
@@ -28801,6 +28897,7 @@ let sq_execute_conn db binds schema stmt =
   sq153_sub_cache := [];
   sq153_scalar_cache := [];
   sq_cslike178 := db.sq_cslike;
+  sq_ignore182 := db.sq_bool182.(7);
   match stmt with
   | Sq_explain (qp, inner, text) ->
       (* unit 119: validate the inner statement
@@ -28935,6 +29032,7 @@ let sq_execute_conn db binds schema stmt =
 let sq_select_conn db binds schema stmt =
   sq142_refreshers := [];
   sq_cslike178 := db.sq_cslike;
+  sq_ignore182 := db.sq_bool182.(7);
   sq153_binds := binds;
   sq153_sub_cache := [];
   sq153_scalar_cache := [];
@@ -47734,6 +47832,7 @@ and call_builtin it name args =
                 try
                   sq142_refreshers := [];
                   sq_cslike178 := db.sq_cslike;
+                  sq_ignore182 := db.sq_bool182.(7);
                   let (schema, routed) =
                     sq_route db sql in
                   let parsed = sq_parse routed in
@@ -47976,6 +48075,9 @@ and call_builtin it name args =
                 sq_analysis = 0; sq_spill = 0;
                 sq_jsize = -1; sq_soft = 0;
                 sq_defcache = -2000;
+                sq_bool182 =
+                  [| 0; 0; 0; 0; 0; 0; 0; 0;
+                     0; 0; 0; 1; 1; 0 |];
                 sq_dv = 1;
                 sq_dv_token = sq_token }
             in

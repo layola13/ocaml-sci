@@ -9187,6 +9187,90 @@ shadow 行、串参超 31 字节回 1、行序自定
 （defer_foreign_keys 等），或 pg/mysql
 真服务器差分。
 
+## 单元 182：布尔行为族剩余名收口
+
+盘点：SQLite 3.45.1 pragma_list 共 66 名，
+本引擎此前未识 17 名，其中布尔行为族
+14 名本单元全收（kind 49–62，interp+ASM
+同语义），口径经 python3 sqlite3 3.45.1
+实测：cell_size_check、checkpoint_
+fullfsync、count_changes、defer_foreign_
+keys、empty_result_callbacks、full_
+column_names、fullfsync、ignore_check_
+constraints、legacy_alter_table、read_
+uncommitted、reverse_unordered_selects、
+short_column_names（默认 1）、trusted_
+schema（默认 1）、writable_schema，其余
+默认 0。全部连接级（aux./main. 限定路由
+main、attach 继承、detach 保留，同实测），
+布尔归一化同单元 178（数字截断且仅
+int32 内正数为 1，词与精确串 ON/YES/TRUE
+为 1，其余串取 0x 十六进制或十进制前缀，
+FAST 为 0，引号标识符按串读）；set 无行、
+query 一行。prepare 只解析、step 才生效，
+EXPLAIN 不生效，触发器体回 1，事务/
+savepoint/query_only/只读/内存库可跑，
+不落盘、不触发 save，rollback/savepoint
+不撤销（defer 除外，见下），temp./未知
+schema 限定回 1、引号 pragma 名回 1、串值
+超 31 字节回 1（既有偏离沿旧）。
+
+真实行为两处：ignore_check_constraints
+真跳过 CHECK 执行（INSERT/UPDATE/aux 表/
+触发器体写入均跳过，关后恢复拦截，同
+实测）；defer_foreign_keys 在显式事务结束
+（COMMIT/ROLLBACK/最外层 RELEASE）时
+重置为 0，ROLLBACK TO 与 savepoint 内
+RELEASE 不重置，事务外 set 保留进下一
+事务（同实测）。其余为状态：cell_size_
+check/checkpoint_fullfsync/fullfsync/
+read_uncommitted/empty_result_callbacks
+在本引擎无 SQL 可见效果（无页校验/fsync/
+共享缓存/回调面）；count_changes 不使
+DML 回计数行、defer_foreign_keys 不真
+推迟 FK 执行（FK 仍即时执行、含级联，
+且 autocommit 语句结束不重置 defer，
+SQLite 会重置）、full/short_column_names
+不改结果列名、legacy_alter_table 不改
+RENAME 改写、reverse_unordered_selects
+不逆序、trusted_schema 不限制 schema
+内函数、writable_schema 不放行 catalog
+写入，以上偏离明记。
+
+pragma_list 扩为 63 行（14 名按字母序
+插入）；既有期望翻转：list179/tune180/
+tlist181 等语料 pragma_list JSON
+1210→1622 字节、list179 facade step
+行数 49→63、总计数 599→613。
+
+新增 bool182 双侧同语料 946 项检查
+（pragma_list 63 行、14 名逐名默认/OFF/
+ON(set 无行)/bogus/'yes'/2/-1/'fast'/
+恢复默认/main. 限定、defer 值矩阵与
+坏形、attach 连接级作用域与继承、
+ignore_check 真行为含 aux/触发器体、
+defer 事务生命周期、rollback/savepoint
+不撤销、query_only、EXPLAIN、触发器体
+回 1、prepare/step 与 facade step、
+detach 保留、只读重开默认值、内存库）
+与跨后端相位 write/read/read2 分别
+14/24/23 项（interp↔ASM 双向写读、
+main+aux、magics SCDB110U、载荷 94256
+不变、布尔值不落盘、CHECK 违规行
+跨后端可读）。
+
+剩余偏离/未验证：未识名只剩 3 个非
+布尔名（hard_heap_limit、locking_mode、
+temp_store_directory）；状态-only 偏离
+见上段；WAL/UTF-16/清单子集等沿旧
+（单元 174/176/179）；pg/mysql 真服务
+器差分未做。全量 test_sci 读数见提交
+说明。下一步：剩余 3 名收口
+（hard_heap_limit 数值、locking_mode
+字符串枚举、temp_store_directory
+已弃用串形），或 pg/mysql 真服务器
+差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、
