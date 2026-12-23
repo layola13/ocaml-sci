@@ -17199,6 +17199,276 @@ let test_tls_mtls () =
     run_case "ca384" false 0 leafchain leafkey ca384cert
   end
 
+(* KF-TLS-01 (87028): hello-copy frame overflow + peer serial_hex.
+   Server prints negotiated_json + peer_cert_chain_json + ok count;
+   python TLS1.3 client. Serial fixed via -set_serial so the exact
+   serial_hex is checkable on both ends. *)
+let tls01_src_template = {|
+@const HOST = utf8:"127.0.0.1"
+@const CERTPATH = utf8:"@@CERT@@"
+@const KEYPATH = utf8:"@@KEY@@"
+@const CAPATH = utf8:"@@CA@@"
+@const ALPN = utf8:"h2,http/1.1"
+@const NL = utf8:"\n"
+@const OK_MSG = utf8:"ok\n"
+@const ERR_MSG = utf8:"err\n"
+@extern sa_std_net_tcp_listen(&host: ptr, host_len: u64, port: u32, &out_handle: ptr, &out_bound_port: ptr) -> i32
+@extern sa_std_net_tcp_accept(listener: u64, &out_handle: ptr) -> i32
+@extern sa_std_tls_server_ctx_create(&cert_path: ptr, cert_path_len: u64, &key_path: ptr, key_path_len: u64, &out_ctx: ptr) -> i32
+@extern sa_std_tls_server_ctx_set_alpn(ctx: u64, &protos: ptr, protos_len: u64) -> i32
+@extern sa_std_tls_server_ctx_require_client_cert(ctx: u64, &ca_path: ptr, ca_path_len: u64) -> i32
+@extern sa_std_tls_server_accept(ctx: u64, fd: i32, &out_ssl: ptr) -> i32
+@extern sa_std_tls_server_read(ssl: u64, &out: ptr, cap: u64, &out_read: ptr) -> i32
+@extern sa_std_tls_server_write(ssl: u64, &buf: ptr, len: u64, &out_written: ptr) -> i32
+@extern sa_std_tls_server_negotiated_json(ssl: u64, &out_handle: ptr) -> i32
+@extern sa_std_tls_server_peer_cert_chain_json(ssl: u64, &out_handle: ptr) -> i32
+@extern sa_std_tls_server_buffer_data(buffer: u64) -> ptr
+@extern sa_std_tls_server_buffer_len(buffer: u64) -> u64
+@extern sa_std_tls_server_buffer_free(buffer: u64) -> i32
+@extern sa_std_tls_server_close(ssl: u64) -> i32
+@extern sa_std_tls_server_ctx_free(ctx: u64) -> i32
+@extern sa_print_bytes(&msg: ptr, len: u64) -> void
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    cnt = 0
+    slot = alloc 8
+    pslot = alloc 8
+    buf = alloc 256
+    r = call @sa_std_tls_server_ctx_create(&CERTPATH, CERTLEN, &KEYPATH, KEYLEN, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    ctx = load slot+0 as i64
+    r = call @sa_std_tls_server_ctx_set_alpn(ctx, &ALPN, 11)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+REQUIRE
+    r = call @sa_std_net_tcp_listen(&HOST, 9, PORTN, &slot, &pslot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    listener = load slot+0 as i64
+    r = call @sa_std_net_tcp_accept(listener, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    stream = load slot+0 as i64
+    r = call @sa_std_tls_server_accept(ctx, stream, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    ssl = load slot+0 as i64
+    r = call @sa_std_tls_server_read(ssl, &buf, 256, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    n = load slot+0 as i64
+    c = call @chk(n, 9)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_tls_server_write(ssl, &buf, n, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !n
+    r = call @sa_std_tls_server_negotiated_json(ssl, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    bh = load slot+0 as i64
+    bp = call @sa_std_tls_server_buffer_data(bh)
+    bl = call @sa_std_tls_server_buffer_len(bh)
+    call @sa_print_bytes(&bp, bl)
+    call @sa_print_bytes(&NL, 1)
+    !bp
+    !bl
+    r = call @sa_std_tls_server_buffer_free(bh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !bh
+    r = call @sa_std_tls_server_peer_cert_chain_json(ssl, &slot)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    bh = load slot+0 as i64
+    bp = call @sa_std_tls_server_buffer_data(bh)
+    bl = call @sa_std_tls_server_buffer_len(bh)
+    call @sa_print_bytes(&bp, bl)
+    call @sa_print_bytes(&NL, 1)
+    !bp
+    !bl
+    r = call @sa_std_tls_server_buffer_free(bh)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !bh
+    r = call @sa_std_tls_server_close(ssl)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    !ssl
+    !stream
+    !listener
+    r = call @sa_std_tls_server_ctx_free(ctx)
+    !ctx
+    !slot
+    !pslot
+    !buf
+    done = eq cnt, CNTN
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    !done
+    call @sa_print_bytes(&OK_MSG, 3)
+    return 0
+L_BAD:
+    !done
+    call @sa_print_bytes(&ERR_MSG, 4)
+    return 1
+|}
+
+let test_tls01_pins () =
+  let dir = Filename.temp_file "tls01" "" in
+  Sys.remove dir; Unix.mkdir dir 0o755;
+  let f n = Filename.concat dir n in
+  let gen cmd = Sys.command (cmd ^ " 2>/dev/null") in
+  let serial = "11223344556677889900AABBCCDDEEFF" in
+  let ok_gen =
+    gen (Printf.sprintf "openssl req -x509 -newkey rsa:2048 -keyout %s -out %s -days 2 -nodes -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1" (f "key.pem") (f "cert.pem")) = 0
+    && gen (Printf.sprintf "openssl req -x509 -newkey rsa:2048 -keyout %s -out %s -days 2 -nodes -subj /CN=client1 -set_serial 0x%s" (f "rsakey.pem") (f "rsacert.pem") serial) = 0
+    && gen (Printf.sprintf "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -keyout %s -out %s -days 2 -nodes -subj /CN=client1 -set_serial 0x%s" (f "eckey.pem") (f "eccert.pem") serial) = 0
+    && gen (Printf.sprintf "openssl req -x509 -newkey rsa:2048 -keyout %s -out %s -days 2 -nodes -subj /CN=ca1 -addext basicConstraints=critical,CA:TRUE" (f "cakey.pem") (f "cacert.pem")) = 0
+    && gen (Printf.sprintf "openssl req -newkey rsa:2048 -keyout %s -out %s -nodes -subj /CN=client1" (f "leafkey.pem") (f "leaf.csr")) = 0
+    && gen (Printf.sprintf "openssl x509 -req -in %s -CA %s -CAkey %s -set_serial 0x%s -out %s -days 2" (f "leaf.csr") (f "cacert.pem") (f "cakey.pem") serial (f "leafcert.pem")) = 0
+    && gen (Printf.sprintf "cat %s %s > %s" (f "leafcert.pem") (f "cacert.pem") (f "chaincert.pem")) = 0
+  in
+  if not ok_gen then report "tls01 pins" false "openssl cert gen failed"
+  else begin
+    let contains hay ndl =
+      let hl = String.length hay and nl = String.length ndl in
+      let rec go i = i + nl <= hl && (String.sub hay i nl = ndl || go (i + 1)) in
+      nl = 0 || go 0
+    in
+    (* mtls: (ca_cert, client_cert, client_key) option; alpn list *)
+    let run_case name asm mtls alpn_py needles =
+      let slug = String.map (fun c -> if c = ' ' then '_' else c) name in
+      let probe = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+      Unix.bind probe (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+      let port = match Unix.getsockname probe with Unix.ADDR_INET (_, p) -> p | _ -> 0 in
+      Unix.close probe;
+      let (ca, cnt) = match mtls with
+        | Some (ca, _, _) -> (ca, 14) | None -> (f "eccert.pem", 13) in
+      let req = match mtls with
+        | None -> ""
+        | Some _ -> Printf.sprintf
+            "    r = call @sa_std_tls_server_ctx_require_client_cert(ctx, &CAPATH, %d)\n    c = call @chk(r, 0)\n    cnt = add cnt, c\n    !c\n"
+            (String.length ca)
+      in
+      let src = tls01_src_template in
+      let src = str_replace_all src "@@CERT@@" (f "cert.pem") in
+      let src = str_replace_all src "@@KEY@@" (f "key.pem") in
+      let src = str_replace_all src "@@CA@@" ca in
+      let src = str_replace_all src "CERTLEN" (string_of_int (String.length (f "cert.pem"))) in
+      let src = str_replace_all src "KEYLEN" (string_of_int (String.length (f "key.pem"))) in
+      let src = str_replace_all src "PORTN" (string_of_int port) in
+      let src = str_replace_all src "REQUIRE" req in
+      let src = str_replace_all src "CNTN" (string_of_int cnt) in
+      let client_py = f ("client_" ^ slug ^ ".py") in
+      let oc = open_out client_py in
+      output_string oc (Printf.sprintf
+        "import socket, ssl, time\n\
+         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)\n\
+         ctx.minimum_version = ssl.TLSVersion.TLSv1_3\n\
+         ctx.check_hostname = False\n\
+         ctx.load_verify_locations(%S)\n\
+         %s\
+         ctx.set_alpn_protocols(%s)\n\
+         raw = None\n\
+         for _ in range(100):\n\
+         \    try:\n\
+         \        raw = socket.create_connection(('127.0.0.1', %d), 5); break\n\
+         \    except OSError:\n\
+         \        time.sleep(0.05)\n\
+         ss = ctx.wrap_socket(raw, server_hostname='localhost')\n\
+         ss.sendall(b'hello-srv')\n\
+         assert ss.recv(64) == b'hello-srv'\n\
+         assert ss.selected_alpn_protocol() == 'h2', ss.selected_alpn_protocol()\n"
+        (f "cert.pem")
+        (match mtls with None -> ""
+         | Some (_, cc, ck) -> Printf.sprintf "ctx.load_cert_chain(%S, %S)\n" cc ck)
+        alpn_py port);
+      close_out oc;
+      let cpid = Unix.create_process "python3" [| "python3"; client_py |]
+          Unix.stdin Unix.stdout Unix.stderr in
+      let (code, out) =
+        if asm then begin
+          let m = Compile.load_source ~filename:"<tls01>" src in
+          ignore (Compile.verify m);
+          let spath = f ("srv_" ^ slug ^ ".s") in
+          let opath = f ("srv_" ^ slug ^ ".o") in
+          let bpath = f ("srv_" ^ slug ^ ".bin") in
+          let oc = open_out spath in
+          output_string oc (Emit_asm.emit_asm m); close_out oc;
+          let build = Sys.command (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath bpath opath) in
+          if build <> 0 then (-99, "as/ld failed")
+          else begin
+            let outpath = f ("srv_" ^ slug ^ ".out") in
+            let outfd = Unix.openfile outpath [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o644 in
+            let spid = Unix.create_process bpath [| bpath |] Unix.stdin outfd Unix.stderr in
+            Unix.close outfd;
+            let (_, sstatus) = Unix.waitpid [] spid in
+            let ic = open_in outpath in
+            let out = try really_input_string ic (in_channel_length ic) with _ -> "" in
+            close_in ic;
+            ((match sstatus with Unix.WEXITED c -> c | Unix.WSIGNALED s -> -s | Unix.WSTOPPED s -> -s), out)
+          end
+        end else
+          (try run_str src with e -> (-98, Printexc.to_string e))
+      in
+      let (_, cstatus) = Unix.waitpid [] cpid in
+      let ok = code = 0 && cstatus = Unix.WEXITED 0
+        && List.for_all (contains out) needles in
+      report ("tls01 " ^ name) ok
+        (Printf.sprintf "code=%d out=[%s]" code out)
+    in
+    let neg = "{\"version\":\"TLSv1.3\"" in
+    let alpn_h2 = "\"alpn\":\"h2\"" in
+    let ser = "\"serial_hex\":\"" ^ serial ^ "\"" in
+    run_case "asm mtls rsa2048 serial" true
+      (Some (f "rsacert.pem", f "rsacert.pem", f "rsakey.pem")) "['h2']"
+      [ neg; alpn_h2; ser; "ok\n" ];
+    run_case "interp mtls rsa2048 serial" false
+      (Some (f "rsacert.pem", f "rsacert.pem", f "rsakey.pem")) "['h2']"
+      [ neg; alpn_h2; ser; "ok\n" ];
+    run_case "asm mtls ec serial" true
+      (Some (f "eccert.pem", f "eccert.pem", f "eckey.pem")) "['h2']"
+      [ neg; alpn_h2; ser; "ok\n" ];
+    (* client flight > 1792 bytes: pre-fix hello copy repointed the
+       record buffer at a 768-byte frame area and this segfaulted *)
+    run_case "asm mtls rsa2048 chain2 flight" true
+      (Some (f "cacert.pem", f "chaincert.pem", f "leafkey.pem")) "['h2']"
+      [ neg; alpn_h2; ser; "ok\n" ];
+    let long_alpn =
+      "[" ^ String.concat ","
+        (List.init 30 (fun i -> Printf.sprintf "'proto-%02d-xxxxxxxxxxxxxxxxxxxx'" i)
+         @ [ "'h2'" ]) ^ "]"
+    in
+    run_case "asm plain longalpn negotiated" true None long_alpn
+      [ neg; alpn_h2; "{\"certificates\":[]}"; "ok\n" ]
+  end
+
 let tls_shaped_src_template = {|
 @const HOST = utf8:"localhost"
 @const PROFILE = utf8:"PROFILE_PLACEHOLDER"
@@ -138802,6 +139072,7 @@ let () =
   test_dtls_ctx ();
   test_ctx_match ();
   test_tls_mtls ();
+  test_tls01_pins ();
   test_mlkem ();
   test_tls_shaped ();
   Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed !skipped;
