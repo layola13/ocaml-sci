@@ -177,7 +177,7 @@ type kind = K_ok | K_call | K_end | K_jmp of string | K_jcc of string | K_unk | 
    [optimize] (labels are never added or dropped), and every [ins]
    is created fresh by parsing or rewriting within one call, so the
    cached (reads, writes, kind) stays valid for the ins lifetime *)
-type ins = { op : string; ops : string array; raw : string option;
+type ins = { op : string; ops : string array; mutable raw : string option;
              mutable rw_cache : (int * int * kind) option;
              mutable info : opinfo array option }
 type line = Lab of string * string | Ins of ins | Raw of string
@@ -341,6 +341,17 @@ let info_of (ins : ins) : opinfo array =
       ins.info <- Some a; a
 
 let full64_info (x : opinfo) = x.o_sz = 0 && x.o_fam >= 0 && x.o_fam < 14
+
+(* opinfo of a plain register operand fam_names.(f).(z), prebuilt so
+   promote rewrite can patch a line's info in place instead of
+   dropping it and making later passes recompute it; field-for-field
+   what [compute_opinfo] returns for that name *)
+let reg_opinfo =
+  Array.init nfam (fun f ->
+    Array.init 4 (fun z ->
+      { o_regs = bit f; o_slot = -1; o_slot_exact = -1; o_slot_tail = -1;
+        o_fam = f; o_sz = z; o_mem = false; o_size = -1; o_qword = false;
+        o_zero_off = -1 }))
 
 (* ---------- register effects ---------- *)
 
@@ -1068,40 +1079,60 @@ let promote_pass cand (a : line array) =
       p_mark "p-assign";
       if Hashtbl.length assign = 0 then a
       else begin
-        (* rewrite only lines that access an assigned slot (exactly
-           the lines [accesses] recorded for those slots); mapping
-           over every line allocated a fresh ops array per
-           instruction even when nothing changed *)
-        let out = Array.copy a in
-        Array.iteri
-          (fun i acc ->
-             if List.exists (fun (s, _) -> Hashtbl.mem assign s) acc then
-               match a.(i) with
-               | Ins ({ op; ops; _ } as ins) ->
-                   let info = info_of ins in
-                   let nops = Array.copy ops in
-                   Array.iteri
-                     (fun k _o ->
-                        let s = info.(k).o_slot in
-                        if s >= 0 && Hashtbl.mem assign s then begin
-                            let f = Hashtbl.find assign s in
-                            let z =
-                              if info.(k).o_size >= 0 then info.(k).o_size
-                              else begin
-                                  let other = ref 0 in
-                                  Array.iteri (fun k' x -> if k' <> k && x.o_fam >= 0 && x.o_sz < 4
-                                      then other := x.o_sz) info;
-                                  !other
-                              end
-                            in
-                            nops.(k) <- fam_names.(f).(z)
-                        end)
-                     ops;
-                   out.(i) <- Ins { op; ops = nops; raw = None; rw_cache = None; info = None }
-               | _ -> ())
-          accesses;
+        (* rewrite in place only lines that access a candidate slot
+           (exactly the lines [accesses] recorded): the old form
+           copied the whole line array, copied each rewritten line's
+           ops array, allocated a fresh ins record, and dropped its
+           info so later passes recomputed it -- that allocation/GC
+           was the 0.791s p-rewrite.  Each ins/ops array here is
+           unique to its line (parse/mk create them fresh, passes
+           only filter/copy the outer array) and the pre-rewrite
+           array is discarded, so mutating ops/info/raw/rw_cache in
+           place yields the identical final lines; info entries for
+           rewritten operands are patched with the prebuilt plain-
+           register opinfo, other entries stay valid.  One hash
+           lookup per slot operand (was exists+mem+find). *)
+        let any_changed = ref false in
+        for i = 0 to n - 1 do
+          if accesses.(i) <> [] then
+            match a.(i) with
+            | Ins ins ->
+                let info = info_of ins in
+                let ops = ins.ops in
+                let changed = ref false in
+                for k = 0 to Array.length ops - 1 do
+                  let s = info.(k).o_slot in
+                  if s >= 0 then
+                    match Hashtbl.find_opt assign s with
+                    | None -> ()
+                    | Some f ->
+                        let z =
+                          if info.(k).o_size >= 0 then info.(k).o_size
+                          else begin
+                            let other = ref 0 in
+                            for k' = 0 to Array.length info - 1 do
+                              let x = info.(k') in
+                              if k' <> k && x.o_fam >= 0 && x.o_sz < 4
+                              then other := x.o_sz
+                            done;
+                            !other
+                          end
+                        in
+                        ops.(k) <- fam_names.(f).(z);
+                        info.(k) <- reg_opinfo.(f).(z);
+                        changed := true
+                done;
+                if !changed then begin
+                  ins.raw <- None; ins.rw_cache <- None;
+                  any_changed := true
+                end
+            | _ -> ()
+        done;
+        (* in-place rewrite returns [a] itself, so the caller's
+           physical-equality change check cannot see it; count here *)
+        if !any_changed then incr promote_changed;
         p_mark "p-rewrite";
-        out
+        a
       end
     end
   end
@@ -1193,6 +1224,14 @@ let optimize (text : string) : string =
     if !changed then incr loop1_changed
   done;
   (let before = !a in a := timed "promote" (fun () -> promote_pass cand !a); incr promote_calls; if not (same_lines before !a) then incr promote_changed);
+  (* promote's per-function structures (accesses, liveness/conflict
+     arrays, hashes) die here, but the rewritten lines stay young;
+     without this, the next passes' allocations trigger repeated
+     minor GCs copying those young lines (measured: reg 1.010s ->
+     0.292s with a 16x minor heap, same output).  One explicit minor
+     collection promotes the lines once and drops promote's garbage
+     before loop2 allocates. *)
+  Gc.minor ();
   iter := 0; changed := true;
   while !iter < 2 && !changed do
     incr iter; incr loop2_iters;
