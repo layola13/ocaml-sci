@@ -258,11 +258,131 @@ def cmd_validate(args):
     print(json.dumps(out, ensure_ascii=False, indent=2))
     return 0 if not violations else 1
 
+FIELD_ORDER = ["id","layer","class","key_type","key","name","shapes","cause","normalize","status",
+               "batch","ruling","ruling_gap","pin_lock","applicability","review","first_seen","last_seen","gaps"]
+
+def render_view(reg):
+    c = counts(reg)
+    lines = ["# known-fork-registry（生成视图，勿手改）", "",
+             "由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。",
+             f"schema_version: {reg['schema_version']}",
+             f"counts: entries={c['entries']} candidates={c['candidates']} tombstones={c['tombstones']} change_log={c['change_log']}",
+             f"layers: A={c['layers'].get('A',0)} B={c['layers'].get('B',0)} C={c['layers'].get('C',0)}",
+             f"registry_sha256: {registry_sha256(reg)}", ""]
+    for zone in ZONES + ["change_log"]:
+        lines.append(f"## {zone}")
+        lines.append("")
+        for r in reg.get(zone, []):
+            if zone == "change_log":
+                lines.append("```json")
+                lines.append(json.dumps(r, ensure_ascii=False, indent=2, sort_keys=True))
+                lines.append("```")
+            else:
+                lines.append(f"### {r['id']}")
+                lines.append("```json")
+                ordered = {k: r[k] for k in FIELD_ORDER if k in r}
+                lines.append(json.dumps(ordered, ensure_ascii=False, indent=2))
+                lines.append("```")
+            lines.append("")
+    return "\n".join(lines) + "\n"
+
+def parse_view(text):
+    """返回 (header dict, {zone: [record...]})"""
+    header = {}
+    zones = {z: [] for z in ZONES + ["change_log"]}
+    zone = None
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        ln = lines[i]
+        if ln.startswith("schema_version:"):
+            header["schema_version"] = ln.split(":", 1)[1].strip()
+        elif ln.startswith("counts:"):
+            header["counts"] = ln.split(":", 1)[1].strip()
+        elif ln.startswith("layers:"):
+            header["layers"] = ln.split(":", 1)[1].strip()
+        elif ln.startswith("registry_sha256:"):
+            header["registry_sha256"] = ln.split(":", 1)[1].strip()
+        elif ln.startswith("## "):
+            zone = ln[3:].strip()
+        elif ln.strip() == "```json" and zone in zones:
+            buf = []
+            i += 1
+            while i < len(lines) and lines[i].strip() != "```":
+                buf.append(lines[i]); i += 1
+            try:
+                zones[zone].append(json.loads("\n".join(buf)))
+            except Exception as e:
+                zones[zone].append({"__parse_error__": str(e)})
+        i += 1
+    return header, zones
+
+def check_view(reg, view_text):
+    diffs = []
+    header, zones = parse_view(view_text)
+    c = counts(reg)
+    exp_counts = f"entries={c['entries']} candidates={c['candidates']} tombstones={c['tombstones']} change_log={c['change_log']}"
+    if header.get("counts") != exp_counts:
+        diffs.append({"id": None, "field": "counts", "registry": exp_counts, "view": header.get("counts")})
+    if header.get("registry_sha256") != registry_sha256(reg):
+        diffs.append({"id": None, "field": "registry_sha256", "registry": registry_sha256(reg),
+                      "view": header.get("registry_sha256")})
+    if header.get("schema_version") != str(reg.get("schema_version")):
+        diffs.append({"id": None, "field": "schema_version", "registry": reg.get("schema_version"),
+                      "view": header.get("schema_version")})
+    for zone in ZONES:
+        reg_recs = {r["id"]: r for r in reg.get(zone, [])}
+        view_recs = {}
+        for r in zones.get(zone, []):
+            if isinstance(r, dict) and r.get("id"):
+                view_recs[r["id"]] = r
+            else:
+                diffs.append({"id": None, "field": zone, "registry": "-", "view": "无id记录/解析失败"})
+        for rid in sorted(set(reg_recs) - set(view_recs)):
+            diffs.append({"id": rid, "field": zone, "registry": "有", "view": "缺"})
+        for rid in sorted(set(view_recs) - set(reg_recs)):
+            diffs.append({"id": rid, "field": zone, "registry": "缺", "view": "有"})
+        for rid in sorted(set(reg_recs) & set(view_recs)):
+            a, b = reg_recs[rid], view_recs[rid]
+            for f in sorted(set(a) | set(b)):
+                if f not in a or f not in b or a.get(f) != b.get(f):
+                    diffs.append({"id": rid, "field": f, "registry": a.get(f), "view": b.get(f)})
+    if zones.get("change_log") != reg.get("change_log"):
+        diffs.append({"id": None, "field": "change_log", "registry": reg.get("change_log"),
+                      "view": zones.get("change_log")})
+    return diffs
+
+def cmd_generate(args):
+    reg, err = load_registry_or_report(args.registry)
+    violations = err if err else validate_registry(reg)
+    if violations:
+        print(json.dumps({"ok": False, "violations": violations, "note": "坏单源拒绝生成,视图保持原样"},
+                         ensure_ascii=False, indent=2))
+        return 1
+    Path(args.view).write_text(render_view(reg), encoding="utf-8")
+    print(json.dumps({"ok": True, "view": args.view, "counts": counts(reg),
+                      "registry_sha256": registry_sha256(reg)}, ensure_ascii=False, indent=2))
+    return 0
+
+def cmd_check_view(args):
+    reg, err = load_registry_or_report(args.registry)
+    if err:
+        print(json.dumps({"ok": False, "violations": err}, ensure_ascii=False, indent=2))
+        return 1
+    view_text = Path(args.view).read_text(encoding="utf-8")
+    diffs = check_view(reg, view_text)
+    print(json.dumps({"ok": not diffs, "diffs": diffs, "counts": counts(reg)}, ensure_ascii=False, indent=2))
+    return 0 if not diffs else 1
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="known_fork_registry")
     sub = p.add_subparsers(dest="cmd", required=True)
     pv = sub.add_parser("validate"); pv.add_argument("--registry", default="known-fork-registry.json")
     pv.add_argument("--probes", default=None); pv.set_defaults(fn=cmd_validate)
+    pg = sub.add_parser("generate"); pg.add_argument("--registry", default="known-fork-registry.json")
+    pg.add_argument("--view", default="known-fork-registry.md"); pg.set_defaults(fn=cmd_generate)
+    pc = sub.add_parser("check-view"); pc.add_argument("--registry", default="known-fork-registry.json")
+    pc.add_argument("--view", default="known-fork-registry.md"); pc.set_defaults(fn=cmd_check_view)
     args = p.parse_args(argv)
     return args.fn(args)
 

@@ -203,7 +203,103 @@ def step3():
        "不适用-对账", "-", "不适用-对账", 0, "通过" if ok else "V-FAIL", "通过", "GM-S3")
     return ok
 
-STEPS = {1: step1, 2: step2, 3: step3}
+def check_view_copy(reg, view_text):
+    with tempfile.TemporaryDirectory() as d:
+        rp, vp = Path(d) / "reg.json", Path(d) / "view.md"
+        rp.write_text(json.dumps(reg, ensure_ascii=False, indent=2), encoding="utf-8")
+        vp.write_text(view_text, encoding="utf-8")
+        rc, out, _ = run_tool("check-view", "--registry", str(rp), "--view", str(vp))
+        return rc, json.loads(out)
+
+def step4():
+    ok = True
+    reg = load_reg()
+    view_text = VIEW.read_text(encoding="utf-8")
+    # 正例: 真实视图对账一致
+    rc, out_s, _ = run_tool("check-view", "--registry", str(REG), "--view", str(VIEW))
+    actual = "通过" if rc == 0 else "V-FAIL"
+    ev("P-S4-正例", "视图", "-", "真实单源↔视图对账一致 counts=" + json.dumps(json.loads(out_s)["counts"], ensure_ascii=False),
+       "不适用-对账", "-", "不适用-对账", 0, actual, "通过", "GM-S4")
+    ok &= actual == "通过"
+    # F1 视图手改一字段 (lookup对照S5补跑)
+    bad = view_text.replace('"status": "登记等价"', '"status": "登记非等价"', 1)
+    rc, out = check_view_copy(reg, bad)
+    located = any(d["field"] == "status" for d in out["diffs"])
+    actual = "V-REJECT" if rc != 0 and located else "V-FAIL"
+    ev("N-F1", "视图", "-", f"视图手改status一字段 diffs={json.dumps(out['diffs'], ensure_ascii=False)} lookup对照S5补跑",
+       "不适用-对账", "status", "不适用-对账", 0, actual, "V-REJECT", "GM-S4")
+    ok &= actual == "V-REJECT"
+    # F2 单源改后未重生成
+    reg2 = copy.deepcopy(reg); reg2["entries"][0]["name"] = "改名未重生成"
+    rc, out = check_view_copy(reg2, view_text)
+    actual = "V-REJECT" if rc != 0 and out["diffs"] else "V-FAIL"
+    ev("N-F2", "视图", reg2["entries"][0]["key"], f"单源改name视图旧 diffs字段={[d['field'] for d in out['diffs']]}",
+       "不适用-对账", "name", "不适用-对账", 0, actual, "V-REJECT", "GM-S4")
+    ok &= actual == "V-REJECT"
+    # F3 视图条数差一: 删一条记录块
+    lines = view_text.splitlines()
+    start = next(i for i, l in enumerate(lines) if l.startswith("### KF-TMO-13"))
+    end = next(i for i in range(start + 1, len(lines)) if lines[i].startswith("## ") or lines[i].startswith("### "))
+    bad3 = "\n".join(lines[:start] + lines[end:]) + "\n"
+    rc, out = check_view_copy(reg, bad3)
+    actual = "V-REJECT" if rc != 0 and any(d["id"] == "KF-TMO-13" for d in out["diffs"]) else "V-FAIL"
+    ev("N-F3", "视图", "-", f"视图删KF-TMO-13条数差一 diffs={json.dumps(out['diffs'], ensure_ascii=False)} 层差可解释:A锚23=entries18+candidates5",
+       "不适用-对账", "entries条数", "不适用-对账", 0, actual, "V-REJECT", "GM-S4")
+    ok &= actual == "V-REJECT"
+    # F4 双面各改一处, 不自动合并(副本逐字不变)
+    reg4 = copy.deepcopy(reg); reg4["entries"][0]["name"] = "单源面改"
+    bad4 = view_text.replace('"status": "登记等价"', '"status": "登记非等价"', 1)
+    with tempfile.TemporaryDirectory() as d:
+        rp, vp = Path(d) / "reg.json", Path(d) / "view.md"
+        rp.write_text(json.dumps(reg4, ensure_ascii=False, indent=2), encoding="utf-8")
+        vp.write_text(bad4, encoding="utf-8")
+        before = (hashlib.md5(rp.read_bytes()).hexdigest(), hashlib.md5(vp.read_bytes()).hexdigest())
+        rc, out_s, _ = run_tool("check-view", "--registry", str(rp), "--view", str(vp))
+        after = (hashlib.md5(rp.read_bytes()).hexdigest(), hashlib.md5(vp.read_bytes()).hexdigest())
+        out = json.loads(out_s)
+    fields = {d["field"] for d in out["diffs"]}
+    actual = "V-REJECT" if rc != 0 and {"name", "status"} <= fields and before == after else "V-FAIL"
+    ev("N-F4", "视图", "-", f"双面各改一处双向发现字段={sorted(fields)} 副本md5前后不变={before == after}",
+       "不适用-对账", "name/status", "不适用-对账", 0, actual, "V-REJECT", "GM-S4")
+    ok &= actual == "V-REJECT"
+    # F5 副本目录原子性: 第N条违例, 落盘目标逐字不变
+    with tempfile.TemporaryDirectory() as d:
+        target = Path(d) / "known-fork-registry.json"
+        target.write_text(REG.read_text(encoding="utf-8"), encoding="utf-8")
+        md5_before = hashlib.md5(target.read_bytes()).hexdigest()
+        cand = copy.deepcopy(reg); cand["entries"][5].pop("cause")
+        tmp = Path(d) / "candidate.json"
+        tmp.write_text(json.dumps(cand, ensure_ascii=False, indent=2), encoding="utf-8")
+        rc, out_s, _ = run_tool("validate", "--registry", str(tmp))
+        # 变更流程: validate不过不落盘
+        if rc == 0:
+            target.write_text(tmp.read_text(encoding="utf-8"), encoding="utf-8")
+        md5_after = hashlib.md5(target.read_bytes()).hexdigest()
+        viewp = Path(d) / "view.md"; viewp.write_text(view_text, encoding="utf-8")
+        rcg, _, _ = run_tool("generate", "--registry", str(tmp), "--view", str(viewp))
+        view_unchanged = viewp.read_text(encoding="utf-8") == view_text
+    actual = "V-REJECT" if rc != 0 and md5_before == md5_after and rcg != 0 and view_unchanged else "V-FAIL"
+    ev("N-F5", "视图", "-", f"第6条cause缺失整次拒绝 md5前后={md5_before}/{md5_after} 坏单源generate拒绝={rcg != 0} 视图未重生成={view_unchanged}",
+       "不适用-对账", "cause", "不适用-对账", 0, actual, "V-REJECT", "GM-S4")
+    ok &= actual == "V-REJECT"
+    # P-S4 确定性 + 字段增删发现
+    with tempfile.TemporaryDirectory() as d:
+        v1, v2 = Path(d) / "v1.md", Path(d) / "v2.md"
+        run_tool("generate", "--registry", str(REG), "--view", str(v1))
+        run_tool("generate", "--registry", str(REG), "--view", str(v2))
+        same = v1.read_bytes() == v2.read_bytes() == VIEW.read_bytes()
+        md5v = hashlib.md5(v1.read_bytes()).hexdigest()
+    add_field = view_text.replace('"gaps":', '"bogus_view_field": 1, "gaps":', 1)
+    rc1, _ = check_view_copy(reg, add_field)
+    del_field = view_text.replace('  "pin_lock": null,\n', "", 1)
+    rc2, _ = check_view_copy(reg, del_field)
+    actual = "通过" if same and rc1 != 0 and rc2 != 0 else "V-FAIL"
+    ev("P-S4", "视图", "-", f"同源两次生成逐字同且同真实视图={same} view_md5={md5v} 视图增字段发现={rc1 != 0} 删字段发现={rc2 != 0}",
+       "不适用-对账", "-", "不适用-对账", 0, actual, "通过", "GM-S4")
+    ok &= actual == "通过"
+    return ok
+
+STEPS = {1: step1, 2: step2, 3: step3, 4: step4}
 
 def main():
     ap = argparse.ArgumentParser()
