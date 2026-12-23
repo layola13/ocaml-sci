@@ -445,6 +445,59 @@ let () =
   check "p2align out of range falls back"
     (not (encodes (hdr ^ "    .p2align 17\n    ret\n"))
      && not (encodes (hdr ^ "    .p2align -1\n    ret\n")));
+  (* repeat-const / padding emitted shapes (muse 88225 next
+     section): .ascii + .fill n,1,b, .align byte padding and
+     .zero/.space; bad fill arity/size/count, .align range and
+     .zero range fall back whole-unit, never truncate. *)
+  check "rodata fill align encodes padded"
+    (let b =
+       encoded_bytes
+         (hdr
+          ^ "    lea rax, [rip + rep]\n    ret\n"
+          ^ "    .section .rodata\n    .globl rep\nrep:\n"
+          ^ "    .ascii \"ab\"\n    .fill 3, 1, 90\n    .byte 1\n"
+          ^ "    .align 8\n    .quad 42\n"
+          ^ "    .section .note.GNU-stack,\"\",@progbits\n")
+     in
+     b <> "" && contains b "rep"
+     && contains b "abZZZ\x01\x00\x00\x2a\x00\x00\x00\x00\x00\x00\x00");
+  check "zero and space encode"
+    (contains
+       (encoded_bytes
+          (hdr
+           ^ "    ret\n    .section .rodata\nz:\n"
+           ^ "    .byte 7\n    .zero 3\n    .space 2\n    .byte 9\n"))
+       "\x07\x00\x00\x00\x00\x00\x09");
+  check "fill bad size falls back"
+    (not
+       (encodes
+          (hdr ^ "    ret\n    .section .rodata\nt:\n"
+           ^ "    .fill 2, 9, 0\n"))
+     && not
+          (encodes
+             (hdr ^ "    ret\n    .section .rodata\nt:\n"
+              ^ "    .fill 2, 0, 0\n")));
+  check "fill bad count or arity falls back"
+    (not
+       (encodes
+          (hdr ^ "    ret\n    .section .rodata\nt:\n"
+           ^ "    .fill -1, 1, 0\n"))
+     && not
+          (encodes
+             (hdr ^ "    ret\n    .section .rodata\nt:\n"
+              ^ "    .fill 2, 1\n")));
+  check "align out of range falls back"
+    (not (encodes (hdr ^ "    .align 0\n    ret\n"))
+     && not (encodes (hdr ^ "    .align 65537\n    ret\n")));
+  check "zero out of range falls back"
+    (not
+       (encodes
+          (hdr ^ "    ret\n    .section .rodata\nt:\n"
+           ^ "    .zero -1\n"))
+     && not
+          (encodes
+             (hdr ^ "    ret\n    .section .rodata\nt:\n"
+              ^ "    .zero 16777217\n")));
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1
