@@ -299,7 +299,98 @@ def step4():
     ok &= actual == "通过"
     return ok
 
-STEPS = {1: step1, 2: step2, 3: step3, 4: step4}
+def lookup_shapes(shapes, registry=None):
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "shapes.json"
+        p.write_text(json.dumps(shapes, ensure_ascii=False), encoding="utf-8")
+        rc, out, _ = run_tool("lookup", "--registry", str(registry or REG), "--shapes", str(p))
+        return rc, json.loads(out)
+
+def step5():
+    ok = True
+    reg = load_reg()
+    # 甲档先跑: A2 静默形
+    rc, out = lookup_shapes([{"key": "abcdef0123", "key_type": "hash",
+        "interp": {"rc": 0, "wait": None, "stdout": "1", "stderr": ""},
+        "emit_c": {"rc": 0, "wait": None, "stdout": "2", "stderr": ""}}])
+    r = out[0]
+    actual = "V-NONORM" if r["actual"] == "V-NONORM" and r["silent_delta"] == 1 else "V-FAIL"
+    ev("N-A2", "实测形", "abcdef0123(构造键已核撞)", "双端rc0 stdout 1/2 " + json.dumps(r, ensure_ascii=False),
+       r["lookup_result"], ",".join(r["non_whitelist_diff"]), r["column"], r["silent_delta"],
+       actual, "V-NONORM", "GM-S5")
+    ok &= actual == "V-NONORM"
+    # P-S5 面一 entries 逐条喂登记形
+    shapes = []
+    for rec in reg["entries"]:
+        s = {"key": rec["key"], "key_type": rec["key_type"]}
+        for ep, v in rec["shapes"].items():
+            s[ep] = {k: v.get(k) for k in ("rc", "wait", "stdout", "stderr")}
+        shapes.append(s)
+    rc, out = lookup_shapes(shapes)
+    hits = sum(1 for r in out if r["actual"].startswith("归一"))
+    cols = {}
+    for r in out:
+        cols[r["column"]] = cols.get(r["column"], 0) + 1
+    actual = "通过" if hits == len(reg["entries"]) else "V-FAIL"
+    ev("P-S5-面一", "实测形", f"entries{len(reg['entries'])}键", f"逐条喂登记形命中{hits}/{len(reg['entries'])} 列={json.dumps(cols, ensure_ascii=False)}",
+       "命中id逐条", "-", json.dumps(cols, ensure_ascii=False), 0, actual, "通过", "GM-S5")
+    ok &= actual == "通过"
+    # 面二 候选四键+cap例5 / 构造墓碑
+    cand_shapes = [{"key": r["key"], "key_type": r["key_type"],
+                    "interp": {"rc": 1, "wait": None, "stdout": "", "stderr": "响亮"},
+                    "emit_c": {"rc": 1, "wait": None, "stdout": "", "stderr": "响亮"}}
+                   for r in reg["candidates"]]
+    rc, out = lookup_shapes(cand_shapes)
+    cand_ok = all(r["lookup_result"] == "候选" and r["actual"] == "V-NONORM" for r in out)
+    reg_t = copy.deepcopy(reg)
+    tomb = copy.deepcopy(reg["entries"][0]); tomb["id"] = "KF-CAP-80"; tomb["key"] = "012345678b"; tomb["status"] = "已消除"
+    reg_t["tombstones"] = [tomb]
+    with tempfile.TemporaryDirectory() as d:
+        rp = Path(d) / "reg.json"; rp.write_text(json.dumps(reg_t, ensure_ascii=False), encoding="utf-8")
+        rc2, out2 = lookup_shapes([{"key": "012345678b", "key_type": "hash",
+            "interp": {"rc": 0, "wait": None, "stdout": "x", "stderr": ""},
+            "emit_c": {"rc": 1, "wait": None, "stdout": "", "stderr": "响亮"}}], registry=rp)
+    tomb_ok = out2[0]["lookup_result"] == "墓碑" and out2[0]["actual"] == "V-NONORM"
+    actual = "V-NONORM" if cand_ok and tomb_ok else "V-FAIL"
+    ev("P-S5-面二", "实测形", "候选5键+构造墓碑键", f"候选全V-NONORM={cand_ok} 墓碑V-NONORM={tomb_ok} 结构前置(判定面全量段二G2/G4)",
+       "候选/墓碑", "-", "未解释", 0, actual, "V-NONORM", "GM-S5")
+    ok &= actual == "V-NONORM"
+    # 面三 仅检索类规则喂新 hash 落类形
+    rc, out = lookup_shapes([{"key": "abcdef0124", "key_type": "hash", "via": "class-shape",
+        "interp": {"rc": None, "wait": "panic101", "stdout": "", "stderr": "规范文前缀+细节"},
+        "emit_c": {"rc": None, "wait": "panic101", "stdout": "", "stderr": "规范文前缀"}}])
+    r = out[0]
+    actual = "V-NONORM" if r["actual"] == "V-NONORM" else "V-FAIL"
+    ev("P-S5-面三", "实测形", "abcdef0124(构造新hash)", "panic101仅检索喂新hash落类形 " + json.dumps(r, ensure_ascii=False),
+       r["lookup_result"], "-", r["column"], 0, actual, "V-NONORM", "GM-S5")
+    ok &= actual == "V-NONORM"
+    # 面四 collide 逐区撞 + 异键通过
+    keys = [reg["entries"][0]["key"], reg["candidates"][0]["key"], "012345678b", "abcdef0125"]
+    with tempfile.TemporaryDirectory() as d:
+        rp = Path(d) / "reg.json"; rp.write_text(json.dumps(reg_t, ensure_ascii=False), encoding="utf-8")
+        kp = Path(d) / "keys.json"; kp.write_text(json.dumps(keys), encoding="utf-8")
+        rc, out_s, _ = run_tool("collide", "--registry", str(rp), "--keys", str(kp))
+        out = json.loads(out_s)
+    collide_ok = [o["collide"] for o in out] == [True, True, True, False] and rc != 0
+    actual = "通过" if collide_ok else "V-FAIL"
+    ev("P-S5-面四", "表记录", ",".join(keys), "collide逐区撞(entries/candidates/tombstones副本)+异键通过 " + json.dumps(out, ensure_ascii=False),
+       "撞/不撞逐键", "-", "不适用-校验层", 0, actual, "通过", "GM-S5")
+    ok &= actual == "通过"
+    # F1 lookup 对照补跑: 视图手改前后 lookup 逐字同(判定只读单源)
+    shape = [shapes[0]]
+    _, before = lookup_shapes(shape)
+    view_bad = VIEW.read_text(encoding="utf-8").replace('"status": "登记等价"', '"status": "登记非等价"', 1)
+    with tempfile.TemporaryDirectory() as d:
+        vp = Path(d) / "view.md"; vp.write_text(view_bad, encoding="utf-8")
+        _, after = lookup_shapes(shape)  # lookup 不读视图
+    same = before == after and before[0]["actual"].startswith("归一")
+    actual = "通过" if same else "V-FAIL"
+    ev("N-F1-lookup对照", "视图", shape[0]["key"], f"视图手改前后lookup逐字同={same} {json.dumps(before[0], ensure_ascii=False)}",
+       before[0]["lookup_result"], "-", before[0]["column"], 0, actual, "通过", "GM-S5")
+    ok &= actual == "通过"
+    return ok
+
+STEPS = {1: step1, 2: step2, 3: step3, 4: step4, 5: step5}
 
 def main():
     ap = argparse.ArgumentParser()

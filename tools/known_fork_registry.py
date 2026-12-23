@@ -374,6 +374,105 @@ def cmd_check_view(args):
     print(json.dumps({"ok": not diffs, "diffs": diffs, "counts": counts(reg)}, ensure_ascii=False, indent=2))
     return 0 if not diffs else 1
 
+COLUMN = {"登记等价": "登记等价", "登记非等价": "登记非等价+held", "flaky 边缘": "flaky 边缘",
+          "待实施批": "登记等价", "held 随166": "登记非等价+held", "凭探针触发": "flaky 边缘"}
+
+def face_of(rec):
+    if rec.get("class") == "timeout":
+        return "timeout"
+    if rec.get("class") == "flaky-tls":
+        return "suite"
+    return "mismatch"
+
+def _ep_match(reg_ep, in_ep, allow):
+    """登记形 vs 输入形: rc/wait 须同; stderr 按白名单口径; stdout 差异永不放行
+    (cap 短传输量逐条形以登记 stdout 原文为准)。返回差异字段集。"""
+    diffs = []
+    if reg_ep.get("rc") != in_ep.get("rc"):
+        diffs.append("rc")
+    if reg_ep.get("wait") != in_ep.get("wait"):
+        diffs.append("wait")
+    rs, is_ = reg_ep.get("stderr", ""), in_ep.get("stderr", "")
+    if rs != is_:
+        if "stderr_prefix" in allow and is_.startswith(rs.split("+")[0].replace("规范文前缀", "")) and rs.startswith("规范文前缀"):
+            pass
+        elif "stderr_suffix" in allow and rs.startswith("规范文前缀") and is_.startswith("规范文前缀"):
+            pass
+        else:
+            diffs.append("stderr_text")
+    if reg_ep.get("stdout", "") != in_ep.get("stdout", ""):
+        diffs.append("stdout")
+    return diffs
+
+def lookup_one(reg, shape):
+    """判定序 skeleton §5.4。返回证据面 dict。"""
+    key = shape.get("key")
+    interp, emit_c = shape.get("interp") or {}, shape.get("emit_c") or {}
+    # 静默硬门先判
+    if interp.get("rc") == 0 and emit_c.get("rc") == 0 and interp.get("stdout") != emit_c.get("stdout"):
+        return {"lookup_result": "未命中", "non_whitelist_diff": ["stdout"], "column": "未解释",
+                "silent_delta": 1, "actual": "V-NONORM", "alarm": "静默错值硬门报警"}
+    for zone, label in [("entries", None), ("candidates", "候选"), ("tombstones", "墓碑")]:
+        for rec in reg.get(zone, []):
+            if rec.get("key") != key:
+                continue
+            if shape.get("key_type") and shape["key_type"] != rec.get("key_type"):
+                continue
+            if label:
+                return {"lookup_result": label, "non_whitelist_diff": [], "column": "未解释",
+                        "silent_delta": 0, "actual": "V-NONORM", "hit_id": rec["id"]}
+            if rec.get("key_type") == "class-rule" and rec.get("applicability", "仅检索") == "仅检索" \
+                    and shape.get("via") == "class-shape":
+                return {"lookup_result": "未命中", "non_whitelist_diff": [], "column": "未解释",
+                        "silent_delta": 0, "actual": "V-NONORM", "hit_id": rec["id"],
+                        "alarm": "仅检索类规则不归一新hash(NQ2/SQ5)"}
+            allow = rec.get("normalize", {}).get("allow_fields", [])
+            diffs = []
+            for ep_name in ("interp", "emit_c", "asm"):
+                if ep_name in rec.get("shapes", {}) and shape.get(ep_name) is not None:
+                    diffs += _ep_match(rec["shapes"][ep_name], shape[ep_name], allow)
+            # 白名单内差异不计: rc/wait/stderr 差异若在 allow 且与登记形同已在 _ep_match 判同;
+            # 此处 diffs 均为与登记形不符者, 一律白名单外(形变)
+            if diffs:
+                return {"lookup_result": rec["id"], "non_whitelist_diff": sorted(set(diffs)),
+                        "column": "未解释", "silent_delta": 0, "actual": "V-NONORM", "hit_id": rec["id"]}
+            return {"lookup_result": rec["id"], "non_whitelist_diff": [],
+                    "column": COLUMN.get(rec.get("status"), "未解释") + "/" + face_of(rec),
+                    "silent_delta": 0, "actual": "归一-" + COLUMN.get(rec.get("status"), "?"),
+                    "hit_id": rec["id"]}
+    return {"lookup_result": "未命中", "non_whitelist_diff": [], "column": "未解释",
+            "silent_delta": 0, "actual": "V-NONORM"}
+
+def cmd_lookup(args):
+    reg, err = load_registry_or_report(args.registry)
+    if err:
+        print(json.dumps({"ok": False, "violations": err}, ensure_ascii=False)); return 1
+    shapes = load_json(args.shapes)
+    if isinstance(shapes, dict):
+        shapes = [shapes]
+    out = []
+    for s in shapes:
+        if not isinstance(s, dict) or not s.get("key"):
+            print(json.dumps({"ok": False, "error": "输入形非法:缺key"}, ensure_ascii=False)); return 1
+        r = lookup_one(reg, s)
+        r["input_key"] = s["key"]
+        out.append(r)
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0  # UQ5: 判定完成退出0, 归一与否看 actual 字段
+
+def cmd_collide(args):
+    reg, err = load_registry_or_report(args.registry)
+    if err:
+        print(json.dumps({"ok": False, "violations": err}, ensure_ascii=False)); return 1
+    keys = load_json(args.keys)
+    existing = {}
+    for zone in ZONES:
+        for rec in reg.get(zone, []):
+            existing.setdefault(rec.get("key"), []).append({"zone": zone, "id": rec["id"]})
+    out = [{"key": k, "collide": k in existing, "existing": existing.get(k, [])} for k in keys]
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 1 if any(o["collide"] for o in out) else 0
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="known_fork_registry")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -383,6 +482,10 @@ def main(argv=None):
     pg.add_argument("--view", default="known-fork-registry.md"); pg.set_defaults(fn=cmd_generate)
     pc = sub.add_parser("check-view"); pc.add_argument("--registry", default="known-fork-registry.json")
     pc.add_argument("--view", default="known-fork-registry.md"); pc.set_defaults(fn=cmd_check_view)
+    pl = sub.add_parser("lookup"); pl.add_argument("--registry", default="known-fork-registry.json")
+    pl.add_argument("--shapes", required=True); pl.set_defaults(fn=cmd_lookup)
+    pk = sub.add_parser("collide"); pk.add_argument("--registry", default="known-fork-registry.json")
+    pk.add_argument("--keys", required=True); pk.set_defaults(fn=cmd_collide)
     args = p.parse_args(argv)
     return args.fn(args)
 
