@@ -48,7 +48,7 @@ SIGPIPE 翻向无裁定、PAN/TMO 登记
 两处均为方向已锁的真修复（镜像
 interp 语义），可闭合子段。
 
-## probe 形状（9 形 × interp/ASM + emit_c 1）
+## probe 形状（11 形 × interp/ASM + emit_c 1）
 
 服务端同一 SA 源码（ctx_create+
 set_alpn h2,http/1.1+[require_client_
@@ -69,6 +69,9 @@ python ssl 客户端 TLS1.3：
 - a8 plain SNI=253 无 ALPN
 - a9 mtls RSA4096 + 长 ALPN 列表
   （CH>768 对照：基线不拷贝形）
+- a10 mtls RSA3072 客户端证书
+- a11 mtls RSA2048 双证书链
+  （leaf+CA，flight>1792）
 - emit_c a1（tls_server weak-stub
   响亮形，登记 G5 已锁）
 
@@ -81,7 +84,7 @@ CH>768 形以长 ALPN 列表构造；登记
 
 ## before 读数
 
-match4/fork5/静默3（9 形）：
+match4/fork7/静默3（11 形，基线版 emit_asm 复跑）：
 
 - a1/a2/a3/a8 match（rc0，negotiated
   alpn=h2/h2/h2/空，peer 空链，echo
@@ -90,24 +93,30 @@ match4/fork5/静默3（9 形）：
   同，peer serial_hex ASM 为签名 OID
   hex、interp 为真 serial（逐字节
   首差在 serial_hex 值）。
-- a7 fork 响亮：ASM rc=-11（SIGSEGV，
-  stdout 空，客户端 echo 空），interp
-  rc0 全对。帧溢出实证。
+- a7/a10/a11 fork 响亮：ASM rc=-11
+  （SIGSEGV，stdout 空，客户端 echo
+  空），interp rc0 全对。帧溢出实证
+  （a11 双证书链 flight 溢出同形）。
 - a9 fork 响亮：ASM rc1、客户端
   TLSV1_ALERT_DECRYPT_ERROR，interp
   rc0。CH>768 基线本就不拷贝，故
-  RSA4096 客户端 CertificateVerify
-  验签失败为既有面（a7 段错误掩盖
-  之），响亮拒非静默，本段登记残差
+  RSA>2048 客户端 CertificateVerify
+  验签失败为既有面（a7/a10 段错误
+  掩盖之；实施后 a7/a10 同转此响亮
+  形），响亮拒非静默，本段登记残差
   不修（深密码路径另段）。
+- after：match8/fork3/静默0，fork
+  仅 a7/a9/a10 RSA>2048 CV 响亮面；
+  a11 双链 match（溢出根除实证）。
 - emit_c a1：rc1 err、客户端 EOF，
   weak-stub 响亮形不变。
 
 证据 known-fork-registry-tls01-
-evidence-20261223.jsonl before 19 行
-（9 形×2 端+emit_c 1；a9 为实施后
-补形、基线 stash 复跑同读数），
-after 19 行同文件续。
+evidence-20261223.jsonl 46 行
+（before 23+after 23，11 形×2 端+
+emit_c 1；before 为基线 3e7ab37 版
+emit_asm 复跑），md5
+57757553495c6c9dca5c23b638f6bca7。
 脚本 .tmp/tls01/probe.py 不入仓。
 
 ## 实施计划
@@ -117,7 +126,8 @@ after 19 行同文件续。
 2. emit_asm peer serial：去多余 inc，
    version 在场取 child1、无 version
    取 child0。
-3. probe after 全 match 静默0；pin
+3. probe after 静默0（RSA>2048 CV
+   响亮残差明列）；pin
    入 test（mtls RSA4096 ASM + serial
    exact + 长 ALPN negotiated）；
    full suite；登记 KF-TLS-01 gaps
