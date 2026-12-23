@@ -1,3 +1,4 @@
 {"gate": "GM-RUL", "segment": "segment1", "date": "20261223", "ruling_chain": "KQ1-KQ10(83500)/NQ1-NQ8(83550)/SQ1-SQ8(83587)/UQ1-UQ8/VQ1-VQ8/XQ1-XQ8/YQ1-YQ8(83785按荐)", "anchor": "preimpl-gate DESIGN §1/§9 + segment1-impl派单83785", "result": "齐备"}
 {"gate": "GM-MAT", "segment": "segment1", "date": "20261223", "note": "构造材料离线(原文形/单字段变异/核撞构造键);证据11字段;保守默认;临时副本变异;segment字段防误跑", "result": "齐备"}
 {"gate": "GM-S1", "segment": "segment1", "date": "20261223", "note": "P-S1信封六形+重复键逐形V-REJECT,空表validate过四区全0;落点:单源仓库根known-fork-registry.json(KQ1/KQ2),视图known-fork-registry.md(SQ2),工具tools/known_fork_registry.py(SQ3),负例集known-fork-registry-negative-probes.json(NQ1)", "result": "PASS"}
+{"gate": "GM-S2", "segment": "segment1", "date": "20261223", "note": "11例A1/A3/A4/A5/C1-C5/G3/H1全V-REJECT+A3cap正例对照过+P-S2九形及change_log/负例集两形V-REJECT(验收项11+P-S2=12)", "result": "PASS"}

@@ -101,7 +101,84 @@ def step1():
         ok &= actual == "V-REJECT"
     return ok
 
-STEPS = {1: step1}
+def with_entry(mut):
+    r = empty_reg(); a = base_record(); mut(a); r["entries"] = [a]; return r
+
+def step2():
+    ok = True
+    def m_a1(a):
+        a["shapes"] = {"interp": {"rc": 0, "wait": None, "stdout": "1", "stderr": ""},
+                       "emit_c": {"rc": 0, "wait": None, "stdout": "2", "stderr": ""}}
+    ok &= reject_case("N-A1", with_entry(m_a1), "双端rc0 stdout 1/2值分叉", "GM-S2", key="0123456789")
+    # A3 负例 + cap 正例对照
+    ok &= reject_case("N-A3", with_entry(lambda a: a["normalize"]["allow_fields"].append("stdout")),
+                      "白名单含stdout", "GM-S2", key="0123456789")
+    rc, out = validate_copy(with_entry(lambda a: None))
+    actual = "通过" if rc == 0 else "V-FAIL"
+    ev("N-A3-正例", "表记录", "0123456789", "cap短传输量逐条列明形 validate",
+       "不适用-校验层", "-", "不适用-校验层", 0, actual, "通过", "GM-S2")
+    ok &= actual == "通过"
+    def m_a4(a):
+        a["status"] = "登记非等价"; a["ruling"] = {"dispatch_relay": 83256, "ruling_relay": 0, "files": []}
+        a["shapes"]["emit_c"] = {"rc": 0, "wait": None, "stdout": "", "stderr": ""}
+    ok &= reject_case("N-A4", with_entry(m_a4), "登记非等价无逐条明裁(aa997型扩例)", "GM-S2")
+    ok &= reject_case("N-A5", with_entry(lambda a: a["normalize"].update(short_transfer_scope="class")),
+                      "类级短传输放行", "GM-S2")
+    # C1/C2: 既有条 + 同hash新条
+    for cid, mut, desc in [
+        ("N-C1", lambda b: None, "同hash双条"),
+        ("N-C2", lambda b: b.update(name="异名", **{"class": "timeout"}), "同hash异名异类")]:
+        r = empty_reg(); a = base_record(); b = base_record(); b["id"] = "KF-CAP-91"; mut(b)
+        r["entries"] = [a, b]
+        ok &= reject_case(cid, r, desc + " 指回既有KF-CAP-90", "GM-S2", key="0123456789")
+    ok &= reject_case("N-C3", with_entry(lambda a: a.update(key="server_src", name="server_src")),
+                      "server合并形键填name", "GM-S2", key="server_src")
+    r = empty_reg(); t = base_record(); t["id"] = "KF-CAP-80"; t["key"] = "012345678b"; t["status"] = "已消除"
+    a = base_record(); a["id"] = "KF-CAP-80"; r["entries"] = [a]; r["tombstones"] = [t]
+    ok &= reject_case("N-C4", r, "墓碑id KF-CAP-80复用", "GM-S2", key="KF-CAP-80")
+    for desc, mut in [("hash键为pin文本", lambda a: a.update(key="tls server asm")),
+                      ("class-rule键为hash形", lambda a: a.update(key_type="class-rule")),
+                      ("hash非10位小写十六进制", lambda a: a.update(key="012345678G"))]:
+        ok &= reject_case("N-C5", with_entry(mut), "键型错配:" + desc, "GM-S2")
+    ok &= reject_case("N-G3", with_entry(lambda a: a.update(ruling={"files": ["DESIGN-x.md"]})),
+                      "ruling只有文件名无派单/裁定号", "GM-S2")
+    # H1 三形 + 多违例全报
+    ok &= reject_case("N-H1", with_entry(lambda a: a.pop("cause")), "必填cause缺失", "GM-S2")
+    ok &= reject_case("N-H1", with_entry(lambda a: a.update(status="已等价")), "status枚举外", "GM-S2")
+    ok &= reject_case("N-H1", with_entry(lambda a: a.update(cause="未知成因")), "cause枚举外", "GM-S2")
+    def m_multi(a):
+        a.pop("cause"); a["status"] = "已等价"; a["layer"] = "D"
+    rc, out = validate_copy(with_entry(m_multi))
+    actual = "V-REJECT" if rc != 0 and len(out["violations"]) >= 3 else "V-FAIL"
+    ev("N-H1", "表记录", "-", f"多违例形一例全报 违例数={len(out['violations'])}",
+       "不适用-校验层", "-", "不适用-校验层", 0, actual, "V-REJECT", "GM-S2")
+    ok &= actual == "V-REJECT"
+    # P-S2 九形
+    pforms = [
+        ("layer枚举外", lambda a: a.update(layer="D")),
+        ("class枚举外", lambda a: a.update(**{"class": "unknown-class"})),
+        ("key_type枚举外", lambda a: a.update(key_type="name")),
+        ("applicability枚举外", lambda a: a.update(applicability="全类")),
+        ("A层条applicability=类级", lambda a: a.update(applicability="类级")),
+        ("status=已消除入entries", lambda a: a.update(status="已消除")),
+        ("status=待实施批缺batch", lambda a: a.update(status="待实施批", batch=None)),
+        ("pin_lock空串", lambda a: a.update(pin_lock="")),
+        ("shapes静态推断未标inferred", lambda a: a["shapes"].update(
+            asm={"rc": 99, "wait": None, "stdout": "", "stderr": "静态推断 stub exit99"})),
+    ]
+    for desc, mut in pforms:
+        ok &= reject_case("P-S2", with_entry(mut), "schema扩展面:" + desc, "GM-S2")
+    r = empty_reg(); r["change_log"] = [{"segment": "segment1", "type": "期望放宽",
+                                         "entry_id": "KF-CAP-90", "ruling_relay": None, "note": "构造"}]
+    ok &= reject_case("P-S2", r, "change_log期望放宽缺裁定号", "GM-S2")
+    probes = json.loads(PROBES.read_text(encoding="utf-8"))
+    dup = copy.deepcopy(probes); dup["cases"].append(dict(dup["cases"][0]))
+    ok &= reject_case("P-S2", empty_reg(), "负例集case_id重复", "GM-S2", probes=dup)
+    bad = copy.deepcopy(probes); bad["cases"][0]["expected"] = "V-PASS"
+    ok &= reject_case("P-S2", empty_reg(), "负例集期望四词外", "GM-S2", probes=bad)
+    return ok
+
+STEPS = {1: step1, 2: step2}
 
 def main():
     ap = argparse.ArgumentParser()
