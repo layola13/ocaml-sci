@@ -638,6 +638,104 @@ let () =
     (not
        (encodes (hdr ^ "    .globl g, h\ng:\n    ret\nh:\n    ret\n"))
      && encodes (hdr ^ "    .globl f\n"));
+  (* unmodelled-directive / label-value guards (muse 88302 next
+     section): directives the encoder does not model fall back
+     whole-unit instead of being dropped, only .quad takes a
+     label value (relocation), and fill-argument forms of
+     .align/.p2align/.space are not silently read as plain. *)
+  check "unknown data directives fall back"
+    (not
+       (encodes
+          (hdr ^ "    ret\n    .section .rodata\nt:\n    .string \"ab\"\n"))
+     && not
+          (encodes
+             (hdr ^ "    ret\n    .section .rodata\nt:\n    .asciz \"ab\"\n"))
+     && not (encodes (hdr ^ "    ret\n    .comm buf, 16, 8\n"))
+     && not
+          (encodes
+             (hdr
+              ^ "    ret\n    .section .rodata\nt:\n    .byte 1\n"
+              ^ "    .org 8\n    .byte 2\n"))
+     && not
+          (encodes
+             (hdr ^ "    ret\n    .section .rodata\nt:\n    .skip 4\n"))
+     && not
+          (encodes
+             (hdr ^ "    ret\n    .section .rodata\nt:\n    .balign 8\n"))
+     && not
+          (encodes
+             (hdr ^ "    ret\n    .section .rodata\nt:\n    .4byte 42\n"))
+     && not
+          (encodes
+             (hdr ^ "    ret\n    .section .rodata\nt:\n    .hword 42\n")));
+  check "unknown meta directives fall back"
+    (not (encodes (hdr ^ "    ret\n    .ident \"x\"\n"))
+     && not (encodes (hdr ^ "    ret\n    .file \"x.c\"\n"))
+     && not
+          (encodes
+             (hdr
+              ^ "    .cfi_startproc\n    ret\n    .cfi_endproc\n"))
+     && not
+          (encodes (hdr ^ "    .rept 2\n    nop\n    .endr\n    ret\n")));
+  check "quad label encodes, narrower label values fall back"
+    (encodes
+       (hdr ^ "    ret\n    .section .rodata\nt:\n    .quad f\n")
+     && not
+          (encodes
+             (hdr ^ "    ret\n    .section .rodata\nt:\n    .word f\n"))
+     && not
+          (encodes
+             (hdr ^ "    ret\n    .section .rodata\nt:\n    .byte f\n"))
+     && not
+          (encodes
+             (hdr
+              ^ "    ret\n    .section .rodata\nt:\n    .long f + 4\n")));
+  check "ascii multi string encodes concatenated"
+    (contains
+       (encoded_bytes
+          (hdr
+           ^ "    ret\n    .section .rodata\nt:\n"
+           ^ "    .ascii \"xy\", \"zw\"\n"))
+       "xyzw"
+     && not
+          (contains
+             (encoded_bytes
+                (hdr
+                 ^ "    ret\n    .section .rodata\nt:\n"
+                 ^ "    .ascii \"xy\", \"zw\"\n"))
+             "xy\", \"zw")
+     && not
+          (encodes
+             (hdr
+              ^ "    ret\n    .section .rodata\nt:\n"
+              ^ "    .ascii \"xy\" junk\n"))
+     && not
+          (encodes
+             (hdr
+              ^ "    ret\n    .section .rodata\nt:\n"
+              ^ "    .ascii \"\\089\"\n")));
+  check "align p2align space fill arg falls back"
+    (not
+       (encodes
+          (hdr
+           ^ "    ret\n    .section .rodata\nt:\n    .byte 1\n"
+           ^ "    .align 8, 0x90\n    .byte 2\n"))
+     && not
+          (encodes
+             (hdr
+              ^ "    ret\n    .section .rodata\nt:\n    .byte 1\n"
+              ^ "    .p2align 3, 0x90\n    .byte 2\n"))
+     && not
+          (encodes
+             (hdr
+              ^ "    ret\n    .section .rodata\nt:\n"
+              ^ "    .space 4, 0x90\n")));
+  check "globl undefined encodes, hidden undefined falls back"
+    (encodes (hdr ^ "    ret\n    .globl ghost\n")
+     && not (encodes (hdr ^ "    ret\n    .hidden ghost\n")));
+  check "numeric local label and semicolon comment fall back"
+    (not (encodes (hdr ^ "1:\n    jmp 1b\n"))
+     && not (encodes (hdr ^ "    ret ; comment\n")));
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1

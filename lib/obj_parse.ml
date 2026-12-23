@@ -342,32 +342,55 @@ let shape_of_inst mnem prefix ops =
 (* ---- directives ---- *)
 
 let decode_ascii ~line ~text s =
-  (* s includes the surrounding quotes; quote/backslash/octal escapes *)
+  (* one or more comma-separated quoted strings, concatenated as
+     GNU as does; quote/backslash/octal escapes.  Parsing segment
+     by segment matters: taking first-to-last quote would silently
+     encode the quotes and comma of .ascii "xy", "zw" as data. *)
   let n = String.length s in
-  if n < 2 || s.[0] <> '"' || s.[n - 1] <> '"' then
-    fallback line text "bad .ascii string";
   let b = Buffer.create n in
-  let i = ref 1 in
-  while !i < n - 1 do
-    let c = s.[!i] in
-    if c = '\\' then begin
-      if !i + 1 >= n - 1 then fallback line text "bad escape in .ascii";
-      let e = s.[!i + 1] in
-      if e = '"' then (Buffer.add_char b '"'; i := !i + 2)
-      else if e = '\\' then (Buffer.add_char b '\\'; i := !i + 2)
-      else if e >= '0' && e <= '7' then begin
-        if !i + 3 >= n then fallback line text "bad octal escape in .ascii";
-        let v = (Char.code e - 48) * 64
-              + (Char.code s.[!i + 2] - 48) * 8
-              + (Char.code s.[!i + 3] - 48) in
-        Buffer.add_char b (Char.chr (v land 0xff));
-        i := !i + 4
-      end else fallback line text "unknown escape in .ascii"
-    end else begin
-      Buffer.add_char b c;
-      incr i
+  let i = ref 0 in
+  let skip_spaces () =
+    while !i < n && (s.[!i] = ' ' || s.[!i] = '\t') do incr i done
+  in
+  let octal c = c >= '0' && c <= '7' in
+  let rec segments () =
+    skip_spaces ();
+    if !i >= n || s.[!i] <> '"' then
+      fallback line text "bad .ascii string";
+    incr i;
+    let closed = ref false in
+    while not !closed do
+      if !i >= n then fallback line text "bad .ascii string";
+      let c = s.[!i] in
+      if c = '"' then begin closed := true; incr i end
+      else if c = '\\' then begin
+        if !i + 1 >= n then fallback line text "bad escape in .ascii";
+        let e = s.[!i + 1] in
+        if e = '"' then (Buffer.add_char b '"'; i := !i + 2)
+        else if e = '\\' then (Buffer.add_char b '\\'; i := !i + 2)
+        else if octal e then begin
+          if !i + 3 >= n || not (octal s.[!i + 2])
+             || not (octal s.[!i + 3])
+          then fallback line text "bad octal escape in .ascii";
+          let v = (Char.code e - 48) * 64
+                + (Char.code s.[!i + 2] - 48) * 8
+                + (Char.code s.[!i + 3] - 48) in
+          Buffer.add_char b (Char.chr (v land 0xff));
+          i := !i + 4
+        end else fallback line text "unknown escape in .ascii"
+      end else begin
+        Buffer.add_char b c;
+        incr i
+      end
+    done;
+    skip_spaces ();
+    if !i < n then begin
+      if s.[!i] <> ',' then fallback line text "bad .ascii string";
+      incr i;
+      segments ()
     end
-  done;
+  in
+  segments ();
   Buffer.contents b
 
 let parse_directive ~line ~text s =
