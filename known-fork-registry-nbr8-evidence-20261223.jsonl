@@ -1,0 +1,17 @@
+{"phase": "before", "shape": "f1_fork_child_return42", "interp": [0, "before\nok\n", ""], "emit_c": [0, "before\nok\n", ""], "asm": [99, "before\n", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "f2_fork_child_abort", "interp": [0, "before\nok\n", "PANIC: code=134 abort\n"], "emit_c": [0, "before\nok\n", "PANIC: code=134 abort\n"], "asm": [99, "before\n", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "f3_fork_child_proc_abort", "interp": [0, "before\nok\n", "PANIC: code=134 abort\n"], "emit_c": [0, "before\nok\n", "PANIC: code=134 abort\n"], "asm": [99, "before\n", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "f4_fork_child_return43", "interp": [0, "before\nok\n", ""], "emit_c": [0, "before\nok\n", ""], "asm": [99, "before\n", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "f5_fork_memory_copy", "interp": [0, "before\nok\n", ""], "emit_c": [0, "before\nok\n", ""], "asm": [99, "before\n", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "w1_waitpid_no_child", "interp": [0, "ok\n", ""], "emit_c": [0, "ok\n", ""], "asm": [99, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "w2_waitpid_bad_options", "interp": [0, "ok\n", ""], "emit_c": [0, "ok\n", ""], "asm": [99, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "w3_waitpid_null_status", "interp": [0, "ok\n", ""], "emit_c": [0, "ok\n", ""], "asm": [99, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "k1_kill_self_sig0", "interp": [0, "ok\n", ""], "emit_c": [0, "ok\n", ""], "asm": [99, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "k2_kill_nonexistent_sig0", "interp": [0, "ok\n", ""], "emit_c": [0, "ok\n", ""], "asm": [99, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "k3_kill_self_sigabrt", "interp": [-6, "before\n", ""], "emit_c": [-6, "before\n", ""], "asm": [99, "before\n", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "k4_kill_self_sigterm", "interp": [-15, "before\n", ""], "emit_c": [-15, "before\n", ""], "asm": [99, "before\n", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "k5_kill_self_bad_sig", "interp": [0, "ok\n", ""], "emit_c": [0, "ok\n", ""], "asm": [99, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "g1_getpid_pos_stable", "interp": [0, "ok\n", ""], "emit_c": [0, "ok\n", ""], "asm": [99, "", ""], "match": false, "silent": false}
+{"phase": "before", "shape": "d1_defined_fork", "interp": [42, "", ""], "emit_c": [42, "", ""], "asm": [42, "", ""], "match": true, "silent": false}
+{"phase": "before", "shape": "d2_defined_kill", "interp": [43, "", ""], "emit_c": [43, "", ""], "asm": [43, "", ""], "match": true, "silent": false}
+{"phase": "before", "shape": "e1_early_before_fork", "interp": [1, "", ""], "emit_c": [1, "", ""], "asm": [1, "", ""], "match": true, "silent": false}
