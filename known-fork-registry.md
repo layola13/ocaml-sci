@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=26 candidates=0 tombstones=15 change_log=40
+counts: entries=24 candidates=0 tombstones=17 change_log=41
 layers: A=24 B=12 C=5
-registry_sha256: 18e4d09a7f4152d9294b26ae8346779f1342d2952362a81133b06f9ecbe85180
+registry_sha256: bd07332b3286f2d62b1ce40072c229d39207c182b634ed240bb1156cf7835370
 
 ## entries
 
@@ -350,62 +350,6 @@ registry_sha256: 18e4d09a7f4152d9294b26ae8346779f1342d2952362a81133b06f9ecbe8518
 }
 ```
 
-### KF-NBR-06
-```json
-{
-  "id": "KF-NBR-06",
-  "layer": "B",
-  "class": "neighbor",
-  "key_type": "class-rule",
-  "key": "abort-kill-sigabrt",
-  "name": "kill自发SIGABRT",
-  "shapes": {
-    "interp": {
-      "rc": null,
-      "wait": "-6",
-      "stdout": "",
-      "stderr": ""
-    },
-    "emit_c": {
-      "rc": null,
-      "wait": "-6",
-      "stdout": "",
-      "stderr": ""
-    }
-  },
-  "cause": "等价形分叉",
-  "normalize": {
-    "equiv_class": "neighbor",
-    "allow_fields": [],
-    "short_transfer_scope": null
-  },
-  "status": "登记邻面",
-  "batch": null,
-  "ruling": {
-    "dispatch_relay": 83211,
-    "ruling_relay": 83243,
-    "closure_relay": 83929,
-    "files": [
-      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
-    ]
-  },
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "segment2 T3入表评估",
-  "last_seen": "segment2闭合(83929补号)",
-  "gaps": [
-    "邻面不构成归一资格"
-  ]
-}
-```
-
 ### KF-NBR-07
 ```json
 {
@@ -458,63 +402,6 @@ registry_sha256: 18e4d09a7f4152d9294b26ae8346779f1342d2952362a81133b06f9ecbe8518
   "last_seen": "segment2闭合(83929补号)",
   "gaps": [
     "邻面不构成归一资格"
-  ]
-}
-```
-
-### KF-NBR-08
-```json
-{
-  "id": "KF-NBR-08",
-  "layer": "B",
-  "class": "neighbor",
-  "key_type": "class-rule",
-  "key": "abort-fork-wait",
-  "name": "fork子wait形",
-  "shapes": {
-    "interp": {
-      "rc": 134,
-      "wait": null,
-      "stdout": "",
-      "stderr": "子进程wait形"
-    },
-    "emit_c": {
-      "rc": null,
-      "wait": "-6",
-      "stdout": "",
-      "stderr": ""
-    }
-  },
-  "cause": "等价形分叉",
-  "normalize": {
-    "equiv_class": "neighbor",
-    "allow_fields": [],
-    "short_transfer_scope": null
-  },
-  "status": "登记邻面",
-  "batch": null,
-  "ruling": {
-    "dispatch_relay": 83211,
-    "ruling_relay": 83243,
-    "closure_relay": 83929,
-    "files": [
-      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
-    ]
-  },
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "segment2 T3入表评估",
-  "last_seen": "segment2闭合(83929补号)",
-  "gaps": [
-    "邻面不构成归一资格",
-    "PQ8实测(86547):fork子abort两名interp/emit_c子wait st=6信号死同形;ASM fork未实现stub99(rc99响亮)维持邻面登记"
   ]
 }
 ```
@@ -2368,6 +2255,135 @@ registry_sha256: 18e4d09a7f4152d9294b26ae8346779f1342d2952362a81133b06f9ecbe8518
 }
 ```
 
+### KF-NBR-06
+```json
+{
+  "id": "KF-NBR-06",
+  "layer": "B",
+  "class": "neighbor",
+  "key_type": "class-rule",
+  "key": "abort-kill-sigabrt",
+  "name": "kill自发SIGABRT(ASM proc族)",
+  "shapes": {
+    "interp": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "before\n",
+      "stderr": ""
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "before\n",
+      "stderr": ""
+    },
+    "asm": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "before\n",
+      "stderr": ""
+    }
+  },
+  "cause": "等价形分叉",
+  "normalize": {
+    "equiv_class": "neighbor",
+    "allow_fields": [],
+    "short_transfer_scope": null
+  },
+  "status": "已消除",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83211,
+    "ruling_relay": 83243,
+    "closure_relay": 86688,
+    "files": [
+      "DESIGN abort-signal-text(ocaml-sci-abort-design)",
+      "PROBE-ruili-c-nbr8-asm-proc-20261223.md",
+      "RESULT-ruili-c-nbr8-asm-proc-20261223.md"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "KF-NBR-08/06 ASM proc族实施(86688)",
+  "gaps": [
+    "86688同批已实施:ASM kill62/getpid39真syscall,kill(自,SIGABRT)三端-6无文逐字同,kill(自,SIGTERM)-15/kill(自,0)=0/kill(不存在,0)=-1/kill(自,999)=-1 probe同证;旧ASM stub99形再现入未解释"
+  ]
+}
+```
+
+### KF-NBR-08
+```json
+{
+  "id": "KF-NBR-08",
+  "layer": "B",
+  "class": "neighbor",
+  "key_type": "class-rule",
+  "key": "abort-fork-wait",
+  "name": "fork子wait形(ASM proc族)",
+  "shapes": {
+    "interp": {
+      "rc": 0,
+      "wait": null,
+      "stdout": "before\nok\n",
+      "stderr": "PANIC: code=134 abort\n"
+    },
+    "emit_c": {
+      "rc": 0,
+      "wait": null,
+      "stdout": "before\nok\n",
+      "stderr": "PANIC: code=134 abort\n"
+    },
+    "asm": {
+      "rc": 0,
+      "wait": null,
+      "stdout": "before\nok\n",
+      "stderr": "PANIC: code=134 abort\n"
+    }
+  },
+  "cause": "等价形分叉",
+  "normalize": {
+    "equiv_class": "neighbor",
+    "allow_fields": [],
+    "short_transfer_scope": null
+  },
+  "status": "已消除",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83211,
+    "ruling_relay": 83243,
+    "closure_relay": 86688,
+    "files": [
+      "DESIGN abort-signal-text(ocaml-sci-abort-design)",
+      "PROBE-ruili-c-nbr8-asm-proc-20261223.md",
+      "RESULT-ruili-c-nbr8-asm-proc-20261223.md"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "KF-NBR-08/06 ASM proc族实施(86688)",
+  "gaps": [
+    "86688自选最弱面已实施:ASM fork57/wait4 61/kill62/getpid39真syscall(失败-errno归一-1+sa_thr_errno_slot,i32截断符号扩展),probe17形before match3/fork14(ASM stub99)->after match17/17静默0,pin5名;旧stub99形再现入未解释",
+    "__errno_location ASM仍stub99(其它名不写errno槽,扩之静默陈旧);printf/exit ASM stub99邻面未动"
+  ]
+}
+```
+
 ### KF-PAN-02
 ```json
 {
@@ -2835,6 +2851,16 @@ registry_sha256: 18e4d09a7f4152d9294b26ae8346779f1342d2952362a81133b06f9ecbe8518
   "note": "PQ8 abort三端形(muse86547派入段统一,取代83243 exit形登记等价留存):interp两名Abort_exn整行+flush+SIGABRT死,emit_c proc名整行后真abort(旧sa_panic134 exited异形一并修),ASM不动;probe17形before match4/fork13->after match15/fork2(ASM fork stub99邻面)静默0,pin4名;KF-ABT-01/KF-NBR-02退役墓碑entries/candidates/tombstones 28/0/13->26/0/15,change_log39->40,KF-NBR-08 gaps记fork子st=6",
   "ruling_relay": 86547,
   "segment": "pq8-abort-three-end",
+  "type": "退役"
+}
+```
+
+```json
+{
+  "entry_id": "KF-NBR-08/KF-NBR-06",
+  "note": "自选最弱面(muse86688):ASM fork/waitpid/kill/getpid stub99改真syscall57/61/62/39(失败-errno归一-1+errno槽,i32截断符号扩展,用户自定同名不覆盖),probe17形before match3/fork14->after match17静默0,pin5名;KF-NBR-08/KF-NBR-06退役墓碑entries/candidates/tombstones 26/0/15->24/0/17,change_log40->41;signal canned静默面无裁定不硬翻留残差,__errno_location/printf/exit ASM stub99邻面未动",
+  "ruling_relay": 86688,
+  "segment": "nbr8-asm-proc",
   "type": "退役"
 }
 ```

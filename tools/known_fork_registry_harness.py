@@ -184,9 +184,9 @@ def step3():
     out = json.loads(out_s)
     checks = []
     checks.append(("validate过", rc == 0))
-    checks.append(("entries/candidates 终点26/0(86547 KF-ABT-01/KF-NBR-02退役)",
-                   (out["counts"]["entries"], out["counts"]["candidates"]) == (26, 0)))
-    checks.append(("tombstones15(DIR01..04+ABT-01/02+CAP01..05+PAN-02+ASM-01+NBR-02/03退役)", out["counts"]["tombstones"] == 15))
+    checks.append(("entries/candidates 终点24/0(86688 KF-NBR-08/06退役)",
+                   (out["counts"]["entries"], out["counts"]["candidates"]) == (24, 0)))
+    checks.append(("tombstones17(DIR01..04+ABT-01/02+CAP01..05+PAN-02+ASM-01+NBR-02/03/06/08退役)", out["counts"]["tombstones"] == 17))
     checks.append(("A层24对锚(84911增KF-TMO-14)", out["counts"]["layers"].get("A") == 24))
     checks.append(("B层12对锚全入entries", out["counts"]["layers"].get("B") == 12
                    and all(r["layer"] != "B" for r in reg["candidates"])))
@@ -476,9 +476,9 @@ def t1():
     dq = [r["id"] for r in reg["entries"] if r["ruling"].get("ruling_relay") == 83278]
     vq7 = [r["id"] for r in reg["entries"]
            if r["review"].get("stale") == 2 and r["review"].get("consecutive_red") == 3]
-    checks = [("终点26/0/15(86547 KF-ABT-01/KF-NBR-02退役)", (len(reg["entries"]), len(reg["candidates"]), len(reg["tombstones"])) == (26, 0, 15)),
-              ("AQ83243条5(ABT-01/02已退役)", len(aq) == 5), ("DQ83278条1(DIR-05;01..04已退役)", len(dq) == 1),
-              ("12条closure_relay=83929", all(r["ruling"].get("closure_relay") == 83929
+    checks = [("终点24/0/17(86688 KF-NBR-08/06退役)", (len(reg["entries"]), len(reg["candidates"]), len(reg["tombstones"])) == (24, 0, 17)),
+              ("AQ83243条3(NBR-04/05/07;ABT-01/02+NBR-06/08已退役)", len(aq) == 3), ("DQ83278条1(DIR-05;01..04已退役)", len(dq) == 1),
+              ("AQ/DQ在册closure_relay=83929", all(r["ruling"].get("closure_relay") == 83929
                    for r in reg["entries"] if r["id"] in aq + dq)),
               ("entries无ruling_gap残留", all(not r.get("ruling_gap") for r in reg["entries"])),
               ("cap例5已退役墓碑84756", any(r["id"] == "KF-CAP-05" for r in reg["tombstones"])
@@ -569,15 +569,15 @@ def t2_closure():
     twelve = promote_ids + ["KF-ABT-02", "KF-DIR-04", "KF-DIR-05",
                             "KF-NBR-04", "KF-NBR-05", "KF-NBR-06", "KF-NBR-07", "KF-NBR-08"]
     checks = [("validate过", rc == 0), ("check-view过", rcv == 0),
-              ("终点26/0/15(86547 KF-ABT-01/KF-NBR-02退役)", (vout["counts"]["entries"], vout["counts"]["candidates"], vout["counts"]["tombstones"]) == (26, 0, 15)),
+              ("终点24/0/17(86688 KF-NBR-08/06退役)", (vout["counts"]["entries"], vout["counts"]["candidates"], vout["counts"]["tombstones"]) == (24, 0, 17)),
               ("12条全在entries/tombstones", all(i in recs for i in twelve)),
               ("转正4键与DESIGN锚同", all(recs[i]["key"] == k for i, k in keys_anchor.items())),
               ("aa997已退役墓碑+逐条明裁留档", recs["KF-DIR-03"]["status"] == "已消除"
                and recs["KF-DIR-03"]["ruling"].get("per_entry_ruling") is True),
-              ("12条ruling双号+closure83929(ABT-01 PQ8退役86547)", all(
+              ("12条ruling双号+closure(ABT-01 86547/NBR-06/08 86688/余83929)", all(
                   isinstance(recs[i]["ruling"].get("dispatch_relay"), int)
                   and recs[i]["ruling"].get("ruling_relay") in (83243, 83278)
-                  and recs[i]["ruling"].get("closure_relay") == (86547 if i == "KF-ABT-01" else 83929) for i in twelve)),
+                  and recs[i]["ruling"].get("closure_relay") == (86547 if i == "KF-ABT-01" else 86688 if i in ("KF-NBR-06", "KF-NBR-08") else 83929) for i in twelve)),
               ("entries ruling_gap无残留", all(not r.get("ruling_gap") for r in reg["entries"])),
               ("change_log转正4逐条带号+from_key", all(
                   ("转正", i) in cl and cl[("转正", i)]["ruling_relay"] in (83243, 83278)
@@ -628,7 +628,7 @@ def t3():
     b_entries = [r for r in reg["entries"] if r["layer"] == "B"]
     b_cand = [r for r in reg["candidates"] if r["layer"] == "B"]
     checks = [("validate过", rc == 0), ("schema_version=2", reg["schema_version"] == 2),
-              ("B层entries10(panic101+panic邻面2+响亮2+sigpipe1+abort邻面4补AQ83243,NBR-03退役85701,NBR-02退役86547)", len(b_entries) == 10),
+              ("B层entries8(panic101+panic邻面2+响亮2+sigpipe1+abort邻面2补AQ83243,NBR-03退役85701,NBR-02退役86547,NBR-06/08退役86688)", len(b_entries) == 8),
               ("B层candidates0", len(b_cand) == 0),
               ("邻面status登记邻面非等价", all(r["status"] == "登记邻面" for r in nbr)),
               ("邻面applicability仅检索", all(r["applicability"] == "仅检索" for r in nbr)),
@@ -689,8 +689,8 @@ def t4():
               ("形锁status待实施批/held随166 batch全填", all(r["status"] in ("待实施批", "held 随166") and r["batch"] for r in c_entries)),
               ("D2 held随166明示", any("166" in json.dumps(r, ensure_ascii=False) for r in c_entries)),
               ("panic101 applicability类级SQ5", pan["applicability"] == "类级"),
-              ("终点entries26/candidates0/tombstones15(86547 KF-ABT-01/KF-NBR-02退役)",
-               (out["counts"]["entries"], out["counts"]["candidates"], out["counts"]["tombstones"]) == (26, 0, 15))]
+              ("终点entries24/candidates0/tombstones17(86688 KF-NBR-08/06退役)",
+               (out["counts"]["entries"], out["counts"]["candidates"], out["counts"]["tombstones"]) == (24, 0, 17))]
     good = all(v for _, v in checks)
     ev("P-T4", "表记录", "-", "形锁对账 " + ";".join(f"{k}={'ok' if v else 'BAD'}" for k, v in checks)
        + f" counts={json.dumps(out['counts'], ensure_ascii=False)};C批对账:C层entries1记录(D1+ABT-02+PAN-02+ASM-01退役)+乙同记录(B层响亮名带batch)",
@@ -760,7 +760,7 @@ def t5():
                         f"flaky边缘{flaky['id']} review.stale={flaky['review'].get('stale')}段"
                         f"consecutive_red={flaky['review'].get('consecutive_red')} review_age={age}段"
                         "(VQ7定版83929,不自动续期)", check=chk)
-    # G4 墓碑再现(副本构造追加,真实tombstones15=DIR+ABT-01/02+CAP01..05+PAN-02+ASM-01+NBR-02/03退役)
+    # G4 墓碑再现(副本构造追加,真实tombstones17=DIR+ABT-01/02+CAP01..05+PAN-02+ASM-01+NBR-02/03/06/08退役)
     reg_t = copy.deepcopy(reg)
     tomb = copy.deepcopy(cap); tomb["id"] = "KF-CAP-80"; tomb["key"] = "012345678c"; tomb["status"] = "已消除"
     reg_t["tombstones"] = reg_t["tombstones"] + [tomb]
@@ -768,7 +768,7 @@ def t5():
                     "V-NONORM", "GM-T5", f"副本墓碑同键再现;真实tombstones={len(reg['tombstones'])}断言",
                     registry=reg_copy_path(reg_t),
                     check=lambda r: r["actual"] == "V-NONORM" and r["lookup_result"] == "墓碑"
-                    and len(reg["tombstones"]) == 15)
+                    and len(reg["tombstones"]) == 17)
     # P-T5 核撞汇总
     ev("P-T5", "表记录", ",".join(construct_keys),
        f"段二构造键逐键核撞全异={collide_ok} " + json.dumps(cout, ensure_ascii=False),
@@ -798,7 +798,7 @@ def t6():
        "不适用-对账", "-", "不适用-对账", 0, "通过" if ok and not seg1_missing else "V-FAIL", "通过", "GM-S6")
     ok &= not seg1_missing
     ev("P-T6", "计数", "-", f"段一17+段二13(含G2转正后)+P-T1..T5终点全量重跑;覆盖缺={missing};证据11字段齐={fields_ok};"
-       "段三8例未跑归属;条数终点26/0/15(86547 KF-ABT-01/KF-NBR-02退役)分支对账见RESULT",
+       "段三8例未跑归属;条数终点24/0/17(86688 KF-NBR-08/06退役)分支对账见RESULT",
        "不适用-对账", "-", "不适用-对账", 0,
        "通过" if ok and not missing and fields_ok else "V-FAIL", "通过", "GM-T6")
     return ok and not missing and fields_ok
@@ -841,13 +841,13 @@ def u1():
     seg3 = [c["case_id"] for c in probes if c["segment"] == 3]
     view_text = VIEW.read_text(encoding="utf-8")
     pb = [r for r in reg["entries"] if r.get("batch") == "P-B"]
-    checks = [("条数26/0/15 终点(86547 KF-ABT-01/KF-NBR-02退役)", (len(reg["entries"]), len(reg["candidates"]),
-               len(reg["tombstones"])) == (26, 0, 15)),
+    checks = [("条数24/0/17 终点(86688 KF-NBR-08/06退役)", (len(reg["entries"]), len(reg["candidates"]),
+               len(reg["tombstones"])) == (24, 0, 17)),
               ("cap例5 KF-CAP-05已退役墓碑84756", any(r["id"] == "KF-CAP-05" for r in reg["tombstones"])
                and reg["candidates"] == []),
               ("段三8例segment=3可跑", seg3 == ["N-D1", "N-D2", "N-D3", "N-D4", "N-D5", "N-D6", "N-H2", "N-H3"]),
               ("38例归属17+13+8无未分配", [sum(1 for c in probes if c["segment"] == s) for s in (1, 2, 3)] == [17, 13, 8]),
-              ("视图摘要与终点一致(86547)", "entries=26 candidates=0 tombstones=15" in view_text),
+              ("视图摘要与终点一致(86688)", "entries=24 candidates=0 tombstones=17" in view_text),
               ("schema_version=2定版只消费", reg["schema_version"] == 2),
               ("VQ7连红=3定版条5", sum(1 for r in reg["entries"]
                if r["review"].get("consecutive_red") == 3) == 5)]
@@ -1106,8 +1106,8 @@ def u4():
     rc, out_s, _ = run_tool("validate", "--registry", str(REG), "--probes", str(PROBES))
     rcv, _o, _e = run_tool("check-view", "--registry", str(REG), "--view", str(VIEW))
     checks = [("validate过", rc == 0), ("check-view过", rcv == 0),
-              ("条数终点26/0/15(86547 KF-ABT-01/KF-NBR-02退役)", (len(reg["entries"]), len(reg["candidates"]),
-               len(reg["tombstones"])) == (26, 0, 15)),
+              ("条数终点24/0/17(86688 KF-NBR-08/06退役)", (len(reg["entries"]), len(reg["candidates"]),
+               len(reg["tombstones"])) == (24, 0, 17)),
               ("change_log段三2条带裁定号83996", len(seg3_log) == 2
                and all(x.get("ruling_relay") == 83996 for x in seg3_log)),
               ("D6期望放宽记录在册", any(x["type"] == "期望放宽" for x in seg3_log))]
@@ -1247,13 +1247,13 @@ def u6():
               "evidence_anchor"]
     fields_ok = all(all(ln.get(f) not in (None, "") for f in fields) for ln in LINES)
     reg = load_reg()
-    counts_ok = ((len(reg["entries"]), len(reg["candidates"]), len(reg["tombstones"])) == (26, 0, 15)
-                 and len(reg["change_log"]) == 40
-                 and reg["change_log"][-1].get("ruling_relay") == 86547)
+    counts_ok = ((len(reg["entries"]), len(reg["candidates"]), len(reg["tombstones"])) == (24, 0, 17)
+                 and len(reg["change_log"]) == 41
+                 and reg["change_log"][-1].get("ruling_relay") == 86688)
     good = ok and not missing and fields_ok and counts_ok
     ev("P-U6", "计数", "-",
        f"段一17+P-S/段二13+P-T/段三8+P-U1..U5最终状态全量重跑;38例覆盖缺={missing};"
-       f"证据11字段齐={fields_ok};条数终点26/0/15+change_log40末条86547 pq8-abort-three-end KF-ABT-01/KF-NBR-02退役={counts_ok};"
+       f"证据11字段齐={fields_ok};条数终点24/0/17+change_log41末条86688 nbr8-asm-proc KF-NBR-08/06退役={counts_ok};"
        "P-K6就绪清单:全扫另派才跑(XQ7开跑前重锚mismatch构成/suite锚,锚时点残项23 mismatch9/suite1428可能漂移UG6);"
        "期望锚未解释mismatch0/等价列无abort1(PQ8已match退役)/aa997非等价列/held列/timeout基集10边缘4/静默0;本步不跑全扫不冒认",
        "不适用-对账", "-", "不适用-对账", 0,
