@@ -42587,6 +42587,11 @@ and call_builtin it name args =
       VInt 0L
   | "sa_global_u64_add" ->
       let nlen = Int64.to_int (to_int64 (need 1)) in
+      (* gl1 (88607): null key positive len returns 1, mirroring
+         emit_c sa_cx_st_in bad; negative len is the empty key *)
+      if nlen > 0 && (match need 0 with VPtr (0, _) | VInt 0L -> true | _ -> false)
+      then VInt 1L
+      else
       let key = bytes_of_ptr it (need 0) nlen in
       let delta = to_int64 (need 2) in
       let cur =
@@ -42767,11 +42772,17 @@ and call_builtin it name args =
          else Int64.mul a b)
   | "sa_global_u64_set" ->
       let nlen = Int64.to_int (to_int64 (need 1)) in
+      if nlen > 0 && (match need 0 with VPtr (0, _) | VInt 0L -> true | _ -> false)
+      then VInt 1L
+      else
       let key = bytes_of_ptr it (need 0) nlen in
       Hashtbl.replace it.globals_u64 key (to_int64 (need 2));
       VInt 0L
   | "sa_global_u64_set_once" ->
       let nlen = Int64.to_int (to_int64 (need 1)) in
+      if nlen > 0 && (match need 0 with VPtr (0, _) | VInt 0L -> true | _ -> false)
+      then VInt 1L
+      else
       let key = bytes_of_ptr it (need 0) nlen in
       let already = Hashtbl.mem it.globals_u64 key in
       if not already then
@@ -42780,12 +42791,19 @@ and call_builtin it name args =
       VInt 0L
   | "sa_global_bytes_set" ->
       let nlen = Int64.to_int (to_int64 (need 1)) in
-      let key = bytes_of_ptr it (need 0) nlen in
       let vlen = Int64.to_int (to_int64 (need 3)) in
+      if (nlen > 0 && (match need 0 with VPtr (0, _) | VInt 0L -> true | _ -> false))
+         || (vlen > 0 && (match need 2 with VPtr (0, _) | VInt 0L -> true | _ -> false))
+      then VInt 1L
+      else
+      let key = bytes_of_ptr it (need 0) nlen in
       Hashtbl.replace it.globals_bytes key (bytes_of_ptr it (need 2) vlen);
       VInt 0L
   | "sa_global_bytes_get" ->
       let nlen = Int64.to_int (to_int64 (need 1)) in
+      if nlen > 0 && (match need 0 with VPtr (0, _) | VInt 0L -> true | _ -> false)
+      then VInt 1L
+      else
       let key = bytes_of_ptr it (need 0) nlen in
       (match Hashtbl.find_opt it.globals_bytes key with
        | None ->
@@ -42805,6 +42823,9 @@ and call_builtin it name args =
            VInt (if cap < vlen then 9L else 0L))
   | "sa_global_u64_get" ->
       let nlen = Int64.to_int (to_int64 (need 1)) in
+      if nlen > 0 && (match need 0 with VPtr (0, _) | VInt 0L -> true | _ -> false)
+      then VInt 1L
+      else
       let key = bytes_of_ptr it (need 0) nlen in
       (match Hashtbl.find_opt it.globals_u64 key with
        | None ->
