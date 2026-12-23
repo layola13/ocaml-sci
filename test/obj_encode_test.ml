@@ -405,6 +405,46 @@ let () =
           (hdr
            ^ "    .section .note.GNU-stack,\"\",@progbits\n"
            ^ "    ret\n")));
+  (* unicode table emitted shape (muse 88217 next section):
+     .section .rodata / .p2align 2 / .long list / .section .text
+     return; out-of-range .long/.word, .long label and bad
+     .p2align fall back whole-unit, never truncate. *)
+  let table_src =
+    hdr
+    ^ "    lea rax, [rip + tab]\n    ret\n"
+    ^ "    .section .rodata\n    .byte 1\n    .p2align 2\n"
+    ^ "    .globl tab\ntab:\n"
+    ^ "    .long 0x11223344, -1, 0\n"
+    ^ "    .section .text\n"
+    ^ "    .section .note.GNU-stack,\"\",@progbits\n"
+  in
+  check "rodata p2align long table encodes padded"
+    (let b = encoded_bytes table_src in
+     b <> "" && contains b "tab"
+     && contains b "\x01\x00\x00\x00\x44\x33\x22\x11\xff\xff\xff\xff");
+  check "long overflow falls back"
+    (not
+       (encodes
+          (hdr ^ "    ret\n    .section .rodata\nt:\n"
+           ^ "    .long 4294967296\n")));
+  check "long underflow falls back"
+    (not
+       (encodes
+          (hdr ^ "    ret\n    .section .rodata\nt:\n"
+           ^ "    .long -2147483649\n")));
+  check "word overflow falls back"
+    (not
+       (encodes
+          (hdr ^ "    ret\n    .section .rodata\nt:\n"
+           ^ "    .word 65536\n")));
+  check "long label falls back"
+    (not
+       (encodes
+          (hdr ^ "    ret\n    .section .rodata\nt:\n"
+           ^ "    .long f\n")));
+  check "p2align out of range falls back"
+    (not (encodes (hdr ^ "    .p2align 17\n    ret\n"))
+     && not (encodes (hdr ^ "    .p2align -1\n    ret\n")));
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1
