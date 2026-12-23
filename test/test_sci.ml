@@ -137553,6 +137553,20 @@ L_E:
     "@main() -> i32:\nL_E:\n    x = alloc 8\n    !x\n\
      \    v = ? x\n    return 0\n"
     Trap.Fallible_contract_mismatch;
+  (* fifth cluster KF-TMO-14 (9167d8f1f9): corpus
+     idx28 name "?" cmpxchg small case, flaky edge
+     only under load (interp single-end timeout in
+     corpus478 run1); the case itself is rc0/empty
+     on all three ends.  Pin locks the exact source
+     shape; server_src timeout cases cannot enter
+     the suite (non-terminating), their G2 source
+     differences are locked in PROBE/evidence/
+     registry gaps instead. *)
+  try4_all "tmo5 cmpxchg 9167 three-end rc0"
+    "@main() -> i32:\nL_ENTRY:\n    n = alloc 8\n\
+     \    old, okv = cmpxchg n+0, 0, 1 seq_cst acquire\n\
+     \    !old\n    !okv\n    !n\n    return 0\n"
+    (0, "", "") (0, "", "") (0, "", "");
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
