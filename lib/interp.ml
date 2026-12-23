@@ -7075,6 +7075,34 @@ let json_escape_str s =
   Buffer.add_char buf '"';
   Buffer.contents buf
 
+(* /proc/self/cmdline is NUL-separated with a trailing NUL.  Empty
+   arguments are real argv entries and must be preserved; only the
+   final separator's empty tail is dropped. *)
+let proc_self_args () =
+  let raw =
+    try
+      let fd = Unix.openfile "/proc/self/cmdline" [Unix.O_RDONLY] 0 in
+      let buf = Buffer.create 256 in
+      let chunk = Bytes.create 4096 in
+      let rec loop () =
+        let n = Unix.read fd chunk 0 4096 in
+        if n > 0 then begin
+          Buffer.add_substring buf (Bytes.sub_string chunk 0 n) 0 n;
+          loop ()
+        end
+      in
+      loop ();
+      Unix.close fd;
+      Buffer.contents buf
+    with _ -> ""
+  in
+  if raw = "" then []
+  else
+    let parts = String.split_on_char '\000' raw in
+    if raw.[String.length raw - 1] = '\000' then
+      (match List.rev parts with _ :: rest -> List.rev rest | [] -> [])
+    else parts
+
 let json_string_array parts =
   "[" ^ String.concat "," (List.map json_escape_str parts) ^ "]"
 
@@ -27426,45 +27454,9 @@ and call_builtin it name args =
        | Some v -> env_descriptor it v
        | None -> VInt 0L)
   | "sa_env_args_json" ->
-      let raw =
-        try
-          let fd = Unix.openfile "/proc/self/cmdline" [Unix.O_RDONLY] 0 in
-          let buf = Buffer.create 256 in
-          let chunk = Bytes.create 4096 in
-          let rec loop () =
-            let n = Unix.read fd chunk 0 4096 in
-            if n > 0 then begin
-              Buffer.add_substring buf (Bytes.sub_string chunk 0 n) 0 n;
-              loop ()
-            end
-          in
-          loop ();
-          Unix.close fd;
-          Buffer.contents buf
-        with _ -> ""
-      in
-      let args = List.filter (fun x -> x <> "") (String.split_on_char '\000' raw) in
-      env_descriptor it (json_string_array args)
+      env_descriptor it (json_string_array (proc_self_args ()))
   | "sa_env_argc" ->
-      let raw =
-        try
-          let fd = Unix.openfile "/proc/self/cmdline" [Unix.O_RDONLY] 0 in
-          let buf = Buffer.create 256 in
-          let chunk = Bytes.create 4096 in
-          let rec loop () =
-            let n = Unix.read fd chunk 0 4096 in
-            if n > 0 then begin
-              Buffer.add_substring buf (Bytes.sub_string chunk 0 n) 0 n;
-              loop ()
-            end
-          in
-          loop ();
-          Unix.close fd;
-          Buffer.contents buf
-        with _ -> ""
-      in
-      let args = List.filter (fun x -> x <> "") (String.split_on_char '\000' raw) in
-      VInt (Int64.of_int (List.length args))
+      VInt (Int64.of_int (List.length (proc_self_args ())))
   | "sa_env_vars_json" ->
       let base =
         List.filter_map
