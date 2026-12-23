@@ -15546,13 +15546,26 @@ and exec_body it fsig args =
          let sv = eval_value it frame (Reg src) in
          (match sv with
           | VFallible (st, _) ->
-              if st <> 0L then finished := Some sv else incr pc
+              if st <> 0L then
+                (* PQ9 (muse 85701): a non-fallible
+                   enclosing function returns the plain
+                   status value, matching ASM rax=status
+                   and emit_c return status; leaking the
+                   VFallible made caller arithmetic read
+                   the payload instead of the status. *)
+                finished :=
+                  Some
+                    (if fsig.return_fallible then sv else VInt st)
+              else incr pc
           | _ -> raise (Runtime_error "'?' on a non-fallible value at runtime"))
      | Try_op { dst; src } ->
          let sv = eval_value it frame (Reg src) in
          (match sv with
           | VFallible (st, v) ->
-              if st <> 0L then finished := Some sv
+              if st <> 0L then
+                finished :=
+                  Some
+                    (if fsig.return_fallible then sv else VInt st)
               else begin
                 set_reg frame dst v;
                 set_ty dst
@@ -15562,7 +15575,13 @@ and exec_body it fsig args =
                 incr pc
               end
           | _ -> raise (Runtime_error "'?' on a non-fallible value at runtime"))
-     | Early_return -> finished := Some (VFallible (1L, VVoid))
+     | Early_return ->
+         (* PQ9 (muse 85701): fallible status 1,
+            non-fallible plain return 1, all three ends. *)
+         finished :=
+           Some
+             (if fsig.return_fallible then VFallible (1L, VVoid)
+              else VInt 1L)
      | Panic code ->
          let c = Int64.to_int (to_int64 (eval_value it frame code)) in
          raise (Panic_exn (c, "panic"))

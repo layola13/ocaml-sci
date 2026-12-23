@@ -50988,9 +50988,14 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                 (status_name src) frame_pop (status_name src)
                 (reg_name src) (reg_name dst) (reg_name src)
             else
-              Printf.sprintf "if (%s != 0) sa_panic(%s); %s = %s;"
-                (status_name src) (status_name src) (reg_name dst)
-                (reg_name src)
+              (* PQ9 (muse 85701): non-fallible enclosing
+                 returns the status, aligning interp/ASM
+                 (rc=status, no panic text, stdout prefix
+                 kept); was sa_panic(status). *)
+              Printf.sprintf
+                "if (%s != 0) { %sreturn %s; } %s = %s;"
+                (status_name src) frame_pop (status_name src)
+                (reg_name dst) (reg_name src)
         | Try_bare src ->
             if s.return_fallible then
               Printf.sprintf
@@ -50998,14 +51003,14 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                 (status_name src) frame_pop (status_name src)
                 (reg_name src)
             else
-              Printf.sprintf "if (%s != 0) sa_panic(%s);"
-                (status_name src) (status_name src)
+              Printf.sprintf "if (%s != 0) { %sreturn %s; }"
+                (status_name src) frame_pop (status_name src)
         | Early_return ->
             frame_pop
             ^
             if s.return_fallible then
               "return (struct sa_fallible){ 1, 0 };"
-            else "return 0;"
+            else "return 1;"
         | Panic code ->
             Printf.sprintf "sa_panic_user(%s, \"panic\", 5);"
               (value_expr code)

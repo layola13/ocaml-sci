@@ -1240,7 +1240,14 @@ let emit_function m fsig texts =
          emit ctx (Printf.sprintf "%s:" l_ok);
          load_op ctx "rax" (Reg src);
          store_op ctx "rax" dst
-     | Early_return -> emit ctx (Printf.sprintf "    jmp %s" (ret_label ctx))
+     | Early_return ->
+         (* PQ9 (muse 85701): fallible status 1 with
+            payload 0, non-fallible return 1 -- both are
+            rax=1, rdx=0; the old bare jump left rax/rdx
+            at whatever the previous instruction set. *)
+         emit ctx "    mov rax, 1";
+         emit ctx "    xor edx, edx";
+         emit ctx (Printf.sprintf "    jmp %s" (ret_label ctx))
      | Panic code ->
          (* KF-ASM-01 B1 (muse 84911; PQ4/PQ6 83211):
             dynamic panic text via .Lsa_panic_dyn,

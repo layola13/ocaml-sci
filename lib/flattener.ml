@@ -1640,7 +1640,12 @@ let classify_direct ctx ln t =
     let operands = List.map String.trim (Util.split_top_level inner ',') in
     append_inst ctx ln (Va_op { what = first_word; operands }) ln.text
   end
-  else if t = "early_return" then
+  else if String.trim t = "early_return" then
+    (* PQ9 (muse 85701): fold_defs appends a trailing
+       space after a line-final ident token, so the
+       exact match on [t] was always false and the
+       source form was dead; trim before matching.
+       [early_return <arg>] still rejects below. *)
     append_inst ctx ln Early_return ln.text
   else if Util.starts_with t "#version" || Util.starts_with t "#npm_bind" then
     ()
