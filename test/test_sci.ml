@@ -139246,6 +139246,166 @@ L_E:
      && panb1_count t "jle .Lscrange_fail" = 1
      && panb1_count t "jle .Ltrim_s_zero" = 1
      && panb1_count t "jle .Ltrim_e_zero" = 1);
+  (* KF-NBR-01 sa_string_* search-cluster guards
+     (87921, self-selected weakest face segment 9):
+     interp bytes_of_ptr treats len <= 0 as the empty
+     string and each name catches null with len > 0
+     into a guard value; emit_c sa_cx_st_in mirrors
+     both, and the from semantics are signed (empty
+     needle returns min(from, hlen), index_rel and
+     index_byte pre-check from > hlen on raw lens).
+     The ASM stubs ran unsigned comparisons out of
+     bounds on negative len/from (silent wrong
+     values), dereferenced null (SIGSEGV), and
+     code_point_at returned a zero-extended eax -1.
+     Probe 52 shapes match15/fork37/silent25 ->
+     match51/fork1 (fork = i63 from residual, ruling
+     pending), in-scope silent 0. *)
+  let sg1_pre =
+    "@const OK = utf8:\"ok\\n\"\n\
+     @const BAD = utf8:\"bad\\n\"\n\
+     @const HAY = utf8:\"abcabc\"\n\
+     @const HAY2 = utf8:\"AbC aBc\"\n\
+     @const BC = utf8:\"bc\"\n\
+     @const AB = utf8:\"ab\"\n\
+     @const EMPTY = utf8:\"\"\n\
+     @extern sa_print_bytes(&m: ptr, len: u64) -> void\n\
+     @extern sa_string_index_of(h: ptr, hlen: u64, n: ptr, nlen: u64, from: u64) -> i64\n\
+     @extern sa_string_index_of_fold(h: ptr, hlen: u64, n: ptr, nlen: u64, from: u64) -> i64\n\
+     @extern sa_string_index_rel(h: ptr, hlen: u64, n: ptr, nlen: u64, from: u64, fold: u64) -> i64\n\
+     @extern sa_string_last_index_of(h: ptr, hlen: u64, n: ptr, nlen: u64, from: u64) -> i64\n\
+     @extern sa_string_last_byte(h: ptr, hlen: u64, from: u64, byte: u64) -> i64\n\
+     @extern sa_string_index_byte(h: ptr, hlen: u64, from: u64, byte: u64) -> i64\n\
+     @extern sa_string_starts_with(h: ptr, hlen: u64, n: ptr, nlen: u64) -> i32\n\
+     @extern sa_string_ends_with(h: ptr, hlen: u64, n: ptr, nlen: u64) -> i32\n\
+     @extern sa_string_code_point_at(p: ptr, len: u64, idx: u64) -> i64\n"
+  in
+  let sg1_verdict cond releases =
+    Printf.sprintf
+      "    c = %s\n    br c -> L_OK, L_BAD\n\
+       L_OK:\n    call @sa_print_bytes(&OK, 3)\n    br c -> L_D, L_D\n\
+       L_BAD:\n    call @sa_print_bytes(&BAD, 4)\n    br c -> L_D, L_D\n\
+       L_D:\n    !c\n%s    return 42\n"
+      cond releases
+  in
+  let sg1_ok = (42, "ok\n", "") in
+  let sg1_neg =
+    "    neg = sub 0, 1\n    neg5 = sub 0, 5\n    np = 0 as ptr\n"
+  in
+  let sg1_rel = "    !s\n    !r\n    !q\n    !neg\n    !neg5\n    !np\n" in
+  try4_all "sg1 index hlen neg nlen neg"
+    (sg1_pre ^ "@main() -> i32:\nL_E:\n" ^ sg1_neg
+     ^ "    r = call @sa_string_index_of(&HAY, neg, &AB, 2, 0)\n\
+        \    q = call @sa_string_index_of(&HAY, 6, &BC, neg, 0)\n\
+        \    c1 = eq r, neg\n    c2 = eq q, 0\n    s = add c1, c2\n\
+        \    !c1\n    !c2\n"
+     ^ sg1_verdict "eq s, 2" sg1_rel)
+    sg1_ok sg1_ok sg1_ok;
+  try4_all "sg1 index both neg null"
+    (sg1_pre ^ "@main() -> i32:\nL_E:\n" ^ sg1_neg
+     ^ "    r = call @sa_string_index_of(&HAY, neg, &BC, neg5, 0)\n\
+        \    q = call @sa_string_index_of(np, 6, &BC, 2, 0)\n\
+        \    c1 = eq r, 0\n    c2 = eq q, neg\n    s = add c1, c2\n\
+        \    !c1\n    !c2\n"
+     ^ sg1_verdict "eq s, 2" sg1_rel)
+    sg1_ok sg1_ok sg1_ok;
+  try4_all "sg1 fold rel neg lens"
+    (sg1_pre ^ "@main() -> i32:\nL_E:\n" ^ sg1_neg
+     ^ "    r = call @sa_string_index_of_fold(&HAY2, 7, &BC, neg, 2)\n\
+        \    q = call @sa_string_index_rel(&HAY, neg, &AB, 2, 0, 0)\n\
+        \    t = call @sa_string_index_rel(&HAY, 6, &BC, neg, 2, 0)\n\
+        \    c1 = eq r, 2\n    c2 = eq q, neg\n    c3 = eq t, 0\n\
+        \    s = add c1, c2\n    s = add s, c3\n\
+        \    !c1\n    !c2\n    !c3\n"
+     ^ sg1_verdict "eq s, 3"
+         "    !s\n    !r\n    !q\n    !t\n    !neg\n    !neg5\n    !np\n")
+    sg1_ok sg1_ok sg1_ok;
+  try4_all "sg1 last nlen neg from neg"
+    (sg1_pre ^ "@main() -> i32:\nL_E:\n" ^ sg1_neg
+     ^ "    r = call @sa_string_last_index_of(&HAY, 6, &BC, neg, 6)\n\
+        \    q = call @sa_string_last_index_of(&HAY, 6, &BC, 2, neg)\n\
+        \    c1 = eq r, 6\n    c2 = eq q, neg\n    s = add c1, c2\n\
+        \    !c1\n    !c2\n"
+     ^ sg1_verdict "eq s, 2" sg1_rel)
+    sg1_ok sg1_ok sg1_ok;
+  try4_all "sg1 last both neg null"
+    (sg1_pre ^ "@main() -> i32:\nL_E:\n" ^ sg1_neg
+     ^ "    r = call @sa_string_last_index_of(&HAY, neg, &BC, neg5, 0)\n\
+        \    q = call @sa_string_last_index_of(np, 6, &BC, 2, 6)\n\
+        \    c1 = eq r, 0\n    c2 = eq q, neg\n    s = add c1, c2\n\
+        \    !c1\n    !c2\n"
+     ^ sg1_verdict "eq s, 2" sg1_rel)
+    sg1_ok sg1_ok sg1_ok;
+  try4_all "sg1 lastbyte indexbyte neg null"
+    (sg1_pre ^ "@main() -> i32:\nL_E:\n" ^ sg1_neg
+     ^ "    r = call @sa_string_last_byte(&HAY, 6, neg, 98)\n\
+        \    q = call @sa_string_last_byte(np, 6, 6, 98)\n\
+        \    t = call @sa_string_index_byte(&HAY, neg, 0, 98)\n\
+        \    u = call @sa_string_index_byte(np, 6, 0, 98)\n\
+        \    c1 = eq r, neg\n    c2 = eq q, neg\n\
+        \    c3 = eq t, neg\n    c4 = eq u, neg\n\
+        \    s = add c1, c2\n    s = add s, c3\n    s = add s, c4\n\
+        \    !c1\n    !c2\n    !c3\n    !c4\n"
+     ^ sg1_verdict "eq s, 4"
+         "    !s\n    !r\n    !q\n    !t\n    !u\n    !neg\n    !neg5\n    !np\n")
+    sg1_ok sg1_ok sg1_ok;
+  try4_all "sg1 starts ends neg lens"
+    (sg1_pre ^ "@main() -> i32:\nL_E:\n" ^ sg1_neg
+     ^ "    r = call @sa_string_starts_with(&HAY, 6, &BC, neg)\n\
+        \    q = call @sa_string_starts_with(&HAY, neg, &AB, 2)\n\
+        \    t = call @sa_string_ends_with(&HAY, 6, &BC, neg)\n\
+        \    u = call @sa_string_ends_with(&HAY, neg, &BC, neg5)\n\
+        \    c1 = eq r, 1\n    c2 = eq q, 0\n\
+        \    c3 = eq t, 1\n    c4 = eq u, 1\n\
+        \    s = add c1, c2\n    s = add s, c3\n    s = add s, c4\n\
+        \    !c1\n    !c2\n    !c3\n    !c4\n"
+     ^ sg1_verdict "eq s, 4"
+         "    !s\n    !r\n    !q\n    !t\n    !u\n    !neg\n    !neg5\n    !np\n")
+    sg1_ok sg1_ok sg1_ok;
+  try4_all "sg1 starts ends null"
+    (sg1_pre ^ "@main() -> i32:\nL_E:\n" ^ sg1_neg
+     ^ "    r = call @sa_string_starts_with(np, 6, &AB, 2)\n\
+        \    q = call @sa_string_ends_with(np, 6, &BC, 2)\n\
+        \    t = call @sa_string_index_of(&HAY, 6, np, 2, 0)\n\
+        \    c1 = eq r, 0\n    c2 = eq q, 0\n    c3 = eq t, neg\n\
+        \    s = add c1, c2\n    s = add s, c3\n\
+        \    !c1\n    !c2\n    !c3\n"
+     ^ sg1_verdict "eq s, 3"
+         "    !s\n    !r\n    !q\n    !t\n    !neg\n    !neg5\n    !np\n")
+    sg1_ok sg1_ok sg1_ok;
+  try4_all "sg1 code_point len neg idx oob"
+    (sg1_pre ^ "@main() -> i32:\nL_E:\n" ^ sg1_neg
+     ^ "    r = call @sa_string_code_point_at(&HAY, neg, 0)\n\
+        \    q = call @sa_string_code_point_at(&HAY, 6, 6)\n\
+        \    c1 = eq r, neg\n    c2 = eq q, neg\n    s = add c1, c2\n\
+        \    !c1\n    !c2\n"
+     ^ sg1_verdict "eq s, 2" sg1_rel)
+    sg1_ok sg1_ok sg1_ok;
+  check "sg1 asm guard text"
+    (let t =
+       panb1_asm_text
+         (sg1_pre
+          ^ "@main() -> i32:\nL_E:\n\
+             \    a = call @sa_string_index_of(&HAY, 6, &BC, 2, 0)\n\
+             \    b = call @sa_string_index_of_fold(&HAY2, 7, &BC, 2, 0)\n\
+             \    c = call @sa_string_index_rel(&HAY, 6, &BC, 2, 0, 0)\n\
+             \    d = call @sa_string_last_index_of(&HAY, 6, &BC, 2, 6)\n\
+             \    e = call @sa_string_last_byte(&HAY, 6, 6, 98)\n\
+             \    f = call @sa_string_index_byte(&HAY, 6, 0, 98)\n\
+             \    g = call @sa_string_starts_with(&HAY, 6, &AB, 2)\n\
+             \    h = call @sa_string_ends_with(&HAY, 6, &BC, 2)\n\
+             \    i = call @sa_string_code_point_at(&HAY, 6, 0)\n\
+             \    !a\n    !b\n    !c\n    !d\n    !e\n    !f\n    !g\n    !h\n\
+             \    !i\n    return 0\n")
+     in
+     panb1_count t ".Lio_h_pos:" = 1
+     && panb1_count t "jg .Lirel_m1" = 1
+     && panb1_count t ".Llio_h_pos:" = 1
+     && panb1_count t ".Llb_h_pos:" = 1
+     && panb1_count t ".Fib_h_empty:" = 1
+     && panb1_count t ".Lsw_h_pos:" = 1
+     && panb1_count t ".Lew_h_pos:" = 1
+     && panb1_count t "jle .Lcpa_m1" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
