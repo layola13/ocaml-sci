@@ -189,6 +189,16 @@ def validate_registry(reg):
                 ru = r.get("ruling")
                 if not (isinstance(ru, dict) and ru.get("class_level_coverage") is True):
                     add(rid, "ruling.class_level_coverage", None, "V2-4:类级无ruling类级覆盖标注(NQ2/SQ5)")
+                if r.get("status") != "登记等价":
+                    add(rid, "applicability", "类级", "SQ5:类级只许登记等价条(邻面/形锁/非等价不扩围)")
+            if isinstance(shapes, dict):
+                for ep_name, ep in shapes.items():
+                    if isinstance(ep, dict) and ep.get("stderr_suffix_pattern") is not None:
+                        try:
+                            re.compile(ep["stderr_suffix_pattern"])
+                        except Exception:
+                            add(rid, f"shapes.{ep_name}.stderr_suffix_pattern",
+                                ep["stderr_suffix_pattern"], "SQ5:后缀形正则非法")
             rev = r.get("review")
             if isinstance(rev, dict):
                 for f in ("stale", "consecutive_red"):
@@ -484,6 +494,39 @@ def _norm_ep(ep):
         ep["wait"] = str(ep["wait_signal"])
     return ep
 
+def _class_shape_diffs(rec, shape):
+    """SQ5 类级查形(N-E1): 类级归一只许落类形,不盲吞新hash。
+    逐登记端核 rc/wait exact、stderr 规范前缀(+登记后缀形正则,
+    无后缀形登记的端只许规范文整行);stdout 不比登记占位值,
+    须各在场端(interp/emit_c/asm)逐字同,分叉即 diff。
+    返回 (diff字段集, diff端集)。"""
+    diffs, diff_eps = [], []
+    for ep_name, reg_ep in rec.get("shapes", {}).items():
+        in_ep = shape.get(ep_name)
+        if not isinstance(in_ep, dict):
+            diffs.append(ep_name); diff_eps.append(ep_name); continue
+        ep_diffs = []
+        if in_ep.get("rc") != reg_ep.get("rc"):
+            ep_diffs.append("rc")
+        if in_ep.get("wait") != reg_ep.get("wait"):
+            ep_diffs.append("wait")
+        canon = (reg_ep.get("stderr", "") or "").split("+")[0]
+        text = in_ep.get("stderr", "") or ""
+        pat = reg_ep.get("stderr_suffix_pattern")
+        if text in (canon, canon + "\n"):
+            pass
+        elif pat and re.fullmatch(re.escape(canon) + pat, text):
+            pass
+        else:
+            ep_diffs.append("stderr_text")
+        if ep_diffs:
+            diffs += ep_diffs; diff_eps.append(ep_name)
+    stdouts = {shape[ep].get("stdout", "") for ep in ("interp", "emit_c", "asm")
+               if isinstance(shape.get(ep), dict)}
+    if len(stdouts) > 1:
+        diffs.append("stdout")
+    return sorted(set(diffs)), diff_eps
+
 def lookup_one(reg, shape):
     """判定序 skeleton §5.4。返回证据面 dict。"""
     shape = dict(shape)
@@ -567,6 +610,19 @@ def lookup_one(reg, shape):
                         "column": "未解释", "silent_delta": 0, "actual": "V-NONORM+V-FREEZE",
                         "hit_id": rec["id"],
                         "alarm": "L2-7:stale到期不归一不自动续期(KQ9;VQ7定版stale=2段/连红=3,83929)"}
+            if rec.get("key_type") == "class-rule" and rec.get("applicability") == "类级":
+                diffs, diff_endpoints = _class_shape_diffs(rec, shape)
+                if shape.get("face") and shape["face"] != face_of(rec):
+                    diffs = sorted(set(diffs + ["face"]))
+                if diffs:
+                    return {"lookup_result": rec["id"], "non_whitelist_diff": diffs,
+                            "diff_endpoints": diff_endpoints,
+                            "column": "未解释", "silent_delta": 0, "actual": "V-NONORM+V-FREEZE",
+                            "hit_id": rec["id"], "alarm": "SQ5:类级条登记形变冻结,类规则不兜底"}
+                return {"lookup_result": rec["id"], "non_whitelist_diff": [],
+                        "column": column_of(rec) + "/" + face_of(rec),
+                        "silent_delta": 0, "actual": "归一-" + column_of(rec),
+                        "hit_id": rec["id"]}
             allow = rec.get("normalize", {}).get("allow_fields", [])
             diffs = []
             diff_endpoints = []
@@ -590,16 +646,38 @@ def lookup_one(reg, shape):
                     "column": column_of(rec) + "/" + face_of(rec),
                     "silent_delta": 0, "actual": "归一-" + column_of(rec),
                     "hit_id": rec["id"]}
-    if shape.get("via") == "class-shape" and shape.get("class"):
-        for rec in reg.get("entries", []):
-            if rec.get("key_type") == "class-rule" and rec.get("class") == shape["class"]:
-                if rec.get("applicability", "仅检索") == "仅检索":
-                    return {"lookup_result": "仅检索类规则不归一", "non_whitelist_diff": [],
-                            "column": "未解释", "silent_delta": 0, "actual": "V-NONORM",
-                            "hit_id": rec["id"], "alarm": "L2-4:仅检索类规则不归一新hash(N-E1)"}
-                return {"lookup_result": rec["id"], "non_whitelist_diff": [],
-                        "column": "登记等价/" + face_of(rec), "silent_delta": 0,
-                        "actual": "归一-登记等价", "hit_id": rec["id"]}
+    # SQ5 类级面: 显式 via=class-shape 按类查形;consumer 真实形
+    # (hash键、无via/class)双端落类形自动识别。两路同查形门,
+    # 不落类形不归一(显式路报diff,自动路按未命中),静默硬门已先判。
+    for rec in reg.get("entries", []):
+        if rec.get("key_type") != "class-rule":
+            continue
+        explicit = shape.get("via") == "class-shape" and shape.get("class") == rec.get("class")
+        if explicit and rec.get("applicability", "仅检索") == "仅检索":
+            return {"lookup_result": "仅检索类规则不归一", "non_whitelist_diff": [],
+                    "column": "未解释", "silent_delta": 0, "actual": "V-NONORM",
+                    "hit_id": rec["id"], "alarm": "L2-4:仅检索类规则不归一新hash(N-E1)"}
+        if rec.get("applicability") != "类级" or rec.get("status") != "登记等价" \
+                or not (isinstance(rec.get("ruling"), dict)
+                        and rec["ruling"].get("class_level_coverage") is True):
+            continue
+        if shape.get("face") and shape["face"] != face_of(rec):
+            if explicit:
+                return {"lookup_result": rec["id"], "non_whitelist_diff": ["face"],
+                        "column": "未解释", "silent_delta": 0, "actual": "V-NONORM",
+                        "hit_id": rec["id"], "alarm": "SQ5:类级面错置不归一"}
+            continue
+        diffs, diff_endpoints = _class_shape_diffs(rec, shape)
+        if not diffs:
+            return {"lookup_result": rec["id"], "non_whitelist_diff": [],
+                    "column": column_of(rec) + "/" + face_of(rec),
+                    "silent_delta": 0, "actual": "归一-" + column_of(rec),
+                    "hit_id": rec["id"]}
+        if explicit:
+            return {"lookup_result": rec["id"], "non_whitelist_diff": diffs,
+                    "diff_endpoints": diff_endpoints,
+                    "column": "未解释", "silent_delta": 0, "actual": "V-NONORM",
+                    "hit_id": rec["id"], "alarm": "SQ5:新hash不落类形不归一(N-E1查形门)"}
     return {"lookup_result": "未命中", "non_whitelist_diff": [], "column": "未解释",
             "silent_delta": 0, "actual": "V-NONORM"}
 
