@@ -1394,6 +1394,7 @@ let builtin_externs =
     "sa_fmt_f64"; "sa_fmt_f64_into";
     "sa_fmt_f64_shortest"; "sa_fmt_f64_shortest_into";
     "fd_open"; "fd_read"; "fd_close"; "signal"; "abort";
+    "fork"; "waitpid"; "kill"; "getpid";
     "sqlite3_prepare"; "sqlite3_step"; "sqlite3_finalize";
     "dlopen"; "dlsym"; "dlclose";
     "npm_totalmem"; "npm_parallelism"; "npm_isabs"; "npm_ns_isabs";
@@ -70618,6 +70619,73 @@ end;
   if declared "sa_std_process_abort" && not (defined "sa_std_process_abort") then begin
     e "sa_std_process_abort:";
     e "    jmp .Lsa_abort_die"
+  end;
+  (* proc family fork/waitpid/kill/getpid
+     (KF-NBR-08/06, muse 86688 self-selected
+     weakest face): interp (inventory111/112/
+     115/118) and emit_c are true libc for all
+     four names, ASM was the loud stub99 (PQ8
+     fork2).  True syscalls mirror by
+     construction: fork 57, wait4 61 (rusage
+     NULL), kill 62, getpid 39.  pid/sig/options
+     are i32-truncated then sign-extended, the
+     interp/emit_c shape.  Failure is the raw
+     -errno in [-4095,-1]: store errno into the
+     existing sa_thr_errno_slot (sa_last_errno
+     reads it; __errno_location stays stub99,
+     other ASM names do not write the slot, so
+     widening it would read stale silently) and
+     return -1, the glibc shape; success leaves
+     the slot untouched.  A fork child is a copy
+     of this process (heap arena included, COW),
+     exactly the C shape; only the calling
+     thread survives in the child (POSIX).
+     Windows has no fork/waitpid/kill,
+     registered. *)
+  if List.exists
+       (fun nm -> declared nm && not (defined nm))
+       [ "fork"; "waitpid"; "kill" ]
+  then begin
+    e ".Lsa_proc_fail:";
+    e "    neg rax";
+    e "    mov [rip + sa_thr_errno_slot], rax";
+    e "    mov rax, -1";
+    e "    ret"
+  end;
+  if declared "fork" && not (defined "fork") then begin
+    e "fork:";
+    e "    mov eax, 57";
+    e "    syscall";
+    e "    cmp rax, -4095";
+    e "    jae .Lsa_proc_fail";
+    e "    ret"
+  end;
+  if declared "waitpid" && not (defined "waitpid") then begin
+    e "waitpid:";
+    e "    movsxd rdi, edi";
+    e "    movsxd rdx, edx";
+    e "    xor r10d, r10d";
+    e "    mov eax, 61";
+    e "    syscall";
+    e "    cmp rax, -4095";
+    e "    jae .Lsa_proc_fail";
+    e "    ret"
+  end;
+  if declared "kill" && not (defined "kill") then begin
+    e "kill:";
+    e "    movsxd rdi, edi";
+    e "    movsxd rsi, esi";
+    e "    mov eax, 62";
+    e "    syscall";
+    e "    cmp rax, -4095";
+    e "    jae .Lsa_proc_fail";
+    e "    ret"
+  end;
+  if declared "getpid" && not (defined "getpid") then begin
+    e "getpid:";
+    e "    mov eax, 39";
+    e "    syscall";
+    e "    ret"
   end;
   List.iter
     (fun (nm, kind) ->
