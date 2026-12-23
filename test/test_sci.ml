@@ -6633,8 +6633,9 @@ let test_asm_e2e () =
        && asm_contains "xchg" && mfence_count = 1);
     (* abort text AB2 (muse 84518): both ASM abort
        names write the interpreter PANIC line to
-       stderr, then die by SIGABRT (shell code
-       128+6=134); libc abort must not fall back to
+       stderr, then die by SIGABRT (waitpid
+       WSIGNALED 6, no shell diagnostic in the
+       stderr file); libc abort must not fall back to
        the unknown-extern stub99 and
        sa_std_process_abort keeps its signal death.
        stdout before the call lands, the print after
@@ -6668,9 +6669,20 @@ let test_asm_e2e () =
                (Printf.sprintf "as -o %s %s && ld -o %s %s"
                   (Filename.quote opath) (Filename.quote spath)
                   (Filename.quote bpath) (Filename.quote opath)) = 0
-          && Sys.command
-               (Printf.sprintf "%s > %s 2> %s" (Filename.quote bpath)
-                  (Filename.quote outpath) (Filename.quote errpath)) = 134
+          && (let outfd =
+                Unix.openfile outpath
+                  [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o644 in
+              let errfd =
+                Unix.openfile errpath
+                  [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o644 in
+              let pid =
+                Unix.create_process bpath [| bpath |] Unix.stdin
+                  outfd errfd in
+              Unix.close outfd;
+              Unix.close errfd;
+              match snd (Unix.waitpid [] pid) with
+              | Unix.WSIGNALED 6 -> true
+              | _ -> false)
           && (let ic = open_in_bin outpath in
               let s = really_input_string ic (in_channel_length ic) in
               close_in ic; s = "before\n")
