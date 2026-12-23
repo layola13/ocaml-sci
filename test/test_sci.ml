@@ -138967,6 +138967,134 @@ L_E:
      && panb1_count t "jle .Lb64dec_done" = 1
      && panb1_count t "jle .Lmf32_miss" = 1
      && panb1_count t ".Lmf8_lenchk:" = 1);
+  (* KF-NBR-01 mem_copy cluster guards (87691,
+     self-selected weakest face segment 7): interp/
+     emit_c no-op on count <= 0 and null dst/src in
+     sa_mem_copy/sa_mem_copy_nonoverlapping and copy
+     memmove-shaped through a temp/stage; the ASM
+     stubs ran unsigned rep movsb out of bounds,
+     dereferenced null, and smeared dst > src
+     overlap forward (silent), interp raised on null
+     src, and sa_mem_set existed only in ASM (interp
+     unknown / emit_c weak stub, both loud).  Probe
+     19 shapes match5/fork14/silent1 -> match18/
+     fork1 (fork = i63 count residual, ruling
+     pending), in-scope silent 0. *)
+  let mc1_pre =
+    "@const OK = utf8:\"ok\\n\"\n\
+     @const BAD = utf8:\"bad\\n\"\n\
+     @extern sa_print_bytes(&m: ptr, len: u64) -> void\n\
+     @extern sa_mem_copy(dst: ptr, src: ptr, count: u64) -> void\n\
+     @extern sa_mem_copy_nonoverlapping(dst: ptr, src: ptr, count: u64) -> void\n\
+     @extern sa_mem_set(dst: ptr, byte: i64, count: u64) -> void\n"
+  in
+  let mc1_verdict cond releases =
+    Printf.sprintf
+      "    c = %s\n    br c -> L_OK, L_BAD\n\
+       L_OK:\n    call @sa_print_bytes(&OK, 3)\n    br c -> L_D, L_D\n\
+       L_BAD:\n    call @sa_print_bytes(&BAD, 4)\n    br c -> L_D, L_D\n\
+       L_D:\n    !c\n%s    return 42\n"
+      cond releases
+  in
+  let mc1_ok = (42, "ok\n", "") in
+  let mc1_setup =
+    "@main() -> i32:\nL_E:\n    src = alloc 64\n    dst = alloc 64\n\
+     \    store src+0, 10 as i64\n    store src+8, 20 as i64\n\
+     \    store src+16, 30 as i64\n    store src+24, 40 as i64\n\
+     \    store dst+0, 99 as i64\n    store dst+8, 99 as i64\n\
+     \    store dst+16, 99 as i64\n    store dst+24, 99 as i64\n"
+  in
+  let mc1_sent call =
+    mc1_pre ^ mc1_setup
+    ^ "    neg = sub 0, 1\n"
+    ^ call
+    ^ "    t1 = load dst+0 as i64\n    t2 = load dst+16 as i64\n\
+       \    c1 = eq t1, 99\n    c2 = eq t2, 99\n    s = add c1, c2\n\
+       \    !c1\n    !c2\n    !t1\n    !t2\n"
+    ^ mc1_verdict "eq s, 2" "    !s\n    !neg\n    !dst\n    !src\n"
+  in
+  try4_all "mc1 copy count neg sentinel"
+    (mc1_sent "    call @sa_mem_copy(dst, src, neg)\n")
+    mc1_ok mc1_ok mc1_ok;
+  try4_all "mc1 nonoverlap count neg sentinel"
+    (mc1_sent
+       "    call @sa_mem_copy_nonoverlapping(dst, src, neg)\n")
+    mc1_ok mc1_ok mc1_ok;
+  try4_all "mc1 copy null src sentinel"
+    (mc1_pre ^ mc1_setup
+     ^ "    np = 0 as ptr\n    call @sa_mem_copy(dst, np, 16)\n\
+        \    t1 = load dst+0 as i64\n    c1 = eq t1, 99\n\
+        \    s = add c1, 1\n    !c1\n    !t1\n"
+     ^ mc1_verdict "eq s, 2" "    !s\n    !np\n    !dst\n    !src\n")
+    mc1_ok mc1_ok mc1_ok;
+  try4_all "mc1 copy null dst src intact"
+    (mc1_pre ^ mc1_setup
+     ^ "    np = 0 as ptr\n    call @sa_mem_copy(np, src, 16)\n\
+        \    t1 = load src+0 as i64\n    c1 = eq t1, 10\n\
+        \    s = add c1, 1\n    !c1\n    !t1\n"
+     ^ mc1_verdict "eq s, 2" "    !s\n    !np\n    !dst\n    !src\n")
+    mc1_ok mc1_ok mc1_ok;
+  let mc1_ovl =
+    mc1_pre
+    ^ "@main() -> i32:\nL_E:\n    buf = alloc 64\n\
+       \    store buf+0, 1 as i64\n    store buf+8, 2 as i64\n\
+       \    store buf+16, 3 as i64\n    store buf+24, 4 as i64\n\
+       \    bi = ptr_add buf, 8\n"
+  in
+  try4_all "mc1 copy overlap dst gt exact"
+    (mc1_ovl
+     ^ "    call @sa_mem_copy(bi, buf, 24)\n\
+        \    t1 = load buf+8 as i64\n    t2 = load buf+16 as i64\n\
+        \    t3 = load buf+24 as i64\n\
+        \    c1 = eq t1, 1\n    c2 = eq t2, 2\n    c3 = eq t3, 3\n\
+        \    s = add c1, c2\n    s = add s, c3\n\
+        \    !c1\n    !c2\n    !c3\n    !t1\n    !t2\n    !t3\n"
+     ^ mc1_verdict "eq s, 3" "    !s\n    !bi\n    !buf\n")
+    mc1_ok mc1_ok mc1_ok;
+  try4_all "mc1 copy overlap dst lt exact"
+    (mc1_ovl
+     ^ "    call @sa_mem_copy(buf, bi, 24)\n\
+        \    t1 = load buf+0 as i64\n    t2 = load buf+8 as i64\n\
+        \    t3 = load buf+16 as i64\n\
+        \    c1 = eq t1, 2\n    c2 = eq t2, 3\n    c3 = eq t3, 4\n\
+        \    s = add c1, c2\n    s = add s, c3\n\
+        \    !c1\n    !c2\n    !c3\n    !t1\n    !t2\n    !t3\n"
+     ^ mc1_verdict "eq s, 3" "    !s\n    !bi\n    !buf\n")
+    mc1_ok mc1_ok mc1_ok;
+  try4_all "mc1 mem_set alone byte trunc sentinel"
+    ("@const OK = utf8:\"ok\\n\"\n\
+      @const BAD = utf8:\"bad\\n\"\n\
+      @extern sa_print_bytes(&m: ptr, len: u64) -> void\n\
+      @extern sa_mem_set(dst: ptr, byte: i64, count: u64) -> void\n\
+      @main() -> i32:\nL_E:\n    dst = alloc 64\n\
+      \    store dst+0, 99 as i64\n    store dst+8, 99 as i64\n\
+      \    call @sa_mem_set(dst, 321, 8)\n\
+      \    t1 = load dst+0 as u8\n    t2 = load dst+8 as i64\n\
+      \    c1 = eq t1, 65\n    c2 = eq t2, 99\n    s = add c1, c2\n\
+      \    !c1\n    !c2\n    !t1\n    !t2\n"
+     ^ mc1_verdict "eq s, 2" "    !s\n    !dst\n")
+    mc1_ok mc1_ok mc1_ok;
+  try4_all "mc1 mem_set count neg sentinel"
+    (mc1_sent "    call @sa_mem_set(dst, 65, neg)\n")
+    mc1_ok mc1_ok mc1_ok;
+  try4_all "mc1 mem_set null sentinel"
+    (mc1_pre ^ mc1_setup
+     ^ "    np = 0 as ptr\n    call @sa_mem_set(np, 65, 8)\n\
+        \    t1 = load dst+0 as i64\n    c1 = eq t1, 99\n\
+        \    s = add c1, 1\n    !c1\n    !t1\n"
+     ^ mc1_verdict "eq s, 2" "    !s\n    !np\n    !dst\n    !src\n")
+    mc1_ok mc1_ok mc1_ok;
+  check "mc1 asm guard text"
+    (let t =
+       panb1_asm_text
+         (mc1_pre ^ mc1_setup
+          ^ "    call @sa_mem_copy(dst, src, 16)\n\
+             \    call @sa_mem_set(dst, 65, 8)\n\
+             \    !dst\n    !src\n    return 0\n")
+     in
+     panb1_count t "jle .Lgv_memcpy_done" = 1
+     && panb1_count t "jle .Lgv_memset_done" = 1
+     && panb1_count t ".Lgv_memcpy_fwd:" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
