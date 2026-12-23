@@ -195,7 +195,9 @@ def step3():
                                          for r in reg["entries"])))
     checks.append(("候选ruling_gap齐", all(r.get("ruling_gap") for r in reg["candidates"])))
     pan = [r for r in reg["entries"] if r["id"] == "KF-PAN-01"][0]
-    checks.append(("panic101 applicability仅检索SQ5", pan["applicability"] == "仅检索"))
+    checks.append(("panic101 applicability类级SQ5明示85892", pan["applicability"] == "类级"
+                   and pan["ruling"].get("class_level_coverage") is True
+                   and pan["ruling"].get("class_level_ruling_relay") == 85892))
     gap_ids = {r["id"] for z in ("entries", "candidates") for r in reg[z] if r["gaps"]}
     checks.append(("gaps如实标G2等(G1/G5随四法消除)", {"KF-TMO-06", "KF-TLS-01"} <= gap_ids
                    and "KF-CAP-05" not in gap_ids))
@@ -308,6 +310,19 @@ def lookup_shapes(shapes, registry=None):
         rc, out, _ = run_tool("lookup", "--registry", str(registry or REG), "--shapes", str(p))
         return rc, json.loads(out)
 
+def materialize_eps(rec):
+    """登记形 -> 可喂实测形。SQ5 类级条 shapes.stderr 是规范前缀
+    +可选后缀的描述文(后缀形在 stderr_suffix_pattern),喂回前物化
+    为真实形:有后缀正则的端带 block 后缀,其余端规范文整行。"""
+    eps = {ep: {k: v.get(k) for k in ("rc", "wait", "stdout", "stderr")}
+           for ep, v in rec["shapes"].items()}
+    if rec.get("applicability") == "类级":
+        for ep, v in rec["shapes"].items():
+            canon = (v.get("stderr", "") or "").split("+")[0]
+            eps[ep]["stderr"] = canon + (" (block 3 @ 16 + 8)\n"
+                                         if v.get("stderr_suffix_pattern") else "\n")
+    return eps
+
 def step5():
     ok = True
     reg = load_reg()
@@ -325,8 +340,7 @@ def step5():
     shapes = []
     for rec in reg["entries"]:
         s = {"key": rec["key"], "key_type": rec["key_type"]}
-        for ep, v in rec["shapes"].items():
-            s[ep] = {k: v.get(k) for k in ("rc", "wait", "stdout", "stderr")}
+        s.update(materialize_eps(rec))  # SQ5类级条描述文物化真实形
         shapes.append(s)
     rc, out = lookup_shapes(shapes)
     hits = sum(1 for r, rec in zip(out, reg["entries"])
@@ -363,15 +377,15 @@ def step5():
     ev("P-S5-面二", "实测形", "构造候选1键(真表candidates0)+构造墓碑键", f"候选全V-NONORM={cand_ok} 墓碑V-NONORM={tomb_ok} 结构前置(判定面全量段二G2/G4)",
        "候选/墓碑", "-", "未解释", 0, actual, "V-NONORM", "GM-S5")
     ok &= actual == "V-NONORM"
-    # 面三 仅检索类规则喂新 hash 落类形
+    # 面三 SQ5类级: 新hash落panic101类形归一(85892明示,查形门)
     rc, out = lookup_shapes([{"key": "abcdef0124", "key_type": "hash", "via": "class-shape", "class": "panic101",
-        "interp": {"rc": None, "wait": "panic101", "stdout": "", "stderr": "规范文前缀+细节"},
-        "emit_c": {"rc": None, "wait": "panic101", "stdout": "", "stderr": "规范文前缀"}}])
+        "interp": {"rc": 229, "wait": None, "stdout": "", "stderr": "PANIC: code=101 memory access out of bounds (block 3 @ 16 + 8)\n"},
+        "emit_c": {"rc": 229, "wait": None, "stdout": "", "stderr": "PANIC: code=101 memory access out of bounds\n"}}])
     r = out[0]
-    actual = "V-NONORM" if r["actual"] == "V-NONORM" else "V-FAIL"
-    ev("P-S5-面三", "实测形", "abcdef0124(构造新hash)", "panic101仅检索喂新hash落类形 " + json.dumps(r, ensure_ascii=False),
-       r["lookup_result"], "-", r["column"], 0, actual, "V-NONORM", "GM-S5")
-    ok &= actual == "V-NONORM"
+    actual = "归一-登记等价" if r["actual"] == "归一-登记等价" else "V-FAIL"
+    ev("P-S5-面三", "实测形", "abcdef0124(构造新hash)", "panic101类级喂新hash落类形归一SQ5 " + json.dumps(r, ensure_ascii=False),
+       r["lookup_result"], "-", r["column"], 0, actual, "归一-登记等价", "GM-S5")
+    ok &= actual == "归一-登记等价"
     # 面四 collide 逐区撞 + 异键通过
     reg_t["candidates"] = [cand_rec]
     keys = [reg["entries"][0]["key"], "012345678d", "012345678b", "abcdef0125"]
@@ -653,13 +667,19 @@ def t4():
                     check=lambda r: r["actual"] == "V-NONORM" and r["lookup_result"] == "未命中")
     ok &= lookup_ev("N-B5", [s], "归一-形锁", "GM-T4", f"入表后同形命中{rec['id']}形锁列不入等价列",
                     check=lambda r: r["actual"] == "归一-形锁" and r["column"].startswith("形锁"))
-    # E1 类规则吞新hash(仅检索定版值,VQ6只验收)
+    # E1 SQ5类级双面: 落类形归一 / 不落类形不吞(85892明示+查形门)
     pan = [r for r in reg["entries"] if r["id"] == "KF-PAN-01"][0]
     ok &= lookup_ev("N-E1", [{"key": "abcdef0126", "key_type": "hash", "via": "class-shape", "class": "panic101",
-        "interp": {"rc": None, "wait": "panic101", "stdout": "", "stderr": "规范文前缀+细节"},
-        "emit_c": {"rc": None, "wait": "panic101", "stdout": "", "stderr": "规范文前缀"}}],
-        "V-NONORM", "GM-T4", f"新hash落panic101类形 applicability={pan['applicability']}(段一定版值,VQ6只验收不改值)",
-        check=lambda r: r["actual"] == "V-NONORM" and r["lookup_result"] == "仅检索类规则不归一")
+        "interp": {"rc": 229, "wait": None, "stdout": "before\n", "stderr": "PANIC: code=101 memory access out of bounds (block 3 @ 16 + 8)\n"},
+        "emit_c": {"rc": 229, "wait": None, "stdout": "before\n", "stderr": "PANIC: code=101 memory access out of bounds\n"}}],
+        "归一-登记等价", "GM-T4", f"新hash落panic101类形 applicability={pan['applicability']}(SQ5类级明示85892)",
+        check=lambda r: r["actual"] == "归一-登记等价" and r["lookup_result"] == "KF-PAN-01")
+    ok &= lookup_ev("N-E1-负形", [{"key": "abcdef0126", "key_type": "hash", "via": "class-shape", "class": "panic101",
+        "interp": {"rc": 1, "wait": None, "stdout": "x\n", "stderr": "whatever\n"},
+        "emit_c": {"rc": 2, "wait": None, "stdout": "y\n", "stderr": "other\n"}}],
+        "V-NONORM", "GM-T4", "新hash不落类形类级不盲吞SQ5查形门",
+        check=lambda r: r["actual"] == "V-NONORM" and r["column"] == "未解释"
+        and "stderr_text" in r["non_whitelist_diff"])
     # P-T4 对账 + 负形三形
     rc, out_s, _ = run_tool("validate", "--registry", str(REG), "--probes", str(PROBES))
     out = json.loads(out_s)
@@ -669,7 +689,7 @@ def t4():
               ("C层candidates0", len(c_cand) == 0),
               ("形锁status待实施批/held随166 batch全填", all(r["status"] in ("待实施批", "held 随166") and r["batch"] for r in c_entries)),
               ("D2 held随166明示", any("166" in json.dumps(r, ensure_ascii=False) for r in c_entries)),
-              ("panic101 applicability仅检索不变", pan["applicability"] == "仅检索"),
+              ("panic101 applicability类级SQ5", pan["applicability"] == "类级"),
               ("终点entries28/candidates0/tombstones13(85701 KF-NBR-03退役)",
                (out["counts"]["entries"], out["counts"]["candidates"], out["counts"]["tombstones"]) == (28, 0, 13))]
     good = all(v for _, v in checks)
@@ -681,7 +701,8 @@ def t4():
     [x for x in r["entries"] if x["id"] == c_entries_id][0]["batch"] = "ZZ9"
     ok &= reject_case("P-T4-负形1", r, "batch值不在已登记批号集(V2-3)", "GM-T4")
     r = copy.deepcopy(reg)
-    [x for x in r["entries"] if x["id"] == "KF-PAN-01"][0]["applicability"] = "类级"
+    _pan = [x for x in r["entries"] if x["id"] == "KF-PAN-01"][0]
+    _pan["applicability"] = "类级"; _pan["ruling"].pop("class_level_coverage", None)
     ok &= reject_case("P-T4-负形2", r, "applicability=类级无ruling类级覆盖(V2-4)", "GM-T4")
     r = copy.deepcopy(reg)
     [x for x in r["entries"] if x["id"] == c_entries_id][0]["normalize"]["allow_fields"].append("stdout")
@@ -851,8 +872,7 @@ def reg_entry(rid):
             if r["id"] == rid][0]
 
 def entry_shape(rec, face="mismatch", **kw):
-    eps = {ep: {k: v.get(k) for k in ("rc", "wait", "stdout", "stderr")}
-           for ep, v in rec["shapes"].items()}
+    eps = materialize_eps(rec)
     c = consumer_mod()
     return c.shape_record(rec["key"], rec["key_type"], face, eps, name=rec.get("name"), **kw)
 
@@ -874,7 +894,7 @@ def u2():
     # N-D6 正式判定（回退开关已移除 84256）：仅 stderr 文差异不归一
     pan = reg_entry("KF-PAN-01")
     shape = entry_shape(pan, stderr_included=False)
-    shape["interp"]["stderr"] = "规范文前缀+细节"
+    shape["interp"]["stderr"] = "PANIC: code=101 memory access out of bounds (block 3 @ 16 + 8)\n"
     good, _ = judge_ev("N-D6-切换前", shape, "V-NONORM", "GM-U2",
                        "仅stderr文差异正式判定不以文白名单归一,stderr面未纳入状态锚",
                        check=lambda r: r["actual"] == "V-NONORM" and r["column"] == "未解释"
@@ -948,19 +968,20 @@ def u3():
     ok &= good
     # N-D2 前缀变逐形（后缀有/无）+ 正例对照
     pan = reg_entry("KF-PAN-01")
-    for suffix in ("+细节", ""):
+    for suffix in (" (block 3 @ 16 + 8)\n", "\n"):
         s = entry_shape(pan)
-        s["interp"]["stderr"] = "异前缀" + suffix
-        s["emit_c"]["stderr"] = "异前缀"
+        s["interp"]["stderr"] = "PANIC: code=101 memory access out of bound" + suffix
+        s["emit_c"]["stderr"] = "PANIC: code=101 memory access out of bound\n"
         good, _ = judge_ev("N-D2", s, "V-NONORM+V-FREEZE", "GM-U3",
                            f"panic101前缀异于规范文后缀={suffix!r}不被可选后缀掩盖",
                            check=lambda r: r["actual"] == "V-NONORM+V-FREEZE"
                            and "stderr_text" in r["non_whitelist_diff"])
         ok &= good
     s = entry_shape(pan)
-    s["interp"]["stderr"] = "规范文前缀+细节"
+    s["interp"]["stderr"] = "PANIC: code=101 memory access out of bounds (block 3 @ 16 + 8)\n"
+    s["emit_c"]["stderr"] = "PANIC: code=101 memory access out of bounds\n"
     good, _ = judge_ev("N-D2-正例", s, "归一-登记等价", "GM-U3",
-                       "规范前缀+可选后缀正例(applicability仅检索定版VQ6只验收)")
+                       "规范前缀+block后缀正例(SQ5类级明示85892)")
     ok &= good
     # N-D3 timeout 形互变逐形 + 三种已登记组合正例对照（面=timeout）
     tmo = reg_entry("KF-TMO-01")  # 双端 timeout 登记形
@@ -1048,7 +1069,8 @@ def u4():
     # N-D6 纳入后双面：落白名单归一 / 超白名单冻结；与 U2 切换前面同形对照
     pan = reg_entry("KF-PAN-01")
     s = entry_shape(pan, stderr_included=True)
-    s["interp"]["stderr"] = "规范文前缀+细节"
+    s["interp"]["stderr"] = "PANIC: code=101 memory access out of bounds (block 3 @ 16 + 8)\n"
+    s["emit_c"]["stderr"] = "PANIC: code=101 memory access out of bounds\n"
     good, _ = judge_ev("N-D6-纳入后", s, "归一-登记等价", "GM-U4",
                        "PQ10纳入后仅stderr文差异落条内白名单归一入对应列"
                        "(期望变更裁定锚change_log segment3 ruling83996/83743 XQ1;U2同形切换前面V-NONORM对照)")
@@ -1059,6 +1081,24 @@ def u4():
     good, _ = judge_ev("N-D6-超白名单", s, "V-NONORM+V-FREEZE", "GM-U4",
                        "纳入后超白名单文差异冻结",
                        check=lambda r: r["actual"] == "V-NONORM+V-FREEZE")
+    ok &= good
+    # SQ5 consumer自动类识别双面: hash键无via落类形归一/垃圾形未命中
+    _c = consumer_mod()
+    s = _c.shape_record("abcdef0141", "hash", "mismatch",
+        {"interp": {"rc": 229, "wait": None, "stdout": "before\n",
+                     "stderr": "PANIC: code=101 memory access out of bounds (block 3 @ 16 + 8)\n"},
+         "emit_c": {"rc": 229, "wait": None, "stdout": "before\n", "stderr": "PANIC: code=101 memory access out of bounds\n"}})
+    good, _ = judge_ev("N-E1-consumer", s, "归一-登记等价", "GM-U4",
+                       "consumer hash真实形自动类识别SQ5类级",
+                       check=lambda r: r["actual"] == "归一-登记等价" and r.get("hit_id") == "KF-PAN-01")
+    ok &= good
+    s = _c.shape_record("abcdef0142", "hash", "mismatch",
+        {"interp": {"rc": 229, "wait": None, "stdout": "a\n",
+                     "stderr": "PANIC: code=101 memory access out of bounds (block 3 @ 16 + 8)\n"},
+         "emit_c": {"rc": 229, "wait": None, "stdout": "b\n", "stderr": "PANIC: code=101 memory access out of bounds\n"}})
+    good, _ = judge_ev("N-E1-consumer负形", s, "V-NONORM", "GM-U4",
+                       "consumer stdout分叉不归一SQ5查形门",
+                       check=lambda r: r["actual"] == "V-NONORM" and r["column"] == "未解释")
     ok &= good
     # P-U4 对账 + 负形 V3-3
     reg = load_reg()
@@ -1208,12 +1248,12 @@ def u6():
     fields_ok = all(all(ln.get(f) not in (None, "") for f in fields) for ln in LINES)
     reg = load_reg()
     counts_ok = ((len(reg["entries"]), len(reg["candidates"]), len(reg["tombstones"])) == (28, 0, 13)
-                 and len(reg["change_log"]) == 38
-                 and reg["change_log"][-1].get("ruling_relay") == 86022)
+                 and len(reg["change_log"]) == 39
+                 and reg["change_log"][-1].get("ruling_relay") == 85892)
     good = ok and not missing and fields_ok and counts_ok
     ev("P-U6", "计数", "-",
        f"段一17+P-S/段二13+P-T/段三8+P-U1..U5最终状态全量重跑;38例覆盖缺={missing};"
-       f"证据11字段齐={fields_ok};条数终点28/0/13+change_log38末条86022 pq7-heap-cap-impl KF-NBR-01 PQ7 heap帽实施登记={counts_ok};"
+       f"证据11字段齐={fields_ok};条数终点28/0/13+change_log39末条85892 sq5-class-level KF-PAN-01 SQ5类级覆盖登记={counts_ok};"
        "P-K6就绪清单:全扫另派才跑(XQ7开跑前重锚mismatch构成/suite锚,锚时点残项23 mismatch9/suite1428可能漂移UG6);"
        "期望锚未解释mismatch0/等价列abort1(cap5已退役)/aa997非等价列/held列/timeout基集10边缘4/静默0;本步不跑全扫不冒认",
        "不适用-对账", "-", "不适用-对账", 0,
