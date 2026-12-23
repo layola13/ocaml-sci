@@ -21321,6 +21321,89 @@ L_BAD2:
 |})
     0 "ok\n"
 
+(* argv empty arguments (sunny 87352 / xiaomao 87363): native
+   sa_env_args_json must preserve empty argv entries (only a null
+   argv pointer is skipped) and sa_env_argc must count them.
+   Probe argv: prog "" middle "" end = 5 entries. *)
+let test_env_args_empty_native () =
+  (try
+     let src =
+       prelude
+       ^ {|@extern sa_env_args_json() -> ptr
+@extern sa_env_argc() -> u64
+@ffi_wrapper main() -> i32:
+L_ENTRY:
+    buf = call @sa_env_args_json()
+    isnull = eq buf, 0
+    br isnull -> L_BAD, L_1
+L_1:
+    !isnull
+    len = load buf+0 as u64
+    data = add buf, 16
+    call @sa_print_bytes(&data, len)
+    argc = call @sa_env_argc()
+    ok = eq argc, 5
+    !argc
+    br ok -> L_OK, L_BAD2
+L_OK:
+    !ok
+    return 0
+L_BAD:
+    return 1
+L_BAD2:
+    !ok
+    return 1
+|}
+     in
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let dir =
+       let b = Filename.temp_file "argvempty" "" in
+       (try Sys.remove b with _ -> ());
+       Unix.mkdir b 0o755;
+       b
+     in
+     let spath = Filename.concat dir "a.s" in
+     let opath = Filename.concat dir "a.o" in
+     let bpath = Filename.concat dir "a" in
+     let oc = open_out spath in
+     output_string oc (Emit_asm.emit_asm m);
+     close_out oc;
+     let build =
+       Sys.command
+         (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath bpath opath)
+     in
+     if build <> 0 then
+       report "env args empty argv native" false "as/ld failed"
+     else begin
+       let (rd, wr) = Unix.pipe () in
+       let pid =
+         Unix.create_process bpath
+           [| bpath; ""; "middle"; ""; "end" |]
+           Unix.stdin wr Unix.stderr
+       in
+       Unix.close wr;
+       let ic = Unix.in_channel_of_descr rd in
+       let out =
+         let buf = Buffer.create 128 in
+         (try while true do Buffer.add_channel buf ic 128 done
+          with End_of_file -> ());
+         Buffer.contents buf
+       in
+       let (_, status) = Unix.waitpid [] pid in
+       (try close_in ic with _ -> ());
+       let code = match status with Unix.WEXITED c -> c | _ -> -1 in
+       let tail = {|,"","middle","","end"]|} in
+       let has_tail =
+         String.length out >= String.length tail
+         && String.sub out (String.length out - String.length tail)
+              (String.length tail) = tail
+       in
+       report "env args empty argv native" (code = 0 && has_tail)
+         (Printf.sprintf "code=%d out=[%s]" code out)
+     end
+   with e -> report "env args empty argv native" false (Printexc.to_string e))
+
 (* growvec overflow threshold must stay in OCaml int (63-bit) domain:
    Int64.to_int (Int64.max_int / 1) truncates to -1, so elem_size=1
    always panicked 1216 in interp (extend had the same truncation).
@@ -38104,6 +38187,7 @@ let () =
   test_wide_copy ();
   test_interp_alloc_cap ();
   test_interp_reserve_env_descriptor ();
+  test_env_args_empty_native ();
   test_growvec_elem1_interp ();
   test_seg80_overlay_recycling ();
   test_float_bit_pattern ();

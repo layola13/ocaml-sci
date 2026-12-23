@@ -24016,8 +24016,6 @@ sa_env_argc:
     mov rsi, [rax+r12*8]
     test rsi, rsi
     jz .Lenv_aj_next
-    cmp byte ptr [rsi], 0
-    je .Lenv_aj_next
     cmp qword ptr [rsp+24], 0
     je .Lenv_aj_first
     mov byte ptr [r15], 44
