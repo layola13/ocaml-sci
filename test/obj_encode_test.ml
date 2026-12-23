@@ -736,6 +736,67 @@ let () =
   check "numeric local label and semicolon comment fall back"
     (not (encodes (hdr ^ "1:\n    jmp 1b\n"))
      && not (encodes (hdr ^ "    ret ; comment\n")));
+  (* numeric-literal guards (muse 88428 next section): GNU as
+     reads leading-zero literals as octal (010 = 8, 08 is an
+     error) and rejects decimal magnitudes past 2^64-1; the
+     parser used to decode decimal and wrap modulo 2^64, silently
+     diverging from as.  .align likewise requires a power of 2. *)
+  check "leading zero octal imm disp and data encode as as"
+    (contains
+       (encoded_bytes (hdr ^ "    mov rax, 010\n    ret\n"))
+       "\x48\xc7\xc0\x08\x00\x00\x00"
+     && contains
+          (encoded_bytes (hdr ^ "    mov rax, [rbx+010]\n    ret\n"))
+          "\x48\x8b\x43\x08"
+     && contains
+          (encoded_bytes
+             (hdr
+              ^ "    ret\n    .section .rodata\nt:\n"
+              ^ "    .ascii \"Z\"\n    .byte 010\n    .ascii \"Y\"\n"))
+          "Z\x08Y"
+     && contains
+          (encoded_bytes (hdr ^ "    mov rax, -010\n    ret\n"))
+          "\x48\xc7\xc0\xf8\xff\xff\xff"
+     && contains
+          (encoded_bytes
+             (hdr ^ "    lea rax, [rbx+rcx*010]\n    ret\n"))
+          "\x48\x8d\x04\xcb");
+  check "octal 08 and 09 fall back"
+    (not (encodes (hdr ^ "    mov rax, 08\n    ret\n"))
+     && not (encodes (hdr ^ "    mov rax, 019\n    ret\n"))
+     && not
+          (encodes
+             (hdr ^ "    ret\n    .section .rodata\nt:\n    .byte 08\n")));
+  check "decimal magnitude bound encodes max, overflow falls back"
+    (encodes (hdr ^ "    mov rax, 18446744073709551615\n    ret\n")
+     && encodes (hdr ^ "    mov rax, -9223372036854775808\n    ret\n")
+     && not (encodes (hdr ^ "    mov rax, 18446744073709551616\n    ret\n"))
+     && not
+          (encodes
+             (hdr
+              ^ "    ret\n    .section .rodata\nt:\n"
+              ^ "    .quad 18446744073709551616\n"))
+     && not
+          (encodes (hdr ^ "    mov rax, 99999999999999999999\n    ret\n")));
+  check "align power of two encodes, non power falls back"
+    (encodes
+       (hdr
+        ^ "    ret\n    .section .rodata\nt:\n    .byte 1\n"
+        ^ "    .align 8\n    .byte 2\n")
+     && encodes
+          (hdr
+           ^ "    ret\n    .section .rodata\nt:\n    .byte 1\n"
+           ^ "    .align 010\n    .byte 2\n")
+     && not
+          (encodes
+             (hdr
+              ^ "    ret\n    .section .rodata\nt:\n    .byte 1\n"
+              ^ "    .align 3\n    .byte 2\n"))
+     && not
+          (encodes
+             (hdr
+              ^ "    ret\n    .section .rodata\nt:\n    .byte 1\n"
+              ^ "    .align 12\n    .byte 2\n")));
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1
