@@ -138691,6 +138691,79 @@ L_E:
      panb1_count t "sa_heap: .skip 1090519040" = 1
      && panb1_count t "cmp rdx, 1090519040" = 1
      && panb1_count t "16777216" = 0);
+  (* KF-NBR-01 malloc/realloc negative guards (87279,
+     self-selected weakest face segment 4): interp and
+     emit_c already panic 107/1704 with i63 truncation;
+     the ASM stubs wrapped the cursor check and returned
+     a non-null pointer (probe 15 shapes match4/fork11/
+     silent1 -> match13/fork2/silent0; the fork2 are
+     over-cap positives, interp Fatal OOM vs ASM
+     null/exit40 vs emit_c null, registered residual).
+     Pins lock the exact three-end panic text. *)
+  let nbr1neg_pre =
+    "@const NZ = utf8:\"nz\\n\"\n\
+     @extern sa_print_bytes(&m: ptr, len: u64) -> void\n\
+     @extern malloc(n: u64) -> ptr\n\
+     @extern realloc(p: ptr, n: u64) -> ptr\n\
+     @extern sa_mem_realloc(p: ptr, n: u64) -> ptr\n"
+  in
+  let nbr1neg_p107 = "PANIC: code=107 malloc size negative\n" in
+  let nbr1neg_p1704 =
+    "PANIC: code=1704 realloc size negative\n"
+  in
+  try4_all "nbr1neg malloc neg panic107"
+    (nbr1neg_pre
+     ^ "@main() -> i32:\nL_E:\n    n = sub 0, 1\n\
+        \    p = call @malloc(n)\n    !n\n    !p\n    return 0\n")
+    (235, "", nbr1neg_p107) (235, "", nbr1neg_p107)
+    (235, "", nbr1neg_p107);
+  try4_all "nbr1neg malloc neg pre panic107"
+    ("@const PRE = utf8:\"pre\\n\"\n" ^ nbr1neg_pre
+     ^ "@main() -> i32:\nL_E:\n\
+        \    call @sa_print_bytes(&PRE, 4)\n\
+        \    n = sub 0, 8\n    p = call @malloc(n)\n\
+        \    !n\n    !p\n    return 0\n")
+    (235, "pre\n", nbr1neg_p107) (235, "pre\n", nbr1neg_p107)
+    (235, "pre\n", nbr1neg_p107);
+  try4_all "nbr1neg malloc i63 panic107"
+    (nbr1neg_pre
+     ^ "@main() -> i32:\nL_E:\n\
+        \    p = call @malloc(4611686018427387904)\n\
+        \    !p\n    return 0\n")
+    (235, "", nbr1neg_p107) (235, "", nbr1neg_p107)
+    (235, "", nbr1neg_p107);
+  try4_all "nbr1neg malloc 2pow63 zero nz"
+    (nbr1neg_pre
+     ^ "@main() -> i32:\nL_E:\n    n = shl 1, 63\n\
+        \    p = call @malloc(n)\n    !n\n\
+        \    nz = ne p, 0\n    !p\n\
+        \    br nz -> L_Y, L_N\nL_Y:\n\
+        \    call @sa_print_bytes(&NZ, 3)\n\
+        \    br nz -> L_D, L_D\nL_N:\n\
+        \    br nz -> L_D, L_D\nL_D:\n    !nz\n    return 0\n")
+    (0, "nz\n", "") (0, "nz\n", "") (0, "nz\n", "");
+  try4_all "nbr1neg realloc neg panic1704"
+    (nbr1neg_pre
+     ^ "@main() -> i32:\nL_E:\n    p = call @malloc(16)\n\
+        \    n = sub 0, 1\n    q = call @realloc(p, n)\n\
+        \    !n\n    !p\n    !q\n    return 0\n")
+    (168, "", nbr1neg_p1704) (168, "", nbr1neg_p1704)
+    (168, "", nbr1neg_p1704);
+  try4_all "nbr1neg realloc null neg panic1704"
+    (nbr1neg_pre
+     ^ "@main() -> i32:\nL_E:\n    n = sub 0, 1\n\
+        \    q = call @realloc(0, n)\n\
+        \    !n\n    !q\n    return 0\n")
+    (168, "", nbr1neg_p1704) (168, "", nbr1neg_p1704)
+    (168, "", nbr1neg_p1704);
+  try4_all "nbr1neg sa_mem_realloc neg panic1704"
+    (nbr1neg_pre
+     ^ "@main() -> i32:\nL_E:\n    p = alloc 16\n\
+        \    n = sub 0, 1\n\
+        \    q = call @sa_mem_realloc(p, n)\n\
+        \    !n\n    !p\n    !q\n    return 0\n")
+    (168, "", nbr1neg_p1704) (168, "", nbr1neg_p1704)
+    (168, "", nbr1neg_p1704);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
