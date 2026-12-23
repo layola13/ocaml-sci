@@ -815,10 +815,33 @@ let encode_inst st mnem prefix ops =
             | Mem m -> check_mem_width m width
             | Reg d -> if d.rwidth <> width then fail "xchg width mismatch"
             | _ -> ());
-           emit_rm st ~legacy:(append_packed legacy (width_packed width))
-             ~w:(width_w width) ~reg_idx:(reg_index s)
-             ~opcode:(pack1 (if width = 8 then 0x86 else 0x87))
-             ~rm ~imm_n:0 ~imm_v:0L ~force_rex:(reg_needs_rex s)
+           (* xchg with the accumulator at 16/32/64 bits has the
+              90+rd short form (SA_XCHG density pass: 2 bytes with
+              REX.W instead of the 3-byte 87 /r); without it the
+              direct-.o path silently ate the whole gain.  REX.B
+              extends the opcode register field for r8-r15. *)
+           let short =
+             match rm with
+             | Reg d when width <> 8
+                          && (reg_index d = 0 || reg_index s = 0) ->
+                 Some (if reg_index d = 0 then s else d)
+             | _ -> None
+           in
+           (match short with
+            | Some r ->
+                let idx = reg_index r in
+                emit_packed st
+                  (legacy +@ width_packed width
+                   +@ (if width = 64 || idx >= 8
+                       then pack1 (0x40 lor (if width = 64 then 8 else 0)
+                                   lor (if idx >= 8 then 1 else 0))
+                       else 0)
+                   +@ pack1 (0x90 + (idx land 7)))
+            | None ->
+                emit_rm st ~legacy:(append_packed legacy (width_packed width))
+                  ~w:(width_w width) ~reg_idx:(reg_index s)
+                  ~opcode:(pack1 (if width = 8 then 0x86 else 0x87))
+                  ~rm ~imm_n:0 ~imm_v:0L ~force_rex:(reg_needs_rex s))
        | _ -> fail "unsupported xchg shape")
   | "lea" ->
       (match ops with

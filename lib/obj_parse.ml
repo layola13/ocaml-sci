@@ -294,6 +294,14 @@ let parse_operand ~line ~text s =
   else if String.length s = 5 && String.sub s 0 3 = "st("
           && s.[3] >= '0' && s.[3] <= '7' && s.[4] = ')' then
     st_operands.(Char.code s.[3] - Char.code '0')
+  else if starts_with s "OFFSET "
+          && is_label (trim (String.sub s 7 (String.length s - 7))) then
+    (* Intel-syntax address immediate (SA_ABS32_K mov r32, OFFSET
+       sa_k_...): same Label operand as a bare symbol, so encode_mov
+       emits the R_X86_64_32 form instead of the whole unit
+       falling back to as.  Bare mov r32, label stays a load in
+       the as path, which is why the emitter spells OFFSET. *)
+    Label (trim (String.sub s 7 (String.length s - 7)))
   else
     match Hashtbl.find_opt reg_operand_table s with
     | Some op -> op

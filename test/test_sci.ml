@@ -7414,6 +7414,23 @@ let test_obj_parse () =
      && falls_back "    mov rax, [gs:0]\n"
      && falls_back "    mov rax, %rdi\n")
     "out-of-subset line parsed as ok";
+  (* komodo 86026 encoder gaps: xchg accumulator short form
+     (90+rd, REX.B for r8-r15) and mov r32, OFFSET label must
+     direct-encode, not fall back whole-unit / eat the gain *)
+  (match Obj_encode.encode_string
+           ("    .intel_syntax noprefix\n    .text\n    .globl f\nf:\n"
+            ^ "    xchg rax, rcx\n    xchg r8, rax\n"
+            ^ "    xchg eax, edx\n    xchg ax, cx\n"
+            ^ "    mov eax, OFFSET sa_k_probe\n    ret\n"
+            ^ "    .section .rodata\nsa_k_probe:\n    .quad 0\n") with
+   | Ok o ->
+       report "obj encode xchg short and OFFSET label"
+         (Util.contains o "\x48\x91" && Util.contains o "\x49\x90"
+          && Util.contains o "\x92" && Util.contains o "\x66\x91"
+          && Util.contains o "\xb8\x00\x00\x00\x00")
+         "short xchg / OFFSET bytes missing"
+   | Error why ->
+       report "obj encode xchg short and OFFSET label" false why);
   (* real object emission parses end to end *)
   let src =
     "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n"
