@@ -93996,6 +93996,41 @@ end;
     e "    mov [rbp+1968], rax";
     e "    jmp .Lsw_ac_alpn_piece";
     e ".Lsw_ac_alpn_done:";
+    (* KF-TLS-01: ALPN/SNI pointers borrow the ClientHello buffer,
+       which the client flight (mtls cert) overwrites before the
+       late dup at sess stage, so negotiated_json alpn was garbage
+       (silent when printable, bl=72 flaky when escaped). Copy both
+       into the now-dead client-ALPN table area of the frame
+       (rbp+2048 alpn<=255, rbp+2304 sni<=768); heap dup here
+       breaks later arena assumptions, stack copy does not. *)
+    e "    push rcx";
+    e "    push rdi";
+    e "    push rsi";
+    e "    cmp qword ptr [rbp+128], 0";
+    e "    je .Lsw_ac_sni_copy";
+    e "    mov rsi, [rbp+120]";
+    e "    lea rdi, [rbp+2048]";
+    e "    mov rcx, [rbp+128]";
+    e "    cld";
+    e "    rep movsb";
+    e "    lea rax, [rbp+2048]";
+    e "    mov [rbp+120], rax";
+    e ".Lsw_ac_sni_copy:";
+    e "    cmp qword ptr [rbp+72], 0";
+    e "    je .Lsw_ac_hello_copy_done";
+    e "    cmp qword ptr [rbp+72], 768";
+    e "    ja .Lsw_ac_hello_copy_done";
+    e "    mov rsi, [rbp+64]";
+    e "    lea rdi, [rbp+2304]";
+    e "    mov rcx, [rbp+72]";
+    e "    cld";
+    e "    rep movsb";
+    e "    lea rax, [rbp+2304]";
+    e "    mov [rbp+64], rax";
+    e ".Lsw_ac_hello_copy_done:";
+    e "    pop rsi";
+    e "    pop rdi";
+    e "    pop rcx";
     e "    # ---- ServerHello ----";
     e "    lea rdi, [rbp+320]";
     e "    mov esi, 64";
