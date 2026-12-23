@@ -37929,6 +37929,11 @@ let test_hark_density () =
      && contains on "movups [rax], xmm15"
      && String.length on < String.length off)
     "regalloc default/zero-init/shrink mismatch";
+  (* H4-H18 port: SA_ABS32_K is non-PIE only, explicit opt-in;
+     density output must not contain OFFSET forms by default *)
+  report "SA_ABS32_K default off: no OFFSET in density output"
+    (not (contains on "OFFSET "))
+    "abs32 leaked into default density output";
   let helper_src =
     "@__sla_deepcopy_T(x: i64) -> i64:\nL_E:\n"
     ^ "    r = add x, 1\n    !x\n    return r\n"
