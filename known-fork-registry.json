@@ -1,8 +1,1322 @@
 {
   "schema_version": 1,
   "registry_name": "known-fork-registry",
-  "entries": [],
-  "candidates": [],
+  "entries": [
+    {
+      "id": "KF-CAP-01",
+      "layer": "A",
+      "class": "cap-loud",
+      "key_type": "hash",
+      "key": "f043b8a771",
+      "name": "send cap",
+      "shapes": {
+        "interp": {
+          "rc": 0,
+          "wait": null,
+          "stdout": "截余界短传输",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": 1,
+          "wait": null,
+          "stdout": "",
+          "stderr": "error[Runtime]: send cap: length past buffer bound"
+        }
+      },
+      "cause": "规格端响亮拒",
+      "normalize": {
+        "equiv_class": "cap-loud",
+        "allow_fields": [
+          "rc",
+          "stderr_text",
+          "short_transfer"
+        ],
+        "short_transfer_scope": "per-entry"
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83372,
+        "ruling_relay": 83402,
+        "files": [
+          "DESIGN-ruili-c-cap-loud5-closure-20261223.md",
+          "RESULT-ruili-c-cap-loud5-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "残项20/23 mismatch9",
+      "last_seen": "cap-loud5段",
+      "gaps": [
+        "G5 cap stderr文锁待补"
+      ]
+    },
+    {
+      "id": "KF-CAP-02",
+      "layer": "A",
+      "class": "cap-loud",
+      "key_type": "hash",
+      "key": "0a2362ff5e",
+      "name": "sendto cap",
+      "shapes": {
+        "interp": {
+          "rc": 0,
+          "wait": null,
+          "stdout": "截余界短传输",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": 1,
+          "wait": null,
+          "stdout": "",
+          "stderr": "error[Runtime]: sendto cap: length past buffer bound"
+        }
+      },
+      "cause": "规格端响亮拒",
+      "normalize": {
+        "equiv_class": "cap-loud",
+        "allow_fields": [
+          "rc",
+          "stderr_text",
+          "short_transfer"
+        ],
+        "short_transfer_scope": "per-entry"
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83372,
+        "ruling_relay": 83402,
+        "files": [
+          "DESIGN-ruili-c-cap-loud5-closure-20261223.md",
+          "RESULT-ruili-c-cap-loud5-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "残项20/23 mismatch9",
+      "last_seen": "cap-loud5段",
+      "gaps": [
+        "G5 cap stderr文锁待补"
+      ]
+    },
+    {
+      "id": "KF-CAP-03",
+      "layer": "A",
+      "class": "cap-loud",
+      "key_type": "hash",
+      "key": "a33df6abe4",
+      "name": "write short",
+      "shapes": {
+        "interp": {
+          "rc": 0,
+          "wait": null,
+          "stdout": "截余界短传输",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": 1,
+          "wait": null,
+          "stdout": "",
+          "stderr": "error[Runtime]: write short: length past buffer bound"
+        }
+      },
+      "cause": "规格端响亮拒",
+      "normalize": {
+        "equiv_class": "cap-loud",
+        "allow_fields": [
+          "rc",
+          "stderr_text",
+          "short_transfer"
+        ],
+        "short_transfer_scope": "per-entry"
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83372,
+        "ruling_relay": 83402,
+        "files": [
+          "DESIGN-ruili-c-cap-loud5-closure-20261223.md",
+          "RESULT-ruili-c-cap-loud5-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "残项20/23 mismatch9",
+      "last_seen": "cap-loud5段",
+      "gaps": [
+        "G5 cap stderr文锁待补"
+      ]
+    },
+    {
+      "id": "KF-CAP-04",
+      "layer": "A",
+      "class": "cap-loud",
+      "key_type": "hash",
+      "key": "20b9cc63b3",
+      "name": "loud_cap_src",
+      "shapes": {
+        "interp": {
+          "rc": 0,
+          "wait": null,
+          "stdout": "截余界短传输",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": 1,
+          "wait": null,
+          "stdout": "",
+          "stderr": "error[Runtime]: loud_cap_src: length past buffer bound"
+        }
+      },
+      "cause": "规格端响亮拒",
+      "normalize": {
+        "equiv_class": "cap-loud",
+        "allow_fields": [
+          "rc",
+          "stderr_text",
+          "short_transfer"
+        ],
+        "short_transfer_scope": "per-entry"
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83372,
+        "ruling_relay": 83402,
+        "files": [
+          "DESIGN-ruili-c-cap-loud5-closure-20261223.md",
+          "RESULT-ruili-c-cap-loud5-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "残项20/23 mismatch9",
+      "last_seen": "cap-loud5段",
+      "gaps": [
+        "G5 cap stderr文锁待补"
+      ]
+    },
+    {
+      "id": "KF-PAN-01",
+      "layer": "B",
+      "class": "panic101",
+      "key_type": "class-rule",
+      "key": "panic101",
+      "name": "panic101",
+      "shapes": {
+        "interp": {
+          "rc": null,
+          "wait": "panic101",
+          "stdout": "",
+          "stderr": "规范文前缀+可选细节后缀"
+        },
+        "emit_c": {
+          "rc": null,
+          "wait": "panic101",
+          "stdout": "",
+          "stderr": "规范文前缀"
+        }
+      },
+      "cause": "等价形分叉",
+      "normalize": {
+        "equiv_class": "panic101",
+        "allow_fields": [
+          "stderr_prefix",
+          "stderr_suffix"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83159,
+        "ruling_relay": 83211,
+        "files": [
+          "DESIGN-ruili-c-panic-residual-closure-20261223.md",
+          "RESULT-ruili-c-panic-residual-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "panic-residual段",
+      "last_seen": "panic-residual段",
+      "gaps": [
+        "SG2 applicability缺省仅检索,类级覆盖未明示(SQ5)"
+      ]
+    },
+    {
+      "id": "KF-TLS-01",
+      "layer": "A",
+      "class": "flaky-tls",
+      "key_type": "pin",
+      "key": "tls server asm 1302 mtls openssl",
+      "name": "tls server asm 1302 mtls openssl",
+      "shapes": {
+        "asm": {
+          "rc": 1,
+          "wait": null,
+          "stdout": "",
+          "stderr": "响亮FAIL间歇(F-conn/F-hs/F-io/F-srv)"
+        }
+      },
+      "cause": "flaky 测试形",
+      "normalize": {
+        "equiv_class": "flaky-tls",
+        "allow_fields": [
+          "rc",
+          "stderr_text"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83436,
+        "ruling_relay": 83467,
+        "files": [
+          "DESIGN-ruili-c-tls-flaky-attribution-20261223.md",
+          "RESULT-ruili-c-tls-flaky-attribution-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "tls-flaky段",
+      "last_seen": "tls-flaky段",
+      "gaps": [
+        "G5 emit_c端无pin(无观测非已证绿)",
+        "NG3 stale/连红数值未定版"
+      ]
+    },
+    {
+      "id": "KF-TMO-01",
+      "layer": "A",
+      "class": "timeout",
+      "key_type": "hash",
+      "key": "45cf214bd6",
+      "name": "httpfetch",
+      "shapes": {
+        "interp": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        }
+      },
+      "cause": "慢终止",
+      "normalize": {
+        "equiv_class": "timeout",
+        "allow_fields": [
+          "timeout_shape"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83402,
+        "ruling_relay": 83436,
+        "files": [
+          "DESIGN-ruili-c-corpus-timeout-closure-20261223.md",
+          "RESULT-ruili-c-corpus-timeout-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "corpus-timeout段",
+      "last_seen": "corpus-timeout段",
+      "gaps": []
+    },
+    {
+      "id": "KF-TMO-02",
+      "layer": "A",
+      "class": "timeout",
+      "key_type": "hash",
+      "key": "b379df7654",
+      "name": "httpasync",
+      "shapes": {
+        "interp": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        }
+      },
+      "cause": "慢终止",
+      "normalize": {
+        "equiv_class": "timeout",
+        "allow_fields": [
+          "timeout_shape"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83402,
+        "ruling_relay": 83436,
+        "files": [
+          "DESIGN-ruili-c-corpus-timeout-closure-20261223.md",
+          "RESULT-ruili-c-corpus-timeout-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "corpus-timeout段",
+      "last_seen": "corpus-timeout段",
+      "gaps": []
+    },
+    {
+      "id": "KF-TMO-03",
+      "layer": "A",
+      "class": "timeout",
+      "key_type": "hash",
+      "key": "e4bc24474d",
+      "name": "rsakeygen",
+      "shapes": {
+        "interp": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        }
+      },
+      "cause": "慢终止",
+      "normalize": {
+        "equiv_class": "timeout",
+        "allow_fields": [
+          "timeout_shape"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83402,
+        "ruling_relay": 83436,
+        "files": [
+          "DESIGN-ruili-c-corpus-timeout-closure-20261223.md",
+          "RESULT-ruili-c-corpus-timeout-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "corpus-timeout段",
+      "last_seen": "corpus-timeout段",
+      "gaps": []
+    },
+    {
+      "id": "KF-TMO-04",
+      "layer": "A",
+      "class": "timeout",
+      "key_type": "hash",
+      "key": "acfa451075",
+      "name": "cpu_ns",
+      "shapes": {
+        "interp": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        }
+      },
+      "cause": "慢终止",
+      "normalize": {
+        "equiv_class": "timeout",
+        "allow_fields": [
+          "timeout_shape"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83402,
+        "ruling_relay": 83436,
+        "files": [
+          "DESIGN-ruili-c-corpus-timeout-closure-20261223.md",
+          "RESULT-ruili-c-corpus-timeout-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "corpus-timeout段",
+      "last_seen": "corpus-timeout段",
+      "gaps": []
+    },
+    {
+      "id": "KF-TMO-05",
+      "layer": "A",
+      "class": "timeout",
+      "key_type": "hash",
+      "key": "ad9bab9cfa",
+      "name": "asm_mirror",
+      "shapes": {
+        "interp": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        }
+      },
+      "cause": "慢终止",
+      "normalize": {
+        "equiv_class": "timeout",
+        "allow_fields": [
+          "timeout_shape"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83402,
+        "ruling_relay": 83436,
+        "files": [
+          "DESIGN-ruili-c-corpus-timeout-closure-20261223.md",
+          "RESULT-ruili-c-corpus-timeout-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "corpus-timeout段",
+      "last_seen": "corpus-timeout段",
+      "gaps": []
+    },
+    {
+      "id": "KF-TMO-06",
+      "layer": "A",
+      "class": "timeout",
+      "key_type": "hash",
+      "key": "561a74df1f",
+      "name": "server_src",
+      "shapes": {
+        "interp": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        }
+      },
+      "cause": "不终止语料形",
+      "normalize": {
+        "equiv_class": "timeout",
+        "allow_fields": [
+          "timeout_shape"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83402,
+        "ruling_relay": 83436,
+        "files": [
+          "DESIGN-ruili-c-corpus-timeout-closure-20261223.md",
+          "RESULT-ruili-c-corpus-timeout-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "corpus-timeout段",
+      "last_seen": "corpus-timeout段",
+      "gaps": [
+        "G2 server三例源码差异未定位"
+      ]
+    },
+    {
+      "id": "KF-TMO-07",
+      "layer": "A",
+      "class": "timeout",
+      "key_type": "hash",
+      "key": "aa9be8cd9b",
+      "name": "server_src",
+      "shapes": {
+        "interp": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        }
+      },
+      "cause": "不终止语料形",
+      "normalize": {
+        "equiv_class": "timeout",
+        "allow_fields": [
+          "timeout_shape"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83402,
+        "ruling_relay": 83436,
+        "files": [
+          "DESIGN-ruili-c-corpus-timeout-closure-20261223.md",
+          "RESULT-ruili-c-corpus-timeout-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "corpus-timeout段",
+      "last_seen": "corpus-timeout段",
+      "gaps": [
+        "G2 server三例源码差异未定位"
+      ]
+    },
+    {
+      "id": "KF-TMO-08",
+      "layer": "A",
+      "class": "timeout",
+      "key_type": "hash",
+      "key": "ca81c6fbd7",
+      "name": "server_src",
+      "shapes": {
+        "interp": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        }
+      },
+      "cause": "不终止语料形",
+      "normalize": {
+        "equiv_class": "timeout",
+        "allow_fields": [
+          "timeout_shape"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83402,
+        "ruling_relay": 83436,
+        "files": [
+          "DESIGN-ruili-c-corpus-timeout-closure-20261223.md",
+          "RESULT-ruili-c-corpus-timeout-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "corpus-timeout段",
+      "last_seen": "corpus-timeout段",
+      "gaps": [
+        "G2 server三例源码差异未定位"
+      ]
+    },
+    {
+      "id": "KF-TMO-09",
+      "layer": "A",
+      "class": "timeout",
+      "key_type": "hash",
+      "key": "856b063763",
+      "name": "m",
+      "shapes": {
+        "interp": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        }
+      },
+      "cause": "不终止语料形",
+      "normalize": {
+        "equiv_class": "timeout",
+        "allow_fields": [
+          "timeout_shape"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83402,
+        "ruling_relay": 83436,
+        "files": [
+          "DESIGN-ruili-c-corpus-timeout-closure-20261223.md",
+          "RESULT-ruili-c-corpus-timeout-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "corpus-timeout段",
+      "last_seen": "corpus-timeout段",
+      "gaps": []
+    },
+    {
+      "id": "KF-TMO-10",
+      "layer": "A",
+      "class": "timeout",
+      "key_type": "hash",
+      "key": "b035b476ae",
+      "name": "thr_sig",
+      "shapes": {
+        "interp": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        }
+      },
+      "cause": "等外部信号",
+      "normalize": {
+        "equiv_class": "timeout",
+        "allow_fields": [
+          "timeout_shape"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83402,
+        "ruling_relay": 83436,
+        "files": [
+          "DESIGN-ruili-c-corpus-timeout-closure-20261223.md",
+          "RESULT-ruili-c-corpus-timeout-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "corpus-timeout段",
+      "last_seen": "corpus-timeout段",
+      "gaps": []
+    },
+    {
+      "id": "KF-TMO-11",
+      "layer": "A",
+      "class": "timeout",
+      "key_type": "hash",
+      "key": "29755ec96b",
+      "name": "flaky边缘1",
+      "shapes": {
+        "interp": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        }
+      },
+      "cause": "flaky 测试形",
+      "normalize": {
+        "equiv_class": "timeout",
+        "allow_fields": [
+          "timeout_shape"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "flaky 边缘",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83402,
+        "ruling_relay": 83436,
+        "files": [
+          "DESIGN-ruili-c-corpus-timeout-closure-20261223.md",
+          "RESULT-ruili-c-corpus-timeout-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "corpus-timeout段",
+      "last_seen": "corpus-timeout段",
+      "gaps": [
+        "NG3 stale/连红数值未定版"
+      ]
+    },
+    {
+      "id": "KF-TMO-12",
+      "layer": "A",
+      "class": "timeout",
+      "key_type": "hash",
+      "key": "2f386f544b",
+      "name": "flaky边缘2",
+      "shapes": {
+        "interp": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        }
+      },
+      "cause": "flaky 测试形",
+      "normalize": {
+        "equiv_class": "timeout",
+        "allow_fields": [
+          "timeout_shape"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "flaky 边缘",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83402,
+        "ruling_relay": 83436,
+        "files": [
+          "DESIGN-ruili-c-corpus-timeout-closure-20261223.md",
+          "RESULT-ruili-c-corpus-timeout-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "corpus-timeout段",
+      "last_seen": "corpus-timeout段",
+      "gaps": [
+        "NG3 stale/连红数值未定版"
+      ]
+    },
+    {
+      "id": "KF-TMO-13",
+      "layer": "A",
+      "class": "timeout",
+      "key_type": "hash",
+      "key": "9127ab8fd9",
+      "name": "flaky边缘3",
+      "shapes": {
+        "interp": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        }
+      },
+      "cause": "flaky 测试形",
+      "normalize": {
+        "equiv_class": "timeout",
+        "allow_fields": [
+          "timeout_shape"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "flaky 边缘",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83402,
+        "ruling_relay": 83436,
+        "files": [
+          "DESIGN-ruili-c-corpus-timeout-closure-20261223.md",
+          "RESULT-ruili-c-corpus-timeout-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "corpus-timeout段",
+      "last_seen": "corpus-timeout段",
+      "gaps": [
+        "NG3 stale/连红数值未定版"
+      ]
+    }
+  ],
+  "candidates": [
+    {
+      "id": "KF-ABT-01",
+      "layer": "A",
+      "class": "abort",
+      "key_type": "hash",
+      "key": "d49c0efa46",
+      "name": "abort_src",
+      "shapes": {
+        "interp": {
+          "rc": 134,
+          "wait": null,
+          "stdout": "before\n",
+          "stderr": "abort文"
+        },
+        "emit_c": {
+          "rc": null,
+          "wait": "-6",
+          "stdout": "before\n",
+          "stderr": ""
+        }
+      },
+      "cause": "等价形分叉",
+      "normalize": {
+        "equiv_class": "abort",
+        "allow_fields": [
+          "wait",
+          "stderr_text"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83211,
+        "files": [
+          "DESIGN abort-signal-text(ocaml-sci-abort-design)"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "abort段",
+      "last_seen": "abort段",
+      "gaps": [
+        "G3 AQ裁定号未载",
+        "G4 ASM stub99静态推断未实测"
+      ],
+      "ruling_gap": "G3 AQ1-AQ8裁定relay号未载"
+    },
+    {
+      "id": "KF-CAP-05",
+      "layer": "A",
+      "class": "cap-loud",
+      "key_type": "hash",
+      "key": "9d8c7d5e5b",
+      "name": "recv 负 len",
+      "shapes": {
+        "interp": {
+          "rc": 0,
+          "wait": null,
+          "stdout": "截余界短传输",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": 1,
+          "wait": null,
+          "stdout": "",
+          "stderr": "error[Runtime]: recv: length past buffer bound"
+        }
+      },
+      "cause": "规格端响亮拒",
+      "normalize": {
+        "equiv_class": "cap-loud",
+        "allow_fields": [
+          "rc",
+          "stderr_text",
+          "short_transfer"
+        ],
+        "short_transfer_scope": "per-entry"
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83372,
+        "ruling_relay": 83402,
+        "files": [
+          "DESIGN-ruili-c-cap-loud5-closure-20261223.md",
+          "RESULT-ruili-c-cap-loud5-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "残项20",
+      "last_seen": "cap-loud5段",
+      "gaps": [
+        "G1 语料副本出处未定位(SQ4定位不到入候选)"
+      ],
+      "ruling_gap": "G1 cap例5语料副本出处未定位,定位后评估转正"
+    },
+    {
+      "id": "KF-DIR-01",
+      "layer": "A",
+      "class": "dir",
+      "key_type": "hash",
+      "key": "0222a233a8",
+      "name": "closedir stack buf",
+      "shapes": {
+        "interp": {
+          "rc": 1,
+          "wait": null,
+          "stdout": "",
+          "stderr": "响亮"
+        },
+        "emit_c": {
+          "rc": null,
+          "wait": "-6",
+          "stdout": "",
+          "stderr": ""
+        }
+      },
+      "cause": "held 缺口",
+      "normalize": {
+        "equiv_class": "dir-held",
+        "allow_fields": [
+          "rc",
+          "wait",
+          "stderr_text"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83256,
+        "files": [
+          "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "dir-held3段",
+      "last_seen": "dir-held3段",
+      "gaps": [
+        "G3 DQ裁定号未载",
+        "held随inventory166"
+      ],
+      "ruling_gap": "G3 DQ1-DQ7裁定relay号未载"
+    },
+    {
+      "id": "KF-DIR-02",
+      "layer": "A",
+      "class": "dir",
+      "key_type": "hash",
+      "key": "ede20be5ee",
+      "name": "readdir(0)",
+      "shapes": {
+        "interp": {
+          "rc": 1,
+          "wait": null,
+          "stdout": "",
+          "stderr": "响亮"
+        },
+        "emit_c": {
+          "rc": null,
+          "wait": "-11",
+          "stdout": "",
+          "stderr": ""
+        }
+      },
+      "cause": "held 缺口",
+      "normalize": {
+        "equiv_class": "dir-held",
+        "allow_fields": [
+          "rc",
+          "wait",
+          "stderr_text"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "登记等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83256,
+        "files": [
+          "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "dir-held3段",
+      "last_seen": "dir-held3段",
+      "gaps": [
+        "G3 DQ裁定号未载",
+        "held随inventory166"
+      ],
+      "ruling_gap": "G3 DQ1-DQ7裁定relay号未载"
+    },
+    {
+      "id": "KF-DIR-03",
+      "layer": "A",
+      "class": "dir",
+      "key_type": "hash",
+      "key": "aa9973f338",
+      "name": "readdir stack buf",
+      "shapes": {
+        "interp": {
+          "rc": 1,
+          "wait": null,
+          "stdout": "",
+          "stderr": "响亮"
+        },
+        "emit_c": {
+          "rc": 0,
+          "wait": null,
+          "stdout": "",
+          "stderr": ""
+        }
+      },
+      "cause": "held 缺口",
+      "normalize": {
+        "equiv_class": "dir-held",
+        "allow_fields": [
+          "rc",
+          "wait",
+          "stderr_text"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "登记非等价",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83256,
+        "files": [
+          "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "dir-held3段",
+      "last_seen": "dir-held3段",
+      "gaps": [
+        "G3 DQ裁定号未载",
+        "held随inventory166"
+      ],
+      "ruling_gap": "G3 DQ1-DQ7裁定relay号未载,aa997转正须逐条明裁(KQ5)"
+    }
+  ],
   "tombstones": [],
-  "change_log": []
+  "change_log": [
+    {
+      "segment": "segment1",
+      "type": "增",
+      "entry_id": "KF-CAP-01..04/KF-TMO-01..13/KF-TLS-01/KF-PAN-01",
+      "ruling_relay": 83785,
+      "note": "段一入表entries19(SQ4分支乙,cap例5定位不到入候选),candidates5"
+    },
+    {
+      "segment": "segment1",
+      "type": "定版",
+      "entry_id": "-",
+      "ruling_relay": 83785,
+      "note": "YQ1-YQ8按荐登记;视图摘要sha256(UQ6);落点SQ2/SQ3定版"
+    }
+  ]
 }

@@ -178,7 +178,32 @@ def step2():
     ok &= reject_case("P-S2", empty_reg(), "负例集期望四词外", "GM-S2", probes=bad)
     return ok
 
-STEPS = {1: step1, 2: step2}
+def step3():
+    reg = load_reg()
+    rc, out_s, _ = run_tool("validate", "--registry", str(REG), "--probes", str(PROBES))
+    out = json.loads(out_s)
+    checks = []
+    checks.append(("validate过", rc == 0))
+    checks.append(("entries19分支乙", out["counts"]["entries"] == 19))
+    checks.append(("candidates5", out["counts"]["candidates"] == 5))
+    checks.append(("tombstones0", out["counts"]["tombstones"] == 0))
+    checks.append(("A层23对锚", out["counts"]["layers"].get("A") == 23))
+    checks.append(("B层1(panic101,余11段二)", out["counts"]["layers"].get("B") == 1))
+    checks.append(("逐条ruling双号", all(isinstance(r["ruling"].get("dispatch_relay"), int)
+                                         and isinstance(r["ruling"].get("ruling_relay"), int)
+                                         for r in reg["entries"])))
+    checks.append(("候选ruling_gap齐", all(r.get("ruling_gap") for r in reg["candidates"])))
+    pan = [r for r in reg["entries"] if r["id"] == "KF-PAN-01"][0]
+    checks.append(("panic101 applicability仅检索SQ5", pan["applicability"] == "仅检索"))
+    gap_ids = {r["id"] for z in ("entries", "candidates") for r in reg[z] if r["gaps"]}
+    checks.append(("gaps如实标G1/G2/G5", {"KF-CAP-05", "KF-TMO-06", "KF-TLS-01"} <= gap_ids))
+    ok = all(v for _, v in checks)
+    ev("P-S3", "表记录", "-", "入表对账 " + ";".join(f"{k}={'ok' if v else 'BAD'}" for k, v in checks)
+       + f" counts={json.dumps(out['counts'], ensure_ascii=False)} sha256={out['sha256']}",
+       "不适用-对账", "-", "不适用-对账", 0, "通过" if ok else "V-FAIL", "通过", "GM-S3")
+    return ok
+
+STEPS = {1: step1, 2: step2, 3: step3}
 
 def main():
     ap = argparse.ArgumentParser()
