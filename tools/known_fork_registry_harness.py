@@ -1248,12 +1248,12 @@ def u6():
     fields_ok = all(all(ln.get(f) not in (None, "") for f in fields) for ln in LINES)
     reg = load_reg()
     counts_ok = ((len(reg["entries"]), len(reg["candidates"]), len(reg["tombstones"])) == (23, 0, 18)
-                 and len(reg["change_log"]) == 59
-                 and reg["change_log"][-1].get("ruling_relay") == 88842)
+                 and len(reg["change_log"]) == 60
+                 and reg["change_log"][-1].get("ruling_relay") == 89059)
     good = ok and not missing and fields_ok and counts_ok
     ev("P-U6", "计数", "-",
        f"段一17+P-S/段二13+P-T/段三8+P-U1..U5最终状态全量重跑;38例覆盖缺={missing};"
-       f"证据11字段齐={fields_ok};条数终点23/0/18+change_log59末条88842 id1-idmap-idset-guard KF-NBR-01改={counts_ok};"
+       f"证据11字段齐={fields_ok};条数终点23/0/18+change_log60末条89059 gv1-growvec-guard KF-NBR-01改={counts_ok};"
        "P-K6就绪清单:全扫另派才跑(XQ7开跑前重锚mismatch构成/suite锚,锚时点残项23 mismatch9/suite1428可能漂移UG6);"
        "期望锚未解释mismatch0/等价列无abort1(PQ8已match退役)/aa997非等价列/held列/timeout基集10边缘4/静默0;本步不跑全扫不冒认",
        "不适用-对账", "-", "不适用-对账", 0,
