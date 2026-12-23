@@ -137603,6 +137603,91 @@ L_E:
      \    old, okv = cmpxchg n+0, 0, 1 seq_cst acquire\n\
      \    !old\n    !okv\n    !n\n    return 0\n"
     (0, "", "") (0, "", "") (0, "", "");
+  (* PQ7 heap cap assessment pins (muse 85892,
+     assessment only, lib unchanged): lock the
+     current three-end shapes.  ASM heap is a
+     static 16MiB .bss bump arena, cumulative
+     (Release is a machine-level no-op), exact
+     single-block bound 16777208 at cursor 0;
+     interp/emit_c cap only [0,1GiB] per block.
+     growvec new OOM 1217 is ASM-only, exit 193
+     with no text (header arena exhaustion);
+     negative max push forks (interp/C panic
+     1215 signed cap compare, ASM unsigned jae
+     writes through rc0).  interp OOM fatal
+     shapes (gv huge) stay probe-only: an
+     uncaught OCaml Out_of_memory would abort
+     the suite process. *)
+  let pq7_gv =
+    "@extern sa_growvec_new(elem: u64, max: u64) -> ptr\n\
+     @extern sa_growvec_push(gv: ptr, v: u64, elem: u64) -> ptr\n"
+  in
+  let pq7_panic107 =
+    "PANIC: code=107 allocation size out of range\n"
+  in
+  try4_all "pq7 heap exact16m ok"
+    "@main() -> i32:\nL_E:\n    buf = alloc 16777208\n\
+     \    memset buf, 65, 16777208\n\
+     \    v = load buf+16777207 as u8\n    !buf\n    return v\n"
+    (65, "", "") (65, "", "") (65, "", "");
+  try4_all "pq7 heap over1 fork107"
+    "@main() -> i32:\nL_E:\n    buf = alloc 16777209\n\
+     \    !buf\n    return 0\n"
+    (0, "", "") (0, "", "") (235, "", pq7_panic107);
+  try4_all "pq7 heap cum exact ok"
+    "@main() -> i32:\nL_E:\n    a = alloc 8388592\n\
+     \    b = alloc 8388592\n    store b+8388591, 66 as u8\n\
+     \    v = load b+8388591 as u8\n    !a\n    !b\n    return v\n"
+    (66, "", "") (66, "", "") (66, "", "");
+  try4_all "pq7 heap cum over fork107"
+    "@main() -> i32:\nL_E:\n    a = alloc 8388608\n\
+     \    b = alloc 8388608\n    !a\n    !b\n    return 0\n"
+    (0, "", "") (0, "", "") (235, "", pq7_panic107);
+  try4_all "pq7 heap churn fork107"
+    ("@main() -> i32:\nL_E:\n"
+     ^ String.concat ""
+         (List.init 20 (fun i ->
+              Printf.sprintf "    b%d = alloc 1048576\n    !b%d\n"
+                i i))
+     ^ "    return 0\n")
+    (0, "", "") (0, "", "") (235, "", pq7_panic107);
+  try4_all "pq7 gv hdr1217 fork"
+    (pq7_gv
+     ^ "@main() -> i32:\nL_E:\n    buf = alloc 16777208\n\
+        \    gv = call @sa_growvec_new(8, 4)\n\
+        \    !buf\n    !gv\n    return 0\n")
+    (0, "", "") (0, "", "") (193, "", "");
+  try4_all "pq7 gv hdr1217 pre fork"
+    (pq7_gv
+     ^ "@const PRE = utf8:\"pre\\n\"\n\
+        @extern sa_print_bytes(&msg: ptr, len: u64) -> void\n\
+        @main() -> i32:\nL_E:\n\
+        \    call @sa_print_bytes(&PRE, 4)\n\
+        \    buf = alloc 16777208\n\
+        \    gv = call @sa_growvec_new(8, 4)\n\
+        \    !buf\n    !gv\n    return 0\n")
+    (0, "pre\n", "") (0, "pre\n", "") (193, "pre\n", "");
+  try4_all "pq7 gv neg max push fork1215"
+    (pq7_gv
+     ^ "@main() -> i32:\nL_E:\n    n = sub 0, 1\n\
+        \    gv = call @sa_growvec_new(8, n)\n\
+        \    r = call @sa_growvec_push(gv, 111, 8)\n\
+        \    !r\n    !gv\n    return 0\n")
+    (191, "", "PANIC: code=1215 growvec push exceeds reservation\n")
+    (191, "", "PANIC: code=1215 growvec push exceeds reservation\n")
+    (0, "", "");
+  try4_all "pq7 gv neg elem ok"
+    (pq7_gv
+     ^ "@main() -> i32:\nL_E:\n    n = sub 0, 8\n\
+        \    gv = call @sa_growvec_new(n, 4)\n\
+        \    !gv\n    return 0\n")
+    (0, "", "") (0, "", "") (0, "", "");
+  try4_all "pq7 gv zero max ok"
+    (pq7_gv
+     ^ "@main() -> i32:\nL_E:\n\
+        \    gv = call @sa_growvec_new(8, 0)\n\
+        \    !gv\n    return 0\n")
+    (0, "", "") (0, "", "") (0, "", "");
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
