@@ -736,6 +736,18 @@ let () =
   check "numeric local label and semicolon comment fall back"
     (not (encodes (hdr ^ "1:\n    jmp 1b\n"))
      && not (encodes (hdr ^ "    ret ; comment\n")));
+  check "imm32 sign-extended group out of range falls back"
+    (encodes (hdr ^ "    add rax, 2147483647\n    ret\n")
+     && encodes (hdr ^ "    add rax, -2147483648\n    ret\n")
+     && encodes (hdr ^ "    add eax, 4294967295\n    ret\n")
+     && encodes (hdr ^ "    movabs rax, 4294967296\n    ret\n")
+     && not (encodes (hdr ^ "    add rax, 2147483648\n    ret\n"))
+     && not (encodes (hdr ^ "    add rax, 4294967296\n    ret\n"))
+     && not (encodes (hdr ^ "    add rax, -2147483649\n    ret\n"))
+     && not (encodes
+               (hdr ^ "    cmp qword ptr [rax], 4294967295\n    ret\n"))
+     && not (encodes (hdr ^ "    test rax, 4294967296\n    ret\n"))
+     && not (encodes (hdr ^ "    imul rax, rax, 4294967296\n    ret\n")));
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1

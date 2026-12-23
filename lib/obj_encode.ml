@@ -142,6 +142,15 @@ let check_imm_width width v =
   in
   if not ok then fail "immediate %Ld does not fit %d bits" v width
 
+(* 64-bit ALU/test/imul immediates only have an imm32
+   sign-extended form: a value outside i32 would silently
+   truncate (add rax, 4294967296 encoded as add rax, 0).
+   32-bit operands keep the full imm32 bit pattern, so only
+   width 64 is narrowed here; movabs/.quad imm64 stay legal. *)
+let check_imm_sign_extended width v =
+  if width = 64 && not (fits_i32 v) then
+    fail "immediate %Ld does not fit sign-extended imm32" v
+
 (* ---------- state ---------- *)
 
 type section = {
@@ -583,6 +592,7 @@ let emit_rm_imm st ~ext ~width ~rm ~v ~legacy_extra =
       ~opcode:(pack1 (0x83)) ~rm ~imm_n:1 ~imm_v:v ~force_rex:false
   else begin
     check_imm_width width v;
+    check_imm_sign_extended width v;
     emit_rm st ~legacy ~w:(width_w width) ~reg_idx:ext
       ~opcode:(pack1 (0x81)) ~rm ~imm_n:(min 4 (width / 8)) ~imm_v:v
       ~force_rex:false
@@ -835,6 +845,7 @@ let encode_inst st mnem prefix ops =
            let width = operand_width rm in
            if width = 0 then fail "test mem,imm without size qualifier";
            check_imm_width width v;
+           check_imm_sign_extended width v;
            emit_rm st ~legacy:(append_packed legacy (width_packed width))
              ~w:(width_w width) ~reg_idx:0
              ~opcode:(pack1 (if width = 8 then 0xf6 else 0xf7))
@@ -1063,6 +1074,7 @@ let encode_inst st mnem prefix ops =
                ~force_rex:(reg_needs_rex d)
            else begin
              check_imm_width d.rwidth v;
+             check_imm_sign_extended d.rwidth v;
              emit_rm st ~legacy:(append_packed legacy (width_packed d.rwidth))
                ~w:(width_w d.rwidth) ~reg_idx:(reg_index d)
                ~opcode:(pack1 (0x69)) ~rm:src
