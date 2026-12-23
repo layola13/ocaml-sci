@@ -141248,6 +141248,849 @@ L_E:
      && panb1_count t "jg .Laes_w_trunc0" = 1
      && panb1_count t "ja .Laes_w_trunc1" = 0
      && panb1_count t "ja .Laes_w_trunc0" = 0);
+  (* KF-NBR-01 DER/x509 cap guards (88313,
+     self-selected weakest face segment 13):
+     x509 five, ecdsa sig der/raw, rsa jwk/spki,
+     spki/pkcs8 extractors, twelve names.
+     interp and emit_c agree: negative len
+     returns 1, signed cap (cap negative
+     returns 9, olen stored first, out
+     untouched), null out/olen returns 1.
+     ASM cap compares were unsigned, so
+     negative cap wrote out and returned 0
+     (silent).  Probe 78 shapes
+     match69/fork9/silent9 -> match78,
+     silent 0. *)
+  let x1_pre =
+    "@const OK = utf8:\"ok\\n\"\n\
+     @const BAD = utf8:\"bad\\n\"\n\
+     @const CERT = hex:\\x30\\x81\\xe0\\x30\\x81\\xcb\\xa0\\x03\\x02\\x01\\x02\\x02\\x01\\x01\\x30\\x0b\\x06\\x09\\x2a\\x86\\x48\\x86\\xf7\\x0d\\x01\\x01\\x0b\\x30\\x11\\x31\\x0f\\x30\\x0d\\x06\\x03\\x55\\x04\\x03\\x0c\\x06\\x69\\x73\\x73\\x75\\x65\\x72\\x30\\x20\\x17\\x0d\\x32\\x35\\x30\\x31\\x30\\x31\\x30\\x30\\x30\\x30\\x30\\x30\\x5a\\x18\\x0f\\x32\\x30\\x33\\x35\\x30\\x31\\x30\\x31\\x30\\x30\\x30\\x30\\x30\\x30\\x5a\\x30\\x24\\x31\\x0c\\x30\\x0a\\x06\\x03\\x55\\x04\\x0a\\x0c\\x03\\x6f\\x72\\x67\\x31\\x14\\x30\\x12\\x06\\x03\\x55\\x04\\x03\\x0c\\x0b\\x65\\x78\\x61\\x6d\\x70\\x6c\\x65\\x2e\\x63\\x6f\\x6d\\x30\\x59\\x30\\x13\\x06\\x07\\x2a\\x86\\x48\\xce\\x3d\\x02\\x01\\x06\\x08\\x2a\\x86\\x48\\xce\\x3d\\x03\\x01\\x07\\x03\\x42\\x00\\x04\\x01\\x02\\x03\\x04\\x05\\x06\\x07\\x08\\x09\\x0a\\x0b\\x0c\\x0d\\x0e\\x0f\\x10\\x11\\x12\\x13\\x14\\x15\\x16\\x17\\x18\\x19\\x1a\\x1b\\x1c\\x1d\\x1e\\x1f\\x20\\x21\\x22\\x23\\x24\\x25\\x26\\x27\\x28\\x29\\x2a\\x2b\\x2c\\x2d\\x2e\\x2f\\x30\\x31\\x32\\x33\\x34\\x35\\x36\\x37\\x38\\x39\\x3a\\x3b\\x3c\\x3d\\x3e\\x3f\\x40\\x30\\x0b\\x06\\x09\\x2a\\x86\\x48\\x86\\xf7\\x0d\\x01\\x01\\x0b\\x03\\x03\\x00\\xaa\\xbb\n\
+     @const SIGDER = hex:\\x30\\x26\\x02\\x21\\x00\\x80\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x01\\x02\\x01\\x01\n\
+     @const RAW = hex:\\x80\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x01\n\
+     @const EDSPKI = hex:\\x30\\x2a\\x30\\x05\\x06\\x03\\x2b\\x65\\x70\\x03\\x21\\x00\\x20\\x21\\x22\\x23\\x24\\x25\\x26\\x27\\x28\\x29\\x2a\\x2b\\x2c\\x2d\\x2e\\x2f\\x30\\x31\\x32\\x33\\x34\\x35\\x36\\x37\\x38\\x39\\x3a\\x3b\\x3c\\x3d\\x3e\\x3f\n\
+     @const PKCS8 = hex:\\x30\\x2e\\x02\\x01\\x00\\x30\\x05\\x06\\x03\\x2b\\x65\\x70\\x04\\x22\\x04\\x20\\x40\\x41\\x42\\x43\\x44\\x45\\x46\\x47\\x48\\x49\\x4a\\x4b\\x4c\\x4d\\x4e\\x4f\\x50\\x51\\x52\\x53\\x54\\x55\\x56\\x57\\x58\\x59\\x5a\\x5b\\x5c\\x5d\\x5e\\x5f\n\
+     @const UNCOMP = hex:\\x30\\x59\\x30\\x13\\x06\\x07\\x2a\\x86\\x48\\xce\\x3d\\x02\\x01\\x06\\x08\\x2a\\x86\\x48\\xce\\x3d\\x03\\x01\\x07\\x03\\x42\\x00\\x04\\x6b\\x17\\xd1\\xf2\\xe1\\x2c\\x42\\x47\\xf8\\xbc\\xe6\\xe5\\x63\\xa4\\x40\\xf2\\x77\\x03\\x7d\\x81\\x2d\\xeb\\x33\\xa0\\xf4\\xa1\\x39\\x45\\xd8\\x98\\xc2\\x96\\x4f\\xe3\\x42\\xe2\\xfe\\x1a\\x7f\\x9b\\x8e\\xe7\\xeb\\x4a\\x7c\\x0f\\x9e\\x16\\x2b\\xce\\x33\\x57\\x6b\\x31\\x5e\\xce\\xcb\\xb6\\x40\\x68\\x37\\xbf\\x51\\xf5\n\
+     @const PKCS1S = hex:\\x30\\x07\\x02\\x02\\x0c\\xa1\\x02\\x01\\x11\n\
+     @const NSM = utf8:\"DKE\"\n\
+     @const ESM = utf8:\"EQ\"\n\
+     @extern sa_print_bytes(&m: ptr, len: u64) -> void\n\
+     @extern sa_x509_spki(cert: ptr, clen: u64, out: ptr, cap: u64, olen: ptr) -> i32\n\
+     @extern sa_x509_subject(cert: ptr, clen: u64, out: ptr, cap: u64, olen: ptr) -> i32\n\
+     @extern sa_x509_subject_cn(cert: ptr, clen: u64, out: ptr, cap: u64, olen: ptr) -> i32\n\
+     @extern sa_x509_public_key(cert: ptr, clen: u64, out: ptr, cap: u64, olen: ptr, algo: ptr) -> i32\n\
+     @extern sa_x509_validity(cert: ptr, clen: u64, nb: ptr, na: ptr) -> i32\n\
+     @extern sa_ecdsa_signature_der_to_raw(der: ptr, dlen: u64, out: ptr) -> i32\n\
+     @extern sa_ecdsa_signature_raw_to_der(raw: ptr, out: ptr, cap: u64, olen: ptr) -> i32\n\
+     @extern sa_rsa_jwk_to_spki(n: ptr, nlen: u64, e: ptr, elen: u64, out: ptr, cap: u64, olen: ptr) -> i32\n\
+     @extern sa_rsa_spki_to_jwk(der: ptr, dlen: u64, out: ptr, cap: u64, olen: ptr) -> i32\n\
+     @extern sa_ecdsa_p256_public_key_from_spki(der: ptr, dlen: u64, out: ptr) -> i32\n\
+     @extern sa_ed25519_public_key_from_spki(der: ptr, dlen: u64, out: ptr) -> i32\n\
+     @extern sa_ed25519_seed_from_pkcs8(der: ptr, dlen: u64, out: ptr) -> i32\n\
+     @chk(v: i64, want: i64) -> i64:\n\
+     L_ENTRY:\n\
+         c = eq v, want\n\
+         br c -> L_Y, L_N\n\
+     L_Y:\n\
+         !c\n\
+         return 1\n\
+     L_N:\n\
+         !c\n\
+         return 0\n\
+     @chkb(&p: ptr, idx: i64, want: i64) -> i64:\n\
+     L_ENTRY:\n\
+         q = add p, idx\n\
+         v = load q+0 as u8\n\
+         !q\n\
+         c = call @chk(v, want)\n\
+         !v\n\
+         return c\n"
+  in
+  try4_all "x1 spki cap neg len neg normal"
+    (x1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 512\n\
+        \    slot = alloc 8\n\
+        \    slot2 = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_x509_spki(&CERT, 227, &buf, neg, &slot)\n\
+        \    c = call @chk(r, 9)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 91)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_x509_spki(np, neg, &buf, 512, &slot)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 777)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_x509_spki(&CERT, 227, &buf, 512, &slot)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 48)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 91)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    done = eq cnt, 11\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !slot2\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "x1 subject cn cap neg"
+    (x1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 512\n\
+        \    slot = alloc 8\n\
+        \    slot2 = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_x509_subject(&CERT, 227, &buf, neg5, &slot)\n\
+        \    c = call @chk(r, 9)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 38)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_x509_subject_cn(&CERT, 227, &buf, neg, &slot)\n\
+        \    c = call @chk(r, 9)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 11)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_x509_subject_cn(&CERT, 227, &buf, 512, &slot)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 101)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 11)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    done = eq cnt, 11\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !slot2\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "x1 public_key cap neg algo null olen"
+    (x1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 512\n\
+        \    slot = alloc 8\n\
+        \    slot2 = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_x509_public_key(&CERT, 227, &buf, neg, &slot, &slot2)\n\
+        \    c = call @chk(r, 9)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 65)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    v = load slot2+0 as i64\n\
+        \    c = call @chk(v, 2)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_x509_public_key(&CERT, 227, &buf, 512, np, &slot2)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot2+0 as i64\n\
+        \    c = call @chk(v, 2)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_x509_public_key(&CERT, neg, &buf, 512, &slot, &slot2)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 777)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    v = load slot2+0 as i64\n\
+        \    c = call @chk(v, 888)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    done = eq cnt, 14\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !slot2\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "x1 validity len neg null nb normal"
+    (x1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 512\n\
+        \    slot = alloc 8\n\
+        \    slot2 = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_x509_validity(&CERT, neg, &slot, &slot2)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 777)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    v = load slot2+0 as i64\n\
+        \    c = call @chk(v, 888)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_x509_validity(&CERT, 227, np, &slot2)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot2+0 as i64\n\
+        \    c = call @chk(v, 888)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_x509_validity(&CERT, 227, &slot, &slot2)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 1735689600)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    v = load slot2+0 as i64\n\
+        \    c = call @chk(v, 2051222400)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    done = eq cnt, 8\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !slot2\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "x1 der raw cap neg len neg normal"
+    (x1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 512\n\
+        \    slot = alloc 8\n\
+        \    slot2 = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_ecdsa_signature_raw_to_der(&RAW, &buf, neg, &slot)\n\
+        \    c = call @chk(r, 9)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 40)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_ecdsa_signature_der_to_raw(&SIGDER, neg, &buf)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_ecdsa_signature_der_to_raw(&SIGDER, 40, &buf)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 128)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_ecdsa_signature_raw_to_der(&RAW, &buf, 512, &slot)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 48)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 38)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 40)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    done = eq cnt, 14\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !slot2\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "x1 rsa jwk cap neg len neg normal"
+    (x1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 512\n\
+        \    slot = alloc 8\n\
+        \    slot2 = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_rsa_jwk_to_spki(&NSM, 3, &ESM, 2, &buf, neg, &slot)\n\
+        \    c = call @chk(r, 9)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 29)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_rsa_jwk_to_spki(&NSM, neg, &ESM, 2, &buf, 512, &slot)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 777)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_rsa_jwk_to_spki(&NSM, 3, &ESM, 2, &buf, 512, &slot)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 48)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 27)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 29)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    done = eq cnt, 12\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !slot2\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "x1 rsa spki jwk cap neg null neg normal"
+    (x1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 512\n\
+        \    slot = alloc 8\n\
+        \    slot2 = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_rsa_spki_to_jwk(&PKCS1S, 9, &buf, neg, &slot)\n\
+        \    c = call @chk(r, 9)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 32)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_rsa_spki_to_jwk(np, neg5, &buf, 512, &slot)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 777)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_rsa_spki_to_jwk(&PKCS1S, 9, &buf, 512, &slot)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 123)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    v = load slot+0 as i64\n\
+        \    c = call @chk(v, 32)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    !v\n\
+        \    done = eq cnt, 11\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !slot2\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "x1 spki extractors len neg normal"
+    (x1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 512\n\
+        \    slot = alloc 8\n\
+        \    slot2 = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_ecdsa_p256_public_key_from_spki(&UNCOMP, neg, &buf)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_ecdsa_p256_public_key_from_spki(&UNCOMP, 91, &buf)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 107)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_ed25519_public_key_from_spki(&EDSPKI, neg5, &buf)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_ed25519_public_key_from_spki(&EDSPKI, 44, &buf)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 32)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    done = eq cnt, 10\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !slot2\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "x1 pkcs8 len neg null out normal"
+    (x1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    cnt = 0\n\
+        \    buf = alloc 512\n\
+        \    slot = alloc 8\n\
+        \    slot2 = alloc 8\n\
+        \    neg = sub 0, 1\n\
+        \    neg5 = sub 0, 5\n\
+        \    np = 0 as ptr\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_ed25519_seed_from_pkcs8(&PKCS8, neg, &buf)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_ed25519_seed_from_pkcs8(&PKCS8, 48, np)\n\
+        \    c = call @chk(r, 1)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 1, 170)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    store buf+0, 170 as u8\n\
+        \    store buf+1, 170 as u8\n\
+        \    store slot+0, 777 as i64\n\
+        \    store slot2+0, 888 as i64\n\
+        \    r = call @sa_ed25519_seed_from_pkcs8(&PKCS8, 48, &buf)\n\
+        \    c = call @chk(r, 0)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    c = call @chkb(&buf, 0, 64)\n\
+        \    cnt = add cnt, c\n\
+        \    !c\n\
+        \    done = eq cnt, 8\n\
+        \    !cnt\n\
+        \    br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \    call @sa_print_bytes(&OK, 3)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \    call @sa_print_bytes(&BAD, 4)\n\
+        \    br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \    !done\n\
+        \    !r\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !slot2\n\
+        \    !neg\n\
+        \    !neg5\n\
+        \    !np\n\
+        \    return 42\n")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "x1 asm guard text"
+    (let t =
+       panb1_asm_text
+         (x1_pre
+          ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \    buf = alloc 512\n\
+        \    slot = alloc 8\n\
+        \    slot2 = alloc 8\n\
+        \    a = call @sa_x509_spki(&CERT, 227, &buf, 512, &slot)\n\
+        \    b = call @sa_rsa_jwk_to_spki(&NSM, 3, &ESM, 2, &buf, 512, &slot)\n\
+        \    c = call @sa_rsa_spki_to_jwk(&PKCS1S, 9, &buf, 512, &slot)\n\
+        \    !a\n\
+        \    !b\n\
+        \    !c\n\
+        \    !buf\n\
+        \    !slot\n\
+        \    !slot2\n\
+        \    return 0\n")
+     in
+     panb1_count t "jg .Lx_wo_trunc" = 1
+     && panb1_count t "ja .Lx_wo_trunc" = 0
+     && panb1_count t "jg .Lrsa_j_trunc" = 1
+     && panb1_count t "ja .Lrsa_j_trunc" = 0
+     && panb1_count t "jg .Lrsa_s_trunc" = 1
+     && panb1_count t "ja .Lrsa_s_trunc" = 0);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
