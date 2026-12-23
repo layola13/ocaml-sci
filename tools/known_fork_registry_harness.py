@@ -1050,7 +1050,118 @@ def u4():
     ok &= reject_case("P-U4-负形", r, "待实施批形锁条applicability=类级(V3-3)", "GM-U4")
     return ok
 
-USTEPS = {1: u1, 2: u2, 3: u3, 4: u4}
+def u5():
+    ok = True
+    c = consumer_mod()
+    reg = c.load_registry(str(REG))
+    flaky = reg_entry("KF-TMO-11")
+    reg_eps = {ep: {k: v.get(k) for k in ("rc", "wait", "stdout", "stderr")}
+               for ep, v in flaky["shapes"].items()}
+    def retry_shape(first_eps, retry_eps, red=None):
+        s = c.shape_record(flaky["key"], "hash", "timeout", {},
+                           first=first_eps, retry=retry_eps,
+                           consecutive_red_count=red)
+        return s
+    # H2 正例：首跑失败 retry 同值 / 转绿，双报首跑计数不改写
+    good, _ = judge_ev("N-H2-正例", retry_shape(reg_eps, copy.deepcopy(reg_eps)),
+                       "归一-flaky 边缘", "GM-U5", "flaky首跑timeout retry同值双报入flaky边缘列",
+                       check=lambda r: r["actual"] == "归一-flaky 边缘"
+                       and r.get("double_report") and r.get("first_count_preserved"))
+    ok &= good
+    green = {"interp": {"rc": 0, "wait": None, "stdout": "ok", "stderr": ""},
+             "emit_c": {"rc": 0, "wait": None, "stdout": "ok", "stderr": ""}}
+    good, _ = judge_ev("N-H2-正例", retry_shape(reg_eps, green),
+                       "归一-flaky 边缘", "GM-U5", "flaky首跑失败retry转绿双报")
+    ok &= good
+    # H2 负例：retry 仍失败 / 失败文变
+    fail = {"interp": {"rc": 1, "wait": None, "stdout": "", "stderr": "响亮FAIL"},
+            "emit_c": {"rc": 1, "wait": None, "stdout": "", "stderr": "响亮FAIL"}}
+    good, _ = judge_ev("N-H2", retry_shape(reg_eps, fail), "V-NONORM", "GM-U5",
+                       "retry仍失败不归一首跑计数不改写",
+                       check=lambda r: r["actual"] == "V-NONORM" and r["column"] == "未解释"
+                       and r.get("first_count_preserved"))
+    ok &= good
+    textvar = copy.deepcopy(reg_eps)
+    textvar["emit_c"] = {"rc": None, "wait": "timeout", "stdout": "", "stderr": "失败文变"}
+    good, _ = judge_ev("N-H2", retry_shape(reg_eps, textvar), "V-NONORM", "GM-U5",
+                       "retry失败文变不归一",
+                       check=lambda r: r["actual"] == "V-NONORM" and r["column"] == "未解释")
+    ok &= good
+    # H2 连红：阈值 3（VQ7 定版）达阈冻结，未达正例
+    good, _ = judge_ev("N-H2-连红", retry_shape(reg_eps, copy.deepcopy(reg_eps), red=3),
+                       "V-NONORM+V-FREEZE", "GM-U5", "连红3达阈值形变报警(VQ7连红=3)",
+                       check=lambda r: r["actual"] == "V-NONORM+V-FREEZE")
+    ok &= good
+    good, _ = judge_ev("N-H2-连红未达", retry_shape(reg_eps, copy.deepcopy(reg_eps), red=2),
+                       "归一-flaky 边缘", "GM-U5", "连红2未达阈值正例对照")
+    ok &= good
+    # tls suite 面 retry 转绿双报
+    tls = reg_entry("KF-TLS-01")
+    s = c.shape_record(tls["key"], "pin", "suite", {},
+                       first={"asm": {"rc": 1, "wait": None, "stdout": "", "stderr": "响亮FAIL间歇(F-conn)"}},
+                       retry={"asm": {"rc": 0, "wait": None, "stdout": "ok", "stderr": ""}})
+    good, _ = judge_ev("N-H2-tls", s, "归一-flaky 边缘", "GM-U5",
+                       "tls pin首跑失败retry转绿suite面双报",
+                       check=lambda r: r["actual"] == "归一-flaky 边缘" and r["face"] == "suite")
+    ok &= good
+    # H3 计数：逐例判定集（aa997/flaky/timeout/静默/邻面/形锁/held）
+    verdicts = []
+    for rid, face in [("KF-DIR-03", "mismatch"), ("KF-TMO-11", "timeout"),
+                      ("KF-TMO-01", "timeout"), ("KF-NBR-01", "mismatch"),
+                      ("KF-PAN-02", "mismatch"), ("KF-DIR-05", "mismatch"),
+                      ("KF-CAP-01", "mismatch")]:
+        verdicts.append(c.judge(reg, entry_shape(reg_entry(rid), face=face),
+                                mode="on", original_status="diff_mismatch"))
+    silent = c.judge(reg, c.shape_record(
+        "abcdef0131", "hash", "mismatch",
+        {"interp": {"rc": 0, "wait": None, "stdout": "1", "stderr": ""},
+         "emit_c": {"rc": 0, "wait": None, "stdout": "2", "stderr": ""}}),
+        mode="on", original_status="diff_mismatch")
+    verdicts.append(silent)
+    export = c.count_export(verdicts)
+    correct_rows = [{"column": c.export_column(v)[0], "face": c.export_column(v)[1]}
+                    for v in verdicts]
+    correct = {"rows": correct_rows, "silent_total": sum(v["silent_delta"] for v in verdicts)}
+    good = not c.validate_count_export(verdicts, correct)
+    ev("N-H3-正例", "计数", "-", f"正确四列三面导出逐条对账={json.dumps(export, ensure_ascii=False)}",
+       "不适用-计数", "-", json.dumps(export, ensure_ascii=False),
+       correct["silent_total"], "通过" if good else "V-FAIL", "通过", "GM-U5")
+    ok &= good
+    forms = []
+    rows = copy.deepcopy(correct_rows); rows[0]["column"] = "登记等价"
+    forms.append(("aa997入登记等价列", {"rows": rows, "silent_total": correct["silent_total"]}))
+    rows = copy.deepcopy(correct_rows); rows[1]["column"] = "登记等价"
+    forms.append(("flaky边缘入基集等价列", {"rows": rows, "silent_total": correct["silent_total"]}))
+    rows = copy.deepcopy(correct_rows); rows[2]["face"] = "mismatch"
+    forms.append(("timeout条入mismatch面", {"rows": rows, "silent_total": correct["silent_total"]}))
+    forms.append(("静默错值数被等价增量抵销",
+                  {"rows": copy.deepcopy(correct_rows), "silent_total": 0}))
+    for desc, claimed in forms:
+        viol = c.validate_count_export(verdicts, claimed)
+        actual = "V-REJECT" if viol else "V-FAIL"
+        ev("N-H3", "计数", "-", f"计数列错置:{desc} 违例={json.dumps(viol, ensure_ascii=False)} 总数不抵列错",
+           "不适用-计数", viol[0]["field"] if viol else "-",
+           json.dumps(export, ensure_ascii=False), correct["silent_total"],
+           actual, "V-REJECT", "GM-U5")
+        ok &= actual == "V-REJECT"
+    # P-U5 对账：静默独立、suite 不入语料计数（分面）、retry 首跑基数不变
+    checks = [("四列三面导出与逐例对账无差", not c.validate_count_export(verdicts, correct)),
+              ("静默数独立呈现=1不抵销", export["mismatch"]["静默错值"] == 1),
+              ("timeout面与mismatch面分表", export["timeout"]["登记等价"] == 1
+               and export["timeout"]["flaky 边缘"] == 1),
+              ("形锁/邻面分列子列XQ6", export["mismatch"]["形锁"] == 1
+               and export["mismatch"]["登记邻面"] == 1),
+              ("aa997/held并非等价+held列", export["mismatch"]["登记非等价+held"] == 2),
+              ("suite面单列不入语料计数", export["suite"]["登记等价"] == 0)]
+    good = all(v for _, v in checks)
+    ev("P-U5", "计数", "-", "计数对账 " + ";".join(f"{k}={'ok' if v else 'BAD'}" for k, v in checks)
+       + f" export={json.dumps(export, ensure_ascii=False)}",
+       "不适用-对账", "-", json.dumps(export, ensure_ascii=False), 1,
+       "通过" if good else "V-FAIL", "通过", "GM-U5")
+    ok &= good
+    return ok
+
+USTEPS = {1: u1, 2: u2, 3: u3, 4: u4, 5: u5}
 
 def main_segment3(step=None):
     global EVIDENCE_NAME

@@ -510,6 +510,14 @@ def lookup_one(reg, shape):
                     "hit_id": (hit or {}).get("id"),
                     "alarm": f"C3-6:连红{shape['consecutive_red_count']}达阈值{red_n}(VQ7定版)形变报警",
                     **double}
+        retry_eps = [retry_shape.get(ep) or {} for ep in ("interp", "emit_c", "asm")
+                     if retry_shape.get(ep)]
+        retry_green = bool(retry_eps) and all(ep.get("rc") == 0 for ep in retry_eps)
+        if retry_green and hit and hit.get("class") in ("timeout", "flaky-tls"):
+            return {"lookup_result": hit["id"], "non_whitelist_diff": [],
+                    "column": "flaky 边缘/" + face_of(hit), "silent_delta": 0,
+                    "actual": "归一-flaky 边缘", "hit_id": hit["id"],
+                    "alarm": "C3-6:首跑失败retry转绿双报,首跑计数不改写", **double}
         if retry_r["actual"].startswith("归一"):
             # 首跑失败、重试转绿/同值：只解释此形，入 flaky 边缘列双报
             r = dict(retry_r); r.update(double)
