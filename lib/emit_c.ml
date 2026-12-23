@@ -5840,9 +5840,14 @@ let emit_c (m : module_) : string =
   (* Residual22 P1b B-lite (muse 82713): panic stderr
      aligns the interpreter shape "PANIC: code=<n> <msg>".
      Internal panics take the canonical interp msg for
-     their code from this table (same-code second texts
-     and the 101 block detail stay registered residuals;
-     ASM panic text is a registered residual, not here).
+     their code from this table; same-code second texts
+     pass their exact interp msg through sa_panic_msg
+     at the 14 second-text sites (KF-PAN-02, muse
+     83211 PQ2; the 1215 extend site is unreachable
+     while the i63 extend-overflow quirk stands, both
+     ends).  The 101 block detail, the borrowed-code
+     sites (unicode null/OOM, yaml throw) and ASM
+     panic text stay registered residuals.
      User Panic/Panic_msg/assert_eq go through
      sa_panic_user so a user code colliding with an
      internal code never picks up the table msg, and
@@ -5857,6 +5862,10 @@ let emit_c (m : module_) : string =
   if (len) fwrite(msg, 1, (size_t)len, stderr);
   fputc('\n', stderr);
   exit((int)(128 + (code & 127)));
+}
+static SA_UNUSED void sa_panic_msg(uint64_t code,
+                                   const char *msg) {
+  sa_panic_user(code, msg, strlen(msg));
 }
 static SA_UNUSED void sa_panic(uint64_t code) {
   const char *msg;
@@ -14136,31 +14145,31 @@ static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
     if (b0 < 0x80) { cp = b0; clen = 1; }
     else if (b0 >= 0xC2 && b0 <= 0xDF) {
       uint32_t b1;
-      if (i + 1 >= len) sa_panic(1402);
+      if (i + 1 >= len) sa_panic_msg(1402, "sa_unicode_normalize: invalid UTF-8 input");
       b1 = s[i + 1];
-      if ((b1 & 0xC0) != 0x80) sa_panic(1402);
+      if ((b1 & 0xC0) != 0x80) sa_panic_msg(1402, "sa_unicode_normalize: invalid UTF-8 input");
       cp = ((b0 & 0x1F) << 6) | (b1 & 0x3F); clen = 2;
     } else if (b0 >= 0xE0 && b0 <= 0xEF) {
       uint32_t b1, b2;
-      if (i + 2 >= len) sa_panic(1402);
+      if (i + 2 >= len) sa_panic_msg(1402, "sa_unicode_normalize: invalid UTF-8 input");
       b1 = s[i + 1]; b2 = s[i + 2];
-      if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80) sa_panic(1402);
-      if (b0 == 0xE0 && b1 < 0xA0) sa_panic(1402);
-      if (b0 == 0xED && b1 > 0x9F) sa_panic(1402);
+      if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80) sa_panic_msg(1402, "sa_unicode_normalize: invalid UTF-8 input");
+      if (b0 == 0xE0 && b1 < 0xA0) sa_panic_msg(1402, "sa_unicode_normalize: invalid UTF-8 input");
+      if (b0 == 0xED && b1 > 0x9F) sa_panic_msg(1402, "sa_unicode_normalize: invalid UTF-8 input");
       cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
       clen = 3;
     } else if (b0 >= 0xF0 && b0 <= 0xF4) {
       uint32_t b1, b2, b3;
-      if (i + 3 >= len) sa_panic(1402);
+      if (i + 3 >= len) sa_panic_msg(1402, "sa_unicode_normalize: invalid UTF-8 input");
       b1 = s[i + 1]; b2 = s[i + 2]; b3 = s[i + 3];
       if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80
-          || (b3 & 0xC0) != 0x80) sa_panic(1402);
-      if (b0 == 0xF0 && b1 < 0x90) sa_panic(1402);
-      if (b0 == 0xF4 && b1 > 0x8F) sa_panic(1402);
+          || (b3 & 0xC0) != 0x80) sa_panic_msg(1402, "sa_unicode_normalize: invalid UTF-8 input");
+      if (b0 == 0xF0 && b1 < 0x90) sa_panic_msg(1402, "sa_unicode_normalize: invalid UTF-8 input");
+      if (b0 == 0xF4 && b1 > 0x8F) sa_panic_msg(1402, "sa_unicode_normalize: invalid UTF-8 input");
       cp = ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12)
          | ((b2 & 0x3F) << 6) | (b3 & 0x3F);
       clen = 4;
-    } else sa_panic(1402);
+    } else sa_panic_msg(1402, "sa_unicode_normalize: invalid UTF-8 input");
     sa_cx_uni_decompose(form, cp, &acc);
     i += clen;
   }
@@ -28146,9 +28155,10 @@ static SA_UNUSED void *sa_cx_st_gv_extend(void *gvp, void *slice,
     len = (int64_t)gv->len;
     cap = (int64_t)gv->cap;
     if (add_len < 0 || len > sa_cx_st_i63(INT64_MAX) - add_len)
-      sa_panic(1216);
+      sa_panic_msg(1216, "growvec extend overflow");
     needed = len + add_len;
-    if (needed > cap) sa_panic(1215);
+    if (needed > cap)
+      sa_panic_msg(1215, "growvec extend exceeds reservation");
     count = add_len * elem_size;
     if (count > 0)
       memcpy((unsigned char *)gv->data + (size_t)(len * elem_size),
@@ -31017,7 +31027,7 @@ static SA_UNUSED void *sa_cx_libc_malloc_impl(uint64_t size) {
   int64_t n = sa_cx_mem_i63((int64_t)size);
   void *ptr;
   if (n < 0) {
-    sa_panic(107);
+    sa_panic_msg(107, "malloc size negative");
     return 0;
   }
   ptr = sa_cx_mem_block((uint64_t)n);
@@ -47821,7 +47831,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
      produce C that cc rejects with a redefinition error.  Fail
      loudly here instead.  Libc externs emit no symbol. *)
   let emitted_symbols =
-    [ "main"; "sa_f64"; "sa_bits"; "sa_sext"; "sa_panic";
+    [ "main"; "sa_f64"; "sa_bits"; "sa_sext"; "sa_panic"; "sa_panic_msg";
       "sa_argc_g"; "sa_argv_g"; "sa_reg_tab"; "sa_reg_cap";
       "sa_reg_n"; "sa_reg_ready"; "sa_reg_init"; "sa_reg_hash";
       "sa_reg_grow"; "sa_reg_add"; "sa_reg_remove";
