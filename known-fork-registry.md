@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=30 candidates=0 tombstones=11 change_log=31
+counts: entries=29 candidates=0 tombstones=12 change_log=32
 layers: A=24 B=12 C=5
-registry_sha256: 28d712c60ca1efa8baa40be9bc8db2a3a309fba34887ac36c3133d5cf98555cd
+registry_sha256: d215b7f175689f38352bee2782e18bb64c0b52005cc31379e7e1a6eaa25792b8
 
 ## entries
 
@@ -63,67 +63,6 @@ registry_sha256: 28d712c60ca1efa8baa40be9bc8db2a3a309fba34887ac36c3133d5cf98555c
   "last_seen": "AB2 ASM abort补齐(84518)",
   "gaps": [
     "AB2已实施(84518):ASM两名(abort/sa_std_process_abort)写PANIC整行后SIGABRT信号死,stderr与interp/emit_c逐字同;exit形134/-6登记等价留存"
-  ]
-}
-```
-
-### KF-ASM-01
-```json
-{
-  "id": "KF-ASM-01",
-  "layer": "C",
-  "class": "asm-text",
-  "key_type": "class-rule",
-  "key": "panic-asm-text",
-  "name": "panic ASM固定码无文本(B2)",
-  "shapes": {
-    "interp": {
-      "rc": null,
-      "wait": "panic101",
-      "stdout": "",
-      "stderr": "规范文前缀+细节"
-    },
-    "asm": {
-      "rc": 191,
-      "wait": null,
-      "stdout": "",
-      "stderr": ""
-    }
-  },
-  "cause": "待实施消除",
-  "normalize": {
-    "equiv_class": "asm-text",
-    "allow_fields": [
-      "rc",
-      "wait",
-      "stderr_text"
-    ],
-    "short_transfer_scope": null
-  },
-  "status": "待实施批",
-  "batch": "B0/B1/B2",
-  "ruling": {
-    "dispatch_relay": 83159,
-    "ruling_relay": 83211,
-    "files": [
-      "DESIGN-ruili-c-panic-residual-closure-20261223.md",
-      "RESULT-ruili-c-panic-residual-closure-20261223.md"
-    ]
-  },
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "对应批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "segment2 T4形锁入表",
-  "last_seen": "84911 B1段",
-  "gaps": [
-    "PQ4/PQ5 B1动态文已落地(84911第二簇):.Lsa_panic_dyn条件发射helper,Panic/Panic_msg/assert_eq三端逐字节等,probe27match静默0,pin panb1 20名;码/len i63归一+PQ6守卫(len<=0/过1GiB帽/null空文)emit_c sa_panic_user同归一;B0修rc经84911段实测修正:rc公式128+(code&127)下1215=191/1216=192/9001=169,ASM裸mov现形已与interp/C全等(设计稿255/128/239为算术误)",
-    "剩余B2内部固定码rodata整行文(100/107/109/1215push-extend/1216reservation-extend/1402form-UTF8拆标签/9001)待实施,helper入口可复用;子帽过读/守卫面(SIGSEGV/malloc负/heap帽)登记PQ7;G4 inferred标注沿用"
   ]
 }
 ```
@@ -1784,6 +1723,71 @@ registry_sha256: 28d712c60ca1efa8baa40be9bc8db2a3a309fba34887ac36c3133d5cf98555c
 }
 ```
 
+### KF-ASM-01
+```json
+{
+  "id": "KF-ASM-01",
+  "layer": "C",
+  "class": "asm-text",
+  "key_type": "class-rule",
+  "key": "panic-asm-text",
+  "name": "panic ASM固定码无文本(B2)",
+  "shapes": {
+    "interp": {
+      "rc": null,
+      "wait": "panic101",
+      "stdout": "",
+      "stderr": "规范文前缀+细节"
+    },
+    "asm": {
+      "rc": 191,
+      "wait": null,
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "待实施消除",
+  "normalize": {
+    "equiv_class": "asm-text",
+    "allow_fields": [
+      "rc",
+      "wait",
+      "stderr_text"
+    ],
+    "short_transfer_scope": null
+  },
+  "status": "已消除",
+  "batch": "B0/B1/B2",
+  "ruling": {
+    "dispatch_relay": 83159,
+    "ruling_relay": 83211,
+    "files": [
+      "DESIGN-ruili-c-panic-residual-closure-20261223.md",
+      "RESULT-ruili-c-panic-residual-closure-20261223.md",
+      "PROBE-ruili-c-panic-third-cluster-20261223.md",
+      "RESULT-ruili-c-panic-third-cluster-20261223.md"
+    ],
+    "closure_relay": 85088
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "对应批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T4形锁入表",
+  "last_seen": "panic第三簇B2实施(84911/85088)",
+  "gaps": [
+    "B1动态文已落地(84911第二簇):.Lsa_panic_dyn条件发射helper,Panic/Panic_msg/assert_eq三端逐字节等,probe27match静默0,pin panb1 20名;码/len i63归一+PQ6守卫emit_c同归一;B0 rc三码现形已等(1215=191/1216=192/9001=169)",
+    "B2固定码文已落地(84911/85088第三簇):100/107(heap+stack)/109/1215push/1216reservation/1402form-UTF8拆标签/9001经B1 helper rodata文三端逐字节等,ASM growvec extend镜像i63 quirk(非零add_len恒1216 extend overflow,1215 extend标签不可达镜像),probe22形20match+2登记形静默0,pin panb2 23名;旧无文形再现入未解释",
+    "邻面登记不随本条退役消失:ASM heap 16MiB arena帽(alloc>16MiB且<=1GiB ASM panic107/interp+C ok)、unicode len>200000/arena帽1402 OOM文、growvec new OOM 1217无文、null/OOB SIGSEGV与malloc负守卫面(PQ7);heap alloc>1GiB/负数三端统一panic107(85088),借码4点exact oracle文同簇闭合(见KF-PAN-02墓碑gaps更新)"
+  ]
+}
+```
+
 ### KF-CAP-01
 ```json
 {
@@ -2384,8 +2388,8 @@ registry_sha256: 28d712c60ca1efa8baa40be9bc8db2a3a309fba34887ac36c3133d5cf98555c
   "last_seen": "panic第二文本P-A实施(84911)",
   "gaps": [
     "P-A定点传文14点已实施(84911自选,PQ2 83211):sa_panic_msg逐字传interp第二文(malloc107/gv extend1215+1216/unicode UTF-8x11),probe17形16match+1登记静默0,pin pan2 16名双端锁;1215 extend点因i63 extend恒1216 quirk双端不可达,字面已改;旧分叉形再现入未解释",
-    "借码文4点待裁文案(PQ3荐正名但文案未定):unicode null/OOMx2借1402 form文、yaml throw借100 division文,本段未硬翻",
-    "邻面待裁:heap alloc超1GiB interp panic107/C rc0返null(stack_alloc双端107同文),非第二文本面"
+    "借码文4点已闭合(85088第三簇):unicode null对齐interp oracle rc1 expected pointer原文、OOMx2传sa_unicode_normalize: out of memory、yaml throw传yaml: throw without handler,pin panb2锁",
+    "邻面heap alloc已闭合(85088第三簇):alloc>1GiB/负数interp/C/ASM统一panic107 allocation size out of range,pin panb2锁;ASM 16MiB arena帽面差登记见KF-ASM-01墓碑gaps"
   ]
 }
 ```
@@ -2704,6 +2708,16 @@ registry_sha256: 28d712c60ca1efa8baa40be9bc8db2a3a309fba34887ac36c3133d5cf98555c
   "ruling_relay": 84911,
   "segment": "panic-asm-b1",
   "type": "改"
+}
+```
+
+```json
+{
+  "entry_id": "KF-ASM-01",
+  "note": "panic第三簇实施(muse84911续派+85088裁决):ASM B2固定码文+extend i63 quirk镜像、heap alloc[0,1GiB]外三端panic107、借码4点exact oracle文,probe20match+2登记形静默0,pin panb2 23名;KF-ASM-01退役墓碑entries30->29/tombstones11->12,change_log31->32,KF-PAN-02墓碑借码/heap gaps闭合更新",
+  "ruling_relay": 85088,
+  "segment": "panic-third-cluster",
+  "type": "退役"
 }
 ```
 

@@ -137212,6 +137212,203 @@ L_E:
     (let t = panb1_asm_text "@main() -> i32:\nL_E:\n    panic(7)\n" in
      panb1_count t ".Lsa_panic_dyn:" = 1
      && panb1_count t "PANIC: code=" = 1);
+  (* panic third cluster (KF-ASM-01 B2 + borrowed-code
+     exact oracle wording + heap alloc 107, muse
+     84911/85088): ASM fixed-code sites write the
+     interp line via the B1 helper (div/rem 100,
+     alloc/stack 107, chan 109, growvec 1215/1216,
+     unicode 1402 form/UTF-8 split labels, checked
+     9001); ASM growvec extend mirrors the interp/C
+     i63 extend-overflow quirk (nonzero add_len
+     panics 1216); heap alloc outside [0,1GiB]
+     panics 107 on interp/C/ASM (ASM 16MiB arena
+     cap stays the PQ7 registered face); borrowed
+     sites take exact oracle wording (unicode null
+     aligns the interp rc1 expected-pointer shape,
+     OOM/yaml texts locked by generated-C checks). *)
+  let panb2_gv =
+    "@extern sa_growvec_new(elem: u64, max: u64) -> ptr\n\
+     @extern sa_growvec_push(gv: ptr, v: u64, elem: u64) -> ptr\n\
+     @extern sa_growvec_extend_from_slice(gv: ptr, slice: ptr, elem: u64) -> ptr\n\
+     @const SRC = utf8:\"xyz\"\n"
+  in
+  let panb2_ext addlen =
+    panb2_gv
+    ^ Printf.sprintf
+        "@main() -> i32:\nL_E:\n\
+        \    gv = call @sa_growvec_new(8, 4)\n\
+        \    slice = alloc 16\n\
+        \    store slice+0, &SRC as ptr\n\
+        \    store slice+8, %d as i64\n\
+        \    r = call @sa_growvec_extend_from_slice(gv, &slice, 8)\n\
+        \    !r\n    !slice\n    !gv\n    return 0\n"
+        addlen
+  in
+  panb1_err_all "panb2 div0 100 stderr"
+    "@main() -> i32:\nL_E:\n    z = 0 as i64\n\
+    \    q = sdiv 10, z\n    !q\n    return 0\n"
+    228 "" "PANIC: code=100 division by zero\n";
+  panb1_err_all "panb2 rem0 100 stderr"
+    "@main() -> i32:\nL_E:\n    z = 0 as i64\n\
+    \    q = srem 10, z\n    !q\n    return 0\n"
+    228 "" "PANIC: code=100 division by zero\n";
+  panb1_err_all "panb2 heap over1g 107 stderr"
+    "@main() -> i32:\nL_E:\n    buf = alloc 1073741825\n    !buf\n    return 0\n"
+    235 "" "PANIC: code=107 allocation size out of range\n";
+  panb1_err_all "panb2 heap neg 107 stderr"
+    "@main() -> i32:\nL_E:\n    n = sub 0, 1\n    buf = alloc n\n    !buf\n    return 0\n"
+    235 "" "PANIC: code=107 allocation size out of range\n";
+  panb1_err_all "panb2 stack over1g 107 stderr"
+    "@main() -> i32:\nL_E:\n    buf = stack_alloc 1073741825\n    !buf\n    return 0\n"
+    235 "" "PANIC: code=107 allocation size out of range\n";
+  panb1_err_all "panb2 chan closed 109 stderr"
+    ("@extern sa_chan_make(capacity: u32, &out_handle: ptr) -> i32\n\
+      @extern sa_chan_send(handle: u64, *value: ptr) -> i32\n\
+      @extern sa_chan_close(handle: u64) -> i32\n\
+      @main() -> i32:\nL_E:\n    slot = alloc 8\n    val = alloc 16\n\
+      \    st = call @sa_chan_make(4, &slot)\n    !st\n\
+      \    ch = load slot+0 as u64\n\
+      \    st = call @sa_chan_close(ch)\n    !st\n\
+      \    store val+0, 42 as i64\n    store val+8, 7 as i64\n\
+      \    st = call @sa_chan_send(ch, *val)\n    !st\n\
+      \    !val\n    !slot\n    !ch\n    return 0\n")
+    237 "" "PANIC: code=109 sa_task: send on closed channel\n";
+  panb1_err_all "panb2 checked add 9001 stderr"
+    "@extern sa_num_add_checked(a: i64, b: i64) -> i64\n\
+     @main() -> i32:\nL_E:\n\
+    \    r = call @sa_num_add_checked(9223372036854775807, 1)\n\
+    \    !r\n    return 0\n"
+    169 "" "PANIC: code=9001 arithmetic overflow\n";
+  panb1_err_all "panb2 checked sub 9001 stderr"
+    "@extern sa_num_sub_checked(a: i64, b: i64) -> i64\n\
+     @main() -> i32:\nL_E:\n\
+    \    r = call @sa_num_sub_checked(-9223372036854775807, 2)\n\
+    \    !r\n    return 0\n"
+    169 "" "PANIC: code=9001 arithmetic overflow\n";
+  panb1_err_all "panb2 checked mul 9001 stderr"
+    "@extern sa_num_mul_checked(a: i64, b: i64) -> i64\n\
+     @main() -> i32:\nL_E:\n\
+    \    r = call @sa_num_mul_checked(4611686018427387904, 4)\n\
+    \    !r\n    return 0\n"
+    169 "" "PANIC: code=9001 arithmetic overflow\n";
+  panb1_err_all "panb2 gv push 1215 stderr"
+    (panb2_gv
+     ^ "@main() -> i32:\nL_E:\n\
+        \    gv = call @sa_growvec_new(8, 1)\n\
+        \    r = call @sa_growvec_push(gv, 111, 8)\n    !r\n\
+        \    r = call @sa_growvec_push(gv, 222, 8)\n    !r\n\
+        \    !gv\n    return 0\n")
+    191 "" "PANIC: code=1215 growvec push exceeds reservation\n";
+  panb1_err_all "panb2 gv new 1216 stderr"
+    (panb2_gv
+     ^ "@main() -> i32:\nL_E:\n\
+        \    gv = call @sa_growvec_new(8, 1152921504606846976)\n\
+        \    !gv\n    return 0\n")
+    192 "" "PANIC: code=1216 growvec reservation overflow\n";
+  panb1_err_all "panb2 gv ext neg 1216 stderr" (panb2_ext (-1))
+    192 "" "PANIC: code=1216 growvec extend overflow\n";
+  panb1_err_all "panb2 gv ext small 1216 stderr" (panb2_ext 1)
+    192 "" "PANIC: code=1216 growvec extend overflow\n";
+  panb1_err_all "panb2 gv ext zero ok" (panb2_ext 0) 0 "" "";
+  panb1_err_all "panb2 uni form 1402 stderr" (pan2_uni "\\x65" 1 99)
+    250 "" "PANIC: code=1402 sa_unicode_normalize: invalid form code\n";
+  panb1_err_all "panb2 uni utf8 1402 stderr" (pan2_uni "\\xff" 1 0)
+    250 "" "PANIC: code=1402 sa_unicode_normalize: invalid UTF-8 input\n";
+  panb1_err_all "panb2 stdout pre div0"
+    "@const PRE = utf8:\"pre\\n\"\n\
+     @extern sa_print_bytes(&msg: ptr, len: u64) -> void\n\
+     @main() -> i32:\nL_E:\n    call @sa_print_bytes(&PRE, 4)\n\
+    \    z = 0 as i64\n    q = sdiv 10, z\n    !q\n    return 0\n"
+    228 "pre\n" "PANIC: code=100 division by zero\n";
+  (* interp Runtime_error propagates out of run_module
+     (bin/main catches it as rc1 error[Runtime]); the
+     pin mirrors that boundary instead of r22_err_both *)
+  let panb2_rt_both name src want_code want_err =
+    let interp_err = Buffer.create 64 in
+    let interp_code =
+      let m = Compile.load_source ~filename:"<panb2>" src in
+      ignore (Compile.verify m);
+      try
+        Interp.run_module m ~argv:[] ~gas_limit:None
+          ~stdout:(fun _ -> ())
+          ~stderr:(Buffer.add_string interp_err)
+      with Interp.Runtime_error msg ->
+        Buffer.add_string interp_err
+          (Printf.sprintf "error[Runtime]: %s\n" msg);
+        1
+    in
+    let cpath = Filename.temp_file "panb2" ".c" in
+    let bpath = Filename.temp_file "panb2" ".bin" in
+    let epath = Filename.temp_file "panb2" ".err" in
+    let oc = open_out cpath in
+    output_string oc (r22_emit src);
+    close_out oc;
+    let build =
+      Sys.command
+        (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>/dev/null"
+           (Filename.quote bpath) (Filename.quote cpath))
+    in
+    let c_code =
+      if build <> 0 then -1
+      else
+        Sys.command
+          (Printf.sprintf "%s >/dev/null 2>%s"
+             (Filename.quote bpath) (Filename.quote epath))
+    in
+    let c_err =
+      let ic = open_in_bin epath in
+      let t = really_input_string ic (in_channel_length ic) in
+      close_in ic;
+      t
+    in
+    List.iter Sys.remove [ cpath; bpath; epath ];
+    report name
+      (interp_code = want_code && c_code = want_code
+       && Buffer.contents interp_err = want_err && c_err = want_err)
+      (Printf.sprintf "interp %d [%s] c %d [%s]" interp_code
+         (Buffer.contents interp_err) c_code c_err)
+  in
+  panb2_rt_both "panb2 uni null oracle stderr"
+    "@extern sa_unicode_normalize(text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64\n\
+     @main() -> i32:\nL_E:\n    buf = alloc 64\n\
+    \    r = call @sa_unicode_normalize(0, 1, 0, &buf, 64)\n\
+    \    !r\n    !buf\n    return 0\n"
+    1 "error[Runtime]: expected pointer\n";
+  panb2_rt_both "panb2 uni null len0 ok"
+    "@extern sa_unicode_normalize(text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64\n\
+     @main() -> i32:\nL_E:\n    buf = alloc 64\n\
+    \    r = call @sa_unicode_normalize(0, 0, 99, &buf, 64)\n\
+    \    !r\n    !buf\n    return 0\n"
+    0 "";
+  check "panb2 uni oom exact text x2"
+    (panb1_count
+       (r22_emit (pan2_uni "\\x65" 1 0))
+       "sa_panic_msg(1402, \"sa_unicode_normalize: out of memory\")"
+     = 2);
+  check "panb2 yaml throw exact text"
+    (panb1_count
+       (r22_emit
+          "@extern sa_yaml_parse(&text: ptr, text_len: u64) -> i64\n\
+           @const T = utf8:\"a: 1\\n\"\n\
+           @main() -> i32:\nL_E:\n\
+          \    r = call @sa_yaml_parse(&T, 5)\n    !r\n    return 0\n")
+       "sa_panic_msg(100, \"yaml: throw without handler\")"
+     = 1);
+  check "panb2 divonly one helper"
+    (let t =
+       panb1_asm_text
+         "@main() -> i32:\nL_E:\n    z = 0 as i64\n\
+         \    q = sdiv 10, z\n    !q\n    return 0\n"
+     in
+     panb1_count t ".Lsa_panic_dyn:" = 1
+     && panb1_count t "PANIC: code=" = 1);
+  check "panb2 alloconly one helper"
+    (let t =
+       panb1_asm_text
+         "@main() -> i32:\nL_E:\n    buf = alloc 64\n    !buf\n    return 0\n"
+     in
+     panb1_count t ".Lsa_panic_dyn:" = 1
+     && panb1_count t "PANIC: code=" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
