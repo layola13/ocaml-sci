@@ -114,276 +114,6 @@
       ]
     },
     {
-      "id": "KF-CAP-01",
-      "layer": "A",
-      "class": "cap-loud",
-      "key_type": "hash",
-      "key": "f043b8a771",
-      "name": "send cap",
-      "shapes": {
-        "interp": {
-          "rc": 0,
-          "wait": null,
-          "stdout": "n=8,8 e=42,42 b=65,72\n",
-          "stderr": ""
-        },
-        "emit_c": {
-          "rc": 1,
-          "wait": null,
-          "stdout": "",
-          "stderr": "error[Runtime]: send: length past buffer bound\n"
-        }
-      },
-      "cause": "规格端响亮拒",
-      "normalize": {
-        "equiv_class": "cap-loud",
-        "allow_fields": [
-          "rc",
-          "stderr_text",
-          "short_transfer"
-        ],
-        "short_transfer_scope": "per-entry"
-      },
-      "status": "登记等价",
-      "batch": null,
-      "ruling": {
-        "dispatch_relay": 83372,
-        "ruling_relay": 83402,
-        "files": [
-          "DESIGN-ruili-c-cap-loud5-closure-20261223.md",
-          "RESULT-ruili-c-cap-loud5-closure-20261223.md"
-        ]
-      },
-      "pin_lock": null,
-      "applicability": "仅检索",
-      "review": {
-        "shape_change_alarm": "形变即新缺陷冻结待裁",
-        "retest": "定向复测",
-        "retire": "实施批落地退役墓碑",
-        "stale": null,
-        "consecutive_red": null
-      },
-      "first_seen": "残项20/23 mismatch9",
-      "last_seen": "P-K6对账四法(84169)",
-      "gaps": []
-    },
-    {
-      "id": "KF-CAP-02",
-      "layer": "A",
-      "class": "cap-loud",
-      "key_type": "hash",
-      "key": "0a2362ff5e",
-      "name": "sendto cap",
-      "shapes": {
-        "interp": {
-          "rc": 0,
-          "wait": null,
-          "stdout": "n=8,8 e=42,42 b=65,72\n",
-          "stderr": ""
-        },
-        "emit_c": {
-          "rc": 1,
-          "wait": null,
-          "stdout": "",
-          "stderr": "error[Runtime]: sendto: length past buffer bound\n"
-        }
-      },
-      "cause": "规格端响亮拒",
-      "normalize": {
-        "equiv_class": "cap-loud",
-        "allow_fields": [
-          "rc",
-          "stderr_text",
-          "short_transfer"
-        ],
-        "short_transfer_scope": "per-entry"
-      },
-      "status": "登记等价",
-      "batch": null,
-      "ruling": {
-        "dispatch_relay": 83372,
-        "ruling_relay": 83402,
-        "files": [
-          "DESIGN-ruili-c-cap-loud5-closure-20261223.md",
-          "RESULT-ruili-c-cap-loud5-closure-20261223.md"
-        ]
-      },
-      "pin_lock": null,
-      "applicability": "仅检索",
-      "review": {
-        "shape_change_alarm": "形变即新缺陷冻结待裁",
-        "retest": "定向复测",
-        "retire": "实施批落地退役墓碑",
-        "stale": null,
-        "consecutive_red": null
-      },
-      "first_seen": "残项20/23 mismatch9",
-      "last_seen": "P-K6对账四法(84169)",
-      "gaps": []
-    },
-    {
-      "id": "KF-CAP-03",
-      "layer": "A",
-      "class": "cap-loud",
-      "key_type": "hash",
-      "key": "a33df6abe4",
-      "name": "write short",
-      "shapes": {
-        "interp": {
-          "rc": 0,
-          "wait": null,
-          "stdout": "abcdr=4 e=42\n",
-          "stderr": ""
-        },
-        "emit_c": {
-          "rc": 1,
-          "wait": null,
-          "stdout": "",
-          "stderr": "error[Runtime]: write: length past buffer bound\n"
-        }
-      },
-      "cause": "规格端响亮拒",
-      "normalize": {
-        "equiv_class": "cap-loud",
-        "allow_fields": [
-          "rc",
-          "stderr_text",
-          "short_transfer"
-        ],
-        "short_transfer_scope": "per-entry"
-      },
-      "status": "登记等价",
-      "batch": null,
-      "ruling": {
-        "dispatch_relay": 83372,
-        "ruling_relay": 83402,
-        "files": [
-          "DESIGN-ruili-c-cap-loud5-closure-20261223.md",
-          "RESULT-ruili-c-cap-loud5-closure-20261223.md"
-        ]
-      },
-      "pin_lock": null,
-      "applicability": "仅检索",
-      "review": {
-        "shape_change_alarm": "形变即新缺陷冻结待裁",
-        "retest": "定向复测",
-        "retire": "实施批落地退役墓碑",
-        "stale": null,
-        "consecutive_red": null
-      },
-      "first_seen": "残项20/23 mismatch9",
-      "last_seen": "P-K6对账四法(84169)",
-      "gaps": []
-    },
-    {
-      "id": "KF-CAP-04",
-      "layer": "A",
-      "class": "cap-loud",
-      "key_type": "hash",
-      "key": "20b9cc63b3",
-      "name": "loud_cap_src",
-      "shapes": {
-        "interp": {
-          "rc": 0,
-          "wait": null,
-          "stdout": "sendgt=0 sendn=8 wr=4\n",
-          "stderr": ""
-        },
-        "emit_c": {
-          "rc": 1,
-          "wait": null,
-          "stdout": "",
-          "stderr": "error[Runtime]: send: length past buffer bound\n"
-        }
-      },
-      "cause": "规格端响亮拒",
-      "normalize": {
-        "equiv_class": "cap-loud",
-        "allow_fields": [
-          "rc",
-          "stderr_text",
-          "short_transfer"
-        ],
-        "short_transfer_scope": "per-entry"
-      },
-      "status": "登记等价",
-      "batch": null,
-      "ruling": {
-        "dispatch_relay": 83372,
-        "ruling_relay": 83402,
-        "files": [
-          "DESIGN-ruili-c-cap-loud5-closure-20261223.md",
-          "RESULT-ruili-c-cap-loud5-closure-20261223.md"
-        ]
-      },
-      "pin_lock": null,
-      "applicability": "仅检索",
-      "review": {
-        "shape_change_alarm": "形变即新缺陷冻结待裁",
-        "retest": "定向复测",
-        "retire": "实施批落地退役墓碑",
-        "stale": null,
-        "consecutive_red": null
-      },
-      "first_seen": "残项20/23 mismatch9",
-      "last_seen": "P-K6对账四法(84169)",
-      "gaps": []
-    },
-    {
-      "id": "KF-CAP-05",
-      "layer": "A",
-      "class": "cap-loud",
-      "key_type": "hash",
-      "key": "9d8c7d5e5b",
-      "name": "recv 负 len",
-      "shapes": {
-        "interp": {
-          "rc": 0,
-          "wait": null,
-          "stdout": "fails=0 e=42,42,42,11,42,42,42,42,42,14,42,11,42,22,42,42,11,42,42,42,42,11,88,9,107,22\n",
-          "stderr": ""
-        },
-        "emit_c": {
-          "rc": 1,
-          "wait": null,
-          "stdout": "",
-          "stderr": "error[Runtime]: recv: length past buffer bound\n"
-        }
-      },
-      "cause": "规格端响亮拒",
-      "normalize": {
-        "equiv_class": "cap-loud",
-        "allow_fields": [
-          "rc",
-          "stderr_text",
-          "short_transfer"
-        ],
-        "short_transfer_scope": "per-entry"
-      },
-      "status": "登记等价",
-      "batch": null,
-      "ruling": {
-        "dispatch_relay": 83372,
-        "ruling_relay": 84169,
-        "files": [
-          "DESIGN-ruili-c-cap-loud5-closure-20261223.md",
-          "RESULT-ruili-c-cap-loud5-closure-20261223.md"
-        ]
-      },
-      "pin_lock": null,
-      "applicability": "仅检索",
-      "review": {
-        "shape_change_alarm": "形变即新缺陷冻结待裁",
-        "retest": "定向复测",
-        "retire": "实施批落地退役墓碑",
-        "stale": null,
-        "consecutive_red": null
-      },
-      "first_seen": "残项20",
-      "last_seen": "P-K6对账四法(84169)",
-      "gaps": []
-    },
-    {
       "id": "KF-DIR-05",
       "layer": "C",
       "class": "dir",
@@ -1925,6 +1655,286 @@
       ]
     },
     {
+      "id": "KF-CAP-01",
+      "layer": "A",
+      "class": "cap-loud",
+      "key_type": "hash",
+      "key": "f043b8a771",
+      "name": "send cap",
+      "shapes": {
+        "interp": {
+          "rc": 0,
+          "wait": null,
+          "stdout": "n=8,8 e=42,42 b=65,72\n",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": 1,
+          "wait": null,
+          "stdout": "",
+          "stderr": "error[Runtime]: send: length past buffer bound\n"
+        }
+      },
+      "cause": "规格端响亮拒",
+      "normalize": {
+        "equiv_class": "cap-loud",
+        "allow_fields": [
+          "rc",
+          "stderr_text",
+          "short_transfer"
+        ],
+        "short_transfer_scope": "per-entry"
+      },
+      "status": "已消除",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83372,
+        "ruling_relay": 83402,
+        "files": [
+          "DESIGN-ruili-c-cap-loud5-closure-20261223.md",
+          "RESULT-ruili-c-cap-loud5-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "残项20/23 mismatch9",
+      "last_seen": "cap5路线B B5实施84756",
+      "gaps": [
+        "B5五名同翻实施(muse84756):interp超界改响亮cap文双端逐字同,旧分叉形再现命中墓碑入未解释"
+      ]
+    },
+    {
+      "id": "KF-CAP-02",
+      "layer": "A",
+      "class": "cap-loud",
+      "key_type": "hash",
+      "key": "0a2362ff5e",
+      "name": "sendto cap",
+      "shapes": {
+        "interp": {
+          "rc": 0,
+          "wait": null,
+          "stdout": "n=8,8 e=42,42 b=65,72\n",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": 1,
+          "wait": null,
+          "stdout": "",
+          "stderr": "error[Runtime]: sendto: length past buffer bound\n"
+        }
+      },
+      "cause": "规格端响亮拒",
+      "normalize": {
+        "equiv_class": "cap-loud",
+        "allow_fields": [
+          "rc",
+          "stderr_text",
+          "short_transfer"
+        ],
+        "short_transfer_scope": "per-entry"
+      },
+      "status": "已消除",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83372,
+        "ruling_relay": 83402,
+        "files": [
+          "DESIGN-ruili-c-cap-loud5-closure-20261223.md",
+          "RESULT-ruili-c-cap-loud5-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "残项20/23 mismatch9",
+      "last_seen": "cap5路线B B5实施84756",
+      "gaps": [
+        "B5五名同翻实施(muse84756):interp超界改响亮cap文双端逐字同,旧分叉形再现命中墓碑入未解释"
+      ]
+    },
+    {
+      "id": "KF-CAP-03",
+      "layer": "A",
+      "class": "cap-loud",
+      "key_type": "hash",
+      "key": "a33df6abe4",
+      "name": "write short",
+      "shapes": {
+        "interp": {
+          "rc": 0,
+          "wait": null,
+          "stdout": "abcdr=4 e=42\n",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": 1,
+          "wait": null,
+          "stdout": "",
+          "stderr": "error[Runtime]: write: length past buffer bound\n"
+        }
+      },
+      "cause": "规格端响亮拒",
+      "normalize": {
+        "equiv_class": "cap-loud",
+        "allow_fields": [
+          "rc",
+          "stderr_text",
+          "short_transfer"
+        ],
+        "short_transfer_scope": "per-entry"
+      },
+      "status": "已消除",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83372,
+        "ruling_relay": 83402,
+        "files": [
+          "DESIGN-ruili-c-cap-loud5-closure-20261223.md",
+          "RESULT-ruili-c-cap-loud5-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "残项20/23 mismatch9",
+      "last_seen": "cap5路线B B5实施84756",
+      "gaps": [
+        "B5五名同翻实施(muse84756):interp超界改响亮cap文双端逐字同,旧分叉形再现命中墓碑入未解释"
+      ]
+    },
+    {
+      "id": "KF-CAP-04",
+      "layer": "A",
+      "class": "cap-loud",
+      "key_type": "hash",
+      "key": "20b9cc63b3",
+      "name": "loud_cap_src",
+      "shapes": {
+        "interp": {
+          "rc": 0,
+          "wait": null,
+          "stdout": "sendgt=0 sendn=8 wr=4\n",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": 1,
+          "wait": null,
+          "stdout": "",
+          "stderr": "error[Runtime]: send: length past buffer bound\n"
+        }
+      },
+      "cause": "规格端响亮拒",
+      "normalize": {
+        "equiv_class": "cap-loud",
+        "allow_fields": [
+          "rc",
+          "stderr_text",
+          "short_transfer"
+        ],
+        "short_transfer_scope": "per-entry"
+      },
+      "status": "已消除",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83372,
+        "ruling_relay": 83402,
+        "files": [
+          "DESIGN-ruili-c-cap-loud5-closure-20261223.md",
+          "RESULT-ruili-c-cap-loud5-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "残项20/23 mismatch9",
+      "last_seen": "cap5路线B B5实施84756",
+      "gaps": [
+        "B5五名同翻实施(muse84756):interp超界改响亮cap文双端逐字同,旧分叉形再现命中墓碑入未解释"
+      ]
+    },
+    {
+      "id": "KF-CAP-05",
+      "layer": "A",
+      "class": "cap-loud",
+      "key_type": "hash",
+      "key": "9d8c7d5e5b",
+      "name": "recv 负 len",
+      "shapes": {
+        "interp": {
+          "rc": 0,
+          "wait": null,
+          "stdout": "fails=0 e=42,42,42,11,42,42,42,42,42,14,42,11,42,22,42,42,11,42,42,42,42,11,88,9,107,22\n",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": 1,
+          "wait": null,
+          "stdout": "",
+          "stderr": "error[Runtime]: recv: length past buffer bound\n"
+        }
+      },
+      "cause": "规格端响亮拒",
+      "normalize": {
+        "equiv_class": "cap-loud",
+        "allow_fields": [
+          "rc",
+          "stderr_text",
+          "short_transfer"
+        ],
+        "short_transfer_scope": "per-entry"
+      },
+      "status": "已消除",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 83372,
+        "ruling_relay": 84169,
+        "files": [
+          "DESIGN-ruili-c-cap-loud5-closure-20261223.md",
+          "RESULT-ruili-c-cap-loud5-closure-20261223.md"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": null,
+        "consecutive_red": null
+      },
+      "first_seen": "残项20",
+      "last_seen": "cap5路线B B5实施84756",
+      "gaps": [
+        "B5五名同翻实施(muse84756):interp超界改响亮cap文双端逐字同,旧分叉形再现命中墓碑入未解释"
+      ]
+    },
+    {
       "id": "KF-DIR-01",
       "layer": "A",
       "class": "dir",
@@ -2345,6 +2355,13 @@
       "entry_id": "KF-ABT-02",
       "ruling_relay": 84518,
       "note": "AB2实施(muse84518派单,AQ裁定83243):ASM abort去stub99+sa_std_process_abort补PANIC整行,双名stderr逐字同后SIGABRT信号死(-6);AB1/AB2批落地KF-ABT-02退役墓碑entries36->35/tombstones4->5,KF-ABT-01 exit形134/-6登记等价留存gaps更新"
+    },
+    {
+      "segment": "cap5-route-b",
+      "type": "退役",
+      "entry_id": "KF-CAP-01..05",
+      "ruling_relay": 84756,
+      "note": "cap5路线B B5五名同翻(muse84756裁定,推翻路线A登记等价):interp send/sendto/write/read/recv超界改Runtime_error cap文rc1与emit_c逐字同,probe43形双端全match静默0;KF-CAP-01..05退役墓碑entries35->30/tombstones5->10,旧分叉形再现入未解释"
     }
   ]
 }

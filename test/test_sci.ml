@@ -26202,7 +26202,9 @@ L_E:
     "HELLOWw1=5 w2=1 w0=0 w0n=0 bad0=-1 bad=-1 neg=-1 ro=-1 huge=-1 hugebad=-1 hugero=-1 wrap=1 tfn=0 fdp=1 wf=8 wf0=0 fr=8 c=1 fc=0 wfull=-1 ffc=0 e=42,42,42,42,9,9,9,9,14,9,9,42,42,42,28\n";
   expect_run_stdin "interp write" write_src "x" 0
     "HELLOWw1=5 w2=1 w0=0 w0n=0 bad0=-1 bad=-1 neg=-1 ro=-1 huge=-1 hugebad=-1 hugero=-1 wrap=1 tfn=0 fdp=1 wf=8 wf0=0 fr=8 c=1 fc=0 wfull=-1 ffc=0 e=42,42,42,42,9,9,9,9,14,9,9,42,42,42,28\n";
-  expect_run "interp write short" {|@extern write(fd: i32, buf: ptr, count: u64) -> i64
+  check "interp write short"
+    (try
+       ignore (run_str {|@extern write(fd: i32, buf: ptr, count: u64) -> i64
 @extern __errno_location() -> ptr
 @extern printf(&fmt: ptr, ...) -> i32
 @const F = utf8:"r=%ld e=%d\n"
@@ -26226,8 +26228,10 @@ L_E:
     !buf
     !ep
     return 0
-|} 0
-    "abcdr=4 e=42\n";
+|});
+       false
+     with Interp.Runtime_error msg ->
+       msg = "write: length past buffer bound");
   (* close (inventory77): third fd-family name in the
      muse 73044 pricing order write->close->open->dup;
      emit_c is true libc close but the interpreter
@@ -44083,8 +44087,9 @@ L_E:
     "fails=0 e=42,42,42,42,42,42,42,42,42,14,9,95,9,88,42,95,32,89,32\n";
   expect_run "interp send" send_src 0
     "fails=0 e=42,42,42,42,42,42,42,42,42,14,9,95,9,88,42,95,32,89,32\n";
-  expect_run "interp send cap"
-    {|@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+  check "interp send cap"
+    (try
+       ignore (run_str {|@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
 @extern send(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
 @extern recv(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
 @extern close(fd: i32) -> i32
@@ -44129,7 +44134,10 @@ L_E:
     !sv
     !ep
     return 0
-|} 0 "n=8,8 e=42,42 b=65,72\n";
+|});
+       false
+     with Interp.Runtime_error msg ->
+       msg = "send: length past buffer bound");
   check "interp send loud"
     (try
        ignore
@@ -44484,8 +44492,9 @@ L_E:
     "fails=0 e=42,42,14,107,107,22,22,22,95,42,22,42,42,42,106,22,9,88,32,89,42,32\n";
   expect_run "interp sendto" sendto_src 0
     "fails=0 e=42,42,14,107,107,22,22,22,95,42,22,42,42,42,106,22,9,88,32,89,42,32\n";
-  expect_run "interp sendto cap"
-    {|@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+  check "interp sendto cap"
+    (try
+       ignore (run_str {|@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
 @extern sendto(fd: i32, buf: ptr, len: u64, flags: i32, dest: ptr, addrlen: i32) -> i64
 @extern recv(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
 @extern __errno_location() -> ptr
@@ -44529,7 +44538,10 @@ L_E:
     !sv
     !ep
     return 0
-|} 0 "n=8,8 e=42,42 b=65,72\n";
+|});
+       false
+     with Interp.Runtime_error msg ->
+       msg = "sendto: length past buffer bound");
   check "interp sendto loud"
     ((try
         ignore
@@ -135796,10 +135808,15 @@ L_E:
   (* residual18 cap cluster (muse 82119): the C end now
      loud-rejects the over-bound send instead of
      over-reading (was sendgt=1 sendn=100 wr=10 rc 0);
-     the interpreter still caps to the remainder *)
+     cap5 route B (muse 84756) flips the interpreter
+     to the same loud reject, text locked below *)
   run_case "loud_cap_forks" loud_cap_src 1 "";
-  expect_run "interp loud cap forks" loud_cap_src 0
-    "sendgt=0 sendn=8 wr=4\n";
+  check "interp loud cap forks"
+    (try
+       ignore (run_str loud_cap_src);
+       false
+     with Interp.Runtime_error msg ->
+       msg = "send: length past buffer bound");
   let (loud_asm_code, _) =
     run_asm_loud "loud_fragment_forks" loud_forks_src
   in
@@ -136059,8 +136076,12 @@ L_E:
     !sv
     return 0|} in
   run_case "r19 cap const over c" r19_cap_const_src 1 "";
-  expect_run "r19 cap const over interp" r19_cap_const_src 0
-    "r=8\n";
+  check "r19 cap const over interp"
+    (try
+       ignore (run_str r19_cap_const_src);
+       false
+     with Interp.Runtime_error msg ->
+       msg = "send: length past buffer bound");
   let r19_cap_inbound_src = {|@extern printf(&fmt: ptr, ...) -> i32
 @extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
 @extern send(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
@@ -136102,8 +136123,12 @@ L_E:
     !src
     !fds
     return 0|} in
-  expect_run "r19 cap inbound interp" r19_cap_inbound_src 0
-    "rd=8 rc=8\n";
+  check "r19 cap inbound interp"
+    (try
+       ignore (run_str r19_cap_inbound_src);
+       false
+     with Interp.Runtime_error msg ->
+       msg = "read: length past buffer bound");
   (* residual20 inbound cap (muse 82519): read/recv
      destination over-bound loud-rejects on the C end
      (exit 1, no write-through, no silent truncation);
@@ -136200,8 +136225,128 @@ L_E:
     !src
     return 0|} in
   run_case "r20 cap recv neg c" r20_cap_recvneg_src 1 "";
-  expect_run "r20 cap recv neg interp" r20_cap_recvneg_src 0
-    "rc=8\n";
+  check "r20 cap recv neg interp"
+    (try
+       ignore (run_str r20_cap_recvneg_src);
+       false
+     with Interp.Runtime_error msg ->
+       msg = "recv: length past buffer bound");
+  (* cap5 route B (muse 84756) B5 five-name flip:
+     interp stderr text locks (Runtime_error msg, the
+     bin/main error[Runtime] line) for send/sendto/
+     write/read/recv, C ends locked by loud_cap_forks
+     / r18 cap sendto neg c / r18 cap write over c /
+     r20 cap inbound c / r20 cap recv neg c above;
+     errno/legal shapes (exact fit, zero length,
+     read/write negative count, over-bound on a fd
+     that would not transfer) stay identical both
+     ends, pinned cap_b_errno_shapes. *)
+  let cap_b_loud src want =
+    try
+      ignore (run_str src);
+      false
+    with Interp.Runtime_error msg -> msg = want
+  in
+  check "cap_b_send_interp"
+    (cap_b_loud loud_cap_src "send: length past buffer bound");
+  check "cap_b_sendto_interp"
+    (cap_b_loud r18_cap_over_src
+       "sendto: length past buffer bound");
+  check "cap_b_write_interp"
+    (cap_b_loud r18_cap_write_src
+       "write: length past buffer bound");
+  check "cap_b_read_interp"
+    (cap_b_loud r19_cap_inbound_src
+       "read: length past buffer bound");
+  check "cap_b_recv_interp"
+    (cap_b_loud r20_cap_recvneg_src
+       "recv: length past buffer bound");
+  let cap_b_errno_src = {|@extern printf(&fmt: ptr, ...) -> i32
+@extern __errno_location() -> ptr
+@extern socketpair(domain: i32, type: i32, protocol: i32, sv: ptr) -> i32
+@extern send(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
+@extern recv(fd: i32, buf: ptr, len: u64, flags: i32) -> i64
+@extern pipe(fds: ptr) -> i32
+@extern write(fd: i32, buf: ptr, count: u64) -> i64
+@extern read(fd: i32, buf: ptr, count: u64) -> i64
+@extern open(path: ptr, flags: i32, ...) -> i32
+@const PD = utf8:"/tmp"
+@const F = utf8:"fit=%ld,%ld,%ld,%ld z=%ld,%ld ng=%ld,%ld e=%d,%d ns=%ld e=%d nr=%ld e=%d rd=%ld e=%d wr=%ld e=%d\n"
+@main() -> i32:
+L_E:
+    ep = call @__errno_location()
+    fds = alloc 8
+    buf = alloc 8
+    dst = alloc 8
+    pp = call @pipe(fds)
+    !pp
+    wfd = load fds+4 as i32
+    rfd = load fds+0 as i32
+    f1 = call @write(wfd, buf, 8)
+    f2 = call @read(rfd, dst, 8)
+    sv = alloc 8
+    sp = call @socketpair(1, 1, 0, sv)
+    !sp
+    a = load sv+0 as i32
+    b = load sv+4 as i32
+    f3 = call @send(a, buf, 8, 0)
+    f4 = call @recv(b, dst, 8, 0)
+    z1 = call @read(rfd, dst, 0)
+    z2 = call @write(wfd, buf, 0)
+    store ep+0, 42 as i32
+    ng1 = call @read(rfd, dst, -1)
+    e1 = load ep+0 as i32
+    store ep+0, 42 as i32
+    ng2 = call @write(wfd, buf, -1)
+    e2 = load ep+0 as i32
+    store ep+0, 42 as i32
+    ns = call @send(wfd, buf, 100, 0)
+    e3 = load ep+0 as i32
+    store ep+0, 42 as i32
+    nr = call @recv(rfd, dst, 100, 0)
+    e4 = load ep+0 as i32
+    dfd = call @open(&PD, 0)
+    store ep+0, 42 as i32
+    rd = call @read(dfd, dst, 100)
+    e5 = load ep+0 as i32
+    store ep+0, 42 as i32
+    wr = call @write(rfd, buf, 100)
+    e6 = load ep+0 as i32
+    q = call @printf(&F, f1, f2, f3, f4, z1, z2, ng1, ng2, e1, e2, ns, e3, nr, e4, rd, e5, wr, e6)
+    !q
+    !wr
+    !e6
+    !rd
+    !e5
+    !dfd
+    !nr
+    !e4
+    !ns
+    !e3
+    !ng2
+    !e2
+    !ng1
+    !e1
+    !z2
+    !z1
+    !f4
+    !f3
+    !b
+    !a
+    !sv
+    !f2
+    !f1
+    !rfd
+    !wfd
+    !dst
+    !buf
+    !fds
+    !ep
+    return 0|} in
+  run_case "cap_b_errno_shapes_c" cap_b_errno_src 0
+    "fit=8,8,8,8 z=0,0 ng=-1,-1 e=14,14 ns=-1 e=88 nr=-1 e=88 rd=-1 e=21 wr=-1 e=9\n";
+  expect_run "cap_b_errno_shapes_interp" cap_b_errno_src 0
+    "fit=8,8,8,8 z=0,0 ng=-1,-1 e=14,14 ns=-1 e=88 nr=-1 e=88 rd=-1 e=21 wr=-1 e=9\n";
   let r20_cap_fread_src = {|@extern fopen(&path: ptr, &mode: ptr) -> ptr
 @extern fread(buf: ptr, size: u64, count: u64, stream: ptr) -> u64
 @const P = utf8:"/etc/hostname"
