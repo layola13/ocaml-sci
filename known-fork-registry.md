@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=28 candidates=0 tombstones=13 change_log=38
+counts: entries=28 candidates=0 tombstones=13 change_log=39
 layers: A=24 B=12 C=5
-registry_sha256: ce216d8bc46f535a3e695445c5b2f1bb761ad7a06d6d003be09ddfead57c33ca
+registry_sha256: cb2a7b0a23c37ad3afeedfe9bfe36ba90f24d6566aaf348bc32698280cb0db99
 
 ## entries
 
@@ -644,16 +644,17 @@ registry_sha256: ce216d8bc46f535a3e695445c5b2f1bb761ad7a06d6d003be09ddfead57c33c
   "name": "panic101",
   "shapes": {
     "interp": {
-      "rc": null,
-      "wait": "panic101",
+      "rc": 229,
+      "wait": null,
       "stdout": "",
-      "stderr": "规范文前缀+可选细节后缀"
+      "stderr": "PANIC: code=101 memory access out of bounds+可选细节后缀",
+      "stderr_suffix_pattern": " \\(block -?\\d+ @ -?\\d+ \\+ \\d+\\)\\n?"
     },
     "emit_c": {
-      "rc": null,
-      "wait": "panic101",
+      "rc": 229,
+      "wait": null,
       "stdout": "",
-      "stderr": "规范文前缀"
+      "stderr": "PANIC: code=101 memory access out of bounds"
     }
   },
   "cause": "等价形分叉",
@@ -672,11 +673,14 @@ registry_sha256: ce216d8bc46f535a3e695445c5b2f1bb761ad7a06d6d003be09ddfead57c33c
     "ruling_relay": 83211,
     "files": [
       "DESIGN-ruili-c-panic-residual-closure-20261223.md",
-      "RESULT-ruili-c-panic-residual-closure-20261223.md"
-    ]
+      "RESULT-ruili-c-panic-residual-closure-20261223.md",
+      "PROBE-ruili-c-sq5-class-level-20261223.md"
+    ],
+    "class_level_coverage": true,
+    "class_level_ruling_relay": 85892
   },
   "pin_lock": null,
-  "applicability": "仅检索",
+  "applicability": "类级",
   "review": {
     "shape_change_alarm": "形变即新缺陷冻结待裁",
     "retest": "定向复测",
@@ -685,9 +689,11 @@ registry_sha256: ce216d8bc46f535a3e695445c5b2f1bb761ad7a06d6d003be09ddfead57c33c
     "consecutive_red": null
   },
   "first_seen": "panic-residual段",
-  "last_seen": "panic-residual段",
+  "last_seen": "SQ5类级覆盖段",
   "gaps": [
-    "SG2 applicability缺省仅检索,类级覆盖未明示(SQ5)"
+    "类级面只核interp/emit_c双端;ASM bounds守卫SIGSEGV面归KF-NBR-01邻面登记,不入本类归一",
+    "interp后缀只许block形(固定宽度3处同形);后缀数值不核对真实block/off/width(等价类口径83211)",
+    "stdout只核各在场端逐字同,不核内容;双端同错stdout不在本类判定面"
   ]
 }
 ```
@@ -2798,6 +2804,16 @@ registry_sha256: ce216d8bc46f535a3e695445c5b2f1bb761ad7a06d6d003be09ddfead57c33c
   "note": "PQ7 heap帽实施(muse86022裁1217文案growvec out of memory/neg-max panic1216/扩帽1GiB+16MiB):三端OOM守卫+neg/i63 panic1216+heap_cap1090519040常量化40处,probe29形before match9/fork20->after match25/fork4静默0,pin pq7 10->17名;entries/candidates/tombstones 28/0/13不变,change_log37->38;累积超帽fork107/NORESERVE fork/RLIMIT_AS代价登记gaps,动态扩容后续,SQ5/PQ8未动",
   "ruling_relay": 86022,
   "segment": "pq7-heap-cap-impl",
+  "type": "改"
+}
+```
+
+```json
+{
+  "entry_id": "KF-PAN-01",
+  "note": "SQ5类级覆盖(muse85892裁SQ5类级覆盖;83211等价类覆盖核对):KF-PAN-01 applicability仅检索->类级+ruling.class_level_coverage=true/class_level_ruling_relay85892,shapes占位文改真实形rc229/PANIC code101规范前缀+interp block后缀形正则,lookup类级查形门修class-shape盲吞+consumer hash真实形自动类识别,probe17形before正形5全V-NONORM/N11盲吞归一->after正形5归一负形12不归一静默0;entries/candidates/tombstones 28/0/13不变,change_log38->39,PQ8维持登记",
+  "ruling_relay": 85892,
+  "segment": "sq5-class-level",
   "type": "改"
 }
 ```
