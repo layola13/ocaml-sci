@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=39 candidates=1 tombstones=0 change_log=21
+counts: entries=39 candidates=1 tombstones=0 change_log=22
 layers: A=23 B=12 C=5
-registry_sha256: 4f91593a00ba7f75a71f32de397f4d0926a4520bdd340e754815b3a24153c0dc
+registry_sha256: 3799cfc83f26517c15fb13fb7ca15aff7a9782dc459d987be1c257ce8516ad49
 
 ## entries
 
@@ -1703,9 +1703,9 @@ registry_sha256: 4f91593a00ba7f75a71f32de397f4d0926a4520bdd340e754815b3a24153c0d
       "stderr": ""
     },
     "emit_c": {
-      "rc": null,
-      "wait": "timeout",
-      "stdout": "",
+      "rc": 0,
+      "wait": null,
+      "stdout": "pos=1 inc=1 acc=1 sleep_lt=1 wall_ge=1\n",
       "stderr": ""
     }
   },
@@ -1737,7 +1737,7 @@ registry_sha256: 4f91593a00ba7f75a71f32de397f4d0926a4520bdd340e754815b3a24153c0d
     "consecutive_red": null
   },
   "first_seen": "corpus-timeout段",
-  "last_seen": "corpus-timeout段",
+  "last_seen": "P-K6对账四法(84169)",
   "gaps": []
 }
 ```
@@ -1759,8 +1759,8 @@ registry_sha256: 4f91593a00ba7f75a71f32de397f4d0926a4520bdd340e754815b3a24153c0d
       "stderr": ""
     },
     "emit_c": {
-      "rc": null,
-      "wait": "timeout",
+      "rc": 0,
+      "wait": null,
       "stdout": "",
       "stderr": ""
     }
@@ -1793,7 +1793,7 @@ registry_sha256: 4f91593a00ba7f75a71f32de397f4d0926a4520bdd340e754815b3a24153c0d
     "consecutive_red": null
   },
   "first_seen": "corpus-timeout段",
-  "last_seen": "corpus-timeout段",
+  "last_seen": "P-K6对账四法(84169)",
   "gaps": []
 }
 ```
@@ -2044,13 +2044,13 @@ registry_sha256: 4f91593a00ba7f75a71f32de397f4d0926a4520bdd340e754815b3a24153c0d
     "interp": {
       "rc": null,
       "wait": "timeout",
-      "stdout": "",
+      "stdout": "R",
       "stderr": ""
     },
     "emit_c": {
-      "rc": null,
-      "wait": "timeout",
-      "stdout": "",
+      "rc": 8,
+      "wait": null,
+      "stdout": "R",
       "stderr": ""
     }
   },
@@ -2082,7 +2082,7 @@ registry_sha256: 4f91593a00ba7f75a71f32de397f4d0926a4520bdd340e754815b3a24153c0d
     "consecutive_red": null
   },
   "first_seen": "corpus-timeout段",
-  "last_seen": "corpus-timeout段",
+  "last_seen": "P-K6对账四法(84169)",
   "gaps": []
 }
 ```
@@ -2530,6 +2530,16 @@ registry_sha256: 4f91593a00ba7f75a71f32de397f4d0926a4520bdd340e754815b3a24153c0d
 {
   "entry_id": "KF-ABT-01/KF-CAP-01..04/KF-DIR-01..03/KF-TMO-06..08",
   "note": "法一登记形实测文化:P-K6实测(471b0fe证据)11例抽象登记文回填实测全文(abort文/截余界短传输/cap文形/响亮),server三例emit_c stderr为时序相关重复文全文不可登记,按既有C3-3前缀形登记实测确定性前缀+stderr_prefix;不改期望不放宽判定,形变仍冻结",
+  "ruling_relay": 84169,
+  "segment": "pk6-reconcile",
+  "type": "改"
+}
+```
+
+```json
+{
+  "entry_id": "KF-TMO-04/KF-TMO-05/KF-TMO-10",
+  "note": "法二单端timeout补登记:P-K6实测interp单端timeout/emit_c正常返回(rc0/0/8)修订既有条目登记形(同hash主键唯一不另增条,条数不变);旧双端timeout形再现按形变冻结未解释,不双形放行",
   "ruling_relay": 84169,
   "segment": "pk6-reconcile",
   "type": "改"

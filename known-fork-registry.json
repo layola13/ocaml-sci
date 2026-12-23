@@ -1579,9 +1579,9 @@
           "stderr": ""
         },
         "emit_c": {
-          "rc": null,
-          "wait": "timeout",
-          "stdout": "",
+          "rc": 0,
+          "wait": null,
+          "stdout": "pos=1 inc=1 acc=1 sleep_lt=1 wall_ge=1\n",
           "stderr": ""
         }
       },
@@ -1613,7 +1613,7 @@
         "consecutive_red": null
       },
       "first_seen": "corpus-timeout段",
-      "last_seen": "corpus-timeout段",
+      "last_seen": "P-K6对账四法(84169)",
       "gaps": []
     },
     {
@@ -1631,8 +1631,8 @@
           "stderr": ""
         },
         "emit_c": {
-          "rc": null,
-          "wait": "timeout",
+          "rc": 0,
+          "wait": null,
           "stdout": "",
           "stderr": ""
         }
@@ -1665,7 +1665,7 @@
         "consecutive_red": null
       },
       "first_seen": "corpus-timeout段",
-      "last_seen": "corpus-timeout段",
+      "last_seen": "P-K6对账四法(84169)",
       "gaps": []
     },
     {
@@ -1896,13 +1896,13 @@
         "interp": {
           "rc": null,
           "wait": "timeout",
-          "stdout": "",
+          "stdout": "R",
           "stderr": ""
         },
         "emit_c": {
-          "rc": null,
-          "wait": "timeout",
-          "stdout": "",
+          "rc": 8,
+          "wait": null,
+          "stdout": "R",
           "stderr": ""
         }
       },
@@ -1934,7 +1934,7 @@
         "consecutive_red": null
       },
       "first_seen": "corpus-timeout段",
-      "last_seen": "corpus-timeout段",
+      "last_seen": "P-K6对账四法(84169)",
       "gaps": []
     },
     {
@@ -2305,6 +2305,13 @@
       "entry_id": "KF-ABT-01/KF-CAP-01..04/KF-DIR-01..03/KF-TMO-06..08",
       "ruling_relay": 84169,
       "note": "法一登记形实测文化:P-K6实测(471b0fe证据)11例抽象登记文回填实测全文(abort文/截余界短传输/cap文形/响亮),server三例emit_c stderr为时序相关重复文全文不可登记,按既有C3-3前缀形登记实测确定性前缀+stderr_prefix;不改期望不放宽判定,形变仍冻结"
+    },
+    {
+      "segment": "pk6-reconcile",
+      "type": "改",
+      "entry_id": "KF-TMO-04/KF-TMO-05/KF-TMO-10",
+      "ruling_relay": 84169,
+      "note": "法二单端timeout补登记:P-K6实测interp单端timeout/emit_c正常返回(rc0/0/8)修订既有条目登记形(同hash主键唯一不另增条,条数不变);旧双端timeout形再现按形变冻结未解释,不双形放行"
     }
   ]
 }
