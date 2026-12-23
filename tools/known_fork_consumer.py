@@ -18,8 +18,8 @@ _spec.loader.exec_module(kfr)
 
 HASH_RE = re.compile(r"^[0-9a-f]{10}$")
 FACES = {"mismatch", "timeout", "suite"}
-# 四列主列（KQ4）+ 形锁/登记邻面子列（XQ6）+ 静默错值独立列
-COLUMNS = ["未解释", "登记等价", "登记非等价+held", "flaky 边缘", "形锁", "登记邻面"]
+# 四列主列（KQ4）+ 形锁/登记邻面子列（XQ6）+ held单列（84169法四）+ 静默错值独立列
+COLUMNS = ["未解释", "登记等价", "登记非等价", "held", "flaky 边缘", "形锁", "登记邻面"]
 
 
 def load_registry(path):
@@ -93,7 +93,8 @@ def judge(reg, rec, mode="on", original_status=None):
 
 
 def export_column(verdict):
-    """计数列导出（§3.3/XQ6）：邻面/形锁分列子列，held 并非等价+held，
+    """计数列导出（§3.3/XQ6+84169法四）：邻面/形锁分列子列，held单列
+    （不计未解释不冒充等价），登记非等价自成一列，
     候选/墓碑/形变/retry仍失败入未解释。返回 (列, 面)。"""
     face = verdict.get("face") or "mismatch"
     if verdict.get("hit_status") == "登记邻面":

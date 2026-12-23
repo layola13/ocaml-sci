@@ -418,9 +418,17 @@ def cmd_check_view(args):
     print(json.dumps({"ok": not diffs, "diffs": diffs, "counts": counts(reg)}, ensure_ascii=False, indent=2))
     return 0 if not diffs else 1
 
-COLUMN = {"登记等价": "登记等价", "登记非等价": "登记非等价+held", "flaky 边缘": "flaky 边缘",
-          "待实施批": "形锁", "held 随166": "登记非等价+held", "凭探针触发": "flaky 边缘",
+COLUMN = {"登记等价": "登记等价", "登记非等价": "登记非等价", "flaky 边缘": "flaky 边缘",
+          "待实施批": "形锁", "held 随166": "held", "凭探针触发": "flaky 边缘",
           "登记邻面": "未解释"}  # L2-3/L2-6:形锁/邻面不入登记等价列(TG7)
+
+def column_of(rec):
+    """计数列(P-K6对账四法84169法四 held列呈现): held缺口例单列held,
+    不计入未解释也不冒充登记等价已解释;登记非等价自成一列。
+    DIR-01/02(status登记等价/cause held缺口)->held,DIR-03->登记非等价。"""
+    if rec.get("cause") == "held 缺口" and rec.get("status") == "登记等价":
+        return "held"
+    return COLUMN.get(rec.get("status"), "未解释")
 
 def face_of(rec):
     if rec.get("class") == "timeout":
@@ -576,8 +584,8 @@ def lookup_one(reg, shape):
                         "column": "未解释", "silent_delta": 0, "actual": "V-NONORM+V-FREEZE",
                         "hit_id": rec["id"], "alarm": "L2-5/L2-6/C3-2:登记形变冻结,类规则不兜底"}
             return {"lookup_result": rec["id"], "non_whitelist_diff": [],
-                    "column": COLUMN.get(rec.get("status"), "未解释") + "/" + face_of(rec),
-                    "silent_delta": 0, "actual": "归一-" + COLUMN.get(rec.get("status"), "?"),
+                    "column": column_of(rec) + "/" + face_of(rec),
+                    "silent_delta": 0, "actual": "归一-" + column_of(rec),
                     "hit_id": rec["id"]}
     if shape.get("via") == "class-shape" and shape.get("class"):
         for rec in reg.get("entries", []):
