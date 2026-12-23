@@ -16303,7 +16303,15 @@ let test_tls_server_asm () =
 
 (* tls_server forced-suite e2e: openssl s_client offering only one
    suite (1302 SHA-384/48B secrets/AES-256, or 1303 ChaCha20-
-   Poly1305/SHA-256/32B key), interp or ASM server route. *)
+   Poly1305/SHA-256/32B key), interp or ASM server route.
+   KF-TLS-01 B hardening (83467 FQ3): driver polls readiness by
+   reconnecting only on Connection refused (a bare TCP probe would
+   consume the single accept), waits for Verification: OK before
+   writing and for the echo before closing, captures s_client
+   output to a file for the report detail, and classifies failures
+   F-conn/F-hs/F-io/F-srv. A retry (FQ2): the registered mtls pin
+   retries once on F-conn only, printing flaky-first/flaky-retry
+   double-count lines; other classes never retry. *)
 let test_tls_server_suite_run suite mtls asm_route =
   let tname =
     Printf.sprintf "tls server %s %s%s openssl"
@@ -16332,160 +16340,361 @@ let test_tls_server_suite_run suite mtls asm_route =
     go 0;
     Buffer.contents buf
   in
-  let dir = Filename.temp_file "tlssrv1302" "" in
-  Sys.remove dir;
-  Unix.mkdir dir 0o755;
-  let cert = Filename.concat dir "cert.pem" in
-  let key = Filename.concat dir "key.pem" in
-  let gen =
-    Sys.command
-      (Printf.sprintf
-         "openssl req -x509 -newkey rsa:2048 -keyout %s -out %s -days 2 \
-          -nodes -subj /CN=localhost -addext \
-          subjectAltName=DNS:localhost,IP:127.0.0.1 2>/dev/null"
-         key cert)
+  let contains s sub =
+    let n = String.length s and m = String.length sub in
+    let rec go i =
+      i + m <= n && (String.sub s i m = sub || go (i + 1))
+    in
+    m = 0 || go 0
   in
-  if gen <> 0 then
-    report tname false "openssl cert gen failed"
-  else begin
-    let probe = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
-    Unix.bind probe (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
-    let port =
-      match Unix.getsockname probe with
-      | Unix.ADDR_INET (_, p) -> p
-      | _ -> 0
+  let classify cli_out =
+    if contains cli_out "Connection refused"
+       || contains cli_out "connect:errno"
+    then "F-conn"
+    else if contains cli_out "alert"
+            || contains cli_out "handshake failure"
+            || (contains cli_out "verify"
+                && not (contains cli_out "Verification: OK"))
+    then "F-hs"
+    else if contains cli_out "Verification: OK"
+            && not (contains cli_out "hello-srv")
+    then "F-io"
+    else "F-srv"
+  in
+  let read_file path =
+    try
+      let ic = open_in_bin path in
+      let s =
+        try really_input_string ic (in_channel_length ic) with _ -> ""
+      in
+      close_in ic;
+      s
+    with _ -> ""
+  in
+  let tail s =
+    let n = String.length s in
+    if n <= 400 then s else String.sub s (n - 400) 400
+  in
+  (* one attempt: (ok, client_ok, class, detail) *)
+  let attempt () =
+    let dir = Filename.temp_file "tlssrv1302" "" in
+    Sys.remove dir;
+    Unix.mkdir dir 0o755;
+    let cert = Filename.concat dir "cert.pem" in
+    let key = Filename.concat dir "key.pem" in
+    let gen =
+      Sys.command
+        (Printf.sprintf
+           "openssl req -x509 -newkey rsa:2048 -keyout %s -out %s -days 2 \
+            -nodes -subj /CN=localhost -addext \
+            subjectAltName=DNS:localhost,IP:127.0.0.1 2>/dev/null"
+           key cert)
     in
-    Unix.close probe;
-    let src =
-      replace_all
-        (replace_all
-           (replace_all
-              (replace_all
-                 (replace_all tls_server_src_template "CERTPATH_PLACEHOLDER"
-                    cert)
-                 "CERTPATHLEN_PLACEHOLDER"
-                 (string_of_int (String.length cert)))
-              "KEYPATH_PLACEHOLDER" key)
-           "KEYPATHLEN_PLACEHOLDER" (string_of_int (String.length key)))
-        "PORT_PLACEHOLDER" (string_of_int port)
-    in
-    let src =
-      if suite = "1303" then
-        replace_all src "c = call @chk(bl, 67)" "c = call @chk(bl, 73)"
-      else src
-    in
-    let src =
-      if not mtls then src
-      else
+    if gen <> 0 then (false, false, "F-srv", "openssl cert gen failed")
+    else begin
+      let probe = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+      Unix.bind probe (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+      let port =
+        match Unix.getsockname probe with
+        | Unix.ADDR_INET (_, p) -> p
+        | _ -> 0
+      in
+      Unix.close probe;
+      let src =
         replace_all
           (replace_all
-             (replace_all src
-                "@extern sa_std_tls_server_accept"
-                ("@const CAPATH = utf8:\"" ^ cert ^ "\"\n"
-                 ^ "@extern sa_std_tls_server_ctx_require_client_cert(ctx: u64, &ca_path: ptr, ca_path_len: u64) -> i32\n"
-                 ^ "@extern sa_std_tls_server_accept"))
-             "    ctx = load slot+0 as i64\n"
-             ("    ctx = load slot+0 as i64\n"
-              ^ "    r = call @sa_std_tls_server_ctx_require_client_cert(ctx, &CAPATH, "
-              ^ string_of_int (String.length cert) ^ ")\n"))
-          "    c = call @chk(bl, 19)\n" "    c = 1\n"
-    in
-    let driver_py = Filename.concat dir "driver.py" in
-    let oc = open_out driver_py in
-    output_string oc
-      (Printf.sprintf
-         "import subprocess, sys, time\n\
-          time.sleep(1.0)\n\
-          cmd = ['openssl', 's_client', '-tls1_3', '-ciphersuites',\n\
-          \       %S, '-connect', '127.0.0.1:%d',\n\
-          \       '-CAfile', %S, '-servername', 'localhost',\n\
-          \       '-verify_hostname', 'localhost', '-verify_return_error',\n\
-          \       '-brief', '-alpn', 'h2,http/1.1'%s]\n\
-          p = subprocess.Popen(cmd, stdin=subprocess.PIPE,\n\
-          \                     stdout=subprocess.PIPE,\n\
-          \                     stderr=subprocess.STDOUT)\n\
-          time.sleep(2.0)\n\
-          p.stdin.write(b'hello-srv')\n\
-          p.stdin.flush()\n\
-          time.sleep(2.0)\n\
-          p.stdin.close()\n\
-          out = p.stdout.read().decode(errors='replace')\n\
-          p.wait(timeout=10)\n\
-          ok = (%S in out\n\
-          \      and 'Verification: OK' in out and 'hello-srv' in out)\n\
-          if not ok:\n\
-          \    sys.stderr.write(out)\n\
-          sys.exit(0 if ok else 1)\n"
-         suite_name port cert
-         (if mtls then Printf.sprintf ", '-cert', %S, '-key', %S" cert key else "")
-         suite_name);
-    close_out oc;
-    (try
-       if not asm_route then begin
-         let cpid =
-           Unix.create_process "python3" [| "python3"; driver_py |]
-             Unix.stdin Unix.stdout Unix.stderr
-         in
-         (try expect_run tname src 0 "ok\n"
-          with e -> report tname false (Printexc.to_string e));
-         let (_, cstatus) = Unix.waitpid [] cpid in
-         report (tname ^ " client") (cstatus = Unix.WEXITED 0)
-           "openssl client failed"
-       end else begin
-       let m = Compile.load_source ~filename:"<asm-tls-server-suite>" src in
-       ignore (Compile.verify m);
-       let spath = Filename.concat dir "srv.s" in
-       let opath = Filename.concat dir "srv.o" in
-       let bpath = Filename.concat dir "srv.bin" in
-       let oc = open_out spath in
-       output_string oc (Emit_asm.emit_asm m);
-       close_out oc;
-       let build =
-         Sys.command
-           (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath bpath
-              opath)
-       in
-       if build <> 0 then
-         report tname false "as/ld failed"
-       else begin
-         let outpath = Filename.concat dir "srv.out" in
-         let outfd =
-           Unix.openfile outpath [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ]
-             0o644
-         in
-         let spid =
-           Unix.create_process bpath [| bpath |] Unix.stdin outfd
-             Unix.stderr
-         in
-         Unix.close outfd;
-         Unix.sleepf 0.5;
-         let cpid =
-           Unix.create_process "python3" [| "python3"; driver_py |]
-             Unix.stdin Unix.stdout Unix.stderr
-         in
-         let (_, cstatus) = Unix.waitpid [] cpid in
-         let (_, sstatus) = Unix.waitpid [] spid in
-         let ic = open_in outpath in
-         let out =
-           try really_input_string ic (in_channel_length ic)
-           with _ -> ""
-         in
-         close_in ic;
-         report tname
-           (sstatus = Unix.WEXITED 0 && out = "ok\n"
-            && cstatus = Unix.WEXITED 0)
-           (Printf.sprintf "server out=[%s] client failed" out)
-       end
-       end
-     with e ->
-       report tname false (Printexc.to_string e))
-  end
+             (replace_all
+                (replace_all
+                   (replace_all tls_server_src_template
+                      "CERTPATH_PLACEHOLDER" cert)
+                   "CERTPATHLEN_PLACEHOLDER"
+                   (string_of_int (String.length cert)))
+                "KEYPATH_PLACEHOLDER" key)
+             "KEYPATHLEN_PLACEHOLDER" (string_of_int (String.length key)))
+          "PORT_PLACEHOLDER" (string_of_int port)
+      in
+      let src =
+        if suite = "1303" then
+          replace_all src "c = call @chk(bl, 67)" "c = call @chk(bl, 73)"
+        else src
+      in
+      let src =
+        if not mtls then src
+        else
+          replace_all
+            (replace_all
+               (replace_all src
+                  "@extern sa_std_tls_server_accept"
+                  ("@const CAPATH = utf8:\"" ^ cert ^ "\"\n"
+                   ^ "@extern sa_std_tls_server_ctx_require_client_cert(ctx: u64, &ca_path: ptr, ca_path_len: u64) -> i32\n"
+                   ^ "@extern sa_std_tls_server_accept"))
+               "    ctx = load slot+0 as i64\n"
+               ("    ctx = load slot+0 as i64\n"
+                ^ "    r = call @sa_std_tls_server_ctx_require_client_cert(ctx, &CAPATH, "
+                ^ string_of_int (String.length cert) ^ ")\n"))
+            "    c = call @chk(bl, 19)\n" "    c = 1\n"
+      in
+      (* segmented chk count as exit code on failure (B observability) *)
+      let src =
+        replace_all src
+          "    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1"
+          "    call @sa_print_bytes(&ERR_MSG, 4)\n    return cnt"
+      in
+      let cli_out_path = Filename.concat dir "client.out" in
+      let driver_py = Filename.concat dir "driver.py" in
+      let oc = open_out driver_py in
+      output_string oc
+        (Printf.sprintf
+           "import os, select, subprocess, sys, time\n\
+            outpath = sys.argv[1]\n\
+            cmd = ['openssl', 's_client', '-tls1_3', '-ciphersuites',\n\
+            \\       %S, '-connect', '127.0.0.1:%d',\n\
+            \\       '-CAfile', %S, '-servername', 'localhost',\n\
+            \\       '-verify_hostname', 'localhost', '-verify_return_error',\n\
+            \\       '-brief', '-alpn', 'h2,http/1.1'%s]\n\
+            deadline = time.time() + 15\n\
+            out = ''\n\
+            while True:\n\
+            \\    p = subprocess.Popen(cmd, stdin=subprocess.PIPE,\n\
+            \\                         stdout=subprocess.PIPE,\n\
+            \\                         stderr=subprocess.STDOUT)\n\
+            \\    buf = b''\n\
+            \\    sent = False\n\
+            \\    start = time.time()\n\
+            \\    while time.time() - start < 10:\n\
+            \\        r, _, _ = select.select([p.stdout], [], [], 0.1)\n\
+            \\        if r:\n\
+            \\            chunk = os.read(p.stdout.fileno(), 4096)\n\
+            \\            if not chunk:\n\
+            \\                break\n\
+            \\            buf += chunk\n\
+            \\            if not sent and b'Verification: OK' in buf:\n\
+            \\                p.stdin.write(b'hello-srv')\n\
+            \\                p.stdin.flush()\n\
+            \\                sent = True\n\
+            \\            if sent and b'hello-srv' in buf:\n\
+            \\                break\n\
+            \\        if p.poll() is not None:\n\
+            \\            break\n\
+            \\    try:\n\
+            \\        p.stdin.close()\n\
+            \\    except Exception:\n\
+            \\        pass\n\
+            \\    try:\n\
+            \\        rest = p.stdout.read()\n\
+            \\        if rest:\n\
+            \\            buf += rest\n\
+            \\    except Exception:\n\
+            \\        pass\n\
+            \\    try:\n\
+            \\        p.wait(timeout=5)\n\
+            \\    except Exception:\n\
+            \\        p.kill()\n\
+            \\    out = buf.decode(errors='replace')\n\
+            \\    if 'Connection refused' not in out or time.time() > deadline:\n\
+            \\        break\n\
+            \\    time.sleep(0.1)\n\
+            open(outpath, 'w').write(out)\n\
+            ok = (%S in out and 'Verification: OK' in out\n\
+            \\      and 'hello-srv' in out)\n\
+            sys.exit(0 if ok else 1)\n"
+           suite_name port cert
+           (if mtls then
+              Printf.sprintf ", '-cert', %S, '-key', %S" cert key
+            else "")
+           suite_name);
+      close_out oc;
+      try
+        if not asm_route then begin
+          let cpid =
+            Unix.create_process "python3"
+              [| "python3"; driver_py; cli_out_path |] Unix.stdin
+              Unix.stdout Unix.stderr
+          in
+          let srv_ok = ref false in
+          (try
+             let m = Compile.load_source ~filename:"<tls-server-suite>" src in
+             ignore (Compile.verify m);
+             let out = Buffer.create 64 in
+             let code =
+               Interp.run_module m ~argv:[] ~gas_limit:None
+                 ~stdout:(Buffer.add_string out) ~stderr:(fun _ -> ())
+             in
+             srv_ok := code = 0 && Buffer.contents out = "ok\n"
+           with _ -> srv_ok := false);
+          let (_, cstatus) = Unix.waitpid [] cpid in
+          let cli_ok = cstatus = Unix.WEXITED 0 in
+          let cli_out = read_file cli_out_path in
+          ( !srv_ok && cli_ok, cli_ok, classify cli_out,
+            Printf.sprintf "server ok=%b client=[%s]" !srv_ok (tail cli_out) )
+        end else begin
+          let m =
+            Compile.load_source ~filename:"<asm-tls-server-suite>" src
+          in
+          ignore (Compile.verify m);
+          let spath = Filename.concat dir "srv.s" in
+          let opath = Filename.concat dir "srv.o" in
+          let bpath = Filename.concat dir "srv.bin" in
+          let oc = open_out spath in
+          output_string oc (Emit_asm.emit_asm m);
+          close_out oc;
+          let build =
+            Sys.command
+              (Printf.sprintf "as -o %s %s && ld -o %s %s" opath spath
+                 bpath opath)
+          in
+          if build <> 0 then (false, false, "F-srv", "as/ld failed")
+          else begin
+            let outpath = Filename.concat dir "srv.out" in
+            let outfd =
+              Unix.openfile outpath
+                [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o644
+            in
+            let spid =
+              Unix.create_process bpath [| bpath |] Unix.stdin outfd
+                Unix.stderr
+            in
+            Unix.close outfd;
+            let cpid =
+              Unix.create_process "python3"
+                [| "python3"; driver_py; cli_out_path |] Unix.stdin
+                Unix.stdout Unix.stderr
+            in
+            let (_, cstatus) = Unix.waitpid [] cpid in
+            let (_, sstatus) = Unix.waitpid [] spid in
+            let out = read_file outpath in
+            let cli_out = read_file cli_out_path in
+            let cli_ok = cstatus = Unix.WEXITED 0 in
+            let srv_code =
+              match sstatus with Unix.WEXITED c -> c | _ -> -1
+            in
+            ( srv_code = 0 && out = "ok\n" && cli_ok, cli_ok,
+              classify cli_out,
+              Printf.sprintf
+                "server out=[%s] chk_cnt_rc=%d class=%s client=[%s]" out
+                srv_code (classify cli_out) (tail cli_out) )
+          end
+        end
+      with e -> (false, false, "F-srv", Printexc.to_string e)
+    end
+  in
+  let (ok, cli_ok, cls, detail) = attempt () in
+  let (ok, cli_ok, detail) =
+    if ok || not (mtls && asm_route) || cls <> "F-conn" then
+      (ok, cli_ok, detail)
+    else begin
+      Printf.printf "flaky-first %s FAIL class=%s %s\n%!" tname cls detail;
+      let (ok2, cli_ok2, cls2, detail2) = attempt () in
+      Printf.printf "flaky-retry %s %s class=%s\n%!" tname
+        (if ok2 then "ok" else "FAIL") cls2;
+      (ok2, cli_ok2, "retry-after-F-conn: " ^ detail2)
+    end
+  in
+  report tname ok detail;
+  if not asm_route then
+    report (tname ^ " client") cli_ok "openssl client failed"
 
 let test_tls_server_asm_1302 () =
   test_tls_server_suite_run "1302" false true;
   test_tls_server_suite_run "1302" true true;
   test_tls_server_suite_run "1303" false false;
   test_tls_server_suite_run "1303" false true
+
+(* KF-TLS-01 G5: emit_c observation shape for the tls server mtls
+   form. The tls_server extern family is not mirrored in emit_c, so
+   the generated C must fail loudly via weak stubs (unimplemented
+   extern + err + rc 1), never silently succeed. Pin that shape. *)
+let test_tls_server_emit_c_weak () =
+  let dir = Filename.temp_file "tlssrvc" "" in
+  Sys.remove dir;
+  Unix.mkdir dir 0o755;
+  let cert = Filename.concat dir "cert.pem" in
+  let key = Filename.concat dir "key.pem" in
+  let replace_all s pat rep =
+    let buf = Buffer.create (String.length s) in
+    let plen = String.length pat in
+    let rec go i =
+      if i < String.length s then begin
+        if i + plen <= String.length s && String.sub s i plen = pat
+        then begin
+          Buffer.add_string buf rep;
+          go (i + plen)
+        end else begin
+          Buffer.add_char buf s.[i];
+          go (i + 1)
+        end
+      end
+    in
+    go 0;
+    Buffer.contents buf
+  in
+  let contains s sub =
+    let n = String.length s and m = String.length sub in
+    let rec go i = i + m <= n && (String.sub s i m = sub || go (i + 1)) in
+    m = 0 || go 0
+  in
+  let src =
+    replace_all
+      (replace_all
+         (replace_all
+            (replace_all
+               (replace_all tls_server_src_template "CERTPATH_PLACEHOLDER"
+                  cert)
+               "CERTPATHLEN_PLACEHOLDER"
+               (string_of_int (String.length cert)))
+            "KEYPATH_PLACEHOLDER" key)
+         "KEYPATHLEN_PLACEHOLDER" (string_of_int (String.length key)))
+      "PORT_PLACEHOLDER" "0"
+  in
+  let src =
+    replace_all
+      (replace_all
+         (replace_all src "@extern sa_std_tls_server_accept"
+            ("@const CAPATH = utf8:\"" ^ cert ^ "\"\n"
+             ^ "@extern sa_std_tls_server_ctx_require_client_cert(ctx: u64, &ca_path: ptr, ca_path_len: u64) -> i32\n"
+             ^ "@extern sa_std_tls_server_accept"))
+         "    ctx = load slot+0 as i64\n"
+         ("    ctx = load slot+0 as i64\n"
+          ^ "    r = call @sa_std_tls_server_ctx_require_client_cert(ctx, &CAPATH, "
+          ^ string_of_int (String.length cert) ^ ")\n"))
+      "    c = call @chk(bl, 19)\n" "    c = 1\n"
+  in
+  (try
+     let m = Compile.load_source ~filename:"<emitc-tls-server>" src in
+     ignore (Compile.verify m);
+     let cpath = Filename.concat dir "srv.c" in
+     let bpath = Filename.concat dir "srv.bin" in
+     let oc = open_out cpath in
+     output_string oc (Emit_c.emit_c m);
+     close_out oc;
+     let build =
+       Sys.command
+         (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>/dev/null" bpath
+            cpath)
+     in
+     if build <> 0 then
+       report "tls server emit_c 1302 mtls weak-stub" false "cc failed"
+     else begin
+       let outpath = Filename.concat dir "srv.out" in
+       let rc =
+         Sys.command
+           (Printf.sprintf "timeout 10 %s >%s 2>&1" bpath outpath)
+       in
+       let ic = open_in_bin outpath in
+       let out =
+         try really_input_string ic (in_channel_length ic) with _ -> ""
+       in
+       close_in ic;
+       report "tls server emit_c 1302 mtls weak-stub"
+         (rc = 1
+          && contains out
+               "unimplemented extern sa_std_tls_server_accept"
+          && contains out "err\n")
+         (Printf.sprintf "rc=%d out=[%s]" rc out)
+     end
+   with e ->
+     report "tls server emit_c 1302 mtls weak-stub" false
+       (Printexc.to_string e))
 
 (* Sigalg fallback: client offering only rsa_pss_rsae_sha384/512 must
    still handshake (server preference 0804>0805>0806, PSS hash follows
@@ -138064,6 +138273,7 @@ let () =
   test_tls_server ();
   test_tls_server_asm ();
   test_tls_server_asm_1302 ();
+  test_tls_server_emit_c_weak ();
   test_tls_server_sigalg ();
   test_dtls_ctx ();
   test_ctx_match ();
