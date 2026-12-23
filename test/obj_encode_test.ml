@@ -556,6 +556,43 @@ let () =
           (encodes
              (hdr ^ "    ret\n    .section .rodata\nt:\n"
               ^ "    .ascii \"a\\x41\"\n")));
+  (* symbol directives (muse 88258 next section): .set alias to a
+     defined label (incl. alias chain and same-target redeclare),
+     .type @function/@object and .hidden on a defined global
+     encode; conflicting .set, .set also defined as label, cyclic
+     .set and unknown .type fall back whole-unit. *)
+  check "set alias to defined label encodes"
+    (contains
+       (encoded_bytes
+          (hdr ^ "    ret\n    .globl g\n    .set g, f\n"))
+       "g");
+  check "set alias chain and redeclare encode"
+    (encodes
+       (hdr
+        ^ "    ret\n    .globl g\n    .set g, f\n    .set g, f\n"
+        ^ "    .globl h\n    .set h, g\n"));
+  check "set conflicting target falls back"
+    (not
+       (encodes
+          (hdr
+           ^ "    ret\n    .section .rodata\nt:\n    .byte 1\n"
+           ^ "    .set g, f\n    .set g, t\n")));
+  check "set alias also label falls back"
+    (not
+       (encodes (hdr ^ "    ret\ng:\n    ret\n    .set g, f\n")));
+  check "set cyclic alias falls back"
+    (not
+       (encodes
+          (hdr ^ "    ret\n    .set g, h\n    .set h, g\n")));
+  check "type function object and hidden encode"
+    (encodes
+       (hdr
+        ^ "    ret\n    .type f, @function\n"
+        ^ "    .section .rodata\n    .globl tab\n    .hidden tab\n"
+        ^ "    .type tab, @object\ntab:\n    .quad 42\n"));
+  check "unknown type falls back"
+    (not
+       (encodes (hdr ^ "    ret\n    .type f, @tls_object\n")));
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1
