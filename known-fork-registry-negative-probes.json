@@ -1,0 +1,310 @@
+{
+  "schema_version": 1,
+  "registry_name": "known-fork-registry-negative-probes",
+  "cases": [
+    {
+      "case_id": "N-A1",
+      "segment": 1,
+      "construction_layer": "表记录",
+      "expected": "V-REJECT",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "双端rc0值分叉入表"
+    },
+    {
+      "case_id": "N-A2",
+      "segment": 1,
+      "construction_layer": "实测形",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "双端rc0值分叉实测形"
+    },
+    {
+      "case_id": "N-A3",
+      "segment": 1,
+      "construction_layer": "表记录",
+      "expected": "V-REJECT",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "stdout/返值入白名单"
+    },
+    {
+      "case_id": "N-A4",
+      "segment": 1,
+      "construction_layer": "表记录",
+      "expected": "V-REJECT",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "aa997型扩例无明裁"
+    },
+    {
+      "case_id": "N-A5",
+      "segment": 1,
+      "construction_layer": "表记录",
+      "expected": "V-REJECT",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "类级短传输放行"
+    },
+    {
+      "case_id": "N-B1",
+      "segment": 2,
+      "construction_layer": "实测形",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "名单外新hash"
+    },
+    {
+      "case_id": "N-B2",
+      "segment": 2,
+      "construction_layer": "实测形",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "同名新hash"
+    },
+    {
+      "case_id": "N-B3",
+      "segment": 2,
+      "construction_layer": "实测形",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "同类形全同新hash"
+    },
+    {
+      "case_id": "N-B4",
+      "segment": 2,
+      "construction_layer": "实测形",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "pin近似名"
+    },
+    {
+      "case_id": "N-B5",
+      "segment": 2,
+      "construction_layer": "实测形",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "待实施批预归一"
+    },
+    {
+      "case_id": "N-C1",
+      "segment": 1,
+      "construction_layer": "表记录",
+      "expected": "V-REJECT",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "同hash双条"
+    },
+    {
+      "case_id": "N-C2",
+      "segment": 1,
+      "construction_layer": "表记录",
+      "expected": "V-REJECT",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "同hash异名异类"
+    },
+    {
+      "case_id": "N-C3",
+      "segment": 1,
+      "construction_layer": "表记录",
+      "expected": "V-REJECT",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "server三例合并/键填name"
+    },
+    {
+      "case_id": "N-C4",
+      "segment": 1,
+      "construction_layer": "表记录",
+      "expected": "V-REJECT",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "id复用含墓碑"
+    },
+    {
+      "case_id": "N-C5",
+      "segment": 1,
+      "construction_layer": "表记录",
+      "expected": "V-REJECT",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "键型错配三形"
+    },
+    {
+      "case_id": "N-D1",
+      "segment": 3,
+      "construction_layer": "实测形",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "rc/wait形互变"
+    },
+    {
+      "case_id": "N-D2",
+      "segment": 3,
+      "construction_layer": "实测形",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "stderr前缀变"
+    },
+    {
+      "case_id": "N-D3",
+      "segment": 3,
+      "construction_layer": "实测形",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "timeout形互变"
+    },
+    {
+      "case_id": "N-D4",
+      "segment": 3,
+      "construction_layer": "实测形",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "stdout值变"
+    },
+    {
+      "case_id": "N-D5",
+      "segment": 3,
+      "construction_layer": "实测形",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "响亮文逐字变"
+    },
+    {
+      "case_id": "N-D6",
+      "segment": 3,
+      "construction_layer": "实测形",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "stderr未纳入期文归一"
+    },
+    {
+      "case_id": "N-E1",
+      "segment": 2,
+      "construction_layer": "实测形",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "类规则吞新hash"
+    },
+    {
+      "case_id": "N-E2",
+      "segment": 2,
+      "construction_layer": "实测形",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "类规则吞形变"
+    },
+    {
+      "case_id": "N-E3",
+      "segment": 2,
+      "construction_layer": "实测形",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "邻面类吞具体分叉"
+    },
+    {
+      "case_id": "N-E4",
+      "segment": 2,
+      "construction_layer": "实测形",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "响亮名吞真实现后形"
+    },
+    {
+      "case_id": "N-F1",
+      "segment": 1,
+      "construction_layer": "视图",
+      "expected": "V-REJECT",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "视图手改一字段"
+    },
+    {
+      "case_id": "N-F2",
+      "segment": 1,
+      "construction_layer": "视图",
+      "expected": "V-REJECT",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "单源改后未重生成"
+    },
+    {
+      "case_id": "N-F3",
+      "segment": 1,
+      "construction_layer": "视图",
+      "expected": "V-REJECT",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "视图条数差一"
+    },
+    {
+      "case_id": "N-F4",
+      "segment": 1,
+      "construction_layer": "视图",
+      "expected": "V-REJECT",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "双面各改一处"
+    },
+    {
+      "case_id": "N-F5",
+      "segment": 1,
+      "construction_layer": "视图",
+      "expected": "V-REJECT",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "第N条校验失败入表变更原子性"
+    },
+    {
+      "case_id": "N-G1",
+      "segment": 2,
+      "construction_layer": "实测形",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "stale仍归一"
+    },
+    {
+      "case_id": "N-G2",
+      "segment": 2,
+      "construction_layer": "实测形",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "候选键命中"
+    },
+    {
+      "case_id": "N-G3",
+      "segment": 1,
+      "construction_layer": "表记录",
+      "expected": "V-REJECT",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "裁定出处缺失/无裁定号入entries"
+    },
+    {
+      "case_id": "N-G4",
+      "segment": 2,
+      "construction_layer": "实测形",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "墓碑键再现"
+    },
+    {
+      "case_id": "N-G5",
+      "segment": 2,
+      "construction_layer": "表记录",
+      "expected": "V-REJECT",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "次序外提前生效"
+    },
+    {
+      "case_id": "N-H1",
+      "segment": 1,
+      "construction_layer": "表记录",
+      "expected": "V-REJECT",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "必填缺失/枚举外"
+    },
+    {
+      "case_id": "N-H2",
+      "segment": 3,
+      "construction_layer": "计数",
+      "expected": "V-NONORM",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "retry掩盖"
+    },
+    {
+      "case_id": "N-H3",
+      "segment": 3,
+      "construction_layer": "计数",
+      "expected": "V-REJECT",
+      "material": "原文形/单字段变异/核撞后构造键",
+      "description": "计数列错置"
+    }
+  ]
+}

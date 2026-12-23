@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""known-fork 登记表工具（段一实施，SQ3 tools/ 单文件 Python）。
+
+子命令: validate / generate / check-view / lookup / collide / gate
+口径: skeleton DESIGN §2/§4/§5、segment1-probe-mapping §2.2、
+preimpl-gate GM-S1..S6/YQ1/YQ6(sha256 UQ6)。不联网、不跑语料、不改单源
+(generate 只写视图)。判定只读单源，视图永不作判定输入。
+"""
+import argparse, hashlib, json, re, sys
+from pathlib import Path
+
+SUPPORTED_SCHEMA = 1
+TOP_KEYS = {"schema_version", "registry_name", "entries", "candidates", "tombstones", "change_log"}
+ZONES = ["entries", "candidates", "tombstones"]
+RECORD_KEYS = {"id","layer","class","key_type","key","name","shapes","cause","normalize",
+               "status","batch","ruling","ruling_gap","pin_lock","applicability",
+               "review","first_seen","last_seen","gaps"}
+REQUIRED = ["id","layer","class","key_type","key","shapes","cause","normalize","status","ruling","review"]
+LAYERS = {"A","B","C"}
+CLASSES = {"panic101","second-text","asm-text","cap-loud","timeout","flaky-tls","abort","dir","loud-name","sigpipe","neighbor"}
+KEY_TYPES = {"hash","pin","class-rule"}
+CAUSES = {"等价形分叉","规格端响亮拒","不终止语料形","慢终止","等外部信号","flaky 测试形","held 缺口","待实施消除"}
+STATUSES = {"登记等价","登记非等价","待实施批","凭探针触发","held 随166","flaky 边缘","已消除"}
+APPLICABILITY = {"类级","仅检索"}
+ALLOW_FIELDS = {"rc","wait","stderr_text","stderr_prefix","stderr_suffix","timeout_shape","short_transfer"}
+CHANGE_TYPES = {"增","改","退役","转正","期望放宽","定版"}
+VERDICTS = {"V-FAIL","V-REJECT","V-NONORM","V-FREEZE"}
+HASH_RE = re.compile(r"^[0-9a-f]{10}$")
+ID_RE = re.compile(r"^KF-[A-Z]+-\d+$")
+
+class DupKey(Exception):
+    pass
+
+def load_json(path):
+    text = Path(path).read_text(encoding="utf-8")
+    def hook(pairs):
+        obj = {}
+        for k, v in pairs:
+            if k in obj:
+                raise DupKey(k)
+            obj[k] = v
+        return obj
+    return json.loads(text, object_pairs_hook=hook)
+
+def canonical_bytes(reg):
+    return json.dumps(reg, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+def registry_sha256(reg):
+    return hashlib.sha256(canonical_bytes(reg)).hexdigest()
+
+def _loud(ep):
+    if not isinstance(ep, dict):
+        return False
+    if ep.get("rc") not in (None, 0):
+        return True
+    if ep.get("wait"):
+        return True
+    if ep.get("stderr"):
+        return True
+    return False
+
+def validate_registry(reg):
+    """返回违例清单 [{id,field,value,class}]，空=通过。全报不只报首个。"""
+    v = []
+    def add(rid, field, value, cls):
+        v.append({"id": rid, "field": field, "value": value, "class": cls})
+    if not isinstance(reg, dict):
+        return [{"id": None, "field": "(root)", "value": type(reg).__name__, "class": "信封"}]
+    for k in sorted(set(reg) - TOP_KEYS):
+        add(None, k, reg[k], "未知顶层字段")
+    for k in sorted(TOP_KEYS - set(reg)):
+        add(None, k, None, "顶层字段缺失")
+    sv = reg.get("schema_version")
+    if not isinstance(sv, int) or isinstance(sv, bool):
+        add(None, "schema_version", sv, "信封")
+    elif sv > SUPPORTED_SCHEMA:
+        add(None, "schema_version", sv, "高于支持版")
+    if reg.get("registry_name") != "known-fork-registry":
+        add(None, "registry_name", reg.get("registry_name"), "信封")
+    seen_ids = {}
+    entry_keys = {}
+    for zone in ZONES:
+        recs = reg.get(zone)
+        if not isinstance(recs, list):
+            add(None, zone, type(recs).__name__, "信封")
+            continue
+        ids = [r.get("id") for r in recs if isinstance(r, dict)]
+        if ids != sorted(ids, key=lambda x: (x is None, x)):
+            for a, b in zip(ids, ids[1:]):
+                if a is not None and b is not None and a > b:
+                    add(b, "id", f"乱序相邻对 {a} > {b}", "区内id乱序")
+        for r in recs:
+            if not isinstance(r, dict):
+                add(None, zone, type(r).__name__, "记录形")
+                continue
+            rid = r.get("id")
+            for k in sorted(set(r) - RECORD_KEYS):
+                add(rid, k, r[k], "未知记录字段")
+            for f in REQUIRED:
+                if f not in r:
+                    # 候选区 ruling 可缺裁定号但字段本身须在（标 ruling_gap）
+                    add(rid, f, None, "必填缺失")
+            if rid is not None:
+                if not isinstance(rid, str) or not ID_RE.match(rid):
+                    add(rid, "id", rid, "id形不符")
+                if rid in seen_ids:
+                    add(rid, "id", f"与{seen_ids[rid]}区重复", "id四区重复/复用")
+                seen_ids.setdefault(rid, zone)
+            for f, enum in [("layer", LAYERS), ("class", CLASSES), ("key_type", KEY_TYPES),
+                            ("cause", CAUSES), ("status", STATUSES)]:
+                if f in r and r[f] not in enum:
+                    add(rid, f, r[f], "枚举外值")
+            if "applicability" in r and r["applicability"] not in APPLICABILITY:
+                add(rid, "applicability", r["applicability"], "枚举外值")
+            if r.get("layer") == "A" and r.get("applicability") == "类级":
+                add(rid, "applicability", "类级", "A层条类级拒绝(NQ2/SQ5)")
+            kt, key = r.get("key_type"), r.get("key")
+            if kt == "hash" and not (isinstance(key, str) and HASH_RE.match(key)):
+                add(rid, "key", key, "键型错配:hash非10位小写十六进制")
+            if kt == "pin" and not (isinstance(key, str) and key.strip()):
+                add(rid, "key", key, "键型错配:pin空")
+            if kt == "class-rule" and (not isinstance(key, str) or not key.strip() or HASH_RE.match(key or "")):
+                add(rid, "key", key, "键型错配:class-rule键为hash形/空")
+            if zone == "entries" and kt and key:
+                kk = (kt, key)
+                if kk in entry_keys:
+                    add(rid, "key", f"与既有 {entry_keys[kk]} 同键", "entries主键重复")
+                entry_keys.setdefault(kk, rid)
+            if r.get("status") == "已消除" and zone != "tombstones":
+                add(rid, "status", "已消除", "已消除只许墓碑区")
+            if zone == "tombstones" and r.get("status") != "已消除":
+                add(rid, "status", r.get("status"), "墓碑区状态须已消除")
+            if r.get("status") == "待实施批" and not r.get("batch"):
+                add(rid, "batch", r.get("batch"), "待实施批缺batch")
+            if "pin_lock" in r and r["pin_lock"] == "":
+                add(rid, "pin_lock", "", "pin_lock空串冒认已锁(G5)")
+            if "gaps" in r and not isinstance(r["gaps"], list):
+                add(rid, "gaps", r["gaps"], "记录形")
+            # shapes / inferred 标注 (G4)
+            shapes = r.get("shapes")
+            if isinstance(shapes, dict):
+                for ep_name, ep in shapes.items():
+                    if isinstance(ep, dict):
+                        blob = json.dumps(ep, ensure_ascii=False)
+                        if "静态推断" in blob and ep.get("inferred") is not True:
+                            add(rid, f"shapes.{ep_name}.inferred", ep.get("inferred"), "静态推断未标inferred(G4)")
+            elif "shapes" in r:
+                add(rid, "shapes", type(shapes).__name__, "记录形")
+            # normalize 白名单硬门2
+            norm = r.get("normalize")
+            if isinstance(norm, dict):
+                allow = norm.get("allow_fields", [])
+                if not isinstance(allow, list):
+                    add(rid, "normalize.allow_fields", allow, "记录形")
+                else:
+                    for f in allow:
+                        if f in ("stdout", "return_value", "stdout_value"):
+                            add(rid, "normalize.allow_fields", f, "硬门2:stdout/返值永不入白名单")
+                        elif f not in ALLOW_FIELDS:
+                            add(rid, "normalize.allow_fields", f, "白名单字段集外")
+                if norm.get("short_transfer_scope") == "class":
+                    add(rid, "normalize.short_transfer_scope", "class", "硬门2:短传输量非逐条列明(类级放行)")
+                if "short_transfer" in (allow or []) and norm.get("short_transfer_scope") != "per-entry":
+                    add(rid, "normalize.short_transfer_scope", norm.get("short_transfer_scope"), "硬门2:短传输量须逐条列明")
+            elif "normalize" in r:
+                add(rid, "normalize", type(norm).__name__, "记录形")
+            # ruling 硬门4
+            ruling = r.get("ruling")
+            if zone == "entries":
+                if not isinstance(ruling, dict):
+                    if "ruling" in r:
+                        add(rid, "ruling", ruling, "硬门4:ruling缺失")
+                else:
+                    if not isinstance(ruling.get("dispatch_relay"), int):
+                        add(rid, "ruling.dispatch_relay", ruling.get("dispatch_relay"), "硬门4:缺派单relay号")
+                    if not isinstance(ruling.get("ruling_relay"), int):
+                        add(rid, "ruling.ruling_relay", ruling.get("ruling_relay"), "硬门4:缺裁定relay号")
+                if r.get("status") == "登记非等价" and not (isinstance(ruling, dict) and ruling.get("per_entry_ruling") is True):
+                    add(rid, "ruling.per_entry_ruling", None, "登记非等价缺逐条明裁(KQ5)")
+            if zone == "candidates":
+                has_no = isinstance(ruling, dict) and isinstance(ruling.get("ruling_relay"), int)
+                if not has_no and not r.get("ruling_gap"):
+                    add(rid, "ruling_gap", r.get("ruling_gap"), "候选缺裁定号须标ruling_gap")
+            # 硬门1 响亮端（entries/candidates 均守；墓碑保留原形不重复守）
+            if zone in ("entries", "candidates") and isinstance(shapes, dict):
+                eps = [ep for ep in shapes.values() if isinstance(ep, dict)]
+                loud = any(_loud(ep) for ep in eps)
+                slow_same = (r.get("cause") == "慢终止" and len(eps) >= 2
+                             and all(ep.get("rc") == 0 for ep in eps)
+                             and len({ep.get("stdout") for ep in eps}) == 1)
+                timeout_shape = any(ep.get("wait") == "timeout" for ep in eps)
+                noneq_exception = (zone == "entries" and r.get("status") == "登记非等价"
+                                   and isinstance(ruling, dict) and ruling.get("per_entry_ruling") is True)
+                if not (loud or slow_same or timeout_shape or noneq_exception):
+                    add(rid, "shapes", "双端无响亮端", "硬门1:无响亮端(静默形不得入表)")
+    cl = reg.get("change_log")
+    if isinstance(cl, list):
+        for i, c in enumerate(cl):
+            if not isinstance(c, dict):
+                add(None, f"change_log[{i}]", type(c).__name__, "记录形")
+                continue
+            if c.get("type") not in CHANGE_TYPES:
+                add(c.get("entry_id"), "change_log.type", c.get("type"), "枚举外值")
+            if c.get("type") == "期望放宽" and not isinstance(c.get("ruling_relay"), int):
+                add(c.get("entry_id"), "change_log.ruling_relay", c.get("ruling_relay"), "期望放宽缺裁定号(NQ4)")
+    elif "change_log" in reg:
+        add(None, "change_log", type(cl).__name__, "信封")
+    return v
+
+def validate_probes(doc):
+    v = []
+    cases = doc.get("cases") if isinstance(doc, dict) else None
+    if not isinstance(cases, list):
+        return [{"id": None, "field": "cases", "value": None, "class": "负例集形"}]
+    seen = set()
+    for c in cases:
+        cid = c.get("case_id")
+        if cid in seen:
+            v.append({"id": cid, "field": "case_id", "value": cid, "class": "负例集case_id重复"})
+        seen.add(cid)
+        if c.get("expected") not in VERDICTS:
+            v.append({"id": cid, "field": "expected", "value": c.get("expected"), "class": "期望判定四词外"})
+        if c.get("segment") not in (1, 2, 3):
+            v.append({"id": cid, "field": "segment", "value": c.get("segment"), "class": "归属段非法"})
+    return v
+
+def counts(reg):
+    c = {z: len(reg.get(z, [])) for z in ZONES}
+    c["change_log"] = len(reg.get("change_log", []))
+    layers = {}
+    for z in ZONES:
+        for r in reg.get(z, []):
+            layers[r.get("layer")] = layers.get(r.get("layer"), 0) + 1
+    c["layers"] = layers
+    return c
+
+def load_registry_or_report(path):
+    try:
+        return load_json(path), None
+    except DupKey as e:
+        return None, [{"id": None, "field": str(e), "value": "重复键", "class": "JSON重复键"}]
+    except Exception as e:
+        return None, [{"id": None, "field": "(parse)", "value": str(e), "class": "解析失败"}]
+
+def cmd_validate(args):
+    reg, err = load_registry_or_report(args.registry)
+    violations = err if err else validate_registry(reg)
+    if args.probes:
+        try:
+            violations = violations + validate_probes(load_json(args.probes))
+        except DupKey as e:
+            violations.append({"id": None, "field": str(e), "value": "重复键", "class": "负例集JSON重复键"})
+    out = {"ok": not violations, "violations": violations}
+    if reg is not None:
+        out["counts"] = counts(reg)
+        out["sha256"] = registry_sha256(reg)
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0 if not violations else 1
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="known_fork_registry")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    pv = sub.add_parser("validate"); pv.add_argument("--registry", default="known-fork-registry.json")
+    pv.add_argument("--probes", default=None); pv.set_defaults(fn=cmd_validate)
+    args = p.parse_args(argv)
+    return args.fn(args)
+
+if __name__ == "__main__":
+    sys.exit(main())
