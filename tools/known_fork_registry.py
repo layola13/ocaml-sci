@@ -240,12 +240,15 @@ def validate_registry(reg):
             if c.get("type") == "转正":
                 if not isinstance(c.get("ruling_relay"), int):
                     add(c.get("entry_id"), "change_log.ruling_relay", c.get("ruling_relay"), "V2-1:转正记录缺裁定号")
-                ent = {r.get("id"): r for r in reg.get("entries", []) if isinstance(r, dict)}
+                # 转正后可再退役墓碑 (mismatch9 DIR-01..03):
+                # 历史转正记录对 entries+tombstones 核对
+                ent = {r.get("id"): r for z in ("entries", "tombstones")
+                       for r in reg.get(z, []) if isinstance(r, dict)}
                 cand_ids = {r.get("id") for r in reg.get("candidates", []) if isinstance(r, dict)}
                 if c.get("entry_id") in cand_ids:
                     add(c.get("entry_id"), "change_log.type", "转正", "V2-6:无移区却记转正(次序守门)")
                 elif c.get("entry_id") not in ent:
-                    add(c.get("entry_id"), "change_log.entry_id", c.get("entry_id"), "V2-1:转正记录条id对不上entries")
+                    add(c.get("entry_id"), "change_log.entry_id", c.get("entry_id"), "V2-1:转正记录条id对不上entries/tombstones")
                 elif c.get("from_key") is not None and c.get("from_key") != ent[c["entry_id"]].get("key"):
                     add(c.get("entry_id"), "key", ent[c["entry_id"]].get("key"), "V2-1:转正同时改key/id(原key对不上)")
     elif "change_log" in reg:

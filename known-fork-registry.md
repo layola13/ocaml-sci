@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=40 candidates=0 tombstones=0 change_log=24
+counts: entries=36 candidates=0 tombstones=4 change_log=26
 layers: A=23 B=12 C=5
-registry_sha256: 0f7719d9bcb97080896b04635d68f78c701909f031c1cf6ba2983521f6ddfec5
+registry_sha256: 1e3f3a0eb92ff0fd527281346da5d7e7fe5512dc83de7691e1eede5047a4b7df
 
 ## entries
 
@@ -28,7 +28,7 @@ registry_sha256: 0f7719d9bcb97080896b04635d68f78c701909f031c1cf6ba2983521f6ddfec
       "rc": null,
       "wait": "-6",
       "stdout": "before\n",
-      "stderr": ""
+      "stderr": "PANIC: code=134 abort\n"
     }
   },
   "cause": "等价形分叉",
@@ -60,7 +60,7 @@ registry_sha256: 0f7719d9bcb97080896b04635d68f78c701909f031c1cf6ba2983521f6ddfec
     "consecutive_red": null
   },
   "first_seen": "abort段",
-  "last_seen": "P-K6对账四法(84169)",
+  "last_seen": "mismatch9逐名归因修复(84320)",
   "gaps": [
     "G4 ASM stub99静态推断未实测"
   ]
@@ -87,7 +87,7 @@ registry_sha256: 0f7719d9bcb97080896b04635d68f78c701909f031c1cf6ba2983521f6ddfec
       "rc": null,
       "wait": "-6",
       "stdout": "before\n",
-      "stderr": ""
+      "stderr": "PANIC: code=134 abort\n"
     }
   },
   "cause": "待实施消除",
@@ -120,9 +120,9 @@ registry_sha256: 0f7719d9bcb97080896b04635d68f78c701909f031c1cf6ba2983521f6ddfec
     "consecutive_red": null
   },
   "first_seen": "segment2 T4形锁入表",
-  "last_seen": "segment2闭合(83929补号)",
+  "last_seen": "mismatch9逐名归因修复(84320)",
   "gaps": [
-    "AB1 emit_c先写整行再真abort/AB2 ASM写整行去stub99未实施"
+    "AB1已实施(mismatch9 84320);AB2 ASM写整行去stub99未实施"
   ]
 }
 ```
@@ -474,248 +474,6 @@ registry_sha256: 0f7719d9bcb97080896b04635d68f78c701909f031c1cf6ba2983521f6ddfec
   "first_seen": "残项20",
   "last_seen": "P-K6对账四法(84169)",
   "gaps": []
-}
-```
-
-### KF-DIR-01
-```json
-{
-  "id": "KF-DIR-01",
-  "layer": "A",
-  "class": "dir",
-  "key_type": "hash",
-  "key": "0222a233a8",
-  "name": "closedir stack buf",
-  "shapes": {
-    "interp": {
-      "rc": 1,
-      "wait": null,
-      "stdout": "",
-      "stderr": "error[Runtime]: closedir: no DIR source in the interpreter yet (opendir unimplemented)\n"
-    },
-    "emit_c": {
-      "rc": null,
-      "wait": "-6",
-      "stdout": "",
-      "stderr": "munmap_chunk(): invalid pointer\n"
-    }
-  },
-  "cause": "held 缺口",
-  "normalize": {
-    "equiv_class": "dir-held",
-    "allow_fields": [
-      "rc",
-      "wait",
-      "stderr_text"
-    ],
-    "short_transfer_scope": null
-  },
-  "status": "登记等价",
-  "batch": null,
-  "ruling": {
-    "dispatch_relay": 83256,
-    "ruling_relay": 83278,
-    "closure_relay": 83929,
-    "files": [
-      "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
-    ]
-  },
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "dir-held3段",
-  "last_seen": "P-K6对账四法(84169)",
-  "gaps": [
-    "held随inventory166"
-  ]
-}
-```
-
-### KF-DIR-02
-```json
-{
-  "id": "KF-DIR-02",
-  "layer": "A",
-  "class": "dir",
-  "key_type": "hash",
-  "key": "ede20be5ee",
-  "name": "readdir(0)",
-  "shapes": {
-    "interp": {
-      "rc": 1,
-      "wait": null,
-      "stdout": "",
-      "stderr": "error[Runtime]: readdir: no DIR source in the interpreter yet (opendir unimplemented)\n"
-    },
-    "emit_c": {
-      "rc": null,
-      "wait": "-11",
-      "stdout": "",
-      "stderr": ""
-    }
-  },
-  "cause": "held 缺口",
-  "normalize": {
-    "equiv_class": "dir-held",
-    "allow_fields": [
-      "rc",
-      "wait",
-      "stderr_text"
-    ],
-    "short_transfer_scope": null
-  },
-  "status": "登记等价",
-  "batch": null,
-  "ruling": {
-    "dispatch_relay": 83256,
-    "ruling_relay": 83278,
-    "closure_relay": 83929,
-    "files": [
-      "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
-    ]
-  },
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "dir-held3段",
-  "last_seen": "P-K6对账四法(84169)",
-  "gaps": [
-    "held随inventory166"
-  ]
-}
-```
-
-### KF-DIR-03
-```json
-{
-  "id": "KF-DIR-03",
-  "layer": "A",
-  "class": "dir",
-  "key_type": "hash",
-  "key": "aa9973f338",
-  "name": "readdir stack buf",
-  "shapes": {
-    "interp": {
-      "rc": 1,
-      "wait": null,
-      "stdout": "",
-      "stderr": "error[Runtime]: readdir: no DIR source in the interpreter yet (opendir unimplemented)\n"
-    },
-    "emit_c": {
-      "rc": 0,
-      "wait": null,
-      "stdout": "",
-      "stderr": ""
-    }
-  },
-  "cause": "held 缺口",
-  "normalize": {
-    "equiv_class": "dir-held",
-    "allow_fields": [
-      "rc",
-      "wait",
-      "stderr_text"
-    ],
-    "short_transfer_scope": null
-  },
-  "status": "登记非等价",
-  "batch": null,
-  "ruling": {
-    "dispatch_relay": 83256,
-    "ruling_relay": 83278,
-    "closure_relay": 83929,
-    "per_entry_ruling": true,
-    "per_entry_note": "aa9973f338逐条明裁:DQ1-DQ7 relay83278+83929补号,登记非等价单列不入等价列(KQ5)",
-    "files": [
-      "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
-    ]
-  },
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "dir-held3段",
-  "last_seen": "P-K6对账四法(84169)",
-  "gaps": [
-    "held随inventory166"
-  ]
-}
-```
-
-### KF-DIR-04
-```json
-{
-  "id": "KF-DIR-04",
-  "layer": "C",
-  "class": "dir",
-  "key_type": "class-rule",
-  "key": "dir-d1",
-  "name": "DIR D1窄守卫",
-  "shapes": {
-    "interp": {
-      "rc": 1,
-      "wait": null,
-      "stdout": "",
-      "stderr": "响亮"
-    },
-    "emit_c": {
-      "rc": null,
-      "wait": "-6",
-      "stdout": "",
-      "stderr": ""
-    }
-  },
-  "cause": "held 缺口",
-  "normalize": {
-    "equiv_class": "dir",
-    "allow_fields": [
-      "rc",
-      "wait",
-      "stderr_text"
-    ],
-    "short_transfer_scope": null
-  },
-  "status": "待实施批",
-  "batch": "D1",
-  "ruling": {
-    "dispatch_relay": 83256,
-    "ruling_relay": 83278,
-    "closure_relay": 83929,
-    "files": [
-      "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
-    ]
-  },
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "对应批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "segment2 T4形锁入表",
-  "last_seen": "segment2闭合(83929补号)",
-  "gaps": [
-    "D1窄守卫已裁(DQ1-DQ7 relay83278)未实施"
-  ]
 }
 ```
 
@@ -2317,6 +2075,248 @@ registry_sha256: 0f7719d9bcb97080896b04635d68f78c701909f031c1cf6ba2983521f6ddfec
 
 ## tombstones
 
+### KF-DIR-01
+```json
+{
+  "id": "KF-DIR-01",
+  "layer": "A",
+  "class": "dir",
+  "key_type": "hash",
+  "key": "0222a233a8",
+  "name": "closedir stack buf",
+  "shapes": {
+    "interp": {
+      "rc": 1,
+      "wait": null,
+      "stdout": "",
+      "stderr": "error[Runtime]: closedir: no DIR source in the interpreter yet (opendir unimplemented)\n"
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "",
+      "stderr": "munmap_chunk(): invalid pointer\n"
+    }
+  },
+  "cause": "held 缺口",
+  "normalize": {
+    "equiv_class": "dir-held",
+    "allow_fields": [
+      "rc",
+      "wait",
+      "stderr_text"
+    ],
+    "short_transfer_scope": null
+  },
+  "status": "已消除",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83256,
+    "ruling_relay": 83278,
+    "closure_relay": 83929,
+    "files": [
+      "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "dir-held3段",
+  "last_seen": "mismatch9逐名归因修复(84320)",
+  "gaps": [
+    "D1窄守卫已实施(mismatch9 84320):双端响亮同形match,退役墓碑;旧分叉形再现入未解释"
+  ]
+}
+```
+
+### KF-DIR-02
+```json
+{
+  "id": "KF-DIR-02",
+  "layer": "A",
+  "class": "dir",
+  "key_type": "hash",
+  "key": "ede20be5ee",
+  "name": "readdir(0)",
+  "shapes": {
+    "interp": {
+      "rc": 1,
+      "wait": null,
+      "stdout": "",
+      "stderr": "error[Runtime]: readdir: no DIR source in the interpreter yet (opendir unimplemented)\n"
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-11",
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "held 缺口",
+  "normalize": {
+    "equiv_class": "dir-held",
+    "allow_fields": [
+      "rc",
+      "wait",
+      "stderr_text"
+    ],
+    "short_transfer_scope": null
+  },
+  "status": "已消除",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83256,
+    "ruling_relay": 83278,
+    "closure_relay": 83929,
+    "files": [
+      "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "dir-held3段",
+  "last_seen": "mismatch9逐名归因修复(84320)",
+  "gaps": [
+    "D1窄守卫已实施(mismatch9 84320):双端响亮同形match,退役墓碑;旧分叉形再现入未解释"
+  ]
+}
+```
+
+### KF-DIR-03
+```json
+{
+  "id": "KF-DIR-03",
+  "layer": "A",
+  "class": "dir",
+  "key_type": "hash",
+  "key": "aa9973f338",
+  "name": "readdir stack buf",
+  "shapes": {
+    "interp": {
+      "rc": 1,
+      "wait": null,
+      "stdout": "",
+      "stderr": "error[Runtime]: readdir: no DIR source in the interpreter yet (opendir unimplemented)\n"
+    },
+    "emit_c": {
+      "rc": 0,
+      "wait": null,
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "held 缺口",
+  "normalize": {
+    "equiv_class": "dir-held",
+    "allow_fields": [
+      "rc",
+      "wait",
+      "stderr_text"
+    ],
+    "short_transfer_scope": null
+  },
+  "status": "已消除",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83256,
+    "ruling_relay": 83278,
+    "closure_relay": 83929,
+    "per_entry_ruling": true,
+    "per_entry_note": "aa9973f338逐条明裁:DQ1-DQ7 relay83278+83929补号,登记非等价单列不入等价列(KQ5)",
+    "files": [
+      "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "dir-held3段",
+  "last_seen": "mismatch9逐名归因修复(84320)",
+  "gaps": [
+    "D1窄守卫已实施(mismatch9 84320):双端响亮同形match,退役墓碑;旧分叉形再现入未解释"
+  ]
+}
+```
+
+### KF-DIR-04
+```json
+{
+  "id": "KF-DIR-04",
+  "layer": "C",
+  "class": "dir",
+  "key_type": "class-rule",
+  "key": "dir-d1",
+  "name": "DIR D1窄守卫",
+  "shapes": {
+    "interp": {
+      "rc": 1,
+      "wait": null,
+      "stdout": "",
+      "stderr": "响亮"
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "held 缺口",
+  "normalize": {
+    "equiv_class": "dir",
+    "allow_fields": [
+      "rc",
+      "wait",
+      "stderr_text"
+    ],
+    "short_transfer_scope": null
+  },
+  "status": "已消除",
+  "batch": "D1",
+  "ruling": {
+    "dispatch_relay": 83256,
+    "ruling_relay": 83278,
+    "closure_relay": 83929,
+    "files": [
+      "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "对应批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T4形锁入表",
+  "last_seen": "mismatch9逐名归因修复(84320)",
+  "gaps": [
+    "D1窄守卫已实施(mismatch9 84320):双端响亮同形match,退役墓碑;旧分叉形再现入未解释"
+  ]
+}
+```
+
 ## change_log
 
 ```json
@@ -2561,6 +2561,26 @@ registry_sha256: 0f7719d9bcb97080896b04635d68f78c701909f031c1cf6ba2983521f6ddfec
   "ruling_relay": 84256,
   "segment": "switch-removal",
   "type": "定版"
+}
+```
+
+```json
+{
+  "entry_id": "KF-ABT-01/KF-ABT-02",
+  "note": "AB1实施(muse84320派单,AQ裁定83243):emit_c abort先写PANIC整行再真abort,登记形emit_c stderr空->PANIC: code=134 abort\\n实测全文;exit形134/-6登记等价不变,AB2 ASM仍待实施批",
+  "ruling_relay": 84320,
+  "segment": "mismatch9",
+  "type": "改"
+}
+```
+
+```json
+{
+  "entry_id": "KF-DIR-01/KF-DIR-02/KF-DIR-03/KF-DIR-04",
+  "note": "D1窄守卫实施(muse84320派单,DQ裁定83278):closedir/readdir可证非DIR形(readdir NULL+registry inbound缓冲)emit_c响亮同文rc1,语料三例转match;DIR-01..03与D1形锁DIR-04退役墓碑entries40->36/tombstones0->4,D2随166(KF-DIR-05)不变;旧分叉形再现按墓碑入未解释",
+  "ruling_relay": 84320,
+  "segment": "mismatch9",
+  "type": "退役"
 }
 ```
 
