@@ -4,3 +4,4 @@
 {"gate": "GM-T2", "segment": "segment2", "date": "20261223", "note": "转正停(VQ1 AQ/DQ裁定号未载,cap例5定位未齐VQ8);G2转正前候选面/G5/P-T2负形三形守门PASS;G2转正后正例对照未跑待补号;段二不算完成", "result": "停-守门PASS"}
 {"gate": "GM-T3", "segment": "segment2", "date": "20261223", "note": "schema_version升2+登记邻面枚举(VQ4);B入表entries25/candidates10(邻面3+响亮2+SIGPIPE1入entries,abort邻面5缺AQ号入候选报差);E3/E4/P-T3 PASS;段一子集全量重跑PASS(S3对账乙档修中间态后)", "result": "PASS"}
 {"gate": "GM-T4", "segment": "segment2", "date": "20261223", "note": "C形锁entries27/candidates13(P-B+B0/B1/B2入entries,AB1/AB2+D1+D2缺号入候选,乙同记录-1,C6批对账);B5双面/E1/P-T4 PASS;段一子集全量重跑PASS(E1类面回退+面二墓碑key_type乙档修后)", "result": "PASS"}
+{"gate": "GM-T5", "segment": "segment2", "date": "20261223", "note": "B1-B4/E2/G1/G4/P-T5 PASS;G1保守默认预注册跑(VQ7数值提出:stale=2段/连红=3,待muse定版回登记);构造键核撞全异", "result": "PASS"}

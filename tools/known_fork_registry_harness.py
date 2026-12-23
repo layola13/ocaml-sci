@@ -645,7 +645,7 @@ def t5():
     s = {"key": cap["key"], "key_type": "hash", "via": "class-shape"}
     for ep, v in cap["shapes"].items():
         s[ep] = {k: v.get(k) for k in ("rc", "wait", "stdout", "stderr")}
-    s["emit_c"] = {"rc": 0, "wait": None, "stdout": "真实现返值", "stderr": ""}
+    s["emit_c"] = {"rc": 1, "wait": None, "stdout": "", "stderr": "形变异文(非登记响亮文)"}
     ok &= lookup_ev("N-E2", [s], "V-NONORM+V-FREEZE", "GM-T5",
                     "KF-CAP-01形变同时落cap-loud类形,A层条判定类规则不兜底",
                     check=lambda r: r["actual"] == "V-NONORM+V-FREEZE" and r["lookup_result"] == "KF-CAP-01")
