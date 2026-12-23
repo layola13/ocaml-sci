@@ -658,7 +658,7 @@ type interp = {
   overlay : ((int * int64), tvalue) Hashtbl.t;
   const_ids : (string, int) Hashtbl.t;
   fmt_buffers : (int, string) Hashtbl.t;
-  bytes_buffers : (int, string ref) Hashtbl.t;
+  bytes_buffers : (int, string ref * int option ref) Hashtbl.t;
   json_nodes : (int, jval) Hashtbl.t;
   json_buffers : (int, string ref) Hashtbl.t;
   json_writers : (int, jwriter) Hashtbl.t;
@@ -35725,40 +35725,85 @@ and call_builtin it name args =
   | "sa_bytes_buffer_new" ->
       let h = !(it.fs_next) in
       incr it.fs_next;
-      Hashtbl.replace it.bytes_buffers h (ref "");
+      Hashtbl.replace it.bytes_buffers h (ref "", ref None);
       VInt (Int64.of_int h)
   | "sa_bytes_buffer_append" ->
       let h = Int64.to_int (to_int64 (need 0)) in
       (match Hashtbl.find_opt it.bytes_buffers h with
        | None -> VInt 2L
-       | Some r ->
+       | Some (r, blk) ->
            (try
               let dlen = Int64.to_int (to_int64 (need 2)) in
-              r := !r ^ bytes_of_ptr it (need 1) dlen;
+              let chunk = bytes_of_ptr it (need 1) dlen in
+              (* bb1 (muse 88672): sync a mutated data block
+                 back before appending, mirroring emit_c/ASM
+                 where data points into the table storage. *)
+              (match !blk with
+               | Some id ->
+                   (match Hashtbl.find_opt it.blocks id with
+                    | Some b ->
+                        r :=
+                          Bytes.sub_string b 0
+                            (min (Bytes.length b) (String.length !r))
+                    | None -> ())
+               | None -> ());
+              r := !r ^ chunk;
+              blk := None;
               VInt 0L
             with _ -> VInt 1L))
   | "sa_bytes_buffer_append_byte" ->
       let h = Int64.to_int (to_int64 (need 0)) in
       (match Hashtbl.find_opt it.bytes_buffers h with
        | None -> VInt 2L
-       | Some r ->
+       | Some (r, blk) ->
+           (match !blk with
+            | Some id ->
+                (match Hashtbl.find_opt it.blocks id with
+                 | Some b ->
+                     r :=
+                       Bytes.sub_string b 0
+                         (min (Bytes.length b) (String.length !r))
+                 | None -> ())
+            | None -> ());
            r := !r ^ String.make 1 (Char.chr (Int64.to_int (to_int64 (need 1)) land 0xFF));
+           blk := None;
            VInt 0L)
   | "sa_bytes_buffer_data" ->
       let h = Int64.to_int (to_int64 (need 0)) in
       (match Hashtbl.find_opt it.bytes_buffers h with
-       | Some r when String.length !r > 0 -> intern_text it !r
+       | Some (r, blk) when String.length !r > 0 ->
+           (* bb1: own block per buffer (was intern_text,
+              whose shared cache aliased equal contents and
+              lost data mutations across append). *)
+           (match !blk with
+            | Some id ->
+                (match Hashtbl.find_opt it.blocks id with
+                 | Some b when Bytes.length b = String.length !r ->
+                     r := Bytes.to_string b;
+                     VPtr (id, 0L)
+                 | _ ->
+                     let id = !(it.next_block) in
+                     incr it.next_block;
+                     Hashtbl.replace it.blocks id (Bytes.of_string !r);
+                     blk := Some id;
+                     VPtr (id, 0L))
+            | None ->
+                let id = !(it.next_block) in
+                incr it.next_block;
+                Hashtbl.replace it.blocks id (Bytes.of_string !r);
+                blk := Some id;
+                VPtr (id, 0L))
        | _ -> null_ptr)
   | "sa_bytes_buffer_len" ->
       let h = Int64.to_int (to_int64 (need 0)) in
       (match Hashtbl.find_opt it.bytes_buffers h with
-       | Some r -> VInt (Int64.of_int (String.length !r))
+       | Some (r, _) -> VInt (Int64.of_int (String.length !r))
        | None -> VInt 0L)
   | "sa_bytes_buffer_clear" ->
       let h = Int64.to_int (to_int64 (need 0)) in
       (match Hashtbl.find_opt it.bytes_buffers h with
        | None -> VInt 2L
-       | Some r -> r := ""; VInt 0L)
+       | Some (r, blk) -> r := ""; blk := None; VInt 0L)
   | "sa_bytes_buffer_free" ->
       let h = Int64.to_int (to_int64 (need 0)) in
       if Hashtbl.mem it.bytes_buffers h then begin
