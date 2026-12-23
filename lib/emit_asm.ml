@@ -51960,6 +51960,7 @@ let emit_builtins m buf =
     "    mov rcx, [rcx+88]";
     "    cmp rcx, 0";
     "    jl .Lsq_paav_clear";
+    ".Lsq_paav_apply:";
     "    cmp qword ptr [rax+32], 0";
     "    jne .Lsq_paav_header";
     "    mov [rax+16], rcx";
@@ -51971,9 +51972,11 @@ let emit_builtins m buf =
     "    cmp qword ptr [rax+r12*8], 0";
     "    jne .Lsq_run_err8";
     "    jmp .Lsq_pragma_emit";
+    "# unit 185: invalid auto_vacuum reads as";
+    "# NONE (0) and pends like a 0 set";
     ".Lsq_paav_clear:";
-    "    mov qword ptr [rax+24], -1";
-    "    jmp .Lsq_pragma_emit";
+    "    xor ecx, ecx";
+    "    jmp .Lsq_paav_apply";
     ".Lsq_paav_header:";
     "    cmp qword ptr [rax+16], 0";
     "    je .Lsq_paav_cur0";

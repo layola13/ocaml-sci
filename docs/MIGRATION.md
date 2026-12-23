@@ -9472,6 +9472,58 @@ test_sci 读数见提交说明。下一步：
 pg/mysql 真服务器差分，或 auto_vacuum
 pending 收口。
 
+## 单元 185：auto_vacuum pending 口径收口
+
+单元 184 盘点新发现：auto_vacuum 无效值
+写并非清 pending，而是按 NONE（0）记
+pending、VACUUM 后归 0（本引擎原清
+pending 保当前）。口径经 python3
+sqlite3 3.45.1 实测，interp+ASM 同语义
+修正：无效形（数值越界 3/-1/99、词/串
+bogus、'3'、'FULLx'、十六进制 0x3、
+指数 3e0 等归一 -1 者）一律按 0 走
+既有逻辑——有 header 且当前非零时记
+pending 0、读形不变、普通 VACUUM 后
+生效归 0（内存库亦然）；当前 0 且有
+pending 非零时改记 pending 0；无 header
+时立即 0、不建 header；query_only 下
+同样记 pending 0 不报错；事务内写
+rollback 不撤销；incremental_vacuum
+不应用 pending；VACUUM INTO 副本带
+pending 0 生效、源保留 pending 待
+普通 VACUUM；aux schema 独立同口径。
+
+相邻组合面实测钉住：page_size 无效形
+仍清自身 pending 保当前（与
+auto_vacuum 不对称，沿单元 176）；
+page_size pending 不被无效
+auto_vacuum 清除、auto_vacuum pending
+不被无效 page_size 清除，普通 VACUUM
+双 pending 同应用；pending 0 后写
+1/2 立即生效并取消 pending，当前 0
+pending 非零后写 0 取消。既有
+fmt176 语料 auto_vacuum=bogus 后接
+'full' 立即生效取消 pending，期望
+不翻转。
+
+新增 pend185 双侧同语料 314 项检查
+（无效形矩阵、双 pending 组合、取消
+形、query_only/事务/incremental/
+VACUUM INTO、aux、内存库、无 header）
+与跨后端相位 write/read/read2 分别
+21/29/25 项（interp↔ASM 双向、
+main+aux 无效写 VACUUM 后归 0 落盘、
+magics SCDB176U、文件 94280 不变）。
+
+剩余偏离/未验证：page_size/
+auto_vacuum 只记状态无真页结构
+（单元 176）；temp. 限定回 1、清单
+子集、WAL/UTF-16 等沿旧；pg/mysql
+真服务器差分未做。全量 test_sci
+读数见提交说明。下一步：pg/mysql
+真服务器差分（方案单元 172、待用户
+确认起服务器范围）。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

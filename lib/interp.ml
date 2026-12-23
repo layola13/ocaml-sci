@@ -22329,9 +22329,13 @@ let rec sq_execute_raw db binds = function
              db.sq_page_pending <- 0
            end else db.sq_page_pending <- x
        | 17, Some x ->
-           (* unit 176 auto_vacuum: an invalid form
-              (-1) clears any pending value; a
-              valid value applies at once on a
+           (* unit 185: an invalid form (-1) reads
+              as NONE (0), as measured -- with a
+              header and a nonzero current value it
+              pends 0 for VACUUM instead of clearing
+              any pending value (unit 176 cleared).
+              Unit 176: a valid value applies at
+              once on a
               headerless db (a nonzero value
               creates the header) and, with a
               header, at once between FULL and
@@ -22341,8 +22345,8 @@ let rec sq_execute_raw db binds = function
               a read-only handle a nonzero set
               still applies in memory and then
               errors 8, as measured *)
-           if x < 0 then db.sq_av_pending <- -1
-           else if not db.sq_fmt_header then begin
+           let x = if x < 0 then 0 else x in
+           if not db.sq_fmt_header then begin
              db.sq_auto_vacuum <- x;
              db.sq_av_pending <- -1;
              if x <> 0 then begin
