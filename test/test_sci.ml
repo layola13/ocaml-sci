@@ -21523,6 +21523,101 @@ let test_seg80_overlay_recycling () =
         \    return 0\n")
     0 "ok\n"
 
+(* seg80 retained side: byte-overwriting paths (builtin memset /
+   memcpy, Memcpy instruction, realloc shrink+regrow) must drop
+   stale pointer overlay entries, else a later load resurfaces the
+   overwritten pointer instead of the new bytes. *)
+let test_seg80_stale_overlay () =
+  expect_run "seg80 stale overlay overwrite interp"
+    (prog
+       "@extern memcpy(&dst: ptr, &src: ptr, n: u64) -> &ptr\n\
+        @extern memset(&dst: ptr, v: i32, n: u64) -> &ptr\n\
+        @extern realloc(&p: ptr, n: u64) -> &ptr\n\
+        @main() -> i32:\n\
+        L_E:\n\
+        \    cnt = 0 as i64\n\
+        \    buf = alloc 64\n\
+        \    store buf+0, buf as ptr\n\
+        \    r = call @memset(&buf, 0, 64)\n\
+        \    !r\n\
+        \    v = load buf+0 as i64\n\
+        \    ok = eq v, 0\n\
+        \    !v\n\
+        \    br ok -> L_1Y, L_1N\n\
+        L_1Y:\n\
+        \    !ok\n\
+        \    cnt = add cnt, 1\n\
+        \    jmp L_2\n\
+        L_1N:\n\
+        \    !ok\n\
+        \    jmp L_2\n\
+        L_2:\n\
+        \    src = alloc 64\n\
+        \    store src+0, 7 as i64\n\
+        \    dst = alloc 64\n\
+        \    store dst+0, dst as ptr\n\
+        \    r2 = call @memcpy(&dst, &src, 64)\n\
+        \    !r2\n\
+        \    v2 = load dst+0 as i64\n\
+        \    ok2 = eq v2, 7\n\
+        \    !v2\n\
+        \    br ok2 -> L_2Y, L_2N\n\
+        L_2Y:\n\
+        \    !ok2\n\
+        \    cnt = add cnt, 1\n\
+        \    jmp L_3\n\
+        L_2N:\n\
+        \    !ok2\n\
+        \    jmp L_3\n\
+        L_3:\n\
+        \    store dst+0, dst as ptr\n\
+        \    memcpy dst, src, 64\n\
+        \    v3 = load dst+0 as i64\n\
+        \    ok3 = eq v3, 7\n\
+        \    !v3\n\
+        \    br ok3 -> L_3Y, L_3N\n\
+        L_3Y:\n\
+        \    !ok3\n\
+        \    cnt = add cnt, 1\n\
+        \    jmp L_4\n\
+        L_3N:\n\
+        \    !ok3\n\
+        \    jmp L_4\n\
+        L_4:\n\
+        \    store buf+56, buf as ptr\n\
+        \    r4 = call @realloc(&buf, 16)\n\
+        \    !r4\n\
+        \    r5 = call @realloc(&buf, 64)\n\
+        \    !r5\n\
+        \    v4 = load buf+56 as i64\n\
+        \    ok4 = eq v4, 0\n\
+        \    !v4\n\
+        \    br ok4 -> L_4Y, L_4N\n\
+        L_4Y:\n\
+        \    !ok4\n\
+        \    cnt = add cnt, 1\n\
+        \    jmp L_DONE\n\
+        L_4N:\n\
+        \    !ok4\n\
+        \    jmp L_DONE\n\
+        L_DONE:\n\
+        \    !src\n\
+        \    !dst\n\
+        \    !buf\n\
+        \    all = eq cnt, 4\n\
+        \    !cnt\n\
+        \    br all -> L_Y, L_N\n\
+        L_Y:\n\
+        \    !all\n\
+        \    call @sa_print_bytes(&OK_MSG, 3)\n\
+        \    return 0\n\
+        L_N:\n\
+        \    !all\n\
+        \    call @sa_print_bytes(&ERR_MSG, 4)\n\
+        \    return 1\n\
+        ")
+    0 "ok\n"
+
 let test_float_bit_pattern () =
   let src =
     prog
@@ -38190,6 +38285,7 @@ let () =
   test_env_args_empty_native ();
   test_growvec_elem1_interp ();
   test_seg80_overlay_recycling ();
+  test_seg80_stale_overlay ();
   test_float_bit_pattern ();
   test_float_negzero_fptosi_u64 ();
   test_math_pow ();

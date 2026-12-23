@@ -6537,6 +6537,7 @@ let mem_copy_in it ptr s =
       let len = String.length s in
       if len > 0 then begin
         let grown = check_bounds it (b, off) len in
+        clear_overlay_range it b off len;
         Bytes.blit_string s 0 grown (Int64.to_int off) len
       end
   | None -> ()
@@ -14190,6 +14191,7 @@ and exec_body it fsig args =
                    then entries := (Int64.sub oo soff, v) :: !entries)
                 it.overlay;
               Bytes.blit tmp 0 dbytes (Int64.to_int doff) nv;
+              clear_overlay_range it db doff nv;
               List.iter
                 (fun (rel, v) -> Hashtbl.replace it.overlay (db, Int64.add doff rel) v)
                 !entries
@@ -19935,6 +19937,9 @@ and call_builtin it name args =
                   let nb = Bytes.make nsize '\000' in
                   Bytes.blit old 0 nb 0 (min (Bytes.length old) nsize);
                   block_put it b nb;
+                  if nsize < Bytes.length old then
+                    clear_overlay_range it b (Int64.of_int nsize)
+                      (Bytes.length old - nsize);
                   Hashtbl.remove it.block_reserve b;
                   VPtr (b, 0L)
               | None ->
@@ -19992,6 +19997,9 @@ and call_builtin it name args =
                   let nb = Bytes.make nsize '\000' in
                   Bytes.blit old 0 nb 0 (min (Bytes.length old) nsize);
                   block_put it b nb;
+                  if nsize < Bytes.length old then
+                    clear_overlay_range it b (Int64.of_int nsize)
+                      (Bytes.length old - nsize);
                   Hashtbl.remove it.block_reserve b;
                   p
               | None ->
@@ -20014,7 +20022,18 @@ and call_builtin it name args =
            let dbytes = check_bounds it (db, doff) nv in
            let sbytes = check_bounds it (sb, soff) nv in
            let tmp = Bytes.sub sbytes (Int64.to_int soff) nv in
+           let entries = ref [] in
+           Hashtbl.iter
+             (fun (bb, oo) v ->
+                if bb = sb && Int64.compare oo soff >= 0 &&
+                   Int64.compare oo (Int64.add soff (Int64.of_int nv)) < 0
+                then entries := (Int64.sub oo soff, v) :: !entries)
+             it.overlay;
            Bytes.blit tmp 0 dbytes (Int64.to_int doff) nv;
+           clear_overlay_range it db doff nv;
+           List.iter
+             (fun (rel, v) -> Hashtbl.replace it.overlay (db, Int64.add doff rel) v)
+             !entries;
            dv
        | _ -> raise (Runtime_error "memcpy operands must be pointers"))
   | "memset" ->
@@ -20025,6 +20044,7 @@ and call_builtin it name args =
        | VPtr (db, doff) ->
            let dbytes = check_bounds it (db, doff) nv in
            Bytes.fill dbytes (Int64.to_int doff) nv byte;
+           clear_overlay_range it db doff nv;
            dv
        | _ -> raise (Runtime_error "memset destination must be a pointer"))
   | "memcmp" ->
