@@ -371,6 +371,31 @@ let int_suffix_ty st lexeme =
 (* Ternary [c ? a : b] desugars to an if-expression (referee
    demo 185_nested_ternary); right-associative, lowest
    precedence. *)
+let parse_attr_kinds st attr allowed =
+  expect_sym st Sla_lexer.L_paren ("'(' after @" ^ attr);
+  let kinds = ref [] in
+  let rec loop () =
+    let k = expect_ident st ("a kind name in @" ^ attr) in
+    if k <> "none" && not (List.mem k allowed) then
+      err st
+        (Printf.sprintf
+           "unknown @%s kind '%s' (allowed: %s, or none alone)"
+           attr k (String.concat ", " allowed));
+    if List.mem k !kinds then
+      err st (Printf.sprintf "duplicate @%s kind '%s'" attr k);
+    kinds := k :: !kinds;
+    if accept_sym st Sla_lexer.Comma then loop ()
+  in
+  loop ();
+  expect_sym st Sla_lexer.R_paren ("')' after @" ^ attr ^ " kinds");
+  match List.rev !kinds with
+  | [ "none" ] -> []
+  | ks when List.mem "none" ks ->
+      err st
+        (Printf.sprintf
+           "@%s(none) cannot be combined with other kinds" attr)
+  | ks -> ks
+
 let rec parse_expr st =
   let cond = parse_binary st 0 in
   match kind st with
@@ -1245,6 +1270,25 @@ and parse_block st =
         advance st;
         expect_sym st Sla_lexer.Semicolon "';' after break";
         stmts := { sdesc = Break; sspan = sp } :: !stmts; loop ()
+    | Sla_lexer.Symbol Sla_lexer.At ->
+        let sp = span st in
+        advance st;
+        (match kind st with
+         | Sla_lexer.Ident "handle" ->
+             advance st;
+             let kinds =
+               parse_attr_kinds st "handle"
+                 [ "io"; "net"; "oom"; "parse"; "arith"; "unknown" ]
+             in
+             expect_sym st Sla_lexer.Semicolon "';' after @handle(...)";
+             stmts := { sdesc = Handle_fails kinds; sspan = sp } :: !stmts;
+             loop ()
+         | Sla_lexer.Ident other ->
+             err st
+               (Printf.sprintf
+                  "@%s is not a statement attribute (only \
+                   @handle(...) discharges failure kinds)" other)
+         | _ -> err st "expected @handle(...) statement")
     | Sla_lexer.Keyword "continue" ->
         let sp = span st in
         advance st;
@@ -1499,7 +1543,7 @@ let parse_tparams st =
       tps
   | _ -> []
 
-let parse_func st ~is_extern =
+let parse_func ?(fcaps = None) ?(ffails = None) st ~is_extern =
   let sp = span st in
   expect_kw st "fn";
   let fname = expect_ident st "a function name" in
@@ -1525,7 +1569,7 @@ let parse_func st ~is_extern =
     | Sla_lexer.Symbol Sla_lexer.L_brace ->
         let body = parse_block st in
         { fname; ftparams; params; ret_ty; ret_borrow_origin; body;
-          is_extern; is_proto = false; is_variadic; va_name;
+          is_extern; is_proto = false; is_variadic; va_name; fcaps; ffails;
           fspan = sp }
     | _ ->
         if not is_extern then
@@ -1537,7 +1581,7 @@ let parse_func st ~is_extern =
         expect_sym st Sla_lexer.Semicolon "';' after extern fn declaration";
         { fname; ftparams; params; ret_ty; ret_borrow_origin;
           body = { stmts = []; tail = None };
-          is_extern = true; is_proto = true; is_variadic; va_name;
+          is_extern = true; is_proto = true; is_variadic; va_name; fcaps; ffails;
           fspan = sp }
   in
   st.tparams <- saved_tparams;
@@ -1730,7 +1774,8 @@ let parse_method st =
   let body = parse_block st in
   ({ fname; ftparams = []; params; ret_ty; ret_borrow_origin; body;
      is_extern = false; is_proto = false; is_variadic = false;
-     va_name = None; fspan = sp }, has_self)
+     va_name = None; fcaps = None; ffails = None;
+       fspan = sp }, has_self)
 
 let parse_impl_decl st =
   let sp = span st in
@@ -1879,7 +1924,8 @@ let parse_overload_decl st sp =
           ({ fname; ftparams = []; params; ret_ty; ret_borrow_origin;
              body;
              is_extern = false; is_proto = false;
-             is_variadic = false; va_name = None; fspan = msp },
+             is_variadic = false; va_name = None;
+             fcaps = None; ffails = None; fspan = msp },
            has_self)
           :: !methods;
         ignore (accept_sym st Sla_lexer.Semicolon);
@@ -1938,6 +1984,44 @@ let parse_macro_decl st =
   ignore (accept_sym st Sla_lexer.Semicolon);
   Macro { mname; mparams = List.rev !params; mbody; mspan = sp }
 
+
+(* Capability contract attributes (muse 84677/84954, bear
+   85048 spelling): [@capability(fs, net)] / [@capability(none)]
+   and [@fails(io, net)] / [@fails(none)] stack before a [fn]
+   (either order, each at most once).  These are builtin
+   attribute macros: they only annotate the declaration; the
+   lowering turns them into hidden linear token parameters,
+   contract registrations and [assume]/[handle] provenance.
+   A user macro may not reuse these names (see parse_macro_decl
+   guard in lower_program) and may not generate the nodes. *)
+
+let parse_contract_attrs st =
+  (* [st] is just past the first [@]; the attribute name is
+     current.  Consumes stacked @capability/@fails and returns
+     (fcaps, ffails). *)
+  let fcaps = ref None in
+  let ffails = ref None in
+  let rec loop () =
+    match kind st with
+    | Sla_lexer.Ident "capability" ->
+        if !fcaps <> None then
+          err st "duplicate @capability attribute";
+        advance st;
+        fcaps := Some (parse_attr_kinds st "capability" [ "fs"; "net" ]);
+        if accept_sym st Sla_lexer.At then loop ()
+    | Sla_lexer.Ident "fails" ->
+        if !ffails <> None then err st "duplicate @fails attribute";
+        advance st;
+        ffails :=
+          Some
+            (parse_attr_kinds st "fails"
+               [ "io"; "net"; "oom"; "parse"; "arith"; "unknown" ]);
+        if accept_sym st Sla_lexer.At then loop ()
+    | _ -> ()
+  in
+  loop ();
+  (!fcaps, !ffails)
+
 let parse_decl st : decl list =
   let sp = span st in
   match kind st with
@@ -1982,6 +2066,30 @@ let parse_decl st : decl list =
                 ignore (accept_sym st Sla_lexer.Semicolon);
                 [Test { tname; tbody; tspan = sp }]
             | _ -> err st "expected a string name after @test")
+       | Sla_lexer.Ident ("capability" | "fails") ->
+           let (fcaps, ffails) = parse_contract_attrs st in
+           ignore (accept_kw st "pub");
+           (match kind st with
+            | Sla_lexer.Keyword "extern" ->
+                advance st;
+                (match kind st with
+                 | Sla_lexer.Keyword "fn" ->
+                     let f =
+                       parse_func ~fcaps ~ffails st ~is_extern:true
+                     in
+                     ignore (accept_sym st Sla_lexer.Semicolon);
+                     [ Func f ]
+                 | _ ->
+                     err st
+                       "@capability/@fails apply to a single fn, \
+                        not an extern block")
+            | Sla_lexer.Keyword "fn" ->
+                let f = parse_func ~fcaps ~ffails st ~is_extern:false in
+                ignore (accept_sym st Sla_lexer.Semicolon);
+                [ Func f ]
+            | _ ->
+                err st
+                  "expected 'fn' after @capability/@fails attribute")
        | Sla_lexer.Ident other ->
            err st
              (Printf.sprintf
