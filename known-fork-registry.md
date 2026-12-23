@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=29 candidates=0 tombstones=12 change_log=33
+counts: entries=29 candidates=0 tombstones=12 change_log=34
 layers: A=24 B=12 C=5
-registry_sha256: 62e0a43034b17f64024e032f549c9331a4c49e37b550b8b57c9de1a27d5bbba4
+registry_sha256: 3814cf08f2690682dc6da8c3d28e9ea65499f754d1848196c9e57e1ab0c3cd07
 
 ## entries
 
@@ -1186,7 +1186,9 @@ registry_sha256: 62e0a43034b17f64024e032f549c9331a4c49e37b550b8b57c9de1a27d5bbba
     "ruling_relay": 83436,
     "files": [
       "DESIGN-ruili-c-corpus-timeout-closure-20261223.md",
-      "RESULT-ruili-c-corpus-timeout-closure-20261223.md"
+      "RESULT-ruili-c-corpus-timeout-closure-20261223.md",
+      "PROBE-ruili-c-tmo-fifth-cluster-20261223.md",
+      "known-fork-registry-tmo5-evidence-20261223.jsonl"
     ]
   },
   "pin_lock": null,
@@ -1199,9 +1201,9 @@ registry_sha256: 62e0a43034b17f64024e032f549c9331a4c49e37b550b8b57c9de1a27d5bbba
     "consecutive_red": null
   },
   "first_seen": "corpus-timeout段",
-  "last_seen": "P-K6对账四法(84169)",
+  "last_seen": "第五簇TMO G2/例名纯证据(84911/85088)",
   "gaps": [
-    "G2 server三例源码差异未定位"
+    "G2已定位(第五簇):idx196 5809B/246行 const4(HOST/HK/OK/ERR_MSG) extern11(含supported/auth_deny,无channel_*) func chk/serve_pw/serve_pk done38纯auth(pw+pk两次accept);C端首行序supported/listen/accept/auth_accept/auth_deny/auth_next与登记前缀逐字合,判定归一-登记等价/timeout;ASM native rc235 PANIC107响亮终止(登记shapes无asm面,478口径外观测不翻);同名第四例d5811000a8 match_stub不继承登记(G2守门实证)"
   ]
 }
 ```
@@ -1245,7 +1247,9 @@ registry_sha256: 62e0a43034b17f64024e032f549c9331a4c49e37b550b8b57c9de1a27d5bbba
     "ruling_relay": 83436,
     "files": [
       "DESIGN-ruili-c-corpus-timeout-closure-20261223.md",
-      "RESULT-ruili-c-corpus-timeout-closure-20261223.md"
+      "RESULT-ruili-c-corpus-timeout-closure-20261223.md",
+      "PROBE-ruili-c-tmo-fifth-cluster-20261223.md",
+      "known-fork-registry-tmo5-evidence-20261223.jsonl"
     ]
   },
   "pin_lock": null,
@@ -1258,9 +1262,9 @@ registry_sha256: 62e0a43034b17f64024e032f549c9331a4c49e37b550b8b57c9de1a27d5bbba
     "consecutive_red": null
   },
   "first_seen": "corpus-timeout段",
-  "last_seen": "P-K6对账四法(84169)",
+  "last_seen": "第五簇TMO G2/例名纯证据(84911/85088)",
   "gaps": [
-    "G2 server三例源码差异未定位"
+    "G2已定位(第五簇):idx192 6467B/259行 const6(+OUT/ERR) extern17(auth全+channel_accept/exec/write/read/send_exit/close) func chk/serve(bind,mode)x2 done55 auth+channel全面;C端首行序supported/listen/accept/auth_accept/channel_exec/auth_next与登记前缀逐字合,判定归一-登记等价/timeout;ASM native rc235 PANIC107响亮终止(登记shapes无asm面,478口径外观测不翻);同名第四例d5811000a8 match_stub不继承登记(G2守门实证)"
   ]
 }
 ```
@@ -1304,7 +1308,9 @@ registry_sha256: 62e0a43034b17f64024e032f549c9331a4c49e37b550b8b57c9de1a27d5bbba
     "ruling_relay": 83436,
     "files": [
       "DESIGN-ruili-c-corpus-timeout-closure-20261223.md",
-      "RESULT-ruili-c-corpus-timeout-closure-20261223.md"
+      "RESULT-ruili-c-corpus-timeout-closure-20261223.md",
+      "PROBE-ruili-c-tmo-fifth-cluster-20261223.md",
+      "known-fork-registry-tmo5-evidence-20261223.jsonl"
     ]
   },
   "pin_lock": null,
@@ -1317,9 +1323,9 @@ registry_sha256: 62e0a43034b17f64024e032f549c9331a4c49e37b550b8b57c9de1a27d5bbba
     "consecutive_red": null
   },
   "first_seen": "corpus-timeout段",
-  "last_seen": "P-K6对账四法(84169)",
+  "last_seen": "第五簇TMO G2/例名纯证据(84911/85088)",
   "gaps": [
-    "G2 server三例源码差异未定位"
+    "G2已定位(第五簇):idx199 3973B/148行 const5(HOST/HK/OUT/OK/ERR_MSG) extern14(无supported/auth_deny/channel_read) func chk单程main内联 done15 auth+channel write/exit0;C端首行序listen/accept/auth_next/auth_accept登记前缀3行逐字合,判定归一-登记等价/timeout;ASM native rc235 PANIC107响亮终止(登记shapes无asm面,478口径外观测不翻);同名第四例d5811000a8 match_stub不继承登记(G2守门实证)"
   ]
 }
 ```
@@ -1642,7 +1648,9 @@ registry_sha256: 62e0a43034b17f64024e032f549c9331a4c49e37b550b8b57c9de1a27d5bbba
     "ruling_relay": 84911,
     "files": [
       "RESULT-ruili-c-corpus478-recheck-20261223.md",
-      "known-fork-registry-corpus478-evidence-20261223.jsonl.gz"
+      "known-fork-registry-corpus478-evidence-20261223.jsonl.gz",
+      "PROBE-ruili-c-tmo-fifth-cluster-20261223.md",
+      "known-fork-registry-tmo5-evidence-20261223.jsonl"
     ]
   },
   "pin_lock": null,
@@ -1655,9 +1663,9 @@ registry_sha256: 62e0a43034b17f64024e032f549c9331a4c49e37b550b8b57c9de1a27d5bbba
     "consecutive_red": 3
   },
   "first_seen": "corpus478全扫段",
-  "last_seen": "corpus478全扫段",
+  "last_seen": "第五簇TMO G2/例名纯证据(84911/85088)",
   "gaps": [
-    "cmpxchg小例,证据名?未登记例名;478第一跑interp单端5s timeout/C端rc0双空,单例复跑三跑0.01-0.02s rc0,第二跑match(RESULT §3);登记形为实测单端timeout形,非KF-TMO-11..13双端timeout形"
+    "例名已定位(第五簇):语料idx28 name字面?(475例230例name=?,无专名,hash唯一键) 128B cmpxchg小例(alloc8/cmpxchg seq_cst acquire/return0),pin tmo5 cmpxchg 9167 three-end rc0锁原例三端rc0双空;478第一跑interp单端5s timeout/C端rc0双空,单例复跑0.01-0.02s rc0,第二跑match,第五簇三端0.016/0.002/0.001s rc0;登记形为实测单端timeout形,非KF-TMO-11..13双端timeout形"
   ]
 }
 ```
@@ -2730,6 +2738,16 @@ registry_sha256: 62e0a43034b17f64024e032f549c9331a4c49e37b550b8b57c9de1a27d5bbba
   "note": "第四簇KF-NBR-03现形锁(muse84911自选+85088续下一簇,PQ9先探针锁现形):12形三端probe match5/fork5/拒2静默0,fork仅非fallible包裹status<>0(interp/ASM rc=status无文,emit_c sa_panic(status)),pin try4 12名suite1513/0;shapes实测化,gaps更新现形已锁+early_return死形登记,entries29/0/12不变,change_log32->33",
   "ruling_relay": 85088,
   "segment": "tryop-fourth-cluster",
+  "type": "改"
+}
+```
+
+```json
+{
+  "entry_id": "KF-TMO-06/KF-TMO-07/KF-TMO-08/KF-TMO-14",
+  "note": "第五簇TMO G2/例名纯证据(muse84911自选+85088续下一簇,第四簇RESULT§4第5项):server三例源码差异逐名定位(06纯auth serve_pw/pk、07 auth+channel serve x2、08单程无supported)+同名第四例d5811000a8 match_stub守门实证+TMO-14例名定位(idx28 name=? cmpxchg原例pin tmo5三端rc0);三例判定归一-登记等价/timeout静默0,ASM native rc235 PANIC107观测登记shapes外不翻;entries29/0/12不变,change_log33->34",
+  "ruling_relay": 85088,
+  "segment": "tmo-fifth-cluster",
   "type": "改"
 }
 ```
