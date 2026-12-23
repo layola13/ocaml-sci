@@ -15107,6 +15107,51 @@ let file_fd_flags fdnum =
     go ()
   with _ -> None
 
+(* cap5 route B (muse 84756, B5 five-name flip): an
+   over-bound send/sendto/write/read/recv on a
+   registered buffer whose fd would actually transfer
+   loud-rejects with the emit_c guard text instead of
+   capping at the remainder.  The fd probes mirror the
+   emit_c guards (sa_cx_guard_cap / sa_cx_guard_cap_in):
+   getsockopt SO_TYPE for the socket three, F_GETFL
+   access mode (via /proc/self/fdinfo, the file_fd_flags
+   precedent) for write/read, fstat directory for read,
+   fd 1/2 capture counts as transferring for write.
+   A fd that would not transfer keeps its kernel errno
+   shape through the capped call below. *)
+let cap_loud name =
+  raise (Runtime_error (name ^ ": length past buffer bound"))
+
+let cap_fd_is_socket fdnum =
+  let fd : Unix.file_descr = Obj.magic fdnum in
+  match getsockopt_bytes_c fd 1 3 4 with
+  | (0, _, _) -> true
+  | _ -> false
+
+let cap_fd_writable fdnum =
+  fdnum = 1 || fdnum = 2
+  || (let fd : Unix.file_descr = Obj.magic fdnum in
+      (try
+         ignore (Unix.fstat fd);
+         true
+       with _ -> false)
+      &&
+      (match file_fd_flags fdnum with
+       | Some fl -> fl land 3 <> 0
+       | None -> true))
+
+let cap_fd_readable fdnum =
+  let fd : Unix.file_descr = Obj.magic fdnum in
+  (match
+     (try Some (Unix.fstat fd) with _ -> None)
+   with
+   | Some st -> st.Unix.st_kind <> Unix.S_DIR
+   | None -> false)
+  &&
+  (match file_fd_flags fdnum with
+   | Some fl -> fl land 3 <> 1
+   | None -> true)
+
 let interp_fdopen it args =
   let fdnum = Int64.to_int (to_int64 (List.nth args 0)) in
   let mode = file_cstr it "fdopen" (List.nth args 1) in
@@ -22390,6 +22435,10 @@ and call_builtin it name args =
                     "read: buffer pointer out of bounds");
              let start = Int64.to_int off in
              let remaining = Bytes.length bytes - start in
+             if Int64.compare count
+                  (Int64.of_int remaining) > 0
+                && cap_fd_readable fdnum
+             then cap_loud "read";
              let want =
                if Int64.compare count
                     (Int64.of_int remaining) > 0
@@ -22498,6 +22547,10 @@ and call_builtin it name args =
                     "write: buffer pointer out of bounds");
              let start = Int64.to_int off in
              let remaining = Bytes.length bytes - start in
+             if Int64.compare count
+                  (Int64.of_int remaining) > 0
+                && cap_fd_writable fdnum
+             then cap_loud "write";
              let want =
                if Int64.compare count
                     (Int64.of_int remaining) > 0
@@ -25550,6 +25603,11 @@ and call_builtin it name args =
                     "recv: buffer pointer out of bounds");
              let start = Int64.to_int off in
              let remaining = Bytes.length bytes - start in
+             if (len < 0L
+                 || Int64.compare len
+                      (Int64.of_int remaining) > 0)
+                && cap_fd_is_socket fd
+             then cap_loud "recv";
              let want =
                if len < 0L
                   || Int64.compare len
@@ -25664,6 +25722,11 @@ and call_builtin it name args =
                     "send: buffer pointer out of bounds");
              let start = Int64.to_int off in
              let remaining = Bytes.length bytes - start in
+             if (len < 0L
+                 || Int64.compare len
+                      (Int64.of_int remaining) > 0)
+                && cap_fd_is_socket fd
+             then cap_loud "send";
              let want =
                if len < 0L
                   || Int64.compare len
@@ -25777,7 +25840,11 @@ and call_builtin it name args =
       let len = to_int64 (need 2) in
       let flags = i32 (need 3) in
       let addrlen = i32 (need 5) in
-      let (dest, destmode) =
+      (* cap5 route B order (BQ4): the buffer cap is
+         judged before the destination, mirroring the
+         emit_c guard ahead of the call; a NULL buffer
+         keeps the destination-first shape. *)
+      let decode_dest () =
         if is_null (need 4) then ("", 1)
         else if addrlen <= 0 || addrlen > 128 then ("", 2)
         else
@@ -25792,6 +25859,7 @@ and call_builtin it name args =
                     "sendto: bad destination pointer"))
       in
       if is_null (need 1) then begin
+        let (dest, destmode) = decode_dest () in
         let (n, e) =
           sendto_c fd "" len flags 1 dest addrlen destmode
             (errno_get it)
@@ -25813,6 +25881,12 @@ and call_builtin it name args =
                     "sendto: buffer pointer out of bounds");
              let start = Int64.to_int off in
              let remaining = Bytes.length bytes - start in
+             if (len < 0L
+                 || Int64.compare len
+                      (Int64.of_int remaining) > 0)
+                && cap_fd_is_socket fd
+             then cap_loud "sendto";
+             let (dest, destmode) = decode_dest () in
              let want =
                if len < 0L
                   || Int64.compare len
@@ -42978,7 +43052,9 @@ let run_module m ~argv ~gas_limit ~stdout ~stderr =
                embedding host. *)
             stderr
               (Printf.sprintf "error[Runtime]: %s\n"
-                 (Printexc.to_string e));
+                 (match e with
+                  | Runtime_error msg -> msg
+                  | _ -> Printexc.to_string e));
             1
       in
       (* fork child (inventory118): main return and
