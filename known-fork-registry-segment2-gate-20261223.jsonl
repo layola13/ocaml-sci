@@ -6,3 +6,5 @@
 {"gate": "GM-T4", "segment": "segment2", "date": "20261223", "note": "C形锁entries27/candidates13(P-B+B0/B1/B2入entries,AB1/AB2+D1+D2缺号入候选,乙同记录-1,C6批对账);B5双面/E1/P-T4 PASS;段一子集全量重跑PASS(E1类面回退+面二墓碑key_type乙档修后)", "result": "PASS"}
 {"gate": "GM-T5", "segment": "segment2", "date": "20261223", "note": "B1-B4/E2/G1/G4/P-T5 PASS;G1保守默认预注册跑(VQ7数值提出:stale=2段/连红=3,待muse定版回登记);构造键核撞全异", "result": "PASS"}
 {"gate": "GM-T6", "segment": "segment2", "date": "20261223", "note": "终点全量重跑段一S1-S5+T2守门/T3/T4/T5 PASS;证据97行11字段;gate机检全过(27/13/0,未验9无判定词);段二不算完成(T2转正停VQ1,G2转正后未跑)", "result": "PASS-段二未完成"}
+{"gate": "GM-T2闭合", "segment": "segment2", "date": "20261223", "note": "83929补号:AQ83243条7(ABT01/02+NBR04-08)+DQ83278条5(DIR01-05)入entries,转正4移区aa997逐条明裁登记非等价,cap例5留候选VQ8;G2双面转正前4键V-NONORM候选/转正后4键命中列对status;VQ7定版stale=2段/连红=3(flaky3+tls1)", "result": "PASS"}
+{"gate": "GM-T6闭合", "segment": "segment2", "date": "20261223", "note": "终点全量重跑段一S1-S5(17例+P-S1..S6)+段二T1-T5(13例+P-T1..T6,负形八形V-REJECT)PASS;证据108行11字段;gate机检全过(39/1/0,未验8段三无判定词);段二完成态", "result": "PASS-段二完成"}

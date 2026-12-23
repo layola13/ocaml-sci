@@ -474,7 +474,7 @@ def lookup_one(reg, shape):
                 return {"lookup_result": rec["id"] + "(stale)", "non_whitelist_diff": ["review.stale"],
                         "column": "未解释", "silent_delta": 0, "actual": "V-NONORM+V-FREEZE",
                         "hit_id": rec["id"],
-                        "alarm": "L2-7:stale到期不归一不自动续期(KQ9;数值null保守默认,VQ7待定版)"}
+                        "alarm": "L2-7:stale到期不归一不自动续期(KQ9;VQ7定版stale=2段/连红=3,83929)"}
             allow = rec.get("normalize", {}).get("allow_fields", [])
             diffs = []
             for ep_name in ("interp", "emit_c", "asm"):
@@ -577,8 +577,8 @@ def main(argv=None):
     pgt = sub.add_parser("gate"); pgt.add_argument("--registry", default="known-fork-registry.json")
     pgt.add_argument("--view", default="known-fork-registry.md")
     pgt.add_argument("--evidence", default=None)
-    pgt.add_argument("--expect", default="27,13,0")  # 段二终点(转正停/缺号报差分支,RESULT对账)
-    pgt.add_argument("--untested", type=int, default=9)  # 段三8+G2转正后1
+    pgt.add_argument("--expect", default="39,1,0")  # 段二闭合终点(83929补号12条入区,cap例5留候选,RESULT对账)
+    pgt.add_argument("--untested", type=int, default=8)  # 段三8(G2转正后闭合已跑)
     pgt.set_defaults(fn=cmd_gate)
     args = p.parse_args(argv)
     return args.fn(args)
