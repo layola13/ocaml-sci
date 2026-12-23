@@ -142091,6 +142091,2236 @@ L_E:
      && panb1_count t "ja .Lrsa_j_trunc" = 0
      && panb1_count t "jg .Lrsa_s_trunc" = 1
      && panb1_count t "ja .Lrsa_s_trunc" = 0);
+  (* KF-NBR-01 net addr guards (88421,
+     self-selected weakest face segment 14):
+     ipv4/ipv6/socket-v4/socket-v6 parse and
+     format, eight names.  interp and emit_c
+     agree: parse negative len is empty and
+     returns 0 with out pre-zeroed, len over
+     SA_CX_DATA_MAX returns 0, null text/out
+     returns 0; format negative cap is huge
+     (full write, returns 1), small cap
+     truncates and returns 0 with olen 0,
+     null addr/out/olen returns 0.  ASM parse
+     entries lacked the tlen guard, so v4/s4
+     negative len and v4 huge len parsed and
+     returned 1 (silent), s4/s6 huge len
+     segfaulted.  Probe 60 shapes
+     match55/fork5/silent3 -> match60,
+     silent 0. *)
+  let na1_pre =
+    "@const OK = utf8:\"ok\\n\"\n\
+     @const BAD = utf8:\"bad\\n\"\n\
+     @const V4 = utf8:\"192.168.0.1\"\n\
+     @const V6 = utf8:\"::ffff:1.2.3.4\"\n\
+     @const S4 = utf8:\"1.2.3.4:80\"\n\
+     @const S6 = utf8:\"[::1]:80\"\n\
+     @extern sa_print_bytes(&m: ptr, len: u64) -> void\n\
+     @extern sa_net_ipv4_parse_ascii(t: ptr, tlen: u64, out: ptr) -> i32\n\
+     @extern sa_net_ipv6_parse_ascii(t: ptr, tlen: u64, out: ptr) -> i32\n\
+     @extern sa_net_socket_addr_v4_parse_ascii(t: ptr, tlen: u64, out: ptr) -> i32\n\
+     @extern sa_net_socket_addr_v6_parse_ascii(t: ptr, tlen: u64, out: ptr) -> i32\n\
+     @extern sa_net_ipv4_format_ascii(a: ptr, out: ptr, cap: u64, olen: ptr) -> i32\n\
+     @extern sa_net_ipv6_format_ascii(a: ptr, out: ptr, cap: u64, olen: ptr) -> i32\n\
+     @extern sa_net_socket_addr_v4_format_ascii(a: ptr, out: ptr, cap: u64, olen: ptr) -> i32\n\
+     @extern sa_net_socket_addr_v6_format_ascii(a: ptr, out: ptr, cap: u64, olen: ptr) -> i32\n\
+     @chk(v: i64, want: i64) -> i64:\n\
+     L_ENTRY:\n\
+         c = eq v, want\n\
+         br c -> L_Y, L_N\n\
+     L_Y:\n\
+         !c\n\
+         return 1\n\
+     L_N:\n\
+         !c\n\
+         return 0\n\
+     @chkb(&p: ptr, idx: i64, want: i64) -> i64:\n\
+     L_ENTRY:\n\
+         q = add p, idx\n\
+         v = load q+0 as u8\n\
+         !q\n\
+         c = call @chk(v, want)\n\
+         !v\n\
+         return c\n\
+     "
+  in
+  try4_all "na1 v4 parse len neg i63 normal"
+    (na1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        addr = alloc 64\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = shl 1, 62\n\
+        \        store addr+0, 0 as u8\n\
+        \        store addr+1, 0 as u8\n\
+        \        store addr+2, 0 as u8\n\
+        \        store addr+3, 0 as u8\n\
+        \        store addr+4, 0 as u8\n\
+        \        store addr+5, 0 as u8\n\
+        \        store addr+6, 0 as u8\n\
+        \        store addr+7, 0 as u8\n\
+        \        store addr+8, 0 as u8\n\
+        \        store addr+9, 0 as u8\n\
+        \        store addr+10, 0 as u8\n\
+        \        store addr+11, 0 as u8\n\
+        \        store addr+12, 0 as u8\n\
+        \        store addr+13, 0 as u8\n\
+        \        store addr+14, 0 as u8\n\
+        \        store addr+15, 0 as u8\n\
+        \        store addr+16, 0 as u8\n\
+        \        store addr+17, 0 as u8\n\
+        \        store addr+18, 0 as u8\n\
+        \        store addr+19, 0 as u8\n\
+        \        store addr+20, 0 as u8\n\
+        \        store addr+21, 0 as u8\n\
+        \        store addr+22, 0 as u8\n\
+        \        store addr+23, 0 as u8\n\
+        \        store addr+24, 0 as u8\n\
+        \        store addr+25, 0 as u8\n\
+        \        store addr+26, 0 as u8\n\
+        \        store addr+27, 0 as u8\n\
+        \        store addr+28, 0 as u8\n\
+        \        store addr+29, 0 as u8\n\
+        \        store addr+30, 0 as u8\n\
+        \        store addr+31, 0 as u8\n\
+        \        store addr+0, 127 as u8\n\
+        \        store addr+3, 1 as u8\n\
+        \        store addr+4, 80 as u8\n\
+        \        store addr+15, 1 as u8\n\
+        \        store addr+16, 80 as u8\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv4_parse_ascii(&V4, neg, &buf)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv4_parse_ascii(&V4, huge, &buf)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv4_parse_ascii(&V4, 11, &buf)\n\
+        \        c = call @chk(r, 1)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 192)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 168)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        done = eq cnt, 8\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !addr\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "na1 v6 parse len neg i63 normal"
+    (na1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        addr = alloc 64\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = shl 1, 62\n\
+        \        store addr+0, 0 as u8\n\
+        \        store addr+1, 0 as u8\n\
+        \        store addr+2, 0 as u8\n\
+        \        store addr+3, 0 as u8\n\
+        \        store addr+4, 0 as u8\n\
+        \        store addr+5, 0 as u8\n\
+        \        store addr+6, 0 as u8\n\
+        \        store addr+7, 0 as u8\n\
+        \        store addr+8, 0 as u8\n\
+        \        store addr+9, 0 as u8\n\
+        \        store addr+10, 0 as u8\n\
+        \        store addr+11, 0 as u8\n\
+        \        store addr+12, 0 as u8\n\
+        \        store addr+13, 0 as u8\n\
+        \        store addr+14, 0 as u8\n\
+        \        store addr+15, 0 as u8\n\
+        \        store addr+16, 0 as u8\n\
+        \        store addr+17, 0 as u8\n\
+        \        store addr+18, 0 as u8\n\
+        \        store addr+19, 0 as u8\n\
+        \        store addr+20, 0 as u8\n\
+        \        store addr+21, 0 as u8\n\
+        \        store addr+22, 0 as u8\n\
+        \        store addr+23, 0 as u8\n\
+        \        store addr+24, 0 as u8\n\
+        \        store addr+25, 0 as u8\n\
+        \        store addr+26, 0 as u8\n\
+        \        store addr+27, 0 as u8\n\
+        \        store addr+28, 0 as u8\n\
+        \        store addr+29, 0 as u8\n\
+        \        store addr+30, 0 as u8\n\
+        \        store addr+31, 0 as u8\n\
+        \        store addr+0, 127 as u8\n\
+        \        store addr+3, 1 as u8\n\
+        \        store addr+4, 80 as u8\n\
+        \        store addr+15, 1 as u8\n\
+        \        store addr+16, 80 as u8\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv6_parse_ascii(&V6, neg, &buf)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv6_parse_ascii(&V6, huge, &buf)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv6_parse_ascii(&V6, 14, &buf)\n\
+        \        c = call @chk(r, 1)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 10, 255)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 12, 2)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 13, 1)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        done = eq cnt, 9\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !addr\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "na1 s4 parse len neg i63 normal"
+    (na1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        addr = alloc 64\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = shl 1, 62\n\
+        \        store addr+0, 0 as u8\n\
+        \        store addr+1, 0 as u8\n\
+        \        store addr+2, 0 as u8\n\
+        \        store addr+3, 0 as u8\n\
+        \        store addr+4, 0 as u8\n\
+        \        store addr+5, 0 as u8\n\
+        \        store addr+6, 0 as u8\n\
+        \        store addr+7, 0 as u8\n\
+        \        store addr+8, 0 as u8\n\
+        \        store addr+9, 0 as u8\n\
+        \        store addr+10, 0 as u8\n\
+        \        store addr+11, 0 as u8\n\
+        \        store addr+12, 0 as u8\n\
+        \        store addr+13, 0 as u8\n\
+        \        store addr+14, 0 as u8\n\
+        \        store addr+15, 0 as u8\n\
+        \        store addr+16, 0 as u8\n\
+        \        store addr+17, 0 as u8\n\
+        \        store addr+18, 0 as u8\n\
+        \        store addr+19, 0 as u8\n\
+        \        store addr+20, 0 as u8\n\
+        \        store addr+21, 0 as u8\n\
+        \        store addr+22, 0 as u8\n\
+        \        store addr+23, 0 as u8\n\
+        \        store addr+24, 0 as u8\n\
+        \        store addr+25, 0 as u8\n\
+        \        store addr+26, 0 as u8\n\
+        \        store addr+27, 0 as u8\n\
+        \        store addr+28, 0 as u8\n\
+        \        store addr+29, 0 as u8\n\
+        \        store addr+30, 0 as u8\n\
+        \        store addr+31, 0 as u8\n\
+        \        store addr+0, 127 as u8\n\
+        \        store addr+3, 1 as u8\n\
+        \        store addr+4, 80 as u8\n\
+        \        store addr+15, 1 as u8\n\
+        \        store addr+16, 80 as u8\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v4_parse_ascii(&S4, neg, &buf)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v4_parse_ascii(&S4, huge, &buf)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v4_parse_ascii(&S4, 10, &buf)\n\
+        \        c = call @chk(r, 1)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 1)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 4, 80)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        done = eq cnt, 8\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !addr\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "na1 s6 parse len neg i63 normal"
+    (na1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        addr = alloc 64\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = shl 1, 62\n\
+        \        store addr+0, 0 as u8\n\
+        \        store addr+1, 0 as u8\n\
+        \        store addr+2, 0 as u8\n\
+        \        store addr+3, 0 as u8\n\
+        \        store addr+4, 0 as u8\n\
+        \        store addr+5, 0 as u8\n\
+        \        store addr+6, 0 as u8\n\
+        \        store addr+7, 0 as u8\n\
+        \        store addr+8, 0 as u8\n\
+        \        store addr+9, 0 as u8\n\
+        \        store addr+10, 0 as u8\n\
+        \        store addr+11, 0 as u8\n\
+        \        store addr+12, 0 as u8\n\
+        \        store addr+13, 0 as u8\n\
+        \        store addr+14, 0 as u8\n\
+        \        store addr+15, 0 as u8\n\
+        \        store addr+16, 0 as u8\n\
+        \        store addr+17, 0 as u8\n\
+        \        store addr+18, 0 as u8\n\
+        \        store addr+19, 0 as u8\n\
+        \        store addr+20, 0 as u8\n\
+        \        store addr+21, 0 as u8\n\
+        \        store addr+22, 0 as u8\n\
+        \        store addr+23, 0 as u8\n\
+        \        store addr+24, 0 as u8\n\
+        \        store addr+25, 0 as u8\n\
+        \        store addr+26, 0 as u8\n\
+        \        store addr+27, 0 as u8\n\
+        \        store addr+28, 0 as u8\n\
+        \        store addr+29, 0 as u8\n\
+        \        store addr+30, 0 as u8\n\
+        \        store addr+31, 0 as u8\n\
+        \        store addr+0, 127 as u8\n\
+        \        store addr+3, 1 as u8\n\
+        \        store addr+4, 80 as u8\n\
+        \        store addr+15, 1 as u8\n\
+        \        store addr+16, 80 as u8\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v6_parse_ascii(&S6, neg, &buf)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v6_parse_ascii(&S6, huge, &buf)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v6_parse_ascii(&S6, 8, &buf)\n\
+        \        c = call @chk(r, 1)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 14, 1)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 16, 80)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        done = eq cnt, 8\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !addr\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "na1 parse null out null text"
+    (na1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        addr = alloc 64\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = shl 1, 62\n\
+        \        store addr+0, 0 as u8\n\
+        \        store addr+1, 0 as u8\n\
+        \        store addr+2, 0 as u8\n\
+        \        store addr+3, 0 as u8\n\
+        \        store addr+4, 0 as u8\n\
+        \        store addr+5, 0 as u8\n\
+        \        store addr+6, 0 as u8\n\
+        \        store addr+7, 0 as u8\n\
+        \        store addr+8, 0 as u8\n\
+        \        store addr+9, 0 as u8\n\
+        \        store addr+10, 0 as u8\n\
+        \        store addr+11, 0 as u8\n\
+        \        store addr+12, 0 as u8\n\
+        \        store addr+13, 0 as u8\n\
+        \        store addr+14, 0 as u8\n\
+        \        store addr+15, 0 as u8\n\
+        \        store addr+16, 0 as u8\n\
+        \        store addr+17, 0 as u8\n\
+        \        store addr+18, 0 as u8\n\
+        \        store addr+19, 0 as u8\n\
+        \        store addr+20, 0 as u8\n\
+        \        store addr+21, 0 as u8\n\
+        \        store addr+22, 0 as u8\n\
+        \        store addr+23, 0 as u8\n\
+        \        store addr+24, 0 as u8\n\
+        \        store addr+25, 0 as u8\n\
+        \        store addr+26, 0 as u8\n\
+        \        store addr+27, 0 as u8\n\
+        \        store addr+28, 0 as u8\n\
+        \        store addr+29, 0 as u8\n\
+        \        store addr+30, 0 as u8\n\
+        \        store addr+31, 0 as u8\n\
+        \        store addr+0, 127 as u8\n\
+        \        store addr+3, 1 as u8\n\
+        \        store addr+4, 80 as u8\n\
+        \        store addr+15, 1 as u8\n\
+        \        store addr+16, 80 as u8\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv4_parse_ascii(&V4, 11, np)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv6_parse_ascii(&V6, 14, np)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v4_parse_ascii(&S4, 10, np)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v6_parse_ascii(&S6, 8, np)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv4_parse_ascii(np, 11, &buf)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv6_parse_ascii(np, 14, &buf)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v4_parse_ascii(np, 10, &buf)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v6_parse_ascii(np, 8, &buf)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv4_parse_ascii(np, neg5, &buf)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv6_parse_ascii(np, neg5, &buf)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v4_parse_ascii(np, neg5, &buf)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v6_parse_ascii(np, neg5, &buf)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        done = eq cnt, 24\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !addr\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "na1 v4 format cap neg small null"
+    (na1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        addr = alloc 64\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = shl 1, 62\n\
+        \        store addr+0, 0 as u8\n\
+        \        store addr+1, 0 as u8\n\
+        \        store addr+2, 0 as u8\n\
+        \        store addr+3, 0 as u8\n\
+        \        store addr+4, 0 as u8\n\
+        \        store addr+5, 0 as u8\n\
+        \        store addr+6, 0 as u8\n\
+        \        store addr+7, 0 as u8\n\
+        \        store addr+8, 0 as u8\n\
+        \        store addr+9, 0 as u8\n\
+        \        store addr+10, 0 as u8\n\
+        \        store addr+11, 0 as u8\n\
+        \        store addr+12, 0 as u8\n\
+        \        store addr+13, 0 as u8\n\
+        \        store addr+14, 0 as u8\n\
+        \        store addr+15, 0 as u8\n\
+        \        store addr+16, 0 as u8\n\
+        \        store addr+17, 0 as u8\n\
+        \        store addr+18, 0 as u8\n\
+        \        store addr+19, 0 as u8\n\
+        \        store addr+20, 0 as u8\n\
+        \        store addr+21, 0 as u8\n\
+        \        store addr+22, 0 as u8\n\
+        \        store addr+23, 0 as u8\n\
+        \        store addr+24, 0 as u8\n\
+        \        store addr+25, 0 as u8\n\
+        \        store addr+26, 0 as u8\n\
+        \        store addr+27, 0 as u8\n\
+        \        store addr+28, 0 as u8\n\
+        \        store addr+29, 0 as u8\n\
+        \        store addr+30, 0 as u8\n\
+        \        store addr+31, 0 as u8\n\
+        \        store addr+0, 127 as u8\n\
+        \        store addr+3, 1 as u8\n\
+        \        store addr+4, 80 as u8\n\
+        \        store addr+15, 1 as u8\n\
+        \        store addr+16, 80 as u8\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv4_format_ascii(&addr, &buf, neg, &slot)\n\
+        \        c = call @chk(r, 1)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 49)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 50)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 9)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv4_format_ascii(&addr, &buf, 3, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 49)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 50)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 3, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 0)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv4_format_ascii(np, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 0)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv4_format_ascii(&addr, np, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 0)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv4_format_ascii(&addr, &buf, 512, np)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv4_format_ascii(&addr, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 1)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 49)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 50)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 9)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        done = eq cnt, 21\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !addr\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "na1 v6 format cap neg small null"
+    (na1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        addr = alloc 64\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = shl 1, 62\n\
+        \        store addr+0, 0 as u8\n\
+        \        store addr+1, 0 as u8\n\
+        \        store addr+2, 0 as u8\n\
+        \        store addr+3, 0 as u8\n\
+        \        store addr+4, 0 as u8\n\
+        \        store addr+5, 0 as u8\n\
+        \        store addr+6, 0 as u8\n\
+        \        store addr+7, 0 as u8\n\
+        \        store addr+8, 0 as u8\n\
+        \        store addr+9, 0 as u8\n\
+        \        store addr+10, 0 as u8\n\
+        \        store addr+11, 0 as u8\n\
+        \        store addr+12, 0 as u8\n\
+        \        store addr+13, 0 as u8\n\
+        \        store addr+14, 0 as u8\n\
+        \        store addr+15, 0 as u8\n\
+        \        store addr+16, 0 as u8\n\
+        \        store addr+17, 0 as u8\n\
+        \        store addr+18, 0 as u8\n\
+        \        store addr+19, 0 as u8\n\
+        \        store addr+20, 0 as u8\n\
+        \        store addr+21, 0 as u8\n\
+        \        store addr+22, 0 as u8\n\
+        \        store addr+23, 0 as u8\n\
+        \        store addr+24, 0 as u8\n\
+        \        store addr+25, 0 as u8\n\
+        \        store addr+26, 0 as u8\n\
+        \        store addr+27, 0 as u8\n\
+        \        store addr+28, 0 as u8\n\
+        \        store addr+29, 0 as u8\n\
+        \        store addr+30, 0 as u8\n\
+        \        store addr+31, 0 as u8\n\
+        \        store addr+0, 127 as u8\n\
+        \        store addr+3, 1 as u8\n\
+        \        store addr+4, 80 as u8\n\
+        \        store addr+15, 1 as u8\n\
+        \        store addr+16, 80 as u8\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv6_format_ascii(&addr, &buf, neg, &slot)\n\
+        \        c = call @chk(r, 1)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 14)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv6_format_ascii(&addr, &buf, 3, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 58)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 3, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 0)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv6_format_ascii(np, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 0)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv6_format_ascii(&addr, np, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 0)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv6_format_ascii(&addr, &buf, 512, np)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_ipv6_format_ascii(&addr, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 1)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 14)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        done = eq cnt, 21\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !addr\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "na1 s4 format cap neg small null"
+    (na1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        addr = alloc 64\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = shl 1, 62\n\
+        \        store addr+0, 0 as u8\n\
+        \        store addr+1, 0 as u8\n\
+        \        store addr+2, 0 as u8\n\
+        \        store addr+3, 0 as u8\n\
+        \        store addr+4, 0 as u8\n\
+        \        store addr+5, 0 as u8\n\
+        \        store addr+6, 0 as u8\n\
+        \        store addr+7, 0 as u8\n\
+        \        store addr+8, 0 as u8\n\
+        \        store addr+9, 0 as u8\n\
+        \        store addr+10, 0 as u8\n\
+        \        store addr+11, 0 as u8\n\
+        \        store addr+12, 0 as u8\n\
+        \        store addr+13, 0 as u8\n\
+        \        store addr+14, 0 as u8\n\
+        \        store addr+15, 0 as u8\n\
+        \        store addr+16, 0 as u8\n\
+        \        store addr+17, 0 as u8\n\
+        \        store addr+18, 0 as u8\n\
+        \        store addr+19, 0 as u8\n\
+        \        store addr+20, 0 as u8\n\
+        \        store addr+21, 0 as u8\n\
+        \        store addr+22, 0 as u8\n\
+        \        store addr+23, 0 as u8\n\
+        \        store addr+24, 0 as u8\n\
+        \        store addr+25, 0 as u8\n\
+        \        store addr+26, 0 as u8\n\
+        \        store addr+27, 0 as u8\n\
+        \        store addr+28, 0 as u8\n\
+        \        store addr+29, 0 as u8\n\
+        \        store addr+30, 0 as u8\n\
+        \        store addr+31, 0 as u8\n\
+        \        store addr+0, 127 as u8\n\
+        \        store addr+3, 1 as u8\n\
+        \        store addr+4, 80 as u8\n\
+        \        store addr+15, 1 as u8\n\
+        \        store addr+16, 80 as u8\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v4_format_ascii(&addr, &buf, neg, &slot)\n\
+        \        c = call @chk(r, 1)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 49)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 9, 58)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 12)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v4_format_ascii(&addr, &buf, 3, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 49)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 50)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 3, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 0)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v4_format_ascii(np, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 0)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v4_format_ascii(&addr, np, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 0)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v4_format_ascii(&addr, &buf, 512, np)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v4_format_ascii(&addr, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 1)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 49)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 9, 58)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 12)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        done = eq cnt, 21\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !addr\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "na1 s6 format cap neg small null"
+    (na1_pre ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        cnt = 0\n\
+        \        buf = alloc 512\n\
+        \        addr = alloc 64\n\
+        \        slot = alloc 8\n\
+        \        neg = sub 0, 1\n\
+        \        neg5 = sub 0, 5\n\
+        \        np = 0 as ptr\n\
+        \        huge = shl 1, 62\n\
+        \        store addr+0, 0 as u8\n\
+        \        store addr+1, 0 as u8\n\
+        \        store addr+2, 0 as u8\n\
+        \        store addr+3, 0 as u8\n\
+        \        store addr+4, 0 as u8\n\
+        \        store addr+5, 0 as u8\n\
+        \        store addr+6, 0 as u8\n\
+        \        store addr+7, 0 as u8\n\
+        \        store addr+8, 0 as u8\n\
+        \        store addr+9, 0 as u8\n\
+        \        store addr+10, 0 as u8\n\
+        \        store addr+11, 0 as u8\n\
+        \        store addr+12, 0 as u8\n\
+        \        store addr+13, 0 as u8\n\
+        \        store addr+14, 0 as u8\n\
+        \        store addr+15, 0 as u8\n\
+        \        store addr+16, 0 as u8\n\
+        \        store addr+17, 0 as u8\n\
+        \        store addr+18, 0 as u8\n\
+        \        store addr+19, 0 as u8\n\
+        \        store addr+20, 0 as u8\n\
+        \        store addr+21, 0 as u8\n\
+        \        store addr+22, 0 as u8\n\
+        \        store addr+23, 0 as u8\n\
+        \        store addr+24, 0 as u8\n\
+        \        store addr+25, 0 as u8\n\
+        \        store addr+26, 0 as u8\n\
+        \        store addr+27, 0 as u8\n\
+        \        store addr+28, 0 as u8\n\
+        \        store addr+29, 0 as u8\n\
+        \        store addr+30, 0 as u8\n\
+        \        store addr+31, 0 as u8\n\
+        \        store addr+0, 127 as u8\n\
+        \        store addr+3, 1 as u8\n\
+        \        store addr+4, 80 as u8\n\
+        \        store addr+15, 1 as u8\n\
+        \        store addr+16, 80 as u8\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v6_format_ascii(&addr, &buf, neg, &slot)\n\
+        \        c = call @chk(r, 1)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 91)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 19)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v6_format_ascii(&addr, &buf, 3, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 91)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 2, 102)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 3, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 0)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v6_format_ascii(np, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 0)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v6_format_ascii(&addr, np, 512, &slot)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 0)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v6_format_ascii(&addr, &buf, 512, np)\n\
+        \        c = call @chk(r, 0)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 170)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        store buf+0, 170 as u8\n\
+        \        store buf+1, 170 as u8\n\
+        \        store buf+2, 170 as u8\n\
+        \        store buf+3, 170 as u8\n\
+        \        store buf+4, 170 as u8\n\
+        \        store buf+5, 170 as u8\n\
+        \        store buf+6, 170 as u8\n\
+        \        store buf+7, 170 as u8\n\
+        \        store buf+8, 170 as u8\n\
+        \        store buf+9, 170 as u8\n\
+        \        store buf+10, 170 as u8\n\
+        \        store buf+11, 170 as u8\n\
+        \        store buf+12, 170 as u8\n\
+        \        store buf+13, 170 as u8\n\
+        \        store buf+14, 170 as u8\n\
+        \        store buf+15, 170 as u8\n\
+        \        store buf+16, 170 as u8\n\
+        \        store buf+17, 170 as u8\n\
+        \        store buf+18, 170 as u8\n\
+        \        store buf+19, 170 as u8\n\
+        \        store slot+0, 777 as i64\n\
+        \        r = call @sa_net_socket_addr_v6_format_ascii(&addr, &buf, 512, &slot)\n\
+        \        c = call @chk(r, 1)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 0, 91)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        c = call @chkb(&buf, 1, 55)\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        v = load slot+0 as i64\n\
+        \        c = call @chk(v, 19)\n\
+        \        !v\n\
+        \        cnt = add cnt, c\n\
+        \        !c\n\
+        \        done = eq cnt, 21\n\
+        \        !cnt\n\
+        \        br done -> L_OK, L_BAD\n\
+        \    L_OK:\n\
+        \        call @sa_print_bytes(&OK, 3)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_BAD:\n\
+        \        call @sa_print_bytes(&BAD, 4)\n\
+        \        br done -> L_D, L_D\n\
+        \    L_D:\n\
+        \        !done\n\
+        \        !r\n\
+        \        !buf\n\
+        \        !addr\n\
+        \        !slot\n\
+        \        !neg\n\
+        \        !neg5\n\
+        \        !np\n\
+        \        !huge\n\
+        \        return 42\n\
+        ")
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "na1 asm guard text"
+    (let t =
+       panb1_asm_text
+         (na1_pre
+          ^ "@main() -> i32:\n\
+        \    L_E:\n\
+        \        buf = alloc 512\n\
+        \        a = call @sa_net_ipv4_parse_ascii(&V4, 11, &buf)\n\
+        \        b = call @sa_net_ipv6_parse_ascii(&V6, 14, &buf)\n\
+        \        c = call @sa_net_socket_addr_v4_parse_ascii(&S4, 10, &buf)\n\
+        \        d = call @sa_net_socket_addr_v6_parse_ascii(&S6, 8, &buf)\n\
+        \        !a\n\
+        \        !b\n\
+        \        !c\n\
+        \        !d\n\
+        \        !buf\n\
+        \        return 0\n\
+        ")
+     in
+     panb1_count t "cmp qword ptr [rsp+8], 1073741824" = 4
+     && panb1_count t "jl .Lnp4_lenfail" = 1
+     && panb1_count t "jg .Lnp4_lenfail" = 1
+     && panb1_count t "jl .Lnp6_lenfail" = 1
+     && panb1_count t "jg .Lnp6_lenfail" = 1
+     && panb1_count t "jl .Lnsa4_fail" = 2
+     && panb1_count t "jg .Lnsa4_fail" = 1
+     && panb1_count t "jl .Lnsa6_fail" = 2
+     && panb1_count t "jg .Lnsa6_fail" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
