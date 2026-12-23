@@ -1594,6 +1594,60 @@
       "first_seen": "corpus-timeout段",
       "last_seen": "corpus-timeout段",
       "gaps": []
+    },
+    {
+      "id": "KF-TMO-14",
+      "layer": "A",
+      "class": "timeout",
+      "key_type": "hash",
+      "key": "9167d8f1f9",
+      "name": "flaky边缘4",
+      "shapes": {
+        "interp": {
+          "rc": null,
+          "wait": "timeout",
+          "stdout": "",
+          "stderr": ""
+        },
+        "emit_c": {
+          "rc": 0,
+          "wait": null,
+          "stdout": "",
+          "stderr": ""
+        }
+      },
+      "cause": "flaky 测试形",
+      "normalize": {
+        "equiv_class": "timeout",
+        "allow_fields": [
+          "timeout_shape"
+        ],
+        "short_transfer_scope": null
+      },
+      "status": "flaky 边缘",
+      "batch": null,
+      "ruling": {
+        "dispatch_relay": 84841,
+        "ruling_relay": 84911,
+        "files": [
+          "RESULT-ruili-c-corpus478-recheck-20261223.md",
+          "known-fork-registry-corpus478-evidence-20261223.jsonl.gz"
+        ]
+      },
+      "pin_lock": null,
+      "applicability": "仅检索",
+      "review": {
+        "shape_change_alarm": "形变即新缺陷冻结待裁",
+        "retest": "定向复测",
+        "retire": "实施批落地退役墓碑",
+        "stale": 2,
+        "consecutive_red": 3
+      },
+      "first_seen": "corpus478全扫段",
+      "last_seen": "corpus478全扫段",
+      "gaps": [
+        "cmpxchg小例,证据名?未登记例名;478第一跑interp单端5s timeout/C端rc0双空,单例复跑三跑0.01-0.02s rc0,第二跑match(RESULT §3);登记形为实测单端timeout形,非KF-TMO-11..13双端timeout形"
+      ]
     }
   ],
   "candidates": [],
@@ -2362,6 +2416,13 @@
       "entry_id": "KF-CAP-01..05",
       "ruling_relay": 84756,
       "note": "cap5路线B B5五名同翻(muse84756裁定,推翻路线A登记等价):interp send/sendto/write/read/recv超界改Runtime_error cap文rc1与emit_c逐字同,probe43形双端全match静默0;KF-CAP-01..05退役墓碑entries35->30/tombstones5->10,旧分叉形再现入未解释"
+    },
+    {
+      "segment": "corpus478-flaky",
+      "type": "增",
+      "entry_id": "KF-TMO-14",
+      "ruling_relay": 84911,
+      "note": "478全扫第一跑9167d8f1f9 interp单端timeout/C端rc0未解释,单例复跑rc0第二跑match,muse84911裁决登记flaky边缘;entries30->31/tombstones10不变,flaky边缘3->4;证据412MB jsonl改.gz入仓(推送write timeout根源)"
     }
   ]
 }

@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=30 candidates=0 tombstones=10 change_log=28
-layers: A=23 B=12 C=5
-registry_sha256: 00bebcb61dd070a06565da8d7a0e6c2b336d73aa42591e04af4fe8cdcdba791a
+counts: entries=31 candidates=0 tombstones=10 change_log=29
+layers: A=24 B=12 C=5
+registry_sha256: f0db92a127b3ea814c032b349049bd5da8d4dfe6376003143c4238b2aa9868ce
 
 ## entries
 
@@ -1721,6 +1721,64 @@ registry_sha256: 00bebcb61dd070a06565da8d7a0e6c2b336d73aa42591e04af4fe8cdcdba791
 }
 ```
 
+### KF-TMO-14
+```json
+{
+  "id": "KF-TMO-14",
+  "layer": "A",
+  "class": "timeout",
+  "key_type": "hash",
+  "key": "9167d8f1f9",
+  "name": "flaky边缘4",
+  "shapes": {
+    "interp": {
+      "rc": null,
+      "wait": "timeout",
+      "stdout": "",
+      "stderr": ""
+    },
+    "emit_c": {
+      "rc": 0,
+      "wait": null,
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "flaky 测试形",
+  "normalize": {
+    "equiv_class": "timeout",
+    "allow_fields": [
+      "timeout_shape"
+    ],
+    "short_transfer_scope": null
+  },
+  "status": "flaky 边缘",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 84841,
+    "ruling_relay": 84911,
+    "files": [
+      "RESULT-ruili-c-corpus478-recheck-20261223.md",
+      "known-fork-registry-corpus478-evidence-20261223.jsonl.gz"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": 2,
+    "consecutive_red": 3
+  },
+  "first_seen": "corpus478全扫段",
+  "last_seen": "corpus478全扫段",
+  "gaps": [
+    "cmpxchg小例,证据名?未登记例名;478第一跑interp单端5s timeout/C端rc0双空,单例复跑三跑0.01-0.02s rc0,第二跑match(RESULT §3);登记形为实测单端timeout形,非KF-TMO-11..13双端timeout形"
+  ]
+}
+```
+
 ## candidates
 
 ## tombstones
@@ -2611,6 +2669,16 @@ registry_sha256: 00bebcb61dd070a06565da8d7a0e6c2b336d73aa42591e04af4fe8cdcdba791
   "ruling_relay": 84756,
   "segment": "cap5-route-b",
   "type": "退役"
+}
+```
+
+```json
+{
+  "entry_id": "KF-TMO-14",
+  "note": "478全扫第一跑9167d8f1f9 interp单端timeout/C端rc0未解释,单例复跑rc0第二跑match,muse84911裁决登记flaky边缘;entries30->31/tombstones10不变,flaky边缘3->4;证据412MB jsonl改.gz入仓(推送write timeout根源)",
+  "ruling_relay": 84911,
+  "segment": "corpus478-flaky",
+  "type": "增"
 }
 ```
 
