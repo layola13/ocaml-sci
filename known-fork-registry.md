@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=23 candidates=0 tombstones=18 change_log=43
+counts: entries=23 candidates=0 tombstones=18 change_log=44
 layers: A=24 B=12 C=5
-registry_sha256: c5d61f99daae0b0d163dabb86b5869e2f7530db5430e55f6f08b97ec9e464fbb
+registry_sha256: 22e7fd6a29ce5d5ac6dfc276f518c36fa3ad7a8a58676d41c6aee2b15a79ff9b
 
 ## entries
 
@@ -200,7 +200,7 @@ registry_sha256: c5d61f99daae0b0d163dabb86b5869e2f7530db5430e55f6f08b97ec9e464fb
       "rc": null,
       "wait": "SIGSEGV",
       "stdout": "",
-      "stderr": "null/OOB SIGSEGV;malloc负返null;heap累积帽1GiB+16MiB"
+      "stderr": "null/OOB SIGSEGV;heap累积帽1GiB+16MiB"
     }
   },
   "cause": "等价形分叉",
@@ -229,11 +229,11 @@ registry_sha256: c5d61f99daae0b0d163dabb86b5869e2f7530db5430e55f6f08b97ec9e464fb
     "consecutive_red": null
   },
   "first_seen": "segment2 T3入表评估",
-  "last_seen": "PQ7 heap帽实施 probe29形+pin17名(86022)",
+  "last_seen": "87279自选最弱面第四段 malloc/realloc负守卫修 probe15形静默0 pin7 suite1567/0",
   "gaps": [
     "PQ7登记另议不混panic文段;邻面不构成归一资格",
     "PQ7 heap帽实施已落地(muse86022裁1217文案growvec out of memory/neg-max panic1216/扩帽1GiB+16MiB):ASM heap_cap=1090519040常量化40处(字面只剩无关16MiB协议帽10处),单块fork全消,累积>1090519040仍ASM panic107登记残差(probe n02精确填满1GiB+16777192 ok/16777200 fork107);1217三端整行文rc193+OOM守卫(ASM mmap[-4095,-1]判/emit_c null查/interp Bytes捕获),neg/max/i63 panic1216三端,ASM push有符号比;probe29形before match9/fork20->after match25/fork4静默0(fork=g04/g05 ASM NORESERVE真预留/n02累积超帽/n03头1217),pin pq7 17名;动态扩容后续设计段未做,RLIMIT_AS 256MiB下ASM启动segfault登记代价",
-    "unicode len帽/null-OOB SIGSEGV/malloc负守卫面维持登记未动(PQ7其余点);PQ8邻面已实施退役KF-ABT-01/KF-NBR-02(86547)"
+    "unicode len帽/null-OOB SIGSEGV维持登记未动(PQ7其余点);malloc负守卫已修(87279自选最弱面第四段):ASM malloc/realloc/sa_mem_realloc负/i63截断负panic107/1704 exact三端(probe15形match4/fork11/静默1->match13/fork2/静默0,pin nbr1neg 7名,suite1567/0),旧登记shapes malloc负返null核正为返nz;残差超帽正数malloc(2^40) interp Fatal Out of memory rc2/ASM+emit_c null,realloc(2^40) interp Fatal rc2/ASM exit40/emit_c null,语义未裁登记明列;PQ8邻面已实施退役KF-ABT-01/KF-NBR-02(86547)"
   ]
 }
 ```
@@ -2890,6 +2890,16 @@ registry_sha256: c5d61f99daae0b0d163dabb86b5869e2f7530db5430e55f6f08b97ec9e464fb
   "note": "自选最弱面第三段(muse87028):KF-TLS-01 gaps核正(SNI不存储/negotiated无sni字段,旧SNI>768描述不成立),删ASM hello拷贝改指针(帧768区被mtls client flight溢出SIGSEGV)+peer serial_hex索引去inc(签名OID静默错值),probe11形before match4/fork7/静默3->after match8/fork3/静默0,pin5名suite1560/0;entries/candidates/tombstones 23/0/18不变(不退役,flaky登记面仍在stale2/连红3不动),change_log42->43;残差RSA>2048客户端CV验签ASM响亮拒登记",
   "ruling_relay": 87028,
   "segment": "tls01-hello-copy-serial",
+  "type": "改"
+}
+```
+
+```json
+{
+  "entry_id": "KF-NBR-01",
+  "note": "自选最弱面第四段(muse87279):KF-NBR-01 gaps malloc负守卫真修复,ASM malloc/realloc/sa_mem_realloc加i63归一负守卫panic107/1704 exact镜像interp/emit_c(旧ASM回绕返nz静默类,shapes旧记返null核正),probe15形before match4/fork11/静默1->after match13/fork2/静默0,pin nbr1neg 7名suite1567/0;entries/candidates/tombstones 23/0/18不变(邻面其余点unicode len帽/null-OOB/累积帽仍在,不退役),change_log43->44;残差超帽正数interp Fatal OOM/ASM realloc exit40登记待裁",
+  "ruling_relay": 87279,
+  "segment": "nbr1-malloc-neg",
   "type": "改"
 }
 ```
