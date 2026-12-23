@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=23 candidates=0 tombstones=18 change_log=42
+counts: entries=23 candidates=0 tombstones=18 change_log=43
 layers: A=24 B=12 C=5
-registry_sha256: f67a29b6aa0018630442732b7ef1303cd63e4380a183ae6867706c1814aa766d
+registry_sha256: c5d61f99daae0b0d163dabb86b5869e2f7530db5430e55f6f08b97ec9e464fbb
 
 ## entries
 
@@ -521,10 +521,10 @@ registry_sha256: f67a29b6aa0018630442732b7ef1303cd63e4380a183ae6867706c1814aa766
     "consecutive_red": 3
   },
   "first_seen": "tls-flaky段",
-  "last_seen": "tls-fq收口段 suite1534/0 mtls首跑绿无flaky行(85892)",
+  "last_seen": "87028自选最弱面第三段 hello拷贝帧溢出+serial_hex修 probe11形静默0 pin5 suite1560/0",
   "gaps": [
     "G5已补观测pin tls server emit_c 1302 mtls weak-stub:emit_c tls_server族未镜像,weak-stub响亮+err+rc1 exact锁,不再无观测",
-    "C根因已修:ASM accept ALPN/SNI提前栈拷贝(rbp+2048/2304,ALPN表选后死区),negotiated_json alpn=h2 probe6/6 exact,bl72垃圾静默形消除;SNI>768不拷贝仍借ClientHello缓冲,超长SNI negotiated sni垃圾面未验登记",
+    "C根因已修+87028核正:negotiated_json无sni字段,SNI本体不存储(仅has_sni标志),旧登记SNI>768垃圾面不成立(OpenSSL客户端拒发>253 servername);真形为hello拷贝把record缓冲改指帧768区,mtls client flight>768溢出帧(RSA4096/3072/双链probe ASM SIGSEGV),已删hello拷贝只留ALPN栈拷贝(rbp+2048),probe11形before match4/fork7/静默3->after match8/fork3/静默0;同面peer_cert_chain_json serial_hex索引多inc取签名OID静默错值已修,pin tls01 5名(serial exact双端/双链flight/长ALPN negotiated);残差:RSA>2048客户端CertificateVerify验签ASM响亮拒(decrypt_error alert,interp通),既有面登记未修",
     "A/B已落地:driver就绪轮询(refused重连)/等Verification与回显/失败四分类F-conn/F-hs/F-io/F-srv+chk_cnt分段码,登记名仅F-conn retry-once且flaky-first/flaky-retry双计数,其余类不重试;首跑失败率待后续段观察,stale=2/consecutive_red=3不变,连绿销登记N未裁不退役"
   ]
 }
@@ -2881,6 +2881,16 @@ registry_sha256: f67a29b6aa0018630442732b7ef1303cd63e4380a183ae6867706c1814aa766
   "ruling_relay": 86837,
   "segment": "nbr7-signal",
   "type": "退役"
+}
+```
+
+```json
+{
+  "entry_id": "KF-TLS-01",
+  "note": "自选最弱面第三段(muse87028):KF-TLS-01 gaps核正(SNI不存储/negotiated无sni字段,旧SNI>768描述不成立),删ASM hello拷贝改指针(帧768区被mtls client flight溢出SIGSEGV)+peer serial_hex索引去inc(签名OID静默错值),probe11形before match4/fork7/静默3->after match8/fork3/静默0,pin5名suite1560/0;entries/candidates/tombstones 23/0/18不变(不退役,flaky登记面仍在stale2/连红3不动),change_log42->43;残差RSA>2048客户端CV验签ASM响亮拒登记",
+  "ruling_relay": 87028,
+  "segment": "tls01-hello-copy-serial",
+  "type": "改"
 }
 ```
 
