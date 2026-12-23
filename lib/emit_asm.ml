@@ -4930,6 +4930,7 @@ let emit_builtins m buf =
     e ".Lsa_panic_msg_gv_push: .ascii \"growvec push exceeds reservation\"";
     e ".Lsa_panic_msg_gv_ext_full: .ascii \"growvec extend exceeds reservation\"";
     e ".Lsa_panic_msg_gv_new: .ascii \"growvec reservation overflow\"";
+    e ".Lsa_panic_msg_gv_oom: .ascii \"growvec out of memory\"";
     e ".Lsa_panic_msg_gv_ext_ovf: .ascii \"growvec extend overflow\"";
     e ".Lsa_panic_msg_uni_form: .ascii \"sa_unicode_normalize: invalid form code\"";
     e ".Lsa_panic_msg_uni_utf8: .ascii \"sa_unicode_normalize: invalid UTF-8 input\"";
@@ -15586,6 +15587,17 @@ let emit_builtins m buf =
       e "    sub rsp, 16";
       e "    mov r12, rdi";
       e "    mov r13, rsi";
+      (* PQ7 impl (muse 86022): i63-normalise like
+         interp/emit_c, then negative elem/max panic
+         1216; zero elem / zero max stay valid. *)
+      e "    shl r12, 1";
+      e "    sar r12, 1";
+      e "    shl r13, 1";
+      e "    sar r13, 1";
+      e "    test r12, r12";
+      e "    jl .Lgv_new_p1216";
+      e "    test r13, r13";
+      e "    jl .Lgv_new_p1216";
       e "    test r13, r13";
       e "    jnz .Lgv_new_have";
       e "    mov r13, 1048576";
@@ -15612,8 +15624,11 @@ let emit_builtins m buf =
       e "    xor r9d, r9d";
       e "    mov eax, 9";
       e "    syscall";
-      e "    cmp rax, -1";
-      e "    je .Lgv_new_p1217";
+      (* PQ7 impl (muse 86022): mmap failure returns
+         -errno in [-4095,-1], not only -1; unsigned
+         jae against -4095 catches the whole range. *)
+      e "    cmp rax, -4095";
+      e "    jae .Lgv_new_p1217";
       e "    mov rbx, rax";
       e "    mov r8, 32";
       e "    call .Lgv_alloc_raw";
@@ -15637,9 +15652,9 @@ let emit_builtins m buf =
       e "    jmp .Lsa_panic_dyn";
       e ".Lgv_new_p1217:";
       e "    mov edi, 1217";
-      e "    mov eax, 60";
-      e "    syscall";
-      e "    ud2";
+      e "    lea rsi, [rip + .Lsa_panic_msg_gv_oom]";
+      e "    mov edx, 21";
+      e "    jmp .Lsa_panic_dyn";
   end;
   if (declared "sa_growvec_len" || declared "sa_growvec_reserved" || declared "sa_growvec_capacity" || declared "sa_growvec_is_empty" || declared "sa_growvec_data_ptr" || declared "sa_growvec_free") && not (defined "sa_growvec_len") && not (defined "sa_growvec_reserved") && not (defined "sa_growvec_capacity") && not (defined "sa_growvec_is_empty") && not (defined "sa_growvec_data_ptr") && not (defined "sa_growvec_free") then begin
       e "sa_growvec_len:";
@@ -15681,7 +15696,9 @@ let emit_builtins m buf =
       e "    mov r13, rdx";
       e "    mov rax, [rbx+8]";
       e "    cmp rax, [rbx+16]";
-      e "    jae .Lgv_push_full";
+      (* PQ7 impl (muse 86022): signed cap compare like
+         interp/emit_c panic 1215 (was unsigned jae). *)
+      e "    jge .Lgv_push_full";
       e "    imul rax, r13";
       e "    mov r14, [rbx]";
       e "    add r14, rax";

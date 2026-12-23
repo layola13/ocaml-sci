@@ -5894,6 +5894,7 @@ static SA_UNUSED void sa_panic(uint64_t code) {
   case 109: msg = "sa_task: send on closed channel"; break;
   case 1215: msg = "growvec push exceeds reservation"; break;
   case 1216: msg = "growvec reservation overflow"; break;
+  case 1217: msg = "growvec out of memory"; break;
   case 134: msg = "abort"; break;
   case 1402: msg = "sa_unicode_normalize: invalid form code"; break;
   case 1704: msg = "realloc size negative"; break;
@@ -28125,6 +28126,9 @@ static SA_UNUSED void *sa_cx_st_gv_new(int64_t elem_size, int64_t max_elems) {
   sa_cx_st_gv *gv;
   elem_size = sa_cx_st_i63(elem_size);
   max_elems = sa_cx_st_i63(max_elems);
+  /* PQ7 impl (muse 86022): negative elem/max panic
+     1216; allocation failure panic 1217, all ends. */
+  if (elem_size < 0 || max_elems < 0) sa_panic(1216);
   eff_max = max_elems == 0 ? 1048576 : max_elems;
   if (elem_size > 0 &&
       eff_max > sa_cx_st_i63(INT64_MAX / elem_size))
@@ -28136,7 +28140,9 @@ static SA_UNUSED void *sa_cx_st_gv_new(int64_t elem_size, int64_t max_elems) {
   if (rsv == 0) rsv = 4096;
   if (rsv < 0) sa_panic(1216);
   gv = (sa_cx_st_gv *)malloc(sizeof(sa_cx_st_gv));
+  if (!gv) sa_panic(1217);
   gv->data = calloc(1, (size_t)rsv);
+  if (!gv->data) sa_panic(1217);
   gv->len = 0;
   gv->cap = (uint64_t)eff_max;
   gv->rsv = (uint64_t)rsv;

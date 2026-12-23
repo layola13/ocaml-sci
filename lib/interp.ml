@@ -36326,6 +36326,11 @@ and call_builtin it name args =
   | "sa_growvec_new" ->
       let elem_size = Int64.to_int (to_int64 (need 0)) in
       let max_elems = Int64.to_int (to_int64 (need 1)) in
+      (* PQ7 impl (muse 86022): negative elem/max (after
+         i63 normalisation) panic 1216 like reservation
+         overflow; zero elem / zero max stay valid. *)
+      if elem_size < 0 || max_elems < 0 then
+        raise (Panic_exn (1216, "growvec reservation overflow"));
       let eff_max = if max_elems = 0 then 1048576 else max_elems in
       if elem_size > 0 && eff_max > Int64.to_int (Int64.div Int64.max_int (Int64.of_int elem_size)) then
         raise (Panic_exn (1216, "growvec reservation overflow"));
@@ -36337,7 +36342,15 @@ and call_builtin it name args =
       in
       let data_id = !(it.next_block) in
       incr it.next_block;
-      Hashtbl.replace it.blocks data_id (Bytes.make rsv '\000');
+      (* PQ7 impl (muse 86022): data reservation OOM is
+         panic 1217 on all three ends; catch only this
+         Bytes.make point, never other OOM. *)
+      let data =
+        try Bytes.make rsv '\000'
+        with Out_of_memory | Invalid_argument _ ->
+          raise (Panic_exn (1217, "growvec out of memory"))
+      in
+      Hashtbl.replace it.blocks data_id data;
       let gv_id = !(it.next_block) in
       incr it.next_block;
       Hashtbl.replace it.blocks gv_id (Bytes.make 32 '\000');
