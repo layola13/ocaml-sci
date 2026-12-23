@@ -473,6 +473,33 @@ def cmd_collide(args):
     print(json.dumps(out, ensure_ascii=False, indent=2))
     return 1 if any(o["collide"] for o in out) else 0
 
+EVIDENCE_FIELDS = ["case_id","construction_layer","input_key","input_shape","lookup_result",
+                   "non_whitelist_diff","column","silent_delta","actual","expected","evidence_anchor"]
+
+def cmd_gate(args):
+    """YQ1 gate 机检: validate+条数分支对账+视图对账+证据11字段+未验无判定词。"""
+    reg, err = load_registry_or_report(args.registry)
+    checks = {}
+    violations = err if err else validate_registry(reg)
+    checks["GM-RUL/MAT-validate"] = not violations
+    if reg is not None:
+        c = counts(reg)
+        checks["GM-NUM-分支乙19/5/0"] = (c["entries"], c["candidates"], c["tombstones"]) == (19, 5, 0)
+        view_text = Path(args.view).read_text(encoding="utf-8")
+        checks["GM-S4-check-view"] = not check_view(reg, view_text)
+        checks["GM-S4-sha256登记"] = registry_sha256(reg) in view_text
+    if args.evidence:
+        lines = [json.loads(x) for x in Path(args.evidence).read_text(encoding="utf-8").splitlines() if x.strip()]
+        checks["证据11字段齐"] = all(all(f in ln and ln[f] not in (None, "") for f in EVIDENCE_FIELDS) for ln in lines)
+        untested = [ln for ln in lines if ln["actual"] == "未跑"]
+        checks["未验21无判定词"] = len(untested) == 21 and all(
+            not any(w in json.dumps(ln, ensure_ascii=False) for w in ("V-REJECT", "V-NONORM", "V-FAIL", "V-FREEZE"))
+            for ln in untested)
+        checks["已验无V-FAIL"] = not any(ln["actual"] == "V-FAIL" for ln in lines)
+    ok = all(checks.values())
+    print(json.dumps({"ok": ok, "checks": checks}, ensure_ascii=False, indent=2))
+    return 0 if ok else 1
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="known_fork_registry")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -486,6 +513,9 @@ def main(argv=None):
     pl.add_argument("--shapes", required=True); pl.set_defaults(fn=cmd_lookup)
     pk = sub.add_parser("collide"); pk.add_argument("--registry", default="known-fork-registry.json")
     pk.add_argument("--keys", required=True); pk.set_defaults(fn=cmd_collide)
+    pgt = sub.add_parser("gate"); pgt.add_argument("--registry", default="known-fork-registry.json")
+    pgt.add_argument("--view", default="known-fork-registry.md")
+    pgt.add_argument("--evidence", default=None); pgt.set_defaults(fn=cmd_gate)
     args = p.parse_args(argv)
     return args.fn(args)
 

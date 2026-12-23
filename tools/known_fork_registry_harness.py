@@ -390,7 +390,25 @@ def step5():
     ok &= actual == "通过"
     return ok
 
-STEPS = {1: step1, 2: step2, 3: step3, 4: step4, 5: step5}
+def step6():
+    # P-S6: 最终状态全量重跑 S1-S5 映射例不抽样 (新证据, 非复用旧证据)
+    ok = True
+    for s in (1, 2, 3, 4, 5):
+        r = STEPS[s]()
+        print(f"  rerun S{s}: {'PASS' if r else 'FAIL'}")
+        ok &= bool(r)
+    seg1 = [c["case_id"] for c in json.loads(PROBES.read_text(encoding="utf-8"))["cases"] if c["segment"] == 1]
+    covered = {ln["case_id"] for ln in LINES}
+    missing = [c for c in seg1 if c not in covered]
+    fields = ["case_id","construction_layer","input_key","input_shape","lookup_result",
+              "non_whitelist_diff","column","silent_delta","actual","expected","evidence_anchor"]
+    fields_ok = all(all(ln.get(f) not in (None, "") for f in fields) for ln in LINES)
+    ev("P-S6", "计数", "-", f"段一17例+P-S1..S5全量重跑;17例覆盖缺={missing};证据11字段齐={fields_ok};未验21归属显式跳过",
+       "不适用-对账", "-", "不适用-对账", 0, "通过" if ok and not missing and fields_ok else "V-FAIL",
+       "通过", "GM-S6")
+    return ok and not missing and fields_ok
+
+STEPS = {1: step1, 2: step2, 3: step3, 4: step4, 5: step5, 6: step6}
 
 def main():
     ap = argparse.ArgumentParser()
@@ -398,7 +416,7 @@ def main():
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--evidence", default=str(EVIDENCE))
     args = ap.parse_args()
-    steps = sorted(STEPS) if args.all else [args.step]
+    steps = [6] if args.all else [args.step]
     ok = True
     for s in steps:
         r = STEPS[s]()

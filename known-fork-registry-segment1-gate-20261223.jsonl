@@ -5,3 +5,5 @@
 {"gate": "GM-S3-定位", "segment": "segment1", "date": "20261223", "note": "SQ4 cap例5 9d8c7d5e5b定位(先于入表): 本树grep仅DESIGN/RESULT原文载hash,语料副本源码不在本树(cap-loud5 DESIGN:87-90明载未定位);test内recv负len pin形已改恰界64。定位不到->入candidates报差,分支乙 entries19/candidates5", "result": "定位不到-分支乙"}
 {"gate": "GM-S3", "segment": "segment1", "date": "20261223", "note": "P-S3对账:entries19/candidates5/tombstones0分支乙(SQ4定位证据先于入表),A23对锚,B1余11段二,C6段二;panic101仅检索(SQ5);gaps G1/G2/G5如实标", "result": "PASS"}
 {"gate": "GM-S5", "segment": "segment1", "date": "20261223", "note": "A2静默形V-NONORM+增量1;P-S5四面(正例19/19命中/候选墓碑结构前置/仅检索/核撞);F1 lookup对照补跑逐字同", "result": "PASS"}
+{"gate": "GM-S6", "segment": "segment1", "date": "20261223", "note": "P-S6最终状态17例+P-S1..S5全量重跑PASS,证据73行11字段齐,未验21无判定词,gate机检全过", "result": "PASS"}
+{"gate": "GM-RERUN", "segment": "segment1", "date": "20261223", "note": "S4乙档修复(check-view删null字段洞)后S4子集全量重跑;S6全量重跑覆盖;触发集UQ8登记harness", "result": "PASS"}
