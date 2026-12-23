@@ -3120,6 +3120,20 @@ let rec classify_line ctx ln =
     let inner = String.sub t 1 (String.length t - 2) in
     append_inst ctx ln (Native (String.trim inner)) ln.text
   end
+  else if starts_word t "assume_cap" || starts_word t "assert_cap" then begin
+    let words =
+      String.split_on_char ' ' (String.trim t)
+      |> List.map String.trim |> List.filter (fun w -> w <> "")
+    in
+    (match words with
+     | [ "assume_cap"; cap; "from"; source ] ->
+         append_inst ctx ln (Assume_cap { cap; source }) ln.text
+     | [ "assert_cap"; cap ] ->
+         append_inst ctx ln (Assert_cap { cap }) ln.text
+     | _ ->
+         trap_at Trap.Forbidden_syntax ~file:ln.file ~lineno:ln.lineno
+           ~msg:"assume_cap <cap_fs|cap_net> from <source> / assert_cap <cap_fs|cap_net>" ())
+  end
   else if classify_fast ctx ln t then begin
     if ctx.expand_prof then ctx.fast_hit <- ctx.fast_hit + 1
   end

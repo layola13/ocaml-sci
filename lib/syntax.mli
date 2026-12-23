@@ -131,6 +131,8 @@ type body =
   | Raw_cast of { dst : string; src : string }
   | Assume_safe of { dst : string; src : string }
   | Assume_borrow of { dst : string; src : string; mut : bool }
+  | Assume_cap of { cap : string; source : string }
+  | Assert_cap of { cap : string }
   | Transfer of { container : string; value_reg : string }
   | Memcpy of { dst : value; src : value; n : value }
   | Memset of { dst : value; val_byte : value; n : value }

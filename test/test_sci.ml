@@ -37955,6 +37955,59 @@ let test_hark_density () =
      ^ "    !r\n    return 0\n")
     0 ""
 
+
+(* Capability contract FS/NET boundary (default-on, legacy passes
+   via call-graph inference + entry-policy root grant). *)
+let test_cap_contract () =
+  let fs_extern =
+    "@extern sa_fs_file_open(&path: ptr, path_len: u64, flags: i32) -> i64\n"
+  in
+  let net_extern =
+    "@extern sa_net_tcp_connect(&host: ptr, host_len: u64, port: u16) -> i64\n"
+  in
+  (* probe 1: annotated without cap_fs calling FS extern -> reject *)
+  expect_trap "cap-contract no-fs token fs call rejected"
+    (fs_extern
+     ^ "@reader(c: cap_net(i64), &p: ptr) -> i64:\nL_ENTRY:\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n")
+    Trap.Capability_mismatch;
+  (* probe 2: annotated cap_net_none calling NET extern -> reject *)
+  expect_trap "cap-contract no-net token socket call rejected"
+    (net_extern
+     ^ "@dialer(c: cap_net_none(i64), &h: ptr) -> i64:\nL_ENTRY:\n    r = call @sa_net_tcp_connect(&h, 1, 80)\n    return r\n")
+    Trap.Capability_mismatch;
+  (* probe 3: pure local annotated function passes *)
+  expect_ok "cap-contract pure local annotated passes"
+    "@pure(c: cap_fs_none(i64), x: i64) -> i64:\nL_ENTRY:\n    y = add x, 1\n    !c\n    return y\n";
+  (* probe 4: forged assume rejected *)
+  expect_trap "cap-contract forged assume rejected"
+    (fs_extern
+     ^ "@reader(c: cap_fs_none(i64), &p: ptr) -> i64:\nL_ENTRY:\n    assume_cap cap_fs from forged:1\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n")
+    Trap.Capability_mismatch;
+  (* laundering: annotated-none calling legacy FS helper -> reject *)
+  expect_trap "cap-contract legacy helper laundering rejected"
+    (fs_extern
+     ^ "@helper(&p: ptr) -> i64:\nL_ENTRY:\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n"
+     ^ "@pure(c: cap_fs_none(i64), &p: ptr) -> i64:\nL_ENTRY:\n    r = call @helper(&p)\n    return r\n")
+    Trap.Capability_mismatch;
+  (* legacy unannotated chain from root passes (entry grant) *)
+  expect_ok "cap-contract legacy chain from main passes"
+    (fs_extern ^ net_extern
+     ^ "@helper(&p: ptr) -> i64:\nL_ENTRY:\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n"
+     ^ "@main() -> i32:\nL_ENTRY:\n    buf = alloc 8\n    r = call @helper(&buf)\n    !r\n    !buf\n    return 0\n");
+  (* annotated holding cap_fs may call FS extern *)
+  expect_ok "cap-contract cap_fs holder fs call passes"
+    (fs_extern
+     ^ "@reader(c: cap_fs(i64), &p: ptr) -> i64:\nL_ENTRY:\n    assert_cap cap_fs\n    r = call @sa_fs_file_open(&p, 1, 0)\n    !c\n    return r\n");
+  (* entry-policy assume in root grants annotated root *)
+  expect_ok "cap-contract entry policy assume root passes"
+    (fs_extern
+     ^ "@main(c: cap_fs_none(i64)) -> i32:\nL_ENTRY:\n    assume_cap cap_fs from entry_policy\n    buf = alloc 8\n    r = call @sa_fs_file_open(&buf, 1, 0)\n    !r\n    !buf\n    !c\n    return 0\n");
+  (* token linearity: passing token twice rejected *)
+  expect_trap "cap-contract token double use rejected"
+    ("@sink(c: cap_fs(i64)) -> i64:\nL_ENTRY:\n    return c\n"
+     ^ "@fwd(c: cap_fs(i64)) -> i64:\nL_ENTRY:\n    a = call @sink(c)\n    b = call @sink(c)\n    r = add a, b\n    return r\n")
+    Trap.Capability_mismatch
+
 let () =
   test_hark_density ();
   test_tui_pty ();
@@ -38005,6 +38058,7 @@ let () =
   test_dtls_server ~sigalg:"rsa_pkcs1_sha512" "";
   test_dtls_server_asm ~sigalg:"rsa_pkcs1_sha512" "";
   test_types ();
+  test_cap_contract ();
   test_boundary ();
   test_canonicalize_root ();
   test_source_cap ();

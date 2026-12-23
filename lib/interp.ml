@@ -13994,7 +13994,7 @@ and exec_body it fsig args =
          set_reg frame dst (eval_value it frame (Reg src));
          set_ty dst Ptr;
          incr pc
-     | Transfer _ -> incr pc
+     | Transfer _ | Assume_cap _ | Assert_cap _ -> incr pc
      | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
          let dv = eval_value it frame dst in
          let sv = eval_value it frame src in

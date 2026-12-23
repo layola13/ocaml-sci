@@ -1520,6 +1520,7 @@ let collect_regs_in_inst add inst =
   | Rdtsc dst -> add dst
   | Va_op { operands; _ } -> List.iter add operands
   | Fence _ | Jmp _ | Early_return | Label _ | Native _ -> ()
+  | Assume_cap _ | Assert_cap _ -> ()
 
 (* Approximate next-use scan for lazy pin reload: within a short
    linear window after a call/alloc/release, a pin read before
@@ -1572,7 +1573,7 @@ let inst_reads_writes inst =
    | Rdtsc dst -> w dst
    | Va_op { operands; _ } -> List.iter r operands
    | Return None | Fence _ | Jmp _ | Early_return | Label _
-   | Native _ -> ());
+   | Native _ | Assume_cap _ | Assert_cap _ -> ());
   (!reads, !writes)
 
 (* hark sla-size r20m SA_ZERO_ELIDE: stack_alloc zero-init elision.
@@ -2436,7 +2437,8 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
          mark_target else_label
      | Jmp l -> mark_target l
      | Release _ | Move_inst _ | Label _ | Fence _
-     | Early_return | Return None | Native _ -> ());
+     | Early_return | Return None | Native _ | Assume_cap _
+     | Assert_cap _ -> ());
     match inst.body with
     | Alloc { dst; _ } -> set_ty dst Ptr
     | Load { dst; ty; _ } -> set_ty dst ty
@@ -3731,7 +3733,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
      | Raw_cast { dst; src } | Assume_safe { dst; src } | Assume_borrow { dst; src; _ } ->
          load_op ctx "rax" (Reg src);
          store_op ctx "rax" dst
-     | Transfer _ -> ()
+     | Transfer _ | Assume_cap _ | Assert_cap _ -> ()
      | Memcpy { dst; src; n } | Memmove { dst; src; n } ->
          load_op ctx "rdi" dst;
          load_op ctx "rsi" src;

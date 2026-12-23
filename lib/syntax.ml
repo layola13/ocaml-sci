@@ -251,6 +251,8 @@ type body =
   | Raw_cast of { dst : string; src : string }
   | Assume_safe of { dst : string; src : string }
   | Assume_borrow of { dst : string; src : string; mut : bool }
+  | Assume_cap of { cap : string; source : string }
+  | Assert_cap of { cap : string }
   | Transfer of { container : string; value_reg : string }
   | Memcpy of { dst : value; src : value; n : value }
   | Memset of { dst : value; val_byte : value; n : value }
@@ -293,6 +295,8 @@ let kind_tag (b : body) : inst_kind_tag =
   | Raw_cast _ -> Raw_cast
   | Assume_safe _ -> Assume_safe
   | Assume_borrow _ -> Assume_borrow
+  | Assume_cap _ -> Assume_safe
+  | Assert_cap _ -> Assume_safe
   | Transfer _ -> Transfer
   | Memcpy _ -> Memcpy
   | Memset _ -> Memset
