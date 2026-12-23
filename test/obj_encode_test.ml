@@ -360,6 +360,51 @@ let () =
        (encodes
           (hdr
            ^ "    ret\n    .section .bss\nx:\n    .fill 4,1,0\n")));
+  (* .rodata plain + .note.GNU-stack emitted shapes (muse 88207
+     next section): A progbits constants, empty note section;
+     agreeing a redeclare encodes, disagreeing aw redeclare and
+     any content/instruction in the note section fall back. *)
+  let rodata_src =
+    hdr
+    ^ "    lea rax, [rip + msg]\n    ret\n"
+    ^ "    .section .rodata\n    .globl msg\nmsg:\n"
+    ^ "    .ascii \"hi\"\n    .byte 0\n    .align 8\n"
+    ^ "    .quad 42\n"
+    ^ "    .section .note.GNU-stack,\"\",@progbits\n"
+  in
+  check "rodata/note sections encode"
+    (let b = encoded_bytes rodata_src in
+     b <> "" && contains b ".rodata"
+     && contains b ".note.GNU-stack" && contains b "msg");
+  check "rodata flags redeclare agreeing encodes"
+    (encodes
+       (hdr
+        ^ "    ret\n    .section .rodata\nr1:\n    .quad 1\n"
+        ^ "    .section .rodata,\"a\",@progbits\nr2:\n    .quad 2\n"));
+  check "rodata flags redeclare disagreeing falls back"
+    (not
+       (encodes
+          (hdr
+           ^ "    ret\n    .section .rodata\nr1:\n    .quad 1\n"
+           ^ "    .section .rodata,\"aw\",@progbits\nr2:\n    .quad 2\n")));
+  check "byte in note.GNU-stack falls back"
+    (not
+       (encodes
+          (hdr
+           ^ "    ret\n    .section .note.GNU-stack,\"\",@progbits\n"
+           ^ "    .byte 1\n")));
+  check "zero in note.GNU-stack falls back"
+    (not
+       (encodes
+          (hdr
+           ^ "    ret\n    .section .note.GNU-stack,\"\",@progbits\n"
+           ^ "    .zero 8\n")));
+  check "instruction in note.GNU-stack falls back"
+    (not
+       (encodes
+          (hdr
+           ^ "    .section .note.GNU-stack,\"\",@progbits\n"
+           ^ "    ret\n")));
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1
