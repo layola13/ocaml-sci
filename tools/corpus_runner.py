@@ -95,10 +95,38 @@ def tail(text, limit=400):
     return text[-limit:] if len(text) > limit else text
 
 
+_KF = {"reg": None, "consumer": None}
+
+
+def known_fork_judge(case_path, args, endpoints, original_status):
+    """段三消费切换叠加层（XQ2/XQ3/XQ8）：只经加载器接口判定，
+    原 status 保留；mode=off 不判定（回退开关），shadow 只产证据。"""
+    if getattr(args, "known_fork_mode", "off") == "off":
+        return None
+    if _KF["consumer"] is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "known_fork_consumer",
+            os.path.join(os.path.dirname(__file__), "known_fork_consumer.py"))
+        consumer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(consumer)
+        _KF["consumer"] = consumer
+        _KF["reg"] = consumer.load_registry(args.known_fork_registry)
+    consumer = _KF["consumer"]
+    with open(case_path, "rb") as f:
+        key = consumer.hash_key(f.read())
+    face = "timeout" if original_status == "timeout" else "mismatch"
+    shape = consumer.shape_record(key, "hash", face, endpoints,
+                                  name=os.path.basename(case_path))
+    return consumer.judge(_KF["reg"], shape, mode=args.known_fork_mode,
+                          original_status=original_status)
+
+
 def run_case(case, args, env):
     suite, rel, path = case
     started = time.time()
     rec = {"suite": suite, "case": rel, "status": None}
+    endpoints = None
     work = tempfile.mkdtemp(prefix="bear-corpus-")
     try:
         asm_path = os.path.join(work, "prog.s")
@@ -143,6 +171,23 @@ def run_case(case, args, env):
             return rec
         rec["exit"] = rc
         rec["stdout_tail"] = tail(out, 200)
+        # 段三采集面：stderr 全文入形记录（判定用，detail 截尾不参与判定）
+        endpoints = {"asm": {"rc": rc, "wait": None, "stdout": out, "stderr": err}}
+        if getattr(args, "emit_c", False):
+            c_path = os.path.join(work, "prog.c")
+            crc, cout, cerr = run_cmd(
+                [args.sa_bin, "build-c", path, "-o", c_path], args.timeout, env=env)
+            if crc == 0:
+                exe_c = os.path.join(work, "prog_c")
+                crc, cout, cerr = run_cmd(
+                    ["cc", "-std=c99", "-o", exe_c, c_path, "-lm"], args.timeout)
+            if crc == 0:
+                crc, cout, cerr = run_cmd([exe_c], args.timeout, cwd=work)
+                endpoints["emit_c"] = {"rc": crc, "wait": None,
+                                       "stdout": cout, "stderr": cerr}
+            else:
+                endpoints["emit_c"] = {"rc": crc, "wait": None,
+                                       "stdout": cout, "stderr": cerr}
         if args.diff:
             # also diff run_exit cases: record interp exit/stdout so
             # expected-failure fixtures can be told from real divergence
@@ -163,6 +208,14 @@ def run_case(case, args, env):
         rec["status"] = "ok"
         return rec
     finally:
+        if endpoints is not None:
+            if args.diff and "interp_exit" in rec:
+                endpoints.setdefault("interp", {"rc": rec["interp_exit"], "wait": None,
+                                                "stdout": rec.get("interp_stdout_tail", ""),
+                                                "stderr": ""})
+            verdict = known_fork_judge(path, args, endpoints, rec.get("status"))
+            if verdict is not None:
+                rec["known_fork"] = verdict
         rec["elapsed_s"] = round(time.time() - started, 3)
         shutil.rmtree(work, ignore_errors=True)
 
@@ -186,6 +239,11 @@ def main():
                     help="per-stage timeout in seconds")
     ap.add_argument("--diff", action="store_true",
                     help="also run the interpreter and compare exit/stdout")
+    ap.add_argument("--known-fork-mode", choices=["off", "shadow", "on"], default="off",
+                    help="known-fork registry consumption (segment3; off=rollback switch XQ8)")
+    ap.add_argument("--known-fork-registry", default="known-fork-registry.json")
+    ap.add_argument("--emit-c", action="store_true",
+                    help="also collect emit_c endpoint shape (build-c + cc + run)")
     ap.add_argument("--out", default="",
                     help="write per-case JSONL results here")
     ap.add_argument("--summary", default="",
@@ -236,6 +294,10 @@ def main():
         bucket[rec["status"]] = bucket.get(rec["status"], 0) + 1
         if rec.get("stub_externs"):
             bucket["with_stub_externs"] = bucket.get("with_stub_externs", 0) + 1
+    if args.known_fork_mode == "on":
+        verdicts = [r["known_fork"] for r in results if r.get("known_fork")]
+        if verdicts and _KF["consumer"] is not None:
+            summary["known_fork_counts"] = _KF["consumer"].count_export(verdicts)
     if args.summary:
         with open(args.summary, "w", encoding="utf-8") as f:
             json.dump(summary, f, ensure_ascii=False, indent=2)

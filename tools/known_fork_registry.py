@@ -441,14 +441,65 @@ def _ep_match(reg_ep, in_ep, allow):
         diffs.append("stdout")
     return diffs
 
+def _norm_ep(ep):
+    """XQ4 wait 双记：信号号+shell 形双记，判定以信号号为准。
+    输入 ep 可带 wait_signal(-6)/wait_shell(134)，规范化 wait=str(信号号)。"""
+    if not isinstance(ep, dict):
+        return ep
+    ep = dict(ep)
+    if ep.get("wait") is None and ep.get("wait_signal") is not None:
+        ep["wait"] = str(ep["wait_signal"])
+    return ep
+
 def lookup_one(reg, shape):
     """判定序 skeleton §5.4。返回证据面 dict。"""
+    shape = dict(shape)
+    for ep_name in ("interp", "emit_c", "asm"):
+        if isinstance(shape.get(ep_name), dict):
+            shape[ep_name] = _norm_ep(shape[ep_name])
     key = shape.get("key")
     interp, emit_c = shape.get("interp") or {}, shape.get("emit_c") or {}
-    # 静默硬门先判
+    # C3-1 静默硬门先判（先于查表，登记命中不放行）
     if interp.get("rc") == 0 and emit_c.get("rc") == 0 and interp.get("stdout") != emit_c.get("stdout"):
         return {"lookup_result": "未命中", "non_whitelist_diff": ["stdout"], "column": "未解释",
-                "silent_delta": 1, "actual": "V-NONORM", "alarm": "静默错值硬门报警"}
+                "silent_delta": 1, "actual": "V-NONORM", "alarm": "静默错值硬门报警(C3-1)"}
+    # PQ10 stderr 未纳入期（D6 切换前面）：仅 stderr 文差异不得以文白名单归一
+    if shape.get("stderr_included") is False and interp and emit_c \
+            and interp.get("stderr", "") != emit_c.get("stderr", ""):
+        return {"lookup_result": "stderr面未纳入", "non_whitelist_diff": ["stderr_text"],
+                "column": "未解释", "silent_delta": 0, "actual": "V-NONORM",
+                "alarm": "PQ10:stderr面未纳入前不得以文白名单归一(N-D6切换前面)"}
+    # C3-6 retry 双计数（H2）：首跑/重试双报，首跑计数不改写
+    if isinstance(shape.get("retry"), dict) and isinstance(shape.get("first"), dict):
+        base = {k: v for k, v in shape.items() if k not in ("first", "retry", "consecutive_red_count")}
+        first_shape = dict(base); first_shape.update(shape["first"])
+        retry_shape = dict(base); retry_shape.update(shape["retry"])
+        first_r = lookup_one(reg, first_shape)
+        retry_r = lookup_one(reg, retry_shape)
+        hit = next((x for x in reg["entries"] if x["key"] == key), None)
+        red_n = (hit or {}).get("review", {}).get("consecutive_red") or 3
+        double = {"first_actual": first_r["actual"], "retry_actual": retry_r["actual"],
+                  "first_count_preserved": True, "double_report": True}
+        if isinstance(shape.get("consecutive_red_count"), int) \
+                and shape["consecutive_red_count"] >= red_n:
+            return {"lookup_result": (hit or {}).get("id", "未命中"),
+                    "non_whitelist_diff": ["consecutive_red"], "column": "未解释",
+                    "silent_delta": 0, "actual": "V-NONORM+V-FREEZE",
+                    "hit_id": (hit or {}).get("id"),
+                    "alarm": f"C3-6:连红{shape['consecutive_red_count']}达阈值{red_n}(VQ7定版)形变报警",
+                    **double}
+        if retry_r["actual"].startswith("归一"):
+            # 首跑失败、重试转绿/同值：只解释此形，入 flaky 边缘列双报
+            r = dict(retry_r); r.update(double)
+            if hit and hit.get("status") in ("flaky 边缘", "登记等价") and hit.get("class") in ("timeout", "flaky-tls"):
+                r["column"] = "flaky 边缘/" + face_of(hit)
+                r["actual"] = "归一-flaky 边缘"
+            return r
+        return {"lookup_result": retry_r["lookup_result"],
+                "non_whitelist_diff": retry_r["non_whitelist_diff"] or ["retry"],
+                "column": "未解释", "silent_delta": retry_r.get("silent_delta", 0),
+                "actual": "V-NONORM", "hit_id": retry_r.get("hit_id"),
+                "alarm": "C3-6:retry仍失败/失败文变不归一,首跑计数不改写", **double}
     for zone, label in [("entries", None), ("candidates", "候选"), ("tombstones", "墓碑")]:
         for rec in reg.get(zone, []):
             if rec.get("key") != key:
@@ -477,15 +528,23 @@ def lookup_one(reg, shape):
                         "alarm": "L2-7:stale到期不归一不自动续期(KQ9;VQ7定版stale=2段/连红=3,83929)"}
             allow = rec.get("normalize", {}).get("allow_fields", [])
             diffs = []
+            diff_endpoints = []
             for ep_name in ("interp", "emit_c", "asm"):
                 if ep_name in rec.get("shapes", {}) and shape.get(ep_name) is not None:
-                    diffs += _ep_match(rec["shapes"][ep_name], shape[ep_name], allow)
+                    ep_diffs = _ep_match(rec["shapes"][ep_name], shape[ep_name], allow)
+                    if ep_diffs:
+                        diff_endpoints.append(ep_name)
+                    diffs += ep_diffs
+            # C3-5 面断言: timeout 条入 mismatch 面等面错置形变冻结
+            if shape.get("face") and shape["face"] != face_of(rec):
+                diffs.append("face")
             # 白名单内差异不计: rc/wait/stderr 差异若在 allow 且与登记形同已在 _ep_match 判同;
             # 此处 diffs 均为与登记形不符者, 一律白名单外(形变)
             if diffs:
                 return {"lookup_result": rec["id"], "non_whitelist_diff": sorted(set(diffs)),
+                        "diff_endpoints": diff_endpoints,
                         "column": "未解释", "silent_delta": 0, "actual": "V-NONORM+V-FREEZE",
-                        "hit_id": rec["id"], "alarm": "L2-5/L2-6:登记形变冻结,类规则不兜底"}
+                        "hit_id": rec["id"], "alarm": "L2-5/L2-6/C3-2:登记形变冻结,类规则不兜底"}
             return {"lookup_result": rec["id"], "non_whitelist_diff": [],
                     "column": COLUMN.get(rec.get("status"), "未解释") + "/" + face_of(rec),
                     "silent_delta": 0, "actual": "归一-" + COLUMN.get(rec.get("status"), "?"),

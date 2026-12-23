@@ -818,7 +818,84 @@ def u1():
        "不适用-对账", "-", "不适用-对账", 0, "通过" if good and ok else "V-FAIL", "通过", "GM-U1")
     return ok and good
 
-USTEPS = {1: u1}
+def consumer_mod():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "known_fork_consumer", ROOT / "tools" / "known_fork_consumer.py")
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+
+def reg_entry(rid):
+    reg = load_reg()
+    return [r for r in reg["entries"] + reg["candidates"] if r["id"] == rid][0]
+
+def entry_shape(rec, face="mismatch", **kw):
+    eps = {ep: {k: v.get(k) for k in ("rc", "wait", "stdout", "stderr")}
+           for ep, v in rec["shapes"].items()}
+    c = consumer_mod()
+    return c.shape_record(rec["key"], rec["key_type"], face, eps, name=rec.get("name"), **kw)
+
+def judge_ev(case_id, shape, expected, gate, desc, mode="on", check=None, layer="实测形"):
+    c = consumer_mod()
+    reg = c.load_registry(str(REG))
+    r = c.judge(reg, shape, mode=mode, original_status="diff_mismatch")
+    good = (r["actual"] == expected) if check is None else check(r)
+    ev(case_id, layer, shape.get("key", "-"), desc + " " + json.dumps(r, ensure_ascii=False),
+       r.get("lookup_result", "-"), ",".join(r.get("non_whitelist_diff") or []) or "-",
+       r.get("column", "-"), r.get("silent_delta", 0),
+       r["actual"] if good else "V-FAIL", expected, gate)
+    return bool(good), r
+
+def u2():
+    ok = True
+    c = consumer_mod()
+    reg = c.load_registry(str(REG))
+    # N-D6 切换前面（对照面，主步 U4）：仅 stderr 文差异影子判定不归一
+    pan = reg_entry("KF-PAN-01")
+    shape = entry_shape(pan, stderr_included=False)
+    shape["interp"]["stderr"] = "规范文前缀+细节"
+    good, _ = judge_ev("N-D6-切换前", shape, "V-NONORM", "GM-U2",
+                       "仅stderr文差异影子判定不以文白名单归一,stderr面未纳入状态锚",
+                       mode="shadow",
+                       check=lambda r: r["actual"] == "V-NONORM" and r["shadow_column"] == "未解释"
+                       and r["original_status"] == "diff_mismatch")
+    ok &= good
+    # P-U2 影子与离线 lookup 同形逐例一致（entries 逐条登记形）
+    shapes = []
+    for rec in reg["entries"]:
+        face = "timeout" if rec["class"] == "timeout" else ("suite" if rec["class"] == "flaky-tls" else "mismatch")
+        shapes.append(entry_shape(rec, face=face))
+    rc, out = lookup_shapes([{k: v for k, v in s.items() if k not in ("face", "name", "stderr_included")}
+                             for s in shapes])
+    shadow = [c.judge(reg, s, mode="shadow", original_status="ok") for s in shapes]
+    consistent = all(s["actual"] == o["actual"] and s["shadow_column"] == o["column"]
+                     for s, o in zip(shadow, out))
+    hash_ok = all(c.hash_key(b"x") == hashlib.md5(b"x").hexdigest()[:10] for _ in [0])
+    cols = {}
+    for s in shadow:
+        cols[s["shadow_column"]] = cols.get(s["shadow_column"], 0) + 1
+    good = consistent and hash_ok and all(s["original_status"] == "ok" for s in shadow)
+    ev("P-U2", "实测形", f"entries{len(shapes)}键",
+       f"影子判定与离线lookup同形逐例一致={consistent} hash键现算口径={hash_ok} "
+       f"原status保留={all(s['original_status'] == 'ok' for s in shadow)} 列={json.dumps(cols, ensure_ascii=False)} "
+       "加载器边界:judge只经load_registry+lookup_one,不读视图/candidates归一",
+       "命中id逐条", "-", json.dumps(cols, ensure_ascii=False), 0,
+       "通过" if good else "V-FAIL", "通过", "GM-U2")
+    ok &= good
+    # P-U2 负形三形
+    base = entry_shape(reg_entry("KF-CAP-01"))
+    forms = []
+    s = copy.deepcopy(base); del s["face"]; forms.append(("形记录缺面字段", s))
+    s = copy.deepcopy(base); s["key"] = "XYZ"; forms.append(("hash键非10位小写十六进制", s))
+    s = copy.deepcopy(base); s["emit_c"]["stderr_truncated"] = True
+    forms.append(("stderr以截尾文入判定", s))
+    for desc, s in forms:
+        good, _ = judge_ev("P-U2-负形", s, "V-REJECT", "GM-U2", "采集负形:" + desc,
+                           check=lambda r: r["actual"] == "V-REJECT" and bool(r.get("violations")))
+        ok &= good
+    return ok
+
+USTEPS = {1: u1, 2: u2}
 
 def main_segment3(step=None):
     global EVIDENCE_NAME
