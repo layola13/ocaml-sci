@@ -155,14 +155,29 @@ let parse_imm s =
                if s.[k] < '0' || s.[k] > '9' then ok := false
              done;
              !ok) then
-      (* accumulate modulo 2^64 so -9223372036854775808 and unsigned
-         bit patterns above max_int round-trip exactly *)
-      let acc = ref 0L in
+      (* GNU as reads a leading zero as octal: 010 is 8, and 08/09
+         are errors, not decimal 8/9.  Decoding them decimal here
+         silently mis-encoded immediates, displacements and
+         directive counts versus as.  Magnitude is bounded by
+         2^64-1 (unsigned bit patterns and -9223372036854775808
+         round-trip exactly); beyond that as rejects the immediate
+         expression, so reject instead of wrapping modulo 2^64. *)
+      let base = if s.[i] = '0' && i + 1 < n then 8 else 10 in
+      let acc = ref 0L and bad = ref false in
       for k = i to n - 1 do
-        acc := Int64.add (Int64.mul !acc 10L)
-                 (Int64.of_int (Char.code s.[k] - Char.code '0'))
+        let d = Char.code s.[k] - Char.code '0' in
+        if d >= base then bad := true
+        else if Int64.unsigned_compare !acc
+                  (Int64.unsigned_div
+                     (Int64.sub (-1L) (Int64.of_int d))
+                     (Int64.of_int base)) > 0
+        then bad := true
+        else
+          acc := Int64.add (Int64.mul !acc (Int64.of_int base))
+                   (Int64.of_int d)
       done;
-      Some (if neg then Int64.neg !acc else !acc)
+      if !bad then None
+      else Some (if neg then Int64.neg !acc else !acc)
     else None
 
 (* split on top-level commas (not inside [] or quotes) *)
@@ -237,7 +252,9 @@ let parse_mem ~line ~text width inner =
           let ds = !i in
           while !i < n && inner.[!i] >= '0' && inner.[!i] <= '9' do incr i done;
           if ds = !i then fallback line text "missing scale in mem operand";
-          int_of_string (String.sub inner ds (!i - ds))
+          (match parse_imm (String.sub inner ds (!i - ds)) with
+           | Some v when v >= 0L && v <= 8L -> Int64.to_int v
+           | _ -> fallback line text "bad scale in mem operand")
         end else 1
       in
       if name = "rip" then begin
@@ -510,8 +527,13 @@ let parse_directive ~line ~text s =
        | Some v when v >= 0L && v <= 16777216L -> D_zero (Int64.to_int v)
        | _ -> fallback line text "bad .zero")
   | ".align" ->
+      (* GNU as requires a power of two here ("alignment not a
+         power of 2"); padding to a multiple of 3/6/12 instead
+         silently diverged from as *)
       (match parse_imm arg with
-       | Some v when v >= 1L && v <= 65536L -> D_align (Int64.to_int v)
+       | Some v when v >= 1L && v <= 65536L
+                     && Int64.logand v (Int64.sub v 1L) = 0L ->
+           D_align (Int64.to_int v)
        | _ -> fallback line text "bad .align")
   | ".fill" ->
       (match split_ops arg with
@@ -802,6 +824,12 @@ let parse_imm_body src hi i neg =
     let v = parse_hex_go src hi (i + 2) 0 in
     if neg then Int64.neg v else v
   end else begin
+    (* leading zero is octal in GNU as, and 20+ decimal digits can
+       overflow 2^64: both go to the generic parser, which decodes
+       octal and bounds the magnitude instead of wrapping *)
+    if hi - i >= 20 then raise Bail;
+    if src.[i] = '0' && i + 1 < hi
+       && src.[i + 1] >= '0' && src.[i + 1] <= '9' then raise Bail;
     let v = parse_dec_go src hi i 0 in
     if neg then Int64.neg v else v
   end
@@ -854,6 +882,8 @@ let rec parse_mem_terms src hi width i sign first base index disp
           let ds = skip_sp_slice src hi (j + 1) in
           let de = scan_digits src ds hi in
           if ds = de then raise Bail;
+          (* leading-zero scale is octal in GNU as: generic path *)
+          if de - ds > 1 && src.[ds] = '0' then raise Bail;
           (scale_value_go src de ds 0, de)
         end else (1, j)
       in

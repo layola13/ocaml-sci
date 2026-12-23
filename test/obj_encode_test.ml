@@ -736,6 +736,103 @@ let () =
   check "numeric local label and semicolon comment fall back"
     (not (encodes (hdr ^ "1:\n    jmp 1b\n"))
      && not (encodes (hdr ^ "    ret ; comment\n")));
+  (* numeric-literal guards (muse 88428 next section): GNU as
+     reads leading-zero literals as octal (010 = 8, 08 is an
+     error) and rejects decimal magnitudes past 2^64-1; the
+     parser used to decode decimal and wrap modulo 2^64, silently
+     diverging from as.  .align likewise requires a power of 2. *)
+  check "leading zero octal imm disp and data encode as as"
+    (contains
+       (encoded_bytes (hdr ^ "    mov rax, 010\n    ret\n"))
+       "\x48\xc7\xc0\x08\x00\x00\x00"
+     && contains
+          (encoded_bytes (hdr ^ "    mov rax, [rbx+010]\n    ret\n"))
+          "\x48\x8b\x43\x08"
+     && contains
+          (encoded_bytes
+             (hdr
+              ^ "    ret\n    .section .rodata\nt:\n"
+              ^ "    .ascii \"Z\"\n    .byte 010\n    .ascii \"Y\"\n"))
+          "Z\x08Y"
+     && contains
+          (encoded_bytes (hdr ^ "    mov rax, -010\n    ret\n"))
+          "\x48\xc7\xc0\xf8\xff\xff\xff"
+     && contains
+          (encoded_bytes
+             (hdr ^ "    lea rax, [rbx+rcx*010]\n    ret\n"))
+          "\x48\x8d\x04\xcb");
+  check "octal 08 and 09 fall back"
+    (not (encodes (hdr ^ "    mov rax, 08\n    ret\n"))
+     && not (encodes (hdr ^ "    mov rax, 019\n    ret\n"))
+     && not
+          (encodes
+             (hdr ^ "    ret\n    .section .rodata\nt:\n    .byte 08\n")));
+  check "decimal magnitude bound encodes max, overflow falls back"
+    (encodes (hdr ^ "    mov rax, 18446744073709551615\n    ret\n")
+     && encodes (hdr ^ "    mov rax, -9223372036854775808\n    ret\n")
+     && not (encodes (hdr ^ "    mov rax, 18446744073709551616\n    ret\n"))
+     && not
+          (encodes
+             (hdr
+              ^ "    ret\n    .section .rodata\nt:\n"
+              ^ "    .quad 18446744073709551616\n"))
+     && not
+          (encodes (hdr ^ "    mov rax, 99999999999999999999\n    ret\n")));
+  check "align power of two encodes, non power falls back"
+    (encodes
+       (hdr
+        ^ "    ret\n    .section .rodata\nt:\n    .byte 1\n"
+        ^ "    .align 8\n    .byte 2\n")
+     && encodes
+          (hdr
+           ^ "    ret\n    .section .rodata\nt:\n    .byte 1\n"
+           ^ "    .align 010\n    .byte 2\n")
+     && not
+          (encodes
+             (hdr
+              ^ "    ret\n    .section .rodata\nt:\n    .byte 1\n"
+              ^ "    .align 3\n    .byte 2\n"))
+     && not
+          (encodes
+             (hdr
+              ^ "    ret\n    .section .rodata\nt:\n    .byte 1\n"
+              ^ "    .align 12\n    .byte 2\n")));
+  (* imm32 sign-extended group (muse 88699): ALU 81 / test F7 /
+     imul 69 with a 64-bit operand carry an imm32 that the CPU
+     sign-extends, and GNU as rejects values outside i32 for
+     them.  check_imm_width 64 accepted anything, so e.g.
+     add rax, 4294967296 silently encoded add rax, 0 and
+     add rax, 2147483648 encoded add rax, -2147483648.
+     Out-of-i32 must fall back (as then errors loudly); the i32
+     boundaries and 32-bit unsigned patterns as accepts must
+     keep encoding. *)
+  check "imm32 group 64-bit out of i32 falls back"
+    (not (encodes (hdr ^ "    add rax, 2147483648\n    ret\n"))
+     && not (encodes (hdr ^ "    add rax, 4294967296\n    ret\n"))
+     && not (encodes (hdr ^ "    add rax, -2147483649\n    ret\n"))
+     && not (encodes (hdr ^ "    cmp qword ptr [rbx], 2147483648\n    ret\n"))
+     && not (encodes (hdr ^ "    test rax, 2147483648\n    ret\n"))
+     && not (encodes (hdr ^ "    test qword ptr [rbx], 4294967296\n    ret\n"))
+     && not (encodes (hdr ^ "    imul rax, rax, 2147483648\n    ret\n"))
+     && not (encodes (hdr ^ "    imul rax, qword ptr [rbx], -2147483649\n    ret\n")));
+  check "imm32 group i32 boundaries and u32 patterns encode"
+    (contains
+       (encoded_bytes (hdr ^ "    add rax, 2147483647\n    ret\n"))
+       "\x48\x81\xc0\xff\xff\xff\x7f"
+     && contains
+          (encoded_bytes (hdr ^ "    add rax, -2147483648\n    ret\n"))
+          "\x48\x81\xc0\x00\x00\x00\x80"
+     && contains
+          (encoded_bytes (hdr ^ "    add eax, 4294967295\n    ret\n"))
+          "\x81\xc0\xff\xff\xff\xff"
+     && contains
+          (encoded_bytes (hdr ^ "    test eax, 4294967295\n    ret\n"))
+          "\xf7\xc0\xff\xff\xff\xff"
+     && contains
+          (encoded_bytes (hdr ^ "    imul eax, eax, 4294967295\n    ret\n"))
+          "\x69\xc0\xff\xff\xff\xff"
+     && encodes (hdr ^ "    test rax, -2147483648\n    ret\n")
+     && encodes (hdr ^ "    imul rax, rax, 2147483647\n    ret\n"));
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1
