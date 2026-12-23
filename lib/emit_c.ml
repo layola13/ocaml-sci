@@ -5846,10 +5846,10 @@ let emit_c (m : module_) : string =
      83211 PQ2; the 1215 extend site is unreachable
      while the i63 extend-overflow quirk stands, both
      ends).  The 101 block detail, the borrowed-code
-     sites (unicode null/OOM, yaml throw) and ASM
-     fixed-code panic text (KF-ASM-01 B2) stay
-     registered residuals; ASM dynamic text landed
-     in B1 (muse 84911).
+     sites and ASM fixed-code panic text landed in
+     the third cluster (KF-ASM-01 B2 + borrowed-code
+     exact oracle wording, muse 84911/85088); ASM
+     dynamic text landed in B1 (muse 84911).
      User Panic/Panic_msg/assert_eq go through
      sa_panic_user so a user code colliding with an
      internal code never picks up the table msg, and
@@ -7097,6 +7097,14 @@ static SA_UNUSED SA_INLINE void *sa_reg_alloc_impl(uint64_t size) {
 }
 static SA_UNUSED void * sa_reg_alloc(uint64_t size) {
   void * r;
+  /* heap alloc outside [0, 1GiB] panics 107 like the
+     interpreter Alloc arm (85088 unified loud
+     reject; previously calloc failure returned null
+     rc0).  Only the Alloc instruction emits this
+     call, internal tables use malloc/calloc directly.
+     SA_CX_DATA_MAX is defined above this helper. */
+  if ((int64_t)size < 0 || (int64_t)size > SA_CX_DATA_MAX)
+    sa_panic(107);
   sa_cx_glock();
   r = sa_reg_alloc_impl(size);
   sa_cx_gunlock();
@@ -14083,7 +14091,7 @@ static SA_UNUSED void sa_cx_uni_push(sa_cx_uni_vec *vec, uint32_t cp) {
   if (vec->n >= vec->cap) {
     int64_t ncap = vec->cap > 0 ? vec->cap * 2 : 64;
     uint32_t *nv = (uint32_t *)realloc(vec->v, (size_t)ncap * sizeof(uint32_t));
-    if (!nv) sa_panic(1402);
+    if (!nv) sa_panic_msg(1402, "sa_unicode_normalize: out of memory");
     vec->v = nv; vec->cap = ncap;
   }
   vec->v[vec->n++] = cp;
@@ -14151,7 +14159,16 @@ static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
   unsigned char *result;
   if (len <= 0) return 0;
   if (len > SA_CX_DATA_MAX) sa_panic(101);
-  if (!s) sa_panic(1402);
+  if (!s) {
+    /* borrowed-code site (85088 exact oracle wording):
+       the interpreter raises Runtime_error "expected
+       pointer" (bytes_of_ptr before the form check),
+       rc1 -- align that shape instead of borrowing
+       the 1402 form text.  len<=0 already returned
+       above, len past the cap panicked 101 above. */
+    fprintf(stderr, "error[Runtime]: expected pointer\n");
+    exit(1);
+  }
   s = (const unsigned char *)sa_cx_stage(s, len);
   if (form < 0 || form > 3) sa_panic(1402);
   acc.v = 0; acc.n = 0; acc.cap = 0;
@@ -14223,7 +14240,7 @@ static SA_UNUSED int64_t sa_cx_unicode_normalize(const void *text,
   needed = 0;
   for (k = 0; k < acc.n; k++) needed += sa_cx_uni_encode_len(acc.v[k]);
   result = (unsigned char *)malloc((size_t)(needed > 0 ? needed : 1));
-  if (!result) sa_panic(1402);
+  if (!result) sa_panic_msg(1402, "sa_unicode_normalize: out of memory");
   i = 0;
   for (k = 0; k < acc.n; k++) {
     sa_cx_uni_encode(result + i, acc.v[k]);
@@ -21693,7 +21710,10 @@ static sa_cx_yparser *sa_cx_y_cur SA_UNUSED;
 static SA_UNUSED void sa_cx_y_throw(int code) {
   if (sa_cx_y_cur && sa_cx_y_cur->jmp)
     longjmp(sa_cx_y_cur->jmp->buf, code);
-  sa_panic(100);
+  /* borrowed-code site (85088): exact design/oracle
+     wording, no longer borrowing the 100 division
+     text; code/rc unchanged. */
+  sa_panic_msg(100, "yaml: throw without handler");
 }
 static SA_UNUSED void sa_cx_y_fail_msg(int kind, const char *key,
                                        uint64_t klen, const char *msg,
@@ -28165,7 +28185,7 @@ static SA_UNUSED void *sa_cx_st_gv_push(void *gvp, uint64_t value,
 static SA_UNUSED void *sa_cx_st_gv_extend(void *gvp, void *slice,
                                           int64_t elem_size) {
   sa_cx_st_gv *gv = (sa_cx_st_gv *)gvp;
-  int64_t add_len = (int64_t)((uint64_t *)slice)[1];
+  int64_t add_len = sa_cx_st_i63((int64_t)((uint64_t *)slice)[1]);
   int64_t len, cap, needed, count;
   elem_size = sa_cx_st_i63(elem_size);
   if (add_len != 0) {

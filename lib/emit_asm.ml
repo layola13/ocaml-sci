@@ -370,10 +370,12 @@ let emit_op ctx dst op a b c target_ty =
         | Op_srem | Op_rem | Op_urem -> emit ctx "    mov rax, rdx" | _ -> ());
        emit ctx (Printf.sprintf "    jmp %s" l_done);
        emit ctx (Printf.sprintf "%s:" l_panic);
-       emit ctx "    mov edi, 228";
-       emit ctx "    mov eax, 60";
-       emit ctx "    syscall";
-       emit ctx "    ud2";
+       (* KF-ASM-01 B2 (84911/85088): fixed-code text
+          via the B1 helper, interp line byte for byte *)
+       emit ctx "    mov edi, 100";
+       emit ctx "    lea rsi, [rip + .Lsa_panic_msg_div]";
+       emit ctx "    mov edx, 16";
+       emit ctx "    jmp .Lsa_panic_dyn";
        emit ctx (Printf.sprintf "%s:" l_done);
        trunc ();
        store_op ctx "rax" dst
@@ -988,12 +990,20 @@ let emit_function m fsig texts =
          (* heap layout: [size:8][payload] -- header lets the
             sa_mem_realloc builtin recover the old block size *)
          load_op ctx "r8" size;
+         let l_fail = fresh_label ctx "alloc_fail" in
+         (* heap alloc outside [0, 1GiB] panics 107 like
+            the interpreter (85088 unified; unsigned ja
+            also rejects negative sizes, which used to
+            wrap the cursor check and return a pointer).
+            The 16MiB arena cap below stays the PQ7
+            registered face difference. *)
+         emit ctx "    cmp r8, 1073741824";
+         emit ctx (Printf.sprintf "    ja %s" l_fail);
          emit ctx "    mov rcx, [rip + sa_heap_cursor]";
          emit ctx "    mov rdx, rcx";
          emit ctx "    add rdx, r8";
          emit ctx "    add rdx, 23";
          emit ctx "    and rdx, -16";
-         let l_fail = fresh_label ctx "alloc_fail" in
          emit ctx "    cmp rdx, 16777216";
          emit ctx (Printf.sprintf "    ja %s" l_fail);
          emit ctx "    mov [rip + sa_heap_cursor], rdx";
@@ -1005,9 +1015,10 @@ let emit_function m fsig texts =
          let l_done = fresh_label ctx "alloc_done" in
          emit ctx (Printf.sprintf "    jmp %s" l_done);
          emit ctx (Printf.sprintf "%s:" l_fail);
-         emit ctx "    mov edi, 235";
-         emit ctx "    mov eax, 60";
-         emit ctx "    syscall";
+         emit ctx "    mov edi, 107";
+         emit ctx "    lea rsi, [rip + .Lsa_panic_msg_alloc]";
+         emit ctx "    mov edx, 28";
+         emit ctx "    jmp .Lsa_panic_dyn";
          emit ctx (Printf.sprintf "%s:" l_done)
      | Alloc { dst; size; stack = true } ->
          (* size guard mirrors interpreter/C: outside [0, 1 GiB]
@@ -1018,9 +1029,10 @@ let emit_function m fsig texts =
           | Imm n | Imm_u n ->
               if Int64.compare n 0L < 0
                  || Int64.compare n 1073741824L > 0 then begin
-                emit ctx "    mov edi, 235";
-                emit ctx "    mov eax, 60";
-                emit ctx "    syscall"
+                emit ctx "    mov edi, 107";
+                emit ctx "    lea rsi, [rip + .Lsa_panic_msg_alloc]";
+                emit ctx "    mov edx, 28";
+                emit ctx "    jmp .Lsa_panic_dyn"
               end
               else begin
                 let sz = ((Int64.to_int n + 15) / 16) * 16 in
@@ -1046,9 +1058,10 @@ let emit_function m fsig texts =
               let l_done = fresh_label ctx "stk_done" in
               emit ctx (Printf.sprintf "    jmp %s" l_done);
               emit ctx (Printf.sprintf "%s:" l_fail);
-              emit ctx "    mov edi, 235";
-              emit ctx "    mov eax, 60";
-              emit ctx "    syscall";
+              emit ctx "    mov edi, 107";
+              emit ctx "    lea rsi, [rip + .Lsa_panic_msg_alloc]";
+              emit ctx "    mov edx, 28";
+              emit ctx "    jmp .Lsa_panic_dyn";
               emit ctx (Printf.sprintf "%s:" l_done))
      | Load { dst; base; offset; ty; is_take = _ } ->
          emit_load ctx dst ty base offset
@@ -4874,21 +4887,47 @@ let emit_builtins m buf =
      programs carry no helper or strings (C23).
      B2 fixed-code sites can reuse this entry with
      a rodata msg. *)
+  (* B2 (84911/85088): fixed-code sites (div/rem 100,
+     alloc 107, chan 109, growvec 1215/1216, unicode
+     1402 form/UTF-8/OOM, checked 9001) jump here
+     with a rodata msg, so the emission condition
+     also covers div/rem/alloc instructions and the
+     B2 stubs; panic-free programs still carry no
+     helper or strings. *)
   let has_panic_inst =
     Array.exists
       (fun inst ->
-         match inst.body with Panic _ | Panic_msg _ -> true | _ -> false)
+         match inst.body with
+         | Panic _ | Panic_msg _ | Alloc _ -> true
+         | Op { op = (Op_sdiv | Op_div | Op_udiv | Op_srem
+                      | Op_rem | Op_urem); _ } -> true
+         | _ -> false)
       m.insts
   in
   let has_assert_stub =
     List.exists
       (fun nm -> declared nm && not (defined nm))
-      [ "sa_assert_eq_i64"; "sa_assert_eq_i64_at" ]
+      [ "sa_assert_eq_i64"; "sa_assert_eq_i64_at";
+        "sa_unicode_normalize"; "sa_chan_send";
+        "sa_num_add_checked"; "sa_num_sub_checked";
+        "sa_num_mul_checked"; "sa_growvec_new";
+        "sa_growvec_push"; "sa_growvec_extend_from_slice" ]
   in
   if has_panic_inst || has_assert_stub then begin
     e ".Lsa_panic_prefix: .ascii \"PANIC: code=\"";
     e ".Lsa_panic_word: .ascii \"panic\"";
     e ".Lsa_assert_word: .ascii \"assert_eq\"";
+    e ".Lsa_panic_msg_div: .ascii \"division by zero\"";
+    e ".Lsa_panic_msg_alloc: .ascii \"allocation size out of range\"";
+    e ".Lsa_panic_msg_chan: .ascii \"sa_task: send on closed channel\"";
+    e ".Lsa_panic_msg_gv_push: .ascii \"growvec push exceeds reservation\"";
+    e ".Lsa_panic_msg_gv_ext_full: .ascii \"growvec extend exceeds reservation\"";
+    e ".Lsa_panic_msg_gv_new: .ascii \"growvec reservation overflow\"";
+    e ".Lsa_panic_msg_gv_ext_ovf: .ascii \"growvec extend overflow\"";
+    e ".Lsa_panic_msg_uni_form: .ascii \"sa_unicode_normalize: invalid form code\"";
+    e ".Lsa_panic_msg_uni_utf8: .ascii \"sa_unicode_normalize: invalid UTF-8 input\"";
+    e ".Lsa_panic_msg_uni_oom: .ascii \"sa_unicode_normalize: out of memory\"";
+    e ".Lsa_panic_msg_checked: .ascii \"arithmetic overflow\"";
     e ".Lsa_panic_nl: .ascii \"\\n\"";
     e ".Lsa_panic_dyn:";
     e "    shl rdi, 1";
@@ -5641,11 +5680,21 @@ let emit_builtins m buf =
     let compat_count = Array.length Unicode_data.uni_compat_entries / 3 in
     let compose_count = Array.length Unicode_data.uni_compose_entries / 3 in
     List.iter e [
-      ".Luni_panic:";
-      "    mov edi, 250";
-      "    mov eax, 60";
-      "    syscall";
-      "    ud2";
+      ".Luni_panic_form:";
+      "    mov edi, 1402";
+      "    lea rsi, [rip + .Lsa_panic_msg_uni_form]";
+      "    mov edx, 39";
+      "    jmp .Lsa_panic_dyn";
+      ".Luni_panic_utf8:";
+      "    mov edi, 1402";
+      "    lea rsi, [rip + .Lsa_panic_msg_uni_utf8]";
+      "    mov edx, 41";
+      "    jmp .Lsa_panic_dyn";
+      ".Luni_panic_oom:";
+      "    mov edi, 1402";
+      "    lea rsi, [rip + .Lsa_panic_msg_uni_oom]";
+      "    mov edx, 35";
+      "    jmp .Lsa_panic_dyn";
       (* edi=cp -> eax=ccc; clobbers rax,rcx,rdx,r8,r9,r10 *)
       ".Luni_ccc:";
       "    lea r10, [rip + .Luni_ccc_tab]";
@@ -5788,9 +5837,9 @@ let emit_builtins m buf =
       "    ret";
       ".Luni_main:";
       "    cmp edx, 3";
-      "    ja .Luni_panic";
+      "    ja .Luni_panic_form";
       "    cmp rsi, 200000";
-      "    ja .Luni_panic";
+      "    ja .Luni_panic_oom";
       "    push rbp";
       "    mov rbp, rsp";
       "    push rbx";
@@ -5815,7 +5864,7 @@ let emit_builtins m buf =
       "    add rcx, 256";
       "    add rcx, rax";
       "    cmp rcx, 16777216";
-      "    ja .Luni_panic";
+      "    ja .Luni_panic_oom";
       "    mov [rip + sa_heap_cursor], rcx";
       "    lea rbx, [rip + sa_heap]";
       "    add rbx, rax";
@@ -5832,14 +5881,14 @@ let emit_builtins m buf =
       "    cmp eax, 0x80";
       "    jb .Luni_cp1";
       "    cmp eax, 0xC2";
-      "    jb .Luni_panic";
+      "    jb .Luni_panic_utf8";
       "    cmp eax, 0xDF";
       "    jbe .Luni_cp2";
       "    cmp eax, 0xEF";
       "    jbe .Luni_cp3";
       "    cmp eax, 0xF4";
       "    jbe .Luni_cp4";
-      "    jmp .Luni_panic";
+      "    jmp .Luni_panic_utf8";
       ".Luni_cp1:";
       "    mov edi, eax";
       "    inc r14";
@@ -5847,13 +5896,13 @@ let emit_builtins m buf =
       ".Luni_cp2:";
       "    lea rax, [r14+2]";
       "    cmp rax, r13";
-      "    ja .Luni_panic";
+      "    ja .Luni_panic_utf8";
       "    movzx eax, byte ptr [r12+r14]";
       "    movzx ecx, byte ptr [r12+r14+1]";
       "    mov edx, ecx";
       "    and edx, 0xC0";
       "    cmp edx, 0x80";
-      "    jne .Luni_panic";
+      "    jne .Luni_panic_utf8";
       "    and eax, 0x1F";
       "    shl eax, 6";
       "    and ecx, 0x3F";
@@ -5864,27 +5913,27 @@ let emit_builtins m buf =
       ".Luni_cp3:";
       "    lea rax, [r14+3]";
       "    cmp rax, r13";
-      "    ja .Luni_panic";
+      "    ja .Luni_panic_utf8";
       "    movzx eax, byte ptr [r12+r14]";
       "    movzx ecx, byte ptr [r12+r14+1]";
       "    movzx edx, byte ptr [r12+r14+2]";
       "    mov r8d, ecx";
       "    and r8d, 0xC0";
       "    cmp r8d, 0x80";
-      "    jne .Luni_panic";
+      "    jne .Luni_panic_utf8";
       "    mov r8d, edx";
       "    and r8d, 0xC0";
       "    cmp r8d, 0x80";
-      "    jne .Luni_panic";
+      "    jne .Luni_panic_utf8";
       "    cmp eax, 0xE0";
       "    jne .Luni_cp3_ed";
       "    cmp ecx, 0xA0";
-      "    jb .Luni_panic";
+      "    jb .Luni_panic_utf8";
       ".Luni_cp3_ed:";
       "    cmp eax, 0xED";
       "    jne .Luni_cp3_go";
       "    cmp ecx, 0x9F";
-      "    ja .Luni_panic";
+      "    ja .Luni_panic_utf8";
       ".Luni_cp3_go:";
       "    and eax, 0x0F";
       "    shl eax, 12";
@@ -5899,7 +5948,7 @@ let emit_builtins m buf =
       ".Luni_cp4:";
       "    lea rax, [r14+4]";
       "    cmp rax, r13";
-      "    ja .Luni_panic";
+      "    ja .Luni_panic_utf8";
       "    movzx eax, byte ptr [r12+r14]";
       "    movzx ecx, byte ptr [r12+r14+1]";
       "    movzx edx, byte ptr [r12+r14+2]";
@@ -5907,24 +5956,24 @@ let emit_builtins m buf =
       "    mov r9d, ecx";
       "    and r9d, 0xC0";
       "    cmp r9d, 0x80";
-      "    jne .Luni_panic";
+      "    jne .Luni_panic_utf8";
       "    mov r9d, edx";
       "    and r9d, 0xC0";
       "    cmp r9d, 0x80";
-      "    jne .Luni_panic";
+      "    jne .Luni_panic_utf8";
       "    mov r9d, r8d";
       "    and r9d, 0xC0";
       "    cmp r9d, 0x80";
-      "    jne .Luni_panic";
+      "    jne .Luni_panic_utf8";
       "    cmp eax, 0xF0";
       "    jne .Luni_cp4_f4";
       "    cmp ecx, 0x90";
-      "    jb .Luni_panic";
+      "    jb .Luni_panic_utf8";
       ".Luni_cp4_f4:";
       "    cmp eax, 0xF4";
       "    jne .Luni_cp4_go";
       "    cmp ecx, 0x8F";
-      "    ja .Luni_panic";
+      "    ja .Luni_panic_utf8";
       ".Luni_cp4_go:";
       "    and eax, 7";
       "    shl eax, 18";
@@ -13183,10 +13232,10 @@ let emit_builtins m buf =
     e "    lea rdx, [rip + sa_chan_closed]";
     e "    cmp qword ptr [rdx+rcx*8], 0";
     e "    je .Lsa_chan_send_open";
-    e "    mov edi, 237";
-    e "    mov eax, 60";
-    e "    syscall";
-    e "    ud2";
+    e "    mov edi, 109";
+    e "    lea rsi, [rip + .Lsa_panic_msg_chan]";
+    e "    mov edx, 31";
+    e "    jmp .Lsa_panic_dyn";
     e ".Lsa_chan_send_open:";
     e "    mov rcx, rdi";
     e "    dec rcx";
@@ -13773,10 +13822,10 @@ let emit_builtins m buf =
     e "    jo .Lsa_num_ovf_sa_num_add_checked";
     e "    ret";
     e ".Lsa_num_ovf_sa_num_add_checked:";
-    e "    mov edi, 169";
-    e "    mov eax, 60";
-    e "    syscall";
-    e "    ud2";
+    e "    mov edi, 9001";
+    e "    lea rsi, [rip + .Lsa_panic_msg_checked]";
+    e "    mov edx, 19";
+    e "    jmp .Lsa_panic_dyn";
   end;
   if declared "sa_num_sub_checked" && not (defined "sa_num_sub_checked") then begin
     e "sa_num_sub_checked:";
@@ -13785,10 +13834,10 @@ let emit_builtins m buf =
     e "    jo .Lsa_num_ovf_sa_num_sub_checked";
     e "    ret";
     e ".Lsa_num_ovf_sa_num_sub_checked:";
-    e "    mov edi, 169";
-    e "    mov eax, 60";
-    e "    syscall";
-    e "    ud2";
+    e "    mov edi, 9001";
+    e "    lea rsi, [rip + .Lsa_panic_msg_checked]";
+    e "    mov edx, 19";
+    e "    jmp .Lsa_panic_dyn";
   end;
   if declared "sa_num_mul_checked" && not (defined "sa_num_mul_checked") then begin
     e "sa_num_mul_checked:";
@@ -13797,10 +13846,10 @@ let emit_builtins m buf =
     e "    jo .Lsa_num_ovf_sa_num_mul_checked";
     e "    ret";
     e ".Lsa_num_ovf_sa_num_mul_checked:";
-    e "    mov edi, 169";
-    e "    mov eax, 60";
-    e "    syscall";
-    e "    ud2";
+    e "    mov edi, 9001";
+    e "    lea rsi, [rip + .Lsa_panic_msg_checked]";
+    e "    mov edx, 19";
+    e "    jmp .Lsa_panic_dyn";
   end;
   if declared "sa_global_u64_set" && not (defined "sa_global_u64_set") then begin
     e "sa_global_u64_set:";
@@ -15576,9 +15625,9 @@ let emit_builtins m buf =
       e "    ret";
       e ".Lgv_new_p1216:";
       e "    mov edi, 1216";
-      e "    mov eax, 60";
-      e "    syscall";
-      e "    ud2";
+      e "    lea rsi, [rip + .Lsa_panic_msg_gv_new]";
+      e "    mov edx, 28";
+      e "    jmp .Lsa_panic_dyn";
       e ".Lgv_new_p1217:";
       e "    mov edi, 1217";
       e "    mov eax, 60";
@@ -15655,9 +15704,9 @@ let emit_builtins m buf =
       e "    ret";
       e ".Lgv_push_full:";
       e "    mov edi, 1215";
-      e "    mov eax, 60";
-      e "    syscall";
-      e "    ud2";
+      e "    lea rsi, [rip + .Lsa_panic_msg_gv_push]";
+      e "    mov edx, 32";
+      e "    jmp .Lsa_panic_dyn";
   end;
   if declared "sa_growvec_extend_from_slice" && not (defined "sa_growvec_extend_from_slice") then begin
       e "sa_growvec_extend_from_slice:";
@@ -15670,13 +15719,26 @@ let emit_builtins m buf =
       e "    mov r12, rsi";
       e "    mov r13, rdx";
       e "    mov r14, [r12+8]";
+      (* i63 add_len + interp extend-overflow quirk
+         mirror (emit_c sa_cx_st_gv_extend same shape):
+         add_len<0 or len > i63(INT64_MAX)-add_len
+         (=-1-add_len) panics 1216, so any nonzero
+         add_len with len>=0 panics; the 1215 full
+         label stays as the unreachable mirror site. *)
+      e "    shl r14, 1";
+      e "    sar r14, 1";
       e "    test r14, r14";
       e "    jz .Lgv_ext_done";
+      e "    cmp r14, 0";
+      e "    jl .Lgv_ext_overflow";
       e "    mov rax, [rbx+8]";
+      e "    mov rcx, -1";
+      e "    sub rcx, r14";
+      e "    cmp rax, rcx";
+      e "    jg .Lgv_ext_overflow";
       e "    add rax, r14";
-      e "    jc .Lgv_ext_overflow";
       e "    cmp rax, [rbx+16]";
-      e "    ja .Lgv_ext_full";
+      e "    jg .Lgv_ext_full";
       e "    mov r15, rax";
       e "    mov rax, [rbx+8]";
       e "    imul rax, r13";
@@ -15698,14 +15760,14 @@ let emit_builtins m buf =
       e "    ret";
       e ".Lgv_ext_overflow:";
       e "    mov edi, 1216";
-      e "    mov eax, 60";
-      e "    syscall";
-      e "    ud2";
+      e "    lea rsi, [rip + .Lsa_panic_msg_gv_ext_ovf]";
+      e "    mov edx, 23";
+      e "    jmp .Lsa_panic_dyn";
       e ".Lgv_ext_full:";
       e "    mov edi, 1215";
-      e "    mov eax, 60";
-      e "    syscall";
-      e "    ud2";
+      e "    lea rsi, [rip + .Lsa_panic_msg_gv_ext_full]";
+      e "    mov edx, 34";
+      e "    jmp .Lsa_panic_dyn";
   end;
   (* ---- sa_time_* (ASM) ---- *)
   if List.exists (fun fs -> Util.starts_with fs.fname "sa_time_") m.sigs then begin
