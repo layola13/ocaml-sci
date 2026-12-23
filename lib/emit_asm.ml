@@ -32338,6 +32338,33 @@ e ".Lmp_fin_fail1:";
     e "    ret";
     (* .Lsa_str_indexof: in rdi=hay rsi=hlen rdx=ndl rcx=nlen r8=from r9=fold -> rax=index or -1 *)
     e ".Lsa_str_indexof:";
+    (* sg1 guard (87921): negative lens normalize to
+       empty and null with a positive normalized len
+       is bad, mirroring interp bytes_of_ptr and
+       emit_c sa_cx_st_in; start is the signed
+       min(from, hlen) so an empty needle with a
+       negative from returns from itself *)
+    e "    test rsi, rsi";
+    e "    jg .Lio_h_pos";
+    e "    xor esi, esi";
+    e ".Lio_h_pos:";
+    e "    test rcx, rcx";
+    e "    jg .Lio_n_pos";
+    e "    xor ecx, ecx";
+    e ".Lio_n_pos:";
+    e "    test rsi, rsi";
+    e "    jz .Lio_h_ok";
+    e "    test rdi, rdi";
+    e "    jz .Lio_bad";
+    e ".Lio_h_ok:";
+    e "    test rcx, rcx";
+    e "    jz .Lio_n_ok";
+    e "    test rdx, rdx";
+    e "    jnz .Lio_n_ok";
+    e ".Lio_bad:";
+    e "    mov rax, -1";
+    e "    ret";
+    e ".Lio_n_ok:";
     e "    sub rsp, 64";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
@@ -32346,12 +32373,14 @@ e ".Lmp_fin_fail1:";
     e "    mov [rsp+40], r9";
     e "    mov rax, r8";
     e "    cmp rax, rsi";
-    e "    jbe .Lio_start_ok";
+    e "    jle .Lio_start_ok";
     e "    mov rax, rsi";
     e ".Lio_start_ok:";
     e "    mov [rsp+32], rax";
     e "    test rcx, rcx";
     e "    jz .Lio_ret_start";
+    e "    cmp qword ptr [rsp+32], 0";
+    e "    jl .Lio_ret_m1";
     e "    cmp rcx, rsi";
     e "    ja .Lio_ret_m1";
     e "    mov rax, rsi";
@@ -32833,8 +32862,11 @@ e ".Lmp_fin_fail1:";
     e "    sub rsp, 16";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], r8";
+    (* sg1 guard (87921): from > hlen is a signed
+       comparison on the raw lens, before the core
+       normalization, mirroring interp/emit_c *)
     e "    cmp r8, rsi";
-    e "    ja .Lirel_m1";
+    e "    jg .Lirel_m1";
     e "    call .Lsa_str_indexof";
     e "    cmp rax, 0";
     e "    jl .Lirel_done";
@@ -32849,6 +32881,30 @@ e ".Lmp_fin_fail1:";
   end;
   if declared "sa_string_last_index_of" && not (defined "sa_string_last_index_of") then begin
     e "sa_string_last_index_of:";
+    (* sg1 guard (87921): same normalization/bad
+       rule as the indexof core; start is the signed
+       min(from, hlen), empty needle returns it *)
+    e "    test rsi, rsi";
+    e "    jg .Llio_h_pos";
+    e "    xor esi, esi";
+    e ".Llio_h_pos:";
+    e "    test rcx, rcx";
+    e "    jg .Llio_n_pos";
+    e "    xor ecx, ecx";
+    e ".Llio_n_pos:";
+    e "    test rsi, rsi";
+    e "    jz .Llio_h_ok";
+    e "    test rdi, rdi";
+    e "    jz .Llio_bad";
+    e ".Llio_h_ok:";
+    e "    test rcx, rcx";
+    e "    jz .Llio_n_ok";
+    e "    test rdx, rdx";
+    e "    jnz .Llio_n_ok";
+    e ".Llio_bad:";
+    e "    mov rax, -1";
+    e "    ret";
+    e ".Llio_n_ok:";
     e "    sub rsp, 64";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
@@ -32856,12 +32912,14 @@ e ".Lmp_fin_fail1:";
     e "    mov [rsp+24], rcx";
     e "    mov rax, r8";
     e "    cmp rax, rsi";
-    e "    jbe .Llio_start";
+    e "    jle .Llio_start";
     e "    mov rax, rsi";
     e ".Llio_start:";
     e "    mov [rsp+32], rax";
     e "    test rcx, rcx";
     e "    jz .Llio_ret_start";
+    e "    cmp qword ptr [rsp+32], 0";
+    e "    jl .Llio_ret_m1";
     e "    cmp rcx, rsi";
     e "    ja .Llio_ret_m1";
     e "    mov rax, rsi";
@@ -32910,16 +32968,30 @@ e ".Lmp_fin_fail1:";
   if declared "sa_string_last_byte" && not (defined "sa_string_last_byte") then begin
     e "sa_string_last_byte:";
     e "    and ecx, 255";
+    (* sg1 guard (87921): hlen <= 0 is empty, null
+       with hlen > 0 is bad, endpos is the signed
+       min(from, hlen) *)
+    e "    test rsi, rsi";
+    e "    jg .Llb_h_pos";
+    e "    xor esi, esi";
+    e ".Llb_h_pos:";
+    e "    test rsi, rsi";
+    e "    jz .Llb_h_ok";
+    e "    test rdi, rdi";
+    e "    jnz .Llb_h_ok";
+    e "    mov rax, -1";
+    e "    ret";
+    e ".Llb_h_ok:";
     e "    mov rax, rdx";
     e "    cmp rax, rsi";
-    e "    jbe .Llb_endpos";
+    e "    jle .Llb_endpos";
     e "    mov rax, rsi";
     e ".Llb_endpos:";
     e "    mov r8, rax";
     e "    dec r8";
     e ".Llb_loop:";
-    e "    cmp r8, -1";
-    e "    je .Llb_m1";
+    e "    cmp r8, 0";
+    e "    jl .Llb_m1";
     e "    movzx eax, byte ptr [rdi+r8]";
     e "    cmp eax, ecx";
     e "    je .Llb_found";
@@ -32935,8 +33007,22 @@ e ".Lmp_fin_fail1:";
   if declared "sa_string_index_byte" && not (defined "sa_string_index_byte") then begin
     e "sa_string_index_byte:";
     e "    and ecx, 255";
+    (* sg1 guard (87921): from > hlen signed on the
+       raw lens first (before bad), then hlen <= 0
+       empty / null bad / from < 0, mirroring
+       interp/emit_c *)
     e "    cmp rdx, rsi";
-    e "    ja .Fib_m1";
+    e "    jg .Fib_m1";
+    e "    test rsi, rsi";
+    e "    jle .Fib_h_empty";
+    e "    test rdi, rdi";
+    e "    jz .Fib_m1";
+    e "    jmp .Fib_h_ok";
+    e ".Fib_h_empty:";
+    e "    xor esi, esi";
+    e ".Fib_h_ok:";
+    e "    test rdx, rdx";
+    e "    jl .Fib_m1";
     e "    mov r8, rdx";
     e ".Fib_loop:";
     e "    cmp r8, rsi";
@@ -32956,6 +33042,27 @@ e ".Lmp_fin_fail1:";
   end;
   if declared "sa_string_starts_with" && not (defined "sa_string_starts_with") then begin
     e "sa_string_starts_with:";
+    (* sg1 guard (87921): negative lens normalize
+       to empty, null with a positive normalized
+       len is bad, mirroring interp/emit_c *)
+    e "    test rsi, rsi";
+    e "    jg .Lsw_h_pos";
+    e "    xor esi, esi";
+    e ".Lsw_h_pos:";
+    e "    test rcx, rcx";
+    e "    jg .Lsw_n_pos";
+    e "    xor ecx, ecx";
+    e ".Lsw_n_pos:";
+    e "    test rsi, rsi";
+    e "    jz .Lsw_h_ok";
+    e "    test rdi, rdi";
+    e "    jz .Lsw_false";
+    e ".Lsw_h_ok:";
+    e "    test rcx, rcx";
+    e "    jz .Lsw_n_ok";
+    e "    test rdx, rdx";
+    e "    jz .Lsw_false";
+    e ".Lsw_n_ok:";
     e "    cmp rcx, rsi";
     e "    ja .Lsw_false";
     e "    xor r8, r8";
@@ -32977,6 +33084,27 @@ e ".Lmp_fin_fail1:";
   end;
   if declared "sa_string_ends_with" && not (defined "sa_string_ends_with") then begin
     e "sa_string_ends_with:";
+    (* sg1 guard (87921): negative lens normalize
+       to empty, null with a positive normalized
+       len is bad, mirroring interp/emit_c *)
+    e "    test rsi, rsi";
+    e "    jg .Lew_h_pos";
+    e "    xor esi, esi";
+    e ".Lew_h_pos:";
+    e "    test rcx, rcx";
+    e "    jg .Lew_n_pos";
+    e "    xor ecx, ecx";
+    e ".Lew_n_pos:";
+    e "    test rsi, rsi";
+    e "    jz .Lew_h_ok";
+    e "    test rdi, rdi";
+    e "    jz .Lew_false";
+    e ".Lew_h_ok:";
+    e "    test rcx, rcx";
+    e "    jz .Lew_n_ok";
+    e "    test rdx, rdx";
+    e "    jz .Lew_false";
+    e ".Lew_n_ok:";
     e "    cmp rcx, rsi";
     e "    ja .Lew_false";
     e "    mov r8, rsi";
@@ -33002,12 +33130,20 @@ e ".Lmp_fin_fail1:";
   end;
   if declared "sa_string_code_point_at" && not (defined "sa_string_code_point_at") then begin
     e "sa_string_code_point_at:";
+    (* sg1 guard (87921): len <= 0 is empty and
+       null with len > 0 is bad; the -1 failure
+       value is full-width rax (mov eax, -1 zero-
+       extended to 4294967295) *)
+    e "    test rsi, rsi";
+    e "    jle .Lcpa_m1";
+    e "    test rdi, rdi";
+    e "    jz .Lcpa_m1";
     e "    cmp rdx, rsi";
     e "    jae .Lcpa_m1";
     e "    movzx eax, byte ptr [rdi+rdx]";
     e "    ret";
     e ".Lcpa_m1:";
-    e "    mov eax, -1";
+    e "    mov rax, -1";
     e "    ret"
   end;
   if declared "sa_string_from_bytes" && not (defined "sa_string_from_bytes") then begin
