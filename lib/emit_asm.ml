@@ -7,8 +7,9 @@
 
    Design (mirrors the interpreter semantics exactly):
    - every SA register lives in a fixed [rbp]-relative stack slot;
-   - the heap is a static 16 MiB .bss arena with a bump cursor
-     ([alloc] never frees; [Release] is a no-op at machine level);
+   - the heap is a static 1 GiB + 16 MiB .bss arena with a bump
+     cursor ([alloc] never frees; [Release] is a no-op at
+     machine level; PQ7 impl, muse 86022);
    - [stack_alloc] subtracts from rsp (slots are rbp-relative, so
      this is safe) and never returns the space until the epilogue;
    - fallible results follow an ocaml-sci-local convention:
@@ -35,6 +36,23 @@ open Sa_types
 exception Emit_error of string
 
 let emit_error msg = raise (Emit_error msg)
+
+(* PQ7 impl (muse 86022): static heap arena cap
+   1 GiB + 16 MiB.  Any single legal block (<= 1 GiB,
+   floor16(1GiB+23) = 1073741840 with header) fits,
+   with 16 MiB cumulative headroom; cumulative
+   allocation past the cap still panics 107 (bump
+   cursor, Release is a no-op).  All 40 heap sites
+   (Alloc, malloc/realloc stubs, json_alloc, unicode
+   scratch, growvec alloc_raw, dtls session range
+   checks, the .bss .skip, ...) share this constant;
+   the remaining 16777216 literals in this file are
+   unrelated 16 MiB protocol caps/thresholds (http,
+   ws, tls ctx lengths, mysql lenenc).  .bss is
+   NOBITS: file size unchanged, pages lazily
+   faulted; the cost is +1 GiB of VA reservation. *)
+let heap_cap = 1090519040
+let heap_cap_s = string_of_int heap_cap
 
 let sanitize s =
   let b = Buffer.create (String.length s) in
@@ -995,8 +1013,9 @@ let emit_function m fsig texts =
             the interpreter (85088 unified; unsigned ja
             also rejects negative sizes, which used to
             wrap the cursor check and return a pointer).
-            The 16MiB arena cap below stays the PQ7
-            registered face difference. *)
+            The arena cap below is heap_cap (1GiB+16MiB,
+            PQ7 impl muse 86022); cumulative allocation
+            past it panics 107, the registered residual. *)
          emit ctx "    cmp r8, 1073741824";
          emit ctx (Printf.sprintf "    ja %s" l_fail);
          emit ctx "    mov rcx, [rip + sa_heap_cursor]";
@@ -1004,7 +1023,7 @@ let emit_function m fsig texts =
          emit ctx "    add rdx, r8";
          emit ctx "    add rdx, 23";
          emit ctx "    and rdx, -16";
-         emit ctx "    cmp rdx, 16777216";
+         emit ctx ("    cmp rdx, " ^ heap_cap_s);
          emit ctx (Printf.sprintf "    ja %s" l_fail);
          emit ctx "    mov [rip + sa_heap_cursor], rdx";
          emit ctx "    lea rax, [rip + sa_heap]";
@@ -2278,7 +2297,7 @@ let emit_dtls_server_asm e =
   l "    lea rax, [rip + sa_heap]";
   l "    cmp rdi, rax";
   l "    jb .Ldtsv_bad";
-  l "    lea rcx, [rax+16777216]";
+  l ("    lea rcx, [rax+" ^ heap_cap_s ^ "]");
   l "    cmp rdi, rcx";
   l "    jae .Ldtsv_bad";
   f "    cmp dword ptr [rdi], %d" sess_magic;
@@ -5042,7 +5061,7 @@ let emit_builtins m buf =
     e "    test rdi, rdi";
     e "    jz .Lsa_realloc_alloc";
     e "    mov rcx, [rdi-8]";
-    e "    cmp rcx, 16777216";
+    e ("    cmp rcx, " ^ heap_cap_s);
     e "    ja .Lsa_realloc_alloc";
     e "    mov r8, rcx";
     e "    jmp .Lsa_realloc_go";
@@ -5055,7 +5074,7 @@ let emit_builtins m buf =
     e "    add rdx, r9";
     e "    add rdx, 23";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .Lsa_realloc_fail";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -5175,7 +5194,7 @@ let emit_builtins m buf =
     e "    add rdx, r8";
     e "    add rdx, 23";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .Lmalloc_fail";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -5871,7 +5890,7 @@ let emit_builtins m buf =
       "    imul rcx, rcx, 80";
       "    add rcx, 256";
       "    add rcx, rax";
-      "    cmp rcx, 16777216";
+      ("    cmp rcx, " ^ heap_cap_s);
       "    ja .Luni_panic_oom";
       "    mov [rip + sa_heap_cursor], rcx";
       "    lea rbx, [rip + sa_heap]";
@@ -6283,7 +6302,7 @@ let emit_builtins m buf =
     e "    add rdx, rdi";
     e "    add rdx, 15";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .Lj_alloc_fail";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -11040,7 +11059,7 @@ let emit_builtins m buf =
     e "    lea rax, [rip + sa_heap]";
     e "    cmp rdi, rax";
     e "    jb .Ljsv_bad";
-    e "    lea rcx, [rax + 16777216]";
+    e ("    lea rcx, [rax + " ^ heap_cap_s ^ "]");
     e "    cmp rdi, rcx";
     e "    jae .Ljsv_bad";
     e "    cmp qword ptr [rdi + 64], 1313821514";
@@ -11764,7 +11783,7 @@ let emit_builtins m buf =
     e "    add rdx, r8";
     e "    add rdx, 39";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .Lsa_fmt_fail";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -12076,7 +12095,7 @@ let emit_builtins m buf =
     e "    add rdx, r8";
     e "    add rdx, 23";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .Lsa_bump_fail";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -12809,7 +12828,7 @@ let emit_builtins m buf =
     e "    add rdx, r13";
     e "    add rdx, 39";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .Lbtoa_fail";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -12975,7 +12994,7 @@ let emit_builtins m buf =
     e "    add rdx, r13";
     e "    add rdx, 39";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .Latob_bad";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -15546,7 +15565,7 @@ let emit_builtins m buf =
       e "    add rdx, r8";
       e "    add rdx, 23";
       e "    and rdx, -16";
-      e "    cmp rdx, 16777216";
+      e ("    cmp rdx, " ^ heap_cap_s);
       e "    ja .Lgv_alloc_raw_fail";
       e "    mov [rip + sa_heap_cursor], rdx";
       e "    lea rax, [rip + sa_heap]";
@@ -15995,7 +16014,7 @@ let emit_builtins m buf =
       e "    add rdx, r8";
       e "    add rdx, 23";
       e "    and rdx, -16";
-      e "    cmp rdx, 16777216";
+      e ("    cmp rdx, " ^ heap_cap_s);
       e "    ja .Ltime_alloc_raw_fail";
       e "    mov [rip + sa_heap_cursor], rdx";
       e "    lea rax, [rip + sa_heap]";
@@ -17347,7 +17366,7 @@ let emit_builtins m buf =
       e "    add rdx, r8";
       e "    add rdx, 23";
       e "    and rdx, -16";
-      e "    cmp rdx, 16777216";
+      e ("    cmp rdx, " ^ heap_cap_s);
       e "    ja .Lenv_alloc_raw_fail";
       e "    mov [rip + sa_heap_cursor], rdx";
       e "    lea rax, [rip + sa_heap]";
@@ -19052,7 +19071,7 @@ let emit_builtins m buf =
       e "    add rdx, r8";
       e "    add rdx, 23";
       e "    and rdx, -16";
-      e "    cmp rdx, 16777216";
+      e ("    cmp rdx, " ^ heap_cap_s);
       e "    ja .Lio_alloc_raw_fail";
       e "    mov [rip + sa_heap_cursor], rdx";
       e "    lea rax, [rip + sa_heap]";
@@ -19734,7 +19753,7 @@ let emit_builtins m buf =
       e "    add rdx, r8";
       e "    add rdx, 23";
       e "    and rdx, -16";
-      e "    cmp rdx, 16777216";
+      e ("    cmp rdx, " ^ heap_cap_s);
       e "    ja .Lh_alloc_raw_fail";
       e "    mov [rip + sa_heap_cursor], rdx";
       e "    lea rax, [rip + sa_heap]";
@@ -29927,7 +29946,7 @@ let emit_builtins m buf =
       e "    add rdx, r8";
       e "    add rdx, 23";
       e "    and rdx, -16";
-      e "    cmp rdx, 16777216";
+      e ("    cmp rdx, " ^ heap_cap_s);
       e "    ja .Lmp_alloc_raw_fail";
       e "    mov [rip + sa_heap_cursor], rdx";
       e "    lea rax, [rip + sa_heap]";
@@ -29942,7 +29961,7 @@ let emit_builtins m buf =
       e "    add rdx, r8";
       e "    add rdx, 39";
       e "    and rdx, -16";
-      e "    cmp rdx, 16777216";
+      e ("    cmp rdx, " ^ heap_cap_s);
       e "    ja .Lmp_alloc_desc_fail";
       e "    mov [rip + sa_heap_cursor], rdx";
       e "    lea rax, [rip + sa_heap]";
@@ -31372,7 +31391,7 @@ e ".Lmp_fin_fail1:";
     e "    add rdx, r8";
     e "    add rdx, 39";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .Lsa_comp_alloc_fail";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -31993,7 +32012,7 @@ e ".Lmp_fin_fail1:";
     e "    add rdx, r8";
     e "    add rdx, 39";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .Lsa_str_alloc_fail";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -33371,7 +33390,7 @@ e ".Lmp_fin_fail1:";
     e "    add rdx, r8";
     e "    add rdx, 39";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .Lsa_fs_alloc_fail";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -33940,7 +33959,7 @@ e ".Lmp_fin_fail1:";
     e "    add rdx, r8";
     e "    add rdx, 23";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .Lsrf_close_fail";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -38789,7 +38808,7 @@ e ".Lmp_fin_fail1:";
     e "    add rdx, r8";
     e "    add rdx, 23";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .Lsa_net_alloc_fail";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -54924,7 +54943,7 @@ end;
     e "    add rdx, r8";
     e "    add rdx, 23";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .Lha_fail";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -55817,7 +55836,7 @@ end;
     e "    add rdx, r8";
     e "    add rdx, 23";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .L15a_fail";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -56244,7 +56263,7 @@ end;
     e "    add rdx, r8";
     e "    add rdx, 23";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .Lck_alloc_fail";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -61927,7 +61946,7 @@ end;
     e "    add rdx, rdi";
     e "    add rdx, 15";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .Lt_alloc_fail";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -69246,7 +69265,7 @@ end;
     e "    add rdx, r8";
     e "    add rdx, 23";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .Lpa_fail";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -69279,7 +69298,7 @@ end;
     e "    add rdx, r8";
     e "    add rdx, 39";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .Lpaf_fail";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -71409,7 +71428,7 @@ end;
     e "    add rdx, rdi";
     e "    add rdx, 15";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .Ly_alloc_fail";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -81018,7 +81037,7 @@ end;
     e "    lea rax, [rip + sa_heap]";
     e "    cmp rdi, rax";
     e "    jb .Lrvm_bad";
-    e "    lea rcx, [rax + 16777216]";
+    e ("    lea rcx, [rax + " ^ heap_cap_s ^ "]");
     e "    cmp rdi, rcx";
     e "    jae .Lrvm_bad";
     e "    cmp esi, [rdi]";
@@ -82422,7 +82441,7 @@ end;
     e "    lea rax, [rip + sa_heap]";
     e "    cmp rdi, rax";
     e "    jb .Ltcv_bad";
-    e "    lea rcx, [rax + 16777216]";
+    e ("    lea rcx, [rax + " ^ heap_cap_s ^ "]");
     e "    cmp rdi, rcx";
     e "    jae .Ltcv_bad";
     e "    cmp dword ptr [rdi], 1129532500";
@@ -83501,7 +83520,7 @@ end;
     e "    lea rax, [rip + sa_heap]";
     e "    cmp rdi, rax";
     e "    jb .Lpfv_bad";
-    e "    lea rcx, [rax + 16777216]";
+    e ("    lea rcx, [rax + " ^ heap_cap_s ^ "]");
     e "    cmp rdi, rcx";
     e "    jae .Lpfv_bad";
     e "    cmp esi, [rdi]";
@@ -83642,7 +83661,7 @@ end;
     e "    lea rax, [rip + sa_heap]";
     e "    cmp rdi, rax";
     e "    jb .Ldtcv_bad";
-    e "    lea rcx, [rax+16777216]";
+    e ("    lea rcx, [rax+" ^ heap_cap_s ^ "]");
     e "    cmp rdi, rcx";
     e "    jae .Ldtcv_bad";
     e "    cmp dword ptr [rdi], 1480807492";
@@ -88709,7 +88728,7 @@ end;
     e "    lea rax, [rip + sa_heap]";
     e "    cmp rdi, rax";
     e "    jb .Lt_cv_bad";
-    e "    lea rcx, [rax + 16777216]";
+    e ("    lea rcx, [rax + " ^ heap_cap_s ^ "]");
     e "    cmp rdi, rcx";
     e "    jae .Lt_cv_bad";
     e "    cmp dword ptr [rdi], 1414745923";
@@ -91558,7 +91577,7 @@ end;
     e "    lea rax, [rip + sa_heap]";
     e "    cmp rdi, rax";
     e "    jb .Lsvc_bad";
-    e "    lea rcx, [rax+16777216]";
+    e ("    lea rcx, [rax+" ^ heap_cap_s ^ "]");
     e "    cmp rdi, rcx";
     e "    jae .Lsvc_bad";
     e "    cmp dword ptr [rdi], 1482188628";
@@ -92930,7 +92949,7 @@ end;
     e "    lea rax, [rip + sa_heap]";
     e "    cmp rdi, rax";
     e "    jb .Lsw_sv_bad";
-    e "    lea rcx, [rax + 16777216]";
+    e ("    lea rcx, [rax + " ^ heap_cap_s ^ "]");
     e "    cmp rdi, rcx";
     e "    jae .Lsw_sv_bad";
     e "    cmp dword ptr [rdi], 1448299605";
@@ -100211,7 +100230,7 @@ end;
     e "    add rdx, r8";
     e "    add rdx, 23";
     e "    and rdx, -16";
-    e "    cmp rdx, 16777216";
+    e ("    cmp rdx, " ^ heap_cap_s);
     e "    ja .Lssh_alloc_fail";
     e "    mov [rip + sa_heap_cursor], rdx";
     e "    lea rax, [rip + sa_heap]";
@@ -127870,7 +127889,7 @@ let emit_asm m =
   e (Printf.sprintf "    .quad %Ld" (Int64.bits_of_float (1.0 /. 9007199254740992.0)));
   e "    .section .bss";
   e "    .globl sa_heap";
-  e "sa_heap: .skip 16777216";
+  e ("sa_heap: .skip " ^ heap_cap_s);
   e "sa_pg_conns: .skip 4096";
   e "sa_pg_fields: .skip 10240";
   e "sa_pg_cells: .skip 131072";

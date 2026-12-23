@@ -27,3 +27,32 @@
 {"phase": "before", "shape": "n06_gv_fail_pre", "expect": "panic1217pre", "interp": [2, "pre\n", "Fatal error: exception Invalid_argument(\"Bytes.create\")\n"], "emit_c": [0, "pre\n", ""], "asm": [0, "pre\n", ""], "match": false}
 {"phase": "before", "shape": "n07_alloc64m", "expect": "ok65", "interp": [65, "", ""], "emit_c": [65, "", ""], "asm": [235, "", "PANIC: code=107 allocation size out of range\n"], "match": false}
 {"phase": "before", "shape": "n08_churn64", "expect": "ok0", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [235, "", "PANIC: code=107 allocation size out of range\n"], "match": false}
+{"phase": "after", "shape": "h01_alloc8_ok", "expect": "ok42", "interp": [42, "", ""], "emit_c": [42, "", ""], "asm": [42, "", ""], "match": true}
+{"phase": "after", "shape": "h02_exact16m_ok", "expect": "ok65", "interp": [65, "", ""], "emit_c": [65, "", ""], "asm": [65, "", ""], "match": true}
+{"phase": "after", "shape": "h03_over1", "expect": "ok0", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [0, "", ""], "match": true}
+{"phase": "after", "shape": "h04_17m", "expect": "ok0", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [0, "", ""], "match": true}
+{"phase": "after", "shape": "h05_cum_exact_ok", "expect": "ok66", "interp": [66, "", ""], "emit_c": [66, "", ""], "asm": [66, "", ""], "match": true}
+{"phase": "after", "shape": "h06_cum_over16m", "expect": "ok0", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [0, "", ""], "match": true}
+{"phase": "after", "shape": "h07_churn20", "expect": "ok0", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [0, "", ""], "match": true}
+{"phase": "after", "shape": "h08_1g", "expect": "ok0", "interp": null, "emit_c": [0, "", ""], "asm": [0, "", ""], "match": true}
+{"phase": "after", "shape": "g01_gv_ok", "expect": "ok0", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [0, "", ""], "match": true}
+{"phase": "after", "shape": "g02_hdr_after16m", "expect": "ok0", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [0, "", ""], "match": true}
+{"phase": "after", "shape": "g03_hdr_after16m_pre", "expect": "okpre", "interp": [0, "pre\n", ""], "emit_c": [0, "pre\n", ""], "asm": [0, "pre\n", ""], "match": true}
+{"phase": "after", "shape": "g04_mmap_huge_new", "expect": "oom1217fork", "interp": [193, "", "PANIC: code=1217 growvec out of memory\n"], "emit_c": [193, "", "PANIC: code=1217 growvec out of memory\n"], "asm": [0, "", ""], "match": false}
+{"phase": "after", "shape": "g05_mmap_huge_push", "expect": "oom1217fork", "interp": [193, "", "PANIC: code=1217 growvec out of memory\n"], "emit_c": [193, "", "PANIC: code=1217 growvec out of memory\n"], "asm": [0, "", ""], "match": false}
+{"phase": "after", "shape": "g06_neg_elem", "expect": "panic1216", "interp": [192, "", "PANIC: code=1216 growvec reservation overflow\n"], "emit_c": [192, "", "PANIC: code=1216 growvec reservation overflow\n"], "asm": [192, "", "PANIC: code=1216 growvec reservation overflow\n"], "match": true}
+{"phase": "after", "shape": "g07_neg_max", "expect": "panic1216", "interp": [192, "", "PANIC: code=1216 growvec reservation overflow\n"], "emit_c": [192, "", "PANIC: code=1216 growvec reservation overflow\n"], "asm": [192, "", "PANIC: code=1216 growvec reservation overflow\n"], "match": true}
+{"phase": "after", "shape": "g08_zero_elem", "expect": "ok0", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [0, "", ""], "match": true}
+{"phase": "after", "shape": "g09_zero_max", "expect": "ok0", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [0, "", ""], "match": true}
+{"phase": "after", "shape": "g10_mmap_fail_new", "expect": "panic1217", "interp": [193, "", "PANIC: code=1217 growvec out of memory\n"], "emit_c": [193, "", "PANIC: code=1217 growvec out of memory\n"], "asm": [193, "", "PANIC: code=1217 growvec out of memory\n"], "match": true}
+{"phase": "after", "shape": "g11_mmap_fail_push", "expect": "panic1217", "interp": [193, "", "PANIC: code=1217 growvec out of memory\n"], "emit_c": [193, "", "PANIC: code=1217 growvec out of memory\n"], "asm": [193, "", "PANIC: code=1217 growvec out of memory\n"], "match": true}
+{"phase": "after", "shape": "g12_neg_elem_push", "expect": "panic1216", "interp": [192, "", "PANIC: code=1216 growvec reservation overflow\n"], "emit_c": [192, "", "PANIC: code=1216 growvec reservation overflow\n"], "asm": [192, "", "PANIC: code=1216 growvec reservation overflow\n"], "match": true}
+{"phase": "after", "shape": "g13_neg_max_push", "expect": "panic1216", "interp": [192, "", "PANIC: code=1216 growvec reservation overflow\n"], "emit_c": [192, "", "PANIC: code=1216 growvec reservation overflow\n"], "asm": [192, "", "PANIC: code=1216 growvec reservation overflow\n"], "match": true}
+{"phase": "after", "shape": "n01_cum_exact_fill", "expect": "ok66", "interp": null, "emit_c": [66, "", ""], "asm": [66, "", ""], "match": true}
+{"phase": "after", "shape": "n02_cum_over_cap", "expect": "fork107", "interp": null, "emit_c": [0, "", ""], "asm": [235, "", "PANIC: code=107 allocation size out of range\n"], "match": false}
+{"phase": "after", "shape": "n03_hdr1217_fill_pre", "expect": "fork1217pre", "interp": null, "emit_c": [0, "pre\n", ""], "asm": [193, "pre\n", "PANIC: code=1217 growvec out of memory\n"], "match": false}
+{"phase": "after", "shape": "n04_i63_elem", "expect": "panic1216", "interp": [192, "", "PANIC: code=1216 growvec reservation overflow\n"], "emit_c": [192, "", "PANIC: code=1216 growvec reservation overflow\n"], "asm": [192, "", "PANIC: code=1216 growvec reservation overflow\n"], "match": true}
+{"phase": "after", "shape": "n05_i63_max", "expect": "panic1216", "interp": [192, "", "PANIC: code=1216 growvec reservation overflow\n"], "emit_c": [192, "", "PANIC: code=1216 growvec reservation overflow\n"], "asm": [192, "", "PANIC: code=1216 growvec reservation overflow\n"], "match": true}
+{"phase": "after", "shape": "n06_gv_fail_pre", "expect": "panic1217pre", "interp": [193, "pre\n", "PANIC: code=1217 growvec out of memory\n"], "emit_c": [193, "pre\n", "PANIC: code=1217 growvec out of memory\n"], "asm": [193, "pre\n", "PANIC: code=1217 growvec out of memory\n"], "match": true}
+{"phase": "after", "shape": "n07_alloc64m", "expect": "ok65", "interp": [65, "", ""], "emit_c": [65, "", ""], "asm": [65, "", ""], "match": true}
+{"phase": "after", "shape": "n08_churn64", "expect": "ok0", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [0, "", ""], "match": true}
