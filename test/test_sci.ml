@@ -38201,7 +38201,79 @@ let test_cap_contract () =
     (Util.contains ftext "fails_required=io+parse+unknown"
      && Util.contains ftext "fails io source: main -> helper"
      && Util.contains fjson "\"fails_required\":[\"io\",\"parse\",\"unknown\"]"
-     && Util.contains fjson "\"fails_verdict\":\"fails_unhandled\"")
+     && Util.contains fjson "\"fails_verdict\":\"fails_unhandled\"");
+  (* --- unit 4: declared-set / narrowed-entry enforcement in
+     check (verify path), not just dump reporting --- *)
+  expect_trap "fails unit4 declared none fs call rejected"
+    (fs_extern
+     ^ "@reader(&p: ptr) -> i64 fails none:\nL_ENTRY:\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n")
+    Trap.Capability_mismatch;
+  expect_trap "fails unit4 declared io net call rejected"
+    (net_extern
+     ^ "@dialer(&p: ptr) -> i64 fails io:\nL_ENTRY:\n    r = call @sa_net_tcp_connect(&p, 1, 80)\n    return r\n")
+    Trap.Capability_mismatch;
+  (* handle before the call subtracts in enforcement too *)
+  expect_ok "fails unit4 handle before call declared none passes"
+    ("contract h1 fails line 7\n" ^ fs_extern
+     ^ "@helper(&p: ptr) -> i64 fails io:\nL_ENTRY:\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n"
+     ^ "@safe(&p: ptr) -> i64 fails none:\nL_ENTRY:\n    handle fails=io from contract:h1:7\n    r = call @helper(&p)\n    return r\n");
+  (* handle after the call does not subtract *)
+  expect_trap "fails unit4 handle after call rejected"
+    ("contract h1 fails line 7\n" ^ fs_extern
+     ^ "@helper(&p: ptr) -> i64 fails io:\nL_ENTRY:\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n"
+     ^ "@late(&p: ptr) -> i64 fails none:\nL_ENTRY:\n    r = call @helper(&p)\n    handle fails=io from contract:h1:7\n    return r\n")
+    Trap.Capability_mismatch;
+  (* legacy helper does not launder failures into a declared set *)
+  expect_trap "fails unit4 legacy helper laundering rejected"
+    (fs_extern
+     ^ "@helper(&p: ptr) -> i64:\nL_ENTRY:\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n"
+     ^ "@pure(&p: ptr) -> i64 fails none:\nL_ENTRY:\n    r = call @helper(&p)\n    return r\n")
+    Trap.Capability_mismatch;
+  (* narrowed root is held to its declaration *)
+  expect_trap "fails unit4 narrowed main rejected"
+    (fs_extern
+     ^ "@helper(&p: ptr) -> i64:\nL_ENTRY:\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n"
+     ^ "@main() -> i32 fails none:\nL_ENTRY:\n    buf = alloc 8\n    r = call @helper(&buf)\n    !r\n    !buf\n    return 0\n")
+    Trap.Capability_mismatch;
+  (* legacy root with no declaration stays accepted-all *)
+  expect_ok "fails unit4 legacy main accepts all passes"
+    (fs_extern
+     ^ "@helper(&p: ptr) -> i64:\nL_ENTRY:\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n"
+     ^ "@main() -> i32:\nL_ENTRY:\n    buf = alloc 8\n    r = call @helper(&buf)\n    !r\n    !buf\n    return 0\n");
+  (* entry-policy handle in a narrowed root subtracts *)
+  expect_ok "fails unit4 entry handle narrowed main passes"
+    (fs_extern
+     ^ "@main() -> i32 fails none:\nL_ENTRY:\n    handle fails=io from entry_policy\n    buf = alloc 8\n    r = call @sa_fs_file_open(&buf, 1, 0)\n    !r\n    !buf\n    return 0\n");
+  (* declared extern set wins over the backend table, both ways *)
+  expect_ok "fails unit4 extern declared none passes"
+    ("@extern mystery(&p: ptr) -> i64 fails none\n"
+     ^ "@pure(&p: ptr) -> i64 fails none:\nL_ENTRY:\n    r = call @mystery(&p)\n    return r\n");
+  expect_trap "fails unit4 extern declared parse rejected"
+    ("@extern my_foreign(&p: ptr) -> i64 fails parse\n"
+     ^ "@pure(&p: ptr) -> i64 fails none:\nL_ENTRY:\n    r = call @my_foreign(&p)\n    return r\n")
+    Trap.Capability_mismatch;
+  (* unclassified extern is unknown, never silently failure-free *)
+  expect_trap "fails unit4 unclassified extern unknown rejected"
+    ("@extern mystery(&p: ptr) -> i64\n"
+     ^ "@pure(&p: ptr) -> i64 fails io,net,oom,parse,arith:\nL_ENTRY:\n    r = call @mystery(&p)\n    return r\n")
+    Trap.Capability_mismatch;
+  (* indirect call charges unknown *)
+  expect_trap "fails unit4 indirect unknown rejected"
+    "@pure(fn: ptr, &p: ptr) -> i64 fails none:\nL_ENTRY:\n    r = call_indirect fn(&p)\n    return r\n"
+    Trap.Capability_mismatch;
+  expect_ok "fails unit4 indirect declared unknown passes"
+    "@pure(fn: ptr, &p: ptr) -> i64 fails unknown:\nL_ENTRY:\n    r = call_indirect fn(&p)\n    return r\n";
+  (* mutual recursion settles: io declared on both sides passes,
+     none on the entry side is caught through the cycle *)
+  expect_ok "fails unit4 mutual recursion declared io passes"
+    (fs_extern
+     ^ "@a(&p: ptr) -> i64 fails io:\nL_ENTRY:\n    r = call @b(&p)\n    return r\n"
+     ^ "@b(&p: ptr) -> i64 fails io:\nL_ENTRY:\n    r = call @sa_fs_file_open(&p, 1, 0)\n    return r\n");
+  expect_trap "fails unit4 mutual recursion none rejected"
+    (fs_extern
+     ^ "@a(&p: ptr) -> i64 fails none:\nL_ENTRY:\n    r = call @b(&p)\n    return r\n"
+     ^ "@b(&p: ptr) -> i64:\nL_ENTRY:\n    r = call @a(&p)\n    s = call @sa_fs_file_open(&p, 1, 0)\n    return s\n")
+    Trap.Capability_mismatch
 
 let () =
   test_hark_density ();

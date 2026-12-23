@@ -66,10 +66,19 @@
    untraceable handles are rejected like forged assumes.  The
    per-function required set is derived over the call graph
    (legacy helpers do not launder failures) and reported by
-   dump-cap as fails_* fields.  Entry/declared-set enforcement
-   (unhandled failure at a narrowed root or beyond a declared
-   set) is unit 4; unit 3 derives and reports, legacy roots are
-   accepted-all by entry policy so the stock corpus passes. *)
+   dump-cap as fails_* fields.
+
+   Entry/declared-set enforcement (unit 4, muse 88600): [check]
+   now derives the same required set (valid handles subtract only
+   at call sites after them, legacy helpers do not launder, an
+   indirect call charges [unknown], a declared extern set wins
+   over the backend table) and rejects any function whose
+   derived set escapes its declared [fails] set.  A root that
+   declares a narrowed set is held to it: entry policy does not
+   widen an explicit declaration.  A legacy root with no
+   declaration stays accepted-all by entry policy and a legacy
+   helper with no declaration propagates to its callers, so the
+   stock corpus passes unchanged. *)
 
 open Syntax
 
@@ -363,6 +372,14 @@ type finfo = {
   mutable call_sites : (instruction * string * int) list;
     (* direct call sites with held mask at the site *)
   mutable callees : string list;
+  (* fails effect (unit 4 enforcement, mirrors dump derivation) *)
+  mutable fails_base : int;
+    (* direct extern/indirect kinds minus handles at their sites *)
+  mutable fails_required : int;
+  mutable fails_sites : (instruction * int * int * string) list;
+    (* (inst, mask, handled-at-site, source) direct failure sites *)
+  mutable fails_edges : (instruction * string * int) list;
+    (* (inst, callee, handled-at-site) *)
 }
 
 let check (m : module_) =
@@ -389,7 +406,9 @@ let check (m : module_) =
          end;
          let info =
            { sig_ = s; annotated; declared; required = 0;
-             entry_grant = 0; call_sites = []; callees = [] }
+             entry_grant = 0; call_sites = []; callees = [];
+             fails_base = 0; fails_required = 0; fails_sites = [];
+             fails_edges = [] }
          in
          Hashtbl.add infos s.fname info;
          order := info :: !order
@@ -432,6 +451,20 @@ let check (m : module_) =
          | _ -> false)
     | _ -> false
   in
+  (* extern / cross-unit declarations may register their failure
+     set in the signature; that declaration wins over the backend
+     classification table (same rule as dump) *)
+  let extern_fails_declared : (string, int) Hashtbl.t =
+    Hashtbl.create 16
+  in
+  List.iter
+    (fun s ->
+       match s.fails_declared with
+       | Some mask when not (has_body s) ->
+           if not (Hashtbl.mem extern_fails_declared s.fname) then
+             Hashtbl.add extern_fails_declared s.fname mask
+       | _ -> ())
+    m.sigs;
   (* single scan per function: direct extern requirements, call
      edges, assume/assert, token linearity, indirect calls *)
   let callers_of : (string, finfo list) Hashtbl.t = Hashtbl.create 64 in
@@ -477,6 +510,7 @@ let check (m : module_) =
          | None -> ()
        done;
        let grant = ref 0 in (* assume grants seen so far, in order *)
+       let handled = ref 0 in (* valid fails handles seen so far *)
        let pred = ref ([] : pred_edge list) in
        for i = lo to hi - 1 do
          let inst = m.insts.(i) in
@@ -493,6 +527,8 @@ let check (m : module_) =
              (match Hashtbl.find_opt infos func with
               | Some _ ->
                   info.callees <- func :: info.callees;
+                  info.fails_edges <-
+                    (inst, func, !handled) :: info.fails_edges;
                   let prev =
                     try Hashtbl.find callers_of func with Not_found -> []
                   in
@@ -500,8 +536,24 @@ let check (m : module_) =
               | None ->
                   (* extern / cross-unit: charge its classified mask *)
                   info.required <-
-                    info.required lor extern_cap_mask func)
+                    info.required lor extern_cap_mask func;
+                  let fmask =
+                    match Hashtbl.find_opt extern_fails_declared func with
+                    | Some mask -> mask
+                    | None -> extern_fails_mask func
+                  in
+                  info.fails_sites <-
+                    (inst, fmask, !handled, func) :: info.fails_sites;
+                  info.fails_base <-
+                    info.fails_base lor (fmask land lnot !handled))
          | Call_indirect _ ->
+             (* unknown callee, unknown failure set: charge top *)
+             info.fails_sites <-
+               (inst, fails_unknown_bit, !handled, "indirect call")
+               :: info.fails_sites;
+             info.fails_base <-
+               info.fails_base
+               lor (fails_unknown_bit land lnot !handled);
              if info.annotated && info.declared lor !grant <> cap_all then
                fail_at s inst
                  (Printf.sprintf
@@ -561,6 +613,7 @@ let check (m : module_) =
                      function '%s': source does not trace to entry \
                      policy or a registered fails contract"
                     (fails_mask_csv mask) source s.fname)
+             else handled := !handled lor mask
          | Assume_pred { reg; op; bound; source } ->
              if not (Hashtbl.mem defined reg) then
                fail_at s inst
@@ -697,6 +750,122 @@ let check (m : module_) =
                      s.fname (mask_names held) func (mask_names need)))
            info.call_sites
        end)
+    infos_list;
+  (* fails fixpoint (unit 4): required = direct sites plus each
+     callee's required, each minus the handles in effect at that
+     call site.  Masks only grow (6 kinds), so the worklist
+     settles in a few rounds even on recursive call graphs. *)
+  List.iter
+    (fun info -> info.fails_required <- info.fails_base)
+    infos_list;
+  List.iter enqueue infos_list;
+  while not (Queue.is_empty queue) do
+    let info = Queue.pop queue in
+    Hashtbl.remove in_queue info.sig_.fname;
+    let want =
+      List.fold_left
+        (fun acc (_, callee, handled_at) ->
+           match Hashtbl.find_opt infos callee with
+           | Some ci ->
+               acc lor (ci.fails_required land lnot handled_at)
+           | None -> acc)
+        info.fails_base info.fails_edges
+    in
+    if want <> info.fails_required then begin
+      info.fails_required <- want;
+      (match Hashtbl.find_opt callers_of info.sig_.fname with
+       | Some callers -> List.iter enqueue callers
+       | None -> ())
+    end
+  done;
+  (* shortest chain sourcing fails kind [bit] for [start], with
+     the contributing call site in [start] for the diagnostic *)
+  let fails_chain start bit =
+    let queue = Queue.create () in
+    let seen = Hashtbl.create 16 in
+    Queue.add (start, [ start.sig_.fname ], None) queue;
+    Hashtbl.add seen start.sig_.fname ();
+    let found = ref None in
+    while !found = None && not (Queue.is_empty queue) do
+      let (info, path, first_inst) = Queue.pop queue in
+      let direct =
+        List.find_opt
+          (fun (_, mask, handled_at, _) ->
+             mask land bit <> 0 && handled_at land bit = 0)
+          info.fails_sites
+      in
+      (match direct with
+       | Some (inst, _, _, src) ->
+           found :=
+             Some
+               ( path @ [ src ],
+                 (match first_inst with
+                  | Some _ -> first_inst
+                  | None -> Some inst) )
+       | None ->
+           List.iter
+             (fun (inst, callee, handled_at) ->
+                match Hashtbl.find_opt infos callee with
+                | Some ci
+                  when (not (Hashtbl.mem seen callee))
+                       && handled_at land bit = 0
+                       && ci.fails_required land bit <> 0 ->
+                    Hashtbl.add seen callee ();
+                    Queue.add
+                      ( ci, path @ [ callee ],
+                        (match first_inst with
+                         | Some _ -> first_inst
+                         | None -> Some inst) )
+                      queue
+                | _ -> ())
+             info.fails_edges)
+    done;
+    !found
+  in
+  (* declared-set / narrowed-entry enforcement: an explicit
+     [fails] declaration is a ceiling, entry policy never widens
+     it; no declaration means propagate (helper) or accept-all
+     (legacy root), which keeps the stock corpus passing. *)
+  List.iter
+    (fun info ->
+       match info.sig_.fails_declared with
+       | None -> ()
+       | Some accepted ->
+           let unhandled =
+             info.fails_required land lnot accepted
+           in
+           if unhandled <> 0 then begin
+             let s = info.sig_ in
+             let bit =
+               match
+                 List.find_opt
+                   (fun (_, b) -> unhandled land b <> 0)
+                   fails_kind_bits
+               with
+               | Some (_, b) -> b
+               | None -> unhandled
+             in
+             let (chain, inst) =
+               match fails_chain info bit with
+               | Some (chain, Some inst) -> (chain, inst)
+               | Some (chain, None) -> (chain, m.insts.(fst (func_range m s)))
+               | None ->
+                   ( [ s.fname ],
+                     m.insts.(fst (func_range m s)) )
+             in
+             fail_at s inst
+               (Printf.sprintf
+                  "cap-contract: function '%s' declares fails %s but \
+                   requires fails %s (unhandled %s; source: %s)%s"
+                  s.fname (fails_mask_names accepted)
+                  (fails_mask_names info.fails_required)
+                  (fails_mask_names unhandled)
+                  (String.concat " -> " chain)
+                  (if is_root s then
+                     "; entry policy does not widen a declared \
+                      fails set"
+                   else ""))
+           end)
     infos_list
 
 (* ------------------------------------------------------------------ *)
