@@ -9099,6 +9099,94 @@ default_cache_size 不落盘且 rollback
 剩余名（defer_foreign_keys 等），或
 pg/mysql 真服务器差分。
 
+## 单元 181：table_list 清单族收口
+
+PRAGMA table_list（kind 48，interp+ASM
+同语义），口径经 python3 sqlite3 3.45.1
+实测。列形状 schema/name/type/ncol/wr/
+strict。裸形跨全部 schema（main、temp、
+attached 按 attach 序）；每 schema 含
+合成 catalog 行 (schema, sqlite_schema,
+table, 5, 0, 0)，temp 为 (temp,
+sqlite_temp_schema, table, 5, 0, 0)，空库
+亦然。行集为本引擎真实对象：表（生成列
+计入 ncol；ANALYZE 后的 sqlite_stat1 为
+真表行 ncol 3）与视图（ncol 为结果列数，
+显式列名表计其长；坏视图 ncol 0，同实测），
+索引/触发器不入列（同实测）。行序自定
+确定序（SQLite 为哈希序）：schema 序
+main→temp→attached，schema 内表（名大写
+序）→视图（名大写序）→catalog 行置末；
+已有真表/视图名 sqlite_schema 时不加
+合成行。wr/strict 恒 0（本引擎 WITHOUT
+ROWID/STRICT 建表回 1）；无 virtual/shadow
+行（module_list 零行）。
+
+参数形为表名过滤（= name / (name)，词/
+串/引号标识符，大小写不敏感）：跨范围内
+schema 匹配表/视图（含 sqlite_stat1），
+合成 catalog 行不参与匹配（过滤
+sqlite_schema/sqlite_temp_schema 零行，同
+实测）；索引名/触发器名/不存在名/数字/
+空串零行。schema 限定 main./aux. 只回该
+schema（含其 catalog 行）；temp./未知
+schema 回 1（既有偏离，沿单元 174：SQLite
+temp. 只回 temp 行；本引擎无 temp 对象、
+CREATE TEMP 回 1，temp 仅合成行）。
+空括号/?/null/x'..'/限定名参数/collate
+尾随/引号 pragma 名/尾随垃圾回 1；串参
+超 31 字节回 1（既有 pragma 值界，SQLite
+零行，偏离明记），16–31 字节零行。
+
+到达面：prepare 只解析、step 逐行
+（step 重算，同既有 introspection 口径）、
+facade step_json 同、exec 丢弃行、EXPLAIN
+不执行、触发器体回 1、事务/savepoint/
+query_only/只读/内存库可跑、不触发 save；
+rename/drop/detach 即时反映；无限定形
+生成前刷新各 attached schema 的 catalog/
+视图物化（aux 坏视图 ncol 不陈旧）。
+
+pragma_list 扩为 49 行（table_list 插在
+table_info 与 table_xinfo 之间）；既有
+期望翻转：list179/tune180 语料 pragma_list
+JSON 1188→1210 字节、list179 step 行数
+48→49、总计数 598→599。
+
+新增 tlist181 双侧同语料 223 项检查
+（空库裸形/main 限定/temp 与未知 schema
+回 1、pragma_list 49 行、建表/生成列/
+视图/显式列名视图/索引/触发器后裸形与
+行序、过滤形矩阵、坏形矩阵、ANALYZE 后
+sqlite_stat1、attach 同名表/视图跨 schema
+过滤与限定、aux 坏视图 ncol 0、detach
+反映、rename/drop 反映、prepare/step 与
+facade 逐行、EXPLAIN、触发器体、事务/
+savepoint/query_only、只读重开、内存库）
+与跨后端相位 write/read/read2 分别
+12/16/16 项（interp↔ASM 双向写读、
+main+aux、magics SCDB110U、载荷 94256
+不变、table_list 不落盘）。
+
+剩余偏离/未验证：其余 17 名仍回 1
+（hard_heap_limit、cell_size_check、
+checkpoint_fullfsync、count_changes、
+defer_foreign_keys、empty_result_callbacks、
+full_column_names、fullfsync、
+ignore_check_constraints、legacy_alter_table、
+locking_mode、read_uncommitted、
+reverse_unordered_selects、short_column_names、
+temp_store_directory、trusted_schema、
+writable_schema）；temp. 限定回 1、temp
+仅合成行、wr/strict 恒 0、无 virtual/
+shadow 行、串参超 31 字节回 1、行序自定
+（SQLite 哈希序）；WAL/UTF-16/清单子集等
+沿旧（单元 174/176/179）；pg/mysql 真
+服务器差分未做。全量 test_sci 读数见
+提交说明。下一步：布尔行为族剩余名
+（defer_foreign_keys 等），或 pg/mysql
+真服务器差分。
+
 ## 已知偏差（与 sci 的语义近似点）
 
 - 所有权结算：sci 的 effects/ownership-ledger 证据系统（store 转交、

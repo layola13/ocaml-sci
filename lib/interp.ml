@@ -8350,6 +8350,7 @@ let rec sq_parse (sql : string) : sqlite_parsed =
         | "JOURNAL_SIZE_LIMIT" -> 45
         | "SOFT_HEAP_LIMIT" -> 46
         | "DEFAULT_CACHE_SIZE" -> 47
+        | "TABLE_LIST" -> 48
         | _ -> err ()
       in
       let parse_value () =
@@ -8579,9 +8580,14 @@ let rec sq_parse (sql : string) : sqlite_parsed =
       in
       match kind, raw with
       | 6, _ -> Sq_pragma (6, None, None)
-      | (3 | 4 | 5 | 7 | 8 | 9), None ->
+      | (3 | 4 | 5 | 7 | 8 | 9 | 48), None ->
           Sq_pragma (kind, None, None)
-      | (3 | 4 | 5 | 7 | 8 | 9), Some v ->
+      | 48, Some (`Word "NULL") ->
+          (* unit 181: a NULL argument is a
+             syntax error in SQLite, unlike a
+             bare word name *)
+          raise (Sq_error 1)
+      | (3 | 4 | 5 | 7 | 8 | 9 | 48), Some v ->
           let arg =
             match v with
             | `Word w -> w
@@ -18789,6 +18795,134 @@ let sq_integrity174 db quick arg =
   !violation
   end
 
+(* unit 181 PRAGMA table_list (kind 48),
+   python3 sqlite3 3.45.1 measured: columns
+   schema/name/type/ncol/wr/strict; the bare
+   form lists every schema (main, temp, then
+   attached in attach order), a schema
+   qualifier scopes it to that schema, and a
+   value argument (= name / (name), word,
+   string or quoted identifier, case-
+   insensitive) filters to tables/views of
+   that name across the scoped schemas (a
+   numeric argument, an index/trigger name, a
+   missing name and the catalog names
+   sqlite_schema / sqlite_temp_schema match
+   nothing, zero rows, as measured).  Rows
+   are this engine's real objects: tables
+   (sqlite_stat1 included, generated columns
+   counted in ncol) and views (ncol the
+   result column count, 0 for a broken view,
+   as measured), name-sorted within each
+   group like the unit-103 catalog (SQLite
+   answers in hash order), then the catalog
+   row (schema, sqlite_schema, table, 5)
+   the bare form answers per schema, plus
+   the temp catalog row in the unqualified
+   form (no temp objects can be created
+   here, CREATE TEMP errors, and a temp.
+   qualifier errors 1 along the unit-174
+   arc, both documented deviations).
+   Indexes and triggers never list, as
+   measured; no virtual/shadow tables exist
+   here (module_list is empty); wr/strict
+   are 0 throughout (WITHOUT ROWID / STRICT
+   table options error at CREATE here).
+   scope None = all schemas, Some name =
+   that schema only ("main" or an attached
+   name as written) *)
+let sq_tlist181_rows db scope arg =
+  let view_ncol d v =
+    try
+      match !sq_view_trial_ref d v.sq_v_inner with
+      | Some (names, _) ->
+          List.length
+            (sq_view_final_cols v.sq_v_cols names)
+      | None -> 0
+    with Sq_error _ -> 0
+  in
+  let schema_rows label d =
+    let by_name entries =
+      List.sort
+        (fun (a, _, _) (b, _, _) ->
+           String.compare (sq_upper a) (sq_upper b))
+        entries
+    in
+    let tables =
+      by_name
+        (List.map
+           (fun t ->
+              (t.sq_name, "table",
+               List.length t.sq_cols))
+           d.sq_tables)
+    in
+    let views =
+      by_name
+        (List.map
+           (fun v ->
+              (v.sq_v_name, "view", view_ncol d v))
+           d.sq_views)
+    in
+    let entries =
+      match arg with
+      | None ->
+          let catalog =
+            if List.exists
+                 (fun (n, _, _) ->
+                    sq_upper n = "SQLITE_SCHEMA")
+                 (tables @ views)
+            then []
+            else [ ("sqlite_schema", "table", 5) ]
+          in
+          tables @ views @ catalog
+      | Some "" -> []
+      | Some name ->
+          List.filter
+            (fun (n, _, _) ->
+               sq_upper n = sq_upper name)
+            (tables @ views)
+    in
+    List.map
+      (fun (n, ty, ncol) ->
+         [ Sq_text label; Sq_text n; Sq_text ty;
+           Sq_int (Int64.of_int ncol); Sq_int 0L;
+           Sq_int 0L ])
+      entries
+  in
+  let temp_row =
+    match arg with
+    | None ->
+        [ [ Sq_text "temp";
+            Sq_text "sqlite_temp_schema";
+            Sq_text "table"; Sq_int 5L; Sq_int 0L;
+            Sq_int 0L ] ]
+    | Some _ -> []
+  in
+  let rows =
+    match scope with
+    | Some name when sq_upper name = "MAIN" ->
+        schema_rows "main" db
+    | Some name ->
+        (match
+           List.find_opt
+             (fun (written, _) ->
+                sq_upper written = sq_upper name)
+             db.sq_attached
+         with
+         | Some (written, attached) ->
+             schema_rows written attached
+         | None -> raise (Sq_error 1))
+    | None ->
+        schema_rows "main" db @ temp_row
+        @ List.concat_map
+            (fun (written, attached) ->
+               schema_rows written attached)
+            db.sq_attached
+  in
+  ([ "schema"; "name"; "type"; "ncol"; "wr";
+     "strict" ],
+   rows)
+
 let sq_pragma101_rows db kind arg =
   let int i = Sq_int (Int64.of_int i) in
   let text t = Sq_text t in
@@ -22234,7 +22368,7 @@ let rec sq_execute_raw db binds = function
        | 39, None ->
            (* unit 179 pragma_list: the pragma
               names this engine recognizes
-              (kinds 0-47 since unit 180),
+              (kinds 0-48 since unit 181),
               alphabetical, not SQLite's
               full 66 *)
            Some ([ "name" ],
@@ -22275,7 +22409,8 @@ let rec sq_execute_raw db binds = function
                      "shrink_memory";
                      "soft_heap_limit";
                      "synchronous"; "table_info";
-                     "table_xinfo"; "temp_store";
+                     "table_list"; "table_xinfo";
+                     "temp_store";
                      "threads"; "user_version";
                      "wal_autocheckpoint";
                      "wal_checkpoint" ])
@@ -22299,6 +22434,12 @@ let rec sq_execute_raw db binds = function
              ([ (if kind = 41 then "shrink_memory"
                  else "optimize") ],
               [])
+       | 48, _ ->
+           (* unit 181: a whole-schema run (the
+              connection-level scope dispatch in
+              sq_execute_conn answers the scoped
+              forms; this is the nested fallback) *)
+           Some (sq_tlist181_rows db (Some "main") arg)
        | _ -> Some (sq_pragma101_rows db kind arg))
   | Sq_vacuum (schema, into) ->
       sq_vacuum_execute db binds schema into
@@ -27749,7 +27890,19 @@ let rec sq_route db sql =
                        then record_source schema
                      end else if not (prev = Some "PRAGMA"
                              && conn_pragma w2)
-                     then set_target schema;
+                     then
+                       (* unit 181: a main-qualified
+                          table_list scopes to main,
+                          unlike the unqualified form
+                          over every schema; the "main"
+                          target records the qualifier
+                          the blanking would lose *)
+                       set_target
+                         (if prev = Some "PRAGMA"
+                             && w2 = "TABLE_LIST"
+                             && schema = None
+                          then Some "main"
+                          else schema);
                      blank start dstop
                    in
                    if k = !ddl_qual_k && w <> "MAIN"
@@ -28368,7 +28521,11 @@ let sq_route_db db target stmt =
   match target with
   | Sq_route_main -> db
   | Sq_route_noop _ -> db
-  | Sq_route_schema name -> sq_attached_db db name
+  | Sq_route_schema name ->
+      (* unit 181: the "main" target a
+         main-qualified table_list routes by *)
+      if sq_upper name = "MAIN" then db
+      else sq_attached_db db name
   | Sq_route_write (target_schema, borrowed,
                     validation_ok) ->
       let (_, merged, _) =
@@ -28757,6 +28914,18 @@ let sq_execute_conn db binds schema stmt =
            result
        | Sq_attach _ | Sq_detach _ ->
            sq_execute_top db binds stmt
+       | Sq_pragma (48, _, arg) ->
+           (* unit 181 table_list: unqualified
+              over every schema, a qualifier
+              scopes it (the route target carries
+              the qualifier; "main" included) *)
+           Some
+             (sq_tlist181_rows db
+                (match schema with
+                 | Sq_route_main -> None
+                 | Sq_route_schema name -> Some name
+                 | _ -> Some "main")
+                arg)
        | Sq_maint (kind, schema_name, name) ->
            sq_maint_execute db kind schema_name name
        | _ ->
@@ -47651,7 +47820,8 @@ and call_builtin it name args =
                         | Sq_pragma (kind, _, _)
                           when (kind >= 3 && kind <= 9)
                               || kind = 25 || kind = 26
-                              || (kind >= 36 && kind <= 40) ->
+                              || (kind >= 36 && kind <= 40)
+                              || kind = 48 ->
                             (* unit 101: read-only rows
                                recompute per step, as
                                ASM (no RETURNING cache) *)
@@ -48097,7 +48267,8 @@ and call_builtin it name args =
                          | Sq_pragma (kind, _, _)
                            when (kind >= 3 && kind <= 9)
                               || kind = 25 || kind = 26
-                              || (kind >= 36 && kind <= 40) ->
+                              || (kind >= 36 && kind <= 40)
+                              || kind = 48 ->
                              (* unit 101: recompute per
                                 step, as ASM *)
                              emit
