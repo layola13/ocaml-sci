@@ -2048,7 +2048,13 @@ let xchg_pass (a : line array) =
   end
 
 let pushimm_pass ?(entry = false) (a : line array) =
-  let push_imm = Sys.getenv_opt "SA_PUSH_IMM" <> Some "0" in
+  let push_imm =
+    Sys.getenv_opt "SA_PUSH_IMM" <> Some "0"
+    && not (Array.exists (fun l -> match l with
+        | Ins { ops; _ } -> Array.exists (fun o ->
+            let rec has i = i + 5 <= String.length o
+              && (String.sub o i 5 = "[rsp-" || has (i + 1)) in has 0) ops
+        | _ -> false) a) in (* BEAR: red-zone bail *)
   let abs32 = Sys.getenv_opt "SA_ABS32_K" = Some "1" in (* BEAR gate: non-PIE static only, explicit opt-in *)
   let ep_on = Sys.getenv_opt "SA_EPI_STUB" <> Some "0" in
   let pr_on = entry && Sys.getenv_opt "SA_PRO_STUB" <> Some "0" in
