@@ -36407,7 +36407,12 @@ and call_builtin it name args =
       let dstv = need 0 in
       let srcv = need 1 in
       let count = Int64.to_int (to_int64 (need 2)) in
-      if count > 0 then begin
+      (* KF-NBR-01 mem_copy guards (87691): null src
+         with count > 0 is a no-op like emit_c and
+         the null-dst mem_copy_in shape below; it
+         used to raise Runtime "expected pointer".
+         Wild non-null src still raises. *)
+      if count > 0 && to_int64 srcv <> 0L then begin
         let data = bytes_of_ptr it srcv count in
         mem_copy_in it dstv data;
         (* copy pointer overlay metadata per 8-byte chunk *)
@@ -36424,6 +36429,23 @@ and call_builtin it name args =
                off := !off + 8
              done
          | _ -> ())
+      end;
+      VVoid
+  | "sa_mem_set" ->
+      (* KF-NBR-01 (87691): mirror the ASM-only name
+         (dst, byte, count); count <= 0 or null dst
+         is a no-op like sa_mem_copy, dst overshoot
+         grows through check_bounds (panic 101 past
+         cap), wild non-null dst raises. *)
+      let dstv = need 0 in
+      let byte = Char.chr (Int64.to_int (to_int64 (need 1)) land 0xFF) in
+      let count = Int64.to_int (to_int64 (need 2)) in
+      if count > 0 && to_int64 dstv <> 0L then begin
+        match decode_ptr it dstv with
+        | Some (b, off) ->
+            let grown = check_bounds it (b, off) count in
+            Bytes.fill grown (Int64.to_int off) count byte
+        | None -> raise (Runtime_error "expected pointer")
       end;
       VVoid
   | "sa_growvec_new" ->

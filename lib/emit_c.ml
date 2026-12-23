@@ -809,6 +809,7 @@ let core_externs =
     "sa_mem_realloc";
     "sa_mem_copy";
     "sa_mem_copy_nonoverlapping";
+    "sa_mem_set";
     (* fs whole-family segment one (IO backbone, inventory
        cut 1/3 file+read+write): 39 names mirrored from
        lib/interp.ml over the shared fs_next counter (base
@@ -1967,7 +1968,8 @@ let mem_externs =
   [ "sa_mem_free";
     "sa_mem_realloc";
     "sa_mem_copy";
-    "sa_mem_copy_nonoverlapping" ]
+    "sa_mem_copy_nonoverlapping";
+    "sa_mem_set" ]
 
 (* Unknown-pointer F (muse 64169, A keep registered + F
    first, B deferred): libc malloc/realloc/free call sites
@@ -31065,6 +31067,23 @@ static SA_UNUSED void sa_cx_mem_copy(void *dst, void *src, int64_t n) {
   sa_cx_mem_copy_impl(dst, src, n);
   sa_cx_gunlock();
 }
+/* KF-NBR-01 (87691): sa_mem_set mirrors the ASM
+   name (dst, byte, count) with the sa_mem_copy
+   guard shape: i63 count <= 0 or null dst no-op,
+   past-cap panic 101, shadow-aware fill. */
+static SA_UNUSED void sa_cx_mem_set_impl(void *dst, int64_t byte,
+                                         int64_t count) {
+  int64_t n = sa_cx_mem_i63(count);
+  if (n <= 0 || !dst) return;
+  if (n > SA_CX_DATA_MAX) sa_panic(101);
+  sa_cx_memset_dst(dst, (int)byte, n);
+}
+static SA_UNUSED void sa_cx_mem_set(void *dst, int64_t byte,
+                                    int64_t n) {
+  sa_cx_glock();
+  sa_cx_mem_set_impl(dst, byte, n);
+  sa_cx_gunlock();
+}
 
 static SA_UNUSED int sa_cx_libc_is_stack(void *base) {
   uint64_t i;
@@ -45720,6 +45739,11 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
             ( [],
               Printf.sprintf "(sa_cx_mem_copy(%s, %s, %s), 0)"
                 (ptr_p 0) (ptr_p 1) (int_p 2) )
+      | "sa_mem_set" when n >= 3 ->
+          Some
+            ( [],
+              Printf.sprintf "(sa_cx_mem_set(%s, %s, %s), 0)"
+                (ptr_p 0) (int_p 1) (int_p 2) )
       (* fs whole-family segment one (IO backbone, cut 1/3):
          helper calls mirror lib/interp.ml argument order
          and failure codes; the three sa_fs_read_* names
@@ -47934,7 +47958,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       "sa_fmt_free_impl"; "sa_cx_modstate_get_impl";
       "sa_cx_modstate_set_impl"; "sa_cx_mem_block_impl";
       "sa_cx_mem_release_impl"; "sa_cx_mem_realloc_impl";
-      "sa_cx_mem_copy_impl"; "sa_cx_libc_malloc_impl";
+      "sa_cx_mem_copy_impl"; "sa_cx_mem_set_impl";
+      "sa_cx_libc_malloc_impl";
       "sa_cx_libc_free_impl"; "sa_cx_libc_realloc_impl";
       "sa_derived_ent"; "sa_derived_tab"; "sa_derived_cap";
       "sa_derived_n"; "sa_derived_find"; "sa_derived_insert";
@@ -48228,7 +48253,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_cx_mem_find"; "sa_cx_mem_find_interior";
            "sa_cx_mem_is_dead"; "sa_cx_mem_block";
            "sa_cx_mem_release"; "sa_cx_mem_realloc";
-           "sa_cx_mem_copy"; "sa_cx_libc_is_stack";
+           "sa_cx_mem_copy"; "sa_cx_mem_set";
+           "sa_cx_libc_is_stack";
            "sa_cx_libc_malloc"; "sa_cx_libc_free";
            "sa_cx_libc_realloc" ]
        else [])

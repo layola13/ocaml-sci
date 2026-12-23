@@ -15683,11 +15683,35 @@ let emit_builtins m buf =
       e ".Lgv_alloc_raw_fail:";
       e "    xor eax, eax";
       e "    ret";
+      (* KF-NBR-01 mem_copy guards (87691): signed
+         count <= 0 or null dst/src is a no-op like
+         interp/emit_c (was unsigned rep movsb/stosb
+         overrun + null deref); overlap copies
+         memmove-shaped like the interp temp /
+         emit_c stage (dst > src overlapping was a
+         silent forward smear). *)
       e "sa_mem_copy:";
       e "sa_mem_copy_nonoverlapping:";
       e "    mov rax, rdi";
       e "    test rdx, rdx";
+      e "    jle .Lgv_memcpy_done";
+      e "    test rdi, rdi";
       e "    jz .Lgv_memcpy_done";
+      e "    test rsi, rsi";
+      e "    jz .Lgv_memcpy_done";
+      e "    cmp rdi, rsi";
+      e "    jbe .Lgv_memcpy_fwd";
+      e "    lea r8, [rsi+rdx]";
+      e "    cmp rdi, r8";
+      e "    jae .Lgv_memcpy_fwd";
+      e "    std";
+      e "    lea rdi, [rdi+rdx-1]";
+      e "    lea rsi, [rsi+rdx-1]";
+      e "    mov rcx, rdx";
+      e "    rep movsb";
+      e "    cld";
+      e "    ret";
+      e ".Lgv_memcpy_fwd:";
       e "    mov rcx, rdx";
       e "    cld";
       e "    rep movsb";
@@ -15696,6 +15720,8 @@ let emit_builtins m buf =
       e "sa_mem_set:";
       e "    mov rax, rdi";
       e "    test rdx, rdx";
+      e "    jle .Lgv_memset_done";
+      e "    test rdi, rdi";
       e "    jz .Lgv_memset_done";
       e "    mov rcx, rdx";
       e "    mov al, sil";
