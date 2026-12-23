@@ -2,3 +2,4 @@
 {"gate": "GM-MAT", "segment": "segment2", "date": "20261223", "note": "B余11/C6原文材料清单:panic邻面3(83159/83211)/响亮名2+SIGPIPE(83112/83159)/abort邻面5(AQ号未载入候选报差)/C6(第二文本+ASM panic段,AB/D1/D2缺号入候选,乙同记录VQ3)", "result": "齐备"}
 {"gate": "GM-T1", "segment": "segment2", "date": "20261223", "note": "P-T1段一17例+P-S1..S5开工全量重跑PASS不借绿;起点分支乙19/5/0;AQ/DQ未齐预注册;段三8例跳过", "result": "PASS"}
 {"gate": "GM-T2", "segment": "segment2", "date": "20261223", "note": "转正停(VQ1 AQ/DQ裁定号未载,cap例5定位未齐VQ8);G2转正前候选面/G5/P-T2负形三形守门PASS;G2转正后正例对照未跑待补号;段二不算完成", "result": "停-守门PASS"}
+{"gate": "GM-T3", "segment": "segment2", "date": "20261223", "note": "schema_version升2+登记邻面枚举(VQ4);B入表entries25/candidates10(邻面3+响亮2+SIGPIPE1入entries,abort邻面5缺AQ号入候选报差);E3/E4/P-T3 PASS;段一子集全量重跑PASS(S3对账乙档修中间态后)", "result": "PASS"}

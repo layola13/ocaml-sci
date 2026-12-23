@@ -1,10 +1,10 @@
 # known-fork-registry（生成视图，勿手改）
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
-schema_version: 1
-counts: entries=19 candidates=5 tombstones=0 change_log=2
-layers: A=23 B=1 C=0
-registry_sha256: 950ba0328c6677cb2cef128fb37421d3e6ce88b3d3874cafa5970caf2cc87666
+schema_version: 2
+counts: entries=25 candidates=10 tombstones=0 change_log=4
+layers: A=23 B=12 C=0
+registry_sha256: a13dc266c4d769367d1271273c094fb6a7ba6a75bb9acc1ea86541226b310154
 
 ## entries
 
@@ -248,6 +248,292 @@ registry_sha256: 950ba0328c6677cb2cef128fb37421d3e6ce88b3d3874cafa5970caf2cc8766
 }
 ```
 
+### KF-LDN-01
+```json
+{
+  "id": "KF-LDN-01",
+  "layer": "B",
+  "class": "loud-name",
+  "key_type": "class-rule",
+  "key": "writev",
+  "name": "writev",
+  "shapes": {
+    "interp": {
+      "rc": 1,
+      "wait": null,
+      "stdout": "",
+      "stderr": "unknown extern 'writev' (not implemented by the ocaml-sci interpreter)"
+    },
+    "emit_c": {
+      "rc": 1,
+      "wait": null,
+      "stdout": "",
+      "stderr": "sa: unimplemented extern writev (weak stub)"
+    }
+  },
+  "cause": "规格端响亮拒",
+  "normalize": {
+    "equiv_class": "loud-name",
+    "allow_fields": [
+      "rc",
+      "stderr_text"
+    ],
+    "short_transfer_scope": null
+  },
+  "status": "待实施批",
+  "batch": "writev/sendmsg乙",
+  "ruling": {
+    "dispatch_relay": 83112,
+    "ruling_relay": 83159,
+    "files": [
+      "DESIGN-ruili-c-writev-sendmsg-20261223.md",
+      "RESULT-ruili-c-writev-sendmsg-design-20261223.md"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "segment2 T3",
+  "gaps": [
+    "响亮名只锁双端响亮现形;乙真实现落地即退役;pin未锁(G5类)"
+  ]
+}
+```
+
+### KF-LDN-02
+```json
+{
+  "id": "KF-LDN-02",
+  "layer": "B",
+  "class": "loud-name",
+  "key_type": "class-rule",
+  "key": "sendmsg",
+  "name": "sendmsg",
+  "shapes": {
+    "interp": {
+      "rc": 1,
+      "wait": null,
+      "stdout": "",
+      "stderr": "unknown extern 'sendmsg' (not implemented by the ocaml-sci interpreter)"
+    },
+    "emit_c": {
+      "rc": 1,
+      "wait": null,
+      "stdout": "",
+      "stderr": "sa: unimplemented extern sendmsg (weak stub)"
+    }
+  },
+  "cause": "规格端响亮拒",
+  "normalize": {
+    "equiv_class": "loud-name",
+    "allow_fields": [
+      "rc",
+      "stderr_text"
+    ],
+    "short_transfer_scope": null
+  },
+  "status": "待实施批",
+  "batch": "writev/sendmsg乙",
+  "ruling": {
+    "dispatch_relay": 83112,
+    "ruling_relay": 83159,
+    "files": [
+      "DESIGN-ruili-c-writev-sendmsg-20261223.md",
+      "RESULT-ruili-c-writev-sendmsg-design-20261223.md"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "segment2 T3",
+  "gaps": [
+    "响亮名只锁双端响亮现形;乙真实现落地即退役;pin未锁(G5类)"
+  ]
+}
+```
+
+### KF-NBR-01
+```json
+{
+  "id": "KF-NBR-01",
+  "layer": "B",
+  "class": "neighbor",
+  "key_type": "class-rule",
+  "key": "panic-asm-guard",
+  "name": "ASM守卫面(PQ7)",
+  "shapes": {
+    "asm": {
+      "rc": null,
+      "wait": "SIGSEGV",
+      "stdout": "",
+      "stderr": "null/OOB SIGSEGV;malloc负返null;heap帽16MiB"
+    }
+  },
+  "cause": "等价形分叉",
+  "normalize": {
+    "equiv_class": "neighbor",
+    "allow_fields": [],
+    "short_transfer_scope": null
+  },
+  "status": "登记邻面",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83159,
+    "ruling_relay": 83211,
+    "files": [
+      "DESIGN-ruili-c-panic-residual-closure-20261223.md",
+      "RESULT-ruili-c-panic-residual-closure-20261223.md"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "segment2 T3",
+  "gaps": [
+    "PQ7登记另议不混panic文段;邻面不构成归一资格"
+  ]
+}
+```
+
+### KF-NBR-02
+```json
+{
+  "id": "KF-NBR-02",
+  "layer": "B",
+  "class": "neighbor",
+  "key_type": "class-rule",
+  "key": "panic-abort-shape",
+  "name": "abort三端形(PQ8)",
+  "shapes": {
+    "interp": {
+      "rc": 134,
+      "wait": null,
+      "stdout": "",
+      "stderr": "abort文"
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "等价形分叉",
+  "normalize": {
+    "equiv_class": "neighbor",
+    "allow_fields": [],
+    "short_transfer_scope": null
+  },
+  "status": "登记邻面",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83159,
+    "ruling_relay": 83211,
+    "files": [
+      "DESIGN-ruili-c-panic-residual-closure-20261223.md",
+      "RESULT-ruili-c-panic-residual-closure-20261223.md"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "segment2 T3",
+  "gaps": [
+    "PQ8维持残项19 P3登记;与KF-ABT-01同分叉交叉引用不双计"
+  ]
+}
+```
+
+### KF-NBR-03
+```json
+{
+  "id": "KF-NBR-03",
+  "layer": "B",
+  "class": "neighbor",
+  "key_type": "class-rule",
+  "key": "panic-try-op",
+  "name": "Try_op非fallible三端形(PQ9)",
+  "shapes": {
+    "interp": {
+      "rc": 0,
+      "wait": null,
+      "stdout": "fallible",
+      "stderr": ""
+    },
+    "emit_c": {
+      "rc": 1,
+      "wait": null,
+      "stdout": "",
+      "stderr": "panic status文"
+    },
+    "asm": {
+      "rc": 0,
+      "wait": null,
+      "stdout": "返status",
+      "stderr": ""
+    }
+  },
+  "cause": "等价形分叉",
+  "normalize": {
+    "equiv_class": "neighbor",
+    "allow_fields": [],
+    "short_transfer_scope": null
+  },
+  "status": "登记邻面",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83159,
+    "ruling_relay": 83211,
+    "files": [
+      "DESIGN-ruili-c-panic-residual-closure-20261223.md",
+      "RESULT-ruili-c-panic-residual-closure-20261223.md"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "segment2 T3",
+  "gaps": [
+    "PQ9登记另议先探针锁现形;邻面不构成归一资格"
+  ]
+}
+```
+
 ### KF-PAN-01
 ```json
 {
@@ -303,6 +589,65 @@ registry_sha256: 950ba0328c6677cb2cef128fb37421d3e6ce88b3d3874cafa5970caf2cc8766
   "last_seen": "panic-residual段",
   "gaps": [
     "SG2 applicability缺省仅检索,类级覆盖未明示(SQ5)"
+  ]
+}
+```
+
+### KF-SIG-01
+```json
+{
+  "id": "KF-SIG-01",
+  "layer": "B",
+  "class": "sigpipe",
+  "key_type": "class-rule",
+  "key": "sigpipe",
+  "name": "SIGPIPE继承(write/send)",
+  "shapes": {
+    "interp": {
+      "rc": 0,
+      "wait": null,
+      "stdout": "-1/EPIPE",
+      "stderr": ""
+    },
+    "emit_c": {
+      "rc": 141,
+      "wait": "SIGPIPE",
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "等价形分叉",
+  "normalize": {
+    "equiv_class": "sigpipe",
+    "allow_fields": [
+      "rc",
+      "wait"
+    ],
+    "short_transfer_scope": null
+  },
+  "status": "登记等价",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83112,
+    "ruling_relay": 83159,
+    "files": [
+      "DESIGN-ruili-c-writev-sendmsg-20261223.md",
+      "RESULT-ruili-c-writev-sendmsg-design-20261223.md"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "segment2 T3",
+  "gaps": [
+    "继承write/send登记分叉不双计;MSG_NOSIGNAL/忽略处置双端同-1/EPIPE"
   ]
 }
 ```
@@ -1403,6 +1748,281 @@ registry_sha256: 950ba0328c6677cb2cef128fb37421d3e6ce88b3d3874cafa5970caf2cc8766
 }
 ```
 
+### KF-NBR-04
+```json
+{
+  "id": "KF-NBR-04",
+  "layer": "B",
+  "class": "neighbor",
+  "key_type": "class-rule",
+  "key": "abort-fortify",
+  "name": "fortify/glibc内部文",
+  "shapes": {
+    "interp": {
+      "rc": 134,
+      "wait": null,
+      "stdout": "",
+      "stderr": "fortify/glibc内部文"
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "等价形分叉",
+  "normalize": {
+    "equiv_class": "neighbor",
+    "allow_fields": [],
+    "short_transfer_scope": null
+  },
+  "status": "登记邻面",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83211,
+    "files": [
+      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
+    ]
+  },
+  "ruling_gap": "G3 AQ1-AQ8裁定relay号未载",
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "segment2 T3",
+  "gaps": [
+    "G3 AQ裁定号未载;邻面不构成归一资格"
+  ]
+}
+```
+
+### KF-NBR-05
+```json
+{
+  "id": "KF-NBR-05",
+  "layer": "B",
+  "class": "neighbor",
+  "key_type": "class-rule",
+  "key": "abort-panic134",
+  "name": "panic(134)文",
+  "shapes": {
+    "interp": {
+      "rc": 134,
+      "wait": null,
+      "stdout": "",
+      "stderr": "panic文"
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "等价形分叉",
+  "normalize": {
+    "equiv_class": "neighbor",
+    "allow_fields": [],
+    "short_transfer_scope": null
+  },
+  "status": "登记邻面",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83211,
+    "files": [
+      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
+    ]
+  },
+  "ruling_gap": "G3 AQ1-AQ8裁定relay号未载",
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "segment2 T3",
+  "gaps": [
+    "G3 AQ裁定号未载;邻面不构成归一资格"
+  ]
+}
+```
+
+### KF-NBR-06
+```json
+{
+  "id": "KF-NBR-06",
+  "layer": "B",
+  "class": "neighbor",
+  "key_type": "class-rule",
+  "key": "abort-kill-sigabrt",
+  "name": "kill自发SIGABRT",
+  "shapes": {
+    "interp": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "",
+      "stderr": ""
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "等价形分叉",
+  "normalize": {
+    "equiv_class": "neighbor",
+    "allow_fields": [],
+    "short_transfer_scope": null
+  },
+  "status": "登记邻面",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83211,
+    "files": [
+      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
+    ]
+  },
+  "ruling_gap": "G3 AQ1-AQ8裁定relay号未载",
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "segment2 T3",
+  "gaps": [
+    "G3 AQ裁定号未载;邻面不构成归一资格"
+  ]
+}
+```
+
+### KF-NBR-07
+```json
+{
+  "id": "KF-NBR-07",
+  "layer": "B",
+  "class": "neighbor",
+  "key_type": "class-rule",
+  "key": "abort-signal-no-handler",
+  "name": "signal()无handler",
+  "shapes": {
+    "interp": {
+      "rc": 134,
+      "wait": null,
+      "stdout": "",
+      "stderr": "abort文"
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "等价形分叉",
+  "normalize": {
+    "equiv_class": "neighbor",
+    "allow_fields": [],
+    "short_transfer_scope": null
+  },
+  "status": "登记邻面",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83211,
+    "files": [
+      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
+    ]
+  },
+  "ruling_gap": "G3 AQ1-AQ8裁定relay号未载",
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "segment2 T3",
+  "gaps": [
+    "G3 AQ裁定号未载;邻面不构成归一资格"
+  ]
+}
+```
+
+### KF-NBR-08
+```json
+{
+  "id": "KF-NBR-08",
+  "layer": "B",
+  "class": "neighbor",
+  "key_type": "class-rule",
+  "key": "abort-fork-wait",
+  "name": "fork子wait形",
+  "shapes": {
+    "interp": {
+      "rc": 134,
+      "wait": null,
+      "stdout": "",
+      "stderr": "子进程wait形"
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "等价形分叉",
+  "normalize": {
+    "equiv_class": "neighbor",
+    "allow_fields": [],
+    "short_transfer_scope": null
+  },
+  "status": "登记邻面",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83211,
+    "files": [
+      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
+    ]
+  },
+  "ruling_gap": "G3 AQ1-AQ8裁定relay号未载",
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "segment2 T3",
+  "gaps": [
+    "G3 AQ裁定号未载;邻面不构成归一资格"
+  ]
+}
+```
+
 ## tombstones
 
 ## change_log
@@ -1424,6 +2044,26 @@ registry_sha256: 950ba0328c6677cb2cef128fb37421d3e6ce88b3d3874cafa5970caf2cc8766
   "ruling_relay": 83785,
   "segment": "segment1",
   "type": "定版"
+}
+```
+
+```json
+{
+  "entry_id": "-",
+  "note": "VQ4 neighbor登记邻面枚举+schema_version升2(T3前定版,YQ4);VQ5 loud-name/sigpipe key_type=class-rule",
+  "ruling_relay": 83664,
+  "segment": "segment2",
+  "type": "定版"
+}
+```
+
+```json
+{
+  "entry_id": "KF-NBR-01..03/KF-LDN-01..02/KF-SIG-01",
+  "note": "段二T3 B层入表entries+6(邻面3+响亮名2带batch乙VQ3+SIGPIPE1);abort邻面5缺AQ号入candidates报差(TG1)",
+  "ruling_relay": 83843,
+  "segment": "segment2",
+  "type": "增"
 }
 ```
 

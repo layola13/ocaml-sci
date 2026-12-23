@@ -184,8 +184,8 @@ def step3():
     out = json.loads(out_s)
     checks = []
     checks.append(("validate过", rc == 0))
-    checks.append(("entries/candidates分支对账(段一19/5或段二终点27/13)",
-                   (out["counts"]["entries"], out["counts"]["candidates"]) in ((19, 5), (27, 13))))
+    checks.append(("entries/candidates分支对账(段一19/5/T3中间25/10/段二终点27/13)",
+                   (out["counts"]["entries"], out["counts"]["candidates"]) in ((19, 5), (25, 10), (27, 13))))
     checks.append(("tombstones0", out["counts"]["tombstones"] == 0))
     checks.append(("A层23对锚", out["counts"]["layers"].get("A") == 23))
     checks.append(("B层对锚(段一1或段二12)", out["counts"]["layers"].get("B") in (1, 12)))
