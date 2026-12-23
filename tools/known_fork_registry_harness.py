@@ -344,7 +344,7 @@ def step5():
     rc, out = lookup_shapes(cand_shapes)
     cand_ok = all(r["lookup_result"] == "候选" and r["actual"] == "V-NONORM" for r in out)
     reg_t = copy.deepcopy(reg)
-    tomb = copy.deepcopy(reg["entries"][0]); tomb["id"] = "KF-CAP-80"; tomb["key"] = "012345678b"; tomb["status"] = "已消除"
+    tomb = copy.deepcopy(reg["entries"][0]); tomb["id"] = "KF-CAP-80"; tomb["key"] = "012345678b"; tomb["key_type"] = "hash"; tomb["status"] = "已消除"
     reg_t["tombstones"] = [tomb]
     with tempfile.TemporaryDirectory() as d:
         rp = Path(d) / "reg.json"; rp.write_text(json.dumps(reg_t, ensure_ascii=False), encoding="utf-8")
@@ -357,7 +357,7 @@ def step5():
        "候选/墓碑", "-", "未解释", 0, actual, "V-NONORM", "GM-S5")
     ok &= actual == "V-NONORM"
     # 面三 仅检索类规则喂新 hash 落类形
-    rc, out = lookup_shapes([{"key": "abcdef0124", "key_type": "hash", "via": "class-shape",
+    rc, out = lookup_shapes([{"key": "abcdef0124", "key_type": "hash", "via": "class-shape", "class": "panic101",
         "interp": {"rc": None, "wait": "panic101", "stdout": "", "stderr": "规范文前缀+细节"},
         "emit_c": {"rc": None, "wait": "panic101", "stdout": "", "stderr": "规范文前缀"}}])
     r = out[0]
@@ -575,7 +575,7 @@ def t4():
                     check=lambda r: r["actual"] == "归一-形锁" and r["column"].startswith("形锁"))
     # E1 类规则吞新hash(仅检索定版值,VQ6只验收)
     pan = [r for r in reg["entries"] if r["id"] == "KF-PAN-01"][0]
-    ok &= lookup_ev("N-E1", [{"key": "abcdef0126", "key_type": "hash", "via": "class-shape",
+    ok &= lookup_ev("N-E1", [{"key": "abcdef0126", "key_type": "hash", "via": "class-shape", "class": "panic101",
         "interp": {"rc": None, "wait": "panic101", "stdout": "", "stderr": "规范文前缀+细节"},
         "emit_c": {"rc": None, "wait": "panic101", "stdout": "", "stderr": "规范文前缀"}}],
         "V-NONORM", "GM-T4", f"新hash落panic101类形 applicability={pan['applicability']}(段一定版值,VQ6只验收不改值)",

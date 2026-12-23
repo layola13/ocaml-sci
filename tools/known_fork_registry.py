@@ -490,6 +490,16 @@ def lookup_one(reg, shape):
                     "column": COLUMN.get(rec.get("status"), "未解释") + "/" + face_of(rec),
                     "silent_delta": 0, "actual": "归一-" + COLUMN.get(rec.get("status"), "?"),
                     "hit_id": rec["id"]}
+    if shape.get("via") == "class-shape" and shape.get("class"):
+        for rec in reg.get("entries", []):
+            if rec.get("key_type") == "class-rule" and rec.get("class") == shape["class"]:
+                if rec.get("applicability", "仅检索") == "仅检索":
+                    return {"lookup_result": "仅检索类规则不归一", "non_whitelist_diff": [],
+                            "column": "未解释", "silent_delta": 0, "actual": "V-NONORM",
+                            "hit_id": rec["id"], "alarm": "L2-4:仅检索类规则不归一新hash(N-E1)"}
+                return {"lookup_result": rec["id"], "non_whitelist_diff": [],
+                        "column": "登记等价/" + face_of(rec), "silent_delta": 0,
+                        "actual": "归一-登记等价", "hit_id": rec["id"]}
     return {"lookup_result": "未命中", "non_whitelist_diff": [], "column": "未解释",
             "silent_delta": 0, "actual": "V-NONORM"}
 
