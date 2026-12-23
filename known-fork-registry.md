@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=29 candidates=0 tombstones=12 change_log=34
+counts: entries=28 candidates=0 tombstones=13 change_log=35
 layers: A=24 B=12 C=5
-registry_sha256: 3814cf08f2690682dc6da8c3d28e9ea65499f754d1848196c9e57e1ab0c3cd07
+registry_sha256: 5507f0c3e1560207eefe5036332d95e5d57116600dc3290e43c68615286f3eb6
 
 ## entries
 
@@ -347,71 +347,6 @@ registry_sha256: 3814cf08f2690682dc6da8c3d28e9ea65499f754d1848196c9e57e1ab0c3cd0
   "last_seen": "segment2 T3",
   "gaps": [
     "PQ8维持残项19 P3登记;与KF-ABT-01同分叉交叉引用不双计"
-  ]
-}
-```
-
-### KF-NBR-03
-```json
-{
-  "id": "KF-NBR-03",
-  "layer": "B",
-  "class": "neighbor",
-  "key_type": "class-rule",
-  "key": "panic-try-op",
-  "name": "Try_op非fallible三端形(PQ9)",
-  "shapes": {
-    "interp": {
-      "rc": 3,
-      "wait": null,
-      "stdout": "",
-      "stderr": "非fallible包裹status3返status无文(实测try4);fallible包裹同3"
-    },
-    "emit_c": {
-      "rc": 131,
-      "wait": null,
-      "stdout": "",
-      "stderr": "PANIC: code=3 panic\\n(非fallible包裹sa_panic(status);fallible包裹rc3无文)"
-    },
-    "asm": {
-      "rc": 3,
-      "wait": null,
-      "stdout": "",
-      "stderr": "非fallible包裹status3返status无文(实测try4);fallible包裹同3"
-    }
-  },
-  "cause": "等价形分叉",
-  "normalize": {
-    "equiv_class": "neighbor",
-    "allow_fields": [],
-    "short_transfer_scope": null
-  },
-  "status": "登记邻面",
-  "batch": null,
-  "ruling": {
-    "dispatch_relay": 83159,
-    "ruling_relay": 83211,
-    "files": [
-      "DESIGN-ruili-c-panic-residual-closure-20261223.md",
-      "RESULT-ruili-c-panic-residual-closure-20261223.md",
-      "PROBE-ruili-c-tryop-fourth-cluster-20261223.md",
-      "RESULT-ruili-c-tryop-fourth-cluster-20261223.md"
-    ]
-  },
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "segment2 T3入表评估",
-  "last_seen": "tryop-fourth-cluster probe12形+pin try4 12名",
-  "gaps": [
-    "PQ9方向待裁(C panic vs interp/ASM返status);现形已锁try4 pin12名(s3 fork/fallible match/ok match/stdout前缀/非fall helper/fall helper),形变即红;邻面不构成归一资格",
-    "early_return源行死形:fold_defs尾空格致classify_direct精确匹配恒假,三端同拒ForbiddenSyntax,pin try4 early_return dead reject锁之;启用+非fallible语义待裁(ASM裸跳不设rax/rdx,C非fallible return 0,interp VFallible(1,void))"
   ]
 }
 ```
@@ -2341,6 +2276,74 @@ registry_sha256: 3814cf08f2690682dc6da8c3d28e9ea65499f754d1848196c9e57e1ab0c3cd0
 }
 ```
 
+### KF-NBR-03
+```json
+{
+  "id": "KF-NBR-03",
+  "layer": "B",
+  "class": "neighbor",
+  "key_type": "class-rule",
+  "key": "panic-try-op",
+  "name": "Try_op非fallible三端形(PQ9)",
+  "shapes": {
+    "interp": {
+      "rc": 3,
+      "wait": null,
+      "stdout": "",
+      "stderr": "非fallible包裹status3返status无文(实测try4/pq9);fallible包裹同3"
+    },
+    "emit_c": {
+      "rc": 3,
+      "wait": null,
+      "stdout": "",
+      "stderr": "非fallible包裹status3返status无文(PQ9实施后实测pq9 probe21形);fallible包裹同3"
+    },
+    "asm": {
+      "rc": 3,
+      "wait": null,
+      "stdout": "",
+      "stderr": "非fallible包裹status3返status无文(实测try4/pq9);fallible包裹同3"
+    }
+  },
+  "cause": "等价形分叉",
+  "normalize": {
+    "equiv_class": "neighbor",
+    "allow_fields": [],
+    "short_transfer_scope": null
+  },
+  "status": "已消除",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83159,
+    "ruling_relay": 83211,
+    "files": [
+      "DESIGN-ruili-c-panic-residual-closure-20261223.md",
+      "RESULT-ruili-c-panic-residual-closure-20261223.md",
+      "PROBE-ruili-c-tryop-fourth-cluster-20261223.md",
+      "RESULT-ruili-c-tryop-fourth-cluster-20261223.md",
+      "PROBE-ruili-c-pq9-try-early-return-20261223.md",
+      "RESULT-ruili-c-pq9-try-early-return-20261223.md"
+    ],
+    "closure_relay": 85701
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "pq9实施 probe21形+pin21名(85701)",
+  "gaps": [
+    "PQ9已实施(muse85701裁决emit_c对齐interp/ASM返status):emit_c Try_op/Try_bare非fallible sa_panic(status)改frame_pop后return status,interp非fallible包裹返plain VInt status消VFallible泄漏(t13算术41->44三端同),probe21形fail-before match15/fork6/静默0->after21/21match静默0,pin try4/pq9 21名锁;旧fork形(emit_c rc131 PANIC code=3)再现入未解释",
+    "early_return已启用(muse85701一并定):flattener classify_direct trim后匹配(early_return <arg>仍拒),fallible status1/非fallible plain返1三端同(emit_c return1,interp VInt1,ASM rax=1/rdx=0),probe e1..e8+pin锁;旧死形三端同拒ForbiddenSyntax再现入未解释"
+  ]
+}
+```
+
 ### KF-PAN-02
 ```json
 {
@@ -2749,6 +2752,16 @@ registry_sha256: 3814cf08f2690682dc6da8c3d28e9ea65499f754d1848196c9e57e1ab0c3cd0
   "ruling_relay": 85088,
   "segment": "tmo-fifth-cluster",
   "type": "改"
+}
+```
+
+```json
+{
+  "entry_id": "KF-NBR-03",
+  "note": "PQ9实施(muse85701裁决emit_c对齐interp/ASM返status,early_return一并定):emit_c非fallible Try返status+early_return返1,interp plain值消泄漏,ASM rax1/rdx0,flattener trim启用early_return(arg仍拒);probe21形fail-before match15/fork6/静默0->after21/21match静默0,pin21名;KF-NBR-03退役墓碑entries29->28/tombstones12->13,change_log34->35,旧fork/死形再现入未解释",
+  "ruling_relay": 85701,
+  "segment": "pq9-try-early-return",
+  "type": "退役"
 }
 ```
 
