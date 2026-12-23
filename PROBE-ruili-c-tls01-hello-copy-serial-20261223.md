@@ -48,7 +48,7 @@ SIGPIPE 翻向无裁定、PAN/TMO 登记
 两处均为方向已锁的真修复（镜像
 interp 语义），可闭合子段。
 
-## probe 形状（8 形 × interp/ASM + emit_c 1）
+## probe 形状（9 形 × interp/ASM + emit_c 1）
 
 服务端同一 SA 源码（ctx_create+
 set_alpn h2,http/1.1+[require_client_
@@ -67,6 +67,8 @@ python ssl 客户端 TLS1.3：
 - a7 mtls RSA4096 客户端证书
   （flight 最大，CH≤768）
 - a8 plain SNI=253 无 ALPN
+- a9 mtls RSA4096 + 长 ALPN 列表
+  （CH>768 对照：基线不拷贝形）
 - emit_c a1（tls_server weak-stub
   响亮形，登记 G5 已锁）
 
@@ -79,7 +81,7 @@ CH>768 形以长 ALPN 列表构造；登记
 
 ## before 读数
 
-match4/fork4/静默3：
+match4/fork5/静默3（9 形）：
 
 - a1/a2/a3/a8 match（rc0，negotiated
   alpn=h2/h2/h2/空，peer 空链，echo
@@ -91,13 +93,21 @@ match4/fork4/静默3：
 - a7 fork 响亮：ASM rc=-11（SIGSEGV，
   stdout 空，客户端 echo 空），interp
   rc0 全对。帧溢出实证。
+- a9 fork 响亮：ASM rc1、客户端
+  TLSV1_ALERT_DECRYPT_ERROR，interp
+  rc0。CH>768 基线本就不拷贝，故
+  RSA4096 客户端 CertificateVerify
+  验签失败为既有面（a7 段错误掩盖
+  之），响亮拒非静默，本段登记残差
+  不修（深密码路径另段）。
 - emit_c a1：rc1 err、客户端 EOF，
   weak-stub 响亮形不变。
 
 证据 known-fork-registry-tls01-
-evidence-20261223.jsonl before 17 行
-（8 形×2 端+emit_c 1），md5
-a3aca4ae1e1f7bdf779546fac2b6c050。
+evidence-20261223.jsonl before 19 行
+（9 形×2 端+emit_c 1；a9 为实施后
+补形、基线 stash 复跑同读数），
+after 19 行同文件续。
 脚本 .tmp/tls01/probe.py 不入仓。
 
 ## 实施计划

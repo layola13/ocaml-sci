@@ -94189,18 +94189,26 @@ end;
     e "    mov [rbp+1968], rax";
     e "    jmp .Lsw_ac_alpn_piece";
     e ".Lsw_ac_alpn_done:";
-    (* KF-TLS-01: ALPN/SNI pointers borrow the ClientHello buffer,
-       which the client flight (mtls cert) overwrites before the
-       late dup at sess stage, so negotiated_json alpn was garbage
-       (silent when printable, bl=72 flaky when escaped). Copy both
-       into the now-dead client-ALPN table area of the frame
-       (rbp+2048 alpn<=255, rbp+2304 sni<=768); heap dup here
-       breaks later arena assumptions, stack copy does not. *)
+    (* KF-TLS-01: the negotiated ALPN pointer borrows the
+       ClientHello buffer, which the client flight (mtls cert)
+       overwrites before the late dup at sess stage, so
+       negotiated_json alpn was garbage (silent when printable,
+       bl=72 flaky when escaped). Copy ALPN into the now-dead
+       client-ALPN table area of the frame (rbp+2048 alpn<=255);
+       heap dup here breaks later arena assumptions, stack copy
+       does not. SNI is not stored (only the has_sni flag), so no
+       hello copy: an earlier hello copy repointed the record
+       buffer [rbp+64] at a 768-byte frame area, and the client
+       flight append (cap 65536) then overflowed the frame on
+       large mtls certs (87028 probe a7 SIGSEGV). The buffer
+       stays the 65536 heap alloc; every other hello-borrowed
+       pointer (session id/cipher/sigalg/keyshare) is consumed
+       before the client flight overwrites the buffer. *)
     e "    push rcx";
     e "    push rdi";
     e "    push rsi";
     e "    cmp qword ptr [rbp+128], 0";
-    e "    je .Lsw_ac_sni_copy";
+    e "    je .Lsw_ac_hello_copy_done";
     e "    mov rsi, [rbp+120]";
     e "    lea rdi, [rbp+2048]";
     e "    mov rcx, [rbp+128]";
@@ -94208,18 +94216,6 @@ end;
     e "    rep movsb";
     e "    lea rax, [rbp+2048]";
     e "    mov [rbp+120], rax";
-    e ".Lsw_ac_sni_copy:";
-    e "    cmp qword ptr [rbp+72], 0";
-    e "    je .Lsw_ac_hello_copy_done";
-    e "    cmp qword ptr [rbp+72], 768";
-    e "    ja .Lsw_ac_hello_copy_done";
-    e "    mov rsi, [rbp+64]";
-    e "    lea rdi, [rbp+2304]";
-    e "    mov rcx, [rbp+72]";
-    e "    cld";
-    e "    rep movsb";
-    e "    lea rax, [rbp+2304]";
-    e "    mov [rbp+64], rax";
     e ".Lsw_ac_hello_copy_done:";
     e "    pop rsi";
     e "    pop rdi";
@@ -97431,12 +97427,16 @@ end;
     e "    mov rsi, [rsp+336]";
     e "    xor edx, edx";
     e "    call .Lt_der_child";
+    (* TBSCertificate children: [0] version (tag 160) when
+       present, then serialNumber, then signature. Serial is
+       child 1 with version, child 0 without; an extra inc
+       here read the signature AlgorithmIdentifier and emitted
+       its OID bytes as serial_hex (87028 probe a4-a6 silent). *)
     e "    xor edx, edx";
     e "    cmp rax, 160";
     e "    jne .Lsx_pc_serial_idx";
     e "    mov edx, 1";
     e ".Lsx_pc_serial_idx:";
-    e "    inc rdx";
     e "    mov rdi, [rsp+328]";
     e "    mov rsi, [rsp+336]";
     e "    call .Lt_der_child";
