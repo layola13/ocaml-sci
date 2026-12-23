@@ -5847,7 +5847,9 @@ let emit_c (m : module_) : string =
      while the i63 extend-overflow quirk stands, both
      ends).  The 101 block detail, the borrowed-code
      sites (unicode null/OOM, yaml throw) and ASM
-     panic text stay registered residuals.
+     fixed-code panic text (KF-ASM-01 B2) stay
+     registered residuals; ASM dynamic text landed
+     in B1 (muse 84911).
      User Panic/Panic_msg/assert_eq go through
      sa_panic_user so a user code colliding with an
      internal code never picks up the table msg, and
@@ -5858,8 +5860,23 @@ let emit_c (m : module_) : string =
   emit {|static SA_UNUSED void sa_panic_user(uint64_t code,
                                          const char *msg,
                                          uint64_t len) {
-  fprintf(stderr, "PANIC: code=%lld ", (long long)(int64_t)code);
-  if (len) fwrite(msg, 1, (size_t)len, stderr);
+  /* KF-ASM-01 B1 (muse 84911; PQ6 83211): code and
+     len i63-normalised like the interpreter
+     Int64.to_int (INT64_MIN prints 0, 2^62 prints
+     negative; assert_eq already mirrored this via
+     sa_cx_js_i63, Panic/Panic_msg did not), and
+     the PQ6 guard prints the empty text when the
+     normalised len is <= 0, past the 1GiB
+     max_block_bytes cap, or msg is null -- the
+     interpreter bytes_of_ptr failure shape.
+     Sub-cap over-read stays the registered guard
+     face.  Internal callers pass small codes and
+     strlen lengths, unaffected. */
+  int64_t c = (int64_t)(code << 1) >> 1;
+  int64_t n = (int64_t)(len << 1) >> 1;
+  fprintf(stderr, "PANIC: code=%lld ", (long long)c);
+  if (msg && n > 0 && n <= 1073741824LL)
+    fwrite(msg, 1, (size_t)n, stderr);
   fputc('\n', stderr);
   exit((int)(128 + (code & 127)));
 }

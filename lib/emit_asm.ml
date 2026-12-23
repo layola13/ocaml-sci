@@ -1229,29 +1229,25 @@ let emit_function m fsig texts =
          store_op ctx "rax" dst
      | Early_return -> emit ctx (Printf.sprintf "    jmp %s" (ret_label ctx))
      | Panic code ->
-         load_op ctx "rax" code;
-         emit ctx "    and eax, 127";
-         emit ctx "    add rax, 128";
-         emit ctx "    mov edi, eax";
-         emit ctx "    mov eax, 60";
-         emit ctx "    syscall";
-         emit ctx "    ud2"
+         (* KF-ASM-01 B1 (muse 84911; PQ4/PQ6 83211):
+            dynamic panic text via .Lsa_panic_dyn,
+            mirroring the interpreter line
+            "PANIC: code=<n> panic\n" byte for byte
+            (code i63-truncated like Int64.to_int). *)
+         load_op ctx "rdi" code;
+         emit ctx "    lea rsi, [rip + .Lsa_panic_word]";
+         emit ctx "    mov edx, 5";
+         emit ctx "    jmp .Lsa_panic_dyn"
      | Panic_msg { code; msg; len } ->
-         load_op ctx "r8" code;
-         emit ctx "    and r8d, 127";
-         emit ctx "    add r8, 128";
+         load_op ctx "rdi" code;
          (match (msg, len) with
           | Some mv, Some lv ->
               load_op ctx "rsi" mv;
-              load_op ctx "rdx" lv;
-              emit ctx "    mov edi, 2";
-              emit ctx "    mov eax, 1";
-              emit ctx "    syscall"
-          | _ -> ());
-         emit ctx "    mov edi, r8d";
-         emit ctx "    mov eax, 60";
-         emit ctx "    syscall";
-         emit ctx "    ud2"
+              load_op ctx "rdx" lv
+          | _ ->
+              emit ctx "    xor esi, esi";
+              emit ctx "    xor edx, edx");
+         emit ctx "    jmp .Lsa_panic_dyn"
      | Return v ->
          if fsig.return_fallible then begin
            (match v with
@@ -4854,6 +4850,121 @@ let emit_builtins m buf =
     e "    mov eax, 60";
     e "    syscall";
     e "    ud2"
+  end;
+  (* KF-ASM-01 B1 (muse 84911; PQ4/PQ6 ruling
+     83211): dynamic panic text helper.  Panic,
+     Panic_msg and the assert_eq stubs jump here
+     with rdi=code, rsi=msg, rdx=len; it writes
+     the interpreter line "PANIC: code=<n> <msg>"
+     plus one trailing newline to stderr and exits
+     128+(code&127), never returning.  Code and
+     len are i63-normalised first (the interpreter
+     Int64.to_int truncation: INT64_MIN prints 0,
+     2^62 prints negative; emit_c mirrors the same
+     shape in sa_panic_user).  PQ6 guard: len<=0,
+     len past the 1GiB max_block_bytes cap, or a
+     null msg prints the empty text, aligning the
+     interpreter bytes_of_ptr failure shape;
+     sub-cap over-read stays the registered guard
+     face (PQ7).  Write-all loop retries EINTR and
+     stops on other errors (EFAULT on a wild msg
+     keeps the prefix/newline shape).  Emitted
+     only when a Panic/Panic_msg instruction or an
+     assert_eq stub is present, so panic-free
+     programs carry no helper or strings (C23).
+     B2 fixed-code sites can reuse this entry with
+     a rodata msg. *)
+  let has_panic_inst =
+    Array.exists
+      (fun inst ->
+         match inst.body with Panic _ | Panic_msg _ -> true | _ -> false)
+      m.insts
+  in
+  let has_assert_stub =
+    List.exists
+      (fun nm -> declared nm && not (defined nm))
+      [ "sa_assert_eq_i64"; "sa_assert_eq_i64_at" ]
+  in
+  if has_panic_inst || has_assert_stub then begin
+    e ".Lsa_panic_prefix: .ascii \"PANIC: code=\"";
+    e ".Lsa_panic_word: .ascii \"panic\"";
+    e ".Lsa_assert_word: .ascii \"assert_eq\"";
+    e ".Lsa_panic_nl: .ascii \"\\n\"";
+    e ".Lsa_panic_dyn:";
+    e "    shl rdi, 1";
+    e "    sar rdi, 1";
+    e "    shl rdx, 1";
+    e "    sar rdx, 1";
+    e "    cmp rdx, 0";
+    e "    jle .Lsa_panic_len0";
+    e "    cmp rdx, 1073741824";
+    e "    jg .Lsa_panic_len0";
+    e "    test rsi, rsi";
+    e "    jnz .Lsa_panic_lenok";
+    e ".Lsa_panic_len0:";
+    e "    xor edx, edx";
+    e ".Lsa_panic_lenok:";
+    e "    mov r8, rdi";
+    e "    mov r9, rsi";
+    e "    mov r10, rdx";
+    e "    lea rsi, [rip + .Lsa_panic_prefix]";
+    e "    mov edx, 12";
+    e "    call .Lsa_panic_write";
+    e "    sub rsp, 40";
+    e "    mov byte ptr [rsp+39], 32";
+    e "    lea rcx, [rsp+39]";
+    e "    mov rax, r8";
+    e "    test rax, rax";
+    e "    jns .Lsa_panic_digits";
+    e "    neg rax";
+    e ".Lsa_panic_digits:";
+    e "    mov r11, 10";
+    e ".Lsa_panic_digit_loop:";
+    e "    xor edx, edx";
+    e "    div r11";
+    e "    add dl, 48";
+    e "    dec rcx";
+    e "    mov [rcx], dl";
+    e "    test rax, rax";
+    e "    jnz .Lsa_panic_digit_loop";
+    e "    test r8, r8";
+    e "    jns .Lsa_panic_sign_done";
+    e "    dec rcx";
+    e "    mov byte ptr [rcx], 45";
+    e ".Lsa_panic_sign_done:";
+    e "    mov rsi, rcx";
+    e "    lea rdx, [rsp+40]";
+    e "    sub rdx, rcx";
+    e "    call .Lsa_panic_write";
+    e "    add rsp, 40";
+    e "    mov rsi, r9";
+    e "    mov rdx, r10";
+    e "    call .Lsa_panic_write";
+    e "    lea rsi, [rip + .Lsa_panic_nl]";
+    e "    mov edx, 1";
+    e "    call .Lsa_panic_write";
+    e "    mov edi, r8d";
+    e "    and edi, 127";
+    e "    add edi, 128";
+    e "    mov eax, 60";
+    e "    syscall";
+    e "    ud2";
+    e ".Lsa_panic_write:";
+    e "    test rdx, rdx";
+    e "    jle .Lsa_panic_write_done";
+    e ".Lsa_panic_write_loop:";
+    e "    mov edi, 2";
+    e "    mov eax, 1";
+    e "    syscall";
+    e "    cmp rax, -4";
+    e "    je .Lsa_panic_write_loop";
+    e "    test rax, rax";
+    e "    jle .Lsa_panic_write_done";
+    e "    add rsi, rax";
+    e "    sub rdx, rax";
+    e "    jnz .Lsa_panic_write_loop";
+    e ".Lsa_panic_write_done:";
+    e "    ret"
   end;
   if (declared "sys_argc" || called "sys_argc") && not (defined "sys_argc") then begin
     e "sys_argc:";
@@ -68203,13 +68314,12 @@ end;
          e (nm ^ ":");
          e "    cmp rdi, rsi";
          e (Printf.sprintf "    je %s" (".Lassert_ok_" ^ nm));
-         e "    mov eax, edx";
-         e "    and eax, 127";
-         e "    add eax, 128";
-         e "    mov edi, eax";
-         e "    mov eax, 60";
-         e "    syscall";
-         e "    ud2";
+         (* KF-ASM-01 B1: full interpreter line via
+            the dynamic panic helper (code in rdx) *)
+         e "    mov rdi, rdx";
+         e "    lea rsi, [rip + .Lsa_assert_word]";
+         e "    mov edx, 9";
+         e "    jmp .Lsa_panic_dyn";
          e (".Lassert_ok_" ^ nm ^ ":");
          e "    ret"
        end)
