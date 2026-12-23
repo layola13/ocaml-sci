@@ -6086,7 +6086,12 @@ static SA_UNUSED SA_INLINE void sa_cx_gunlock(void) {
                (* id1 (88842): idmap/idset null slot loud *)
                "sa_idmap_new"; "sa_idset_new"; "sa_idmap_get";
                "sa_idmap_get_u64"; "sa_idmap_has"; "sa_idmap_len";
-               "sa_idset_has"; "sa_idset_len" ])
+               "sa_idset_has"; "sa_idset_len";
+               (* gv1 (89059): growvec null gv loud *)
+               "sa_growvec_len"; "sa_growvec_reserved";
+               "sa_growvec_capacity"; "sa_growvec_is_empty";
+               "sa_growvec_data_ptr"; "sa_growvec_push";
+               "sa_growvec_extend_from_slice" ])
         externs
     then add "store_out";
     let rec close () =
@@ -27533,9 +27538,10 @@ static SA_UNUSED uint64_t sa_cx_cr_buf_length(uint64_t h) {
    counter (base 1000000), idmap/idset handles from the shared
    next_handle counter (base 100000).  Interpreter quirks are
    mirrored, not fixed: Int64.to_int 63-bit truncation on
-   lengths/indices/handles, growvec_new with elem_size 1 and
-   growvec_extend_from_slice with add_len != 0 always panic
-   1216 (Int64.to_int Int64.max_int = -1), push stores a u64
+   lengths/indices/handles, growvec_extend_from_slice
+   with add_len != 0 always panic 1216 (Int64.to_int
+   Int64.max_int = -1; the elem_size=1 new misfire of
+   the same shape was fixed in gv1 89059), push stores a u64
    for elem sizes other than 1/2/4, index_byte is relative
    while last_byte is absolute, code_point_at reads a byte.
    Tables are append-only; free marks dead and retains bytes
@@ -28142,8 +28148,10 @@ static SA_UNUSED void *sa_cx_st_gv_new(int64_t elem_size, int64_t max_elems) {
      1216; allocation failure panic 1217, all ends. */
   if (elem_size < 0 || max_elems < 0) sa_panic(1216);
   eff_max = max_elems == 0 ? 1048576 : max_elems;
-  if (elem_size > 0 &&
-      eff_max > sa_cx_st_i63(INT64_MAX / elem_size))
+  /* gv1 (89059): i63(INT64_MAX / 1) is -1, so
+     elem_size=1 always panicked 1216 here and in
+     the interp while ASM succeeded. */
+  if (elem_size > 0 && eff_max > INT64_MAX / elem_size)
     sa_panic(1216);
   raw = (int64_t)((uint64_t)eff_max * (uint64_t)elem_size);
   raw = sa_cx_st_i63(raw);
@@ -28160,29 +28168,57 @@ static SA_UNUSED void *sa_cx_st_gv_new(int64_t elem_size, int64_t max_elems) {
   gv->rsv = (uint64_t)rsv;
   return (void *)gv;
 }
+/* gv1 (89059): null gv is the interp bad-pointer
+   Runtime text per name, a freed gv (rsv poisoned
+   to -1 by free, header retained like ASM) is
+   panic 105 like the interp removed block; was
+   SIGSEGV / silent stale-header reads. */
+static SA_UNUSED sa_cx_st_gv *sa_cx_st_gv_check(void *gvp,
+                                                const char *name) {
+  sa_cx_st_gv *gv = (sa_cx_st_gv *)gvp;
+  char msg[80];
+  if (!gv) {
+    snprintf(msg, sizeof msg, "%s: bad pointer argument", name);
+    sa_cx_guard_loud(msg);
+  }
+  if (gv->rsv == (uint64_t)-1) sa_panic(105);
+  return gv;
+}
 static SA_UNUSED uint64_t sa_cx_st_gv_len(void *gv) {
-  return ((sa_cx_st_gv *)gv)->len;
+  return sa_cx_st_gv_check(gv, "sa_growvec_len")->len;
 }
 static SA_UNUSED uint64_t sa_cx_st_gv_reserved(void *gv) {
-  return ((sa_cx_st_gv *)gv)->rsv;
+  return sa_cx_st_gv_check(gv, "sa_growvec_reserved")->rsv;
 }
 static SA_UNUSED uint64_t sa_cx_st_gv_capacity(void *gv) {
-  return ((sa_cx_st_gv *)gv)->cap;
+  return sa_cx_st_gv_check(gv, "sa_growvec_capacity")->cap;
 }
 static SA_UNUSED int32_t sa_cx_st_gv_is_empty(void *gv) {
-  return ((sa_cx_st_gv *)gv)->len == 0;
+  return sa_cx_st_gv_check(gv, "sa_growvec_is_empty")->len == 0;
 }
 static SA_UNUSED void *sa_cx_st_gv_data_ptr(void *gv) {
   sa_cx_st_gv *g = (sa_cx_st_gv *)gv;
-  if (g && g->data) sa_reg_add(g->data, g->rsv);
-  return g ? g->data : (void *)0;
+  if (!g) sa_cx_guard_loud("load from non-pointer");
+  if (g->rsv == (uint64_t)-1) sa_panic(105);
+  if (g->data) sa_reg_add(g->data, g->rsv);
+  return g->data;
 }
 static SA_UNUSED void *sa_cx_st_gv_push(void *gvp, uint64_t value,
                                         int64_t elem_size) {
-  sa_cx_st_gv *gv = (sa_cx_st_gv *)gvp;
+  sa_cx_st_gv *gv = sa_cx_st_gv_check(gvp, "sa_growvec_push");
   unsigned char *slot;
+  int64_t width;
   elem_size = sa_cx_st_i63(elem_size);
   if ((int64_t)gv->len >= (int64_t)gv->cap) sa_panic(1215);
+  /* gv1 (89059): write must land inside the
+     reservation (interp/ASM same 1215). */
+  width = elem_size == 1 ? 1 : elem_size == 2 ? 2 :
+          elem_size == 4 ? 4 : 8;
+  if ((uint64_t)width > gv->rsv ||
+      (elem_size < 0 && gv->len > 0) ||
+      (elem_size > 0 && gv->len > 0 &&
+       (uint64_t)elem_size > (gv->rsv - (uint64_t)width) / gv->len))
+    sa_panic(1215);
   slot = (unsigned char *)gv->data +
          (size_t)((int64_t)gv->len * elem_size);
   if (elem_size == 1) {
@@ -28203,10 +28239,19 @@ static SA_UNUSED void *sa_cx_st_gv_push(void *gvp, uint64_t value,
 static SA_UNUSED void *sa_cx_st_gv_extend(void *gvp, void *slice,
                                           int64_t elem_size) {
   sa_cx_st_gv *gv = (sa_cx_st_gv *)gvp;
-  int64_t add_len = sa_cx_st_i63((int64_t)((uint64_t *)slice)[1]);
+  int64_t add_len;
   int64_t len, cap, needed, count;
+  /* gv1 (89059): null slice is the interp
+     bad-pointer text; empty extend returns gv
+     untouched (null gv included), non-empty
+     checks gv like the interp len load. */
+  if (!slice)
+    sa_cx_guard_loud("sa_growvec_extend_from_slice: "
+                     "bad pointer argument");
+  add_len = sa_cx_st_i63((int64_t)((uint64_t *)slice)[1]);
   elem_size = sa_cx_st_i63(elem_size);
   if (add_len != 0) {
+    gv = sa_cx_st_gv_check(gvp, "sa_growvec_extend_from_slice");
     len = (int64_t)gv->len;
     cap = (int64_t)gv->cap;
     if (add_len < 0 || len > sa_cx_st_i63(INT64_MAX) - add_len)
@@ -28224,10 +28269,16 @@ static SA_UNUSED void *sa_cx_st_gv_extend(void *gvp, void *slice,
 }
 static SA_UNUSED int32_t sa_cx_st_gv_free(void *gvp) {
   sa_cx_st_gv *gv = (sa_cx_st_gv *)gvp;
+  /* gv1 (89059): null free is a no-op, double
+     free panic 105 like the interp; the header
+     is retained and poisoned (rsv=-1) instead
+     of freed, so later access traps above. */
   if (gv) {
+    if (gv->rsv == (uint64_t)-1) sa_panic(105);
     sa_reg_remove(gv->data);
     free(gv->data);
-    free(gv);
+    gv->data = (void *)0;
+    gv->rsv = (uint64_t)-1;
   }
   return 0;
 }

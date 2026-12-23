@@ -36506,7 +36506,11 @@ and call_builtin it name args =
       if elem_size < 0 || max_elems < 0 then
         raise (Panic_exn (1216, "growvec reservation overflow"));
       let eff_max = if max_elems = 0 then 1048576 else max_elems in
-      if elem_size > 0 && eff_max > Int64.to_int (Int64.div Int64.max_int (Int64.of_int elem_size)) then
+      (* gv1 (89059): the i63 truncation of
+         Int64.max_int / 1 made elem_size=1 always
+         panic 1216 here and in emit_c while ASM
+         succeeded; compare in Int64 instead. *)
+      if elem_size > 0 && Int64.of_int eff_max > Int64.div Int64.max_int (Int64.of_int elem_size) then
         raise (Panic_exn (1216, "growvec reservation overflow"));
       let raw = eff_max * elem_size in
       let rsv =
@@ -36556,6 +36560,17 @@ and call_builtin it name args =
       let len = Int64.to_int (to_int64 (mem_load it (ptr_add gv 8) U64)) in
       let cap = Int64.to_int (to_int64 (mem_load it (ptr_add gv 16) U64)) in
       if len >= cap then raise (Panic_exn (1215, "growvec push exceeds reservation"));
+      (* gv1 (89059): the write itself must land
+         inside the reservation; offset past rsv
+         (elem mismatch / negative / huge elem)
+         panics 1215 on all ends instead of the
+         interp panic101 detail / ASM SIGSEGV /
+         emit_c silent heap write. *)
+      let width = match elem_size with 1 -> 1 | 2 -> 2 | 4 -> 4 | _ -> 8 in
+      let rsv = to_int64 (mem_load it (ptr_add gv 24) U64) in
+      let off = Int64.mul (Int64.of_int len) (Int64.of_int elem_size) in
+      if off < 0L || off > Int64.sub rsv (Int64.of_int width) then
+        raise (Panic_exn (1215, "growvec push exceeds reservation"));
       let base = mem_load it gv Ptr in
       let slot = ptr_add base (len * elem_size) in
       let ty =

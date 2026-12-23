@@ -16011,6 +16011,30 @@ let emit_builtins m buf =
   end;
   (* ---- sa_growvec_* + sa_mem_copy (ASM native) ---- *)
   if List.exists (fun fs -> Util.starts_with fs.fname "sa_growvec_" || fs.fname = "sa_mem_copy" || fs.fname = "sa_mem_copy_nonoverlapping" || fs.fname = "sa_mem_set") m.sigs then begin
+      (* gv1 (89059): null gv / null slice loud
+         Runtime texts (interp wording per name),
+         freed gv (rsv poisoned -1) panic 105. *)
+      e ".Lgv_loud_msg_len: .ascii \"error[Runtime]: sa_growvec_len: bad pointer argument\\n\"";
+      e ".Lgv_loud_msg_rsv: .ascii \"error[Runtime]: sa_growvec_reserved: bad pointer argument\\n\"";
+      e ".Lgv_loud_msg_cap: .ascii \"error[Runtime]: sa_growvec_capacity: bad pointer argument\\n\"";
+      e ".Lgv_loud_msg_empty: .ascii \"error[Runtime]: sa_growvec_is_empty: bad pointer argument\\n\"";
+      e ".Lgv_loud_msg_data: .ascii \"error[Runtime]: load from non-pointer\\n\"";
+      e ".Lgv_loud_msg_push: .ascii \"error[Runtime]: sa_growvec_push: bad pointer argument\\n\"";
+      e ".Lgv_loud_msg_ext: .ascii \"error[Runtime]: sa_growvec_extend_from_slice: bad pointer argument\\n\"";
+      e ".Lgv_panic105_msg: .ascii \"null or invalid pointer dereference\"";
+      e ".Lgv_loud:";
+      e "    mov eax, 1";
+      e "    mov edi, 2";
+      e "    syscall";
+      e "    mov eax, 60";
+      e "    mov edi, 1";
+      e "    syscall";
+      e "    ud2";
+      e ".Lgv_panic105:";
+      e "    mov edi, 105";
+      e "    lea rsi, [rip + .Lgv_panic105_msg]";
+      e "    mov edx, 35";
+      e "    jmp .Lsa_panic_dyn";
       e ".Lgv_alloc_raw:";
       e "    mov rcx, [rip + sa_heap_cursor]";
       e "    mov rdx, rcx";
@@ -16155,30 +16179,77 @@ let emit_builtins m buf =
   end;
   if (declared "sa_growvec_len" || declared "sa_growvec_reserved" || declared "sa_growvec_capacity" || declared "sa_growvec_is_empty" || declared "sa_growvec_data_ptr" || declared "sa_growvec_free") && not (defined "sa_growvec_len") && not (defined "sa_growvec_reserved") && not (defined "sa_growvec_capacity") && not (defined "sa_growvec_is_empty") && not (defined "sa_growvec_data_ptr") && not (defined "sa_growvec_free") then begin
       e "sa_growvec_len:";
+      e "    test rdi, rdi";
+      e "    jz .Lgv_len_loud";
+      e "    cmp qword ptr [rdi+24], -1";
+      e "    je .Lgv_panic105";
       e "    mov rax, [rdi+8]";
       e "    ret";
+      e ".Lgv_len_loud:";
+      e "    lea rsi, [rip + .Lgv_loud_msg_len]";
+      e "    mov edx, 53";
+      e "    jmp .Lgv_loud";
       e "sa_growvec_reserved:";
+      e "    test rdi, rdi";
+      e "    jz .Lgv_rsv_loud";
+      e "    cmp qword ptr [rdi+24], -1";
+      e "    je .Lgv_panic105";
       e "    mov rax, [rdi+24]";
       e "    ret";
+      e ".Lgv_rsv_loud:";
+      e "    lea rsi, [rip + .Lgv_loud_msg_rsv]";
+      e "    mov edx, 58";
+      e "    jmp .Lgv_loud";
       e "sa_growvec_capacity:";
+      e "    test rdi, rdi";
+      e "    jz .Lgv_cap_loud";
+      e "    cmp qword ptr [rdi+24], -1";
+      e "    je .Lgv_panic105";
       e "    mov rax, [rdi+16]";
       e "    ret";
+      e ".Lgv_cap_loud:";
+      e "    lea rsi, [rip + .Lgv_loud_msg_cap]";
+      e "    mov edx, 58";
+      e "    jmp .Lgv_loud";
       e "sa_growvec_is_empty:";
+      e "    test rdi, rdi";
+      e "    jz .Lgv_empty_loud";
+      e "    cmp qword ptr [rdi+24], -1";
+      e "    je .Lgv_panic105";
       e "    xor eax, eax";
       e "    cmp qword ptr [rdi+8], 0";
       e "    sete al";
       e "    ret";
+      e ".Lgv_empty_loud:";
+      e "    lea rsi, [rip + .Lgv_loud_msg_empty]";
+      e "    mov edx, 58";
+      e "    jmp .Lgv_loud";
       e "sa_growvec_data_ptr:";
+      e "    test rdi, rdi";
+      e "    jz .Lgv_data_loud";
+      e "    cmp qword ptr [rdi+24], -1";
+      e "    je .Lgv_panic105";
       e "    mov rax, [rdi]";
       e "    ret";
+      e ".Lgv_data_loud:";
+      e "    lea rsi, [rip + .Lgv_loud_msg_data]";
+      e "    mov edx, 38";
+      e "    jmp .Lgv_loud";
       e "sa_growvec_free:";
+      e "    test rdi, rdi";
+      e "    jz .Lgv_free_done";
+      e "    cmp qword ptr [rdi+24], -1";
+      e "    je .Lgv_panic105";
       e "    push rbx";
       e "    mov rbx, rdi";
       e "    mov rdi, [rbx]";
       e "    mov rsi, [rbx+24]";
       e "    mov eax, 11";
       e "    syscall";
+      e "    mov qword ptr [rbx], 0";
+      e "    mov qword ptr [rbx+24], -1";
       e "    pop rbx";
+      e ".Lgv_free_done:";
       e "    xor eax, eax";
       e "    ret";
   end;
@@ -16188,15 +16259,45 @@ let emit_builtins m buf =
       e "    push r12";
       e "    push r13";
       e "    push r14";
+      e "    test rdi, rdi";
+      e "    jz .Lgv_push_loud";
+      e "    cmp qword ptr [rdi+24], -1";
+      e "    je .Lgv_panic105";
       e "    mov rbx, rdi";
       e "    mov r12, rsi";
       e "    mov r13, rdx";
+      (* gv1 (89059): elem i63-normalised like
+         interp/emit_c, write must land inside
+         the reservation or panic 1215. *)
+      e "    shl r13, 1";
+      e "    sar r13, 1";
       e "    mov rax, [rbx+8]";
       e "    cmp rax, [rbx+16]";
       (* PQ7 impl (muse 86022): signed cap compare like
          interp/emit_c panic 1215 (was unsigned jae). *)
       e "    jge .Lgv_push_full";
+      e "    mov rcx, 8";
+      e "    cmp r13, 1";
+      e "    jne .Lgv_push_wd2";
+      e "    mov rcx, 1";
+      e ".Lgv_push_wd2:";
+      e "    cmp r13, 2";
+      e "    jne .Lgv_push_wd4";
+      e "    mov rcx, 2";
+      e ".Lgv_push_wd4:";
+      e "    cmp r13, 4";
+      e "    jne .Lgv_push_wd_done";
+      e "    mov rcx, 4";
+      e ".Lgv_push_wd_done:";
       e "    imul rax, r13";
+      e "    jo .Lgv_push_full";
+      e "    test rax, rax";
+      e "    jl .Lgv_push_full";
+      e "    add rax, rcx";
+      e "    jo .Lgv_push_full";
+      e "    cmp rax, [rbx+24]";
+      e "    jg .Lgv_push_full";
+      e "    sub rax, rcx";
       e "    mov r14, [rbx]";
       e "    add r14, rax";
       e "    cmp r13, 1";
@@ -16223,6 +16324,10 @@ let emit_builtins m buf =
       e "    pop r12";
       e "    pop rbx";
       e "    ret";
+      e ".Lgv_push_loud:";
+      e "    lea rsi, [rip + .Lgv_loud_msg_push]";
+      e "    mov edx, 54";
+      e "    jmp .Lgv_loud";
       e ".Lgv_push_full:";
       e "    mov edi, 1215";
       e "    lea rsi, [rip + .Lsa_panic_msg_gv_push]";
@@ -16236,6 +16341,8 @@ let emit_builtins m buf =
       e "    push r13";
       e "    push r14";
       e "    push r15";
+      e "    test rsi, rsi";
+      e "    jz .Lgv_ext_loud";
       e "    mov rbx, rdi";
       e "    mov r12, rsi";
       e "    mov r13, rdx";
@@ -16250,6 +16357,13 @@ let emit_builtins m buf =
       e "    sar r14, 1";
       e "    test r14, r14";
       e "    jz .Lgv_ext_done";
+      (* gv1 (89059): non-empty extend checks gv
+         like the interp len load (null loud,
+         freed panic 105) before the overflow. *)
+      e "    test rbx, rbx";
+      e "    jz .Lgv_ext_loud";
+      e "    cmp qword ptr [rbx+24], -1";
+      e "    je .Lgv_panic105";
       e "    cmp r14, 0";
       e "    jl .Lgv_ext_overflow";
       e "    mov rax, [rbx+8]";
@@ -16279,6 +16393,10 @@ let emit_builtins m buf =
       e "    pop r12";
       e "    pop rbx";
       e "    ret";
+      e ".Lgv_ext_loud:";
+      e "    lea rsi, [rip + .Lgv_loud_msg_ext]";
+      e "    mov edx, 67";
+      e "    jmp .Lgv_loud";
       e ".Lgv_ext_overflow:";
       e "    mov edi, 1216";
       e "    lea rsi, [rip + .Lsa_panic_msg_gv_ext_ovf]";
