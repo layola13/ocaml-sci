@@ -2,11 +2,130 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=27 candidates=13 tombstones=0 change_log=5
+counts: entries=39 candidates=1 tombstones=0 change_log=18
 layers: A=23 B=12 C=5
-registry_sha256: c0642f5d139d3b69ec4322cdf5f6e6a19df562379bb76a43eecb6b234008293a
+registry_sha256: 3f912b297ecd4308df1ce025029403a8968cafa2daa8ad3026ada528a5f0afa4
 
 ## entries
+
+### KF-ABT-01
+```json
+{
+  "id": "KF-ABT-01",
+  "layer": "A",
+  "class": "abort",
+  "key_type": "hash",
+  "key": "d49c0efa46",
+  "name": "abort_src",
+  "shapes": {
+    "interp": {
+      "rc": 134,
+      "wait": null,
+      "stdout": "before\n",
+      "stderr": "abort文"
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "before\n",
+      "stderr": ""
+    }
+  },
+  "cause": "等价形分叉",
+  "normalize": {
+    "equiv_class": "abort",
+    "allow_fields": [
+      "wait",
+      "stderr_text"
+    ],
+    "short_transfer_scope": null
+  },
+  "status": "登记等价",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83211,
+    "ruling_relay": 83243,
+    "closure_relay": 83929,
+    "files": [
+      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "abort段",
+  "last_seen": "segment2闭合(83929补号)",
+  "gaps": [
+    "G4 ASM stub99静态推断未实测"
+  ]
+}
+```
+
+### KF-ABT-02
+```json
+{
+  "id": "KF-ABT-02",
+  "layer": "C",
+  "class": "abort",
+  "key_type": "class-rule",
+  "key": "abort-ab1-ab2",
+  "name": "abort AB1/AB2",
+  "shapes": {
+    "interp": {
+      "rc": 134,
+      "wait": null,
+      "stdout": "before\n",
+      "stderr": "abort文"
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "before\n",
+      "stderr": ""
+    }
+  },
+  "cause": "待实施消除",
+  "normalize": {
+    "equiv_class": "abort",
+    "allow_fields": [
+      "rc",
+      "wait",
+      "stderr_text"
+    ],
+    "short_transfer_scope": null
+  },
+  "status": "待实施批",
+  "batch": "AB1/AB2",
+  "ruling": {
+    "dispatch_relay": 83211,
+    "ruling_relay": 83243,
+    "closure_relay": 83929,
+    "files": [
+      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "对应批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T4形锁入表",
+  "last_seen": "segment2闭合(83929补号)",
+  "gaps": [
+    "AB1 emit_c先写整行再真abort/AB2 ASM写整行去stub99未实施"
+  ]
+}
+```
 
 ### KF-ASM-01
 ```json
@@ -308,6 +427,308 @@ registry_sha256: c0642f5d139d3b69ec4322cdf5f6e6a19df562379bb76a43eecb6b234008293
 }
 ```
 
+### KF-DIR-01
+```json
+{
+  "id": "KF-DIR-01",
+  "layer": "A",
+  "class": "dir",
+  "key_type": "hash",
+  "key": "0222a233a8",
+  "name": "closedir stack buf",
+  "shapes": {
+    "interp": {
+      "rc": 1,
+      "wait": null,
+      "stdout": "",
+      "stderr": "响亮"
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "held 缺口",
+  "normalize": {
+    "equiv_class": "dir-held",
+    "allow_fields": [
+      "rc",
+      "wait",
+      "stderr_text"
+    ],
+    "short_transfer_scope": null
+  },
+  "status": "登记等价",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83256,
+    "ruling_relay": 83278,
+    "closure_relay": 83929,
+    "files": [
+      "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "dir-held3段",
+  "last_seen": "segment2闭合(83929补号)",
+  "gaps": [
+    "held随inventory166"
+  ]
+}
+```
+
+### KF-DIR-02
+```json
+{
+  "id": "KF-DIR-02",
+  "layer": "A",
+  "class": "dir",
+  "key_type": "hash",
+  "key": "ede20be5ee",
+  "name": "readdir(0)",
+  "shapes": {
+    "interp": {
+      "rc": 1,
+      "wait": null,
+      "stdout": "",
+      "stderr": "响亮"
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-11",
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "held 缺口",
+  "normalize": {
+    "equiv_class": "dir-held",
+    "allow_fields": [
+      "rc",
+      "wait",
+      "stderr_text"
+    ],
+    "short_transfer_scope": null
+  },
+  "status": "登记等价",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83256,
+    "ruling_relay": 83278,
+    "closure_relay": 83929,
+    "files": [
+      "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "dir-held3段",
+  "last_seen": "segment2闭合(83929补号)",
+  "gaps": [
+    "held随inventory166"
+  ]
+}
+```
+
+### KF-DIR-03
+```json
+{
+  "id": "KF-DIR-03",
+  "layer": "A",
+  "class": "dir",
+  "key_type": "hash",
+  "key": "aa9973f338",
+  "name": "readdir stack buf",
+  "shapes": {
+    "interp": {
+      "rc": 1,
+      "wait": null,
+      "stdout": "",
+      "stderr": "响亮"
+    },
+    "emit_c": {
+      "rc": 0,
+      "wait": null,
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "held 缺口",
+  "normalize": {
+    "equiv_class": "dir-held",
+    "allow_fields": [
+      "rc",
+      "wait",
+      "stderr_text"
+    ],
+    "short_transfer_scope": null
+  },
+  "status": "登记非等价",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83256,
+    "ruling_relay": 83278,
+    "closure_relay": 83929,
+    "per_entry_ruling": true,
+    "per_entry_note": "aa9973f338逐条明裁:DQ1-DQ7 relay83278+83929补号,登记非等价单列不入等价列(KQ5)",
+    "files": [
+      "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "dir-held3段",
+  "last_seen": "segment2闭合(83929补号)",
+  "gaps": [
+    "held随inventory166"
+  ]
+}
+```
+
+### KF-DIR-04
+```json
+{
+  "id": "KF-DIR-04",
+  "layer": "C",
+  "class": "dir",
+  "key_type": "class-rule",
+  "key": "dir-d1",
+  "name": "DIR D1窄守卫",
+  "shapes": {
+    "interp": {
+      "rc": 1,
+      "wait": null,
+      "stdout": "",
+      "stderr": "响亮"
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "held 缺口",
+  "normalize": {
+    "equiv_class": "dir",
+    "allow_fields": [
+      "rc",
+      "wait",
+      "stderr_text"
+    ],
+    "short_transfer_scope": null
+  },
+  "status": "待实施批",
+  "batch": "D1",
+  "ruling": {
+    "dispatch_relay": 83256,
+    "ruling_relay": 83278,
+    "closure_relay": 83929,
+    "files": [
+      "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "对应批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T4形锁入表",
+  "last_seen": "segment2闭合(83929补号)",
+  "gaps": [
+    "D1窄守卫已裁(DQ1-DQ7 relay83278)未实施"
+  ]
+}
+```
+
+### KF-DIR-05
+```json
+{
+  "id": "KF-DIR-05",
+  "layer": "C",
+  "class": "dir",
+  "key_type": "class-rule",
+  "key": "dir-d2",
+  "name": "DIR D2随166",
+  "shapes": {
+    "interp": {
+      "rc": 1,
+      "wait": null,
+      "stdout": "",
+      "stderr": "响亮"
+    },
+    "emit_c": {
+      "rc": 0,
+      "wait": null,
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "held 缺口",
+  "normalize": {
+    "equiv_class": "dir",
+    "allow_fields": [
+      "rc",
+      "wait",
+      "stderr_text"
+    ],
+    "short_transfer_scope": null
+  },
+  "status": "held 随166",
+  "batch": "D2",
+  "ruling": {
+    "dispatch_relay": 83256,
+    "ruling_relay": 83278,
+    "closure_relay": 83929,
+    "files": [
+      "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "对应批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T4形锁入表",
+  "last_seen": "segment2闭合(83929补号)",
+  "gaps": [
+    "D2随inventory166 held不催放行"
+  ]
+}
+```
+
 ### KF-LDN-01
 ```json
 {
@@ -594,6 +1015,286 @@ registry_sha256: c0642f5d139d3b69ec4322cdf5f6e6a19df562379bb76a43eecb6b234008293
 }
 ```
 
+### KF-NBR-04
+```json
+{
+  "id": "KF-NBR-04",
+  "layer": "B",
+  "class": "neighbor",
+  "key_type": "class-rule",
+  "key": "abort-fortify",
+  "name": "fortify/glibc内部文",
+  "shapes": {
+    "interp": {
+      "rc": 134,
+      "wait": null,
+      "stdout": "",
+      "stderr": "fortify/glibc内部文"
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "等价形分叉",
+  "normalize": {
+    "equiv_class": "neighbor",
+    "allow_fields": [],
+    "short_transfer_scope": null
+  },
+  "status": "登记邻面",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83211,
+    "ruling_relay": 83243,
+    "closure_relay": 83929,
+    "files": [
+      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "segment2闭合(83929补号)",
+  "gaps": [
+    "邻面不构成归一资格"
+  ]
+}
+```
+
+### KF-NBR-05
+```json
+{
+  "id": "KF-NBR-05",
+  "layer": "B",
+  "class": "neighbor",
+  "key_type": "class-rule",
+  "key": "abort-panic134",
+  "name": "panic(134)文",
+  "shapes": {
+    "interp": {
+      "rc": 134,
+      "wait": null,
+      "stdout": "",
+      "stderr": "panic文"
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "等价形分叉",
+  "normalize": {
+    "equiv_class": "neighbor",
+    "allow_fields": [],
+    "short_transfer_scope": null
+  },
+  "status": "登记邻面",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83211,
+    "ruling_relay": 83243,
+    "closure_relay": 83929,
+    "files": [
+      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "segment2闭合(83929补号)",
+  "gaps": [
+    "邻面不构成归一资格"
+  ]
+}
+```
+
+### KF-NBR-06
+```json
+{
+  "id": "KF-NBR-06",
+  "layer": "B",
+  "class": "neighbor",
+  "key_type": "class-rule",
+  "key": "abort-kill-sigabrt",
+  "name": "kill自发SIGABRT",
+  "shapes": {
+    "interp": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "",
+      "stderr": ""
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "等价形分叉",
+  "normalize": {
+    "equiv_class": "neighbor",
+    "allow_fields": [],
+    "short_transfer_scope": null
+  },
+  "status": "登记邻面",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83211,
+    "ruling_relay": 83243,
+    "closure_relay": 83929,
+    "files": [
+      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "segment2闭合(83929补号)",
+  "gaps": [
+    "邻面不构成归一资格"
+  ]
+}
+```
+
+### KF-NBR-07
+```json
+{
+  "id": "KF-NBR-07",
+  "layer": "B",
+  "class": "neighbor",
+  "key_type": "class-rule",
+  "key": "abort-signal-no-handler",
+  "name": "signal()无handler",
+  "shapes": {
+    "interp": {
+      "rc": 134,
+      "wait": null,
+      "stdout": "",
+      "stderr": "abort文"
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "等价形分叉",
+  "normalize": {
+    "equiv_class": "neighbor",
+    "allow_fields": [],
+    "short_transfer_scope": null
+  },
+  "status": "登记邻面",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83211,
+    "ruling_relay": 83243,
+    "closure_relay": 83929,
+    "files": [
+      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "segment2闭合(83929补号)",
+  "gaps": [
+    "邻面不构成归一资格"
+  ]
+}
+```
+
+### KF-NBR-08
+```json
+{
+  "id": "KF-NBR-08",
+  "layer": "B",
+  "class": "neighbor",
+  "key_type": "class-rule",
+  "key": "abort-fork-wait",
+  "name": "fork子wait形",
+  "shapes": {
+    "interp": {
+      "rc": 134,
+      "wait": null,
+      "stdout": "",
+      "stderr": "子进程wait形"
+    },
+    "emit_c": {
+      "rc": null,
+      "wait": "-6",
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  "cause": "等价形分叉",
+  "normalize": {
+    "equiv_class": "neighbor",
+    "allow_fields": [],
+    "short_transfer_scope": null
+  },
+  "status": "登记邻面",
+  "batch": null,
+  "ruling": {
+    "dispatch_relay": 83211,
+    "ruling_relay": 83243,
+    "closure_relay": 83929,
+    "files": [
+      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
+    ]
+  },
+  "pin_lock": null,
+  "applicability": "仅检索",
+  "review": {
+    "shape_change_alarm": "形变即新缺陷冻结待裁",
+    "retest": "定向复测",
+    "retire": "实施批落地退役墓碑",
+    "stale": null,
+    "consecutive_red": null
+  },
+  "first_seen": "segment2 T3入表评估",
+  "last_seen": "segment2闭合(83929补号)",
+  "gaps": [
+    "邻面不构成归一资格"
+  ]
+}
+```
+
 ### KF-PAN-01
 ```json
 {
@@ -814,14 +1515,13 @@ registry_sha256: c0642f5d139d3b69ec4322cdf5f6e6a19df562379bb76a43eecb6b234008293
     "shape_change_alarm": "形变即新缺陷冻结待裁",
     "retest": "定向复测",
     "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
+    "stale": 2,
+    "consecutive_red": 3
   },
   "first_seen": "tls-flaky段",
   "last_seen": "tls-flaky段",
   "gaps": [
-    "G5 emit_c端无pin(无观测非已证绿)",
-    "NG3 stale/连红数值未定版"
+    "G5 emit_c端无pin(无观测非已证绿)"
   ]
 }
 ```
@@ -1439,14 +2139,12 @@ registry_sha256: c0642f5d139d3b69ec4322cdf5f6e6a19df562379bb76a43eecb6b234008293
     "shape_change_alarm": "形变即新缺陷冻结待裁",
     "retest": "定向复测",
     "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
+    "stale": 2,
+    "consecutive_red": 3
   },
   "first_seen": "corpus-timeout段",
   "last_seen": "corpus-timeout段",
-  "gaps": [
-    "NG3 stale/连红数值未定版"
-  ]
+  "gaps": []
 }
 ```
 
@@ -1497,14 +2195,12 @@ registry_sha256: c0642f5d139d3b69ec4322cdf5f6e6a19df562379bb76a43eecb6b234008293
     "shape_change_alarm": "形变即新缺陷冻结待裁",
     "retest": "定向复测",
     "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
+    "stale": 2,
+    "consecutive_red": 3
   },
   "first_seen": "corpus-timeout段",
   "last_seen": "corpus-timeout段",
-  "gaps": [
-    "NG3 stale/连红数值未定版"
-  ]
+  "gaps": []
 }
 ```
 
@@ -1555,136 +2251,16 @@ registry_sha256: c0642f5d139d3b69ec4322cdf5f6e6a19df562379bb76a43eecb6b234008293
     "shape_change_alarm": "形变即新缺陷冻结待裁",
     "retest": "定向复测",
     "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
+    "stale": 2,
+    "consecutive_red": 3
   },
   "first_seen": "corpus-timeout段",
   "last_seen": "corpus-timeout段",
-  "gaps": [
-    "NG3 stale/连红数值未定版"
-  ]
+  "gaps": []
 }
 ```
 
 ## candidates
-
-### KF-ABT-01
-```json
-{
-  "id": "KF-ABT-01",
-  "layer": "A",
-  "class": "abort",
-  "key_type": "hash",
-  "key": "d49c0efa46",
-  "name": "abort_src",
-  "shapes": {
-    "interp": {
-      "rc": 134,
-      "wait": null,
-      "stdout": "before\n",
-      "stderr": "abort文"
-    },
-    "emit_c": {
-      "rc": null,
-      "wait": "-6",
-      "stdout": "before\n",
-      "stderr": ""
-    }
-  },
-  "cause": "等价形分叉",
-  "normalize": {
-    "equiv_class": "abort",
-    "allow_fields": [
-      "wait",
-      "stderr_text"
-    ],
-    "short_transfer_scope": null
-  },
-  "status": "登记等价",
-  "batch": null,
-  "ruling": {
-    "dispatch_relay": 83211,
-    "files": [
-      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
-    ]
-  },
-  "ruling_gap": "G3 AQ1-AQ8裁定relay号未载",
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "abort段",
-  "last_seen": "abort段",
-  "gaps": [
-    "G3 AQ裁定号未载",
-    "G4 ASM stub99静态推断未实测"
-  ]
-}
-```
-
-### KF-ABT-02
-```json
-{
-  "id": "KF-ABT-02",
-  "layer": "C",
-  "class": "abort",
-  "key_type": "class-rule",
-  "key": "abort-ab1-ab2",
-  "name": "abort AB1/AB2",
-  "shapes": {
-    "interp": {
-      "rc": 134,
-      "wait": null,
-      "stdout": "before\n",
-      "stderr": "abort文"
-    },
-    "emit_c": {
-      "rc": null,
-      "wait": "-6",
-      "stdout": "before\n",
-      "stderr": ""
-    }
-  },
-  "cause": "待实施消除",
-  "normalize": {
-    "equiv_class": "abort",
-    "allow_fields": [
-      "rc",
-      "wait",
-      "stderr_text"
-    ],
-    "short_transfer_scope": null
-  },
-  "status": "待实施批",
-  "batch": "AB1/AB2",
-  "ruling": {
-    "dispatch_relay": 83211,
-    "files": [
-      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
-    ]
-  },
-  "ruling_gap": "G3 AQ1-AQ8裁定relay号未载",
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "对应批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "segment2 T4形锁入表",
-  "last_seen": "segment2 T4",
-  "gaps": [
-    "G3 AQ裁定号未载;AB1 emit_c先写整行再真abort/AB2 ASM写整行去stub99未实施"
-  ]
-}
-```
 
 ### KF-CAP-05
 ```json
@@ -1747,579 +2323,6 @@ registry_sha256: c0642f5d139d3b69ec4322cdf5f6e6a19df562379bb76a43eecb6b234008293
 }
 ```
 
-### KF-DIR-01
-```json
-{
-  "id": "KF-DIR-01",
-  "layer": "A",
-  "class": "dir",
-  "key_type": "hash",
-  "key": "0222a233a8",
-  "name": "closedir stack buf",
-  "shapes": {
-    "interp": {
-      "rc": 1,
-      "wait": null,
-      "stdout": "",
-      "stderr": "响亮"
-    },
-    "emit_c": {
-      "rc": null,
-      "wait": "-6",
-      "stdout": "",
-      "stderr": ""
-    }
-  },
-  "cause": "held 缺口",
-  "normalize": {
-    "equiv_class": "dir-held",
-    "allow_fields": [
-      "rc",
-      "wait",
-      "stderr_text"
-    ],
-    "short_transfer_scope": null
-  },
-  "status": "登记等价",
-  "batch": null,
-  "ruling": {
-    "dispatch_relay": 83256,
-    "files": [
-      "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
-    ]
-  },
-  "ruling_gap": "G3 DQ1-DQ7裁定relay号未载",
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "dir-held3段",
-  "last_seen": "dir-held3段",
-  "gaps": [
-    "G3 DQ裁定号未载",
-    "held随inventory166"
-  ]
-}
-```
-
-### KF-DIR-02
-```json
-{
-  "id": "KF-DIR-02",
-  "layer": "A",
-  "class": "dir",
-  "key_type": "hash",
-  "key": "ede20be5ee",
-  "name": "readdir(0)",
-  "shapes": {
-    "interp": {
-      "rc": 1,
-      "wait": null,
-      "stdout": "",
-      "stderr": "响亮"
-    },
-    "emit_c": {
-      "rc": null,
-      "wait": "-11",
-      "stdout": "",
-      "stderr": ""
-    }
-  },
-  "cause": "held 缺口",
-  "normalize": {
-    "equiv_class": "dir-held",
-    "allow_fields": [
-      "rc",
-      "wait",
-      "stderr_text"
-    ],
-    "short_transfer_scope": null
-  },
-  "status": "登记等价",
-  "batch": null,
-  "ruling": {
-    "dispatch_relay": 83256,
-    "files": [
-      "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
-    ]
-  },
-  "ruling_gap": "G3 DQ1-DQ7裁定relay号未载",
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "dir-held3段",
-  "last_seen": "dir-held3段",
-  "gaps": [
-    "G3 DQ裁定号未载",
-    "held随inventory166"
-  ]
-}
-```
-
-### KF-DIR-03
-```json
-{
-  "id": "KF-DIR-03",
-  "layer": "A",
-  "class": "dir",
-  "key_type": "hash",
-  "key": "aa9973f338",
-  "name": "readdir stack buf",
-  "shapes": {
-    "interp": {
-      "rc": 1,
-      "wait": null,
-      "stdout": "",
-      "stderr": "响亮"
-    },
-    "emit_c": {
-      "rc": 0,
-      "wait": null,
-      "stdout": "",
-      "stderr": ""
-    }
-  },
-  "cause": "held 缺口",
-  "normalize": {
-    "equiv_class": "dir-held",
-    "allow_fields": [
-      "rc",
-      "wait",
-      "stderr_text"
-    ],
-    "short_transfer_scope": null
-  },
-  "status": "登记非等价",
-  "batch": null,
-  "ruling": {
-    "dispatch_relay": 83256,
-    "files": [
-      "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
-    ]
-  },
-  "ruling_gap": "G3 DQ1-DQ7裁定relay号未载,aa997转正须逐条明裁(KQ5)",
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "dir-held3段",
-  "last_seen": "dir-held3段",
-  "gaps": [
-    "G3 DQ裁定号未载",
-    "held随inventory166"
-  ]
-}
-```
-
-### KF-DIR-04
-```json
-{
-  "id": "KF-DIR-04",
-  "layer": "C",
-  "class": "dir",
-  "key_type": "class-rule",
-  "key": "dir-d1",
-  "name": "DIR D1窄守卫",
-  "shapes": {
-    "interp": {
-      "rc": 1,
-      "wait": null,
-      "stdout": "",
-      "stderr": "响亮"
-    },
-    "emit_c": {
-      "rc": null,
-      "wait": "-6",
-      "stdout": "",
-      "stderr": ""
-    }
-  },
-  "cause": "held 缺口",
-  "normalize": {
-    "equiv_class": "dir",
-    "allow_fields": [
-      "rc",
-      "wait",
-      "stderr_text"
-    ],
-    "short_transfer_scope": null
-  },
-  "status": "待实施批",
-  "batch": "D1",
-  "ruling": {
-    "dispatch_relay": 83256,
-    "files": [
-      "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
-    ]
-  },
-  "ruling_gap": "G3 DQ1-DQ7裁定relay号未载",
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "对应批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "segment2 T4形锁入表",
-  "last_seen": "segment2 T4",
-  "gaps": [
-    "G3 DQ裁定号未载;D1窄守卫待裁未实施"
-  ]
-}
-```
-
-### KF-DIR-05
-```json
-{
-  "id": "KF-DIR-05",
-  "layer": "C",
-  "class": "dir",
-  "key_type": "class-rule",
-  "key": "dir-d2",
-  "name": "DIR D2随166",
-  "shapes": {
-    "interp": {
-      "rc": 1,
-      "wait": null,
-      "stdout": "",
-      "stderr": "响亮"
-    },
-    "emit_c": {
-      "rc": 0,
-      "wait": null,
-      "stdout": "",
-      "stderr": ""
-    }
-  },
-  "cause": "held 缺口",
-  "normalize": {
-    "equiv_class": "dir",
-    "allow_fields": [
-      "rc",
-      "wait",
-      "stderr_text"
-    ],
-    "short_transfer_scope": null
-  },
-  "status": "held 随166",
-  "batch": "D2",
-  "ruling": {
-    "dispatch_relay": 83256,
-    "files": [
-      "DESIGN dir-held3-closure(ocaml-sci-dir-held3-design)"
-    ]
-  },
-  "ruling_gap": "G3 DQ1-DQ7裁定relay号未载",
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "对应批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "segment2 T4形锁入表",
-  "last_seen": "segment2 T4",
-  "gaps": [
-    "G3 DQ裁定号未载;D2随inventory166 held不催放行"
-  ]
-}
-```
-
-### KF-NBR-04
-```json
-{
-  "id": "KF-NBR-04",
-  "layer": "B",
-  "class": "neighbor",
-  "key_type": "class-rule",
-  "key": "abort-fortify",
-  "name": "fortify/glibc内部文",
-  "shapes": {
-    "interp": {
-      "rc": 134,
-      "wait": null,
-      "stdout": "",
-      "stderr": "fortify/glibc内部文"
-    },
-    "emit_c": {
-      "rc": null,
-      "wait": "-6",
-      "stdout": "",
-      "stderr": ""
-    }
-  },
-  "cause": "等价形分叉",
-  "normalize": {
-    "equiv_class": "neighbor",
-    "allow_fields": [],
-    "short_transfer_scope": null
-  },
-  "status": "登记邻面",
-  "batch": null,
-  "ruling": {
-    "dispatch_relay": 83211,
-    "files": [
-      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
-    ]
-  },
-  "ruling_gap": "G3 AQ1-AQ8裁定relay号未载",
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "segment2 T3入表评估",
-  "last_seen": "segment2 T3",
-  "gaps": [
-    "G3 AQ裁定号未载;邻面不构成归一资格"
-  ]
-}
-```
-
-### KF-NBR-05
-```json
-{
-  "id": "KF-NBR-05",
-  "layer": "B",
-  "class": "neighbor",
-  "key_type": "class-rule",
-  "key": "abort-panic134",
-  "name": "panic(134)文",
-  "shapes": {
-    "interp": {
-      "rc": 134,
-      "wait": null,
-      "stdout": "",
-      "stderr": "panic文"
-    },
-    "emit_c": {
-      "rc": null,
-      "wait": "-6",
-      "stdout": "",
-      "stderr": ""
-    }
-  },
-  "cause": "等价形分叉",
-  "normalize": {
-    "equiv_class": "neighbor",
-    "allow_fields": [],
-    "short_transfer_scope": null
-  },
-  "status": "登记邻面",
-  "batch": null,
-  "ruling": {
-    "dispatch_relay": 83211,
-    "files": [
-      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
-    ]
-  },
-  "ruling_gap": "G3 AQ1-AQ8裁定relay号未载",
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "segment2 T3入表评估",
-  "last_seen": "segment2 T3",
-  "gaps": [
-    "G3 AQ裁定号未载;邻面不构成归一资格"
-  ]
-}
-```
-
-### KF-NBR-06
-```json
-{
-  "id": "KF-NBR-06",
-  "layer": "B",
-  "class": "neighbor",
-  "key_type": "class-rule",
-  "key": "abort-kill-sigabrt",
-  "name": "kill自发SIGABRT",
-  "shapes": {
-    "interp": {
-      "rc": null,
-      "wait": "-6",
-      "stdout": "",
-      "stderr": ""
-    },
-    "emit_c": {
-      "rc": null,
-      "wait": "-6",
-      "stdout": "",
-      "stderr": ""
-    }
-  },
-  "cause": "等价形分叉",
-  "normalize": {
-    "equiv_class": "neighbor",
-    "allow_fields": [],
-    "short_transfer_scope": null
-  },
-  "status": "登记邻面",
-  "batch": null,
-  "ruling": {
-    "dispatch_relay": 83211,
-    "files": [
-      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
-    ]
-  },
-  "ruling_gap": "G3 AQ1-AQ8裁定relay号未载",
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "segment2 T3入表评估",
-  "last_seen": "segment2 T3",
-  "gaps": [
-    "G3 AQ裁定号未载;邻面不构成归一资格"
-  ]
-}
-```
-
-### KF-NBR-07
-```json
-{
-  "id": "KF-NBR-07",
-  "layer": "B",
-  "class": "neighbor",
-  "key_type": "class-rule",
-  "key": "abort-signal-no-handler",
-  "name": "signal()无handler",
-  "shapes": {
-    "interp": {
-      "rc": 134,
-      "wait": null,
-      "stdout": "",
-      "stderr": "abort文"
-    },
-    "emit_c": {
-      "rc": null,
-      "wait": "-6",
-      "stdout": "",
-      "stderr": ""
-    }
-  },
-  "cause": "等价形分叉",
-  "normalize": {
-    "equiv_class": "neighbor",
-    "allow_fields": [],
-    "short_transfer_scope": null
-  },
-  "status": "登记邻面",
-  "batch": null,
-  "ruling": {
-    "dispatch_relay": 83211,
-    "files": [
-      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
-    ]
-  },
-  "ruling_gap": "G3 AQ1-AQ8裁定relay号未载",
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "segment2 T3入表评估",
-  "last_seen": "segment2 T3",
-  "gaps": [
-    "G3 AQ裁定号未载;邻面不构成归一资格"
-  ]
-}
-```
-
-### KF-NBR-08
-```json
-{
-  "id": "KF-NBR-08",
-  "layer": "B",
-  "class": "neighbor",
-  "key_type": "class-rule",
-  "key": "abort-fork-wait",
-  "name": "fork子wait形",
-  "shapes": {
-    "interp": {
-      "rc": 134,
-      "wait": null,
-      "stdout": "",
-      "stderr": "子进程wait形"
-    },
-    "emit_c": {
-      "rc": null,
-      "wait": "-6",
-      "stdout": "",
-      "stderr": ""
-    }
-  },
-  "cause": "等价形分叉",
-  "normalize": {
-    "equiv_class": "neighbor",
-    "allow_fields": [],
-    "short_transfer_scope": null
-  },
-  "status": "登记邻面",
-  "batch": null,
-  "ruling": {
-    "dispatch_relay": 83211,
-    "files": [
-      "DESIGN abort-signal-text(ocaml-sci-abort-design)"
-    ]
-  },
-  "ruling_gap": "G3 AQ1-AQ8裁定relay号未载",
-  "pin_lock": null,
-  "applicability": "仅检索",
-  "review": {
-    "shape_change_alarm": "形变即新缺陷冻结待裁",
-    "retest": "定向复测",
-    "retire": "实施批落地退役墓碑",
-    "stale": null,
-    "consecutive_red": null
-  },
-  "first_seen": "segment2 T3入表评估",
-  "last_seen": "segment2 T3",
-  "gaps": [
-    "G3 AQ裁定号未载;邻面不构成归一资格"
-  ]
-}
-```
-
 ## tombstones
 
 ## change_log
@@ -2371,6 +2374,140 @@ registry_sha256: c0642f5d139d3b69ec4322cdf5f6e6a19df562379bb76a43eecb6b234008293
   "ruling_relay": 83843,
   "segment": "segment2",
   "type": "增"
+}
+```
+
+```json
+{
+  "entry_id": "KF-ABT-01",
+  "from_key": "d49c0efa46",
+  "note": "段二闭合T2转正:candidates移entries,补AQ1-AQ8裁定号+83929补号口径,id/key/shapes/status不变",
+  "ruling_relay": 83243,
+  "segment": "segment2",
+  "type": "转正"
+}
+```
+
+```json
+{
+  "entry_id": "KF-ABT-02",
+  "note": "段二闭合C层形锁(AB1/AB2):缺号候选补AQ1-AQ8裁定号+83929补号口径入entries,id/key/shapes/status不变",
+  "ruling_relay": 83243,
+  "segment": "segment2",
+  "type": "增"
+}
+```
+
+```json
+{
+  "entry_id": "KF-DIR-01",
+  "from_key": "0222a233a8",
+  "note": "段二闭合T2转正:candidates移entries,补DQ1-DQ7裁定号+83929补号口径,id/key/shapes/status不变",
+  "ruling_relay": 83278,
+  "segment": "segment2",
+  "type": "转正"
+}
+```
+
+```json
+{
+  "entry_id": "KF-DIR-02",
+  "from_key": "ede20be5ee",
+  "note": "段二闭合T2转正:candidates移entries,补DQ1-DQ7裁定号+83929补号口径,id/key/shapes/status不变",
+  "ruling_relay": 83278,
+  "segment": "segment2",
+  "type": "转正"
+}
+```
+
+```json
+{
+  "entry_id": "KF-DIR-03",
+  "from_key": "aa9973f338",
+  "note": "段二闭合T2转正:candidates移entries,补DQ1-DQ7裁定号+83929补号口径,id/key/shapes/status不变;aa997逐条明裁登记非等价(KQ5)",
+  "ruling_relay": 83278,
+  "segment": "segment2",
+  "type": "转正"
+}
+```
+
+```json
+{
+  "entry_id": "KF-DIR-04",
+  "note": "段二闭合C层形锁(D1窄守卫):缺号候选补DQ1-DQ7裁定号+83929补号口径入entries,id/key/shapes/status不变",
+  "ruling_relay": 83278,
+  "segment": "segment2",
+  "type": "增"
+}
+```
+
+```json
+{
+  "entry_id": "KF-DIR-05",
+  "note": "段二闭合C层形锁(D2随166 held):缺号候选补DQ1-DQ7裁定号+83929补号口径入entries,id/key/shapes/status不变",
+  "ruling_relay": 83278,
+  "segment": "segment2",
+  "type": "增"
+}
+```
+
+```json
+{
+  "entry_id": "KF-NBR-04",
+  "note": "段二闭合abort邻面(B层登记邻面,仅检索不归一):缺号候选补AQ1-AQ8裁定号+83929补号口径入entries,id/key/shapes/status不变",
+  "ruling_relay": 83243,
+  "segment": "segment2",
+  "type": "增"
+}
+```
+
+```json
+{
+  "entry_id": "KF-NBR-05",
+  "note": "段二闭合abort邻面(B层登记邻面,仅检索不归一):缺号候选补AQ1-AQ8裁定号+83929补号口径入entries,id/key/shapes/status不变",
+  "ruling_relay": 83243,
+  "segment": "segment2",
+  "type": "增"
+}
+```
+
+```json
+{
+  "entry_id": "KF-NBR-06",
+  "note": "段二闭合abort邻面(B层登记邻面,仅检索不归一):缺号候选补AQ1-AQ8裁定号+83929补号口径入entries,id/key/shapes/status不变",
+  "ruling_relay": 83243,
+  "segment": "segment2",
+  "type": "增"
+}
+```
+
+```json
+{
+  "entry_id": "KF-NBR-07",
+  "note": "段二闭合abort邻面(B层登记邻面,仅检索不归一):缺号候选补AQ1-AQ8裁定号+83929补号口径入entries,id/key/shapes/status不变",
+  "ruling_relay": 83243,
+  "segment": "segment2",
+  "type": "增"
+}
+```
+
+```json
+{
+  "entry_id": "KF-NBR-08",
+  "note": "段二闭合abort邻面(B层登记邻面,仅检索不归一):缺号候选补AQ1-AQ8裁定号+83929补号口径入entries,id/key/shapes/status不变",
+  "ruling_relay": 83243,
+  "segment": "segment2",
+  "type": "增"
+}
+```
+
+```json
+{
+  "entry_id": "KF-TLS-01/KF-TMO-11..13",
+  "note": "VQ7定版:review.stale=2段/consecutive_red=3(flaky边缘3+tls1),NG3缺口去除",
+  "ruling_relay": 83929,
+  "segment": "segment2",
+  "type": "定版"
 }
 ```
 
