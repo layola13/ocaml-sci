@@ -14521,11 +14521,37 @@ let emit_builtins m buf =
     e "    ret";
   end;
   (* ---- sa_idmap / sa_idset (ASM) ---- *)
+  (* id1 (88842): guards mirroring interp/emit_c -- shared
+     handle counter base 100000 (map/set one pool), colls
+     4096 / entries 16384, set value slice guard (negative
+     empty, null positive / over DATA_MAX returns 1) with
+     heap-bump value storage replacing the unbounded 64K
+     glob arena, get cap signed with null out skip, null
+     out slot/olen loud store-to-non-pointer at the interp
+     write points (unknown handle returns 3 first). *)
+  if List.exists (fun n -> declared n && not (defined n))
+       [ "sa_idmap_new"; "sa_idset_new"; "sa_idmap_get";
+         "sa_idmap_get_u64"; "sa_idmap_has"; "sa_idmap_len";
+         "sa_idset_has"; "sa_idset_len" ] then begin
+    e ".Lsa_id_loud_msg: .ascii \"error[Runtime]: store to non-pointer\\n\"";
+    e ".Lsa_id_loud:";
+    e "    mov eax, 1";
+    e "    mov edi, 2";
+    e "    lea rsi, [rip + .Lsa_id_loud_msg]";
+    e "    mov edx, 37";
+    e "    syscall";
+    e "    mov eax, 60";
+    e "    mov edi, 1";
+    e "    syscall";
+    e "    ud2"
+  end;
   if declared "sa_idmap_new" && not (defined "sa_idmap_new") then begin
     e "sa_idmap_new:";
+    e "    test rdi, rdi";
+    e "    jz .Lsa_id_loud";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_new_loop:";
-    e "    cmp r8, 16";
+    e "    cmp r8, 4096";
     e "    jae .Lsa_idmap_new_full";
     e "    mov rax, r8";
     e "    shl rax, 4";
@@ -14537,11 +14563,15 @@ let emit_builtins m buf =
     e "    jmp .Lsa_idmap_new_loop";
     e ".Lsa_idmap_new_found:";
     e "    mov rax, [rip + sa_idmap_next]";
+    e "    cmp rax, 100000";
+    e "    jae .Lsa_idmap_new_counter";
+    e "    mov rax, 100000";
+    e ".Lsa_idmap_new_counter:";
+    e "    mov [r9], rax";
+    e "    mov [rdi], rax";
     e "    inc rax";
     e "    mov [rip + sa_idmap_next], rax";
-    e "    mov [r9], rax";
     e "    mov qword ptr [r9+8], 0";
-    e "    mov [rdi], rax";
     e "    xor eax, eax";
     e "    ret";
     e ".Lsa_idmap_new_full:";
@@ -14550,9 +14580,11 @@ let emit_builtins m buf =
   end;
   if declared "sa_idset_new" && not (defined "sa_idset_new") then begin
     e "sa_idset_new:";
+    e "    test rdi, rdi";
+    e "    jz .Lsa_id_loud";
     e "    xor r8d, r8d";
     e ".Lsa_idset_new_loop:";
-    e "    cmp r8, 16";
+    e "    cmp r8, 4096";
     e "    jae .Lsa_idset_new_full";
     e "    mov rax, r8";
     e "    shl rax, 4";
@@ -14563,12 +14595,16 @@ let emit_builtins m buf =
     e "    inc r8";
     e "    jmp .Lsa_idset_new_loop";
     e ".Lsa_idset_new_found:";
-    e "    mov rax, [rip + sa_idset_next]";
-    e "    inc rax";
-    e "    mov [rip + sa_idset_next], rax";
+    e "    mov rax, [rip + sa_idmap_next]";
+    e "    cmp rax, 100000";
+    e "    jae .Lsa_idset_new_counter";
+    e "    mov rax, 100000";
+    e ".Lsa_idset_new_counter:";
     e "    mov [r9], rax";
-    e "    mov qword ptr [r9+8], 0";
     e "    mov [rdi], rax";
+    e "    inc rax";
+    e "    mov [rip + sa_idmap_next], rax";
+    e "    mov qword ptr [r9+8], 0";
     e "    xor eax, eax";
     e "    ret";
     e ".Lsa_idset_new_full:";
@@ -14583,7 +14619,7 @@ let emit_builtins m buf =
     e "    jz .Lsa_idmap_free_invalid";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_free_cloop:";
-    e "    cmp r8, 16";
+    e "    cmp r8, 4096";
     e "    jae .Lsa_idmap_free_notfound";
     e "    mov rax, r8";
     e "    shl rax, 4";
@@ -14598,7 +14634,7 @@ let emit_builtins m buf =
     e "    mov qword ptr [r9+8], 0";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_free_eloop:";
-    e "    cmp r8, 1024";
+    e "    cmp r8, 16384";
     e "    jae .Lsa_idmap_free_done";
     e "    mov rax, r8";
     e "    imul rax, rax, 40";
@@ -14630,7 +14666,7 @@ let emit_builtins m buf =
     e "    jz .Lsa_idset_free_invalid";
     e "    xor r8d, r8d";
     e ".Lsa_idset_free_cloop:";
-    e "    cmp r8, 16";
+    e "    cmp r8, 4096";
     e "    jae .Lsa_idset_free_notfound";
     e "    mov rax, r8";
     e "    shl rax, 4";
@@ -14645,7 +14681,7 @@ let emit_builtins m buf =
     e "    mov qword ptr [r9+8], 0";
     e "    xor r8d, r8d";
     e ".Lsa_idset_free_eloop:";
-    e "    cmp r8, 1024";
+    e "    cmp r8, 16384";
     e "    jae .Lsa_idset_free_done";
     e "    mov rax, r8";
     e "    imul rax, rax, 24";
@@ -14684,7 +14720,7 @@ let emit_builtins m buf =
     e "    jz .Lsa_idmap_set_invalid";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_set_cloop:";
-    e "    cmp r8, 16";
+    e "    cmp r8, 4096";
     e "    jae .Lsa_idmap_set_notfound";
     e "    mov rax, r8";
     e "    shl rax, 4";
@@ -14696,9 +14732,33 @@ let emit_builtins m buf =
     e "    jmp .Lsa_idmap_set_cloop";
     e ".Lsa_idmap_set_cfound:";
     e "    mov rbx, r9";
+    e "    test r15, r15";
+    e "    jns .Lsa_idmap_set_vpos";
+    e "    xor r15d, r15d";
+    e "    jmp .Lsa_idmap_set_vok";
+    e ".Lsa_idmap_set_vpos:";
+    e "    cmp r15, 1073741824";
+    e "    jg .Lsa_idmap_set_invalid";
+    e "    test r15, r15";
+    e "    jz .Lsa_idmap_set_vok";
+    e "    test r14, r14";
+    e "    jz .Lsa_idmap_set_invalid";
+    e ".Lsa_idmap_set_vok:";
+    e "    mov rcx, [rip + sa_heap_cursor]";
+    e "    mov rdx, rcx";
+    e "    add rdx, r15";
+    e "    add rdx, 23";
+    e "    and rdx, -16";
+    e ("    cmp rdx, " ^ heap_cap_s);
+    e "    ja .Lsa_idmap_set_full";
+    e "    mov [rip + sa_heap_cursor], rdx";
+    e "    lea rax, [rip + sa_heap]";
+    e "    add rax, rcx";
+    e "    mov [rax], r15";
+    e "    lea r11, [rax+8]";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_set_eloop:";
-    e "    cmp r8, 1024";
+    e "    cmp r8, 16384";
     e "    jae .Lsa_idmap_set_alloc";
     e "    mov rax, r8";
     e "    imul rax, rax, 40";
@@ -14718,7 +14778,7 @@ let emit_builtins m buf =
     e ".Lsa_idmap_set_alloc:";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_set_floop:";
-    e "    cmp r8, 1024";
+    e "    cmp r8, 16384";
     e "    jae .Lsa_idmap_set_full";
     e "    mov rax, r8";
     e "    imul rax, rax, 40";
@@ -14734,15 +14794,9 @@ let emit_builtins m buf =
     e "    mov qword ptr [r10+32], 1";
     e "    inc qword ptr [rbx+8]";
     e ".Lsa_idmap_set_store:";
-    e "    mov rax, [rip + sa_glob_bytes_cursor]";
-    e "    lea rdx, [rip + sa_glob_bytes_arena]";
-    e "    add rdx, rax";
-    e "    mov [r10+16], rdx";
+    e "    mov [r10+16], r11";
     e "    mov [r10+24], r15";
-    e "    add rax, r15";
-    e "    add rax, 8";
-    e "    and rax, -8";
-    e "    mov [rip + sa_glob_bytes_cursor], rax";
+    e "    mov rdx, r11";
     e "    xor ecx, ecx";
     e ".Lsa_idmap_set_copy:";
     e "    cmp rcx, r15";
@@ -14785,7 +14839,7 @@ let emit_builtins m buf =
     e "    jz .Lsa_idmap_setu_invalid";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_setu_cloop:";
-    e "    cmp r8, 16";
+    e "    cmp r8, 4096";
     e "    jae .Lsa_idmap_setu_notfound";
     e "    mov rax, r8";
     e "    shl rax, 4";
@@ -14797,9 +14851,20 @@ let emit_builtins m buf =
     e "    jmp .Lsa_idmap_setu_cloop";
     e ".Lsa_idmap_setu_cfound:";
     e "    mov rbx, r9";
+    e "    mov rcx, [rip + sa_heap_cursor]";
+    e "    mov rdx, rcx";
+    e "    add rdx, 31";
+    e "    and rdx, -16";
+    e ("    cmp rdx, " ^ heap_cap_s);
+    e "    ja .Lsa_idmap_setu_full";
+    e "    mov [rip + sa_heap_cursor], rdx";
+    e "    lea rax, [rip + sa_heap]";
+    e "    add rax, rcx";
+    e "    mov qword ptr [rax], 8";
+    e "    lea r11, [rax+8]";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_setu_eloop:";
-    e "    cmp r8, 1024";
+    e "    cmp r8, 16384";
     e "    jae .Lsa_idmap_setu_alloc";
     e "    mov rax, r8";
     e "    imul rax, rax, 40";
@@ -14819,7 +14884,7 @@ let emit_builtins m buf =
     e ".Lsa_idmap_setu_alloc:";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_setu_floop:";
-    e "    cmp r8, 1024";
+    e "    cmp r8, 16384";
     e "    jae .Lsa_idmap_setu_full";
     e "    mov rax, r8";
     e "    imul rax, rax, 40";
@@ -14835,15 +14900,9 @@ let emit_builtins m buf =
     e "    mov qword ptr [r10+32], 1";
     e "    inc qword ptr [rbx+8]";
     e ".Lsa_idmap_setu_store:";
-    e "    mov rax, [rip + sa_glob_bytes_cursor]";
-    e "    lea rdx, [rip + sa_glob_bytes_arena]";
-    e "    add rdx, rax";
-    e "    mov [r10+16], rdx";
+    e "    mov [r10+16], r11";
     e "    mov qword ptr [r10+24], 8";
-    e "    mov [rdx], r14";
-    e "    add rax, 16";
-    e "    and rax, -8";
-    e "    mov [rip + sa_glob_bytes_cursor], rax";
+    e "    mov [r11], r14";
     e "    xor eax, eax";
     e "    jmp .Lsa_idmap_setu_ret";
     e ".Lsa_idmap_setu_invalid:";
@@ -14878,7 +14937,7 @@ let emit_builtins m buf =
     e "    jz .Lsa_idmap_get_invalid";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_get_cloop:";
-    e "    cmp r8, 16";
+    e "    cmp r8, 4096";
     e "    jae .Lsa_idmap_get_notfound";
     e "    mov rax, r8";
     e "    shl rax, 4";
@@ -14891,7 +14950,7 @@ let emit_builtins m buf =
     e ".Lsa_idmap_get_cfound:";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_get_eloop:";
-    e "    cmp r8, 1024";
+    e "    cmp r8, 16384";
     e "    jae .Lsa_idmap_get_miss";
     e "    mov rax, r8";
     e "    imul rax, rax, 40";
@@ -14907,10 +14966,16 @@ let emit_builtins m buf =
     e "    inc r8";
     e "    jmp .Lsa_idmap_get_eloop";
     e ".Lsa_idmap_get_efound:";
+    e "    test rbx, rbx";
+    e "    jz .Lsa_id_loud";
     e "    mov rax, [r10+24]";
     e "    mov [rbx], rax";
     e "    mov rdx, [r10+16]";
     e "    xor ecx, ecx";
+    e "    test r14, r14";
+    e "    jz .Lsa_idmap_get_copied";
+    e "    test r15, r15";
+    e "    jle .Lsa_idmap_get_copied";
     e ".Lsa_idmap_get_copy:";
     e "    cmp rcx, rax";
     e "    jae .Lsa_idmap_get_copied";
@@ -14922,13 +14987,15 @@ let emit_builtins m buf =
     e "    jmp .Lsa_idmap_get_copy";
     e ".Lsa_idmap_get_copied:";
     e "    cmp r15, rax";
-    e "    jb .Lsa_idmap_get_trunc";
+    e "    jl .Lsa_idmap_get_trunc";
     e "    xor eax, eax";
     e "    jmp .Lsa_idmap_get_ret";
     e ".Lsa_idmap_get_trunc:";
     e "    mov eax, 9";
     e "    jmp .Lsa_idmap_get_ret";
     e ".Lsa_idmap_get_miss:";
+    e "    test rbx, rbx";
+    e "    jz .Lsa_id_loud";
     e "    mov qword ptr [rbx], 0";
     e "    mov eax, 3";
     e "    jmp .Lsa_idmap_get_ret";
@@ -14957,7 +15024,7 @@ let emit_builtins m buf =
     e "    jz .Lsa_idmap_getu_invalid";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_getu_cloop:";
-    e "    cmp r8, 16";
+    e "    cmp r8, 4096";
     e "    jae .Lsa_idmap_getu_notfound";
     e "    mov rax, r8";
     e "    shl rax, 4";
@@ -14970,7 +15037,7 @@ let emit_builtins m buf =
     e ".Lsa_idmap_getu_cfound:";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_getu_eloop:";
-    e "    cmp r8, 1024";
+    e "    cmp r8, 16384";
     e "    jae .Lsa_idmap_getu_notfound";
     e "    mov rax, r8";
     e "    imul rax, rax, 40";
@@ -14988,6 +15055,8 @@ let emit_builtins m buf =
     e ".Lsa_idmap_getu_efound:";
     e "    cmp qword ptr [r10+24], 8";
     e "    jne .Lsa_idmap_getu_invalid";
+    e "    test r14, r14";
+    e "    jz .Lsa_id_loud";
     e "    mov rax, [r10+16]";
     e "    mov rax, [rax]";
     e "    mov [r14], rax";
@@ -15016,7 +15085,7 @@ let emit_builtins m buf =
     e "    jz .Lsa_idmap_has_invalid";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_has_cloop:";
-    e "    cmp r8, 16";
+    e "    cmp r8, 4096";
     e "    jae .Lsa_idmap_has_notfound";
     e "    mov rax, r8";
     e "    shl rax, 4";
@@ -15029,7 +15098,7 @@ let emit_builtins m buf =
     e ".Lsa_idmap_has_cfound:";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_has_eloop:";
-    e "    cmp r8, 1024";
+    e "    cmp r8, 16384";
     e "    jae .Lsa_idmap_has_miss";
     e "    mov rax, r8";
     e "    imul rax, rax, 40";
@@ -15045,10 +15114,14 @@ let emit_builtins m buf =
     e "    inc r8";
     e "    jmp .Lsa_idmap_has_eloop";
     e ".Lsa_idmap_has_efound:";
+    e "    test r14, r14";
+    e "    jz .Lsa_id_loud";
     e "    mov qword ptr [r14], 1";
     e "    xor eax, eax";
     e "    jmp .Lsa_idmap_has_ret";
     e ".Lsa_idmap_has_miss:";
+    e "    test r14, r14";
+    e "    jz .Lsa_id_loud";
     e "    mov qword ptr [r14], 0";
     e "    xor eax, eax";
     e "    jmp .Lsa_idmap_has_ret";
@@ -15074,7 +15147,7 @@ let emit_builtins m buf =
     e "    jz .Lsa_idmap_remove_invalid";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_remove_cloop:";
-    e "    cmp r8, 16";
+    e "    cmp r8, 4096";
     e "    jae .Lsa_idmap_remove_notfound";
     e "    mov rax, r8";
     e "    shl rax, 4";
@@ -15088,7 +15161,7 @@ let emit_builtins m buf =
     e "    mov rbx, r9";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_remove_eloop:";
-    e "    cmp r8, 1024";
+    e "    cmp r8, 16384";
     e "    jae .Lsa_idmap_remove_notfound";
     e "    mov rax, r8";
     e "    imul rax, rax, 40";
@@ -15129,7 +15202,7 @@ let emit_builtins m buf =
     e "    jz .Lsa_idmap_len_invalid";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_len_cloop:";
-    e "    cmp r8, 16";
+    e "    cmp r8, 4096";
     e "    jae .Lsa_idmap_len_notfound";
     e "    mov rax, r8";
     e "    shl rax, 4";
@@ -15140,6 +15213,8 @@ let emit_builtins m buf =
     e "    inc r8";
     e "    jmp .Lsa_idmap_len_cloop";
     e ".Lsa_idmap_len_cfound:";
+    e "    test r13, r13";
+    e "    jz .Lsa_id_loud";
     e "    mov rax, [r9+8]";
     e "    mov [r13], rax";
     e "    xor eax, eax";
@@ -15162,7 +15237,7 @@ let emit_builtins m buf =
     e "    jz .Lsa_idmap_clear_invalid";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_clear_cloop:";
-    e "    cmp r8, 16";
+    e "    cmp r8, 4096";
     e "    jae .Lsa_idmap_clear_notfound";
     e "    mov rax, r8";
     e "    shl rax, 4";
@@ -15176,7 +15251,7 @@ let emit_builtins m buf =
     e "    mov qword ptr [r9+8], 0";
     e "    xor r8d, r8d";
     e ".Lsa_idmap_clear_eloop:";
-    e "    cmp r8, 1024";
+    e "    cmp r8, 16384";
     e "    jae .Lsa_idmap_clear_done";
     e "    mov rax, r8";
     e "    imul rax, rax, 40";
@@ -15212,7 +15287,7 @@ let emit_builtins m buf =
     e "    jz .Lsa_idset_has_invalid";
     e "    xor r8d, r8d";
     e ".Lsa_idset_has_cloop:";
-    e "    cmp r8, 16";
+    e "    cmp r8, 4096";
     e "    jae .Lsa_idset_has_notfound";
     e "    mov rax, r8";
     e "    shl rax, 4";
@@ -15225,7 +15300,7 @@ let emit_builtins m buf =
     e ".Lsa_idset_has_cfound:";
     e "    xor r8d, r8d";
     e ".Lsa_idset_has_eloop:";
-    e "    cmp r8, 1024";
+    e "    cmp r8, 16384";
     e "    jae .Lsa_idset_has_miss";
     e "    mov rax, r8";
     e "    imul rax, rax, 24";
@@ -15241,10 +15316,14 @@ let emit_builtins m buf =
     e "    inc r8";
     e "    jmp .Lsa_idset_has_eloop";
     e ".Lsa_idset_has_efound:";
+    e "    test r14, r14";
+    e "    jz .Lsa_id_loud";
     e "    mov qword ptr [r14], 1";
     e "    xor eax, eax";
     e "    jmp .Lsa_idset_has_ret";
     e ".Lsa_idset_has_miss:";
+    e "    test r14, r14";
+    e "    jz .Lsa_id_loud";
     e "    mov qword ptr [r14], 0";
     e "    xor eax, eax";
     e "    jmp .Lsa_idset_has_ret";
@@ -15270,7 +15349,7 @@ let emit_builtins m buf =
     e "    jz .Lsa_idset_remove_invalid";
     e "    xor r8d, r8d";
     e ".Lsa_idset_remove_cloop:";
-    e "    cmp r8, 16";
+    e "    cmp r8, 4096";
     e "    jae .Lsa_idset_remove_notfound";
     e "    mov rax, r8";
     e "    shl rax, 4";
@@ -15284,7 +15363,7 @@ let emit_builtins m buf =
     e "    mov rbx, r9";
     e "    xor r8d, r8d";
     e ".Lsa_idset_remove_eloop:";
-    e "    cmp r8, 1024";
+    e "    cmp r8, 16384";
     e "    jae .Lsa_idset_remove_notfound";
     e "    mov rax, r8";
     e "    imul rax, rax, 24";
@@ -15325,7 +15404,7 @@ let emit_builtins m buf =
     e "    jz .Lsa_idset_len_invalid";
     e "    xor r8d, r8d";
     e ".Lsa_idset_len_cloop:";
-    e "    cmp r8, 16";
+    e "    cmp r8, 4096";
     e "    jae .Lsa_idset_len_notfound";
     e "    mov rax, r8";
     e "    shl rax, 4";
@@ -15336,6 +15415,8 @@ let emit_builtins m buf =
     e "    inc r8";
     e "    jmp .Lsa_idset_len_cloop";
     e ".Lsa_idset_len_cfound:";
+    e "    test r13, r13";
+    e "    jz .Lsa_id_loud";
     e "    mov rax, [r9+8]";
     e "    mov [r13], rax";
     e "    xor eax, eax";
@@ -15358,7 +15439,7 @@ let emit_builtins m buf =
     e "    jz .Lsa_idset_clear_invalid";
     e "    xor r8d, r8d";
     e ".Lsa_idset_clear_cloop:";
-    e "    cmp r8, 16";
+    e "    cmp r8, 4096";
     e "    jae .Lsa_idset_clear_notfound";
     e "    mov rax, r8";
     e "    shl rax, 4";
@@ -15372,7 +15453,7 @@ let emit_builtins m buf =
     e "    mov qword ptr [r9+8], 0";
     e "    xor r8d, r8d";
     e ".Lsa_idset_clear_eloop:";
-    e "    cmp r8, 1024";
+    e "    cmp r8, 16384";
     e "    jae .Lsa_idset_clear_done";
     e "    mov rax, r8";
     e "    imul rax, rax, 24";
@@ -15407,7 +15488,7 @@ let emit_builtins m buf =
     e "    jz .Lsa_idset_add_invalid";
     e "    xor r8d, r8d";
     e ".Lsa_idset_add_cloop:";
-    e "    cmp r8, 16";
+    e "    cmp r8, 4096";
     e "    jae .Lsa_idset_add_notfound";
     e "    mov rax, r8";
     e "    shl rax, 4";
@@ -15421,7 +15502,7 @@ let emit_builtins m buf =
     e "    mov rbx, r9";
     e "    xor r8d, r8d";
     e ".Lsa_idset_add_eloop:";
-    e "    cmp r8, 1024";
+    e "    cmp r8, 16384";
     e "    jae .Lsa_idset_add_alloc";
     e "    mov rax, r8";
     e "    imul rax, rax, 24";
@@ -15442,7 +15523,7 @@ let emit_builtins m buf =
     e ".Lsa_idset_add_alloc:";
     e "    xor r8d, r8d";
     e ".Lsa_idset_add_floop:";
-    e "    cmp r8, 1024";
+    e "    cmp r8, 16384";
     e "    jae .Lsa_idset_add_full";
     e "    mov rax, r8";
     e "    imul rax, rax, 24";
@@ -129178,11 +129259,11 @@ let emit_asm m =
   e "sa_glob_bytes_cursor: .skip 8";
   e "sa_bb_tab: .skip 131072";
   e "sa_bb_next: .skip 8";
-  e "sa_idmap_colls: .skip 256";
-  e "sa_idmap_entries: .skip 40960";
+  e "sa_idmap_colls: .skip 65536";
+  e "sa_idmap_entries: .skip 655360";
   e "sa_idmap_next: .skip 8";
-  e "sa_idset_colls: .skip 256";
-  e "sa_idset_entries: .skip 24576";
+  e "sa_idset_colls: .skip 65536";
+  e "sa_idset_entries: .skip 393216";
   e "sa_idset_next: .skip 8";
   e "sa_term_sessions: .skip 1024";
   e "sa_term_epolls: .skip 256";

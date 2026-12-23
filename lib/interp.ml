@@ -42702,16 +42702,28 @@ and call_builtin it name args =
       else (match Hashtbl.find_opt it.idmaps h with
        | None -> VInt 3L
        | Some m ->
-           let v =
-             if name = "sa_idmap_set_u64" then begin
-               let b = Bytes.create 8 in
-               Bytes.set_int64_le b 0 (to_int64 (need 2));
-               Bytes.to_string b
-             end else
-               bytes_of_ptr it (need 2) (Int64.to_int (to_int64 (need 3)))
+           (* id1 (88842): null positive len / len over
+              DATA_MAX returns 1 like emit_c sa_cx_st_in
+              bad; negative len is the empty value. *)
+           let vlen =
+             if name = "sa_idmap_set_u64" then 8
+             else Int64.to_int (to_int64 (need 3))
            in
-           Hashtbl.replace m (to_int64 (need 1)) v;
-           VInt 0L)
+           if name <> "sa_idmap_set_u64"
+              && (vlen > 1073741824
+                  || (vlen > 0 && to_int64 (need 2) = 0L))
+           then VInt 1L
+           else begin
+             let v =
+               if name = "sa_idmap_set_u64" then begin
+                 let b = Bytes.create 8 in
+                 Bytes.set_int64_le b 0 (to_int64 (need 2));
+                 Bytes.to_string b
+               end else bytes_of_ptr it (need 2) vlen
+             in
+             Hashtbl.replace m (to_int64 (need 1)) v;
+             VInt 0L
+           end)
   | "sa_idmap_get" ->
       let h = Int64.to_int (to_int64 (need 0)) in
       if h = 0 then VInt 1L

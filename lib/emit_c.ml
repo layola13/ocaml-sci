@@ -6082,7 +6082,11 @@ static SA_UNUSED SA_INLINE void sa_cx_gunlock(void) {
         (fun s ->
            List.mem s.fname
              [ "sa_global_u64_get"; "sa_global_u64_set_once";
-               "sa_global_u64_add"; "sa_global_bytes_get" ])
+               "sa_global_u64_add"; "sa_global_bytes_get";
+               (* id1 (88842): idmap/idset null slot loud *)
+               "sa_idmap_new"; "sa_idset_new"; "sa_idmap_get";
+               "sa_idmap_get_u64"; "sa_idmap_has"; "sa_idmap_len";
+               "sa_idset_has"; "sa_idset_len" ])
         externs
     then add "store_out";
     let rec close () =
@@ -28273,6 +28277,7 @@ static SA_UNUSED int32_t sa_cx_st_map_new(sa_cx_st_map **tab, uint64_t *tn,
   m->dead = 0;
   m->e = (sa_cx_st_kv *)0;
   m->n = 0;
+  sa_cx_guard_store_out(out);
   sa_cx_slot64(out, h);
   return 0;
 }
@@ -28339,6 +28344,7 @@ static SA_UNUSED int32_t sa_cx_st_copy_out(const char *v, int64_t vlen,
                                            void *olen) {
   int64_t to_copy;
   cap = sa_cx_st_i63(cap);
+  sa_cx_guard_store_out(olen);
   sa_cx_slot64(olen, (uint64_t)vlen);
   to_copy = cap < vlen ? cap : vlen;
   if (to_copy > 0 && out) sa_cx_out_copy(out, v, to_copy);
@@ -28354,6 +28360,7 @@ static SA_UNUSED int32_t sa_cx_st_idmap_get(uint64_t h, uint64_t k, void *out,
   if (!m) return 3;
   e = sa_cx_st_kv_find(m, k);
   if (!e) {
+    sa_cx_guard_store_out(olen);
     sa_cx_slot64(olen, 0);
     return 3;
   }
@@ -28372,6 +28379,7 @@ static SA_UNUSED int32_t sa_cx_st_idmap_get_u64(uint64_t h, uint64_t k,
   e = sa_cx_st_kv_find(m, k);
   if (!e) return 3;
   if (e->vlen != 8) return 1;
+  sa_cx_guard_store_out(out);
   for (i = 0; i < 8; i++) v |= (uint64_t)(unsigned char)e->v[i] << (8 * i);
   sa_cx_slot64(out, v);
   return 0;
@@ -28382,6 +28390,7 @@ static SA_UNUSED int32_t sa_cx_st_map_has(sa_cx_st_map *tab, uint64_t tn,
   if (sa_cx_st_h63(h) == 0) return 1;
   m = sa_cx_st_map_find(tab, tn, (uint64_t)sa_cx_st_h63(h));
   if (!m) return 3;
+  sa_cx_guard_store_out(out);
   sa_cx_slot64(out, sa_cx_st_kv_find(m, k) ? 1 : 0);
   return 0;
 }
@@ -28417,6 +28426,7 @@ static SA_UNUSED int32_t sa_cx_st_map_len(sa_cx_st_map *tab, uint64_t tn,
   if (sa_cx_st_h63(h) == 0) return 1;
   m = sa_cx_st_map_find(tab, tn, (uint64_t)sa_cx_st_h63(h));
   if (!m) return 3;
+  sa_cx_guard_store_out(out);
   sa_cx_slot64(out, sa_cx_st_map_count(m));
   return 0;
 }
