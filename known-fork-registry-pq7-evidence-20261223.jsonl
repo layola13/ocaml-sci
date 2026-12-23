@@ -1,0 +1,21 @@
+{"phase": "probe", "shape": "h01_alloc8_ok", "expect": "ok42", "interp": [42, "", ""], "emit_c": [42, "", ""], "asm": [42, "", ""], "match": true, "silent_ends": []}
+{"phase": "probe", "shape": "h02_exact16m_ok", "expect": "ok65", "interp": [65, "", ""], "emit_c": [65, "", ""], "asm": [65, "", ""], "match": true, "silent_ends": []}
+{"phase": "probe", "shape": "h03_over1_fork", "expect": "fork107", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [235, "", "PANIC: code=107 allocation size out of range\n"], "match": false, "silent_ends": []}
+{"phase": "probe", "shape": "h04_17m_fork", "expect": "fork107", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [235, "", "PANIC: code=107 allocation size out of range\n"], "match": false, "silent_ends": []}
+{"phase": "probe", "shape": "h05_cum_exact_ok", "expect": "ok66", "interp": [66, "", ""], "emit_c": [66, "", ""], "asm": [66, "", ""], "match": true, "silent_ends": []}
+{"phase": "probe", "shape": "h06_cum_over_fork", "expect": "fork107", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [235, "", "PANIC: code=107 allocation size out of range\n"], "match": false, "silent_ends": []}
+{"phase": "probe", "shape": "h07_churn20_fork", "expect": "fork107", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [235, "", "PANIC: code=107 allocation size out of range\n"], "match": false, "silent_ends": []}
+{"phase": "probe", "shape": "h08_1g_fork", "expect": "fork107", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [235, "", "PANIC: code=107 allocation size out of range\n"], "match": false, "silent_ends": []}
+{"phase": "probe", "shape": "g01_gv_ok", "expect": "ok0", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [0, "", ""], "match": true, "silent_ends": []}
+{"phase": "probe", "shape": "g02_hdr1217", "expect": "fork1217", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [193, "", ""], "match": false, "silent_ends": []}
+{"phase": "probe", "shape": "g03_hdr1217_pre", "expect": "fork1217pre", "interp": [0, "pre\n", ""], "emit_c": [0, "pre\n", ""], "asm": [193, "pre\n", ""], "match": false, "silent_ends": []}
+{"phase": "probe", "shape": "g04_mmap_huge_new", "expect": "oom", "interp": [2, "", "Fatal error: exception Out of memory\n"], "emit_c": [0, "", ""], "asm": [0, "", ""], "match": false, "silent_ends": ["emit_c", "asm"]}
+{"phase": "probe", "shape": "g05_mmap_huge_push", "expect": "oom", "interp": [2, "", "Fatal error: exception Out of memory\n"], "emit_c": [-11, "", ""], "asm": [0, "", ""], "match": false, "silent_ends": ["asm"]}
+{"phase": "probe", "shape": "g06_neg_elem", "expect": "oom", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [0, "", ""], "match": true, "silent_ends": ["interp", "emit_c", "asm"]}
+{"phase": "probe", "shape": "g07_neg_max", "expect": "oom", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [0, "", ""], "match": true, "silent_ends": ["interp", "emit_c", "asm"]}
+{"phase": "probe", "shape": "g08_zero_elem", "expect": "ok0", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [0, "", ""], "match": true, "silent_ends": []}
+{"phase": "probe", "shape": "g09_zero_max", "expect": "ok0", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [0, "", ""], "match": true, "silent_ends": []}
+{"phase": "probe", "shape": "g10_mmap_fail_new", "expect": "oom", "interp": [2, "", "Fatal error: exception Invalid_argument(\"Bytes.create\")\n"], "emit_c": [0, "", ""], "asm": [0, "", ""], "match": false, "silent_ends": ["emit_c", "asm"]}
+{"phase": "probe", "shape": "g11_mmap_fail_push", "expect": "oom", "interp": [2, "", "Fatal error: exception Invalid_argument(\"Bytes.create\")\n"], "emit_c": [-11, "", ""], "asm": [-11, "", ""], "match": false, "silent_ends": []}
+{"phase": "probe", "shape": "g12_neg_elem_push", "expect": "oom", "interp": [0, "", ""], "emit_c": [0, "", ""], "asm": [0, "", ""], "match": true, "silent_ends": ["interp", "emit_c", "asm"]}
+{"phase": "probe", "shape": "g13_neg_max_push", "expect": "oom", "interp": [191, "", "PANIC: code=1215 growvec push exceeds reservation\n"], "emit_c": [191, "", "PANIC: code=1215 growvec push exceeds reservation\n"], "asm": [0, "", ""], "match": false, "silent_ends": ["asm"]}
