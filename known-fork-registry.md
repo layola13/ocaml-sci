@@ -2,9 +2,9 @@
 
 由 known-fork-registry.json 生成、勿手改。判定只读单源，视图永不作判定输入。
 schema_version: 2
-counts: entries=30 candidates=0 tombstones=11 change_log=30
+counts: entries=30 candidates=0 tombstones=11 change_log=31
 layers: A=24 B=12 C=5
-registry_sha256: 73b87d85ee7beba7508044b1c6bf2c100fd4955d2a9ff017d4a2d06f9d247265
+registry_sha256: 28d712c60ca1efa8baa40be9bc8db2a3a309fba34887ac36c3133d5cf98555cd
 
 ## entries
 
@@ -75,7 +75,7 @@ registry_sha256: 73b87d85ee7beba7508044b1c6bf2c100fd4955d2a9ff017d4a2d06f9d24726
   "class": "asm-text",
   "key_type": "class-rule",
   "key": "panic-asm-text",
-  "name": "panic ASM无文本(B0/B1/B2)",
+  "name": "panic ASM固定码无文本(B2)",
   "shapes": {
     "interp": {
       "rc": null,
@@ -120,9 +120,10 @@ registry_sha256: 73b87d85ee7beba7508044b1c6bf2c100fd4955d2a9ff017d4a2d06f9d24726
     "consecutive_red": null
   },
   "first_seen": "segment2 T4形锁入表",
-  "last_seen": "segment2 T4",
+  "last_seen": "84911 B1段",
   "gaps": [
-    "PQ4/PQ5 B1动态文->B2固定码待实施;B0修rc经84911段实测修正:rc公式128+(code&127)下1215=191/1216=192/9001=169,ASM裸mov现形已与interp/C全等(设计稿255/128/239为算术误),残差只剩无文本;G4 inferred标注沿用"
+    "PQ4/PQ5 B1动态文已落地(84911第二簇):.Lsa_panic_dyn条件发射helper,Panic/Panic_msg/assert_eq三端逐字节等,probe27match静默0,pin panb1 20名;码/len i63归一+PQ6守卫(len<=0/过1GiB帽/null空文)emit_c sa_panic_user同归一;B0修rc经84911段实测修正:rc公式128+(code&127)下1215=191/1216=192/9001=169,ASM裸mov现形已与interp/C全等(设计稿255/128/239为算术误)",
+    "剩余B2内部固定码rodata整行文(100/107/109/1215push-extend/1216reservation-extend/1402form-UTF8拆标签/9001)待实施,helper入口可复用;子帽过读/守卫面(SIGSEGV/malloc负/heap帽)登记PQ7;G4 inferred标注沿用"
   ]
 }
 ```
@@ -2693,6 +2694,16 @@ registry_sha256: 73b87d85ee7beba7508044b1c6bf2c100fd4955d2a9ff017d4a2d06f9d24726
   "ruling_relay": 84911,
   "segment": "panic-second-text",
   "type": "退役"
+}
+```
+
+```json
+{
+  "entry_id": "KF-ASM-01",
+  "note": "panic ASM动态文B1实施(muse84911自选第二簇,PQ4/PQ6裁定83211):.Lsa_panic_dyn条件发射helper三端逐字节等,probe27match静默0,pin panb1 20名;KF-ASM-01不退役,残差收窄为B2固定码文,batch批号B0/B1/B2不变(B1已落地/B2剩余见gaps),entries30/0/11不变,change_log30->31",
+  "ruling_relay": 84911,
+  "segment": "panic-asm-b1",
+  "type": "改"
 }
 ```
 

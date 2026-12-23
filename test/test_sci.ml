@@ -137038,6 +137038,180 @@ L_E:
   in
   run_case "pan2 stdout pre uni ff c" pan2_pre_src 250 "pre\n";
   expect_run "pan2 stdout pre uni ff interp" pan2_pre_src 250 "pre\n";
+  (* panic ASM dynamic text B1 (KF-ASM-01, muse
+     84911; PQ4/PQ6 83211): Panic/Panic_msg/
+     assert_eq write the interpreter line on all
+     three ends byte for byte.  Code and len are
+     i63-normalised (Int64.to_int truncation:
+     INT64_MIN prints 0, 2^62 prints negative);
+     len<=0 / len past the 1GiB cap / null msg
+     prints the empty text (PQ6).  The ASM helper
+     is conditional: panic-free programs carry no
+     helper or prefix string.  Fixed-code ASM text
+     (B2) stays registered. *)
+  let panb1_read path =
+    let ic = open_in_bin path in
+    let s = really_input_string ic (in_channel_length ic) in
+    close_in ic;
+    s
+  in
+  let panb1_err_all name src want_code want_out want_err =
+    let interp_out = Buffer.create 64 in
+    let interp_err = Buffer.create 64 in
+    let interp_code =
+      let m = Compile.load_source ~filename:"<panb1>" src in
+      ignore (Compile.verify m);
+      Interp.run_module m ~argv:[] ~gas_limit:None
+        ~stdout:(Buffer.add_string interp_out)
+        ~stderr:(Buffer.add_string interp_err)
+    in
+    let run_bin bpath =
+      let opath = Filename.temp_file "panb1" ".out" in
+      let epath = Filename.temp_file "panb1" ".err" in
+      let code =
+        Sys.command
+          (Printf.sprintf "%s >%s 2>%s" (Filename.quote bpath)
+             (Filename.quote opath) (Filename.quote epath))
+      in
+      let out = panb1_read opath in
+      let err = panb1_read epath in
+      List.iter Sys.remove [ opath; epath ];
+      (code, out, err)
+    in
+    let cpath = Filename.temp_file "panb1" ".c" in
+    let cbpath = Filename.temp_file "panb1" ".cbin" in
+    let oc = open_out cpath in
+    output_string oc (r22_emit src);
+    close_out oc;
+    let cbuild =
+      Sys.command
+        (Printf.sprintf "cc -std=c99 -O1 -o %s %s -lm 2>/dev/null"
+           (Filename.quote cbpath) (Filename.quote cpath))
+    in
+    let c_res = if cbuild <> 0 then (-1, "", "") else run_bin cbpath in
+    let spath = Filename.temp_file "panb1" ".s" in
+    let aopath = Filename.temp_file "panb1" ".o" in
+    let abpath = Filename.temp_file "panb1" ".abin" in
+    let oc = open_out spath in
+    output_string oc
+      (Emit_asm.emit_asm
+         (Compile.load_source ~filename:"<panb1>" src));
+    close_out oc;
+    let abuild =
+      Sys.command
+        (Printf.sprintf "as -o %s %s 2>/dev/null && ld -o %s %s 2>/dev/null"
+           (Filename.quote aopath) (Filename.quote spath)
+           (Filename.quote abpath) (Filename.quote aopath))
+    in
+    let a_res = if abuild <> 0 then (-1, "", "") else run_bin abpath in
+    List.iter Sys.remove [ cpath; cbpath; spath; aopath; abpath ];
+    let want = (want_code, want_out, want_err) in
+    report name
+      ((interp_code, Buffer.contents interp_out,
+        Buffer.contents interp_err)
+       = want
+       && c_res = want && a_res = want)
+      (Printf.sprintf "interp %d c %d asm %d errlen %d/%d/%d"
+         interp_code (let (c, _, _) = c_res in c)
+         (let (c, _, _) = a_res in c)
+         (Buffer.length interp_err)
+         (String.length (let (_, _, e) = c_res in e))
+         (String.length (let (_, _, e) = a_res in e)))
+  in
+  panb1_err_all "panb1 panic7 stderr"
+    "@main() -> i32:\nL_E:\n    panic(7)\n" 135 ""
+    "PANIC: code=7 panic\n";
+  panb1_err_all "panb1 panic105 collide stderr"
+    "@main() -> i32:\nL_E:\n    panic(105)\n" 233 ""
+    "PANIC: code=105 panic\n";
+  panb1_err_all "panb1 panic neg1 stderr"
+    "@main() -> i32:\nL_E:\n    panic(-1)\n" 255 ""
+    "PANIC: code=-1 panic\n";
+  panb1_err_all "panb1 panic int64min i63 stderr"
+    "@main() -> i32:\nL_E:\n    x = sub -9223372036854775807, 1\n\
+     \    panic(x)\n"
+    128 "" "PANIC: code=0 panic\n";
+  panb1_err_all "panb1 panic 2p62 i63 stderr"
+    "@main() -> i32:\nL_E:\n    panic(4611686018427387904)\n" 128 ""
+    "PANIC: code=-4611686018427387904 panic\n";
+  panb1_err_all "panb1 msg boom stderr"
+    "@const M = utf8:\"boom\"\n\
+     @main() -> i32:\nL_E:\n    panic_msg(7, &M, 4)\n"
+    135 "" "PANIC: code=7 boom\n";
+  panb1_err_all "panb1 msg boom nl stderr"
+    "@const M = utf8:\"boom\\n\"\n\
+     @main() -> i32:\nL_E:\n    panic_msg(7, &M, 5)\n"
+    135 "" "PANIC: code=7 boom\n\n";
+  panb1_err_all "panb1 msg empty stderr"
+    "@const M = utf8:\"boom\"\n\
+     @main() -> i32:\nL_E:\n    panic_msg(7, &M, 0)\n"
+    135 "" "PANIC: code=7 \n";
+  panb1_err_all "panb1 msg nul stderr"
+    "@const M = hex:\\x61\\x00\\x62\n\
+     @main() -> i32:\nL_E:\n    panic_msg(7, &M, 3)\n"
+    135 "" "PANIC: code=7 a\000b\n";
+  panb1_err_all "panb1 msg 100k stderr"
+    "@main() -> i32:\nL_E:\n    buf = alloc 100000\n\
+     \    memset buf, 120, 100000\n    panic_msg(7, buf, 100000)\n"
+    135 ""
+    ("PANIC: code=7 " ^ String.make 100000 'x' ^ "\n");
+  panb1_err_all "panb1 msg len neg guard stderr"
+    "@const M = utf8:\"boom\"\n\
+     @main() -> i32:\nL_E:\n    panic_msg(7, &M, -1)\n"
+    135 "" "PANIC: code=7 \n";
+  panb1_err_all "panb1 msg len huge guard stderr"
+    "@const M = utf8:\"boom\"\n\
+     @main() -> i32:\nL_E:\n    panic_msg(7, &M, 1099511627776)\n"
+    135 "" "PANIC: code=7 \n";
+  panb1_err_all "panb1 msg null guard stderr"
+    "@main() -> i32:\nL_E:\n    panic_msg(7, 0, 4)\n" 135 ""
+    "PANIC: code=7 \n";
+  panb1_err_all "panb1 msg len topbit5 stderr"
+    "@const M = utf8:\"boom!XYZ\"\n@main() -> i32:\nL_E:\n\
+     \    n = sub -9223372036854775807, 1\n    n = add n, 5\n\
+     \    panic_msg(7, &M, n)\n"
+    135 "" "PANIC: code=7 boom!\n";
+  panb1_err_all "panb1 assert_eq stderr"
+    "@extern sa_assert_eq_i64(a: i64, b: i64, code: i64) -> void\n\
+     @main() -> i32:\nL_E:\n\
+     \    call @sa_assert_eq_i64(5, 6, 777)\n    return 0\n"
+    137 "" "PANIC: code=777 assert_eq\n";
+  panb1_err_all "panb1 assert_eq_at code2p62 stderr"
+    "@extern sa_assert_eq_i64_at(a: i64, b: i64, code: i64) -> void\n\
+     @main() -> i32:\nL_E:\n\
+     \    call @sa_assert_eq_i64_at(5, 6, 4611686018427387904)\n\
+     \    return 0\n"
+    128 "" "PANIC: code=-4611686018427387904 assert_eq\n";
+  panb1_err_all "panb1 assert_eq ok"
+    "@extern sa_assert_eq_i64(a: i64, b: i64, code: i64) -> void\n\
+     @main() -> i32:\nL_E:\n\
+     \    call @sa_assert_eq_i64(5, 5, 777)\n    return 0\n"
+    0 "" "";
+  panb1_err_all "panb1 stdout pre msg"
+    "@const PRE = utf8:\"pre\\n\"\n@const M = utf8:\"boom\"\n\
+     @extern sa_print_bytes(&msg: ptr, len: u64) -> void\n\
+     @main() -> i32:\nL_E:\n    call @sa_print_bytes(&PRE, 4)\n\
+     \    panic_msg(7, &M, 4)\n"
+    135 "pre\n" "PANIC: code=7 boom\n";
+  let panb1_asm_text src =
+    Emit_asm.emit_asm (Compile.load_source ~filename:"<panb1>" src)
+  in
+  let panb1_count hay needle =
+    let n = ref 0 in
+    let lh = String.length hay and ln = String.length needle in
+    for i = 0 to lh - ln do
+      if String.sub hay i ln = needle then incr n
+    done;
+    !n
+  in
+  check "panb1 nopanic no helper"
+    (let t = panb1_asm_text "@main() -> i32:\nL_E:\n    return 0\n" in
+     panb1_count t ".Lsa_panic_dyn:" = 0
+     && panb1_count t "PANIC: code=" = 0);
+  check "panb1 panic one helper"
+    (let t = panb1_asm_text "@main() -> i32:\nL_E:\n    panic(7)\n" in
+     panb1_count t ".Lsa_panic_dyn:" = 1
+     && panb1_count t "PANIC: code=" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
