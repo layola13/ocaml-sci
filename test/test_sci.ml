@@ -16610,6 +16610,14 @@ let test_tls_server_emit_c_weak () =
   Unix.mkdir dir 0o755;
   let cert = Filename.concat dir "cert.pem" in
   let key = Filename.concat dir "key.pem" in
+  let probe = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Unix.bind probe (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+  let port =
+    match Unix.getsockname probe with
+    | Unix.ADDR_INET (_, p) -> p
+    | _ -> 0
+  in
+  Unix.close probe;
   let replace_all s pat rep =
     let buf = Buffer.create (String.length s) in
     let plen = String.length pat in
@@ -16644,7 +16652,7 @@ let test_tls_server_emit_c_weak () =
                (string_of_int (String.length cert)))
             "KEYPATH_PLACEHOLDER" key)
          "KEYPATHLEN_PLACEHOLDER" (string_of_int (String.length key)))
-      "PORT_PLACEHOLDER" "0"
+      "PORT_PLACEHOLDER" (string_of_int port)
   in
   let src =
     replace_all
@@ -16676,9 +16684,14 @@ let test_tls_server_emit_c_weak () =
        report "tls server emit_c 1302 mtls weak-stub" false "cc failed"
      else begin
        let outpath = Filename.concat dir "srv.out" in
+       (* tcp listen/accept are mirrored, tls_server is weak-stub:
+          a bare connect unblocks accept, then tls accept stub
+          fails loudly and the program prints err, rc 1 *)
        let rc =
          Sys.command
-           (Printf.sprintf "timeout 10 %s >%s 2>&1" bpath outpath)
+           (Printf.sprintf
+              "timeout 10 %s >%s 2>&1 & pid=$!;                python3 -c \"import socket,time\n               for _ in range(100):\n               \    try:\n               \        socket.create_connection(('127.0.0.1',%d),1).close(); break\n               \    except OSError:\n               \        time.sleep(0.05)\" ; wait $pid"
+              bpath outpath port)
        in
        let ic = open_in_bin outpath in
        let out =
