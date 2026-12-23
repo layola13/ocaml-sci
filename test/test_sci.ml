@@ -139406,6 +139406,263 @@ L_E:
      && panb1_count t ".Lsw_h_pos:" = 1
      && panb1_count t ".Lew_h_pos:" = 1
      && panb1_count t "jle .Lcpa_m1" = 1);
+  (* KF-NBR-01 sa_string_* producing-cluster guards
+     (88086, self-selected weakest face segment 10):
+     interp bytes_of_ptr treats len <= 0 as the empty
+     string and each name catches null with len > 0
+     into a 0 handle; emit_c sa_cx_st_in mirrors
+     both (repeat count <= 0 empty with bad first,
+     pad target signed and plen normalized,
+     replace negative nlen is the empty needle).
+     The ASM stubs dereferenced null and ran
+     negative len out of bounds (SIGSEGV), tiled
+     pad with unsigned negative plen and returned
+     hay unchanged for negative replace nlen
+     (silent), and from_code_point truncated the
+     code to edi (2^32+65 silently "A").  Probe 56
+     shapes match16/fork40/silent6 -> match55/
+     fork1 (fork = i63 len residual, ruling
+     pending), in-scope silent 0. *)
+  let sp1_pre =
+    "@const OK = utf8:\"ok\\n\"\n\
+     @const BAD = utf8:\"bad\\n\"\n\
+     @const ZERO = utf8:\"zero\\n\"\n\
+     @const NL = utf8:\"\\n\"\n\
+     @const ABC = utf8:\"abc\"\n\
+     @const DEF = utf8:\"def\"\n\
+     @const HAY = utf8:\"abcabc\"\n\
+     @const BC = utf8:\"bc\"\n\
+     @const AB = utf8:\"ab\"\n\
+     @const XY = utf8:\"xy\"\n\
+     @const X = utf8:\"X\"\n\
+     @const MIXU = utf8:\"AbC\"\n\
+     @const MIXL = utf8:\"aBc\"\n\
+     @extern sa_print_bytes(&m: ptr, len: u64) -> void\n\
+     @extern sa_fmt_buffer_data(h: u64) -> ptr\n\
+     @extern sa_fmt_buffer_len(h: u64) -> u64\n\
+     @extern sa_string_concat(a: ptr, alen: u64, b: ptr, blen: u64) -> u64\n\
+     @extern sa_string_from_bytes(p: ptr, len: u64) -> u64\n\
+     @extern sa_string_from_char_code(code: u64) -> u64\n\
+     @extern sa_string_from_code_point(code: u64) -> u64\n\
+     @extern sa_string_to_lower_ascii(p: ptr, len: u64) -> u64\n\
+     @extern sa_string_to_upper_ascii(p: ptr, len: u64) -> u64\n\
+     @extern sa_string_repeat(p: ptr, len: u64, count: u64) -> u64\n\
+     @extern sa_string_pad_start(p: ptr, len: u64, target: u64, pad: ptr, plen: u64) -> u64\n\
+     @extern sa_string_pad_end(p: ptr, len: u64, target: u64, pad: ptr, plen: u64) -> u64\n\
+     @extern sa_string_replace(h: ptr, hlen: u64, n: ptr, nlen: u64, r: ptr, rlen: u64, all: u64) -> u64\n\
+     @emit(h: u64) -> i64:\n\
+     L_E:\n\
+         c0 = eq h, 0\n\
+         br c0 -> L_Z, L_H\n\
+     L_Z:\n\
+         call @sa_print_bytes(&ZERO, 5)\n\
+         !c0\n\
+         r0 = sub 0, 1\n\
+         return r0\n\
+     L_H:\n\
+         !c0\n\
+         d = call @sa_fmt_buffer_data(h)\n\
+         l = call @sa_fmt_buffer_len(h)\n\
+         call @sa_print_bytes(&d, l)\n\
+         call @sa_print_bytes(&NL, 1)\n\
+         !d\n\
+         return l\n"
+  in
+  let sp1_verdict cond releases =
+    Printf.sprintf
+      "    c = %s\n    br c -> L_OK, L_BAD\n\
+       L_OK:\n    call @sa_print_bytes(&OK, 3)\n    br c -> L_D, L_D\n\
+       L_BAD:\n    call @sa_print_bytes(&BAD, 4)\n    br c -> L_D, L_D\n\
+       L_D:\n    !c\n%s    return 42\n"
+      cond releases
+  in
+  let sp1_neg =
+    "    neg = sub 0, 1\n    neg5 = sub 0, 5\n    np = 0 as ptr\n"
+  in
+  try4_all "sp1 concat neg lens"
+    (sp1_pre ^ "@main() -> i32:\nL_E:\n" ^ sp1_neg
+     ^ "    h = call @sa_string_concat(&ABC, neg, &DEF, 3)\n\
+        \    r0 = call @emit(h)\n\
+        \    c0 = eq r0, 3\n\
+        \    q = call @sa_string_concat(&ABC, 3, &DEF, neg)\n\
+        \    r1 = call @emit(q)\n\
+        \    c1 = eq r1, 3\n\
+        \    s = add c0, c1\n\
+        \    !c0\n\
+        \    !c1\n"
+     ^ sp1_verdict "eq s, 2" "    !s\n    !r0\n    !r1\n    !h\n    !q\n    !neg\n    !neg5\n    !np\n")
+    (42, "def\nabc\nok\n", "") (42, "def\nabc\nok\n", "") (42, "def\nabc\nok\n", "");
+  try4_all "sp1 concat frombytes null neg"
+    (sp1_pre ^ "@main() -> i32:\nL_E:\n" ^ sp1_neg
+     ^ "    h = call @sa_string_concat(np, neg, np, neg5)\n\
+        \    r0 = call @emit(h)\n\
+        \    c0 = eq r0, 0\n\
+        \    q = call @sa_string_concat(np, 3, &DEF, 3)\n\
+        \    r1 = call @emit(q)\n\
+        \    c1 = eq r1, neg\n\
+        \    t = call @sa_string_from_bytes(&ABC, neg)\n\
+        \    r2 = call @emit(t)\n\
+        \    c2 = eq r2, 0\n\
+        \    u = call @sa_string_from_bytes(np, 3)\n\
+        \    r3 = call @emit(u)\n\
+        \    c3 = eq r3, neg\n\
+        \    s = add c0, c1\n\
+        \    s = add s, c2\n\
+        \    s = add s, c3\n\
+        \    !c0\n\
+        \    !c1\n\
+        \    !c2\n\
+        \    !c3\n"
+     ^ sp1_verdict "eq s, 4" "    !s\n    !r0\n    !r1\n    !r2\n    !r3\n    !h\n    !q\n    !t\n    !u\n    !neg\n    !neg5\n    !np\n")
+    (42, "\nzero\n\nzero\nok\n", "") (42, "\nzero\n\nzero\nok\n", "") (42, "\nzero\n\nzero\nok\n", "");
+  try4_all "sp1 case neg null"
+    (sp1_pre ^ "@main() -> i32:\nL_E:\n" ^ sp1_neg
+     ^ "    h = call @sa_string_to_lower_ascii(&MIXU, neg)\n\
+        \    r0 = call @emit(h)\n\
+        \    c0 = eq r0, 0\n\
+        \    q = call @sa_string_to_upper_ascii(np, 3)\n\
+        \    r1 = call @emit(q)\n\
+        \    c1 = eq r1, neg\n\
+        \    t = call @sa_string_to_lower_ascii(&MIXU, 3)\n\
+        \    r2 = call @emit(t)\n\
+        \    c2 = eq r2, 3\n\
+        \    u = call @sa_string_to_upper_ascii(&MIXL, neg)\n\
+        \    r3 = call @emit(u)\n\
+        \    c3 = eq r3, 0\n\
+        \    s = add c0, c1\n\
+        \    s = add s, c2\n\
+        \    s = add s, c3\n\
+        \    !c0\n\
+        \    !c1\n\
+        \    !c2\n\
+        \    !c3\n"
+     ^ sp1_verdict "eq s, 4" "    !s\n    !r0\n    !r1\n    !r2\n    !r3\n    !h\n    !q\n    !t\n    !u\n    !neg\n    !neg5\n    !np\n")
+    (42, "\nzero\nabc\n\nok\n", "") (42, "\nzero\nabc\n\nok\n", "") (42, "\nzero\nabc\n\nok\n", "");
+  try4_all "sp1 repeat count len neg"
+    (sp1_pre ^ "@main() -> i32:\nL_E:\n" ^ sp1_neg
+     ^ "    h = call @sa_string_repeat(&AB, 2, neg)\n\
+        \    r0 = call @emit(h)\n\
+        \    c0 = eq r0, 0\n\
+        \    q = call @sa_string_repeat(&AB, neg, 3)\n\
+        \    r1 = call @emit(q)\n\
+        \    c1 = eq r1, 0\n\
+        \    s = add c0, c1\n\
+        \    !c0\n\
+        \    !c1\n"
+     ^ sp1_verdict "eq s, 2" "    !s\n    !r0\n    !r1\n    !h\n    !q\n    !neg\n    !neg5\n    !np\n")
+    (42, "\n\nok\n", "") (42, "\n\nok\n", "") (42, "\n\nok\n", "");
+  try4_all "sp1 repeat null bad first"
+    (sp1_pre ^ "@main() -> i32:\nL_E:\n" ^ sp1_neg
+     ^ "    h = call @sa_string_repeat(np, 2, neg)\n\
+        \    r0 = call @emit(h)\n\
+        \    c0 = eq r0, neg\n\
+        \    q = call @sa_string_repeat(np, neg, 3)\n\
+        \    r1 = call @emit(q)\n\
+        \    c1 = eq r1, 0\n\
+        \    s = add c0, c1\n\
+        \    !c0\n\
+        \    !c1\n"
+     ^ sp1_verdict "eq s, 2" "    !s\n    !r0\n    !r1\n    !h\n    !q\n    !neg\n    !neg5\n    !np\n")
+    (42, "zero\n\nok\n", "") (42, "zero\n\nok\n", "") (42, "zero\n\nok\n", "");
+  try4_all "sp1 padstart len plen target neg"
+    (sp1_pre ^ "@main() -> i32:\nL_E:\n" ^ sp1_neg
+     ^ "    h = call @sa_string_pad_start(&AB, neg, 3, &XY, 2)\n\
+        \    r0 = call @emit(h)\n\
+        \    c0 = eq r0, 3\n\
+        \    q = call @sa_string_pad_start(&AB, 2, 5, &XY, neg)\n\
+        \    r1 = call @emit(q)\n\
+        \    c1 = eq r1, 2\n\
+        \    t = call @sa_string_pad_start(&AB, 2, neg, &XY, 2)\n\
+        \    r2 = call @emit(t)\n\
+        \    c2 = eq r2, 2\n\
+        \    s = add c0, c1\n\
+        \    s = add s, c2\n\
+        \    !c0\n\
+        \    !c1\n\
+        \    !c2\n"
+     ^ sp1_verdict "eq s, 3" "    !s\n    !r0\n    !r1\n    !r2\n    !h\n    !q\n    !t\n    !neg\n    !neg5\n    !np\n")
+    (42, "xyx\nab\nab\nok\n", "") (42, "xyx\nab\nab\nok\n", "") (42, "xyx\nab\nab\nok\n", "");
+  try4_all "sp1 padend normal null padstart null neg"
+    (sp1_pre ^ "@main() -> i32:\nL_E:\n" ^ sp1_neg
+     ^ "    h = call @sa_string_pad_end(&AB, 2, 5, &XY, 2)\n\
+        \    r0 = call @emit(h)\n\
+        \    c0 = eq r0, 5\n\
+        \    q = call @sa_string_pad_end(&AB, 2, 5, np, 2)\n\
+        \    r1 = call @emit(q)\n\
+        \    c1 = eq r1, neg\n\
+        \    t = call @sa_string_pad_start(np, neg, 3, &XY, 2)\n\
+        \    r2 = call @emit(t)\n\
+        \    c2 = eq r2, 3\n\
+        \    s = add c0, c1\n\
+        \    s = add s, c2\n\
+        \    !c0\n\
+        \    !c1\n\
+        \    !c2\n"
+     ^ sp1_verdict "eq s, 3" "    !s\n    !r0\n    !r1\n    !r2\n    !h\n    !q\n    !t\n    !neg\n    !neg5\n    !np\n")
+    (42, "abxyx\nzero\nxyx\nok\n", "") (42, "abxyx\nzero\nxyx\nok\n", "") (42, "abxyx\nzero\nxyx\nok\n", "");
+  try4_all "sp1 replace nlen rlen neg"
+    (sp1_pre ^ "@main() -> i32:\nL_E:\n" ^ sp1_neg
+     ^ "    h = call @sa_string_replace(&HAY, 6, &BC, neg, &X, 1, 0)\n\
+        \    r0 = call @emit(h)\n\
+        \    c0 = eq r0, 7\n\
+        \    q = call @sa_string_replace(&HAY, 6, &BC, 2, &X, neg, 0)\n\
+        \    r1 = call @emit(q)\n\
+        \    c1 = eq r1, 4\n\
+        \    s = add c0, c1\n\
+        \    !c0\n\
+        \    !c1\n"
+     ^ sp1_verdict "eq s, 2" "    !s\n    !r0\n    !r1\n    !h\n    !q\n    !neg\n    !neg5\n    !np\n")
+    (42, "Xabcabc\naabc\nok\n", "") (42, "Xabcabc\naabc\nok\n", "") (42, "Xabcabc\naabc\nok\n", "");
+  try4_all "sp1 replace null fcp wide code"
+    (sp1_pre ^ "@main() -> i32:\nL_E:\n" ^ sp1_neg
+     ^ "    h = call @sa_string_replace(np, 6, &BC, 2, &X, 1, 0)\n\
+        \    r0 = call @emit(h)\n\
+        \    c0 = eq r0, neg\n\
+        \    q = call @sa_string_from_code_point(4294967361)\n\
+        \    r1 = call @emit(q)\n\
+        \    c1 = eq r1, 3\n\
+        \    s = add c0, c1\n\
+        \    !c0\n\
+        \    !c1\n"
+     ^ sp1_verdict "eq s, 2" "    !s\n    !r0\n    !r1\n    !h\n    !q\n    !neg\n    !neg5\n    !np\n")
+    (42, "zero\n\xef\xbf\xbd\nok\n", "") (42, "zero\n\xef\xbf\xbd\nok\n", "") (42, "zero\n\xef\xbf\xbd\nok\n", "");
+  check "sp1 asm guard text"
+    (let t =
+       panb1_asm_text
+         (sp1_pre
+          ^ "@main() -> i32:\n\
+        \  L_E:\n\
+        \    a = call @sa_string_concat(&ABC, 3, &DEF, 3)\n\
+        \    b = call @sa_string_from_bytes(&ABC, 3)\n\
+        \    c = call @sa_string_to_lower_ascii(&MIXU, 3)\n\
+        \    d = call @sa_string_to_upper_ascii(&MIXL, 3)\n\
+        \    e = call @sa_string_repeat(&AB, 2, 3)\n\
+        \    f = call @sa_string_pad_start(&AB, 2, 5, &XY, 2)\n\
+        \    g = call @sa_string_pad_end(&AB, 2, 5, &XY, 2)\n\
+        \    h = call @sa_string_replace(&HAY, 6, &BC, 2, &X, 1, 0)\n\
+        \    i = call @sa_string_from_code_point(65)\n\
+        \    !a\n\
+        \    !b\n\
+        \    !c\n\
+        \    !d\n\
+        \    !e\n\
+        \    !f\n\
+        \    !g\n\
+        \    !h\n\
+        \    !i\n\
+        \    return 0\n")
+     in
+     panb1_count t ".Lconcat_alen0:" = 1
+     && panb1_count t ".Lfb_empty:" = 1
+     && panb1_count t ".Llower_len0:" = 1
+     && panb1_count t ".Lupper_len0:" = 1
+     && panb1_count t ".Lrepeat_len0:" = 1
+     && panb1_count t ".Lpad_len0:" = 1
+     && panb1_count t ".Lpad_plen0:" = 1
+     && panb1_count t ".Lrep_hlen0:" = 1
+     && panb1_count t ".Lrep_nlen0:" = 1
+     && panb1_count t ".Lrep_rlen0:" = 1
+     && panb1_count t "movsxd rdi, edi" = 0);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
