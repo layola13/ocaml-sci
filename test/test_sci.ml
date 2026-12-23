@@ -33223,8 +33223,10 @@ L_BAD:
 
 
 (* Fn-size guard sci policy (komodo relay 60217): warn >2000,
-   error >5000, no disable switch.  Arena exhaustion must print a
-   diagnostic to stderr instead of silently exiting 235. *)
+   error >5000, no disable switch.  True OOM (static arena plus
+   mmap overflow chunks exhausted) must print a diagnostic to
+   stderr instead of silently exiting 235; a merely arena-sized
+   allocation now succeeds via overflow chunks. *)
 let test_fn_size_and_oom () =
   check_int "fn-size default warn 2000" 2000 Compile.default_fn_size_warn;
   check_int "fn-size default error 5000" 5000 Compile.default_fn_size_limit;
@@ -33252,7 +33254,7 @@ let test_fn_size_and_oom () =
        prog
          "@main() -> i32:\n\
           L_ENTRY:\n\
-          \    p = arena_alloc 536870912\n\
+          \    p = arena_alloc 140737488355328\n\
           \    store p+0, 1 as u64\n\
           \    !p\n\
           \    return 0\n"
@@ -33261,6 +33263,7 @@ let test_fn_size_and_oom () =
      ignore (Compile.verify m);
      let asm = Emit_asm.emit_asm m in
      check "oom diagnostic emitted" (Util.contains asm ".Lsa_oom_die");
+     check "overflow chunk entry emitted" (Util.contains asm ".Lsa_ovf_bump");
      let dir =
        let b = Filename.temp_file "oomasm" "" in
        (try Sys.remove b with _ -> ());
@@ -33293,9 +33296,12 @@ let test_fn_size_and_oom () =
        in
        let err = read_all errpath in
        let code = String.trim (read_all codepath) in
-       report "arena oom asm diagnostic + exit 235"
+       report "true oom asm diagnostic + exit 235"
          (code = "235" && Util.contains err "out of memory"
-          && Util.contains err "arena exhausted")
+          && Util.contains err "heap exhausted"
+          && Util.contains err "cumulative_alloc_bytes="
+          && Util.contains err "high_water_bytes="
+          && Util.contains err "overflow_chunk_bytes=")
          (Printf.sprintf "code=%s err=[%s]" code err)
      end
    with e -> report "arena oom asm" false (Printexc.to_string e))

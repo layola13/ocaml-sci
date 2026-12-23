@@ -53,13 +53,15 @@ advertise CT.
   `sa_std_fd_into_raw(stream, &fd)` -> `start_tls(fd, ...)`.
   Do not pass the stream handle directly.
 - ASM heap is a static 256MiB arena shared by size-class and raw
-  bump allocation; exhaustion prints a diagnostic and exits 235
+  bump allocation; when it fills, allocation continues in mmap
+  overflow chunks (>=64MiB), so cumulative allocation is bounded
+  by host memory.  True OOM prints a diagnostic and exits 235
   (40 for realloc).  Each TLS connection raw-allocates roughly
   600KiB (transcript/flight/record buffers); budget concurrency.
 - `arena_alloc` is never recycled per block.  Long-lived sqrequest
   must use plain `alloc` and release with `!p`; only alloc-root
   releases actually recycle.
-- Interp limits differ (1GiB single-block cap, no 256MiB total);
+- Interp limits differ (1GiB single-block cap, 8GiB live total);
   budget by ASM numbers.
 - fn-size guard: over 2000 flattened instructions warns, over
   5000 errors, cannot be disabled.  Split HTTP build/parse/JSON

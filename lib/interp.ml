@@ -554,22 +554,19 @@ type interp = {
 }
 
 
-(* Interp total live-block cap, mirroring the ASM 256MiB arena.
+(* Interp total live-block cap.  The ASM heap is a static
+   256MiB arena plus mmap overflow chunks, so cumulative (and
+   live) allocation there is bounded by host memory, not by
+   SA_HEAP_MB; the interp cap is therefore a host-protection
+   bound only (8GiB live), no longer mirroring the arena size.
    SA_INTERP_MAX_BYTES overrides (minimum 4096).  Every block
    insertion/replacement/removal goes through block_put/block_remove
    so live_block_bytes stays exact; exceeding the cap traps 107
    instead of growing host memory without bound. *)
 let interp_max_bytes () =
   match Sys.getenv_opt "SA_INTERP_MAX_BYTES" with
-  | Some v -> (try max 4096 (int_of_string v) with _ -> 268435456)
-  | None ->
-      (* mirror the ASM build-time arena size when selected *)
-      (match Sys.getenv_opt "SA_HEAP_MB" with
-       | Some v ->
-           (match int_of_string_opt v with
-            | Some mb when mb >= 4 && mb <= 8192 -> mb * 1048576
-            | _ -> 268435456)
-       | None -> 268435456)
+  | Some v -> (try max 4096 (int_of_string v) with _ -> 8589934592)
+  | None -> 8589934592
 
 let block_put it id bytes =
   let old =
