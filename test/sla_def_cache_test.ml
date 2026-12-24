@@ -2929,6 +2929,72 @@ let () =
   Unix.putenv "SLA_DEFCACHE_DIR" cor_cache;
   Unix.putenv "SLA_DEFCACHE" "0";
 
+  (* layer 2b step 42: larger multi-def file, timing of
+     whole (off) vs mint vs warm hit vs one-def-edit
+     splice, all byte-equal to cache-off.  Times are
+     printed for the record, never asserted (wall clock
+     on a shared box is not a correctness gate). *)
+  let e2e42_dir = Filename.concat gather_dir "e2e42" in
+  (try Unix.mkdir e2e42_dir 0o755 with _ -> ());
+  let big_path = Filename.concat e2e42_dir "big.sla" in
+  let big_cache = Filename.concat e2e42_dir "cache42" in
+  let big_src edit =
+    let b = Buffer.create 16384 in
+    for i = 0 to 399 do
+      Printf.bprintf b "fn f%d() -> i32 { return %d; }\n" i
+        (if i = 200 then edit else i)
+    done;
+    Buffer.add_string b
+      "fn main() -> i32 { return f0() + f200() + f399(); }\n";
+    Buffer.contents b
+  in
+  let src42 = big_src 200 in
+  write_file big_path src42;
+  Unix.putenv "SLA_DEFCACHE_DIR" big_cache;
+  let timed label f =
+    let t0 = Unix.gettimeofday () in
+    let r = f () in
+    Printf.printf "e2e42 timing %s: %.3fs\n%!" label
+      (Unix.gettimeofday () -. t0);
+    r
+  in
+  Unix.putenv "SLA_DEFCACHE" "0";
+  let big_off =
+    timed "whole-off" (fun () ->
+      Sla_frontend.compile_to_sa ~filename:big_path src42)
+  in
+  Unix.putenv "SLA_DEFCACHE" "1";
+  let big_mint =
+    timed "mint" (fun () ->
+      Sla_frontend.compile_to_sa ~filename:big_path src42)
+  in
+  let big_hit =
+    timed "warm-hit" (fun () ->
+      Sla_frontend.compile_to_sa ~filename:big_path src42)
+  in
+  check "e2e42: 400-def mint/hit byte-equal whole-off"
+    (big_mint = big_off && big_hit = big_off);
+  let src42e = big_src 777 in
+  write_file big_path src42e;
+  Unix.putenv "SLA_DEFCACHE" "0";
+  let big_edit_off =
+    timed "edited-whole-off" (fun () ->
+      Sla_frontend.compile_to_sa ~filename:big_path src42e)
+  in
+  Unix.putenv "SLA_DEFCACHE" "1";
+  let big_splice =
+    timed "one-def-edit-splice" (fun () ->
+      Sla_frontend.compile_to_sa ~filename:big_path src42e)
+  in
+  let big_splice_hit =
+    timed "edited-warm-hit" (fun () ->
+      Sla_frontend.compile_to_sa ~filename:big_path src42e)
+  in
+  check "e2e42: one-def edit splice/hit byte-equal edited-off"
+    (big_edit_off <> big_off && big_splice = big_edit_off
+     && big_splice_hit = big_edit_off);
+  Unix.putenv "SLA_DEFCACHE" "0";
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
