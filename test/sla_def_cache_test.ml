@@ -1172,6 +1172,16 @@ let () =
        ~source:mid2_v2 ~whole:whole_mid2
      = (Sla_frontend.compile_to_sa mid2_v2, Whole_disabled)
      && !prev_calls = 2);
+  (* layer 2b step 17: exact no-change returns prev_out,
+     whole (which would lower mid2_v2 here) never runs *)
+  check "prev-pair exact no-change returns prev_out, no whole"
+    (compile_prev_or_whole ~enabled:true ~prev_source:mid2_v1
+       ~prev_out:(Sla_frontend.compile_to_sa mid2_v1)
+       ~source:mid2_v1 ~whole:whole_mid2
+     = (Sla_frontend.compile_to_sa mid2_v1, Cached_no_change)
+     && !prev_calls = 2
+     && compile_outcome_name Cached_no_change
+        = "cached_no_change");
   check "detection reason names are stable"
     (fallback_reason_name No_change = "no_change"
      && fallback_reason_name (Multiple_changed [ "a"; "b" ])
@@ -1254,19 +1264,24 @@ let () =
      = ( Sla_frontend.compile_to_sa mid2_v1,
          Whole_fallback Prev_missing )
      && !cached_calls = 2);
-  check "cached enabled same source no_change byte-exact"
+  check "cached enabled same source cached_no_change, no whole"
     (compile_cached_or_whole ~enabled:true ~dir:cache_dir
        ~key:"/probe/b.sla" ~source:mid2_v1
        ~whole:(whole_of mid2_v1)
-     = ( Sla_frontend.compile_to_sa mid2_v1,
-         Whole_fallback No_change )
-     && !cached_calls = 3);
+     = (Sla_frontend.compile_to_sa mid2_v1, Cached_no_change)
+     && !cached_calls = 2);
+  check "cached pair unchanged after cached_no_change refresh"
+    (match load_prev_pair ~dir:cache_dir ~key:"/probe/b.sla" with
+     | Ok pair ->
+         pair.prev_source = mid2_v1
+         && pair.prev_out = Sla_frontend.compile_to_sa mid2_v1
+     | Error _ -> false);
   check "cached enabled single change splices, no whole"
     (compile_cached_or_whole ~enabled:true ~dir:cache_dir
        ~key:"/probe/b.sla" ~source:mid2_v2
        ~whole:(whole_of mid2_v2)
      = (Sla_frontend.compile_to_sa mid2_v2, Spliced)
-     && !cached_calls = 3);
+     && !cached_calls = 2);
   check "cached pair refreshed after splice"
     (match load_prev_pair ~dir:cache_dir ~key:"/probe/b.sla" with
      | Ok pair ->
@@ -1284,7 +1299,7 @@ let () =
      with
      | out, Whole_fallback (Prev_corrupt _) ->
          out = Sla_frontend.compile_to_sa mid2_v2
-         && !cached_calls = 4
+         && !cached_calls = 3
          && (match
                load_prev_pair ~dir:cache_dir ~key:"/probe/b.sla"
              with
@@ -1307,6 +1322,15 @@ let () =
     (Sla_frontend.compile_to_sa ~filename:wire_file mid2_v1
      = Sla_frontend.compile_to_sa mid2_v1
      && Sys.file_exists (prev_pair_path ~dir:wire_dir ~key:wire_file));
+  check "wired compile_to_sa same source byte-exact vs whole"
+    (Sla_frontend.compile_to_sa ~filename:wire_file mid2_v1
+     = Sla_frontend.compile_to_sa mid2_v1
+     && (match load_prev_pair ~dir:wire_dir ~key:wire_file with
+         | Ok pair ->
+             pair.prev_source = mid2_v1
+             && pair.prev_out
+                = Sla_frontend.compile_to_sa mid2_v1
+         | Error _ -> false));
   check "wired compile_to_sa single change byte-exact vs whole"
     (Sla_frontend.compile_to_sa ~filename:wire_file mid2_v2
      = Sla_frontend.compile_to_sa mid2_v2

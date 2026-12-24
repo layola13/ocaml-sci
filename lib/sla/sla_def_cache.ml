@@ -2025,11 +2025,13 @@ let splice_source_changed ~prev_out ~name ~source :
    flag can never silently enable splicing. *)
 type compile_outcome =
   | Spliced
+  | Cached_no_change
   | Whole_disabled
   | Whole_fallback of fallback_reason
 
 let compile_outcome_name = function
   | Spliced -> "spliced"
+  | Cached_no_change -> "cached_no_change"
   | Whole_disabled -> "whole_disabled"
   | Whole_fallback reason ->
       "whole_fallback: " ^ fallback_reason_name reason
@@ -2084,10 +2086,21 @@ let single_changed_def ~prev_source ~source :
    disabled runs [whole] untouched; enabled detects the one
    changed function and splices, else runs [whole] once with
    the detection/splice reason.  Persistence of the pair is
-   step 16 below. *)
+   step 16 below.
+
+   Layer 2b step 17: exact no-change shortcut.  Enabled and
+   [source] byte-identical to [prev_source] returns [prev_out]
+   without running [whole]: lowering is deterministic on the
+   expanded text (the wired caller excludes [@import], so no
+   external file can have shifted under an identical source),
+   and the persisted pair is version-pinned at load.  Only
+   exact equality shortcuts; a hash-equal but textually
+   different source still goes through detection below, so
+   every other route and fallback reason is unchanged. *)
 let compile_prev_or_whole ~enabled ~prev_source ~prev_out
     ~source ~whole : string * compile_outcome =
   if not enabled then (whole (), Whole_disabled)
+  else if prev_source = source then (prev_out, Cached_no_change)
   else
     match single_changed_def ~prev_source ~source with
     | Error reason -> (whole (), Whole_fallback reason)
@@ -2216,10 +2229,12 @@ let load_prev_pair ~dir ~key : (prev_pair, fallback_reason) result =
    the old one).  Enabled loads the persisted pair for [key]:
    missing/corrupt/version falls back to [whole] once with
    that reason; a loaded pair goes through step 15 detection
-   + splice.  After any successful enabled compile (splice
-   or whole fallback) the pair is refreshed to the current
-   source/output; a failed refresh is swallowed (the output
-   is already correct, the next run just falls back again).
+   + splice (exact no-change returns the persisted output,
+   step 17).  After any successful enabled compile (splice,
+   cached no-change or whole fallback) the pair is refreshed
+   to the current source/output; a failed refresh is
+   swallowed (the output is already correct, the next run
+   just falls back again).
    If [whole] raises, nothing is written. *)
 let compile_cached_or_whole ~enabled ~dir ~key ~source ~whole :
     string * compile_outcome =
