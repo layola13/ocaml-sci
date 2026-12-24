@@ -4516,6 +4516,91 @@ let () =
   check "e2e65: 400-def successive chain x30 byte-equal off"
     !chain65_bench_ok;
 
+  (* layer2b-66: signatures_match single walk vs old
+     map/exists/filter_map/map-compare, over synthetic prev
+     defs (preamble drop, import/test/impl prefix strips,
+     struct/enum, None-signature kinds, malformed prefixes)
+     and decl lists (match, name/kind mismatch, short/long). *)
+  let mk66 name kind = { name; kind; hash = ""; section = ""; offset = 0 } in
+  let sp66 = Sla_error.dummy_span in
+  let decls66 =
+    [ Sla_ast.Import ("p.sla", sp66);
+      Sla_ast.Struct
+        { Sla_ast.sname = "S"; stparams = []; sfields = []; sspan = sp66 };
+      Sla_ast.Enum
+        { Sla_ast.ename = "E"; evariants = []; espan = sp66 };
+      Sla_ast.Impl
+        { Sla_ast.itype = "S"; imethods = []; ispan = sp66 };
+      Sla_ast.Test { Sla_ast.tname = "t1"; tbody = { Sla_ast.stmts = []; tail = None }; tspan = sp66 } ]
+  in
+  let prev66 =
+    [ mk66 "" Preamble; mk66 "@import:p.sla" Import; mk66 "S" Struct;
+      mk66 "E" Enum; mk66 "impl:S" Impl; mk66 "@test:t1" Test ]
+  in
+  let old66 prev decls =
+    let signatures = List.map split_signature prev in
+    (not (List.exists (fun x -> x = None) signatures))
+    && List.map decl_signature decls
+       = List.filter_map (function Some sig_ -> sig_ | None -> None)
+           signatures
+  in
+  let prev_variants66 =
+    [ []; prev66; List.tl prev66;
+      mk66 "x" Other :: prev66;
+      mk66 "alias" Type_alias :: prev66;
+      mk66 "noprefix" Import :: prev66;
+      mk66 "@import:" Import :: prev66;
+      [ mk66 "" Preamble ]; [ mk66 "" Preamble; mk66 "" Preamble ];
+      prev66 @ [ mk66 "Z" Struct ];
+      [ mk66 "S" Struct; mk66 "E" Enum ] ]
+  in
+  let decl_variants66 =
+    [ []; decls66; List.tl decls66;
+      decls66 @ [ Sla_ast.Import ("q.sla", sp66) ];
+      [ Sla_ast.Struct
+          { Sla_ast.sname = "X"; stparams = []; sfields = [];
+            sspan = sp66 } ] ]
+  in
+  check "e2e66: signatures_match matches old three-list"
+    (List.for_all
+       (fun prev ->
+         List.for_all
+           (fun decls -> signatures_match prev decls = old66 prev decls)
+           decl_variants66)
+       prev_variants66);
+  check "e2e66: pinned match and preamble-only"
+    (signatures_match prev66 decls66
+     && signatures_match [ mk66 "" Preamble ] []
+     && not (signatures_match prev66 (List.tl decls66)));
+  check "e2e66: decl_index_before matches old mapi/filter"
+    (List.for_all
+       (fun def_idx ->
+         decl_index_before prev66 def_idx
+         = (List.map split_signature prev66
+            |> List.mapi (fun i x -> (i, x))
+            |> List.filter (fun (i, x) -> i < def_idx && x <> Some None)
+            |> List.length))
+       [ 0; 1; 2; 5; 6; 99 ]);
+  let chain66_idx = ref 0 in
+  let chain66_bench_ok = ref true in
+  bench43 "compile_prev66_chain400def" (fun () ->
+    let prev, prev_out, cur, cur_off =
+      List.nth chain53_pairs !chain66_idx
+    in
+    incr chain66_idx;
+    match
+      compile_prev_or_whole ~enabled:true ~prev_source:prev
+        ~prev_out ~source:cur ~whole:(fun () -> cur_off)
+    with
+    | out, Spliced ->
+        if out <> cur_off then chain66_bench_ok := false;
+        String.length out
+    | _ ->
+        chain66_bench_ok := false;
+        0);
+  check "e2e66: 400-def successive chain x30 byte-equal off"
+    !chain66_bench_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

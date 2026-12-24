@@ -3382,6 +3382,46 @@ let shape_changed prev cur =
   in
   go 0 [] (prev, cur)
 
+(* Layer 2b step 66: one walk matching split signatures
+   against decl signatures in [reuse_prev_prog], replacing
+   a [split_signature] list, an [exists] scan, a
+   [filter_map] expected list and a [decl_signature] list
+   (three 400-cell lists on the chain).  [false] exactly
+   when the old code bailed: any [split_signature] is
+   [None], or the decl signatures differ from the expected
+   list (preamble entries, [Some None], contribute nothing
+   to expected and consume no decl). *)
+let signatures_match prev decls =
+  let rec go prev decls =
+    match prev with
+    | [] -> decls = []
+    | d :: rest -> (
+        match split_signature d with
+        | None -> false
+        | Some None -> go rest decls
+        | Some (Some sig_) -> (
+            match decls with
+            | [] -> false
+            | decl :: decls' ->
+                decl_signature decl = sig_ && go rest decls'))
+  in
+  go prev decls
+
+(* Decl index of split entry [def_idx]: entries before it
+   that consume a decl.  Only called after
+   [signatures_match] passed, so every [split_signature]
+   is [Some _] and [<> Some None] is exactly
+   [kind <> Preamble]; replaces the mapi/filter/length
+   over the old signatures list. *)
+let decl_index_before prev def_idx =
+  let rec go i acc = function
+    | [] -> acc
+    | d :: rest ->
+        if i >= def_idx then acc
+        else go (i + 1) (if d.kind = Preamble then acc else acc + 1) rest
+  in
+  go 0 0 prev
+
 let reuse_prev_prog ~prev_source ~prev_prog ~source ~name :
     Sla_ast.program option =
   try
@@ -3393,16 +3433,8 @@ let reuse_prev_prog ~prev_source ~prev_prog ~source ~name :
         match changed with
       | [ (def_idx, _pd, cd) ]
         when cd.kind = Func && cd.name = name -> (
-          let signatures = List.map split_signature prev in
-          if List.exists (fun s -> s = None) signatures then None
-          else
-            let expected =
-              List.filter_map
-                (function Some sig_ -> sig_ | None -> None)
-                signatures
-            in
             let decls = prev_prog.Sla_ast.decls in
-            if List.map decl_signature decls <> expected then None
+            if not (signatures_match prev decls) then None
             else
               let generic =
                 List.exists
@@ -3487,13 +3519,7 @@ let reuse_prev_prog ~prev_source ~prev_prog ~source ~name :
                        && f.Sla_ast.ftparams = []
                        && (not f.Sla_ast.is_proto)
                        && not f.Sla_ast.is_extern ->
-                    let decl_idx =
-                      signatures
-                      |> List.mapi (fun i s -> (i, s))
-                      |> List.filter (fun (i, s) ->
-                             i < def_idx && s <> Some None)
-                      |> List.length
-                    in
+                    let decl_idx = decl_index_before prev def_idx in
                     Some
                       { Sla_ast.decls =
                           List.mapi
