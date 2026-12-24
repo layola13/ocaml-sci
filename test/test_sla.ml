@@ -6090,7 +6090,38 @@ let test_bq_demos () =
        let s: String = format(\"{}{}\", \"le\", \"t\"); \
        let a: String = format(\"{}\", \"ZZZZZZZZZZZZZZZZ\"); \
        return v(s) + v(a); }"
-    26
+    26;
+  (* CF: copied strings (substring / collect / branch result,
+     and the heap copies on escape) carry an explicit NUL
+     terminator past their length, like CE computed strings.
+     Native probes before the fix: substring triple scanned
+     192, collect triple 96, branch triple 96 (expected 48). *)
+  expect_run "cf substring ptr param len adjacent"
+    "fn v(tok: ptr) -> i32 { return STR_LEN(tok) as i32; } \
+     fn main() -> i32 { \
+       let m: String = format(\"ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ\"); \
+       let a: String = m[0..16]; \
+       let b: String = m[0..16]; \
+       let c: String = m[0..16]; \
+       return v(a) + v(b) + v(c); }"
+    48;
+  expect_run "cf collect ptr param len adjacent"
+    "fn v(tok: ptr) -> i32 { return STR_LEN(tok) as i32; } \
+     fn main() -> i32 { \
+       let arr: [u8; 16] = [90,90,90,90,90,90,90,90,90,90,90,90,90,90,90,90]; \
+       let a: String = arr.iter().collect<String>(); \
+       let b: String = arr.iter().collect<String>(); \
+       let c: String = arr.iter().collect<String>(); \
+       return v(a) + v(b) + v(c); }"
+    48;
+  expect_run "cf branch ptr param len adjacent"
+    "fn v(tok: ptr) -> i32 { return STR_LEN(tok) as i32; } \
+     fn main() -> i32 { \
+       let a: String = if 1 < 2 { format(\"{}\", \"ZZZZZZZZZZZZZZZZ\") } else { format(\"{}\", \"YYYYYYYYYYYYYYYY\") }; \
+       let b: String = if 1 < 2 { format(\"{}\", \"ZZZZZZZZZZZZZZZZ\") } else { format(\"{}\", \"YYYYYYYYYYYYYYYY\") }; \
+       let c: String = if 1 < 2 { format(\"{}\", \"ZZZZZZZZZZZZZZZZ\") } else { format(\"{}\", \"YYYYYYYYYYYYYYYY\") }; \
+       return v(a) + v(b) + v(c); }"
+    48
 
 
 let () =

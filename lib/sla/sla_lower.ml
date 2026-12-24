@@ -6181,8 +6181,7 @@ and string_operand ctx env (e : expr) : string * string =
       (* Frame buffer like a [format] result: no heap block to
          leak, and the string-return path heap-copies the
          non-durable buffer when it escapes. *)
-      let hb = fresh_reg ctx in
-      emit ctx ((hb) ^ " = stack_alloc " ^ (len));
+      let hb = str_buf_alloc ctx "stack_alloc" len in
       copy_string_into ctx hb (ptr, len);
       Hashtbl.replace ctx.str_lens hb len;
       Hashtbl.replace ctx.str_durable hb false;
@@ -6402,8 +6401,7 @@ and store_elem ctx span home elem i (opnd : operand) =
       let text =
         if Hashtbl.find_opt ctx.str_durable text = Some true then text
         else begin
-          let hb = fresh_reg ctx in
-          emit ctx ((hb) ^ " = alloc " ^ (len_text));
+          let hb = str_buf_alloc ctx "alloc" len_text in
           copy_string_into ctx hb (text, len_text);
           Hashtbl.replace ctx.str_durable hb true;
           hb
@@ -7030,8 +7028,7 @@ and vec_slice_pair ctx home elem : string * string * ty =
       let stride = elem_stride t in
       let bytes = fresh_reg ctx in
       emit ctx ((bytes) ^ " = mul " ^ (len) ^ ", " ^ string_of_int (stride));
-      let dst = fresh_reg ctx in
-      emit ctx ((dst) ^ " = alloc " ^ (bytes));
+      let dst = str_buf_alloc ctx "alloc" bytes in
       let i = fresh_reg ctx in
       emit ctx ((i) ^ " = 0 as u64");
       let l_cond = fresh_label ctx "VSLICE_COND" in
@@ -7061,6 +7058,7 @@ and vec_slice_pair ctx home elem : string * string * ty =
       emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
       emit_terminator ctx ("jmp " ^ (l_cond));
       emit_label ctx l_end;
+      emit_str_nul ctx dst bytes;
       Hashtbl.replace ctx.str_lens dst len;
       Hashtbl.replace ctx.str_durable dst true;
       (dst, len, elem)
@@ -7611,8 +7609,7 @@ and slice_heap_copy ctx span ptr_text len_text elem =
         bytes
       end
     in
-    let hb = fresh_reg ctx in
-    emit ctx ((hb) ^ " = alloc " ^ (bytes_text));
+    let hb = str_buf_alloc ctx "alloc" bytes_text in
     copy_string_into ctx hb (ptr_text, bytes_text);
     Hashtbl.replace ctx.str_durable hb true;
     Hashtbl.replace ctx.str_lens hb len_text;
@@ -8923,8 +8920,7 @@ and iter_fold ctx env (e : expr) src elem init c : operand * ty =
             if Hashtbl.find_opt ctx.str_durable text = Some true
             then text
             else begin
-              let hb = fresh_reg ctx in
-              emit ctx ((hb) ^ " = alloc " ^ (len_text));
+              let hb = str_buf_alloc ctx "alloc" len_text in
               copy_string_into ctx hb (text, len_text);
               Hashtbl.replace ctx.str_durable hb true;
               hb
@@ -9332,8 +9328,7 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
         let text =
           if Hashtbl.find_opt ctx.str_durable text = Some true then text
           else begin
-            let hb = fresh_reg ctx in
-            emit ctx ((hb) ^ " = alloc " ^ (len_text));
+            let hb = str_buf_alloc ctx "alloc" len_text in
             copy_string_into ctx hb (text, len_text);
             Hashtbl.replace ctx.str_durable hb true;
             hb
@@ -10218,6 +10213,7 @@ and coll_copy_key_bytes ctx ptr len =
   emit ctx ((dst) ^ " = alloc " ^ (allocn));
   emit ctx
     ("call @__sla_copy_bytes(" ^ (dst) ^ ", " ^ ((borrow_text ptr)) ^ ", " ^ (len) ^ ")");
+  emit_str_nul ctx dst len;
   (dst, len)
 
 (* Append a fresh entry (the miss path of [insert]): grow if
@@ -12185,8 +12181,7 @@ and store_value_at ctx env span home off fty (value : expr) =
       let text =
         if Hashtbl.find_opt ctx.str_durable text = Some true then text
         else begin
-          let hb = fresh_reg ctx in
-          emit ctx ((hb) ^ " = alloc " ^ (len_text));
+          let hb = str_buf_alloc ctx "alloc" len_text in
           copy_string_into ctx hb (text, len_text);
           Hashtbl.replace ctx.str_durable hb true;
           hb
@@ -12206,8 +12201,7 @@ and store_value_at ctx env span home off fty (value : expr) =
             if Hashtbl.find_opt ctx.str_durable text = Some true then
               text
             else begin
-              let hb = fresh_reg ctx in
-              emit ctx ((hb) ^ " = alloc " ^ (len_text));
+              let hb = str_buf_alloc ctx "alloc" len_text in
               copy_string_into ctx hb (text, len_text);
               Hashtbl.replace ctx.str_durable hb true;
               hb
@@ -14225,10 +14219,10 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
                Vec<u8> or Slice<u8> receiver in the sla subset"
       in
       ctx.need_str_build <- true;
-      let buf = fresh_reg ctx in
-      emit ctx ((buf) ^ " = stack_alloc " ^ (len_text));
+      let buf = str_buf_alloc ctx "stack_alloc" len_text in
       emit ctx
         ("call @__sla_copy_bytes(" ^ (buf) ^ ", " ^ ((borrow_text src)) ^ ", " ^ (len_text) ^ ")");
+      emit_str_nul ctx buf len_text;
       let len_reg = len_reg_of ctx len_text in
       Hashtbl.replace ctx.str_lens buf len_reg;
       (match maxlen with
@@ -15885,8 +15879,7 @@ and raw_ptr_return_operand ctx env (e : expr) : operand =
         if String.length text > 0 && text.[0] = '&' then Imm text
         else Reg text
       else begin
-        let hb = fresh_reg ctx in
-        emit ctx ((hb) ^ " = alloc " ^ (len_text));
+        let hb = str_buf_alloc ctx "alloc" len_text in
         copy_string_into ctx hb (text, len_text);
         Hashtbl.replace ctx.str_durable hb true;
         Reg hb
@@ -15930,8 +15923,7 @@ and lower_call ctx env ~expected (e : expr) name args =
     let (ptr, len, elem) = str_slice_pair ctx env e args in
     match expected with
     | Some (Prim Sa_types.Ptr) when elem = Prim Sa_types.U8 ->
-        let hb = fresh_reg ctx in
-        emit ctx ((hb) ^ " = stack_alloc " ^ (len));
+        let hb = str_buf_alloc ctx "stack_alloc" len in
         copy_string_into ctx hb (ptr, len);
         Hashtbl.replace ctx.str_lens hb len;
         Hashtbl.replace ctx.str_durable hb false;
@@ -17444,6 +17436,28 @@ and string_static_maxlen ctx env (e : expr) : int option =
    buffer is an owned [stack_alloc] home, so branch merges see
    one Active register on every path (a borrowed [&const]
    pointer in a slot would trip the SA capability merge). *)
+(* CF: every string-copy buffer is allocated one byte past
+   its length ([str_buf_alloc]) and [copy_string_into] writes
+   an explicit NUL terminator at [buf + len] ([emit_str_nul]),
+   so a copied string (substring, collect, branch result,
+   heap copy on escape/push/store/return, map/set key, packed
+   slice view, loop-carried assignment) passed to a [ptr]
+   parameter (length by NUL scan) does not read through into
+   the adjacent allocation.  Recorded lengths are unchanged.
+   Callers of [copy_string_into] must size [buf] for len+1. *)
+and str_buf_alloc ctx kind len_text =
+  let cap = fresh_reg ctx in
+  emit ctx ((cap) ^ " = add " ^ (len_text) ^ ", 1");
+  let buf = fresh_reg ctx in
+  emit ctx ((buf) ^ " = " ^ (kind) ^ " " ^ (cap));
+  buf
+
+and emit_str_nul ctx buf len_text =
+  let term = fresh_reg ctx in
+  emit ctx ((term) ^ " = ptr_add " ^ (buf) ^ ", " ^ (len_text));
+  emit ctx ("store " ^ (term) ^ "+0, 0 as u8");
+  emit ctx ("!" ^ (term))
+
 and copy_string_into ctx buf (text, len_text) =
   match Hashtbl.find_opt ctx.str_info text with
   | Some (_len, content) ->
@@ -17451,7 +17465,8 @@ and copy_string_into ctx buf (text, len_text) =
         (fun i c ->
            emit ctx
              ("store " ^ (buf) ^ "+" ^ string_of_int (i) ^ ", " ^ string_of_int ((Char.code c)) ^ " as u8"))
-        content
+        content;
+      emit_str_nul ctx buf (string_of_int (String.length content))
   | None ->
       let src = fresh_reg ctx in
       emit ctx ((src) ^ " = " ^ (text));
@@ -17486,6 +17501,7 @@ and copy_string_into ctx buf (text, len_text) =
       emit ctx ((i_slot) ^ " = " ^ (nxt));
       emit_terminator ctx ("jmp " ^ (l_cond));
       emit_label ctx l_end;
+      emit_str_nul ctx buf len_text;
       (* xiaomao adopt fix: release the source alias register;
          inside an outer loop its redefinition otherwise traps
          RegisterRedefinition (fold string accumulator). *)
@@ -17500,7 +17516,7 @@ and make_result_slot ctx span result_ty string_buf_size =
   | Prim Sa_types.Void -> `Void
   | Prim Sa_types.Ptr ->
       let buf = fresh_reg ctx in
-      emit ctx ((buf) ^ " = stack_alloc " ^ string_of_int (string_buf_size));
+      emit ctx ((buf) ^ " = stack_alloc " ^ string_of_int (string_buf_size + 1));
       let len_slot = fresh_reg ctx in
       emit ctx ((len_slot) ^ " = 0 as u64");
       Hashtbl.replace ctx.str_lens buf len_slot;
@@ -19188,8 +19204,7 @@ and lower_string_return ctx env (e : expr) =
   let text =
     if Hashtbl.find_opt ctx.str_durable text = Some true then text
     else begin
-      let hb = fresh_reg ctx in
-      emit ctx ((hb) ^ " = alloc " ^ (len_text));
+      let hb = str_buf_alloc ctx "alloc" len_text in
       copy_string_into ctx hb (text, len_text);
       Hashtbl.replace ctx.str_durable hb true;
       hb
@@ -20186,12 +20201,11 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                                     the next loop iteration and
                                     would zero the carried bytes
                                     before they are copied out. *)
-                                 let hb = fresh_reg ctx in
-                                 emit ctx
-                                   ((hb) ^ " = alloc " ^ (len));
+                                 let hb = str_buf_alloc ctx "alloc" len in
                                  emit ctx
                                    ("call @__sla_copy_bytes(" ^ (hb) ^ ", " ^ ((borrow_text text)) ^ ", " ^ (len) ^ ")");
                                  ctx.need_str_build <- true;
+                                 emit_str_nul ctx hb len;
                                  let oldp = fresh_reg ctx in
                                  emit ctx
                                    ((oldp) ^ " = load " ^ (home) ^ "+0 as ptr");
