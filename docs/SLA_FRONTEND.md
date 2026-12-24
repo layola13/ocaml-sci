@@ -1935,12 +1935,18 @@ lower eagerly: the body runs to completion at the call and
 `await e` (only inside an async body, loud error elsewhere)
 is identity.  No suspension, future state machine, executor
 or interleaving semantics are modelled.  `@derive(Clone)` on
-a struct/enum (optionally `pub`) is the only derive; its
-semantics are the existing builtin deep-copy `.clone()`
-lowering.  Other derive names, duplicates, empty lists and
-`@derive` on non-struct/enum declarations are loud errors.
-Async/@derive sources dump SA byte-identical to their plain
-equivalents (differential probe in the S4d evidence).
+a struct/enum (optionally `pub`) has the existing builtin
+deep-copy `.clone()` semantics.  `@derive(Debug)` /
+`@derive(PartialEq)` on a non-generic struct synthesize
+`debug(self) -> string` / `eq(self, other) -> bool` impl
+methods over the fields (primitive fields directly, string
+fields via `str_eq`, struct/enum fields recursing through
+their own derived methods); other field types, Debug/
+PartialEq on enums or generic structs, other derive names,
+duplicates, empty lists and `@derive` on non-struct/enum
+declarations are loud errors.  Async/@derive sources dump
+SA byte-identical to their plain/hand-written equivalents
+(differential probes in the S4d evidence).
 
 ## Next units (planned)
 

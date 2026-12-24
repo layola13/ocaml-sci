@@ -4050,16 +4050,54 @@ let test_s4d () =
   expect_sla_error "s4d await outside async rejected"
     "fn main() -> i32 { return await 1; }"
     "'await' outside an 'async fn'";
-  expect_sla_error "s4d derive Debug rejected loudly"
-    "@derive(Debug) struct C { n: i32 } fn main() -> i32 { return 0; }"
-    "@derive(Debug) is not in the sla unit 21 S4d subset";
+  expect_run "s4d derive PartialEq struct fields"
+    "@derive(PartialEq) struct P { x: i32, ok: bool, name: string } \
+     fn main() -> i32 { let a = P { x: 3, ok: true, name: \"hi\" }; \
+     let b = P { x: 3, ok: true, name: \"hi\" }; \
+     let c = P { x: 4, ok: true, name: \"hi\" }; \
+     let d = P { x: 3, ok: false, name: \"hi\" }; \
+     let e = P { x: 3, ok: true, name: \"yo\" }; \
+     if !a.eq(b) { return 1; }; if a.eq(c) { return 2; }; \
+     if a.eq(d) { return 3; }; if a.eq(e) { return 4; }; return 5; }"
+    5;
+  expect_run "s4d derive Debug struct format"
+    "@derive(Debug) struct P { x: i32, ok: bool } \
+     fn main() -> i32 { let a = P { x: 3, ok: true }; \
+     if !str_eq(a.debug(), \"P { x: 3, ok: true }\") { return 1; }; \
+     return 2; }"
+    2;
+  expect_run "s4d derive Clone Debug PartialEq combined nested"
+    "@derive(Clone, Debug, PartialEq) struct Inner { n: i32 } \
+     @derive(Debug, PartialEq) struct Outer { inner: Inner, tag: i32 } \
+     fn main() -> i32 { let a = Outer { inner: Inner { n: 7 }, tag: 1 }; \
+     let b = Outer { inner: Inner { n: 7 }, tag: 1 }; \
+     if !a.eq(b) { return 1; }; \
+     if !str_eq(a.debug(), \"Outer { inner: Inner { n: 7 }, tag: 1 }\") \
+       { return 2; }; return 3; }"
+    3;
+  expect_run "s4d derive PartialEq Debug empty struct"
+    "@derive(Debug, PartialEq) struct Unit { } \
+     fn main() -> i32 { let a = Unit { }; let b = Unit { }; \
+     if !a.eq(b) { return 1; }; \
+     if !str_eq(a.debug(), \"Unit {}\") { return 2; }; return 3; }"
+    3;
+  expect_sla_error "s4d derive Hash rejected loudly"
+    "@derive(Hash) struct C { n: i32 } fn main() -> i32 { return 0; }"
+    "@derive(Hash) is not in the sla unit 21 S4d subset";
+  expect_sla_error "s4d derive Debug enum rejected loudly"
+    "@derive(Debug) enum E { A, B } fn main() -> i32 { return 0; }"
+    "@derive(Debug) on an enum is not in the sla unit 21 S4d subset";
+  expect_sla_error "s4d derive PartialEq Vec field rejected loudly"
+    "@derive(PartialEq) struct C { xs: Vec<i32> } \
+     fn main() -> i32 { return 0; }"
+    "field 'xs' has a type outside the sla unit 21 S4d derive subset";
   expect_sla_error "s4d derive duplicate rejected"
     "@derive(Clone, Clone) struct C { n: i32 } \
      fn main() -> i32 { return 0; }"
     "duplicate @derive(Clone)";
   expect_sla_error "s4d derive on fn rejected"
     "@derive(Clone) fn main() -> i32 { return 0; }"
-    "expected 'struct' or 'enum' after @derive(Clone)"
+    "expected 'struct' or 'enum' after @derive(...)"
 
 let () =
   match Array.to_list Sys.argv with

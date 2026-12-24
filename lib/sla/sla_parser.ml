@@ -1961,12 +1961,123 @@ let parse_macro_decl st =
   ignore (accept_sym st Sla_lexer.Semicolon);
   Macro { mname; mparams = List.rev !params; mbody; mspan = sp }
 
-(* [@derive(Clone)] on a struct/enum (unit 21 S4d): the only
-   derive in this subset.  Its semantics are the existing
-   builtin deep-copy [.clone()] lowering for structs/enums
-   (unit 19), so no code is generated here; any other derive
-   name, a duplicate, or an empty list is a loud error, never
-   a silent no-op. *)
+(* [@derive(...)] on a struct/enum (unit 21 S4d).
+   [Clone] semantics are the existing builtin deep-copy
+   [.clone()] lowering for structs/enums (unit 19), so no
+   code is generated for it.  [Debug]/[PartialEq] on a
+   non-generic struct synthesize an [impl] with [debug(self)
+   -> string] / [eq(self, other) -> bool] methods over the
+   fields: primitive fields compare/format directly, string
+   fields compare with [str_eq], struct/enum fields recurse
+   through their own derived [eq]/[debug] (a missing derive
+   there is a loud unknown-method error at lowering), and
+   any other field type (Vec/array/map/set/box/...) is a
+   loud parse error naming the field.  [Debug]/[PartialEq]
+   on enums or generic structs, other derive names,
+   duplicates, and empty lists are loud errors, never
+   silent no-ops.  A user-written [eq]/[debug] method on the
+   same type collides as a duplicate method at lowering. *)
+let derive_field_supported = function
+  | Prim (Sa_types.Void | Sa_types.Blob_handle | Sa_types.V128) -> false
+  | Prim _ | Raw_ptr | Struct_ty _ | Enum_ty _ -> true
+  | _ -> false
+
+let synthesize_derive_impl st (sd : struct_decl) names =
+  let sp = sd.sspan in
+  let expr edesc = { edesc; espan = sp } in
+  let field_of who fname = expr (Field (expr (Ident who), fname)) in
+  List.iter
+    (fun derive ->
+      if derive = "Debug" || derive = "PartialEq" then begin
+        if sd.stparams <> [] then
+          err st
+            (Printf.sprintf
+               "@derive(%s) on generic struct '%s' is not in the \
+                sla unit 21 S4d subset (only non-generic structs)"
+               derive sd.sname);
+        List.iter
+          (fun (fname, fty) ->
+            if not (derive_field_supported fty) then
+              err st
+                (Printf.sprintf
+                   "@derive(%s) on struct '%s': field '%s' has a \
+                    type outside the sla unit 21 S4d derive subset \
+                    (primitive, string, raw ptr, struct or enum \
+                    fields only)"
+                   derive sd.sname fname))
+          sd.sfields
+      end)
+    names;
+  let mk_method fname params ret_ty tail =
+    ( { fname; ftparams = []; params; ret_ty;
+        ret_borrow_origin = None;
+        body = { stmts = []; tail = Some tail };
+        is_extern = false; is_proto = false; is_variadic = false;
+        va_name = None; fspan = sp },
+      true )
+  in
+  let methods = ref [] in
+  if List.mem "PartialEq" names then begin
+    let field_eq (fname, fty) =
+      match fty with
+      | Prim Sa_types.Ptr ->
+          expr
+            (Call
+               ( "str_eq",
+                 [ field_of "self" fname; field_of "other" fname ] ))
+      | Struct_ty _ | Enum_ty _ ->
+          expr
+            (Method_call
+               ( field_of "self" fname, "eq",
+                 [ field_of "other" fname ] ))
+      | _ ->
+          expr
+            (Binary
+               (Eq, field_of "self" fname, field_of "other" fname))
+    in
+    let tail =
+      match List.map field_eq sd.sfields with
+      | [] -> expr (Bool_lit true)
+      | first :: rest ->
+          List.fold_left
+            (fun acc e -> expr (Binary (And, acc, e)))
+            first rest
+    in
+    methods :=
+      mk_method "eq"
+        [ { pname = "other"; pty = Struct_ty sd.sname;
+            pborrow = false; pref = false } ]
+        (Prim Sa_types.I1) tail
+      :: !methods
+  end;
+  if List.mem "Debug" names then begin
+    let fmt =
+      match sd.sfields with
+      | [] -> sd.sname ^ " {{}}"
+      | fields ->
+          sd.sname ^ " {{ "
+          ^ String.concat ", "
+              (List.map (fun (fname, _) -> fname ^ ": {}") fields)
+          ^ " }}"
+    in
+    let arg (fname, fty) =
+      match fty with
+      | Struct_ty _ | Enum_ty _ ->
+          expr (Method_call (field_of "self" fname, "debug", []))
+      | _ -> field_of "self" fname
+    in
+    let tail =
+      expr
+        (Call
+           ("format", expr (String_lit fmt) :: List.map arg sd.sfields))
+    in
+    methods :=
+      mk_method "debug" [] (Prim Sa_types.Ptr) tail :: !methods
+  end;
+  match !methods with
+  | [] -> []
+  | ms -> [ Impl { itype = sd.sname; imethods = List.rev ms; ispan = sp } ]
+
 let parse_derive_decl st =
   expect_sym st Sla_lexer.L_paren "'(' after @derive";
   let names = ref [] in
@@ -1975,11 +2086,12 @@ let parse_derive_decl st =
     | Sla_lexer.Symbol Sla_lexer.R_paren -> advance st
     | Sla_lexer.Ident name ->
         advance st;
-        if name <> "Clone" then
+        if not (List.mem name [ "Clone"; "Debug"; "PartialEq" ]) then
           err st
             (Printf.sprintf
                "@derive(%s) is not in the sla unit 21 S4d subset \
-                (only @derive(Clone) is supported)"
+                (only @derive(Clone), @derive(Debug) and \
+                @derive(PartialEq) are supported)"
                name);
         if List.mem name !names then
           err st
@@ -2001,12 +2113,26 @@ let parse_derive_decl st =
     err st "@derive() with no derive name is not in the sla unit 21 S4d subset";
   ignore (accept_kw st "pub");
   match kind st with
-  | Sla_lexer.Keyword "struct" -> [ parse_struct_decl st ]
-  | Sla_lexer.Keyword "enum" -> [ parse_enum_decl st ]
+  | Sla_lexer.Keyword "struct" -> (
+      match parse_struct_decl st with
+      | Struct sd as decl -> decl :: synthesize_derive_impl st sd !names
+      | _ -> assert false)
+  | Sla_lexer.Keyword "enum" ->
+      List.iter
+        (fun name ->
+          if name <> "Clone" then
+            err st
+              (Printf.sprintf
+                 "@derive(%s) on an enum is not in the sla unit 21 \
+                  S4d subset (only @derive(Clone) for enums; \
+                  Debug/PartialEq derive on structs)"
+                 name))
+        !names;
+      [ parse_enum_decl st ]
   | _ ->
       err st
         (Printf.sprintf
-           "expected 'struct' or 'enum' after @derive(Clone), \
+           "expected 'struct' or 'enum' after @derive(...), \
             found %s"
            (Sla_lexer.describe (cur st)))
 
