@@ -22659,7 +22659,7 @@ sa_env_buffer_free:
     xor r10d, r10d
     xor r8d, r8d
     xor r9d, r9d
-    mov eax, 45
+    mov eax, 0
     syscall
     test rax, rax
     jle .Lio_rl_done
@@ -22789,7 +22789,7 @@ sa_io_buffer_free:
     xor r10d, r10d
     xor r8d, r8d
     xor r9d, r9d
-    mov eax, 45
+    mov eax, 0
     syscall
     test rax, rax
     js .Lio_read_bad
@@ -22868,9 +22868,10 @@ sa_io_read_exact:
     jz .Lio_line_bad
     mov rbx, rax
     lea r15, [rax+24]
+    mov [rsp+8], r13
     xor r13, r13
 .Lio_line_loop:
-    cmp r13, [rsp+40]
+    cmp r13, [rsp+8]
     jae .Lio_line_done
     mov rdi, r12
     dec rdi
@@ -22879,7 +22880,7 @@ sa_io_read_exact:
     xor r10d, r10d
     xor r8d, r8d
     xor r9d, r9d
-    mov eax, 45
+    mov eax, 0
     syscall
     test rax, rax
     jle .Lio_line_done
@@ -22890,6 +22891,7 @@ sa_io_read_exact:
     cmp al, 10
     jne .Lio_line_loop
 .Lio_line_done:
+    mov byte ptr [r15], 0
     lea rax, [rbx+8]
     mov [rax], r13
     mov [r14], rax
