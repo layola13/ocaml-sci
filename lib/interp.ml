@@ -737,6 +737,14 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
                out
            | None -> bytes
          in
+         (* BJ: NUL-terminate @const blocks, matching emit_asm, so
+            C-string scans over escaped SLA ptr strings stop at the
+            declared end instead of reading past the block. *)
+         let bytes =
+           let out = Bytes.make (Bytes.length bytes + 1) '\000' in
+           Bytes.blit bytes 0 out 0 (Bytes.length bytes);
+           out
+         in
          block_put it id bytes
        end;
        Hashtbl.replace it.const_ids c.cname id)

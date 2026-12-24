@@ -285,6 +285,20 @@ let test_frontend () =
   expect_run "str_eq empty strings"
     "fn main() -> i32 { if str_eq(\"\", \"\") { return 3; }; return 0; }"
     3;
+  (* BJ corpus sweep (rosetta 77_http_route): a string literal stored
+     in a ptr-typed struct field escapes as a bare @const pointer and
+     its length is recovered by C-string scan; the @const blob must
+     be NUL-terminated or the scan runs into the adjacent const
+     ("POST" measured through "/jobs"). *)
+  expect_run "str_eq ptr struct field (BJ const NUL)"
+    "struct Request { method: ptr, path: ptr, } \
+     fn route(req: Request) -> i32 { \
+       if str_eq(req.method, \"POST\") { return 202; }; return 404; } \
+     fn main() -> i32 { \
+       let r = Request { method: \"POST\", path: \"/jobs\" }; \
+       if route(r) != 202 { return 1; }; \
+       if !str_eq(r.path, \"/jobs\") { return 2; }; return 0; }"
+    0;
   expect_tests_pass "hello @test str_eq passes"
     "fn main() -> i32 { println(\"hello world\"); return 0; }\n\
      @test \"basic 01 hello world\"() {\n\

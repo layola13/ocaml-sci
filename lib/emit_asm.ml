@@ -137528,13 +137528,25 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
                  e (Printf.sprintf "    .quad %s" lbl))
               c.vtable_slots
         | _ ->
+       (* BJ corpus sweep: terminate @const byte blobs with a NUL,
+          exactly like text literals above.  SLA ptr-typed strings
+          materialise as [&SLA_STR_n] @const blobs and their length
+          is recovered by a C-string scan (__sla_cstr_len) once the
+          pointer escapes into a struct field / parameter; without
+          the terminator the scan ran into the adjacent const
+          (rosetta 77_http_route: "POST" measured 9 bytes through
+          "/jobs", str_eq false, 404 instead of 202).  Explicit-
+          length readers are unaffected: the extra byte sits past
+          every declared length. *)
        (match c.crepeat_count with
         | Some n ->
             e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes));
             e (Printf.sprintf "    .fill %d, 1, %d" n
-                 (match c.crepeat_byte with Some b -> b | None -> 0))
+                 (match c.crepeat_byte with Some b -> b | None -> 0));
+            e "    .byte 0"
         | None ->
-            e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes)))))
+            e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes));
+            e "    .byte 0")))
     m.consts;
   end;
   if mode = Object then
