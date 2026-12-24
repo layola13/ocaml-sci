@@ -152330,6 +152330,986 @@ L_D:
      && panb1_count t "sa_chan_tab: .skip 262144" = 1
      && panb1_count t "sa_chan_next: .quad 100000" = 1
      && panb1_count t "sa_chan_send: bad pointer argument" = 1);
+  (* sy1 (89311): sa_sync sixteen names.  ASM was a
+     64-slot alias table per kind ((h-1)&63, handles
+     from 1, unknown rwlock/once/destroy silently 0,
+     null out SIGSEGV) against the interp/emit_c true
+     table (handles from 100000, unknown mutex/
+     waitgroup-add auto-create, unknown rwlock/once
+     3, destroy 0 -> 1 / unknown 3); emit_c silently
+     skipped null out slots where interp is loud and
+     kept auto-created same-kind state under a fresh
+     new handle.  Now ASM is a 4096-entry true table
+     with a kind mask, null out loud with the interp
+     Runtime text on emit_c/ASM, new replaces state.
+     Probe 64 shapes match19/fork45/silent36 ->
+     match64/fork0/segment silent0.  Runtime shapes
+     are probe-covered; try4_all takes no Runtime. *)
+  try4_all "sy1 four kinds handles"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_sync_mutex_new(out_handle: ptr) -> i32
+@extern sa_sync_mutex_lock(handle: u64) -> i32
+@extern sa_sync_mutex_unlock(handle: u64) -> i32
+@extern sa_sync_mutex_try_lock(handle: u64, out_acquired: ptr) -> i32
+@extern sa_sync_waitgroup_new(out_handle: ptr) -> i32
+@extern sa_sync_waitgroup_add(handle: u64, delta: i64) -> i32
+@extern sa_sync_waitgroup_done(handle: u64) -> i32
+@extern sa_sync_waitgroup_wait(handle: u64) -> i32
+@extern sa_sync_rwlock_new(out_handle: ptr) -> i32
+@extern sa_sync_rwlock_rlock(handle: u64) -> i32
+@extern sa_sync_rwlock_runlock(handle: u64) -> i32
+@extern sa_sync_rwlock_lock(handle: u64) -> i32
+@extern sa_sync_rwlock_unlock(handle: u64) -> i32
+@extern sa_sync_once_new(out_handle: ptr) -> i32
+@extern sa_sync_once_do(handle: u64, *entry: ptr, arg: ptr) -> i32
+@extern sa_sync_destroy(handle: u64) -> i32
+@const ONCE_VT = vtable { call = @once_fn }
+@once_fn(arg: ptr) -> void:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 1
+    store arg+0, v2 as i64
+    !v
+    !v2
+    !arg
+    return
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    cell = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store cell+0, 0 as i64
+    vt = &ONCE_VT
+    fncell = load vt+0 as ptr
+    raw = *fncell
+    safe = assume_safe raw
+    st = call @sa_sync_mutex_new(&slot)
+    h = load slot+0 as i64
+    st = call @sa_sync_rwlock_new(&slot)
+    h2 = load slot+0 as i64
+    st = call @sa_sync_once_new(&slot)
+    h3 = load slot+0 as i64
+    st = call @sa_sync_waitgroup_new(&slot)
+    h4 = load slot+0 as i64
+    c = call @chk(h, 100000)
+    cnt = add cnt, c
+    !c
+    c = call @chk(h2, 100001)
+    cnt = add cnt, c
+    !c
+    c = call @chk(h3, 100002)
+    cnt = add cnt, c
+    !c
+    c = call @chk(h4, 100003)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !cell
+    !neg
+    !np
+    !huge62
+    !h63
+    !safe
+    !raw
+    !fncell
+    !vt
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "sy1 many mutex65"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_sync_mutex_new(out_handle: ptr) -> i32
+@extern sa_sync_mutex_lock(handle: u64) -> i32
+@extern sa_sync_mutex_unlock(handle: u64) -> i32
+@extern sa_sync_mutex_try_lock(handle: u64, out_acquired: ptr) -> i32
+@extern sa_sync_waitgroup_new(out_handle: ptr) -> i32
+@extern sa_sync_waitgroup_add(handle: u64, delta: i64) -> i32
+@extern sa_sync_waitgroup_done(handle: u64) -> i32
+@extern sa_sync_waitgroup_wait(handle: u64) -> i32
+@extern sa_sync_rwlock_new(out_handle: ptr) -> i32
+@extern sa_sync_rwlock_rlock(handle: u64) -> i32
+@extern sa_sync_rwlock_runlock(handle: u64) -> i32
+@extern sa_sync_rwlock_lock(handle: u64) -> i32
+@extern sa_sync_rwlock_unlock(handle: u64) -> i32
+@extern sa_sync_once_new(out_handle: ptr) -> i32
+@extern sa_sync_once_do(handle: u64, *entry: ptr, arg: ptr) -> i32
+@extern sa_sync_destroy(handle: u64) -> i32
+@const ONCE_VT = vtable { call = @once_fn }
+@once_fn(arg: ptr) -> void:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 1
+    store arg+0, v2 as i64
+    !v
+    !v2
+    !arg
+    return
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    cell = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store cell+0, 0 as i64
+    vt = &ONCE_VT
+    fncell = load vt+0 as ptr
+    raw = *fncell
+    safe = assume_safe raw
+    st = call @sa_sync_mutex_new(&slot)
+    h = load slot+0 as i64
+    i = 0
+L_LOOP:
+    cc = slt i, 64
+    br cc -> L_BODY, L_DONE
+L_BODY:
+    !cc
+    st = call @sa_sync_mutex_new(&slot)
+    i = add i, 1
+    jmp L_LOOP
+L_DONE:
+    !cc
+    !i
+    h2 = load slot+0 as i64
+    st = call @sa_sync_mutex_lock(h2)
+    store slot+0, 77 as i64
+    st = call @sa_sync_mutex_try_lock(h, &slot)
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    st = call @sa_sync_mutex_try_lock(h2, &slot)
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !cell
+    !neg
+    !np
+    !huge62
+    !h63
+    !safe
+    !raw
+    !fncell
+    !vt
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "sy1 unknown rwlock once destroy"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_sync_mutex_new(out_handle: ptr) -> i32
+@extern sa_sync_mutex_lock(handle: u64) -> i32
+@extern sa_sync_mutex_unlock(handle: u64) -> i32
+@extern sa_sync_mutex_try_lock(handle: u64, out_acquired: ptr) -> i32
+@extern sa_sync_waitgroup_new(out_handle: ptr) -> i32
+@extern sa_sync_waitgroup_add(handle: u64, delta: i64) -> i32
+@extern sa_sync_waitgroup_done(handle: u64) -> i32
+@extern sa_sync_waitgroup_wait(handle: u64) -> i32
+@extern sa_sync_rwlock_new(out_handle: ptr) -> i32
+@extern sa_sync_rwlock_rlock(handle: u64) -> i32
+@extern sa_sync_rwlock_runlock(handle: u64) -> i32
+@extern sa_sync_rwlock_lock(handle: u64) -> i32
+@extern sa_sync_rwlock_unlock(handle: u64) -> i32
+@extern sa_sync_once_new(out_handle: ptr) -> i32
+@extern sa_sync_once_do(handle: u64, *entry: ptr, arg: ptr) -> i32
+@extern sa_sync_destroy(handle: u64) -> i32
+@const ONCE_VT = vtable { call = @once_fn }
+@once_fn(arg: ptr) -> void:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 1
+    store arg+0, v2 as i64
+    !v
+    !v2
+    !arg
+    return
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    cell = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store cell+0, 0 as i64
+    vt = &ONCE_VT
+    fncell = load vt+0 as ptr
+    raw = *fncell
+    safe = assume_safe raw
+    st = call @sa_sync_rwlock_rlock(999)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_sync_rwlock_runlock(999)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_sync_rwlock_lock(999)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_sync_rwlock_unlock(999)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !cell
+    !neg
+    !np
+    !huge62
+    !h63
+    !safe
+    !raw
+    !fncell
+    !vt
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "sy1 unknown once do"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_sync_mutex_new(out_handle: ptr) -> i32
+@extern sa_sync_mutex_lock(handle: u64) -> i32
+@extern sa_sync_mutex_unlock(handle: u64) -> i32
+@extern sa_sync_mutex_try_lock(handle: u64, out_acquired: ptr) -> i32
+@extern sa_sync_waitgroup_new(out_handle: ptr) -> i32
+@extern sa_sync_waitgroup_add(handle: u64, delta: i64) -> i32
+@extern sa_sync_waitgroup_done(handle: u64) -> i32
+@extern sa_sync_waitgroup_wait(handle: u64) -> i32
+@extern sa_sync_rwlock_new(out_handle: ptr) -> i32
+@extern sa_sync_rwlock_rlock(handle: u64) -> i32
+@extern sa_sync_rwlock_runlock(handle: u64) -> i32
+@extern sa_sync_rwlock_lock(handle: u64) -> i32
+@extern sa_sync_rwlock_unlock(handle: u64) -> i32
+@extern sa_sync_once_new(out_handle: ptr) -> i32
+@extern sa_sync_once_do(handle: u64, *entry: ptr, arg: ptr) -> i32
+@extern sa_sync_destroy(handle: u64) -> i32
+@const ONCE_VT = vtable { call = @once_fn }
+@once_fn(arg: ptr) -> void:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 1
+    store arg+0, v2 as i64
+    !v
+    !v2
+    !arg
+    return
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    cell = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store cell+0, 0 as i64
+    vt = &ONCE_VT
+    fncell = load vt+0 as ptr
+    raw = *fncell
+    safe = assume_safe raw
+    st = call @sa_sync_once_do(999, *safe, cell)
+    v = load cell+0 as i64
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !cell
+    !neg
+    !np
+    !huge62
+    !h63
+    !safe
+    !raw
+    !fncell
+    !vt
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "sy1 bit63 mutex zero"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_sync_mutex_new(out_handle: ptr) -> i32
+@extern sa_sync_mutex_lock(handle: u64) -> i32
+@extern sa_sync_mutex_unlock(handle: u64) -> i32
+@extern sa_sync_mutex_try_lock(handle: u64, out_acquired: ptr) -> i32
+@extern sa_sync_waitgroup_new(out_handle: ptr) -> i32
+@extern sa_sync_waitgroup_add(handle: u64, delta: i64) -> i32
+@extern sa_sync_waitgroup_done(handle: u64) -> i32
+@extern sa_sync_waitgroup_wait(handle: u64) -> i32
+@extern sa_sync_rwlock_new(out_handle: ptr) -> i32
+@extern sa_sync_rwlock_rlock(handle: u64) -> i32
+@extern sa_sync_rwlock_runlock(handle: u64) -> i32
+@extern sa_sync_rwlock_lock(handle: u64) -> i32
+@extern sa_sync_rwlock_unlock(handle: u64) -> i32
+@extern sa_sync_once_new(out_handle: ptr) -> i32
+@extern sa_sync_once_do(handle: u64, *entry: ptr, arg: ptr) -> i32
+@extern sa_sync_destroy(handle: u64) -> i32
+@const ONCE_VT = vtable { call = @once_fn }
+@once_fn(arg: ptr) -> void:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 1
+    store arg+0, v2 as i64
+    !v
+    !v2
+    !arg
+    return
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    cell = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store cell+0, 0 as i64
+    vt = &ONCE_VT
+    fncell = load vt+0 as ptr
+    raw = *fncell
+    safe = assume_safe raw
+    st = call @sa_sync_mutex_lock(h63)
+    store slot+0, 77 as i64
+    st = call @sa_sync_mutex_try_lock(0, &slot)
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_sync_destroy(h63)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !cell
+    !neg
+    !np
+    !huge62
+    !h63
+    !safe
+    !raw
+    !fncell
+    !vt
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "sy1 destroy rwlock then ops"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_sync_mutex_new(out_handle: ptr) -> i32
+@extern sa_sync_mutex_lock(handle: u64) -> i32
+@extern sa_sync_mutex_unlock(handle: u64) -> i32
+@extern sa_sync_mutex_try_lock(handle: u64, out_acquired: ptr) -> i32
+@extern sa_sync_waitgroup_new(out_handle: ptr) -> i32
+@extern sa_sync_waitgroup_add(handle: u64, delta: i64) -> i32
+@extern sa_sync_waitgroup_done(handle: u64) -> i32
+@extern sa_sync_waitgroup_wait(handle: u64) -> i32
+@extern sa_sync_rwlock_new(out_handle: ptr) -> i32
+@extern sa_sync_rwlock_rlock(handle: u64) -> i32
+@extern sa_sync_rwlock_runlock(handle: u64) -> i32
+@extern sa_sync_rwlock_lock(handle: u64) -> i32
+@extern sa_sync_rwlock_unlock(handle: u64) -> i32
+@extern sa_sync_once_new(out_handle: ptr) -> i32
+@extern sa_sync_once_do(handle: u64, *entry: ptr, arg: ptr) -> i32
+@extern sa_sync_destroy(handle: u64) -> i32
+@const ONCE_VT = vtable { call = @once_fn }
+@once_fn(arg: ptr) -> void:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 1
+    store arg+0, v2 as i64
+    !v
+    !v2
+    !arg
+    return
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    cell = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store cell+0, 0 as i64
+    vt = &ONCE_VT
+    fncell = load vt+0 as ptr
+    raw = *fncell
+    safe = assume_safe raw
+    st = call @sa_sync_rwlock_new(&slot)
+    h = load slot+0 as i64
+    st = call @sa_sync_destroy(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_sync_rwlock_rlock(h)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_sync_destroy(h)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !cell
+    !neg
+    !np
+    !huge62
+    !h63
+    !safe
+    !raw
+    !fncell
+    !vt
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "sy1 cross once handle"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_sync_mutex_new(out_handle: ptr) -> i32
+@extern sa_sync_mutex_lock(handle: u64) -> i32
+@extern sa_sync_mutex_unlock(handle: u64) -> i32
+@extern sa_sync_mutex_try_lock(handle: u64, out_acquired: ptr) -> i32
+@extern sa_sync_waitgroup_new(out_handle: ptr) -> i32
+@extern sa_sync_waitgroup_add(handle: u64, delta: i64) -> i32
+@extern sa_sync_waitgroup_done(handle: u64) -> i32
+@extern sa_sync_waitgroup_wait(handle: u64) -> i32
+@extern sa_sync_rwlock_new(out_handle: ptr) -> i32
+@extern sa_sync_rwlock_rlock(handle: u64) -> i32
+@extern sa_sync_rwlock_runlock(handle: u64) -> i32
+@extern sa_sync_rwlock_lock(handle: u64) -> i32
+@extern sa_sync_rwlock_unlock(handle: u64) -> i32
+@extern sa_sync_once_new(out_handle: ptr) -> i32
+@extern sa_sync_once_do(handle: u64, *entry: ptr, arg: ptr) -> i32
+@extern sa_sync_destroy(handle: u64) -> i32
+@const ONCE_VT = vtable { call = @once_fn }
+@once_fn(arg: ptr) -> void:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 1
+    store arg+0, v2 as i64
+    !v
+    !v2
+    !arg
+    return
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    cell = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store cell+0, 0 as i64
+    vt = &ONCE_VT
+    fncell = load vt+0 as ptr
+    raw = *fncell
+    safe = assume_safe raw
+    st = call @sa_sync_once_new(&slot)
+    h = load slot+0 as i64
+    st = call @sa_sync_mutex_lock(h)
+    st = call @sa_sync_waitgroup_add(h, 1)
+    st = call @sa_sync_destroy(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_sync_once_do(h, *safe, cell)
+    v = load cell+0 as i64
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    st = call @sa_sync_mutex_try_lock(h, &slot)
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_sync_destroy(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !cell
+    !neg
+    !np
+    !huge62
+    !h63
+    !safe
+    !raw
+    !fncell
+    !vt
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "sy1 mutex new replaces unknown"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_sync_mutex_new(out_handle: ptr) -> i32
+@extern sa_sync_mutex_lock(handle: u64) -> i32
+@extern sa_sync_mutex_unlock(handle: u64) -> i32
+@extern sa_sync_mutex_try_lock(handle: u64, out_acquired: ptr) -> i32
+@extern sa_sync_waitgroup_new(out_handle: ptr) -> i32
+@extern sa_sync_waitgroup_add(handle: u64, delta: i64) -> i32
+@extern sa_sync_waitgroup_done(handle: u64) -> i32
+@extern sa_sync_waitgroup_wait(handle: u64) -> i32
+@extern sa_sync_rwlock_new(out_handle: ptr) -> i32
+@extern sa_sync_rwlock_rlock(handle: u64) -> i32
+@extern sa_sync_rwlock_runlock(handle: u64) -> i32
+@extern sa_sync_rwlock_lock(handle: u64) -> i32
+@extern sa_sync_rwlock_unlock(handle: u64) -> i32
+@extern sa_sync_once_new(out_handle: ptr) -> i32
+@extern sa_sync_once_do(handle: u64, *entry: ptr, arg: ptr) -> i32
+@extern sa_sync_destroy(handle: u64) -> i32
+@const ONCE_VT = vtable { call = @once_fn }
+@once_fn(arg: ptr) -> void:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 1
+    store arg+0, v2 as i64
+    !v
+    !v2
+    !arg
+    return
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    cell = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store cell+0, 0 as i64
+    vt = &ONCE_VT
+    fncell = load vt+0 as ptr
+    raw = *fncell
+    safe = assume_safe raw
+    st = call @sa_sync_mutex_lock(100000)
+    st = call @sa_sync_mutex_new(&slot)
+    h = load slot+0 as i64
+    c = call @chk(h, 100000)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    st = call @sa_sync_mutex_try_lock(h, &slot)
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !cell
+    !neg
+    !np
+    !huge62
+    !h63
+    !safe
+    !raw
+    !fncell
+    !vt
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "sy1 once null entry"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_sync_mutex_new(out_handle: ptr) -> i32
+@extern sa_sync_mutex_lock(handle: u64) -> i32
+@extern sa_sync_mutex_unlock(handle: u64) -> i32
+@extern sa_sync_mutex_try_lock(handle: u64, out_acquired: ptr) -> i32
+@extern sa_sync_waitgroup_new(out_handle: ptr) -> i32
+@extern sa_sync_waitgroup_add(handle: u64, delta: i64) -> i32
+@extern sa_sync_waitgroup_done(handle: u64) -> i32
+@extern sa_sync_waitgroup_wait(handle: u64) -> i32
+@extern sa_sync_rwlock_new(out_handle: ptr) -> i32
+@extern sa_sync_rwlock_rlock(handle: u64) -> i32
+@extern sa_sync_rwlock_runlock(handle: u64) -> i32
+@extern sa_sync_rwlock_lock(handle: u64) -> i32
+@extern sa_sync_rwlock_unlock(handle: u64) -> i32
+@extern sa_sync_once_new(out_handle: ptr) -> i32
+@extern sa_sync_once_do(handle: u64, *entry: ptr, arg: ptr) -> i32
+@extern sa_sync_destroy(handle: u64) -> i32
+@const ONCE_VT = vtable { call = @once_fn }
+@once_fn(arg: ptr) -> void:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 1
+    store arg+0, v2 as i64
+    !v
+    !v2
+    !arg
+    return
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    cell = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store cell+0, 0 as i64
+    vt = &ONCE_VT
+    fncell = load vt+0 as ptr
+    raw = *fncell
+    safe = assume_safe raw
+    st = call @sa_sync_once_new(&slot)
+    h = load slot+0 as i64
+    st = call @sa_sync_once_do(h, *np, cell)
+    v = load cell+0 as i64
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_sync_once_do(h, *safe, cell)
+    v = load cell+0 as i64
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !cell
+    !neg
+    !np
+    !huge62
+    !h63
+    !safe
+    !raw
+    !fncell
+    !vt
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "sy1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_sync_mutex_new(out_handle: ptr) -> i32
+@extern sa_sync_mutex_lock(handle: u64) -> i32
+@extern sa_sync_mutex_unlock(handle: u64) -> i32
+@extern sa_sync_mutex_try_lock(handle: u64, out_acquired: ptr) -> i32
+@extern sa_sync_waitgroup_new(out_handle: ptr) -> i32
+@extern sa_sync_waitgroup_add(handle: u64, delta: i64) -> i32
+@extern sa_sync_waitgroup_done(handle: u64) -> i32
+@extern sa_sync_waitgroup_wait(handle: u64) -> i32
+@extern sa_sync_rwlock_new(out_handle: ptr) -> i32
+@extern sa_sync_rwlock_rlock(handle: u64) -> i32
+@extern sa_sync_rwlock_runlock(handle: u64) -> i32
+@extern sa_sync_rwlock_lock(handle: u64) -> i32
+@extern sa_sync_rwlock_unlock(handle: u64) -> i32
+@extern sa_sync_once_new(out_handle: ptr) -> i32
+@extern sa_sync_once_do(handle: u64, *entry: ptr, arg: ptr) -> i32
+@extern sa_sync_destroy(handle: u64) -> i32
+@const ONCE_VT = vtable { call = @once_fn }
+@once_fn(arg: ptr) -> void:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 1
+    store arg+0, v2 as i64
+    !v
+    !v2
+    !arg
+    return
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    cell = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store cell+0, 0 as i64
+    vt = &ONCE_VT
+    fncell = load vt+0 as ptr
+    raw = *fncell
+    safe = assume_safe raw
+    st = call @sa_sync_mutex_new(&slot)
+    h = load slot+0 as i64
+    st = call @sa_sync_rwlock_new(&slot)
+    h2 = load slot+0 as i64
+    st = call @sa_sync_once_new(&slot)
+    h3 = load slot+0 as i64
+    st = call @sa_sync_waitgroup_new(&slot)
+    h4 = load slot+0 as i64
+    c = call @chk(h, 100000)
+    cnt = add cnt, c
+    !c
+    c = call @chk(h2, 100001)
+    cnt = add cnt, c
+    !c
+    c = call @chk(h3, 100002)
+    cnt = add cnt, c
+    !c
+    c = call @chk(h4, 100003)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !cell
+    !neg
+    !np
+    !huge62
+    !h63
+    !safe
+    !raw
+    !fncell
+    !vt
+    return 42
+|} in
+     panb1_count t ".Lsy_find:" = 1
+     && panb1_count t ".Lsy_create:" = 1
+     && panb1_count t ".Lsy_loud_store:" = 1
+     && panb1_count t "sa_sync_tab: .skip 262144" = 1
+     && panb1_count t "sa_sync_next: .quad 100000" = 1
+     && panb1_count t "sa_mutex_state" = 0);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
