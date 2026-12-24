@@ -5703,6 +5703,55 @@ let test_bd_defer_borrow () =
        println(\"pb{}\", p.b[0]); return 0; }"
     0 "x1 1\npb2\n"
 
+(* BM demos: sa_std .sa import surfaces (largest frontend-reject
+   class in the BJ corpus sweep: 23 import-unresolved of 126). *)
+let test_bm_demos () =
+  expect_run "bm array fill via core/mem import"
+    "@import \"sa_std/core/mem.sa\"\n\
+     fn main() -> i32 { let data = [0u8; 4]; data.fill(7); \
+       return data[0] as i32 + data[3] as i32; }"
+    14;
+  expect_run "bm Cell get/set via core/cell import"
+    "@import \"sa_std/core/cell.sa\"\n\
+     fn main() -> i32 { let v = Cell::new(10); let a = v.get(); \
+       v.set(20); return a + v.get(); }"
+    30;
+  expect_run "bm Rc clone deref via core/rc import"
+    "@import \"sa_std/core/rc.sa\"\n\
+     fn main() -> i32 { let v = Rc::new(5); let c = v.clone(); \
+       return *v + *c; }"
+    10;
+  expect_run "bm VecDeque from rotate via vec_deque import"
+    "@import \"sa_std/vec_deque.sa\"\n\
+     fn main() -> i32 { let q = VecDeque::from([1, 2, 3]); \
+       q.rotate_left(1); return q[0] * 100 + q[1] * 10 + q[2]; }"
+    231;
+  expect_run "bm VecDeque push_back pop_front"
+    "@import \"sa_std/vec_deque.sa\"\n\
+     fn main() -> i32 { let q = VecDeque::new(); q.push_back(7); \
+       q.push_back(9); return q.pop_front().unwrap(); }"
+    7;
+  expect_run "bm Once get_or_init runs once"
+    "@import \"sa_std/sync/once.sa\"\n\
+     fn init_42() -> i32 { return 42; } \
+     fn init_99() -> i32 { return 99; } \
+     fn main() -> i32 { let v = ONCE_NEW(); \
+       let a: i32 = ONCE_GET_OR_INIT(v, init_42); \
+       let b: i32 = ONCE_GET_OR_INIT(v, init_99); return a + b; }"
+    84;
+  expect_run "bm thread spawn join unwrap"
+    "@import \"sa_std/thread.sa\"\n\
+     fn worker(x: i32) -> i32 { return x + 4; } \
+     fn main() -> i32 { let h = thread::spawn(|| worker(1)); \
+       return h.join().unwrap(); }"
+    5;
+  expect_run "bm mem forget via mem import"
+    "@import \"sa_std/core/box.sa\"\n@import \"sa_std/mem.sa\"\n\
+     fn main() -> i32 { let v = Box::new(9); let r = *v; \
+       mem::forget(v); return r; }"
+    9
+
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--run-file" :: path :: _ -> run_file path
@@ -5733,5 +5782,6 @@ let () =
       test_aw_lower_concat ();
       test_bb_macro ();
       test_bd_defer_borrow ();
+      test_bm_demos ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1

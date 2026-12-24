@@ -2845,6 +2845,16 @@ and static_ty ctx env (e : expr) : ty option =
   | Call ("va_next_f64", _) -> Some (Prim Sa_types.F64)
   | Call ("va_next_ptr", _) -> Some Raw_ptr
   | Call ("stack_alloc", _) -> Some Raw_ptr
+  | Call ("ONCE_NEW", _) -> Some Raw_ptr
+  | Call ("PIN_GET_REF", _) -> Some Raw_ptr
+  | Call ("ONCE_GET_OR_INIT", [ _; init_e ]) ->
+      (match init_e.edesc with
+       | Closure ([], body) -> static_ty ctx env body
+       | Ident fname | Call (fname, []) ->
+           (match Hashtbl.find_opt ctx.sigs fname with
+            | Some f -> Some f.ret_ty
+            | None -> None)
+       | _ -> None)
   | Call (name, args) ->
       (match List.assoc_opt name env with
        | Some (reg, Closure_ty _, _) ->
@@ -3017,6 +3027,12 @@ and static_ty ctx env (e : expr) : ty option =
            (match mname with
             | "iter" -> Some (Iter_ty elem)
             | "len" -> Some (Prim Sa_types.I32)
+            | "fill" -> Some (Prim Sa_types.Void)
+            | _ -> None)
+       | Some (Box_ty elem) ->
+           (match mname with
+            | "clone" -> Some (Box_ty elem)
+            | "join" -> Some elem
             | _ -> None)
        | Some (Enum_ty tname) when res_payloads_ty ctx tname <> None ->
            let (ok_ty, _) = Option.get (res_payloads_ty ctx tname) in
@@ -3062,11 +3078,15 @@ and static_ty ctx env (e : expr) : ty option =
        | Some (Refcell_ty elem) ->
            (match mname with
             | "borrow" | "borrow_mut" -> Some (Ref_ty elem)
+            | "get" -> Some elem
+            | "set" -> Some (Prim Sa_types.Void)
             | _ -> None)
        | Some (Vec_ty elem) ->
            (match mname with
-            | "pop" -> Some (Enum_ty (opt_enum_name elem))
-            | "push" -> Some (Prim Sa_types.Void)
+            | "pop" | "pop_front" ->
+                Some (Enum_ty (opt_enum_name elem))
+            | "push" | "push_back" | "rotate_left"
+            | "rotate_right" -> Some (Prim Sa_types.Void)
             | "len" -> Some (Prim Sa_types.I32)
             | "clone" -> Some (Vec_ty elem)
             | "remove" -> Some elem
@@ -3127,9 +3147,9 @@ and static_ty ctx env (e : expr) : ty option =
            (* Builtin [Box] (unit 21 S2a2), only when no user
               type named [Box] claims the name. *)
            if
-             tname = "Box"
-             && not (Hashtbl.mem ctx.structs "Box")
-             && not (Hashtbl.mem ctx.enums "Box")
+             List.mem tname [ "Box"; "Rc"; "Arc" ]
+             && not (Hashtbl.mem ctx.structs tname)
+             && not (Hashtbl.mem ctx.enums tname)
            then
              (match (mname, args) with
               | "new", [ v ] ->
@@ -3142,18 +3162,42 @@ and static_ty ctx env (e : expr) : ty option =
               | "into_raw", [ _ ] -> Some (Prim Sa_types.U64)
               | _ -> None)
            else if
-             tname = "RefCell"
-             && not (Hashtbl.mem ctx.structs "RefCell")
-             && not (Hashtbl.mem ctx.enums "RefCell")
+             List.mem tname [ "RefCell"; "Cell" ]
+             && not (Hashtbl.mem ctx.structs tname)
+             && not (Hashtbl.mem ctx.enums tname)
            then
              (match (mname, args) with
               | "new", [ v ] ->
                   (match static_ty ctx env v with
                    | Some elem -> Some (Refcell_ty elem)
+                   | None ->
+                       (match box_literal_elem v with
+                        | Some elem -> Some (Refcell_ty elem)
+                        | None -> None))
+              | _ -> None)
+           else if tname = "mem" && mname = "forget" then
+             Some (Prim Sa_types.Void)
+           else if tname = "thread" && mname = "spawn" then
+             (match args with
+              | [ { edesc = Closure (_, body); _ } ] ->
+                  (match static_ty ctx env body with
+                   | Some elem -> Some (Box_ty elem)
                    | None -> None)
               | _ -> None)
            else if
-             tname = "Vec" && mname = "new" && args = []
+             tname = "VecDeque" && mname = "from" then
+             (match args with
+              | [ { edesc = Array_lit (first :: _); _ } ] ->
+                  (match static_ty ctx env first with
+                   | Some elem -> Some (Vec_ty elem)
+                   | None ->
+                       (match box_literal_elem first with
+                        | Some elem -> Some (Vec_ty elem)
+                        | None -> None))
+              | _ -> None)
+           else if
+             List.mem tname [ "Vec"; "VecDeque" ]
+             && mname = "new" && args = []
              && not (Hashtbl.mem ctx.structs "Vec")
              && not (Hashtbl.mem ctx.enums "Vec")
            then
@@ -13751,6 +13795,33 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
      shape): [pop] alone is an Option value, which this
      subset does not model. *)
   match (recv.edesc, mname, args) with
+  | Method_call (vrecv, "pop_front", []), "unwrap", [] ->
+      (* VecDeque pop_front().unwrap(): remove slot 0
+         (vec_remove panics on empty, the referee miss). *)
+      (match static_ty ctx env vrecv with
+       | Some (Vec_ty elem) ->
+           let (home, _elem) = lower_vec_value ctx env vrecv in
+           vec_remove ctx env e home elem
+             { edesc = Int_lit ("0", None); espan = e.espan }
+       | _ ->
+           err e.espan
+             "pop_front().unwrap() needs a VecDeque receiver")
+  | Method_call (hrecv, "join", []), "unwrap", [] ->
+      (* thread handle join().unwrap(): payload boxed by
+         thread::spawn; the Result wrapper is not modelled
+         as a value, only this fused chain. *)
+      (match static_ty ctx env hrecv with
+       | Some (Box_ty (Prim t)) ->
+           let (opnd, _ty) = lower_expr ctx env ~expected:None hrecv in
+           let (base, _mat) = ptr_reg_of ctx opnd in
+           let wide =
+             if is_signed_ty t then Sa_types.I64 else Sa_types.U64
+           in
+           let r = fresh_reg ctx in
+           emit ctx
+             (r ^ " = load " ^ base ^ "+0 as " ^ prim_name wide);
+           (wrap ctx e.espan (Reg r) t, Prim t)
+       | _ -> err e.espan "join().unwrap() needs a thread handle")
   | Method_call (_, "pop", _), "unwrap", _ :: _ ->
       err e.espan "unwrap() takes no arguments"
   | Method_call (vrecv, "pop", []), "unwrap", [] ->
@@ -13980,7 +14051,7 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
   | Some (Vec_ty elem) ->
       let (home, _elem) = lower_vec_value ctx env recv in
       (match (mname, args) with
-       | "push", [ arg ] ->
+       | ("push" | "push_back"), [ arg ] ->
            (* Element view origins register collapsed under
               the receiver place ([v], [bag.v], or the root
               of a nested [vv[0]]), merging with views
@@ -14023,6 +14094,121 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
            err e.espan "Vec.remove takes exactly one argument"
        | "pop", [] -> vec_pop_option ctx e home elem
        | "pop", _ -> err e.espan "pop takes no arguments"
+       | "pop_front", _ ->
+           err e.espan
+             "pop_front() returns an Option; use               pop_front().unwrap() in the sla subset"
+       | ("rotate_left" | "rotate_right"), [ karg ] ->
+           (* VecDeque rotate: repeated remove-front/push-back
+              (left) or remove-back/push-front via slot shifts
+              is modelled as remove(0)+push cycles for left;
+              right rotates by len-k left cycles.  k is taken
+              modulo len; empty deque is a no-op. *)
+           let (kopnd, kty) =
+             lower_expr ctx env ~expected:(Some (Prim Sa_types.U64))
+               karg
+           in
+           let kopnd =
+             coerce ctx karg.espan kopnd kty (Prim Sa_types.U64)
+           in
+           let kreg = fst (ptr_reg_of ctx kopnd) in
+           let len0 = vec_load_len ctx home in
+           let nonempty = fresh_reg ctx in
+           emit ctx (nonempty ^ " = ne " ^ len0 ^ ", 0");
+           let l_go = fresh_label ctx "VROT_GO" in
+           let l_done = fresh_label ctx "VROT_DONE" in
+           emit_terminator ctx
+             ("br " ^ nonempty ^ " -> " ^ l_go ^ ", " ^ l_done);
+           emit_label ctx l_go;
+           let len1 = vec_load_len ctx home in
+           let km = fresh_reg ctx in
+           emit ctx (km ^ " = urem " ^ kreg ^ ", " ^ len1);
+           let cycles =
+             if mname = "rotate_left" then km
+             else begin
+               let c = fresh_reg ctx in
+               emit ctx (c ^ " = sub " ^ len1 ^ ", " ^ km);
+               let c2 = fresh_reg ctx in
+               emit ctx (c2 ^ " = urem " ^ c ^ ", " ^ len1);
+               c2
+             end
+           in
+           let i = fresh_reg ctx in
+           emit ctx (i ^ " = 0 as u64");
+           let l_cond = fresh_label ctx "VROT_COND" in
+           let l_body = fresh_label ctx "VROT_BODY" in
+           emit_label ctx l_cond;
+           let more = fresh_reg ctx in
+           emit ctx (more ^ " = ult " ^ i ^ ", " ^ cycles);
+           emit_terminator ctx
+             ("br " ^ more ^ " -> " ^ l_body ^ ", " ^ l_done);
+           emit_label ctx l_body;
+           let stride = vec_elem_stride ctx e.espan elem in
+           let buf = vec_load_buf ctx home in
+           let len2 = vec_load_len ctx home in
+           (* save slot 0 word(s), shift tail forward, store
+              saved at last slot; stride is a multiple of 8
+              for modelled elements, copied word-wise. *)
+           let words = max 1 (stride / 8) in
+           let saved =
+             List.init words (fun w ->
+                 let r = fresh_reg ctx in
+                 emit ctx
+                   (r ^ " = load " ^ buf ^ "+"
+                    ^ string_of_int (w * 8) ^ " as u64");
+                 r)
+           in
+           let j = fresh_reg ctx in
+           emit ctx (j ^ " = 1 as u64");
+           let l_scond = fresh_label ctx "VROT_SCOND" in
+           let l_sbody = fresh_label ctx "VROT_SBODY" in
+           let l_sdone = fresh_label ctx "VROT_SDONE" in
+           emit_label ctx l_scond;
+           let smore = fresh_reg ctx in
+           emit ctx (smore ^ " = ult " ^ j ^ ", " ^ len2);
+           emit_terminator ctx
+             ("br " ^ smore ^ " -> " ^ l_sbody ^ ", " ^ l_sdone);
+           emit_label ctx l_sbody;
+           let soff = fresh_reg ctx in
+           emit ctx
+             (soff ^ " = mul " ^ j ^ ", " ^ string_of_int stride);
+           let saddr = fresh_reg ctx in
+           emit ctx (saddr ^ " = ptr_add " ^ buf ^ ", " ^ soff);
+           List.iteri
+             (fun w _ ->
+                let r = fresh_reg ctx in
+                emit ctx
+                  (r ^ " = load " ^ saddr ^ "+"
+                   ^ string_of_int (w * 8) ^ " as u64");
+                emit ctx
+                  ("store " ^ saddr ^ "-"
+                   ^ string_of_int (stride - (w * 8)) ^ ", " ^ r
+                   ^ " as u64"))
+             saved;
+           emit ctx ("!" ^ saddr);
+           emit ctx (j ^ " = add " ^ j ^ ", 1");
+           emit_terminator ctx ("jmp " ^ l_scond);
+           emit_label ctx l_sdone;
+           let last = fresh_reg ctx in
+           emit ctx (last ^ " = sub " ^ len2 ^ ", 1");
+           let loff = fresh_reg ctx in
+           emit ctx
+             (loff ^ " = mul " ^ last ^ ", "
+              ^ string_of_int stride);
+           let laddr = fresh_reg ctx in
+           emit ctx (laddr ^ " = ptr_add " ^ buf ^ ", " ^ loff);
+           List.iteri
+             (fun w r ->
+                emit ctx
+                  ("store " ^ laddr ^ "+"
+                   ^ string_of_int (w * 8) ^ ", " ^ r ^ " as u64"))
+             saved;
+           emit ctx ("!" ^ laddr);
+           emit ctx (i ^ " = add " ^ i ^ ", 1");
+           emit_terminator ctx ("jmp " ^ l_cond);
+           emit_label ctx l_done;
+           (Imm "0", Prim Sa_types.Void)
+       | ("rotate_left" | "rotate_right"), _ ->
+           err e.espan "rotate takes exactly one argument"
        | "iter", [] ->
            (match place_of_expr recv with
             | Some place -> check_place_read ctx e.espan place
@@ -14189,6 +14375,31 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
          holding the block base, an owned receiver as the base
          itself. *)
       (match mname with
+       | "get" ->
+           if args <> [] then err e.espan "get takes no arguments";
+           (match elem with
+            | Prim t ->
+                let (opnd, _ty) =
+                  lower_expr ctx env ~expected:None recv
+                in
+                let (base, _mat) = ptr_reg_of ctx opnd in
+                let r = fresh_reg ctx in
+                emit ctx
+                  (r ^ " = load " ^ base ^ "+0 as " ^ prim_name t);
+                (Reg r, elem)
+            | _ ->
+                err e.espan
+                  "Cell::get of a non-primitive payload is not                    in the sla subset")
+       | "set" ->
+           (match args with
+            | [ v ] ->
+                let (opnd, _ty) =
+                  lower_expr ctx env ~expected:None recv
+                in
+                let (base, _mat) = ptr_reg_of ctx opnd in
+                store_value_at ctx env v.espan base 0 elem v;
+                (Imm "0", Prim Sa_types.Void)
+            | _ -> err e.espan "set takes exactly one argument")
        | "borrow" | "borrow_mut" ->
            if args <> [] then
              err e.espan
@@ -14234,6 +14445,76 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
                  (the RefCell method surface is borrow and \
                  borrow_mut)"
                 mname))
+  | Some (Box_ty elem) ->
+      (* Rc/Arc clone: a fresh box holding a copy of the
+         payload word (value semantics; shared-identity and
+         refcount observation are not modelled).  join is
+         the thread-handle payload read. *)
+      (match (mname, args) with
+       | "clone", [] ->
+           let (opnd, _ty) = lower_expr ctx env ~expected:None recv in
+           let (base, _mat) = ptr_reg_of ctx opnd in
+           let w = fresh_reg ctx in
+           emit ctx (w ^ " = load " ^ base ^ "+0 as u64");
+           let b = fresh_reg ctx in
+           emit ctx (b ^ " = alloc 8");
+           emit ctx ("store " ^ b ^ "+0, " ^ w ^ " as u64");
+           (Reg b, Box_ty elem)
+       | "join", [] ->
+           (match elem with
+            | Prim t ->
+                let (opnd, _ty) =
+                  lower_expr ctx env ~expected:None recv
+                in
+                let (base, _mat) = ptr_reg_of ctx opnd in
+                let wide =
+                  if is_signed_ty t then Sa_types.I64
+                  else Sa_types.U64
+                in
+                let r = fresh_reg ctx in
+                emit ctx
+                  (r ^ " = load " ^ base ^ "+0 as "
+                   ^ prim_name wide);
+                (wrap ctx e.espan (Reg r) t, Prim t)
+            | _ -> err e.espan "join payload must be an integer")
+       | _ ->
+           err e.espan
+             (Printf.sprintf
+                "Box/Rc/Arc has no method '%s' in the sla subset                  (clone and join are modelled)" mname))
+  | Some (Array_ty (elem, n)) ->
+      (match (mname, args) with
+       | "fill", [ v ] ->
+           (* [arr.fill(x)] (sa_std/core/mem.sa): store x into
+              every slot; x is evaluated once. *)
+           (match elem with
+            | Prim t ->
+                let (home, _elem, _n) =
+                  lower_array_value ctx env recv
+                in
+                let (opnd, vty) =
+                  lower_expr ctx env ~expected:(Some elem) v
+                in
+                let opnd = coerce ctx v.espan opnd vty elem in
+                let stride = array_elem_stride ctx e.espan elem in
+                for i = 0 to n - 1 do
+                  let addr = fresh_reg ctx in
+                  emit ctx
+                    (addr ^ " = ptr_add " ^ home ^ ", "
+                     ^ string_of_int (i * stride));
+                  emit ctx
+                    ("store " ^ addr ^ "+0, " ^ operand_text opnd
+                     ^ " as " ^ prim_name t);
+                  emit ctx ("!" ^ addr)
+                done;
+                (Imm "0", Prim Sa_types.Void)
+            | _ ->
+                err e.espan
+                  "array fill of non-primitive elements is not                    in the sla subset")
+       | "len", [] -> (Imm (string_of_int n), Prim Sa_types.I32)
+       | _ ->
+           err e.espan
+             (Printf.sprintf
+                "array has no method '%s' in the sla subset                  (fill and len are modelled; iter chains are                  a later slice)" mname))
   | Some ty ->
       err e.espan
         (Printf.sprintf
@@ -14279,7 +14560,84 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
      | None -> ());
     (Reg (vec_home_alloc ctx), ty)
   end else
-  if tname = "Vec" then begin
+  if tname = "mem" && mname = "forget" then begin
+    (* mem::forget (sa_std/mem.sa): consume the binding
+       without releasing it; the allocation intentionally
+       leaks, matching the referee builtin. *)
+    (match args with
+     | [ v ] ->
+         let (opnd, _ty) = lower_expr ctx env ~expected:None v in
+         (match opnd with
+          | Reg r -> emit ctx ("!" ^ r)
+          | Imm _ -> ());
+         (match place_of_expr v with
+          | Some place ->
+              mark_place_moved ctx env v.espan place
+                "by mem::forget"
+          | None -> ());
+         (Imm "0", Prim Sa_types.Void)
+     | _ -> err e.espan "mem::forget takes exactly one argument")
+  end else
+  if tname = "thread" && mname = "spawn" then begin
+    (* thread::spawn(|| body) (sa_std/thread.sa): the
+       closure body is evaluated and boxed as the join
+       handle payload; join().unwrap() reads it back.
+       Eager evaluation preserves the joined result value;
+       true parallel execution is not modelled. *)
+    match args with
+    | [ { edesc = Closure ([], body); _ } ] ->
+        let (opnd, elem) = lower_expr ctx env ~expected:None body in
+        (match elem with
+         | Prim t when is_integer_ty t ->
+             let wide =
+               if is_signed_ty t then Sa_types.I64 else Sa_types.U64
+             in
+             let v = convert ctx body.espan opnd t wide in
+             let b = fresh_reg ctx in
+             emit ctx (b ^ " = alloc 8");
+             emit ctx
+               ("store " ^ b ^ "+0, " ^ operand_text v ^ " as "
+                ^ prim_name wide);
+             (Reg b, Box_ty elem)
+         | _ ->
+             err e.espan
+               "thread::spawn closure result must be an integer                 in the sla subset")
+    | _ ->
+        err e.espan
+          "thread::spawn takes one zero-argument closure in            the sla subset"
+  end else
+  if tname = "VecDeque" && mname = "from" then begin
+    match args with
+    | [ { edesc = Array_lit elems; _ } ] ->
+        let elem =
+          match expected with
+          | Some (Vec_ty elem) -> elem
+          | _ ->
+              (match elems with
+               | first :: _ ->
+                   (match static_ty ctx env first with
+                    | Some elem -> elem
+                    | None ->
+                        (match box_literal_elem first with
+                         | Some elem -> elem
+                         | None ->
+                             err e.espan
+                          "cannot infer the VecDeque element                            type of VecDeque::from()"))
+               | [] ->
+                   err e.espan
+                     "cannot infer the VecDeque element type                       of VecDeque::from([]) (annotate)")
+        in
+        vec_check_elem ctx e.espan elem;
+        let home = vec_home_alloc ctx in
+        List.iter
+          (fun el -> ignore (vec_push ctx env e home elem el))
+          elems;
+        (Reg home, Vec_ty elem)
+    | _ ->
+        err e.espan
+          "VecDeque::from takes one array literal in the sla            subset"
+  end else
+  if List.mem tname [ "Vec"; "VecDeque" ] then begin
     if mname <> "new" then
       err e.espan
         (Printf.sprintf
@@ -14315,9 +14673,9 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
                 Vec<i32> = Vec::new();)")
   end else
   if
-    tname = "Box"
-    && not (Hashtbl.mem ctx.structs "Box")
-    && not (Hashtbl.mem ctx.enums "Box")
+    List.mem tname [ "Box"; "Rc"; "Arc" ]
+    && not (Hashtbl.mem ctx.structs tname)
+    && not (Hashtbl.mem ctx.enums tname)
   then begin
     (* Builtin [Box] (unit 21 S2a2), mirroring the canonical
        [BOX_NEW]/[BOX_INTO_RAW] (sa_std/core/box.sal,
@@ -14417,9 +14775,9 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
              mname)
   end else
   if
-    tname = "RefCell"
-    && not (Hashtbl.mem ctx.structs "RefCell")
-    && not (Hashtbl.mem ctx.enums "RefCell")
+    List.mem tname [ "RefCell"; "Cell" ]
+    && not (Hashtbl.mem ctx.structs tname)
+    && not (Hashtbl.mem ctx.enums tname)
   then begin
     (* Builtin [RefCell] (unit 21 S3a L5): [new] allocates the
        payload block and stores the value inline at offset 0;
@@ -14439,10 +14797,13 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
                    (match static_ty ctx env v with
                     | Some elem -> elem
                     | None ->
-                        err e.espan
-                          "cannot infer the RefCell element \
-                           type of RefCell::new() in sla unit \
-                           21 (annotate the binding)")
+                        (match box_literal_elem v with
+                         | Some elem -> elem
+                         | None ->
+                             err e.espan
+                               "cannot infer the RefCell element \
+                                type of RefCell::new() in sla unit \
+                                21 (annotate the binding)"))
              in
              ignore (refcell_payload_size ctx e.espan elem);
              let b = fresh_reg ctx in
@@ -15536,6 +15897,18 @@ and lower_call ctx env ~expected (e : expr) name args =
      | _ -> err e.espan "len takes exactly one argument in sla unit 7")
   end else if name = "panic" then begin
     (match args with
+     | [ { edesc = String_lit msg; _ } ] ->
+         let println_e =
+           { edesc =
+               Call
+                 ( "println",
+                   [ { edesc = String_lit "{}"; espan = e.espan };
+                     { edesc = String_lit msg; espan = e.espan } ] );
+             espan = e.espan }
+         in
+         ignore (lower_expr ctx env ~expected:None println_e);
+         emit_terminator ctx "panic(101)";
+         (Imm "0", Prim Sa_types.I32)
      | [ code ] ->
          let (opnd, ty) =
            lower_expr ctx env ~expected:(Some (Prim Sa_types.I64)) code
@@ -15580,8 +15953,124 @@ and lower_call ctx env ~expected (e : expr) name args =
      | _ ->
          err e.espan
            ((name) ^ " takes exactly the variadic parameter as its                argument"))
+  end else if name = "ONCE_NEW" then begin
+    (* ONCE_NEW() (sa_std/sync/once.sa): a zeroed
+       {flag, value} cell; get_or_init runs the initializer
+       at most once. *)
+    if args <> [] then err e.espan "ONCE_NEW takes no arguments";
+    let cell = fresh_reg ctx in
+    emit ctx (cell ^ " = stack_alloc 16");
+    emit ctx ("store " ^ cell ^ "+0, 0 as u64");
+    emit ctx ("store " ^ cell ^ "+8, 0 as u64");
+    (Reg cell, Raw_ptr)
+  end else if name = "ONCE_GET_OR_INIT" then begin
+    match args with
+    | [ cell_e; init_e ] ->
+        let init_body =
+          match init_e.edesc with
+          | Closure ([], body) -> body
+          | Ident fname | Call (fname, []) ->
+              { edesc = Call (fname, []); espan = init_e.espan }
+          | _ ->
+              err e.espan
+                "ONCE_GET_OR_INIT initializer must be a                  function name in the sla subset"
+        in
+        let (copnd, _cty) = lower_expr ctx env ~expected:None cell_e in
+        let (cell, _mat) = ptr_reg_of ctx copnd in
+        let flag = fresh_reg ctx in
+        emit ctx (flag ^ " = load " ^ cell ^ "+0 as u64");
+        let ready = fresh_reg ctx in
+        emit ctx (ready ^ " = ne " ^ flag ^ ", 0");
+        let l_init = fresh_label ctx "ONCE_INIT" in
+        let l_done = fresh_label ctx "ONCE_DONE" in
+        emit_terminator ctx
+          ("br " ^ ready ^ " -> " ^ l_done ^ ", " ^ l_init);
+        emit_label ctx l_init;
+        let (iopnd, ity) =
+          lower_expr ctx env ~expected:None init_body
+        in
+        let wide =
+          match ity with
+          | Prim t when is_integer_ty t ->
+              if is_signed_ty t then Sa_types.I64 else Sa_types.U64
+          | _ ->
+              err e.espan
+                "ONCE_GET_OR_INIT initializer must return an                  integer in the sla subset"
+        in
+        let v =
+          match ity with
+          | Prim t -> convert ctx e.espan iopnd t wide
+          | _ -> iopnd
+        in
+        emit ctx
+          ("store " ^ cell ^ "+8, " ^ operand_text v ^ " as "
+           ^ prim_name wide);
+        emit ctx ("store " ^ cell ^ "+0, 1 as u64");
+        emit_terminator ctx ("jmp " ^ l_done);
+        emit_label ctx l_done;
+        let r = fresh_reg ctx in
+        emit ctx (r ^ " = load " ^ cell ^ "+8 as " ^ prim_name wide);
+        (match ity with
+         | Prim t -> (wrap ctx e.espan (Reg r) t, ity)
+         | _ -> (Reg r, ity))
+    | _ ->
+        err e.espan
+          "ONCE_GET_OR_INIT takes (cell, init_fn) in the sla subset"
+  end else if name = "PIN_NEW" then begin
+    (* PIN_NEW(slot, value) (sa_std/pin.sa): box the value
+       in a stable cell and store the cell pointer in the
+       slot; PIN_GET_REF reads the stable address back. *)
+    match args with
+    | [ slot_e; v ] ->
+        let (sopnd, _sty) = lower_expr ctx env ~expected:None slot_e in
+        let (slot, _mat) = ptr_reg_of ctx sopnd in
+        let (vopnd, vty) = lower_expr ctx env ~expected:None v in
+        let cell = fresh_reg ctx in
+        emit ctx (cell ^ " = stack_alloc 8");
+        (match vty with
+         | Prim t when is_integer_ty t ->
+             let wide =
+               if is_signed_ty t then Sa_types.I64 else Sa_types.U64
+             in
+             let w = convert ctx v.espan vopnd t wide in
+             emit ctx
+               ("store " ^ cell ^ "+0, " ^ operand_text w
+                ^ " as " ^ prim_name wide)
+         | _ ->
+             err e.espan
+               "PIN_NEW value must be an integer in the sla                 subset");
+        emit ctx ("store " ^ slot ^ "+0, " ^ cell ^ " as ptr");
+        (Imm "0", Prim Sa_types.Void)
+    | _ -> err e.espan "PIN_NEW takes (slot, value)"
+  end else if name = "PIN_AS_REF" then begin
+    match args with
+    | [ dst_e; src_e ] ->
+        let (dopnd, _dty) = lower_expr ctx env ~expected:None dst_e in
+        let (dst, _m1) = ptr_reg_of ctx dopnd in
+        let (sopnd, _sty) = lower_expr ctx env ~expected:None src_e in
+        let (src, _m2) = ptr_reg_of ctx sopnd in
+        let cell = fresh_reg ctx in
+        emit ctx (cell ^ " = load " ^ src ^ "+0 as ptr");
+        emit ctx ("store " ^ dst ^ "+0, " ^ cell ^ " as ptr");
+        (Imm "0", Prim Sa_types.Void)
+    | _ -> err e.espan "PIN_AS_REF takes (dst, src)"
+  end else if name = "PIN_GET_REF" then begin
+    match args with
+    | [ slot_e ] ->
+        let (sopnd, _sty) = lower_expr ctx env ~expected:None slot_e in
+        let (slot, _mat) = ptr_reg_of ctx sopnd in
+        let cell = fresh_reg ctx in
+        emit ctx (cell ^ " = load " ^ slot ^ "+0 as ptr");
+        (Reg cell, Raw_ptr)
+    | _ -> err e.espan "PIN_GET_REF takes (slot)"
   end else if name = "stack_alloc" then begin
     (match args with
+     | [] ->
+         (* stack_alloc() slot idiom (pin demos): one
+            pointer-sized slot. *)
+         let r = fresh_reg ctx in
+         emit ctx (r ^ " = stack_alloc 16");
+         (Reg r, Raw_ptr)
      | [ n ] ->
          let r = fresh_reg ctx in
          (match const_size_value ctx n with
@@ -19104,7 +19593,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                         the existing home; [a = Vec::new()] is
                         the referee's clear-by-rebind shape. *)
                      (match value.edesc with
-                      | Assoc_call ("Vec", "new", []) ->
+                      | Assoc_call (("Vec" | "VecDeque"), "new", []) ->
                           (* unit 21 S4b-3: the clear-by-rebind
                              releases the old buffer (deep)
                              before the fresh empty home is
@@ -20026,7 +20515,7 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
                (match record_of name with
                 | Some r -> refine r elem
                 | None -> ())
-           | Assoc_call ("Vec", "new", []) ->
+           | Assoc_call (("Vec" | "VecDeque"), "new", []) ->
                refine (rec_for_span e.espan) elem
            | Method_call (recv, "clone", []) ->
                refine_from_expected expected recv
@@ -20070,7 +20559,7 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
     in
     let rec walk_expr (e : expr) =
       match e.edesc with
-      | Method_call (recv, "push", [ arg ]) ->
+      | Method_call (recv, ("push" | "push_back"), [ arg ]) ->
           (match recv.edesc with
            | Ident name ->
                (match record_of name with
@@ -20290,7 +20779,7 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
       match s.sdesc with
       | Let (name, ann, value) ->
           (match (ann, value.edesc) with
-           | None, Assoc_call ("Vec", "new", []) ->
+           | None, Assoc_call (("Vec" | "VecDeque"), "new", []) ->
                let r = rec_for_span value.espan in
                records := (name, r) :: !records;
                (match !(r.vi_elem) with
@@ -21144,6 +21633,17 @@ let resolved_imports =
     "sa_std/core/option.sa"; "sa_std/core/result.sa";
     "sa_std/ptr.sa"; "sa_std/core/box.sa";
     "sa_std/core/refcell.sa";
+    (* BM demos: sa_std .sa import surfaces whose symbols are
+       modelled as builtins below (mem fill/forget, Cell,
+       Rc/Arc, Once, Pin, future no-op, panic, option alias,
+       VecDeque, thread spawn/join); symbols beyond the
+       modelled surface still reject at their use site. *)
+    "sa_std/core/mem.sa"; "sa_std/mem.sa";
+    "sa_std/core/cell.sa"; "sa_std/core/rc.sa";
+    "sa_std/core/arc.sa"; "sa_std/sync/once.sa";
+    "sa_std/pin.sa"; "sa_std/future.sa";
+    "sa_std/core/panic.sa"; "sa_std/option.sa";
+    "sa_std/vec_deque.sa"; "sa_std/thread.sa";
     (* S4c app/wrap: ssh + tree_sitter modelled in sla_import *)
     "sa_std/crypto/ssh.sai"; "sa_std/ssh.sai";
     "sa_std/tree_sitter/tree_sitter.sai"; "sa_std/tree_sitter.sai";

@@ -190,8 +190,8 @@ let rec parse_ty ?(sugar_ok = true) st =
 
 and parse_ty_primary ?(sugar_ok = true) st =
   match kind st with
-  | Sla_lexer.Ident "Box"
-    when not (List.mem "Box" st.struct_names) ->
+  | Sla_lexer.Ident (("Box" | "Rc" | "Arc") as name)
+    when not (List.mem name st.struct_names) ->
       (* Builtin [Box<T>] (unit 21 S2a2); a user-declared
          generic struct named [Box] keeps the generic-struct
          route below. *)
@@ -206,8 +206,8 @@ and parse_ty_primary ?(sugar_ok = true) st =
            err st
              "bare 'Box' without an element type is not in the \
               sla unit 21 subset (write Box<T>)")
-  | Sla_lexer.Ident "RefCell"
-    when not (List.mem "RefCell" st.struct_names) ->
+  | Sla_lexer.Ident (("RefCell" | "Cell") as name)
+    when not (List.mem name st.struct_names) ->
       (* Builtin [RefCell<T>] (unit 21 S3a L5); a user-declared
          generic struct named [RefCell] keeps the
          generic-struct route below. *)
@@ -306,7 +306,7 @@ and parse_ty_primary ?(sugar_ok = true) st =
                 name
                 (if is_map then name ^ "<string, i32>"
                  else name ^ "<string>")))
-  | Sla_lexer.Ident "Vec" ->
+  | Sla_lexer.Ident (("Vec" | "VecDeque") as _name) ->
       advance st;
       (match kind st with
        | Sla_lexer.Symbol Sla_lexer.Less_than ->
