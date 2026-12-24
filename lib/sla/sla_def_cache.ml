@@ -3824,7 +3824,10 @@ let envtag_switches =
 
 let envtag_excluded =
   [ "SLA_DEFCACHE"; "SLA_DEFCACHE_DIR";
-    "SLA_DEFCACHE_LOCK_TIMEOUT_MS"; "SLA_MOVE_STATS" ]
+    "SLA_DEFCACHE_LOCK_TIMEOUT_MS"; "SLA_MOVE_STATS";
+    "SLA_DEFCACHE_MAX_MB"; "SLA_DEFCACHE_MAX_ENTRIES";
+    "SLA_DEFCACHE_EVICT_INTERVAL_S";
+    "SLA_DEFCACHE_WHOLE_SA_KEEP" ]
 
 let envtag_of_pairs ~build pairs =
   let body =
@@ -3917,6 +3920,246 @@ let with_defcache_lock ~dir ~timeout_ms f :
         end
       with exn -> Error (Lock_unavailable (Printexc.to_string exn)))
 
+(* Layer 2b step 71: cache eviction + whole-SA granularity.
+   Until now nothing ever left the cache: every dep edit
+   orphaned a whole-SA file, every envtag change orphaned
+   textual/prev entries, and the directory grew without
+   bound.  Eviction is capacity-based LRU over the files
+   this module owns outright ([*.prev] pairs and
+   [whole_sa/*.sa], plus stale temp files, evicted first);
+   the Duck store and the lock file are never touched (the
+   store is a live database, not a set of entries).
+   Recency is mtime: minting/save refreshes it and a hit
+   touches it, so the oldest-mtime entry is the coldest.
+   Caps are env-gated plumbing (excluded from envtag):
+   SLA_DEFCACHE_MAX_MB (default 1024 MiB) and
+   SLA_DEFCACHE_MAX_ENTRIES (default 10000); 0 means
+   unlimited for that dimension, an unparsable/negative
+   value falls back to the default.  Eviction runs after a
+   mint/save, throttled by a marker file to at most once
+   per SLA_DEFCACHE_EVICT_INTERVAL_S seconds (default 60,
+   0 = every mint) so a warm hit never pays a directory
+   scan; the just-minted file is always kept.  Every step
+   is best-effort: a failed stat/remove only leaves the
+   cache larger, never wrong, because every entry is
+   re-proved (digest/fingerprint) before reuse and a
+   missing entry is an ordinary miss.
+   Whole-SA granularity, deliverable subset: whole-SA
+   files are named [<rootdigest>_<fulldigest>.sa] so the
+   versions of one root group together; after a mint only
+   the newest SLA_DEFCACHE_WHOLE_SA_KEEP versions of that
+   root survive (default 2, 0 = unlimited), so a dep-edit
+   re-mint retires that root's stale fingerprints without
+   touching other roots.  Modelled [.sai]/[.sa] imports
+   now also resolve through SA_PATH/SA_STD_PATH (mirroring
+   the flattener, incl. the [sa_std/] strip) so their
+   content enters the closure fingerprint: an external
+   edit of a modelled surface re-mints instead of hitting
+   stale SA.  Still whole-granular: any dep edit re-runs
+   [whole] once; no per-definition splice of an
+   audit-refused graph is claimed. *)
+let evict_limit_of_value ~default = function
+  | None -> default
+  | Some txt -> (
+      match int_of_string_opt (String.trim txt) with
+      | Some n when n >= 0 -> n
+      | _ -> default)
+
+let evict_limits_of_values ~max_mb ~max_entries =
+  let mb = evict_limit_of_value ~default:1024 max_mb in
+  let entries =
+    evict_limit_of_value ~default:10000 max_entries
+  in
+  ( (if mb = 0 then 0
+     else min mb 1_000_000 * 1024 * 1024),
+    entries )
+
+let evict_limits_of_env () =
+  evict_limits_of_values
+    ~max_mb:(Sys.getenv_opt "SLA_DEFCACHE_MAX_MB")
+    ~max_entries:(Sys.getenv_opt "SLA_DEFCACHE_MAX_ENTRIES")
+
+let whole_sa_keep_of_value v =
+  evict_limit_of_value ~default:2 v
+
+let whole_sa_keep_of_env () =
+  whole_sa_keep_of_value
+    (Sys.getenv_opt "SLA_DEFCACHE_WHOLE_SA_KEEP")
+
+let touch_file path =
+  try
+    let now = Unix.gettimeofday () in
+    Unix.utimes path now now
+  with _ -> ()
+
+let contains_sub s sub =
+  let n = String.length s and m = String.length sub in
+  let rec go i =
+    i + m <= n
+    && (String.sub s i m = sub || go (i + 1))
+  in
+  m = 0 || go 0
+
+type cache_entry_file = {
+  cef_path : string;
+  cef_size : int;
+  cef_mtime : float;
+  cef_tmp : bool;
+}
+
+let cache_entry_files ~dir =
+  let scan sub pred =
+    let d =
+      if sub = "" then dir else Filename.concat dir sub
+    in
+    match (try Some (Sys.readdir d) with _ -> None) with
+    | None -> []
+    | Some names ->
+        Array.to_list names
+        |> List.filter_map (fun name ->
+               if not (pred name) then None
+               else
+                 let path = Filename.concat d name in
+                 try
+                   let st = Unix.stat path in
+                   if st.Unix.st_kind = Unix.S_REG then
+                     Some
+                       { cef_path = path;
+                         cef_size = st.Unix.st_size;
+                         cef_mtime = st.Unix.st_mtime;
+                         cef_tmp = contains_sub name ".tmp" }
+                   else None
+                 with _ -> None)
+  in
+  scan ""
+    (fun n ->
+      Filename.check_suffix n ".prev"
+      || contains_sub n ".prev.tmp.")
+  @ scan "whole_sa"
+      (fun n ->
+        Filename.check_suffix n ".sa"
+        || Filename.check_suffix n ".sa.tmp")
+
+(* Evict coldest-first until both caps hold; returns
+   (evicted, bytes_freed).  [keep] (the just-minted file)
+   is never evicted, so a single entry larger than the cap
+   survives its own mint and is retired by a later one. *)
+let evict_cache_dir ~dir ~max_bytes ~max_entries ~keep =
+  let files = cache_entry_files ~dir in
+  let total =
+    List.fold_left (fun a f -> a + f.cef_size) 0 files
+  in
+  let count = List.length files in
+  let over total count =
+    (max_bytes > 0 && total > max_bytes)
+    || (max_entries > 0 && count > max_entries)
+  in
+  if not (over total count) then (0, 0)
+  else
+    let coldest_first =
+      List.sort
+        (fun a b ->
+          match (a.cef_tmp, b.cef_tmp) with
+          | true, false -> -1
+          | false, true -> 1
+          | _ -> (
+              match compare a.cef_mtime b.cef_mtime with
+              | 0 -> String.compare a.cef_path b.cef_path
+              | c -> c))
+        files
+    in
+    let rec go total count evicted freed = function
+      | [] -> (evicted, freed)
+      | f :: rest ->
+          if not (over total count) then (evicted, freed)
+          else if Some f.cef_path = keep then
+            go total count evicted freed rest
+          else
+            match (try Sys.remove f.cef_path; true
+                   with _ -> false)
+            with
+            | true ->
+                go (total - f.cef_size) (count - 1)
+                  (evicted + 1) (freed + f.cef_size) rest
+            | false -> go total count evicted freed rest
+    in
+    go total count 0 0 coldest_first
+
+let maybe_evict_cache ~dir ~keep =
+  try
+    let interval =
+      evict_limit_of_value ~default:60
+        (Sys.getenv_opt "SLA_DEFCACHE_EVICT_INTERVAL_S")
+    in
+    let marker = Filename.concat dir ".defcache.evict" in
+    let due =
+      interval = 0
+      ||
+      match (try Some (Unix.stat marker) with _ -> None) with
+      | None -> true
+      | Some st ->
+          Unix.gettimeofday () -. st.Unix.st_mtime
+          >= float_of_int interval
+    in
+    if due then begin
+      touch_file marker;
+      (* a missing marker file is created by the touch
+         attempt only if it exists; create it explicitly *)
+      (if not (Sys.file_exists marker) then
+         try close_out (open_out_bin marker) with _ -> ());
+      let max_bytes, max_entries = evict_limits_of_env () in
+      ignore
+        (evict_cache_dir ~dir ~max_bytes ~max_entries ~keep)
+    end
+  with _ -> ()
+
+(* Retire all but the newest [keep_n] whole-SA versions of
+   the root [keep_path] belongs to (same [<rootdigest>_]
+   prefix); legacy unprefixed files are left to the global
+   cap.  Returns how many were removed. *)
+let prune_whole_sa_versions ~cache_dir ~keep_path ~keep_n =
+  if keep_n <= 0 then 0
+  else
+    try
+      let base = Filename.basename keep_path in
+      match String.index_opt base '_' with
+      | None -> 0
+      | Some i ->
+          let prefix = String.sub base 0 (i + 1) in
+          let dir = Filename.concat cache_dir "whole_sa" in
+          let versions =
+            cache_entry_files ~dir:cache_dir
+            |> List.filter (fun f ->
+                   Filename.dirname f.cef_path = dir
+                   && Filename.check_suffix f.cef_path ".sa"
+                   && contains_sub
+                        (Filename.basename f.cef_path) prefix
+                   && String.length
+                        (Filename.basename f.cef_path)
+                      > i
+                   && String.sub
+                        (Filename.basename f.cef_path) 0 (i + 1)
+                      = prefix)
+            |> List.sort (fun a b ->
+                   if a.cef_path = keep_path then -1
+                   else if b.cef_path = keep_path then 1
+                   else compare b.cef_mtime a.cef_mtime)
+          in
+          let rec drop n = function
+            | [] -> 0
+            | f :: rest ->
+                if n > 0 then drop (n - 1) rest
+                else
+                  (match
+                     (try Sys.remove f.cef_path; true
+                      with _ -> false)
+                   with
+                   | true -> 1 + drop 0 rest
+                   | false -> drop 0 rest)
+          in
+          drop keep_n versions
+    with _ -> 0
+
 (* Layer 2b step 19: the temp file is per-process.  A shared
    [path ^ ".tmp"] let two concurrent compiles of the same
    file interleave writes into one temp and rename a torn
@@ -3944,7 +4187,8 @@ let save_prev_pair ~dir ~key ~source ~out =
      close_out_noerr oc;
      (try Sys.remove tmp with _ -> ());
      raise exn);
-  Unix.rename tmp path
+  Unix.rename tmp path;
+  maybe_evict_cache ~dir ~keep:(Some path)
 
 let load_prev_pair ~dir ~key : (prev_pair, fallback_reason) result =
   let path = prev_pair_path ~dir ~key in
@@ -4015,7 +4259,10 @@ let load_prev_pair ~dir ~key : (prev_pair, fallback_reason) result =
                                  (prev_source ^ prev_out))
                             <> digest
                           then corrupt "digest mismatch"
-                          else Ok { prev_source; prev_out }
+                          else begin
+                            touch_file path;
+                            Ok { prev_source; prev_out }
+                          end
                     | _ -> corrupt "bad lengths")
                 | _ -> corrupt "bad meta"))
     with exn -> Error (Prev_corrupt (Printexc.to_string exn))
@@ -4960,23 +5207,78 @@ let gather_transitive_deps ~dir ~root =
     let s = really_input_string ic (in_channel_length ic) in
     close_in ic; s
   in
+  (* Layer 2b step 71: modelled surfaces resolve through
+     SA_PATH/SA_STD_PATH too (flattener order, incl. the
+     [sa_std/] strip), so their content enters the
+     fingerprint and an external edit re-mints.  Only a
+     surface resolvable nowhere stays literal+envtag. *)
+  let env_dirs name =
+    match Sys.getenv_opt name with
+    | None -> []
+    | Some v ->
+        List.filter (fun s -> s <> "")
+          (String.split_on_char ':' v)
+  in
+  let resolve_modelled d path =
+    match resolve d path with
+    | Some _ as hit -> hit
+    | None ->
+        if not (Filename.is_relative path) then None
+        else
+          let stripped =
+            if
+              String.length path > 7
+              && String.sub path 0 7 = "sa_std/"
+            then
+              Some
+                (String.sub path 7 (String.length path - 7))
+            else None
+          in
+          let candidates =
+            List.concat_map
+              (fun base ->
+                Filename.concat base path
+                ::
+                (match stripped with
+                 | Some r ->
+                     [ Filename.concat base r;
+                       Filename.concat
+                         (Filename.concat base "sa_std") r ]
+                 | None -> []))
+              (env_dirs "SA_PATH" @ env_dirs "SA_STD_PATH")
+          in
+          List.find_opt file_exists candidates
+  in
   let seen = Hashtbl.create 64 in
+  let seen_modelled = Hashtbl.create 64 in
   let acc = ref [] in
   let rec visit d src =
     List.fold_left
       (fun ok path ->
          if not ok then false
          else if not (Filename.check_suffix path ".sla") then begin
-           (* modelled .sai/.sa surface: literal + envtag
-              (SA_STD_PATH/SA_PATH in envtag) fingerprints it;
-              include file content when resolvable *)
-           (match resolve d path with
+           (* modelled .sai/.sa surface: content when
+              resolvable (relative walk, then SA_PATH /
+              SA_STD_PATH), else literal + envtag;
+              deduplicated per canonical file / literal *)
+           (match resolve_modelled d path with
             | Some file ->
-                (match (try Some (read_file file) with _ -> None) with
-                 | Some content ->
-                     acc := (canonical_key file, content) :: !acc
-                 | None -> acc := (path, "<modelled>") :: !acc)
-            | None -> acc := (path, "<modelled>") :: !acc);
+                let canon = canonical_key file in
+                if not (Hashtbl.mem seen_modelled canon) then begin
+                  Hashtbl.add seen_modelled canon ();
+                  match
+                    (try Some (read_file file) with _ -> None)
+                  with
+                  | Some content ->
+                      acc := (canon, content) :: !acc
+                  | None ->
+                      acc := (path, "<modelled>") :: !acc
+                end
+            | None ->
+                if not (Hashtbl.mem seen_modelled path) then begin
+                  Hashtbl.add seen_modelled path ();
+                  acc := (path, "<modelled>") :: !acc
+                end);
            true
          end
          else
@@ -4997,13 +5299,21 @@ let gather_transitive_deps ~dir ~root =
   in
   if visit dir root then Some !acc else None
 
+(* Step 71 naming: [<rootdigest>_<fulldigest>.sa] groups
+   one root's versions for per-root retention; the full
+   digest still covers key + closure fingerprint + envtag,
+   so a hit is exactly as strong as step 70's.  Step-70
+   unprefixed files simply miss once, re-mint under the
+   new name, and age out under the global cap. *)
 let whole_sa_file ~cache_dir ~key ~fingerprint =
   Filename.concat
     (Filename.concat cache_dir "whole_sa")
-    (Digest.to_hex
-       (Digest.string
-          (canonical_key key ^ "\n" ^ fingerprint ^ "\n"
-           ^ envtag_sla ()))
+    (hash_of (canonical_key key)
+     ^ "_"
+     ^ Digest.to_hex
+         (Digest.string
+            (canonical_key key ^ "\n" ^ fingerprint ^ "\n"
+             ^ envtag_sla ()))
      ^ ".sa")
 
 let compile_import_or_whole_locked ~cache_dir ~source_dir ~key
@@ -5029,7 +5339,11 @@ let compile_import_or_whole_locked ~cache_dir ~source_dir ~key
       | _ -> None
     in
     match whole_sa_hit with
-    | Some sa -> (sa, Import_whole_sa_hit)
+    | Some sa ->
+        (match whole_sa with
+         | Some path -> touch_file path
+         | None -> ());
+        (sa, Import_whole_sa_hit)
     | None ->
     match gather_import_deps ~dir:source_dir ~root with
     | None -> (whole (), Import_gather_refused)
@@ -5068,6 +5382,14 @@ let compile_import_or_whole_locked ~cache_dir ~source_dir ~key
                            Sys.rename tmp path; true
                          with _ -> false
                        in
+                       if minted then begin
+                         ignore
+                           (prune_whole_sa_versions
+                              ~cache_dir ~keep_path:path
+                              ~keep_n:(whole_sa_keep_of_env ()));
+                         maybe_evict_cache ~dir:cache_dir
+                           ~keep:(Some path)
+                       end;
                        (out, Import_whole_sa_minted minted)
                    | None -> (whole (), Import_gather_refused))
                 else

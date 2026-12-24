@@ -4927,6 +4927,167 @@ let () =
     !chain69_ok;
 
 
+  (* layer 2b step 71: eviction caps/LRU/keep, per-root
+     whole-SA retention, modelled .sai content fingerprint
+     via SA_STD_PATH (external edit re-mints), hit touch. *)
+  check "evict71: default limits 1024MiB/10000"
+    (evict_limits_of_values ~max_mb:None ~max_entries:None
+     = (1024 * 1024 * 1024, 10000));
+  check "evict71: 0 unlimited, junk/negative fall back"
+    (evict_limits_of_values ~max_mb:(Some "0")
+       ~max_entries:(Some "junk")
+     = (0, 10000)
+     && evict_limits_of_values ~max_mb:(Some "-3")
+          ~max_entries:(Some "7")
+        = (1024 * 1024 * 1024, 7));
+  check "evict71: whole-SA keep default 2, 0 unlimited"
+    (whole_sa_keep_of_value None = 2
+     && whole_sa_keep_of_value (Some "0") = 0
+     && whole_sa_keep_of_value (Some "5") = 5);
+  let dir71 =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "sla-defcache71-%d" (Unix.getpid ()))
+  in
+  let wf71 path data =
+    let oc = open_out_bin path in
+    output_string oc data; close_out oc
+  in
+  let age71 path t = Unix.utimes path t t in
+  (try Unix.mkdir dir71 0o755 with _ -> ());
+  let p71 n = Filename.concat dir71 n in
+  wf71 (p71 "sla_defcache.duck") "duck";
+  wf71 (p71 ".defcache.lock") "";
+  List.iter
+    (fun (n, t) ->
+       wf71 (p71 n) (String.make 100 'x'); age71 (p71 n) t)
+    [ ("a.prev", 1000.); ("b.prev", 2000.);
+      ("c.prev", 3000.); ("d.prev", 4000.) ];
+  check "evict71: entries cap evicts coldest, duck/lock kept"
+    (evict_cache_dir ~dir:dir71 ~max_bytes:0 ~max_entries:2
+       ~keep:None
+     = (2, 200)
+     && not (Sys.file_exists (p71 "a.prev"))
+     && not (Sys.file_exists (p71 "b.prev"))
+     && Sys.file_exists (p71 "c.prev")
+     && Sys.file_exists (p71 "d.prev")
+     && Sys.file_exists (p71 "sla_defcache.duck")
+     && Sys.file_exists (p71 ".defcache.lock"));
+  check "evict71: under cap is a no-op"
+    (evict_cache_dir ~dir:dir71 ~max_bytes:0 ~max_entries:2
+       ~keep:None
+     = (0, 0));
+  wf71 (p71 "e.prev.tmp.42") (String.make 100 'y');
+  age71 (p71 "e.prev.tmp.42") 9000.;
+  check "evict71: stale tmp evicted before colder entry"
+    (evict_cache_dir ~dir:dir71 ~max_bytes:0 ~max_entries:2
+       ~keep:None
+     = (1, 100)
+     && not (Sys.file_exists (p71 "e.prev.tmp.42"))
+     && Sys.file_exists (p71 "c.prev"));
+  check "evict71: bytes cap never evicts keep"
+    (evict_cache_dir ~dir:dir71 ~max_bytes:50 ~max_entries:0
+       ~keep:(Some (p71 "c.prev"))
+     = (1, 100)
+     && Sys.file_exists (p71 "c.prev")
+     && not (Sys.file_exists (p71 "d.prev")));
+  Unix.putenv "SLA_DEFCACHE_MAX_MB" "0";
+  Unix.putenv "SLA_DEFCACHE_MAX_ENTRIES" "1";
+  Unix.putenv "SLA_DEFCACHE_EVICT_INTERVAL_S" "0";
+  wf71 (p71 "f.prev") "zz"; age71 (p71 "f.prev") 5000.;
+  maybe_evict_cache ~dir:dir71 ~keep:(Some (p71 "f.prev"));
+  check "evict71: env-gated maybe_evict enforces cap"
+    (Sys.file_exists (p71 "f.prev")
+     && not (Sys.file_exists (p71 "c.prev")));
+  Unix.putenv "SLA_DEFCACHE_MAX_ENTRIES" "0";
+  Unix.putenv "SLA_DEFCACHE_EVICT_INTERVAL_S" "60";
+  (* per-root retention, unit level *)
+  let wdir71 = Filename.concat dir71 "whole_sa" in
+  (try Unix.mkdir wdir71 0o755 with _ -> ());
+  List.iter
+    (fun (n, t) ->
+       wf71 (Filename.concat wdir71 n) "SA";
+       age71 (Filename.concat wdir71 n) t)
+    [ ("aaaa_1.sa", 1000.); ("aaaa_2.sa", 2000.);
+      ("aaaa_3.sa", 3000.); ("bbbb_1.sa", 500.) ];
+  check "evict71: prune keeps newest N of root, other root safe"
+    (prune_whole_sa_versions ~cache_dir:dir71
+       ~keep_path:(Filename.concat wdir71 "aaaa_3.sa")
+       ~keep_n:2
+     = 1
+     && not (Sys.file_exists (Filename.concat wdir71 "aaaa_1.sa"))
+     && Sys.file_exists (Filename.concat wdir71 "aaaa_2.sa")
+     && Sys.file_exists (Filename.concat wdir71 "bbbb_1.sa"));
+  (* .sai surface via SA_STD_PATH: mint, hit, external edit
+     re-mints, per-root versions bounded, hit touches *)
+  let src71 = Filename.concat dir71 "src" in
+  let std71 = Filename.concat dir71 "std" in
+  let std_sa71 = Filename.concat std71 "sa_std" in
+  List.iter
+    (fun d -> try Unix.mkdir d 0o755 with _ -> ())
+    [ src71; std71; std_sa71 ];
+  wf71 (Filename.concat std_sa71 "x.sai") "extern fn x() -> i32;";
+  wf71 (Filename.concat src71 "a.sla")
+    "@import \"sa_std/x.sai\"; fn a() -> i32 { return x(); }";
+  let root71 =
+    "@import \"a.sla\"; fn m() -> i32 { return a(); }"
+  in
+  let cache71 = Filename.concat dir71 "cache" in
+  let prev_std71 = Sys.getenv_opt "SA_STD_PATH" in
+  Unix.putenv "SA_STD_PATH" std71;
+  Unix.putenv "SLA_DEFCACHE_WHOLE_SA_KEEP" "2";
+  let run71 wc =
+    compile_import_or_whole ~enabled:true ~cache_dir:cache71
+      ~source_dir:src71
+      ~key:(Filename.concat src71 "root.sla") ~root:root71
+      ~compile_textual:(fun _ -> "XX")
+      ~whole:(fun () -> incr wc; "SA71")
+  in
+  check "sai71: nested+.sai graph mints whole-SA"
+    (let wc = ref 0 in
+     let out, oc = run71 wc in
+     out = "SA71" && !wc = 1
+     && oc = Import_whole_sa_minted true);
+  check "sai71: warm hit skips whole"
+    (let wc = ref 0 in
+     let out, oc = run71 wc in
+     out = "SA71" && !wc = 0 && oc = Import_whole_sa_hit);
+  wf71 (Filename.concat std_sa71 "x.sai")
+    "extern fn x() -> i32; extern fn y() -> i32;";
+  check "sai71: external .sai edit re-mints"
+    (let wc = ref 0 in
+     let out, oc = run71 wc in
+     out = "SA71" && !wc = 1
+     && oc = Import_whole_sa_minted true);
+  wf71 (Filename.concat std_sa71 "x.sai")
+    "extern fn x() -> i64;";
+  check "sai71: second .sai edit re-mints, versions bounded"
+    (let wc = ref 0 in
+     let _, oc = run71 wc in
+     let wdir = Filename.concat cache71 "whole_sa" in
+     let sas =
+       Sys.readdir wdir |> Array.to_list
+       |> List.filter (fun n -> Filename.check_suffix n ".sa")
+     in
+     !wc = 1 && oc = Import_whole_sa_minted true
+     && List.length sas = 2);
+  check "sai71: hit touches mtime (LRU recency)"
+    (let wdir = Filename.concat cache71 "whole_sa" in
+     let sas =
+       Sys.readdir wdir |> Array.to_list
+       |> List.filter (fun n -> Filename.check_suffix n ".sa")
+       |> List.map (Filename.concat wdir)
+     in
+     List.iter (fun p -> age71 p 1000.) sas;
+     let wc = ref 0 in
+     let _, oc = run71 wc in
+     oc = Import_whole_sa_hit
+     && List.exists
+          (fun p -> (Unix.stat p).Unix.st_mtime > 1000.)
+          sas);
+  Unix.putenv "SA_STD_PATH"
+    (Option.value prev_std71 ~default:"");
+  Unix.putenv "SLA_DEFCACHE_WHOLE_SA_KEEP" "0";
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
