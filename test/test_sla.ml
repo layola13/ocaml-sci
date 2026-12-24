@@ -171,7 +171,36 @@ let test_lexer () =
   check "lex unterminated string invalid"
     (tags "\"abc" = [ "invalid"; "eof" ]);
   check "lex comments skipped"
-    (tags "// note\nfn // x\nmain" = [ "keyword_fn"; "identifier"; "eof" ])
+    (tags "// note\nfn // x\nmain" = [ "keyword_fn"; "identifier"; "eof" ]);
+  (* BS lexer: interned symbol lexemes, keyword dispatch and
+     span tracking must match the historical lexer exactly *)
+  check "lex bs symbol lexemes"
+    (lexemes "+ += -= *= /= %= |= &= - * / % = == != <= >= & && ^ ! | || << >> <=> . ... , ; : :: ( ) { } [ ] < > -> => .. ? ?? ??= ?. @"
+     = [ "+"; "+="; "-="; "*="; "/="; "%="; "|="; "&="; "-"; "*"; "/";
+         "%"; "="; "=="; "!="; "<="; ">="; "&"; "&&"; "^"; "!"; "|";
+         "||"; "<<"; ">>"; "<=>"; "."; "..."; ","; ";"; ":"; "::"; "(";
+         ")"; "{"; "}"; "["; "]"; "<"; ">"; "->"; "=>"; ".."; "?"; "??";
+         "??="; "?."; "@"; "" ]);
+  check "lex bs keyword boundaries"
+    (tags "fn fnx select selector as async_"
+     = [ "keyword_fn"; "identifier"; "keyword_select"; "identifier";
+         "keyword_as"; "identifier"; "eof" ]);
+  check "lex bs spans after comment and string newline"
+    (let toks = Sla_lexer.tokenize "// c\n  ab \"x\ny\" cd" in
+     List.map
+       (fun t -> (t.Sla_lexer.lexeme, t.Sla_lexer.span.Sla_error.line,
+                  t.Sla_lexer.span.Sla_error.col))
+       toks
+     = [ ("ab", 2, 3); ("\"x\ny\"", 2, 6); ("cd", 3, 4); ("", 3, 6) ]);
+  check "lex bs template lexemes"
+    (lexemes "`hi ${x} bye`"
+     = [ "`"; "hi "; "${"; "x"; "}"; " bye"; "`"; "" ]);
+  check "lex bs qq equal equal splits"
+    (tags "a ??== b"
+     = [ "identifier"; "question_question"; "equal_equal"; "identifier";
+         "eof" ]);
+  check "lex bs hex suffix and float tail"
+    (lexemes "0x1Fz9 1.5e3x" = [ "0x1Fz9"; "1.5e3"; "x"; "" ])
 
 (* ------------------------------------------------------------------ *)
 (* Parser + lowering: referee-corpus arithmetic                       *)

@@ -38,13 +38,6 @@ type token = {
   span : Sla_error.span;
 }
 
-let keywords =
-  [ "struct"; "union"; "enum"; "trait"; "overload"; "dyn"; "impl";
-    "mod"; "using"; "pub"; "extern"; "async"; "await"; "unsafe"; "as";
-    "fn"; "if"; "else"; "match"; "switch"; "return"; "for"; "while";
-    "break"; "continue"; "in"; "let"; "const"; "var"; "inline";
-    "macro"; "mut"; "type"; "go"; "defer"; "select" ]
-
 let symbol_name = function
   | Plus -> "plus" | Plus_equal -> "plus_equal"
   | Minus_equal -> "minus_equal" | Asterisk_equal -> "asterisk_equal"
@@ -93,6 +86,39 @@ let describe tok =
   | Keyword kw -> "'" ^ kw ^ "'"
   | _ -> "'" ^ tok.lexeme ^ "'"
 
+
+(* BS cold-build: keyword dispatch by literal match (the old
+   [List.mem] over 40 keywords string-compared per identifier)
+   and interned symbol lexemes (the old [make] substring-copied
+   every 1-3 char symbol lexeme).  Token kind/lexeme/span values
+   are unchanged; only sharing/allocation differs. *)
+let is_keyword = function
+  | "struct" | "union" | "enum" | "trait" | "overload" | "dyn" | "impl"
+  | "mod" | "using" | "pub" | "extern" | "async" | "await" | "unsafe"
+  | "as" | "fn" | "if" | "else" | "match" | "switch" | "return" | "for"
+  | "while" | "break" | "continue" | "in" | "let" | "const" | "var"
+  | "inline" | "macro" | "mut" | "type" | "go" | "defer" | "select" -> true
+  | _ -> false
+
+let symbol_lexeme = function
+  | Plus -> "+" | Plus_equal -> "+=" | Minus_equal -> "-="
+  | Asterisk_equal -> "*=" | Slash_equal -> "/=" | Percent_equal -> "%="
+  | Pipe_equal -> "|=" | Ampersand_equal -> "&="
+  | Minus -> "-" | Asterisk -> "*" | Slash -> "/" | Percent -> "%"
+  | Equal -> "=" | Equal_equal -> "==" | Bang_equal -> "!="
+  | Less_equal -> "<=" | Greater_equal -> ">="
+  | Ampersand -> "&" | Amp_amp -> "&&" | Caret -> "^" | Bang -> "!"
+  | Pipe -> "|" | Pipe_pipe -> "||"
+  | Less_less -> "<<" | Greater_greater -> ">>" | Spaceship -> "<=>"
+  | Dot -> "." | Ellipsis -> "..." | Comma -> "," | Semicolon -> ";"
+  | Colon -> ":" | Double_colon -> "::"
+  | L_paren -> "(" | R_paren -> ")" | L_brace -> "{" | R_brace -> "}"
+  | L_bracket -> "[" | R_bracket -> "]"
+  | Less_than -> "<" | Greater_than -> ">" | Arrow -> "->"
+  | Fat_arrow -> "=>" | Range -> ".."
+  | Question_mark -> "?" | Question_question -> "??"
+  | Question_question_equal -> "??=" | Question_dot -> "?." | At -> "@"
+
 type state = {
   src : string;
   len : int;
@@ -114,8 +140,13 @@ let is_hex c = is_digit c || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 let is_ident_start c = is_alpha c || c = '_'
 let is_ident_char c = is_alnum c || c = '_'
 
-let peek st = if st.i < st.len then Some st.src.[st.i] else None
-let peek_at st k = if st.i + k < st.len then Some st.src.[st.i + k] else None
+(* Char-code peeks with -1 at EOF: the old [peek]/[peek_at]
+   returned [Some c], allocating a box per character examined
+   (whitespace, identifier and number scans peek per char). *)
+let peek_code st = if st.i < st.len then Char.code st.src.[st.i] else -1
+
+let peek_at_code st k =
+  if st.i + k < st.len then Char.code st.src.[st.i + k] else -1
 
 let advance st =
   if st.i < st.len then begin
@@ -137,44 +168,58 @@ let make st kind start =
   { kind; lexeme = String.sub st.src start (st.i - start);
     span = span_of st start st.i }
 
+(* [make] with a lexeme the caller already materialised (the
+   identifier/number/string text) or an interned constant
+   (symbols, template markers, EOF): the old path substring-
+   copied the same slice a second time for [lexeme]. *)
+let make_lexeme st kind lexeme start =
+  { kind; lexeme; span = span_of st start st.i }
+
+let sym_token st s start = make_lexeme st (Symbol s) (symbol_lexeme s) start
+
 let skip_ws_and_comments st =
-  let rec loop () =
-    (match peek st with
-     | Some (' ' | '\t' | '\n' | '\r') -> advance st; loop ()
-     | Some '/' when peek_at st 1 = Some '/' ->
-         while (match peek st with Some c -> c <> '\n' | None -> false) do
-           advance st
-         done;
-         loop ()
-     | _ -> ())
+  let src = st.src and len = st.len in
+  let rec loop i line line_start =
+    if i >= len then (i, line, line_start)
+    else
+      match src.[i] with
+      | ' ' | '\t' | '\r' -> loop (i + 1) line line_start
+      | '\n' -> loop (i + 1) (line + 1) (i + 1)
+      | '/' when i + 1 < len && src.[i + 1] = '/' ->
+          let rec comment j =
+            if j < len && src.[j] <> '\n' then comment (j + 1) else j
+          in
+          loop (comment i) line line_start
+      | _ -> (i, line, line_start)
   in
-  loop ()
+  let (i, line, line_start) = loop st.i st.line st.line_start in
+  st.i <- i; st.line <- line; st.line_start <- line_start
 
 let next_template st =
   mark_token_start st;
   let start = st.i in
-  if peek st = Some '$' && peek_at st 1 = Some '{' then begin
+  if peek_code st = Char.code '$' && peek_at_code st 1 = Char.code '{' then begin
     advance st; advance st;
     st.in_template <- false;
     st.interp_depth <- 1;
-    make st Template_interp start
-  end else if peek st = Some '`' then begin
+    make_lexeme st Template_interp "${" start
+  end else if peek_code st = Char.code '`' then begin
     advance st;
     if st.tmpl_sp = 0 then make st Invalid start
     else begin
       st.tmpl_sp <- st.tmpl_sp - 1;
       st.interp_depth <- st.tmpl_stack.(st.tmpl_sp);
       st.in_template <- false;
-      make st Template_end start
+      make_lexeme st Template_end "`" start
     end
   end else begin
     let rec scan () =
-      match peek st with
-      | None -> ()
-      | Some '\\' -> advance st; advance st; scan ()
-      | Some '`' -> ()
-      | Some '$' when peek_at st 1 = Some '{' -> ()
-      | Some _ -> advance st; scan ()
+      match peek_code st with
+      | -1 -> ()
+      | 92 (* backslash *) -> advance st; advance st; scan ()
+      | 96 (* backtick *) -> ()
+      | 36 (* $ *) when peek_at_code st 1 = Char.code '{' -> ()
+      | _ -> advance st; scan ()
     in
     scan ();
     if st.i >= st.len then begin
@@ -184,59 +229,73 @@ let next_template st =
       st.in_template <- false;
       make st Invalid start
     end else
-      make st (Template_string (String.sub st.src start (st.i - start))) start
+      let text = String.sub st.src start (st.i - start) in
+      make_lexeme st (Template_string text) text start
   end
 
 let scan_number st start =
   (* st.i is just past the first digit *)
-  if st.src.[start] = '0' && (peek st = Some 'x' || peek st = Some 'X') then begin
-    advance st;
-    let rec hex () =
-      match peek st with
-      | Some c when is_hex c -> advance st; hex ()
-      | Some '_' when (match peek_at st 1 with Some c -> is_hex c | None -> false) ->
-          advance st; hex ()
-      | _ -> ()
+  let src = st.src and len = st.len in
+  if src.[start] = '0'
+     && (peek_code st = Char.code 'x' || peek_code st = Char.code 'X') then begin
+    st.i <- st.i + 1;
+    let rec hex i =
+      if i < len && is_hex src.[i] then hex (i + 1)
+      else if i + 1 < len && src.[i] = '_' && is_hex src.[i + 1]
+      then hex (i + 1)
+      else i
     in
-    hex ();
-    while (match peek st with Some c -> is_alpha c | None -> false) do advance st done;
-    while (match peek st with Some c -> is_digit c | None -> false) do advance st done;
-    make st (Int_lit (String.sub st.src start (st.i - start))) start
+    let rec alpha i =
+      if i < len && is_alpha src.[i] then alpha (i + 1) else i
+    in
+    let rec digits i =
+      if i < len && is_digit src.[i] then digits (i + 1) else i
+    in
+    st.i <- digits (alpha (hex st.i));
+    let text = String.sub src start (st.i - start) in
+    make_lexeme st (Int_lit text) text start
   end else begin
-    let is_float = ref false in
-    let rec loop () =
-      match peek st with
-      | Some '.' ->
-          if peek_at st 1 = Some '.' then ()
-          else if (match peek_at st 1 with Some c -> is_digit c | None -> false) then begin
-            is_float := true; advance st; loop ()
-          end else ()
-      | Some '_' ->
-          if (match peek_at st 1 with Some c -> is_digit c | None -> false) then begin
-            advance st; loop ()
-          end else ()
-      | Some ('e' | 'E') ->
-          let exp = ref (st.i + 1) in
-          (match peek_at st 1 with
-           | Some ('+' | '-') -> exp := st.i + 2
-           | _ -> ());
-          let digits_start = !exp in
-          while !exp < st.len && is_digit st.src.[!exp] do incr exp done;
-          if !exp = digits_start then ()
-          else begin
-            while st.i < !exp do advance st done;
-            is_float := true;
-            loop ()
-          end
-      | Some c when is_digit c -> advance st; loop ()
-      | _ -> ()
+    (* [is_float] rides the recursion instead of a ref cell *)
+    let rec loop i is_float =
+      if i >= len then (i, is_float)
+      else
+        match src.[i] with
+        | '.' ->
+            if i + 1 < len && src.[i + 1] = '.' then (i, is_float)
+            else if i + 1 < len && is_digit src.[i + 1]
+            then loop (i + 1) true
+            else (i, is_float)
+        | '_' ->
+            if i + 1 < len && is_digit src.[i + 1]
+            then loop (i + 1) is_float
+            else (i, is_float)
+        | 'e' | 'E' ->
+            let exp0 =
+              if i + 1 < len && (src.[i + 1] = '+' || src.[i + 1] = '-')
+              then i + 2 else i + 1
+            in
+            let rec digits j =
+              if j < len && is_digit src.[j] then digits (j + 1) else j
+            in
+            let exp = digits exp0 in
+            if exp = exp0 then (i, is_float)
+            else loop exp true
+        | c when is_digit c -> loop (i + 1) is_float
+        | _ -> (i, is_float)
     in
-    loop ();
-    if not !is_float then
-      while (match peek st with Some c -> is_alnum c | None -> false) do advance st done;
-    let text = String.sub st.src start (st.i - start) in
-    if !is_float then make st (Float_lit text) start
-    else make st (Int_lit text) start
+    let (i, is_float) = loop st.i false in
+    let i =
+      if is_float then i
+      else
+        let rec alnum j =
+          if j < len && is_alnum src.[j] then alnum (j + 1) else j
+        in
+        alnum i
+    in
+    st.i <- i;
+    let text = String.sub src start (i - start) in
+    if is_float then make_lexeme st (Float_lit text) text start
+    else make_lexeme st (Int_lit text) text start
   end
 
 let next st =
@@ -245,106 +304,112 @@ let next st =
     skip_ws_and_comments st;
     mark_token_start st;
     let start = st.i in
-    match peek st with
-    | None -> make st Eof start
-    | Some c ->
-        advance st;
-        let sym s = make st (Symbol s) start in
-        let two s = advance st; sym s in
-        (match c with
-         | '@' -> sym At
-         | '?' ->
-             if peek st = Some '?' then begin
-               if peek_at st 1 = Some '=' && peek_at st 2 <> Some '=' then begin
-                 advance st; two Question_question_equal
-               end else two Question_question
-             end else if peek st = Some '.' &&
-                         (match peek_at st 1 with Some d -> not (is_digit d) | None -> true)
-             then two Question_dot
-             else sym Question_mark
-         | '+' -> if peek st = Some '=' then two Plus_equal else sym Plus
-         | '-' ->
-             if peek st = Some '>' then two Arrow
-             else if peek st = Some '=' then two Minus_equal
-             else sym Minus
-         | '*' -> if peek st = Some '=' then two Asterisk_equal else sym Asterisk
-         | '/' -> if peek st = Some '=' then two Slash_equal else sym Slash
-         | '%' -> if peek st = Some '=' then two Percent_equal else sym Percent
-         | '=' ->
-             if peek st = Some '>' then two Fat_arrow
-             else if peek st = Some '=' then two Equal_equal
-             else sym Equal
-         | '&' ->
-             if peek st = Some '=' then two Ampersand_equal
-             else if peek st = Some '&' then two Amp_amp
-             else sym Ampersand
-         | '^' -> sym Caret
-         | '|' ->
-             if peek st = Some '|' then two Pipe_pipe
-             else if peek st = Some '=' then two Pipe_equal
-             else sym Pipe
-         | '!' -> if peek st = Some '=' then two Bang_equal else sym Bang
-         | '.' ->
-             if peek st = Some '.' && peek_at st 1 = Some '.' then begin
-               advance st; two Ellipsis
-             end else if peek st = Some '.' then two Range
-             else sym Dot
-         | ',' -> sym Comma
-         | ';' -> sym Semicolon
-         | ':' -> if peek st = Some ':' then two Double_colon else sym Colon
-         | '(' -> sym L_paren
-         | ')' -> sym R_paren
-         | '{' ->
-             if st.interp_depth > 0 then st.interp_depth <- st.interp_depth + 1;
-             sym L_brace
-         | '}' ->
-             if st.interp_depth > 0 then begin
-               st.interp_depth <- st.interp_depth - 1;
-               if st.interp_depth = 0 then st.in_template <- true
-             end;
-             sym R_brace
-         | '[' -> sym L_bracket
-         | ']' -> sym R_bracket
-         | '<' ->
-             if peek st = Some '<' then two Less_less
-             else if peek st = Some '=' && peek_at st 1 = Some '>' then begin
-               advance st; two Spaceship
-             end else if peek st = Some '=' then two Less_equal
-             else sym Less_than
-         | '>' ->
-             if peek st = Some '>' then two Greater_greater
-             else if peek st = Some '=' then two Greater_equal
-             else sym Greater_than
-         | '"' ->
-             let rec scan () =
-               match peek st with
-               | None -> ()
-               | Some '"' -> advance st
-               | Some '\\' -> advance st; advance st; scan ()
-               | Some _ -> advance st; scan ()
-             in
-             scan ();
-             if st.i > start + 1 && st.src.[st.i - 1] = '"' then
-               make st (String_lit (String.sub st.src start (st.i - start))) start
-             else make st Invalid start
-         | '`' ->
-             if st.tmpl_sp >= Array.length st.tmpl_stack then make st Invalid start
-             else begin
-               st.tmpl_stack.(st.tmpl_sp) <- st.interp_depth;
-               st.tmpl_sp <- st.tmpl_sp + 1;
-               st.interp_depth <- 0;
-               st.in_template <- true;
-               make st Template_start start
-             end
-         | c when is_ident_start c ->
-             while (match peek st with Some ch -> is_ident_char ch | None -> false) do
-               advance st
-             done;
+    if st.i >= st.len then make_lexeme st Eof "" start
+    else begin
+      let c = st.src.[st.i] in
+      advance st;
+      let sym s = sym_token st s start in
+      let two s = advance st; sym s in
+      (match c with
+       | '@' -> sym At
+       | '?' ->
+           if peek_code st = Char.code '?' then begin
+             if peek_at_code st 1 = Char.code '='
+                && peek_at_code st 2 <> Char.code '=' then begin
+               advance st; two Question_question_equal
+             end else two Question_question
+           end else if peek_code st = Char.code '.'
+                       && (let d = peek_at_code st 1 in
+                           d < 0 || not (is_digit (Char.chr d)))
+           then two Question_dot
+           else sym Question_mark
+       | '+' -> if peek_code st = Char.code '=' then two Plus_equal else sym Plus
+       | '-' ->
+           if peek_code st = Char.code '>' then two Arrow
+           else if peek_code st = Char.code '=' then two Minus_equal
+           else sym Minus
+       | '*' -> if peek_code st = Char.code '=' then two Asterisk_equal else sym Asterisk
+       | '/' -> if peek_code st = Char.code '=' then two Slash_equal else sym Slash
+       | '%' -> if peek_code st = Char.code '=' then two Percent_equal else sym Percent
+       | '=' ->
+           if peek_code st = Char.code '>' then two Fat_arrow
+           else if peek_code st = Char.code '=' then two Equal_equal
+           else sym Equal
+       | '&' ->
+           if peek_code st = Char.code '=' then two Ampersand_equal
+           else if peek_code st = Char.code '&' then two Amp_amp
+           else sym Ampersand
+       | '^' -> sym Caret
+       | '|' ->
+           if peek_code st = Char.code '|' then two Pipe_pipe
+           else if peek_code st = Char.code '=' then two Pipe_equal
+           else sym Pipe
+       | '!' -> if peek_code st = Char.code '=' then two Bang_equal else sym Bang
+       | '.' ->
+           if peek_code st = Char.code '.' && peek_at_code st 1 = Char.code '.' then begin
+             advance st; two Ellipsis
+           end else if peek_code st = Char.code '.' then two Range
+           else sym Dot
+       | ',' -> sym Comma
+       | ';' -> sym Semicolon
+       | ':' -> if peek_code st = Char.code ':' then two Double_colon else sym Colon
+       | '(' -> sym L_paren
+       | ')' -> sym R_paren
+       | '{' ->
+           if st.interp_depth > 0 then st.interp_depth <- st.interp_depth + 1;
+           sym L_brace
+       | '}' ->
+           if st.interp_depth > 0 then begin
+             st.interp_depth <- st.interp_depth - 1;
+             if st.interp_depth = 0 then st.in_template <- true
+           end;
+           sym R_brace
+       | '[' -> sym L_bracket
+       | ']' -> sym R_bracket
+       | '<' ->
+           if peek_code st = Char.code '<' then two Less_less
+           else if peek_code st = Char.code '=' && peek_at_code st 1 = Char.code '>' then begin
+             advance st; two Spaceship
+           end else if peek_code st = Char.code '=' then two Less_equal
+           else sym Less_than
+       | '>' ->
+           if peek_code st = Char.code '>' then two Greater_greater
+           else if peek_code st = Char.code '=' then two Greater_equal
+           else sym Greater_than
+       | '"' ->
+           let rec scan () =
+             match peek_code st with
+             | -1 -> ()
+             | 34 (* quote *) -> advance st
+             | 92 (* backslash *) -> advance st; advance st; scan ()
+             | _ -> advance st; scan ()
+           in
+           scan ();
+           if st.i > start + 1 && st.src.[st.i - 1] = '"' then
              let text = String.sub st.src start (st.i - start) in
-             if List.mem text keywords then make st (Keyword text) start
-             else make st (Ident text) start
-         | c when is_digit c -> scan_number st start
-         | _ -> make st Invalid start)
+             make_lexeme st (String_lit text) text start
+           else make st Invalid start
+       | '`' ->
+           if st.tmpl_sp >= Array.length st.tmpl_stack then make st Invalid start
+           else begin
+             st.tmpl_stack.(st.tmpl_sp) <- st.interp_depth;
+             st.tmpl_sp <- st.tmpl_sp + 1;
+             st.interp_depth <- 0;
+             st.in_template <- true;
+             make_lexeme st Template_start "`" start
+           end
+       | c when is_ident_start c ->
+           let src = st.src and len = st.len in
+           let rec scan i =
+             if i < len && is_ident_char src.[i] then scan (i + 1) else i
+           in
+           st.i <- scan st.i;
+           let text = String.sub src start (st.i - start) in
+           if is_keyword text then make_lexeme st (Keyword text) text start
+           else make_lexeme st (Ident text) text start
+       | c when is_digit c -> scan_number st start
+       | _ -> make st Invalid start)
+    end
   end
 
 let tokenize src =
