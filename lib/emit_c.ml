@@ -24560,7 +24560,14 @@ static SA_UNUSED int32_t sa_cx_yaml_stringify(int which, uint64_t h,
    leniency exactly: NLEN unchecked, header bits above BTYPE
    ignored, trailing bytes after the final block ignored, zlib
    header and adler unchecked, gzip crc/isize unchecked, and
-   Huffman (BTYPE != 0) streams rejected with 1. */
+   Huffman (BTYPE != 0) streams rejected with 1.
+   cp1 (90667): fmt/len i63-normalised like the interpreter
+   Int64.to_int (huge62 negative, bit63 zero, bit63+1 fmt 1);
+   the data slice is read before the fmt dispatch (null with
+   positive len is the loud expected-pointer shape, over
+   DATA_MAX panic101, both ahead of a bad fmt); a null out
+   slot is the loud store shape on the success path only
+   (bad fmt / invalid stream return first). */
 typedef struct {
   uint64_t h;
   char *data;
@@ -24656,21 +24663,36 @@ static SA_UNUSED int sa_cx_comp_unstored(const unsigned char *data,
   *out_len = o;
   return 0;
 }
+static SA_UNUSED void sa_cx_comp_loud(const char *msg) {
+  fprintf(stderr, "error[Runtime]: %s\n", msg);
+  exit(1);
+}
+static SA_UNUSED int64_t sa_cx_comp_i63(int64_t v) {
+  int64_t r = (int64_t)((uint64_t)v << 1);
+  return r >> 1;
+}
+static SA_UNUSED uint64_t sa_cx_comp_input(void *data, int64_t len) {
+  /* interpreter bytes_of_ptr on the i63 length: <= 0 empty,
+     null positive loud, over DATA_MAX panic101. */
+  int64_t v = sa_cx_comp_i63(len);
+  if (v <= 0) return 0;
+  if (!data) sa_cx_comp_loud("expected pointer");
+  if (v > SA_CX_DATA_MAX) sa_panic(101);
+  return (uint64_t)v;
+}
 static SA_UNUSED int32_t sa_cx_comp_supported(void *out) {
-  if (!out) return 1;
+  if (!out) sa_cx_comp_loud("store to non-pointer");
   sa_cx_slot32(out, 1);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_comp_encode(int64_t fmt, void *data,
                                            int64_t len, void *out) {
+  uint64_t n = sa_cx_comp_input(data, len);
+  fmt = sa_cx_comp_i63(fmt);
   if (fmt == 4) return 8;
   if (fmt < 1 || fmt > 3) return 1;
-  if (!out) return 1;
-  /* interpreter bytes_of_ptr: len <= 0 (as int64) is empty */
-  uint64_t n = len > 0 ? (uint64_t)len : 0;
-  if (n && !data) return 1;
-  if (len > SA_CX_DATA_MAX) sa_panic(101);
-  data = sa_cx_stage(data, len);
+  if (!out) sa_cx_comp_loud("store to non-pointer");
+  data = sa_cx_stage(data, (int64_t)n);
   const char *src = n ? (const char *)data : "";
   uint64_t body_len;
   char *body = sa_cx_comp_stored(src, n, &body_len);
@@ -24710,13 +24732,11 @@ static SA_UNUSED int32_t sa_cx_comp_encode(int64_t fmt, void *data,
 }
 static SA_UNUSED int32_t sa_cx_comp_decode(int64_t fmt, void *data,
                                            int64_t len, void *out) {
+  uint64_t n = sa_cx_comp_input(data, len);
+  fmt = sa_cx_comp_i63(fmt);
   if (fmt == 4) return 8;
   if (fmt < 1 || fmt > 3) return 1;
-  if (!out) return 1;
-  uint64_t n = len > 0 ? (uint64_t)len : 0;
-  if (n && !data) return 1;
-  if (len > SA_CX_DATA_MAX) sa_panic(101);
-  data = sa_cx_stage(data, len);
+  data = sa_cx_stage(data, (int64_t)n);
   const unsigned char *src = (const unsigned char *)data;
   char *plain = 0;
   uint64_t plain_len = 0;
@@ -24749,6 +24769,7 @@ static SA_UNUSED int32_t sa_cx_comp_decode(int64_t fmt, void *data,
     rc = sa_cx_comp_unstored(src, n, pos, &plain, &plain_len);
   }
   if (rc != 0) return 1;
+  if (!out) sa_cx_comp_loud("store to non-pointer");
   sa_cx_slot64(out, sa_cx_comp_new(plain, plain_len));
   free(plain);
   return 0;
