@@ -18369,6 +18369,17 @@ static SA_UNUSED sa_cx_json_stream_ent *sa_cx_json_find_stream_in(
     if (ents[i].h == h && ents[i].alive) return &ents[i];
   return 0;
 }
+/* js1 (90161): interp Int64.to_int i63-normalises
+   len/klen/vlen/index (huge62 negative, bit63 zero);
+   negative klen/vlen is the empty key/value, klen 0
+   or over DATA_MAX is the family bad code, never a
+   crash.  Normalised at the core entry points only;
+   writer/scanner/stream keep their own guards. */
+static SA_UNUSED int64_t sa_cx_json_i63(int64_t v) {
+  int64_t r = (int64_t)(((uint64_t)v << 1) >> 1);
+  if (v & (int64_t)0x4000000000000000LL) r |= INT64_MIN;
+  return r;
+}
 /* bytes_of_ptr mirror: len <= 0 is the empty string with no
    dereference; a null pointer with len > 0 fails.  Returns 0 on
    failure, else a malloc'd copy (len_out set). */
@@ -18586,6 +18597,7 @@ static SA_UNUSED int sa_cx_json_stringify(sa_cx_jbuf *b, int esc,
 }
 /* ---- node family ---- */
 static SA_UNUSED uint64_t sa_cx_json_parse(void *p, int64_t len) {
+  len = sa_cx_json_i63(len);
   uint64_t n;
   char *data = sa_cx_json_bytes(p, len, &n);
   if (!data) return 0;
@@ -18602,6 +18614,7 @@ static SA_UNUSED int32_t sa_cx_json_object_get(uint64_t h, void *key,
                                                int64_t klen,
                                                void *out) {
   if (!out) return 1;
+  klen = sa_cx_json_i63(klen);
   sa_cx_slot64(out, 0);
   sa_cx_jval *v = sa_cx_json_find_node(h);
   if (!v || v->jk != 7) return 2;
@@ -18618,6 +18631,7 @@ static SA_UNUSED int32_t sa_cx_json_object_get(uint64_t h, void *key,
 static SA_UNUSED int32_t sa_cx_json_array_get(uint64_t h, int64_t idx,
                                               void *out) {
   if (!out) return 1;
+  idx = sa_cx_json_i63(idx);
   sa_cx_slot64(out, 0);
   sa_cx_jval *v = sa_cx_json_find_node(h);
   if (!v || v->jk != 6) return 2;
@@ -18630,6 +18644,7 @@ static SA_UNUSED int32_t sa_cx_json_object_key_at(uint64_t h,
                                                   void *out_ptr,
                                                   void *out_len) {
   if (!out_ptr || !out_len) return 1;
+  idx = sa_cx_json_i63(idx);
   sa_cx_slotptr(out_ptr, 0);
   sa_cx_slot64(out_len, 0);
   sa_cx_jval *v = sa_cx_json_find_node(h);
@@ -18644,15 +18659,16 @@ static SA_UNUSED int32_t sa_cx_json_object_key_at(uint64_t h,
    get_f64: returns child or 0 with *code set.  The interpreter
    get_bool/i64/f64 arms check handle/kind before the key (bad
    handle or non-object root returns 2 even with an empty key),
-   then crash (uncaught Not_found) on an empty key or unreadable
-   key bytes; C keeps that order and returns 3 (missing) where
-   the interpreter crashes, registered divergence.  get_string
+   then return 3 (missing) on an empty key or unreadable key
+   bytes (js1 fixed the interpreter's uncaught Not_found
+   there to the same 3).  get_string
    checks the key first and returns 1 there, same order as the
    interpreter. */
 static SA_UNUSED sa_cx_jval *sa_cx_json_obj_child(uint64_t h, void *key,
                                                   int64_t klen,
                                                   int empty_code,
                                                   int32_t *code) {
+  klen = sa_cx_json_i63(klen);
   uint64_t kn;
   char *k;
   sa_cx_jval *v;
@@ -18873,6 +18889,7 @@ static SA_UNUSED sa_cx_jval *sa_cx_json_make_child(int kind, void *data,
                                                    int64_t iv, double fv,
                                                    uint64_t child_h,
                                                    int32_t *code) {
+  dlen = sa_cx_json_i63(dlen);
   sa_cx_jval *v;
   switch (kind) {
     case 5: {
@@ -18900,6 +18917,7 @@ static SA_UNUSED int32_t sa_cx_json_object_set(int kind, uint64_t h,
                                                void *data, int64_t dlen,
                                                int64_t iv, double fv,
                                                uint64_t child_h) {
+  klen = sa_cx_json_i63(klen);
   uint64_t kn;
   char *k = sa_cx_json_bytes(key, klen, &kn);
   if (!k || klen == 0) { free(k); return 1; }
@@ -18929,6 +18947,7 @@ static SA_UNUSED int32_t sa_cx_json_object_set(int kind, uint64_t h,
 }
 static SA_UNUSED int32_t sa_cx_json_object_remove(uint64_t h, void *key,
                                                   int64_t klen) {
+  klen = sa_cx_json_i63(klen);
   uint64_t kn;
   char *k = sa_cx_json_bytes(key, klen, &kn);
   if (!k || klen == 0) { free(k); return 1; }
@@ -48349,7 +48368,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_cx_json_new_buf";
            "sa_cx_json_find_writer";
            "sa_cx_json_find_stream_in";
-           "sa_cx_json_bytes";
+           "sa_cx_json_bytes"; "sa_cx_json_i63";
            "sa_cx_json_clone";
            "sa_cx_json_assoc_at";
            "sa_cx_json_f64_text";

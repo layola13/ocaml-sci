@@ -34945,9 +34945,11 @@ and call_builtin it name args =
                  else
                    (try
                       let klen = Int64.to_int (to_int64 (need 2)) in
-                      if klen = 0 then raise Not_found;
-                      List.assoc_opt (bytes_of_ptr it (need 1) klen) !(root.jo)
-                    with _ -> raise Not_found)
+                      if klen = 0 then None
+                      else
+                        List.assoc_opt (bytes_of_ptr it (need 1) klen)
+                          !(root.jo)
+                    with _ -> None)
                end else Some root
              in
              (match child with
@@ -34986,9 +34988,11 @@ and call_builtin it name args =
                  else
                    (try
                       let klen = Int64.to_int (to_int64 (need 2)) in
-                      if klen = 0 then raise Not_found;
-                      List.assoc_opt (bytes_of_ptr it (need 1) klen) !(root.jo)
-                    with _ -> raise Not_found)
+                      if klen = 0 then None
+                      else
+                        List.assoc_opt (bytes_of_ptr it (need 1) klen)
+                          !(root.jo)
+                    with _ -> None)
                end else Some root
              in
              (match child with
@@ -35027,9 +35031,11 @@ and call_builtin it name args =
                  else
                    (try
                       let klen = Int64.to_int (to_int64 (need 2)) in
-                      if klen = 0 then raise Not_found;
-                      List.assoc_opt (bytes_of_ptr it (need 1) klen) !(root.jo)
-                    with _ -> raise Not_found)
+                      if klen = 0 then None
+                      else
+                        List.assoc_opt (bytes_of_ptr it (need 1) klen)
+                          !(root.jo)
+                    with _ -> None)
                end else Some root
              in
              (match child with
