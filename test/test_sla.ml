@@ -5811,6 +5811,27 @@ let test_bq_demos () =
     "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
        v.push(1); let a: i32 = v.into_iter().sum(); \
        return a + v.into_iter().sum(); }"
+    "UseAfterMove";
+  (* BW: array into_iter consumes owned-element arrays only;
+     Copy-element arrays stay reusable, iter only borrows. *)
+  expect_run "bw copy array into_iter reuse"
+    "fn main() -> i32 { let a: [i32; 3] = [1, 2, 3]; \
+       return a.into_iter().sum() + a.into_iter().sum() \
+         + a.len() - 3; }"
+    12;
+  expect_run "bw owned array iter then into_iter"
+    "fn main() -> i32 { let a: [ptr; 2] = [\"sa\", \"asm\"]; \
+       return a.iter().count() + a.into_iter().count(); }"
+    4;
+  expect_sla_error "bw reject owned array into_iter reuse"
+    "fn main() -> i32 { let a: [ptr; 2] = [\"sa\", \"asm\"]; \
+       let x: i32 = a.into_iter().count(); \
+       return x + a.into_iter().count(); }"
+    "UseAfterMove";
+  expect_sla_error "bw reject owned array len after into_iter"
+    "fn main() -> i32 { let a: [ptr; 2] = [\"sa\", \"asm\"]; \
+       let x: i32 = a.into_iter().count(); \
+       return x + a.len(); }"
     "UseAfterMove"
 
 

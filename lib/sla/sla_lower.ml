@@ -14686,6 +14686,9 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
   | Some (Array_ty (elem, n)) ->
       (match (mname, args) with
        | "fill", [ v ] ->
+           (match place_of_expr recv with
+            | Some place -> check_place_read ctx e.espan place
+            | None -> ());
            (* [arr.fill(x)] (sa_std/core/mem.sa): store x into
               every slot; x is evaluated once. *)
            (match elem with
@@ -14712,9 +14715,46 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
             | _ ->
                 err e.espan
                   "array fill of non-primitive elements is not                    in the sla subset")
-       | "len", [] -> (Imm (string_of_int n), Prim Sa_types.I32)
-       | ("iter" | "into_iter"), [] ->
+       | "len", [] ->
+           (* BW: a moved owned-element array stays moved for
+              every method, len included (it lowers no
+              receiver, so check the place explicitly). *)
+           (match place_of_expr recv with
+            | Some place -> check_place_read ctx e.espan place
+            | None -> ());
+           (Imm (string_of_int n), Prim Sa_types.I32)
+       | "iter", [] ->
+           (match place_of_expr recv with
+            | Some place -> check_place_read ctx e.espan place
+            | None -> ());
            let (home, _elem, _n) = lower_array_value ctx env recv in
+           (Reg
+              (packed_iter_make ctx e.espan home
+                 (string_of_int n) elem
+                 (array_elem_stride ctx e.espan elem)),
+            Iter_ty elem)
+       | "into_iter", [] ->
+           (* BW: into_iter consumes an owned-element array
+              place (BV Vec semantics, array form); a
+              Copy-element array (e.g. [i32; N]) is not
+              consumed and stays reusable.  Const arrays
+              materialise per use and are never marked. *)
+           (match place_of_expr recv with
+            | Some place -> check_place_read ctx e.espan place
+            | None -> ());
+           let (home, _elem, _n) = lower_array_value ctx env recv in
+           if ty_is_owned ctx e.espan [] elem then
+             (match recv.edesc with
+              | Ident name when List.mem_assoc name env ->
+                  mark_place_moved ctx env e.espan name
+                    "by array into_iter"
+              | Field _ -> (
+                  match place_of_expr recv with
+                  | Some place ->
+                      mark_place_moved ctx env e.espan place
+                        "by array into_iter"
+                  | None -> ())
+              | _ -> ());
            (Reg
               (packed_iter_make ctx e.espan home
                  (string_of_int n) elem
@@ -14723,6 +14763,9 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
        | ("iter" | "into_iter"), _ ->
            err e.espan "iter takes no arguments"
        | "as_ptr", [] ->
+           (match place_of_expr recv with
+            | Some place -> check_place_read ctx e.espan place
+            | None -> ());
            (* [arr.as_ptr()] (sa_std/ptr.sa): the element-typed
               address of slot 0; [.add(k)] steps by the packed
               element stride and [*p] loads the element. *)
