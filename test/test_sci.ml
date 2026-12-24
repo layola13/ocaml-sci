@@ -157631,6 +157631,1158 @@ L_D:
      && panb1_count t ".Lrx1_repr_store:" = 1
      && panb1_count t ".Lrx1_split_store:" = 1
      && panb1_count t "mov qword ptr [rdi], -1" = 5);
+  (* to1 (89951): sa_toml guard, all 29 names.
+     ASM plen/vlen were unsigned (negative plen
+     SIGSEGV in setters, wrong root/miss in
+     getters, parse bit63 len fail); emit_c
+     len/plen/vlen not i63-normalised and snapshot
+     panic101 over DATA_MAX vs interp Int64.to_int
+     i63 + caught bounds return 1/0.
+     Probe 93 shapes match72/fork21/silent8 ->
+     match93/fork0/segment silent0. *)
+  try4_all "to1 parse len bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title = \"hi\"\ncount = 42\nratio = 1.5\ndebug = true\nreleased = 2026-10-25T07:32:00Z\ntags = [\"a\", \"bb\"]\nnums = [7, 8]\n[server]\nhost = \"h\"\nport = 80\n"
+@const BADDOC = utf8:"a = \n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PREL = utf8:"released"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@const DT = utf8:"2027-01-02T03:04:05Z"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_toml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_toml_new() -> u64
+@extern sa_toml_free(doc: u64) -> i32
+@extern sa_toml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_toml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_datetime(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_toml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_toml_parse(&DOC, h63)
+    v = eq doc, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_toml_table_len(doc, &EMPTY, 0, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "to1 kind plen neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title = \"hi\"\ncount = 42\nratio = 1.5\ndebug = true\nreleased = 2026-10-25T07:32:00Z\ntags = [\"a\", \"bb\"]\nnums = [7, 8]\n[server]\nhost = \"h\"\nport = 80\n"
+@const BADDOC = utf8:"a = \n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PREL = utf8:"released"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@const DT = utf8:"2027-01-02T03:04:05Z"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_toml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_toml_new() -> u64
+@extern sa_toml_free(doc: u64) -> i32
+@extern sa_toml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_toml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_datetime(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_toml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_toml_parse(&DOC, 144)
+    st = call @sa_toml_kind(doc, &PCOUNT, n1, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "to1 kind plen huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title = \"hi\"\ncount = 42\nratio = 1.5\ndebug = true\nreleased = 2026-10-25T07:32:00Z\ntags = [\"a\", \"bb\"]\nnums = [7, 8]\n[server]\nhost = \"h\"\nport = 80\n"
+@const BADDOC = utf8:"a = \n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PREL = utf8:"released"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@const DT = utf8:"2027-01-02T03:04:05Z"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_toml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_toml_new() -> u64
+@extern sa_toml_free(doc: u64) -> i32
+@extern sa_toml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_toml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_datetime(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_toml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_toml_parse(&DOC, 144)
+    st = call @sa_toml_kind(doc, &PCOUNT, huge62, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "to1 kind plen over"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title = \"hi\"\ncount = 42\nratio = 1.5\ndebug = true\nreleased = 2026-10-25T07:32:00Z\ntags = [\"a\", \"bb\"]\nnums = [7, 8]\n[server]\nhost = \"h\"\nport = 80\n"
+@const BADDOC = utf8:"a = \n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PREL = utf8:"released"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@const DT = utf8:"2027-01-02T03:04:05Z"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_toml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_toml_new() -> u64
+@extern sa_toml_free(doc: u64) -> i32
+@extern sa_toml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_toml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_datetime(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_toml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_toml_parse(&DOC, 144)
+    st = call @sa_toml_kind(doc, &PCOUNT, over, slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "to1 table_len plen neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title = \"hi\"\ncount = 42\nratio = 1.5\ndebug = true\nreleased = 2026-10-25T07:32:00Z\ntags = [\"a\", \"bb\"]\nnums = [7, 8]\n[server]\nhost = \"h\"\nport = 80\n"
+@const BADDOC = utf8:"a = \n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PREL = utf8:"released"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@const DT = utf8:"2027-01-02T03:04:05Z"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_toml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_toml_new() -> u64
+@extern sa_toml_free(doc: u64) -> i32
+@extern sa_toml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_toml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_datetime(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_toml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_toml_parse(&DOC, 144)
+    st = call @sa_toml_table_len(doc, &PSERVER, n1, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "to1 table_key_at plen neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title = \"hi\"\ncount = 42\nratio = 1.5\ndebug = true\nreleased = 2026-10-25T07:32:00Z\ntags = [\"a\", \"bb\"]\nnums = [7, 8]\n[server]\nhost = \"h\"\nport = 80\n"
+@const BADDOC = utf8:"a = \n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PREL = utf8:"released"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@const DT = utf8:"2027-01-02T03:04:05Z"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_toml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_toml_new() -> u64
+@extern sa_toml_free(doc: u64) -> i32
+@extern sa_toml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_toml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_datetime(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_toml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_toml_parse(&DOC, 144)
+    st = call @sa_toml_table_key_at(doc, &PSERVER, n1, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    gp = load slot+0 as i64
+    v = load slot2+0 as i64
+    call @sa_print_bytes(&gp, v)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|}
+    (42, "title\nok\n", "") (42, "title\nok\n", "") (42, "title\nok\n", "");
+  try4_all "to1 set_string vlen neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title = \"hi\"\ncount = 42\nratio = 1.5\ndebug = true\nreleased = 2026-10-25T07:32:00Z\ntags = [\"a\", \"bb\"]\nnums = [7, 8]\n[server]\nhost = \"h\"\nport = 80\n"
+@const BADDOC = utf8:"a = \n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PREL = utf8:"released"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@const DT = utf8:"2027-01-02T03:04:05Z"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_toml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_toml_new() -> u64
+@extern sa_toml_free(doc: u64) -> i32
+@extern sa_toml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_toml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_datetime(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_toml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_toml_parse(&DOC, 144)
+    st = call @sa_toml_set_string(doc, &PNEW, 6, &VAL, n1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_toml_get_string(doc, &PNEW, 6, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "to1 set_string vlen bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title = \"hi\"\ncount = 42\nratio = 1.5\ndebug = true\nreleased = 2026-10-25T07:32:00Z\ntags = [\"a\", \"bb\"]\nnums = [7, 8]\n[server]\nhost = \"h\"\nport = 80\n"
+@const BADDOC = utf8:"a = \n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PREL = utf8:"released"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@const DT = utf8:"2027-01-02T03:04:05Z"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_toml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_toml_new() -> u64
+@extern sa_toml_free(doc: u64) -> i32
+@extern sa_toml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_toml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_datetime(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_toml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_toml_parse(&DOC, 144)
+    st = call @sa_toml_set_string(doc, &PNEW, 6, &VAL, h63)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_toml_get_string(doc, &PNEW, 6, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "to1 set_string plen neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title = \"hi\"\ncount = 42\nratio = 1.5\ndebug = true\nreleased = 2026-10-25T07:32:00Z\ntags = [\"a\", \"bb\"]\nnums = [7, 8]\n[server]\nhost = \"h\"\nport = 80\n"
+@const BADDOC = utf8:"a = \n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PREL = utf8:"released"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@const DT = utf8:"2027-01-02T03:04:05Z"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_toml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_toml_new() -> u64
+@extern sa_toml_free(doc: u64) -> i32
+@extern sa_toml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_toml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_datetime(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_toml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_toml_parse(&DOC, 144)
+    st = call @sa_toml_set_string(doc, &PNEW, n1, &VAL, 5)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "to1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title = \"hi\"\ncount = 42\nratio = 1.5\ndebug = true\nreleased = 2026-10-25T07:32:00Z\ntags = [\"a\", \"bb\"]\nnums = [7, 8]\n[server]\nhost = \"h\"\nport = 80\n"
+@const BADDOC = utf8:"a = \n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PREL = utf8:"released"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@const DT = utf8:"2027-01-02T03:04:05Z"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_toml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_toml_new() -> u64
+@extern sa_toml_free(doc: u64) -> i32
+@extern sa_toml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_toml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_datetime(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_toml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_toml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_toml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_toml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_datetime(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_toml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_toml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_toml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_toml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_toml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_toml_parse(&DOC, 144)
+    v = eq doc, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_toml_get_i64(doc, &PCOUNT, 5, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|} in
+     panb1_count t ".Lt_parse_invalid:" = 1
+     && panb1_count t ".Lt_parse_nonnull:" = 1
+     && panb1_count t ".Lt_sa_toml_kind_plen_nn:" = 1
+     && panb1_count t ".Lt_sa_toml_set_string_vlen_nn:" = 1
+     && panb1_count t "cmp r12, 1073741824" = 24
+     && panb1_count t "cmp r14, 1073741824" = 4);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
