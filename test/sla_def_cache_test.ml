@@ -880,6 +880,79 @@ let () =
        ~tail:[]
      = None);
 
+  (* layer 2b step 11: skeleton-lower one changed def from
+     source (single-def program), splice into previous whole
+     lowering, byte-diff against new whole lowering *)
+  let whole_v1 =
+    Sla_frontend.compile_to_sa
+      "fn helper() -> i32 { return 40; } \
+       fn main() -> i32 { return helper() + 2; }"
+  in
+  let whole_v2 =
+    Sla_frontend.compile_to_sa
+      "fn helper() -> i32 { return 41; } \
+       fn main() -> i32 { return helper() + 2; }"
+  in
+  let fresh_helper41 =
+    Sla_frontend.compile_to_sa "fn helper() -> i32 { return 41; }"
+  in
+  check "single changed const byte-exact vs whole"
+    (splice_single_changed ~prev_out:whole_v1 ~name:"helper"
+       ~fresh_out:fresh_helper41
+     = Some whole_v2);
+  check "fresh section extracted from single lowering"
+    (match fresh_section_of_single ~out:fresh_helper41 ~name:"helper" with
+     | Some section -> contains section "@helper" && contains section "41"
+     | None -> false);
+  check "fresh section rejects wrong name"
+    (fresh_section_of_single ~out:fresh_helper41 ~name:"main" = None);
+  check "fresh section rejects multi-def lowering"
+    (fresh_section_of_single ~out:whole_v2 ~name:"helper" = None);
+  check "splice single rejects unknown name"
+    (splice_single_changed ~prev_out:whole_v1 ~name:"nope"
+       ~fresh_out:fresh_helper41
+     = None);
+  (* middle definition: counter continuation on both sides *)
+  let mid_v1 =
+    Sla_frontend.compile_to_sa
+      "fn a() -> i32 { return 1; } \
+       fn b() -> i32 { return 40; } \
+       fn main() -> i32 { return a() + b(); }"
+  in
+  let mid_v2 =
+    Sla_frontend.compile_to_sa
+      "fn a() -> i32 { return 1; } \
+       fn b() -> i32 { return 41; } \
+       fn main() -> i32 { return a() + b(); }"
+  in
+  check "single changed middle def byte-exact vs whole"
+    (splice_single_changed ~prev_out:mid_v1 ~name:"b"
+       ~fresh_out:
+         (Sla_frontend.compile_to_sa "fn b() -> i32 { return 41; }")
+     = Some mid_v2);
+  (* changed def needing a tail the previous lowering lacks:
+     print-bool head helper + consts -> None, fall back *)
+  check "single changed needing new tail falls back"
+    (splice_single_changed ~prev_out:whole_v1 ~name:"helper"
+       ~fresh_out:
+         (Sla_frontend.compile_to_sa
+            "fn helper() -> i32 { println(\"{}\", true); return 41; }")
+     = None);
+  (* string const renumbered by skeleton (cached slot is
+     SLA_STR_2, fresh single is SLA_STR_1) -> None *)
+  let str_v1 =
+    Sla_frontend.compile_to_sa
+      "fn a() -> i32 { println(\"first\"); return 1; } \
+       fn helper() -> i32 { println(\"second\"); return 40; } \
+       fn main() -> i32 { return a() + helper(); }"
+  in
+  check "single changed str renumber falls back"
+    (splice_single_changed ~prev_out:str_v1 ~name:"helper"
+       ~fresh_out:
+         (Sla_frontend.compile_to_sa
+            "fn helper() -> i32 { println(\"second\"); return 41; }")
+     = None);
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

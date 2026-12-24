@@ -1715,6 +1715,58 @@ let splice_changed ~body ~index ~fresh ~tail =
         if audit_counter_order body' <> [] then None
         else splice_cached ~body:body' ~tail
 
+(* Layer 2b step 11: skeleton-lower one changed definition.
+   The caller lowers just the changed definition as a
+   single-definition program (self-contained definitions
+   only: one whose body needs no other user definition,
+   type or const from the module) and hands that whole
+   lowering here as [fresh_out].  [fresh_section_of_single]
+   accepts it only when it partitions cleanly and its body
+   is exactly the one named user function; its tail is
+   discarded, because the spliced result reuses the previous
+   tail and [splice_changed]/[splice_cached] audit that tail
+   against the new body -- a changed definition needing a
+   helper or const the previous tail lacks is [None], never
+   a guess.  [splice_single_changed] is the assembly entry:
+   partition the previous whole lowering, locate the named
+   body section, splice the fresh section into its slot.
+   Byte identity against the new whole lowering is the
+   caller's differential (proved in the probe on
+   changed-constant pairs); known limits stay [None]:
+   a fresh section referencing string consts under skeleton
+   numbering that differs from its cached slot, a wider
+   counter span breaking far-side continuation, or a tail
+   the new body no longer predicts. *)
+
+let fresh_section_of_single ~out ~name =
+  match partition_sa_output out with
+  | Some ([ section ], _) -> (
+      match split_sa_output section with
+      | [ { sa_kind = Sa_func n; _ } ] when n = name -> Some section
+      | _ -> None)
+  | _ -> None
+
+let body_index_of_func ~body ~name =
+  let rec go i = function
+    | [] -> None
+    | section :: rest -> (
+        match split_sa_output section with
+        | [ { sa_kind = Sa_func n; _ } ] when n = name -> Some i
+        | _ -> go (i + 1) rest)
+  in
+  go 0 body
+
+let splice_single_changed ~prev_out ~name ~fresh_out =
+  match
+    ( partition_sa_output prev_out,
+      fresh_section_of_single ~out:fresh_out ~name )
+  with
+  | Some (body, tail), Some fresh -> (
+      match body_index_of_func ~body ~name with
+      | Some index -> splice_changed ~body ~index ~fresh ~tail
+      | None -> None)
+  | _ -> None
+
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 
 module type STORE = sig
