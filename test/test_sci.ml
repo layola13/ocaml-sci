@@ -153310,6 +153310,805 @@ L_D:
      && panb1_count t "sa_sync_tab: .skip 262144" = 1
      && panb1_count t "sa_sync_next: .quad 100000" = 1
      && panb1_count t "sa_mutex_state" = 0);
+  (* ms1 (89426): sa_modstate four names.  ASM had a
+     64-entry table: the 65th distinct key set returned
+     5 and silently dropped the value against the
+     interp/emit_c unbounded table (set 0, get reads
+     back).  Now ASM is a 4096-entry table like
+     env/idmap.  Probe 58 shapes match26/fork32/
+     silent32 -> match57/fork1 (p58 4097-entry cap
+     residual)/segment silent0. *)
+  try4_all "ms1 set get"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_modstate_set_u64(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    acc = 0
+    i = 0
+    k = 0
+    neg = sub 0, 1
+    neg5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    max63 = sub huge62, 1
+    st = call @sa_modstate_set_u64(7, 42)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(7)
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !acc
+    !i
+    !k
+    !neg
+    !neg5
+    !huge62
+    !h63
+    !max63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ms1 alias cross"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_modstate_set_u64(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    acc = 0
+    i = 0
+    k = 0
+    neg = sub 0, 1
+    neg5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    max63 = sub huge62, 1
+    st = call @sa_modstate_set_u64(7, 42)
+    st = call @sa_modstate_set(7, 9)
+    v = call @sa_modstate_get(7)
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !acc
+    !i
+    !k
+    !neg
+    !neg5
+    !huge62
+    !h63
+    !max63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ms1 bit63 key distinct"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_modstate_set_u64(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    acc = 0
+    i = 0
+    k = 0
+    neg = sub 0, 1
+    neg5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    max63 = sub huge62, 1
+    st = call @sa_modstate_set_u64(h63, 55)
+    st = call @sa_modstate_set_u64(0, 66)
+    v = call @sa_modstate_get_u64(h63)
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(0)
+    c = call @chk(v, 66)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !acc
+    !i
+    !k
+    !neg
+    !neg5
+    !huge62
+    !h63
+    !max63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ms1 many65"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_modstate_set_u64(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    acc = 0
+    i = 0
+    k = 0
+    neg = sub 0, 1
+    neg5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    max63 = sub huge62, 1
+    acc = 0
+    i = 0
+L_LOOPA:
+    cc = slt i, 65
+    br cc -> L_BODYA, L_DONEA
+L_BODYA:
+    !cc
+    k = mul i, 1
+    k = add k, 0
+    v = add i, 1000
+    st = call @sa_modstate_set_u64(k, v)
+    acc = add acc, st
+    i = add i, 1
+    jmp L_LOOPA
+L_DONEA:
+    !cc
+    c = call @chk(acc, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(64)
+    c = call @chk(v, 1064)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(0)
+    c = call @chk(v, 1000)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(65)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !acc
+    !i
+    !k
+    !neg
+    !neg5
+    !huge62
+    !h63
+    !max63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ms1 fill64 new65th"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_modstate_set_u64(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    acc = 0
+    i = 0
+    k = 0
+    neg = sub 0, 1
+    neg5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    max63 = sub huge62, 1
+    acc = 0
+    i = 0
+L_LOOPA:
+    cc = slt i, 64
+    br cc -> L_BODYA, L_DONEA
+L_BODYA:
+    !cc
+    k = mul i, 1
+    k = add k, 0
+    v = add i, 1000
+    st = call @sa_modstate_set_u64(k, v)
+    acc = add acc, st
+    i = add i, 1
+    jmp L_LOOPA
+L_DONEA:
+    !cc
+    st = call @sa_modstate_set_u64(999, 777)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(999)
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !acc
+    !i
+    !k
+    !neg
+    !neg5
+    !huge62
+    !h63
+    !max63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ms1 many1000"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_modstate_set_u64(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    acc = 0
+    i = 0
+    k = 0
+    neg = sub 0, 1
+    neg5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    max63 = sub huge62, 1
+    acc = 0
+    i = 0
+L_LOOPA:
+    cc = slt i, 1000
+    br cc -> L_BODYA, L_DONEA
+L_BODYA:
+    !cc
+    k = mul i, 1
+    k = add k, 0
+    v = add i, 1000
+    st = call @sa_modstate_set_u64(k, v)
+    acc = add acc, st
+    i = add i, 1
+    jmp L_LOOPA
+L_DONEA:
+    !cc
+    c = call @chk(acc, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(999)
+    c = call @chk(v, 1999)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(0)
+    c = call @chk(v, 1000)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(500)
+    c = call @chk(v, 1500)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !acc
+    !i
+    !k
+    !neg
+    !neg5
+    !huge62
+    !h63
+    !max63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ms1 many65 bit63 key last"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_modstate_set_u64(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    acc = 0
+    i = 0
+    k = 0
+    neg = sub 0, 1
+    neg5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    max63 = sub huge62, 1
+    acc = 0
+    i = 0
+L_LOOPA:
+    cc = slt i, 64
+    br cc -> L_BODYA, L_DONEA
+L_BODYA:
+    !cc
+    k = mul i, 1
+    k = add k, 0
+    v = add i, 1000
+    st = call @sa_modstate_set_u64(k, v)
+    acc = add acc, st
+    i = add i, 1
+    jmp L_LOOPA
+L_DONEA:
+    !cc
+    st = call @sa_modstate_set_u64(h63, 777)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(h63)
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(0)
+    c = call @chk(v, 1000)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !acc
+    !i
+    !k
+    !neg
+    !neg5
+    !huge62
+    !h63
+    !max63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ms1 overwrite all65"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_modstate_set_u64(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    acc = 0
+    i = 0
+    k = 0
+    neg = sub 0, 1
+    neg5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    max63 = sub huge62, 1
+    acc = 0
+    i = 0
+L_LOOPA:
+    cc = slt i, 65
+    br cc -> L_BODYA, L_DONEA
+L_BODYA:
+    !cc
+    k = mul i, 1
+    k = add k, 0
+    v = add i, 1000
+    st = call @sa_modstate_set_u64(k, v)
+    acc = add acc, st
+    i = add i, 1
+    jmp L_LOOPA
+L_DONEA:
+    !cc
+    acc = 0
+    i = 0
+L_LOOPB:
+    cc = slt i, 65
+    br cc -> L_BODYB, L_DONEB
+L_BODYB:
+    !cc
+    k = mul i, 1
+    k = add k, 0
+    v = add i, 3000
+    st = call @sa_modstate_set_u64(k, v)
+    acc = add acc, st
+    i = add i, 1
+    jmp L_LOOPB
+L_DONEB:
+    !cc
+    c = call @chk(acc, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(64)
+    c = call @chk(v, 3064)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(0)
+    c = call @chk(v, 3000)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !acc
+    !i
+    !k
+    !neg
+    !neg5
+    !huge62
+    !h63
+    !max63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ms1 many4096"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_modstate_set_u64(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    acc = 0
+    i = 0
+    k = 0
+    neg = sub 0, 1
+    neg5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    max63 = sub huge62, 1
+    acc = 0
+    i = 0
+L_LOOPA:
+    cc = slt i, 4096
+    br cc -> L_BODYA, L_DONEA
+L_BODYA:
+    !cc
+    k = mul i, 1
+    k = add k, 0
+    v = add i, 1000
+    st = call @sa_modstate_set_u64(k, v)
+    acc = add acc, st
+    i = add i, 1
+    jmp L_LOOPA
+L_DONEA:
+    !cc
+    c = call @chk(acc, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(4095)
+    c = call @chk(v, 5095)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(0)
+    c = call @chk(v, 1000)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !acc
+    !i
+    !k
+    !neg
+    !neg5
+    !huge62
+    !h63
+    !max63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "ms1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_modstate_get_u64(key: u64) -> u64
+@extern sa_modstate_set_u64(key: u64, value: u64) -> i32
+@extern sa_modstate_get(key: u64) -> u64
+@extern sa_modstate_set(key: u64, value: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    acc = 0
+    i = 0
+    k = 0
+    neg = sub 0, 1
+    neg5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    max63 = sub huge62, 1
+    acc = 0
+    i = 0
+L_LOOPA:
+    cc = slt i, 65
+    br cc -> L_BODYA, L_DONEA
+L_BODYA:
+    !cc
+    k = mul i, 1
+    k = add k, 0
+    v = add i, 1000
+    st = call @sa_modstate_set_u64(k, v)
+    acc = add acc, st
+    i = add i, 1
+    jmp L_LOOPA
+L_DONEA:
+    !cc
+    c = call @chk(acc, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(64)
+    c = call @chk(v, 1064)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(0)
+    c = call @chk(v, 1000)
+    cnt = add cnt, c
+    !c
+    v = call @sa_modstate_get_u64(65)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !acc
+    !i
+    !k
+    !neg
+    !neg5
+    !huge62
+    !h63
+    !max63
+    return 42
+|} in
+     panb1_count t "sa_modstate_tab: .skip 65536" = 1
+     && panb1_count t "cmp rcx, 4096" >= 1
+     && panb1_count t "sa_modstate_tab: .skip 1024" = 0);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
