@@ -2317,6 +2317,67 @@ let () =
          empty && loaded = Some e && reloaded = Some e
      | None -> false);
 
+  (* layer 2b step 33: wiring decision + Duck_store witness. *)
+  check "decision: no entry falls back whole"
+    (textual_entry_decision None ~root:audit_root
+       ~deps:[ ("a.sla", audit_dep) ]
+     = Fallback_whole No_persisted_entry);
+  check "decision: reusable entry uses textual source"
+    (match entry with
+     | Some e ->
+         textual_entry_decision (Some e) ~root:audit_root
+           ~deps:[ ("a.sla", audit_dep) ]
+         = Use_textual e.entry_source
+     | None -> false);
+  check "decision: stale entry after dep edit falls back whole"
+    (match entry with
+     | Some e ->
+         textual_entry_decision (Some e) ~root:audit_root
+           ~deps:[ ("a.sla", "fn a() -> i32 { return 9; }") ]
+         = Fallback_whole Entry_not_reusable
+     | None -> false);
+  check "decision: forged source with right fingerprint falls back"
+    (match entry with
+     | Some e ->
+         textual_entry_decision
+           (Some { e with entry_source = "fn evil() {}" })
+           ~root:audit_root ~deps:[ ("a.sla", audit_dep) ]
+         = Fallback_whole Entry_not_reusable
+     | None -> false);
+  check "entry store round-trip + decision (Duck_store, reopen)"
+    (match entry with
+     | Some e ->
+         let module ES = Textual_entry_store (Duck_store) in
+         let dir =
+           Filename.concat (Filename.get_temp_dir_name ())
+             ("sla_defcache_entry_duck_"
+              ^ string_of_int (Unix.getpid ()))
+         in
+         let st = Duck_store.open_store dir in
+         let empty = ES.load st = None in
+         ES.save st e;
+         Duck_store.close st;
+         let st2 = Duck_store.open_store dir in
+         let reloaded = ES.load st2 in
+         let decision =
+           textual_entry_decision reloaded ~root:audit_root
+             ~deps:[ ("a.sla", audit_dep) ]
+         in
+         (* corrupt the persisted meta: load must yield None and
+            the decision must fall back whole, never partial *)
+         Duck_store.set_meta st2 [ (ES.meta_key, "SLATXE1\n9\nshort") ];
+         let corrupt = ES.load st2 in
+         let corrupt_decision =
+           textual_entry_decision corrupt ~root:audit_root
+             ~deps:[ ("a.sla", audit_dep) ]
+         in
+         Duck_store.close st2;
+         empty && reloaded = Some e
+         && decision = Use_textual e.entry_source
+         && corrupt = None
+         && corrupt_decision = Fallback_whole No_persisted_entry
+     | None -> false);
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

@@ -3441,3 +3441,33 @@ module Textual_entry_store (S : STORE) = struct
     | None -> None
     | Some encoded -> textual_entry_decode encoded
 end
+
+(* Layer 2b step 33: the assemble wiring-point decision, as a
+   pure function, before any assemble call site is touched.
+   Given whatever [Textual_entry_store.load] returned (already
+   [None] on absent/corrupt persisted bytes) and the presented
+   root+deps, the decision is either [Use_textual source] --
+   only when [textual_entry_reusable] re-proves fingerprint,
+   audit-candidate and source equality on this exact graph --
+   or [Fallback_whole reason], meaning assemble must run the
+   ordinary whole-program path unchanged.  There is no partial
+   reuse state: a stale, forged or corrupt entry can only ever
+   cost the lookup, never change the compiled output.  Wiring
+   this into assemble is the next step; this step pins the
+   decision and proves it against the real Duck_store backend
+   across close/reopen, not only File_store. *)
+type textual_fallback_reason =
+  | No_persisted_entry
+  | Entry_not_reusable
+
+type textual_decision =
+  | Use_textual of string
+  | Fallback_whole of textual_fallback_reason
+
+let textual_entry_decision loaded ~root ~deps =
+  match loaded with
+  | None -> Fallback_whole No_persisted_entry
+  | Some entry ->
+      if textual_entry_reusable entry ~root ~deps then
+        Use_textual entry.entry_source
+      else Fallback_whole Entry_not_reusable
