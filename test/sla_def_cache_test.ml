@@ -3153,6 +3153,56 @@ let () =
   check "e2e46: direct splice x30 byte-equal edited-off"
     !splice46_ok;
 
+  (* layer 2b step 47: profile where splice time remains
+     after the step-46 scan memo (flat vs step 45).  Split
+     the 400-def output once and time each splice-chain
+     component on it: split, order audit, skeleton audit
+     (plan + closure + compares), plan alone, and the
+     parse+skeleton-lower fresh section.  Printed, never
+     asserted; correctness asserted: audits clean, plan
+     present, fresh skeleton lowers, splice x30 byte-equal. *)
+  let items47 = split_sa_output big_edit_off in
+  let sections47 =
+    List.filter_map
+      (fun it ->
+         match it.sa_kind with Sa_func _ -> Some it.sa_text | _ -> None)
+      items47
+  in
+  bench43 "split_sa_output47" (fun () ->
+    List.length (split_sa_output big_edit_off));
+  bench43 "audit_order_items47" (fun () ->
+    List.length (audit_sa_order_items items47));
+  bench43 "audit_skeleton_items47" (fun () ->
+    List.length (audit_skeleton_plan_items items47));
+  bench43 "skeleton_plan47" (fun () ->
+    match skeleton_plan sections47 with
+    | Some plan -> List.length plan.str_consts
+    | None -> -1);
+  bench43 "parse_skeleton_lower47" (fun () ->
+    let prog = Sla_parser.parse_source src42e in
+    match skeleton_program prog ~name:"f200" with
+    | Some skeleton ->
+        String.length (Sla_lower.lower_program skeleton)
+    | None -> -1);
+  check "e2e47: component audits clean, plan present"
+    (audit_sa_order_items items47 = []
+     && audit_skeleton_plan_items items47 = []
+     && skeleton_plan sections47 <> None);
+  let splice47_ok = ref true in
+  bench43 "splice47_source_changed" (fun () ->
+    match
+      splice_source_changed ~prev_out:big_off ~name:"f200"
+        ~source:src42e
+    with
+    | Ok out ->
+        if out <> big_edit_off then splice47_ok := false;
+        String.length out
+    | Error _ ->
+        splice47_ok := false;
+        0);
+  check "e2e47: direct splice x30 byte-equal edited-off"
+    !splice47_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
