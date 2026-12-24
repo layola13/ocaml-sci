@@ -2789,15 +2789,27 @@ let make_ctx (prog : program) ~validate =
          | _ -> false)
       prog.decls
   in
+  (* Presize the lookup-only tables from the declaration
+     count: a whole-program unit carries thousands of
+     concrete functions/structs, and starting at 8/16 buckets
+     rehashes every entry O(log n) times.  Tables
+     whose [Hashtbl.fold] order reaches the output
+     ([inst_structs]/[inst_enums]/[opt_enums]/[res_enums]/
+     [inst_fns], and the template tables iterated by the
+     validation pass) keep their historic initial sizes so
+     declaration order in the emitted program is unchanged. *)
+  let ndecls = List.length prog.decls in
+  let fn_cap = max 16 (min 8192 ndecls) in
+  let ty_cap = max 16 (min 2048 (ndecls / 4)) in
   let ctx =
     { gstructs = Hashtbl.create 8; genums = Hashtbl.create 8;
       gfns = Hashtbl.create 8;
-      plain_structs = Hashtbl.create 16;
-      plain_enums = Hashtbl.create 16;
-      fn_sigs = Hashtbl.create 16; ov_sets = Hashtbl.create 8;
-      fn_out = Hashtbl.create 16;
-      methods = Hashtbl.create 16;
-      const_tys = Hashtbl.create 8;
+      plain_structs = Hashtbl.create ty_cap;
+      plain_enums = Hashtbl.create ty_cap;
+      fn_sigs = Hashtbl.create fn_cap; ov_sets = Hashtbl.create 8;
+      fn_out = Hashtbl.create fn_cap;
+      methods = Hashtbl.create fn_cap;
+      const_tys = Hashtbl.create ty_cap;
       inst_structs = Hashtbl.create 8;
       inst_enums = Hashtbl.create 8;
       derive_templates = Hashtbl.create 4;
@@ -2912,7 +2924,22 @@ let make_ctx (prog : program) ~validate =
      the legacy plain-name registration; several classes form
      an overload set whose members register under their
      member keys. *)
-  let concrete_groups : (string * func_decl list ref) list ref = ref [] in
+  (* Group concrete declarations by name in a hash table,
+     remembering first-appearance order separately.  The
+     previous association list paid an O(groups) scan plus an
+     O(groups) list-append copy for every concrete function
+     -- quadratic in program size (a 4k-function unit copied
+     ~8M cons cells per [make_ctx], and [make_ctx] runs
+     twice per compile) and dominated monomorphization
+     allocation.  Member lists accumulate newest-first and
+     are reversed back to declaration order at use, so
+     grouping, class order and redeclaration diagnostics
+     are unchanged. *)
+  let concrete_group_tbl :
+      (string, func_decl list ref) Hashtbl.t =
+    Hashtbl.create (max 16 (min 8192 (List.length prog.decls)))
+  in
+  let concrete_group_order : string list ref = ref [] in
   List.iter
     (fun d ->
        match d with
@@ -2940,26 +2967,34 @@ let make_ctx (prog : program) ~validate =
            in
            let ret_ty = resolve_ty ctx [] f.fspan f.ret_ty in
            let resolved = { f with params; ret_ty } in
-           (match List.assoc_opt f.fname !concrete_groups with
-            | Some cell -> cell := !cell @ [ resolved ]
+           (match Hashtbl.find_opt concrete_group_tbl f.fname with
+            | Some cell -> cell := resolved :: !cell
             | None ->
-                concrete_groups :=
-                  !concrete_groups @ [ (f.fname, ref [ resolved ]) ])
+                Hashtbl.add concrete_group_tbl f.fname
+                  (ref [ resolved ]);
+                concrete_group_order :=
+                  f.fname :: !concrete_group_order)
        | _ -> ())
     prog.decls;
   List.iter
-    (fun (name, cell) ->
-       let members = !cell in
+    (fun name ->
+       let cell = Hashtbl.find concrete_group_tbl name in
+       let members = List.rev !cell in
        (* Group members into signature classes by member key,
-          preserving declaration order. *)
+          preserving declaration order.  Classes and their
+          members accumulate newest-first (cons, not append)
+          and are reversed back below. *)
        let classes : (string * func_decl list ref) list ref = ref [] in
        List.iter
          (fun (f : func_decl) ->
             let key = ov_member_key name f.params f.is_variadic in
             match List.assoc_opt key !classes with
-            | Some c -> c := !c @ [ f ]
-            | None -> classes := !classes @ [ (key, ref [ f ]) ])
+            | Some c -> c := f :: !c
+            | None -> classes := (key, ref [ f ]) :: !classes)
          members;
+       let classes =
+         List.rev_map (fun (key, c) -> (key, List.rev !c)) !classes
+       in
        let redeclaration (f : func_decl) (prev : func_decl) =
          if prev.ret_ty <> f.ret_ty then
            err f.fspan
@@ -2978,8 +3013,7 @@ let make_ctx (prog : program) ~validate =
        in
        let reps =
          List.map
-           (fun (key, c) ->
-              let class_members = !c in
+           (fun (key, class_members) ->
               let protos =
                 List.filter (fun (f : func_decl) -> f.is_proto) class_members
               in
@@ -3006,7 +3040,7 @@ let make_ctx (prog : program) ~validate =
                     redeclaration second first
               in
               (key, rep))
-           !classes
+           classes
        in
        match reps with
        | [ (_, single) ] ->
@@ -3026,7 +3060,7 @@ let make_ctx (prog : program) ~validate =
                   (Some f.fname))
              members';
            Hashtbl.add ctx.ov_sets name members')
-    !concrete_groups;
+    (List.rev !concrete_group_order);
   (* Method signatures (resolved). *)
   List.iter
     (fun d ->
@@ -3094,7 +3128,32 @@ let make_ctx (prog : program) ~validate =
 
 let monomorphize (prog : program) : program =
   (* Validation pass over the templates under the identity
-     substitution, in a throwaway context. *)
+     substitution, in a throwaway context.  Skipped when the
+     program declares no generic struct/enum/function at
+     all (the common whole-program case: frontend-generated
+     units are already concrete): the three template tables
+     are then empty, the pass below iterates nothing, and
+     its [make_ctx] -- resolving every plain field and
+     concrete signature a second time, only to discard the
+     context -- is pure waste.  Every diagnostic that
+     [make_ctx] can raise still fires from the main context
+     below in the same order; the one validate-only
+     leniency (an unbound [Ty_var] resolving to itself)
+     becomes the main context's unbound-variable error, so
+     single-error programs report identically.  Programs
+     with any generic declaration take the historic path
+     unchanged. *)
+  let has_generics =
+    List.exists
+      (fun d ->
+         match d with
+         | Struct sd -> sd.stparams <> []
+         | Enum ed -> ed.etparams <> []
+         | Func f -> f.ftparams <> []
+         | _ -> false)
+      prog.decls
+  in
+  if has_generics then begin
   let vctx = make_ctx prog ~validate:true in
   Hashtbl.iter
     (fun _name (sd : struct_decl) ->
@@ -3118,7 +3177,8 @@ let monomorphize (prog : program) : program =
        let subst = List.map (fun tp -> (tp, Ty_var tp)) f.ftparams in
        ignore (rewrite_func vctx subst f))
     vctx.gfns;
-  process_fn_queue vctx;
+  process_fn_queue vctx
+  end;
   let ctx = make_ctx prog ~validate:false in
   let decls' =
     List.filter_map

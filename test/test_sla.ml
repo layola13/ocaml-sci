@@ -5703,6 +5703,46 @@ let test_bd_defer_borrow () =
        println(\"pb{}\", p.b[0]); return 0; }"
     0 "x1 1\npb2\n"
 
+(* BK cold-build unit: concrete-function grouping in the
+   monomorphizer is hash-table based (was a quadratic
+   association list) and the template-validation context is
+   skipped when a program declares no generics.  Group and
+   member order, redeclaration diagnostics, the unbound
+   type-variable error and unused-template validation must
+   be unchanged. *)
+let test_bk_mono_grouping () =
+  let buf = Buffer.create 8192 in
+  for i = 0 to 199 do
+    Printf.bprintf buf "fn bk_f%d(x: i32) -> i32 { return x + %d; } " i i
+  done;
+  Buffer.add_string buf
+    "fn bk_pick(x: i32) -> i32 { return 1; } \
+     fn bk_pick(x: f64) -> i32 { return 2; } \
+     fn bk_pick(x: i32, y: i32) -> i32 { return x + y; } \
+     fn main() -> i32 { let b: f64 = 2.5; \
+     return bk_f0(0) + bk_f199(0) - 199 + bk_pick(7) + bk_pick(b) \
+       + bk_pick(20, 19); }";
+  expect_run "bk grouping order over many concrete fns"
+    (Buffer.contents buf) 42;
+  expect_sla_error "bk redeclaration identical signature"
+    "fn f(x: i32) -> i32 { return x; } \
+     fn f(x: i32) -> i32 { return x + 1; } \
+     fn main() -> i32 { return f(1); }"
+    "duplicate function `f` is already defined";
+  expect_sla_error "bk redeclaration return type only"
+    "fn f(x: i32) -> i32 { return x; } \
+     fn f(x: i32) -> i64 { return x as i64; } \
+     fn main() -> i32 { return f(1); }"
+    "may not differ by return type only";
+  expect_sla_error "bk unbound type variable without generics"
+    "fn f(x: T) -> i32 { return 0; } \
+     fn main() -> i32 { return 0; }"
+    "type 'T' is not declared in this program";
+  expect_sla_error "bk unused generic template still validated"
+    "struct S<T> { a: Nope } \
+     fn main() -> i32 { return 0; }"
+    "type 'Nope' is not declared in this program"
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--run-file" :: path :: _ -> run_file path
@@ -5733,5 +5773,6 @@ let () =
       test_aw_lower_concat ();
       test_bb_macro ();
       test_bd_defer_borrow ();
+      test_bk_mono_grouping ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1
