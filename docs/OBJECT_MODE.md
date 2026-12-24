@@ -22,6 +22,10 @@ ld -o prog unit_a.o unit_b.o runtime.o
 sa build-asm --object --jobs 4 --cache-dir .sa-cache --out-dir units/ unit_*.sa
 # --timing 给每单元分段与批量汇总（hits/misses/total）
 sa build-asm --timing --object --jobs 4 --cache-dir .sa-cache unit_*.sa
+
+# 前端管道直出 .o（无临时 .sa/.s）：SA 从 stdin 进，.o 原子发布
+test_sla --dump-sa unit.sla | sa build-obj-stdin --name unit.sa -o unit.o
+# -o - 把 .o 写 stdout；--name 是虚拟文件名（诊断/@import 相对解析）
 ```
 
 缓存键 = 依赖 manifest digest：源文件 + `@import` 闭包 +

@@ -284,12 +284,26 @@ let max_source_bytes () =
   | None -> 64 * 1024 * 1024
 
 let read_channel_capped ic path =
-  let len = in_channel_length ic in
+  (* Streamed: in_channel_length fails on pipes, and build-obj-stdin
+     feeds the compiler from a pipe.  Cap is enforced as bytes
+     arrive, so an oversized stream is rejected without buffering
+     it whole first. *)
   let cap = max_source_bytes () in
-  if len > cap then
-    raise
-      (Sys_error
-         (Printf.sprintf
-            "'%s' is %d bytes, over the %d-byte source cap (SA_MAX_SOURCE_BYTES)"
-            path len cap));
-  really_input_string ic len
+  let buf = Buffer.create 65536 in
+  let chunk = Bytes.create 65536 in
+  let rec go total =
+    let n = input ic chunk 0 (Bytes.length chunk) in
+    if n = 0 then Buffer.contents buf
+    else begin
+      let total = total + n in
+      if total > cap then
+        raise
+          (Sys_error
+             (Printf.sprintf
+                "'%s' is over the %d-byte source cap (SA_MAX_SOURCE_BYTES)"
+                path cap));
+      Buffer.add_subbytes buf chunk 0 n;
+      go total
+    end
+  in
+  go 0

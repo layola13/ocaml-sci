@@ -30,6 +30,8 @@ let usage =
   \  check <file.sa> [--emit-sab <path>]      flatten + verify (.sa)\n\
   \  run <file.sa> [args...] [--gas N]        interpret the program\n\
   \  build-asm <file.sa>... [-o out.s] [--link=static|dynamic] [--object|--runtime]\n\
+  \  build-obj-stdin -o out.o [--name unit.sa]  read SA from stdin, write\n\
+  \                   object-mode .o directly (no temp .sa/.s; -o - = stdout)\n\
   \        [--emit-obj]  with --object: write .o directly (fallback to as)\n\
   \        [--jobs N] [--cache-dir DIR] [--out-dir DIR]  batch parallel + cache\n\
   \        [--strip]  release density mode (H18 regalloc+density switches;\n\
@@ -735,6 +737,99 @@ let cache_key opts flags path =
          finish ~parts:!parts ~keys:!keys ~bypass:!bypass
            ~contents:(Some contents) ~root_lines:(Some root_lines)
        with _ -> (None, None, None))
+
+(* build-obj-stdin: SLA frontend pipes one SA unit on stdin and
+   gets an object-mode .o back, with no temp .sa/.s round trip.
+   Static object mode only (runtime units use as, dynamic is
+   whole-program).  Direct encode first; unknown shapes fall back
+   to as exactly like --emit-obj.  File output is published
+   atomically (unique temp beside the target + rename), so a
+   concurrent reader never sees a half-written .o. *)
+let do_build_obj_stdin opts flags pos =
+  (match pos with
+   | [] | [ "-" ] -> ()
+   | _ ->
+       Printf.eprintf
+         "error: build-obj-stdin takes no file argument (SA comes from stdin)\n%!";
+       exit 2);
+  (if List.mem "runtime" flags then begin
+     Printf.eprintf
+       "error: build-obj-stdin is object-only (runtime units use as)\n%!";
+     exit 2
+   end);
+  (match opt_value opts "link" with
+   | None | Some "static" -> ()
+   | Some other ->
+       Printf.eprintf
+         "error: build-obj-stdin is static-only (got --link=%s)\n%!" other;
+       exit 2);
+  let out =
+    match opt_value opts "o" with
+    | Some o -> o
+    | None ->
+        Printf.eprintf "error: build-obj-stdin requires -o out.o (or -o -)\n%!";
+        exit 2
+  in
+  let name =
+    match opt_value opts "name" with
+    | Some n -> n
+    | None -> "<stdin>.sa"
+  in
+  let tt0 = timing_now () in
+  let source = Util.read_channel_capped stdin name in
+  let m = Compile.load_source ~filename:name source in
+  let _gas = Compile.verify m in
+  let tt1 = timing_now () in
+  let src = Emit_asm.emit_asm ~link:Emit_asm.Static ~mode:Emit_asm.Object m in
+  let publish bytes =
+    if out = "-" then begin
+      output_string stdout bytes;
+      flush stdout;
+      0
+    end else begin
+      let tmp =
+        Printf.sprintf "%s/.%s.tmp-%d-%d" (Filename.dirname out)
+          (Filename.basename out) (Unix.getpid ())
+          (Random.int 1_000_000_000)
+      in
+      (try
+         write_file tmp bytes;
+         Unix.rename tmp out;
+         0
+       with e ->
+         (try Sys.remove tmp with _ -> ());
+         raise e)
+    end
+  in
+  let (code, fallback, out_bytes) =
+    match Obj_encode.encode_string_classified src with
+    | Ok bytes -> (publish bytes, 0, String.length bytes)
+    | Error rj ->
+        if out = "-" then begin
+          let (tmp_o, oc) = Filename.open_temp_file "sa_obj_" ".o" in
+          close_out oc;
+          let code = assemble_fallback src tmp_o rj.Obj_encode.rj_why in
+          let bytes =
+            if code = 0 then
+              match read_artifact_opt tmp_o with Some b -> b | None -> ""
+            else ""
+          in
+          (try Sys.remove tmp_o with _ -> ());
+          if code = 0 then ignore (publish bytes);
+          (code, 1, String.length bytes)
+        end else begin
+          let code = assemble_fallback src out rj.Obj_encode.rj_why in
+          let bytes = try (Unix.stat out).Unix.st_size with _ -> 0 in
+          (code, 1, bytes)
+        end
+  in
+  if !timing_mode then
+    Printf.eprintf
+      "[timing] build-obj-stdin load_verify=%.3fs emit_write=%.3fs total=%.3fs insts=%d funcs=%d out_bytes=%d fallback=%d\n%!"
+      (tt1 -. tt0) (timing_now () -. tt1) (timing_now () -. tt0)
+      (Array.length m.Syntax.insts) (List.length m.Syntax.sigs)
+      out_bytes fallback;
+  code
 
 let do_build_asm opts flags pos =
   (if emit_obj flags then begin
@@ -1596,6 +1691,7 @@ let run argv =
        | "check" -> do_check opts flags pos
        | "run" -> do_run opts pos
        | "build-asm" -> do_build_asm opts flags pos
+       | "build-obj-stdin" -> do_build_obj_stdin opts flags pos
        | "build-js" -> do_build_js opts pos
        | "build-ll" | "emit-llvm" -> do_build_ll opts pos
        | "build-wasm" -> do_build_wasm opts pos

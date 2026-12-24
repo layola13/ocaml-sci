@@ -37983,6 +37983,68 @@ let test_hark_density () =
      ^ "    !r\n    return 0\n")
     0 ""
 
+let test_build_obj_stdin () =
+  let main_exe =
+    Filename.concat (Filename.dirname Sys.argv.(0))
+      (Filename.concat ".." (Filename.concat "bin" "main.exe"))
+  in
+  if not (Sys.file_exists main_exe) then
+    report "build-obj-stdin cli" false "main.exe not found"
+  else begin
+    let dir =
+      let b = Filename.temp_file "objstdin" "" in
+      (try Sys.remove b with _ -> ());
+      Unix.mkdir b 0o755;
+      b
+    in
+    let src =
+      "@helper(x: i64) -> i64:\nL_E:\n    r = add x, 2\n    !x\n    return r\n"
+    in
+    let sa = Filename.concat dir "unit.sa" in
+    let oc = open_out sa in output_string oc src; close_out oc;
+    let file_o = Filename.concat dir "file.o" in
+    let stdin_o = Filename.concat dir "stdin.o" in
+    let stdout_o = Filename.concat dir "stdout.o" in
+    let run cmd = Sys.command cmd in
+    let c1 = run (Printf.sprintf "%s build-asm %s --object --emit-obj -o %s"
+                    (Filename.quote main_exe) (Filename.quote sa)
+                    (Filename.quote file_o)) in
+    let c2 = run (Printf.sprintf "%s build-obj-stdin --name unit.sa -o %s < %s"
+                    (Filename.quote main_exe) (Filename.quote stdin_o)
+                    (Filename.quote sa)) in
+    let c3 = run (Printf.sprintf "%s build-obj-stdin -o - < %s > %s"
+                    (Filename.quote main_exe) (Filename.quote sa)
+                    (Filename.quote stdout_o)) in
+    let read path =
+      try
+        let ic = open_in_bin path in
+        let b = really_input_string ic (in_channel_length ic) in
+        close_in ic; Some b
+      with _ -> None
+    in
+    let elf_rel = function
+      | Some b ->
+          String.length b >= 64 && String.sub b 0 4 = "\x7fELF"
+          && b.[16] = '\x01' && b.[18] = '\x3e'
+      | None -> false
+    in
+    report "build-obj-stdin file equals build-asm emit-obj"
+      (c1 = 0 && c2 = 0 && elf_rel (read stdin_o)
+       && read stdin_o = read file_o)
+      (Printf.sprintf "rc file=%d stdin=%d" c1 c2);
+    report "build-obj-stdin stdout equals file"
+      (c3 = 0 && read stdout_o = read stdin_o)
+      (Printf.sprintf "rc stdout=%d" c3);
+    let bad_o = Filename.concat dir "bad.o" in
+    let c4 = run (Printf.sprintf
+                    "printf 'not sa\\n' | %s build-obj-stdin -o %s 2>/dev/null"
+                    (Filename.quote main_exe) (Filename.quote bad_o)) in
+    report "build-obj-stdin rejects bad SA, publishes nothing"
+      (c4 <> 0 && not (Sys.file_exists bad_o))
+      (Printf.sprintf "rc bad=%d exists=%b" c4 (Sys.file_exists bad_o))
+  end
+
+
 let () =
   run_sharded test_hark_density;
   run_sharded test_tui_pty;
@@ -38068,6 +38130,7 @@ let () =
   run_sharded test_thr_s2;
   run_sharded test_sigpipe_asm;
   run_sharded test_object_mode;
+  run_sharded test_build_obj_stdin;
   run_sharded test_gc_modify_inline;
   run_sharded test_gc_alloc_st_inline;
   run_sharded test_obj_parse;
