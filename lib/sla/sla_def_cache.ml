@@ -964,6 +964,230 @@ let skeleton_plan sections =
         implied_consts }
   end
 
+(* Layer 2b step 4: split a whole [lower_program] output into
+   top-level SA items and audit the skeleton plan against it.
+
+   This is the differential oracle the splice needs before any
+   replay: given only the user-function sections of a real
+   whole-module lowering, [skeleton_plan] must predict exactly
+   the externs, head helpers, body helpers and string consts
+   the whole lowering actually emitted around them.  Any
+   mismatch is a named reason to fall back, never a guess.
+   Items partition the output byte-for-byte (preamble comment,
+   then one item per column-0 [@] line up to the next).  Body
+   helpers are compared grouped by family in appearance order,
+   so the deepcopy/vcopy and release/relelems fixpoint
+   interleavings do not by themselves count as mismatches; the
+   interleaving itself is what a later replay must reproduce.
+   Const audit: numbers contiguous from 1, every planned const
+   present, and any const beyond the planned set must carry an
+   implied content (digits/minus/true/false, possibly already
+   registered by a body, hence possibly absent).  A user
+   declaration of [sa_print_bytes] suppresses the head extern
+   in [lower_program] while the plan still flags it: that
+   surfaces here as an extern mismatch and falls back. *)
+
+type sa_item_kind =
+  | Sa_preamble
+  | Sa_extern of string
+  | Sa_const of int * string (* number, raw escaped content *)
+  | Sa_head_helper of string (* helper name *)
+  | Sa_body_helper of string * string (* family, helper name *)
+  | Sa_func of string
+
+type sa_item = { sa_kind : sa_item_kind; sa_text : string }
+
+let split_sa_output out =
+  let n = String.length out in
+  let starts = ref [] in
+  let rec scan i =
+    if i < n then begin
+      if out.[i] = '@' && (i = 0 || out.[i - 1] = '\n') then
+        starts := i :: !starts;
+      scan (i + 1)
+    end
+  in
+  scan 0;
+  let starts = List.rev !starts in
+  let bounds =
+    (match starts with [] -> [ (0, n) ] | s :: _ -> [ (0, s) ])
+    @ List.mapi
+        (fun i s ->
+           (s, match List.nth_opt starts (i + 1) with
+               | Some e -> e | None -> n))
+        starts
+  in
+  let classify text =
+    let line_end =
+      match String.index_opt text '\n' with
+      | Some i -> i | None -> String.length text
+    in
+    let line = String.sub text 0 line_end in
+    let after prefix =
+      let m = String.length prefix in
+      if String.length line >= m && String.sub line 0 m = prefix
+      then Some (String.sub line m (String.length line - m))
+      else None
+    in
+    let ident s =
+      let j = ref 0 in
+      while !j < String.length s
+            && (is_ident_char s.[!j] || s.[!j] = '.')
+      do incr j done;
+      String.sub s 0 !j
+    in
+    match after "@extern " with
+    | Some rest -> Sa_extern (ident rest)
+    | None -> (
+        match after "@const SLA_STR_" with
+        | Some rest ->
+            let j = ref 0 in
+            while !j < String.length rest
+                  && rest.[!j] >= '0' && rest.[!j] <= '9'
+            do incr j done;
+            let num = int_of_string (String.sub rest 0 !j) in
+            let content =
+              match String.index_opt rest '"' with
+              | Some q -> (
+                  match String.rindex_opt rest '"' with
+                  | Some r when r > q ->
+                      String.sub rest (q + 1) (r - q - 1)
+                  | _ -> "")
+              | None -> ""
+            in
+            Sa_const (num, content)
+        | None -> (
+            match after "@" with
+            | Some rest ->
+                let name = ident rest in
+                if String.length name > 6
+                   && String.sub name 0 6 = "__sla_"
+                then
+                  match classify_helper name with
+                  | Head_flag _ -> Sa_head_helper name
+                  | Body_fixpoint fam -> Sa_body_helper (fam, name)
+                  | Unknown_helper -> Sa_func name
+                else Sa_func name
+            | None -> Sa_preamble))
+  in
+  List.filter_map
+    (fun (a, b) ->
+       if b <= a then None
+       else
+         let text = String.sub out a (b - a) in
+         Some { sa_kind = classify text; sa_text = text })
+    bounds
+
+(* [] = plan reproduces the emitted tail; otherwise one named
+   mismatch per divergence, in extern/head/body/const order. *)
+let audit_skeleton_plan out =
+  let items = split_sa_output out in
+  let user_sections =
+    List.filter_map
+      (fun it ->
+         match it.sa_kind with Sa_func _ -> Some it.sa_text | _ -> None)
+      items
+  in
+  match skeleton_plan user_sections with
+  | None -> [ "plan:unknown-helper" ]
+  | Some plan ->
+      let mismatches = ref [] in
+      let note s = mismatches := s :: !mismatches in
+      let actual_externs =
+        List.filter_map
+          (fun it ->
+             match it.sa_kind with
+             | Sa_extern "sa_print_bytes" -> Some "need_print_extern"
+             | Sa_extern "sa_fmt_f64_shortest_into" ->
+                 Some "need_fmt_f64"
+             | Sa_extern other -> Some ("extern:" ^ other)
+             | _ -> None)
+          items
+      in
+      if actual_externs <> plan.extern_flags then
+        note
+          (Printf.sprintf "externs:plan=[%s] actual=[%s]"
+             (String.concat "," plan.extern_flags)
+             (String.concat "," actual_externs));
+      let actual_head =
+        let seen = Hashtbl.create 8 in
+        List.filter_map
+          (fun it ->
+             match it.sa_kind with
+             | Sa_head_helper h -> (
+                 match classify_helper h with
+                 | Head_flag f when not (Hashtbl.mem seen f) ->
+                     Hashtbl.add seen f (); Some f
+                 | _ -> None)
+             | _ -> None)
+          items
+      in
+      if actual_head <> plan.head_flags then
+        note
+          (Printf.sprintf "head:plan=[%s] actual=[%s]"
+             (String.concat "," plan.head_flags)
+             (String.concat "," actual_head));
+      let actual_body =
+        let families : (string, string list ref) Hashtbl.t =
+          Hashtbl.create 8
+        in
+        let order = ref [] in
+        List.iter
+          (fun it ->
+             match it.sa_kind with
+             | Sa_body_helper (fam, h) ->
+                 let cell =
+                   match Hashtbl.find_opt families fam with
+                   | Some c -> c
+                   | None ->
+                       let c = ref [] in
+                       Hashtbl.add families fam c;
+                       order := fam :: !order; c
+                 in
+                 cell := !cell @ [ h ]
+             | _ -> ())
+          items;
+        List.map
+          (fun fam -> (fam, !(Hashtbl.find families fam)))
+          (List.rev !order)
+      in
+      let show_body bs =
+        String.concat ","
+          (List.map (fun (f, hs) -> f ^ ":" ^ String.concat "+" hs) bs)
+      in
+      if actual_body <> plan.body_helpers then
+        note
+          (Printf.sprintf "body:plan=[%s] actual=[%s]"
+             (show_body plan.body_helpers) (show_body actual_body));
+      let actual_consts =
+        List.filter_map
+          (fun it ->
+             match it.sa_kind with
+             | Sa_const (k, c) -> Some (k, c) | _ -> None)
+          items
+      in
+      let numbers = List.map fst actual_consts in
+      let contiguous =
+        numbers = List.init (List.length numbers) (fun i -> i + 1)
+      in
+      if not contiguous then
+        note
+          (Printf.sprintf "consts:noncontiguous=[%s]"
+             (String.concat "," (List.map string_of_int numbers)));
+      List.iter
+        (fun k ->
+           if not (List.mem k numbers) then
+             note (Printf.sprintf "consts:planned-%d-missing" k))
+        plan.str_consts;
+      List.iter
+        (fun (k, c) ->
+           if not (List.mem k plan.str_consts)
+              && not (List.mem c plan.implied_consts)
+           then
+             note (Printf.sprintf "consts:extra-%d=%S" k c))
+        actual_consts;
+      List.rev !mismatches
+
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 
 module type STORE = sig
