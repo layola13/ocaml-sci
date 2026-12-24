@@ -14,6 +14,31 @@ let passed = ref 0
 let failed = ref 0
 let skipped = ref 0
 
+(* CI sharding: TEST_SCI_SHARD="i/n" runs only top-level test functions
+   whose index mod n = i, so GitHub Actions matrix jobs split the suite
+   across runners.  Unset = run everything (local default unchanged).
+   Invalid value fails loudly instead of silently running a subset. *)
+let shard =
+  match Sys.getenv_opt "TEST_SCI_SHARD" with
+  | None -> None
+  | Some v ->
+      (match String.split_on_char '/' v with
+       | [ i; n ] ->
+           let i = int_of_string i and n = int_of_string n in
+           if n <= 0 || i < 0 || i >= n then
+             failwith ("bad TEST_SCI_SHARD: " ^ v);
+           Some (i, n)
+       | _ -> failwith ("bad TEST_SCI_SHARD: " ^ v))
+
+let shard_index = ref 0
+
+let run_sharded f =
+  let idx = !shard_index in
+  incr shard_index;
+  match shard with
+  | None -> f ()
+  | Some (i, n) -> if idx mod n = i then f ()
+
 let report name ok detail =
   if ok then begin
     incr passed;
@@ -37959,33 +37984,33 @@ let test_hark_density () =
     0 ""
 
 let () =
-  test_hark_density ();
-  test_tui_pty ();
-  test_shaped_profile ();
-  test_tree_sitter ();
-  test_keyring ();
-  test_ssh_core ();
-  test_ssh_s0 ();
-  test_ssh_s1 ();
-  test_ssh_s2 ();
-  test_ssh_s2b ();
-  test_ssh_s3a ();
-  test_ssh_s3b ();
-  test_ssh_client ();
-  test_ssh_server ();
-  test_ssh_s4a ();
-  test_ssh_s4b ();
-  test_ssh_s4c ();
-  test_ssh_fallback ();
-  test_ssh_flood ();
-  test_ssh_deadline ();
-  test_ssh_window ();
-  test_ssh_strict_kex ();
-  test_dtls_core ();
+  run_sharded test_hark_density;
+  run_sharded test_tui_pty;
+  run_sharded test_shaped_profile;
+  run_sharded test_tree_sitter;
+  run_sharded test_keyring;
+  run_sharded test_ssh_core;
+  run_sharded test_ssh_s0;
+  run_sharded test_ssh_s1;
+  run_sharded test_ssh_s2;
+  run_sharded test_ssh_s2b;
+  run_sharded test_ssh_s3a;
+  run_sharded test_ssh_s3b;
+  run_sharded test_ssh_client;
+  run_sharded test_ssh_server;
+  run_sharded test_ssh_s4a;
+  run_sharded test_ssh_s4b;
+  run_sharded test_ssh_s4c;
+  run_sharded test_ssh_fallback;
+  run_sharded test_ssh_flood;
+  run_sharded test_ssh_deadline;
+  run_sharded test_ssh_window;
+  run_sharded test_ssh_strict_kex;
+  run_sharded test_dtls_core;
   test_dtls_server "";
   test_dtls_server "ECDHE-RSA-AES256-GCM-SHA384";
   test_dtls_server_asm "";
-  test_dtls_server_asm_frag ();
+  run_sharded test_dtls_server_asm_frag;
   test_dtls_server_asm "ECDHE-RSA-AES256-GCM-SHA384";
   (* EC P-384 cert: SKE sigalg 0503, interp + ASM (.Lq_sign) *)
   test_dtls_server ~keygen:"ec -pkeyopt ec_paramgen_curve:P-384"
@@ -38007,117 +38032,117 @@ let () =
   test_dtls_server_asm ~sigalg:"rsa_pkcs1_sha384" "";
   test_dtls_server ~sigalg:"rsa_pkcs1_sha512" "";
   test_dtls_server_asm ~sigalg:"rsa_pkcs1_sha512" "";
-  test_types ();
-  test_boundary ();
-  test_canonicalize_root ();
-  test_source_cap ();
-  test_parser ();
-  test_referee ();
-  test_interp ();
-  test_layout_sab ();
-  test_asm_e2e ();
-  test_atomic_lowering ();
-  test_peephole ();
-  test_perf_quick ();
-  test_modstate_hash ();
-  test_inline_asm ();
-  test_inline_stack_alloc ();
-  test_inline_single_call ();
-  test_inline_depth2_recursive_frame ();
-  test_inline_pure_rename ();
-  test_inline_fallible ();
-  test_inline_try_nonfallible ();
-  test_call_slim ();
-  test_inline_exported_indirect ();
-  test_constprop_asm ();
-  test_unix_proc ();
-  test_bidi ();
-  test_modstate_ptr_fs ();
-  test_ioctl ();
-  test_unix_spawn ();
-  test_unix_fdstat ();
-  test_unix_lockf ();
-  test_signal ();
-  test_itimer ();
-  test_thr_s1 ();
-  test_thr_s2 ();
-  test_sigpipe_asm ();
-  test_object_mode ();
-  test_gc_modify_inline ();
-  test_gc_alloc_st_inline ();
-  test_obj_parse ();
-  test_pg ();
-  test_mysql ();
-  test_ws_frag ();
-  test_http2_client ();
-  test_http_retry ();
-  test_http_bad_upstream ();
-  test_http_stream_abort ();
-  test_http_keepalive ();
-  test_tls_client ();
-  test_tls_client_p384_chain ();
-  test_dns_asm ();
-  test_dns_validate ();
-  test_tls_client_cross_chain ();
-  test_tls_client_bad_eku ();
-  test_tls_client_bad_ca ();
-  test_tls_client_1302 ();
-  test_chacha_vectors ();
-  test_tls_client_1303 ();
-  test_tls_hrr ();
-  test_wss_client ();
-  test_tls_server ();
-  test_tls_server_asm ();
-  test_tls_server_asm_1302 ();
-  test_tls_server_sigalg ();
-  test_tls_server_hrr ();
-  test_dtls_ctx ();
-  test_ctx_match ();
-  test_tls_mtls ();
-  test_mlkem ();
-  test_tls_shaped ();
-  test_tls_start_tls ();
-  test_tls_shaped_timeout ();
-  test_tls_shaped_mtls ();
-  test_f4_bump_recycling ();
-  test_f4_home_slot_recycling ();
-  test_pf_buffer_recycling ();
-  test_net_addr_list_recycling ();
-  test_json_buffer_writer_recycling ();
-  test_json_scanner_stream_recycling ();
-  test_json_dom_recycling ();
-  test_handle_fakes_recycling ();
-  test_fmt_b64_recycling ();
-  test_fmt_buffer_unproduced ();
-  test_fmt_bytes_into ();
-  test_compress_recycling ();
-  test_multipart_recycling ();
-  test_heap_meta_hardening ();
-  test_cons_heap ();
-  test_arena_alloc ();
-  test_alloc_nozero ();
-  test_heap_mt_lazy ();
-  test_alloc_bump_inline ();
-  test_alloc_free_slim ();
-  test_wide_compare ();
-  test_wide_scan ();
-  test_wide_copy ();
-  test_interp_alloc_cap ();
-  test_interp_reserve_env_descriptor ();
-  test_growvec_elem1_interp ();
-  test_seg80_overlay_recycling ();
-  test_float_bit_pattern ();
-  test_float_negzero_fptosi_u64 ();
-  test_math_pow ();
-  test_stdlib_exits ();
-  test_quic_loader ();
-  test_quic_loopback ();
-  test_http3_loopback ();
-  test_dlcodec ();
-  test_dynamic_link ();
-  test_quic_dynamic_loader ();
-  test_quic_dynamic_loopback ();
-  test_http3_dynamic_loopback ();
-  test_fn_size_and_oom ();
+  run_sharded test_types;
+  run_sharded test_boundary;
+  run_sharded test_canonicalize_root;
+  run_sharded test_source_cap;
+  run_sharded test_parser;
+  run_sharded test_referee;
+  run_sharded test_interp;
+  run_sharded test_layout_sab;
+  run_sharded test_asm_e2e;
+  run_sharded test_atomic_lowering;
+  run_sharded test_peephole;
+  run_sharded test_perf_quick;
+  run_sharded test_modstate_hash;
+  run_sharded test_inline_asm;
+  run_sharded test_inline_stack_alloc;
+  run_sharded test_inline_single_call;
+  run_sharded test_inline_depth2_recursive_frame;
+  run_sharded test_inline_pure_rename;
+  run_sharded test_inline_fallible;
+  run_sharded test_inline_try_nonfallible;
+  run_sharded test_call_slim;
+  run_sharded test_inline_exported_indirect;
+  run_sharded test_constprop_asm;
+  run_sharded test_unix_proc;
+  run_sharded test_bidi;
+  run_sharded test_modstate_ptr_fs;
+  run_sharded test_ioctl;
+  run_sharded test_unix_spawn;
+  run_sharded test_unix_fdstat;
+  run_sharded test_unix_lockf;
+  run_sharded test_signal;
+  run_sharded test_itimer;
+  run_sharded test_thr_s1;
+  run_sharded test_thr_s2;
+  run_sharded test_sigpipe_asm;
+  run_sharded test_object_mode;
+  run_sharded test_gc_modify_inline;
+  run_sharded test_gc_alloc_st_inline;
+  run_sharded test_obj_parse;
+  run_sharded test_pg;
+  run_sharded test_mysql;
+  run_sharded test_ws_frag;
+  run_sharded test_http2_client;
+  run_sharded test_http_retry;
+  run_sharded test_http_bad_upstream;
+  run_sharded test_http_stream_abort;
+  run_sharded test_http_keepalive;
+  run_sharded test_tls_client;
+  run_sharded test_tls_client_p384_chain;
+  run_sharded test_dns_asm;
+  run_sharded test_dns_validate;
+  run_sharded test_tls_client_cross_chain;
+  run_sharded test_tls_client_bad_eku;
+  run_sharded test_tls_client_bad_ca;
+  run_sharded test_tls_client_1302;
+  run_sharded test_chacha_vectors;
+  run_sharded test_tls_client_1303;
+  run_sharded test_tls_hrr;
+  run_sharded test_wss_client;
+  run_sharded test_tls_server;
+  run_sharded test_tls_server_asm;
+  run_sharded test_tls_server_asm_1302;
+  run_sharded test_tls_server_sigalg;
+  run_sharded test_tls_server_hrr;
+  run_sharded test_dtls_ctx;
+  run_sharded test_ctx_match;
+  run_sharded test_tls_mtls;
+  run_sharded test_mlkem;
+  run_sharded test_tls_shaped;
+  run_sharded test_tls_start_tls;
+  run_sharded test_tls_shaped_timeout;
+  run_sharded test_tls_shaped_mtls;
+  run_sharded test_f4_bump_recycling;
+  run_sharded test_f4_home_slot_recycling;
+  run_sharded test_pf_buffer_recycling;
+  run_sharded test_net_addr_list_recycling;
+  run_sharded test_json_buffer_writer_recycling;
+  run_sharded test_json_scanner_stream_recycling;
+  run_sharded test_json_dom_recycling;
+  run_sharded test_handle_fakes_recycling;
+  run_sharded test_fmt_b64_recycling;
+  run_sharded test_fmt_buffer_unproduced;
+  run_sharded test_fmt_bytes_into;
+  run_sharded test_compress_recycling;
+  run_sharded test_multipart_recycling;
+  run_sharded test_heap_meta_hardening;
+  run_sharded test_cons_heap;
+  run_sharded test_arena_alloc;
+  run_sharded test_alloc_nozero;
+  run_sharded test_heap_mt_lazy;
+  run_sharded test_alloc_bump_inline;
+  run_sharded test_alloc_free_slim;
+  run_sharded test_wide_compare;
+  run_sharded test_wide_scan;
+  run_sharded test_wide_copy;
+  run_sharded test_interp_alloc_cap;
+  run_sharded test_interp_reserve_env_descriptor;
+  run_sharded test_growvec_elem1_interp;
+  run_sharded test_seg80_overlay_recycling;
+  run_sharded test_float_bit_pattern;
+  run_sharded test_float_negzero_fptosi_u64;
+  run_sharded test_math_pow;
+  run_sharded test_stdlib_exits;
+  run_sharded test_quic_loader;
+  run_sharded test_quic_loopback;
+  run_sharded test_http3_loopback;
+  run_sharded test_dlcodec;
+  run_sharded test_dynamic_link;
+  run_sharded test_quic_dynamic_loader;
+  run_sharded test_quic_dynamic_loopback;
+  run_sharded test_http3_dynamic_loopback;
+  run_sharded test_fn_size_and_oom;
   Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed !skipped;
   if !failed > 0 then exit 1

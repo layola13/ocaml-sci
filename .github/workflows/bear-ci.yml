@@ -1,0 +1,75 @@
+# BEAR parallel CI: split the test suites across GitHub-hosted runners.
+# Public repo => standard runners are free.  Each matrix job builds from
+# scratch (no shared _build), so jobs are fully independent:
+#   test_sci shard 0..3  (TEST_SCI_SHARD=i/4, top-level test functions)
+#   def_cache_test       (definition-level incremental cache)
+#   obj_encode_test      (direct .o encoder)
+# Local default is unchanged: without TEST_SCI_SHARD, test_sci runs all.
+name: bear-ci
+
+on:
+  push:
+    branches: ["bear-**"]
+  workflow_dispatch:
+
+concurrency:
+  group: bear-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.suite }}${{ matrix.shard != '' && format(' shard {0}', matrix.shard) || '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: test_sci
+            shard: "0/4"
+            exe: test_sci
+          - suite: test_sci
+            shard: "1/4"
+            exe: test_sci
+          - suite: test_sci
+            shard: "2/4"
+            exe: test_sci
+          - suite: test_sci
+            shard: "3/4"
+            exe: test_sci
+          - suite: def_cache_test
+            shard: ""
+            exe: def_cache_test
+          - suite: obj_encode_test
+            shard: ""
+            exe: obj_encode_test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install OCaml, dune and runtime libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ocaml dune \
+            libngtcp2-dev libngtcp2-crypto-gnutls-dev libnghttp3-dev \
+            libtree-sitter-dev libsecret-1-0
+          ocaml -version
+          dune --version
+      - name: Build
+        run: dune build -j 4
+      - name: Run ${{ matrix.suite }} ${{ matrix.shard }}
+        env:
+          TEST_SCI_SHARD: ${{ matrix.shard }}
+        run: |
+          set -o pipefail
+          if [ -z "$TEST_SCI_SHARD" ]; then unset TEST_SCI_SHARD; fi
+          ./_build/default/test/${{ matrix.exe }}.exe 2>&1 | tee test-output.log
+          tail -n 3 test-output.log
+      - name: Upload log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: log-${{ matrix.exe }}-${{ strategy.job-index }}
+          path: test-output.log
+          if-no-files-found: ignore
