@@ -5496,6 +5496,39 @@ let test_cap_contract () =
 
 
 
+(* AY sa-volume: single-space instruction indent and no
+   jmp-to-immediately-following-label in generated SA. *)
+let test_ay_sa_volume () =
+  let src =
+    "fn pick(x: i64) -> i64 { if x > 3 { return x + 1; } \
+     else { return x - 1; } } \
+     fn main() -> i64 { let t: i64 = 0; let i: i64 = 0; \
+     while i < 10 { t = t + pick(i); i = i + 1; } return t; }"
+  in
+  (match (try `Ok (Sla_frontend.compile_to_sa src)
+          with Sla_error.Error (_, msg) -> `Err msg) with
+   | `Err msg -> report "ay sa volume shape" false ("compile error: " ^ msg)
+   | `Ok sa ->
+       let lines = String.split_on_char '\n' sa in
+       let deep_indent =
+         List.exists
+           (fun l ->
+              String.length l >= 4 && String.sub l 0 4 = "    ")
+           lines
+       in
+       let rec jmp_next = function
+         | a :: (b :: _ as rest) ->
+             let t = String.trim a in
+             (String.length t > 4 && String.sub t 0 4 = "jmp "
+              && String.trim b = String.sub t 4 (String.length t - 4) ^ ":")
+             || jmp_next rest
+         | _ -> false
+       in
+       report "ay sa volume shape"
+         (not deep_indent && not (jmp_next lines))
+         ("SA was:\n" ^ sa));
+  expect_run "ay sa volume semantics" src 47
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--run-file" :: path :: _ -> run_file path
@@ -5523,5 +5556,6 @@ let () =
       test_s4d ();
       test_unit21_s4b4 ();
       test_cap_contract ();
+      test_ay_sa_volume ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1
