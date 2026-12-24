@@ -304,6 +304,7 @@ let do_build_asm_one ?contents ?root_lines opts flags path =
               fb.Obj_parse.fb_text)
    | _ -> ());
   let tt3 = timing_now () in
+  let enc_secs = ref 0.0 in
   let (code, cacheable, out_bytes, fallback, reject_bucket) =
     if emit_obj flags then begin
       (* runtime units permanently go through as (muse ruling
@@ -314,7 +315,10 @@ let do_build_asm_one ?contents ?root_lines opts flags path =
           "error: --emit-obj requires --object (runtime units use as)\n%!";
         exit 2
       end;
-      match Obj_encode.encode_string_classified src with
+      let enc_t0 = timing_now () in
+      let enc_result = Obj_encode.encode_string_classified src in
+      enc_secs := timing_now () -. enc_t0;
+      match enc_result with
       | Ok bytes ->
           write_file out bytes;
           (0, true, String.length bytes, 0, None)
@@ -332,10 +336,10 @@ let do_build_asm_one ?contents ?root_lines opts flags path =
   let tt4 = timing_now () in
   if !timing_mode then
     Printf.eprintf
-      "[timing] build-asm load_parse=%.3fs verify=%.3fs emit_asm=%.3fs write=%.3fs total=%.3fs insts=%d funcs=%d out_bytes=%d fallback=%d\n%!"
+      "[timing] build-asm load_parse=%.3fs verify=%.3fs emit_asm=%.3fs write=%.3fs total=%.3fs insts=%d funcs=%d out_bytes=%d fallback=%d encode=%.3fs\n%!"
       (tt1 -. tt0) (tt2 -. tt1) (tt3 -. tt2) (tt4 -. tt3) (tt4 -. tt0)
       (Array.length m.Syntax.insts) (List.length m.Syntax.sigs)
-      out_bytes fallback;
+      out_bytes fallback !enc_secs;
   (code, cacheable, reject_bucket, String.length src)
 
 (* Batch build-asm: multiple .sa units, fork pool (--jobs N,

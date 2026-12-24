@@ -180,6 +180,45 @@ let () =
     (not (encodes (hdr ^ "    jxx f\n    ret\n"))
      && not (encodes (hdr ^ "    setxx al\n    ret\n"))
      && not (encodes (hdr ^ "    cmovxx rax, rcx\n    ret\n")));
+  (* AR encode: hot mnem/reg dispatch, int imm/disp fast path
+     with generic bail for out-of-cap values, section direct
+     writes (.fill/.zero/padding), .L label handling *)
+  check "hot dispatch mov/lea/call/alu/shift encode"
+    (contains
+       (encoded_bytes
+          (hdr
+           ^ "    mov rax, [rbp-8]\n    mov [rax+16], rcx\n"
+           ^ "    lea rdi, [rbp-32]\n    add rax, 8\n    cmp rax, rcx\n"
+           ^ "    shl rax, 3\n    test rax, rax\n    imul rax, rcx\n"
+           ^ "    movzx eax, byte ptr [rax]\n    push rbp\n    pop rbp\n"
+           ^ "    call g\n    jmp g\ng:\n    ret\n"))
+       "\x48\x8b\x45\xf8");
+  check "big imm64 bails to generic exact value"
+    (contains
+       (encoded_bytes
+          (hdr ^ "    movabs rax, 0x123456789abcdef0\n    ret\n"))
+       "\x48\xb8\xf0\xde\xbc\x9a\x78\x56\x34\x12");
+  check "min int64 imm bails to generic exact value"
+    (contains
+       (encoded_bytes
+          (hdr ^ "    movabs rax, -9223372036854775808\n    ret\n"))
+       "\x48\xb8\x00\x00\x00\x00\x00\x00\x00\x80");
+  check "huge disp falls back not crash"
+    (not (encodes (hdr ^ "    mov rax, [rbp-9999999999999]\n    ret\n")));
+  check "duplicate local label falls back"
+    (bucket (hdr ^ ".L1:\n    nop\n.L1:\n    ret\n")
+     = "encode/duplicate_label");
+  check "fill zero align section writes encode"
+    (encodes
+       (hdr
+        ^ "    ret\n    .p2align 4\n    .section .rodata\n"
+        ^ "msg:\n    .fill 40, 2, 0x1234\n    .zero 33\n"
+        ^ "    .section .note.GNU-stack,\"\",@progbits\n"));
+  check "qword ptr imm and index mem encode"
+    (encodes
+       (hdr
+        ^ "    mov qword ptr [rax+8], 0\n"
+        ^ "    mov rcx, [rbx + rcx*4 - 32]\n    ret\n"));
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1
