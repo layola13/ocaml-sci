@@ -1075,6 +1075,47 @@ let () =
      = "generic_sibling: id"
      && fallback_reason_name Splice_rejected = "splice_rejected");
 
+  (* layer 2b step 14: caller entry behind a flag; whole is
+     a caller-owned thunk, run only when disabled/fallback *)
+  let whole_calls = ref 0 in
+  let whole_v2 () =
+    incr whole_calls;
+    Sla_frontend.compile_to_sa skel_src_v2
+  in
+  check "caller disabled runs whole once, byte-exact"
+    (compile_changed_or_whole ~enabled:false
+       ~prev_out:(Sla_frontend.compile_to_sa skel_src_v1)
+       ~name:"main" ~source:skel_src_v2 ~whole:whole_v2
+     = (Sla_frontend.compile_to_sa skel_src_v2, Whole_disabled)
+     && !whole_calls = 1);
+  check "caller enabled splices without running whole"
+    (compile_changed_or_whole ~enabled:true
+       ~prev_out:(Sla_frontend.compile_to_sa skel_src_v1)
+       ~name:"main" ~source:skel_src_v2 ~whole:whole_v2
+     = (Sla_frontend.compile_to_sa skel_src_v2, Spliced)
+     && !whole_calls = 1);
+  check "caller enabled fallback runs whole once with reason"
+    (compile_changed_or_whole ~enabled:true
+       ~prev_out:(Sla_frontend.compile_to_sa skel_src_v1)
+       ~name:"nope" ~source:skel_src_v2 ~whole:whole_v2
+     = ( Sla_frontend.compile_to_sa skel_src_v2,
+         Whole_fallback (Unknown_changed "nope") )
+     && !whole_calls = 2);
+  check "caller outcome names are stable"
+    (compile_outcome_name Spliced = "spliced"
+     && compile_outcome_name Whole_disabled = "whole_disabled"
+     && compile_outcome_name
+          (Whole_fallback (Unknown_changed "nope"))
+        = "whole_fallback: unknown_changed: nope");
+  check "flag value is explicit opt-in only"
+    (enabled_of_flag_value (Some "1")
+     && enabled_of_flag_value (Some "true")
+     && enabled_of_flag_value (Some "on")
+     && not (enabled_of_flag_value None)
+     && not (enabled_of_flag_value (Some "0"))
+     && not (enabled_of_flag_value (Some "yes"))
+     && not (enabled_of_flag_value (Some "")));
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

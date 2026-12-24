@@ -1993,6 +1993,47 @@ let splice_source_changed ~prev_out ~name ~source :
                       | Some out -> Ok out
                       | None -> Error Splice_rejected)))))
 
+(* Layer 2b step 14: caller entry behind a flag.  A caller
+   that already holds [prev_out] for the previous source and
+   knows the one changed definition [name] calls this
+   instead of lowering whole: with [enabled] false it always
+   runs [whole] (the default path is byte-for-byte the old
+   one); with [enabled] true it splices when step 13 accepts
+   and runs [whole] exactly once on any [fallback_reason],
+   reporting which route produced the output so the caller
+   can log splices and fallbacks.  [whole] is a thunk owned
+   by the caller, so filename / import-expansion semantics
+   stay with the caller's whole lowering and this module
+   gains no frontend dependency; [source] must be the same
+   expanded text [whole] would lower.  The flag value parser
+   accepts only an explicit opt-in, so an unset or mistyped
+   flag can never silently enable splicing. *)
+type compile_outcome =
+  | Spliced
+  | Whole_disabled
+  | Whole_fallback of fallback_reason
+
+let compile_outcome_name = function
+  | Spliced -> "spliced"
+  | Whole_disabled -> "whole_disabled"
+  | Whole_fallback reason ->
+      "whole_fallback: " ^ fallback_reason_name reason
+
+let compile_changed_or_whole ~enabled ~prev_out ~name ~source
+    ~whole : string * compile_outcome =
+  if not enabled then (whole (), Whole_disabled)
+  else
+    match splice_source_changed ~prev_out ~name ~source with
+    | Ok out -> (out, Spliced)
+    | Error reason -> (whole (), Whole_fallback reason)
+
+let enabled_of_flag_value = function
+  | Some ("1" | "true" | "on") -> true
+  | _ -> false
+
+let enabled_of_env () =
+  enabled_of_flag_value (Sys.getenv_opt "SLA_DEFCACHE")
+
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 
 module type STORE = sig
