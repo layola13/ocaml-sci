@@ -34677,7 +34677,8 @@ static SA_UNUSED int32_t sa_cx_fs_std_file_write(int64_t h, void *d,
   if (sa_cx_fs_data_bad(d, len)) return 6;
   if (n < 0 || n > SA_CX_DATA_MAX) return 6;
   if (n > 0) d = sa_cx_stage(d, n);
-  w = (long)SA_CX_FS_WRITE(e->fd, d, n);
+  /* sf1: len 0 writes nothing even read-only (interp) */
+  w = n == 0 ? 0 : (long)SA_CX_FS_WRITE(e->fd, d, n);
   if (w < 0) return 6;
   if (out == (void *)1) return 0;
   if (!out) return 6;
@@ -34702,7 +34703,7 @@ static SA_UNUSED int32_t sa_cx_fs_std_file_write_at(int64_t h,
     return 6;
   if (n < 0) return 6;
   if (n > 0) d = sa_cx_stage(d, n);
-  w = (long)SA_CX_FS_WRITE(e->fd, d, n);
+  w = n == 0 ? 0 : (long)SA_CX_FS_WRITE(e->fd, d, n);
   if (w < 0) return 6;
   if (SA_CX_FS_LSEEK(e->fd, cur, SEEK_SET) < 0) return 6;
   if (out == (void *)1) return 0;
