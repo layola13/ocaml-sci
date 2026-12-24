@@ -1325,6 +1325,29 @@ let () =
              | Ok pair -> pair.prev_source = mid2_v2
              | Error _ -> false)
      | _ -> false);
+  (* layer 2b step 19: per-process temp file.  A stale shared
+     [.tmp] (another writer's, or a crashed old version's) is
+     neither read nor clobbered by a save, the pair still
+     round-trips, and no pid temp is left behind. *)
+  let stale_tmp =
+    prev_pair_path ~dir:cache_dir ~key:"/probe/b.sla" ^ ".tmp"
+  in
+  write_file stale_tmp "stale-shared-tmp";
+  save_prev_pair ~dir:cache_dir ~key:"/probe/b.sla"
+    ~source:mid2_v1 ~out:(Sla_frontend.compile_to_sa mid2_v1);
+  check "save ignores stale shared tmp, leaves no pid tmp"
+    (let ic = open_in_bin stale_tmp in
+     let stale = really_input_string ic (in_channel_length ic) in
+     close_in ic;
+     stale = "stale-shared-tmp"
+     && not
+          (Sys.file_exists
+             (Printf.sprintf "%s.tmp.%d"
+                (prev_pair_path ~dir:cache_dir ~key:"/probe/b.sla")
+                (Unix.getpid ())))
+     && (match load_prev_pair ~dir:cache_dir ~key:"/probe/b.sla" with
+         | Ok pair -> pair.prev_source = mid2_v1
+         | Error _ -> false));
   check "has_import detects import definitions only"
     (has_import "@import \"x.sla\";\nfn main() -> i32 { return 0; }"
      && not (has_import mid2_v1));

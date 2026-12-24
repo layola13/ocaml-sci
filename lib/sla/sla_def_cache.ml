@@ -2144,10 +2144,20 @@ let rec ensure_dir_p dir =
     with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
   end
 
+(* Layer 2b step 19: the temp file is per-process.  A shared
+   [path ^ ".tmp"] let two concurrent compiles of the same
+   file interleave writes into one temp and rename a torn
+   pair into place (the digest would catch it next load and
+   fall back, but the cache would churn); a pid-suffixed temp
+   keeps each writer's bytes private until its atomic rename,
+   last rename wins with a whole pair either way.  A failed
+   write removes its own temp instead of leaving it behind. *)
 let save_prev_pair ~dir ~key ~source ~out =
   ensure_dir_p dir;
   let path = prev_pair_path ~dir ~key in
-  let tmp = path ^ ".tmp" in
+  let tmp =
+    Printf.sprintf "%s.tmp.%d" path (Unix.getpid ())
+  in
   let oc = open_out_bin tmp in
   (try
      Printf.fprintf oc "sla-defcache-prev %d %s\n%d %d %s\n"
@@ -2159,6 +2169,7 @@ let save_prev_pair ~dir ~key ~source ~out =
      close_out oc
    with exn ->
      close_out_noerr oc;
+     (try Sys.remove tmp with _ -> ());
      raise exn);
   Unix.rename tmp path
 
