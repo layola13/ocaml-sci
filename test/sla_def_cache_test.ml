@@ -2267,6 +2267,56 @@ let () =
           ~deps:[ ("a.sla", audit_dep) ] ~expanded_sa:""
           ~compile_textual:(fun _ -> failwith "boom") = None);
 
+  (* layer 2b step 32: entry persist/reload round-trip. *)
+  check "entry encode/decode round-trip, reusable after reload"
+    (match entry with
+     | Some e ->
+         let e2 = textual_entry_decode (textual_entry_encode e) in
+         e2 = Some e
+         && (match e2 with
+             | Some x ->
+                 textual_entry_reusable x ~root:audit_root
+                   ~deps:[ ("a.sla", audit_dep) ]
+                 && not
+                      (textual_entry_reusable x ~root:audit_root
+                         ~deps:
+                           [ ("a.sla", "fn a() -> i32 { return 9; }") ])
+             | None -> false)
+     | None -> false);
+  check "entry decode preserves newlines and length-like source"
+    (let e =
+       { entry_fingerprint = "fp123";
+         entry_source = "12\nfn a() {}\nSLATXE1\n0\n" }
+     in
+     textual_entry_decode (textual_entry_encode e) = Some e);
+  check "entry decode rejects corrupt/truncated/trailing"
+    (textual_entry_decode "" = None
+     && textual_entry_decode "SLATXE1\n" = None
+     && textual_entry_decode "SLATXE2\n2\nfp0\n" = None
+     && textual_entry_decode "SLATXE1\nx\nfp0\n" = None
+     && textual_entry_decode "SLATXE1\n02\nfp0\n" = None
+     && textual_entry_decode "SLATXE1\n0\n0\n" = None
+     && textual_entry_decode "SLATXE1\n2\nfp5\nabc" = None
+     && textual_entry_decode "SLATXE1\n2\nfp1\naXYZ" = None);
+  check "entry store meta save/load round-trip (File_store)"
+    (match entry with
+     | Some e ->
+         let module ES = Textual_entry_store (File_store) in
+         let dir =
+           Filename.concat (Filename.get_temp_dir_name ())
+             ("sla_defcache_entry_" ^ string_of_int (Unix.getpid ()))
+         in
+         let st = File_store.open_store dir in
+         let empty = ES.load st = None in
+         ES.save st e;
+         let loaded = ES.load st in
+         File_store.close st;
+         let st2 = File_store.open_store dir in
+         let reloaded = ES.load st2 in
+         File_store.close st2;
+         empty && loaded = Some e && reloaded = Some e
+     | None -> false);
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

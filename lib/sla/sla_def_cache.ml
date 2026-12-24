@@ -3381,3 +3381,63 @@ module File_store : STORE = struct
       t.dirty <- false
     end
 end
+
+(* Layer 2b step 32: persist/reload a textual cache entry.
+   Encoding is length-prefixed and strictly consumed: any
+   truncation, trailing bytes, bad magic or non-numeric length
+   decodes to [None] (whole fallback, never a partial entry).
+   A reloaded entry is not trusted on its own: reuse still
+   goes through [textual_entry_reusable] against the presented
+   root+deps, so a stale or forged entry cannot bypass the
+   fingerprint/audit/source checks.  Still not wired into
+   assemble. *)
+let textual_entry_encode entry =
+  Printf.sprintf "SLATXE1\n%d\n%s%d\n%s"
+    (String.length entry.entry_fingerprint)
+    entry.entry_fingerprint
+    (String.length entry.entry_source)
+    entry.entry_source
+
+let textual_entry_decode s =
+  let n = String.length s in
+  let magic = "SLATXE1\n" in
+  let mlen = String.length magic in
+  if n < mlen || String.sub s 0 mlen <> magic then None
+  else
+    let read_len pos =
+      let rec scan i =
+        if i >= n then None
+        else if s.[i] = '\n' then
+          let txt = String.sub s pos (i - pos) in
+          (match int_of_string_opt txt with
+           | Some len when len >= 0 && string_of_int len = txt ->
+               Some (len, i + 1)
+           | _ -> None)
+        else if s.[i] >= '0' && s.[i] <= '9' then scan (i + 1)
+        else None
+      in
+      if pos >= n then None else scan pos
+    in
+    match read_len mlen with
+    | None -> None
+    | Some (flen, p1) ->
+        if flen = 0 || p1 + flen > n then None
+        else
+          let fingerprint = String.sub s p1 flen in
+          (match read_len (p1 + flen) with
+           | None -> None
+           | Some (slen, p2) ->
+               if p2 + slen <> n then None
+               else
+                 Some
+                   { entry_fingerprint = fingerprint;
+                     entry_source = String.sub s p2 slen })
+
+module Textual_entry_store (S : STORE) = struct
+  let meta_key = "textual_entry_v1"
+  let save store entry = S.set_meta store [ (meta_key, textual_entry_encode entry) ]
+  let load store =
+    match S.get_meta store meta_key with
+    | None -> None
+    | Some encoded -> textual_entry_decode encoded
+end
