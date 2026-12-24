@@ -184320,6 +184320,1800 @@ L_D:
      && panb1_count t "sa_meta_tab" = 3
      && panb1_count t "sa_meta_next" = 3
      && panb1_count t "call .Lsa_meta_lookup" = 35);
+  (* dr1 (92003): sa_fs_dir surface, all 16 names
+     (read_dir_entries/read_dir_json, dir_entries
+     len/entry/free/bulk, dir_entry name_ptr/
+     file_name_ptr/name_len/file_name_len/kind/ino/
+     free, dir_buffer data/len/free) plus std
+     read_dir entries/json/get observational.  ASM
+     handles were raw entries-alloc pointers:
+     unknown/neg/huge62/bit63/big32 dereferenced
+     (SIGSEGV), live+1/-1 read shifted silently,
+     free/entry_free no-op (dead stayed live), plen
+     unsigned >4095 err6 (bit63+1 rejected,
+     neg/huge62 err6 vs empty-path 3), null path
+     SIGSEGV, embedded NUL truncated silently,
+     maxe unsigned (neg/huge62/bit63 read all),
+     idx unsigned (bit63+0 rejected), bulk cap
+     unsigned (neg/huge62/bit63 copied all),
+     dir_buffer data=h+16/len=[h] unchecked and
+     free no-op, std get zeroed the out slot before
+     bad2/bad3 and null out slots SIGSEGV.  emit_c
+     bulk cap was i63 (bit63+2 copied 2 vs interp
+     full-width signed 0) and null out slots
+     silently skipped; interp bulk cap past 2^62
+     crashed in List.nth.  Direction interp: ASM
+     4096-entry handle table, 1000000-based ids,
+     i63 handle/plen/maxe/idx, free invalidates,
+     null path plen>0 err6, embedded NUL err3,
+     plen<=0 empty path err3, dir_buffer through
+     the fmt descriptor validator with poison on
+     free, null out slots loud store-to-non-pointer
+     on the store path.  Probe 106 shapes
+     match37/fork69/silent28 -> match106/segment
+     silent0.  Pin shapes are the dot/max-capped
+     forms of the probe shapes (cwd-independent). *)
+  try4_all "dr1 fields unknown"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PF1 = utf8:"fix1"
+@const PF3 = utf8:"fix3"
+@const PF0 = utf8:"fix0"
+@const PMISS = utf8:"no-such-xyz-dr1"
+@const PFILE = utf8:"fix1/only.txt"
+@const PONLY = utf8:"only.txt"
+@const PNUL = hex:\x66\x69\x78\x31\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_read_dir_json(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_dir_entries_len(h: u64) -> i64
+@extern sa_fs_dir_entries_entry(h: u64, idx: u64, out_p: ptr, out_len: ptr, out_kind: ptr) -> i64
+@extern sa_fs_dir_entries_free(h: u64) -> i64
+@extern sa_fs_dir_entries_bulk(h: u64, out: ptr, cap: u64) -> i64
+@extern sa_fs_dir_entry_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_file_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_file_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_kind(h: u64) -> i64
+@extern sa_fs_dir_entry_ino(h: u64) -> i64
+@extern sa_fs_dir_entry_free(h: u64) -> i64
+@extern sa_fs_dir_buffer_data(h: u64) -> ptr
+@extern sa_fs_dir_buffer_len(h: u64) -> i64
+@extern sa_fs_dir_buffer_free(h: u64) -> i64
+@extern sa_std_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_read_dir_json(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_dir_entries_get(h: u64, idx: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@kindok(k: i64) -> i64:
+L_ENTRY:
+    c = eq k, 1
+    br c -> L_Y, L_2
+L_2:
+    !c
+    c = eq k, 2
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    !k
+    return 1
+L_N:
+    !c
+    !k
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    v = call @sa_fs_dir_entries_len(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_dir_entries_entry(999999, 0, slot, slot2, slot3)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    fp = call @sa_fs_dir_entry_name_ptr(999999)
+    c = call @isnull(fp)
+    cnt = add cnt, c
+    !c
+    fp = call @sa_fs_dir_entry_file_name_ptr(999999)
+    c = call @isnull(fp)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_dir_entry_name_len(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_dir_entry_file_name_len(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_dir_entry_kind(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_dir_entry_ino(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_dir_entries_bulk(999999, arr, 4)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_dir_entries_free(999999)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_dir_entry_free(999999)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 11
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !slot3
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "dr1 live bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PF1 = utf8:"fix1"
+@const PF3 = utf8:"fix3"
+@const PF0 = utf8:"fix0"
+@const PMISS = utf8:"no-such-xyz-dr1"
+@const PFILE = utf8:"fix1/only.txt"
+@const PONLY = utf8:"only.txt"
+@const PNUL = hex:\x66\x69\x78\x31\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_read_dir_json(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_dir_entries_len(h: u64) -> i64
+@extern sa_fs_dir_entries_entry(h: u64, idx: u64, out_p: ptr, out_len: ptr, out_kind: ptr) -> i64
+@extern sa_fs_dir_entries_free(h: u64) -> i64
+@extern sa_fs_dir_entries_bulk(h: u64, out: ptr, cap: u64) -> i64
+@extern sa_fs_dir_entry_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_file_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_file_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_kind(h: u64) -> i64
+@extern sa_fs_dir_entry_ino(h: u64) -> i64
+@extern sa_fs_dir_entry_free(h: u64) -> i64
+@extern sa_fs_dir_buffer_data(h: u64) -> ptr
+@extern sa_fs_dir_buffer_len(h: u64) -> i64
+@extern sa_fs_dir_buffer_free(h: u64) -> i64
+@extern sa_std_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_read_dir_json(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_dir_entries_get(h: u64, idx: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@kindok(k: i64) -> i64:
+L_ENTRY:
+    c = eq k, 1
+    br c -> L_Y, L_2
+L_2:
+    !c
+    c = eq k, 2
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    !k
+    return 1
+L_N:
+    !c
+    !k
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    r = call @sa_fs_read_dir_entries(&PDOT, 1, 3)
+    h = ? r
+    r = 0
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    i = add h63, h
+    v = call @sa_fs_dir_entries_len(i)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_dir_entries_entry(i, 0, slot, slot2, slot3)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_dir_entries_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !slot3
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "dr1 free then fields"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PF1 = utf8:"fix1"
+@const PF3 = utf8:"fix3"
+@const PF0 = utf8:"fix0"
+@const PMISS = utf8:"no-such-xyz-dr1"
+@const PFILE = utf8:"fix1/only.txt"
+@const PONLY = utf8:"only.txt"
+@const PNUL = hex:\x66\x69\x78\x31\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_read_dir_json(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_dir_entries_len(h: u64) -> i64
+@extern sa_fs_dir_entries_entry(h: u64, idx: u64, out_p: ptr, out_len: ptr, out_kind: ptr) -> i64
+@extern sa_fs_dir_entries_free(h: u64) -> i64
+@extern sa_fs_dir_entries_bulk(h: u64, out: ptr, cap: u64) -> i64
+@extern sa_fs_dir_entry_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_file_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_file_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_kind(h: u64) -> i64
+@extern sa_fs_dir_entry_ino(h: u64) -> i64
+@extern sa_fs_dir_entry_free(h: u64) -> i64
+@extern sa_fs_dir_buffer_data(h: u64) -> ptr
+@extern sa_fs_dir_buffer_len(h: u64) -> i64
+@extern sa_fs_dir_buffer_free(h: u64) -> i64
+@extern sa_std_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_read_dir_json(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_dir_entries_get(h: u64, idx: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@kindok(k: i64) -> i64:
+L_ENTRY:
+    c = eq k, 1
+    br c -> L_Y, L_2
+L_2:
+    !c
+    c = eq k, 2
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    !k
+    return 1
+L_N:
+    !c
+    !k
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    r = call @sa_fs_read_dir_entries(&PDOT, 1, 3)
+    h = ? r
+    r = 0
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_dir_entries_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_dir_entries_len(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_dir_entries_entry(h, 0, slot, slot2, slot3)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    fp = call @sa_fs_dir_entry_name_ptr(h)
+    c = call @isnull(fp)
+    cnt = add cnt, c
+    !c
+    fp = call @sa_fs_dir_entry_file_name_ptr(h)
+    c = call @isnull(fp)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_dir_entry_name_len(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_dir_entry_file_name_len(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_dir_entry_kind(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_dir_entry_ino(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_dir_entries_bulk(h, arr, 4)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_dir_entries_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 12
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !slot3
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "dr1 max huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PF1 = utf8:"fix1"
+@const PF3 = utf8:"fix3"
+@const PF0 = utf8:"fix0"
+@const PMISS = utf8:"no-such-xyz-dr1"
+@const PFILE = utf8:"fix1/only.txt"
+@const PONLY = utf8:"only.txt"
+@const PNUL = hex:\x66\x69\x78\x31\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_read_dir_json(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_dir_entries_len(h: u64) -> i64
+@extern sa_fs_dir_entries_entry(h: u64, idx: u64, out_p: ptr, out_len: ptr, out_kind: ptr) -> i64
+@extern sa_fs_dir_entries_free(h: u64) -> i64
+@extern sa_fs_dir_entries_bulk(h: u64, out: ptr, cap: u64) -> i64
+@extern sa_fs_dir_entry_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_file_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_file_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_kind(h: u64) -> i64
+@extern sa_fs_dir_entry_ino(h: u64) -> i64
+@extern sa_fs_dir_entry_free(h: u64) -> i64
+@extern sa_fs_dir_buffer_data(h: u64) -> ptr
+@extern sa_fs_dir_buffer_len(h: u64) -> i64
+@extern sa_fs_dir_buffer_free(h: u64) -> i64
+@extern sa_std_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_read_dir_json(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_dir_entries_get(h: u64, idx: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@kindok(k: i64) -> i64:
+L_ENTRY:
+    c = eq k, 1
+    br c -> L_Y, L_2
+L_2:
+    !c
+    c = eq k, 2
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    !k
+    return 1
+L_N:
+    !c
+    !k
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    r = call @sa_fs_read_dir_entries(&PDOT, 1, huge62)
+    h = ? r
+    r = 0
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_dir_entries_len(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_dir_entries_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !slot3
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "dr1 bulk cap huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PF1 = utf8:"fix1"
+@const PF3 = utf8:"fix3"
+@const PF0 = utf8:"fix0"
+@const PMISS = utf8:"no-such-xyz-dr1"
+@const PFILE = utf8:"fix1/only.txt"
+@const PONLY = utf8:"only.txt"
+@const PNUL = hex:\x66\x69\x78\x31\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_read_dir_json(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_dir_entries_len(h: u64) -> i64
+@extern sa_fs_dir_entries_entry(h: u64, idx: u64, out_p: ptr, out_len: ptr, out_kind: ptr) -> i64
+@extern sa_fs_dir_entries_free(h: u64) -> i64
+@extern sa_fs_dir_entries_bulk(h: u64, out: ptr, cap: u64) -> i64
+@extern sa_fs_dir_entry_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_file_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_file_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_kind(h: u64) -> i64
+@extern sa_fs_dir_entry_ino(h: u64) -> i64
+@extern sa_fs_dir_entry_free(h: u64) -> i64
+@extern sa_fs_dir_buffer_data(h: u64) -> ptr
+@extern sa_fs_dir_buffer_len(h: u64) -> i64
+@extern sa_fs_dir_buffer_free(h: u64) -> i64
+@extern sa_std_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_read_dir_json(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_dir_entries_get(h: u64, idx: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@kindok(k: i64) -> i64:
+L_ENTRY:
+    c = eq k, 1
+    br c -> L_Y, L_2
+L_2:
+    !c
+    c = eq k, 2
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    !k
+    return 1
+L_N:
+    !c
+    !k
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    r = call @sa_fs_read_dir_entries(&PDOT, 1, 3)
+    h = ? r
+    r = 0
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_dir_entries_bulk(h, arr, huge62)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_dir_entries_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !slot3
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "dr1 plen bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PF1 = utf8:"fix1"
+@const PF3 = utf8:"fix3"
+@const PF0 = utf8:"fix0"
+@const PMISS = utf8:"no-such-xyz-dr1"
+@const PFILE = utf8:"fix1/only.txt"
+@const PONLY = utf8:"only.txt"
+@const PNUL = hex:\x66\x69\x78\x31\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_read_dir_json(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_dir_entries_len(h: u64) -> i64
+@extern sa_fs_dir_entries_entry(h: u64, idx: u64, out_p: ptr, out_len: ptr, out_kind: ptr) -> i64
+@extern sa_fs_dir_entries_free(h: u64) -> i64
+@extern sa_fs_dir_entries_bulk(h: u64, out: ptr, cap: u64) -> i64
+@extern sa_fs_dir_entry_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_file_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_file_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_kind(h: u64) -> i64
+@extern sa_fs_dir_entry_ino(h: u64) -> i64
+@extern sa_fs_dir_entry_free(h: u64) -> i64
+@extern sa_fs_dir_buffer_data(h: u64) -> ptr
+@extern sa_fs_dir_buffer_len(h: u64) -> i64
+@extern sa_fs_dir_buffer_free(h: u64) -> i64
+@extern sa_std_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_read_dir_json(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_dir_entries_get(h: u64, idx: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@kindok(k: i64) -> i64:
+L_ENTRY:
+    c = eq k, 1
+    br c -> L_Y, L_2
+L_2:
+    !c
+    c = eq k, 2
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    !k
+    return 1
+L_N:
+    !c
+    !k
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    i = add h63, 1
+    r = call @sa_fs_read_dir_entries(&PDOT, i, 3)
+    h = ? r
+    r = 0
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_dir_entries_len(h)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_dir_entries_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !slot3
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "dr1 embedded nul"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PF1 = utf8:"fix1"
+@const PF3 = utf8:"fix3"
+@const PF0 = utf8:"fix0"
+@const PMISS = utf8:"no-such-xyz-dr1"
+@const PFILE = utf8:"fix1/only.txt"
+@const PONLY = utf8:"only.txt"
+@const PNUL = hex:\x66\x69\x78\x31\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_read_dir_json(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_dir_entries_len(h: u64) -> i64
+@extern sa_fs_dir_entries_entry(h: u64, idx: u64, out_p: ptr, out_len: ptr, out_kind: ptr) -> i64
+@extern sa_fs_dir_entries_free(h: u64) -> i64
+@extern sa_fs_dir_entries_bulk(h: u64, out: ptr, cap: u64) -> i64
+@extern sa_fs_dir_entry_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_file_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_file_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_kind(h: u64) -> i64
+@extern sa_fs_dir_entry_ino(h: u64) -> i64
+@extern sa_fs_dir_entry_free(h: u64) -> i64
+@extern sa_fs_dir_buffer_data(h: u64) -> ptr
+@extern sa_fs_dir_buffer_len(h: u64) -> i64
+@extern sa_fs_dir_buffer_free(h: u64) -> i64
+@extern sa_std_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_read_dir_json(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_dir_entries_get(h: u64, idx: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@kindok(k: i64) -> i64:
+L_ENTRY:
+    c = eq k, 1
+    br c -> L_Y, L_2
+L_2:
+    !c
+    c = eq k, 2
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    !k
+    return 1
+L_N:
+    !c
+    !k
+    return 0
+@main() -> i32!:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    r = call @sa_fs_read_dir_entries(&PNUL, 6, 10)
+    h = ? r
+    r = 0
+    !cnt
+    !st
+    !buf
+    !slot
+    !slot2
+    !slot3
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|}
+    (3, "", "") (3, "", "") (3, "", "");
+  try4_all "dr1 buffer unknown"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PF1 = utf8:"fix1"
+@const PF3 = utf8:"fix3"
+@const PF0 = utf8:"fix0"
+@const PMISS = utf8:"no-such-xyz-dr1"
+@const PFILE = utf8:"fix1/only.txt"
+@const PONLY = utf8:"only.txt"
+@const PNUL = hex:\x66\x69\x78\x31\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_read_dir_json(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_dir_entries_len(h: u64) -> i64
+@extern sa_fs_dir_entries_entry(h: u64, idx: u64, out_p: ptr, out_len: ptr, out_kind: ptr) -> i64
+@extern sa_fs_dir_entries_free(h: u64) -> i64
+@extern sa_fs_dir_entries_bulk(h: u64, out: ptr, cap: u64) -> i64
+@extern sa_fs_dir_entry_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_file_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_file_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_kind(h: u64) -> i64
+@extern sa_fs_dir_entry_ino(h: u64) -> i64
+@extern sa_fs_dir_entry_free(h: u64) -> i64
+@extern sa_fs_dir_buffer_data(h: u64) -> ptr
+@extern sa_fs_dir_buffer_len(h: u64) -> i64
+@extern sa_fs_dir_buffer_free(h: u64) -> i64
+@extern sa_std_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_read_dir_json(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_dir_entries_get(h: u64, idx: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@kindok(k: i64) -> i64:
+L_ENTRY:
+    c = eq k, 1
+    br c -> L_Y, L_2
+L_2:
+    !c
+    c = eq k, 2
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    !k
+    return 1
+L_N:
+    !c
+    !k
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    fp = call @sa_fs_dir_buffer_data(999999)
+    c = call @isnull(fp)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_dir_buffer_len(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_dir_buffer_free(999999)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !slot3
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "dr1 std get sentinel"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PF1 = utf8:"fix1"
+@const PF3 = utf8:"fix3"
+@const PF0 = utf8:"fix0"
+@const PMISS = utf8:"no-such-xyz-dr1"
+@const PFILE = utf8:"fix1/only.txt"
+@const PONLY = utf8:"only.txt"
+@const PNUL = hex:\x66\x69\x78\x31\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_read_dir_json(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_dir_entries_len(h: u64) -> i64
+@extern sa_fs_dir_entries_entry(h: u64, idx: u64, out_p: ptr, out_len: ptr, out_kind: ptr) -> i64
+@extern sa_fs_dir_entries_free(h: u64) -> i64
+@extern sa_fs_dir_entries_bulk(h: u64, out: ptr, cap: u64) -> i64
+@extern sa_fs_dir_entry_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_file_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_file_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_kind(h: u64) -> i64
+@extern sa_fs_dir_entry_ino(h: u64) -> i64
+@extern sa_fs_dir_entry_free(h: u64) -> i64
+@extern sa_fs_dir_buffer_data(h: u64) -> ptr
+@extern sa_fs_dir_buffer_len(h: u64) -> i64
+@extern sa_fs_dir_buffer_free(h: u64) -> i64
+@extern sa_std_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_read_dir_json(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_dir_entries_get(h: u64, idx: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@kindok(k: i64) -> i64:
+L_ENTRY:
+    c = eq k, 1
+    br c -> L_Y, L_2
+L_2:
+    !c
+    c = eq k, 2
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    !k
+    return 1
+L_N:
+    !c
+    !k
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    r = call @sa_fs_read_dir_entries(&PDOT, 1, 3)
+    h = ? r
+    r = 0
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_fs_dir_entries_get(h, 99, slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_dir_entries_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !slot3
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "dr1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PF1 = utf8:"fix1"
+@const PF3 = utf8:"fix3"
+@const PF0 = utf8:"fix0"
+@const PMISS = utf8:"no-such-xyz-dr1"
+@const PFILE = utf8:"fix1/only.txt"
+@const PONLY = utf8:"only.txt"
+@const PNUL = hex:\x66\x69\x78\x31\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_read_dir_json(p: ptr, plen: u64, maxe: u64) -> u64!
+@extern sa_fs_dir_entries_len(h: u64) -> i64
+@extern sa_fs_dir_entries_entry(h: u64, idx: u64, out_p: ptr, out_len: ptr, out_kind: ptr) -> i64
+@extern sa_fs_dir_entries_free(h: u64) -> i64
+@extern sa_fs_dir_entries_bulk(h: u64, out: ptr, cap: u64) -> i64
+@extern sa_fs_dir_entry_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_file_name_ptr(h: u64) -> ptr
+@extern sa_fs_dir_entry_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_file_name_len(h: u64) -> i64
+@extern sa_fs_dir_entry_kind(h: u64) -> i64
+@extern sa_fs_dir_entry_ino(h: u64) -> i64
+@extern sa_fs_dir_entry_free(h: u64) -> i64
+@extern sa_fs_dir_buffer_data(h: u64) -> ptr
+@extern sa_fs_dir_buffer_len(h: u64) -> i64
+@extern sa_fs_dir_buffer_free(h: u64) -> i64
+@extern sa_std_fs_read_dir_entries(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_read_dir_json(p: ptr, plen: u64, maxe: u64, out: ptr) -> i64
+@extern sa_std_fs_dir_entries_get(h: u64, idx: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@kindok(k: i64) -> i64:
+L_ENTRY:
+    c = eq k, 1
+    br c -> L_Y, L_2
+L_2:
+    !c
+    c = eq k, 2
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    !k
+    return 1
+L_N:
+    !c
+    !k
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    r = call @sa_fs_read_dir_entries(&PDOT, 1, 3)
+    h = ? r
+    r = 0
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    i = add h63, h
+    v = call @sa_fs_dir_entries_len(i)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_dir_entries_entry(i, 0, slot, slot2, slot3)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_dir_entries_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !slot3
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|} in
+     panb1_count t ".Lsa_dir_register:" = 1
+     && panb1_count t "sa_dir_tab" = 3
+     && panb1_count t "sa_dir_next" = 3
+     && panb1_count t "call .Lsa_dir_lookup" = 10);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
