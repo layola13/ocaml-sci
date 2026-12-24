@@ -341,6 +341,41 @@ let () =
      | Body_fixpoint f -> f
      | _ -> "other");
 
+  (* layer 2b step 3: skeleton tail plan *)
+  let show_plan = function
+    | None -> "NONE"
+    | Some p ->
+        String.concat "|"
+          [ String.concat "," p.extern_flags;
+            String.concat "," p.head_flags;
+            String.concat ","
+              (List.map
+                 (fun (f, hs) -> f ^ ":" ^ String.concat "+" hs)
+                 p.body_helpers);
+            String.concat "," (List.map string_of_int p.str_consts);
+            String.concat "," p.implied_consts ]
+  in
+  check_eq "plan fixed head order + implied extern/consts" (fun s -> s)
+    "need_print_extern|need_str_eq_helper,need_print_i64,need_str_build|deepcopy:__sla_deepcopy_Bag,move:__sla_move_48|1,3|0123456789,-,true,false"
+    (show_plan
+       (skeleton_plan
+          [ "call @__sla_copy_bytes() &SLA_STR_3\n";
+            "call @__sla_print_i64() call @__sla_str_eq() &SLA_STR_1\n";
+            "call @__sla_move_48() call @__sla_deepcopy_Bag() &SLA_STR_3\n" ]));
+  check_eq "plan direct externs, quoted ignored" (fun s -> s)
+    "need_print_extern,need_fmt_f64||||"
+    (show_plan
+       (skeleton_plan
+          [ "call @sa_print_bytes() call @sa_fmt_f64_shortest_into()\n";
+            "x = const \"sa_print_bytes sa_fmt_f64_shortest_into\"\n" ]));
+  check_eq "plan bool implies digits? no, true/false only" (fun s -> s)
+    "need_print_extern|need_print_bool|||true,false"
+    (show_plan (skeleton_plan [ "call @__sla_print_bool()\n" ]));
+  check_eq "plan unknown falls back" (fun s -> s) "NONE"
+    (show_plan (skeleton_plan [ "call @__sla_m_Bag_get()\n" ]));
+  check_eq "plan empty" (fun s -> s) "||||"
+    (show_plan (skeleton_plan [ "@foo():\n    sla_t1 = const 1\n" ]));
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

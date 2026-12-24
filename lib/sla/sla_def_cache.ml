@@ -825,6 +825,145 @@ let tail_head_flags section =
     (tail_requirements section);
   if !unknown then None else Some (List.rev !acc)
 
+(* Layer 2b step 3: skeleton tail plan over spliced sections.
+
+   Merges the tail requirements of every section being spliced
+   into the order [Sla_lower.lower_program] actually emits:
+   head externs (need_print_extern, then need_fmt_f64), the
+   string-const table (registration order = ascending
+   [SLA_STR_<N>]), head helpers in their fixed flag order
+   (str_eq, cstr_len, str_cmp, print_u64, print_i64, print_bool,
+   str_build), then body helpers by fixpoint family
+   (deepcopy/vcopy alternating, move, vgrow, release/relelems
+   alternating, reldup).  Two requirements are invisible to
+   [tail_requirements] and recovered here by token scan: bodies
+   call [sa_print_bytes]/[sa_fmt_f64_shortest_into] directly, and
+   the print helpers themselves call [sa_print_bytes], so any
+   print flag implies need_print_extern.  The format helpers also
+   register const contents after all bodies, in digits/minus/
+   true/false order ([implied_consts]); the skeleton must number
+   them after the spliced sections' own consts.  Body-helper
+   order inside a family is first-reference order across the
+   sections: a plan, not proof -- registration during real
+   lowering can interleave the alternating families differently,
+   so byte identity still needs the skeleton rerun to confirm.
+   Any unknown helper makes the whole plan [None]: fall back to
+   whole-module lowering, never guess. *)
+
+type tail_plan = {
+  extern_flags : string list; (* head emission order *)
+  head_flags : string list; (* fixed lower_program order *)
+  body_helpers : (string * string list) list; (* family, helpers *)
+  str_consts : int list; (* ascending, deduplicated *)
+  implied_consts : string list; (* contents, registration order *)
+}
+
+let section_mentions section tok =
+  let n = String.length section and m = String.length tok in
+  let is_ident c =
+    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')
+    || (c >= 'A' && c <= 'Z') || c = '_'
+  in
+  let rec scan i =
+    if i >= n then false
+    else if section.[i] = '"' then begin
+      let j = ref (i + 1) in
+      while !j < n && section.[!j] <> '"' do
+        if section.[!j] = '\\' then incr j;
+        if !j < n then incr j
+      done;
+      scan (if !j < n then !j + 1 else !j)
+    end
+    else if i + m <= n && String.sub section i m = tok
+            && not (i > 0 && is_ident section.[i - 1])
+            && not (i + m < n && is_ident section.[i + m])
+    then true
+    else scan (i + 1)
+  in
+  scan 0
+
+let skeleton_plan sections =
+  let head_order =
+    [ "need_str_eq_helper"; "need_cstr_len_helper";
+      "need_str_cmp_helper"; "need_print_u64"; "need_print_i64";
+      "need_print_bool"; "need_str_build" ]
+  in
+  let family_order =
+    [ "deepcopy"; "vcopy"; "move"; "vgrow"; "release";
+      "relelems"; "reldup" ]
+  in
+  let flags = Hashtbl.create 8 in
+  let families : (string, string list ref) Hashtbl.t =
+    Hashtbl.create 8
+  in
+  let seen_helper = Hashtbl.create 16 in
+  let consts = Hashtbl.create 16 in
+  let unknown = ref false in
+  List.iter
+    (fun section ->
+       List.iter
+         (function
+           | Str_const k -> Hashtbl.replace consts k ()
+           | Helper h ->
+               if not (Hashtbl.mem seen_helper h) then begin
+                 Hashtbl.add seen_helper h ();
+                 match classify_helper h with
+                 | Head_flag f -> Hashtbl.replace flags f ()
+                 | Body_fixpoint fam ->
+                     let cell =
+                       match Hashtbl.find_opt families fam with
+                       | Some c -> c
+                       | None ->
+                           let c = ref [] in
+                           Hashtbl.add families fam c; c
+                     in
+                     cell := !cell @ [ h ]
+                 | Unknown_helper -> unknown := true
+               end)
+         (tail_requirements section))
+    sections;
+  if !unknown then None
+  else begin
+    let has f = Hashtbl.mem flags f in
+    let print_helper =
+      has "need_print_u64" || has "need_print_i64"
+      || has "need_print_bool"
+    in
+    let extern_flags =
+      (if print_helper
+          || List.exists
+               (fun s -> section_mentions s "sa_print_bytes")
+               sections
+       then [ "need_print_extern" ] else [])
+      @ (if List.exists
+              (fun s ->
+                 section_mentions s "sa_fmt_f64_shortest_into")
+              sections
+         then [ "need_fmt_f64" ] else [])
+    in
+    let implied_consts =
+      (if has "need_print_i64" || has "need_print_u64"
+       then [ "0123456789" ] else [])
+      @ (if has "need_print_i64" then [ "-" ] else [])
+      @ (if has "need_print_bool" || has "need_str_build"
+         then [ "true"; "false" ] else [])
+    in
+    Some
+      { extern_flags;
+        head_flags = List.filter has head_order;
+        body_helpers =
+          List.filter_map
+            (fun fam ->
+               match Hashtbl.find_opt families fam with
+               | Some { contents = _ :: _ as hs } -> Some (fam, hs)
+               | _ -> None)
+            family_order;
+        str_consts =
+          Hashtbl.fold (fun k () acc -> k :: acc) consts []
+          |> List.sort compare;
+        implied_consts }
+  end
+
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 
 module type STORE = sig
