@@ -5948,6 +5948,40 @@ let test_bq_demos () =
      fn main() -> i32 { let h = thread::spawn(|| worker(1)); \
        let a: i32 = h.join().unwrap(); \
        let c = h.clone(); return a + c.join().unwrap(); }"
+    "UseAfterMove";
+  (* CB: a literal-index element is a static place; consuming
+     it (into_iter, owned Option unwrap) moves that element
+     only, siblings stay usable, Copy elements stay reusable. *)
+  expect_run "cb index into_iter siblings both once"
+    "fn main() -> i32 { let vv: Vec<Vec<i32>> = Vec::new(); \
+       let a: Vec<i32> = Vec::new(); a.push(1); a.push(2); \
+       let b: Vec<i32> = Vec::new(); b.push(4); \
+       vv.push(a); vv.push(b); \
+       return vv[0].into_iter().sum() \
+         + vv[1].into_iter().sum(); }"
+    7;
+  expect_sla_error "cb reject index into_iter reuse"
+    "fn main() -> i32 { let vv: Vec<Vec<i32>> = Vec::new(); \
+       let a: Vec<i32> = Vec::new(); a.push(1); vv.push(a); \
+       return vv[0].into_iter().sum() \
+         + vv[0].into_iter().sum(); }"
+    "UseAfterMove";
+  expect_sla_error "cb reject index option unwrap reuse"
+    "fn main() -> i32 { let v: Vec<Option<string>> = \
+       Vec::new(); let o: Option<string> = Some(\"hi\"); \
+       v.push(o); let x: string = v[0].unwrap(); \
+       return if v[0].is_some() { 1 } else { 0 }; }"
+    "UseAfterMove";
+  expect_run "cb copy index option unwrap reuse"
+    "fn main() -> i32 { let v: Vec<Option<i32>> = Vec::new(); \
+       let o: Option<i32> = Some(3); v.push(o); \
+       return v[0].unwrap() * 10 + v[0].unwrap_or(9); }"
+    33;
+  expect_sla_error "cb reject index vec len after into_iter"
+    "fn main() -> i32 { let vv: Vec<Vec<i32>> = Vec::new(); \
+       let a: Vec<i32> = Vec::new(); a.push(1); vv.push(a); \
+       let x: i32 = vv[0].into_iter().sum(); \
+       return x + vv[0].len(); }"
     "UseAfterMove"
 
 

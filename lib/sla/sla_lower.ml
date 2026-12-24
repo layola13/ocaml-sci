@@ -2335,6 +2335,34 @@ let rec place_of_expr (e : expr) : string option =
       match place_of_expr base with
       | Some p -> Some (p ^ "." ^ fname)
       | None -> None)
+  | Index (base, idx) -> (
+      (* CB: a literal-index element is a static place too,
+         encoded [vv.[0]] so the dot-prefix rules keep
+         working (ancestor [vv] overlaps it, sibling [vv.[1]]
+         does not, reassigning [vv] clears it).  A dynamic
+         index is not a static place and stays unmarked. *)
+      match (place_of_expr base, idx.edesc) with
+      | Some p, Int_lit (lexeme, _) -> (
+          let digits =
+            String.concat ""
+              (String.split_on_char '_' lexeme)
+          in
+          let rec take i =
+            if
+              i < String.length digits
+              && digits.[i] >= '0' && digits.[i] <= '9'
+            then take (i + 1)
+            else i
+          in
+          let n = take 0 in
+          if n = 0 then None
+          else
+            match
+              int_of_string_opt (String.sub digits 0 n)
+            with
+            | Some k -> Some (p ^ ".[" ^ string_of_int k ^ "]")
+            | None -> None)
+      | _ -> None)
   | _ -> None
 
 and place_root place =
@@ -2486,6 +2514,16 @@ and consume_place_expr ctx env (e : expr) how ~record_loop_ident =
                  tracked as a place — bind the value first, \
                  e.g. let h = make(); then use h.<field>)")
       | _ -> ())
+  | Index _ -> (
+      (* CB: a literal-index owned element passed by value is
+         consumed like a field place; a dynamic index has no
+         static place and stays unmarked. *)
+      match static_ty ctx env e with
+      | Some ty when ty_is_owned ctx e.espan [] ty -> (
+          match place_of_expr e with
+          | Some place -> mark_place_moved ctx env e.espan place how
+          | None -> ())
+      | _ -> ())
   | Ident name -> (
       match List.assoc_opt name env with
       | Some (_, ty, _) ->
@@ -2530,7 +2568,7 @@ and consume_literal_fill_ident ctx env (value : expr) how =
    was already moved. *)
 and check_field_read ctx _env (e : expr) =
   match e.edesc with
-  | Field _ -> (
+  | Field _ | Index _ -> (
       match place_of_expr e with
       | Some place -> check_place_read ctx e.espan place
       | None -> ())
@@ -9078,6 +9116,9 @@ and lower_vec_value ctx env ?expected (e : expr) : string * ty =
   | Index _ ->
       (match static_ty ctx env e with
        | Some (Vec_ty elem) ->
+           (* CB: reading a literal-index Vec element place
+              after it was consumed rejects, like a Vec field. *)
+           check_field_read ctx env e;
            let (ptr, _elem) = vec_elem_home ctx env e in
            (ptr, elem)
        | _ ->
@@ -12093,6 +12134,12 @@ and aggregate_home ctx env (e : expr) : string * ty =
   | Index _ ->
       (match static_ty ctx env e with
        | Some ((Struct_ty _ | Enum_ty _) as elem) ->
+           (* CB: navigating from a consumed literal-index
+              element place rejects, like a moved field;
+              a moved descendant does not block siblings. *)
+           (match place_of_expr e with
+            | Some place -> check_place_nav ctx e.espan place
+            | None -> ());
            (match e.edesc with
             | Index (target, _) ->
                 (match place_of_expr target with
@@ -13334,7 +13381,7 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
        | Ident name when List.mem_assoc name env ->
            mark_place_moved ctx env e.espan name
              ("by Option " ^ mname)
-       | Field _ -> (
+       | Field _ | Index _ -> (
            match place_of_expr recv with
            | Some place ->
                mark_place_moved ctx env e.espan place
@@ -13830,7 +13877,7 @@ and lower_result_method ctx env (e : expr) recv tname (ok_ty, err_ty)
        | Ident name when List.mem_assoc name env ->
            mark_place_moved ctx env e.espan name
              ("by Result " ^ mname)
-       | Field _ -> (
+       | Field _ | Index _ -> (
            match place_of_expr recv with
            | Some place ->
                mark_place_moved ctx env e.espan place
@@ -14053,7 +14100,7 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
                 in
                 release_overwritten ctx name reg (Box_ty (Prim t));
                 mark_place_moved ctx env e.espan name "by join"
-            | Field _ -> (
+            | Field _ | Index _ -> (
                 match place_of_expr hrecv with
                 | Some place ->
                     mark_place_moved ctx env e.espan place "by join"
@@ -14523,7 +14570,7 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
            | Ident name when List.mem_assoc name env ->
                mark_place_moved ctx env e.espan name
                  ("by iterator " ^ mname)
-           | Field _ -> (
+           | Field _ | Index _ -> (
                match place_of_expr recv with
                | Some place ->
                    mark_place_moved ctx env e.espan place
@@ -14774,7 +14821,7 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
                      release_overwritten ctx name reg
                        (Box_ty (Prim t));
                      mark_place_moved ctx env e.espan name "by join"
-                 | Field _ -> (
+                 | Field _ | Index _ -> (
                      match place_of_expr recv with
                      | Some place ->
                          mark_place_moved ctx env e.espan place
@@ -14852,7 +14899,7 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
               | Ident name when List.mem_assoc name env ->
                   mark_place_moved ctx env e.espan name
                     "by array into_iter"
-              | Field _ -> (
+              | Field _ | Index _ -> (
                   match place_of_expr recv with
                   | Some place ->
                       mark_place_moved ctx env e.espan place
