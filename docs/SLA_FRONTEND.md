@@ -1928,6 +1928,99 @@ baseline `unit21-s4b3base-gates-*`,
 `unit21-s4b3-dropplan-recon-20261219.md`, verdict
 report sent 67234.
 
+## Unit 21 S4d — async/@derive subset (this commit)
+
+`async fn` / `pub async fn` / `async` impl methods parse and
+lower eagerly: the body runs to completion at the call and
+`await e` (only inside an async body, loud error elsewhere)
+is identity.  No suspension, future state machine, executor
+or interleaving semantics are modelled.  `@derive(Clone)` on
+a struct/enum (optionally `pub`) has the existing builtin
+deep-copy `.clone()` semantics; `@derive(Copy)` is a validated
+marker (primitive/raw-ptr/array/`Option`/`Result`-of-Copy
+fields only; owning fields are loud errors) since every SLA
+value already copies at binding boundaries.
+`@derive(Debug)` / `@derive(PartialEq)` / `@derive(Eq)`
+synthesize `debug(self) -> string` / `eq(self, other) -> bool`
+impl methods (`Eq` is the `PartialEq` synthesis; both together
+emit one `eq`), `@derive(Hash)` synthesizes
+`hash(self) -> i64` (31-combining fields, djb2 byte loop for
+strings, variant-index seed for enums), and
+`@derive(Default)` synthesizes the associated function
+`default() -> Self` over field/payload defaults (an enum
+defaults to its first variant, `Result` to `Ok`, an empty
+enum is a loud error).  Field/payload types recurse:
+primitives, string (via `str_eq`), raw ptr, struct/enum/
+generic-instantiation fields through their own derived
+methods (a missing derive there is a loud unknown-method
+error at lowering), and container fields — `Vec<T>`
+(elementwise loop eq/hash, recursive assoc-helper debug),
+`[T; N]` (unrolled), `Box<T>`/`RefCell<T>` (through the
+deref), `Option<T>`/`Result<T, E>` (nested `match`; debug
+prints `Some(v)`/`None`/`Ok(v)`/`Err(v)`).  Enum debug prints
+`A`, `B(v, ...)`, `C { f: v }`.  `Eq`/`Hash` exclude float
+fields (loud).  On a generic struct the synthesis is deferred
+to monomorphization, which expands it per instantiation over
+the concrete field types (container instantiations such as
+`Box<Vec<i32>>` included) and loudly rejects instantiations
+whose fields fall outside the subset; `Box<int>::default()`
+generic associated calls parse and instantiate the same way,
+as do enum associated calls (`E::default()`).  Struct/enum
+`==`/`!=` is sugar for the type's `eq` method when one exists
+(derived or hand-written) and stays a loud aggregate error
+otherwise; the `{:?}` format placeholder renders a
+struct/enum through its `debug` method (primitives/strings as
+with `{}`, other aggregates loud).
+
+Generic enums (`enum E<T, U> { ... }`) are supported:
+`E<args>` types, `E<args>::Variant(...)` / `E<args>::default()`
+construction, expected-type-driven `E::Variant(...)` (binding
+annotations, returns, arguments, fields), scrutinee-driven
+`E::Variant(bindings)` patterns and explicit
+`E<args>::Variant(bindings)` patterns, nesting inside
+`Vec`/`Option`/`Box`/struct fields and recursive
+`Vec<E<T>>` payloads, and generic-function inference over
+`E<T>` parameters.  `@derive(...)` on a generic enum expands
+per instantiation at monomorphization exactly like a generic
+struct, including per-instantiation `Copy` validation (a
+`Copy` enum instantiated with an owning payload, or a `Hash`
+enum instantiated with a float payload, is a loud error
+naming the template, variant and instantiation); user `impl`
+blocks for generic enums/structs stay loud.  A generic enum
+literal with no type arguments and no expected type is a loud
+error naming the explicit spelling.
+
+Map/set/slice fields derive too.  The type spellings
+`HashMap<K, i32>` / `BTreeMap<K, i32>` / `HashSet<K>` /
+`BTreeSet<K>` (`K` = `string`/`str`/`i32`; non-`i32` map
+values and B-tree `i32` keys are loud, as elsewhere) are
+first-class field, payload, parameter and return types over
+the existing 32-byte collection home: stores, field reads,
+payload bindings, argument entry and returns all deep-copy,
+and field receivers support
+`insert`/`get`/`contains_key`/`contains`/`len`/`clear`/
+`clone`.  Derived `eq` is order-insensitive (equal length,
+every entry present with an equal value), derived `hash` is
+order-insensitive (length plus the sum of entry hashes), and
+derived `debug` prints insertion order as
+`{"k": v, ...}` / `{"a", ...}` (string keys quoted, `i32`
+keys bare) through a recursive assoc helper over the lowering
+intrinsics `__derive_coll_key_str`/`key_i32`/`val`/
+`contains`/`get` (there is no source-level collection
+iteration).  `Default` is the empty collection; `Copy` over a
+map/set field is loud.  Slice fields `&[T]` derive
+elementwise like `Vec<T>` (debug `[a, b]`), are always
+`Copy` (a non-owning pair), and default to the empty slice;
+`Eq`/`Hash` over float elements stay loud.  Iter/closure/ref
+field types, other derive names, duplicates, empty lists and
+`@derive` on non-struct/enum declarations are loud errors.
+Async/@derive sources dump SA byte-identical to their
+plain/hand-written equivalents where the hand-written form
+spells the same synthesis; generic-enum and map/set/slice
+derives are pinned by native execution differentials against
+hand-written equivalents (differential probes in the S4d
+evidence).
+
 ## Next units (planned)
 
 The referee basic corpus is fully covered (925/925 at
