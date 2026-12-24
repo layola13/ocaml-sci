@@ -2001,7 +2001,22 @@ let splice_changed ~body ~index ~fresh ~tail =
             (fun i section -> if i = index then shifted else section)
             body
         in
-        if audit_counter_order body' <> [] then None
+        (* Layer 2b step 58: skip the second whole-body audit
+           when the shifted section's counter span is exactly
+           the cached section's.  [audit_counter_order] reads
+           only each section's span, in order, so with every
+           other section unchanged and this span identical its
+           verdict on [body'] is the clean verdict already
+           established for [body]; re-auditing only re-hashed
+           every unchanged section for the span memo.  Any
+           span difference (a wider/narrower allocation, a
+           moved label) keeps the full audit, so a far-side
+           continuation break is still rejected exactly as
+           before. *)
+        if section_counter_span shifted
+           <> section_counter_span cached
+           && audit_counter_order body' <> []
+        then None
         else splice_cached ~body:body' ~tail
 
 (* Layer 2b step 11: skeleton-lower one changed definition.

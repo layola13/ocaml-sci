@@ -3989,6 +3989,74 @@ let () =
   check "e2e57: 400-def successive chain x30 byte-equal off"
     !chain57_bench_ok;
 
+  (* layer2b-58: splice_changed skips the second whole-body
+     audit only when the shifted span equals the cached span.
+     A narrower span must still be rejected by the full audit
+     (the following section no longer continues exactly), and
+     a wider span in the last section, where no continuation
+     follows, must still be accepted by that audit. *)
+  let body58 =
+    [ "@a() -> i64:\n    sla_t1 = 1\n    sla_t2 = sla_t1\n\
+       return sla_t2\n\n";
+      "@b() -> i64:\n    sla_t3 = 2\n    sla_t4 = sla_t3\n\
+       L_SLA_IF_5:\n    return sla_t4\n\n";
+      "@main() -> i64:\n    sla_t5 = 3\n    return sla_t5\n\n" ]
+  in
+  check "e2e58: same-span splice accepted"
+    (splice_changed ~body:body58 ~index:1
+       ~fresh:"@b() -> i64:\n    sla_t1 = 9\n    sla_t2 = sla_t1\n\
+               L_SLA_IF_1:\n    return sla_t2\n\n"
+       ~tail:[]
+     = Some
+         ("@a() -> i64:\n    sla_t1 = 1\n    sla_t2 = sla_t1\n\
+           return sla_t2\n\n"
+          ^ "@b() -> i64:\n    sla_t3 = 9\n    sla_t4 = sla_t3\n\
+             L_SLA_IF_5:\n    return sla_t4\n\n"
+          ^ "@main() -> i64:\n    sla_t5 = 3\n    return sla_t5\n\n"));
+  check "e2e58: narrower span still rejected by full audit"
+    (splice_changed ~body:body58 ~index:1
+       ~fresh:"@b() -> i64:\n    sla_t1 = 9\n\
+               L_SLA_IF_1:\n    return sla_t1\n\n"
+       ~tail:[]
+     = None);
+  check "e2e58: wider last-section span accepted by full audit"
+    (splice_changed ~body:body58 ~index:2
+       ~fresh:"@main() -> i64:\n    sla_t1 = 3\n\
+               sla_t2 = sla_t1\n    return sla_t2\n\n"
+       ~tail:[]
+     = Some
+         ("@a() -> i64:\n    sla_t1 = 1\n    sla_t2 = sla_t1\n\
+           return sla_t2\n\n"
+          ^ "@b() -> i64:\n    sla_t3 = 2\n    sla_t4 = sla_t3\n\
+             L_SLA_IF_5:\n    return sla_t4\n\n"
+          ^ "@main() -> i64:\n    sla_t5 = 3\n\
+             sla_t6 = sla_t5\n    return sla_t6\n\n"));
+  check "e2e58: label-only span diff still audited"
+    (splice_changed ~body:body58 ~index:1
+       ~fresh:"@b() -> i64:\n    sla_t1 = 9\n    sla_t2 = sla_t1\n\
+               L_SLA_IF_1:\nL_SLA_ELSE_2:\n    return sla_t2\n\n"
+       ~tail:[]
+     <> None);
+  let chain58_idx = ref 0 in
+  let chain58_bench_ok = ref true in
+  bench43 "compile_prev58_chain400def" (fun () ->
+    let prev, prev_out, cur, cur_off =
+      List.nth chain53_pairs !chain58_idx
+    in
+    incr chain58_idx;
+    match
+      compile_prev_or_whole ~enabled:true ~prev_source:prev
+        ~prev_out ~source:cur ~whole:(fun () -> cur_off)
+    with
+    | out, Spliced ->
+        if out <> cur_off then chain58_bench_ok := false;
+        String.length out
+    | _ ->
+        chain58_bench_ok := false;
+        0);
+  check "e2e58: 400-def successive chain x30 byte-equal off"
+    !chain58_bench_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
