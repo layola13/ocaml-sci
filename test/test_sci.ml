@@ -32324,6 +32324,71 @@ let test_inline_asm () =
 (* immediate stack_alloc inlining (komodo v_argbuf, 68606):
    frame-fixed area splices into caller, zeroed per execution;
    dynamic and >8KiB-total stack_alloc stay rejected *)
+(* BP coldbuild: per-splice rename memoisation.  Renamed regs keep
+   the historical "inl<sid>\000<callee>\000<reg>" spelling (frame
+   layout hashes renamed names) and every occurrence of one reg
+   shares a single string object; body-label/fallible facts are
+   cached per callee, so a second site of a callee whose body
+   already owns an "end" label still picks the fresh end_1. *)
+let test_inline_rename_memo () =
+  let src = prelude ^
+    "@helper(a: i64, b: i64) -> i64:\n\
+     L_E:\n    t = add a, b\n    u = mul t, 3\n    !t\n    !a\n    !b\n\
+     \    c = gt u, 100\n    br c -> end, L_SMALL\n\
+     end:\n    !c\n    return u\n\
+     L_SMALL:\n    !c\n    v = add u, 1\n    !u\n    return v\n\
+     @main() -> i32:\n\
+     L_E:\n\
+    \    a = call @helper(10, 2)\n    b = call @helper(50, 2)\n\
+    \    sum = add a, b\n    !a\n    !b\n    ok = eq sum, 193\n    !sum\n\
+    \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "inline rename-memo interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let plan = Inline_asm.prepare m in
+     let main_sig =
+       List.find (fun sg -> sg.Syntax.fname = "main") m.Syntax.sigs in
+     let (insts, lo, hi, _hints, _stats) =
+       Inline_asm.expand_function plan main_sig in
+     let names = ref [] in
+     let labels = ref [] in
+     let reg = function Syntax.Reg r -> names := r :: !names | _ -> () in
+     for i = lo to hi - 1 do
+       match insts.(i).Syntax.body with
+       | Syntax.Op { dst; a; b; _ } ->
+           names := dst :: !names; reg a; Option.iter reg b
+       | Syntax.Assign { dst; src } -> names := dst :: !names; reg src
+       | Syntax.Br { cond; then_label; else_label } ->
+           names := cond :: !names;
+           labels := then_label :: else_label :: !labels
+       | Syntax.Label l -> labels := l :: !labels
+       | Syntax.Jmp l -> labels := l :: !labels
+       | Syntax.Release r -> names := r :: !names
+       | _ -> ()
+     done;
+     let t_occs =
+       List.filter (fun n -> n = "inl1\000helper\000t") !names in
+     report "inline rename-memo spelling+sharing"
+       (List.length t_occs >= 3
+        && List.for_all (fun n -> n == List.hd t_occs) t_occs)
+       (Printf.sprintf "occurrences=%d" (List.length t_occs));
+     report "inline rename-memo end labels"
+       (List.mem "inl1_end" !labels && List.mem "inl1_end_1" !labels
+        && List.mem "inl2_end" !labels && List.mem "inl2_end_1" !labels)
+       "fresh end label missing at a site";
+     let asm = Emit_asm.emit_asm m in
+     report "inline rename-memo asm text"
+       (not (Util.contains asm "call sa_f_helper")
+        && Util.contains asm "inl1_end_1"
+        && Util.contains asm "inl2_end_1")
+       "call remains or end label missing"
+   with e ->
+     report "inline rename-memo asm" false (Printexc.to_string e))
+
 let test_inline_stack_alloc () =
   let src = prelude ^
     "@argbuf(a: i64) -> i64:\n\
@@ -34627,6 +34692,7 @@ let () =
   test_perf_quick ();
   test_modstate_hash ();
   test_inline_asm ();
+  test_inline_rename_memo ();
   test_inline_stack_alloc ();
   test_inline_single_call ();
   test_inline_depth2_recursive_frame ();
