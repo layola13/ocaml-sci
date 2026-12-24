@@ -138,3 +138,54 @@ fallback_unit_rate（单元口径）与 fallback_byte_rate（.s
 fork 池子进程经 pipe 回传 outcome，子进程无回传计 internal。
 --runtime --emit-obj 入口硬拒（exit 2），do_build_asm_one
 内亦断言 object-only。
+
+## build-sla 整机冷编路径（2026-12-24）
+
+`sa build-sla` 把 SLA 前端接进生产二进制（bin 链 sla 库）：
+单进程内 SLA -> SA（内存）-> parse/verify -> object 发射 ->
+`--emit-obj` 直出 .o，SA 文本与 .s 文本都不落盘。此前冷编
+只能走测试二进制 `--dump-sa` 逐文件出 SA 文本、再
+`build-asm --object --emit-obj` 批量消费 .sa，两段进程
+启动 + SA 落盘（2026-12-24 pilot：15 个大 crate SA 57MB、
+.s 434MB）全是整机冷编的固定开销。
+
+```sh
+# 单文件
+sa build-sla --cold --object --emit-obj -o unit.o unit.sla
+# 批量（fork 池，扁平 --out-dir，重名输出响亮拒绝）
+sa build-sla --cold --object --emit-obj --jobs 4 --out-dir units/ crates/*/src/*.sla
+# 整机驱动（274 crate entry 单元，大单元优先调度）
+tools/coldbuild_ococc.sh <ococ-sla-dir> <fresh-out-dir> [jobs]
+```
+
+口径与守卫：**默认冷**（AH，2026-12-24）——环境未设
+`SLA_DEFCACHE` 时 build-sla 自动关 definition cache
+（带 @import 的 crate 上 defcache 不 mint 且 pilot A/B
+实测前端 +75%，冷编不该付）；环境显式设值则尊重，
+`--cold`/`--defcache` 强制关/开（二者同给报错）。
+批量调度默认**大单元优先**（输入字节降序，LPT 防尾巴；
+`--no-sort` 恢复 argv 序，build-asm 批量同），默认
+`--jobs` = 核数封顶 4（pilot：emit-obj jobs4 最优、
+超核数纯争抢；单单元峰值 RSS 约 2.3GiB 亦封顶理由）。`--emit-obj` 仍须 `--object`、
+静态限定、回退 `as` 且汇总 direct/fallback/拒绝桶，
+与 build-asm 同合同。无 `--runtime`（运行时单元是 .sa
+extern 声明，走 build-asm）、无 `--cache-dir`（内容缓存
+是 build-asm 的事）。批量结束恒打一行汇总
+`[build-sla] files= jobs= direct= fallback= failures=
+sa_bytes= asm_bytes= out_bytes= total=`，`--timing` 另给
+每单元 frontend/parse_verify/emit_asm/write 分段。
+
+整机实测（2026-12-24，htch-runtime 4 核、并发争抢口径，
+ococ-20261219 语料树 274 crate entry）：`--jobs 4` 冷编
+274/274 direct、fallback 0、failures 0，墙钟 252.9s，
+.o 合计 548MB（SA 文本 331MB、asm 文本 2.27GB 均只在
+内存流过）。带 `--timing` 的同口径跑（272/274，另 2 个
+当时被字面量 String move 误杀、已修）分段合计
+frontend 329s / parse_verify 126s / emit_asm 324s /
+encode+write 270s（逐单元墙钟合计，含 4 路争抢）：
+没有单一段能单独把整机带进 99s，前端、发射、编码
+三段都要砍。落地同时修了 ea3 前端对整机语料的三处
+误杀：显式 `Str { ptr, len }` 构造被当 frame-local
+view、owned 构造器 call 的参数 origin 保守转移
+（新增 return-view 摘要 fixpoint）、字面量绑定的
+String 被 move 检查消费。

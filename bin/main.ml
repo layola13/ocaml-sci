@@ -32,7 +32,12 @@ let usage =
   \  build-asm <file.sa>... [-o out.s] [--link=static|dynamic] [--object|--runtime]\n\
   \        [--emit-obj]  with --object: write .o directly (fallback to as)\n\
   \        [--jobs N] [--cache-dir DIR] [--out-dir DIR]  batch parallel + cache\n\
+  \        [--no-sort]  batch units run largest-first unless --no-sort\n\
   \                                           x86-64 GNU assembler output\n\
+  \  build-sla <file.sla>... [--object] [--emit-obj] [--cold|--defcache]\n\
+  \        [--jobs N] [--out-dir DIR] [-o out]  SLA -> SA -> asm/.o in-process\n\
+  \        (cold by default: defcache off unless SLA_DEFCACHE is set\n\
+  \         or --defcache; batch needs --out-dir, default jobs = cores<=4)\n\
   \  build-js <file.sa> [-o out.mjs] [--format esm|cjs]\n\
   \  build-ll <file.sa> [-o out.ll]           LLVM IR text\n\
   \  build-wasm <file.sa> [-o out.wasm]       WebAssembly binary\n\
@@ -153,6 +158,9 @@ let split_options args =
         go rest
     | "--object" :: rest -> flags := "object" :: !flags; go rest
     | "--emit-obj" :: rest -> flags := "emit-obj" :: !flags; go rest
+    | "--cold" :: rest -> flags := "cold" :: !flags; go rest
+    | "--defcache" :: rest -> flags := "defcache" :: !flags; go rest
+    | "--no-sort" :: rest -> flags := "no-sort" :: !flags; go rest
     | "--runtime" :: rest -> flags := "runtime" :: !flags; go rest
     | "--list" :: rest -> flags := "list" :: !flags; go rest
     | "--dump-ir" :: rest -> flags := "dump-ir" :: !flags; go rest
@@ -164,6 +172,63 @@ let split_options args =
 let opt_value opts key =
   let rec go = function [] -> None | (k, v) :: r -> if k = key then Some v else go r in
   go opts
+
+(* Cold-build batch levers (AH, 2026-12-24; pilot A/B in
+   compile-pilot-ab-20261224.md): the fork pools already refill
+   dynamically, but argv order lets the largest unit start last
+   and tail the whole batch (LPT scheduling fixes the tail), and
+   --jobs defaulting to 1 leaves the measured batch/emit-obj win
+   (-52% wall on the 15-crate subset) opt-in only.  Sorting is
+   by input bytes descending (entry size is a proxy for closure
+   cost), tie-broken by name so dispatch is deterministic;
+   output names and summary counts are unchanged.  --no-sort
+   restores argv order. *)
+let sort_largest_first flags files =
+  if List.mem "no-sort" flags || List.length files < 2 then files
+  else
+    let size_of f =
+      try (Unix.stat f).Unix.st_size with _ -> 0
+    in
+    files
+    |> List.map (fun f -> (size_of f, f))
+    |> List.sort (fun (sa, fa) (sb, fb) ->
+           if sa <> sb then compare sb sa else compare fa fb)
+    |> List.map snd
+
+(* Default batch width: online cores capped at 4.  The pilot
+   showed jobs=4 emit-obj best and jobs beyond the core count
+   pure contention (B4 slower than B2 under load, CPU 2.55x);
+   4 also bounds peak RSS (single-unit peak ~2.3GiB measured).
+   /proc/cpuinfo is the portable-enough source on the Linux
+   build hosts; undetectable means sequential, never a guess. *)
+let default_jobs nfiles =
+  let cores =
+    try
+      let ic = open_in "/proc/cpuinfo" in
+      let n = ref 0 in
+      (try
+         while true do
+           let line = input_line ic in
+           if String.length line >= 9
+              && String.sub line 0 9 = "processor"
+           then incr n
+         done
+       with End_of_file -> ());
+      close_in ic;
+      !n
+    with _ -> 0
+  in
+  if cores <= 0 then 1 else max 1 (min (min 4 cores) nfiles)
+
+let batch_jobs opts files =
+  match opt_value opts "jobs" with
+  | None -> default_jobs (List.length files)
+  | Some v ->
+      (match int_of_string_opt v with
+       | Some n when n >= 1 -> n
+       | _ ->
+           Printf.eprintf "error: --jobs expects positive int\n%!";
+           exit 2)
 
 let file_arg pos cmd =
   match pos with
@@ -629,13 +694,8 @@ let do_build_asm opts flags pos =
              "error: -o is single-file only; batch/cache mode writes <unit>.s or --out-dir\n%!";
            exit 2
        | None -> ());
-      let jobs =
-        match opt_value opts "jobs" with
-        | None -> 1
-        | Some v -> (match int_of_string_opt v with
-                     | Some n when n >= 1 -> n
-                     | _ -> Printf.eprintf "error: --jobs expects positive int\n%!"; exit 2)
-      in
+      let files = sort_largest_first flags files in
+      let jobs = batch_jobs opts files in
       (match opt_value opts "cache-dir" with
        | Some dir ->
            (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
@@ -982,6 +1042,285 @@ let do_build_asm opts flags pos =
       end;
       if !failures > 0 then 1 else 0
 
+(* build-sla: SLA -> SA -> asm/.o in one process.  The cold
+   whole-program path (274-crate ococ corpus): previously the
+   frontend lived only in the test binary (--dump-sa, one file,
+   SA text to stdout) and the backend batch consumed .sa files,
+   so a cold build paid two process spawns per unit plus SA
+   text landing on disk (57MB per 15 large crates in the
+   2026-12-24 pilot) before build-asm --emit-obj could run.
+   Here the SA text never leaves memory: compile_to_sa feeds
+   Compile.load_source, verify and Emit_asm run in-process,
+   and --object --emit-obj writes the .o straight from
+   Obj_encode (fallback to as, same contract as build-asm).
+   Cold by default (AH): on @import crates the definition
+   cache mints nothing and measured +75% frontend time in the
+   pilot A/B, so with no SLA_DEFCACHE in the environment this
+   command turns it off; --cold/--defcache force either way,
+   an explicit environment value is honored.  Batch dispatch
+   is largest-first with default jobs = cores capped at 4
+   (sort_largest_first / batch_jobs above).
+   No --cache-dir: content caching stays build-asm's job. *)
+let replace_sla_extension path ext =
+  let n = String.length path in
+  if n > 4 && String.sub path (n - 4) 4 = ".sla" then
+    String.sub path 0 (n - 4) ^ ext
+  else path ^ ext
+
+let do_build_sla_one opts flags path =
+  let tt0 = Unix.gettimeofday () in
+  try
+    let src = read_file path in
+    let sa = Sla_frontend.compile_to_sa ~filename:path src in
+    let tt1 = Unix.gettimeofday () in
+    let m =
+      Compile.load_source
+        ~filename:(replace_sla_extension path ".sa") sa
+    in
+    let _gas = Compile.verify m in
+    let tt2 = Unix.gettimeofday () in
+    let mode =
+      if List.mem "object" flags then Emit_asm.Object
+      else Emit_asm.Whole
+    in
+    let asm = Emit_asm.emit_asm ~link:Emit_asm.Static ~mode m in
+    let tt3 = Unix.gettimeofday () in
+    let out =
+      match (opt_value opts "o", opt_value opts "out-dir") with
+      | Some o, _ -> o
+      | None, Some dir ->
+          Filename.concat dir
+            (Filename.basename
+               (replace_sla_extension path (out_extension flags)))
+      | None, None -> replace_sla_extension path (out_extension flags)
+    in
+    let (code, reject_bucket, out_bytes) =
+      if emit_obj flags then
+        match Obj_encode.encode_string_classified asm with
+        | Ok bytes ->
+            write_file out bytes;
+            (0, None, String.length bytes)
+        | Error rj ->
+            let code = assemble_fallback asm out rj.Obj_encode.rj_why in
+            let bytes = try (Unix.stat out).Unix.st_size with _ -> 0 in
+            (code, Some rj.Obj_encode.rj_bucket, bytes)
+      else begin
+        write_file out asm;
+        (0, None, String.length asm)
+      end
+    in
+    let tt4 = Unix.gettimeofday () in
+    if !timing_mode then
+      Printf.eprintf
+        "[timing] build-sla %s frontend=%.3fs parse_verify=%.3fs emit_asm=%.3fs write=%.3fs total=%.3fs sa_bytes=%d asm_bytes=%d out_bytes=%d fallback=%d\n%!"
+        path (tt1 -. tt0) (tt2 -. tt1) (tt3 -. tt2) (tt4 -. tt3)
+        (tt4 -. tt0) (String.length sa) (String.length asm) out_bytes
+        (match reject_bucket with Some _ -> 1 | None -> 0);
+    (code, reject_bucket, String.length sa, String.length asm, out_bytes)
+  with
+  | Sla_error.Error (span, msg) ->
+      Printf.eprintf "%s\n%!" (Sla_error.format ~filename:path (span, msg));
+      (2, None, 0, 0, 0)
+  | Trap.Trap_exn r ->
+      Printf.eprintf "%s: " path;
+      print_trap r;
+      (1, None, 0, 0, 0)
+  | Emit_asm.Emit_error msg ->
+      Printf.eprintf "error: build-sla %s: %s\n%!" path msg;
+      (1, None, 0, 0, 0)
+  | Sys_error msg ->
+      Printf.eprintf "error: build-sla %s: %s\n%!" path msg;
+      (1, None, 0, 0, 0)
+
+let do_build_sla opts flags pos =
+  if List.mem "runtime" flags then begin
+    Printf.eprintf
+      "error: build-sla has no --runtime (runtime units are .sa extern decls; use build-asm)\n%!";
+    exit 2
+  end;
+  if emit_obj flags && not (List.mem "object" flags) then begin
+    Printf.eprintf "error: --emit-obj requires --object\n%!";
+    exit 2
+  end;
+  (match opt_value opts "link" with
+   | None | Some "static" -> ()
+   | Some other ->
+       Printf.eprintf
+         "error: build-sla is static-only (--link=%s unsupported)\n%!" other;
+       exit 2);
+  (match opt_value opts "cache-dir" with
+   | Some _ ->
+       Printf.eprintf
+         "error: build-sla has no --cache-dir (content cache is build-asm's; --cold is the cold path)\n%!";
+       exit 2
+   | None -> ());
+  (* Cold by default (AH): on @import crates the definition
+     cache mints nothing and costs +75% frontend time (pilot
+     A/B, 15/15 fallback-whole), so a build-sla invocation with
+     no cache opinion must not pay it.  An explicit SLA_DEFCACHE
+     in the environment is the caller's opinion and is honored;
+     --defcache forces it on, --cold forces it off. *)
+  (match (List.mem "cold" flags, List.mem "defcache" flags) with
+   | (true, true) ->
+       Printf.eprintf "error: --cold and --defcache are exclusive\n%!";
+       exit 2
+   | (true, false) -> Unix.putenv "SLA_DEFCACHE" "0"
+   | (false, true) -> Unix.putenv "SLA_DEFCACHE" "1"
+   | (false, false) ->
+       (match Sys.getenv_opt "SLA_DEFCACHE" with
+        | Some _ -> ()
+        | None -> Unix.putenv "SLA_DEFCACHE" "0"));
+  match pos with
+  | [] -> ignore (file_arg pos "build-sla"); 2
+  | [ single ] when opt_value opts "jobs" = None ->
+      let (code, _, _, _, _) = do_build_sla_one opts flags single in
+      code
+  | files ->
+      (match opt_value opts "o" with
+       | Some _ ->
+           Printf.eprintf
+             "error: -o is single-file only; batch mode needs --out-dir\n%!";
+           exit 2
+       | None -> ());
+      let out_dir =
+        match opt_value opts "out-dir" with
+        | Some dir -> dir
+        | None ->
+            Printf.eprintf "error: build-sla batch requires --out-dir\n%!";
+            exit 2
+      in
+      (try Unix.mkdir out_dir 0o755
+       with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+      (* Flat out-dir: two units with the same basename would
+         silently overwrite each other, so refuse loudly. *)
+      let seen = Hashtbl.create 64 in
+      List.iter
+        (fun f ->
+           let base =
+             Filename.basename
+               (replace_sla_extension f (out_extension flags))
+           in
+           match Hashtbl.find_opt seen base with
+           | Some prev ->
+               Printf.eprintf
+                 "error: build-sla output collision: %s and %s both write %s\n%!"
+                 prev f base;
+               exit 2
+           | None -> Hashtbl.replace seen base f)
+        files;
+      let files = sort_largest_first flags files in
+      let jobs = batch_jobs opts files in
+      let t0 = Unix.gettimeofday () in
+      let failures = ref 0 in
+      let direct_units = ref 0 and fb_units = ref 0 in
+      let fb_buckets : (string, int) Hashtbl.t = Hashtbl.create 16 in
+      let sa_total = ref 0 and asm_total = ref 0 and out_total = ref 0 in
+      let record (code, reject_bucket, sa_b, asm_b, out_b) =
+        if code <> 0 then incr failures
+        else begin
+          sa_total := !sa_total + sa_b;
+          asm_total := !asm_total + asm_b;
+          out_total := !out_total + out_b;
+          match reject_bucket with
+          | None -> if emit_obj flags then incr direct_units
+          | Some bucket ->
+              incr fb_units;
+              let prev =
+                match Hashtbl.find_opt fb_buckets bucket with
+                | Some n -> n | None -> 0
+              in
+              Hashtbl.replace fb_buckets bucket (prev + 1)
+        end
+      in
+      if jobs <= 1 then
+        List.iter (fun f -> record (do_build_sla_one opts flags f)) files
+      else begin
+        (* Fork pool, one outcome line per child over a pipe:
+           "ok <direct|fallback> <sa> <asm> <out> [bucket]" or
+           "fail".  A child that dies without writing counts as
+           a failure, never silently dropped. *)
+        let pending = ref files in
+        let running = ref [] in
+        let reap () =
+          let (pid, status) = Unix.wait () in
+          let fd =
+            match List.assoc_opt pid !running with
+            | Some fd -> fd
+            | None -> Unix.stdin
+          in
+          running := List.remove_assoc pid !running;
+          let buf = Bytes.create 512 in
+          let n = try Unix.read fd buf 0 512 with _ -> 0 in
+          (try Unix.close fd with _ -> ());
+          let line = String.trim (Bytes.sub_string buf 0 n) in
+          let exited_ok =
+            match status with Unix.WEXITED 0 -> true | _ -> false
+          in
+          match String.split_on_char ' ' line with
+          | "ok" :: kind :: sa_b :: asm_b :: out_b :: bucket_parts
+            when exited_ok ->
+              let int_or_0 s =
+                match int_of_string_opt s with Some v -> v | None -> 0
+              in
+              record
+                (0,
+                 (if kind = "fallback" then
+                    Some (String.concat " " bucket_parts)
+                  else None),
+                 int_or_0 sa_b, int_or_0 asm_b, int_or_0 out_b)
+          | _ -> record (1, None, 0, 0, 0)
+        in
+        while !pending <> [] || !running <> [] do
+          while !pending <> [] && List.length !running < jobs do
+            let f = List.hd !pending in
+            pending := List.tl !pending;
+            let (rd, wr) = Unix.pipe () in
+            Unix.set_close_on_exec rd;
+            match Unix.fork () with
+            | 0 ->
+                Unix.close rd;
+                let (code, reject_bucket, sa_b, asm_b, out_b) =
+                  try do_build_sla_one opts flags f
+                  with _ -> (1, None, 0, 0, 0)
+                in
+                let line =
+                  if code <> 0 then "fail\n"
+                  else
+                    match reject_bucket with
+                    | None ->
+                        Printf.sprintf "ok direct %d %d %d\n" sa_b asm_b
+                          out_b
+                    | Some bucket ->
+                        Printf.sprintf "ok fallback %d %d %d %s\n" sa_b
+                          asm_b out_b bucket
+                in
+                ignore
+                  (Unix.write wr (Bytes.of_string line) 0
+                     (String.length line));
+                Unix.close wr;
+                flush stdout; flush stderr;
+                Unix._exit code
+            | pid ->
+                Unix.close wr;
+                running := (pid, rd) :: !running
+          done;
+          if !running <> [] then reap ()
+        done
+      end;
+      Printf.eprintf
+        "[build-sla] files=%d jobs=%d direct=%d fallback=%d failures=%d sa_bytes=%d asm_bytes=%d out_bytes=%d total=%.3fs\n%!"
+        (List.length files) jobs !direct_units !fb_units !failures
+        !sa_total !asm_total !out_total (Unix.gettimeofday () -. t0);
+      let buckets =
+        Hashtbl.fold (fun k v acc -> (k, v) :: acc) fb_buckets []
+        |> List.sort (fun (_, a) (_, b) -> compare b a)
+      in
+      List.iter
+        (fun (bucket, n) ->
+           Printf.eprintf "[build-sla] reject %d %s\n%!" n bucket)
+        buckets;
+      if !failures > 0 then 1 else 0
+
 let do_build_js opts pos =
   let path = file_arg pos "build-js" in
   let (m, _gas) = load_and_verify path in
@@ -1200,6 +1539,7 @@ let run argv =
        | "check" -> do_check opts flags pos
        | "run" -> do_run opts pos
        | "build-asm" -> do_build_asm opts flags pos
+       | "build-sla" -> do_build_sla opts flags pos
        | "build-js" -> do_build_js opts pos
        | "build-ll" | "emit-llvm" -> do_build_ll opts pos
        | "build-wasm" -> do_build_wasm opts pos

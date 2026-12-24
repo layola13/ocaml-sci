@@ -1,4 +1,4 @@
 (executable
  (name main)
  (public_name sa)
- (libraries sci))
+ (libraries sci sla))

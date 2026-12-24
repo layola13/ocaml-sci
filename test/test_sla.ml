@@ -5126,7 +5126,59 @@ let test_unit21_s4b4 () =
      fn bad() -> Holder { let m: String = format(\"abcd\"); \
        let h = Holder { s: m }; return h.me(); } \
      fn main() -> i32 { return bad().s.len as i32; }"
-    "BorrowEscape"
+    "BorrowEscape";
+  (* Explicit [Str { ptr, len }] construction from raw words
+     (the str_util owned-buffer constructor shape) is not a
+     coercion of a frame-local String: it returns, and a call
+     returning such an owned [Str] returns again. *)
+  expect_run "str explicit construction return owned"
+    "struct Str { ptr: u64, len: u64 } \
+     fn mk() -> Str { return Str { ptr: 0, len: 7 }; } \
+     fn relay() -> Str { return mk(); } \
+     fn main() -> i32 { return relay().len as i32; }"
+    7;
+  expect_run "str explicit construction in struct field return"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn mk() -> Holder { \
+       return Holder { s: Str { ptr: 0, len: 9 } }; } \
+     fn main() -> i32 { return mk().s.len as i32; }"
+    9;
+  (* Return-view summary: an owned-buffer constructor views
+     nothing, so feeding it a frame-local String and
+     returning the result is clean (the str_from_string
+     shape); a callee that views its parameter transfers
+     the frame-local origin and still rejects. *)
+  expect_run "str owned constructor of frame-local string return"
+    "struct Str { ptr: u64, len: u64 } \
+     fn mk(s: string) -> Str { return Str { ptr: 0, len: 3 }; } \
+     fn relay() -> Str { return mk(format(\"abcd\")); } \
+     fn main() -> i32 { return relay().len as i32; }"
+    3;
+  expect_sla_error "str viewing callee of frame-local string escapes"
+    "struct Str { ptr: u64, len: u64 } \
+     fn view(s: string) -> Str { return s; } \
+     fn bad() -> Str { return view(format(\"abcd\")); } \
+     fn main() -> i32 { return bad().len as i32; }"
+    "BorrowEscape";
+  expect_run "str viewing callee of durable param return"
+    "struct Str { ptr: u64, len: u64 } \
+     fn view(s: string) -> Str { return s; } \
+     fn ok(s: string) -> Str { return view(s); } \
+     fn main() -> i32 { return ok(\"hi\").len as i32; }"
+    2;
+  (* A literal-bound String is a shared const: by-value uses
+     do not move it.  A computed String still moves. *)
+  expect_run "literal string binding passed by value twice"
+    "fn take(s: string) -> i32 { return len(s) as i32; } \
+     fn main() -> i32 { let gb: string = \"abcd\"; \
+       return take(gb) + take(gb); }"
+    8;
+  expect_sla_error "computed string binding passed by value twice"
+    "fn take(s: string) -> i32 { return len(s) as i32; } \
+     fn main() -> i32 { let gb: string = format(\"abcd\"); \
+       return take(gb) + take(gb); }"
+    "UseAfterMove"
+
 (* Capability contract attributes (muse 84677/84954, bear 85048
    spelling): @capability/@fails/@handle expansion, linear token
    call-site checks, contract registration provenance, and the
