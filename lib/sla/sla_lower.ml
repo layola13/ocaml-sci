@@ -277,14 +277,16 @@ type ctx = {
      produced by an origin-annotated call or the
      [__slice_view] intrinsic, or bound from another view.
      Saved/restored at every [lower_stmts] block boundary
-     like [active_borrows].  [view_invalidated] holds origin
-     roots killed by an owner move or a may-invalidate call;
-     it is per function body and monotone (once an origin is
-     invalidated, later views of it stay dead, matching the
-     referee's origin-level invalidation).  [cur_ret_origin]
+     like [active_borrows].  [view_invalidated] holds the
+     (place, origin) view entries killed by an owner move
+     or a may-invalidate call; it is per function body and
+     monotone per entry, so a view transferred back through
+     the invalidating call's own result (registered after
+     the call) starts live while older views of the same
+     origin stay dead.  [cur_ret_origin]
      is the current function's borrow-return annotation. *)
   mutable view_origins : (string * string) list;
-  view_invalidated : (string, unit) Hashtbl.t;
+  view_invalidated : (string * string, unit) Hashtbl.t;
   mutable cur_ret_origin : string option;
   (* per-block written-through maps (borrow variable -> the
      block writes through it, directly or via a may-write
@@ -4251,12 +4253,39 @@ let rec place_root_of_expr (e : expr) : string option =
 let rec view_origin_of_expr ctx (e : expr) : string option =
   match e.edesc with
   | Ident name -> List.assoc_opt name ctx.view_origins
-  | Field _ -> (
+  | Field (base, _) -> (
       (* A view read out of an aggregate place ([h.s]) keeps
-         the origin registered for that place. *)
+         the origin registered for that place, or for an
+         ancestor place carrying it collapsed ([h] from a
+         by-value call result, [bag.v] element views).  A
+         field of a non-place base (call/index result) keeps
+         the base value's origin. *)
       match place_of_expr e with
-      | Some place -> List.assoc_opt place ctx.view_origins
-      | None -> None)
+      | Some place -> (
+          match
+            List.find_opt
+              (fun (key, _) -> place_is_prefix key place)
+              ctx.view_origins
+          with
+          | Some (_, origin) -> Some origin
+          | None -> view_origin_of_expr ctx base)
+      | None -> view_origin_of_expr ctx base)
+  | Index (target, _) -> (
+      (* A view element read out of a Vec/array place
+         ([v[0]], [bag.v[0]]) keeps an origin registered
+         at or under the container place: element views
+         register collapsed under the container, since the
+         index is not a static place. *)
+      match place_of_expr target with
+      | Some place -> (
+          match
+            List.find_opt
+              (fun (key, _) -> places_overlap place key)
+              ctx.view_origins
+          with
+          | Some (_, origin) -> Some origin
+          | None -> view_origin_of_expr ctx target)
+      | None -> view_origin_of_expr ctx target)
   | Call ("__str_slice", base :: _) -> (
       (* A substring/slice view borrows its base: the base's
          own view origin when it is one, else its root
@@ -4295,13 +4324,15 @@ let rec view_origin_of_expr ctx (e : expr) : string option =
    (referee BorrowUseAfterInvalidation). *)
 let check_view_read ctx span (name : string) : unit =
   (* [name] is a binding or an aggregate place ([h.s]): any
-     view registered at or under it whose origin was
+     view registered at, under, or collapsed onto an
+     ancestor of it ([h] for a call-result aggregate,
+     [v] for Vec element views) whose origin was
      invalidated rejects the read. *)
   match
     List.find_opt
       (fun (key, origin) ->
-         place_is_prefix name key
-         && Hashtbl.mem ctx.view_invalidated origin)
+         places_overlap name key
+         && Hashtbl.mem ctx.view_invalidated (key, origin))
       ctx.view_origins
   with
   | Some (_, origin) ->
@@ -4315,20 +4346,32 @@ let check_view_read ctx span (name : string) : unit =
            name origin)
   | None -> ()
 
-(* Kill every live view of [root]: record the origin as
-   invalidated when a view of it is currently in scope.
-   An origin with no live view records nothing, so a view
-   created after the event starts live. *)
+(* Kill every live view of [root]: record each currently
+   registered (place, origin) entry of that origin as
+   invalidated.  An origin with no live view records
+   nothing, and entries registered after the event (a
+   call result carrying the view back) start live. *)
 let invalidate_view_origin ctx (root : string) : unit =
-  if List.exists (fun (_, origin) -> origin = root) ctx.view_origins
-  then Hashtbl.replace ctx.view_invalidated root ()
+  List.iter
+    (fun (key, origin) ->
+       if origin = root then
+         Hashtbl.replace ctx.view_invalidated (key, origin) ())
+    ctx.view_origins
 
 (* A view may leave the function only through an
    origin-annotated return naming the same root (referee
    BorrowEscape). *)
 let check_return_view_escape ctx (e : expr) : unit =
-  match view_origin_of_expr ctx e with
-  | None -> ()
+  match ctx.cur_ret with
+  | Struct_ty _ | Enum_ty _ | Vec_ty _ | Array_ty _ ->
+      (* View-carrying returns (plain [Str], aggregate,
+         Vec/array of views) go through the aggregate
+         escape gate, which exempts durable origins; this
+         gate is the borrow-view (slice) return caliber. *)
+      ()
+  | _ -> (
+      match view_origin_of_expr ctx e with
+      | None -> ()
   | Some origin
     when (match ctx.cur_ret with Struct_ty "Str" -> true | _ -> false)
          && Hashtbl.find_opt ctx.str_durable origin = Some true ->
@@ -4358,7 +4401,7 @@ let check_return_view_escape ctx (e : expr) : unit =
                 from '%s', but the return annotation of '%s' \
                 names '%s')"
                origin ctx.cur_fname expected)
-      | Some _ -> ())
+      | Some _ -> ()))
 
 (* A handle newtype (the E_res owner families): a struct
    whose only field is the integer [raw] handle word.
@@ -6089,7 +6132,17 @@ and lower_array_lit ctx env ~expected (e : expr) elems : operand * ty =
            in
            store_elem ctx el.espan home elem i opnd
        | Struct_ty _ | Enum_ty _ ->
-           let (src, sty) = aggregate_home ctx env el in
+           (* [Str] element coercion, like Vec push: a
+              String/literal/substring element views its
+              bytes zero-copy and is not consumed. *)
+           let coerced =
+             is_str_view_ty ctx el.espan elem
+             && is_string_like ctx env el
+           in
+           let (src, sty) =
+             if coerced then (str_view_home ctx env el, elem)
+             else aggregate_home ctx env el
+           in
            if sty <> elem then
              err el.espan
                (Printf.sprintf
@@ -6099,9 +6152,10 @@ and lower_array_lit ctx env ~expected (e : expr) elems : operand * ty =
            let d = addr_of ctx home off in
            copy_aggregate ctx el.espan d src elem;
            if off <> 0 then emit ctx (Printf.sprintf "!%s" d);
-           consume_place_expr ctx env el
-             "by the array literal element fill"
-             ~record_loop_ident:true
+           if not coerced then
+             consume_place_expr ctx env el
+               "by the array literal element fill"
+               ~record_loop_ident:true
        | Slice_ty inner ->
            let (ptr, len, eelem) = slice_pair ctx env el in
            if eelem <> inner then
@@ -6320,6 +6374,14 @@ and array_elem_ptr ctx env (e : expr) : string * ty =
   | _ -> err e.espan "internal: array element ptr of a non-index"
 
 and lower_index_read ctx env (e : expr) target idx : operand * ty =
+  (* Reading an element view after its origin was moved /
+     invalidated rejects, like a plain view read. *)
+  (match place_of_expr target with
+   | Some place -> check_view_read ctx e.espan place
+   | None -> (
+       match place_root_of_expr target with
+       | Some root -> check_view_read ctx e.espan root
+       | None -> ()));
   match static_ty ctx env target with
   | Some (Vec_ty elem) -> lower_vec_index_read ctx env e target idx elem
   | Some (Slice_ty elem) ->
@@ -8566,7 +8628,19 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
             (Printf.sprintf "store %s+0, %s as %s" addr
                (operand_text v) (prim_name wide))
     | Struct_ty _ | Enum_ty _ ->
-        let (src, sty, fresh) = aggregate_home_mv ctx env arg in
+        (* str_view Vec element: a String/literal/substring
+           pushed into a [Vec<Str>] coerces to the zero-copy
+           {ptr,len} view element, source not consumed; the
+           origin registers under the receiver place at the
+           method site, so a frame-local view cannot leave
+           inside the Vec silently. *)
+        let (src, sty, fresh) =
+          if
+            is_str_view_ty ctx arg.espan elem
+            && is_string_like ctx env arg
+          then (str_view_home ctx env arg, elem, true)
+          else aggregate_home_mv ctx env arg
+        in
         if sty <> elem then
           err arg.espan
             (Printf.sprintf
@@ -9898,14 +9972,78 @@ and set_view_origins ctx (key : string)
         (fun (k, _) -> not (place_is_prefix key k))
         ctx.view_origins
 
+(* Whether a value of this type can carry a [Str] view
+   inside it (plain view, aggregate, container element):
+   call/method results of such types inherit the view
+   origins of their arguments, since the callee may return
+   the argument (or a container holding it) straight back. *)
+and ty_can_carry_view = function
+  | Struct_ty _ | Enum_ty _ | Vec_ty _ | Array_ty _
+  | Slice_ty _ | Box_ty _ | Refcell_ty _ -> true
+  | _ -> false
+
+and dedupe_view_origins entries =
+  List.fold_left
+    (fun acc entry ->
+       if List.mem entry acc then acc else entry :: acc)
+    [] entries
+  |> List.rev
+
+(* Merge [entries] into the registry without replacing
+   what a place already carries (Vec push / index store /
+   [&] writeback accumulate element views). *)
+and add_view_origins ctx (entries : (string * string) list) : unit =
+  ctx.view_origins <-
+    dedupe_view_origins (entries @ ctx.view_origins)
+
+(* Origins a value carries, collapsed to a list: the
+   by-value argument / receiver transfer caliber. *)
+and carried_view_origins ctx env (e : expr) : string list =
+  List.map snd (aggregate_view_origins ctx env "" e)
+  |> List.sort_uniq String.compare
+
+(* Origins one call argument hands the callee: the views
+   the argument value carries, plus the source origin when
+   a String/substring coerces to a [Str] parameter.  [&]/[^]
+   wrappers unwrap to their place. *)
+and arg_carried_origins ctx env (p : param option) (arg : expr)
+    : string list =
+  let arg =
+    match arg.edesc with
+    | Ref inner | Borrow inner -> inner
+    | _ -> arg
+  in
+  let coerced =
+    match p with
+    | Some p
+      when is_str_view_ty ctx arg.espan p.pty
+           && is_string_like ctx env arg -> (
+        match str_view_origin_of ctx env arg with
+        | Some origin -> [ origin ]
+        | None -> [])
+    | _ -> []
+  in
+  List.sort_uniq String.compare
+    (carried_view_origins ctx env arg @ coerced)
+
 (* The view origins a value stored at place [key] carries:
    a coerced [Str] field/payload of a struct/enum literal, a
-   nested literal, a struct-update base, or a whole-place
-   copy remapped from the source place.  Computed at the
-   binding/assignment site, where the destination place is
-   known; the literal itself stays place-free. *)
+   nested literal, a struct-update base, a whole-place copy
+   remapped from the source place, Vec/array element views
+   collapsed under the container place, and — for a
+   by-value call/method/associated result of a view-carrying
+   type — every origin its arguments/receiver carried (the
+   callee may return the aggregate it was handed, so the
+   result is tracked as viewing the same bytes; a durable
+   origin still returns, a frame-local one rejects at the
+   return gate instead of dangling silently).  Computed at
+   the binding/assignment site, where the destination place
+   is known; the literal itself stays place-free. *)
 and aggregate_view_origins ctx env (key : string) (e : expr)
     : (string * string) list =
+  let collapsed origins =
+    List.map (fun origin -> (key, origin)) origins
+  in
   match e.edesc with
   | Struct_lit (name, fields, update) ->
       let sl = struct_layout ctx e.espan name in
@@ -9931,15 +10069,9 @@ and aggregate_view_origins ctx env (key : string) (e : expr)
              match
                List.find_opt (fun (n, _, _) -> n = fname) sl.sl_fields
              with
-             | Some (_, fty, _)
-               when is_str_view_ty ctx value.espan fty
-                    && (is_string_like ctx env value
-                        || static_ty ctx env value
-                           = Some (Struct_ty "Str")) -> (
-                 match str_view_origin_of ctx env value with
-                 | Some origin -> [ (fkey, origin) ]
-                 | None -> [])
-             | _ -> aggregate_view_origins ctx env fkey value)
+             | Some (_, fty, _) ->
+                 origins_for_expected ctx env fkey fty value
+             | None -> aggregate_view_origins ctx env fkey value)
           fields
   | Enum_lit (ename, vname, fields) ->
       let el = enum_layout ctx e.espan ename in
@@ -9954,28 +10086,193 @@ and aggregate_view_origins ctx env (key : string) (e : expr)
                 match
                   List.find_opt (fun (n, _, _) -> n = fname) vfields
                 with
-                | Some (_, fty, _)
-                  when is_str_view_ty ctx value.espan fty
-                       && (is_string_like ctx env value
-                           || static_ty ctx env value
-                              = Some (Struct_ty "Str")) -> (
-                    match str_view_origin_of ctx env value with
-                    | Some origin -> [ (fkey, origin) ]
-                    | None -> [])
-                | _ -> aggregate_view_origins ctx env fkey value)
+                | Some (_, fty, _) ->
+                    origins_for_expected ctx env fkey fty value
+                | None -> aggregate_view_origins ctx env fkey value)
              fields)
+  | Array_lit elems ->
+      let elem_ty =
+        match static_ty ctx env e with
+        | Some (Array_ty (elem, _)) -> Some elem
+        | _ -> None
+      in
+      List.concat_map
+        (fun el ->
+           match elem_ty with
+           | Some ety -> origins_for_expected ctx env key ety el
+           | None -> aggregate_view_origins ctx env key el)
+        elems
+  | Array_repeat (v, _) -> (
+      match static_ty ctx env e with
+      | Some (Array_ty (elem, _)) ->
+          origins_for_expected ctx env key elem v
+      | _ -> aggregate_view_origins ctx env key v)
   | Ident _ | Field _ -> (
       match place_of_expr e with
       | Some place ->
-          List.map
-            (fun (k, origin) ->
-               ( key
-                 ^ String.sub k (String.length place)
-                     (String.length k - String.length place),
-                 origin ))
-            (view_origins_under ctx place)
+          (* Entries at/under the place remap onto [key];
+             a collapsed ancestor entry ([h] for [h.s],
+             [v] for an element view) maps onto [key] too. *)
+          dedupe_view_origins
+            (List.filter_map
+               (fun (k, origin) ->
+                  if place_is_prefix place k then
+                    Some
+                      ( key
+                        ^ String.sub k (String.length place)
+                            (String.length k - String.length place),
+                        origin )
+                  else if place_is_prefix k place then
+                    Some (key, origin)
+                  else None)
+               ctx.view_origins)
+      | None -> (
+          match e.edesc with
+          | Field (base, _) -> aggregate_view_origins ctx env key base
+          | _ -> []))
+  | Index (target, _) -> (
+      (* An element read carries the container's collapsed
+         element origins; a non-place container (call
+         result) carries its own transferred origins. *)
+      match place_of_expr target with
+      | Some place ->
+          collapsed
+            (List.filter_map
+               (fun (k, origin) ->
+                  if places_overlap place k then Some origin
+                  else None)
+               ctx.view_origins
+            |> List.sort_uniq String.compare)
+      | None -> aggregate_view_origins ctx env key target)
+  | Call ("__str_slice", _) -> (
+      match view_origin_of_expr ctx e with
+      | Some origin -> [ (key, origin) ]
       | None -> [])
+  | Call (name, args) -> (
+      match Hashtbl.find_opt ctx.sigs name with
+      | Some f when ty_can_carry_view f.ret_ty ->
+          let from_args =
+            List.concat_map
+              (fun (i, arg) ->
+                 let base =
+                   arg_carried_origins ctx env
+                     (List.nth_opt f.params i) arg
+                 in
+                 (* A String argument's bytes may be viewed
+                    by the returned aggregate (callee stores
+                    a [Str] view of its String parameter), so
+                    its source origin transfers too. *)
+                 if is_string_like ctx env arg then
+                   match str_view_origin_of ctx env arg with
+                   | Some origin -> origin :: base
+                   | None -> base
+                 else base)
+              (List.mapi (fun i arg -> (i, arg)) args)
+          in
+          let annotated =
+            match view_origin_of_expr ctx e with
+            | Some origin -> [ origin ]
+            | None -> []
+          in
+          collapsed
+            (List.sort_uniq String.compare (from_args @ annotated))
+      | _ -> [])
+  | Method_call (recv, _mname, args) -> (
+      match static_ty ctx env e with
+      | Some ty when ty_can_carry_view ty ->
+          (* Receiver and arguments transfer like call
+             arguments; a String argument may coerce to a
+             [Str] parameter inside, so its source origin
+             transfers too (conservative, loud on escape). *)
+          let from_args =
+            List.concat_map
+              (fun arg ->
+                 let base = arg_carried_origins ctx env None arg in
+                 if is_string_like ctx env arg then
+                   match str_view_origin_of ctx env arg with
+                   | Some origin -> origin :: base
+                   | None -> base
+                 else base)
+              args
+          in
+          let recv_origins =
+            match recv.edesc with
+            | Method_call (vrecv, ("pop" | "iter"), []) ->
+                (* Fused [v.pop().unwrap()]: the element
+                   carries the Vec's element origins. *)
+                carried_view_origins ctx env vrecv
+            | _ -> carried_view_origins ctx env recv
+          in
+          collapsed
+            (List.sort_uniq String.compare
+               (recv_origins @ from_args))
+      | _ -> [])
+  | Assoc_call (_, _, args) -> (
+      match static_ty ctx env e with
+      | Some ty when ty_can_carry_view ty ->
+          collapsed
+            (List.concat_map
+               (arg_carried_origins ctx env None) args
+            |> List.sort_uniq String.compare)
+      | _ -> [])
+  | If_expr (_, then_b, else_b) ->
+      let tail_origins (b : block) =
+        match b.tail with
+        | Some t -> aggregate_view_origins ctx env key t
+        | None -> []
+      in
+      dedupe_view_origins
+        (tail_origins then_b
+        @ (match else_b with
+           | Some b -> tail_origins b
+           | None -> []))
+  | Match_expr (scrut, arms) ->
+      let from_scrut =
+        match static_ty ctx env e with
+        | Some ty when ty_can_carry_view ty ->
+            collapsed (carried_view_origins ctx env scrut)
+        | _ -> []
+      in
+      dedupe_view_origins
+        (from_scrut
+        @ List.concat_map
+            (fun (arm : match_arm) ->
+               match arm.body.tail with
+               | Some t -> aggregate_view_origins ctx env key t
+               | None -> [])
+            arms)
+  | Try inner | Deref inner | Ref inner | Borrow inner ->
+      aggregate_view_origins ctx env key inner
   | _ -> []
+
+(* Origins [value] carries when stored against an expected
+   type: a [Str] expectation coerces a String/substring
+   (source origin) or takes a view value's own origins; an
+   array-of-[Str] expectation coerces each element. *)
+and origins_for_expected ctx env (key : string) (fty : ty)
+    (value : expr) : (string * string) list =
+  if
+    is_str_view_ty ctx value.espan fty
+    && (is_string_like ctx env value
+        || static_ty ctx env value = Some (Struct_ty "Str"))
+  then
+    match aggregate_view_origins ctx env key value with
+    | [] -> (
+        match str_view_origin_of ctx env value with
+        | Some origin -> [ (key, origin) ]
+        | None -> [])
+    | entries -> entries
+  else
+    match (fty, value.edesc) with
+    | Array_ty (elem, _), Array_lit elems
+      when is_str_view_ty ctx value.espan elem ->
+        List.concat_map
+          (origins_for_expected ctx env key elem) elems
+        |> dedupe_view_origins
+    | Array_ty (elem, _), Array_repeat (v, _)
+      when is_str_view_ty ctx value.espan elem ->
+        origins_for_expected ctx env key elem v
+    | _ -> aggregate_view_origins ctx env key value
 
 (* Register the origins [value] carries into place [key]
    (let binding, whole-place assignment, field assignment),
@@ -9991,50 +10288,37 @@ and register_aggregate_view_origins ctx env (key : string)
    aggregate origins it carries. *)
 and register_place_view_origins ctx env (key : string) (fty : ty)
     (value : expr) : unit =
-  if
-    is_str_view_ty ctx value.espan fty
-    && (is_string_like ctx env value
-        || static_ty ctx env value = Some (Struct_ty "Str"))
-  then
-    match str_view_origin_of ctx env value with
-    | Some origin -> set_view_origins ctx key [ (key, origin) ]
-    | None -> set_view_origins ctx key []
-  else register_aggregate_view_origins ctx env key value
+  set_view_origins ctx key
+    (origins_for_expected ctx env key fty value)
 
-(* Aggregate escape gate for return/tail values: an aggregate
-   (or nested literal) carrying a [Str] view of a frame-local
-   source may not leave the function; views of durable
-   sources (literal/parameter bytes) may, matching the plain
-   [-> Str] caliber.  Plain view returns stay with
-   [check_return_view_escape] / [str_view_return_home]. *)
+(* Escape gate for return/tail values of a view-carrying
+   type (aggregate, Vec, array, plain [Str]): carrying a
+   [Str] view of a frame-local source may not leave the
+   function, whether it was stored in a field, pushed into
+   a Vec element, or handed to a callee that returned it;
+   views of durable sources (literal/parameter bytes) may,
+   matching the plain [-> Str] caliber. *)
 and check_aggregate_return_escape ctx env (e : expr) : unit =
   match ctx.cur_ret with
-  | Struct_ty _ | Enum_ty _ ->
-  let entries =
-    match e.edesc with
-    | Struct_lit _ | Enum_lit _ ->
-        aggregate_view_origins ctx env "" e
-    | Ident _ | Field _ -> (
-        match place_of_expr e with
-        | Some place -> view_origins_under ctx place
-        | None -> [])
-    | _ -> []
-  in
-  List.iter
-    (fun (_key, origin) ->
-       if
-         Hashtbl.find_opt ctx.str_durable origin <> Some true
-         && ctx.cur_ret_origin <> Some origin
-       then
-         err e.espan
-           (Printf.sprintf
-              "borrow view escapes in sla unit 21 \
-               (error.BorrowEscape: the returned aggregate \
-               carries a Str view of '%s', whose bytes die \
-               with this frame — return an owned String, or \
-               view a String parameter / literal)"
-              origin))
-    entries
+  | Struct_ty _ | Enum_ty _ | Vec_ty _ | Array_ty _ ->
+      let entries =
+        origins_for_expected ctx env "" ctx.cur_ret e
+      in
+      List.iter
+        (fun (_key, origin) ->
+           if
+             Hashtbl.find_opt ctx.str_durable origin <> Some true
+             && ctx.cur_ret_origin <> Some origin
+           then
+             err e.espan
+               (Printf.sprintf
+                  "borrow view escapes in sla unit 21 \
+                   (error.BorrowEscape: the returned value \
+                   carries a Str view of '%s', whose bytes die \
+                   with this frame — return an owned String, or \
+                   view a String parameter / literal)"
+                  origin))
+        entries
   | _ -> ()
 
 (* str_view return coercion: [-> Str] from a String value.
@@ -10543,6 +10827,12 @@ and aggregate_home ctx env (e : expr) : string * ty =
        | Some ((Struct_ty _ | Enum_ty _) as elem) ->
            (match e.edesc with
             | Index (target, _) ->
+                (match place_of_expr target with
+                 | Some place -> check_view_read ctx e.espan place
+                 | None -> (
+                     match place_root_of_expr target with
+                     | Some root -> check_view_read ctx e.espan root
+                     | None -> ()));
                 (match static_ty ctx env target with
                  | Some (Array_ty _) ->
                      let (ptr, _elem) = array_elem_home ctx env e in
@@ -10743,7 +11033,22 @@ and lower_struct_lit ctx env (e : expr) name fields update : operand * ty =
                      (is_str_view_ty ctx value.espan fty
                       && (is_string_like ctx env value
                           || static_ty ctx env value
-                             = Some (Struct_ty "Str"))) ->
+                             = Some (Struct_ty "Str")))
+                   && not
+                        (match static_ty ctx env value with
+                         | Some
+                             (Struct_ty _ | Enum_ty _ | Vec_ty _
+                             | Array_ty _) ->
+                             (* An aggregate/container value
+                                carrying a view (element read
+                                [v[0]], call result field) is
+                                tracked at the destination
+                                place, like a plain aggregate
+                                copy; only a bare borrow view
+                                stored into a non-[Str] field
+                                rejects here. *)
+                             true
+                         | _ -> false) ->
                 (* A [Str] view stored into a [Str] field is
                    tracked instead of rejected: the origin
                    registers under the destination place at
@@ -11360,6 +11665,49 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
                borrowed_places
          | _ -> ())
     (List.combine call_params fixed_args);
+  (* [&out] writeback transfer: a callee may store an
+     aggregate/Vec/[Str] argument (or a view of a String
+     argument) through a [&] place, so the origins the
+     other arguments carry merge under that place after
+     the call; returning [&out] then rejects a frame-local
+     view instead of dangling.  Computed pre-lowering,
+     while the argument origins are still registered. *)
+  let ref_writeback_origins =
+    List.concat_map
+      (fun ((p : param), arg) ->
+         if not p.pref then []
+         else
+           match arg.edesc with
+           | Ref inner -> (
+               match
+                 (place_of_expr inner, static_ty ctx env inner)
+               with
+               | Some place, Some ty when ty_can_carry_view ty ->
+                   List.concat_map
+                     (fun ((p2 : param), arg2) ->
+                        if p2.pref then []
+                        else
+                          let base =
+                            arg_carried_origins ctx env (Some p2)
+                              arg2
+                          in
+                          let base =
+                            if is_string_like ctx env arg2 then
+                              match
+                                str_view_origin_of ctx env arg2
+                              with
+                              | Some origin -> origin :: base
+                              | None -> base
+                            else base
+                          in
+                          List.map
+                            (fun origin -> (place, origin))
+                            base)
+                     (List.combine call_params fixed_args)
+               | _ -> [])
+           | _ -> [])
+      (List.combine call_params fixed_args)
+  in
   let arg_texts =
     List.concat (List.map2 (lower_arg ctx env) call_params fixed_args)
   in
@@ -11382,6 +11730,7 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
          | Some root -> invalidate_view_origin ctx root
          | None -> ())
     (List.combine call_params fixed_args);
+  add_view_origins ctx ref_writeback_origins;
   (* Variadic trailing arguments (unit 21 S1c2) travel in a
      caller-allocated buffer of 8-byte slots passed as the
      hidden [__sla_va] argument; the callee's [va_next_*]
@@ -12375,9 +12724,31 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
       let (home, _elem) = lower_vec_value ctx env recv in
       (match (mname, args) with
        | "push", [ arg ] ->
+           (* Element view origins register collapsed under
+              the receiver place ([v], [bag.v], or the root
+              of a nested [vv[0]]), merging with views
+              earlier pushes stored; computed before the
+              push lowering consumes/moves anything.  A
+              coerced String source is not consumed. *)
+           let coerced =
+             is_str_view_ty ctx arg.espan elem
+             && is_string_like ctx env arg
+           in
+           let entries =
+             match
+               (place_of_expr recv, place_root_of_expr recv)
+             with
+             | Some place, _ ->
+                 origins_for_expected ctx env place elem arg
+             | None, Some root ->
+                 origins_for_expected ctx env root elem arg
+             | None, None -> []
+           in
            let r = vec_push ctx env e home elem arg in
-           consume_place_expr ctx env arg "by the push"
-             ~record_loop_ident:true;
+           add_view_origins ctx entries;
+           if not coerced then
+             consume_place_expr ctx env arg "by the push"
+               ~record_loop_ident:true;
            r
        | "push", _ ->
            err e.espan "Vec.push takes exactly one argument"
@@ -12526,7 +12897,28 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
                   | _ -> aggregate_home ctx env recv)
              | _ -> aggregate_home ctx env recv
            in
+           (* [&out] writeback from the receiver: the method
+              may store [self] through a [&] argument. *)
+           let recv_origins = carried_view_origins ctx env recv in
            let result = lower_user_call ctx env e f args (Some home) in
+           (if recv_origins <> [] then
+              List.iter
+                (fun arg ->
+                   match arg.edesc with
+                   | Ref inner -> (
+                       match
+                         ( place_of_expr inner,
+                           static_ty ctx env inner )
+                       with
+                       | Some place, Some ty
+                         when ty_can_carry_view ty ->
+                           add_view_origins ctx
+                             (List.map
+                                (fun origin -> (place, origin))
+                                recv_origins)
+                       | _ -> ())
+                   | _ -> ())
+                args);
            (* unit 21 S4b-2: the receiver is handed to the
               call like an argument, so it invalidates live
               views of its root unless the method's return
@@ -16275,7 +16667,15 @@ and resolve_place ctx env (e : expr) : string * ty * string option =
         "assignment target must be a variable, a field path, \
          an array index, or a dereference in sla unit 21"
 
-and lower_stmts ctx env stmts =
+and lower_stmts ctx env stmts = lower_stmts_gen ctx env stmts false
+
+(* [keep_views]: the function-body block keeps its view
+   registry live for the tail-value escape check that runs
+   after the statements (a tail [v] / [id(h)] must still
+   see the origins its pushes/arguments registered);
+   nested blocks restore, so inner bindings do not leak
+   origins onto same-named outer places. *)
+and lower_stmts_gen ctx env stmts keep_views =
   (* unit 21 S3a: local borrows are scoped to this block and
      the block's written-through map is live while it lowers *)
   let saved_borrows = ctx.active_borrows in
@@ -16285,7 +16685,7 @@ and lower_stmts ctx env stmts =
   let finish result =
     ctx.borrow_write_stack <- List.tl ctx.borrow_write_stack;
     ctx.active_borrows <- saved_borrows;
-    ctx.view_origins <- saved_views;
+    if not keep_views then ctx.view_origins <- saved_views;
     result
   in
   finish
@@ -16440,7 +16840,9 @@ and lower_stmt ctx env (s : stmt) : env * bool =
          or copied from a view-carrying place, registers the
          origins under its own place ([h.s]); shadowing
          replaces the old binding's entries. *)
-      register_aggregate_view_origins ctx env name value;
+      (match ann with
+       | Some t -> register_place_view_origins ctx env name t value
+       | None -> register_aggregate_view_origins ctx env name value);
       (* unit 21 S4b-2: a binding initialized from a view
          production (or from another view binding) is itself
          a view of the same origin; a plain let from a
@@ -16778,6 +17180,19 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                         && (is_string_like ctx env value
                             || static_ty ctx env value
                                = Some (Struct_ty "Str")))
+                     && not
+                          (match static_ty ctx env value with
+                           | Some
+                               (Struct_ty _ | Enum_ty _ | Vec_ty _
+                               | Array_ty _)
+                             when static_ty ctx env value
+                                  <> Some (Struct_ty "Str") ->
+                               (* Aggregate/container value
+                                  carrying a view: tracked
+                                  under the container root at
+                                  the assignment site. *)
+                               true
+                           | _ -> false)
                    then
                      err s.sspan
                        "borrow view escapes in sla unit 21 \
@@ -17019,8 +17434,14 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                                    store_elem ctx el.espan old_reg elem i
                                      opnd
                                | Struct_ty _ | Enum_ty _ ->
+                                   let coerced =
+                                     is_str_view_ty ctx el.espan elem
+                                     && is_string_like ctx env el
+                                   in
                                    let (src, sty) =
-                                     aggregate_home ctx env el
+                                     if coerced then
+                                       (str_view_home ctx env el, elem)
+                                     else aggregate_home ctx env el
                                    in
                                    if sty <> elem then
                                      err el.espan
@@ -17036,9 +17457,10 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                                    copy_aggregate ctx el.espan d src elem;
                                    if off <> 0 then
                                      emit ctx (Printf.sprintf "!%s" d);
-                                   consume_place_expr ctx env el
-                                     "by the array assignment element fill"
-                                     ~record_loop_ident:true
+                                   if not coerced then
+                                     consume_place_expr ctx env el
+                                       "by the array assignment element fill"
+                                       ~record_loop_ident:true
                                | _ -> check_array_elem_ty el.espan elem)
                             elems;
                           (env, false)
@@ -17495,11 +17917,20 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                  | _ -> ());
                 store_value_at ctx env s.sspan addr 0 fty value;
                 (* [h.s = m] / [h.inner = Holder{...}]: register
-                   the stored view origins under the place. *)
-                (match place_of_expr place with
-                 | Some key ->
+                   the stored view origins under the place.  An
+                   index place ([v[0] = m], [v[0].s = m],
+                   [a[0] = w]) has no static place, so its
+                   origins merge collapsed under the container
+                   root, like a push. *)
+                (match
+                   (place_of_expr place, place_root_of_expr place)
+                 with
+                 | Some key, _ ->
                      register_place_view_origins ctx env key fty value
-                 | None -> ())
+                 | None, Some root ->
+                     add_view_origins ctx
+                       (origins_for_expected ctx env root fty value)
+                 | None, None -> ())
             | Some op ->
                 (match fty with
                  | Prim t when is_integer_ty t || is_float_ty t ->
@@ -18357,6 +18788,19 @@ let lower_func ctx (f : func_decl) =
   (* Unit 21 S4b-2: view bookkeeping is per function body. *)
   ctx.view_origins <- [];
   Hashtbl.clear ctx.view_invalidated;
+  (* str_view: durable/length state is keyed by register
+     and parameter name; a same-named local in the next
+     function must not inherit a String parameter's
+     durability (silent escape).  Const blobs stay
+     durable across functions. *)
+  Hashtbl.clear ctx.str_durable;
+  Hashtbl.clear ctx.str_lens;
+  Hashtbl.iter
+    (fun content name ->
+       Hashtbl.replace ctx.str_durable ("&" ^ name) true;
+       Hashtbl.replace ctx.str_lens ("&" ^ name)
+         (string_of_int (String.length content)))
+    ctx.consts;
   ctx.cur_ret_origin <- f.ret_borrow_origin;
   ctx.in_return <- false;
   ctx.loop_frames <- [];
@@ -18846,7 +19290,9 @@ let lower_func ctx (f : func_decl) =
                (List.rev rest, Some e)
            | _ -> (f.body.stmts, None))
     in
-    let (env', diverged) = lower_stmts ctx env body_stmts in
+    let (env', diverged) =
+      lower_stmts_gen ctx env body_stmts true
+    in
     if not diverged then begin
       (* unit 21 S4b-2: the tail value is a return value,
          so the view-escape check applies to it too *)
@@ -18994,6 +19440,19 @@ let lower_test ctx (t : test_decl) =
   Hashtbl.clear ctx.addr_canon;
   ctx.view_origins <- [];
   Hashtbl.clear ctx.view_invalidated;
+  (* str_view: durable/length state is keyed by register
+     and parameter name; a same-named local in the next
+     function must not inherit a String parameter's
+     durability (silent escape).  Const blobs stay
+     durable across functions. *)
+  Hashtbl.clear ctx.str_durable;
+  Hashtbl.clear ctx.str_lens;
+  Hashtbl.iter
+    (fun content name ->
+       Hashtbl.replace ctx.str_durable ("&" ^ name) true;
+       Hashtbl.replace ctx.str_lens ("&" ^ name)
+         (string_of_int (String.length content)))
+    ctx.consts;
   ctx.cur_ret_origin <- None;
   ctx.in_return <- false;
   ctx.loop_frames <- [];

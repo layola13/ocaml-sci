@@ -2006,6 +2006,51 @@ inclusive `..=` slice bounds, by-value aggregate argument
 escape into a callee that returns it (parameter-origin
 caliber, as for plain `Str`).
 
+## str_view Vec element + aggregate argument escape (2026-12-24)
+
+`Vec<Str>` element views: `v.push(m)` / `v.push("hi")` /
+`v.push(m[lo..hi])` coerce a String/literal/substring to
+the zero-copy `{ptr,len}` element (source not consumed),
+and element view origins register collapsed under the
+container place (`v`, `bag.v`, nested `vv[0]` root) at
+push and index-store (`v[0] = m`, `v[0].s = m`) sites,
+merging across pushes.  Fixed-array `[Str; N]` elements
+coerce and register the same way.  Returning/tailing a
+Vec/array/aggregate carrying a frame-local element view
+rejects BorrowEscape (durable parameter/literal origins
+may return), reading an element after its origin is
+moved/invalidated rejects BorrowUseAfterInvalidation, and
+moving the container into a `^` parameter rejects
+BorrowEscape; `clone()`, `pop().unwrap()`, `remove(i)`
+and `iter().map(...)` results carry the element origins.
+By-value aggregate argument escape: a call/method/
+associated result of a view-carrying type inherits every
+origin its arguments/receiver carried (including a
+String argument viewed by the result), so
+`return id(h)`, `return wrap(Holder { s: m })`,
+`h.me()` and `return ok(m)` reject when the origin is
+frame-local and stay legal for durable origins, while
+local use of the result stays legal until the origin is
+moved.  `[&out]` writeback merges the other arguments'
+(and a method receiver's) origins under the `&` place.
+If/match value origins union their branch tails (and the
+match scrutinee).  Supporting fixes: invalidation is
+recorded per (place, origin) entry, so a view transferred
+back through the invalidating call's own result starts
+live while older views of the origin stay dead;
+`str_durable`/`str_lens` reset per function (const blobs
+re-marked), so a same-named local cannot inherit a String
+parameter's durability; the function-body block keeps its
+view registry for the tail escape check.  Gates:
+test_sla 791/0 (774 + 17 new), native dump-sa ->
+build-asm -> as/ld probe (Vec push coercion + aggregate
+argument + durable Vec return) exits 42.  Unproven:
+referee corpus equivalence for these shapes (no corpus
+locally), branch-local if/match tail bindings carrying
+views out of the branch, closure-captured aggregates
+(closure aggregate results already reject loudly),
+inclusive `..=` slice bounds.
+
 ## Next units (planned)
 
 The referee basic corpus is fully covered (925/925 at
