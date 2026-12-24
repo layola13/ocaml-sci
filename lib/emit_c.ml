@@ -9742,6 +9742,9 @@ static SA_UNUSED int sa_cx_parse_iso_ms(const unsigned char *s, int64_t n,
 }
 static SA_UNUSED int32_t sa_cx_time_parse_iso(void *text, int64_t tlen,
                                               void *out) {
+  /* ti1 (91272): len i63-normalised like the interpreter
+     Int64.to_int (bit63+24 parses 24, huge62 negative). */
+  tlen = (int64_t)((uint64_t)tlen << 1) >> 1;
   if (!out) return 1;
   sa_cx_slot64(out, 0);
   if (!text && tlen != 0) return 1;
@@ -30088,7 +30091,8 @@ static SA_UNUSED int32_t sa_cx_time_utc_now(void *out) {
   o[20] = (unsigned char)hour;
   o[21] = (unsigned char)minute;
   o[22] = (unsigned char)second;
-  o[23] = 0;
+  /* ti1 (91272): byte 23 is not written, matching the
+     interpreter/ASM (sentinel survives). */
   return sa_cx_finish_std(0);
 }
 static SA_UNUSED int32_t sa_cx_time_buffer_free(uint64_t h) {

@@ -4947,7 +4947,10 @@ let emit_builtins m buf =
         "sa_io_write"; "sa_io_write_all";
         (* dn1 (89755): deno atob/btoa over-DATA_MAX len
            jumps to .Lsa_panic_dyn code 101 *)
-        "sa_deno_btoa"; "sa_deno_atob" ]
+        "sa_deno_btoa"; "sa_deno_atob";
+        (* ti1 (91272): time_parse_iso over-DATA_MAX len
+           jumps to .Lsa_panic_dyn code 101 *)
+        "sa_time_parse_iso" ]
   in
   if has_panic_inst || has_assert_stub then begin
     e ".Lsa_panic_prefix: .ascii \"PANIC: code=\"";
@@ -18353,13 +18356,21 @@ let emit_builtins m buf =
       e "    sub rsp, 96";
       e "    mov r12, rdi";
       e "    mov r13, rsi";
+      (* ti1 (91272): len i63-normalised like the interpreter
+         Int64.to_int (bit63+24 parses 24, huge62 negative);
+         len past DATA_MAX is panic101 canonical, len<4
+         (incl. negative) fails 1 after the slot clear. *)
+      e "    shl r13, 1";
+      e "    sar r13, 1";
       e "    mov r14, rdx";
       e "    mov qword ptr [r14], 0";
       e "    test r12, r12";
       e "    jz .Ltime_pi_bad";
+      e "    cmp r13, 1073741824";
+      e "    jg .Ltime_pi_panic101";
       e "    xor r15, r15";
       e "    cmp r13, 4";
-      e "    jb .Ltime_pi_bad";
+      e "    jl .Ltime_pi_bad";
       e "    xor r11d, r11d";
       e "    xor r8, r8";
       e ".Ltime_pi_y:";
@@ -18750,6 +18761,11 @@ let emit_builtins m buf =
       e "    pop r12";
       e "    pop rbx";
       e "    ret";
+      e ".Ltime_pi_panic101:";
+      e "    mov edi, 101";
+      e "    lea rsi, [rip + .Lsa_panic_msg_oob]";
+      e "    mov edx, 27";
+      e "    jmp .Lsa_panic_dyn";
   end;
   if declared "sa_time_utc_now" && not (defined "sa_time_utc_now") then begin
       e "sa_time_utc_now:";
