@@ -1890,6 +1890,95 @@ let () =
          out = Sla_frontend.compile_to_sa "fn a() -> i32 { return 1; } fn mid(p: i32, q: i32) -> i32 { let r = p + q + a(); return r * 2; } fn z() -> i32 { return a() + 3; }"
      | _ -> false);
 
+  (* layer 2b step 26: allocation-total proof.  Unemitted
+     allocations anywhere in the changed definition (not
+     just before its first emitted name) shift later
+     sections; the sentinel minima must match exactly. *)
+  let total_cases = [
+    ("unused closure at end",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; return y; } fn z() -> i32 { return a() + 3; }",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; let f = |x: int| x + 1; return y; } fn z() -> i32 { return a() + 3; }");
+    ("unused macro at start",
+     "macro twice(out: i32, v) { out = v + v; } fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; return y; } fn z() -> i32 { return twice(9); }",
+     "macro twice(out: i32, v) { out = v + v; } fn a() -> i32 { return 1; } fn main() -> i32 { let u = twice(3); let y = a() + 40; return y; } fn z() -> i32 { return twice(9); }");
+    ("noop macro at end",
+     "macro noop(out: i32, v) { } macro twice(out: i32, v) { out = v + v; } fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; return y; } fn z() -> i32 { return twice(9); }",
+     "macro noop(out: i32, v) { } macro twice(out: i32, v) { out = v + v; } fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; let u = noop(3); return y; } fn z() -> i32 { return twice(9); }");
+    ("noop macro at start",
+     "macro noop(out: i32, v) { } macro twice(out: i32, v) { out = v + v; } fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; return y; } fn z() -> i32 { return twice(9); }",
+     "macro noop(out: i32, v) { } macro twice(out: i32, v) { out = v + v; } fn a() -> i32 { return 1; } fn main() -> i32 { let u = noop(3); let y = a() + 40; return y; } fn z() -> i32 { return twice(9); }");
+    ("macro-if unused at end",
+     "macro pick(out: i32, v) { if v > 0 { out = 1; } else { out = 2; } } fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; return y; } fn z() -> i32 { if a() > 0 { return 1; } return 2; }",
+     "macro pick(out: i32, v) { if v > 0 { out = 1; } else { out = 2; } } fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; let u = pick(3); return y; } fn z() -> i32 { if a() > 0 { return 1; } return 2; }");
+    ("label width growth",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; if y > 0 { y = y + 1; } return y; } fn z() -> i32 { if a() > 0 { return 1; } return 2; }",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; if y > 0 { y = y + 1; } if y > 1 { y = y + 2; } return y; } fn z() -> i32 { if a() > 0 { return 1; } return 2; }");
+    ("unused if at end",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; return y; } fn z() -> i32 { if a() > 0 { return 1; } return 2; }",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; let u = 0; if y > 0 { u = 1; } return y; } fn z() -> i32 { if a() > 0 { return 1; } return 2; }");
+    ("void unused closure at end",
+     "fn a() -> i32 { return 1; } fn main() { let y = a() + 40; } fn z() -> i32 { return a() + 3; }",
+     "fn a() -> i32 { return 1; } fn main() { let y = a() + 40; let f = |x: int| x + 1; } fn z() -> i32 { return a() + 3; }");
+    ("const if unused",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; return y; } fn z() -> i32 { if a() > 0 { return 1; } return 2; }",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; if true { y = y + 1; } return y; } fn z() -> i32 { if a() > 0 { return 1; } return 2; }");
+    ("short-circuit unused at end",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; return y; } fn z() -> i32 { if a() > 0 { return 1; } return 2; }",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; let u = y > 0 && y < 99; return y; } fn z() -> i32 { if a() > 0 { return 1; } return 2; }");
+    ("void only unused closure (empty reg span)",
+     "fn a() -> i32 { return 1; } fn main() { } fn z() -> i32 { return a() + 3; }",
+     "fn a() -> i32 { return 1; } fn main() { let f = |x: int| x + 1; } fn z() -> i32 { return a() + 3; }");
+    ("macro inside unused closure at void end",
+     "macro twice(out: i32, v) { out = v + v; } fn a() -> i32 { return 1; } fn main() { let y = a() + 40; } fn z() -> i32 { return twice(9); }",
+     "macro twice(out: i32, v) { out = v + v; } fn a() -> i32 { return 1; } fn main() { let y = a() + 40; let f = |x: int| twice(x); } fn z() -> i32 { return twice(9); }");
+    ("label inside unused closure at void end",
+     "fn a() -> i32 { return 1; } fn main() { let y = a() + 40; } fn z() -> i32 { if a() > 0 { return 1; } return 2; }",
+     "fn a() -> i32 { return 1; } fn main() { let y = a() + 40; let f = |x: int| if x > 0 { 1 } else { 2 }; } fn z() -> i32 { if a() > 0 { return 1; } return 2; }");
+    ("two unused closures at void end",
+     "fn a() -> i32 { return 1; } fn main() { let y = a() + 40; } fn z() -> i32 { return a() + 3; }",
+     "fn a() -> i32 { return 1; } fn main() { let y = a() + 40; let f = |x: int| x + 1; let g = |x: int| x + 2; } fn z() -> i32 { return a() + 3; }");
+    ("unused closure removed at void end",
+     "fn a() -> i32 { return 1; } fn main() { let y = a() + 40; let f = |x: int| x + 1; } fn z() -> i32 { return a() + 3; }",
+     "fn a() -> i32 { return 1; } fn main() { let y = a() + 40; } fn z() -> i32 { return a() + 3; }");
+    ("unused string at void end",
+     "fn a() -> i32 { return 1; } fn main() { let y = a() + 40; } fn z() -> i32 { return a() + 3; }",
+     "fn a() -> i32 { return 1; } fn main() { let y = a() + 40; let u = \"hi\"; } fn z() -> i32 { return a() + 3; }");
+  ] in
+  List.iter (fun (nm, v1, v2) ->
+    check (nm ^ " refuses splice, whole exact")
+      (match
+         compile_prev_or_whole ~enabled:true ~prev_source:v1
+           ~prev_out:(Sla_frontend.compile_to_sa v1) ~source:v2
+           ~whole:(fun () -> Sla_frontend.compile_to_sa v2)
+       with
+       | out, Whole_fallback Splice_rejected ->
+           out = Sla_frontend.compile_to_sa v2
+       | _ -> false)) total_cases;
+  let total_ok_cases = [
+    ("dead closure after return",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; return y; } fn z() -> i32 { return a() + 3; }",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; return y; let f = |x: int| x + 1; } fn z() -> i32 { return a() + 3; }");
+    ("dead macro after return",
+     "macro twice(out: i32, v) { out = v + v; } fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; return y; } fn z() -> i32 { return twice(9); }",
+     "macro twice(out: i32, v) { out = v + v; } fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; return y; let u = twice(3); } fn z() -> i32 { return twice(9); }");
+    ("dead if after return",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; return y; } fn z() -> i32 { if a() > 0 { return 1; } return 2; }",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; return y; if y > 0 { y = y + 1; } } fn z() -> i32 { if a() > 0 { return 1; } return 2; }");
+    ("legit constant change",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; return y + 1; } fn z() -> i32 { return a() + 3; }",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 41; return y + 1; } fn z() -> i32 { return a() + 3; }");
+  ] in
+  List.iter (fun (nm, v1, v2) ->
+    check (nm ^ " splices byte exact")
+      (match
+         compile_prev_or_whole ~enabled:true ~prev_source:v1
+           ~prev_out:(Sla_frontend.compile_to_sa v1) ~source:v2
+           ~whole:(fun () -> Sla_frontend.compile_to_sa v2)
+       with
+       | out, Spliced ->
+           out = Sla_frontend.compile_to_sa v2
+       | _ -> false)) total_ok_cases;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

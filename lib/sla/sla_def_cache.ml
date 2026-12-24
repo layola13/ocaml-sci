@@ -2458,43 +2458,155 @@ let single_changed_def ~prev_source ~source :
    parameter-count changes shifting the first emitted reg.
    If either skeleton cannot be lowered here, defer to the
    downstream splice audits (which refuse on their own
-   doubts) rather than inventing a verdict. *)
-let fresh_span_of_source ~name source =
+   doubts) rather than inventing a verdict.
+
+   Layer 2b step 26: allocation-total proof.  Auditing the
+   step-25 minima proof against label/macro start-gap
+   shapes found the same hole at every other position: an
+   unused closure at the END of a void changed definition
+   allocates its reg after the last emitted name, so
+   minima and emitted width are unchanged, both neighbour
+   audits pass, and later sections splice off by one
+   (byte-different from whole); likewise a changed
+   definition emitting no reg at all (empty span, [None =
+   None] minima) gaining an unused closure, and macro /
+   label constructs inside such a closure riding the same
+   reg shift.  Minima alone cannot see unemitted
+   allocations after the first emitted name, and the label
+   audit (strictly increasing, gaps allowed) cannot see
+   label-total growth absorbed by a gap.  The proof now
+   appends a sentinel macro + function after the skeleton:
+   the sentinel emits a reg, a label and a macro name as
+   its first allocations of each family, so its section
+   minima encode preamble + changed-definition allocation
+   TOTALS per family.  Changed-section minima (start gap)
+   and sentinel minima (totals) must both match exactly
+   between prev and new, else [Whole_fallback
+   Splice_rejected] and whole stays byte-exact.  String
+   consts keep their existing guard ([counter_align_delta]
+   requires identical [span_str] sets, tail audit predicts
+   the const table).  A source already defining the
+   sentinel names, or a sentinel lowering/partition shape
+   failure while the plain skeleton lowers cleanly,
+   refuses; a skeleton that cannot be built or lowered at
+   all defers to the downstream splice, which refuses on
+   its own with its own reason. *)
+(* No [__sla_] prefix: that namespace is helper territory
+   for [classify_helper]/[skeleton_plan]. *)
+let sentinel_fn_name = "sla_defcache_sentinel_fn"
+let sentinel_macro_name = "sla_defcache_sentinel_macro"
+
+let sentinel_source =
+  "macro sla_defcache_sentinel_macro(out: i32, v) \
+   { out = v + v; } \
+   fn sla_defcache_sentinel_fn() -> i32 { \
+   let s = sla_defcache_sentinel_macro(1); \
+   if s > 0 { return s; } return 0; }"
+
+type allocation_proof =
+  | Proof_defer
+  | Proof_refuse
+  | Proof_spans of counter_span * counter_span
+
+let body_func_sections body =
+  List.filter_map
+    (fun section ->
+       match split_sa_output section with
+       | [ it ] -> (
+           match it.sa_kind with
+           | Sa_func n -> Some (n, section)
+           | _ -> None)
+       | _ -> None)
+    body
+
+let plain_skeleton_ok skeleton =
+  try
+    match
+      partition_sa_output (Sla_lower.lower_program skeleton)
+    with
+    | Some (body, _) ->
+        (match body_func_sections body with
+         | [ _ ] -> true
+         | _ -> false)
+    | None -> false
+  with _ -> false
+
+let allocation_spans_of_source ~name source =
   try
     let prog = Sla_parser.parse_source source in
-    match skeleton_program prog ~name with
-    | None -> None
-    | Some skeleton -> (
-        let out = Sla_lower.lower_program skeleton in
-        match partition_sa_output out with
-        | None -> None
-        | Some (body, _) -> (
-            let funcs =
-              List.filter_map
-                (fun section ->
-                   match split_sa_output section with
-                   | [ it ] -> (
-                       match it.sa_kind with
-                       | Sa_func _ -> Some section
-                       | _ -> None)
-                   | _ -> None)
-                body
-            in
-            match funcs with
-            | [ section ] -> Some (section_counter_span section)
-            | _ -> None))
-  with _ -> None
+    let collides =
+      List.exists
+        (function
+          | Sla_ast.Func f -> f.Sla_ast.fname = sentinel_fn_name
+          | Sla_ast.Macro m -> m.Sla_ast.mname = sentinel_macro_name
+          | _ -> false)
+        prog.Sla_ast.decls
+    in
+    if collides then Proof_refuse
+    else
+      match skeleton_program prog ~name with
+      | None -> Proof_defer
+      | Some skeleton -> (
+          let sentinel = Sla_parser.parse_source sentinel_source in
+          let prog' =
+            { Sla_ast.decls =
+                skeleton.Sla_ast.decls @ sentinel.Sla_ast.decls }
+          in
+          (* Extract the two function sections directly: the
+             proof needs no tail prediction, and
+             [partition_sa_output]'s plan audit is calibrated
+             for whole lowerings, not sentinel-augmented
+             skeletons. *)
+          let spans =
+            try
+              let funcs =
+                List.filter_map
+                  (fun it ->
+                     match it.sa_kind with
+                     | Sa_func n -> Some (n, it.sa_text)
+                     | _ -> None)
+                  (split_sa_output
+                     (Sla_lower.lower_program prog'))
+              in
+              match funcs with
+              | [ (_, changed); (n, sentinel_section) ]
+                when n = sentinel_fn_name ->
+                  Some
+                    ( section_counter_span changed,
+                      section_counter_span sentinel_section )
+              | _ -> None
+            with _ -> None
+          in
+          match spans with
+          | Some (changed, sentinel_span) ->
+              Proof_spans (changed, sentinel_span)
+          | None ->
+              if plain_skeleton_ok skeleton then Proof_refuse
+              else Proof_defer)
+  with _ -> Proof_defer
 
 let start_gap_unchanged ~prev_source ~source ~name =
   match
-    ( fresh_span_of_source ~name prev_source,
-      fresh_span_of_source ~name source )
+    ( allocation_spans_of_source ~name prev_source,
+      allocation_spans_of_source ~name source )
   with
-  | Some a, Some b ->
+  | Proof_spans (a_changed, a_sentinel),
+    Proof_spans (b_changed, b_sentinel) ->
       let min_of = function [] -> None | v :: _ -> Some v in
-      min_of a.span_reg = min_of b.span_reg
-      && min_of a.span_label = min_of b.span_label
-      && min_of a.span_macro = min_of b.span_macro
+      let minima_eq a b =
+        min_of a.span_reg = min_of b.span_reg
+        && min_of a.span_label = min_of b.span_label
+        && min_of a.span_macro = min_of b.span_macro
+      in
+      let sentinel_ok s =
+        min_of s.span_reg <> None
+        && min_of s.span_label <> None
+        && min_of s.span_macro <> None
+      in
+      sentinel_ok a_sentinel && sentinel_ok b_sentinel
+      && minima_eq a_changed b_changed
+      && minima_eq a_sentinel b_sentinel
+  | Proof_refuse, _ | _, Proof_refuse -> false
   | _ -> true
 
 let compile_prev_or_whole ~enabled ~prev_source ~prev_out
