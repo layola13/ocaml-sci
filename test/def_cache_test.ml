@@ -223,6 +223,32 @@ let run_asm_backend label (module S : Def_cache.STORE) =
   check (label ^ " pkg app hot reason=hot")
     (st.Def_cache.asm_reason = "hot");
   check (label ^ " pkg app hot = full emit") (app_hot = full asm_src_v1);
+  (* SA version retained in DB: global + per-unit stamp; a
+     stamp from another SA version (upgrade/downgrade, or a
+     pre-version database) must not hot-hit or trust the
+     manifest -- changed=all, output still = full emit, and
+     the stamp is rewritten to the current version *)
+  let store = S.open_store dir in
+  check (label ^ " db retains sa_version")
+    (S.get_meta store Def_cache.sa_version_meta_key
+     = Some Sa_version.cache_tag);
+  S.set_meta store
+    [ (Def_cache.sa_version_unit_key ("probe-" ^ label),
+       "sa=0.0.0+epoch0") ];
+  S.close store;
+  let (ver, st) = assemble asm_src_v1 in
+  check (label ^ " sa-version mismatch not hot")
+    (st.Def_cache.asm_reason <> "hot");
+  check (label ^ " sa-version mismatch changed=all")
+    (st.Def_cache.asm_changed = st.Def_cache.asm_defs);
+  check (label ^ " sa-version mismatch = full emit")
+    (ver = full asm_src_v1);
+  let store = S.open_store dir in
+  check (label ^ " sa-version stamp rewritten")
+    (S.get_meta store
+       (Def_cache.sa_version_unit_key ("probe-" ^ label))
+     = Some Sa_version.cache_tag);
+  S.close store;
   Unix.putenv "SA_IMM32_MOV" "0";
   Unix.putenv "SA_PANIC_STUB" "0"
 
@@ -411,6 +437,24 @@ let run_batch_backend label (module S : Def_cache.STORE) =
   check (label ^ " batch envtag change no skip")
     (List.for_all
        (fun r -> r.Def_cache.br_stats <> None) rekeyed);
+  (* batch_state retains SA version in its header; a header
+     from another version ignores every record: no stat-skip
+     even under the matching envtag *)
+  let state_path = Filename.concat dir "batch_state.tsv" in
+  let state = read state_path in
+  check (label ^ " batch_state header retains sa_version")
+    (String.length state > 20
+     && String.sub state 0 13 = "# sa_version\t");
+  write state_path
+    ("# sa_version\tsa=0.0.0+epoch0\n"
+     ^ (match String.index_opt state '\n' with
+        | Some i -> String.sub state (i + 1)
+                      (String.length state - i - 1)
+        | None -> ""));
+  let ver = batch "probe2" in
+  check (label ^ " batch sa-version mismatch no skip")
+    (List.for_all
+       (fun r -> r.Def_cache.br_stats <> None) ver);
   Unix.putenv "SA_IMM32_MOV" "0";
   Unix.putenv "SA_PANIC_STUB" "0"
 

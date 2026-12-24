@@ -128,9 +128,26 @@ emit.  A spliced result is therefore byte-identical to a full
 emit in the same regime — verified by `cmp`, by `as` object
 identity, and by linked-run output identity on the real unit.
 
+SA version retention (2026-12-24, user order): the cache
+database retains the SA version (`lib/sa_version.ml`:
+version + cache epoch, bump epoch on any SA semantics/emit/
+stored-format change).  It is stored as global meta
+`sa_version` plus a per-unit stamp `sa_version:<unit-id>`,
+folded explicitly into the envtag digest (the exe stat
+fingerprint alone misses an upgrade/downgrade preserving
+size/timestamps, and the version string alone never moved),
+and written as the `batch_state.tsv` header line.  A missing
+(pre-version database) or mismatched per-unit stamp ignores
+that unit's manifest/layout/hot record and rebuilds full; a
+mismatched batch_state header ignores every record (no
+stat-skip).  The per-unit stamp, not the global one, is the
+gate: a global stamp overwritten by the first rebuilt unit
+would falsely bless the rest after an interrupted upgrade.
+
 Fallback to full emit (reason reported on stderr, never
-hidden): cold/envtag mismatch (envtag digests backend build
-fingerprint + all `SA_*` switches), closure covers all
+hidden): cold/envtag mismatch (envtag digests SA version +
+cache epoch + backend build fingerprint + all `SA_*`
+switches), closure covers all
 functions, @test functions, duplicate function names,
 regalloc/density regime, missing/mismatched cached section,
 text-label conflict, suffix markers absent.

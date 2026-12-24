@@ -325,6 +325,17 @@ module type STORE = sig
   val after_fork : t -> unit
 end
 
+(* SA version retained in the cache database (user order
+   2026-12-24): global meta [sa_version] for inspection plus a
+   per-unit stamp.  The per-unit stamp is the safety gate --
+   manifest/layout/hot facts are not envtag-keyed, so a unit
+   whose stamp is missing (pre-version database) or differs
+   (SA upgrade/downgrade) must ignore them and rebuild full;
+   a global stamp alone would be overwritten by the first
+   rebuilt unit and falsely bless the rest. *)
+let sa_version_meta_key = "sa_version"
+let sa_version_unit_key unit_id = "sa_version:" ^ unit_id
+
 let ensure_dir dir =
   try Unix.mkdir dir 0o755
   with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
@@ -1262,6 +1273,7 @@ let assemble_inner (module S : STORE) ~dir ~source =
   S.store store ~defs:rebuild_all
     ~edges:(List.filter (fun e -> Hashtbl.mem rebuild_set e.src) edges)
     ~deleted;
+  S.set_meta store [ (sa_version_meta_key, Sa_version.cache_tag) ];
   S.close store;
   ( Buffer.contents buf,
     { store_name = S.name;
@@ -1580,7 +1592,8 @@ type hot_record = {
 
 let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~close_store ~dir:_ ~source ~envtag
     ~unit_id ~hot_meta_key ~source_digest ~load_source ~verify
-    ~obj ~seed_fragments ~store_hot ~prev_obj ~allow_patch =
+    ~obj ~seed_fragments ~store_hot ~prev_obj ~allow_patch
+    ~version_ok =
   let prof = Sys.getenv_opt "SA_DEFCACHE_PROFILE" <> None in
   let t_prof = ref (Unix.gettimeofday ()) in
   let mark label =
@@ -1621,7 +1634,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
   let old_layout :
       (string * string list * (string * string) list
        * (string * int * int * int) list) option =
-    if not obj then None
+    if not obj || not version_ok then None
     else
       match S.get_meta store layout_key with
       | None -> None
@@ -1649,7 +1662,9 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
                 | _ -> Call) })
         e
     in
-    match S.get_meta store manifest5_key with
+    match
+      if version_ok then S.get_meta store manifest5_key else None
+    with
     | Some v ->
         (try
            let (h, e, n, seeds) :
@@ -1663,7 +1678,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
             Some (decode_edges e), seeds)
          with _ -> ([], [], [], None, []))
     | None ->
-        (match S.get_meta store manifest4_key with
+        (match (if version_ok then S.get_meta store manifest4_key else None) with
          | Some v ->
              (try
                 let (h, e, n, seeds) :
@@ -1680,7 +1695,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
                    seeds)
               with _ -> ([], [], [], None, []))
          | None ->
-        (match S.get_meta store manifest3_key with
+        (match (if version_ok then S.get_meta store manifest3_key else None) with
          | Some v ->
              (try
                 let (h, e, n, seeds) :
@@ -1699,7 +1714,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
                    seeds)
               with _ -> ([], [], [], None, []))
          | None ->
-        (match S.get_meta store manifest2_key with
+        (match (if version_ok then S.get_meta store manifest2_key else None) with
          | Some v ->
              (try
                 let (h, e, n) :
@@ -1714,7 +1729,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
                  None, [])
               with _ -> ([], [], [], None, []))
          | None ->
-             (match S.get_meta store manifest_key with
+             (match (if version_ok then S.get_meta store manifest_key else None) with
               | None -> ([], [], [], None, [])
               | Some v ->
                   (try
@@ -2633,7 +2648,9 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
        territory (248MB and index checksum corruption after
        ~10 gradient rounds) *)
     let kvs =
-      [ (manifest2_key, marshal_cell manifest2);
+      [ (sa_version_meta_key, Sa_version.cache_tag);
+        (sa_version_unit_key unit_id, Sa_version.cache_tag);
+        (manifest2_key, marshal_cell manifest2);
         ( manifest5_key,
           marshal_cell
             ( mh, me, mn,
@@ -3521,8 +3538,12 @@ let assemble_gen_inner (type a) (module S : STORE with type t = a)
         if allow_patch then "" else hash_of source
   in
   let hot_meta_key = "asm_hot:" ^ unit_id in
+  let version_ok =
+    S.get_meta store0 (sa_version_unit_key unit_id)
+    = Some Sa_version.cache_tag
+  in
   let hot_hit =
-    if allow_patch then None
+    if allow_patch || not version_ok then None
     else
     match S.get_meta store0 hot_meta_key with
     | None -> None
@@ -3541,7 +3562,7 @@ let assemble_gen_inner (type a) (module S : STORE with type t = a)
       ~dir ~source
       ~envtag ~unit_id ~hot_meta_key ~source_digest
       ~load_source ~verify ~obj ~seed_fragments ~store_hot
-      ~prev_obj ~allow_patch
+      ~prev_obj ~allow_patch ~version_ok
   in
   match hot_hit with
   | Some r ->
@@ -3730,6 +3751,11 @@ let batch_record_of_line line =
        with _ -> None)
   | _ -> None
 
+(* batch_state.tsv header retains the SA version in plain
+   text; records under another version (or a pre-version file
+   with no header) are ignored wholesale, never stat-skipped. *)
+let batch_state_header = "# sa_version\t" ^ Sa_version.cache_tag
+
 let batch_load_state dir =
   let path = batch_state_path dir in
   let tbl : (string, batch_record) Hashtbl.t = Hashtbl.create 128 in
@@ -3748,17 +3774,22 @@ let batch_load_state dir =
    with
    | None -> ()
    | Some lines ->
-       List.iter
-         (fun line ->
-            match batch_record_of_line line with
-            | Some r -> Hashtbl.replace tbl r.rec_unit_id r
-            | None -> ())
-         lines);
+       (match List.rev lines with
+        | header :: rest when header = batch_state_header ->
+            List.iter
+              (fun line ->
+                 match batch_record_of_line line with
+                 | Some r -> Hashtbl.replace tbl r.rec_unit_id r
+                 | None -> ())
+              rest
+        | _ -> ()));
   tbl
 
 let batch_save_state dir tbl =
   ensure_dir dir;
   let buf = Buffer.create 4096 in
+  Buffer.add_string buf batch_state_header;
+  Buffer.add_char buf '\n';
   Hashtbl.iter
     (fun _ r ->
        Buffer.add_string buf (batch_record_line r);

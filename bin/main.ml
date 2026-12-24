@@ -21,7 +21,7 @@
 
    Global flag: --json (structured TrapReport JSON on stderr). *)
 
-let version_string = "ocaml-sci 0.1.0"
+let version_string = "ocaml-sci " ^ Sa_version.version
 
 let usage =
   "usage: sa <command> [options]\n\
@@ -423,7 +423,15 @@ let build_fingerprint =
        Some
          (Printf.sprintf "%s|exe=%d:%.6f:%.6f:%d" version_string
             st.Unix.st_size st.Unix.st_mtime st.Unix.st_ctime st.Unix.st_ino)
-     with _ -> None)
+     with _ ->
+       (* stat failed: digest the executable itself rather than
+          falling back to the static version string, which every
+          SA version would share (upgrade/downgrade false green) *)
+       (try
+          Some
+            (Printf.sprintf "%s|exe-digest=%s" version_string
+               (Digest.to_hex (Digest.file Sys.executable_name)))
+        with _ -> None))
 
 (* Returns (key, contents, root_lines): contents is the
    manifest's read table and root_lines its collect traversal,
@@ -1379,11 +1387,17 @@ let def_cache_envtag () =
   let fp =
     match Lazy.force build_fingerprint with
     | Some f -> f
-    | None -> version_string
+    | None -> version_string ^ "|exe=unreadable"
   in
+  (* SA version + cache epoch explicitly in the tag: the exe
+     stat fingerprint alone misses an upgrade/downgrade that
+     preserves size/timestamps, and version_string alone never
+     moved.  Any SA version change rekeys every section, hot
+     record, layout and batch record. *)
   Digest.to_hex
     (Digest.string
-       (fp ^ "|object|hash-text-labels|" ^ String.concat ";" sa_env))
+       (Sa_version.cache_tag ^ "|" ^ fp
+        ^ "|object|hash-text-labels|" ^ String.concat ";" sa_env))
 
 (* def-cache-asm: per-definition ASM sections in duck-db.  The
    envtag digests the backend build fingerprint plus every SA_*
