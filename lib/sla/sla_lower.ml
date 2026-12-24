@@ -3025,9 +3025,10 @@ and static_ty ctx env (e : expr) : ty option =
       (match static_ty ctx env recv with
        | Some (Array_ty (elem, _)) ->
            (match mname with
-            | "iter" -> Some (Iter_ty elem)
+            | "iter" | "into_iter" -> Some (Iter_ty elem)
             | "len" -> Some (Prim Sa_types.I32)
             | "fill" -> Some (Prim Sa_types.Void)
+            | "as_ptr" -> Some (Ref_ty elem)
             | _ -> None)
        | Some (Box_ty elem) ->
            (match mname with
@@ -3090,12 +3091,22 @@ and static_ty ctx env (e : expr) : ty option =
             | "len" -> Some (Prim Sa_types.I32)
             | "clone" -> Some (Vec_ty elem)
             | "remove" -> Some elem
-            | "iter" -> Some (Iter_ty elem)
+            | "iter" | "into_iter" -> Some (Iter_ty elem)
+            | "sum" -> Some elem
             | _ -> None)
        | Some (Slice_ty elem) ->
            (match mname with
             | "len" -> Some (Prim Sa_types.I32)
             | "clone" -> Some (Slice_ty elem)
+            | "iter" | "into_iter" -> Some (Iter_ty elem)
+            | _ -> None)
+       | Some (Prim Sa_types.Ptr) ->
+           (match mname with
+            | "len" -> Some (Prim Sa_types.U64)
+            | _ -> None)
+       | Some (Ref_ty elem) ->
+           (match mname with
+            | "add" | "sub" -> Some (Ref_ty elem)
             | _ -> None)
        | Some (Iter_ty elem) ->
            (match mname with
@@ -3115,6 +3126,8 @@ and static_ty ctx env (e : expr) : ty option =
                       | Some u -> Some (Vec_ty u)
                       | None -> None)
                  | _ -> None)
+            | "filter" -> Some (Vec_ty elem)
+            | "copied" -> Some (Iter_ty elem)
             | _ -> None)
        | Some (Map_ty _ as ty) ->
            (match mname with
@@ -8261,6 +8274,108 @@ and vec_iter_make ctx vhome =
   iter_desc_store ctx desc vhome "0" len "1";
   desc
 
+(* BQ: array/slice iterators.  Array and slice elements are
+   packed at the element width, while every iterator consumer
+   walks Vec slots (8-byte canonical words, 16-byte string
+   pairs), so [arr.iter()] / [slice.iter()] materialise a
+   snapshot copy in Vec-slot layout behind a stack Vec home
+   and hand out the usual descriptor.  The snapshot is a
+   value copy: writes to the source after the iterator is
+   created are not observed through it (into_iter consumes
+   by value in the referee; plain iter mutation-during-
+   iteration is not modelled).  The buffer is frame-local
+   stack, like the descriptor itself. *)
+and packed_iter_make ctx span src len_text elem src_stride =
+  let dst_stride = vec_elem_stride ctx span elem in
+  let home = fresh_reg ctx in
+  emit ctx ((home) ^ " = stack_alloc 32");
+  let is_digits =
+    String.length len_text > 0
+    && len_text.[0] >= '0' && len_text.[0] <= '9'
+  in
+  let bytes_text =
+    if is_digits then
+      string_of_int (max 8 (int_of_string len_text * dst_stride))
+    else begin
+      let b = fresh_reg ctx in
+      emit ctx
+        ((b) ^ " = mul " ^ (len_text) ^ ", "
+         ^ string_of_int dst_stride);
+      b
+    end
+  in
+  let buf = fresh_reg ctx in
+  emit ctx ((buf) ^ " = stack_alloc " ^ (bytes_text));
+  emit ctx ("store " ^ (home) ^ "+0, " ^ (buf) ^ " as ptr");
+  emit ctx ("store " ^ (home) ^ "+8, " ^ (len_text) ^ " as u64");
+  emit ctx ("store " ^ (home) ^ "+16, " ^ (len_text) ^ " as u64");
+  let i = fresh_reg ctx in
+  emit ctx ((i) ^ " = 0 as u64");
+  let l_cond = fresh_label ctx "PITER_COND" in
+  let l_body = fresh_label ctx "PITER_BODY" in
+  let l_end = fresh_label ctx "PITER_END" in
+  emit_label ctx l_cond;
+  let more = fresh_reg ctx in
+  emit ctx ((more) ^ " = ult " ^ (i) ^ ", " ^ (len_text));
+  emit_terminator ctx
+    ("br " ^ (more) ^ " -> " ^ (l_body) ^ ", " ^ (l_end));
+  emit_label ctx l_body;
+  let soff = fresh_reg ctx in
+  emit ctx
+    ((soff) ^ " = mul " ^ (i) ^ ", " ^ string_of_int src_stride);
+  let saddr = fresh_reg ctx in
+  emit ctx ((saddr) ^ " = ptr_add " ^ (src) ^ ", " ^ (soff));
+  let doff = fresh_reg ctx in
+  emit ctx
+    ((doff) ^ " = mul " ^ (i) ^ ", " ^ string_of_int dst_stride);
+  let daddr = fresh_reg ctx in
+  emit ctx ((daddr) ^ " = ptr_add " ^ (buf) ^ ", " ^ (doff));
+  (match elem with
+   | Prim Sa_types.Ptr | Slice_ty _ ->
+       let pv = fresh_reg ctx in
+       emit ctx ((pv) ^ " = load " ^ (saddr) ^ "+0 as ptr");
+       emit ctx ("store " ^ (daddr) ^ "+0, " ^ (pv) ^ " as ptr");
+       let lv = fresh_reg ctx in
+       emit ctx ((lv) ^ " = load " ^ (saddr) ^ "+8 as u64");
+       emit ctx ("store " ^ (daddr) ^ "+8, " ^ (lv) ^ " as u64")
+   | Prim t ->
+       let ev = fresh_reg ctx in
+       emit ctx
+         ((ev) ^ " = load " ^ (saddr) ^ "+0 as " ^ (prim_name t));
+       let wide =
+         if is_signed_ty t then Sa_types.I64 else Sa_types.U64
+       in
+       let v =
+         if t = Sa_types.I1 || t = Sa_types.F64 then Reg ev
+         else convert ctx span (Reg ev) t wide
+       in
+       let store_ty = if t = Sa_types.F64 then t else wide in
+       emit ctx
+         ("store " ^ (daddr) ^ "+0, " ^ (operand_text v)
+          ^ " as " ^ (prim_name store_ty))
+   | Struct_ty _ | Enum_ty _ | Vec_ty _ ->
+       let words = max 1 (dst_stride / 8) in
+       for w = 0 to words - 1 do
+         let r = fresh_reg ctx in
+         emit ctx
+           ((r) ^ " = load " ^ (saddr) ^ "+"
+            ^ string_of_int (w * 8) ^ " as u64");
+         emit ctx
+           ("store " ^ (daddr) ^ "+" ^ string_of_int (w * 8)
+            ^ ", " ^ (r) ^ " as u64")
+       done
+   | _ ->
+       err span
+         (Printf.sprintf
+            "iterator over %s elements is not in the sla subset"
+            (ty_name elem)));
+  emit ctx ("!" ^ (saddr));
+  emit ctx ("!" ^ (daddr));
+  emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
+  emit_terminator ctx ("jmp " ^ (l_cond));
+  emit_label ctx l_end;
+  vec_iter_make ctx home
+
 and iter_desc_copy_into ctx dst src =
   let vhome = iter_desc_load ctx src 0 "ptr" in
   let first = iter_desc_load ctx src 8 "i64" in
@@ -8447,6 +8562,33 @@ and iter_closure ctx env mname (c : expr) =
             closure binding in sla unit 20"
            mname)
 
+(* BQ: an iterator closure parameter annotation may name a
+   narrower integer width than the element slot (an array
+   literal's elements infer i64 while the demo annotates
+   |x: i32|), or spell a string element [ptr] where the
+   element type is the string ptr.  The binding then carries
+   the annotated width; the slot word wraps to it. *)
+and iter_param_bind_ty span mname elem cpty =
+  match cpty with
+  | None -> elem
+  | Some t when t = elem -> elem
+  | Some (Prim a) ->
+      (match elem with
+       | Prim b when is_integer_ty a && is_integer_ty b -> Prim a
+       | _ ->
+           err span
+             (Printf.sprintf
+                "iterator %s closure parameter has type %s, \
+                 expected %s"
+                mname (ty_name (Prim a)) (ty_name elem)))
+  | Some Raw_ptr when elem = Prim Sa_types.Ptr -> elem
+  | Some t ->
+      err span
+        (Printf.sprintf
+           "iterator %s closure parameter has type %s, \
+            expected %s"
+           mname (ty_name t) (ty_name elem))
+
 (* Bind an iterator closure parameter to the element at
    [addr]: primitive elements are loaded out of their 8-byte
    slot word and wrapped to the element width, string
@@ -8532,18 +8674,10 @@ and iter_find ctx env (e : expr) src elem c : operand * ty =
     match some_fields with [ (_, _, off) ] -> off | _ -> 8
   in
   let (params, body, denv) = iter_closure ctx env "find" c in
-  let pname =
+  let (pname, bind_ty) =
     match params with
     | [ p ] ->
-        (match p.cpty with
-         | Some t when t <> elem ->
-             err e.espan
-               (Printf.sprintf
-                  "iterator find closure parameter has type %s, \
-                   expected %s"
-                  (ty_name t) (ty_name elem))
-         | _ -> ());
-        p.cpname
+        (p.cpname, iter_param_bind_ty e.espan "find" elem p.cpty)
     | _ ->
         err e.espan
           "iterator find takes a one-parameter closure in sla \
@@ -8582,7 +8716,7 @@ and iter_find ctx env (e : expr) src elem c : operand * ty =
   emit ctx ((off) ^ " = mul " ^ (idx) ^ ", " ^ string_of_int (stride));
   let addr = fresh_reg ctx in
   emit ctx ((addr) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
-  let env' = iter_bind_elem ctx e addr elem pname denv in
+  let env' = iter_bind_elem ctx e addr bind_ty pname denv in
   let (popnd, pty) =
     lower_expr ctx env' ~expected:(Some (Prim Sa_types.I1)) body
   in
@@ -8718,14 +8852,6 @@ and iter_fold ctx env (e : expr) src elem init c : operand * ty =
                    %s, expected %s"
                   (ty_name t) (ty_name acc_ty))
          | _ -> ());
-        (match px.cpty with
-         | Some t when t <> elem ->
-             err e.espan
-               (Printf.sprintf
-                  "iterator fold closure parameter has type %s, \
-                   expected %s"
-                  (ty_name t) (ty_name elem))
-         | _ -> ());
         (pa.cpname, px.cpname)
     | _ ->
         err e.espan
@@ -8778,7 +8904,7 @@ and iter_fold ctx env (e : expr) src elem init c : operand * ty =
             emit ctx ((lv) ^ " = load " ^ (pair) ^ "+8 as u64");
             Hashtbl.replace ctx.str_lens pv lv;
             Hashtbl.replace ctx.str_durable pv true;
-            let env' = iter_bind_elem ctx e addr elem xname denv in
+            let env' = iter_bind_elem ctx e addr (iter_param_bind_ty e.espan "fold" elem (match params with [ _; px ] -> px.cpty | _ -> None)) xname denv in
             let env'' = (aname, (pv, acc_ty, false)) :: env' in
             store_str (string_operand ctx env'' body));
         let pv = fresh_reg ctx in
@@ -8809,7 +8935,7 @@ and iter_fold ctx env (e : expr) src elem init c : operand * ty =
         lower_block_into ctx env
           { stmts = []; tail = Some init } slot;
         iter_walk ctx e src elem (fun addr _i ->
-            let env' = iter_bind_elem ctx e addr elem xname denv in
+            let env' = iter_bind_elem ctx e addr (iter_param_bind_ty e.espan "fold" elem (match params with [ _; px ] -> px.cpty | _ -> None)) xname denv in
             let env'' = (aname, acc_bind) :: env' in
             lower_block_into ctx env''
               { stmts = []; tail = Some body } slot);
@@ -8833,18 +8959,10 @@ and iter_map ctx env (e : expr) src elem c : operand * ty =
   in
   vec_check_elem ctx e.espan u;
   let (params, body, denv) = iter_closure ctx env "map" c in
-  let pname =
+  let (pname, bind_ty) =
     match params with
     | [ p ] ->
-        (match p.cpty with
-         | Some t when t <> elem ->
-             err e.espan
-               (Printf.sprintf
-                  "iterator map closure parameter has type %s, \
-                   expected %s"
-                  (ty_name t) (ty_name elem))
-         | _ -> ());
-        p.cpname
+        (p.cpname, iter_param_bind_ty e.espan "map" elem p.cpty)
     | _ ->
         err e.espan
           "iterator map takes a one-parameter closure in sla \
@@ -8857,10 +8975,58 @@ and iter_map ctx env (e : expr) src elem c : operand * ty =
   ctx.closure_depth <- ctx.closure_depth + 1;
   let dst = vec_home_alloc ctx in
   iter_walk ctx e src elem (fun addr _i ->
-      let env' = iter_bind_elem ctx e addr elem pname denv in
+      let env' = iter_bind_elem ctx e addr bind_ty pname denv in
       ignore (vec_push ctx env' e dst u body));
   ctx.closure_depth <- ctx.closure_depth - 1;
   (Reg dst, Vec_ty u)
+
+(* BQ: [filter(|x| pred)]: materialise a fresh Vec holding
+   the elements the predicate accepts, in iteration order
+   (the referee filter+sum window, codegen.zig IterWindow).
+   The element value pushed is the bound element itself, so
+   string/aggregate elements copy like a Vec push. *)
+and iter_filter ctx env (e : expr) src elem c : operand * ty =
+  vec_check_elem ctx e.espan elem;
+  let (params, body, denv) = iter_closure ctx env "filter" c in
+  let (pname, bind_ty) =
+    match params with
+    | [ p ] ->
+        (p.cpname, iter_param_bind_ty e.espan "filter" elem p.cpty)
+    | _ ->
+        err e.espan
+          "iterator filter takes a one-parameter closure in sla \
+           unit 20"
+  in
+  if ctx.closure_depth >= 64 then
+    err e.espan
+      "closure expansion nested too deeply in sla unit 20 \
+       (inline expansion limit 64)";
+  ctx.closure_depth <- ctx.closure_depth + 1;
+  let dst = vec_home_alloc ctx in
+  iter_walk ctx e src elem (fun addr _i ->
+      let env' = iter_bind_elem ctx e addr bind_ty pname denv in
+      let (popnd, pty) =
+        lower_expr ctx env' ~expected:(Some (Prim Sa_types.I1)) body
+      in
+      if pty <> Prim Sa_types.I1 then
+        err body.espan
+          (Printf.sprintf
+             "iterator filter closure returns %s; it must return \
+              bool in sla unit 20"
+             (ty_name pty));
+      let l_push = fresh_label ctx "IFILTER_PUSH" in
+      let l_next = fresh_label ctx "IFILTER_NEXT" in
+      emit_terminator ctx
+        ("br " ^ (operand_text popnd) ^ " -> " ^ (l_push)
+         ^ ", " ^ (l_next));
+      emit_label ctx l_push;
+      ignore
+        (vec_push ctx env' e dst elem
+           { edesc = Ident pname; espan = e.espan });
+      emit_terminator ctx ("jmp " ^ (l_next));
+      emit_label ctx l_next);
+  ctx.closure_depth <- ctx.closure_depth - 1;
+  (Reg dst, Vec_ty elem)
 
 (* Lower a Vec-valued expression to its home register and
    element type. *)
@@ -12412,7 +12578,9 @@ and lower_arg ctx env (p : param) arg : string list =
     [ ref_place_addr ctx env p inner ]
   end else begin
     (match arg.edesc with
-     | Ref _ when p.pty <> Raw_ptr ->
+     | Ref _
+       when p.pty <> Raw_ptr
+            && (match p.pty with Slice_ty _ -> false | _ -> true) ->
          err arg.espan
            (Printf.sprintf
               "ref argument passed to plain parameter '%s' \
@@ -12422,6 +12590,11 @@ and lower_arg ctx env (p : param) arg : string list =
   | Ty_var _ | Generic_ty _ -> err arg.espan "internal: generic type was not monomorphized"
   | Ref_ty _ -> err arg.espan "internal: ref type was not normalised"
   | Slice_ty elem ->
+      (* [&values] against a [&[T]] parameter: the ref spells
+         the slice view of the owner place. *)
+      let arg =
+        match arg.edesc with Ref inner -> inner | _ -> arg
+      in
       let (ptr, len, eelem) = slice_pair ctx env arg in
       if eelem <> elem then
         err arg.espan
@@ -14209,12 +14382,16 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
            (Imm "0", Prim Sa_types.Void)
        | ("rotate_left" | "rotate_right"), _ ->
            err e.espan "rotate takes exactly one argument"
-       | "iter", [] ->
+       | ("iter" | "into_iter"), [] ->
            (match place_of_expr recv with
             | Some place -> check_place_read ctx e.espan place
             | None -> ());
            (Reg (vec_iter_make ctx home), Iter_ty elem)
-       | "iter", _ -> err e.espan "iter takes no arguments"
+       | ("iter" | "into_iter"), _ ->
+           err e.espan "iter takes no arguments"
+       | "sum", [] ->
+           iter_sum ctx e (vec_iter_make ctx home) elem
+       | "sum", _ -> err e.espan "sum takes no arguments"
        | _ ->
            err e.espan
              (Printf.sprintf
@@ -14241,11 +14418,19 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
            let (ptr, _len, _e) = slice_pair ctx env recv in
            (Reg ptr, Slice_ty elem)
        | "clone", _ -> err e.espan "clone takes no arguments"
+       | ("iter" | "into_iter"), [] ->
+           let (ptr, len, _e) = slice_pair ctx env recv in
+           (Reg
+              (packed_iter_make ctx e.espan ptr len elem
+                 (slice_elem_stride ctx e.espan elem)),
+            Iter_ty elem)
+       | ("iter" | "into_iter"), _ ->
+           err e.espan "iter takes no arguments"
        | _ ->
            err e.espan
              (Printf.sprintf
                 "slice has no method '%s' in sla unit 21 (the \
-                 slice method surface is len and clone)"
+                 slice method surface is len, clone and iter)"
                 mname))
   | Some (Iter_ty elem) ->
       let (desc, _elem) = lower_iter_value ctx env recv in
@@ -14275,12 +14460,19 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
        | "map", [ c ] -> iter_map ctx env e desc elem c
        | "map", _ ->
            err e.espan "map takes exactly one argument (a closure)"
+       | "filter", [ c ] -> iter_filter ctx env e desc elem c
+       | "filter", _ ->
+           err e.espan
+             "filter takes exactly one argument (a closure)"
+       | "copied", [] -> (Reg (iter_desc_copy ctx desc), Iter_ty elem)
+       | "copied", _ -> err e.espan "copied takes no arguments"
        | _ ->
            err e.espan
              (Printf.sprintf
                 "iterator has no method '%s' in sla unit 20 \
                  (the iterator method surface is rev, skip, \
-                 take, count, sum, find, max, fold and map)"
+                 take, count, sum, find, max, fold, map, \
+                 filter and copied)"
                 mname))
   | Some (Enum_ty tname)
     when mname = "clone"
@@ -14511,10 +14703,84 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
                 err e.espan
                   "array fill of non-primitive elements is not                    in the sla subset")
        | "len", [] -> (Imm (string_of_int n), Prim Sa_types.I32)
+       | ("iter" | "into_iter"), [] ->
+           let (home, _elem, _n) = lower_array_value ctx env recv in
+           (Reg
+              (packed_iter_make ctx e.espan home
+                 (string_of_int n) elem
+                 (array_elem_stride ctx e.espan elem)),
+            Iter_ty elem)
+       | ("iter" | "into_iter"), _ ->
+           err e.espan "iter takes no arguments"
+       | "as_ptr", [] ->
+           (* [arr.as_ptr()] (sa_std/ptr.sa): the element-typed
+              address of slot 0; [.add(k)] steps by the packed
+              element stride and [*p] loads the element. *)
+           let (home, _elem, _n) = lower_array_value ctx env recv in
+           (Reg home, Ref_ty elem)
+       | "as_ptr", _ -> err e.espan "as_ptr takes no arguments"
        | _ ->
            err e.espan
              (Printf.sprintf
-                "array has no method '%s' in the sla subset                  (fill and len are modelled; iter chains are                  a later slice)" mname))
+                "array has no method '%s' in the sla subset \
+                 (fill, len, iter/into_iter and as_ptr are \
+                 modelled)" mname))
+  | Some (Prim Sa_types.Ptr) ->
+      (* String [len()] (referee type_checker isStringLikeType
+         len): the byte length as usize, the STR_LEN value. *)
+      (match (mname, args) with
+       | "len", [] ->
+           let (_text, len_text) = string_operand ctx env recv in
+           let is_digits =
+             String.length len_text > 0
+             && len_text.[0] >= '0' && len_text.[0] <= '9'
+           in
+           if is_digits then (Imm len_text, Prim Sa_types.U64)
+           else
+             (wrap ctx e.espan (Reg len_text) Sa_types.U64,
+              Prim Sa_types.U64)
+       | "len", _ -> err e.espan "len takes no arguments"
+       | _ ->
+           err e.espan
+             (Printf.sprintf
+                "ptr/string has no method '%s' in the sla subset \
+                 (len is modelled)" mname))
+  | Some (Ref_ty elem) ->
+      (match (mname, args) with
+       | ("add" | "sub"), [ karg ] ->
+           let (opnd, _ty) = lower_expr ctx env ~expected:None recv in
+           let (base, _mat) = ptr_reg_of ctx opnd in
+           let (kopnd, kty) =
+             lower_expr ctx env ~expected:(Some (Prim Sa_types.I64))
+               karg
+           in
+           let kopnd =
+             coerce ctx karg.espan kopnd kty (Prim Sa_types.I64)
+           in
+           let kreg = fst (ptr_reg_of ctx kopnd) in
+           let stride = array_elem_stride ctx e.espan elem in
+           let off = fresh_reg ctx in
+           emit ctx
+             ((off) ^ " = mul " ^ (kreg) ^ ", "
+              ^ string_of_int stride);
+           let off =
+             if mname = "sub" then begin
+               let noff = fresh_reg ctx in
+               emit ctx ((noff) ^ " = neg " ^ (off));
+               noff
+             end else off
+           in
+           let r = fresh_reg ctx in
+           emit ctx ((r) ^ " = ptr_add " ^ (base) ^ ", " ^ (off));
+           Hashtbl.replace ctx.raw_ptr_add_regs r ();
+           (Reg r, Ref_ty elem)
+       | ("add" | "sub"), _ ->
+           err e.espan "ptr add/sub takes exactly one argument"
+       | _ ->
+           err e.espan
+             (Printf.sprintf
+                "typed ptr has no method '%s' in the sla subset \
+                 (add and sub are modelled)" mname))
   | Some ty ->
       err e.espan
         (Printf.sprintf

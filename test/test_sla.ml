@@ -5751,6 +5751,51 @@ let test_bm_demos () =
        mem::forget(v); return r; }"
     9
 
+(* BQ demos: array/slice iterator chains, string len and
+   array as_ptr (next frontend-reject classes after BM:
+   array methods, slice iter, ptr len). *)
+let test_bq_demos () =
+  expect_run "bq array iter sum"
+    "fn main() -> i32 { let values: [i32; 4] = [1, 2, 3, 4]; \
+       return values.iter().sum(); }"
+    10;
+  expect_run "bq array into_iter map sum annotated closure"
+    "fn main() -> i32 { \
+       let total: i32 = [1, 2, 3].into_iter().map(|x: i32| x * 2).sum(); \
+       return total; }"
+    12;
+  expect_run "bq array into_iter filter sum"
+    "fn main() -> i32 { \
+       let total: i32 = [1, 2, 3, 4, 5].into_iter() \
+         .filter(|x: i32| x % 2 == 0).sum(); \
+       return total; }"
+    6;
+  expect_run "bq array into_iter fold string ptr len"
+    "fn main() -> i32 { \
+       let total: usize = [\"sa\", \"asm\", \"!!\"].into_iter() \
+         .fold(0, |acc: usize, item: ptr| acc + (item.len() as usize)); \
+       return total as i32; }"
+    7;
+  expect_run "bq slice window iter sum"
+    "fn main() -> i32 { let values: [i32; 4] = [1, 2, 3, 4]; \
+       let window_sum: i32 = values[1..3].iter().sum(); \
+       return window_sum; }"
+    5;
+  expect_run "bq slice param iter copied sum via ref arg"
+    "fn sum(values: &[i32]) -> i32 { values.iter().copied().sum() } \
+     fn main() -> i32 { let values: [i32; 4] = [1, 2, 3, 4]; \
+       return sum(&values); }"
+    10;
+  expect_run "bq string len method"
+    "fn main() -> i32 { let word = \"rust\"; \
+       return word.len() as i32; }"
+    4;
+  expect_run "bq array as_ptr add deref"
+    "fn main() -> i32 { let data: [i32; 4] = [1, 2, 3, 4]; \
+       let third = unsafe { *data.as_ptr().add(2) }; \
+       return third; }"
+    3
+
 
 let () =
   match Array.to_list Sys.argv with
@@ -5783,5 +5828,6 @@ let () =
       test_bb_macro ();
       test_bd_defer_borrow ();
       test_bm_demos ();
+      test_bq_demos ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1
