@@ -553,6 +553,138 @@ let plan ~stored ~stored_edges source =
     closure = List.map (fun d -> d.name) closure;
     reused = List.map (fun d -> d.name) reused }
 
+(* ---------- layer 2a: SA section renumbering ----------
+   Verified 2026-12-24 against sla_lower.ml at this head:
+   [lower_program] emits functions in declaration order into one
+   buffer, then generated helpers/externs/string consts as a tail.
+   The name counters are program-global and never reset per
+   function: [fresh_reg] -> [sla_t<N>], [fresh_label] ->
+   [L_SLA_<TAG>_<N>], [string_const] -> [SLA_STR_<N>] (numbered
+   by first-use order), macro expansion -> [__sla_macro<N>_<name>].
+   So a cached per-definition SA section is byte-reusable only
+   after shifting those four families by the delta between the
+   counter values at its original start and at its splice point.
+   [shift_sa_section] is that pure shift: token-boundary matches
+   only, quoted string contents untouched (a user string may
+   literally contain [sla_t1]).  It does not by itself prove a
+   splice correct: helper registration order, [need_*] extern
+   flags and the string-const table are tail state the skeleton
+   lowering must still reproduce, and any doubt falls back to
+   whole-module lowering (layer 2b). *)
+
+type counters = {
+  reg : int;
+  label : int;
+  str_const : int;
+  macro_ : int;
+}
+
+let zero_counters = { reg = 0; label = 0; str_const = 0; macro_ = 0 }
+
+let shift_sa_section ~from ~into section =
+  let d_reg = into.reg - from.reg in
+  let d_label = into.label - from.label in
+  let d_str = into.str_const - from.str_const in
+  let d_macro = into.macro_ - from.macro_ in
+  if d_reg = 0 && d_label = 0 && d_str = 0 && d_macro = 0 then section
+  else begin
+    let n = String.length section in
+    let buf = Buffer.create (n + 64) in
+    let is_digit c = c >= '0' && c <= '9' in
+    let is_ident c =
+      is_digit c || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || c = '_'
+    in
+    (* match [prefix] at [i] on a token boundary, then digits;
+       returns (digits_end, value) *)
+    let match_num prefix i =
+      let m = String.length prefix in
+      if i + m >= n || String.sub section i m <> prefix then None
+      else if i > 0 && is_ident section.[i - 1] then None
+      else if not (is_digit section.[i + m]) then None
+      else begin
+        let j = ref (i + m) in
+        while !j < n && is_digit section.[!j] do incr j done;
+        Some (!j, int_of_string (String.sub section (i + m) (!j - i - m)))
+      end
+    in
+    let emit_shifted prefix delta i j v =
+      Buffer.add_string buf prefix;
+      Buffer.add_string buf (string_of_int (v + delta));
+      ignore i; j
+    in
+    let rec scan i =
+      if i < n then begin
+        let c = section.[i] in
+        if c = '"' then begin
+          (* copy quoted string verbatim, honouring backslash escapes *)
+          let j = ref (i + 1) in
+          while !j < n && section.[!j] <> '"' do
+            if section.[!j] = '\\' then incr j;
+            if !j < n then incr j
+          done;
+          let j = if !j < n then !j + 1 else !j in
+          Buffer.add_substring buf section i (j - i);
+          scan j
+        end
+        else begin
+          (* L_SLA_<TAG>_<N>: tag is [A-Z0-9_]+ ending in _<digits> *)
+          let label_hit =
+            if d_label <> 0 && i + 6 < n
+               && String.sub section i 6 = "L_SLA_"
+               && not (i > 0 && is_ident section.[i - 1])
+            then begin
+              let j = ref (i + 6) in
+              while !j < n && (is_ident section.[!j]) do incr j done;
+              (* walk back over trailing digits *)
+              let k = ref !j in
+              while !k > i + 6 && is_digit section.[!k - 1] do decr k done;
+              if !k > i + 7 && !k < !j && section.[!k - 1] = '_' then
+                Some (!j, !k,
+                      int_of_string (String.sub section !k (!j - !k)))
+              else None
+            end else None
+          in
+          match label_hit with
+          | Some (j, k, v) ->
+              Buffer.add_substring buf section i (k - i);
+              Buffer.add_string buf (string_of_int (v + d_label));
+              scan j
+          | None ->
+              let hit =
+                if d_reg <> 0 then
+                  Option.map (fun (j, v) -> ("sla_t", d_reg, j, v))
+                    (match_num "sla_t" i)
+                else None
+              in
+              let hit = match hit with
+                | Some _ -> hit
+                | None ->
+                    if d_str <> 0 then
+                      Option.map (fun (j, v) -> ("SLA_STR_", d_str, j, v))
+                        (match_num "SLA_STR_" i)
+                    else None
+              in
+              let hit = match hit with
+                | Some _ -> hit
+                | None ->
+                    if d_macro <> 0 then
+                      Option.map
+                        (fun (j, v) -> ("__sla_macro", d_macro, j, v))
+                        (match_num "__sla_macro" i)
+                    else None
+              in
+              (match hit with
+               | Some (prefix, delta, j, v) ->
+                   scan (emit_shifted prefix delta i j v)
+               | None -> Buffer.add_char buf c; scan (i + 1))
+        end
+      end
+    in
+    scan 0;
+    Buffer.contents buf
+  end
+
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 
 module type STORE = sig

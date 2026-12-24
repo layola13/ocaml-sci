@@ -267,6 +267,33 @@ let () =
   let file_names = exercise (module File_store) in
   check_eq "duck and file stores agree" show_list duck_names file_names;
 
+  (* layer 2a: SA section renumbering *)
+  let sec =
+    "@foo() -> i64:\nL_ENTRY:\n    sla_t3 = const 1\n"
+    ^ "    sla_t10 = add sla_t3, sla_t3\n"
+    ^ "L_SLA_IF_2:\n    br sla_t10 -> L_SLA_IF_2, L_SLA_LOOP_END_7\n"
+    ^ "    sla_t4 = call @__sla_macro2_bar(&SLA_STR_1)\n"
+    ^ "    xsla_t3 = const 0\n    sla_tx = const 0\n"
+    ^ "    sla_t5 = const \"sla_t3 L_SLA_IF_2 SLA_STR_1\"\n"
+  in
+  check_eq "shift zero delta identity" (fun s -> s) sec
+    (shift_sa_section ~from:zero_counters ~into:zero_counters sec);
+  check_eq "shift all families" (fun s -> s)
+    ("@foo() -> i64:\nL_ENTRY:\n    sla_t13 = const 1\n"
+     ^ "    sla_t20 = add sla_t13, sla_t13\n"
+     ^ "L_SLA_IF_5:\n    br sla_t20 -> L_SLA_IF_5, L_SLA_LOOP_END_10\n"
+     ^ "    sla_t14 = call @__sla_macro6_bar(&SLA_STR_3)\n"
+     ^ "    xsla_t3 = const 0\n    sla_tx = const 0\n"
+     ^ "    sla_t15 = const \"sla_t3 L_SLA_IF_2 SLA_STR_1\"\n")
+    (shift_sa_section
+       ~from:{ reg = 2; label = 1; str_const = 0; macro_ = 1 }
+       ~into:{ reg = 12; label = 4; str_const = 2; macro_ = 5 } sec);
+  check_eq "shift reg only leaves others" (fun s -> s)
+    "sla_t9 L_SLA_IF_2 &SLA_STR_1 @__sla_macro2_bar\n"
+    (shift_sa_section ~from:zero_counters
+       ~into:{ zero_counters with reg = 6 }
+       "sla_t3 L_SLA_IF_2 &SLA_STR_1 @__sla_macro2_bar\n");
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
