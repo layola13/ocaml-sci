@@ -37231,10 +37231,7 @@ e ".Lmp_fin_fail1:";
     e "    ret";
   end;
   if declared "sa_std_fs_open_read" && not (defined "sa_std_fs_open_read") then begin
-    (* sf1 (92301): std_fs remaining 17 names guard: path
-    e "   guard (plen i63, empty 3 via open \"\", null 6, NUL 3,";
-    e "   >4095 6), null out loud store, handles registered in";
-    e "   the ff1 file table (fd+1000000, stored path) *)";
+    (* sf1 (92301): std_fs remaining 17 names guard: path guard (plen i63, empty 3 via open , null 6, NUL 3, >4095 6), null out loud store, handles registered in the ff1 file table (fd+1000000, stored path) *)
     e "sa_std_fs_open_read:";
     e "    sub rsp, 4224";
     e "    mov [rsp], rdi";
@@ -37422,10 +37419,7 @@ e ".Lmp_fin_fail1:";
     e "    ret";
   end;
   if declared "sa_std_fs_file_read" && not (defined "sa_std_fs_file_read") then begin
-    (* sf1: file arms via ff1 lookup (miss 2, bit63+live
-    e "   hits), cap/len/off/whence i63, >1GiB 6, null buf";
-    e "   consume, errors 6 (seek mapped), null out on success";
-    e "   6 (interp store inside try), slot untouched on error *)";
+    (* sf1: file arms via ff1 lookup (miss 2, bit63+live hits), cap/len/off/whence i63, >1GiB 6, null buf consume, errors 6 (seek mapped), null out on success 6 (interp store inside try), slot untouched on error *)
     e "sa_std_fs_file_read:";
     e "    sub rsp, 64";
     e "    mov [rsp+8], rsi";
@@ -38001,9 +37995,7 @@ e ".Lmp_fin_fail1:";
     e "    ret";
   end;
   if declared "sa_std_close" && not (defined "sa_std_close") then begin
-    (* sf1: std_close observation: i63, 1..3 zero, file
-    e "   table hit invalidates, descriptor range kept, else 2";
-    e "   (was: bare fd close of small/unknown handles) *)";
+    (* sf1: std_close observation: i63, 1..3 zero, file table hit invalidates, descriptor range kept, else 2 (was: bare fd close of small/unknown handles) *)
     e "sa_std_close:";
     e "    sub rsp, 16";
     e "    shl rdi, 1";
@@ -42425,10 +42417,7 @@ e ".Lmp_fin_fail1:";
     e "    mov [rsp+8], rsi";
     e "    mov [rsp+16], rdx";
     e "    mov qword ptr [rsp+40], -22";
-    (* sf1 (92301): plen i63 (neg/huge62 empty echo,
-       bit63+len real), null out loud, null path plen>0 6,
-       embedded NUL echoes input (root mode 3), plen
-       4096..1MiB echoes/fallbacks like interp, over cap 6 *)
+    (* sf1 (92301): plen i63 (neg/huge62 empty echo, bit63+len real), null out loud, null path plen>0 6, embedded NUL echoes input (root mode 3), plen 4096..1MiB echoes/fallbacks like interp, over cap 6 *)
     e "    test rdx, rdx";
     e "    jz .Lsf_loud_store";
     e "    mov qword ptr [rdx], 0";
@@ -42437,35 +42426,35 @@ e ".Lmp_fin_fail1:";
     e "    sar rax, 1";
     e "    mov [rsp+8], rax";
     e "    cmp rax, 0";
-    e "    jle .Lsfcan_empty";
+    e "    jle .Lsfcan_pempty";
     e "    cmp qword ptr [rsp], 0";
     e "    je .Lsfcan_err6";
     e "    cmp rax, 1048576";
     e "    ja .Lsfcan_err6";
     e "    xor ecx, ecx";
-    e ".Lsfcan_scan:";
+    e ".Lsfcan_pscan:";
     e "    cmp rcx, [rsp+8]";
-    e "    jae .Lsfcan_nonul";
+    e "    jae .Lsfcan_pnonul";
     e "    mov rax, [rsp]";
     e "    cmp byte ptr [rax+rcx], 0";
-    e "    je .Lsfcan_nul";
+    e "    je .Lsfcan_pnul";
     e "    inc rcx";
-    e "    jmp .Lsfcan_scan";
-    e ".Lsfcan_nul:";
+    e "    jmp .Lsfcan_pscan";
+    e ".Lsfcan_pnul:";
     e "    call .Lsfcan_rootval";
     e "    test rax, rax";
-    e "    jnz .Lsfcan_err3";
+    e "    jnz .Lsfcan_perr3";
     e "    jmp .Lsfcan_echo";
-    e ".Lsfcan_nonul:";
+    e ".Lsfcan_pnonul:";
     e "    cmp qword ptr [rsp+8], 4095";
-    e "    ja .Lsfcan_long";
-    e "    jmp .Lsfcan_pathz";
-    e ".Lsfcan_long:";
+    e "    ja .Lsfcan_plong";
+    e "    jmp .Lsfcan_ppathz";
+    e ".Lsfcan_plong:";
     e "    mov qword ptr [rsp+40], -36";
     e "    jmp .Lsfcan_fallback";
-    e ".Lsfcan_empty:";
+    e ".Lsfcan_pempty:";
     e "    mov qword ptr [rsp+8], 0";
-    e ".Lsfcan_pathz:";
+    e ".Lsfcan_ppathz:";
     e "    lea rdx, [rsp+128]";
     e "    mov rdi, [rsp]";
     e "    mov rsi, [rsp+8]";
@@ -42626,7 +42615,7 @@ e ".Lmp_fin_fail1:";
     e "    xor eax, eax";
     e "    add rsp, 16512";
     e "    ret";
-    e ".Lsfcan_err3:";
+    e ".Lsfcan_perr3:";
     e "    mov eax, 3";
     e "    add rsp, 16512";
     e "    ret";
