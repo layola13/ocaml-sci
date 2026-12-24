@@ -3608,6 +3608,96 @@ let () =
   check "e2e51: prev 400-def splice x30 byte-equal edited-off"
     !prev51_ok;
 
+  (* layer 2b step 52: in-process 2-entry proof memo.
+     Successive compiles reuse last round's cur proof as
+     this round's prev proof (exact name+source key). *)
+  let chain52 =
+    [ "fn helper() -> i32 { return 40; } fn main() -> i32 { return helper() + 1; }";
+      "fn helper() -> i32 { return 40; } fn main() -> i32 { return helper() + 2; }";
+      "fn helper() -> i32 { return 41; } fn main() -> i32 { return helper() + 2; }";
+      "fn helper() -> i32 { return 41; } fn main() -> i32 { return helper() + 3; }" ]
+  in
+  let chain52_ok = ref true in
+  let rec run_chain52 = function
+    | prev :: (next :: _ as rest) ->
+        if not (prev_eq51 prev next) then chain52_ok := false;
+        run_chain52 rest
+    | _ -> ()
+  in
+  run_chain52 chain52;
+  check "e2e52: successive edit chain splices byte-equal whole"
+    !chain52_ok;
+  (* same source under a different changed name must not
+     reuse the other name's proof/skeleton *)
+  check "e2e52: name switch after memo prime byte-equal"
+    (prev_eq51
+       "fn a() -> i32 { return 1; } fn b() -> i32 { return 2; } fn main() -> i32 { return a() + b(); }"
+       "fn a() -> i32 { return 1; } fn b() -> i32 { return 3; } fn main() -> i32 { return a() + b(); }"
+     && prev_eq51
+          "fn a() -> i32 { return 1; } fn b() -> i32 { return 3; } fn main() -> i32 { return a() + b(); }"
+          "fn a() -> i32 { return 9; } fn b() -> i32 { return 3; } fn main() -> i32 { return a() + b(); }");
+  (* memoized refuse/defer proofs keep the same fallback *)
+  let fb52 () =
+    compile_prev_or_whole ~enabled:true
+      ~prev_source:
+        "fn sla_defcache_sentinel_fn() -> i32 { return 1; } fn main() -> i32 { return 1; }"
+      ~prev_out:"prev"
+      ~source:
+        "fn sla_defcache_sentinel_fn() -> i32 { return 1; } fn main() -> i32 { return 2; }"
+      ~whole:(fun () -> "whole-out")
+  in
+  check "e2e52: sentinel collision fallback stable on memo hit"
+    (fb52 () = ("whole-out", Whole_fallback Splice_rejected)
+     && fb52 () = ("whole-out", Whole_fallback Splice_rejected));
+  let bad52 () =
+    compile_prev_or_whole ~enabled:true
+      ~prev_source:"fn main() -> i32 { return 1; }"
+      ~prev_out:"prev" ~source:"fn main() -> i32 { return ; }"
+      ~whole:(fun () -> "whole-out")
+  in
+  check "e2e52: unparseable cur fallback stable on memo hit"
+    (match (bad52 (), bad52 ()) with
+     | ("whole-out", Whole_fallback _),
+       ("whole-out", Whole_fallback _) -> true
+     | _ -> false);
+  (* successive-edit timing: each rep's prev is the previous
+     rep's cur (distinct edit every rep), so prev proof hits
+     the memo and cur proof is computed fresh *)
+  let chain52_srcs =
+    List.init 31 (fun i -> big_src (1000 + i))
+  in
+  let chain52_offs =
+    List.map Sla_frontend.compile_to_sa chain52_srcs
+  in
+  let chain52_pairs =
+    let rec go srcs offs acc =
+      match (srcs, offs) with
+      | p :: (c :: _ as srcs'), po :: (co :: _ as offs') ->
+          go srcs' offs' ((p, po, c, co) :: acc)
+      | _ -> List.rev acc
+    in
+    go chain52_srcs chain52_offs []
+  in
+  let chain52_idx = ref 0 in
+  let chain52_bench_ok = ref true in
+  bench43 "compile_prev52_chain400def" (fun () ->
+    let prev, prev_out, cur, cur_off =
+      List.nth chain52_pairs !chain52_idx
+    in
+    incr chain52_idx;
+    match
+      compile_prev_or_whole ~enabled:true ~prev_source:prev
+        ~prev_out ~source:cur ~whole:(fun () -> cur_off)
+    with
+    | out, Spliced ->
+        if out <> cur_off then chain52_bench_ok := false;
+        String.length out
+    | _ ->
+        chain52_bench_ok := false;
+        0);
+  check "e2e52: 400-def successive chain x30 byte-equal off"
+    !chain52_bench_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

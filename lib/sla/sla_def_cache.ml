@@ -2974,7 +2974,7 @@ let plain_skeleton_ok skeleton =
    preparsed program/skeleton for the splice to reuse
    (step 51); a parse failure yields [None] and the splice
    re-parses to report its own [Parse_failed]. *)
-let allocation_spans_of_source ~name source =
+let allocation_spans_of_source_uncached ~name source =
   try
     let prog = Sla_parser.parse_source source in
     let pp skeleton =
@@ -3032,6 +3032,42 @@ let allocation_spans_of_source ~name source =
                 (Proof_refuse, pp (Some (Some skeleton)))
               else (Proof_defer, pp (Some (Some skeleton))))
   with _ -> (Proof_defer, None)
+
+(* Layer 2b step 52: in-process memo for the proof above.
+   Successive compiles in one process (watch/serve mode)
+   re-ask for the previous source's proof: last round's
+   current source is this round's prev.  Keep the two most
+   recent (name, source) entries, keyed by exact string
+   equality (never a digest: a hit must be the same text,
+   not a probable one), so retention is bounded to two
+   programs and a miss is just the old computation.  The
+   stored preparsed program/skeleton are immutable (step
+   51), so sharing them across compiles is byte-identical
+   to re-parsing.  A one-shot process simply never hits
+   twice and behaves exactly as step 51. *)
+let allocation_spans_memo :
+    (string * string * (allocation_proof * preparsed option))
+    list
+    ref =
+  ref []
+
+let allocation_spans_of_source ~name source =
+  match
+    List.find_opt
+      (fun (n, src, _) -> n = name && src = source)
+      !allocation_spans_memo
+  with
+  | Some (_, _, hit) -> hit
+  | None ->
+      let result =
+        allocation_spans_of_source_uncached ~name source
+      in
+      allocation_spans_memo :=
+        (name, source, result)
+        :: (match !allocation_spans_memo with
+            | first :: _ -> [ first ]
+            | [] -> []);
+      result
 
 (* Also returns the current source's preparsed program so
    the splice need not parse it again (step 51). *)
