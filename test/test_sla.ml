@@ -5703,6 +5703,47 @@ let test_bd_defer_borrow () =
        println(\"pb{}\", p.b[0]); return 0; }"
     0 "x1 1\npb2\n"
 
+(* BR heap reclaim: Vec/Map/Box/String churn must recycle the
+   default arena instead of leaking every generation (whole-
+   harness rc235 debt).  Interp route here; native churn probes
+   are in the BR evidence. *)
+let test_br_heap () =
+  expect_run_stdout "br vec churn recycles"
+    "fn main() -> i32 { let i: i64 = 0; let acc: i64 = 0; \
+       while i < 20000 { let v: Vec<i64> = Vec::new(); \
+         let j: i64 = 0; \
+         while j < 100 { v.push(j); j = j + 1; } \
+         acc = acc + v[99]; i = i + 1; } \
+       println(\"{}\", acc); return 0; }"
+    0 "1980000\n";
+  expect_run_stdout "br string return churn recycles"
+    "fn make(i: i64) -> String { \
+       return format(\"hello world this is a fairly long string {}\", i); } \
+     fn main() -> i32 { let i: i64 = 0; let acc: i64 = 0; \
+       while i < 20000 { let s: String = make(i); \
+         acc = acc + len(s) as i64; i = i + 1; } \
+       println(\"{}\", acc); return 0; }"
+    0 "908890\n";
+  expect_run_stdout "br struct string field drop"
+    "struct H { s: String, v: Vec<i64> } \
+     fn main() -> i32 { let i: i64 = 0; let acc: i64 = 0; \
+       while i < 5000 { \
+         let h: H = H { s: format(\"field-{}\", i), v: Vec::new() }; \
+         h.v.push(i); acc = acc + len(h.s) as i64 + h.v[0]; \
+         i = i + 1; } \
+       println(\"{}\", acc); return 0; }"
+    0 "12546390\n";
+  expect_run_stdout "br map key churn recycles"
+    "fn main() -> i32 { let i: i64 = 0; let acc: i64 = 0; \
+       while i < 200 { let m = HashMap::new(); \
+         let j: i64 = 0; \
+         while j < 50 { m.insert(format(\"key-{}\", j), j as i32); \
+           j = j + 1; } \
+         acc = acc + m.get(format(\"key-49\")).copied().unwrap_or_default() as i64; \
+         i = i + 1; } \
+       println(\"{}\", acc); return 0; }"
+    0 "9800\n"
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--run-file" :: path :: _ -> run_file path
@@ -5733,5 +5774,6 @@ let () =
       test_aw_lower_concat ();
       test_bb_macro ();
       test_bd_defer_borrow ();
+      test_br_heap ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1

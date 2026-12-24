@@ -136,6 +136,15 @@ type ctx = {
      the slot storage, so [string_operand] copies the ptr
      value out first *)
   str_slots : (string, bool) Hashtbl.t;
+  (* BR heap reclaim: String slot registers whose bytes are a
+     heap [alloc] copy this binding owns (a string call result,
+     or a move of such a slot): dropping the binding frees the
+     copy through @sa_mem_free.  Literal/parameter/field-alias
+     slots never enter; the native free validates and the
+     interpreter only removes heap-alloc blocks, so an alias
+     that slipped in is a no-op there, and deferred reuse
+     quarantines the block natively. *)
+  str_heap_slots : (string, unit) Hashtbl.t;
   (* carried-string binding register -> 16-byte pair home
      holding the current ptr+len (S4c): pinned assignment
      stores into the home instead of redefining the binding
@@ -195,6 +204,11 @@ type ctx = {
      * (string * (string * ty * bool)) list)
     list;
   mutable need_print_extern : bool;
+  (* BR heap reclaim: explicit @sa_mem_free drop sites (Vec/Map/Set
+     buffer, Box/RefCell block, vgrow old generation) need the
+     extern declared in the SA head when the program does not
+     already declare/define it. *)
+  mutable need_mem_free_extern : bool;
   mutable need_str_eq_helper : bool;
   mutable need_str_cmp_helper : bool;
   (* unit 20 slice B: [len] on a raw ptr is a NUL scan through
@@ -5160,8 +5174,26 @@ and vec_release_current_root ctx home buf ~except =
      Homes whose slot does not qualify (parameters, escaped
      homes) keep the pre-existing no-op release. *)
   ignore (buf, except);
+  (* BR heap reclaim: a provenance-gated [!fr] release is a
+     machine no-op here (the home escapes into __sla_vgrow /
+     field ptr_adds, so Release_prov never qualifies the load),
+     which leaked every Vec/Map/Set buffer generation and
+     exhausted the default 256 MiB arena on whole-harness runs
+     (rc235).  The original Zig codegen frees exactly these
+     blocks with an explicit @sa_mem_free call ("a
+     provenance-dependent `!` release cannot be relied on to
+     free"); mirror it.  The fresh load is settled with [!fr] after the
+     call (a provenance no-op; the call already freed).  Native
+     sa_mem_free is the validated heap free (double / non-heap
+     / interior pointers are no-ops); the interpreter removes
+     the block idempotently.  Ownership is the home's: copies
+     deep-copy the buffer, moves transfer the home, and the
+     vec_copy_into alias guard already suppresses the release
+     when the destination word still aliases the source. *)
   let fr = fresh_reg ctx in
   emit ctx ((fr) ^ " = load " ^ (home) ^ "+0 as ptr");
+  ctx.need_mem_free_extern <- true;
+  emit ctx ("call @sa_mem_free(" ^ (fr) ^ ")");
   emit ctx ("!" ^ (fr))
 
 and release_helper_name prefix name =
@@ -5189,7 +5221,8 @@ and release_helper_name prefix name =
    conservative keeps the loop. *)
 and has_releasable_interior ctx ty =
   let rec go seen = function
-    | Box_ty _ | Refcell_ty _ | Vec_ty _ | Map_ty _ | Set_ty _ ->
+    | Box_ty _ | Refcell_ty _ | Vec_ty _ | Map_ty _ | Set_ty _
+    | Prim Sa_types.Ptr ->
         true
     | Array_ty (elem, n) -> n > 0 && go seen elem
     | Struct_ty name ->
@@ -5237,7 +5270,7 @@ and has_dup_releasable_interior ctx ty =
 and release_at ctx addr ty =
   match ty with
   | Box_ty _ | Refcell_ty _ | Struct_ty _ | Array_ty _ | Vec_ty _
-  | Map_ty _ | Set_ty _ ->
+  | Map_ty _ | Set_ty _ | Prim Sa_types.Ptr ->
       with_mark ctx "REL" (ty_name ty) (fun () -> release_at_raw ctx addr ty)
   | _ -> ()
 
@@ -5247,6 +5280,11 @@ and release_at_raw ctx addr ty =
       let base = fresh_reg ctx in
       emit ctx ((base) ^ " = load " ^ (addr) ^ "+0 as ptr");
       release_at ctx base elem;
+      (* BR: explicit free, as in vec_release_current_root;
+         a loaded Box/RefCell base has no alloc-root
+         provenance, so [!base] leaked the block. *)
+      ctx.need_mem_free_extern <- true;
+      emit ctx ("call @sa_mem_free(" ^ (base) ^ ")");
       emit ctx ("!" ^ (base))
   | Struct_ty name ->
       if List.mem name ctx.release_expanding then begin
@@ -5334,11 +5372,57 @@ and release_at_raw ctx addr ty =
          alloc root; releasing the loaded [buf] alone is a
          machine no-op (F4 provenance). *)
       vec_release_current_root ctx addr buf ~except:None
-  | Map_ty _ | Set_ty _ ->
+  | Prim Sa_types.Ptr ->
+      (* BR: a stored String field/element owns its durable
+         heap copy (field/element stores heap-copy frame bytes;
+         a durable source is shared, and the validated free +
+         deferred reuse quarantine cover that alias).  Load
+         the ptr word and free it; literal/const words are a
+         validated no-op on both backends. *)
+      let pv = fresh_reg ctx in
+      emit ctx ((pv) ^ " = load " ^ (addr) ^ "+0 as ptr");
+      ctx.need_mem_free_extern <- true;
+      emit ctx ("call @sa_mem_free(" ^ (pv) ^ ")");
+      emit ctx ("!" ^ (pv))
+  | Map_ty (kind, keyref) | Set_ty (kind, keyref) ->
       (* A collection home releases its current entry buffer
-         like a Vec home; the string-key byte allocations are
-         not tracked individually (the same policy as a
-         map/set local, whose home release this mirrors). *)
+         like a Vec home.  BR: string-key byte allocations
+         (fresh heap copies on insert) are freed per entry
+         first; a byte-copied collection alias double-frees
+         into the validated quarantine. *)
+      let is_map = match ty with Map_ty _ -> true | _ -> false in
+      ignore kind;
+      (match !keyref with
+       | Some Str_key ->
+           let buf0 = vec_load_buf ctx addr in
+           let len0 = vec_load_len ctx addr in
+           let stride = if is_map then 24 else 16 in
+           let i = fresh_reg ctx in
+           emit ctx ((i) ^ " = 0 as u64");
+           let l_cond = fresh_label ctx "KREL_COND" in
+           let l_body = fresh_label ctx "KREL_BODY" in
+           let l_end = fresh_label ctx "KREL_END" in
+           emit_label ctx l_cond;
+           let more = fresh_reg ctx in
+           emit ctx ((more) ^ " = ult " ^ (i) ^ ", " ^ (len0));
+           emit_terminator ctx
+             ("br " ^ (more) ^ " -> " ^ (l_body) ^ ", " ^ (l_end));
+           emit_label ctx l_body;
+           let off = fresh_reg ctx in
+           emit ctx
+             ((off) ^ " = mul " ^ (i) ^ ", " ^ string_of_int stride);
+           let slot = fresh_reg ctx in
+           emit ctx ((slot) ^ " = ptr_add " ^ (buf0) ^ ", " ^ (off));
+           let kp = fresh_reg ctx in
+           emit ctx ((kp) ^ " = load " ^ (slot) ^ "+0 as ptr");
+           ctx.need_mem_free_extern <- true;
+           emit ctx ("call @sa_mem_free(" ^ (kp) ^ ")");
+           emit ctx ("!" ^ (kp));
+           emit ctx ("^" ^ (slot));
+           emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
+           emit_terminator ctx ("jmp " ^ (l_cond));
+           emit_label ctx l_end
+       | _ -> ());
       let buf = vec_load_buf ctx addr in
       vec_release_current_root ctx addr buf ~except:None
   | _ -> ()
@@ -5471,6 +5555,15 @@ and release_dup_at_raw ctx addr ty =
    base itself (payload at [base+0]). *)
 and release_box_base ctx base elem =
   release_at ctx base elem;
+  (* BR: free through a throwaway copy (original Zig Box drop
+     pattern) so the binding register still settles with [!base]
+     on every edge; the validated heap free makes a second
+     release of an already-freed block a no-op. *)
+  let fr = fresh_reg ctx in
+  emit ctx ((fr) ^ " = ptr_add " ^ (base) ^ ", 0");
+  ctx.need_mem_free_extern <- true;
+  emit ctx ("call @sa_mem_free(" ^ (fr) ^ ")");
+  emit ctx ("!" ^ (fr));
   emit ctx ("!" ^ (base))
 
 and release_owned_locals ctx env ~except =
@@ -5501,13 +5594,20 @@ and release_owned_locals ctx env ~except =
                   copy is not an alloc site, so a loop-body
                   binding would trap RegisterRedefinition on
                   the next iteration unless released here.
-                  Durable slots (literal/parameter/heap-copy
-                  bytes) are not this frame's to release. *)
-               if Hashtbl.find_opt ctx.str_slots reg = Some true
-                  && not (Hashtbl.mem ctx.str_moved reg)
+                  BR: a heap-owned slot (string call result)
+                  also frees its durable copy here, unless the
+                  binding was moved by a by-value use, in which
+                  case ownership transferred to the consumer. *)
+               if not (Hashtbl.mem ctx.str_moved reg)
                   && not (Hashtbl.mem released_regs reg)
+                  && (Hashtbl.find_opt ctx.str_slots reg = Some true
+                      || Hashtbl.mem ctx.str_heap_slots reg)
                then begin
                  Hashtbl.replace released_regs reg ();
+                 if Hashtbl.mem ctx.str_heap_slots reg then begin
+                   ctx.need_mem_free_extern <- true;
+                   emit ctx ("call @sa_mem_free(" ^ (reg) ^ ")")
+                 end;
                  emit ctx ("!" ^ (reg))
                end
            | Raw_ptr ->
@@ -9354,7 +9454,19 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
     end;
     if known then
       vec_release_current_root ctx home oldbuf ~except:(Some root)
-    else emit ctx ("!" ^ (oldbuf));
+    else begin
+      (* BR: parameter/call-result home (no registered roots):
+         the replaced generation is still this home's buffer,
+         so free it explicitly through a throwaway copy and
+         settle [oldbuf] with a release, as the original
+         codegen does for a loaded buffer pointer. *)
+      let fr = fresh_reg ctx in
+      emit ctx ((fr) ^ " = ptr_add " ^ (oldbuf) ^ ", 0");
+      ctx.need_mem_free_extern <- true;
+      emit ctx ("call @sa_mem_free(" ^ (fr) ^ ")");
+      emit ctx ("!" ^ (fr));
+      emit ctx ("!" ^ (oldbuf))
+    end;
     emit ctx ("store " ^ (home) ^ "+0, " ^ (root) ^ " as ptr");
     emit ctx ("store " ^ (home) ^ "+16, " ^ (newcap) ^ " as u64");
     vec_store_root_idx ctx home idx;
@@ -18481,6 +18593,16 @@ and lower_stmt ctx env (s : stmt) : env * bool =
              | _ -> Hashtbl.find_opt ctx.str_durable text <> Some true
            in
            Hashtbl.replace ctx.str_slots slot slot_owned;
+           (* BR: a string call result's durable bytes are a
+              heap copy this binding owns; a plain let from a
+              heap-owned slot moves that ownership. *)
+           (match value.edesc with
+            | Call _ | Method_call _ | Assoc_call _ ->
+                Hashtbl.replace ctx.str_heap_slots slot ()
+            | Ident _ ->
+                if Hashtbl.mem ctx.str_heap_slots text
+                then Hashtbl.replace ctx.str_heap_slots slot ()
+            | _ -> ());
            (* Literal-bound slot: shared const bytes, by-value
               uses do not move it (see [ctx.str_literal]). *)
            (match value.edesc with
@@ -19153,6 +19275,9 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                      (match value.edesc with
                       | Assoc_call (tname, "new", [])
                         when tname = coll_kind_name is_map kind ->
+                          (* BR: clear-by-rebind releases the old
+                             entry buffer and string keys. *)
+                          release_at ctx old_reg ty;
                           let buf = fresh_reg ctx in
                           emit ctx ((buf) ^ " = alloc 8");
                           emit ctx
@@ -19231,6 +19356,15 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                                    ((oldv) ^ " = ptr_add " ^ (oldp) ^ ", 0");
                                  emit ctx
                                    ("!" ^ (oldp));
+                                 (* BR: the carried String's old
+                                    heap copy dies at the
+                                    overwrite (it leaked once
+                                    per loop iteration); a
+                                    literal/parameter initial
+                                    value is a validated no-op. *)
+                                 ctx.need_mem_free_extern <- true;
+                                 emit ctx
+                                   ("call @sa_mem_free(" ^ (oldv) ^ ")");
                                  emit ctx
                                    ("!" ^ (oldv));
                                  emit ctx
@@ -21323,6 +21457,7 @@ let lower_program (prog : program) : string =
     str_lens = Hashtbl.create 16;
     str_len_slots = Hashtbl.create 16;
     str_slots = Hashtbl.create 16;
+    str_heap_slots = Hashtbl.create 16;
     str_pair_homes = Hashtbl.create 16;
     str_maxlen = Hashtbl.create 16;
     str_durable = Hashtbl.create 16;
@@ -21330,7 +21465,8 @@ let lower_program (prog : program) : string =
     str_literal = Hashtbl.create 16;
     place_moved = Hashtbl.create 16;
     in_return = false; loop_frames = [];
-      need_print_extern = false; need_str_eq_helper = false;
+      need_print_extern = false; need_mem_free_extern = false;
+      need_str_eq_helper = false;
       need_str_cmp_helper = false;
       need_cstr_len_helper = false;
       raw_ptr_add_regs = Hashtbl.create 16;
@@ -21494,7 +21630,7 @@ let lower_program (prog : program) : string =
        emit_terminator ctx "return";
        Buffer.add_char ctx.out '\n')
     !move_helper_order;
-  if !vgrow_used then Buffer.add_string ctx.out "@__sla_vgrow(sla_vg_h: ptr, sla_vg_stride: u64) -> void:\nL_ENTRY:\n    sla_vg_len = load sla_vg_h+8 as u64\n    sla_vg_cap = load sla_vg_h+16 as u64\n    sla_vg_nc = 4 as u64\n    sla_vg_z = eq sla_vg_cap, 0\n    br sla_vg_z -> L_VG_DONE, L_VG_DBL\nL_VG_DBL:\n    sla_vg_nc = mul sla_vg_cap, 2\n    jmp L_VG_DONE\nL_VG_DONE:\n    sla_vg_bytes = mul sla_vg_nc, sla_vg_stride\n    sla_vg_nb = alloc sla_vg_bytes\n    sla_vg_old = load sla_vg_h+0 as ptr\n    sla_vg_n = mul sla_vg_len, sla_vg_stride\n    memcpy sla_vg_nb, sla_vg_old, sla_vg_n\n    sla_vg_fr = load sla_vg_h+0 as ptr\n    !sla_vg_fr\n    store sla_vg_h+0, sla_vg_nb as ptr\n    store sla_vg_h+16, sla_vg_nc as u64\n    store sla_vg_h+24, 0 as u64\n    return\n\n";
+  if !vgrow_used then begin ctx.need_mem_free_extern <- true; Buffer.add_string ctx.out "@__sla_vgrow(sla_vg_h: ptr, sla_vg_stride: u64) -> void:\nL_ENTRY:\n    sla_vg_len = load sla_vg_h+8 as u64\n    sla_vg_cap = load sla_vg_h+16 as u64\n    sla_vg_nc = 4 as u64\n    sla_vg_z = eq sla_vg_cap, 0\n    br sla_vg_z -> L_VG_DONE, L_VG_DBL\nL_VG_DBL:\n    sla_vg_nc = mul sla_vg_cap, 2\n    jmp L_VG_DONE\nL_VG_DONE:\n    sla_vg_bytes = mul sla_vg_nc, sla_vg_stride\n    sla_vg_nb = alloc sla_vg_bytes\n    sla_vg_old = load sla_vg_h+0 as ptr\n    sla_vg_n = mul sla_vg_len, sla_vg_stride\n    memcpy sla_vg_nb, sla_vg_old, sla_vg_n\n    sla_vg_fr = load sla_vg_h+0 as ptr\n    call @sa_mem_free(sla_vg_fr)\n    !sla_vg_fr\n    store sla_vg_h+0, sla_vg_nb as ptr\n    store sla_vg_h+16, sla_vg_nc as u64\n    store sla_vg_h+24, 0 as u64\n    return\n\n" end;
   (* Unit 21 S4b-3: emit the generated deep-release helpers
      for recursive aggregate types, mirroring the copy
      helpers: each body is the same field-wise release the
@@ -21598,6 +21734,10 @@ let lower_program (prog : program) : string =
   then
     Buffer.add_string head
       "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n\n";
+  if ctx.need_mem_free_extern && not (Hashtbl.mem ctx.sigs "sa_mem_free")
+  then
+    Buffer.add_string head
+      "@extern sa_mem_free(ptr: ptr) -> void\n\n";
   if ctx.need_fmt_f64 then
     Buffer.add_string head
       "@extern sa_fmt_f64_shortest_into(v: f64, out: ptr, cap: u64, \

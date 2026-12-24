@@ -439,6 +439,13 @@ type ssh_client = {
 type interp = {
   m : module_;
   blocks : (int, Bytes.t) Hashtbl.t;
+  (* BR heap reclaim: block ids created by a non-stack [Alloc]
+     (the interpreter mirror of a core-allocator payload).
+     [sa_mem_free] only removes these, at offset 0, mirroring the
+     native validated heap free: freeing a const, stack, interned
+     or interior pointer is a no-op instead of deleting a shared
+     block.  Descriptor buffer_free keeps its own path. *)
+  heap_blocks : (int, unit) Hashtbl.t;
   (* mmap reserves: block id -> reserved byte length.  The dense
      Bytes backing starts small and grows on touch (commit), so a
      multi-GiB NORESERVE reserve does not materialise eagerly. *)
@@ -602,6 +609,7 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
   let it =
     { m;
       blocks = Hashtbl.create 32;
+      heap_blocks = Hashtbl.create 32;
       block_reserve = Hashtbl.create 8;
       live_block_bytes = ref 0;
       overlay = Hashtbl.create 32;
@@ -13712,6 +13720,7 @@ and exec_body it fsig args =
                if stack then Hashtbl.replace stack_blocks dst id;
                id
          in
+         if not stack then Hashtbl.replace it.heap_blocks id ();
          set_reg frame dst (VPtr (id, 0L));
          set_ty dst Ptr;
          incr pc
@@ -19737,10 +19746,16 @@ and call_builtin it name args =
   | "mprotect" -> VInt 0L
   | "sa_mem_free" ->
       (match need 0 with
-       | VPtr (b, _) when b > 0 -> block_remove it b
+       | VPtr (b, 0L) when b > 0 && Hashtbl.mem it.heap_blocks b ->
+           Hashtbl.remove it.heap_blocks b;
+           block_remove it b
        | VInt n ->
            let b = Int64.to_int (Int64.shift_right_logical n 40) in
-           if b > 0 then block_remove it b
+           let off = Int64.logand n 0xffffffffffL in
+           if b > 0 && off = 0L && Hashtbl.mem it.heap_blocks b then begin
+             Hashtbl.remove it.heap_blocks b;
+             block_remove it b
+           end
        | _ -> ());
       VVoid
   | "sa_mem_realloc" ->
