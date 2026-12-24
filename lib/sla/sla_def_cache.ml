@@ -2354,17 +2354,40 @@ let skeleton_program (prog : Sla_ast.program) ~name :
                   None
               | _ -> Some (Sla_ast.Func (proto g)))
           | Sla_ast.Impl im ->
-              Some
-                (Sla_ast.Impl
-                   { im with
-                     Sla_ast.imethods =
-                       List.map
-                         (fun (m, has_self) ->
-                            if impl_ty = Some im.Sla_ast.itype
-                               && keep_method = Some m.Sla_ast.fname
-                            then (m, has_self)
-                            else (proto m, has_self))
-                         im.Sla_ast.imethods })
+              (* Step 50: referenced-only impl methods, same
+                 eligibility as step 49.  Method/assoc calls
+                 name the method in the changed body (walked
+                 into [refs]); the only implicit dispatch is
+                 the operator overloads [op_add]/[op_sub]/
+                 [op_mul]/[op_div] on a binary operator
+                 (sla_mono), so those four always keep a
+                 proto.  An impl left with no methods drops
+                 out entirely. *)
+              let methods =
+                List.filter_map
+                  (fun (m, has_self) ->
+                     if impl_ty = Some im.Sla_ast.itype
+                        && keep_method = Some m.Sla_ast.fname
+                     then Some (m, has_self)
+                     else
+                       match ref_only with
+                       | Some refs
+                         when (not
+                                 (Hashtbl.mem refs
+                                    m.Sla_ast.fname))
+                              && not
+                                   (List.mem m.Sla_ast.fname
+                                      [ "op_add"; "op_sub";
+                                        "op_mul"; "op_div" ]) ->
+                           None
+                       | _ -> Some (proto m, has_self))
+                  im.Sla_ast.imethods
+              in
+              if methods = [] then None
+              else
+                Some
+                  (Sla_ast.Impl
+                     { im with Sla_ast.imethods = methods })
           | Sla_ast.Test _ -> None
           | d -> Some d)
         prog.Sla_ast.decls

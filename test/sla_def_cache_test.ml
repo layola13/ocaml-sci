@@ -3433,6 +3433,115 @@ let () =
   check "e2e49: direct splice x30 byte-equal edited-off"
     !splice49_ok;
 
+  (* layer 2b step 50: referenced-only impl methods, same
+     eligibility as step 49; op_* overloads always kept
+     (implicit binary-operator dispatch), empty impls drop. *)
+  let methods50 src name =
+    match skeleton_program (Sla_parser.parse_source src) ~name with
+    | Some prog ->
+        List.fold_left
+          (fun acc -> function
+            | Sla_ast.Impl im ->
+                acc + List.length im.Sla_ast.imethods
+            | _ -> acc)
+          0 prog.Sla_ast.decls
+    | None -> -1
+  in
+  let base50 main_body =
+    "struct C { n: i32 } \
+     impl C { fn bump(self) -> i32 { return self.n + 1; } \
+     fn unused1(self) -> i32 { return 11; } \
+     fn unused2(self) -> i32 { return 12; } } \
+     struct D { n: i32 } \
+     impl D { fn zap(self) -> i32 { return 13; } } \
+     fn main() -> i32 { " ^ main_body ^ " }"
+  in
+  check "e2e50: referenced method kept, unused impl dropped"
+    (methods50
+       (base50 "let c = C { n: 1 }; return c.bump();")
+       "main"
+     = 1
+    && skel_len49
+         (base50 "let c = C { n: 1 }; return c.bump();")
+         "main"
+       = 4);
+  check "e2e50: method-call splice byte-equal whole"
+    (splice_eq49
+       (base50 "let c = C { n: 1 }; return c.bump();")
+       "main"
+       (base50 "let c = C { n: 2 }; return c.bump();"));
+  check "e2e50: no method ref drops all impls, byte-equal"
+    (methods50 (base50 "return 1;") "main" = 0
+    && splice_eq49 (base50 "return 1;") "main"
+         (base50 "return 2;"));
+  let assoc50 n =
+    "struct C { n: i32 } \
+     impl C { fn make() -> C { return C { n: 3 }; } \
+     fn unused1(self) -> i32 { return 11; } } \
+     fn main() -> i32 { let c = C::make(); return c.n + "
+    ^ n ^ "; }"
+  in
+  check "e2e50: assoc-call splice byte-equal whole"
+    (methods50 (assoc50 "3") "main" = 1
+    && splice_eq49 (assoc50 "3") "main" (assoc50 "4"));
+  let op50 k =
+    "struct Vec2 { x: i32, y: i32, } \
+     @overload Vec2 { fn +(self: Vec2, other: Vec2) -> Vec2 \
+     { return Vec2 { x: self.x + other.x, \
+     y: self.y + other.y }; } } \
+     impl Vec2 { fn unused1(self) -> i32 { return 11; } } \
+     fn main() -> i32 { let a = Vec2 { x: " ^ k
+    ^ ", y: 3 }; let b = Vec2 { x: 5, y: 7 }; \
+       let c = a + b; return c.x + c.y; }"
+  in
+  check "e2e50: op_add kept implicitly, splice byte-equal"
+    (methods50 (op50 "2") "main" = 1
+    && splice_eq49 (op50 "2") "main" (op50 "4"));
+  let sib50 k =
+    "struct C { n: i32 } \
+     impl C { fn bump(self) -> i32 { return self.helper() + "
+    ^ k
+    ^ "; } fn helper(self) -> i32 { return self.n; } \
+       fn unused1(self) -> i32 { return 11; } } \
+       fn main() -> i32 { let c = C { n: 1 }; \
+       return c.bump(); }"
+  in
+  check "e2e50: changed method keeps sibling it calls"
+    (methods50 (sib50 "1") "impl:C.bump" = 2
+    && splice_eq49 (sib50 "1") "impl:C.bump" (sib50 "2"));
+  let big50 =
+    let buf = Buffer.create 8192 in
+    Buffer.add_string buf "struct C { n: i32 } impl C { ";
+    for i = 0 to 399 do
+      Buffer.add_string buf
+        (Printf.sprintf
+           "fn m%d(self) -> i32 { return self.n + %d; } " i i)
+    done;
+    Buffer.add_string buf
+      "} fn main() -> i32 { let c = C { n: 1 }; \
+       return c.m7(); }";
+    Buffer.contents buf
+  in
+  check "e2e50: 400-method skeleton keeps referenced only"
+    (methods50 big50 "main" = 1);
+  bench43 "parse_skeleton_lower50_400methods" (fun () ->
+    let prog = Sla_parser.parse_source big50 in
+    match skeleton_program prog ~name:"main" with
+    | Some skeleton ->
+        String.length (Sla_lower.lower_program skeleton)
+    | None -> -1);
+  (* same shape with a macro decl forces the full skeleton
+     (step 49 guard): parse + lowering all 400 protos *)
+  let big50_full =
+    "macro twice(out: i32, v) { out = v + v; } " ^ big50
+  in
+  bench43 "parse_skeleton_lower50_full400methods" (fun () ->
+    let prog = Sla_parser.parse_source big50_full in
+    match skeleton_program prog ~name:"main" with
+    | Some skeleton ->
+        String.length (Sla_lower.lower_program skeleton)
+    | None -> -1);
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
