@@ -175702,6 +175702,1672 @@ L_D:
      && panb1_count t "mov eax, 291" = 0
      && panb1_count t "mov eax, 233" = 0
      && panb1_count t "mov eax, 232" = 0);
+  (* pt1 (91659): sa_pty surface, all 10 names
+     (spawn/read/write/poll/resize/winsize/pid/
+     kill/try_wait/close).  ASM matched handles
+     exactly and read spawn/read/write lengths
+     unsigned, so bit63+live missed, bit63 or
+     negative lengths failed or ran huge, embedded
+     NUL truncated the exec path; emit_c returned
+     6 for null/negative argv entries; both
+     reported winsize rows >= 32768 interp
+     (packed sign) returns 6, sent kill sig i32
+     raw where interp maps [-28,-1] through the
+     OCaml signal encoding, and reported
+     try_wait 128+sig for signals outside the
+     interp proc table subset (128).  Direction
+     interp: i63 handle/lengths, entry invalid
+     1, NUL child exit 127, read cap clamp
+     65536, write over DATA_MAX 6.  Probe 140
+     shapes match106/fork34/silent34 ->
+     match140/segment silent0. *)
+  try4_all "pt1 spawn flen bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const TRUEP = utf8:"/bin/true"
+@const CATP = utf8:"/bin/cat"
+@const ECHOP = utf8:"/bin/echo"
+@const HELLO = utf8:"pty-hello"
+@const MISS = utf8:"/nonexistent/definitely-missing"
+@const NULF = utf8:"/bin/true\000junk"
+@const NULA = utf8:"cat\000junk"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_pty_spawn(&file: ptr, file_len: u64, &argv: ptr, argv_len: u64, cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_pty_read(h: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_pty_write(h: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_pty_poll(h: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_pty_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_pty_winsize(h: u64, &oc: ptr, &or_: ptr) -> i32
+@extern sa_pty_pid(h: u64, &out: ptr) -> i32
+@extern sa_pty_kill(h: u64, sig: u64) -> i32
+@extern sa_pty_try_wait(h: u64, &done: ptr, &status: ptr) -> i32
+@extern sa_pty_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wait_done(h: u64) -> i64:
+L_E:
+    slot = alloc 16
+    slot2 = alloc 16
+    ev = alloc 8
+    rounds = 0 as i64
+    jmp L_H
+L_H:
+    rdone = uge rounds, 600
+    br rdone -> L_TO, L_TRY
+L_TRY:
+    !rdone
+    st = call @sa_pty_try_wait(h, &slot, &slot2)
+    !st
+    done = load slot+0 as u32
+    isd = eq done, 1
+    !done
+    br isd -> L_DONE, L_POLL
+L_POLL:
+    !isd
+    st = call @sa_pty_poll(h, 50, &ev)
+    !st
+    rounds = add rounds, 1
+    jmp L_H
+L_DONE:
+    !isd
+    status = load slot2+0 as i32
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return status
+L_TO:
+    !rdone
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return -1
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 65536
+    slot = alloc 16
+    slot2 = alloc 16
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store argv+0, &TRUEP as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HELLO as ptr
+    store argv+24, 9 as u64
+    i = add h63, 9
+    st = call @sa_pty_spawn(&TRUEP, i, &argv, 1, 80, 24, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    v = call @wait_done(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_pty_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !argv
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "pt1 spawn entry null"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const TRUEP = utf8:"/bin/true"
+@const CATP = utf8:"/bin/cat"
+@const ECHOP = utf8:"/bin/echo"
+@const HELLO = utf8:"pty-hello"
+@const MISS = utf8:"/nonexistent/definitely-missing"
+@const NULF = utf8:"/bin/true\000junk"
+@const NULA = utf8:"cat\000junk"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_pty_spawn(&file: ptr, file_len: u64, &argv: ptr, argv_len: u64, cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_pty_read(h: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_pty_write(h: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_pty_poll(h: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_pty_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_pty_winsize(h: u64, &oc: ptr, &or_: ptr) -> i32
+@extern sa_pty_pid(h: u64, &out: ptr) -> i32
+@extern sa_pty_kill(h: u64, sig: u64) -> i32
+@extern sa_pty_try_wait(h: u64, &done: ptr, &status: ptr) -> i32
+@extern sa_pty_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wait_done(h: u64) -> i64:
+L_E:
+    slot = alloc 16
+    slot2 = alloc 16
+    ev = alloc 8
+    rounds = 0 as i64
+    jmp L_H
+L_H:
+    rdone = uge rounds, 600
+    br rdone -> L_TO, L_TRY
+L_TRY:
+    !rdone
+    st = call @sa_pty_try_wait(h, &slot, &slot2)
+    !st
+    done = load slot+0 as u32
+    isd = eq done, 1
+    !done
+    br isd -> L_DONE, L_POLL
+L_POLL:
+    !isd
+    st = call @sa_pty_poll(h, 50, &ev)
+    !st
+    rounds = add rounds, 1
+    jmp L_H
+L_DONE:
+    !isd
+    status = load slot2+0 as i32
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return status
+L_TO:
+    !rdone
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return -1
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 65536
+    slot = alloc 16
+    slot2 = alloc 16
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store argv+0, &TRUEP as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HELLO as ptr
+    store argv+24, 9 as u64
+    store argv+0, &np as ptr
+    st = call @sa_pty_spawn(&TRUEP, 9, &argv, 1, 80, 24, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !argv
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "pt1 spawn nul file"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const TRUEP = utf8:"/bin/true"
+@const CATP = utf8:"/bin/cat"
+@const ECHOP = utf8:"/bin/echo"
+@const HELLO = utf8:"pty-hello"
+@const MISS = utf8:"/nonexistent/definitely-missing"
+@const NULF = utf8:"/bin/true\000junk"
+@const NULA = utf8:"cat\000junk"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_pty_spawn(&file: ptr, file_len: u64, &argv: ptr, argv_len: u64, cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_pty_read(h: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_pty_write(h: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_pty_poll(h: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_pty_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_pty_winsize(h: u64, &oc: ptr, &or_: ptr) -> i32
+@extern sa_pty_pid(h: u64, &out: ptr) -> i32
+@extern sa_pty_kill(h: u64, sig: u64) -> i32
+@extern sa_pty_try_wait(h: u64, &done: ptr, &status: ptr) -> i32
+@extern sa_pty_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wait_done(h: u64) -> i64:
+L_E:
+    slot = alloc 16
+    slot2 = alloc 16
+    ev = alloc 8
+    rounds = 0 as i64
+    jmp L_H
+L_H:
+    rdone = uge rounds, 600
+    br rdone -> L_TO, L_TRY
+L_TRY:
+    !rdone
+    st = call @sa_pty_try_wait(h, &slot, &slot2)
+    !st
+    done = load slot+0 as u32
+    isd = eq done, 1
+    !done
+    br isd -> L_DONE, L_POLL
+L_POLL:
+    !isd
+    st = call @sa_pty_poll(h, 50, &ev)
+    !st
+    rounds = add rounds, 1
+    jmp L_H
+L_DONE:
+    !isd
+    status = load slot2+0 as i32
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return status
+L_TO:
+    !rdone
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return -1
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 65536
+    slot = alloc 16
+    slot2 = alloc 16
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store argv+0, &TRUEP as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HELLO as ptr
+    store argv+24, 9 as u64
+    st = call @sa_pty_spawn(&NULF, 14, &argv, 1, 80, 24, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    v = call @wait_done(h)
+    c = call @chk(v, 127)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_pty_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !argv
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "pt1 winsize rows32768"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const TRUEP = utf8:"/bin/true"
+@const CATP = utf8:"/bin/cat"
+@const ECHOP = utf8:"/bin/echo"
+@const HELLO = utf8:"pty-hello"
+@const MISS = utf8:"/nonexistent/definitely-missing"
+@const NULF = utf8:"/bin/true\000junk"
+@const NULA = utf8:"cat\000junk"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_pty_spawn(&file: ptr, file_len: u64, &argv: ptr, argv_len: u64, cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_pty_read(h: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_pty_write(h: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_pty_poll(h: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_pty_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_pty_winsize(h: u64, &oc: ptr, &or_: ptr) -> i32
+@extern sa_pty_pid(h: u64, &out: ptr) -> i32
+@extern sa_pty_kill(h: u64, sig: u64) -> i32
+@extern sa_pty_try_wait(h: u64, &done: ptr, &status: ptr) -> i32
+@extern sa_pty_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wait_done(h: u64) -> i64:
+L_E:
+    slot = alloc 16
+    slot2 = alloc 16
+    ev = alloc 8
+    rounds = 0 as i64
+    jmp L_H
+L_H:
+    rdone = uge rounds, 600
+    br rdone -> L_TO, L_TRY
+L_TRY:
+    !rdone
+    st = call @sa_pty_try_wait(h, &slot, &slot2)
+    !st
+    done = load slot+0 as u32
+    isd = eq done, 1
+    !done
+    br isd -> L_DONE, L_POLL
+L_POLL:
+    !isd
+    st = call @sa_pty_poll(h, 50, &ev)
+    !st
+    rounds = add rounds, 1
+    jmp L_H
+L_DONE:
+    !isd
+    status = load slot2+0 as i32
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return status
+L_TO:
+    !rdone
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return -1
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 65536
+    slot = alloc 16
+    slot2 = alloc 16
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store argv+0, &TRUEP as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HELLO as ptr
+    store argv+24, 9 as u64
+    store argv+0, &CATP as ptr
+    store argv+8, 8 as u64
+    st = call @sa_pty_spawn(&CATP, 8, &argv, 1, 80, 24, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    st = call @sa_pty_resize(h, 80, 32768)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_pty_winsize(h, &slot, &slot2)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 888)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_pty_kill(h, 9)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @wait_done(h)
+    c = call @chk(v, 137)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_pty_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 9
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !argv
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "pt1 write len bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const TRUEP = utf8:"/bin/true"
+@const CATP = utf8:"/bin/cat"
+@const ECHOP = utf8:"/bin/echo"
+@const HELLO = utf8:"pty-hello"
+@const MISS = utf8:"/nonexistent/definitely-missing"
+@const NULF = utf8:"/bin/true\000junk"
+@const NULA = utf8:"cat\000junk"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_pty_spawn(&file: ptr, file_len: u64, &argv: ptr, argv_len: u64, cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_pty_read(h: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_pty_write(h: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_pty_poll(h: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_pty_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_pty_winsize(h: u64, &oc: ptr, &or_: ptr) -> i32
+@extern sa_pty_pid(h: u64, &out: ptr) -> i32
+@extern sa_pty_kill(h: u64, sig: u64) -> i32
+@extern sa_pty_try_wait(h: u64, &done: ptr, &status: ptr) -> i32
+@extern sa_pty_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wait_done(h: u64) -> i64:
+L_E:
+    slot = alloc 16
+    slot2 = alloc 16
+    ev = alloc 8
+    rounds = 0 as i64
+    jmp L_H
+L_H:
+    rdone = uge rounds, 600
+    br rdone -> L_TO, L_TRY
+L_TRY:
+    !rdone
+    st = call @sa_pty_try_wait(h, &slot, &slot2)
+    !st
+    done = load slot+0 as u32
+    isd = eq done, 1
+    !done
+    br isd -> L_DONE, L_POLL
+L_POLL:
+    !isd
+    st = call @sa_pty_poll(h, 50, &ev)
+    !st
+    rounds = add rounds, 1
+    jmp L_H
+L_DONE:
+    !isd
+    status = load slot2+0 as i32
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return status
+L_TO:
+    !rdone
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return -1
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 65536
+    slot = alloc 16
+    slot2 = alloc 16
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store argv+0, &TRUEP as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HELLO as ptr
+    store argv+24, 9 as u64
+    i = add h63, 3
+    store argv+0, &CATP as ptr
+    store argv+8, 8 as u64
+    st = call @sa_pty_spawn(&CATP, 8, &argv, 1, 80, 24, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    st = call @sa_pty_write(h, &HELLO, i, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_pty_kill(h, 9)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @wait_done(h)
+    c = call @chk(v, 137)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_pty_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 7
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !argv
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "pt1 read cap neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const TRUEP = utf8:"/bin/true"
+@const CATP = utf8:"/bin/cat"
+@const ECHOP = utf8:"/bin/echo"
+@const HELLO = utf8:"pty-hello"
+@const MISS = utf8:"/nonexistent/definitely-missing"
+@const NULF = utf8:"/bin/true\000junk"
+@const NULA = utf8:"cat\000junk"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_pty_spawn(&file: ptr, file_len: u64, &argv: ptr, argv_len: u64, cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_pty_read(h: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_pty_write(h: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_pty_poll(h: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_pty_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_pty_winsize(h: u64, &oc: ptr, &or_: ptr) -> i32
+@extern sa_pty_pid(h: u64, &out: ptr) -> i32
+@extern sa_pty_kill(h: u64, sig: u64) -> i32
+@extern sa_pty_try_wait(h: u64, &done: ptr, &status: ptr) -> i32
+@extern sa_pty_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wait_done(h: u64) -> i64:
+L_E:
+    slot = alloc 16
+    slot2 = alloc 16
+    ev = alloc 8
+    rounds = 0 as i64
+    jmp L_H
+L_H:
+    rdone = uge rounds, 600
+    br rdone -> L_TO, L_TRY
+L_TRY:
+    !rdone
+    st = call @sa_pty_try_wait(h, &slot, &slot2)
+    !st
+    done = load slot+0 as u32
+    isd = eq done, 1
+    !done
+    br isd -> L_DONE, L_POLL
+L_POLL:
+    !isd
+    st = call @sa_pty_poll(h, 50, &ev)
+    !st
+    rounds = add rounds, 1
+    jmp L_H
+L_DONE:
+    !isd
+    status = load slot2+0 as i32
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return status
+L_TO:
+    !rdone
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return -1
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 65536
+    slot = alloc 16
+    slot2 = alloc 16
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store argv+0, &TRUEP as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HELLO as ptr
+    store argv+24, 9 as u64
+    store argv+0, &CATP as ptr
+    store argv+8, 8 as u64
+    st = call @sa_pty_spawn(&CATP, 8, &argv, 1, 80, 24, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    st = call @sa_pty_read(h, &buf, n1, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_pty_kill(h, 9)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @wait_done(h)
+    c = call @chk(v, 137)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_pty_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 7
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !argv
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "pt1 kill sig neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const TRUEP = utf8:"/bin/true"
+@const CATP = utf8:"/bin/cat"
+@const ECHOP = utf8:"/bin/echo"
+@const HELLO = utf8:"pty-hello"
+@const MISS = utf8:"/nonexistent/definitely-missing"
+@const NULF = utf8:"/bin/true\000junk"
+@const NULA = utf8:"cat\000junk"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_pty_spawn(&file: ptr, file_len: u64, &argv: ptr, argv_len: u64, cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_pty_read(h: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_pty_write(h: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_pty_poll(h: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_pty_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_pty_winsize(h: u64, &oc: ptr, &or_: ptr) -> i32
+@extern sa_pty_pid(h: u64, &out: ptr) -> i32
+@extern sa_pty_kill(h: u64, sig: u64) -> i32
+@extern sa_pty_try_wait(h: u64, &done: ptr, &status: ptr) -> i32
+@extern sa_pty_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wait_done(h: u64) -> i64:
+L_E:
+    slot = alloc 16
+    slot2 = alloc 16
+    ev = alloc 8
+    rounds = 0 as i64
+    jmp L_H
+L_H:
+    rdone = uge rounds, 600
+    br rdone -> L_TO, L_TRY
+L_TRY:
+    !rdone
+    st = call @sa_pty_try_wait(h, &slot, &slot2)
+    !st
+    done = load slot+0 as u32
+    isd = eq done, 1
+    !done
+    br isd -> L_DONE, L_POLL
+L_POLL:
+    !isd
+    st = call @sa_pty_poll(h, 50, &ev)
+    !st
+    rounds = add rounds, 1
+    jmp L_H
+L_DONE:
+    !isd
+    status = load slot2+0 as i32
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return status
+L_TO:
+    !rdone
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return -1
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 65536
+    slot = alloc 16
+    slot2 = alloc 16
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store argv+0, &TRUEP as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HELLO as ptr
+    store argv+24, 9 as u64
+    store argv+0, &CATP as ptr
+    store argv+8, 8 as u64
+    st = call @sa_pty_spawn(&CATP, 8, &argv, 1, 80, 24, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    st = call @sa_pty_kill(h, n1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @wait_done(h)
+    c = call @chk(v, 134)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_pty_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !argv
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "pt1 kill sig5 wait128"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const TRUEP = utf8:"/bin/true"
+@const CATP = utf8:"/bin/cat"
+@const ECHOP = utf8:"/bin/echo"
+@const HELLO = utf8:"pty-hello"
+@const MISS = utf8:"/nonexistent/definitely-missing"
+@const NULF = utf8:"/bin/true\000junk"
+@const NULA = utf8:"cat\000junk"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_pty_spawn(&file: ptr, file_len: u64, &argv: ptr, argv_len: u64, cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_pty_read(h: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_pty_write(h: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_pty_poll(h: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_pty_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_pty_winsize(h: u64, &oc: ptr, &or_: ptr) -> i32
+@extern sa_pty_pid(h: u64, &out: ptr) -> i32
+@extern sa_pty_kill(h: u64, sig: u64) -> i32
+@extern sa_pty_try_wait(h: u64, &done: ptr, &status: ptr) -> i32
+@extern sa_pty_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wait_done(h: u64) -> i64:
+L_E:
+    slot = alloc 16
+    slot2 = alloc 16
+    ev = alloc 8
+    rounds = 0 as i64
+    jmp L_H
+L_H:
+    rdone = uge rounds, 600
+    br rdone -> L_TO, L_TRY
+L_TRY:
+    !rdone
+    st = call @sa_pty_try_wait(h, &slot, &slot2)
+    !st
+    done = load slot+0 as u32
+    isd = eq done, 1
+    !done
+    br isd -> L_DONE, L_POLL
+L_POLL:
+    !isd
+    st = call @sa_pty_poll(h, 50, &ev)
+    !st
+    rounds = add rounds, 1
+    jmp L_H
+L_DONE:
+    !isd
+    status = load slot2+0 as i32
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return status
+L_TO:
+    !rdone
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return -1
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 65536
+    slot = alloc 16
+    slot2 = alloc 16
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store argv+0, &TRUEP as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HELLO as ptr
+    store argv+24, 9 as u64
+    store argv+0, &CATP as ptr
+    store argv+8, 8 as u64
+    st = call @sa_pty_spawn(&CATP, 8, &argv, 1, 80, 24, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    st = call @sa_pty_kill(h, 5)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @wait_done(h)
+    c = call @chk(v, 128)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_pty_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !argv
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "pt1 close bit63 live"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const TRUEP = utf8:"/bin/true"
+@const CATP = utf8:"/bin/cat"
+@const ECHOP = utf8:"/bin/echo"
+@const HELLO = utf8:"pty-hello"
+@const MISS = utf8:"/nonexistent/definitely-missing"
+@const NULF = utf8:"/bin/true\000junk"
+@const NULA = utf8:"cat\000junk"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_pty_spawn(&file: ptr, file_len: u64, &argv: ptr, argv_len: u64, cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_pty_read(h: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_pty_write(h: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_pty_poll(h: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_pty_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_pty_winsize(h: u64, &oc: ptr, &or_: ptr) -> i32
+@extern sa_pty_pid(h: u64, &out: ptr) -> i32
+@extern sa_pty_kill(h: u64, sig: u64) -> i32
+@extern sa_pty_try_wait(h: u64, &done: ptr, &status: ptr) -> i32
+@extern sa_pty_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wait_done(h: u64) -> i64:
+L_E:
+    slot = alloc 16
+    slot2 = alloc 16
+    ev = alloc 8
+    rounds = 0 as i64
+    jmp L_H
+L_H:
+    rdone = uge rounds, 600
+    br rdone -> L_TO, L_TRY
+L_TRY:
+    !rdone
+    st = call @sa_pty_try_wait(h, &slot, &slot2)
+    !st
+    done = load slot+0 as u32
+    isd = eq done, 1
+    !done
+    br isd -> L_DONE, L_POLL
+L_POLL:
+    !isd
+    st = call @sa_pty_poll(h, 50, &ev)
+    !st
+    rounds = add rounds, 1
+    jmp L_H
+L_DONE:
+    !isd
+    status = load slot2+0 as i32
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return status
+L_TO:
+    !rdone
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return -1
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 65536
+    slot = alloc 16
+    slot2 = alloc 16
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store argv+0, &TRUEP as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HELLO as ptr
+    store argv+24, 9 as u64
+    store argv+0, &CATP as ptr
+    store argv+8, 8 as u64
+    st = call @sa_pty_spawn(&CATP, 8, &argv, 1, 80, 24, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    i = add h63, h
+    st = call @sa_pty_kill(h, 9)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @wait_done(h)
+    c = call @chk(v, 137)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_pty_close(i)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_pty_close(h)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 6
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !argv
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "pt1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const TRUEP = utf8:"/bin/true"
+@const CATP = utf8:"/bin/cat"
+@const ECHOP = utf8:"/bin/echo"
+@const HELLO = utf8:"pty-hello"
+@const MISS = utf8:"/nonexistent/definitely-missing"
+@const NULF = utf8:"/bin/true\000junk"
+@const NULA = utf8:"cat\000junk"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_pty_spawn(&file: ptr, file_len: u64, &argv: ptr, argv_len: u64, cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_pty_read(h: u64, &buf: ptr, cap: u64, &out: ptr) -> i32
+@extern sa_pty_write(h: u64, &buf: ptr, len: u64, &out: ptr) -> i32
+@extern sa_pty_poll(h: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_pty_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_pty_winsize(h: u64, &oc: ptr, &or_: ptr) -> i32
+@extern sa_pty_pid(h: u64, &out: ptr) -> i32
+@extern sa_pty_kill(h: u64, sig: u64) -> i32
+@extern sa_pty_try_wait(h: u64, &done: ptr, &status: ptr) -> i32
+@extern sa_pty_close(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@wait_done(h: u64) -> i64:
+L_E:
+    slot = alloc 16
+    slot2 = alloc 16
+    ev = alloc 8
+    rounds = 0 as i64
+    jmp L_H
+L_H:
+    rdone = uge rounds, 600
+    br rdone -> L_TO, L_TRY
+L_TRY:
+    !rdone
+    st = call @sa_pty_try_wait(h, &slot, &slot2)
+    !st
+    done = load slot+0 as u32
+    isd = eq done, 1
+    !done
+    br isd -> L_DONE, L_POLL
+L_POLL:
+    !isd
+    st = call @sa_pty_poll(h, 50, &ev)
+    !st
+    rounds = add rounds, 1
+    jmp L_H
+L_DONE:
+    !isd
+    status = load slot2+0 as i32
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return status
+L_TO:
+    !rdone
+    !slot
+    !slot2
+    !ev
+    !rounds
+    !h
+    return -1
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 65536
+    slot = alloc 16
+    slot2 = alloc 16
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store argv+0, &TRUEP as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HELLO as ptr
+    store argv+24, 9 as u64
+    store argv+0, &CATP as ptr
+    store argv+8, 8 as u64
+    st = call @sa_pty_spawn(&CATP, 8, &argv, 1, 80, 24, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    i = add h63, h
+    st = call @sa_pty_kill(h, 9)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @wait_done(h)
+    c = call @chk(v, 137)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_pty_close(i)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_pty_close(h)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 6
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !argv
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|} in
+     panb1_count t ".Lpty_find:" = 1
+     && panb1_count t ".Lpty_sigtab" = 2
+     && panb1_count t "test word ptr [rsp], 32768" = 1
+     && panb1_count t "cmp ebx, -28" = 1
+     && panb1_count t "sa_pty_tab" = 3);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
