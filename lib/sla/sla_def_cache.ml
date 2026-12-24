@@ -3223,8 +3223,8 @@ let splice_source_changed_pp ~preparsed ~prev_out ~name ~source :
    stay with the caller's whole lowering and this module
    gains no frontend dependency; [source] must be the same
    expanded text [whole] would lower.  The flag value parser
-   accepts only an explicit opt-in, so an unset or mistyped
-   flag can never silently enable splicing. *)
+   defaults on (unset enables), an explicit 0/false/off
+   disables, and a mistyped value disables conservatively. *)
 type compile_outcome =
   | Spliced
   | Cached_no_change
@@ -3256,9 +3256,16 @@ let compile_changed_or_whole ~enabled ~prev_out ~name ~source
   compile_changed_or_whole_pp ~preparsed:None ~enabled ~prev_out
     ~name ~source ~whole
 
+(* Default on: unset means enabled; only an explicit
+   "0"/"false"/"off" disables.  Any other value is treated
+   as a typo and disables (conservative: never splice on a
+   flag we do not understand).  Every cache doubt still
+   falls back to the whole compile inside the entries. *)
 let enabled_of_flag_value = function
+  | None -> true
   | Some ("1" | "true" | "on") -> true
-  | _ -> false
+  | Some ("0" | "false" | "off") -> false
+  | Some _ -> false
 
 let enabled_of_env () =
   enabled_of_flag_value (Sys.getenv_opt "SLA_DEFCACHE")
@@ -5804,8 +5811,9 @@ module Duck_textual_entry_store = Textual_entry_store (Duck_store)
 
 (* Layer 2b step 36: wire gather + decision + mint into one
    import-path entry the frontend can sit behind SLA_DEFCACHE
-   (default off: [whole] runs untouched and no cache directory
-   is created, read or written).  Enabled, the dep texts are
+   (default on; explicitly disabled, [whole] runs untouched
+   and no cache directory is created, read or written).
+   Enabled, the dep texts are
    gathered from disk (step 35; any doubt is
    [Import_gather_refused] and [whole] runs, where the
    expander raises its own loud error), the persisted entry

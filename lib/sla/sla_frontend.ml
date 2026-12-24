@@ -18,8 +18,10 @@ let compile_to_sa ?filename src =
     Sla_lower.lower_program prog
   in
   (* Layer 2b step 16 wiring, behind SLA_DEFCACHE (default
-     off: the path above is byte-for-byte the old one and no
-     cache is read or written).  Enabled, a real file without
+     on; SLA_DEFCACHE=0/false/off restores the old path
+     byte-for-byte with no cache read or written, and any
+     cache doubt falls back to [whole]).  Enabled, a real
+     file without
      [@import] goes through the persisted prev pair: its raw
      source is the expanded text a splice needs, and the
      filename is the cache key.  Layer 2b step 36: an enabled

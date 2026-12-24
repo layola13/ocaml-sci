@@ -1117,12 +1117,14 @@ let () =
      && compile_outcome_name
           (Whole_fallback (Unknown_changed "nope"))
         = "whole_fallback: unknown_changed: nope");
-  check "flag value is explicit opt-in only"
+  check "flag value defaults on, explicit off only"
     (enabled_of_flag_value (Some "1")
      && enabled_of_flag_value (Some "true")
      && enabled_of_flag_value (Some "on")
-     && not (enabled_of_flag_value None)
+     && enabled_of_flag_value None
      && not (enabled_of_flag_value (Some "0"))
+     && not (enabled_of_flag_value (Some "false"))
+     && not (enabled_of_flag_value (Some "off"))
      && not (enabled_of_flag_value (Some "yes"))
      && not (enabled_of_flag_value (Some "")));
 
