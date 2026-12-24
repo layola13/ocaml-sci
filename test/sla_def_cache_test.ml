@@ -89,6 +89,27 @@ let () =
     (match defs with
      | d :: _ -> d.offset = 0
      | [] -> false);
+  (* cap-extern AD: stacked @capability/@fails sections are the
+     annotated definition itself (extern/func name+kind, hash
+     covering the annotation), never an anonymous other. *)
+  let cap_src =
+    "@capability(fs) @fails(io) extern fn ext_read(x: i32) -> i32;\n\
+     @capability(fs) fn main() -> i32 { return ext_read(1); }\n"
+  in
+  let cap_defs = split_definitions cap_src in
+  check_eq "capability extern/func section names" show_list
+    [ "ext_read"; "main" ] (names cap_defs);
+  check_eq "capability extern/func section kinds" show_list
+    [ "extern"; "func" ] (kinds cap_defs);
+  check "capability section partition byte-identical"
+    (reassemble cap_defs = cap_src);
+  let cap_net_src =
+    replace_once cap_src "@capability(fs) @fails"
+      "@capability(net) @fails"
+  in
+  check "capability change rehashes extern section"
+    ((List.hd cap_defs).hash
+     <> (List.hd (split_definitions cap_net_src)).hash);
   check "empty source splits to nothing" (split_definitions "" = []);
   let pre = split_definitions "// only a comment\n" in
   check_eq "preamble-only source" show_list [ "__preamble__" ]
@@ -4719,6 +4740,7 @@ let () =
                     body = { Sla_ast.stmts = []; tail = None };
                     is_extern = false; is_proto = false;
                     is_variadic = false; va_name = None;
+                    fcaps = None; ffails = None;
                     fspan = Sla_error.dummy_span },
                   true ) ];
             ispan = Sla_error.dummy_span } ];

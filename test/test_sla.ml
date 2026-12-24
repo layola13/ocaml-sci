@@ -5052,6 +5052,21 @@ let sa_contains name src needles =
       report name (List.for_all contains needles)
         ("SA was:\n" ^ sa)
 
+let sa_excludes name src needles =
+  match (try `Ok (Sla_frontend.compile_to_sa src)
+         with Sla_error.Error (_, msg) -> `Err msg) with
+  | `Err msg -> report name false ("compile error: " ^ msg)
+  | `Ok sa ->
+      let contains needle =
+        let n = String.length needle and m = String.length sa in
+        let rec go i =
+          i + n <= m && (String.sub sa i n = needle || go (i + 1))
+        in
+        go 0
+      in
+      report name (not (List.exists contains needles))
+        ("SA was:\n" ^ sa)
+
 let test_cap_contract () =
   sa_contains "capability token param + registration + root assume"
     "@capability(fs) fn read_it() -> i32 { return 7; }\n\
@@ -5060,8 +5075,9 @@ let test_cap_contract () =
       "contract sla_main_cap_fs cap_fs line 2";
       "@read_it(__sla_cap_fs: cap_fs(i64), \
        __sla_cap_net_none: cap_net_none(i64)) -> i32:";
-      "assume_cap cap_fs from contract:sla_main_cap_fs:2";
-      "call @read_it(0, 0)" ];
+      "__sla_cap_fs = assume_cap cap_fs from \
+       contract:sla_main_cap_fs:2";
+      "call @read_it(__sla_cap_fs, 0)" ];
   sa_contains "capability linear token pass-through"
     "@capability(net) fn ping() -> i32 { return 1; }\n\
      @capability(net) fn mid() -> i32 { return ping(); }\n\
@@ -5141,7 +5157,10 @@ let test_cap_contract () =
     [ "contract sla_ext_read_cap_fs cap_fs line 1";
       "@extern ext_read(x: i32, __sla_cap_fs: cap_fs(i64), \
        __sla_cap_net_none: cap_net_none(i64)) -> i32";
-      "call @ext_read(1, 0, 0)" ];
+      "contract sla_main_cap_fs cap_fs line 2";
+      "__sla_cap_fs = assume_cap cap_fs from \
+       contract:sla_main_cap_fs:2";
+      "call @ext_read(1, __sla_cap_fs, 0)" ];
   sa_contains "extern block annotated prototype charged"
     "extern \"C\" { @capability(net) fn ext_ping() -> i32; }\n\
      @capability(net) fn mid() -> i32 { return ext_ping(); }\n\
@@ -5174,7 +5193,7 @@ let test_cap_contract () =
      impl S { @capability(net) fn make() -> i32 { return 3; } }\n\
      @capability(net) fn main() -> i32 { return S::make(); }"
     [ "contract sla___sla_m_S_make_cap_net cap_net line 2";
-      "call @__sla_m_S_make(0, 0)" ];
+      "call @__sla_m_S_make(0, __sla_cap_net)" ];
   expect_sla_error "reject indirect closure laundering cap"
     "@capability(fs) fn a() -> i32 { return 1; }\n\
      fn b() -> i32 { let f = || a(); return f(); }\n\
@@ -5261,8 +5280,8 @@ let test_cap_contract () =
        __sla_cap_net: cap_net(i64)) -> i64 fails net:";
       "handle fails=net from contract:sla_id__i32_fails:1";
       "handle fails=net from contract:sla_id__i64_fails:1";
-      "call @id__i32(7, 0, 0)";
-      "call @id__i64(9, 0, 0)" ];
+      "call @id__i32(7, 0, __sla_cap_net)";
+      "call @id__i64(9, 0, __sla_cap_net)" ];
   sa_contains "generic annotated token pass-through"
     "@capability(fs) fn id<T>(x: T) -> T { return x; }\n\
      @capability(fs) fn mid() -> i32 { return id<i32>(7); }\n\
@@ -5278,6 +5297,52 @@ let test_cap_contract () =
      @capability(fs) fn b() -> i32 { \
        let a: i32 = id<i32>(7); let c: i64 = id<i64>(9); \
        return a; }\n\
+     fn main() -> i32 { return 0; }"
+    "used more than once";
+  (* cap-extern AD: extern holding-cap evidence is explicit in
+     the dump (contract registration, root assume binding the
+     token register, call passing that register, @extern token
+     parameters) and never a literal token for a held cap. *)
+  sa_contains "extern both caps explicit evidence chain"
+    "@capability(fs, net) @fails(io) extern fn ext_both(x: i32) \
+       -> i32;\n\
+     @capability(fs, net) fn main() -> i32 { return ext_both(3); }"
+    [ "contract sla_ext_both_cap_fs cap_fs line 1";
+      "contract sla_ext_both_cap_net cap_net line 1";
+      "contract sla_ext_both_fails fails line 1";
+      "@extern ext_both(x: i32, __sla_cap_fs: cap_fs(i64), \
+       __sla_cap_net: cap_net(i64)) -> i32 fails io";
+      "__sla_cap_fs = assume_cap cap_fs from \
+       contract:sla_main_cap_fs:2";
+      "__sla_cap_net = assume_cap cap_net from \
+       contract:sla_main_cap_net:2";
+      "call @ext_both(3, __sla_cap_fs, __sla_cap_net)" ];
+  sa_excludes "extern held cap never literal token in dump"
+    "@capability(fs) extern fn ext_read(x: i32) -> i32;\n\
+     @capability(fs) fn main() -> i32 { return ext_read(1); }"
+    [ "call @ext_read(1, 0"; "    assume_cap cap_fs from" ];
+  sa_contains "extern capability(none) explicit renounce dump"
+    "@capability(none) extern fn ext_pure() -> i32;\n\
+     fn main() -> i32 { return ext_pure(); }"
+    [ "@extern ext_pure(__sla_cap_fs_none: cap_fs_none(i64), \
+       __sla_cap_net_none: cap_net_none(i64)) -> i32";
+      "call @ext_pure(0, 0)" ];
+  sa_contains "extern block both caps via annotated caller"
+    "extern \"C\" { @capability(fs, net) fn ext_both() -> i32; }\n\
+     @capability(fs, net) fn mid() -> i32 { return ext_both(); }\n\
+     @capability(fs, net) fn main() -> i32 { return mid(); }"
+    [ "contract sla_ext_both_cap_fs cap_fs line 1";
+      "@extern ext_both(__sla_cap_fs: cap_fs(i64), \
+       __sla_cap_net: cap_net(i64)) -> i32";
+      "call @ext_both(__sla_cap_fs, __sla_cap_net)" ];
+  expect_sla_error "reject root holding wrong cap for extern"
+    "@capability(fs) extern fn ext_read() -> i32;\n\
+     @capability(net) fn main() -> i32 { return ext_read(); }"
+    "does not hold it";
+  expect_sla_error "reject extern token twice in annotated caller"
+    "@capability(fs) extern fn ext_read() -> i32;\n\
+     @capability(fs) fn b() -> i32 { \
+       return ext_read() + ext_read(); }\n\
      fn main() -> i32 { return 0; }"
     "used more than once"
 

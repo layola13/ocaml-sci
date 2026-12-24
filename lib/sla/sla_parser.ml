@@ -2422,7 +2422,8 @@ let derive_marker_impl sp tparams type_name default_tail names =
         ret_borrow_origin = None;
         body = { stmts = []; tail = Some tail };
         is_extern = false; is_proto = false; is_variadic = false;
-        va_name = None; fspan = sp },
+        va_name = None; fcaps = None; ffails = None;
+        fspan = sp },
       has_self )
   in
   let self_ty =

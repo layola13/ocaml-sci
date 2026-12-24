@@ -588,8 +588,10 @@ let cap_kind_name cap = "cap_" ^ cap
    held caps as [cap_fs(i64)] tokens, renounced caps as
    [cap_fs_none(i64)] (bear unit 1: any token parameter makes
    the function annotated, holding exactly the declared set).
-   [main] is a root: no token parameters, entry assume grants
-   instead (the native entry passes no token). *)
+   [main] is a root: no token parameters; its entry assume
+   binds the same token register name a parameter would
+   carry (the native entry passes no token), so root call
+   sites pass that register as explicit holding evidence. *)
 let cap_param_texts (f : func_decl) : string list =
   match f.fcaps with
   | None -> []
@@ -614,10 +616,16 @@ let fails_suffix (f : func_decl) : string =
 (* Call-site token arguments for an annotated callee, with the
    SLA-side checks bear's SA checker also enforces: the caller
    must hold each required cap (annotated caller passing its
-   linear token at most once; root [main] passing under its
-   entry assume grant), otherwise the call is rejected here
-   instead of laundering authority through an unannotated
-   helper. *)
+   linear token at most once; root [main] passing the token
+   register its entry assume binds, so the dump shows the
+   holding evidence chain contract -> assume -> call arg ->
+   callee token parameter instead of a literal [0] that is
+   indistinguishable from a renounced cap), otherwise the
+   call is rejected here instead of laundering authority
+   through an unannotated helper.  Renounced caps keep the
+   bear [0] spelling.  The root assume grant is ambient
+   (reusable across calls, e.g. two generic instantiations);
+   linearity is enforced for non-root token parameters. *)
 let cap_call_args ctx span (callee : func_decl) : string list =
   match callee.fcaps with
   | None -> []
@@ -629,7 +637,7 @@ let cap_call_args ctx span (callee : func_decl) : string list =
            else
              match ctx.cur_fcaps with
              | Some held when List.mem cap held ->
-                 if ctx.cur_fname = "main" then "0"
+                 if ctx.cur_fname = "main" then cap_token_reg cap
                  else begin
                    if Hashtbl.mem ctx.cap_used cap then
                      err span
@@ -20305,8 +20313,9 @@ let lower_func ctx (f : func_decl) =
          List.iter
            (fun cap ->
               emit ctx
-                (Printf.sprintf "assume_cap %s from contract:%s:%d"
-                   (cap_kind_name cap)
+                (Printf.sprintf
+                   "%s = assume_cap %s from contract:%s:%d"
+                   (cap_token_reg cap) (cap_kind_name cap)
                    (cap_contract_id f.fname cap) f.fspan.line))
            caps
      | _ -> ());
