@@ -155061,6 +155061,736 @@ L_D:
      && panb1_count t "call .Ltime_buf_valid" >= 10
      && panb1_count t "cmp rcx, 1179992660" = 1
      && panb1_count t "mov qword ptr [rdi], -1" >= 3);
+  (* io1 (89639): sa_io ten names guard.  ASM read
+     used recvfrom syscall 45 (broken on pipe/file
+     stdin), write_all/read_exact bad handle 6,
+     write h1 to fd0, read_line bound was saved-r14
+     (unbounded); three ends now i63 handle/len,
+     null data/slot loud, over-cap guards.  Probe
+     83 shapes match43/fork40/silent29 ->
+     match81/fork2 (panic101 detail residual)/
+     segment silent0. *)
+  try4_all "io1 wall bad 999"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_io_stdin() -> u64
+@extern sa_io_stdout() -> u64
+@extern sa_io_stderr() -> u64
+@extern sa_io_write(h: u64, p: ptr, len: u64, out_len: ptr) -> i32
+@extern sa_io_write_all(h: u64, p: ptr, len: u64) -> i32
+@extern sa_io_read(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_io_read_exact(h: u64, buf: ptr, len: u64) -> i32
+@extern sa_io_read_line(h: u64, maxb: u64, out_handle: ptr) -> i32
+@extern sa_io_close(h: u64) -> i32
+@extern sa_io_flush() -> i32
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_data(h: u64) -> ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 64
+    slot = alloc 8
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    store slot+0, 777 as i64
+    st = call @sa_io_write_all(999, &AB, 2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !buf
+    !slot
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "io1 write stdin1"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_io_stdin() -> u64
+@extern sa_io_stdout() -> u64
+@extern sa_io_stderr() -> u64
+@extern sa_io_write(h: u64, p: ptr, len: u64, out_len: ptr) -> i32
+@extern sa_io_write_all(h: u64, p: ptr, len: u64) -> i32
+@extern sa_io_read(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_io_read_exact(h: u64, buf: ptr, len: u64) -> i32
+@extern sa_io_read_line(h: u64, maxb: u64, out_handle: ptr) -> i32
+@extern sa_io_close(h: u64) -> i32
+@extern sa_io_flush() -> i32
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_data(h: u64) -> ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 64
+    slot = alloc 8
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    store slot+0, 777 as i64
+    st = call @sa_io_write(1, &AB, 2, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !buf
+    !slot
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    return 42
+|}
+    (42, "ok\n", "") (42, "abok\n", "") (42, "abok\n", "");
+  try4_all "io1 write len neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_io_stdin() -> u64
+@extern sa_io_stdout() -> u64
+@extern sa_io_stderr() -> u64
+@extern sa_io_write(h: u64, p: ptr, len: u64, out_len: ptr) -> i32
+@extern sa_io_write_all(h: u64, p: ptr, len: u64) -> i32
+@extern sa_io_read(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_io_read_exact(h: u64, buf: ptr, len: u64) -> i32
+@extern sa_io_read_line(h: u64, maxb: u64, out_handle: ptr) -> i32
+@extern sa_io_close(h: u64) -> i32
+@extern sa_io_flush() -> i32
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_data(h: u64) -> ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 64
+    slot = alloc 8
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    store slot+0, 777 as i64
+    st = call @sa_io_write(2, &AB, n1, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !buf
+    !slot
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "io1 write null pos loud"
+    (try ignore (run_str {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_io_stdin() -> u64
+@extern sa_io_stdout() -> u64
+@extern sa_io_stderr() -> u64
+@extern sa_io_write(h: u64, p: ptr, len: u64, out_len: ptr) -> i32
+@extern sa_io_write_all(h: u64, p: ptr, len: u64) -> i32
+@extern sa_io_read(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_io_read_exact(h: u64, buf: ptr, len: u64) -> i32
+@extern sa_io_read_line(h: u64, maxb: u64, out_handle: ptr) -> i32
+@extern sa_io_close(h: u64) -> i32
+@extern sa_io_flush() -> i32
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_data(h: u64) -> ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 64
+    slot = alloc 8
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    store slot+0, 777 as i64
+    st = call @sa_io_write(2, np, 2, slot)
+    done = eq cnt, 0
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !buf
+    !slot
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    return 42
+|}); false
+     with Interp.Runtime_error msg -> msg = "expected pointer");
+  check "io1 write null slot loud"
+    (try ignore (run_str {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_io_stdin() -> u64
+@extern sa_io_stdout() -> u64
+@extern sa_io_stderr() -> u64
+@extern sa_io_write(h: u64, p: ptr, len: u64, out_len: ptr) -> i32
+@extern sa_io_write_all(h: u64, p: ptr, len: u64) -> i32
+@extern sa_io_read(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_io_read_exact(h: u64, buf: ptr, len: u64) -> i32
+@extern sa_io_read_line(h: u64, maxb: u64, out_handle: ptr) -> i32
+@extern sa_io_close(h: u64) -> i32
+@extern sa_io_flush() -> i32
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_data(h: u64) -> ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 64
+    slot = alloc 8
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    store slot+0, 777 as i64
+    st = call @sa_io_write(2, &AB, 2, np)
+    done = eq cnt, 0
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !buf
+    !slot
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    return 42
+|}); false
+     with Interp.Runtime_error msg -> msg = "store to non-pointer");
+  try4_all "io1 close bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_io_stdin() -> u64
+@extern sa_io_stdout() -> u64
+@extern sa_io_stderr() -> u64
+@extern sa_io_write(h: u64, p: ptr, len: u64, out_len: ptr) -> i32
+@extern sa_io_write_all(h: u64, p: ptr, len: u64) -> i32
+@extern sa_io_read(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_io_read_exact(h: u64, buf: ptr, len: u64) -> i32
+@extern sa_io_read_line(h: u64, maxb: u64, out_handle: ptr) -> i32
+@extern sa_io_close(h: u64) -> i32
+@extern sa_io_flush() -> i32
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_data(h: u64) -> ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 64
+    slot = alloc 8
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    store slot+0, 777 as i64
+    v = add h63, 2
+    st = call @sa_io_close(v)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !buf
+    !slot
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "io1 read cap neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_io_stdin() -> u64
+@extern sa_io_stdout() -> u64
+@extern sa_io_stderr() -> u64
+@extern sa_io_write(h: u64, p: ptr, len: u64, out_len: ptr) -> i32
+@extern sa_io_write_all(h: u64, p: ptr, len: u64) -> i32
+@extern sa_io_read(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_io_read_exact(h: u64, buf: ptr, len: u64) -> i32
+@extern sa_io_read_line(h: u64, maxb: u64, out_handle: ptr) -> i32
+@extern sa_io_close(h: u64) -> i32
+@extern sa_io_flush() -> i32
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_data(h: u64) -> ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 64
+    slot = alloc 8
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    store slot+0, 777 as i64
+    st = call @sa_io_read(1, buf, n1, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !buf
+    !slot
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "io1 read cap over"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_io_stdin() -> u64
+@extern sa_io_stdout() -> u64
+@extern sa_io_stderr() -> u64
+@extern sa_io_write(h: u64, p: ptr, len: u64, out_len: ptr) -> i32
+@extern sa_io_write_all(h: u64, p: ptr, len: u64) -> i32
+@extern sa_io_read(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_io_read_exact(h: u64, buf: ptr, len: u64) -> i32
+@extern sa_io_read_line(h: u64, maxb: u64, out_handle: ptr) -> i32
+@extern sa_io_close(h: u64) -> i32
+@extern sa_io_flush() -> i32
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_data(h: u64) -> ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 64
+    slot = alloc 8
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    store slot+0, 777 as i64
+    st = call @sa_io_read(1, buf, over, slot)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !buf
+    !slot
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "io1 readx bad line neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_io_stdin() -> u64
+@extern sa_io_stdout() -> u64
+@extern sa_io_stderr() -> u64
+@extern sa_io_write(h: u64, p: ptr, len: u64, out_len: ptr) -> i32
+@extern sa_io_write_all(h: u64, p: ptr, len: u64) -> i32
+@extern sa_io_read(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_io_read_exact(h: u64, buf: ptr, len: u64) -> i32
+@extern sa_io_read_line(h: u64, maxb: u64, out_handle: ptr) -> i32
+@extern sa_io_close(h: u64) -> i32
+@extern sa_io_flush() -> i32
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_data(h: u64) -> ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 64
+    slot = alloc 8
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    store slot+0, 777 as i64
+    st = call @sa_io_read_exact(2, buf, 8)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_io_read_line(1, n1, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    st = call @sa_io_buffer_len(v)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !buf
+    !slot
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "io1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_io_stdin() -> u64
+@extern sa_io_stdout() -> u64
+@extern sa_io_stderr() -> u64
+@extern sa_io_write(h: u64, p: ptr, len: u64, out_len: ptr) -> i32
+@extern sa_io_write_all(h: u64, p: ptr, len: u64) -> i32
+@extern sa_io_read(h: u64, buf: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_io_read_exact(h: u64, buf: ptr, len: u64) -> i32
+@extern sa_io_read_line(h: u64, maxb: u64, out_handle: ptr) -> i32
+@extern sa_io_close(h: u64) -> i32
+@extern sa_io_flush() -> i32
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_data(h: u64) -> ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 64
+    slot = alloc 8
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    store slot+0, 777 as i64
+    st = call @sa_io_write(2, &AB, 2, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_io_read(1, buf, 0, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_io_read_line(1, 0, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !buf
+    !slot
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    return 42
+|} in
+     panb1_count t ".Lio_loud_ptr:" = 1
+     && panb1_count t ".Lio_loud_store:" = 1
+     && panb1_count t ".Lio_line_loop:" = 1
+     && panb1_count t ".Lio_panic101:" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
