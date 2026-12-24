@@ -3936,6 +3936,59 @@ let () =
   check "e2e56: 400-def successive chain x30 byte-equal off"
     !chain56_bench_ok;
 
+  (* layer2b-57: split_definitions two-entry exact-text memo.
+     A hit returns the identical list; a different text never
+     hits; after two other sources evict an entry the split
+     recomputes to an equal (not identical) list; duplicate
+     names keep their #n suffixes through the memo. *)
+  let src57a =
+    "fn f() -> i32 { return 1; }\nfn f() -> i32 { return 2; }\n"
+  in
+  let src57b = "fn g() -> i32 { return 3; }\n" in
+  let src57c = "fn h() -> i32 { return 4; }\n" in
+  let defs57a = split_definitions src57a in
+  check "e2e57: memo hit is identical list"
+    (split_definitions src57a == defs57a);
+  check "e2e57: duplicate names keep suffixes"
+    (List.map (fun d -> d.name) defs57a = [ "f"; "f#2" ]);
+  check "e2e57: different text does not hit"
+    (split_definitions src57b != defs57a
+     && List.map (fun d -> d.name) (split_definitions src57b)
+        = [ "g" ]);
+  ignore (split_definitions src57c);
+  let defs57a' = split_definitions src57a in
+  check "e2e57: evicted entry recomputes equal"
+    (defs57a' != defs57a
+     && List.map (fun d -> (d.name, d.hash, d.section, d.offset))
+          defs57a'
+        = List.map
+            (fun d -> (d.name, d.hash, d.section, d.offset))
+            defs57a);
+  check "e2e57: empty and preamble-only splits stable"
+    (split_definitions "" = []
+     && List.map (fun d -> d.name)
+          (split_definitions "// just a comment\n")
+        = [ "__preamble__" ]);
+  let chain57_idx = ref 0 in
+  let chain57_bench_ok = ref true in
+  bench43 "compile_prev57_chain400def" (fun () ->
+    let prev, prev_out, cur, cur_off =
+      List.nth chain53_pairs !chain57_idx
+    in
+    incr chain57_idx;
+    match
+      compile_prev_or_whole ~enabled:true ~prev_source:prev
+        ~prev_out ~source:cur ~whole:(fun () -> cur_off)
+    with
+    | out, Spliced ->
+        if out <> cur_off then chain57_bench_ok := false;
+        String.length out
+    | _ ->
+        chain57_bench_ok := false;
+        0);
+  check "e2e57: 400-def successive chain x30 byte-equal off"
+    !chain57_bench_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

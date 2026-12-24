@@ -331,7 +331,7 @@ let definition_starts s =
   done;
   List.rev !starts
 
-let split_definitions source =
+let split_definitions_uncached source =
   let n = String.length source in
   let starts = definition_starts source in
   let bounds =
@@ -358,6 +358,41 @@ let split_definitions source =
        in
        { name; kind; hash = hash_of section; section; offset = off })
     (build bounds)
+
+(* Layer 2b step 57: in-process memo for [split_definitions],
+   same shape as the step-52/53 memos.  Every compile split
+   both sources in [single_changed_def] (definition scan,
+   per-section [String.sub] copies and hashes -- 400 of each
+   on the chain), and successive compiles re-split last
+   round's current source as this round's prev; skeleton
+   building splits the current source again.  Keep the two
+   most recent splits keyed by exact source text (never a
+   digest: a hit must be the same text, not a probable one),
+   so retention is bounded to two programs and a miss is
+   just the old computation.  [def] records have no mutable
+   fields and no caller mutates the list, so sharing a hit
+   is identical to re-splitting.  A one-shot process simply
+   never hits twice. *)
+let split_definitions_memo : (string * def list) list ref = ref []
+
+let split_definitions source =
+  match
+    List.find_opt (fun (src, _) -> src = source)
+      !split_definitions_memo
+  with
+  | Some (_, defs) -> defs
+  | None ->
+      let defs = split_definitions_uncached source in
+      split_definitions_memo :=
+        (source, defs)
+        :: (match
+              List.filter
+                (fun (src, _) -> src <> source)
+                !split_definitions_memo
+            with
+            | first :: _ -> [ first ]
+            | [] -> []);
+      defs
 
 (* ---------- reference graph ---------- *)
 
