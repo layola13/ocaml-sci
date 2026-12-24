@@ -178977,6 +178977,3626 @@ L_D:
      && panb1_count t "sa_thread_raw_handle" = 4
      && panb1_count t "sa_thr_null_mutex" = 4
      && panb1_count t "mov eax, 231" = 1);
+  (* ta1 (91839): sa_task surface, all 13 names
+     (spawn, spawn_supervised, join, detach,
+     current, live_count, deadlock_guard_arm,
+     trap_info, monitor, net_wait, sleep_ns,
+     sleep_ms, yield).  ASM task state was a
+     64-slot (h-1)&63 alias table (65th spawn
+     overwrote slot 0: detach/monitor of the
+     first handle after detaching the 65th
+     silently returned 2), detach/monitor
+     exact-matched handles (bit63+live rejected
+     where interp Int64.to_int hits), net_wait
+     interest was esi i32-truncated (2^32+1 and
+     2^62+1 silently valid), and ASM null out
+     slots SIGSEGV while emit_c silently skipped
+     spawn/monitor/net_wait/current/live_count
+     null out where interp is loud
+     store-to-non-pointer rc1.  Direction
+     interp: ASM 4096-entry table keyed by full
+     handle, i63 handle/interest, loud null out
+     (ASM exit_group, emit_c loud store).
+     Probe 88 shapes match73/fork15/silent7 ->
+     match88/segment silent0.  Loud shapes are
+     probe-only (try4 interp throws). *)
+  try4_all "ta1 spawn entry null"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W_VT = vtable { call = @worker }
+@const N_VT = vtable { call = @noop }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_task_spawn(*entry: ptr, arg: ptr, &out_handle: ptr) -> i32
+@extern sa_task_spawn_supervised(*entry: ptr, arg: ptr, *sink: ptr, *sink_ctx: ptr, &out_handle: ptr) -> i32
+@extern sa_task_join(handle: u64) -> i32
+@extern sa_task_detach(handle: u64) -> i32
+@extern sa_task_current(&out_handle: ptr) -> i32
+@extern sa_task_live_count(&out_count: ptr) -> i32
+@extern sa_task_deadlock_guard_arm() -> i32
+@extern sa_task_trap_info(handle: u64, &out_code: ptr, &out_msg_ptr: ptr, &out_msg_len: ptr) -> i32
+@extern sa_task_monitor(handle: u64, &out_chan: ptr) -> i32
+@extern sa_task_net_wait(handle: u64, interest: u32, timeout_ns: i64, &out_ready: ptr) -> i32
+@extern sa_task_sleep_ns(ns: u64) -> i32
+@extern sa_task_sleep_ms(ms: u64) -> i32
+@extern sa_task_yield() -> i32
+@extern sa_chan_recv(handle: u64, &out_value: ptr, &out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, &out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, &out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@worker(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@noop(arg: ptr) -> i64:
+L_E:
+    !arg
+    return 7
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    mch = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 10 as i64
+    st = call @sa_task_spawn(*np, buf, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+0 as i64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !mch
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ta1 detach live bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W_VT = vtable { call = @worker }
+@const N_VT = vtable { call = @noop }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_task_spawn(*entry: ptr, arg: ptr, &out_handle: ptr) -> i32
+@extern sa_task_spawn_supervised(*entry: ptr, arg: ptr, *sink: ptr, *sink_ctx: ptr, &out_handle: ptr) -> i32
+@extern sa_task_join(handle: u64) -> i32
+@extern sa_task_detach(handle: u64) -> i32
+@extern sa_task_current(&out_handle: ptr) -> i32
+@extern sa_task_live_count(&out_count: ptr) -> i32
+@extern sa_task_deadlock_guard_arm() -> i32
+@extern sa_task_trap_info(handle: u64, &out_code: ptr, &out_msg_ptr: ptr, &out_msg_len: ptr) -> i32
+@extern sa_task_monitor(handle: u64, &out_chan: ptr) -> i32
+@extern sa_task_net_wait(handle: u64, interest: u32, timeout_ns: i64, &out_ready: ptr) -> i32
+@extern sa_task_sleep_ns(ns: u64) -> i32
+@extern sa_task_sleep_ms(ms: u64) -> i32
+@extern sa_task_yield() -> i32
+@extern sa_chan_recv(handle: u64, &out_value: ptr, &out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, &out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, &out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@worker(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@noop(arg: ptr) -> i64:
+L_E:
+    !arg
+    return 7
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    mch = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 10 as i64
+    vt = &W_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    v = load buf+0 as i64
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    !safe
+    !raw
+    !fnc
+    !vt
+    i = add h63, h
+    st = call @sa_task_detach(i)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_detach(h)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !mch
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ta1 monitor live"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W_VT = vtable { call = @worker }
+@const N_VT = vtable { call = @noop }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_task_spawn(*entry: ptr, arg: ptr, &out_handle: ptr) -> i32
+@extern sa_task_spawn_supervised(*entry: ptr, arg: ptr, *sink: ptr, *sink_ctx: ptr, &out_handle: ptr) -> i32
+@extern sa_task_join(handle: u64) -> i32
+@extern sa_task_detach(handle: u64) -> i32
+@extern sa_task_current(&out_handle: ptr) -> i32
+@extern sa_task_live_count(&out_count: ptr) -> i32
+@extern sa_task_deadlock_guard_arm() -> i32
+@extern sa_task_trap_info(handle: u64, &out_code: ptr, &out_msg_ptr: ptr, &out_msg_len: ptr) -> i32
+@extern sa_task_monitor(handle: u64, &out_chan: ptr) -> i32
+@extern sa_task_net_wait(handle: u64, interest: u32, timeout_ns: i64, &out_ready: ptr) -> i32
+@extern sa_task_sleep_ns(ns: u64) -> i32
+@extern sa_task_sleep_ms(ms: u64) -> i32
+@extern sa_task_yield() -> i32
+@extern sa_chan_recv(handle: u64, &out_value: ptr, &out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, &out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, &out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@worker(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@noop(arg: ptr) -> i64:
+L_E:
+    !arg
+    return 7
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    mch = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 10 as i64
+    vt = &W_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    v = load buf+0 as i64
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    !safe
+    !raw
+    !fnc
+    !vt
+    st = call @sa_task_monitor(h, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    mch = load slot+0 as i64
+    c = call @chknz(mch)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_len(mch, &slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_cap(mch, &slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    store slot2+0, 888 as i64
+    store slot2+8, 999 as i64
+    st = call @sa_chan_recv(mch, &slot2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, h)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+8 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_chan_destroy(mch)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 14
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !mch
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ta1 monitor live bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W_VT = vtable { call = @worker }
+@const N_VT = vtable { call = @noop }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_task_spawn(*entry: ptr, arg: ptr, &out_handle: ptr) -> i32
+@extern sa_task_spawn_supervised(*entry: ptr, arg: ptr, *sink: ptr, *sink_ctx: ptr, &out_handle: ptr) -> i32
+@extern sa_task_join(handle: u64) -> i32
+@extern sa_task_detach(handle: u64) -> i32
+@extern sa_task_current(&out_handle: ptr) -> i32
+@extern sa_task_live_count(&out_count: ptr) -> i32
+@extern sa_task_deadlock_guard_arm() -> i32
+@extern sa_task_trap_info(handle: u64, &out_code: ptr, &out_msg_ptr: ptr, &out_msg_len: ptr) -> i32
+@extern sa_task_monitor(handle: u64, &out_chan: ptr) -> i32
+@extern sa_task_net_wait(handle: u64, interest: u32, timeout_ns: i64, &out_ready: ptr) -> i32
+@extern sa_task_sleep_ns(ns: u64) -> i32
+@extern sa_task_sleep_ms(ms: u64) -> i32
+@extern sa_task_yield() -> i32
+@extern sa_chan_recv(handle: u64, &out_value: ptr, &out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, &out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, &out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@worker(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@noop(arg: ptr) -> i64:
+L_E:
+    !arg
+    return 7
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    mch = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 10 as i64
+    vt = &W_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    v = load buf+0 as i64
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    !safe
+    !raw
+    !fnc
+    !vt
+    i = add h63, h
+    st = call @sa_task_monitor(i, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    mch = load slot+0 as i64
+    c = call @chknz(mch)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_recv(mch, &slot2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, h)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 7
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !mch
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ta1 netwait interest big32+1"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W_VT = vtable { call = @worker }
+@const N_VT = vtable { call = @noop }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_task_spawn(*entry: ptr, arg: ptr, &out_handle: ptr) -> i32
+@extern sa_task_spawn_supervised(*entry: ptr, arg: ptr, *sink: ptr, *sink_ctx: ptr, &out_handle: ptr) -> i32
+@extern sa_task_join(handle: u64) -> i32
+@extern sa_task_detach(handle: u64) -> i32
+@extern sa_task_current(&out_handle: ptr) -> i32
+@extern sa_task_live_count(&out_count: ptr) -> i32
+@extern sa_task_deadlock_guard_arm() -> i32
+@extern sa_task_trap_info(handle: u64, &out_code: ptr, &out_msg_ptr: ptr, &out_msg_len: ptr) -> i32
+@extern sa_task_monitor(handle: u64, &out_chan: ptr) -> i32
+@extern sa_task_net_wait(handle: u64, interest: u32, timeout_ns: i64, &out_ready: ptr) -> i32
+@extern sa_task_sleep_ns(ns: u64) -> i32
+@extern sa_task_sleep_ms(ms: u64) -> i32
+@extern sa_task_yield() -> i32
+@extern sa_chan_recv(handle: u64, &out_value: ptr, &out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, &out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, &out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@worker(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@noop(arg: ptr) -> i64:
+L_E:
+    !arg
+    return 7
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    mch = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    i = add big32, 1
+    store slot+0, -1 as i64
+    st = call @sa_task_net_wait(999999, i, 0, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967296)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !mch
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ta1 netwait interest huge62+1"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W_VT = vtable { call = @worker }
+@const N_VT = vtable { call = @noop }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_task_spawn(*entry: ptr, arg: ptr, &out_handle: ptr) -> i32
+@extern sa_task_spawn_supervised(*entry: ptr, arg: ptr, *sink: ptr, *sink_ctx: ptr, &out_handle: ptr) -> i32
+@extern sa_task_join(handle: u64) -> i32
+@extern sa_task_detach(handle: u64) -> i32
+@extern sa_task_current(&out_handle: ptr) -> i32
+@extern sa_task_live_count(&out_count: ptr) -> i32
+@extern sa_task_deadlock_guard_arm() -> i32
+@extern sa_task_trap_info(handle: u64, &out_code: ptr, &out_msg_ptr: ptr, &out_msg_len: ptr) -> i32
+@extern sa_task_monitor(handle: u64, &out_chan: ptr) -> i32
+@extern sa_task_net_wait(handle: u64, interest: u32, timeout_ns: i64, &out_ready: ptr) -> i32
+@extern sa_task_sleep_ns(ns: u64) -> i32
+@extern sa_task_sleep_ms(ms: u64) -> i32
+@extern sa_task_yield() -> i32
+@extern sa_chan_recv(handle: u64, &out_value: ptr, &out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, &out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, &out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@worker(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@noop(arg: ptr) -> i64:
+L_E:
+    !arg
+    return 7
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    mch = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    i = add huge62, 1
+    store slot+0, -1 as i64
+    st = call @sa_task_net_wait(999999, i, 0, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967296)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !mch
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ta1 sleep ms over cap"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W_VT = vtable { call = @worker }
+@const N_VT = vtable { call = @noop }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_task_spawn(*entry: ptr, arg: ptr, &out_handle: ptr) -> i32
+@extern sa_task_spawn_supervised(*entry: ptr, arg: ptr, *sink: ptr, *sink_ctx: ptr, &out_handle: ptr) -> i32
+@extern sa_task_join(handle: u64) -> i32
+@extern sa_task_detach(handle: u64) -> i32
+@extern sa_task_current(&out_handle: ptr) -> i32
+@extern sa_task_live_count(&out_count: ptr) -> i32
+@extern sa_task_deadlock_guard_arm() -> i32
+@extern sa_task_trap_info(handle: u64, &out_code: ptr, &out_msg_ptr: ptr, &out_msg_len: ptr) -> i32
+@extern sa_task_monitor(handle: u64, &out_chan: ptr) -> i32
+@extern sa_task_net_wait(handle: u64, interest: u32, timeout_ns: i64, &out_ready: ptr) -> i32
+@extern sa_task_sleep_ns(ns: u64) -> i32
+@extern sa_task_sleep_ms(ms: u64) -> i32
+@extern sa_task_yield() -> i32
+@extern sa_chan_recv(handle: u64, &out_value: ptr, &out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, &out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, &out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@worker(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@noop(arg: ptr) -> i64:
+L_E:
+    !arg
+    return 7
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    mch = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_task_sleep_ms(18446744073710)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !mch
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ta1 many65 detach last then first"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W_VT = vtable { call = @worker }
+@const N_VT = vtable { call = @noop }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_task_spawn(*entry: ptr, arg: ptr, &out_handle: ptr) -> i32
+@extern sa_task_spawn_supervised(*entry: ptr, arg: ptr, *sink: ptr, *sink_ctx: ptr, &out_handle: ptr) -> i32
+@extern sa_task_join(handle: u64) -> i32
+@extern sa_task_detach(handle: u64) -> i32
+@extern sa_task_current(&out_handle: ptr) -> i32
+@extern sa_task_live_count(&out_count: ptr) -> i32
+@extern sa_task_deadlock_guard_arm() -> i32
+@extern sa_task_trap_info(handle: u64, &out_code: ptr, &out_msg_ptr: ptr, &out_msg_len: ptr) -> i32
+@extern sa_task_monitor(handle: u64, &out_chan: ptr) -> i32
+@extern sa_task_net_wait(handle: u64, interest: u32, timeout_ns: i64, &out_ready: ptr) -> i32
+@extern sa_task_sleep_ns(ns: u64) -> i32
+@extern sa_task_sleep_ms(ms: u64) -> i32
+@extern sa_task_yield() -> i32
+@extern sa_chan_recv(handle: u64, &out_value: ptr, &out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, &out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, &out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@worker(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@noop(arg: ptr) -> i64:
+L_E:
+    !arg
+    return 7
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    mch = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    c = call @chknz(h2)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    st = call @sa_task_detach(h2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_detach(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_detach(h)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 70
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !mch
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ta1 many65 monitor first after detach last"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W_VT = vtable { call = @worker }
+@const N_VT = vtable { call = @noop }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_task_spawn(*entry: ptr, arg: ptr, &out_handle: ptr) -> i32
+@extern sa_task_spawn_supervised(*entry: ptr, arg: ptr, *sink: ptr, *sink_ctx: ptr, &out_handle: ptr) -> i32
+@extern sa_task_join(handle: u64) -> i32
+@extern sa_task_detach(handle: u64) -> i32
+@extern sa_task_current(&out_handle: ptr) -> i32
+@extern sa_task_live_count(&out_count: ptr) -> i32
+@extern sa_task_deadlock_guard_arm() -> i32
+@extern sa_task_trap_info(handle: u64, &out_code: ptr, &out_msg_ptr: ptr, &out_msg_len: ptr) -> i32
+@extern sa_task_monitor(handle: u64, &out_chan: ptr) -> i32
+@extern sa_task_net_wait(handle: u64, interest: u32, timeout_ns: i64, &out_ready: ptr) -> i32
+@extern sa_task_sleep_ns(ns: u64) -> i32
+@extern sa_task_sleep_ms(ms: u64) -> i32
+@extern sa_task_yield() -> i32
+@extern sa_chan_recv(handle: u64, &out_value: ptr, &out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, &out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, &out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@worker(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@noop(arg: ptr) -> i64:
+L_E:
+    !arg
+    return 7
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    mch = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    c = call @chknz(h2)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    st = call @sa_task_detach(h2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_monitor(h, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    mch = load slot+0 as i64
+    c = call @chknz(mch)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_monitor(h2, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 72
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !mch
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "ta1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W_VT = vtable { call = @worker }
+@const N_VT = vtable { call = @noop }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_task_spawn(*entry: ptr, arg: ptr, &out_handle: ptr) -> i32
+@extern sa_task_spawn_supervised(*entry: ptr, arg: ptr, *sink: ptr, *sink_ctx: ptr, &out_handle: ptr) -> i32
+@extern sa_task_join(handle: u64) -> i32
+@extern sa_task_detach(handle: u64) -> i32
+@extern sa_task_current(&out_handle: ptr) -> i32
+@extern sa_task_live_count(&out_count: ptr) -> i32
+@extern sa_task_deadlock_guard_arm() -> i32
+@extern sa_task_trap_info(handle: u64, &out_code: ptr, &out_msg_ptr: ptr, &out_msg_len: ptr) -> i32
+@extern sa_task_monitor(handle: u64, &out_chan: ptr) -> i32
+@extern sa_task_net_wait(handle: u64, interest: u32, timeout_ns: i64, &out_ready: ptr) -> i32
+@extern sa_task_sleep_ns(ns: u64) -> i32
+@extern sa_task_sleep_ms(ms: u64) -> i32
+@extern sa_task_yield() -> i32
+@extern sa_chan_recv(handle: u64, &out_value: ptr, &out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, &out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, &out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@worker(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@noop(arg: ptr) -> i64:
+L_E:
+    !arg
+    return 7
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    mch = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    vt = &N_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    st = call @sa_task_spawn(*safe, buf, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    c = call @chknz(h2)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    st = call @sa_task_detach(h2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_detach(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_task_detach(h)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 70
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !mch
+    return 42|} in
+     panb1_count t ".Lta_loud_store:" = 1
+     && panb1_count t "sa_task_state" = 5
+     && panb1_count t "and ecx, 4095" = 4
+     && panb1_count t "mov eax, 231" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
