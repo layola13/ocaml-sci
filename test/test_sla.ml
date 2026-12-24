@@ -5496,6 +5496,20 @@ let test_cap_contract () =
 
 
 
+
+(* AW lower: emit/fresh-name text built by concat instead of
+   Printf.sprintf must keep the exact SA spellings (fresh regs,
+   labels, string consts, load/store/br shapes) and ty_name
+   error text. *)
+let test_aw_lower_concat () =
+  sa_contains "aw concat emit shapes"
+    "fn main() -> i32 { let v: Vec<i64> = Vec::new();      v.push(40); v.push(2); let s: string = \"hi\";      if v[0] + v[1] == 42 { println(\"{}\", s); return 0; };      return 1; }"
+    [ "sla_t"; "L_SLA_"; "SLA_STR_1"; "br "; "jmp L_SLA_" ];
+  expect_sla_error "aw ty_name vec spelling"
+    "fn f(x: Vec<Vec<i32>>) -> i32 { return x; }      fn main() -> i32 { return 0; }"
+    "Vec<Vec<i32>>"
+
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--run-file" :: path :: _ -> run_file path
@@ -5523,5 +5537,6 @@ let () =
       test_s4d ();
       test_unit21_s4b4 ();
       test_cap_contract ();
+      test_aw_lower_concat ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1

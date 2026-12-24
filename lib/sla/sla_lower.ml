@@ -570,6 +570,15 @@ let count_lines_from buf start =
   done;
   !n
 
+(* AW lower: SA line text is built with [^] concat, not
+   [Printf.sprintf].  sprintf allocates ~40-70 minor words per
+   call (format machinery) vs ~5-11 for concat; at ~385k
+   emitted lines + ~213k fresh reg/label names per large crate
+   that was the largest remaining lower allocation head after
+   the str-reseed removal.  Keep new emit sites in concat form
+   (string_of_int / Int64.to_string for numeric operands);
+   sprintf remains only for cold error messages and the
+   %.17g / %02x formatters. *)
 let emit ctx line =
   if not ctx.diverged then begin
     Buffer.add_string ctx.out "    ";
@@ -588,11 +597,11 @@ let emit_label ctx label =
 
 let fresh_reg ctx =
   ctx.reg_counter <- ctx.reg_counter + 1;
-  Printf.sprintf "sla_t%d" ctx.reg_counter
+  "sla_t" ^ string_of_int ctx.reg_counter
 
 let fresh_label ctx tag =
   ctx.label_counter <- ctx.label_counter + 1;
-  Printf.sprintf "L_SLA_%s_%d" tag ctx.label_counter
+  "L_SLA_" ^ tag ^ "_" ^ string_of_int ctx.label_counter
 
 let err span msg = Sla_error.error span msg
 
@@ -622,11 +631,10 @@ let cap_param_texts (f : func_decl) : string list =
       List.map
         (fun cap ->
            if List.mem cap caps then
-             Printf.sprintf "%s: %s(i64)" (cap_token_reg cap)
-               (cap_kind_name cap)
+             cap_token_reg cap ^ ": " ^ cap_kind_name cap ^ "(i64)"
            else
-             Printf.sprintf "%s_none: %s_none(i64)" (cap_token_reg cap)
-               (cap_kind_name cap))
+             cap_token_reg cap ^ "_none: " ^ cap_kind_name cap
+             ^ "_none(i64)")
         [ "fs"; "net" ]
 
 let fails_suffix (f : func_decl) : string =
@@ -710,29 +718,25 @@ let coll_key_name = function
 let rec ty_name = function
   | Prim t -> prim_name t
   | Raw_ptr -> "ptr"
-  | Array_ty (elem, n) -> Printf.sprintf "[%s; %d]" (ty_name elem) n
+  | Array_ty (elem, n) -> "[" ^ ty_name elem ^ "; " ^ string_of_int n ^ "]"
   | Struct_ty name -> name
   | Enum_ty name -> name
-  | Vec_ty elem -> Printf.sprintf "Vec<%s>" (ty_name elem)
-  | Box_ty elem -> Printf.sprintf "Box<%s>" (ty_name elem)
-  | Refcell_ty elem -> Printf.sprintf "RefCell<%s>" (ty_name elem)
-  | Slice_ty elem -> Printf.sprintf "&[%s]" (ty_name elem)
-  | Ref_ty elem -> Printf.sprintf "&%s" (ty_name elem)
-  | Iter_ty elem -> Printf.sprintf "Iter<%s>" (ty_name elem)
+  | Vec_ty elem -> "Vec<" ^ ty_name elem ^ ">"
+  | Box_ty elem -> "Box<" ^ ty_name elem ^ ">"
+  | Refcell_ty elem -> "RefCell<" ^ ty_name elem ^ ">"
+  | Slice_ty elem -> "&[" ^ ty_name elem ^ "]"
+  | Ref_ty elem -> "&" ^ ty_name elem
+  | Iter_ty elem -> "Iter<" ^ ty_name elem ^ ">"
   | Map_ty (kind, key) ->
-      Printf.sprintf "%s<%s, i32>" (coll_kind_name true kind)
-        (coll_key_name !key)
+      coll_kind_name true kind ^ "<" ^ coll_key_name !key ^ ", i32>"
   | Set_ty (kind, key) ->
-      Printf.sprintf "%s<%s>" (coll_kind_name false kind)
-        (coll_key_name !key)
+      coll_kind_name false kind ^ "<" ^ coll_key_name !key ^ ">"
   | Closure_ty (params, ret) ->
-      Printf.sprintf "|%s| -> %s"
-        (String.concat ", " (List.map ty_name params))
-        (ty_name ret)
+      "|" ^ String.concat ", " (List.map ty_name params)
+      ^ "| -> " ^ ty_name ret
   | Ty_var name -> name
   | Generic_ty (name, args) ->
-      Printf.sprintf "%s<%s>" name
-        (String.concat ", " (List.map ty_name args))
+      name ^ "<" ^ String.concat ", " (List.map ty_name args) ^ ">"
 
 let is_aggregate_ty = function
   | Struct_ty _ | Enum_ty _ -> true
@@ -809,7 +813,7 @@ let check_slice_elem_with span ~declared elem =
   | Raw_ptr -> ()
   | Struct_ty name | Enum_ty name ->
       if not (declared name) then
-        err span (Printf.sprintf "type '%s' is not declared" name)
+        err span ("type '" ^ (name) ^ "' is not declared")
   | Vec_ty _ -> ()
   | Box_ty _ | Refcell_ty _ ->
       err span
@@ -1042,14 +1046,13 @@ let build_layouts (prog : program) :
            if Hashtbl.mem sdecls sd.sname || Hashtbl.mem edecls sd.sname
            then
              err sd.sspan
-               (Printf.sprintf "duplicate type declaration '%s'" sd.sname);
+               ("duplicate type declaration '" ^ (sd.sname) ^ "'");
            let seen = ref [] in
            List.iter
              (fun (fname, _) ->
                 if List.mem fname !seen then
                   err sd.sspan
-                    (Printf.sprintf
-                       "duplicate field '%s' in struct '%s'" fname sd.sname);
+                    ("duplicate field '" ^ (fname) ^ "' in struct '" ^ (sd.sname) ^ "'");
                 seen := fname :: !seen)
              sd.sfields;
            Hashtbl.add sdecls sd.sname sd
@@ -1057,7 +1060,7 @@ let build_layouts (prog : program) :
            if Hashtbl.mem sdecls ed.ename || Hashtbl.mem edecls ed.ename
            then
              err ed.espan
-               (Printf.sprintf "duplicate type declaration '%s'" ed.ename);
+               ("duplicate type declaration '" ^ (ed.ename) ^ "'");
            Hashtbl.add edecls ed.ename ed
        | _ -> ())
     prog.decls;
@@ -1085,10 +1088,10 @@ let build_layouts (prog : program) :
              (prim_name t))
     | Struct_ty name ->
         if not (Hashtbl.mem sdecls name) then
-          err span (Printf.sprintf "struct '%s' is not declared" name)
+          err span ("struct '" ^ (name) ^ "' is not declared")
     | Enum_ty name ->
         if not (Hashtbl.mem edecls name) then
-          err span (Printf.sprintf "enum '%s' is not declared" name)
+          err span ("enum '" ^ (name) ^ "' is not declared")
     | Vec_ty inner -> check_vec_field_elem span inner
     | Box_ty _ | Refcell_ty _ ->
         err span
@@ -1185,7 +1188,7 @@ let build_layouts (prog : program) :
                 aggregates have no finite layout in sla unit 7"
                name);
         (match Hashtbl.find_opt sdecls name with
-         | None -> err span (Printf.sprintf "struct '%s' is not declared" name)
+         | None -> err span ("struct '" ^ (name) ^ "' is not declared")
          | Some sd ->
              let visiting = name :: visiting in
              let off = ref 0 in
@@ -1219,7 +1222,7 @@ let build_layouts (prog : program) :
                 aggregates have no finite layout in sla unit 7"
                name);
         (match Hashtbl.find_opt edecls name with
-         | None -> err span (Printf.sprintf "enum '%s' is not declared" name)
+         | None -> err span ("enum '" ^ (name) ^ "' is not declared")
          | Some ed ->
              let visiting = name :: visiting in
              (* Effective discriminants: explicit values only on
@@ -1235,9 +1238,7 @@ let build_layouts (prog : program) :
                  (fun (v : enum_variant) ->
                     if List.mem v.vname !seen_var then
                       err v.vspan
-                        (Printf.sprintf
-                           "duplicate variant '%s' in enum '%s'"
-                           v.vname name);
+                        ("duplicate variant '" ^ (v.vname) ^ "' in enum '" ^ (name) ^ "'");
                     seen_var := v.vname :: !seen_var;
                     let seen_f = ref [] in
                     List.iter
@@ -1309,17 +1310,17 @@ let build_layouts (prog : program) :
 let struct_layout ctx span name =
   match Hashtbl.find_opt ctx.structs name with
   | Some sl -> sl
-  | None -> err span (Printf.sprintf "struct '%s' is not declared" name)
+  | None -> err span ("struct '" ^ (name) ^ "' is not declared")
 
 let enum_layout ctx span name =
   match Hashtbl.find_opt ctx.enums name with
   | Some el -> el
-  | None -> err span (Printf.sprintf "enum '%s' is not declared" name)
+  | None -> err span ("enum '" ^ (name) ^ "' is not declared")
 
 let aggregate_size ctx span = function
   | Struct_ty name -> (struct_layout ctx span name).sl_size
   | Enum_ty name -> (enum_layout ctx span name).el_size
-  | ty -> err span (Printf.sprintf "type %s is not an aggregate" (ty_name ty))
+  | ty -> err span ("type " ^ ((ty_name ty)) ^ " is not an aggregate")
 
 (* Register (or reuse) an [@const utf8] blob for [content] and
    return its ptr operand text ([&SLA_STR_n]). *)
@@ -1328,7 +1329,7 @@ let string_const ctx content =
   | Some name -> "&" ^ name
   | None ->
       let name =
-        Printf.sprintf "SLA_STR_%d" (Hashtbl.length ctx.consts + 1)
+        "SLA_STR_" ^ string_of_int (Hashtbl.length ctx.consts + 1)
       in
       Hashtbl.add ctx.consts content name;
       ctx.const_order <- name :: ctx.const_order;
@@ -1476,11 +1477,10 @@ let int_lit_fits lexeme suffix_ty ty ~neg =
 let int_operand span lexeme suffix_ty ty ~neg =
   let (bits, magnitude_ok) = int_lit_bits lexeme suffix_ty in
   if not magnitude_ok then
-    err span (Printf.sprintf "integer literal '%s' is out of range" lexeme);
+    err span ("integer literal '" ^ (lexeme) ^ "' is out of range");
   if not (int_lit_fits lexeme suffix_ty ty ~neg) then
     err span
-      (Printf.sprintf "integer literal '%s' does not fit in %s" lexeme
-         (prim_name ty));
+      ("integer literal '" ^ (lexeme) ^ "' does not fit in " ^ ((prim_name ty)));
   let unsigned_decimal v =
     if v = 0L then "0"
     else begin
@@ -1599,7 +1599,7 @@ let rec eval_const_int ctx ty (e : expr) : int64 =
        | `Int v -> w v
        | _ ->
            err e.espan
-             (Printf.sprintf "const '%s' is not an integer const" name))
+             ("const '" ^ (name) ^ "' is not an integer const"))
   | Unary (Neg, inner) -> w (Int64.neg (eval_const_int ctx ty inner))
   | Unary (Bit_not, inner) -> w (Int64.lognot (eval_const_int ctx ty inner))
   | Cast (inner, Prim pt) when is_integer_ty pt ->
@@ -1656,7 +1656,7 @@ and eval_const_float ctx (e : expr) : float =
        | `Float f -> f
        | _ ->
            err e.espan
-             (Printf.sprintf "const '%s' is not a float const" name))
+             ("const '" ^ (name) ^ "' is not a float const"))
   | Unary (Neg, inner) -> -.eval_const_float ctx inner
   | Cast (inner, Prim pt) when is_float_ty pt ->
       if const_expr_is_float ctx inner then eval_const_float ctx inner
@@ -1678,8 +1678,7 @@ and eval_const_float ctx (e : expr) : float =
                     | _ -> true)
                | _ ->
                    err inner.espan
-                     (Printf.sprintf
-                        "const '%s' is not an integer const" name))
+                     ("const '" ^ (name) ^ "' is not an integer const"))
           | _ -> (eval_const_int ctx Sa_types.I64 inner, true)
         in
         if signed || v >= 0L then Int64.to_float v
@@ -1816,7 +1815,7 @@ and eval_const_bool ctx (e : expr) : bool =
        | `Bool b -> b
        | _ ->
            err e.espan
-             (Printf.sprintf "const '%s' is not a bool const" name))
+             ("const '" ^ (name) ^ "' is not a bool const"))
   | Unary (Not, inner) -> not (eval_const_bool ctx inner)
   | Binary (And, a, b) -> eval_const_bool ctx a && eval_const_bool ctx b
   | Binary (Or, a, b) -> eval_const_bool ctx a || eval_const_bool ctx b
@@ -1863,7 +1862,7 @@ and eval_const_str ctx (e : expr) : string =
        | `Str s -> s
        | _ ->
            err e.espan
-             (Printf.sprintf "const '%s' is not a string const" name))
+             ("const '" ^ (name) ^ "' is not a string const"))
   | Binary (Add, a, b) -> eval_const_str ctx a ^ eval_const_str ctx b
   | _ ->
       err e.espan
@@ -1880,7 +1879,7 @@ let build_consts ctx (prog : program) =
        | Const cd ->
            if Hashtbl.mem ctx.const_values cd.cname then
              err cd.cspan
-               (Printf.sprintf "duplicate const '%s'" cd.cname);
+               ("duplicate const '" ^ (cd.cname) ^ "'");
            (* Redeclaration (unit 18): the top-level value
               namespace is shared, so a const may not reuse a
               function name.  [ctx.sigs] is complete before
@@ -1966,9 +1965,7 @@ let build_consts ctx (prog : program) =
                             els
                         | _ ->
                             err cd.cvalue.espan
-                              (Printf.sprintf
-                                 "const '%s' is not an array const"
-                                 other))
+                              ("const '" ^ (other) ^ "' is not an array const"))
                    | _ ->
                        err cd.cvalue.espan
                          "array const values in sla unit 17 are \
@@ -2024,8 +2021,7 @@ let const_operand ctx _span _name (cv : const_value) : operand * ty =
        | Array_ty (Prim elem, n) ->
            let home = fresh_reg ctx in
            emit ctx
-             (Printf.sprintf "%s = stack_alloc %d" home
-                (max 1 (n * elem_stride elem)));
+             ((home) ^ " = stack_alloc " ^ string_of_int ((max 1 (n * elem_stride elem))));
            List.iteri
              (fun i (sc : const_scalar) ->
                 let off = i * elem_stride elem in
@@ -2054,30 +2050,24 @@ let const_operand ctx _span _name (cv : const_value) : operand * ty =
                        | Sa_types.U8 | Sa_types.U16 | Sa_types.U32 ->
                            let r = fresh_reg ctx in
                            emit ctx
-                             (Printf.sprintf "%s = trunc %s as %s" r
-                                text (prim_name elem));
+                             ((r) ^ " = trunc " ^ (text) ^ " as " ^ ((prim_name elem)));
                            r
                        | _ -> text
                      in
                      emit ctx
-                       (Printf.sprintf "store %s+%d, %s as %s" home
-                          off text (prim_name elem))
+                       ("store " ^ (home) ^ "+" ^ string_of_int (off) ^ ", " ^ (text) ^ " as " ^ ((prim_name elem)))
                  | `Bool b ->
                      emit ctx
-                       (Printf.sprintf "store %s+%d, %s as i1" home
-                          off (if b then "1" else "0"))
+                       ("store " ^ (home) ^ "+" ^ string_of_int (off) ^ ", " ^ ((if b then "1" else "0")) ^ " as i1")
                  | `Str s ->
                      let text = string_const ctx s in
                      emit ctx
-                       (Printf.sprintf "store %s+%d, %s as ptr" home
-                          off text);
+                       ("store " ^ (home) ^ "+" ^ string_of_int (off) ^ ", " ^ (text) ^ " as ptr");
                      emit ctx
-                       (Printf.sprintf "store %s+%d, %d as u64" home
-                          (off + 8) (String.length s))
+                       ("store " ^ (home) ^ "+" ^ string_of_int ((off + 8)) ^ ", " ^ string_of_int ((String.length s)) ^ " as u64")
                  | `Float f ->
                      emit ctx
-                       (Printf.sprintf "store %s+%d, %s as %s" home
-                          off (float_text f) (prim_name elem))))
+                       ("store " ^ (home) ^ "+" ^ string_of_int (off) ^ ", " ^ ((float_text f)) ^ " as " ^ ((prim_name elem)))))
              elems;
            (Reg home, cv.cv_ty)
        | _ -> err _span "internal: array const without array type")
@@ -2088,14 +2078,13 @@ let wrap ctx span operand ty =
   | Sa_types.U8 | Sa_types.U16 | Sa_types.U32 ->
       let r = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = trunc %s as %s" r (operand_text operand)
-           (prim_name ty));
+        ((r) ^ " = trunc " ^ ((operand_text operand)) ^ " as " ^ ((prim_name ty)));
       Reg r
   | Sa_types.I64 | Sa_types.U64 | Sa_types.I1 -> operand
   | Sa_types.F64 -> operand
   | _ ->
       err span
-        (Printf.sprintf "cannot wrap a value of type '%s'" (prim_name ty))
+        ("cannot wrap a value of type '" ^ ((prim_name ty)) ^ "'")
 
 let ensure_reg ctx operand ty =
   match operand with
@@ -2110,13 +2099,13 @@ let ensure_reg ctx operand ty =
       let src =
         if String.length s > 0 && s.[0] = '&' then begin
           let t = fresh_reg ctx in
-          emit ctx (Printf.sprintf "%s = %s" t s);
+          emit ctx ((t) ^ " = " ^ (s));
           t
         end
         else s
       in
       let r = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = %s as %s" r src (prim_name ty));
+      emit ctx ((r) ^ " = " ^ (src) ^ " as " ^ ((prim_name ty)));
       Reg r
 
 (* Copy a register operand through a value-preserving op so the
@@ -2133,13 +2122,13 @@ let copy_operand ctx span operand ty =
   | Reg r ->
       let t = fresh_reg ctx in
       (match ty with
-       | Sa_types.I1 -> emit ctx (Printf.sprintf "%s = eq %s, 1" t r)
+       | Sa_types.I1 -> emit ctx ((t) ^ " = eq " ^ (r) ^ ", 1")
        | Sa_types.F64 ->
            (* [fmul] by 1.0 is exact for every finite value and
               preserves -0.0/inf signs, unlike an integer [add]
               on the bit pattern. *)
-           emit ctx (Printf.sprintf "%s = fmul %s, 1.0" t r)
-       | _ -> emit ctx (Printf.sprintf "%s = add %s, 0" t r));
+           emit ctx ((t) ^ " = fmul " ^ (r) ^ ", 1.0")
+       | _ -> emit ctx ((t) ^ " = add " ^ (r) ^ ", 0"));
       wrap ctx span (Reg t) ty
 
 (* Convert an integer operand to another integer type (the
@@ -2157,9 +2146,7 @@ let convert ctx span (opnd : operand) from_ty to_ty =
   else if is_integer_ty from_ty && is_float_ty to_ty then begin
     let r = fresh_reg ctx in
     emit ctx
-      (Printf.sprintf "%s = %s %s as f64" r
-         (if is_signed_ty from_ty then "sitofp" else "uitofp")
-         (operand_text opnd));
+      ((r) ^ " = " ^ ((if is_signed_ty from_ty then "sitofp" else "uitofp")) ^ " " ^ ((operand_text opnd)) ^ " as f64");
     Reg r
   end else if is_float_ty from_ty && is_integer_ty to_ty then begin
     (* [fptosi] to i64 first, then [wrap]: the interpreter's
@@ -2169,7 +2156,7 @@ let convert ctx span (opnd : operand) from_ty to_ty =
        sign. *)
     let r = fresh_reg ctx in
     emit ctx
-      (Printf.sprintf "%s = fptosi %s as i64" r (operand_text opnd));
+      ((r) ^ " = fptosi " ^ ((operand_text opnd)) ^ " as i64");
     wrap ctx span (Reg r) to_ty
   end else if is_integer_ty from_ty && is_integer_ty to_ty then begin
     let wf = Sa_types.prim_type_bits from_ty in
@@ -2179,9 +2166,7 @@ let convert ctx span (opnd : operand) from_ty to_ty =
     else begin
       let r = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = %s %s as %s" r
-           (if is_signed_ty from_ty then "sext" else "zext")
-           (operand_text opnd) (prim_name to_ty));
+        ((r) ^ " = " ^ ((if is_signed_ty from_ty then "sext" else "zext")) ^ " " ^ ((operand_text opnd)) ^ " as " ^ ((prim_name to_ty)));
       Reg r
     end
   end else opnd
@@ -2200,13 +2185,11 @@ let coerce ctx span (opnd : operand) from_ty to_ty =
         convert ctx span opnd pf pt
       else
         err span
-          (Printf.sprintf "type mismatch: %s where %s was expected"
-             (prim_name pf) (prim_name pt))
+          ("type mismatch: " ^ ((prim_name pf)) ^ " where " ^ ((prim_name pt)) ^ " was expected")
   | Iter_ty _, Iter_ty _ when from_ty = to_ty -> opnd
   | _ ->
       err span
-        (Printf.sprintf "type mismatch: %s where %s was expected"
-           (ty_name from_ty) (ty_name to_ty))
+        ("type mismatch: " ^ ((ty_name from_ty)) ^ " where " ^ ((ty_name to_ty)) ^ " was expected")
 
 (* Common integer type for a binary operation: the wider width
    wins; on a tie the signed type wins. *)
@@ -2227,7 +2210,7 @@ type env = (string * (string * ty * bool)) list
 let lookup_env span env name =
   match List.assoc_opt name env with
   | Some v -> v
-  | None -> err span (Printf.sprintf "undefined variable '%s'" name)
+  | None -> err span ("undefined variable '" ^ (name) ^ "'")
 
 (* Unit 18 String move tracking.  An owned String (a computed
    string, a string call result, a by-value String parameter)
@@ -3184,8 +3167,7 @@ and static_ty ctx env (e : expr) : ty option =
                 lowering. *)
              (match
                 Hashtbl.find_opt ctx.vec_infer
-                  (Printf.sprintf "%s:%d:%d" ctx.cur_fname
-                     e.espan.start e.espan.stop)
+                  ((ctx.cur_fname) ^ ":" ^ string_of_int (e.espan.start) ^ ":" ^ string_of_int (e.espan.stop))
               with
               | Some elem -> Some (Vec_ty elem)
               | None -> None)
@@ -4728,9 +4710,7 @@ let rec refcell_payload_size ctx span (elem : ty) : int =
   | Array_ty (e, n) -> n * array_elem_stride ctx span e
   | _ ->
       err span
-        (Printf.sprintf
-           "RefCell<%s> is not in the sla unit 21 subset"
-           (ty_name elem))
+        ("RefCell<" ^ ((ty_name elem)) ^ "> is not in the sla unit 21 subset")
 
 and refcell_clone ctx span (opnd : operand) (elem : ty) : string =
   (* Clone-transfer a RefCell value: a fresh block holding a
@@ -4738,10 +4718,9 @@ and refcell_clone ctx span (opnd : operand) (elem : ty) : string =
   let (base, mat) = ptr_reg_of ctx opnd in
   let nb = fresh_reg ctx in
   emit ctx
-    (Printf.sprintf "%s = alloc %d" nb
-       (refcell_payload_size ctx span elem));
+    ((nb) ^ " = alloc " ^ string_of_int ((refcell_payload_size ctx span elem)));
   copy_bytes ctx nb base (refcell_payload_size ctx span elem);
-  if mat then emit ctx (Printf.sprintf "!%s" base);
+  if mat then emit ctx ("!" ^ (base));
   nb
 
 and load_payload_at ctx span base off (elem : ty) : operand * ty =
@@ -4749,21 +4728,20 @@ and load_payload_at ctx span base off (elem : ty) : operand * ty =
   | Prim Sa_types.Ptr ->
       let a = addr_of ctx base off in
       let p = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" p a);
+      emit ctx ((p) ^ " = load " ^ (a) ^ "+0 as ptr");
       let l = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+8 as u64" l a);
+      emit ctx ((l) ^ " = load " ^ (a) ^ "+8 as u64");
       Hashtbl.replace ctx.str_lens p l;
       Hashtbl.replace ctx.str_durable p false;
       (Reg p, Prim Sa_types.Ptr)
   | Prim t ->
       let r = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = load %s+%d as %s" r base off
-           (prim_name t));
+        ((r) ^ " = load " ^ (base) ^ "+" ^ string_of_int (off) ^ " as " ^ ((prim_name t)));
       (Reg r, Prim t)
   | Raw_ptr | Box_ty _ | Refcell_ty _ ->
       let r = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+%d as ptr" r base off);
+      emit ctx ((r) ^ " = load " ^ (base) ^ "+" ^ string_of_int (off) ^ " as ptr");
       (Reg r, elem)
   | Struct_ty _ | Enum_ty _ | Array_ty _ | Vec_ty _ ->
       (* The payload home sits inline at [base + off]; the
@@ -4796,11 +4774,11 @@ and deref_pointer ctx env (e : expr) : string * ty option =
        | Some (Box_ty elem) | Some (Refcell_ty elem)
        | Some (Ref_ty elem) ->
            let r = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = load %s+0 as ptr" r addr);
+           emit ctx ((r) ^ " = load " ^ (addr) ^ "+0 as ptr");
            (r, Some elem)
        | Some Raw_ptr ->
            let r = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = load %s+0 as ptr" r addr);
+           emit ctx ((r) ^ " = load " ^ (addr) ^ "+0 as ptr");
            (r, None)
        | Some ty ->
            err e.espan
@@ -4880,26 +4858,26 @@ and ref_value_addr ctx env (place : expr) : string * ty =
                 (reg, ty)
             | Box_ty _ | Refcell_ty _ ->
                 let slot = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = stack_alloc 8" slot);
+                emit ctx ((slot) ^ " = stack_alloc 8");
                 emit ctx
-                  (Printf.sprintf "store %s+0, %s as ptr" slot reg);
+                  ("store " ^ (slot) ^ "+0, " ^ (reg) ^ " as ptr");
                 ctx.pending_writebacks <-
                   (fun () ->
                      let v = fresh_reg ctx in
                      emit ctx
-                       (Printf.sprintf "%s = load %s+0 as ptr" v slot);
+                       ((v) ^ " = load " ^ (slot) ^ "+0 as ptr");
                      if v <> reg then
-                       emit ctx (Printf.sprintf "%s = %s" reg v))
+                       emit ctx ((reg) ^ " = " ^ (v)))
                   :: ctx.pending_writebacks;
                 (slot, ty)
             | Slice_ty _ ->
                 let (ptr, len, _e) = slice_pair ctx env place in
                 let slot = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = stack_alloc 16" slot);
+                emit ctx ((slot) ^ " = stack_alloc 16");
                 emit ctx
-                  (Printf.sprintf "store %s+0, %s as ptr" slot ptr);
+                  ("store " ^ (slot) ^ "+0, " ^ (ptr) ^ " as ptr");
                 emit ctx
-                  (Printf.sprintf "store %s+8, %s as u64" slot len);
+                  ("store " ^ (slot) ^ "+8, " ^ (len) ^ " as u64");
                 ctx.pending_writebacks <-
                   (fun () ->
                      let (p2, l2) = slice_pair_load ctx slot in
@@ -4909,11 +4887,11 @@ and ref_value_addr ctx env (place : expr) : string * ty =
             | Prim Sa_types.Ptr ->
                 let (ptr, len) = string_operand ctx env place in
                 let slot = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = stack_alloc 16" slot);
+                emit ctx ((slot) ^ " = stack_alloc 16");
                 emit ctx
-                  (Printf.sprintf "store %s+0, %s as ptr" slot ptr);
+                  ("store " ^ (slot) ^ "+0, " ^ (ptr) ^ " as ptr");
                 emit ctx
-                  (Printf.sprintf "store %s+8, %s as u64" slot len);
+                  ("store " ^ (slot) ^ "+8, " ^ (len) ^ " as u64");
                 ctx.pending_writebacks <-
                   (fun () ->
                      let (p2, l2) = slice_pair_load ctx slot in
@@ -4922,39 +4900,36 @@ and ref_value_addr ctx env (place : expr) : string * ty =
                 (slot, ty)
             | Prim t ->
                 let slot = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = stack_alloc 8" slot);
+                emit ctx ((slot) ^ " = stack_alloc 8");
                 emit ctx
-                  (Printf.sprintf "store %s+0, %s as %s" slot reg
-                     (prim_name t));
+                  ("store " ^ (slot) ^ "+0, " ^ (reg) ^ " as " ^ ((prim_name t)));
                 ctx.pending_writebacks <-
                   (fun () ->
                      let v = fresh_reg ctx in
                      emit ctx
-                       (Printf.sprintf "%s = load %s+0 as %s" v slot
-                          (prim_name t));
+                       ((v) ^ " = load " ^ (slot) ^ "+0 as " ^ ((prim_name t)));
                      let cv = copy_operand ctx place.espan (Reg v) t in
                      match cv with
                      | Imm txt ->
                          emit ctx
-                           (Printf.sprintf "%s = %s as %s" reg txt
-                              (prim_name t))
+                           ((reg) ^ " = " ^ (txt) ^ " as " ^ ((prim_name t)))
                      | Reg r ->
                          if r <> reg then
-                           emit ctx (Printf.sprintf "%s = %s" reg r))
+                           emit ctx ((reg) ^ " = " ^ (r)))
                   :: ctx.pending_writebacks;
                 (slot, ty)
             | Raw_ptr ->
                 let slot = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = stack_alloc 8" slot);
+                emit ctx ((slot) ^ " = stack_alloc 8");
                 emit ctx
-                  (Printf.sprintf "store %s+0, %s as ptr" slot reg);
+                  ("store " ^ (slot) ^ "+0, " ^ (reg) ^ " as ptr");
                 ctx.pending_writebacks <-
                   (fun () ->
                      let v = fresh_reg ctx in
                      emit ctx
-                       (Printf.sprintf "%s = load %s+0 as ptr" v slot);
+                       ((v) ^ " = load " ^ (slot) ^ "+0 as ptr");
                      if v <> reg then
-                       emit ctx (Printf.sprintf "%s = %s" reg v))
+                       emit ctx ((reg) ^ " = " ^ (v)))
                   :: ctx.pending_writebacks;
                 (slot, ty)
             | _ ->
@@ -5033,7 +5008,7 @@ and lower_deref ctx env ~expected (e : expr) (inner : expr)
          when addr <> ""
               && not (String.contains addr '+')
               && not (String.contains addr ' ') ->
-           emit ctx (Printf.sprintf "!%s" addr)
+           emit ctx ("!" ^ (addr))
        | _ -> ());
       result
 
@@ -5081,7 +5056,7 @@ and vec_roots_of ctx home =
   | None -> []
 
 and vec_store_root_idx ctx home idx =
-  emit ctx (Printf.sprintf "store %s+24, %d as u64" home idx)
+  emit ctx ("store " ^ (home) ^ "+24, " ^ string_of_int (idx) ^ " as u64")
 
 (* Free the root named by the home's +24 index, skipping
    [except] (the root a grow just allocated, which is not
@@ -5107,8 +5082,8 @@ and vec_release_current_root ctx home buf ~except =
      homes) keep the pre-existing no-op release. *)
   ignore (buf, except);
   let fr = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = load %s+0 as ptr" fr home);
-  emit ctx (Printf.sprintf "!%s" fr)
+  emit ctx ((fr) ^ " = load " ^ (home) ^ "+0 as ptr");
+  emit ctx ("!" ^ (fr))
 
 and release_helper_name prefix name =
   let b = Buffer.create (String.length name + 16) in
@@ -5191,9 +5166,9 @@ and release_at_raw ctx addr ty =
   match ty with
   | Box_ty elem | Refcell_ty elem ->
       let base = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" base addr);
+      emit ctx ((base) ^ " = load " ^ (addr) ^ "+0 as ptr");
       release_at ctx base elem;
-      emit ctx (Printf.sprintf "!%s" base)
+      emit ctx ("!" ^ (base))
   | Struct_ty name ->
       if List.mem name ctx.release_expanding then begin
         (* Recursive type: delegate to the generated helper
@@ -5204,8 +5179,7 @@ and release_at_raw ctx addr ty =
             ctx.release_helper_order @ [ name ]
         end;
         emit ctx
-          (Printf.sprintf "call @%s(%s)"
-             (release_helper_name "__sla_release_" name) addr)
+          ("call @" ^ ((release_helper_name "__sla_release_" name)) ^ "(" ^ (addr) ^ ")")
       end else begin
         let sl = struct_layout ctx Sla_error.dummy_span name in
         let expand () =
@@ -5237,8 +5211,7 @@ and release_at_raw ctx addr ty =
                   ctx.release_helper_order <-
                     ctx.release_helper_order @ [ name ]
                 end)
-            ~call:(Printf.sprintf "call @%s(%s)"
-                     (release_helper_name "__sla_release_" name) addr)
+            ~call:("call @" ^ ((release_helper_name "__sla_release_" name)) ^ "(" ^ (addr) ^ ")")
             expand
         else expand ()
       end
@@ -5273,7 +5246,7 @@ and release_at_raw ctx addr ty =
                   Hashtbl.add relelems_helpers hname elem;
                   relelems_helper_order := !relelems_helper_order @ [ hname ]
                 end)
-            ~call:(Printf.sprintf "call @%s(%s, %s)" hname buf len)
+            ~call:("call @" ^ (hname) ^ "(" ^ (buf) ^ ", " ^ (len) ^ ")")
             (fun () -> release_elems_loop ctx buf len elem)
         end else
           release_elems_loop ctx buf len elem
@@ -5297,26 +5270,26 @@ and release_elems_loop ctx buf len elem =
       begin
         let stride = vec_elem_stride ctx Sla_error.dummy_span elem in
         let i = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = 0 as u64" i);
+        emit ctx ((i) ^ " = 0 as u64");
         let l_cond = fresh_label ctx "VREL_COND" in
         let l_body = fresh_label ctx "VREL_BODY" in
         let l_end = fresh_label ctx "VREL_END" in
         emit_label ctx l_cond;
         let more = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = ult %s, %s" more i len);
+        emit ctx ((more) ^ " = ult " ^ (i) ^ ", " ^ (len));
         emit_terminator ctx
-          (Printf.sprintf "br %s -> %s, %s" more l_body l_end);
+          ("br " ^ (more) ^ " -> " ^ (l_body) ^ ", " ^ (l_end));
         emit_label ctx l_body;
         let off = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = mul %s, %d" off i stride);
+        emit ctx ((off) ^ " = mul " ^ (i) ^ ", " ^ string_of_int (stride));
         let slot = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = ptr_add %s, %s" slot buf off);
+        emit ctx ((slot) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
         Hashtbl.replace ctx.addr_canon slot
           (vec_canon ctx buf ^ "+dyn");
         release_at ctx slot elem;
-        emit ctx (Printf.sprintf "^%s" slot);
-        emit ctx (Printf.sprintf "%s = add %s, 1" i i);
-        emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+        emit ctx ("^" ^ (slot));
+        emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
+        emit_terminator ctx ("jmp " ^ (l_cond));
         emit_label ctx l_end
       end
 
@@ -5358,26 +5331,26 @@ and release_dup_at_raw ctx addr ty =
         let stride = vec_elem_stride ctx Sla_error.dummy_span elem in
         let len = vec_load_len ctx addr in
         let i = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = 0 as u64" i);
+        emit ctx ((i) ^ " = 0 as u64");
         let l_cond = fresh_label ctx "VDREL_COND" in
         let l_body = fresh_label ctx "VDREL_BODY" in
         let l_end = fresh_label ctx "VDREL_END" in
         emit_label ctx l_cond;
         let more = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = ult %s, %s" more i len);
+        emit ctx ((more) ^ " = ult " ^ (i) ^ ", " ^ (len));
         emit_terminator ctx
-          (Printf.sprintf "br %s -> %s, %s" more l_body l_end);
+          ("br " ^ (more) ^ " -> " ^ (l_body) ^ ", " ^ (l_end));
         emit_label ctx l_body;
         let off = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = mul %s, %d" off i stride);
+        emit ctx ((off) ^ " = mul " ^ (i) ^ ", " ^ string_of_int (stride));
         let slot = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = ptr_add %s, %s" slot buf off);
+        emit ctx ((slot) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
         Hashtbl.replace ctx.addr_canon slot
           (vec_canon ctx buf ^ "+dyn");
         release_dup_at ctx slot elem;
-        emit ctx (Printf.sprintf "^%s" slot);
-        emit ctx (Printf.sprintf "%s = add %s, 1" i i);
-        emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+        emit ctx ("^" ^ (slot));
+        emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
+        emit_terminator ctx ("jmp " ^ (l_cond));
         emit_label ctx l_end
       end;
       vec_release_current_root ctx addr buf ~except:None
@@ -5392,8 +5365,7 @@ and release_dup_at_raw ctx addr ty =
             ctx.reldup_helper_order @ [ name ]
         end;
         emit ctx
-          (Printf.sprintf "call @%s(%s)"
-             (release_helper_name "__sla_reldup_" name) addr)
+          ("call @" ^ ((release_helper_name "__sla_reldup_" name)) ^ "(" ^ (addr) ^ ")")
       end else begin
         ctx.reldup_expanding <- name :: ctx.reldup_expanding;
         let sl = struct_layout ctx Sla_error.dummy_span name in
@@ -5420,7 +5392,7 @@ and release_dup_at_raw ctx addr ty =
    base itself (payload at [base+0]). *)
 and release_box_base ctx base elem =
   release_at ctx base elem;
-  emit ctx (Printf.sprintf "!%s" base)
+  emit ctx ("!" ^ (base))
 
 and release_owned_locals ctx env ~except =
   let seen = ref [] in
@@ -5457,7 +5429,7 @@ and release_owned_locals ctx env ~except =
                   && not (Hashtbl.mem released_regs reg)
                then begin
                  Hashtbl.replace released_regs reg ();
-                 emit ctx (Printf.sprintf "!%s" reg)
+                 emit ctx ("!" ^ (reg))
                end
            | Raw_ptr ->
                (* unit 21 S3b L2b: a raw-ptr binding that owns
@@ -5467,7 +5439,7 @@ and release_owned_locals ctx env ~except =
                   && not (Hashtbl.mem released_regs reg)
                then begin
                  Hashtbl.replace released_regs reg ();
-                 emit ctx (Printf.sprintf "!%s" reg)
+                 emit ctx ("!" ^ (reg))
                end
            | _ -> ()
        end)
@@ -5606,19 +5578,19 @@ and lower_try ctx env (e : expr) (inner : expr) : operand * ty =
                  Option of the same payload)"
                 (ty_name ity) (ty_name ret)));
       let tag = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as i64" tag home);
+      emit ctx ((tag) ^ " = load " ^ (home) ^ "+0 as i64");
       let c = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = eq %s, %Ld" c tag some_disc);
+      emit ctx ((c) ^ " = eq " ^ (tag) ^ ", " ^ Int64.to_string (some_disc));
       let l_ok = fresh_label ctx "TRY_OK" in
       let l_err = fresh_label ctx "TRY_ERR" in
-      emit_terminator ctx (Printf.sprintf "br %s -> %s, %s" c l_ok l_err);
+      emit_terminator ctx ("br " ^ (c) ^ " -> " ^ (l_ok) ^ ", " ^ (l_err));
       emit_label ctx l_err;
       let out = out_home () in
       let rel = enum_layout ctx e.espan (match ctx.cur_ret with Enum_ty n -> n | _ -> tname) in
       let (_, none_disc, _, _) =
         List.find (fun (n, _, _, _) -> n = "None") rel.el_variants
       in
-      emit ctx (Printf.sprintf "store %s+0, %Ld as i64" out none_disc);
+      emit ctx ("store " ^ (out) ^ "+0, " ^ Int64.to_string (none_disc) ^ " as i64");
       emit_return ();
       emit_label ctx l_ok;
       load_payload_at ctx e.espan home payload_off payload
@@ -5651,12 +5623,12 @@ and lower_try ctx env (e : expr) (inner : expr) : operand * ty =
                  (ty_name ity) (ty_name ret))
       in
       let tag = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as i64" tag home);
+      emit ctx ((tag) ^ " = load " ^ (home) ^ "+0 as i64");
       let c = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = eq %s, %Ld" c tag ok_disc);
+      emit ctx ((c) ^ " = eq " ^ (tag) ^ ", " ^ Int64.to_string (ok_disc));
       let l_ok = fresh_label ctx "TRY_OK" in
       let l_err = fresh_label ctx "TRY_ERR" in
-      emit_terminator ctx (Printf.sprintf "br %s -> %s, %s" c l_ok l_err);
+      emit_terminator ctx ("br " ^ (c) ^ " -> " ^ (l_ok) ^ ", " ^ (l_err));
       emit_label ctx l_err;
       let env' =
         bind_payload_field ctx env e.espan home err_ty err_off
@@ -5692,12 +5664,11 @@ and lower_try ctx env (e : expr) (inner : expr) : operand * ty =
                   (ty_name ity) (ty_name ctx.cur_ret));
            let is_err = fresh_reg ctx in
            emit ctx
-             (Printf.sprintf "%s = load %s+%d as i1" is_err home
-                is_err_off);
+             ((is_err) ^ " = load " ^ (home) ^ "+" ^ string_of_int (is_err_off) ^ " as i1");
            let l_ok = fresh_label ctx "TRY_OK" in
            let l_err = fresh_label ctx "TRY_ERR" in
            emit_terminator ctx
-             (Printf.sprintf "br %s -> %s, %s" is_err l_err l_ok);
+             ("br " ^ (is_err) ^ " -> " ^ (l_err) ^ ", " ^ (l_ok));
            emit_label ctx l_err;
            copy_aggregate ctx e.espan (out_home ()) home ity;
            emit_return ();
@@ -5752,26 +5723,25 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
                    through the caller's slot pointer. *)
                 let r = fresh_reg ctx in
                 emit ctx
-                  (Printf.sprintf "%s = load %s+0 as %s" r reg
-                     (prim_name t));
+                  ((r) ^ " = load " ^ (reg) ^ "+0 as " ^ ((prim_name t)));
                 (Reg r, ty)
             | Some Raw_ptr ->
                 let r = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = load %s+0 as ptr" r reg);
+                emit ctx ((r) ^ " = load " ^ (reg) ^ "+0 as ptr");
                 (Reg r, ty)
             | Some (Box_ty _) | Some (Refcell_ty _) ->
                 (* A [&Box]/[&RefCell] binding reads its alloc
                    base through the caller's slot. *)
                 let r = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = load %s+0 as ptr" r reg);
+                emit ctx ((r) ^ " = load " ^ (reg) ^ "+0 as ptr");
                 (Reg r, ty)
             | Some (Prim Sa_types.Ptr) | Some (Slice_ty _) ->
                 (* A string/slice [&] parameter reads its (ptr,
                    len) pair through the caller's pair slot. *)
                 let p = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = load %s+0 as ptr" p reg);
+                emit ctx ((p) ^ " = load " ^ (reg) ^ "+0 as ptr");
                 let l = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = load %s+8 as u64" l reg);
+                emit ctx ((l) ^ " = load " ^ (reg) ^ "+8 as u64");
                 Hashtbl.replace ctx.str_lens p l;
                 Hashtbl.replace ctx.str_durable p true;
                 (Reg p, ty)
@@ -5814,7 +5784,7 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
             | Some cv -> const_operand ctx e.espan name cv
             | None ->
                 err e.espan
-                  (Printf.sprintf "undefined variable '%s'" name)))
+                  ("undefined variable '" ^ (name) ^ "'")))
   | Array_lit elems -> lower_array_lit ctx env ~expected e elems
   | Array_repeat (v, n) -> lower_array_repeat ctx env ~expected e v n
   | Index (target, idx) -> lower_index_read ctx env e target idx
@@ -5841,12 +5811,12 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
            (match ty with
             | Prim t when is_integer_ty t ->
                 let r = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = neg %s" r (operand_text opnd));
+                emit ctx ((r) ^ " = neg " ^ ((operand_text opnd)));
                 (wrap ctx e.espan (Reg r) t, Prim t)
             | Prim t when is_float_ty t ->
                 let r = fresh_reg ctx in
                 emit ctx
-                  (Printf.sprintf "%s = fneg %s" r (operand_text opnd));
+                  ((r) ^ " = fneg " ^ ((operand_text opnd)));
                 (Reg r, Prim t)
             | _ ->
                 err e.espan
@@ -5869,7 +5839,7 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
            | Prim t when t = Sa_types.I1 || is_integer_ty t -> ()
            | _ -> err e.espan "unary '!' requires a bool or integer operand");
           let r = fresh_reg ctx in
-          emit ctx (Printf.sprintf "%s = eq %s, 0" r (operand_text opnd));
+          emit ctx ((r) ^ " = eq " ^ ((operand_text opnd)) ^ ", 0");
           (Reg r, Prim Sa_types.I1))
   | Unary (Bit_not, inner) ->
       let (opnd, ty) = lower_expr ctx env ~expected inner in
@@ -5879,7 +5849,7 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
         | _ -> err e.espan "bitwise not requires an integer operand"
       in
       let r = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = not %s" r (operand_text opnd));
+      emit ctx ((r) ^ " = not " ^ ((operand_text opnd)));
       (wrap ctx e.espan (Reg r) ty, Prim ty)
   | If_expr (cond, then_b, else_b) ->
       lower_if ctx env ~expected e cond then_b else_b
@@ -5938,8 +5908,7 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
             | Prim pf when is_integer_ty pf ->
                 let r = fresh_reg ctx in
                 emit ctx
-                  (Printf.sprintf "%s = %s as ptr" r
-                     (operand_text opnd));
+                  ((r) ^ " = " ^ ((operand_text opnd)) ^ " as ptr");
                 (Reg r, Raw_ptr)
             | Prim Sa_types.Ptr ->
                 let (text, _l) = string_operand ctx env inner in
@@ -5984,14 +5953,13 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
                   | Imm s
                     when String.length s > 0 && s.[0] = '&' ->
                       let t = fresh_reg ctx in
-                      emit ctx (Printf.sprintf "%s = %s" t s);
+                      emit ctx ((t) ^ " = " ^ (s));
                       t
                   | _ -> operand_text opnd
                 in
                 let r = fresh_reg ctx in
                 emit ctx
-                  (Printf.sprintf "%s = %s as %s" r src
-                     (prim_name pt));
+                  ((r) ^ " = " ^ (src) ^ " as " ^ ((prim_name pt)));
                 (Reg r, Prim pt)
             | Prim pf when is_integer_ty pf && is_integer_ty pt ->
                 (convert ctx e.espan opnd pf pt, Prim pt)
@@ -6004,7 +5972,7 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
             | Prim pf when is_integer_ty pf && pt = Sa_types.I1 ->
                 let r = fresh_reg ctx in
                 emit ctx
-                  (Printf.sprintf "%s = ne %s, 0" r (operand_text opnd));
+                  ((r) ^ " = ne " ^ ((operand_text opnd)) ^ ", 0");
                 (Reg r, Prim Sa_types.I1)
             | Prim pf when pf = pt -> (opnd, Prim pt)
             | _ ->
@@ -6040,7 +6008,7 @@ and string_operand ctx env (e : expr) : string * string =
          leak, and the string-return path heap-copies the
          non-durable buffer when it escapes. *)
       let hb = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = stack_alloc %s" hb len);
+      emit ctx ((hb) ^ " = stack_alloc " ^ (len));
       copy_string_into ctx hb (ptr, len);
       Hashtbl.replace ctx.str_lens hb len;
       Hashtbl.replace ctx.str_durable hb false;
@@ -6050,23 +6018,21 @@ and string_operand ctx env (e : expr) : string * string =
        | Some (reg, ty, _pinned) ->
            if ty <> Prim Sa_types.Ptr && ty <> Raw_ptr then
              err e.espan
-               (Printf.sprintf
-                  "expected a string, but '%s' has type %s" name
-                  (ty_name ty));
+               ("expected a string, but '" ^ (name) ^ "' has type " ^ ((ty_name ty)));
            check_not_moved ctx e.espan name reg;
            (match Hashtbl.find_opt ctx.str_pair_homes reg with
             | Some home ->
                 let raw = fresh_reg ctx in
                 emit ctx
-                  (Printf.sprintf "%s = load %s+0 as ptr" raw home);
+                  ((raw) ^ " = load " ^ (home) ^ "+0 as ptr");
                 (* Materialise a view register: borrowing a
                    plain load result would read the register
                    slot storage, not the buffer bytes. *)
                 let p = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = ptr_add %s, 0" p raw);
-                emit ctx (Printf.sprintf "!%s" raw);
+                emit ctx ((p) ^ " = ptr_add " ^ (raw) ^ ", 0");
+                emit ctx ("!" ^ (raw));
                 let l = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = load %s+8 as u64" l home);
+                emit ctx ((l) ^ " = load " ^ (home) ^ "+8 as u64");
                 Hashtbl.replace ctx.str_lens p l;
                 (p, l)
             | None ->
@@ -6079,9 +6045,9 @@ and string_operand ctx env (e : expr) : string * string =
                    its pair through the caller's pair slot; the
                    bytes are the caller's and outlive this frame. *)
                 let p = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = load %s+0 as ptr" p reg);
+                emit ctx ((p) ^ " = load " ^ (reg) ^ "+0 as ptr");
                 let l = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = load %s+8 as u64" l reg);
+                emit ctx ((l) ^ " = load " ^ (reg) ^ "+8 as u64");
                 Hashtbl.replace ctx.str_lens p l;
                 Hashtbl.replace ctx.str_durable p true;
                 (p, l)
@@ -6093,7 +6059,7 @@ and string_operand ctx env (e : expr) : string * string =
                    wins, otherwise a NUL scan (unit 20). *)
                 let (base, mat) = ptr_reg_of ctx (Reg reg) in
                 let l = cstr_len_reg ctx base in
-                if mat then emit ctx (Printf.sprintf "!%s" base);
+                if mat then emit ctx ("!" ^ (base));
                 (reg, l)
             | None ->
                 err e.espan
@@ -6107,7 +6073,7 @@ and string_operand ctx env (e : expr) : string * string =
                 (string_const ctx s, string_of_int (String.length s))
             | _ ->
                 err e.espan
-                  (Printf.sprintf "undefined variable '%s'" name)))
+                  ("undefined variable '" ^ (name) ^ "'")))
   | If_expr _ | Match_expr _ ->
       let (opnd, ty) = lower_expr ctx env ~expected:(Some (Prim Sa_types.Ptr)) e in
       if ty <> Prim Sa_types.Ptr then
@@ -6134,7 +6100,7 @@ and string_operand ctx env (e : expr) : string * string =
             | None ->
                 let (base, mat) = ptr_reg_of ctx opnd in
                 let l = cstr_len_reg ctx base in
-                if mat then emit ctx (Printf.sprintf "!%s" base);
+                if mat then emit ctx ("!" ^ (base));
                 (text, l))
        | _ ->
            err e.espan
@@ -6181,7 +6147,7 @@ and string_operand ctx env (e : expr) : string * string =
             | None ->
                 let (base, mat) = ptr_reg_of ctx opnd in
                 let l = cstr_len_reg ctx base in
-                if mat then emit ctx (Printf.sprintf "!%s" base);
+                if mat then emit ctx ("!" ^ (base));
                 (text, l))
        | Some _ ->
            err e.espan
@@ -6204,7 +6170,7 @@ and string_operand ctx env (e : expr) : string * string =
             | None ->
                 let (base, mat) = ptr_reg_of ctx opnd in
                 let l = cstr_len_reg ctx base in
-                if mat then emit ctx (Printf.sprintf "!%s" base);
+                if mat then emit ctx ("!" ^ (base));
                 (text, l))
        | _ ->
            err e.espan
@@ -6243,8 +6209,7 @@ and array_elem_stride ctx span elem =
 and array_home ctx span elem n =
   let home = fresh_reg ctx in
   emit ctx
-    (Printf.sprintf "%s = stack_alloc %d" home
-       (max 1 (n * array_elem_stride ctx span elem)));
+    ((home) ^ " = stack_alloc " ^ string_of_int ((max 1 (n * array_elem_stride ctx span elem))));
   home
 
 and store_elem ctx span home elem i (opnd : operand) =
@@ -6264,23 +6229,20 @@ and store_elem ctx span home elem i (opnd : operand) =
         if Hashtbl.find_opt ctx.str_durable text = Some true then text
         else begin
           let hb = fresh_reg ctx in
-          emit ctx (Printf.sprintf "%s = alloc %s" hb len_text);
+          emit ctx ((hb) ^ " = alloc " ^ (len_text));
           copy_string_into ctx hb (text, len_text);
           Hashtbl.replace ctx.str_durable hb true;
           hb
         end
       in
       emit ctx
-        (Printf.sprintf "store %s+%d, %s as ptr" home
-           (i * elem_stride Sa_types.Ptr) text);
+        ("store " ^ (home) ^ "+" ^ string_of_int ((i * elem_stride Sa_types.Ptr)) ^ ", " ^ (text) ^ " as ptr");
       emit ctx
-        (Printf.sprintf "store %s+%d, %s as u64" home
-           (i * elem_stride Sa_types.Ptr + 8) len_text)
+        ("store " ^ (home) ^ "+" ^ string_of_int ((i * elem_stride Sa_types.Ptr + 8)) ^ ", " ^ (len_text) ^ " as u64")
   | Prim t ->
       let v = wrap ctx span opnd t in
       emit ctx
-        (Printf.sprintf "store %s+%d, %s as %s" home (i * elem_stride t)
-           (operand_text v) (prim_name t))
+        ("store " ^ (home) ^ "+" ^ string_of_int ((i * elem_stride t)) ^ ", " ^ ((operand_text v)) ^ " as " ^ ((prim_name t)))
   | Slice_ty inner ->
       (* Slice element: store the ptr+len pair; frame-local
          viewed bytes are heap-copied first, like a string
@@ -6293,10 +6255,9 @@ and store_elem ctx span home elem i (opnd : operand) =
       in
       let text = slice_heap_copy ctx span text len_text inner in
       emit ctx
-        (Printf.sprintf "store %s+%d, %s as ptr" home (i * 16) text);
+        ("store " ^ (home) ^ "+" ^ string_of_int ((i * 16)) ^ ", " ^ (text) ^ " as ptr");
       emit ctx
-        (Printf.sprintf "store %s+%d, %s as u64" home (i * 16 + 8)
-           len_text)
+        ("store " ^ (home) ^ "+" ^ string_of_int ((i * 16 + 8)) ^ ", " ^ (len_text) ^ " as u64")
   | _ -> err span "internal: store_elem on an aggregate element"
 
 and load_elem ctx home elem i =
@@ -6307,14 +6268,12 @@ and load_elem ctx home elem i =
   in
   let r = fresh_reg ctx in
   emit ctx
-    (Printf.sprintf "%s = load %s+%d as %s" r home (i * elem_stride t)
-       (prim_name t));
+    ((r) ^ " = load " ^ (home) ^ "+" ^ string_of_int ((i * elem_stride t)) ^ " as " ^ ((prim_name t)));
   (match t with
    | Sa_types.Ptr ->
        let l = fresh_reg ctx in
        emit ctx
-         (Printf.sprintf "%s = load %s+%d as u64" l home
-            (i * elem_stride t + 8));
+         ((l) ^ " = load " ^ (home) ^ "+" ^ string_of_int ((i * elem_stride t + 8)) ^ " as u64");
        Hashtbl.replace ctx.str_lens r l;
        (* Stored string elements are durable by construction
           (consts, or heap-copied at store time). *)
@@ -6336,14 +6295,14 @@ and array_copy ctx span dst src elem n =
       for i = 0 to n - 1 do
         let p = fresh_reg ctx in
         emit ctx
-          (Printf.sprintf "%s = load %s+%d as ptr" p src (i * 16));
+          ((p) ^ " = load " ^ (src) ^ "+" ^ string_of_int ((i * 16)) ^ " as ptr");
         emit ctx
-          (Printf.sprintf "store %s+%d, %s as ptr" dst (i * 16) p);
+          ("store " ^ (dst) ^ "+" ^ string_of_int ((i * 16)) ^ ", " ^ (p) ^ " as ptr");
         let l = fresh_reg ctx in
         emit ctx
-          (Printf.sprintf "%s = load %s+%d as u64" l src (i * 16 + 8));
+          ((l) ^ " = load " ^ (src) ^ "+" ^ string_of_int ((i * 16 + 8)) ^ " as u64");
         emit ctx
-          (Printf.sprintf "store %s+%d, %s as u64" dst (i * 16 + 8) l)
+          ("store " ^ (dst) ^ "+" ^ string_of_int ((i * 16 + 8)) ^ ", " ^ (l) ^ " as u64")
       done
   | Struct_ty _ | Enum_ty _ ->
       let stride = array_elem_stride ctx span elem in
@@ -6353,8 +6312,8 @@ and array_copy ctx span dst src elem n =
         let s = addr_of ctx src off in
         copy_aggregate ctx span d s elem;
         if off <> 0 then begin
-          emit ctx (Printf.sprintf "!%s" s);
-          emit ctx (Printf.sprintf "!%s" d)
+          emit ctx ("!" ^ (s));
+          emit ctx ("!" ^ (d))
         end
       done
   | _ -> check_array_elem_ty span elem
@@ -6368,9 +6327,7 @@ and array_lit_elem ctx env ~expected (e : expr) elems =
   | Some (Array_ty (elem, m)) ->
       if m <> List.length elems then
         err e.espan
-          (Printf.sprintf
-             "array literal has %d element(s) but the expected type is %s"
-             (List.length elems) (ty_name (Array_ty (elem, m))));
+          ("array literal has " ^ string_of_int ((List.length elems)) ^ " element(s) but the expected type is " ^ ((ty_name (Array_ty (elem, m)))));
       check_array_elem_ty e.espan elem;
       elem
   | _ ->
@@ -6442,14 +6399,12 @@ and lower_array_lit ctx env ~expected (e : expr) elems : operand * ty =
                   | None ->
                       let (base, mat) = ptr_reg_of ctx opnd in
                       let l = cstr_len_reg ctx base in
-                      if mat then emit ctx (Printf.sprintf "!%s" base);
+                      if mat then emit ctx ("!" ^ (base));
                       Hashtbl.replace ctx.str_lens text l);
                  opnd
              | _ ->
                  err el.espan
-                   (Printf.sprintf
-                      "array element has type %s, expected %s" (ty_name ty)
-                      (prim_name p))
+                   ("array element has type " ^ ((ty_name ty)) ^ ", expected " ^ ((prim_name p)))
            in
            store_elem ctx el.espan home elem i opnd
        | Struct_ty _ | Enum_ty _ ->
@@ -6466,13 +6421,11 @@ and lower_array_lit ctx env ~expected (e : expr) elems : operand * ty =
            in
            if sty <> elem then
              err el.espan
-               (Printf.sprintf
-                  "array element has type %s, expected %s" (ty_name sty)
-                  (ty_name elem));
+               ("array element has type " ^ ((ty_name sty)) ^ ", expected " ^ ((ty_name elem)));
            let off = i * array_elem_stride ctx el.espan elem in
            let d = addr_of ctx home off in
            copy_aggregate ctx el.espan d src elem;
-           if off <> 0 then emit ctx (Printf.sprintf "!%s" d);
+           if off <> 0 then emit ctx ("!" ^ (d));
            if not coerced then
              consume_place_expr ctx env el
                "by the array literal element fill"
@@ -6481,16 +6434,12 @@ and lower_array_lit ctx env ~expected (e : expr) elems : operand * ty =
            let (ptr, len, eelem) = slice_pair ctx env el in
            if eelem <> inner then
              err el.espan
-               (Printf.sprintf
-                  "array element has type %s, expected %s"
-                  (ty_name (Slice_ty eelem)) (ty_name elem));
+               ("array element has type " ^ ((ty_name (Slice_ty eelem))) ^ ", expected " ^ ((ty_name elem)));
            let ptr = slice_heap_copy ctx el.espan ptr len inner in
            emit ctx
-             (Printf.sprintf "store %s+%d, %s as ptr" home (i * 16)
-                ptr);
+             ("store " ^ (home) ^ "+" ^ string_of_int ((i * 16)) ^ ", " ^ (ptr) ^ " as ptr");
            emit ctx
-             (Printf.sprintf "store %s+%d, %s as u64" home
-                (i * 16 + 8) len)
+             ("store " ^ (home) ^ "+" ^ string_of_int ((i * 16 + 8)) ^ ", " ^ (len) ^ " as u64")
        | _ -> check_array_elem_ty el.espan elem)
     elems;
   (Reg home, Array_ty (elem, n))
@@ -6507,24 +6456,19 @@ and lower_array_repeat ctx env ~expected (e : expr) v n : operand * ty =
        | Some (Array_ty (eelem, m)) ->
            if eelem <> elem || m <> n then
              err e.espan
-               (Printf.sprintf
-                  "array repeat has type %s, expected %s"
-                  (ty_name (Array_ty (elem, n)))
-                  (ty_name (Array_ty (eelem, m))))
+               ("array repeat has type " ^ ((ty_name (Array_ty (elem, n)))) ^ ", expected " ^ ((ty_name (Array_ty (eelem, m)))))
        | _ -> ());
       let (src, sty) = aggregate_home ctx env v in
       if sty <> elem then
         err v.espan
-          (Printf.sprintf
-             "array element has type %s, expected %s" (ty_name sty)
-             (ty_name elem));
+          ("array element has type " ^ ((ty_name sty)) ^ ", expected " ^ ((ty_name elem)));
       let home = array_home ctx e.espan elem n in
       let stride = array_elem_stride ctx e.espan elem in
       for i = 0 to n - 1 do
         let off = i * stride in
         let d = addr_of ctx home off in
         copy_aggregate ctx v.espan d src elem;
-        if off <> 0 then emit ctx (Printf.sprintf "!%s" d)
+        if off <> 0 then emit ctx ("!" ^ (d))
       done;
       consume_place_expr ctx env v "by the array repeat element fill"
         ~record_loop_ident:true;
@@ -6538,10 +6482,7 @@ and lower_array_repeat ctx env ~expected (e : expr) v n : operand * ty =
          | Some (Array_ty (elem, m)) ->
              if m <> n then
                err e.espan
-                 (Printf.sprintf
-                    "array repeat has type %s, expected %s"
-                    (ty_name (Array_ty (elem, n)))
-                    (ty_name (Array_ty (elem, m))));
+                 ("array repeat has type " ^ ((ty_name (Array_ty (elem, n)))) ^ ", expected " ^ ((ty_name (Array_ty (elem, m)))));
              elem
          | _ -> (
              match static_ty ctx env v with
@@ -6560,26 +6501,24 @@ and lower_array_repeat ctx env ~expected (e : expr) v n : operand * ty =
             | Prim pf when pf = p -> opnd
             | _ ->
                 err v.espan
-                  (Printf.sprintf
-                     "array element has type %s, expected %s"
-                     (ty_name ty) (prim_name p))
+                  ("array element has type " ^ ((ty_name ty)) ^ ", expected " ^ ((prim_name p)))
           in
           let stride = array_elem_stride ctx e.espan (Prim p) in
           let i = fresh_reg ctx in
-          emit ctx (Printf.sprintf "%s = 0 as u64" i);
+          emit ctx ((i) ^ " = 0 as u64");
           let l_cond = fresh_label ctx "AREP_COND" in
           let l_body = fresh_label ctx "AREP_BODY" in
           let l_end = fresh_label ctx "AREP_END" in
           emit_label ctx l_cond;
           let more = fresh_reg ctx in
-          emit ctx (Printf.sprintf "%s = ult %s, %d" more i n);
+          emit ctx ((more) ^ " = ult " ^ (i) ^ ", " ^ string_of_int (n));
           emit_terminator ctx
-            (Printf.sprintf "br %s -> %s, %s" more l_body l_end);
+            ("br " ^ (more) ^ " -> " ^ (l_body) ^ ", " ^ (l_end));
           emit_label ctx l_body;
           let off = fresh_reg ctx in
-          emit ctx (Printf.sprintf "%s = mul %s, %d" off i stride);
+          emit ctx ((off) ^ " = mul " ^ (i) ^ ", " ^ string_of_int (stride));
           let addr = fresh_reg ctx in
-          emit ctx (Printf.sprintf "%s = ptr_add %s, %s" addr home off);
+          emit ctx ((addr) ^ " = ptr_add " ^ (home) ^ ", " ^ (off));
           (match p with
            | Sa_types.Ptr ->
                let text = operand_text opnd in
@@ -6591,16 +6530,15 @@ and lower_array_repeat ctx env ~expected (e : expr) v n : operand * ty =
                        "string array repeat element lost its length"
                in
                emit ctx
-                 (Printf.sprintf "store %s+0, %s as ptr" addr text);
+                 ("store " ^ (addr) ^ "+0, " ^ (text) ^ " as ptr");
                emit ctx
-                 (Printf.sprintf "store %s+8, %s as u64" addr len)
+                 ("store " ^ (addr) ^ "+8, " ^ (len) ^ " as u64")
            | _ ->
                emit ctx
-                 (Printf.sprintf "store %s+0, %s as %s" addr
-                    (operand_text opnd) (prim_name p)));
-          emit ctx (Printf.sprintf "!%s" addr);
-          emit ctx (Printf.sprintf "%s = add %s, 1" i i);
-          emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+                 ("store " ^ (addr) ^ "+0, " ^ ((operand_text opnd)) ^ " as " ^ ((prim_name p))));
+          emit ctx ("!" ^ (addr));
+          emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
+          emit_terminator ctx ("jmp " ^ (l_cond));
           emit_label ctx l_end;
           (Reg home, Array_ty (Prim p, n))
       | _ -> lower_array_lit ctx env ~expected e (List.init n (fun _ -> v)))
@@ -6622,20 +6560,16 @@ and lower_array_value ctx env (e : expr) : string * ty * int =
                        "internal: array const did not materialise")
             | Some cv ->
                 err e.espan
-                  (Printf.sprintf
-                     "'%s' has type %s, not an array" name
-                     (ty_name cv.cv_ty))
+                  ("'" ^ (name) ^ "' has type " ^ ((ty_name cv.cv_ty)) ^ ", not an array")
             | None ->
                 err e.espan
-                  (Printf.sprintf "undefined variable '%s'" name))
+                  ("undefined variable '" ^ (name) ^ "'"))
        | Some (reg, ty, _pinned) ->
            (match ty with
             | Array_ty (elem, n) -> (reg, elem, n)
             | _ ->
                 err e.espan
-                  (Printf.sprintf
-                     "'%s' has type %s, not an array" name
-                     (ty_name ty))))
+                  ("'" ^ (name) ^ "' has type " ^ ((ty_name ty)) ^ ", not an array")))
   | Array_lit _ | Array_repeat _ ->
       let (opnd, ty) = lower_expr ctx env ~expected:None e in
       (match ty with
@@ -6674,8 +6608,7 @@ and lower_array_value ctx env (e : expr) : string * ty * int =
        | Array_ty (elem, n) -> (operand_text opnd, elem, n)
        | _ ->
            err e.espan
-             (Printf.sprintf
-                "this call produces %s, not an array" (ty_name ty)))
+             ("this call produces " ^ ((ty_name ty)) ^ ", not an array"))
   | Index _ ->
       err e.espan "nested arrays are not in the sla unit 7 subset"
   | _ ->
@@ -6699,18 +6632,17 @@ and index_addr ctx env (_e : expr) home elem n idx =
     | _ -> ensure_reg ctx oix Sa_types.I64
   in
   let inb = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ult %s, %d" inb (operand_text ix) n);
+  emit ctx ((inb) ^ " = ult " ^ ((operand_text ix)) ^ ", " ^ string_of_int (n));
   let l_hit = fresh_label ctx "IDX_HIT" in
   let l_miss = fresh_label ctx "IDX_MISS" in
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" inb l_hit l_miss);
+    ("br " ^ (inb) ^ " -> " ^ (l_hit) ^ ", " ^ (l_miss));
   emit_label ctx l_hit;
   let off = fresh_reg ctx in
   emit ctx
-    (Printf.sprintf "%s = mul %s, %d" off (operand_text ix)
-       (array_elem_stride ctx idx.espan elem));
+    ((off) ^ " = mul " ^ ((operand_text ix)) ^ ", " ^ string_of_int ((array_elem_stride ctx idx.espan elem)));
   let ptr = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" ptr home off);
+  emit ctx ((ptr) ^ " = ptr_add " ^ (home) ^ ", " ^ (off));
   (ptr, l_miss)
 
 (* Element home of an aggregate array index (value read): a
@@ -6731,10 +6663,10 @@ and array_elem_home ctx env (e : expr) : string * ty =
       let result = aggregate_alloc ctx size in
       let rec zero_go off =
         if off + 8 <= size then begin
-          emit ctx (Printf.sprintf "store %s+%d, 0 as u64" result off);
+          emit ctx ("store " ^ (result) ^ "+" ^ string_of_int (off) ^ ", 0 as u64");
           zero_go (off + 8)
         end else if off < size then begin
-          emit ctx (Printf.sprintf "store %s+%d, 0 as u8" result off);
+          emit ctx ("store " ^ (result) ^ "+" ^ string_of_int (off) ^ ", 0 as u8");
           zero_go (off + 1)
         end
       in
@@ -6742,7 +6674,7 @@ and array_elem_home ctx env (e : expr) : string * ty =
       let (ptr, l_miss) = index_addr ctx env e home elem n idx in
       copy_aggregate ctx e.espan result ptr elem;
       let l_end = fresh_label ctx "AIDX_END" in
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+      emit_terminator ctx ("jmp " ^ (l_end));
       emit_label ctx l_miss;
       emit_label ctx l_end;
       (result, elem)
@@ -6762,7 +6694,7 @@ and array_elem_ptr ctx env (e : expr) : string * ty =
        | _ -> err e.espan "internal: array element ptr of a non-aggregate element");
       let (ptr, l_miss) = index_addr ctx env e home elem n idx in
       let l_end = fresh_label ctx "AIDX_END" in
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+      emit_terminator ctx ("jmp " ^ (l_end));
       emit_label ctx l_miss;
       emit_terminator ctx "panic(32)";
       emit_label ctx l_end;
@@ -6796,18 +6728,18 @@ and lower_index_read ctx env (e : expr) target idx : operand * ty =
          fixed-array read-zero rule. *)
       let (home, _selem, n) = lower_array_value ctx env target in
       let result = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = 0 as ptr" result);
+      emit ctx ((result) ^ " = 0 as ptr");
       let len_result = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = 0 as u64" len_result);
+      emit ctx ((len_result) ^ " = 0 as u64");
       let (ptr, l_miss) = index_addr ctx env e home elem n idx in
       let v = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" v ptr);
-      emit ctx (Printf.sprintf "%s = %s" result v);
+      emit ctx ((v) ^ " = load " ^ (ptr) ^ "+0 as ptr");
+      emit ctx ((result) ^ " = " ^ (v));
       let lv = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+8 as u64" lv ptr);
-      emit ctx (Printf.sprintf "%s = %s" len_result lv);
+      emit ctx ((lv) ^ " = load " ^ (ptr) ^ "+8 as u64");
+      emit ctx ((len_result) ^ " = " ^ (lv));
       let l_end = fresh_label ctx "IDX_END" in
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+      emit_terminator ctx ("jmp " ^ (l_end));
       emit_label ctx l_miss;
       emit_label ctx l_end;
       Hashtbl.replace ctx.str_lens result len_result;
@@ -6824,8 +6756,7 @@ and lower_index_read ctx env (e : expr) target idx : operand * ty =
       in
       let result = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = %s as %s" result (zero_text elem)
-           (prim_name elem));
+        ((result) ^ " = " ^ ((zero_text elem)) ^ " as " ^ ((prim_name elem)));
       (* String elements (unit 17) carry a length slot beside
          the pointer result; an out-of-bounds read yields the
          empty string (ptr 0, len 0), like the numeric 0. *)
@@ -6833,25 +6764,25 @@ and lower_index_read ctx env (e : expr) target idx : operand * ty =
         match elem with
         | Sa_types.Ptr ->
             let lr = fresh_reg ctx in
-            emit ctx (Printf.sprintf "%s = 0 as u64" lr);
+            emit ctx ((lr) ^ " = 0 as u64");
             Some lr
         | _ -> None
       in
       let (ptr, l_miss) = index_addr ctx env e home (Prim elem) n idx in
       let v = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = load %s+0 as %s" v ptr (prim_name elem));
+        ((v) ^ " = load " ^ (ptr) ^ "+0 as " ^ ((prim_name elem)));
       (match len_result with
        | Some lr ->
-           emit ctx (Printf.sprintf "%s = %s" result v);
+           emit ctx ((result) ^ " = " ^ (v));
            let lv = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = load %s+8 as u64" lv ptr);
-           emit ctx (Printf.sprintf "%s = %s" lr lv)
+           emit ctx ((lv) ^ " = load " ^ (ptr) ^ "+8 as u64");
+           emit ctx ((lr) ^ " = " ^ (lv))
        | None ->
            let cv = copy_operand ctx e.espan (Reg v) elem in
-           emit ctx (Printf.sprintf "%s = %s" result (operand_text cv)));
+           emit ctx ((result) ^ " = " ^ ((operand_text cv))));
       let l_end = fresh_label ctx "IDX_END" in
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+      emit_terminator ctx ("jmp " ^ (l_end));
       emit_label ctx l_miss;
       (* Out-of-bounds read yields 0 (referee demo 137_oob_zero):
          the result slot already holds 0. *)
@@ -6901,9 +6832,9 @@ and slice_elem_stride ctx span elem =
 
 and slice_pair_load ctx home =
   let p = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = load %s+0 as ptr" p home);
+  emit ctx ((p) ^ " = load " ^ (home) ^ "+0 as ptr");
   let l = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = load %s+8 as u64" l home);
+  emit ctx ((l) ^ " = load " ^ (home) ^ "+8 as u64");
   Hashtbl.replace ctx.str_lens p l;
   (p, l)
 
@@ -6924,37 +6855,37 @@ and vec_slice_pair ctx home elem : string * string * ty =
          lands in the copy. *)
       let stride = elem_stride t in
       let bytes = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = mul %s, %d" bytes len stride);
+      emit ctx ((bytes) ^ " = mul " ^ (len) ^ ", " ^ string_of_int (stride));
       let dst = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = alloc %s" dst bytes);
+      emit ctx ((dst) ^ " = alloc " ^ (bytes));
       let i = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = 0 as u64" i);
+      emit ctx ((i) ^ " = 0 as u64");
       let l_cond = fresh_label ctx "VSLICE_COND" in
       let l_body = fresh_label ctx "VSLICE_BODY" in
       let l_end = fresh_label ctx "VSLICE_END" in
       emit_label ctx l_cond;
       let more = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = ult %s, %s" more i len);
+      emit ctx ((more) ^ " = ult " ^ (i) ^ ", " ^ (len));
       emit_terminator ctx
-        (Printf.sprintf "br %s -> %s, %s" more l_body l_end);
+        ("br " ^ (more) ^ " -> " ^ (l_body) ^ ", " ^ (l_end));
       emit_label ctx l_body;
       let soff = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = mul %s, 8" soff i);
+      emit ctx ((soff) ^ " = mul " ^ (i) ^ ", 8");
       let saddr = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = ptr_add %s, %s" saddr buf soff);
+      emit ctx ((saddr) ^ " = ptr_add " ^ (buf) ^ ", " ^ (soff));
       let v = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = load %s+0 as %s" v saddr (prim_name t));
-      emit ctx (Printf.sprintf "!%s" saddr);
+        ((v) ^ " = load " ^ (saddr) ^ "+0 as " ^ ((prim_name t)));
+      emit ctx ("!" ^ (saddr));
       let doff = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = mul %s, %d" doff i stride);
+      emit ctx ((doff) ^ " = mul " ^ (i) ^ ", " ^ string_of_int (stride));
       let daddr = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = ptr_add %s, %s" daddr dst doff);
+      emit ctx ((daddr) ^ " = ptr_add " ^ (dst) ^ ", " ^ (doff));
       emit ctx
-        (Printf.sprintf "store %s+0, %s as %s" daddr v (prim_name t));
-      emit ctx (Printf.sprintf "!%s" daddr);
-      emit ctx (Printf.sprintf "%s = add %s, 1" i i);
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+        ("store " ^ (daddr) ^ "+0, " ^ (v) ^ " as " ^ ((prim_name t)));
+      emit ctx ("!" ^ (daddr));
+      emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
+      emit_terminator ctx ("jmp " ^ (l_cond));
       emit_label ctx l_end;
       Hashtbl.replace ctx.str_lens dst len;
       Hashtbl.replace ctx.str_durable dst true;
@@ -7006,9 +6937,7 @@ and slice_pair ctx env (e : expr) : string * string * ty =
            vec_slice_pair ctx home elem
        | _ ->
            err e.espan
-             (Printf.sprintf
-                "expected a slice value, but '%s' has type %s" name
-                (ty_name ty)))
+             ("expected a slice value, but '" ^ (name) ^ "' has type " ^ ((ty_name ty))))
   | String_lit _ ->
       let (p, l) = string_operand ctx env e in
       (p, l, Prim Sa_types.U8)
@@ -7019,7 +6948,7 @@ and slice_pair ctx env (e : expr) : string * string * ty =
          storing field / expected type at the call site,
          [u8] here as the neutral default. *)
       let p = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = 0 as ptr" p);
+      emit ctx ((p) ^ " = 0 as ptr");
       Hashtbl.replace ctx.str_lens p "0";
       Hashtbl.replace ctx.str_durable p true;
       (p, "0", Prim Sa_types.U8)
@@ -7058,8 +6987,7 @@ and slice_pair ctx env (e : expr) : string * string * ty =
                       "slice value lost its length in sla unit 21")
            | _ ->
                err e.espan
-                 (Printf.sprintf
-                    "expected a slice value, got %s" (ty_name ty))))
+                 ("expected a slice value, got " ^ ((ty_name ty)))))
   | Call ("__str_slice", args) -> str_slice_pair ctx env e args
   | Ref _ ->
       err e.espan
@@ -7101,8 +7029,7 @@ and slice_pair ctx env (e : expr) : string * string * ty =
                      err e.espan "string value lost its length in sla unit 21")
             | _ ->
                 err e.espan
-                  (Printf.sprintf
-                     "expected a slice value, got %s" (ty_name ty))))
+                  ("expected a slice value, got " ^ ((ty_name ty)))))
 
 (* The [__slice_view] intrinsic: one argument views an owner
    (a Vec, array, string or slice), two arguments build the
@@ -7115,9 +7042,7 @@ and slice_view_pair ctx env (e : expr) args expected_elem
       (match expected_elem with
        | Some ee when ee <> elem ->
            err e.espan
-             (Printf.sprintf
-                "__slice_view of %s does not produce %s"
-                (ty_name (Slice_ty elem)) (ty_name (Slice_ty ee)))
+             ("__slice_view of " ^ ((ty_name (Slice_ty elem))) ^ " does not produce " ^ ((ty_name (Slice_ty ee))))
        | _ -> (p, l, elem))
   | [ p; l ] ->
       let elem =
@@ -7158,10 +7083,10 @@ and ptr_slot_copy ctx ptr_text =
   if mat then base
   else begin
     let slot = fresh_reg ctx in
-    emit ctx (Printf.sprintf "%s = stack_alloc 8" slot);
-    emit ctx (Printf.sprintf "store %s+0, %s as ptr" slot base);
+    emit ctx ((slot) ^ " = stack_alloc 8");
+    emit ctx ("store " ^ (slot) ^ "+0, " ^ (base) ^ " as ptr");
     let t = fresh_reg ctx in
-    emit ctx (Printf.sprintf "%s = load %s+0 as ptr" t slot);
+    emit ctx ((t) ^ " = load " ^ (slot) ^ "+0 as ptr");
     t
   end
 
@@ -7202,9 +7127,9 @@ and str_slice_pair ctx env (e : expr) args : string * string * ty =
         | Some (Struct_ty _ as ty) when is_str_view_ty ctx base.espan ty ->
             let (home, _ty) = aggregate_home ctx env base in
             let p = fresh_reg ctx in
-            emit ctx (Printf.sprintf "%s = load %s+0 as ptr" p home);
+            emit ctx ((p) ^ " = load " ^ (home) ^ "+0 as ptr");
             let l = fresh_reg ctx in
-            emit ctx (Printf.sprintf "%s = load %s+8 as u64" l home);
+            emit ctx ((l) ^ " = load " ^ (home) ^ "+8 as u64");
             Hashtbl.replace ctx.str_lens p l;
             Hashtbl.replace ctx.str_durable p false;
             (p, l, Prim Sa_types.U8)
@@ -7241,25 +7166,25 @@ and str_slice_pair ctx env (e : expr) args : string * string * ty =
      overwrites of a result slot (the slice-index caliber). *)
   let clamp_bound x =
     let r = fresh_reg ctx in
-    emit ctx (Printf.sprintf "%s = 0 as i64" r);
+    emit ctx ((r) ^ " = 0 as i64");
     let pos = fresh_reg ctx in
-    emit ctx (Printf.sprintf "%s = slt 0, %s" pos x);
+    emit ctx ((pos) ^ " = slt 0, " ^ (x));
     let l_set = fresh_label ctx "SSLICE_SET" in
     let l_cap = fresh_label ctx "SSLICE_CAP" in
-    emit_terminator ctx (Printf.sprintf "br %s -> %s, %s" pos l_set l_cap);
+    emit_terminator ctx ("br " ^ (pos) ^ " -> " ^ (l_set) ^ ", " ^ (l_cap));
     emit_label ctx l_set;
-    emit ctx (Printf.sprintf "%s = %s" r x);
-    emit_terminator ctx (Printf.sprintf "jmp %s" l_cap);
+    emit ctx ((r) ^ " = " ^ (x));
+    emit_terminator ctx ("jmp " ^ (l_cap));
     emit_label ctx l_cap;
     let over = fresh_reg ctx in
-    emit ctx (Printf.sprintf "%s = slt %s, %s" over len_r r);
+    emit ctx ((over) ^ " = slt " ^ (len_r) ^ ", " ^ (r));
     let l_over = fresh_label ctx "SSLICE_OVER" in
     let l_done = fresh_label ctx "SSLICE_DONE" in
     emit_terminator
-      ctx (Printf.sprintf "br %s -> %s, %s" over l_over l_done);
+      ctx ("br " ^ (over) ^ " -> " ^ (l_over) ^ ", " ^ (l_done));
     emit_label ctx l_over;
-    emit ctx (Printf.sprintf "%s = %s" r len_r);
-    emit_terminator ctx (Printf.sprintf "jmp %s" l_done);
+    emit ctx ((r) ^ " = " ^ (len_r));
+    emit_terminator ctx ("jmp " ^ (l_done));
     emit_label ctx l_done;
     r
   in
@@ -7270,23 +7195,23 @@ and str_slice_pair ctx env (e : expr) args : string * string * ty =
     | None -> len_r
   in
   let n = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 0 as u64" n);
+  emit ctx ((n) ^ " = 0 as u64");
   let fwd = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = slt %s, %s" fwd lo_c hi_c);
+  emit ctx ((fwd) ^ " = slt " ^ (lo_c) ^ ", " ^ (hi_c));
   let l_fwd = fresh_label ctx "SSLICE_FWD" in
   let l_end = fresh_label ctx "SSLICE_END" in
-  emit_terminator ctx (Printf.sprintf "br %s -> %s, %s" fwd l_fwd l_end);
+  emit_terminator ctx ("br " ^ (fwd) ^ " -> " ^ (l_fwd) ^ ", " ^ (l_end));
   emit_label ctx l_fwd;
   let diff = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = sub %s, %s" diff hi_c lo_c);
-  emit ctx (Printf.sprintf "%s = %s" n diff);
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+  emit ctx ((diff) ^ " = sub " ^ (hi_c) ^ ", " ^ (lo_c));
+  emit ctx ((n) ^ " = " ^ (diff));
+  emit_terminator ctx ("jmp " ^ (l_end));
   emit_label ctx l_end;
   let base_ptr = ptr_slot_copy ctx ptr_text in
   let off = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" off lo_c stride);
+  emit ctx ((off) ^ " = mul " ^ (lo_c) ^ ", " ^ string_of_int (stride));
   let raw_ptr = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" raw_ptr base_ptr off);
+  emit ctx ((raw_ptr) ^ " = ptr_add " ^ (base_ptr) ^ ", " ^ (off));
   (* Normalise the interior [ptr_add] result through a slot
      load: an interior register is consumed by its first
      store/ptr_add in the referee model, while the loaded
@@ -7308,12 +7233,12 @@ and len_reg_of ctx len_text =
     && len_text.[0] >= '0' && len_text.[0] <= '9'
   in
   if is_digits then
-    emit ctx (Printf.sprintf "%s = %s as u64" r len_text)
+    emit ctx ((r) ^ " = " ^ (len_text) ^ " as u64")
   else
     (* Copy through [add]: a plain [r = len] alias consumes
        the length register in the referee model, and a slice
        length is read at every index/coercion site. *)
-    emit ctx (Printf.sprintf "%s = add %s, 0" r len_text);
+    emit ctx ((r) ^ " = add " ^ (len_text) ^ ", 0");
   r
 
 (* Bounds-checked slice element address, mirroring
@@ -7338,19 +7263,19 @@ and slice_index_addr ctx env ptr_text len_text elem (idx : expr) =
   let len = len_reg_of ctx len_text in
   let inb = fresh_reg ctx in
   emit ctx
-    (Printf.sprintf "%s = ult %s, %s" inb (operand_text ix) len);
+    ((inb) ^ " = ult " ^ ((operand_text ix)) ^ ", " ^ (len));
   let l_hit = fresh_label ctx "SIDX_HIT" in
   let l_miss = fresh_label ctx "SIDX_MISS" in
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" inb l_hit l_miss);
+    ("br " ^ (inb) ^ " -> " ^ (l_hit) ^ ", " ^ (l_miss));
   emit_label ctx l_hit;
   (* Slot-copy the view base: [ptr_add] consumes its base, and
      the same slice may be indexed again. *)
   let base = ptr_slot_copy ctx ptr_text in
   let off = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" off (operand_text ix) stride);
+  emit ctx ((off) ^ " = mul " ^ ((operand_text ix)) ^ ", " ^ string_of_int (stride));
   let ptr = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" ptr base off);
+  emit ctx ((ptr) ^ " = ptr_add " ^ (base) ^ ", " ^ (off));
   (ptr, l_miss)
 
 and slice_elem_home ctx env (e : expr) : string * ty =
@@ -7361,7 +7286,7 @@ and slice_elem_home ctx env (e : expr) : string * ty =
         slice_index_addr ctx env ptr_text len_text elem idx
       in
       let l_end = fresh_label ctx "SIDX_END" in
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+      emit_terminator ctx ("jmp " ^ (l_end));
       emit_label ctx l_miss;
       emit_terminator ctx "panic(32)";
       emit_label ctx l_end;
@@ -7373,26 +7298,24 @@ and lower_slice_index_read ctx env (e : expr) target idx elem
   let (ptr_text, len_text, eelem) = slice_pair ctx env target in
   if eelem <> elem then
     err e.espan
-      (Printf.sprintf
-         "slice index on %s where %s was expected"
-         (ty_name (Slice_ty eelem)) (ty_name (Slice_ty elem)));
+      ("slice index on " ^ ((ty_name (Slice_ty eelem))) ^ " where " ^ ((ty_name (Slice_ty elem))) ^ " was expected");
   match elem with
   | Prim Sa_types.Ptr ->
       let result = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = 0 as ptr" result);
+      emit ctx ((result) ^ " = 0 as ptr");
       let len_result = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = 0 as u64" len_result);
+      emit ctx ((len_result) ^ " = 0 as u64");
       let (ptr, l_miss) =
         slice_index_addr ctx env ptr_text len_text elem idx
       in
       let v = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" v ptr);
-      emit ctx (Printf.sprintf "%s = %s" result v);
+      emit ctx ((v) ^ " = load " ^ (ptr) ^ "+0 as ptr");
+      emit ctx ((result) ^ " = " ^ (v));
       let lv = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+8 as u64" lv ptr);
-      emit ctx (Printf.sprintf "%s = %s" len_result lv);
+      emit ctx ((lv) ^ " = load " ^ (ptr) ^ "+8 as u64");
+      emit ctx ((len_result) ^ " = " ^ (lv));
       let l_end = fresh_label ctx "SIDX_END" in
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+      emit_terminator ctx ("jmp " ^ (l_end));
       emit_label ctx l_miss;
       emit_terminator ctx "panic(32)";
       emit_label ctx l_end;
@@ -7401,16 +7324,16 @@ and lower_slice_index_read ctx env (e : expr) target idx elem
       (Reg result, Prim Sa_types.Ptr)
   | Prim t ->
       let result = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = 0 as %s" result (prim_name t));
+      emit ctx ((result) ^ " = 0 as " ^ ((prim_name t)));
       let (ptr, l_miss) =
         slice_index_addr ctx env ptr_text len_text elem idx
       in
       let v = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as %s" v ptr (prim_name t));
+      emit ctx ((v) ^ " = load " ^ (ptr) ^ "+0 as " ^ ((prim_name t)));
       let cv = copy_operand ctx e.espan (Reg v) t in
-      emit ctx (Printf.sprintf "%s = %s" result (operand_text cv));
+      emit ctx ((result) ^ " = " ^ ((operand_text cv)));
       let l_end = fresh_label ctx "SIDX_END" in
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+      emit_terminator ctx ("jmp " ^ (l_end));
       emit_label ctx l_miss;
       (* Slice index reads trap out of bounds, like Vec reads:
          the length is a runtime value, so there is no
@@ -7420,15 +7343,15 @@ and lower_slice_index_read ctx env (e : expr) target idx elem
       (Reg result, Prim t)
   | Raw_ptr ->
       let result = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = 0 as ptr" result);
+      emit ctx ((result) ^ " = 0 as ptr");
       let (ptr, l_miss) =
         slice_index_addr ctx env ptr_text len_text elem idx
       in
       let v = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" v ptr);
-      emit ctx (Printf.sprintf "%s = %s" result v);
+      emit ctx ((v) ^ " = load " ^ (ptr) ^ "+0 as ptr");
+      emit ctx ((result) ^ " = " ^ (v));
       let l_end = fresh_label ctx "SIDX_END" in
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+      emit_terminator ctx ("jmp " ^ (l_end));
       emit_label ctx l_miss;
       emit_terminator ctx "panic(32)";
       emit_label ctx l_end;
@@ -7450,13 +7373,13 @@ and slice_content_eq ctx span (pa, la) (pb, lb) elem : string =
   let la_r = len_reg_of ctx la in
   let lb_r = len_reg_of ctx lb in
   let result = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 0 as i1" result);
+  emit ctx ((result) ^ " = 0 as i1");
   let leneq = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = eq %s, %s" leneq la_r lb_r);
+  emit ctx ((leneq) ^ " = eq " ^ (la_r) ^ ", " ^ (lb_r));
   let l_loop = fresh_label ctx "SEQ_LOOP" in
   let l_end = fresh_label ctx "SEQ_END" in
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" leneq l_loop l_end);
+    ("br " ^ (leneq) ^ " -> " ^ (l_loop) ^ ", " ^ (l_end));
   emit_label ctx l_loop;
   let (ba, mata) =
     ptr_reg_of ctx
@@ -7467,34 +7390,34 @@ and slice_content_eq ctx span (pa, la) (pb, lb) elem : string =
       (if String.length pb > 0 && pb.[0] = '&' then Imm pb else Reg pb)
   in
   let i = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 0 as u64" i);
+  emit ctx ((i) ^ " = 0 as u64");
   let ok = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 1 as i1" ok);
+  emit ctx ((ok) ^ " = 1 as i1");
   let l_cond = fresh_label ctx "SEQ_COND" in
   let l_body = fresh_label ctx "SEQ_BODY" in
   let l_done = fresh_label ctx "SEQ_DONE" in
   emit_label ctx l_cond;
   let more = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ult %s, %s" more i la_r);
+  emit ctx ((more) ^ " = ult " ^ (i) ^ ", " ^ (la_r));
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" more l_body l_done);
+    ("br " ^ (more) ^ " -> " ^ (l_body) ^ ", " ^ (l_done));
   emit_label ctx l_body;
   let off = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" off i stride);
+  emit ctx ((off) ^ " = mul " ^ (i) ^ ", " ^ string_of_int (stride));
   let xa = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" xa ba off);
+  emit ctx ((xa) ^ " = ptr_add " ^ (ba) ^ ", " ^ (off));
   let xb = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" xb bb off);
+  emit ctx ((xb) ^ " = ptr_add " ^ (bb) ^ ", " ^ (off));
   let feq = vec_elem_eq ctx span xa xb elem in
-  emit ctx (Printf.sprintf "!%s" xa);
-  emit ctx (Printf.sprintf "!%s" xb);
-  emit ctx (Printf.sprintf "%s = and %s, %s" ok ok feq);
-  emit ctx (Printf.sprintf "%s = add %s, 1" i i);
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+  emit ctx ("!" ^ (xa));
+  emit ctx ("!" ^ (xb));
+  emit ctx ((ok) ^ " = and " ^ (ok) ^ ", " ^ (feq));
+  emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
+  emit_terminator ctx ("jmp " ^ (l_cond));
   emit_label ctx l_done;
-  emit ctx (Printf.sprintf "%s = %s" result ok);
-  if mata then emit ctx (Printf.sprintf "!%s" ba);
-  if matb then emit ctx (Printf.sprintf "!%s" bb);
+  emit ctx ((result) ^ " = " ^ (ok));
+  if mata then emit ctx ("!" ^ (ba));
+  if matb then emit ctx ("!" ^ (bb));
   emit_label ctx l_end;
   result
 
@@ -7510,12 +7433,12 @@ and slice_heap_copy ctx span ptr_text len_text elem =
       else begin
         let len_r = len_reg_of ctx len_text in
         let bytes = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = mul %s, %d" bytes len_r stride);
+        emit ctx ((bytes) ^ " = mul " ^ (len_r) ^ ", " ^ string_of_int (stride));
         bytes
       end
     in
     let hb = fresh_reg ctx in
-    emit ctx (Printf.sprintf "%s = alloc %s" hb bytes_text);
+    emit ctx ((hb) ^ " = alloc " ^ (bytes_text));
     copy_string_into ctx hb (ptr_text, bytes_text);
     Hashtbl.replace ctx.str_durable hb true;
     Hashtbl.replace ctx.str_lens hb len_text;
@@ -7536,12 +7459,10 @@ and lower_slice_return ctx env (e : expr) elem =
   let (ptr, len, eelem) = slice_pair ctx env e in
   if eelem <> elem then
     err e.espan
-      (Printf.sprintf
-         "return value has type %s, expected %s"
-         (ty_name (Slice_ty eelem)) (ty_name (Slice_ty elem)));
+      ("return value has type " ^ ((ty_name (Slice_ty eelem))) ^ ", expected " ^ ((ty_name (Slice_ty elem))));
   let ptr = slice_heap_copy ctx e.espan ptr len elem in
-  emit ctx (Printf.sprintf "store %s+0, %s as ptr" out ptr);
-  emit ctx (Printf.sprintf "store %s+8, %s as u64" out len);
+  emit ctx ("store " ^ (out) ^ "+0, " ^ (ptr) ^ " as ptr");
+  emit ctx ("store " ^ (out) ^ "+8, " ^ (len) ^ " as u64");
   release_for_return ctx env (Some e);
   emit_terminator ctx "return"
 
@@ -7558,7 +7479,7 @@ and drain_pending ctx =
   | misses ->
       ctx.pending_miss <- [];
       let l_end = fresh_label ctx "REFW_END" in
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+      emit_terminator ctx ("jmp " ^ (l_end));
       List.iter
         (fun m ->
            emit_label ctx m;
@@ -7600,16 +7521,14 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
                coerce ctx inner.espan (Reg reg) (Prim pf) (Prim pt)
              in
              let slot = fresh_reg ctx in
-             emit ctx (Printf.sprintf "%s = stack_alloc 8" slot);
+             emit ctx ((slot) ^ " = stack_alloc 8");
              emit ctx
-               (Printf.sprintf "store %s+0, %s as %s" slot
-                  (operand_text wide) (prim_name pt));
+               ("store " ^ (slot) ^ "+0, " ^ ((operand_text wide)) ^ " as " ^ ((prim_name pt)));
              ctx.pending_writebacks <-
                (fun () ->
                   let v = fresh_reg ctx in
                   emit ctx
-                    (Printf.sprintf "%s = load %s+0 as %s" v slot
-                       (prim_name pt));
+                    ((v) ^ " = load " ^ (slot) ^ "+0 as " ^ ((prim_name pt)));
                   let back =
                     coerce ctx inner.espan (Reg v) (Prim pt)
                       (Prim pf)
@@ -7618,11 +7537,10 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
                   match cv with
                   | Imm txt ->
                       emit ctx
-                        (Printf.sprintf "%s = %s as %s" reg txt
-                           (prim_name pf))
+                        ((reg) ^ " = " ^ (txt) ^ " as " ^ ((prim_name pf)))
                   | Reg r ->
                       if r <> reg then
-                        emit ctx (Printf.sprintf "%s = %s" reg r))
+                        emit ctx ((reg) ^ " = " ^ (r)))
                :: ctx.pending_writebacks;
              slot
          | (Prim Sa_types.Ptr | Raw_ptr | Prim _), Prim Sa_types.U64
@@ -7644,25 +7562,21 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
                | _ -> assert false
              in
              let slot = fresh_reg ctx in
-             emit ctx (Printf.sprintf "%s = stack_alloc 8" slot);
+             emit ctx ((slot) ^ " = stack_alloc 8");
              emit ctx
-               (Printf.sprintf "store %s+0, %s as %s" slot seed_text
-                  load_ty);
+               ("store " ^ (slot) ^ "+0, " ^ (seed_text) ^ " as " ^ (load_ty));
              ctx.pending_writebacks <-
                (fun () ->
                   let v = fresh_reg ctx in
                   emit ctx
-                    (Printf.sprintf "%s = load %s+0 as %s" v slot
-                       load_ty);
+                    ((v) ^ " = load " ^ (slot) ^ "+0 as " ^ (load_ty));
                   if v <> reg then
-                    emit ctx (Printf.sprintf "%s = %s" reg v))
+                    emit ctx ((reg) ^ " = " ^ (v)))
                :: ctx.pending_writebacks;
              slot
          | _ ->
              err inner.espan
-               (Printf.sprintf
-                  "argument for '%s' has type &%s, expected &%s"
-                  p.pname (ty_name ty) (ty_name p.pty)))
+               ("argument for '" ^ (p.pname) ^ "' has type &" ^ ((ty_name ty)) ^ ", expected &" ^ ((ty_name p.pty))))
       else
       (* A [&] parameter passed onward already travels as the
          address the callee expects (slot pointer or home);
@@ -7679,11 +7593,11 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
             | Slice_ty elem ->
                 let (ptr, len, _e) = slice_pair ctx env inner in
                 let slot = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = stack_alloc 16" slot);
+                emit ctx ((slot) ^ " = stack_alloc 16");
                 emit ctx
-                  (Printf.sprintf "store %s+0, %s as ptr" slot ptr);
+                  ("store " ^ (slot) ^ "+0, " ^ (ptr) ^ " as ptr");
                 emit ctx
-                  (Printf.sprintf "store %s+8, %s as u64" slot len);
+                  ("store " ^ (slot) ^ "+8, " ^ (len) ^ " as u64");
                 ctx.pending_writebacks <-
                   (fun () ->
                      let (p2, l2) = slice_pair_load ctx slot in
@@ -7694,11 +7608,11 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
             | Prim Sa_types.Ptr ->
                 let (ptr, len) = string_operand ctx env inner in
                 let slot = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = stack_alloc 16" slot);
+                emit ctx ((slot) ^ " = stack_alloc 16");
                 emit ctx
-                  (Printf.sprintf "store %s+0, %s as ptr" slot ptr);
+                  ("store " ^ (slot) ^ "+0, " ^ (ptr) ^ " as ptr");
                 emit ctx
-                  (Printf.sprintf "store %s+8, %s as u64" slot len);
+                  ("store " ^ (slot) ^ "+8, " ^ (len) ^ " as u64");
                 ctx.pending_writebacks <-
                   (fun () ->
                      let (p2, l2) = slice_pair_load ctx slot in
@@ -7707,39 +7621,36 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
                 slot
             | Prim t ->
                 let slot = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = stack_alloc 8" slot);
+                emit ctx ((slot) ^ " = stack_alloc 8");
                 emit ctx
-                  (Printf.sprintf "store %s+0, %s as %s" slot reg
-                     (prim_name t));
+                  ("store " ^ (slot) ^ "+0, " ^ (reg) ^ " as " ^ ((prim_name t)));
                 ctx.pending_writebacks <-
                   (fun () ->
                      let v = fresh_reg ctx in
                      emit ctx
-                       (Printf.sprintf "%s = load %s+0 as %s" v slot
-                          (prim_name t));
+                       ((v) ^ " = load " ^ (slot) ^ "+0 as " ^ ((prim_name t)));
                      let cv = copy_operand ctx inner.espan (Reg v) t in
                      match cv with
                      | Imm txt ->
                          emit ctx
-                           (Printf.sprintf "%s = %s as %s" reg txt
-                              (prim_name t))
+                           ((reg) ^ " = " ^ (txt) ^ " as " ^ ((prim_name t)))
                      | Reg r ->
                          if r <> reg then
-                           emit ctx (Printf.sprintf "%s = %s" reg r))
+                           emit ctx ((reg) ^ " = " ^ (r)))
                   :: ctx.pending_writebacks;
                 slot
             | Raw_ptr | Box_ty _ | Refcell_ty _ ->
                 let slot = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = stack_alloc 8" slot);
+                emit ctx ((slot) ^ " = stack_alloc 8");
                 emit ctx
-                  (Printf.sprintf "store %s+0, %s as ptr" slot reg);
+                  ("store " ^ (slot) ^ "+0, " ^ (reg) ^ " as ptr");
                 ctx.pending_writebacks <-
                   (fun () ->
                      let v = fresh_reg ctx in
                      emit ctx
-                       (Printf.sprintf "%s = load %s+0 as ptr" v slot);
+                       ((v) ^ " = load " ^ (slot) ^ "+0 as ptr");
                      if v <> reg then
-                       emit ctx (Printf.sprintf "%s = %s" reg v))
+                       emit ctx ((reg) ^ " = " ^ (v)))
                   :: ctx.pending_writebacks;
                 slot
             | _ ->
@@ -7752,9 +7663,7 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
       let (addr, fty, miss) = resolve_place ctx env inner in
       if fty <> p.pty then
         err inner.espan
-          (Printf.sprintf
-             "argument for '%s' has type &%s, expected &%s" p.pname
-             (ty_name fty) (ty_name p.pty));
+          ("argument for '" ^ (p.pname) ^ "' has type &" ^ ((ty_name fty)) ^ ", expected &" ^ ((ty_name p.pty)));
       (match miss with
        | Some m -> ctx.pending_miss <- m :: ctx.pending_miss
        | None -> ());
@@ -7778,36 +7687,30 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
                 written back truncated after the call. *)
              let cur = fresh_reg ctx in
              emit ctx
-               (Printf.sprintf "%s = load %s+0 as %s" cur addr
-                  (prim_name pf));
+               ((cur) ^ " = load " ^ (addr) ^ "+0 as " ^ ((prim_name pf)));
              let wide =
                coerce ctx inner.espan (Reg cur) (Prim pf) (Prim pt)
              in
              let slot = fresh_reg ctx in
-             emit ctx (Printf.sprintf "%s = stack_alloc 8" slot);
+             emit ctx ((slot) ^ " = stack_alloc 8");
              emit ctx
-               (Printf.sprintf "store %s+0, %s as %s" slot
-                  (operand_text wide) (prim_name pt));
+               ("store " ^ (slot) ^ "+0, " ^ ((operand_text wide)) ^ " as " ^ ((prim_name pt)));
              ctx.pending_writebacks <-
                (fun () ->
                   let v = fresh_reg ctx in
                   emit ctx
-                    (Printf.sprintf "%s = load %s+0 as %s" v slot
-                       (prim_name pt));
+                    ((v) ^ " = load " ^ (slot) ^ "+0 as " ^ ((prim_name pt)));
                   let back =
                     coerce ctx inner.espan (Reg v) (Prim pt)
                       (Prim pf)
                   in
                   emit ctx
-                    (Printf.sprintf "store %s+0, %s as %s" addr
-                       (operand_text back) (prim_name pf)))
+                    ("store " ^ (addr) ^ "+0, " ^ ((operand_text back)) ^ " as " ^ ((prim_name pf))))
                :: ctx.pending_writebacks;
              slot
          | _ ->
              err inner.espan
-               (Printf.sprintf
-                  "argument for '%s' has type &%s, expected &%s"
-                  p.pname (ty_name fty) (ty_name p.pty)))
+               ("argument for '" ^ (p.pname) ^ "' has type &" ^ ((ty_name fty)) ^ ", expected &" ^ ((ty_name p.pty))))
   | _ ->
       err inner.espan
         "ref argument must be a place (a variable, field path, \
@@ -7839,39 +7742,36 @@ and place_addr_as_ptr ctx env (p : param) (inner : expr) : string =
            borrow_text ptr
        | Prim t ->
            let slot = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = stack_alloc 8" slot);
+           emit ctx ((slot) ^ " = stack_alloc 8");
            emit ctx
-             (Printf.sprintf "store %s+0, %s as %s" slot reg
-                (prim_name t));
+             ("store " ^ (slot) ^ "+0, " ^ (reg) ^ " as " ^ ((prim_name t)));
            ctx.pending_writebacks <-
              (fun () ->
                 let v = fresh_reg ctx in
                 emit ctx
-                  (Printf.sprintf "%s = load %s+0 as %s" v slot
-                     (prim_name t));
+                  ((v) ^ " = load " ^ (slot) ^ "+0 as " ^ ((prim_name t)));
                 let cv = copy_operand ctx inner.espan (Reg v) t in
                 match cv with
                 | Imm txt ->
                     emit ctx
-                      (Printf.sprintf "%s = %s as %s" reg txt
-                         (prim_name t))
+                      ((reg) ^ " = " ^ (txt) ^ " as " ^ ((prim_name t)))
                 | Reg r ->
                     if r <> reg then
-                      emit ctx (Printf.sprintf "%s = %s" reg r))
+                      emit ctx ((reg) ^ " = " ^ (r)))
              :: ctx.pending_writebacks;
            slot
        | Raw_ptr ->
            let slot = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = stack_alloc 8" slot);
+           emit ctx ((slot) ^ " = stack_alloc 8");
            emit ctx
-             (Printf.sprintf "store %s+0, %s as ptr" slot reg);
+             ("store " ^ (slot) ^ "+0, " ^ (reg) ^ " as ptr");
            ctx.pending_writebacks <-
              (fun () ->
                 let v = fresh_reg ctx in
                 emit ctx
-                  (Printf.sprintf "%s = load %s+0 as ptr" v slot);
+                  ((v) ^ " = load " ^ (slot) ^ "+0 as ptr");
                 if v <> reg then
-                  emit ctx (Printf.sprintf "%s = %s" reg v))
+                  emit ctx ((reg) ^ " = " ^ (v)))
              :: ctx.pending_writebacks;
            slot
        | _ ->
@@ -7995,13 +7895,13 @@ and vec_elem_stride ctx span elem =
 
 and vec_home_alloc ctx =
   let home = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = stack_alloc 32" home);
+  emit ctx ((home) ^ " = stack_alloc 32");
   note_fresh_home home;
   let buf = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = alloc 8" buf);
-  emit ctx (Printf.sprintf "store %s+0, %s as ptr" home buf);
-  emit ctx (Printf.sprintf "store %s+8, 0 as u64" home);
-  emit ctx (Printf.sprintf "store %s+16, 0 as u64" home);
+  emit ctx ((buf) ^ " = alloc 8");
+  emit ctx ("store " ^ (home) ^ "+0, " ^ (buf) ^ " as ptr");
+  emit ctx ("store " ^ (home) ^ "+8, 0 as u64");
+  emit ctx ("store " ^ (home) ^ "+16, 0 as u64");
   (* Route A: the initial buffer's alloc root is generation
      0 of this home. *)
   let idx = vec_root_add ctx home buf in
@@ -8010,7 +7910,7 @@ and vec_home_alloc ctx =
 
 and vec_load_field ctx home off tyname =
   let r = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = load %s+%d as %s" r home off tyname);
+  emit ctx ((r) ^ " = load " ^ (home) ^ "+" ^ string_of_int (off) ^ " as " ^ (tyname));
   r
 
 and vec_load_len ctx home = vec_load_field ctx home 8 "u64"
@@ -8031,11 +7931,11 @@ and vec_copy_elem ctx span dst src elem =
          heap-copied at push/store time), like array string
          elements, so the pair copy shares immutable bytes. *)
       let pv = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" pv src);
-      emit ctx (Printf.sprintf "store %s+0, %s as ptr" dst pv);
+      emit ctx ((pv) ^ " = load " ^ (src) ^ "+0 as ptr");
+      emit ctx ("store " ^ (dst) ^ "+0, " ^ (pv) ^ " as ptr");
       let lv = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+8 as u64" lv src);
-      emit ctx (Printf.sprintf "store %s+8, %s as u64" dst lv)
+      emit ctx ((lv) ^ " = load " ^ (src) ^ "+8 as u64");
+      emit ctx ("store " ^ (dst) ^ "+8, " ^ (lv) ^ " as u64")
   | Prim t ->
       (* Copy the full 8-byte slot word so the extension
          bytes travel with the element. *)
@@ -8044,9 +7944,9 @@ and vec_copy_elem ctx span dst src elem =
       in
       let r = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = load %s+0 as %s" r src (prim_name wide));
+        ((r) ^ " = load " ^ (src) ^ "+0 as " ^ ((prim_name wide)));
       emit ctx
-        (Printf.sprintf "store %s+0, %s as %s" dst r (prim_name wide))
+        ("store " ^ (dst) ^ "+0, " ^ (r) ^ " as " ^ ((prim_name wide)))
   | Struct_ty _ | Enum_ty _ -> copy_aggregate ctx span dst src elem
   | Vec_ty inner -> vec_copy_into ctx span dst src inner
   | Raw_ptr -> err span "internal: vec copy of a raw ptr element"
@@ -8058,11 +7958,11 @@ and vec_copy_elem ctx span dst src elem =
       (* Slice element: copy the ptr+len pair; the view is
          non-owning, so the copy shares the owner's slots. *)
       let pv = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" pv src);
-      emit ctx (Printf.sprintf "store %s+0, %s as ptr" dst pv);
+      emit ctx ((pv) ^ " = load " ^ (src) ^ "+0 as ptr");
+      emit ctx ("store " ^ (dst) ^ "+0, " ^ (pv) ^ " as ptr");
       let lv = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+8 as u64" lv src);
-      emit ctx (Printf.sprintf "store %s+8, %s as u64" dst lv)
+      emit ctx ((lv) ^ " = load " ^ (src) ^ "+8 as u64");
+      emit ctx ("store " ^ (dst) ^ "+8, " ^ (lv) ^ " as u64")
   | Box_ty _ | Refcell_ty _ -> err span "internal: vec copy of a Box/RefCell element"
   | Ref_ty _ -> err span "internal: vec copy of a reference element"
   | Ty_var _ | Generic_ty _ -> err span "internal: generic type was not monomorphized"
@@ -8072,23 +7972,23 @@ and vec_copy_elem ctx span dst src elem =
 and vec_copy_loop ctx span dst_buf src_buf n_reg elem =
   let stride = vec_elem_stride ctx span elem in
   let i = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 0 as u64" i);
+  emit ctx ((i) ^ " = 0 as u64");
   let l_cond = fresh_label ctx "VCPY_COND" in
   let l_body = fresh_label ctx "VCPY_BODY" in
   let l_end = fresh_label ctx "VCPY_END" in
   emit_label ctx l_cond;
   let more = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ult %s, %s" more i n_reg);
+  emit ctx ((more) ^ " = ult " ^ (i) ^ ", " ^ (n_reg));
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" more l_body l_end);
+    ("br " ^ (more) ^ " -> " ^ (l_body) ^ ", " ^ (l_end));
   emit_label ctx l_body;
   let off = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" off i stride);
+  emit ctx ((off) ^ " = mul " ^ (i) ^ ", " ^ string_of_int (stride));
   let sp = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" sp src_buf off);
+  emit ctx ((sp) ^ " = ptr_add " ^ (src_buf) ^ ", " ^ (off));
   Hashtbl.replace ctx.addr_canon sp (vec_canon ctx src_buf ^ "+dyn");
   let dp = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" dp dst_buf off);
+  emit ctx ((dp) ^ " = ptr_add " ^ (dst_buf) ^ ", " ^ (off));
   Hashtbl.replace ctx.addr_canon dp (vec_canon ctx dst_buf ^ "+dyn");
   vec_copy_elem ctx span dp sp elem;
   (* Settle the interior pointers with moves before the
@@ -8101,10 +8001,10 @@ and vec_copy_loop ctx span dst_buf src_buf n_reg elem =
      [^dp]) consumes the registers without emitting a
      release on either backend, as in [release_at]'s Vec
      branch. *)
-  emit ctx (Printf.sprintf "^%s" sp);
-  emit ctx (Printf.sprintf "^%s" dp);
-  emit ctx (Printf.sprintf "%s = add %s, 1" i i);
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+  emit ctx ("^" ^ (sp));
+  emit ctx ("^" ^ (dp));
+  emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
+  emit_terminator ctx ("jmp " ^ (l_cond));
   emit_label ctx l_end
 
 (* Deep-copy the Vec at [src] home into the Vec home at [dst]
@@ -8119,7 +8019,7 @@ and vec_copy_into ctx span dst src elem =
                 Hashtbl.add vcopy_helpers hname elem;
                 vcopy_helper_order := !vcopy_helper_order @ [ hname ]
               end)
-          ~call:(Printf.sprintf "call @%s(%s, %s)" hname dst src)
+          ~call:("call @" ^ (hname) ^ "(" ^ (dst) ^ ", " ^ (src) ^ ")")
           (fun () -> vec_copy_into_raw ctx span dst src elem)
       end else vec_copy_into_raw ctx span dst src elem)
 
@@ -8142,21 +8042,19 @@ and vcopy_helper_name elem =
 
 and vec_copy_into_raw ctx span dst src elem =
   emit ctx
-    (Printf.sprintf "// SLA_COPY_BEGIN Vec<%s> dst=%s src=%s"
-       (match elem with
+    ("// SLA_COPY_BEGIN Vec<" ^ ((match elem with
         | Struct_ty n | Enum_ty n -> n
         | Vec_ty _ -> "Vec"
-        | _ -> "scalar")
-       dst src);
+        | _ -> "scalar")) ^ "> dst=" ^ (dst) ^ " src=" ^ (src));
   let stride = vec_elem_stride ctx span elem in
   let n = vec_load_len ctx src in
   let src_buf = vec_load_buf ctx src in
   let slots = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = add %s, 1" slots n);
+  emit ctx ((slots) ^ " = add " ^ (n) ^ ", 1");
   let bytes = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" bytes slots stride);
+  emit ctx ((bytes) ^ " = mul " ^ (slots) ^ ", " ^ string_of_int (stride));
   let dst_buf = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = alloc %s" dst_buf bytes);
+  emit ctx ((dst_buf) ^ " = alloc " ^ (bytes));
   (* Route A: [dst_buf] is a new generation of [dst]; the
      copy loop reads the source buffer first, then the
      generation [dst] held before (a fresh home's initial
@@ -8170,17 +8068,17 @@ and vec_copy_into_raw ctx span dst src elem =
   if memcpy_on && memcpy_elem_ok elem then begin
     move_count "vcopy_memcpy";
     let nbytes = fresh_reg ctx in
-    emit ctx (Printf.sprintf "%s = mul %s, %d" nbytes n stride);
-    emit ctx (Printf.sprintf "memcpy %s, %s, %s" dst_buf src_buf nbytes)
+    emit ctx ((nbytes) ^ " = mul " ^ (n) ^ ", " ^ string_of_int (stride));
+    emit ctx ("memcpy " ^ (dst_buf) ^ ", " ^ (src_buf) ^ ", " ^ (nbytes))
   end else
   vec_copy_loop ctx span dst_buf src_buf n elem;
   let oldbuf = vec_load_buf ctx dst in
   let isnull = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = eq %s, 0" isnull oldbuf);
+  emit ctx ((isnull) ^ " = eq " ^ (oldbuf) ^ ", 0");
   let l_rel = fresh_label ctx "VCPY_REL" in
   let l_skip = fresh_label ctx "VCPY_SKIPREL" in
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" isnull l_skip l_rel);
+    ("br " ^ (isnull) ^ " -> " ^ (l_skip) ^ ", " ^ (l_rel));
   emit_label ctx l_rel;
   (* Alias guard (unit 21 S4b-3): a byte-copied destination
      home (struct/array clone, Vec element copy) still holds
@@ -8192,18 +8090,18 @@ and vec_copy_into_raw ctx span dst src elem =
      really is the replaced generation. *)
   if dst <> src then begin
     let isalias = fresh_reg ctx in
-    emit ctx (Printf.sprintf "%s = eq %s, %s" isalias oldbuf src_buf);
+    emit ctx ((isalias) ^ " = eq " ^ (oldbuf) ^ ", " ^ (src_buf));
     let l_dorel = fresh_label ctx "VCPY_DOREL" in
     emit_terminator ctx
-      (Printf.sprintf "br %s -> %s, %s" isalias l_skip l_dorel);
+      ("br " ^ (isalias) ^ " -> " ^ (l_skip) ^ ", " ^ (l_dorel));
     emit_label ctx l_dorel
   end;
   vec_release_current_root ctx dst oldbuf ~except:(Some dst_buf);
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_skip);
+  emit_terminator ctx ("jmp " ^ (l_skip));
   emit_label ctx l_skip;
-  emit ctx (Printf.sprintf "store %s+0, %s as ptr" dst dst_buf);
-  emit ctx (Printf.sprintf "store %s+8, %s as u64" dst n);
-  emit ctx (Printf.sprintf "store %s+16, %s as u64" dst n);
+  emit ctx ("store " ^ (dst) ^ "+0, " ^ (dst_buf) ^ " as ptr");
+  emit ctx ("store " ^ (dst) ^ "+8, " ^ (n) ^ " as u64");
+  emit ctx ("store " ^ (dst) ^ "+16, " ^ (n) ^ " as u64");
   vec_store_root_idx ctx dst idx;
   emit ctx "// SLA_COPY_END"
 
@@ -8220,18 +8118,18 @@ and vec_copy_into_raw ctx span dst src elem =
 
 and iter_desc_alloc ctx =
   let home = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = stack_alloc 32" home);
+  emit ctx ((home) ^ " = stack_alloc 32");
   home
 
 and iter_desc_store ctx desc vhome first count step =
-  emit ctx (Printf.sprintf "store %s+0, %s as ptr" desc vhome);
-  emit ctx (Printf.sprintf "store %s+8, %s as i64" desc first);
-  emit ctx (Printf.sprintf "store %s+16, %s as u64" desc count);
-  emit ctx (Printf.sprintf "store %s+24, %s as i64" desc step)
+  emit ctx ("store " ^ (desc) ^ "+0, " ^ (vhome) ^ " as ptr");
+  emit ctx ("store " ^ (desc) ^ "+8, " ^ (first) ^ " as i64");
+  emit ctx ("store " ^ (desc) ^ "+16, " ^ (count) ^ " as u64");
+  emit ctx ("store " ^ (desc) ^ "+24, " ^ (step) ^ " as i64")
 
 and iter_desc_load ctx desc off tyname =
   let r = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = load %s+%d as %s" r desc off tyname);
+  emit ctx ((r) ^ " = load " ^ (desc) ^ "+" ^ string_of_int (off) ^ " as " ^ (tyname));
   r
 
 and vec_iter_make ctx vhome =
@@ -8260,9 +8158,7 @@ and lower_iter_value ctx env (e : expr) : string * ty =
   | Iter_ty elem -> (operand_text opnd, elem)
   | _ ->
       err e.espan
-        (Printf.sprintf
-           "iterator method on a value of type %s in sla unit 20"
-           (ty_name ty))
+        ("iterator method on a value of type " ^ ((ty_name ty)) ^ " in sla unit 20")
 
 and iter_rev ctx src =
   let vhome = iter_desc_load ctx src 0 "ptr" in
@@ -8273,13 +8169,13 @@ and iter_rev ctx src =
      this shifts by one step but the count stays 0, and a
      second rev restores the original first *)
   let cntm1 = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = sub %s, 1" cntm1 count);
+  emit ctx ((cntm1) ^ " = sub " ^ (count) ^ ", 1");
   let adj = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %s" adj cntm1 step);
+  emit ctx ((adj) ^ " = mul " ^ (cntm1) ^ ", " ^ (step));
   let nfirst = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = add %s, %s" nfirst first adj);
+  emit ctx ((nfirst) ^ " = add " ^ (first) ^ ", " ^ (adj));
   let nstep = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = neg %s" nstep step);
+  emit ctx ((nstep) ^ " = neg " ^ (step));
   let desc = iter_desc_alloc ctx in
   iter_desc_store ctx desc vhome nfirst count nstep;
   desc
@@ -8304,17 +8200,17 @@ and iter_count_arg ctx env arg =
 and iter_min_count ctx span n count =
   let k = operand_text (copy_operand ctx span (Reg n) Sa_types.U64) in
   let lt = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ult %s, %s" lt k count);
+  emit ctx ((lt) ^ " = ult " ^ (k) ^ ", " ^ (count));
   let l_keep = fresh_label ctx "ITER_MIN_KEEP" in
   let l_clamp = fresh_label ctx "ITER_MIN_CLAMP" in
   let l_end = fresh_label ctx "ITER_MIN_END" in
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" lt l_keep l_clamp);
+    ("br " ^ (lt) ^ " -> " ^ (l_keep) ^ ", " ^ (l_clamp));
   emit_label ctx l_clamp;
-  emit ctx (Printf.sprintf "%s = add %s, 0" k count);
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+  emit ctx ((k) ^ " = add " ^ (count) ^ ", 0");
+  emit_terminator ctx ("jmp " ^ (l_end));
   emit_label ctx l_keep;
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+  emit_terminator ctx ("jmp " ^ (l_end));
   emit_label ctx l_end;
   k
 
@@ -8326,11 +8222,11 @@ and iter_skip ctx env (e : expr) src arg =
   let step = iter_desc_load ctx src 24 "i64" in
   let k = iter_min_count ctx e.espan n count in
   let adj = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %s" adj k step);
+  emit ctx ((adj) ^ " = mul " ^ (k) ^ ", " ^ (step));
   let nfirst = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = add %s, %s" nfirst first adj);
+  emit ctx ((nfirst) ^ " = add " ^ (first) ^ ", " ^ (adj));
   let ncount = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = sub %s, %s" ncount count k);
+  emit ctx ((ncount) ^ " = sub " ^ (count) ^ ", " ^ (k));
   let desc = iter_desc_alloc ctx in
   iter_desc_store ctx desc vhome nfirst ncount step;
   desc
@@ -8373,33 +8269,33 @@ and iter_sum ctx (e : expr) src elem : operand * ty =
      end; modular addition makes this equal to wrapping at
      the element width. *)
   let acc = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 0 as %s" acc (prim_name wide));
+  emit ctx ((acc) ^ " = 0 as " ^ ((prim_name wide)));
   let i = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 0 as u64" i);
+  emit ctx ((i) ^ " = 0 as u64");
   let l_cond = fresh_label ctx "ISUM_COND" in
   let l_body = fresh_label ctx "ISUM_BODY" in
   let l_end = fresh_label ctx "ISUM_END" in
   emit_label ctx l_cond;
   let more = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ult %s, %s" more i count);
+  emit ctx ((more) ^ " = ult " ^ (i) ^ ", " ^ (count));
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" more l_body l_end);
+    ("br " ^ (more) ^ " -> " ^ (l_body) ^ ", " ^ (l_end));
   emit_label ctx l_body;
   let ioff = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %s" ioff i step);
+  emit ctx ((ioff) ^ " = mul " ^ (i) ^ ", " ^ (step));
   let idx = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = add %s, %s" idx first ioff);
+  emit ctx ((idx) ^ " = add " ^ (first) ^ ", " ^ (ioff));
   let off = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" off idx stride);
+  emit ctx ((off) ^ " = mul " ^ (idx) ^ ", " ^ string_of_int (stride));
   let addr = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" addr buf off);
+  emit ctx ((addr) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
   let ev = fresh_reg ctx in
   emit ctx
-    (Printf.sprintf "%s = load %s+0 as %s" ev addr (prim_name wide));
-  emit ctx (Printf.sprintf "!%s" addr);
-  emit ctx (Printf.sprintf "%s = add %s, %s" acc acc ev);
-  emit ctx (Printf.sprintf "%s = add %s, 1" i i);
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+    ((ev) ^ " = load " ^ (addr) ^ "+0 as " ^ ((prim_name wide)));
+  emit ctx ("!" ^ (addr));
+  emit ctx ((acc) ^ " = add " ^ (acc) ^ ", " ^ (ev));
+  emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
+  emit_terminator ctx ("jmp " ^ (l_cond));
   emit_label ctx l_end;
   (wrap ctx e.espan (Reg acc) t, elem)
 
@@ -8438,9 +8334,9 @@ and iter_bind_elem ctx (e : expr) addr elem pname denv =
   match elem with
   | Prim Sa_types.Ptr ->
       let pv = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" pv addr);
+      emit ctx ((pv) ^ " = load " ^ (addr) ^ "+0 as ptr");
       let lv = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+8 as u64" lv addr);
+      emit ctx ((lv) ^ " = load " ^ (addr) ^ "+8 as u64");
       Hashtbl.replace ctx.str_lens pv lv;
       Hashtbl.replace ctx.str_durable pv true;
       (pname, (pv, elem, false)) :: denv
@@ -8450,8 +8346,7 @@ and iter_bind_elem ctx (e : expr) addr elem pname denv =
       in
       let ev = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = load %s+0 as %s" ev addr
-           (prim_name wide));
+        ((ev) ^ " = load " ^ (addr) ^ "+0 as " ^ ((prim_name wide)));
       let w = wrap ctx e.espan (Reg ev) t in
       (pname, (operand_text w, elem, false)) :: denv
   | Struct_ty _ | Enum_ty _ | Vec_ty _ ->
@@ -8476,28 +8371,28 @@ and iter_walk ctx (e : expr) src elem body_fn =
   let count = iter_desc_load ctx src 16 "u64" in
   let step = iter_desc_load ctx src 24 "i64" in
   let i = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 0 as u64" i);
+  emit ctx ((i) ^ " = 0 as u64");
   let l_cond = fresh_label ctx "ITERWALK_COND" in
   let l_body = fresh_label ctx "ITERWALK_BODY" in
   let l_end = fresh_label ctx "ITERWALK_END" in
   emit_label ctx l_cond;
   let more = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ult %s, %s" more i count);
+  emit ctx ((more) ^ " = ult " ^ (i) ^ ", " ^ (count));
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" more l_body l_end);
+    ("br " ^ (more) ^ " -> " ^ (l_body) ^ ", " ^ (l_end));
   emit_label ctx l_body;
   let ioff = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %s" ioff i step);
+  emit ctx ((ioff) ^ " = mul " ^ (i) ^ ", " ^ (step));
   let idx = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = add %s, %s" idx first ioff);
+  emit ctx ((idx) ^ " = add " ^ (first) ^ ", " ^ (ioff));
   let off = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" off idx stride);
+  emit ctx ((off) ^ " = mul " ^ (idx) ^ ", " ^ string_of_int (stride));
   let addr = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" addr buf off);
+  emit ctx ((addr) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
   body_fn addr i;
-  emit ctx (Printf.sprintf "!%s" addr);
-  emit ctx (Printf.sprintf "%s = add %s, 1" i i);
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+  emit ctx ("!" ^ (addr));
+  emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
+  emit_terminator ctx ("jmp " ^ (l_cond));
   emit_label ctx l_end
 
 (* [find]: scan in iteration order, expanding the predicate
@@ -8537,14 +8432,14 @@ and iter_find ctx env (e : expr) src elem c : operand * ty =
        (inline expansion limit 64)";
   ctx.closure_depth <- ctx.closure_depth + 1;
   let result_home = aggregate_alloc ctx rel.el_size in
-  emit ctx (Printf.sprintf "store %s+0, 0 as i64" result_home);
+  emit ctx ("store " ^ (result_home) ^ "+0, 0 as i64");
   let vhome = iter_desc_load ctx src 0 "ptr" in
   let buf = vec_load_buf ctx vhome in
   let first = iter_desc_load ctx src 8 "i64" in
   let count = iter_desc_load ctx src 16 "u64" in
   let step = iter_desc_load ctx src 24 "i64" in
   let i = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 0 as u64" i);
+  emit ctx ((i) ^ " = 0 as u64");
   let l_cond = fresh_label ctx "IFIND_COND" in
   let l_body = fresh_label ctx "IFIND_BODY" in
   let l_found = fresh_label ctx "IFIND_FOUND" in
@@ -8552,18 +8447,18 @@ and iter_find ctx env (e : expr) src elem c : operand * ty =
   let l_end = fresh_label ctx "IFIND_END" in
   emit_label ctx l_cond;
   let more = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ult %s, %s" more i count);
+  emit ctx ((more) ^ " = ult " ^ (i) ^ ", " ^ (count));
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" more l_body l_end);
+    ("br " ^ (more) ^ " -> " ^ (l_body) ^ ", " ^ (l_end));
   emit_label ctx l_body;
   let ioff = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %s" ioff i step);
+  emit ctx ((ioff) ^ " = mul " ^ (i) ^ ", " ^ (step));
   let idx = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = add %s, %s" idx first ioff);
+  emit ctx ((idx) ^ " = add " ^ (first) ^ ", " ^ (ioff));
   let off = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" off idx stride);
+  emit ctx ((off) ^ " = mul " ^ (idx) ^ ", " ^ string_of_int (stride));
   let addr = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" addr buf off);
+  emit ctx ((addr) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
   let env' = iter_bind_elem ctx e addr elem pname denv in
   let (popnd, pty) =
     lower_expr ctx env' ~expected:(Some (Prim Sa_types.I1)) body
@@ -8575,19 +8470,18 @@ and iter_find ctx env (e : expr) src elem c : operand * ty =
           bool in sla unit 20"
          (ty_name pty));
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" (operand_text popnd) l_found
-       l_next);
+    ("br " ^ ((operand_text popnd)) ^ " -> " ^ (l_found) ^ ", " ^ (l_next));
   emit_label ctx l_found;
   store_value_at ctx env' e.espan result_home payload_off elem
     { edesc = Ident pname; espan = e.espan };
   emit ctx
-    (Printf.sprintf "store %s+0, %Ld as i64" result_home some_disc);
-  emit ctx (Printf.sprintf "!%s" addr);
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+    ("store " ^ (result_home) ^ "+0, " ^ Int64.to_string (some_disc) ^ " as i64");
+  emit ctx ("!" ^ (addr));
+  emit_terminator ctx ("jmp " ^ (l_end));
   emit_label ctx l_next;
-  emit ctx (Printf.sprintf "!%s" addr);
-  emit ctx (Printf.sprintf "%s = add %s, 1" i i);
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+  emit ctx ("!" ^ (addr));
+  emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
+  emit_terminator ctx ("jmp " ^ (l_cond));
   emit_label ctx l_end;
   ctx.closure_depth <- ctx.closure_depth - 1;
   (Reg result_home, Enum_ty rname)
@@ -8620,52 +8514,46 @@ and iter_max ctx (e : expr) src elem : operand * ty =
     match some_fields with [ (_, _, off) ] -> off | _ -> 8
   in
   let result_home = aggregate_alloc ctx rel.el_size in
-  emit ctx (Printf.sprintf "store %s+0, 0 as i64" result_home);
+  emit ctx ("store " ^ (result_home) ^ "+0, 0 as i64");
   let best_slot = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = stack_alloc 8" best_slot);
-  emit ctx (Printf.sprintf "store %s+0, 0 as %s" best_slot (prim_name wide));
+  emit ctx ((best_slot) ^ " = stack_alloc 8");
+  emit ctx ("store " ^ (best_slot) ^ "+0, 0 as " ^ ((prim_name wide)));
   iter_walk ctx e src elem (fun addr i ->
       let ev = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = load %s+0 as %s" ev addr
-           (prim_name wide));
+        ((ev) ^ " = load " ^ (addr) ^ "+0 as " ^ ((prim_name wide)));
       let l_set = fresh_label ctx "IMAX_SET" in
       let l_cmp = fresh_label ctx "IMAX_CMP" in
       let l_next = fresh_label ctx "IMAX_NEXT" in
       let first = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = eq %s, 0" first i);
+      emit ctx ((first) ^ " = eq " ^ (i) ^ ", 0");
       emit_terminator ctx
-        (Printf.sprintf "br %s -> %s, %s" first l_set l_cmp);
+        ("br " ^ (first) ^ " -> " ^ (l_set) ^ ", " ^ (l_cmp));
       emit_label ctx l_cmp;
       let cur = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = load %s+0 as %s" cur best_slot
-           (prim_name wide));
+        ((cur) ^ " = load " ^ (best_slot) ^ "+0 as " ^ ((prim_name wide)));
       let lt = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = %s %s, %s" lt
-           (if is_signed_ty t then "slt" else "ult")
-           cur ev);
+        ((lt) ^ " = " ^ ((if is_signed_ty t then "slt" else "ult")) ^ " " ^ (cur) ^ ", " ^ (ev));
       emit_terminator ctx
-        (Printf.sprintf "br %s -> %s, %s" lt l_set l_next);
+        ("br " ^ (lt) ^ " -> " ^ (l_set) ^ ", " ^ (l_next));
       emit_label ctx l_set;
       emit ctx
-        (Printf.sprintf "store %s+0, %s as %s" best_slot ev
-           (prim_name wide));
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_next);
+        ("store " ^ (best_slot) ^ "+0, " ^ (ev) ^ " as " ^ ((prim_name wide)));
+      emit_terminator ctx ("jmp " ^ (l_next));
       emit_label ctx l_next);
   let count = iter_desc_load ctx src 16 "u64" in
   let l_some = fresh_label ctx "IMAX_SOME" in
   let l_end = fresh_label ctx "IMAX_END" in
   let nz = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ne %s, 0" nz count);
+  emit ctx ((nz) ^ " = ne " ^ (count) ^ ", 0");
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" nz l_some l_end);
+    ("br " ^ (nz) ^ " -> " ^ (l_some) ^ ", " ^ (l_end));
   emit_label ctx l_some;
   let bv = fresh_reg ctx in
   emit ctx
-    (Printf.sprintf "%s = load %s+0 as %s" bv best_slot
-       (prim_name wide));
+    ((bv) ^ " = load " ^ (best_slot) ^ "+0 as " ^ ((prim_name wide)));
   let w = wrap ctx e.espan (Reg bv) t in
   let env1 =
     [ ("__sla_iter_max_best", (operand_text w, elem, false)) ]
@@ -8673,8 +8561,8 @@ and iter_max ctx (e : expr) src elem : operand * ty =
   store_value_at ctx env1 e.espan result_home payload_off elem
     { edesc = Ident "__sla_iter_max_best"; espan = e.espan };
   emit ctx
-    (Printf.sprintf "store %s+0, %Ld as i64" result_home some_disc);
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+    ("store " ^ (result_home) ^ "+0, " ^ Int64.to_string (some_disc) ^ " as i64");
+  emit_terminator ctx ("jmp " ^ (l_end));
   emit_label ctx l_end;
   (Reg result_home, Enum_ty rname)
 
@@ -8742,38 +8630,38 @@ and iter_fold ctx env (e : expr) src elem init c : operand * ty =
     match acc_ty with
     | Prim Sa_types.Ptr ->
         let pair = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = stack_alloc 16" pair);
+        emit ctx ((pair) ^ " = stack_alloc 16");
         let store_str (text, len_text) =
           let text =
             if Hashtbl.find_opt ctx.str_durable text = Some true
             then text
             else begin
               let hb = fresh_reg ctx in
-              emit ctx (Printf.sprintf "%s = alloc %s" hb len_text);
+              emit ctx ((hb) ^ " = alloc " ^ (len_text));
               copy_string_into ctx hb (text, len_text);
               Hashtbl.replace ctx.str_durable hb true;
               hb
             end
           in
-          emit ctx (Printf.sprintf "store %s+0, %s as ptr" pair text);
+          emit ctx ("store " ^ (pair) ^ "+0, " ^ (text) ^ " as ptr");
           emit ctx
-            (Printf.sprintf "store %s+8, %s as u64" pair len_text)
+            ("store " ^ (pair) ^ "+8, " ^ (len_text) ^ " as u64")
         in
         store_str (string_operand ctx env init);
         iter_walk ctx e src elem (fun addr _i ->
             let pv = fresh_reg ctx in
-            emit ctx (Printf.sprintf "%s = load %s+0 as ptr" pv pair);
+            emit ctx ((pv) ^ " = load " ^ (pair) ^ "+0 as ptr");
             let lv = fresh_reg ctx in
-            emit ctx (Printf.sprintf "%s = load %s+8 as u64" lv pair);
+            emit ctx ((lv) ^ " = load " ^ (pair) ^ "+8 as u64");
             Hashtbl.replace ctx.str_lens pv lv;
             Hashtbl.replace ctx.str_durable pv true;
             let env' = iter_bind_elem ctx e addr elem xname denv in
             let env'' = (aname, (pv, acc_ty, false)) :: env' in
             store_str (string_operand ctx env'' body));
         let pv = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = load %s+0 as ptr" pv pair);
+        emit ctx ((pv) ^ " = load " ^ (pair) ^ "+0 as ptr");
         let lv = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = load %s+8 as u64" lv pair);
+        emit ctx ((lv) ^ " = load " ^ (pair) ^ "+8 as u64");
         Hashtbl.replace ctx.str_lens pv lv;
         Hashtbl.replace ctx.str_durable pv true;
         (Reg pv, Prim Sa_types.Ptr)
@@ -8860,11 +8748,10 @@ and lower_vec_value ctx env ?expected (e : expr) : string * ty =
        | Some (reg, Vec_ty elem, _) -> (reg, elem)
        | Some (_, ty, _) ->
            err e.espan
-             (Printf.sprintf
-                "'%s' has type %s, not a Vec" name (ty_name ty))
+             ("'" ^ (name) ^ "' has type " ^ ((ty_name ty)) ^ ", not a Vec")
        | None ->
            err e.espan
-             (Printf.sprintf "undefined variable '%s'" name))
+             ("undefined variable '" ^ (name) ^ "'"))
   | Field (base, fname) ->
       (* unit 19: a Vec field is its own Vec home at the field
          offset inside the base aggregate home, so push / index /
@@ -8886,8 +8773,7 @@ and lower_vec_value ctx env ?expected (e : expr) : string * ty =
                      fname sname (ty_name fty))
             | None ->
                 err e.espan
-                  (Printf.sprintf "struct '%s' has no field '%s'"
-                     sname fname))
+                  ("struct '" ^ (sname) ^ "' has no field '" ^ (fname) ^ "'"))
        | Enum_ty ename ->
            err e.espan
              (Printf.sprintf
@@ -8924,8 +8810,7 @@ and lower_vec_value ctx env ?expected (e : expr) : string * ty =
        | Vec_ty elem -> (operand_text opnd, elem)
        | _ ->
            err e.espan
-             (Printf.sprintf
-                "expected a Vec value, got %s" (ty_name ty)))
+             ("expected a Vec value, got " ^ ((ty_name ty))))
   | _ ->
       err e.espan
         "expected a Vec value (a Vec variable, a nested Vec \
@@ -8953,17 +8838,17 @@ and vec_index_addr ctx env home elem (idx : expr) =
   let len = vec_load_len ctx home in
   let inb = fresh_reg ctx in
   emit ctx
-    (Printf.sprintf "%s = ult %s, %s" inb (operand_text ix) len);
+    ((inb) ^ " = ult " ^ ((operand_text ix)) ^ ", " ^ (len));
   let l_hit = fresh_label ctx "VIDX_HIT" in
   let l_miss = fresh_label ctx "VIDX_MISS" in
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" inb l_hit l_miss);
+    ("br " ^ (inb) ^ " -> " ^ (l_hit) ^ ", " ^ (l_miss));
   emit_label ctx l_hit;
   let buf = vec_load_buf ctx home in
   let off = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" off (operand_text ix) stride);
+  emit ctx ((off) ^ " = mul " ^ ((operand_text ix)) ^ ", " ^ string_of_int (stride));
   let ptr = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" ptr buf off);
+  emit ctx ((ptr) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
   Hashtbl.replace ctx.addr_canon ptr (vec_canon ctx buf ^ "+dyn");
   (ptr, l_miss)
 
@@ -8977,7 +8862,7 @@ and vec_elem_home ctx env (e : expr) : string * ty =
            let (home, _elem) = lower_vec_value ctx env target in
            let (ptr, l_miss) = vec_index_addr ctx env home elem idx in
            let l_end = fresh_label ctx "VIDX_END" in
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_miss;
            emit_terminator ctx "panic(32)";
            emit_label ctx l_end;
@@ -8994,18 +8879,18 @@ and lower_vec_index_read ctx env (e : expr) target idx elem
          read; stored elements are durable. *)
       let (home, _elem) = lower_vec_value ctx env target in
       let result = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = 0 as ptr" result);
+      emit ctx ((result) ^ " = 0 as ptr");
       let len_result = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = 0 as u64" len_result);
+      emit ctx ((len_result) ^ " = 0 as u64");
       let (ptr, l_miss) = vec_index_addr ctx env home elem idx in
       let v = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" v ptr);
-      emit ctx (Printf.sprintf "%s = %s" result v);
+      emit ctx ((v) ^ " = load " ^ (ptr) ^ "+0 as ptr");
+      emit ctx ((result) ^ " = " ^ (v));
       let lv = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+8 as u64" lv ptr);
-      emit ctx (Printf.sprintf "%s = %s" len_result lv);
+      emit ctx ((lv) ^ " = load " ^ (ptr) ^ "+8 as u64");
+      emit ctx ((len_result) ^ " = " ^ (lv));
       let l_end = fresh_label ctx "VIDX_END" in
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+      emit_terminator ctx ("jmp " ^ (l_end));
       emit_label ctx l_miss;
       emit_terminator ctx "panic(32)";
       emit_label ctx l_end;
@@ -9015,14 +8900,14 @@ and lower_vec_index_read ctx env (e : expr) target idx elem
   | Prim t ->
       let (home, _elem) = lower_vec_value ctx env target in
       let result = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = 0 as %s" result (prim_name t));
+      emit ctx ((result) ^ " = 0 as " ^ ((prim_name t)));
       let (ptr, l_miss) = vec_index_addr ctx env home elem idx in
       let v = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as %s" v ptr (prim_name t));
+      emit ctx ((v) ^ " = load " ^ (ptr) ^ "+0 as " ^ ((prim_name t)));
       let cv = copy_operand ctx e.espan (Reg v) t in
-      emit ctx (Printf.sprintf "%s = %s" result (operand_text cv));
+      emit ctx ((result) ^ " = " ^ ((operand_text cv)));
       let l_end = fresh_label ctx "VIDX_END" in
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+      emit_terminator ctx ("jmp " ^ (l_end));
       emit_label ctx l_miss;
       (* Vec index reads trap out of bounds (referee
          [genVecIndexRead] panic(32)), unlike fixed arrays. *)
@@ -9037,18 +8922,18 @@ and lower_vec_index_read ctx env (e : expr) target idx elem
          slots, mirroring the string element read. *)
       let (home, _elem) = lower_vec_value ctx env target in
       let result = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = 0 as ptr" result);
+      emit ctx ((result) ^ " = 0 as ptr");
       let len_result = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = 0 as u64" len_result);
+      emit ctx ((len_result) ^ " = 0 as u64");
       let (ptr, l_miss) = vec_index_addr ctx env home elem idx in
       let v = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" v ptr);
-      emit ctx (Printf.sprintf "%s = %s" result v);
+      emit ctx ((v) ^ " = load " ^ (ptr) ^ "+0 as ptr");
+      emit ctx ((result) ^ " = " ^ (v));
       let lv = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+8 as u64" lv ptr);
-      emit ctx (Printf.sprintf "%s = %s" len_result lv);
+      emit ctx ((lv) ^ " = load " ^ (ptr) ^ "+8 as u64");
+      emit ctx ((len_result) ^ " = " ^ (lv));
       let l_end = fresh_label ctx "VIDX_END" in
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+      emit_terminator ctx ("jmp " ^ (l_end));
       emit_label ctx l_miss;
       emit_terminator ctx "panic(32)";
       emit_label ctx l_end;
@@ -9118,7 +9003,7 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
           if Hashtbl.find_opt ctx.str_durable text = Some true then text
           else begin
             let hb = fresh_reg ctx in
-            emit ctx (Printf.sprintf "%s = alloc %s" hb len_text);
+            emit ctx ((hb) ^ " = alloc " ^ (len_text));
             copy_string_into ctx hb (text, len_text);
             Hashtbl.replace ctx.str_durable hb true;
             hb
@@ -9126,9 +9011,9 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
         in
         fun addr ->
           emit ctx
-            (Printf.sprintf "store %s+0, %s as ptr" addr text);
+            ("store " ^ (addr) ^ "+0, " ^ (text) ^ " as ptr");
           emit ctx
-            (Printf.sprintf "store %s+8, %s as u64" addr len_text)
+            ("store " ^ (addr) ^ "+8, " ^ (len_text) ^ " as u64")
     | Prim t ->
         let (opnd, ty) =
           lower_expr ctx env ~expected:(Some (Prim t)) arg
@@ -9146,8 +9031,7 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
         in
         fun addr ->
           emit ctx
-            (Printf.sprintf "store %s+0, %s as %s" addr
-               (operand_text v) (prim_name wide))
+            ("store " ^ (addr) ^ "+0, " ^ ((operand_text v)) ^ " as " ^ ((prim_name wide)))
     | Struct_ty _ | Enum_ty _ ->
         (* str_view Vec element: a String/literal/substring
            pushed into a [Vec<Str>] coerces to the zero-copy
@@ -9164,9 +9048,7 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
         in
         if sty <> elem then
           err arg.espan
-            (Printf.sprintf
-               "push argument has type %s, expected %s"
-               (ty_name sty) (ty_name elem));
+            ("push argument has type " ^ ((ty_name sty)) ^ ", expected " ^ ((ty_name elem)));
         (* hark sla-size phase 2: the staging copy [tmp] (it
            guards against [src] aliasing the pushed Vec's own
            buffer across a grow) is dead after the store, so the
@@ -9188,9 +9070,7 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
         let (src, selem, fresh) = lower_vec_value_mv ctx env ~expected:inner arg in
         if Vec_ty selem <> elem then
           err arg.espan
-            (Printf.sprintf
-               "push argument has type %s, expected %s"
-               (ty_name (Vec_ty selem)) (ty_name elem));
+            ("push argument has type " ^ ((ty_name (Vec_ty selem))) ^ ", expected " ^ ((ty_name elem)));
         if fresh then begin
           move_count "push_src_vec";
           (fun addr -> move_home ctx "push_vec" addr src 32)
@@ -9207,15 +9087,13 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
         let (ptr, len, eelem) = slice_pair ctx env arg in
         if eelem <> inner then
           err arg.espan
-            (Printf.sprintf
-               "push argument has type %s, expected %s"
-               (ty_name (Slice_ty eelem)) (ty_name elem));
+            ("push argument has type " ^ ((ty_name (Slice_ty eelem))) ^ ", expected " ^ ((ty_name elem)));
         let ptr = slice_heap_copy ctx arg.espan ptr len inner in
         fun addr ->
           emit ctx
-            (Printf.sprintf "store %s+0, %s as ptr" addr ptr);
+            ("store " ^ (addr) ^ "+0, " ^ (ptr) ^ " as ptr");
           emit ctx
-            (Printf.sprintf "store %s+8, %s as u64" addr len)
+            ("store " ^ (addr) ^ "+8, " ^ (len) ^ " as u64")
     | Ref_ty _ ->
         err arg.espan
           "Vec of references is not in the sla unit 21 subset \
@@ -9246,11 +9124,11 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
   let len = vec_load_len ctx home in
   let cap = vec_load_cap ctx home in
   let full = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = eq %s, %s" full len cap);
+  emit ctx ((full) ^ " = eq " ^ (len) ^ ", " ^ (cap));
   let l_grow = fresh_label ctx "VPUSH_GROW" in
   let l_store = fresh_label ctx "VPUSH_STORE" in
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" full l_grow l_store);
+    ("br " ^ (full) ^ " -> " ^ (l_grow) ^ ", " ^ (l_store));
   emit_label ctx l_grow;
   let word_grow =
     memcpy_on
@@ -9270,26 +9148,26 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
        no free is lost there. *)
     move_count "vgrow_call";
     vgrow_used := true;
-    emit ctx (Printf.sprintf "call @__sla_vgrow(%s, %d)" home stride);
-    emit_terminator ctx (Printf.sprintf "jmp %s" l_store)
+    emit ctx ("call @__sla_vgrow(" ^ (home) ^ ", " ^ string_of_int (stride) ^ ")");
+    emit_terminator ctx ("jmp " ^ (l_store))
   end else begin
   let newcap = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 4 as u64" newcap);
+  emit ctx ((newcap) ^ " = 4 as u64");
   let cap0 = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = eq %s, 0" cap0 cap);
+  emit ctx ((cap0) ^ " = eq " ^ (cap) ^ ", 0");
   let l_cap4 = fresh_label ctx "VPUSH_CAP4" in
   let l_cap2 = fresh_label ctx "VPUSH_CAP2" in
   let l_capdone = fresh_label ctx "VPUSH_CAPDONE" in
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" cap0 l_cap4 l_cap2);
+    ("br " ^ (cap0) ^ " -> " ^ (l_cap4) ^ ", " ^ (l_cap2));
   emit_label ctx l_cap2;
-  emit ctx (Printf.sprintf "%s = mul %s, 2" newcap cap);
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_capdone);
+  emit ctx ((newcap) ^ " = mul " ^ (cap) ^ ", 2");
+  emit_terminator ctx ("jmp " ^ (l_capdone));
   emit_label ctx l_cap4;
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_capdone);
+  emit_terminator ctx ("jmp " ^ (l_capdone));
   emit_label ctx l_capdone;
   let bytes = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" bytes newcap stride);
+  emit ctx ((bytes) ^ " = mul " ^ (newcap) ^ ", " ^ string_of_int (stride));
   (* Unit 21 S4b-3 route A: the grow allocates into one of
      two root registers owned by this push site, chosen by
      the home's current root index (+24): if the current
@@ -9316,12 +9194,12 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
         | _ -> false)
   in
   let grow_into root idx =
-    emit ctx (Printf.sprintf "%s = alloc %s" root bytes);
+    emit ctx ((root) ^ " = alloc " ^ (bytes));
     if memcpy_on && (grow_move || memcpy_elem_ok elem) then begin
       move_count "grow_memcpy";
       let nbytes = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = mul %s, %d" nbytes len stride);
-      emit ctx (Printf.sprintf "memcpy %s, %s, %s" root oldbuf nbytes)
+      emit ctx ((nbytes) ^ " = mul " ^ (len) ^ ", " ^ string_of_int (stride));
+      emit ctx ("memcpy " ^ (root) ^ ", " ^ (oldbuf) ^ ", " ^ (nbytes))
     end else
     if grow_move then begin
       (* hark sla-size phase 2: the old buffer dies with the
@@ -9329,30 +9207,30 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
          bytes) instead of a deep copy plus duplicate release. *)
       move_count "grow";
       let nbytes = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = mul %s, %d" nbytes len stride);
+      emit ctx ((nbytes) ^ " = mul " ^ (len) ^ ", " ^ string_of_int (stride));
       let wi = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = 0 as u64" wi);
+      emit ctx ((wi) ^ " = 0 as u64");
       let l_c = fresh_label ctx "VGROW_MV_COND" in
       let l_b = fresh_label ctx "VGROW_MV_BODY" in
       let l_e = fresh_label ctx "VGROW_MV_END" in
       emit_label ctx l_c;
       let more = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = ult %s, %s" more wi nbytes);
-      emit_terminator ctx (Printf.sprintf "br %s -> %s, %s" more l_b l_e);
+      emit ctx ((more) ^ " = ult " ^ (wi) ^ ", " ^ (nbytes));
+      emit_terminator ctx ("br " ^ (more) ^ " -> " ^ (l_b) ^ ", " ^ (l_e));
       emit_label ctx l_b;
       let sp = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = ptr_add %s, %s" sp oldbuf wi);
+      emit ctx ((sp) ^ " = ptr_add " ^ (oldbuf) ^ ", " ^ (wi));
       Hashtbl.replace ctx.addr_canon sp (vec_canon ctx oldbuf ^ "+dyn");
       let dp = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = ptr_add %s, %s" dp root wi);
+      emit ctx ((dp) ^ " = ptr_add " ^ (root) ^ ", " ^ (wi));
       Hashtbl.replace ctx.addr_canon dp (vec_canon ctx root ^ "+dyn");
       let w = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as u64" w sp);
-      emit ctx (Printf.sprintf "store %s+0, %s as u64" dp w);
-      emit ctx (Printf.sprintf "^%s" sp);
-      emit ctx (Printf.sprintf "^%s" dp);
-      emit ctx (Printf.sprintf "%s = add %s, 8" wi wi);
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_c);
+      emit ctx ((w) ^ " = load " ^ (sp) ^ "+0 as u64");
+      emit ctx ("store " ^ (dp) ^ "+0, " ^ (w) ^ " as u64");
+      emit ctx ("^" ^ (sp));
+      emit ctx ("^" ^ (dp));
+      emit ctx ((wi) ^ " = add " ^ (wi) ^ ", 8");
+      emit_terminator ctx ("jmp " ^ (l_c));
       emit_label ctx l_e
     end else
     vec_copy_loop ctx e.espan root oldbuf len elem;
@@ -9373,35 +9251,35 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
        [release_at]'s Vec branch. *)
     if (not grow_move) && has_dup_releasable_interior ctx elem then begin
       let gi = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = 0 as u64" gi);
+      emit ctx ((gi) ^ " = 0 as u64");
       let l_gcond = fresh_label ctx "VGROW_REL_COND" in
       let l_gbody = fresh_label ctx "VGROW_REL_BODY" in
       let l_gend = fresh_label ctx "VGROW_REL_END" in
       emit_label ctx l_gcond;
       let gmore = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = ult %s, %s" gmore gi len);
+      emit ctx ((gmore) ^ " = ult " ^ (gi) ^ ", " ^ (len));
       emit_terminator ctx
-        (Printf.sprintf "br %s -> %s, %s" gmore l_gbody l_gend);
+        ("br " ^ (gmore) ^ " -> " ^ (l_gbody) ^ ", " ^ (l_gend));
       emit_label ctx l_gbody;
       let goff = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = mul %s, %d" goff gi stride);
+      emit ctx ((goff) ^ " = mul " ^ (gi) ^ ", " ^ string_of_int (stride));
       let gslot = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = ptr_add %s, %s" gslot oldbuf goff);
+      emit ctx ((gslot) ^ " = ptr_add " ^ (oldbuf) ^ ", " ^ (goff));
       Hashtbl.replace ctx.addr_canon gslot
         (vec_canon ctx oldbuf ^ "+dyn");
       release_dup_at ctx gslot elem;
-      emit ctx (Printf.sprintf "^%s" gslot);
-      emit ctx (Printf.sprintf "%s = add %s, 1" gi gi);
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_gcond);
+      emit ctx ("^" ^ (gslot));
+      emit ctx ((gi) ^ " = add " ^ (gi) ^ ", 1");
+      emit_terminator ctx ("jmp " ^ (l_gcond));
       emit_label ctx l_gend
     end;
     if known then
       vec_release_current_root ctx home oldbuf ~except:(Some root)
-    else emit ctx (Printf.sprintf "!%s" oldbuf);
-    emit ctx (Printf.sprintf "store %s+0, %s as ptr" home root);
-    emit ctx (Printf.sprintf "store %s+16, %s as u64" home newcap);
+    else emit ctx ("!" ^ (oldbuf));
+    emit ctx ("store " ^ (home) ^ "+0, " ^ (root) ^ " as ptr");
+    emit ctx ("store " ^ (home) ^ "+16, " ^ (newcap) ^ " as u64");
     vec_store_root_idx ctx home idx;
-    emit_terminator ctx (Printf.sprintf "jmp %s" l_store)
+    emit_terminator ctx ("jmp " ^ (l_store))
   in
   let l_grow_a = fresh_label ctx "VPUSH_GROWA" in
   let root_b = fresh_reg ctx in
@@ -9412,15 +9290,15 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
     let l_grow_b = fresh_label ctx "VPUSH_GROWB" in
     let p = vec_load_field ctx home 24 "u64" in
     let use_b = fresh_reg ctx in
-    emit ctx (Printf.sprintf "%s = eq %s, %d" use_b p idx_a);
+    emit ctx ((use_b) ^ " = eq " ^ (p) ^ ", " ^ string_of_int (idx_a));
     emit_terminator ctx
-      (Printf.sprintf "br %s -> %s, %s" use_b l_grow_b l_grow_a);
+      ("br " ^ (use_b) ^ " -> " ^ (l_grow_b) ^ ", " ^ (l_grow_a));
     emit_label ctx l_grow_a;
     grow_into root_a idx_a;
     emit_label ctx l_grow_b;
     grow_into root_b idx_b
   end else begin
-    emit_terminator ctx (Printf.sprintf "jmp %s" l_grow_a);
+    emit_terminator ctx ("jmp " ^ (l_grow_a));
     emit_label ctx l_grow_a;
     grow_into root_a idx_a
   end;
@@ -9428,13 +9306,13 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
   emit_label ctx l_store;
   let buf = vec_load_buf ctx home in
   let off = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" off len stride);
+  emit ctx ((off) ^ " = mul " ^ (len) ^ ", " ^ string_of_int (stride));
   let addr = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" addr buf off);
+  emit ctx ((addr) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
   store_materialised addr;
   let newlen = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = add %s, 1" newlen len);
-  emit ctx (Printf.sprintf "store %s+8, %s as u64" home newlen);
+  emit ctx ((newlen) ^ " = add " ^ (len) ^ ", 1");
+  emit ctx ("store " ^ (home) ^ "+8, " ^ (newlen) ^ " as u64");
   (Imm "0", Prim Sa_types.Void)
 
 (* Fused [v.pop().unwrap()]: decrement the length and copy
@@ -9444,7 +9322,7 @@ and vec_pop_unwrap ctx _env (e : expr) home elem : operand * ty =
   let stride = vec_elem_stride ctx e.espan elem in
   let len = vec_load_len ctx home in
   let empty = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = eq %s, 0" empty len);
+  emit ctx ((empty) ^ " = eq " ^ (len) ^ ", 0");
   let l_none = fresh_label ctx "VPOP_NONE" in
   let l_some = fresh_label ctx "VPOP_SOME" in
   let l_end = fresh_label ctx "VPOP_END" in
@@ -9485,11 +9363,11 @@ and vec_pop_unwrap ctx _env (e : expr) home elem : operand * ty =
     match elem with
     | Prim t ->
         let r = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = 0 as %s" r (prim_name t));
+        emit ctx ((r) ^ " = 0 as " ^ ((prim_name t)));
         Some r
     | Slice_ty _ ->
         let r = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = 0 as ptr" r);
+        emit ctx ((r) ^ " = 0 as ptr");
         Some r
     | _ -> None
   in
@@ -9499,52 +9377,52 @@ and vec_pop_unwrap ctx _env (e : expr) home elem : operand * ty =
     match elem with
     | Prim Sa_types.Ptr | Slice_ty _ ->
         let r = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = 0 as u64" r);
+        emit ctx ((r) ^ " = 0 as u64");
         Some r
     | _ -> None
   in
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" empty l_none l_some);
+    ("br " ^ (empty) ^ " -> " ^ (l_none) ^ ", " ^ (l_some));
   emit_label ctx l_some;
   let newlen = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = sub %s, 1" newlen len);
-  emit ctx (Printf.sprintf "store %s+8, %s as u64" home newlen);
+  emit ctx ((newlen) ^ " = sub " ^ (len) ^ ", 1");
+  emit ctx ("store " ^ (home) ^ "+8, " ^ (newlen) ^ " as u64");
   let buf = vec_load_buf ctx home in
   let off = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" off newlen stride);
+  emit ctx ((off) ^ " = mul " ^ (newlen) ^ ", " ^ string_of_int (stride));
   let addr = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" addr buf off);
+  emit ctx ((addr) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
   (match (elem, result_slot, result_home) with
    | Prim Sa_types.Ptr, Some slot, _ ->
        let v = fresh_reg ctx in
-       emit ctx (Printf.sprintf "%s = load %s+0 as ptr" v addr);
-       emit ctx (Printf.sprintf "%s = %s" slot v);
+       emit ctx ((v) ^ " = load " ^ (addr) ^ "+0 as ptr");
+       emit ctx ((slot) ^ " = " ^ (v));
        (match result_len_slot with
         | Some lslot ->
             let lv = fresh_reg ctx in
-            emit ctx (Printf.sprintf "%s = load %s+8 as u64" lv addr);
-            emit ctx (Printf.sprintf "%s = %s" lslot lv)
+            emit ctx ((lv) ^ " = load " ^ (addr) ^ "+8 as u64");
+            emit ctx ((lslot) ^ " = " ^ (lv))
         | None -> ())
    | Prim t, Some slot, _ ->
        let v = fresh_reg ctx in
-       emit ctx (Printf.sprintf "%s = load %s+0 as %s" v addr (prim_name t));
+       emit ctx ((v) ^ " = load " ^ (addr) ^ "+0 as " ^ ((prim_name t)));
        let cv = copy_operand ctx e.espan (Reg v) t in
-       emit ctx (Printf.sprintf "%s = %s" slot (operand_text cv))
+       emit ctx ((slot) ^ " = " ^ ((operand_text cv)))
    | Slice_ty _, Some slot, _ ->
        let v = fresh_reg ctx in
-       emit ctx (Printf.sprintf "%s = load %s+0 as ptr" v addr);
-       emit ctx (Printf.sprintf "%s = %s" slot v);
+       emit ctx ((v) ^ " = load " ^ (addr) ^ "+0 as ptr");
+       emit ctx ((slot) ^ " = " ^ (v));
        (match result_len_slot with
         | Some lslot ->
             let lv = fresh_reg ctx in
-            emit ctx (Printf.sprintf "%s = load %s+8 as u64" lv addr);
-            emit ctx (Printf.sprintf "%s = %s" lslot lv)
+            emit ctx ((lv) ^ " = load " ^ (addr) ^ "+8 as u64");
+            emit ctx ((lslot) ^ " = " ^ (lv))
         | None -> ())
    | (Struct_ty _ | Enum_ty _), _, Some dst ->
        copy_aggregate ctx e.espan dst addr elem
    | Vec_ty inner, _, Some dst -> vec_copy_into ctx e.espan dst addr inner
    | _ -> err e.espan "internal: vec pop result shape");
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+  emit_terminator ctx ("jmp " ^ (l_end));
   emit_label ctx l_none;
   emit_terminator ctx "panic(17)";
   emit_label ctx l_end;
@@ -9575,55 +9453,53 @@ and vec_pop_option ctx (e : expr) home elem : operand * ty =
     match some_fields with [ (_, _, off) ] -> off | _ -> 8
   in
   let result_home = aggregate_alloc ctx rel.el_size in
-  emit ctx (Printf.sprintf "store %s+0, 0 as i64" result_home);
+  emit ctx ("store " ^ (result_home) ^ "+0, 0 as i64");
   let len = vec_load_len ctx home in
   let empty = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = eq %s, 0" empty len);
+  emit ctx ((empty) ^ " = eq " ^ (len) ^ ", 0");
   let l_none = fresh_label ctx "VPOPO_NONE" in
   let l_some = fresh_label ctx "VPOPO_SOME" in
   let l_end = fresh_label ctx "VPOPO_END" in
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" empty l_none l_some);
+    ("br " ^ (empty) ^ " -> " ^ (l_none) ^ ", " ^ (l_some));
   emit_label ctx l_some;
   let newlen = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = sub %s, 1" newlen len);
-  emit ctx (Printf.sprintf "store %s+8, %s as u64" home newlen);
+  emit ctx ((newlen) ^ " = sub " ^ (len) ^ ", 1");
+  emit ctx ("store " ^ (home) ^ "+8, " ^ (newlen) ^ " as u64");
   let buf = vec_load_buf ctx home in
   let off = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" off newlen stride);
+  emit ctx ((off) ^ " = mul " ^ (newlen) ^ ", " ^ string_of_int (stride));
   let addr = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" addr buf off);
+  emit ctx ((addr) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
   let dst = fresh_reg ctx in
   emit ctx
-    (Printf.sprintf "%s = ptr_add %s, %d" dst result_home payload_off);
+    ((dst) ^ " = ptr_add " ^ (result_home) ^ ", " ^ string_of_int (payload_off));
   (match elem with
    | Prim Sa_types.Ptr | Slice_ty _ ->
        let v = fresh_reg ctx in
-       emit ctx (Printf.sprintf "%s = load %s+0 as ptr" v addr);
-       emit ctx (Printf.sprintf "store %s+0, %s as ptr" dst v);
+       emit ctx ((v) ^ " = load " ^ (addr) ^ "+0 as ptr");
+       emit ctx ("store " ^ (dst) ^ "+0, " ^ (v) ^ " as ptr");
        let lv = fresh_reg ctx in
-       emit ctx (Printf.sprintf "%s = load %s+8 as u64" lv addr);
-       emit ctx (Printf.sprintf "store %s+8, %s as u64" dst lv)
+       emit ctx ((lv) ^ " = load " ^ (addr) ^ "+8 as u64");
+       emit ctx ("store " ^ (dst) ^ "+8, " ^ (lv) ^ " as u64")
    | Prim t ->
        let v = fresh_reg ctx in
        emit ctx
-         (Printf.sprintf "%s = load %s+0 as %s" v addr (prim_name t));
+         ((v) ^ " = load " ^ (addr) ^ "+0 as " ^ ((prim_name t)));
        emit ctx
-         (Printf.sprintf "store %s+0, %s as %s" dst v (prim_name t))
+         ("store " ^ (dst) ^ "+0, " ^ (v) ^ " as " ^ ((prim_name t)))
    | Struct_ty _ | Enum_ty _ -> copy_aggregate ctx e.espan dst addr elem
    | Vec_ty inner -> vec_copy_into ctx e.espan dst addr inner
    | _ ->
        err e.espan
-         (Printf.sprintf
-            "Vec.pop() of %s elements is not in the sla subset"
-            (ty_name elem)));
-  emit ctx (Printf.sprintf "!%s" addr);
-  emit ctx (Printf.sprintf "!%s" dst);
+         ("Vec.pop() of " ^ ((ty_name elem)) ^ " elements is not in the sla subset"));
+  emit ctx ("!" ^ (addr));
+  emit ctx ("!" ^ (dst));
   emit ctx
-    (Printf.sprintf "store %s+0, %Ld as i64" result_home some_disc);
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+    ("store " ^ (result_home) ^ "+0, " ^ Int64.to_string (some_disc) ^ " as i64");
+  emit_terminator ctx ("jmp " ^ (l_end));
   emit_label ctx l_none;
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+  emit_terminator ctx ("jmp " ^ (l_end));
   emit_label ctx l_end;
   (Reg result_home, Enum_ty rname)
 
@@ -9684,11 +9560,11 @@ and vec_remove ctx env (e : expr) home elem idx : operand * ty =
     match elem with
     | Prim t ->
         let r = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = 0 as %s" r (prim_name t));
+        emit ctx ((r) ^ " = 0 as " ^ ((prim_name t)));
         Some r
     | Slice_ty _ ->
         let r = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = 0 as ptr" r);
+        emit ctx ((r) ^ " = 0 as ptr");
         Some r
     | _ -> None
   in
@@ -9696,88 +9572,88 @@ and vec_remove ctx env (e : expr) home elem idx : operand * ty =
     match elem with
     | Prim Sa_types.Ptr | Slice_ty _ ->
         let r = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = 0 as u64" r);
+        emit ctx ((r) ^ " = 0 as u64");
         Some r
     | _ -> None
   in
   let len = vec_load_len ctx home in
   let inb = fresh_reg ctx in
   emit ctx
-    (Printf.sprintf "%s = ult %s, %s" inb (operand_text ix) len);
+    ((inb) ^ " = ult " ^ ((operand_text ix)) ^ ", " ^ (len));
   let l_hit = fresh_label ctx "VRM_HIT" in
   let l_miss = fresh_label ctx "VRM_MISS" in
   let l_end = fresh_label ctx "VRM_END" in
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" inb l_hit l_miss);
+    ("br " ^ (inb) ^ " -> " ^ (l_hit) ^ ", " ^ (l_miss));
   emit_label ctx l_hit;
   let buf = vec_load_buf ctx home in
   let off = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" off (operand_text ix) stride);
+  emit ctx ((off) ^ " = mul " ^ ((operand_text ix)) ^ ", " ^ string_of_int (stride));
   let addr = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" addr buf off);
+  emit ctx ((addr) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
   (match (elem, result_slot, result_home) with
    | Prim Sa_types.Ptr, Some slot, _ ->
        let v = fresh_reg ctx in
-       emit ctx (Printf.sprintf "%s = load %s+0 as ptr" v addr);
-       emit ctx (Printf.sprintf "%s = %s" slot v);
+       emit ctx ((v) ^ " = load " ^ (addr) ^ "+0 as ptr");
+       emit ctx ((slot) ^ " = " ^ (v));
        (match result_len_slot with
         | Some lslot ->
             let lv = fresh_reg ctx in
-            emit ctx (Printf.sprintf "%s = load %s+8 as u64" lv addr);
-            emit ctx (Printf.sprintf "%s = %s" lslot lv)
+            emit ctx ((lv) ^ " = load " ^ (addr) ^ "+8 as u64");
+            emit ctx ((lslot) ^ " = " ^ (lv))
         | None -> ())
    | Prim t, Some slot, _ ->
        let v = fresh_reg ctx in
-       emit ctx (Printf.sprintf "%s = load %s+0 as %s" v addr (prim_name t));
+       emit ctx ((v) ^ " = load " ^ (addr) ^ "+0 as " ^ ((prim_name t)));
        let cv = copy_operand ctx e.espan (Reg v) t in
-       emit ctx (Printf.sprintf "%s = %s" slot (operand_text cv))
+       emit ctx ((slot) ^ " = " ^ ((operand_text cv)))
    | Slice_ty _, Some slot, _ ->
        let v = fresh_reg ctx in
-       emit ctx (Printf.sprintf "%s = load %s+0 as ptr" v addr);
-       emit ctx (Printf.sprintf "%s = %s" slot v);
+       emit ctx ((v) ^ " = load " ^ (addr) ^ "+0 as ptr");
+       emit ctx ((slot) ^ " = " ^ (v));
        (match result_len_slot with
         | Some lslot ->
             let lv = fresh_reg ctx in
-            emit ctx (Printf.sprintf "%s = load %s+8 as u64" lv addr);
-            emit ctx (Printf.sprintf "%s = %s" lslot lv)
+            emit ctx ((lv) ^ " = load " ^ (addr) ^ "+8 as u64");
+            emit ctx ((lslot) ^ " = " ^ (lv))
         | None -> ())
    | (Struct_ty _ | Enum_ty _), _, Some dst ->
        copy_aggregate ctx e.espan dst addr elem
    | Vec_ty inner, _, Some dst -> vec_copy_into ctx e.espan dst addr inner
    | _ -> err e.espan "internal: vec remove result shape");
-  emit ctx (Printf.sprintf "!%s" addr);
+  emit ctx ("!" ^ (addr));
   (* Shift the tail forward: for i in ix..len-1, elem[i] = elem[i+1]. *)
   let i = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = %s" i (operand_text ix));
+  emit ctx ((i) ^ " = " ^ ((operand_text ix)));
   let l_cond = fresh_label ctx "VRM_COND" in
   let l_body = fresh_label ctx "VRM_BODY" in
   let l_done = fresh_label ctx "VRM_DONE" in
   emit_label ctx l_cond;
   let next = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = add %s, 1" next i);
+  emit ctx ((next) ^ " = add " ^ (i) ^ ", 1");
   let more = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ult %s, %s" more next len);
+  emit ctx ((more) ^ " = ult " ^ (next) ^ ", " ^ (len));
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" more l_body l_done);
+    ("br " ^ (more) ^ " -> " ^ (l_body) ^ ", " ^ (l_done));
   emit_label ctx l_body;
   let doff = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" doff i stride);
+  emit ctx ((doff) ^ " = mul " ^ (i) ^ ", " ^ string_of_int (stride));
   let dp = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" dp buf doff);
+  emit ctx ((dp) ^ " = ptr_add " ^ (buf) ^ ", " ^ (doff));
   let soff = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" soff next stride);
+  emit ctx ((soff) ^ " = mul " ^ (next) ^ ", " ^ string_of_int (stride));
   let sp = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" sp buf soff);
+  emit ctx ((sp) ^ " = ptr_add " ^ (buf) ^ ", " ^ (soff));
   vec_copy_elem ctx e.espan dp sp elem;
-  emit ctx (Printf.sprintf "!%s" sp);
-  emit ctx (Printf.sprintf "!%s" dp);
-  emit ctx (Printf.sprintf "%s = add %s, 1" i i);
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+  emit ctx ("!" ^ (sp));
+  emit ctx ("!" ^ (dp));
+  emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
+  emit_terminator ctx ("jmp " ^ (l_cond));
   emit_label ctx l_done;
   let newlen = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = sub %s, 1" newlen len);
-  emit ctx (Printf.sprintf "store %s+8, %s as u64" home newlen);
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+  emit ctx ((newlen) ^ " = sub " ^ (len) ^ ", 1");
+  emit ctx ("store " ^ (home) ^ "+8, " ^ (newlen) ^ " as u64");
+  emit_terminator ctx ("jmp " ^ (l_end));
   emit_label ctx l_miss;
   emit_terminator ctx "panic(86)";
   emit_label ctx l_end;
@@ -9908,7 +9784,7 @@ and coll_lookup ctx home is_map key keymat hit miss =
   let len = vec_load_len ctx home in
   let buf = vec_load_buf ctx home in
   let i = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 0 as u64" i);
+  emit ctx ((i) ^ " = 0 as u64");
   let l_cond = fresh_label ctx "COLL_COND" in
   let l_body = fresh_label ctx "COLL_BODY" in
   let l_hit = fresh_label ctx "COLL_HIT" in
@@ -9917,41 +9793,40 @@ and coll_lookup ctx home is_map key keymat hit miss =
   let l_end = fresh_label ctx "COLL_END" in
   emit_label ctx l_cond;
   let more = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ult %s, %s" more i len);
+  emit ctx ((more) ^ " = ult " ^ (i) ^ ", " ^ (len));
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" more l_body l_miss);
+    ("br " ^ (more) ^ " -> " ^ (l_body) ^ ", " ^ (l_miss));
   emit_label ctx l_body;
   let off = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" off i stride);
+  emit ctx ((off) ^ " = mul " ^ (i) ^ ", " ^ string_of_int (stride));
   let ep = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" ep buf off);
+  emit ctx ((ep) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
   let eqr =
     match (key, keymat) with
     | Str_key, `Str (qptr, qlen) ->
         ctx.need_str_eq_helper <- true;
         let kp = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = load %s+0 as ptr" kp ep);
+        emit ctx ((kp) ^ " = load " ^ (ep) ^ "+0 as ptr");
         let kl = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = load %s+8 as u64" kl ep);
+        emit ctx ((kl) ^ " = load " ^ (ep) ^ "+8 as u64");
         let r = fresh_reg ctx in
         emit ctx
-          (Printf.sprintf "%s = call @__sla_str_eq(%s, %s, %s, %s)" r
-             (borrow_text kp) kl (borrow_text qptr) qlen);
+          ((r) ^ " = call @__sla_str_eq(" ^ ((borrow_text kp)) ^ ", " ^ (kl) ^ ", " ^ ((borrow_text qptr)) ^ ", " ^ (qlen) ^ ")");
         r
     | I32_key, `I32 q ->
         let kv = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = load %s+0 as i32" kv ep);
+        emit ctx ((kv) ^ " = load " ^ (ep) ^ "+0 as i32");
         let r = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = eq %s, %s" r kv q);
+        emit ctx ((r) ^ " = eq " ^ (kv) ^ ", " ^ (q));
         r
     | _ -> err Sla_error.dummy_span "internal: coll key shape"
   in
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" eqr l_hit l_next);
+    ("br " ^ (eqr) ^ " -> " ^ (l_hit) ^ ", " ^ (l_next));
   emit_label ctx l_next;
-  emit ctx (Printf.sprintf "!%s" ep);
-  emit ctx (Printf.sprintf "%s = add %s, 1" i i);
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+  emit ctx ("!" ^ (ep));
+  emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
+  emit_terminator ctx ("jmp " ^ (l_cond));
   emit_label ctx l_hit;
   hit ep l_end;
   emit_label ctx l_miss;
@@ -9966,41 +9841,40 @@ and coll_grow_if_full ctx span home is_map key =
   let len = vec_load_len ctx home in
   let cap = vec_load_cap ctx home in
   let full = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = eq %s, %s" full len cap);
+  emit ctx ((full) ^ " = eq " ^ (len) ^ ", " ^ (cap));
   let l_grow = fresh_label ctx "COLL_GROW" in
   let l_done = fresh_label ctx "COLL_GROWDONE" in
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" full l_grow l_done);
+    ("br " ^ (full) ^ " -> " ^ (l_grow) ^ ", " ^ (l_done));
   emit_label ctx l_grow;
   let newcap = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 4 as u64" newcap);
+  emit ctx ((newcap) ^ " = 4 as u64");
   let cap0 = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = eq %s, 0" cap0 cap);
+  emit ctx ((cap0) ^ " = eq " ^ (cap) ^ ", 0");
   let l_cap4 = fresh_label ctx "COLL_CAP4" in
   let l_cap2 = fresh_label ctx "COLL_CAP2" in
   let l_capdone = fresh_label ctx "COLL_CAPDONE" in
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" cap0 l_cap4 l_cap2);
+    ("br " ^ (cap0) ^ " -> " ^ (l_cap4) ^ ", " ^ (l_cap2));
   emit_label ctx l_cap2;
-  emit ctx (Printf.sprintf "%s = mul %s, 2" newcap cap);
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_capdone);
+  emit ctx ((newcap) ^ " = mul " ^ (cap) ^ ", 2");
+  emit_terminator ctx ("jmp " ^ (l_capdone));
   emit_label ctx l_cap4;
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_capdone);
+  emit_terminator ctx ("jmp " ^ (l_capdone));
   emit_label ctx l_capdone;
   let bytes = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" bytes newcap stride);
+  emit ctx ((bytes) ^ " = mul " ^ (newcap) ^ ", " ^ string_of_int (stride));
   let newbuf = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = alloc %s" newbuf bytes);
+  emit ctx ((newbuf) ^ " = alloc " ^ (bytes));
   let oldbuf = vec_load_buf ctx home in
   let oldbytes = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" oldbytes len stride);
+  emit ctx ((oldbytes) ^ " = mul " ^ (len) ^ ", " ^ string_of_int (stride));
   ctx.need_str_build <- true;
   emit ctx
-    (Printf.sprintf "call @__sla_copy_bytes(%s, %s, %s)" newbuf
-       (borrow_text oldbuf) oldbytes);
-  emit ctx (Printf.sprintf "store %s+0, %s as ptr" home newbuf);
-  emit ctx (Printf.sprintf "store %s+16, %s as u64" home newcap);
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_done);
+    ("call @__sla_copy_bytes(" ^ (newbuf) ^ ", " ^ ((borrow_text oldbuf)) ^ ", " ^ (oldbytes) ^ ")");
+  emit ctx ("store " ^ (home) ^ "+0, " ^ (newbuf) ^ " as ptr");
+  emit ctx ("store " ^ (home) ^ "+16, " ^ (newcap) ^ " as u64");
+  emit_terminator ctx ("jmp " ^ (l_done));
   emit_label ctx l_done;
   ignore span
 
@@ -10009,12 +9883,11 @@ and coll_grow_if_full ctx span home is_map key =
 and coll_copy_key_bytes ctx ptr len =
   ctx.need_str_build <- true;
   let allocn = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = add %s, 1" allocn len);
+  emit ctx ((allocn) ^ " = add " ^ (len) ^ ", 1");
   let dst = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = alloc %s" dst allocn);
+  emit ctx ((dst) ^ " = alloc " ^ (allocn));
   emit ctx
-    (Printf.sprintf "call @__sla_copy_bytes(%s, %s, %s)" dst
-       (borrow_text ptr) len);
+    ("call @__sla_copy_bytes(" ^ (dst) ^ ", " ^ ((borrow_text ptr)) ^ ", " ^ (len) ^ ")");
   (dst, len)
 
 (* Append a fresh entry (the miss path of [insert]): grow if
@@ -10025,30 +9898,30 @@ and coll_append ctx span home is_map key keymat value_text =
   let len = vec_load_len ctx home in
   let buf = vec_load_buf ctx home in
   let off = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" off len stride);
+  emit ctx ((off) ^ " = mul " ^ (len) ^ ", " ^ string_of_int (stride));
   let addr = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" addr buf off);
+  emit ctx ((addr) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
   (match (key, keymat) with
    | Str_key, `Str (ptr, klen) ->
        let (kp, kl) = coll_copy_key_bytes ctx ptr klen in
-       emit ctx (Printf.sprintf "store %s+0, %s as ptr" addr kp);
-       emit ctx (Printf.sprintf "store %s+8, %s as u64" addr kl);
+       emit ctx ("store " ^ (addr) ^ "+0, " ^ (kp) ^ " as ptr");
+       emit ctx ("store " ^ (addr) ^ "+8, " ^ (kl) ^ " as u64");
        if is_map then
          (match value_text with
           | Some v ->
-              emit ctx (Printf.sprintf "store %s+16, %s as i32" addr v)
+              emit ctx ("store " ^ (addr) ^ "+16, " ^ (v) ^ " as i32")
           | None -> err span "internal: map append without value")
    | I32_key, `I32 q ->
-       emit ctx (Printf.sprintf "store %s+0, %s as i32" addr q);
+       emit ctx ("store " ^ (addr) ^ "+0, " ^ (q) ^ " as i32");
        if is_map then
          (match value_text with
           | Some v ->
-              emit ctx (Printf.sprintf "store %s+4, %s as i32" addr v)
+              emit ctx ("store " ^ (addr) ^ "+4, " ^ (v) ^ " as i32")
           | None -> err span "internal: map append without value")
    | _ -> err span "internal: coll append key shape");
   let newlen = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = add %s, 1" newlen len);
-  emit ctx (Printf.sprintf "store %s+8, %s as u64" home newlen)
+  emit ctx ((newlen) ^ " = add " ^ (len) ^ ", 1");
+  emit ctx ("store " ^ (home) ^ "+8, " ^ (newlen) ^ " as u64")
 
 (* [m.insert(k, v)] / [s.insert(k)]: overwrite in place on a
    hit (map), no-op on a hit (set), append on a miss.  The
@@ -10062,12 +9935,10 @@ and coll_insert ctx env (e : expr) home is_map kind keyref args
     | false, [ k ] -> (k, None)
     | true, _ ->
         err e.espan
-          (Printf.sprintf "%s.insert takes a key and a value"
-             (coll_kind_name true kind))
+          (((coll_kind_name true kind)) ^ ".insert takes a key and a value")
     | false, _ ->
         err e.espan
-          (Printf.sprintf "%s.insert takes exactly one argument"
-             (coll_kind_name false kind))
+          (((coll_kind_name false kind)) ^ ".insert takes exactly one argument")
   in
   let keymat = coll_key_materialise ctx env is_map kind keyref key_e in
   let key =
@@ -10092,9 +9963,7 @@ and coll_insert ctx env (e : expr) home is_map kind keyref args
                   (prim_name t))
          | _ ->
              err v.espan
-               (Printf.sprintf
-                  "map values are i32 in sla unit 10, got %s"
-                  (ty_name ty)));
+               ("map values are i32 in sla unit 10, got " ^ ((ty_name ty))));
         Some (operand_text (wrap ctx v.espan opnd Sa_types.I32))
   in
   (* Set [insert] returns whether the element was newly
@@ -10105,7 +9974,7 @@ and coll_insert ctx env (e : expr) home is_map kind keyref args
     if is_map then None
     else begin
       let s = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = 0 as i1" s);
+      emit ctx ((s) ^ " = 0 as i1");
       Some s
     end
   in
@@ -10114,17 +9983,17 @@ and coll_insert ctx env (e : expr) home is_map kind keyref args
        (match value_text with
         | Some v ->
             let voff = match key with Str_key -> 16 | I32_key -> 4 in
-            emit ctx (Printf.sprintf "store %s+%d, %s as i32" ep voff v)
+            emit ctx ("store " ^ (ep) ^ "+" ^ string_of_int (voff) ^ ", " ^ (v) ^ " as i32")
         | None -> ());
-       emit ctx (Printf.sprintf "!%s" ep);
-       emit_terminator ctx (Printf.sprintf "jmp %s" l_end))
+       emit ctx ("!" ^ (ep));
+       emit_terminator ctx ("jmp " ^ (l_end)))
     (fun () ->
        coll_append ctx e.espan home is_map key keymat value_text;
        (match inserted_slot with
         | Some s ->
             let one = fresh_reg ctx in
-            emit ctx (Printf.sprintf "%s = 1 as i1" one);
-            emit ctx (Printf.sprintf "%s = %s" s one)
+            emit ctx ((one) ^ " = 1 as i1");
+            emit ctx ((s) ^ " = " ^ (one))
         | None -> ()));
   (match inserted_slot with
    | Some s -> (Reg s, Prim Sa_types.I1)
@@ -10144,7 +10013,7 @@ and coll_get_or ctx env (e : expr) home kind keyref key_e default_e
   in
   let slot = fresh_reg ctx in
   (match default_e with
-   | None -> emit ctx (Printf.sprintf "%s = 0 as i32" slot)
+   | None -> emit ctx ((slot) ^ " = 0 as i32")
    | Some d ->
        let (opnd, ty) =
          lower_expr ctx env ~expected:(Some (Prim Sa_types.I32)) d
@@ -10153,16 +10022,16 @@ and coll_get_or ctx env (e : expr) home kind keyref key_e default_e
        let v = copy_operand ctx d.espan opnd Sa_types.I32 in
        (match v with
         | Imm txt ->
-            emit ctx (Printf.sprintf "%s = %s as i32" slot txt)
-        | Reg r -> emit ctx (Printf.sprintf "%s = %s" slot r)));
+            emit ctx ((slot) ^ " = " ^ (txt) ^ " as i32")
+        | Reg r -> emit ctx ((slot) ^ " = " ^ (r))));
   coll_lookup ctx home true key keymat
     (fun ep l_end ->
        let voff = match key with Str_key -> 16 | I32_key -> 4 in
        let v = fresh_reg ctx in
-       emit ctx (Printf.sprintf "%s = load %s+%d as i32" v ep voff);
-       emit ctx (Printf.sprintf "!%s" ep);
-       emit ctx (Printf.sprintf "%s = %s" slot v);
-       emit_terminator ctx (Printf.sprintf "jmp %s" l_end))
+       emit ctx ((v) ^ " = load " ^ (ep) ^ "+" ^ string_of_int (voff) ^ " as i32");
+       emit ctx ("!" ^ (ep));
+       emit ctx ((slot) ^ " = " ^ (v));
+       emit_terminator ctx ("jmp " ^ (l_end)))
     (fun () -> ());
   (Reg slot, Prim Sa_types.I32)
 
@@ -10176,14 +10045,14 @@ and coll_contains ctx env (e : expr) home is_map kind keyref key_e
     | None -> err e.espan "internal: unresolved coll key"
   in
   let slot = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 0 as i1" slot);
+  emit ctx ((slot) ^ " = 0 as i1");
   coll_lookup ctx home is_map key keymat
     (fun ep l_end ->
-       emit ctx (Printf.sprintf "!%s" ep);
+       emit ctx ("!" ^ (ep));
        let one = fresh_reg ctx in
-       emit ctx (Printf.sprintf "%s = 1 as i1" one);
-       emit ctx (Printf.sprintf "%s = %s" slot one);
-       emit_terminator ctx (Printf.sprintf "jmp %s" l_end))
+       emit ctx ((one) ^ " = 1 as i1");
+       emit ctx ((slot) ^ " = " ^ (one));
+       emit_terminator ctx ("jmp " ^ (l_end)))
     (fun () -> ());
   (Reg slot, Prim Sa_types.I1)
 
@@ -10198,16 +10067,15 @@ and coll_swap_remove ctx home is_map key ep =
   let len = vec_load_len ctx home in
   let buf = vec_load_buf ctx home in
   let last_i = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = sub %s, 1" last_i len);
+  emit ctx ((last_i) ^ " = sub " ^ (len) ^ ", 1");
   let off = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" off last_i stride);
+  emit ctx ((off) ^ " = mul " ^ (last_i) ^ ", " ^ string_of_int (stride));
   let last = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" last buf off);
+  emit ctx ((last) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
   ctx.need_str_build <- true;
   emit ctx
-    (Printf.sprintf "call @__sla_copy_bytes(%s, %s, %d)" ep
-       (borrow_text last) stride);
-  emit ctx (Printf.sprintf "store %s+8, %s as u64" home last_i)
+    ("call @__sla_copy_bytes(" ^ (ep) ^ ", " ^ ((borrow_text last)) ^ ", " ^ string_of_int (stride) ^ ")");
+  emit ctx ("store " ^ (home) ^ "+8, " ^ (last_i) ^ " as u64")
 
 (* Fused [m.remove(k).unwrap_or_default()] / [.unwrap_or(v)]:
    the removed value on a hit, the default on a miss (a
@@ -10223,7 +10091,7 @@ and coll_remove_or ctx env (e : expr) home kind keyref key_e default_e
   in
   let slot = fresh_reg ctx in
   (match default_e with
-   | None -> emit ctx (Printf.sprintf "%s = 0 as i32" slot)
+   | None -> emit ctx ((slot) ^ " = 0 as i32")
    | Some d ->
        let (opnd, ty) =
          lower_expr ctx env ~expected:(Some (Prim Sa_types.I32)) d
@@ -10232,17 +10100,17 @@ and coll_remove_or ctx env (e : expr) home kind keyref key_e default_e
        let v = copy_operand ctx d.espan opnd Sa_types.I32 in
        (match v with
         | Imm txt ->
-            emit ctx (Printf.sprintf "%s = %s as i32" slot txt)
-        | Reg r -> emit ctx (Printf.sprintf "%s = %s" slot r)));
+            emit ctx ((slot) ^ " = " ^ (txt) ^ " as i32")
+        | Reg r -> emit ctx ((slot) ^ " = " ^ (r))));
   coll_lookup ctx home true key keymat
     (fun ep l_end ->
        let voff = match key with Str_key -> 16 | I32_key -> 4 in
        let v = fresh_reg ctx in
-       emit ctx (Printf.sprintf "%s = load %s+%d as i32" v ep voff);
-       emit ctx (Printf.sprintf "%s = %s" slot v);
+       emit ctx ((v) ^ " = load " ^ (ep) ^ "+" ^ string_of_int (voff) ^ " as i32");
+       emit ctx ((slot) ^ " = " ^ (v));
        coll_swap_remove ctx home true key ep;
-       emit ctx (Printf.sprintf "!%s" ep);
-       emit_terminator ctx (Printf.sprintf "jmp %s" l_end))
+       emit ctx ("!" ^ (ep));
+       emit_terminator ctx ("jmp " ^ (l_end)))
     (fun () -> ());
   (Reg slot, Prim Sa_types.I32)
 
@@ -10257,15 +10125,15 @@ and coll_remove_bool ctx env (e : expr) home kind keyref key_e
     | None -> err e.espan "internal: unresolved coll key"
   in
   let slot = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 0 as i1" slot);
+  emit ctx ((slot) ^ " = 0 as i1");
   coll_lookup ctx home false key keymat
     (fun ep l_end ->
        coll_swap_remove ctx home false key ep;
-       emit ctx (Printf.sprintf "!%s" ep);
+       emit ctx ("!" ^ (ep));
        let one = fresh_reg ctx in
-       emit ctx (Printf.sprintf "%s = 1 as i1" one);
-       emit ctx (Printf.sprintf "%s = %s" slot one);
-       emit_terminator ctx (Printf.sprintf "jmp %s" l_end))
+       emit ctx ((one) ^ " = 1 as i1");
+       emit ctx ((slot) ^ " = " ^ (one));
+       emit_terminator ctx ("jmp " ^ (l_end)))
     (fun () -> ());
   (Reg slot, Prim Sa_types.I1)
 
@@ -10294,59 +10162,59 @@ and coll_copy_into ctx span dst src (ty : ty) =
   let n = vec_load_len ctx src in
   let src_buf = vec_load_buf ctx src in
   let slots = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = add %s, 1" slots n);
+  emit ctx ((slots) ^ " = add " ^ (n) ^ ", 1");
   let bytes = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" bytes slots stride);
+  emit ctx ((bytes) ^ " = mul " ^ (slots) ^ ", " ^ string_of_int (stride));
   let dst_buf = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = alloc %s" dst_buf bytes);
+  emit ctx ((dst_buf) ^ " = alloc " ^ (bytes));
   let i = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 0 as u64" i);
+  emit ctx ((i) ^ " = 0 as u64");
   let l_cond = fresh_label ctx "CCPY_COND" in
   let l_body = fresh_label ctx "CCPY_BODY" in
   let l_end = fresh_label ctx "CCPY_END" in
   emit_label ctx l_cond;
   let more = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ult %s, %s" more i n);
+  emit ctx ((more) ^ " = ult " ^ (i) ^ ", " ^ (n));
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" more l_body l_end);
+    ("br " ^ (more) ^ " -> " ^ (l_body) ^ ", " ^ (l_end));
   emit_label ctx l_body;
   let off = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" off i stride);
+  emit ctx ((off) ^ " = mul " ^ (i) ^ ", " ^ string_of_int (stride));
   let sp = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" sp src_buf off);
+  emit ctx ((sp) ^ " = ptr_add " ^ (src_buf) ^ ", " ^ (off));
   let dp = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" dp dst_buf off);
+  emit ctx ((dp) ^ " = ptr_add " ^ (dst_buf) ^ ", " ^ (off));
   (match key with
    | Str_key ->
        let kp = fresh_reg ctx in
-       emit ctx (Printf.sprintf "%s = load %s+0 as ptr" kp sp);
+       emit ctx ((kp) ^ " = load " ^ (sp) ^ "+0 as ptr");
        let kl = fresh_reg ctx in
-       emit ctx (Printf.sprintf "%s = load %s+8 as u64" kl sp);
+       emit ctx ((kl) ^ " = load " ^ (sp) ^ "+8 as u64");
        let (nkp, nkl) = coll_copy_key_bytes ctx kp kl in
-       emit ctx (Printf.sprintf "store %s+0, %s as ptr" dp nkp);
-       emit ctx (Printf.sprintf "store %s+8, %s as u64" dp nkl);
+       emit ctx ("store " ^ (dp) ^ "+0, " ^ (nkp) ^ " as ptr");
+       emit ctx ("store " ^ (dp) ^ "+8, " ^ (nkl) ^ " as u64");
        if is_map then begin
          let v = fresh_reg ctx in
-         emit ctx (Printf.sprintf "%s = load %s+16 as i32" v sp);
-         emit ctx (Printf.sprintf "store %s+16, %s as i32" dp v)
+         emit ctx ((v) ^ " = load " ^ (sp) ^ "+16 as i32");
+         emit ctx ("store " ^ (dp) ^ "+16, " ^ (v) ^ " as i32")
        end
    | I32_key ->
        let k = fresh_reg ctx in
-       emit ctx (Printf.sprintf "%s = load %s+0 as i32" k sp);
-       emit ctx (Printf.sprintf "store %s+0, %s as i32" dp k);
+       emit ctx ((k) ^ " = load " ^ (sp) ^ "+0 as i32");
+       emit ctx ("store " ^ (dp) ^ "+0, " ^ (k) ^ " as i32");
        if is_map then begin
          let v = fresh_reg ctx in
-         emit ctx (Printf.sprintf "%s = load %s+4 as i32" v sp);
-         emit ctx (Printf.sprintf "store %s+4, %s as i32" dp v)
+         emit ctx ((v) ^ " = load " ^ (sp) ^ "+4 as i32");
+         emit ctx ("store " ^ (dp) ^ "+4, " ^ (v) ^ " as i32")
        end);
-  emit ctx (Printf.sprintf "!%s" sp);
-  emit ctx (Printf.sprintf "!%s" dp);
-  emit ctx (Printf.sprintf "%s = add %s, 1" i i);
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+  emit ctx ("!" ^ (sp));
+  emit ctx ("!" ^ (dp));
+  emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
+  emit_terminator ctx ("jmp " ^ (l_cond));
   emit_label ctx l_end;
-  emit ctx (Printf.sprintf "store %s+0, %s as ptr" dst dst_buf);
-  emit ctx (Printf.sprintf "store %s+8, %s as u64" dst n);
-  emit ctx (Printf.sprintf "store %s+16, %s as u64" dst n)
+  emit ctx ("store " ^ (dst) ^ "+0, " ^ (dst_buf) ^ " as ptr");
+  emit ctx ("store " ^ (dst) ^ "+8, " ^ (n) ^ " as u64");
+  emit ctx ("store " ^ (dst) ^ "+16, " ^ (n) ^ " as u64")
 
 (* Lower a map/set-valued expression to its home register
    and type. *)
@@ -10368,8 +10236,7 @@ and lower_coll_value ctx env (e : expr) : string * ty =
                 | Some (_, _, off) -> (addr_of ctx home off, ty)
                 | None ->
                     err e.espan
-                      (Printf.sprintf
-                         "struct '%s' has no field '%s'" sname fname))
+                      ("struct '" ^ (sname) ^ "' has no field '" ^ (fname) ^ "'"))
            | _ ->
                err e.espan
                  "expected a map or set field in sla unit 21 S4d")
@@ -10381,11 +10248,10 @@ and lower_coll_value ctx env (e : expr) : string * ty =
        | Some (reg, (Map_ty _ | Set_ty _ as ty), _) -> (reg, ty)
        | Some (_, ty, _) ->
            err e.espan
-             (Printf.sprintf
-                "'%s' has type %s, not a map or set" name (ty_name ty))
+             ("'" ^ (name) ^ "' has type " ^ ((ty_name ty)) ^ ", not a map or set")
        | None ->
            err e.espan
-             (Printf.sprintf "undefined variable '%s'" name))
+             ("undefined variable '" ^ (name) ^ "'"))
   | Assoc_call (("HashMap" | "BTreeMap" | "HashSet" | "BTreeSet"), _, _) ->
       let (opnd, ty) = lower_expr ctx env ~expected:None e in
       (operand_text opnd, ty)
@@ -10395,8 +10261,7 @@ and lower_coll_value ctx env (e : expr) : string * ty =
        | Map_ty _ | Set_ty _ -> (operand_text opnd, ty)
        | _ ->
            err e.espan
-             (Printf.sprintf
-                "expected a map or set value, got %s" (ty_name ty)))
+             ("expected a map or set value, got " ^ ((ty_name ty))))
   | _ ->
       err e.espan
         "expected a map or set value (a map/set variable or \
@@ -10413,41 +10278,40 @@ and vec_elem_eq ctx span a_addr b_addr elem : string =
          C), through the [__sla_str_eq] helper. *)
       ctx.need_str_eq_helper <- true;
       let x = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" x a_addr);
+      emit ctx ((x) ^ " = load " ^ (a_addr) ^ "+0 as ptr");
       let xl = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+8 as u64" xl a_addr);
+      emit ctx ((xl) ^ " = load " ^ (a_addr) ^ "+8 as u64");
       let y = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" y b_addr);
+      emit ctx ((y) ^ " = load " ^ (b_addr) ^ "+0 as ptr");
       let yl = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+8 as u64" yl b_addr);
+      emit ctx ((yl) ^ " = load " ^ (b_addr) ^ "+8 as u64");
       let r = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = call @__sla_str_eq(%s, %s, %s, %s)" r
-           (borrow_text x) xl (borrow_text y) yl);
+        ((r) ^ " = call @__sla_str_eq(" ^ ((borrow_text x)) ^ ", " ^ (xl) ^ ", " ^ ((borrow_text y)) ^ ", " ^ (yl) ^ ")");
       let r1 = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = eq %s, 1" r1 r);
+      emit ctx ((r1) ^ " = eq " ^ (r) ^ ", 1");
       r1
   | Prim t ->
       let x = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as %s" x a_addr (prim_name t));
+      emit ctx ((x) ^ " = load " ^ (a_addr) ^ "+0 as " ^ ((prim_name t)));
       let y = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as %s" y b_addr (prim_name t));
+      emit ctx ((y) ^ " = load " ^ (b_addr) ^ "+0 as " ^ ((prim_name t)));
       let r = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = eq %s, %s" r x y);
+      emit ctx ((r) ^ " = eq " ^ (x) ^ ", " ^ (y));
       r
   | Raw_ptr ->
       let x = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" x a_addr);
+      emit ctx ((x) ^ " = load " ^ (a_addr) ^ "+0 as ptr");
       let y = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" y b_addr);
+      emit ctx ((y) ^ " = load " ^ (b_addr) ^ "+0 as ptr");
       let r = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = eq %s, %s" r x y);
+      emit ctx ((r) ^ " = eq " ^ (x) ^ ", " ^ (y));
       r
   | Vec_ty inner -> vec_content_eq ctx span a_addr b_addr inner
   | Struct_ty sname ->
       let sl = struct_layout ctx span sname in
       let acc = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = 1 as i1" acc);
+      emit ctx ((acc) ^ " = 1 as i1");
       List.iter
         (fun (fname, fty, off) ->
            match fty with
@@ -10457,7 +10321,7 @@ and vec_elem_eq ctx span a_addr b_addr elem : string =
                let aa = addr_of ctx a_addr off in
                let bb = addr_of ctx b_addr off in
                let feq = vec_elem_eq ctx span aa bb (Prim t) in
-               emit ctx (Printf.sprintf "%s = and %s, %s" acc acc feq)
+               emit ctx ((acc) ^ " = and " ^ (acc) ^ ", " ^ (feq))
            | _ ->
                err span
                  (Printf.sprintf
@@ -10488,13 +10352,13 @@ and vec_elem_eq ctx span a_addr b_addr elem : string =
   | Slice_ty inner ->
       (* Slice elements compare by viewed content. *)
       let pa = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" pa a_addr);
+      emit ctx ((pa) ^ " = load " ^ (a_addr) ^ "+0 as ptr");
       let la = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+8 as u64" la a_addr);
+      emit ctx ((la) ^ " = load " ^ (a_addr) ^ "+8 as u64");
       let pb = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" pb b_addr);
+      emit ctx ((pb) ^ " = load " ^ (b_addr) ^ "+0 as ptr");
       let lb = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+8 as u64" lb b_addr);
+      emit ctx ((lb) ^ " = load " ^ (b_addr) ^ "+8 as u64");
       slice_content_eq ctx span (pa, la) (pb, lb) inner
   | Box_ty _ | Refcell_ty _ ->
       err span
@@ -10511,43 +10375,43 @@ and vec_content_eq ctx span a_home b_home elem : string =
   let la = vec_load_len ctx a_home in
   let lb = vec_load_len ctx b_home in
   let result = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 0 as i1" result);
+  emit ctx ((result) ^ " = 0 as i1");
   let leneq = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = eq %s, %s" leneq la lb);
+  emit ctx ((leneq) ^ " = eq " ^ (la) ^ ", " ^ (lb));
   let l_loop = fresh_label ctx "VEQ_LOOP" in
   let l_end = fresh_label ctx "VEQ_END" in
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" leneq l_loop l_end);
+    ("br " ^ (leneq) ^ " -> " ^ (l_loop) ^ ", " ^ (l_end));
   emit_label ctx l_loop;
   let ba = vec_load_buf ctx a_home in
   let bb = vec_load_buf ctx b_home in
   let i = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 0 as u64" i);
+  emit ctx ((i) ^ " = 0 as u64");
   let ok = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 1 as i1" ok);
+  emit ctx ((ok) ^ " = 1 as i1");
   let l_cond = fresh_label ctx "VEQ_COND" in
   let l_body = fresh_label ctx "VEQ_BODY" in
   let l_done = fresh_label ctx "VEQ_DONE" in
   emit_label ctx l_cond;
   let more = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ult %s, %s" more i la);
+  emit ctx ((more) ^ " = ult " ^ (i) ^ ", " ^ (la));
   emit_terminator ctx
-    (Printf.sprintf "br %s -> %s, %s" more l_body l_done);
+    ("br " ^ (more) ^ " -> " ^ (l_body) ^ ", " ^ (l_done));
   emit_label ctx l_body;
   let off = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = mul %s, %d" off i stride);
+  emit ctx ((off) ^ " = mul " ^ (i) ^ ", " ^ string_of_int (stride));
   let pa = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" pa ba off);
+  emit ctx ((pa) ^ " = ptr_add " ^ (ba) ^ ", " ^ (off));
   let pb = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" pb bb off);
+  emit ctx ((pb) ^ " = ptr_add " ^ (bb) ^ ", " ^ (off));
   let feq = vec_elem_eq ctx span pa pb elem in
-  emit ctx (Printf.sprintf "!%s" pa);
-  emit ctx (Printf.sprintf "!%s" pb);
-  emit ctx (Printf.sprintf "%s = and %s, %s" ok ok feq);
-  emit ctx (Printf.sprintf "%s = add %s, 1" i i);
-  emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+  emit ctx ("!" ^ (pa));
+  emit ctx ("!" ^ (pb));
+  emit ctx ((ok) ^ " = and " ^ (ok) ^ ", " ^ (feq));
+  emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
+  emit_terminator ctx ("jmp " ^ (l_cond));
   emit_label ctx l_done;
-  emit ctx (Printf.sprintf "%s = %s" result ok);
+  emit ctx ((result) ^ " = " ^ (ok));
   emit_label ctx l_end;
   result
 
@@ -10566,7 +10430,7 @@ and vec_content_eq ctx span a_home b_home elem : string =
 
 and aggregate_alloc ctx size =
   let home = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = stack_alloc %d" home (max 1 size));
+  emit ctx ((home) ^ " = stack_alloc " ^ string_of_int ((max 1 size)));
   note_fresh_home home;
   home
 
@@ -10611,14 +10475,12 @@ and str_view_home ctx env (e : expr) =
             let (p, l, elem) = slice_pair ctx env e in
             if elem <> Prim Sa_types.U8 then
               err e.espan
-                (Printf.sprintf
-                   "only a byte slice coerces to Str, got %s"
-                   (ty_name (Slice_ty elem)));
+                ("only a byte slice coerces to Str, got " ^ ((ty_name (Slice_ty elem))));
             (p, l))
   in
   let home = aggregate_alloc ctx 16 in
-  emit ctx (Printf.sprintf "store %s+0, %s as ptr" home ptr);
-  emit ctx (Printf.sprintf "store %s+8, %s as u64" home len);
+  emit ctx ("store " ^ (home) ^ "+0, " ^ (ptr) ^ " as ptr");
+  emit ctx ("store " ^ (home) ^ "+8, " ^ (len) ^ " as u64");
   home
 
 (* The origin a coerced [Str] view of [e] borrows from:
@@ -11528,7 +11390,7 @@ and move_home ctx kind dst src size =
             Hashtbl.add move_helpers size ();
             move_helper_order := !move_helper_order @ [ size ]
           end;
-          emit ctx (Printf.sprintf "call @__sla_move_%d(%s, %s)" size dst src)
+          emit ctx ("call @__sla_move_" ^ string_of_int (size) ^ "(" ^ (dst) ^ ", " ^ (src) ^ ")")
         end else copy_bytes ctx dst src size)
 
 and move_aggregate ctx span kind dst src ty =
@@ -11546,7 +11408,7 @@ and addr_of ctx home off =
   if off = 0 then home
   else begin
     let r = fresh_reg ctx in
-    emit ctx (Printf.sprintf "%s = ptr_add %s, %d" r home off);
+    emit ctx ((r) ^ " = ptr_add " ^ (home) ^ ", " ^ string_of_int (off));
     Hashtbl.replace ctx.addr_canon r
       (vec_canon ctx home ^ "+" ^ string_of_int off);
     r
@@ -11556,13 +11418,13 @@ and copy_bytes ctx dst src size =
   let rec go off =
     if off + 8 <= size then begin
       let r = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+%d as u64" r src off);
-      emit ctx (Printf.sprintf "store %s+%d, %s as u64" dst off r);
+      emit ctx ((r) ^ " = load " ^ (src) ^ "+" ^ string_of_int (off) ^ " as u64");
+      emit ctx ("store " ^ (dst) ^ "+" ^ string_of_int (off) ^ ", " ^ (r) ^ " as u64");
       go (off + 8)
     end else if off < size then begin
       let r = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+%d as u8" r src off);
-      emit ctx (Printf.sprintf "store %s+%d, %s as u8" dst off r);
+      emit ctx ((r) ^ " = load " ^ (src) ^ "+" ^ string_of_int (off) ^ " as u8");
+      emit ctx ("store " ^ (dst) ^ "+" ^ string_of_int (off) ^ ", " ^ (r) ^ " as u8");
       go (off + 1)
     end
   in
@@ -11673,8 +11535,7 @@ and emit_copy_call ctx name ty dst src =
     ctx.copy_helper_order <- ctx.copy_helper_order @ [ name ]
   end;
   emit ctx
-    (Printf.sprintf "call @%s(%s, %s)"
-       (deepcopy_helper_name name) dst src)
+    ("call @" ^ ((deepcopy_helper_name name)) ^ "(" ^ (dst) ^ ", " ^ (src) ^ ")")
 
 and copy_aggregate ctx span dst src ty =
   with_mark ctx "COPY" (ty_name ty) (fun () ->
@@ -11688,8 +11549,7 @@ and copy_aggregate ctx span dst src ty =
                   Hashtbl.add ctx.copy_helpers name ty;
                   ctx.copy_helper_order <- ctx.copy_helper_order @ [ name ]
                 end)
-            ~call:(Printf.sprintf "call @%s(%s, %s)"
-                     (deepcopy_helper_name name) dst src)
+            ~call:("call @" ^ ((deepcopy_helper_name name)) ^ "(" ^ (dst) ^ ", " ^ (src) ^ ")")
             (fun () -> copy_aggregate_raw ctx span dst src ty)
       | _ -> copy_aggregate_raw ctx span dst src ty)
 
@@ -11724,9 +11584,9 @@ and with_mark ctx kind tname f =
   else if !mark_depth > 0 then begin
     incr mark_depth; f (); decr mark_depth
   end else begin
-    emit ctx (Printf.sprintf "// SLA_M_BEGIN %s %s" kind tname);
+    emit ctx ("// SLA_M_BEGIN " ^ (kind) ^ " " ^ (tname));
     incr mark_depth; f (); decr mark_depth;
-    emit ctx (Printf.sprintf "// SLA_M_END %s" kind)
+    emit ctx ("// SLA_M_END " ^ (kind))
   end
 
 and copy_aggregate_raw ctx span dst src ty =
@@ -11749,7 +11609,7 @@ and copy_aggregate_raw ctx span dst src ty =
       emit_copy_call ctx name ty dst src
   | Some name ->
       emit ctx
-        (Printf.sprintf "// SLA_COPY_BEGIN %s dst=%s src=%s" name dst src);
+        ("// SLA_COPY_BEGIN " ^ (name) ^ " dst=" ^ (dst) ^ " src=" ^ (src));
       ctx.copy_expanding <- name :: ctx.copy_expanding;
       copy_bytes ctx dst src (aggregate_size ctx span ty);
       deep_fixup ctx span dst src ty;
@@ -11785,7 +11645,7 @@ and deep_fixup ctx span dst src ty =
             still-live [ptr_add] register would trap
             RegisterRedefinition on the back edge.  Offset 0
             yields the base home itself, which must stay live. *)
-         let release r = if off <> 0 then emit ctx (Printf.sprintf "!%s" r) in
+         let release r = if off <> 0 then emit ctx ("!" ^ (r)) in
          match fty with
          | Vec_ty elem ->
              let da = addr_of ctx dst off in
@@ -11830,8 +11690,8 @@ and deep_fixup ctx span dst src ty =
                     else deep_fixup ctx span da sa elem
                 | _ -> ());
                if eoff <> 0 then begin
-                 emit ctx (Printf.sprintf "!%s" sa);
-                 emit ctx (Printf.sprintf "!%s" da)
+                 emit ctx ("!" ^ (sa));
+                 emit ctx ("!" ^ (da))
                end
              done
          | _ -> ())
@@ -11855,19 +11715,19 @@ and deep_fixup ctx span dst src ty =
        | [] -> ()
        | _ ->
            let tag = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = load %s+0 as i64" tag src);
+           emit ctx ((tag) ^ " = load " ^ (src) ^ "+0 as i64");
            let l_end = fresh_label ctx "AGGCPY_END" in
            List.iter
              (fun (_, disc, fields, _) ->
                 let c = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = eq %s, %Ld" c tag disc);
+                emit ctx ((c) ^ " = eq " ^ (tag) ^ ", " ^ Int64.to_string (disc));
                 let l_fix = fresh_label ctx "AGGCPY_FIX" in
                 let l_next = fresh_label ctx "AGGCPY_NEXT" in
                 emit_terminator ctx
-                  (Printf.sprintf "br %s -> %s, %s" c l_fix l_next);
+                  ("br " ^ (c) ^ " -> " ^ (l_fix) ^ ", " ^ (l_next));
                 emit_label ctx l_fix;
                 fixup_fields fields;
-                emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+                emit_terminator ctx ("jmp " ^ (l_end));
                 emit_label ctx l_next)
              active;
            emit_label ctx l_end)
@@ -11893,9 +11753,7 @@ and aggregate_home ctx env (e : expr) : string * ty =
        | Struct_ty _ | Enum_ty _ -> (reg, ty)
        | _ ->
            err e.espan
-             (Printf.sprintf
-                "'%s' has type %s, not a struct/enum value" name
-                (ty_name ty)))
+             ("'" ^ (name) ^ "' has type " ^ ((ty_name ty)) ^ ", not a struct/enum value"))
   | Field (base, fname) ->
       (match place_of_expr e with
        | Some place ->
@@ -11923,8 +11781,7 @@ and aggregate_home ctx env (e : expr) : string * ty =
                           fname sname (ty_name fty)))
             | None ->
                 err e.espan
-                  (Printf.sprintf "struct '%s' has no field '%s'"
-                     sname fname))
+                  ("struct '" ^ (sname) ^ "' has no field '" ^ (fname) ^ "'"))
        | Enum_ty ename ->
            err e.espan
              (Printf.sprintf
@@ -11948,8 +11805,7 @@ and aggregate_home ctx env (e : expr) : string * ty =
            (operand_text opnd, elem)
        | _ ->
            err e.espan
-             (Printf.sprintf
-                "expected a struct/enum value, got %s" (ty_name ty)))
+             ("expected a struct/enum value, got " ^ ((ty_name ty))))
   | Index _ ->
       (match static_ty ctx env e with
        | Some ((Struct_ty _ | Enum_ty _) as elem) ->
@@ -11999,15 +11855,15 @@ and store_value_at ctx env span home off fty (value : expr) =
         if Hashtbl.find_opt ctx.str_durable text = Some true then text
         else begin
           let hb = fresh_reg ctx in
-          emit ctx (Printf.sprintf "%s = alloc %s" hb len_text);
+          emit ctx ((hb) ^ " = alloc " ^ (len_text));
           copy_string_into ctx hb (text, len_text);
           Hashtbl.replace ctx.str_durable hb true;
           hb
         end
       in
       let a = addr_of ctx home off in
-      emit ctx (Printf.sprintf "store %s+0, %s as ptr" a text);
-      emit ctx (Printf.sprintf "store %s+8, %s as u64" a len_text)
+      emit ctx ("store " ^ (a) ^ "+0, " ^ (text) ^ " as ptr");
+      emit ctx ("store " ^ (a) ^ "+8, " ^ (len_text) ^ " as u64")
   | Raw_ptr ->
       let text =
         match static_ty ctx env value with
@@ -12020,7 +11876,7 @@ and store_value_at ctx env span home off fty (value : expr) =
               text
             else begin
               let hb = fresh_reg ctx in
-              emit ctx (Printf.sprintf "%s = alloc %s" hb len_text);
+              emit ctx ((hb) ^ " = alloc " ^ (len_text));
               copy_string_into ctx hb (text, len_text);
               Hashtbl.replace ctx.str_durable hb true;
               hb
@@ -12028,20 +11884,18 @@ and store_value_at ctx env span home off fty (value : expr) =
         | _ -> operand_text (lower_raw_ptr_arg ctx env value)
       in
       emit ctx
-        (Printf.sprintf "store %s+%d, %s as ptr" home off text)
+        ("store " ^ (home) ^ "+" ^ string_of_int (off) ^ ", " ^ (text) ^ " as ptr")
   | Prim t ->
       let (opnd, ty) = lower_expr ctx env ~expected:(Some fty) value in
       let opnd = coerce ctx span opnd ty fty in
       let v = wrap ctx span opnd t in
       emit ctx
-        (Printf.sprintf "store %s+%d, %s as %s" home off
-           (operand_text v) (prim_name t))
+        ("store " ^ (home) ^ "+" ^ string_of_int (off) ^ ", " ^ ((operand_text v)) ^ " as " ^ ((prim_name t)))
   | Array_ty (elem, n) ->
       let (opnd, vty) = lower_expr ctx env ~expected:(Some fty) value in
       if vty <> fty then
         err span
-          (Printf.sprintf "value has type %s, expected %s"
-             (ty_name vty) (ty_name fty));
+          ("value has type " ^ ((ty_name vty)) ^ ", expected " ^ ((ty_name fty)));
       array_copy ctx span (addr_of ctx home off) (operand_text opnd)
         elem n
   | Struct_ty _ | Enum_ty _ ->
@@ -12052,16 +11906,14 @@ and store_value_at ctx env span home off fty (value : expr) =
         let (src, sty, fresh) = aggregate_home_mv ctx env value in
         if sty <> fty then
           err span
-            (Printf.sprintf "value has type %s, expected %s"
-               (ty_name sty) (ty_name fty));
+            ("value has type " ^ ((ty_name sty)) ^ ", expected " ^ ((ty_name fty)));
         copy_or_move_aggregate ctx span "fill" (addr_of ctx home off) src fty fresh
       end
   | Vec_ty elem ->
       let (src, selem, fresh) = lower_vec_value_mv ctx env ~expected:elem value in
       if Vec_ty selem <> fty then
         err span
-          (Printf.sprintf "value has type %s, expected %s"
-             (ty_name (Vec_ty selem)) (ty_name fty));
+          ("value has type " ^ ((ty_name (Vec_ty selem))) ^ ", expected " ^ ((ty_name fty)));
       copy_or_move_vec ctx span "fill_vec" (addr_of ctx home off) src elem fresh
   | Box_ty elem ->
       (* Box field: store the alloc-base register in the
@@ -12071,22 +11923,18 @@ and store_value_at ctx env span home off fty (value : expr) =
       let (opnd, vty) = lower_expr ctx env ~expected:(Some fty) value in
       if vty <> fty then
         err span
-          (Printf.sprintf "value has type %s, expected %s"
-             (ty_name vty) (ty_name fty));
+          ("value has type " ^ ((ty_name vty)) ^ ", expected " ^ ((ty_name fty)));
       emit ctx
-        (Printf.sprintf "store %s+%d, %s as ptr" home off
-           (operand_text opnd))
+        ("store " ^ (home) ^ "+" ^ string_of_int (off) ^ ", " ^ ((operand_text opnd)) ^ " as ptr")
   | Refcell_ty _elem ->
       (* RefCell field: store the alloc-base register in the
          8-byte slot, like Box. *)
       let (opnd, vty) = lower_expr ctx env ~expected:(Some fty) value in
       if vty <> fty then
         err span
-          (Printf.sprintf "value has type %s, expected %s"
-             (ty_name vty) (ty_name fty));
+          ("value has type " ^ ((ty_name vty)) ^ ", expected " ^ ((ty_name fty)));
       emit ctx
-        (Printf.sprintf "store %s+%d, %s as ptr" home off
-           (operand_text opnd))
+        ("store " ^ (home) ^ "+" ^ string_of_int (off) ^ ", " ^ ((operand_text opnd)) ^ " as ptr")
   | Slice_ty elem ->
       (* Slice field: store the (ptr, len) pair, heap-copying
          frame-local viewed bytes first, like a string field.
@@ -12098,12 +11946,11 @@ and store_value_at ctx env span home off fty (value : expr) =
         && value.edesc <> Call ("__derive_empty_slice", [])
       then
         err span
-          (Printf.sprintf "value has type %s, expected %s"
-             (ty_name (Slice_ty eelem)) (ty_name fty));
+          ("value has type " ^ ((ty_name (Slice_ty eelem))) ^ ", expected " ^ ((ty_name fty)));
       let ptr = slice_heap_copy ctx span ptr len elem in
       let a = addr_of ctx home off in
-      emit ctx (Printf.sprintf "store %s+0, %s as ptr" a ptr);
-      emit ctx (Printf.sprintf "store %s+8, %s as u64" a len)
+      emit ctx ("store " ^ (a) ^ "+0, " ^ (ptr) ^ " as ptr");
+      emit ctx ("store " ^ (a) ^ "+8, " ^ (len) ^ " as u64")
   | Ref_ty _ ->
       err span
         "reference fields are not in the sla unit 21 subset \
@@ -12120,8 +11967,7 @@ and store_value_at ctx env span home off fty (value : expr) =
       let compat = coll_compat fty sty in
       if not compat then
         err span
-          (Printf.sprintf "value has type %s, expected %s"
-             (ty_name sty) (ty_name fty));
+          ("value has type " ^ ((ty_name sty)) ^ ", expected " ^ ((ty_name fty)));
       let dst = addr_of ctx home off in
       (match value.edesc with
        | Assoc_call _ -> move_home ctx "fill_coll" dst src 32
@@ -12150,9 +11996,7 @@ and lower_struct_lit ctx env (e : expr) name fields update : operand * ty =
        let (src, sty) = aggregate_home ctx env base in
        if sty <> Struct_ty name then
          err base.espan
-           (Printf.sprintf
-              "struct update base has type %s, expected %s"
-              (ty_name sty) name);
+           ("struct update base has type " ^ ((ty_name sty)) ^ ", expected " ^ (name));
        copy_aggregate ctx e.espan home src (Struct_ty name)
    | None -> ());
   let seen = ref [] in
@@ -12160,14 +12004,12 @@ and lower_struct_lit ctx env (e : expr) name fields update : operand * ty =
     (fun (fname, (value : expr)) ->
        if List.mem fname !seen then
          err value.espan
-           (Printf.sprintf
-              "duplicate field '%s' in struct literal for '%s'"
-              fname name);
+           ("duplicate field '" ^ (fname) ^ "' in struct literal for '" ^ (name) ^ "'");
        seen := fname :: !seen;
        match List.find_opt (fun (n, _, _) -> n = fname) sl.sl_fields with
        | None ->
            err value.espan
-             (Printf.sprintf "struct '%s' has no field '%s'" name fname)
+             ("struct '" ^ (name) ^ "' has no field '" ^ (fname) ^ "'")
        | Some (_, fty, off) ->
            (* unit 21 S4b-2: a view stored into a struct
               field escapes its owner's borrow region
@@ -12236,32 +12078,26 @@ and lower_enum_lit ctx env (e : expr) ename vname fields : operand * ty =
   with
   | None ->
       err e.espan
-        (Printf.sprintf "enum '%s' has no variant '%s'" ename vname)
+        ("enum '" ^ (ename) ^ "' has no variant '" ^ (vname) ^ "'")
   | Some (_, disc, vfields, vtuple) ->
       if vtuple && List.length fields <> List.length vfields then
         err e.espan
-          (Printf.sprintf
-             "variant '%s::%s' takes %d payload value(s), got %d"
-             ename vname (List.length vfields) (List.length fields));
+          ("variant '" ^ (ename) ^ "::" ^ (vname) ^ "' takes " ^ string_of_int ((List.length vfields)) ^ " payload value(s), got " ^ string_of_int ((List.length fields)));
       let home = aggregate_alloc ctx el.el_size in
-      emit ctx (Printf.sprintf "store %s+0, %Ld as i64" home disc);
+      emit ctx ("store " ^ (home) ^ "+0, " ^ Int64.to_string (disc) ^ " as i64");
       let seen = ref [] in
       List.iter
         (fun (fname, (value : expr)) ->
            if List.mem fname !seen then
              err value.espan
-               (Printf.sprintf
-                  "duplicate payload field '%s' in '%s::%s' literal"
-                  fname ename vname);
+               ("duplicate payload field '" ^ (fname) ^ "' in '" ^ (ename) ^ "::" ^ (vname) ^ "' literal");
            seen := fname :: !seen;
            match
              List.find_opt (fun (n, _, _) -> n = fname) vfields
            with
            | None ->
                err value.espan
-                 (Printf.sprintf
-                    "variant '%s::%s' has no payload field '%s'"
-                    ename vname fname)
+                 ("variant '" ^ (ename) ^ "::" ^ (vname) ^ "' has no payload field '" ^ (fname) ^ "'")
            | Some (_, fty, off) ->
                store_value_at ctx env value.espan home off fty value;
                consume_literal_fill_ident ctx env value
@@ -12271,9 +12107,7 @@ and lower_enum_lit ctx env (e : expr) ename vname fields : operand * ty =
         (fun (fname, _, _) ->
            if not (List.mem fname !seen) then
              err e.espan
-               (Printf.sprintf
-                  "'%s::%s' literal is missing payload field '%s'"
-                  ename vname fname))
+               ("'" ^ (ename) ^ "::" ^ (vname) ^ "' literal is missing payload field '" ^ (fname) ^ "'"))
         vfields;
       (Reg home, Enum_ty ename)
 
@@ -12291,34 +12125,33 @@ and lower_field_read ctx env (e : expr) base fname : operand * ty =
       (match List.find_opt (fun (n, _, _) -> n = fname) sl.sl_fields with
        | None ->
            err e.espan
-             (Printf.sprintf "struct '%s' has no field '%s'" sname fname)
+             ("struct '" ^ (sname) ^ "' has no field '" ^ (fname) ^ "'")
        | Some (_, fty, off) ->
            let (home, _) = aggregate_home ctx env base in
            (match fty with
             | Prim Sa_types.Ptr ->
                 let a = addr_of ctx home off in
                 let p = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = load %s+0 as ptr" p a);
+                emit ctx ((p) ^ " = load " ^ (a) ^ "+0 as ptr");
                 let l = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = load %s+8 as u64" l a);
+                emit ctx ((l) ^ " = load " ^ (a) ^ "+8 as u64");
                 Hashtbl.replace ctx.str_lens p l;
                 (Reg p, Prim Sa_types.Ptr)
             | Prim t ->
                 let r = fresh_reg ctx in
                 emit ctx
-                  (Printf.sprintf "%s = load %s+%d as %s" r home off
-                     (prim_name t));
+                  ((r) ^ " = load " ^ (home) ^ "+" ^ string_of_int (off) ^ " as " ^ ((prim_name t)));
                 (Reg r, Prim t)
             | Raw_ptr ->
                 let r = fresh_reg ctx in
                 emit ctx
-                  (Printf.sprintf "%s = load %s+%d as ptr" r home off);
+                  ((r) ^ " = load " ^ (home) ^ "+" ^ string_of_int (off) ^ " as ptr");
                 (Reg r, Raw_ptr)
             | Box_ty _ | Refcell_ty _ ->
                 (* Box/RefCell field: load the stored alloc base. *)
                 let r = fresh_reg ctx in
                 emit ctx
-                  (Printf.sprintf "%s = load %s+%d as ptr" r home off);
+                  ((r) ^ " = load " ^ (home) ^ "+" ^ string_of_int (off) ^ " as ptr");
                 (Reg r, fty)
             | Slice_ty _ ->
                 (* Slice field: load the stored (ptr, len)
@@ -12474,17 +12307,13 @@ and lower_arg ctx env (p : param) arg : string list =
       let (ptr, len, eelem) = slice_pair ctx env arg in
       if eelem <> elem then
         err arg.espan
-          (Printf.sprintf
-             "argument for '%s' has type %s, expected %s" p.pname
-             (ty_name (Slice_ty eelem)) (ty_name p.pty));
+          ("argument for '" ^ (p.pname) ^ "' has type " ^ ((ty_name (Slice_ty eelem))) ^ ", expected " ^ ((ty_name p.pty)));
       [ borrow_text ptr; len ]
   | Array_ty (elem, n) ->
       let (home, aelem, an) = lower_array_value ctx env arg in
       if Array_ty (aelem, an) <> Array_ty (elem, n) then
         err arg.espan
-          (Printf.sprintf
-             "argument for '%s' has type %s, expected %s" p.pname
-             (ty_name (Array_ty (aelem, an))) (ty_name p.pty));
+          ("argument for '" ^ (p.pname) ^ "' has type " ^ ((ty_name (Array_ty (aelem, an)))) ^ ", expected " ^ ((ty_name p.pty)));
       [ home ]
   | Struct_ty _ | Enum_ty _ ->
       if
@@ -12503,18 +12332,14 @@ and lower_arg ctx env (p : param) arg : string list =
         let (home, ty) = aggregate_home ctx env arg in
         if ty <> p.pty then
           err arg.espan
-            (Printf.sprintf
-               "argument for '%s' has type %s, expected %s" p.pname
-               (ty_name ty) (ty_name p.pty));
+            ("argument for '" ^ (p.pname) ^ "' has type " ^ ((ty_name ty)) ^ ", expected " ^ ((ty_name p.pty)));
         [ home ]
       end
   | Vec_ty _ ->
       let (home, selem) = lower_vec_value ctx env ~expected:(match p.pty with Vec_ty e -> e | _ -> p.pty) arg in
       if Vec_ty selem <> p.pty then
         err arg.espan
-          (Printf.sprintf
-             "argument for '%s' has type %s, expected %s" p.pname
-             (ty_name (Vec_ty selem)) (ty_name p.pty));
+          ("argument for '" ^ (p.pname) ^ "' has type " ^ ((ty_name (Vec_ty selem))) ^ ", expected " ^ ((ty_name p.pty)));
       [ home ]
   | Box_ty elem ->
       (* Box parameter (unit 21 S2a2): the alloc base travels
@@ -12527,18 +12352,16 @@ and lower_arg ctx env (p : param) arg : string list =
       let (opnd, ty) = lower_expr ctx env ~expected:(Some p.pty) arg in
       if ty <> p.pty then
         err arg.espan
-          (Printf.sprintf
-             "argument for '%s' has type %s, expected %s" p.pname
-             (ty_name ty) (ty_name p.pty));
+          ("argument for '" ^ (p.pname) ^ "' has type " ^ ((ty_name ty)) ^ ", expected " ^ ((ty_name p.pty)));
       if p.pborrow then [ operand_text opnd ]
       else begin
         let (base, mat) = ptr_reg_of ctx opnd in
         let nb = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = alloc 8" nb);
+        emit ctx ((nb) ^ " = alloc 8");
         let w = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = load %s+0 as u64" w base);
-        emit ctx (Printf.sprintf "store %s+0, %s as u64" nb w);
-        if mat then emit ctx (Printf.sprintf "!%s" base);
+        emit ctx ((w) ^ " = load " ^ (base) ^ "+0 as u64");
+        emit ctx ("store " ^ (nb) ^ "+0, " ^ (w) ^ " as u64");
+        if mat then emit ctx ("!" ^ (base));
         [ nb ]
       end
   | Refcell_ty elem ->
@@ -12548,9 +12371,7 @@ and lower_arg ctx env (p : param) arg : string list =
       let (opnd, ty) = lower_expr ctx env ~expected:(Some p.pty) arg in
       if ty <> p.pty then
         err arg.espan
-          (Printf.sprintf
-             "argument for '%s' has type %s, expected %s" p.pname
-             (ty_name ty) (ty_name p.pty));
+          ("argument for '" ^ (p.pname) ^ "' has type " ^ ((ty_name ty)) ^ ", expected " ^ ((ty_name p.pty)));
       if p.pborrow then [ operand_text opnd ]
       else [ refcell_clone ctx arg.espan opnd elem ]
   | Map_ty _ | Set_ty _ ->
@@ -12561,9 +12382,7 @@ and lower_arg ctx env (p : param) arg : string list =
       let (home, sty) = lower_coll_value ctx env arg in
       if not (coll_compat p.pty sty) then
         err arg.espan
-          (Printf.sprintf
-             "argument for '%s' has type %s, expected %s" p.pname
-             (ty_name sty) (ty_name p.pty));
+          ("argument for '" ^ (p.pname) ^ "' has type " ^ ((ty_name sty)) ^ ", expected " ^ ((ty_name p.pty)));
       [ home ]
   | Closure_ty _ ->
       err arg.espan
@@ -12580,9 +12399,7 @@ and lower_arg ctx env (p : param) arg : string list =
       (match arg.edesc with
        | Ident name ->
            mark_string_moved ctx name t
-             (Printf.sprintf
-                "by the by-value argument for parameter '%s'"
-                p.pname)
+             ("by the by-value argument for parameter '" ^ (p.pname) ^ "'")
        | _ -> ());
       [ borrow_text t; l ]
   | Raw_ptr ->
@@ -12615,17 +12432,15 @@ and lower_arg ctx env (p : param) arg : string list =
                 not SA syntax. *)
              let (base, mat) = ptr_reg_of ctx opnd in
              let view = fresh_reg ctx in
-             emit ctx (Printf.sprintf "%s = ptr_add %s, 0" view base);
+             emit ctx ((view) ^ " = ptr_add " ^ (base) ^ ", 0");
              let r = fresh_reg ctx in
-             emit ctx (Printf.sprintf "%s = %s as u64" r view);
-             if mat then emit ctx (Printf.sprintf "!%s" base);
+             emit ctx ((r) ^ " = " ^ (view) ^ " as u64");
+             if mat then emit ctx ("!" ^ (base));
              [ operand_text
                  (coerce ctx arg.espan (Reg r) (Prim Sa_types.U64) p.pty) ]
          | _ ->
              err arg.espan
-               (Printf.sprintf
-                  "argument for '%s' has type %s, expected %s"
-                  p.pname (ty_name ty) (ty_name p.pty)))
+               ("argument for '" ^ (p.pname) ^ "' has type " ^ ((ty_name ty)) ^ ", expected " ^ ((ty_name p.pty))))
       else [ operand_text opnd ]
   end
   in
@@ -12643,8 +12458,7 @@ and lower_arg ctx env (p : param) arg : string list =
   if (not p.pborrow || scalar_consume) && not p.pref && not !str_coerced
   then
     consume_place_expr ctx env arg
-      (Printf.sprintf "by the by-value argument for parameter '%s'"
-         p.pname)
+      ("by the by-value argument for parameter '" ^ (p.pname) ^ "'")
       ~record_loop_ident:false;
   (* A consuming [^] scalar argument moves its place outright
      (a released handle must not be read again), where a plain
@@ -12653,8 +12467,7 @@ and lower_arg ctx env (p : param) arg : string list =
     (match place_of_expr arg with
      | Some place ->
          mark_place_moved ctx env arg.espan place
-           (Printf.sprintf
-              "by the consuming argument for parameter '%s'" p.pname)
+           ("by the consuming argument for parameter '" ^ (p.pname) ^ "'")
      | None -> ());
   texts
 
@@ -12675,15 +12488,10 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
   if f.is_variadic then begin
     if List.length args < List.length call_params then
       err e.espan
-        (Printf.sprintf
-           "function '%s' expects at least %d arguments, got %d"
-           (display_fname f.fname) (List.length call_params)
-           (List.length args))
+        ("function '" ^ ((display_fname f.fname)) ^ "' expects at least " ^ string_of_int ((List.length call_params)) ^ " arguments, got " ^ string_of_int ((List.length args)))
   end else if List.length args <> List.length call_params then
     err e.espan
-      (Printf.sprintf "function '%s' expects %d arguments, got %d"
-         (display_fname f.fname) (List.length call_params)
-         (List.length args));
+      ("function '" ^ ((display_fname f.fname)) ^ "' expects " ^ string_of_int ((List.length call_params)) ^ " arguments, got " ^ string_of_int ((List.length args)));
   (* A fallible ([T!]) extern returns its ABI container in a
      register (status at +0, payload at its C-aligned offset),
      not through an out-home; the call materialises the
@@ -12708,7 +12516,7 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
            caller-allocated (ptr, len) pair home passed first,
            like aggregate out-homes. *)
         let pair = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = stack_alloc 16" pair);
+        emit ctx ((pair) ^ " = stack_alloc 16");
         Some pair
     | _ -> None
   in
@@ -12899,8 +12707,7 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
     else begin
       let buf = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = stack_alloc %d" buf
-           (8 * max 1 (List.length trailing_args)));
+        ((buf) ^ " = stack_alloc " ^ string_of_int ((8 * max 1 (List.length trailing_args))));
       List.iteri
         (fun i arg ->
            let (val_text, store_ty) =
@@ -12928,9 +12735,7 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
                    "i64" )
              | Some ty ->
                  err arg.espan
-                   (Printf.sprintf
-                      "variadic trailing argument of type %s is                        not in the sla unit 21 subset (integer,                        float and ptr trailing arguments only)"
-                      (ty_name ty))
+                   ("variadic trailing argument of type " ^ ((ty_name ty)) ^ " is                        not in the sla unit 21 subset (integer,                        float and ptr trailing arguments only)")
              | None ->
                  let (opnd, ty) =
                    lower_expr ctx env
@@ -12944,17 +12749,14 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
                         "i64" )
                   | _ ->
                       err arg.espan
-                        (Printf.sprintf
-                           "variadic trailing argument of type %s                             is not in the sla unit 21 subset"
-                           (ty_name ty)))
+                        ("variadic trailing argument of type " ^ ((ty_name ty)) ^ "                             is not in the sla unit 21 subset"))
            in
            let addr = fresh_reg ctx in
            emit ctx
-             (Printf.sprintf "%s = ptr_add %s, %d" addr buf (i * 8));
+             ((addr) ^ " = ptr_add " ^ (buf) ^ ", " ^ string_of_int ((i * 8)));
            emit ctx
-             (Printf.sprintf "store %s+0, %s as %s" addr val_text
-                store_ty);
-           emit ctx (Printf.sprintf "!%s" addr))
+             ("store " ^ (addr) ^ "+0, " ^ (val_text) ^ " as " ^ (store_ty));
+           emit ctx ("!" ^ (addr)))
         trailing_args;
       [ buf ]
     end
@@ -12993,19 +12795,19 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
       in
       let home = aggregate_alloc ctx el.el_size in
       let c = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = %s" c call_text);
+      emit ctx ((c) ^ " = " ^ (call_text));
       drain_pending ctx;
       let status = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as i32" status c);
+      emit ctx ((status) ^ " = load " ^ (c) ^ "+0 as i32");
       let ok = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = eq %s, 0" ok status);
+      emit ctx ((ok) ^ " = eq " ^ (status) ^ ", 0");
       let l_ok = fresh_label ctx "FALLIBLE_OK" in
       let l_err = fresh_label ctx "FALLIBLE_ERR" in
       let l_end = fresh_label ctx "FALLIBLE_END" in
       emit_terminator ctx
-        (Printf.sprintf "br %s -> %s, %s" ok l_ok l_err);
+        ("br " ^ (ok) ^ " -> " ^ (l_ok) ^ ", " ^ (l_err));
       emit_label ctx l_ok;
-      emit ctx (Printf.sprintf "store %s+0, %Ld as i64" home ok_disc);
+      emit ctx ("store " ^ (home) ^ "+0, " ^ Int64.to_string (ok_disc) ^ " as i64");
       (match ok_ty with
        | Prim t ->
            (* The payload sits at its C-aligned offset past
@@ -13014,16 +12816,14 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
            let poff = if elem_stride t <= 4 then 4 else 8 in
            let pv = fresh_reg ctx in
            emit ctx
-             (Printf.sprintf "%s = load %s+%d as %s" pv c poff
-                (prim_name t));
+             ((pv) ^ " = load " ^ (c) ^ "+" ^ string_of_int (poff) ^ " as " ^ ((prim_name t)));
            emit ctx
-             (Printf.sprintf "store %s+%d, %s as %s" home ok_off pv
-                (prim_name t))
+             ("store " ^ (home) ^ "+" ^ string_of_int (ok_off) ^ ", " ^ (pv) ^ " as " ^ ((prim_name t)))
        | Raw_ptr ->
            let pv = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = load %s+8 as ptr" pv c);
+           emit ctx ((pv) ^ " = load " ^ (c) ^ "+8 as ptr");
            emit ctx
-             (Printf.sprintf "store %s+%d, %s as ptr" home ok_off pv)
+             ("store " ^ (home) ^ "+" ^ string_of_int (ok_off) ^ ", " ^ (pv) ^ " as ptr")
        | _ ->
            err e.espan
              (Printf.sprintf
@@ -13031,17 +12831,17 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
                  the sla unit 21 subset (scalar and ptr \
                  payloads only)"
                 (ty_name ok_ty)));
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+      emit_terminator ctx ("jmp " ^ (l_end));
       emit_label ctx l_err;
-      emit ctx (Printf.sprintf "store %s+0, %Ld as i64" home err_disc);
+      emit ctx ("store " ^ (home) ^ "+0, " ^ Int64.to_string (err_disc) ^ " as i64");
       emit ctx
-        (Printf.sprintf "store %s+%d, %s as i32" home err_off status);
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+        ("store " ^ (home) ^ "+" ^ string_of_int (err_off) ^ ", " ^ (status) ^ " as i32");
+      emit_terminator ctx ("jmp " ^ (l_end));
       emit_label ctx l_end;
       (* The fallible container register is a live owned
          register once its status and payload are copied out;
          SA has no implicit drops, so release it. *)
-      emit ctx (Printf.sprintf "!%s" c);
+      emit ctx ("!" ^ (c));
       (Reg home, f.ret_ty)
   | Prim Sa_types.Void ->
       emit ctx call_text;
@@ -13057,9 +12857,9 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
       drain_pending ctx;
       let pair = Option.get out_home in
       let p = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" p pair);
+      emit ctx ((p) ^ " = load " ^ (pair) ^ "+0 as ptr");
       let l = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+8 as u64" l pair);
+      emit ctx ((l) ^ " = load " ^ (pair) ^ "+8 as u64");
       Hashtbl.replace ctx.str_lens p l;
       (Reg p, Prim Sa_types.Ptr)
   | Slice_ty _ ->
@@ -13071,7 +12871,7 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
       (Reg p, f.ret_ty)
   | _ ->
       let r = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = %s" r call_text);
+      emit ctx ((r) ^ " = " ^ (call_text));
       drain_pending ctx;
       (Reg r, f.ret_ty)
 
@@ -13114,8 +12914,7 @@ and lower_closure_call ctx env (e : expr)
     : operand * ty =
   if List.length args <> List.length params then
     err e.espan
-      (Printf.sprintf "closure expects %d arguments, got %d"
-         (List.length params) (List.length args));
+      ("closure expects " ^ string_of_int ((List.length params)) ^ " arguments, got " ^ string_of_int ((List.length args)));
   validate_closure_params e.espan params;
   if ctx.closure_depth >= 64 then
     err e.espan
@@ -13167,9 +12966,9 @@ and lower_closure_call ctx env (e : expr)
           (match v with
            | Imm txt ->
                emit ctx
-                 (Printf.sprintf "%s = %s as %s" reg txt (prim_name t))
+                 ((reg) ^ " = " ^ (txt) ^ " as " ^ ((prim_name t)))
            | Reg r ->
-               if r <> reg then emit ctx (Printf.sprintf "%s = %s" reg r));
+               if r <> reg then emit ctx ((reg) ^ " = " ^ (r)));
           (p.cpname, (reg, pty, false))
       | _ ->
           err arg.espan
@@ -13272,17 +13071,13 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
         let (h, ty) = aggregate_home ctx env d in
         if ty <> payload then
           err d.espan
-            (Printf.sprintf
-               "unwrap_or default has type %s, expected %s"
-               (ty_name ty) (ty_name payload));
+            ("unwrap_or default has type " ^ ((ty_name ty)) ^ ", expected " ^ ((ty_name payload)));
         ("__sla_opt_default", (h, payload, true)) :: env
     | Array_ty (elem, n) ->
         let (h, selem, sn) = lower_array_value ctx env d in
         if Array_ty (selem, sn) <> Array_ty (elem, n) then
           err d.espan
-            (Printf.sprintf
-               "unwrap_or default has type %s, expected %s"
-               (ty_name (Array_ty (selem, sn))) (ty_name payload));
+            ("unwrap_or default has type " ^ ((ty_name (Array_ty (selem, sn)))) ^ ", expected " ^ ((ty_name payload)));
         ("__sla_opt_default", (h, payload, true)) :: env
     | _ ->
         err d.espan
@@ -13296,47 +13091,47 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
   in
   let branch_on_tag () =
     let tag = fresh_reg ctx in
-    emit ctx (Printf.sprintf "%s = load %s+0 as i64" tag home);
+    emit ctx ((tag) ^ " = load " ^ (home) ^ "+0 as i64");
     let c = fresh_reg ctx in
-    emit ctx (Printf.sprintf "%s = eq %s, %Ld" c tag some_disc);
+    emit ctx ((c) ^ " = eq " ^ (tag) ^ ", " ^ Int64.to_string (some_disc));
     let l_some = fresh_label ctx "OPT_SOME" in
     let l_none = fresh_label ctx "OPT_NONE" in
     let l_end = fresh_label ctx "OPT_END" in
     emit_terminator ctx
-      (Printf.sprintf "br %s -> %s, %s" c l_some l_none);
+      ("br " ^ (c) ^ " -> " ^ (l_some) ^ ", " ^ (l_none));
     (l_some, l_none, l_end)
   in
   match (mname, args) with
   | "is_some", [] ->
       let tag = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as i64" tag home);
+      emit ctx ((tag) ^ " = load " ^ (home) ^ "+0 as i64");
       let c = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = eq %s, %Ld" c tag some_disc);
+      emit ctx ((c) ^ " = eq " ^ (tag) ^ ", " ^ Int64.to_string (some_disc));
       (Reg c, Prim Sa_types.I1)
   | "is_none", [] ->
       let tag = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as i64" tag home);
+      emit ctx ((tag) ^ " = load " ^ (home) ^ "+0 as i64");
       let c = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = eq %s, 0" c tag);
+      emit ctx ((c) ^ " = eq " ^ (tag) ^ ", 0");
       (Reg c, Prim Sa_types.I1)
   | "is_some", _ | "is_none", _ ->
-      err e.espan (Printf.sprintf "%s takes no arguments" mname)
+      err e.espan ((mname) ^ " takes no arguments")
   | "unwrap", [] ->
       (match payload with
        | Prim Sa_types.Ptr ->
            let pair = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = stack_alloc 16" pair);
+           emit ctx ((pair) ^ " = stack_alloc 16");
            let (l_some, l_none, l_end) = branch_on_tag () in
            emit_label ctx l_some;
            copy_bytes ctx pair (addr_of ctx home payload_off) 16;
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_none;
            emit_terminator ctx "panic(17)";
            emit_label ctx l_end;
            let p = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = load %s+0 as ptr" p pair);
+           emit ctx ((p) ^ " = load " ^ (pair) ^ "+0 as ptr");
            let l = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = load %s+8 as u64" l pair);
+           emit ctx ((l) ^ " = load " ^ (pair) ^ "+8 as u64");
            Hashtbl.replace ctx.str_lens p l;
            Hashtbl.replace ctx.str_durable p false;
            (Reg p, Prim Sa_types.Ptr)
@@ -13350,7 +13145,7 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
            in
            lower_block_into ctx env' (payload_tail "__sla_opt_payload")
              result;
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_none;
            emit_terminator ctx "panic(17)";
            emit_label ctx l_end;
@@ -13361,24 +13156,24 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
       (match payload with
        | Prim Sa_types.Ptr ->
            let pair = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = stack_alloc 16" pair);
+           emit ctx ((pair) ^ " = stack_alloc 16");
            let (l_some, l_none, l_end) = branch_on_tag () in
            emit_label ctx l_some;
            copy_bytes ctx pair (addr_of ctx home payload_off) 16;
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_none;
            let (text, len_text) =
              string_operand ctx env_d
                { edesc = Ident "__sla_opt_default"; espan = e.espan }
            in
-           emit ctx (Printf.sprintf "store %s+0, %s as ptr" pair text);
-           emit ctx (Printf.sprintf "store %s+8, %s as u64" pair len_text);
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit ctx ("store " ^ (pair) ^ "+0, " ^ (text) ^ " as ptr");
+           emit ctx ("store " ^ (pair) ^ "+8, " ^ (len_text) ^ " as u64");
+           emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_end;
            let p = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = load %s+0 as ptr" p pair);
+           emit ctx ((p) ^ " = load " ^ (pair) ^ "+0 as ptr");
            let l = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = load %s+8 as u64" l pair);
+           emit ctx ((l) ^ " = load " ^ (pair) ^ "+8 as u64");
            Hashtbl.replace ctx.str_lens p l;
            Hashtbl.replace ctx.str_durable p false;
            (Reg p, Prim Sa_types.Ptr)
@@ -13392,11 +13187,11 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
            in
            lower_block_into ctx env' (payload_tail "__sla_opt_payload")
              result;
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_none;
            lower_block_into ctx env_d (payload_tail "__sla_opt_default")
              result;
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_end;
            result_operand result)
   | "unwrap_or", _ -> err e.espan "unwrap_or takes exactly one argument"
@@ -13410,20 +13205,20 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
       (match payload with
        | Prim Sa_types.Ptr ->
            let pair = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = stack_alloc 16" pair);
+           emit ctx ((pair) ^ " = stack_alloc 16");
            let (l_some, l_none, l_end) = branch_on_tag () in
            emit_label ctx l_some;
            copy_bytes ctx pair (addr_of ctx home payload_off) 16;
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_none;
-           emit ctx (Printf.sprintf "store %s+0, 0 as ptr" pair);
-           emit ctx (Printf.sprintf "store %s+8, 0 as u64" pair);
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit ctx ("store " ^ (pair) ^ "+0, 0 as ptr");
+           emit ctx ("store " ^ (pair) ^ "+8, 0 as u64");
+           emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_end;
            let p = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = load %s+0 as ptr" p pair);
+           emit ctx ((p) ^ " = load " ^ (pair) ^ "+0 as ptr");
            let l = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = load %s+8 as u64" l pair);
+           emit ctx ((l) ^ " = load " ^ (pair) ^ "+8 as u64");
            Hashtbl.replace ctx.str_lens p l;
            Hashtbl.replace ctx.str_durable p false;
            (Reg p, Prim Sa_types.Ptr)
@@ -13435,13 +13230,11 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
                 let rec zero_go off =
                   if off + 8 <= size then begin
                     emit ctx
-                      (Printf.sprintf "store %s+%d, 0 as u64"
-                         agg_home off);
+                      ("store " ^ (agg_home) ^ "+" ^ string_of_int (off) ^ ", 0 as u64");
                     zero_go (off + 8)
                   end else if off < size then begin
                     emit ctx
-                      (Printf.sprintf "store %s+%d, 0 as u8"
-                         agg_home off);
+                      ("store " ^ (agg_home) ^ "+" ^ string_of_int (off) ^ ", 0 as u8");
                     zero_go (off + 1)
                   end
                 in
@@ -13451,13 +13244,11 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
                 let rec zero_go off =
                   if off + 8 <= size then begin
                     emit ctx
-                      (Printf.sprintf "store %s+%d, 0 as u64"
-                         arr_home off);
+                      ("store " ^ (arr_home) ^ "+" ^ string_of_int (off) ^ ", 0 as u64");
                     zero_go (off + 8)
                   end else if off < size then begin
                     emit ctx
-                      (Printf.sprintf "store %s+%d, 0 as u8"
-                         arr_home off);
+                      ("store " ^ (arr_home) ^ "+" ^ string_of_int (off) ^ ", 0 as u8");
                     zero_go (off + 1)
                   end
                 in
@@ -13471,9 +13262,9 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
            in
            lower_block_into ctx env' (payload_tail "__sla_opt_payload")
              result;
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_none;
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_end;
            result_operand result
        | _ ->
@@ -13501,17 +13292,14 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
            emit_label ctx l_some;
            let ptr = fresh_reg ctx in
            emit ctx
-             (Printf.sprintf "%s = load %s+%d as ptr" ptr home
-                payload_off);
+             ((ptr) ^ " = load " ^ (home) ^ "+" ^ string_of_int (payload_off) ^ " as ptr");
            (match elem with
             | Prim t ->
                 let v = fresh_reg ctx in
                 emit ctx
-                  (Printf.sprintf "%s = load %s+0 as %s" v ptr
-                     (prim_name t));
+                  ((v) ^ " = load " ^ (ptr) ^ "+0 as " ^ ((prim_name t)));
                 emit ctx
-                  (Printf.sprintf "store %s+%d, %s as %s" result_home
-                     u_off v (prim_name t))
+                  ("store " ^ (result_home) ^ "+" ^ string_of_int (u_off) ^ ", " ^ (v) ^ " as " ^ ((prim_name t)))
             | Struct_ty _ | Enum_ty _ ->
                 copy_aggregate ctx e.espan
                   (addr_of ctx result_home u_off) ptr elem
@@ -13522,11 +13310,11 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
                       the sla subset"
                      (ty_name payload)));
            emit ctx
-             (Printf.sprintf "store %s+0, %Ld as i64" result_home rdisc);
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+             ("store " ^ (result_home) ^ "+0, " ^ Int64.to_string (rdisc) ^ " as i64");
+           emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_none;
-           emit ctx (Printf.sprintf "store %s+0, 0 as i64" result_home);
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit ctx ("store " ^ (result_home) ^ "+0, 0 as i64");
+           emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_end;
            (Reg result_home, Enum_ty rname)
        | Prim _ | Struct_ty _ | Enum_ty _ | Array_ty _ ->
@@ -13556,22 +13344,22 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
         match payload with
         | Prim Sa_types.Ptr ->
             let pair = fresh_reg ctx in
-            emit ctx (Printf.sprintf "%s = stack_alloc 16" pair);
+            emit ctx ((pair) ^ " = stack_alloc 16");
             let (l_some, l_none, l_end) = branch_on_tag () in
             emit_label ctx l_some;
             copy_bytes ctx pair (addr_of ctx home payload_off) 16;
-            emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+            emit_terminator ctx ("jmp " ^ (l_end));
             emit_label ctx l_none;
             let (text, len_text) = string_operand ctx denv body in
-            emit ctx (Printf.sprintf "store %s+0, %s as ptr" pair text);
+            emit ctx ("store " ^ (pair) ^ "+0, " ^ (text) ^ " as ptr");
             emit ctx
-              (Printf.sprintf "store %s+8, %s as u64" pair len_text);
-            emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+              ("store " ^ (pair) ^ "+8, " ^ (len_text) ^ " as u64");
+            emit_terminator ctx ("jmp " ^ (l_end));
             emit_label ctx l_end;
             let p = fresh_reg ctx in
-            emit ctx (Printf.sprintf "%s = load %s+0 as ptr" p pair);
+            emit ctx ((p) ^ " = load " ^ (pair) ^ "+0 as ptr");
             let l = fresh_reg ctx in
-            emit ctx (Printf.sprintf "%s = load %s+8 as u64" l pair);
+            emit ctx ((l) ^ " = load " ^ (pair) ^ "+8 as u64");
             Hashtbl.replace ctx.str_lens p l;
             Hashtbl.replace ctx.str_durable p false;
             (Reg p, Prim Sa_types.Ptr)
@@ -13585,11 +13373,11 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
             in
             lower_block_into ctx env' (payload_tail "__sla_opt_payload")
               result;
-            emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+            emit_terminator ctx ("jmp " ^ (l_end));
             emit_label ctx l_none;
             lower_block_into ctx denv
               { stmts = []; tail = Some body } result;
-            emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+            emit_terminator ctx ("jmp " ^ (l_end));
             emit_label ctx l_end;
             result_operand result
       in
@@ -13634,11 +13422,11 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
         bind_payload_field ctx denv e.espan home payload payload_off pname
       in
       store_value_at ctx env' e.espan result_home u_off u body;
-      emit ctx (Printf.sprintf "store %s+0, %Ld as i64" result_home rdisc);
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+      emit ctx ("store " ^ (result_home) ^ "+0, " ^ Int64.to_string (rdisc) ^ " as i64");
+      emit_terminator ctx ("jmp " ^ (l_end));
       emit_label ctx l_none;
-      emit ctx (Printf.sprintf "store %s+0, 0 as i64" result_home);
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+      emit ctx ("store " ^ (result_home) ^ "+0, 0 as i64");
+      emit_terminator ctx ("jmp " ^ (l_end));
       emit_label ctx l_end;
       ctx.closure_depth <- ctx.closure_depth - 1;
       (Reg result_home, Enum_ty rname)
@@ -13685,14 +13473,12 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
       let (src, sty) = aggregate_home ctx env' body in
       if sty <> rty then
         err body.espan
-          (Printf.sprintf
-             "Option.and_then closure returns %s, expected %s"
-             (ty_name sty) (ty_name rty));
+          ("Option.and_then closure returns " ^ ((ty_name sty)) ^ ", expected " ^ ((ty_name rty)));
       copy_aggregate ctx e.espan result_home src rty;
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+      emit_terminator ctx ("jmp " ^ (l_end));
       emit_label ctx l_none;
-      emit ctx (Printf.sprintf "store %s+0, 0 as i64" result_home);
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+      emit ctx ("store " ^ (result_home) ^ "+0, 0 as i64");
+      emit_terminator ctx ("jmp " ^ (l_end));
       emit_label ctx l_end;
       ctx.closure_depth <- ctx.closure_depth - 1;
       (Reg result_home, rty)
@@ -13740,17 +13526,13 @@ and lower_result_method ctx env (e : expr) recv tname (ok_ty, _err_ty)
         let (h, ty) = aggregate_home ctx env d in
         if ty <> ok_ty then
           err d.espan
-            (Printf.sprintf
-               "unwrap_or default has type %s, expected %s"
-               (ty_name ty) (ty_name ok_ty));
+            ("unwrap_or default has type " ^ ((ty_name ty)) ^ ", expected " ^ ((ty_name ok_ty)));
         ("__sla_res_default", (h, ok_ty, true)) :: env
     | Array_ty (elem, n) ->
         let (h, selem, sn) = lower_array_value ctx env d in
         if Array_ty (selem, sn) <> Array_ty (elem, n) then
           err d.espan
-            (Printf.sprintf
-               "unwrap_or default has type %s, expected %s"
-               (ty_name (Array_ty (selem, sn))) (ty_name ok_ty));
+            ("unwrap_or default has type " ^ ((ty_name (Array_ty (selem, sn)))) ^ ", expected " ^ ((ty_name ok_ty)));
         ("__sla_res_default", (h, ok_ty, true)) :: env
     | _ ->
         err d.espan
@@ -13764,47 +13546,47 @@ and lower_result_method ctx env (e : expr) recv tname (ok_ty, _err_ty)
   in
   let branch_on_tag () =
     let tag = fresh_reg ctx in
-    emit ctx (Printf.sprintf "%s = load %s+0 as i64" tag home);
+    emit ctx ((tag) ^ " = load " ^ (home) ^ "+0 as i64");
     let c = fresh_reg ctx in
-    emit ctx (Printf.sprintf "%s = eq %s, %Ld" c tag ok_disc);
+    emit ctx ((c) ^ " = eq " ^ (tag) ^ ", " ^ Int64.to_string (ok_disc));
     let l_ok = fresh_label ctx "RES_OK" in
     let l_err = fresh_label ctx "RES_ERR" in
     let l_end = fresh_label ctx "RES_END" in
     emit_terminator ctx
-      (Printf.sprintf "br %s -> %s, %s" c l_ok l_err);
+      ("br " ^ (c) ^ " -> " ^ (l_ok) ^ ", " ^ (l_err));
     (l_ok, l_err, l_end)
   in
   match (mname, args) with
   | "is_ok", [] ->
       let tag = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as i64" tag home);
+      emit ctx ((tag) ^ " = load " ^ (home) ^ "+0 as i64");
       let c = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = eq %s, %Ld" c tag ok_disc);
+      emit ctx ((c) ^ " = eq " ^ (tag) ^ ", " ^ Int64.to_string (ok_disc));
       (Reg c, Prim Sa_types.I1)
   | "is_err", [] ->
       let tag = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as i64" tag home);
+      emit ctx ((tag) ^ " = load " ^ (home) ^ "+0 as i64");
       let c = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = eq %s, %Ld" c tag err_disc);
+      emit ctx ((c) ^ " = eq " ^ (tag) ^ ", " ^ Int64.to_string (err_disc));
       (Reg c, Prim Sa_types.I1)
   | "is_ok", _ | "is_err", _ ->
-      err e.espan (Printf.sprintf "%s takes no arguments" mname)
+      err e.espan ((mname) ^ " takes no arguments")
   | "unwrap", [] ->
       (match ok_ty with
        | Prim Sa_types.Ptr ->
            let pair = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = stack_alloc 16" pair);
+           emit ctx ((pair) ^ " = stack_alloc 16");
            let (l_ok, l_err, l_end) = branch_on_tag () in
            emit_label ctx l_ok;
            copy_bytes ctx pair (addr_of ctx home ok_off) 16;
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_err;
            emit_terminator ctx "panic(17)";
            emit_label ctx l_end;
            let p = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = load %s+0 as ptr" p pair);
+           emit ctx ((p) ^ " = load " ^ (pair) ^ "+0 as ptr");
            let l = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = load %s+8 as u64" l pair);
+           emit ctx ((l) ^ " = load " ^ (pair) ^ "+8 as u64");
            Hashtbl.replace ctx.str_lens p l;
            Hashtbl.replace ctx.str_durable p false;
            (Reg p, Prim Sa_types.Ptr)
@@ -13818,7 +13600,7 @@ and lower_result_method ctx env (e : expr) recv tname (ok_ty, _err_ty)
            in
            lower_block_into ctx env' (payload_tail "__sla_res_payload")
              result;
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_err;
            emit_terminator ctx "panic(17)";
            emit_label ctx l_end;
@@ -13829,24 +13611,24 @@ and lower_result_method ctx env (e : expr) recv tname (ok_ty, _err_ty)
       (match ok_ty with
        | Prim Sa_types.Ptr ->
            let pair = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = stack_alloc 16" pair);
+           emit ctx ((pair) ^ " = stack_alloc 16");
            let (l_ok, l_err, l_end) = branch_on_tag () in
            emit_label ctx l_ok;
            copy_bytes ctx pair (addr_of ctx home ok_off) 16;
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_err;
            let (text, len_text) =
              string_operand ctx env_d
                { edesc = Ident "__sla_res_default"; espan = e.espan }
            in
-           emit ctx (Printf.sprintf "store %s+0, %s as ptr" pair text);
-           emit ctx (Printf.sprintf "store %s+8, %s as u64" pair len_text);
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit ctx ("store " ^ (pair) ^ "+0, " ^ (text) ^ " as ptr");
+           emit ctx ("store " ^ (pair) ^ "+8, " ^ (len_text) ^ " as u64");
+           emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_end;
            let p = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = load %s+0 as ptr" p pair);
+           emit ctx ((p) ^ " = load " ^ (pair) ^ "+0 as ptr");
            let l = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = load %s+8 as u64" l pair);
+           emit ctx ((l) ^ " = load " ^ (pair) ^ "+8 as u64");
            Hashtbl.replace ctx.str_lens p l;
            Hashtbl.replace ctx.str_durable p false;
            (Reg p, Prim Sa_types.Ptr)
@@ -13860,11 +13642,11 @@ and lower_result_method ctx env (e : expr) recv tname (ok_ty, _err_ty)
            in
            lower_block_into ctx env' (payload_tail "__sla_res_payload")
              result;
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_err;
            lower_block_into ctx env_d (payload_tail "__sla_res_default")
              result;
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_end;
            result_operand result)
   | "unwrap_or", _ -> err e.espan "unwrap_or takes exactly one argument"
@@ -14013,10 +13795,9 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
       in
       ctx.need_str_build <- true;
       let buf = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = stack_alloc %s" buf len_text);
+      emit ctx ((buf) ^ " = stack_alloc " ^ (len_text));
       emit ctx
-        (Printf.sprintf "call @__sla_copy_bytes(%s, %s, %s)" buf
-           (borrow_text src) len_text);
+        ("call @__sla_copy_bytes(" ^ (buf) ^ ", " ^ ((borrow_text src)) ^ ", " ^ (len_text) ^ ")");
       let len_reg = len_reg_of ctx len_text in
       Hashtbl.replace ctx.str_lens buf len_reg;
       (match maxlen with
@@ -14060,7 +13841,7 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
        | "contains_key", _ ->
            err e.espan "contains_key takes exactly one argument"
        | "clear", [] ->
-           emit ctx (Printf.sprintf "store %s+8, 0 as u64" home);
+           emit ctx ("store " ^ (home) ^ "+8, 0 as u64");
            (Imm "0", Prim Sa_types.Void)
        | "clear", _ -> err e.espan "clear takes no arguments"
        | "len", [] ->
@@ -14103,7 +13884,7 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
        | "contains", _ ->
            err e.espan "contains takes exactly one argument"
        | "clear", [] ->
-           emit ctx (Printf.sprintf "store %s+8, 0 as u64" home);
+           emit ctx ("store " ^ (home) ^ "+8, 0 as u64");
            (Imm "0", Prim Sa_types.Void)
        | "clear", _ -> err e.espan "clear takes no arguments"
        | "len", [] ->
@@ -14270,8 +14051,7 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
             | _ -> err e.espan "clone takes no arguments")
        | None ->
            err e.espan
-             (Printf.sprintf
-                "type '%s' has no method '%s' in sla unit 7" tname mname)
+             ("type '" ^ (tname) ^ "' has no method '" ^ (mname) ^ "' in sla unit 7")
        | Some (_, false) ->
            err e.espan
              (Printf.sprintf
@@ -14338,7 +14118,7 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
        | "borrow" | "borrow_mut" ->
            if args <> [] then
              err e.espan
-               (Printf.sprintf "%s takes no arguments" mname);
+               ((mname) ^ " takes no arguments");
            let base =
              match recv.edesc with
              | Ident name ->
@@ -14357,7 +14137,7 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
                  then begin
                    let r = fresh_reg ctx in
                    emit ctx
-                     (Printf.sprintf "%s = load %s+0 as ptr" r reg);
+                     ((r) ^ " = load " ^ (reg) ^ "+0 as ptr");
                    r
                  end
                  else begin
@@ -14405,7 +14185,7 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
             (%s::new() is the constructor)"
            tname mname tname);
     if args <> [] then
-      err e.espan (Printf.sprintf "%s::new() takes no arguments" tname);
+      err e.espan ((tname) ^ "::new() takes no arguments");
     let kind =
       if tname = "BTreeMap" || tname = "BTreeSet" then Btree else Hash
     in
@@ -14418,12 +14198,10 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
      | Some (Set_ty (ek, _)) when (not is_map) && ek = kind -> ()
      | Some ety when is_coll_ty ety ->
          err e.espan
-           (Printf.sprintf "%s::new() used where %s was expected"
-              tname (ty_name ety))
+           ((tname) ^ "::new() used where " ^ ((ty_name ety)) ^ " was expected")
      | Some ety ->
          err e.espan
-           (Printf.sprintf "%s::new() used where %s was expected"
-              tname (ty_name ety))
+           ((tname) ^ "::new() used where " ^ ((ty_name ety)) ^ " was expected")
      | None -> ());
     (Reg (vec_home_alloc ctx), ty)
   end else
@@ -14441,8 +14219,7 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
         (Reg (vec_home_alloc ctx), Vec_ty elem)
     | Some ty ->
         err e.espan
-          (Printf.sprintf
-             "Vec::new() used where %s was expected" (ty_name ty))
+          ("Vec::new() used where " ^ ((ty_name ty)) ^ " was expected")
     | None ->
         (* unit 21 d23: an unannotated [Vec::new()] binding
            whose element type the inference pre-pass refined
@@ -14452,8 +14229,7 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
            unit 8 rejection. *)
         (match
            Hashtbl.find_opt ctx.vec_infer
-             (Printf.sprintf "%s:%d:%d" ctx.cur_fname e.espan.start
-                e.espan.stop)
+             ((ctx.cur_fname) ^ ":" ^ string_of_int (e.espan.start) ^ ":" ^ string_of_int (e.espan.stop))
          with
          | Some elem ->
              vec_check_elem ctx e.espan elem;
@@ -14485,9 +14261,7 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
                | Some (Box_ty elem) -> elem
                | Some ty ->
                    err e.espan
-                     (Printf.sprintf
-                        "Box::new() used where %s was expected"
-                        (ty_name ty))
+                     ("Box::new() used where " ^ ((ty_name ty)) ^ " was expected")
                | None ->
                    (match static_ty ctx env v with
                     | Some elem -> elem
@@ -14510,7 +14284,7 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
                "by the Box::new argument"
                ~record_loop_ident:false;
              let b = fresh_reg ctx in
-             emit ctx (Printf.sprintf "%s = alloc 8" b);
+             emit ctx ((b) ^ " = alloc 8");
              (match elem with
               | Prim t when is_integer_ty t ->
                   let wide =
@@ -14518,25 +14292,21 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
                   in
                   let v = convert ctx v.espan opnd t wide in
                   emit ctx
-                    (Printf.sprintf "store %s+0, %s as %s" b
-                       (operand_text v) (prim_name wide))
+                    ("store " ^ (b) ^ "+0, " ^ ((operand_text v)) ^ " as " ^ ((prim_name wide)))
               | Prim Sa_types.I1 ->
                   let v = fresh_reg ctx in
                   emit ctx
-                    (Printf.sprintf "%s = zext %s as u64" v
-                       (operand_text opnd));
+                    ((v) ^ " = zext " ^ ((operand_text opnd)) ^ " as u64");
                   emit ctx
-                    (Printf.sprintf "store %s+0, %s as u64" b v)
+                    ("store " ^ (b) ^ "+0, " ^ (v) ^ " as u64")
               | Prim Sa_types.F64 ->
                   emit ctx
-                    (Printf.sprintf "store %s+0, %s as f64" b
-                       (operand_text opnd))
+                    ("store " ^ (b) ^ "+0, " ^ ((operand_text opnd)) ^ " as f64")
               | Raw_ptr | Box_ty _ | Refcell_ty _ ->
                   (* Pointer payloads (nested Box/RefCell, unit
                      21 S3a L5) store their base pointer. *)
                   emit ctx
-                    (Printf.sprintf "store %s+0, %s as ptr" b
-                       (operand_text opnd))
+                    ("store " ^ (b) ^ "+0, " ^ ((operand_text opnd)) ^ " as ptr")
               | _ -> err e.espan "internal: Box store of a rejected element");
              (Reg b, Box_ty elem)
          | _ -> err e.espan "Box::new() takes exactly one argument")
@@ -14548,9 +14318,7 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
               | Box_ty _ -> ()
               | _ ->
                   err v.espan
-                    (Printf.sprintf
-                       "Box::into_raw takes a Box value, got %s"
-                       (ty_name vty)));
+                    ("Box::into_raw takes a Box value, got " ^ ((ty_name vty))));
              (* The binding is consumed: a later read is a
                 use after move, and the [u64] base carries the
                 ownership to its single release. *)
@@ -14561,8 +14329,8 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
               | None -> ());
              let (base, mat) = ptr_reg_of ctx opnd in
              let r = fresh_reg ctx in
-             emit ctx (Printf.sprintf "%s = %s as u64" r base);
-             if mat then emit ctx (Printf.sprintf "!%s" base);
+             emit ctx ((r) ^ " = " ^ (base) ^ " as u64");
+             if mat then emit ctx ("!" ^ (base));
              (Reg r, Prim Sa_types.U64)
          | _ ->
              err e.espan "Box::into_raw() takes exactly one argument")
@@ -14592,9 +14360,7 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
                | Some (Refcell_ty elem) -> elem
                | Some ty ->
                    err e.espan
-                     (Printf.sprintf
-                        "RefCell::new() used where %s was expected"
-                        (ty_name ty))
+                     ("RefCell::new() used where " ^ ((ty_name ty)) ^ " was expected")
                | None ->
                    (match static_ty ctx env v with
                     | Some elem -> elem
@@ -14607,8 +14373,7 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
              ignore (refcell_payload_size ctx e.espan elem);
              let b = fresh_reg ctx in
              emit ctx
-               (Printf.sprintf "%s = alloc %d" b
-                  (refcell_payload_size ctx e.espan elem));
+               ((b) ^ " = alloc " ^ string_of_int ((refcell_payload_size ctx e.espan elem)));
              store_value_at ctx env v.espan b 0 elem v;
              consume_place_expr ctx env v
                "by the RefCell::new argument"
@@ -14628,8 +14393,7 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
       if Hashtbl.mem ctx.structs tname || Hashtbl.mem ctx.enums tname
       then
         err e.espan
-          (Printf.sprintf
-             "type '%s' has no associated function '%s'" tname mname)
+          ("type '" ^ (tname) ^ "' has no associated function '" ^ (mname) ^ "'")
       else
         err e.espan
           (Printf.sprintf
@@ -14842,15 +14606,13 @@ and lower_computed_pieces ctx span pieces maxlen =
          match p with
          | `Arg (`F64 opnd) ->
              let scratch = fresh_reg ctx in
-             emit ctx (Printf.sprintf "%s = stack_alloc 64" scratch);
+             emit ctx ((scratch) ^ " = stack_alloc 64");
              let lenslot = fresh_reg ctx in
-             emit ctx (Printf.sprintf "%s = stack_alloc 8" lenslot);
+             emit ctx ((lenslot) ^ " = stack_alloc 8");
              emit ctx
-               (Printf.sprintf
-                  "call @sa_fmt_f64_shortest_into(%s, %s, 64, %s)"
-                  (operand_text opnd) scratch lenslot);
+               ("call @sa_fmt_f64_shortest_into(" ^ ((operand_text opnd)) ^ ", " ^ (scratch) ^ ", 64, " ^ (lenslot) ^ ")");
              let lenr = fresh_reg ctx in
-             emit ctx (Printf.sprintf "%s = load %s+0 as u64" lenr lenslot);
+             emit ctx ((lenr) ^ " = load " ^ (lenslot) ^ "+0 as u64");
              `Arg (`F64buf (scratch, lenr))
          | other -> other)
       pieces
@@ -14861,19 +14623,19 @@ and lower_computed_pieces ctx span pieces maxlen =
       (fun n p -> match p with `Text s -> n + String.length s | `Arg _ -> n)
       0 pieces
   in
-  emit ctx (Printf.sprintf "%s = %d as u64" acc text_total);
+  emit ctx ((acc) ^ " = " ^ string_of_int (text_total) ^ " as u64");
   (* Slot updates go through [add] self-ops: an [Op] rebinds
      ephemerally, while a plain register [Assign] would make
      the slot a live non-ephemeral register whose next update
      traps RegisterRedefinition. *)
   let add_len len_text =
-    emit ctx (Printf.sprintf "%s = add %s, %s" acc acc len_text)
+    emit ctx ((acc) ^ " = add " ^ (acc) ^ ", " ^ (len_text))
   in
   let i64_value opnd t =
     if t = Sa_types.I64 then opnd
     else begin
       let r = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = sext %s as i64" r (operand_text opnd));
+      emit ctx ((r) ^ " = sext " ^ ((operand_text opnd)) ^ " as i64");
       Reg r
     end
   in
@@ -14881,7 +14643,7 @@ and lower_computed_pieces ctx span pieces maxlen =
     if t = Sa_types.U64 then opnd
     else begin
       let r = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = zext %s as u64" r (operand_text opnd));
+      emit ctx ((r) ^ " = zext " ^ ((operand_text opnd)) ^ " as u64");
       Reg r
     end
   in
@@ -14893,33 +14655,31 @@ and lower_computed_pieces ctx span pieces maxlen =
        | `Arg (`Bool opnd) ->
            let b64 = fresh_reg ctx in
            emit ctx
-             (Printf.sprintf "%s = zext %s as u64" b64 (operand_text opnd));
+             ((b64) ^ " = zext " ^ ((operand_text opnd)) ^ " as u64");
            let bl = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = sub 5, %s" bl b64);
+           emit ctx ((bl) ^ " = sub 5, " ^ (b64));
            add_len bl
        | `Arg (`I64 (opnd, t)) ->
            let v = i64_value opnd t in
            let n = fresh_reg ctx in
            emit ctx
-             (Printf.sprintf "%s = call @__sla_i64_len(%s)" n
-                (operand_text v));
+             ((n) ^ " = call @__sla_i64_len(" ^ ((operand_text v)) ^ ")");
            add_len n
        | `Arg (`U64 (opnd, t)) ->
            let v = u64_value opnd t in
            let n = fresh_reg ctx in
            emit ctx
-             (Printf.sprintf "%s = call @__sla_u64_len(%s)" n
-                (operand_text v));
+             ((n) ^ " = call @__sla_u64_len(" ^ ((operand_text v)) ^ ")");
            add_len n
        | `Arg (`F64buf (_scratch, lenr)) -> add_len lenr
        | `Arg (`F64 _) -> err span "internal: unrendered float piece")
     pieces;
   let buf = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = stack_alloc %s" buf acc);
+  emit ctx ((buf) ^ " = stack_alloc " ^ (acc));
   let off = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 0 as u64" off);
+  emit ctx ((off) ^ " = 0 as u64");
   let advance len_text =
-    emit ctx (Printf.sprintf "%s = add %s, %s" off off len_text)
+    emit ctx ((off) ^ " = add " ^ (off) ^ ", " ^ (len_text))
   in
   (* A call result cannot redefine an existing slot register
      (the referee traps RegisterRedefinition), so write-helper
@@ -14927,49 +14687,43 @@ and lower_computed_pieces ctx span pieces maxlen =
      through an [add] self-op. *)
   let advance_call call_text =
     let next = fresh_reg ctx in
-    emit ctx (Printf.sprintf "%s = %s" next call_text);
-    emit ctx (Printf.sprintf "%s = add %s, 0" off next)
+    emit ctx ((next) ^ " = " ^ (call_text));
+    emit ctx ((off) ^ " = add " ^ (next) ^ ", 0")
   in
   List.iter
     (fun p ->
        match p with
        | `Text s ->
            let dst = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = ptr_add %s, %s" dst buf off);
+           emit ctx ((dst) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
            String.iteri
              (fun i c ->
                 emit ctx
-                  (Printf.sprintf "store %s+%d, %d as u8" dst i
-                     (Char.code c)))
+                  ("store " ^ (dst) ^ "+" ^ string_of_int (i) ^ ", " ^ string_of_int ((Char.code c)) ^ " as u8"))
              s;
            advance (string_of_int (String.length s))
        | `Arg (`Str (t, l)) ->
            let dst = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = ptr_add %s, %s" dst buf off);
+           emit ctx ((dst) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
            emit ctx
-             (Printf.sprintf "call @__sla_copy_bytes(%s, %s, %s)" dst
-                (borrow_text t) l);
+             ("call @__sla_copy_bytes(" ^ (dst) ^ ", " ^ ((borrow_text t)) ^ ", " ^ (l) ^ ")");
            advance l
        | `Arg (`Bool opnd) ->
            advance_call
-             (Printf.sprintf "call @__sla_write_bool(%s, %s, %s)" buf off
-                (operand_text opnd))
+             ("call @__sla_write_bool(" ^ (buf) ^ ", " ^ (off) ^ ", " ^ ((operand_text opnd)) ^ ")")
        | `Arg (`I64 (opnd, t)) ->
            let v = i64_value opnd t in
            advance_call
-             (Printf.sprintf "call @__sla_write_i64(%s, %s, %s)" buf off
-                (operand_text v))
+             ("call @__sla_write_i64(" ^ (buf) ^ ", " ^ (off) ^ ", " ^ ((operand_text v)) ^ ")")
        | `Arg (`U64 (opnd, t)) ->
            let v = u64_value opnd t in
            advance_call
-             (Printf.sprintf "call @__sla_write_u64(%s, %s, %s)" buf off
-                (operand_text v))
+             ("call @__sla_write_u64(" ^ (buf) ^ ", " ^ (off) ^ ", " ^ ((operand_text v)) ^ ")")
        | `Arg (`F64buf (scratch, lenr)) ->
            let dst = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = ptr_add %s, %s" dst buf off);
+           emit ctx ((dst) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
            emit ctx
-             (Printf.sprintf "call @__sla_copy_bytes(%s, %s, %s)" dst
-                (borrow_text scratch) lenr);
+             ("call @__sla_copy_bytes(" ^ (dst) ^ ", " ^ ((borrow_text scratch)) ^ ", " ^ (lenr) ^ ")");
            advance lenr
        | `Arg (`F64 _) -> err span "internal: unrendered float piece")
     pieces;
@@ -15063,61 +14817,51 @@ and lower_format_print ctx env span (fmt : string) (args : expr list) =
        | `Text s ->
            let t = string_const ctx s in
            emit ctx
-             (Printf.sprintf "call @sa_print_bytes(%s, %d)" t
-                (String.length s))
+             ("call @sa_print_bytes(" ^ (t) ^ ", " ^ string_of_int ((String.length s)) ^ ")")
        | `Hole | `DebugHole ->
            (match next_arg () with
             | `Str (t, l) ->
                 emit ctx
-                  (Printf.sprintf "call @sa_print_bytes(%s, %s)"
-                     (borrow_text t) l)
+                  ("call @sa_print_bytes(" ^ ((borrow_text t)) ^ ", " ^ (l) ^ ")")
             | `Bool opnd ->
                 emit ctx
-                  (Printf.sprintf "call @__sla_print_bool(%s)"
-                     (operand_text opnd))
+                  ("call @__sla_print_bool(" ^ ((operand_text opnd)) ^ ")")
             | `I64 (opnd, t) ->
                 let v =
                   if t = Sa_types.I64 then opnd
                   else begin
                     let r = fresh_reg ctx in
                     emit ctx
-                      (Printf.sprintf "%s = sext %s as i64" r
-                         (operand_text opnd));
+                      ((r) ^ " = sext " ^ ((operand_text opnd)) ^ " as i64");
                     Reg r
                   end
                 in
                 emit ctx
-                  (Printf.sprintf "call @__sla_print_i64(%s)"
-                     (operand_text v))
+                  ("call @__sla_print_i64(" ^ ((operand_text v)) ^ ")")
             | `U64 (opnd, t) ->
                 let v =
                   if t = Sa_types.U64 then opnd
                   else begin
                     let r = fresh_reg ctx in
                     emit ctx
-                      (Printf.sprintf "%s = zext %s as u64" r
-                         (operand_text opnd));
+                      ((r) ^ " = zext " ^ ((operand_text opnd)) ^ " as u64");
                     Reg r
                   end
                 in
                 emit ctx
-                  (Printf.sprintf "call @__sla_print_u64(%s)"
-                     (operand_text v))
+                  ("call @__sla_print_u64(" ^ ((operand_text v)) ^ ")")
             | `F64 opnd ->
                 let scratch = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = stack_alloc 64" scratch);
+                emit ctx ((scratch) ^ " = stack_alloc 64");
                 let lenslot = fresh_reg ctx in
-                emit ctx (Printf.sprintf "%s = stack_alloc 8" lenslot);
+                emit ctx ((lenslot) ^ " = stack_alloc 8");
                 emit ctx
-                  (Printf.sprintf
-                     "call @sa_fmt_f64_shortest_into(%s, %s, 64, %s)"
-                     (operand_text opnd) scratch lenslot);
+                  ("call @sa_fmt_f64_shortest_into(" ^ ((operand_text opnd)) ^ ", " ^ (scratch) ^ ", 64, " ^ (lenslot) ^ ")");
                 let lenr = fresh_reg ctx in
                 emit ctx
-                  (Printf.sprintf "%s = load %s+0 as u64" lenr lenslot);
+                  ((lenr) ^ " = load " ^ (lenslot) ^ "+0 as u64");
                 emit ctx
-                  (Printf.sprintf "call @sa_print_bytes(%s, %s)"
-                     (borrow_text scratch) lenr)
+                  ("call @sa_print_bytes(" ^ ((borrow_text scratch)) ^ ", " ^ (lenr) ^ ")")
             | `F64buf _ -> err span "internal: rendered float piece"))
     pieces
 
@@ -15145,14 +14889,14 @@ and ptr_reg_of ctx (opnd : operand) : string * bool =
          materialise the borrow into a temp first, exactly
          as the [Imm] arm below does. *)
       let t = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = %s" t r);
+      emit ctx ((t) ^ " = " ^ (r));
       (t, true)
   | Reg r -> (r, false)
   | Imm txt ->
       let t = fresh_reg ctx in
       if String.length txt > 0 && txt.[0] = '&' then
-        emit ctx (Printf.sprintf "%s = %s" t txt)
-      else emit ctx (Printf.sprintf "%s = %s as ptr" t txt);
+        emit ctx ((t) ^ " = " ^ (txt))
+      else emit ctx ((t) ^ " = " ^ (txt) ^ " as ptr");
       (t, true)
 
 and lower_raw_ptr_arg ctx env (a : expr) : operand =
@@ -15196,21 +14940,20 @@ and lower_raw_ptr_arg ctx env (a : expr) : operand =
       (match opnd with
        | Reg r when Hashtbl.mem ctx.handle_regs r ->
            let nr = fresh_reg ctx in
-           emit ctx (Printf.sprintf "%s = %s as ptr" nr r);
+           emit ctx ((nr) ^ " = " ^ (r) ^ " as ptr");
            Reg nr
        | _ ->
            err a.espan
-             (Printf.sprintf "expected a raw ptr, got %s" (ty_name ty)))
+             ("expected a raw ptr, got " ^ ((ty_name ty))))
   | _ ->
       err a.espan
-        (Printf.sprintf "expected a raw ptr, got %s" (ty_name ty))
+        ("expected a raw ptr, got " ^ ((ty_name ty)))
 
 and cstr_len_reg ctx base =
   ctx.need_cstr_len_helper <- true;
   let r = fresh_reg ctx in
   emit ctx
-    (Printf.sprintf "%s = call @__sla_cstr_len(%s)" r
-       (borrow_text base));
+    ((r) ^ " = call @__sla_cstr_len(" ^ ((borrow_text base)) ^ ")");
   r
 
 (* A raw ptr return value: a string value returned as [ptr]
@@ -15228,15 +14971,14 @@ and raw_ptr_return_operand ctx env (e : expr) : operand =
         else Reg text
       else begin
         let hb = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = alloc %s" hb len_text);
+        emit ctx ((hb) ^ " = alloc " ^ (len_text));
         copy_string_into ctx hb (text, len_text);
         Hashtbl.replace ctx.str_durable hb true;
         Reg hb
       end
   | _ ->
       err e.espan
-        (Printf.sprintf
-           "return value has type %s, expected ptr" (ty_name ty))
+        ("return value has type " ^ ((ty_name ty)) ^ ", expected ptr")
 
 and lower_call ctx env ~expected (e : expr) name args =
   match List.assoc_opt name env with
@@ -15247,9 +14989,7 @@ and lower_call ctx env ~expected (e : expr) name args =
            lower_closure_call ctx env e params body denv args
        | None ->
            err e.espan
-             (Printf.sprintf
-                "internal: closure binding '%s' has no literal"
-                name))
+             ("internal: closure binding '" ^ (name) ^ "' has no literal"))
   | _ ->
   (if
      List.mem name
@@ -15276,7 +15016,7 @@ and lower_call ctx env ~expected (e : expr) name args =
     match expected with
     | Some (Prim Sa_types.Ptr) when elem = Prim Sa_types.U8 ->
         let hb = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = stack_alloc %s" hb len);
+        emit ctx ((hb) ^ " = stack_alloc " ^ (len));
         copy_string_into ctx hb (ptr, len);
         Hashtbl.replace ctx.str_lens hb len;
         Hashtbl.replace ctx.str_durable hb false;
@@ -15305,7 +15045,7 @@ and lower_call ctx env ~expected (e : expr) name args =
            | _ -> Prim Sa_types.U8
          in
          let ptr = fresh_reg ctx in
-         emit ctx (Printf.sprintf "%s = 0 as ptr" ptr);
+         emit ctx ((ptr) ^ " = 0 as ptr");
          Hashtbl.replace ctx.str_lens ptr "0";
          Hashtbl.replace ctx.str_durable ptr true;
          (Reg ptr, Slice_ty elem)
@@ -15331,9 +15071,7 @@ and lower_call ctx env ~expected (e : expr) name args =
           | Set_ty (kind, keyref) -> (false, kind, keyref)
           | _ ->
               err e.espan
-                (Printf.sprintf
-                   "%s needs a map/set first argument, got %s" name
-                   (ty_name ty))
+                ((name) ^ " needs a map/set first argument, got " ^ ((ty_name ty)))
         in
         if name = "__derive_coll_contains" then
           coll_contains ctx env e home is_map kind keyref a
@@ -15366,52 +15104,51 @@ and lower_call ctx env ~expected (e : expr) name args =
           let len = vec_load_len ctx home in
           let inb = fresh_reg ctx in
           emit ctx
-            (Printf.sprintf "%s = ult %s, %s" inb (operand_text ix) len);
+            ((inb) ^ " = ult " ^ ((operand_text ix)) ^ ", " ^ (len));
           let l_hit = fresh_label ctx "COLLIDX_HIT" in
           let l_miss = fresh_label ctx "COLLIDX_MISS" in
           let l_end = fresh_label ctx "COLLIDX_END" in
           let result = fresh_reg ctx in
           let result_len = fresh_reg ctx in
-          emit ctx (Printf.sprintf "%s = 0 as i64" result);
-          emit ctx (Printf.sprintf "%s = 0 as u64" result_len);
+          emit ctx ((result) ^ " = 0 as i64");
+          emit ctx ((result_len) ^ " = 0 as u64");
           emit_terminator ctx
-            (Printf.sprintf "br %s -> %s, %s" inb l_hit l_miss);
+            ("br " ^ (inb) ^ " -> " ^ (l_hit) ^ ", " ^ (l_miss));
           emit_label ctx l_hit;
           let buf = vec_load_buf ctx home in
           let off = fresh_reg ctx in
           emit ctx
-            (Printf.sprintf "%s = mul %s, %d" off (operand_text ix)
-               (coll_stride is_map key));
+            ((off) ^ " = mul " ^ ((operand_text ix)) ^ ", " ^ string_of_int ((coll_stride is_map key)));
           let ep = fresh_reg ctx in
-          emit ctx (Printf.sprintf "%s = ptr_add %s, %s" ep buf off);
+          emit ctx ((ep) ^ " = ptr_add " ^ (buf) ^ ", " ^ (off));
           (match (name, key) with
            | "__derive_coll_key_str", Str_key ->
                let kp = fresh_reg ctx in
-               emit ctx (Printf.sprintf "%s = load %s+0 as ptr" kp ep);
-               emit ctx (Printf.sprintf "%s = %s" result kp);
+               emit ctx ((kp) ^ " = load " ^ (ep) ^ "+0 as ptr");
+               emit ctx ((result) ^ " = " ^ (kp));
                let kl = fresh_reg ctx in
-               emit ctx (Printf.sprintf "%s = load %s+8 as u64" kl ep);
-               emit ctx (Printf.sprintf "%s = %s" result_len kl)
+               emit ctx ((kl) ^ " = load " ^ (ep) ^ "+8 as u64");
+               emit ctx ((result_len) ^ " = " ^ (kl))
            | "__derive_coll_key_i32", I32_key ->
                let kv = fresh_reg ctx in
-               emit ctx (Printf.sprintf "%s = load %s+0 as i32" kv ep);
-               emit ctx (Printf.sprintf "%s = %s" result kv)
+               emit ctx ((kv) ^ " = load " ^ (ep) ^ "+0 as i32");
+               emit ctx ((result) ^ " = " ^ (kv))
            | "__derive_coll_val", _ ->
                if not is_map then
                  err e.espan "__derive_coll_val needs a map argument";
                let voff = match key with Str_key -> 16 | I32_key -> 4 in
                let vv = fresh_reg ctx in
                emit ctx
-                 (Printf.sprintf "%s = load %s+%d as i32" vv ep voff);
-               emit ctx (Printf.sprintf "%s = %s" result vv)
+                 ((vv) ^ " = load " ^ (ep) ^ "+" ^ string_of_int (voff) ^ " as i32");
+               emit ctx ((result) ^ " = " ^ (vv))
            | _ ->
                err e.espan
                  (Printf.sprintf
                     "%s does not match the collection key type \
                      in sla unit 21 S4d"
                     name));
-          emit ctx (Printf.sprintf "!%s" ep);
-          emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+          emit ctx ("!" ^ (ep));
+          emit_terminator ctx ("jmp " ^ (l_end));
           emit_label ctx l_miss;
           emit_terminator ctx "panic(32)";
           emit_label ctx l_end;
@@ -15425,11 +15162,11 @@ and lower_call ctx env ~expected (e : expr) name args =
         end
     | _ ->
         err e.espan
-          (Printf.sprintf "%s takes a collection and one argument" name)
+          ((name) ^ " takes a collection and one argument")
   end else if name = "println" then begin
     let newline () =
       let nl = string_const ctx "\n" in
-      emit ctx (Printf.sprintf "call @sa_print_bytes(%s, 1)" nl)
+      emit ctx ("call @sa_print_bytes(" ^ (nl) ^ ", 1)")
     in
     (match args with
      | [] ->
@@ -15453,8 +15190,7 @@ and lower_call ctx env ~expected (e : expr) name args =
           | _ ->
               let (text, len) = string_operand ctx env arg in
               emit ctx
-                (Printf.sprintf "call @sa_print_bytes(%s, %s)"
-                   (borrow_text text) len);
+                ("call @sa_print_bytes(" ^ ((borrow_text text)) ^ ", " ^ (len) ^ ")");
               newline ());
          (Imm "0", Prim Sa_types.Void)
      | fmt_arg :: rest ->
@@ -15483,8 +15219,7 @@ and lower_call ctx env ~expected (e : expr) name args =
          let (tb, lb) = string_operand ctx env b in
          let r = fresh_reg ctx in
          emit ctx
-           (Printf.sprintf "%s = call @__sla_str_eq(%s, %s, %s, %s)" r
-              (borrow_text ta) la (borrow_text tb) lb);
+           ((r) ^ " = call @__sla_str_eq(" ^ ((borrow_text ta)) ^ ", " ^ (la) ^ ", " ^ ((borrow_text tb)) ^ ", " ^ (lb) ^ ")");
          (Reg r, Prim Sa_types.I1)
      | _ ->
          err e.espan
@@ -15536,10 +15271,9 @@ and lower_call ctx env ~expected (e : expr) name args =
          let (base, mat) = ptr_reg_of ctx popnd in
          let r = fresh_reg ctx in
          emit ctx
-           (Printf.sprintf "%s = ptr_add %s, %s" r base
-              (operand_text nopnd));
+           ((r) ^ " = ptr_add " ^ (base) ^ ", " ^ ((operand_text nopnd)));
          Hashtbl.replace ctx.raw_ptr_add_regs r ();
-         if mat then emit ctx (Printf.sprintf "!%s" base);
+         if mat then emit ctx ("!" ^ (base));
          (Reg r, Raw_ptr)
      | _ -> err e.espan "PTR_BYTE_ADD takes exactly two arguments")
   end else if name = "PTR_READ_U8" then begin
@@ -15548,18 +15282,18 @@ and lower_call ctx env ~expected (e : expr) name args =
          let popnd = lower_raw_ptr_arg ctx env p in
          let (base, mat) = ptr_reg_of ctx popnd in
          let r = fresh_reg ctx in
-         emit ctx (Printf.sprintf "%s = load %s+0 as u8" r base);
+         emit ctx ((r) ^ " = load " ^ (base) ^ "+0 as u8");
          if Hashtbl.mem ctx.raw_ptr_add_regs base then begin
-           emit ctx (Printf.sprintf "!%s" base);
+           emit ctx ("!" ^ (base));
            Hashtbl.remove ctx.raw_ptr_add_regs base
-         end else if mat then emit ctx (Printf.sprintf "!%s" base);
+         end else if mat then emit ctx ("!" ^ (base));
          (Reg r, Prim Sa_types.U8)
      | _ -> err e.espan "PTR_READ_U8 takes exactly one argument")
   end else if name = "PTR_NULL" then begin
     (match args with
      | [] ->
          let r = fresh_reg ctx in
-         emit ctx (Printf.sprintf "%s = 0 as ptr" r);
+         emit ctx ((r) ^ " = 0 as ptr");
          (Reg r, Raw_ptr)
      | _ -> err e.espan "PTR_NULL takes no arguments")
   end else if name = "PTR_READ_U64" then begin
@@ -15568,11 +15302,11 @@ and lower_call ctx env ~expected (e : expr) name args =
          let popnd = lower_raw_ptr_arg ctx env p in
          let (base, mat) = ptr_reg_of ctx popnd in
          let r = fresh_reg ctx in
-         emit ctx (Printf.sprintf "%s = load %s+0 as u64" r base);
+         emit ctx ((r) ^ " = load " ^ (base) ^ "+0 as u64");
          if Hashtbl.mem ctx.raw_ptr_add_regs base then begin
-           emit ctx (Printf.sprintf "!%s" base);
+           emit ctx ("!" ^ (base));
            Hashtbl.remove ctx.raw_ptr_add_regs base
-         end else if mat then emit ctx (Printf.sprintf "!%s" base);
+         end else if mat then emit ctx ("!" ^ (base));
          (Reg r, Prim Sa_types.U64)
      | _ -> err e.espan "PTR_READ_U64 takes exactly one argument")
   end else if name = "PTR_BYTE_AT" then begin
@@ -15586,12 +15320,11 @@ and lower_call ctx env ~expected (e : expr) name args =
          let (base, mat) = ptr_reg_of ctx popnd in
          let t = fresh_reg ctx in
          emit ctx
-           (Printf.sprintf "%s = ptr_add %s, %s" t base
-              (operand_text nopnd));
+           ((t) ^ " = ptr_add " ^ (base) ^ ", " ^ ((operand_text nopnd)));
          let r = fresh_reg ctx in
-         emit ctx (Printf.sprintf "%s = load %s+0 as u8" r t);
-         emit ctx (Printf.sprintf "!%s" t);
-         if mat then emit ctx (Printf.sprintf "!%s" base);
+         emit ctx ((r) ^ " = load " ^ (t) ^ "+0 as u8");
+         emit ctx ("!" ^ (t));
+         if mat then emit ctx ("!" ^ (base));
          (Reg r, Prim Sa_types.U8)
      | _ -> err e.espan "PTR_BYTE_AT takes exactly two arguments")
   end else if name = "PTR_BYTE_PUT" then begin
@@ -15617,14 +15350,13 @@ and lower_call ctx env ~expected (e : expr) name args =
          let (base, mat) = ptr_reg_of ctx popnd in
          let t = fresh_reg ctx in
          emit ctx
-           (Printf.sprintf "%s = ptr_add %s, %s" t base
-              (operand_text nopnd));
+           ((t) ^ " = ptr_add " ^ (base) ^ ", " ^ ((operand_text nopnd)));
          emit ctx
-           (Printf.sprintf "store %s+0, %s as u8" t (operand_text vopnd));
-         emit ctx (Printf.sprintf "!%s" t);
-         if mat then emit ctx (Printf.sprintf "!%s" base);
+           ("store " ^ (t) ^ "+0, " ^ ((operand_text vopnd)) ^ " as u8");
+         emit ctx ("!" ^ (t));
+         if mat then emit ctx ("!" ^ (base));
          let r = fresh_reg ctx in
-         emit ctx (Printf.sprintf "%s = 0" r);
+         emit ctx ((r) ^ " = 0");
          (Reg r, Prim Sa_types.I32)
      | _ -> err e.espan "PTR_BYTE_PUT takes exactly three arguments")
   end else if name = "PTR_WRITE_U64" then begin
@@ -15640,14 +15372,13 @@ and lower_call ctx env ~expected (e : expr) name args =
          let vopnd = coerce ctx v.espan vopnd vty (Prim Sa_types.U64) in
          let (base, mat) = ptr_reg_of ctx popnd in
          emit ctx
-           (Printf.sprintf "store %s+0, %s as u64" base
-              (operand_text vopnd));
+           ("store " ^ (base) ^ "+0, " ^ ((operand_text vopnd)) ^ " as u64");
          if Hashtbl.mem ctx.raw_ptr_add_regs base then begin
-           emit ctx (Printf.sprintf "!%s" base);
+           emit ctx ("!" ^ (base));
            Hashtbl.remove ctx.raw_ptr_add_regs base
-         end else if mat then emit ctx (Printf.sprintf "!%s" base);
+         end else if mat then emit ctx ("!" ^ (base));
          let r = fresh_reg ctx in
-         emit ctx (Printf.sprintf "%s = 0" r);
+         emit ctx ((r) ^ " = 0");
          (Reg r, Prim Sa_types.I32)
      | _ -> err e.espan "PTR_WRITE_U64 takes exactly two arguments")
   end else if name = "RAW_ALLOC" then begin
@@ -15663,7 +15394,7 @@ and lower_call ctx env ~expected (e : expr) name args =
          let nopnd = coerce ctx n.espan nopnd nty (Prim Sa_types.U64) in
          let r = fresh_reg ctx in
          emit ctx
-           (Printf.sprintf "%s = alloc %s" r (operand_text nopnd));
+           ((r) ^ " = alloc " ^ ((operand_text nopnd)));
          Hashtbl.replace ctx.raw_ptr_alloc_regs r ();
          (Reg r, Raw_ptr)
      | _ -> err e.espan "RAW_ALLOC takes exactly one argument")
@@ -15739,9 +15470,8 @@ and lower_call ctx env ~expected (e : expr) name args =
           | Prim t when is_integer_ty t -> ()
           | _ ->
               err code.espan
-                (Printf.sprintf
-                   "panic code must be an integer, got %s" (ty_name ty)));
-         emit_terminator ctx (Printf.sprintf "panic(%s)" (operand_text opnd));
+                ("panic code must be an integer, got " ^ ((ty_name ty))));
+         emit_terminator ctx ("panic(" ^ ((operand_text opnd)) ^ ")");
          (Imm "0", Prim Sa_types.I32)
      | _ -> err e.espan "panic takes exactly one argument in sla unit 7")
   end else if
@@ -15753,7 +15483,7 @@ and lower_call ctx env ~expected (e : expr) name args =
          (match Hashtbl.find_opt ctx.va_cursors vname with
           | Some cursor ->
               let cur = fresh_reg ctx in
-              emit ctx (Printf.sprintf "%s = load %s+0 as ptr" cur cursor);
+              emit ctx ((cur) ^ " = load " ^ (cursor) ^ "+0 as ptr");
               let (load_ty, ret_ty) =
                 match name with
                 | "va_next_i32" -> ("i32", Prim Sa_types.I32)
@@ -15763,44 +15493,39 @@ and lower_call ctx env ~expected (e : expr) name args =
               in
               let r = fresh_reg ctx in
               emit ctx
-                (Printf.sprintf "%s = load %s+0 as %s" r cur load_ty);
+                ((r) ^ " = load " ^ (cur) ^ "+0 as " ^ (load_ty));
               let nxt = fresh_reg ctx in
-              emit ctx (Printf.sprintf "%s = ptr_add %s, 8" nxt cur);
+              emit ctx ((nxt) ^ " = ptr_add " ^ (cur) ^ ", 8");
               emit ctx
-                (Printf.sprintf "store %s+0, %s as ptr" cursor nxt);
-              emit ctx (Printf.sprintf "!%s" nxt);
+                ("store " ^ (cursor) ^ "+0, " ^ (nxt) ^ " as ptr");
+              emit ctx ("!" ^ (nxt));
               (Reg r, ret_ty)
           | None ->
               err e.espan
-                (Printf.sprintf
-                   "%s argument '%s' is not the variadic                     parameter of the enclosing function"
-                   name vname))
+                ((name) ^ " argument '" ^ (vname) ^ "' is not the variadic                     parameter of the enclosing function"))
      | _ ->
          err e.espan
-           (Printf.sprintf
-              "%s takes exactly the variadic parameter as its                argument"
-              name))
+           ((name) ^ " takes exactly the variadic parameter as its                argument"))
   end else if name = "stack_alloc" then begin
     (match args with
      | [ n ] ->
          let r = fresh_reg ctx in
          (match const_size_value ctx n with
           | `Value v when Int64.compare v 0L >= 0 ->
-              emit ctx (Printf.sprintf "%s = stack_alloc %Ld" r v)
+              emit ctx ((r) ^ " = stack_alloc " ^ Int64.to_string (v))
           | `Value _ | `Abandon ->
               (* FB-025: an abandoned constant size (checked
                  overflow such as [MIN % -1], or division by
                  zero) falls back to the referee's default
                  size 16 instead of trapping. *)
-              emit ctx (Printf.sprintf "%s = stack_alloc 16" r)
+              emit ctx ((r) ^ " = stack_alloc 16")
           | `Runtime ->
               let (opnd, ty) =
                 lower_expr ctx env ~expected:(Some (Prim Sa_types.U64)) n
               in
               let opnd = coerce ctx n.espan opnd ty (Prim Sa_types.U64) in
               emit ctx
-                (Printf.sprintf "%s = stack_alloc %s" r
-                   (operand_text opnd)));
+                ((r) ^ " = stack_alloc " ^ ((operand_text opnd))));
          (Reg r, Raw_ptr)
      | _ -> err e.espan "stack_alloc takes exactly one argument")
   end else begin
@@ -15836,8 +15561,7 @@ and lower_macro_call ctx env ~expected (e : expr) (m : macro_decl) args =
     | Some o -> o
     | None ->
         err e.espan
-          (Printf.sprintf "macro '%s' expects %d argument(s), got %d"
-             m.mname (List.length m.mparams) (List.length args))
+          ("macro '" ^ (m.mname) ^ "' expects " ^ string_of_int ((List.length m.mparams)) ^ " argument(s), got " ^ string_of_int ((List.length args)))
   in
   let expr_output =
     if offset = 0 then begin
@@ -16073,14 +15797,13 @@ and lower_macro_call ctx env ~expected (e : expr) (m : macro_decl) args =
            output gets the empty pair, a raw [ptr] output
            the null address. *)
         let slot = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = stack_alloc %d" slot size);
+        emit ctx ((slot) ^ " = stack_alloc " ^ string_of_int (size));
         (match declared with
          | Prim Sa_types.Ptr ->
              emit ctx
-               (Printf.sprintf "store %s+0, %s as ptr" slot
-                  (string_const ctx ""));
-             emit ctx (Printf.sprintf "store %s+8, 0 as u64" slot)
-         | _ -> emit ctx (Printf.sprintf "store %s+0, 0 as ptr" slot));
+               ("store " ^ (slot) ^ "+0, " ^ ((string_const ctx "")) ^ " as ptr");
+             emit ctx ("store " ^ (slot) ^ "+8, 0 as u64")
+         | _ -> emit ctx ("store " ^ (slot) ^ "+0, 0 as ptr"));
         Hashtbl.replace ctx.ref_slots slot declared;
         clear_place ctx tmp;
         (tmp, (slot, declared, true)) :: env
@@ -16163,16 +15886,14 @@ and lower_binary_vec ctx env ~expected (e : expr) op a b =
         | Some (Vec_ty ea), Some (Vec_ty eb) ->
             if ea <> eb then
               err e.espan
-                (Printf.sprintf
-                   "cannot compare %s with %s"
-                   (ty_name (Vec_ty ea)) (ty_name (Vec_ty eb)));
+                ("cannot compare " ^ ((ty_name (Vec_ty ea))) ^ " with " ^ ((ty_name (Vec_ty eb))));
             let (ha, _) = lower_vec_value ctx env a in
             let (hb, _) = lower_vec_value ctx env b in
             let eq = vec_content_eq ctx e.espan ha hb ea in
             if op = Eq then (Reg eq, Prim Sa_types.I1)
             else begin
               let r = fresh_reg ctx in
-              emit ctx (Printf.sprintf "%s = eq %s, 0" r eq);
+              emit ctx ((r) ^ " = eq " ^ (eq) ^ ", 0");
               (Reg r, Prim Sa_types.I1)
             end
         | Some (Vec_ty _), _ | _, Some (Vec_ty _) ->
@@ -16259,13 +15980,10 @@ and lower_binary_rest ctx env ~expected (e : expr) op a b =
       let (hb, eb, nb) = lower_array_value ctx env b in
       if Array_ty (ea, na) <> Array_ty (eb, nb) then
         err e.espan
-          (Printf.sprintf
-             "cannot compare %s with %s" (ty_name (Array_ty (ea, na)))
-             (ty_name (Array_ty (eb, nb))));
+          ("cannot compare " ^ ((ty_name (Array_ty (ea, na)))) ^ " with " ^ ((ty_name (Array_ty (eb, nb)))));
       let r = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = %s %s, %s" r
-           (match op with Eq -> "eq" | _ -> "ne") ha hb);
+        ((r) ^ " = " ^ ((match op with Eq -> "eq" | _ -> "ne")) ^ " " ^ (ha) ^ ", " ^ (hb));
       (Reg r, Prim Sa_types.I1)
   | Eq | Ne
     when (match (static_ty ctx env a, static_ty ctx env b) with
@@ -16276,9 +15994,7 @@ and lower_binary_rest ctx env ~expected (e : expr) op a b =
       let (ob, _) = lower_expr ctx env ~expected:(Some Raw_ptr) b in
       let r = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = %s %s, %s" r
-           (match op with Eq -> "eq" | _ -> "ne")
-           (operand_text oa) (operand_text ob));
+        ((r) ^ " = " ^ ((match op with Eq -> "eq" | _ -> "ne")) ^ " " ^ ((operand_text oa)) ^ ", " ^ ((operand_text ob)));
       (Reg r, Prim Sa_types.I1)
   | Eq | Ne
     when (match (static_ty ctx env a, static_ty ctx env b) with
@@ -16299,12 +16015,10 @@ and lower_binary_rest ctx env ~expected (e : expr) op a b =
       let (tb, lb) = string_operand ctx env b in
       let c = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = call @__sla_str_cmp(%s, %s, %s, %s)" c
-           (borrow_text ta) la (borrow_text tb) lb);
+        ((c) ^ " = call @__sla_str_cmp(" ^ ((borrow_text ta)) ^ ", " ^ (la) ^ ", " ^ ((borrow_text tb)) ^ ", " ^ (lb) ^ ")");
       let r = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = %s %s, 0" r
-           (match op with Eq -> "eq" | _ -> "ne") c);
+        ((r) ^ " = " ^ ((match op with Eq -> "eq" | _ -> "ne")) ^ " " ^ (c) ^ ", 0");
       (Reg r, Prim Sa_types.I1)
   | Eq | Ne
     when (match (static_ty ctx env a, static_ty ctx env b) with
@@ -16326,15 +16040,14 @@ and lower_binary_rest ctx env ~expected (e : expr) op a b =
       let (tb, lb) = string_operand ctx env b in
       let c = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = call @__sla_str_cmp(%s, %s, %s, %s)" c
-           (borrow_text ta) la (borrow_text tb) lb);
+        ((c) ^ " = call @__sla_str_cmp(" ^ ((borrow_text ta)) ^ ", " ^ (la) ^ ", " ^ ((borrow_text tb)) ^ ", " ^ (lb) ^ ")");
       let sa_op =
         match op with
         | Eq -> "eq" | Ne -> "ne" | Lt -> "slt" | Le -> "sle"
         | Gt -> "sgt" | _ -> "sge"
       in
       let r = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = %s %s, 0" r sa_op c);
+      emit ctx ((r) ^ " = " ^ (sa_op) ^ " " ^ (c) ^ ", 0");
       (Reg r, Prim Sa_types.I1)
   | Eq | Ne | Lt | Le | Gt | Ge
     when (match (static_ty ctx env a, static_ty ctx env b) with
@@ -16375,8 +16088,7 @@ and lower_binary_rest ctx env ~expected (e : expr) op a b =
         in
         let r = fresh_reg ctx in
         emit ctx
-          (Printf.sprintf "%s = %s %s, %s" r sa_op (operand_text oa)
-             (operand_text ob));
+          ((r) ^ " = " ^ (sa_op) ^ " " ^ ((operand_text oa)) ^ ", " ^ ((operand_text ob)));
         (Reg r, Prim Sa_types.I1)
       end else begin
         let ty =
@@ -16460,8 +16172,7 @@ and lower_binary_rest ctx env ~expected (e : expr) op a b =
         in
         let r = fresh_reg ctx in
         emit ctx
-          (Printf.sprintf "%s = %s %s, %s" r sa_op (operand_text oa)
-             (operand_text ob));
+          ((r) ^ " = " ^ (sa_op) ^ " " ^ ((operand_text oa)) ^ ", " ^ ((operand_text ob)));
         (Reg r, Prim Sa_types.I1)
       end
   | Add | Sub | Mul | Div | Rem | Bit_and | Bit_or | Bit_xor | Shl | Shr ->
@@ -16503,8 +16214,7 @@ and lower_binary_rest ctx env ~expected (e : expr) op a b =
                 needs two f64 operands; cast explicitly)");
         let r = fresh_reg ctx in
         emit ctx
-          (Printf.sprintf "%s = %s %s, %s" r sa_op (operand_text oa)
-             (operand_text ob));
+          ((r) ^ " = " ^ (sa_op) ^ " " ^ ((operand_text oa)) ^ ", " ^ ((operand_text ob)));
         (Reg r, Prim Sa_types.F64)
       end else begin
       let ty =
@@ -16554,14 +16264,13 @@ and lower_binary_rest ctx env ~expected (e : expr) op a b =
       in
       let r = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = %s %s, %s" r sa_op (operand_text oa)
-           (operand_text ob));
+        ((r) ^ " = " ^ (sa_op) ^ " " ^ ((operand_text oa)) ^ ", " ^ ((operand_text ob)));
       (wrap ctx e.espan (Reg r) ty, Prim ty)
       end
 
 and lower_logical ctx env (e : expr) op a b =
   let result = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = 0 as i32" result);
+  emit ctx ((result) ^ " = 0 as i32");
   let (oa, ta) = lower_expr ctx env ~expected:(Some (Prim Sa_types.I1)) a in
   (match ta with
    | Prim t when t = Sa_types.I1 || is_integer_ty t -> ()
@@ -16572,14 +16281,14 @@ and lower_logical ctx env (e : expr) op a b =
   (match op with
    | And ->
        emit_terminator ctx
-         (Printf.sprintf "br %s -> %s, %s" (operand_text ca) l_rhs l_end)
+         ("br " ^ ((operand_text ca)) ^ " -> " ^ (l_rhs) ^ ", " ^ (l_end))
    | Or ->
        let l_true = fresh_label ctx "LOGIC_TRUE" in
        emit_terminator ctx
-         (Printf.sprintf "br %s -> %s, %s" (operand_text ca) l_true l_rhs);
+         ("br " ^ ((operand_text ca)) ^ " -> " ^ (l_true) ^ ", " ^ (l_rhs));
        emit_label ctx l_true;
-       emit ctx (Printf.sprintf "%s = 1 as i32" result);
-       emit_terminator ctx (Printf.sprintf "jmp %s" l_end)
+       emit ctx ((result) ^ " = 1 as i32");
+       emit_terminator ctx ("jmp " ^ (l_end))
    | _ -> ());
   emit_label ctx l_rhs;
   let (ob, tb) = lower_expr ctx env ~expected:(Some (Prim Sa_types.I1)) b in
@@ -16588,7 +16297,7 @@ and lower_logical ctx env (e : expr) op a b =
    | _ -> err b.espan "logical operands must be bools");
   let cb = ensure_reg ctx ob Sa_types.I32 in
   let v = copy_operand ctx e.espan cb Sa_types.I1 in
-  emit ctx (Printf.sprintf "%s = %s" result (operand_text v));
+  emit ctx ((result) ^ " = " ^ ((operand_text v)));
   emit_label ctx l_end;
   ignore e;
   (Reg result, Prim Sa_types.I1)
@@ -16669,46 +16378,46 @@ and copy_string_into ctx buf (text, len_text) =
       String.iteri
         (fun i c ->
            emit ctx
-             (Printf.sprintf "store %s+%d, %d as u8" buf i (Char.code c)))
+             ("store " ^ (buf) ^ "+" ^ string_of_int (i) ^ ", " ^ string_of_int ((Char.code c)) ^ " as u8"))
         content
   | None ->
       let src = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = %s" src text);
+      emit ctx ((src) ^ " = " ^ (text));
       let len_r = ensure_reg ctx (Reg len_text) Sa_types.U64 in
       let i_slot = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = 0 as u64" i_slot);
+      emit ctx ((i_slot) ^ " = 0 as u64");
       let l_cond = fresh_label ctx "SCP_COND" in
       let l_body = fresh_label ctx "SCP_BODY" in
       let l_end = fresh_label ctx "SCP_END" in
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+      emit_terminator ctx ("jmp " ^ (l_cond));
       emit_label ctx l_cond;
       let c = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = ult %s, %s" c i_slot (operand_text len_r));
-      emit_terminator ctx (Printf.sprintf "br %s -> %s, %s" c l_body l_end);
+        ((c) ^ " = ult " ^ (i_slot) ^ ", " ^ ((operand_text len_r)));
+      emit_terminator ctx ("br " ^ (c) ^ " -> " ^ (l_body) ^ ", " ^ (l_end));
       emit_label ctx l_body;
       let p1 = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = ptr_add %s, %s" p1 src i_slot);
+      emit ctx ((p1) ^ " = ptr_add " ^ (src) ^ ", " ^ (i_slot));
       let b = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as u8" b p1);
+      emit ctx ((b) ^ " = load " ^ (p1) ^ "+0 as u8");
       (* Release the interior pointers before the back edge: a
          [ptr_add] on a heap base is not ephemeral, so a still
          live interior register would trap RegisterRedefinition
          on the next iteration. *)
-      emit ctx (Printf.sprintf "!%s" p1);
+      emit ctx ("!" ^ (p1));
       let p2 = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = ptr_add %s, %s" p2 buf i_slot);
-      emit ctx (Printf.sprintf "store %s+0, %s as u8" p2 b);
-      emit ctx (Printf.sprintf "!%s" p2);
+      emit ctx ((p2) ^ " = ptr_add " ^ (buf) ^ ", " ^ (i_slot));
+      emit ctx ("store " ^ (p2) ^ "+0, " ^ (b) ^ " as u8");
+      emit ctx ("!" ^ (p2));
       let nxt = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = add %s, 1" nxt i_slot);
-      emit ctx (Printf.sprintf "%s = %s" i_slot nxt);
-      emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+      emit ctx ((nxt) ^ " = add " ^ (i_slot) ^ ", 1");
+      emit ctx ((i_slot) ^ " = " ^ (nxt));
+      emit_terminator ctx ("jmp " ^ (l_cond));
       emit_label ctx l_end;
       (* xiaomao adopt fix: release the source alias register;
          inside an outer loop its redefinition otherwise traps
          RegisterRedefinition (fold string accumulator). *)
-      emit ctx (Printf.sprintf "!%s" src)
+      emit ctx ("!" ^ (src))
 
 (* Allocate the result slot(s) a value-producing branch
    construct ([if]/[match]) writes before its join: a scalar
@@ -16719,9 +16428,9 @@ and make_result_slot ctx span result_ty string_buf_size =
   | Prim Sa_types.Void -> `Void
   | Prim Sa_types.Ptr ->
       let buf = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = stack_alloc %d" buf string_buf_size);
+      emit ctx ((buf) ^ " = stack_alloc " ^ string_of_int (string_buf_size));
       let len_slot = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = 0 as u64" len_slot);
+      emit ctx ((len_slot) ^ " = 0 as u64");
       Hashtbl.replace ctx.str_lens buf len_slot;
       Hashtbl.replace ctx.str_maxlen buf string_buf_size;
       `Str (buf, len_slot)
@@ -16732,7 +16441,7 @@ and make_result_slot ctx span result_ty string_buf_size =
   | Prim t ->
       let r = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = %s as %s" r (zero_text t) (prim_name t));
+        ((r) ^ " = " ^ ((zero_text t)) ^ " as " ^ ((prim_name t)));
       `Scalar (r, t)
   | Array_ty (elem, n) ->
       check_array_elem_ty span elem;
@@ -16747,7 +16456,7 @@ and make_result_slot ctx span result_ty string_buf_size =
          pair consumers load through it ([slice_homes]). *)
       check_slice_elem ctx span elem;
       let home = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = stack_alloc 16" home);
+      emit ctx ((home) ^ " = stack_alloc 16");
       Hashtbl.replace ctx.slice_homes home ();
       `Slice (home, elem)
   | Box_ty _ | Refcell_ty _ ->
@@ -16905,7 +16614,7 @@ and lower_if ctx env ~expected (e : expr) cond then_b else_b =
   (match else_b with
    | Some _ ->
        emit_terminator ctx
-         (Printf.sprintf "br %s -> %s, %s" (operand_text cc) l_then l_else)
+         ("br " ^ ((operand_text cc)) ^ " -> " ^ (l_then) ^ ", " ^ (l_else))
    | None ->
        (* A literal-true condition is the [unsafe { ... }]
           block desugar (unit 21 S3a L5): the else edge is
@@ -16918,7 +16627,7 @@ and lower_if ctx env ~expected (e : expr) cond then_b else_b =
        if result_ty <> Prim Sa_types.Void && not cond_is_true then
          err e.espan "if expression without else used as a value";
        emit_terminator ctx
-         (Printf.sprintf "br %s -> %s, %s" (operand_text cc) l_then l_end));
+         ("br " ^ ((operand_text cc)) ^ " -> " ^ (l_then) ^ ", " ^ (l_end)));
   let moved_pre = moved_snapshot ctx in
   let place_pre = place_snapshot ctx in
   emit_label ctx l_then;
@@ -16926,7 +16635,7 @@ and lower_if ctx env ~expected (e : expr) cond then_b else_b =
   let moved_then = moved_snapshot ctx in
   let place_then = place_snapshot ctx in
   if not (block_diverges ctx env then_b) then
-    emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+    emit_terminator ctx ("jmp " ^ (l_end));
   (match else_b with
    | Some eb ->
        moved_restore ctx moved_pre;
@@ -16936,7 +16645,7 @@ and lower_if ctx env ~expected (e : expr) cond then_b else_b =
        let moved_else = moved_snapshot ctx in
        let place_else = place_snapshot ctx in
        if not (block_diverges ctx env eb) then
-         emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+         emit_terminator ctx ("jmp " ^ (l_end));
        moved_merge ctx moved_pre
          [ (moved_then, block_diverges ctx env then_b);
            (moved_else, block_diverges ctx env eb) ];
@@ -16997,27 +16706,23 @@ and lower_block_into ctx env (b : block) result =
       let (opnd, ty) = lower_expr ctx env' ~expected:(Some (Prim rt)) t in
       let opnd = coerce ctx t.espan opnd ty (Prim rt) in
       let v = copy_operand ctx t.espan opnd rt in
-      emit ctx (Printf.sprintf "%s = %s" r (operand_text v))
+      emit ctx ((r) ^ " = " ^ ((operand_text v)))
   | Some t, `Str (buf, len_slot) ->
       let (text, len_text) = string_operand ctx env' t in
       copy_string_into ctx buf (text, len_text);
-      emit ctx (Printf.sprintf "%s = %s as u64" len_slot len_text)
+      emit ctx ((len_slot) ^ " = " ^ (len_text) ^ " as u64")
   | Some t, `Array (home, elem, n) ->
       let (src, selem, sn) = lower_array_value ctx env' t in
       if Array_ty (selem, sn) <> Array_ty (elem, n) then
         err t.espan
-          (Printf.sprintf
-             "branch tail has type %s, expected %s"
-             (ty_name (Array_ty (selem, sn))) (ty_name (Array_ty (elem, n))));
+          ("branch tail has type " ^ ((ty_name (Array_ty (selem, sn)))) ^ ", expected " ^ ((ty_name (Array_ty (elem, n)))));
       array_copy ctx t.espan home src elem n
   | Some t, `Agg (home, aty) ->
       let local = block_local_owned ctx env env' t in
       let (src, sty, fresh) = aggregate_home_mv ctx env' t in
       if sty <> aty then
         err t.espan
-          (Printf.sprintf
-             "branch tail has type %s, expected %s" (ty_name sty)
-             (ty_name aty));
+          ("branch tail has type " ^ ((ty_name sty)) ^ ", expected " ^ ((ty_name aty)));
       copy_or_move_aggregate ctx t.espan
         (if local then "tail_local" else "tail") home src aty
         (fresh || local)
@@ -17026,9 +16731,7 @@ and lower_block_into ctx env (b : block) result =
       let (src, selem, fresh) = lower_vec_value_mv ctx env' ~expected:elem t in
       if Vec_ty selem <> Vec_ty elem then
         err t.espan
-          (Printf.sprintf
-             "branch tail has type %s, expected %s"
-             (ty_name (Vec_ty selem)) (ty_name (Vec_ty elem)));
+          ("branch tail has type " ^ ((ty_name (Vec_ty selem))) ^ ", expected " ^ ((ty_name (Vec_ty elem))));
       copy_or_move_vec ctx t.espan
         (if local then "tail_local_vec" else "tail_vec") home src elem
         (fresh || local)
@@ -17036,14 +16739,12 @@ and lower_block_into ctx env (b : block) result =
       let (ptr, len, eelem) = slice_pair ctx env' t in
       if eelem <> elem then
         err t.espan
-          (Printf.sprintf
-             "branch tail has type %s, expected %s"
-             (ty_name (Slice_ty eelem)) (ty_name (Slice_ty elem)));
+          ("branch tail has type " ^ ((ty_name (Slice_ty eelem))) ^ ", expected " ^ ((ty_name (Slice_ty elem))));
       (* The pair home outlives the branch, so frame-local
          viewed bytes heap-copy first, like a field store. *)
       let ptr = slice_heap_copy ctx t.espan ptr len elem in
-      emit ctx (Printf.sprintf "store %s+0, %s as ptr" home ptr);
-      emit ctx (Printf.sprintf "store %s+8, %s as u64" home len)
+      emit ctx ("store " ^ (home) ^ "+0, " ^ (ptr) ^ " as ptr");
+      emit ctx ("store " ^ (home) ^ "+8, " ^ (len) ^ " as u64")
   | Some t, `Coll (home, cty) ->
       let (src, sty) = lower_coll_value ctx env' t in
       (match (cty, sty) with
@@ -17051,22 +16752,16 @@ and lower_block_into ctx env (b : block) result =
        | Set_ty (k1, r1), Set_ty (k2, r2) ->
            if k1 <> k2 then
              err t.espan
-               (Printf.sprintf
-                  "branch tail has type %s, expected %s"
-                  (ty_name sty) (ty_name cty));
+               ("branch tail has type " ^ ((ty_name sty)) ^ ", expected " ^ ((ty_name cty)));
            (match (!r1, !r2) with
             | Some a, Some b when a <> b ->
                 err t.espan
-                  (Printf.sprintf
-                     "branch tail has type %s, expected %s"
-                     (ty_name sty) (ty_name cty))
+                  ("branch tail has type " ^ ((ty_name sty)) ^ ", expected " ^ ((ty_name cty)))
             | None, Some b -> r1 := Some b
             | _ -> ())
        | _ ->
            err t.espan
-             (Printf.sprintf
-                "branch tail has type %s, expected %s"
-                (ty_name sty) (ty_name cty)));
+             ("branch tail has type " ^ ((ty_name sty)) ^ ", expected " ^ ((ty_name cty))));
       coll_copy_into ctx t.espan home src cty
   | Some t, `Void ->
       let (_opnd, _ty) = lower_expr ctx env' ~expected:None t in
@@ -17235,20 +16930,20 @@ and bind_payload_field ctx env span home fty off bname =
   | Prim Sa_types.Ptr ->
       let a = addr_of ctx home off in
       let p = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" p a);
+      emit ctx ((p) ^ " = load " ^ (a) ^ "+0 as ptr");
       let l = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = load %s+8 as u64" l a);
+      emit ctx ((l) ^ " = load " ^ (a) ^ "+8 as u64");
       Hashtbl.replace ctx.str_lens p l;
       (bname, (p, Prim Sa_types.Ptr, false)) :: env
   | Prim t ->
       let r = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = load %s+%d as %s" r home off (prim_name t));
+        ((r) ^ " = load " ^ (home) ^ "+" ^ string_of_int (off) ^ " as " ^ ((prim_name t)));
       (bname, (r, Prim t, false)) :: env
   | Raw_ptr ->
       let r = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = load %s+%d as ptr" r home off);
+        ((r) ^ " = load " ^ (home) ^ "+" ^ string_of_int (off) ^ " as ptr");
       (bname, (r, Raw_ptr, false)) :: env
   | Array_ty (elem, n) ->
       let dst = array_home ctx span elem n in
@@ -17270,14 +16965,14 @@ and bind_payload_field ctx env span home fty off bname =
       box_check_elem span elem;
       let r = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = load %s+%d as ptr" r home off);
+        ((r) ^ " = load " ^ (home) ^ "+" ^ string_of_int (off) ^ " as ptr");
       (bname, (r, fty, true)) :: env
   | Refcell_ty _elem ->
       (* RefCell payload: load the stored alloc base, like
          Box. *)
       let r = fresh_reg ctx in
       emit ctx
-        (Printf.sprintf "%s = load %s+%d as ptr" r home off);
+        ((r) ^ " = load " ^ (home) ^ "+" ^ string_of_int (off) ^ " as ptr");
       (bname, (r, fty, true)) :: env
   | Slice_ty _ ->
       (* Slice payload: load the stored (ptr, len) pair;
@@ -17327,9 +17022,7 @@ and bind_match_arm ctx env home el (arm : match_arm) =
         else begin
           if List.mem bname !seen then
             err arm.pat.pspan
-              (Printf.sprintf
-                 "duplicate payload binding '%s' in match pattern"
-                 bname);
+              ("duplicate payload binding '" ^ (bname) ^ "' in match pattern");
           seen := bname :: !seen;
           bind_payload_field ctx env arm.pat.pspan home fty off bname
         end
@@ -17424,7 +17117,7 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
             with
             | None ->
                 err arm.pat.pspan
-                  (Printf.sprintf "enum '%s' has no variant '%s'" ename pv)
+                  ("enum '" ^ (ename) ^ "' has no variant '" ^ (pv) ^ "'")
             | Some _ -> ());
            if !wildcard_unguarded || List.mem pv !covered_unguarded then
              err arm.pat.pspan
@@ -17518,7 +17211,7 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
   in
   let result = make_result_slot ctx e.espan result_ty string_buf_size in
   let tag = fresh_reg ctx in
-  emit ctx (Printf.sprintf "%s = load %s+0 as i64" tag home);
+  emit ctx ((tag) ^ " = load " ^ (home) ^ "+0 as i64");
   let l_end = fresh_label ctx "MATCH_END" in
   let place_pre_match = place_snapshot ctx in
   let place_arms = ref [] in
@@ -17537,15 +17230,15 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
                the sla unit 21 S4d subset (macro bodies are \
                not monomorphized)"
         | PWildcard ->
-            emit_terminator ctx (Printf.sprintf "jmp %s" l_body)
+            emit_terminator ctx ("jmp " ^ (l_body))
         | PEnum (_, pv, _) ->
             let (_, disc, _, _) =
               List.find (fun (n, _, _, _) -> n = pv) el.el_variants
             in
             let c = fresh_reg ctx in
-            emit ctx (Printf.sprintf "%s = eq %s, %Ld" c tag disc);
+            emit ctx ((c) ^ " = eq " ^ (tag) ^ ", " ^ Int64.to_string (disc));
             emit_terminator ctx
-              (Printf.sprintf "br %s -> %s, %s" c l_body l_next));
+              ("br " ^ (c) ^ " -> " ^ (l_body) ^ ", " ^ (l_next)));
        emit_label ctx l_body;
        let env' = bind_match_arm ctx env home el arm in
        (match arm.guard with
@@ -17559,8 +17252,7 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
             let cg = ensure_reg ctx og Sa_types.I32 in
             let l_go = fresh_label ctx "MATCH_GO" in
             emit_terminator ctx
-              (Printf.sprintf "br %s -> %s, %s" (operand_text cg)
-                 l_go l_next);
+              ("br " ^ ((operand_text cg)) ^ " -> " ^ (l_go) ^ ", " ^ (l_next));
             emit_label ctx l_go
         | None -> ());
        lower_block_into ctx env' arm.body result;
@@ -17568,7 +17260,7 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
          (place_snapshot ctx, block_diverges ctx env' arm.body)
          :: !place_arms;
        if not (block_diverges ctx env' arm.body) then
-         emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+         emit_terminator ctx ("jmp " ^ (l_end));
        emit_label ctx l_next)
     arms;
   place_merge ctx place_pre_match !place_arms;
@@ -17650,19 +17342,16 @@ and lower_switch_string ctx env (e : expr) (scrut : expr) cases
            let l_next = fresh_label ctx "SWITCH_NEXT" in
            let cmp = fresh_reg ctx in
            emit ctx
-             (Printf.sprintf "%s = call @__sla_str_eq(%s, %s, %s, %s)"
-                cmp (borrow_text sptr) slen
-                (borrow_text (string_const ctx s))
-                (string_of_int (String.length s)));
+             ((cmp) ^ " = call @__sla_str_eq(" ^ ((borrow_text sptr)) ^ ", " ^ (slen) ^ ", " ^ ((borrow_text (string_const ctx s))) ^ ", " ^ ((string_of_int (String.length s))) ^ ")");
            emit_terminator ctx
-             (Printf.sprintf "br %s -> %s, %s" cmp l_body l_next);
+             ("br " ^ (cmp) ^ " -> " ^ (l_body) ^ ", " ^ (l_next));
            emit_label ctx l_body;
            lower_block_into ctx env c.sbody `Void;
            place_cases :=
              (place_snapshot ctx, block_diverges ctx env c.sbody)
              :: !place_cases;
            if not (block_diverges ctx env c.sbody) then
-             emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+             emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_next
        | _ -> ())
     cases;
@@ -17702,7 +17391,7 @@ and lower_switch ctx env (e : expr) scrut cases : operand * ty =
     | Some (Enum_ty ename) ->
         let (home, _) = aggregate_home ctx env scrut in
         let tag = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = load %s+0 as i64" tag home);
+        emit ctx ((tag) ^ " = load " ^ (home) ^ "+0 as i64");
         (tag, Sa_types.I64, Some ename)
     | Some (Prim t) when is_integer_ty t ->
         let (opnd, _) =
@@ -17720,8 +17409,7 @@ and lower_switch ctx env (e : expr) scrut cases : operand * ty =
          | Enum_ty ename ->
              let tag = fresh_reg ctx in
              emit ctx
-               (Printf.sprintf "%s = load %s+0 as i64" tag
-                  (operand_text opnd));
+               ((tag) ^ " = load " ^ ((operand_text opnd)) ^ "+0 as i64");
              (tag, Sa_types.I64, Some ename)
          | Prim t when is_integer_ty t ->
              (operand_text (ensure_reg ctx opnd t), t, None)
@@ -17875,8 +17563,7 @@ and lower_switch ctx env (e : expr) scrut cases : operand * ty =
               with
               | None ->
                   err e.espan
-                    (Printf.sprintf
-                       "enum '%s' has no variant '%s'" ename pv)
+                    ("enum '" ^ (ename) ^ "' has no variant '" ^ (pv) ^ "'")
               | Some (_, disc, _, _) -> Int64.to_string disc))
   in
   let valued_cases =
@@ -17886,7 +17573,7 @@ and lower_switch ctx env (e : expr) scrut cases : operand * ty =
          if c.spat <> SDefault then begin
            if List.mem v !seen then
              err e.espan
-               (Printf.sprintf "duplicate switch pattern for value %s" v);
+               ("duplicate switch pattern for value " ^ (v));
            seen := v :: !seen
          end;
          (v, c))
@@ -17902,16 +17589,16 @@ and lower_switch ctx env (e : expr) scrut cases : operand * ty =
          let l_body = fresh_label ctx "SWITCH_CASE" in
          let l_next = fresh_label ctx "SWITCH_NEXT" in
          let cmp = fresh_reg ctx in
-         emit ctx (Printf.sprintf "%s = eq %s, %s" cmp disc_text v);
+         emit ctx ((cmp) ^ " = eq " ^ (disc_text) ^ ", " ^ (v));
          emit_terminator ctx
-           (Printf.sprintf "br %s -> %s, %s" cmp l_body l_next);
+           ("br " ^ (cmp) ^ " -> " ^ (l_body) ^ ", " ^ (l_next));
          emit_label ctx l_body;
          lower_block_into ctx env c.sbody `Void;
          place_cases :=
            (place_snapshot ctx, block_diverges ctx env c.sbody)
            :: !place_cases;
          if not (block_diverges ctx env c.sbody) then
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_terminator ctx ("jmp " ^ (l_end));
          emit_label ctx l_next
        end)
     valued_cases;
@@ -18136,11 +17823,11 @@ and pin_carried_strings ctx env carried =
                ()
            | Some len_text ->
                let home = fresh_reg ctx in
-               emit ctx (Printf.sprintf "%s = stack_alloc 16" home);
+               emit ctx ((home) ^ " = stack_alloc 16");
                emit ctx
-                 (Printf.sprintf "store %s+0, %s as ptr" home reg);
+                 ("store " ^ (home) ^ "+0, " ^ (reg) ^ " as ptr");
                emit ctx
-                 (Printf.sprintf "store %s+8, %s as u64" home len_text);
+                 ("store " ^ (home) ^ "+8, " ^ (len_text) ^ " as u64");
                Hashtbl.replace ctx.str_pair_homes reg home;
                let slot = fresh_reg ctx in
                Hashtbl.replace ctx.str_len_slots slot ();
@@ -18150,9 +17837,9 @@ and pin_carried_strings ctx env carried =
                in
                if is_digits then
                  emit ctx
-                   (Printf.sprintf "%s = %s as u64" slot len_text)
+                   ((slot) ^ " = " ^ (len_text) ^ " as u64")
                else if slot <> len_text then
-                 emit ctx (Printf.sprintf "%s = %s" slot len_text);
+                 emit ctx ((slot) ^ " = " ^ (len_text));
                Hashtbl.replace ctx.str_lens reg slot;
                Hashtbl.remove ctx.str_maxlen reg
            | None -> ())
@@ -18252,8 +17939,7 @@ and resolve_place ctx env (e : expr) : string * ty * string option =
             with
             | None ->
                 err e.espan
-                  (Printf.sprintf "struct '%s' has no field '%s'"
-                     sname fname)
+                  ("struct '" ^ (sname) ^ "' has no field '" ^ (fname) ^ "'")
             | Some (_, fty, off) ->
                 (* A field write through a Vec index bounds-
                    checks as a write (miss panics 87), so the
@@ -18428,14 +18114,14 @@ and lower_string_return ctx env (e : expr) =
     if Hashtbl.find_opt ctx.str_durable text = Some true then text
     else begin
       let hb = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = alloc %s" hb len_text);
+      emit ctx ((hb) ^ " = alloc " ^ (len_text));
       copy_string_into ctx hb (text, len_text);
       Hashtbl.replace ctx.str_durable hb true;
       hb
     end
   in
-  emit ctx (Printf.sprintf "store %s+0, %s as ptr" out text);
-  emit ctx (Printf.sprintf "store %s+8, %s as u64" out len_text);
+  emit ctx ("store " ^ (out) ^ "+0, " ^ (text) ^ " as ptr");
+  emit ctx ("store " ^ (out) ^ "+8, " ^ (len_text) ^ " as u64");
   release_for_return ctx env (Some e);
   emit_terminator ctx "return"
 
@@ -18472,11 +18158,9 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                  ctx.cur_fname)
       in
       emit ctx
-        (Printf.sprintf "handle fails=%s from %s"
-           (match kinds with
+        ("handle fails=" ^ ((match kinds with
             | [] -> "none"
-            | ks -> String.concat "," ks)
-           source);
+            | ks -> String.concat "," ks)) ^ " from " ^ (source));
       (env, false)
   | Let (name, ann, value)
     when (match value.edesc with
@@ -18601,7 +18285,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
       (match value.edesc with
        | Ident src when is_handle_newtype_ty ctx s.sspan ty ->
            mark_place_moved ctx env s.sspan src
-             (Printf.sprintf "by the let-binding of '%s'" name);
+             ("by the let-binding of '" ^ (name) ^ "'");
            invalidate_view_origin ctx src
        | _ -> ());
       (* unit 19: a let-binding extraction copies (clone on
@@ -18618,9 +18302,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                  (convert ctx s.sspan opnd pf pt, Prim pt)
              | _ ->
                  err s.sspan
-                   (Printf.sprintf
-                      "let '%s' annotated %s but value has type %s" name
-                      (ty_name (Prim pt)) (ty_name ty)))
+                   ("let '" ^ (name) ^ "' annotated " ^ ((ty_name (Prim pt))) ^ " but value has type " ^ ((ty_name ty))))
         | Some Raw_ptr when ty = Prim Sa_types.Ptr ->
             (* A string value bound to a raw ptr annotation
                keeps its known length for later C-string
@@ -18635,8 +18317,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
             (opnd, Raw_ptr)
         | Some t when t <> ty ->
             err s.sspan
-              (Printf.sprintf "let '%s' annotated %s but value has type %s"
-                 name (ty_name t) (ty_name ty))
+              ("let '" ^ (name) ^ "' annotated " ^ ((ty_name t)) ^ " but value has type " ^ ((ty_name ty)))
         | _ -> (opnd, ty)
       in
       (match ty with
@@ -18670,7 +18351,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            (match value.edesc with
             | Ident src ->
                 mark_string_moved ctx src text
-                  (Printf.sprintf "by the let-binding of '%s'" name)
+                  ("by the let-binding of '" ^ (name) ^ "'")
             | _ -> ());
            (* S4c: bind through a named slot register.  A
               computed-string buffer register (stack_alloc)
@@ -18681,7 +18362,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
               register distinct from a moved source. *)
            ctx.reg_counter <- ctx.reg_counter + 1;
            let slot = Printf.sprintf "%s_%d" name ctx.reg_counter in
-           emit ctx (Printf.sprintf "%s = %s" slot text);
+           emit ctx ((slot) ^ " = " ^ (text));
            (* Owned slot: a fresh frame buffer (format/computed/
               call result), released at block/loop exit.  An
               alias of a variable/field/element or durable
@@ -18763,7 +18444,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
              match value.edesc with
              | Ident src ->
                  mark_place_moved ctx env s.sspan src
-                   (Printf.sprintf "by the let-binding of '%s'" name);
+                   ("by the let-binding of '" ^ (name) ^ "'");
                  operand_text opnd
              | Field _ ->
                  (* Clone on extract (unit 19): the field place
@@ -18771,12 +18452,12 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                     block holding a copy of the payload word. *)
                  let (base, mat) = ptr_reg_of ctx opnd in
                  let nb = fresh_reg ctx in
-                 emit ctx (Printf.sprintf "%s = alloc 8" nb);
+                 emit ctx ((nb) ^ " = alloc 8");
                  let w = fresh_reg ctx in
                  emit ctx
-                   (Printf.sprintf "%s = load %s+0 as u64" w base);
-                 emit ctx (Printf.sprintf "store %s+0, %s as u64" nb w);
-                 if mat then emit ctx (Printf.sprintf "!%s" base);
+                   ((w) ^ " = load " ^ (base) ^ "+0 as u64");
+                 emit ctx ("store " ^ (nb) ^ "+0, " ^ (w) ^ " as u64");
+                 if mat then emit ctx ("!" ^ (base));
                  nb
              | _ -> operand_text opnd
            in
@@ -18790,7 +18471,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
              match value.edesc with
              | Ident src ->
                  mark_place_moved ctx env s.sspan src
-                   (Printf.sprintf "by the let-binding of '%s'" name);
+                   ("by the let-binding of '" ^ (name) ^ "'");
                  operand_text opnd
              | Field _ -> refcell_clone ctx s.sspan opnd elem
              | _ -> operand_text opnd
@@ -18824,9 +18505,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                let (ptr, _len, eelem) = slice_pair ctx env value in
                if eelem <> elem then
                  err s.sspan
-                   (Printf.sprintf
-                      "let '%s' value has type %s, expected %s" name
-                      (ty_name (Slice_ty eelem)) (ty_name ty));
+                   ("let '" ^ (name) ^ "' value has type " ^ ((ty_name (Slice_ty eelem))) ^ ", expected " ^ ((ty_name ty)));
                ptr
              end
            in
@@ -18876,7 +18555,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                 named slot like a String. *)
              ctx.reg_counter <- ctx.reg_counter + 1;
              let slot = Printf.sprintf "%s_%d" name ctx.reg_counter in
-             emit ctx (Printf.sprintf "%s = %s" slot text);
+             emit ctx ((slot) ^ " = " ^ (text));
              (match Hashtbl.find_opt ctx.str_lens text with
               | Some len -> Hashtbl.replace ctx.str_lens slot len
               | None -> ());
@@ -18888,9 +18567,9 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            let v = copy_operand ctx s.sspan opnd t in
            (match v with
             | Imm txt ->
-                emit ctx (Printf.sprintf "%s = %s as %s" reg txt (prim_name t))
+                emit ctx ((reg) ^ " = " ^ (txt) ^ " as " ^ ((prim_name t)))
             | Reg r ->
-                if r <> reg then emit ctx (Printf.sprintf "%s = %s" reg r));
+                if r <> reg then emit ctx ((reg) ^ " = " ^ (r)));
            (* Modelled JSON handle provenance follows the
               copy (unit 21 S3b L3b1). *)
            (match opnd with
@@ -19043,8 +18722,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                           let opnd = coerce ctx s.sspan opnd vty ty in
                           let v = wrap ctx s.sspan opnd t in
                           emit ctx
-                            (Printf.sprintf "store %s+0, %s as %s" old_reg
-                               (operand_text v) (prim_name t));
+                            ("store " ^ (old_reg) ^ "+0, " ^ ((operand_text v)) ^ " as " ^ ((prim_name t)));
                           (env, false)
                       | _ ->
                           err s.sspan
@@ -19063,11 +18741,9 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                               (Prim Sa_types.U8)
                           in
                           emit ctx
-                            (Printf.sprintf "store %s+0, %s as ptr"
-                               old_reg text);
+                            ("store " ^ (old_reg) ^ "+0, " ^ (text) ^ " as ptr");
                           emit ctx
-                            (Printf.sprintf "store %s+8, %s as u64"
-                               old_reg len_text);
+                            ("store " ^ (old_reg) ^ "+8, " ^ (len_text) ^ " as u64");
                           (env, false)
                       | Slice_ty elem ->
                           let (ptr, len, eelem) =
@@ -19084,17 +18760,14 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                             slice_heap_copy ctx s.sspan ptr len elem
                           in
                           emit ctx
-                            (Printf.sprintf "store %s+0, %s as ptr"
-                               old_reg ptr);
+                            ("store " ^ (old_reg) ^ "+0, " ^ (ptr) ^ " as ptr");
                           emit ctx
-                            (Printf.sprintf "store %s+8, %s as u64"
-                               old_reg len);
+                            ("store " ^ (old_reg) ^ "+8, " ^ (len) ^ " as u64");
                           (env, false)
                       | Raw_ptr ->
                           let opnd = lower_raw_ptr_arg ctx env value in
                           emit ctx
-                            (Printf.sprintf "store %s+0, %s as ptr"
-                               old_reg (operand_text opnd));
+                            ("store " ^ (old_reg) ^ "+0, " ^ ((operand_text opnd)) ^ " as ptr");
                           (env, false)
                       | Box_ty _ | Refcell_ty _ ->
                           let (opnd, vty) =
@@ -19107,8 +18780,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                                   expected %s"
                                  name (ty_name vty) (ty_name ty));
                           emit ctx
-                            (Printf.sprintf "store %s+0, %s as ptr"
-                               old_reg (operand_text opnd));
+                            ("store " ^ (old_reg) ^ "+0, " ^ ((operand_text opnd)) ^ " as ptr");
                           (env, false)
                       | Prim t ->
                           let (opnd, vty) =
@@ -19117,8 +18789,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                           let opnd = coerce ctx s.sspan opnd vty ty in
                           let v = wrap ctx s.sspan opnd t in
                           emit ctx
-                            (Printf.sprintf "store %s+0, %s as %s"
-                               old_reg (operand_text v) (prim_name t));
+                            ("store " ^ (old_reg) ^ "+0, " ^ ((operand_text v)) ^ " as " ^ ((prim_name t)));
                           (env, false)
                       | _ ->
                           err s.sspan
@@ -19149,11 +18820,10 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                        (match v with
                         | Imm txt ->
                             emit ctx
-                              (Printf.sprintf "%s = %s as %s" old_reg txt
-                                 (prim_name t))
+                              ((old_reg) ^ " = " ^ (txt) ^ " as " ^ ((prim_name t)))
                         | Reg r ->
                             if r <> old_reg then
-                              emit ctx (Printf.sprintf "%s = %s" old_reg r));
+                              emit ctx ((old_reg) ^ " = " ^ (r)));
                        (env, false)
                      end else begin
                        ctx.reg_counter <- ctx.reg_counter + 1;
@@ -19164,11 +18834,10 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                        (match v with
                         | Imm txt ->
                             emit ctx
-                              (Printf.sprintf "%s = %s as %s" reg txt
-                                 (prim_name t))
+                              ((reg) ^ " = " ^ (txt) ^ " as " ^ ((prim_name t)))
                         | Reg r ->
                             if r <> reg then
-                              emit ctx (Printf.sprintf "%s = %s" reg r));
+                              emit ctx ((reg) ^ " = " ^ (r)));
                        ((name, (reg, ty, false)) :: env, false)
                      end
                  | _ ->
@@ -19227,7 +18896,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                                    let d = addr_of ctx old_reg off in
                                    copy_aggregate ctx el.espan d src elem;
                                    if off <> 0 then
-                                     emit ctx (Printf.sprintf "!%s" d);
+                                     emit ctx ("!" ^ (d));
                                    if not coerced then
                                      consume_place_expr ctx env el
                                        "by the array assignment element fill"
@@ -19271,7 +18940,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                                  let d = addr_of ctx old_reg off in
                                  copy_aggregate ctx v.espan d src elem;
                                  if off <> 0 then
-                                   emit ctx (Printf.sprintf "!%s" d)
+                                   emit ctx ("!" ^ (d))
                                done;
                                consume_place_expr ctx env v
                                  "by the array assignment repeat fill"
@@ -19334,16 +19003,13 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                              stored. *)
                           release_overwritten ctx name old_reg ty;
                           let buf = fresh_reg ctx in
-                          emit ctx (Printf.sprintf "%s = alloc 8" buf);
+                          emit ctx ((buf) ^ " = alloc 8");
                           emit ctx
-                            (Printf.sprintf "store %s+0, %s as ptr"
-                               old_reg buf);
+                            ("store " ^ (old_reg) ^ "+0, " ^ (buf) ^ " as ptr");
                           emit ctx
-                            (Printf.sprintf "store %s+8, 0 as u64"
-                               old_reg);
+                            ("store " ^ (old_reg) ^ "+8, 0 as u64");
                           emit ctx
-                            (Printf.sprintf "store %s+16, 0 as u64"
-                               old_reg);
+                            ("store " ^ (old_reg) ^ "+16, 0 as u64");
                           let idx = vec_root_add ctx old_reg buf in
                           vec_store_root_idx ctx old_reg idx;
                           (env, false)
@@ -19380,16 +19046,13 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                       | Assoc_call (tname, "new", [])
                         when tname = coll_kind_name is_map kind ->
                           let buf = fresh_reg ctx in
-                          emit ctx (Printf.sprintf "%s = alloc 8" buf);
+                          emit ctx ((buf) ^ " = alloc 8");
                           emit ctx
-                            (Printf.sprintf "store %s+0, %s as ptr"
-                               old_reg buf);
+                            ("store " ^ (old_reg) ^ "+0, " ^ (buf) ^ " as ptr");
                           emit ctx
-                            (Printf.sprintf "store %s+8, 0 as u64"
-                               old_reg);
+                            ("store " ^ (old_reg) ^ "+8, 0 as u64");
                           emit ctx
-                            (Printf.sprintf "store %s+16, 0 as u64"
-                               old_reg);
+                            ("store " ^ (old_reg) ^ "+16, 0 as u64");
                           (env, false)
                       | _ ->
                           let (src, sty) =
@@ -19448,41 +19111,30 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                                     before they are copied out. *)
                                  let hb = fresh_reg ctx in
                                  emit ctx
-                                   (Printf.sprintf "%s = alloc %s"
-                                      hb len);
+                                   ((hb) ^ " = alloc " ^ (len));
                                  emit ctx
-                                   (Printf.sprintf
-                                      "call @__sla_copy_bytes(%s, %s, %s)"
-                                      hb (borrow_text text) len);
+                                   ("call @__sla_copy_bytes(" ^ (hb) ^ ", " ^ ((borrow_text text)) ^ ", " ^ (len) ^ ")");
                                  ctx.need_str_build <- true;
                                  let oldp = fresh_reg ctx in
                                  emit ctx
-                                   (Printf.sprintf
-                                      "%s = load %s+0 as ptr" oldp
-                                      home);
+                                   ((oldp) ^ " = load " ^ (home) ^ "+0 as ptr");
                                  let oldv = fresh_reg ctx in
                                  emit ctx
-                                   (Printf.sprintf
-                                      "%s = ptr_add %s, 0" oldv oldp);
+                                   ((oldv) ^ " = ptr_add " ^ (oldp) ^ ", 0");
                                  emit ctx
-                                   (Printf.sprintf "!%s" oldp);
+                                   ("!" ^ (oldp));
                                  emit ctx
-                                   (Printf.sprintf "!%s" oldv);
+                                   ("!" ^ (oldv));
                                  emit ctx
-                                   (Printf.sprintf
-                                      "store %s+0, %s as ptr" home
-                                      hb);
+                                   ("store " ^ (home) ^ "+0, " ^ (hb) ^ " as ptr");
                                  emit ctx
-                                   (Printf.sprintf
-                                      "store %s+8, %s as u64" home
-                                      len)
+                                   ("store " ^ (home) ^ "+8, " ^ (len) ^ " as u64")
                              | None ->
                                  if text <> old_reg then begin
                                    emit ctx
-                                     (Printf.sprintf "!%s" old_reg);
+                                     ("!" ^ (old_reg));
                                    emit ctx
-                                     (Printf.sprintf "%s = %s"
-                                        old_reg text)
+                                     ((old_reg) ^ " = " ^ (text))
                                  end);
                             let is_digits =
                               String.length len > 0 && len.[0] >= '0'
@@ -19490,11 +19142,10 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                             in
                             if is_digits then
                               emit ctx
-                                (Printf.sprintf "%s = %s as u64" slot
-                                   len)
+                                ((slot) ^ " = " ^ (len) ^ " as u64")
                             else if slot <> len then
                               emit ctx
-                                (Printf.sprintf "%s = %s" slot len);
+                                ((slot) ^ " = " ^ (len));
                             Hashtbl.remove ctx.str_maxlen old_reg
                         | None ->
                             err s.sspan
@@ -19533,15 +19184,13 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                               place stays live. *)
                            let (base, mat) = ptr_reg_of ctx opnd in
                            let nb = fresh_reg ctx in
-                           emit ctx (Printf.sprintf "%s = alloc 8" nb);
+                           emit ctx ((nb) ^ " = alloc 8");
                            let w = fresh_reg ctx in
                            emit ctx
-                             (Printf.sprintf
-                                "%s = load %s+0 as u64" w base);
+                             ((w) ^ " = load " ^ (base) ^ "+0 as u64");
                            emit ctx
-                             (Printf.sprintf
-                                "store %s+0, %s as u64" nb w);
-                           if mat then emit ctx (Printf.sprintf "!%s" base);
+                             ("store " ^ (nb) ^ "+0, " ^ (w) ^ " as u64");
+                           if mat then emit ctx ("!" ^ (base));
                            nb
                        | _ -> operand_text opnd
                      in
@@ -19550,7 +19199,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                      if pinned then begin
                        if text <> old_reg then
                          emit ctx
-                           (Printf.sprintf "%s = %s" old_reg text);
+                           ((old_reg) ^ " = " ^ (text));
                        (env, false)
                      end else
                        ((name, (text, ty, false)) :: env, false)
@@ -19578,7 +19227,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                      if pinned then begin
                        if text <> old_reg then
                          emit ctx
-                           (Printf.sprintf "%s = %s" old_reg text);
+                           ((old_reg) ^ " = " ^ (text));
                        (env, false)
                      end else
                        ((name, (text, ty, false)) :: env, false)
@@ -19610,7 +19259,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                      if (not self_derived)
                         && Hashtbl.mem ctx.raw_ptr_owned name
                         && text <> old_reg
-                     then emit ctx (Printf.sprintf "!%s" old_reg);
+                     then emit ctx ("!" ^ (old_reg));
                      if raw_ptr_alloc_derived ctx value opnd then
                        Hashtbl.replace ctx.raw_ptr_owned name ()
                      else if not self_derived then
@@ -19618,7 +19267,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                      if pinned then begin
                        if text <> old_reg then
                          emit ctx
-                           (Printf.sprintf "%s = %s" old_reg text);
+                           ((old_reg) ^ " = " ^ (text));
                        (env, false)
                      end else
                        ((name, (text, ty, false)) :: env, false)
@@ -19632,11 +19281,10 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                        (match v with
                         | Imm txt ->
                             emit ctx
-                              (Printf.sprintf "%s = %s as %s" old_reg txt
-                                 (prim_name t))
+                              ((old_reg) ^ " = " ^ (txt) ^ " as " ^ ((prim_name t)))
                         | Reg r ->
                             if r <> old_reg then
-                              emit ctx (Printf.sprintf "%s = %s" old_reg r));
+                              emit ctx ((old_reg) ^ " = " ^ (r)));
                        (env, false)
                      end else begin
                        ctx.reg_counter <- ctx.reg_counter + 1;
@@ -19647,11 +19295,10 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                        (match v with
                         | Imm txt ->
                             emit ctx
-                              (Printf.sprintf "%s = %s as %s" reg txt
-                                 (prim_name t))
+                              ((reg) ^ " = " ^ (txt) ^ " as " ^ ((prim_name t)))
                         | Reg r ->
                             if r <> reg then
-                              emit ctx (Printf.sprintf "%s = %s" reg r));
+                              emit ctx ((reg) ^ " = " ^ (r)));
                        ((name, (reg, ty, false)) :: env, false)
                      end
                  | Iter_ty elem ->
@@ -19729,8 +19376,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                    when src <> name
                         && is_handle_newtype_ty ctx s.sspan ty ->
                      mark_place_moved ctx env s.sspan src
-                       (Printf.sprintf "by the assignment to '%s'"
-                          name);
+                       ("by the assignment to '" ^ (name) ^ "'");
                      invalidate_view_origin ctx src
                  | _ -> ());
                 clear_place ctx name
@@ -19782,8 +19428,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                  | Prim t when is_integer_ty t || is_float_ty t ->
                      let old_v = fresh_reg ctx in
                      emit ctx
-                       (Printf.sprintf "%s = load %s+0 as %s" old_v addr
-                          (prim_name t));
+                       ((old_v) ^ " = load " ^ (addr) ^ "+0 as " ^ ((prim_name t)));
                      let bin =
                        { edesc =
                            Binary
@@ -19802,8 +19447,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                      let opnd = coerce ctx s.sspan opnd vty (Prim t) in
                      let v = wrap ctx s.sspan opnd t in
                      emit ctx
-                       (Printf.sprintf "store %s+0, %s as %s" addr
-                          (operand_text v) (prim_name t))
+                       ("store " ^ (addr) ^ "+0, " ^ ((operand_text v)) ^ " as " ^ ((prim_name t)))
                  | _ ->
                      err s.sspan
                        (Printf.sprintf
@@ -19818,7 +19462,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            (match miss with
             | Some l_miss ->
                 let l_end = fresh_label ctx "PLACEW_END" in
-                emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+                emit_terminator ctx ("jmp " ^ (l_end));
                 emit_label ctx l_miss;
                 (* Out-of-bounds write panics with code 87, the
                    referee index-assign path's code. *)
@@ -19867,9 +19511,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            in
            if sty <> ret then
              err s.sspan
-               (Printf.sprintf
-                  "return value has type %s, expected %s"
-                  (ty_name sty) (ty_name ret));
+               ("return value has type " ^ ((ty_name sty)) ^ ", expected " ^ ((ty_name ret)));
            copy_or_move_aggregate ctx s.sspan
              (if local then "ret_local" else "ret") out src ret
              (fresh || local);
@@ -19896,9 +19538,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            let (src, selem, fresh) = lower_vec_value_mv ctx env ~expected:elem e in
            if Vec_ty selem <> Vec_ty elem then
              err s.sspan
-               (Printf.sprintf
-                  "return value has type %s, expected %s"
-                  (ty_name (Vec_ty selem)) (ty_name (Vec_ty elem)));
+               ("return value has type " ^ ((ty_name (Vec_ty selem))) ^ ", expected " ^ ((ty_name (Vec_ty elem))));
            copy_or_move_vec ctx s.sspan
              (if local then "ret_local_vec" else "ret_vec") out src elem
              (fresh || local);
@@ -19908,7 +19548,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            let opnd = raw_ptr_return_operand ctx env e in
            release_for_return ctx env (Some e);
            emit_terminator ctx
-             (Printf.sprintf "return %s" (operand_text opnd))
+             ("return " ^ ((operand_text opnd)))
        | Some e, Box_ty elem ->
            (* Box return: the alloc base returns as a ptr
               register; ownership transfers to the caller. *)
@@ -19918,18 +19558,16 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            in
            if ty <> Box_ty elem then
              err s.sspan
-               (Printf.sprintf
-                  "return value has type %s, expected %s"
-                  (ty_name ty) (ty_name (Box_ty elem)));
+               ("return value has type " ^ ((ty_name ty)) ^ ", expected " ^ ((ty_name (Box_ty elem))));
            release_for_return ctx env (Some e);
            emit_terminator ctx
-             (Printf.sprintf "return %s" (operand_text opnd))
+             ("return " ^ ((operand_text opnd)))
        | Some e, Prim ret ->
            let (opnd, ty) = lower_expr ctx env ~expected:(Some (Prim ret)) e in
            let opnd = coerce ctx s.sspan opnd ty (Prim ret) in
            let wrapped = wrap ctx s.sspan opnd ret in
            release_for_return ctx env (Some e);
-           emit_terminator ctx (Printf.sprintf "return %s" (operand_text wrapped))
+           emit_terminator ctx ("return " ^ ((operand_text wrapped)))
        | Some e, Array_ty (elem, n) ->
            (* Array returns copy out through the caller out-home,
               like aggregate returns (unit 11). *)
@@ -19944,10 +19582,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            let (src, selem, sn) = lower_array_value ctx env e in
            if Array_ty (selem, sn) <> Array_ty (elem, n) then
              err s.sspan
-               (Printf.sprintf
-                  "return value has type %s, expected %s"
-                  (ty_name (Array_ty (selem, sn)))
-                  (ty_name (Array_ty (elem, n))));
+               ("return value has type " ^ ((ty_name (Array_ty (selem, sn)))) ^ ", expected " ^ ((ty_name (Array_ty (elem, n)))));
            array_copy ctx s.sspan out src elem n;
            release_for_return ctx env (Some e);
            emit_terminator ctx "return"
@@ -19965,9 +19600,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            let (src, sty) = lower_coll_value ctx env e in
            if not (coll_compat ret sty) then
              err s.sspan
-               (Printf.sprintf
-                  "return value has type %s, expected %s"
-                  (ty_name sty) (ty_name ret));
+               ("return value has type " ^ ((ty_name sty)) ^ ", expected " ^ ((ty_name ret)));
            coll_copy_into ctx s.sspan out src ret;
            release_for_return ctx env (Some e);
            emit_terminator ctx "return"
@@ -19992,12 +19625,10 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            in
            if ty <> Refcell_ty elem then
              err s.sspan
-               (Printf.sprintf
-                  "return value has type %s, expected %s"
-                  (ty_name ty) (ty_name (Refcell_ty elem)));
+               ("return value has type " ^ ((ty_name ty)) ^ ", expected " ^ ((ty_name (Refcell_ty elem))));
            release_for_return ctx env (Some e);
            emit_terminator ctx
-             (Printf.sprintf "return %s" (operand_text opnd))
+             ("return " ^ ((operand_text opnd)))
        | Some _, (Ty_var _ | Generic_ty _) -> err s.sspan "internal: generic type was not monomorphized");
       (match value with
        | Some e ->
@@ -20041,7 +19672,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
        | _ -> err cond.espan "while condition must be a bool");
       let cc = ensure_reg ctx oc Sa_types.I32 in
       emit_terminator ctx
-        (Printf.sprintf "br %s -> %s, %s" (operand_text cc) l_body l_end);
+        ("br " ^ ((operand_text cc)) ^ " -> " ^ (l_body) ^ ", " ^ (l_end));
       emit_label ctx l_body;
       ctx.loops <- (l_end, l_cond) :: ctx.loops;
       let place_pre_loop = place_snapshot ctx in
@@ -20061,7 +19692,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
       place_merge ctx place_pre_loop [ (place_body, false) ];
       ctx.loops <- List.tl ctx.loops;
       if not ctx.diverged then
-        emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+        emit_terminator ctx ("jmp " ^ (l_cond));
       emit_label ctx l_end;
       (env, false)
   | For (name, lo, hi, body) ->
@@ -20083,8 +19714,8 @@ and lower_stmt ctx env (s : stmt) : env * bool =
       let vlo = copy_operand ctx s.sspan olo ty in
       (match vlo with
        | Imm txt ->
-           emit ctx (Printf.sprintf "%s = %s as %s" slot txt (prim_name ty))
-       | Reg r -> emit ctx (Printf.sprintf "%s = %s" slot r));
+           emit ctx ((slot) ^ " = " ^ (txt) ^ " as " ^ ((prim_name ty)))
+       | Reg r -> emit ctx ((slot) ^ " = " ^ (r)));
       let hi_reg = ensure_reg ctx ohi ty in
       let carried = collect_carried env body in
       let env' = pin_carried_strings ctx (pin_env env carried) carried in
@@ -20096,15 +19727,14 @@ and lower_stmt ctx env (s : stmt) : env * bool =
       let cmp = fresh_reg ctx in
       let cmp_op = if is_signed_ty ty then "slt" else "ult" in
       emit ctx
-        (Printf.sprintf "%s = %s %s, %s" cmp cmp_op slot
-           (operand_text hi_reg));
+        ((cmp) ^ " = " ^ (cmp_op) ^ " " ^ (slot) ^ ", " ^ ((operand_text hi_reg)));
       emit_terminator ctx
-        (Printf.sprintf "br %s -> %s, %s" cmp l_body l_end);
+        ("br " ^ (cmp) ^ " -> " ^ (l_body) ^ ", " ^ (l_end));
       emit_label ctx l_body;
       ctx.reg_counter <- ctx.reg_counter + 1;
       let var_reg = Printf.sprintf "%s_%d" name ctx.reg_counter in
       let vslot = copy_operand ctx s.sspan (Reg slot) ty in
-      emit ctx (Printf.sprintf "%s = %s" var_reg (operand_text vslot));
+      emit ctx ((var_reg) ^ " = " ^ ((operand_text vslot)));
       let body_env = (name, (var_reg, Prim ty, true)) :: env' in
       ctx.loops <- (l_end, l_step) :: ctx.loops;
       let place_pre_loop = place_snapshot ctx in
@@ -20124,14 +19754,14 @@ and lower_stmt ctx env (s : stmt) : env * bool =
       ctx.loops <- List.tl ctx.loops;
       let step_reachable = (not ctx.diverged) || body_has_continue body in
       if not ctx.diverged then
-        emit_terminator ctx (Printf.sprintf "jmp %s" l_step);
+        emit_terminator ctx ("jmp " ^ (l_step));
       if step_reachable then begin
         emit_label ctx l_step;
         let nxt = fresh_reg ctx in
-        emit ctx (Printf.sprintf "%s = add %s, 1" nxt slot);
+        emit ctx ((nxt) ^ " = add " ^ (slot) ^ ", 1");
         let v = copy_operand ctx s.sspan (Reg nxt) ty in
-        emit ctx (Printf.sprintf "%s = %s" slot (operand_text v));
-        emit_terminator ctx (Printf.sprintf "jmp %s" l_cond)
+        emit ctx ((slot) ^ " = " ^ ((operand_text v)));
+        emit_terminator ctx ("jmp " ^ (l_cond))
       end;
       emit_label ctx l_end;
       (env, false)
@@ -20141,14 +19771,14 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            (* unit 21 S4b-3: body locals die on the break
               edge too. *)
            release_loop_locals ctx env;
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_break);
+           emit_terminator ctx ("jmp " ^ (l_break));
            (env, true)
        | [] -> err s.sspan "break outside a loop")
   | Continue ->
       (match ctx.loops with
        | (_, l_cont) :: _ ->
            release_loop_locals ctx env;
-           emit_terminator ctx (Printf.sprintf "jmp %s" l_cont);
+           emit_terminator ctx ("jmp " ^ (l_cont));
            (env, true)
        | [] -> err s.sspan "continue outside a loop")
 
@@ -21015,22 +20645,17 @@ let lower_func ctx (f : func_decl) =
   end;
   if f.is_proto then begin
     Buffer.add_string ctx.out
-      (Printf.sprintf "@extern %s(%s) -> %s%s\n\n" f.fname param_text
-         sa_ret_name (fails_suffix f))
+      ("@extern " ^ (f.fname) ^ "(" ^ (param_text) ^ ") -> " ^ (sa_ret_name) ^ ((fails_suffix f)) ^ "\n\n")
   end else begin
     Buffer.add_string ctx.out
-      (Printf.sprintf "@%s(%s) -> %s%s:\n" f.fname param_text
-         sa_ret_name (fails_suffix f));
+      ("@" ^ (f.fname) ^ "(" ^ (param_text) ^ ") -> " ^ (sa_ret_name) ^ ((fails_suffix f)) ^ ":\n");
     emit_label ctx "L_ENTRY";
     (match f.fcaps with
      | Some caps when f.fname = "main" ->
          List.iter
            (fun cap ->
               emit ctx
-                (Printf.sprintf
-                   "%s = assume_cap %s from contract:%s:%d"
-                   (cap_token_reg cap) (cap_kind_name cap)
-                   (cap_contract_id f.fname cap) f.fspan.line))
+                (((cap_token_reg cap)) ^ " = assume_cap " ^ ((cap_kind_name cap)) ^ " from contract:" ^ ((cap_contract_id f.fname cap)) ^ ":" ^ string_of_int (f.fspan.line)))
            caps
      | _ -> ());
     (* Aggregate parameters arrive as caller home pointers and
@@ -21127,9 +20752,9 @@ let lower_func ctx (f : func_decl) =
     (match (f.is_variadic, f.va_name) with
      | true, Some vname ->
          let cursor = fresh_reg ctx in
-         emit ctx (Printf.sprintf "%s = stack_alloc 8" cursor);
+         emit ctx ((cursor) ^ " = stack_alloc 8");
          emit ctx
-           (Printf.sprintf "store %s+0, __sla_va as ptr" cursor);
+           ("store " ^ (cursor) ^ "+0, __sla_va as ptr");
          Hashtbl.replace ctx.va_cursors vname cursor
      | _ -> ());
     (* A trailing match/switch/if statement whose arms
@@ -21212,9 +20837,7 @@ let lower_func ctx (f : func_decl) =
           in
           if sty <> ret then
             err t.espan
-              (Printf.sprintf
-                 "function tail has type %s, expected %s"
-                 (ty_name sty) (ty_name ret));
+              ("function tail has type " ^ ((ty_name sty)) ^ ", expected " ^ ((ty_name ret)));
           copy_or_move_aggregate ctx t.espan
             (if local then "ret_local" else "ret") out src ret
             (fresh || local);
@@ -21230,9 +20853,7 @@ let lower_func ctx (f : func_decl) =
           let (_opnd, _ty) = lower_expr ctx env' ~expected:None t in
           if not ctx.diverged then
             err f.fspan
-              (Printf.sprintf
-                 "function '%s' may reach its end without returning a value"
-                 (display_fname f.fname))
+              ("function '" ^ ((display_fname f.fname)) ^ "' may reach its end without returning a value")
       | Some t, Vec_ty elem ->
           let out =
             match ctx.cur_out with
@@ -21245,9 +20866,7 @@ let lower_func ctx (f : func_decl) =
           let (src, selem) = lower_vec_value ctx env' ~expected:elem t in
           if Vec_ty selem <> Vec_ty elem then
             err t.espan
-              (Printf.sprintf
-                 "function tail has type %s, expected %s"
-                 (ty_name (Vec_ty selem)) (ty_name (Vec_ty elem)));
+              ("function tail has type " ^ ((ty_name (Vec_ty selem))) ^ ", expected " ^ ((ty_name (Vec_ty elem))));
           vec_copy_into ctx t.espan out src elem;
           release_for_return ctx env' (Some t);
           emit_terminator ctx "return"
@@ -21263,9 +20882,7 @@ let lower_func ctx (f : func_decl) =
           let (src, sty) = lower_coll_value ctx env' t in
           if not (coll_compat ret sty) then
             err t.espan
-              (Printf.sprintf
-                 "function tail has type %s, expected %s"
-                 (ty_name sty) (ty_name ret));
+              ("function tail has type " ^ ((ty_name sty)) ^ ", expected " ^ ((ty_name ret)));
           coll_copy_into ctx t.espan out src ret;
           release_for_return ctx env' (Some t);
           emit_terminator ctx "return"
@@ -21281,10 +20898,7 @@ let lower_func ctx (f : func_decl) =
           let (src, selem, sn) = lower_array_value ctx env' t in
           if Array_ty (selem, sn) <> Array_ty (elem, n) then
             err t.espan
-              (Printf.sprintf
-                 "function tail has type %s, expected %s"
-                 (ty_name (Array_ty (selem, sn)))
-                 (ty_name (Array_ty (elem, n))));
+              ("function tail has type " ^ ((ty_name (Array_ty (selem, sn)))) ^ ", expected " ^ ((ty_name (Array_ty (elem, n)))));
           array_copy ctx t.espan out src elem n;
           release_for_return ctx env' (Some t);
           emit_terminator ctx "return"
@@ -21293,7 +20907,7 @@ let lower_func ctx (f : func_decl) =
           let opnd = raw_ptr_return_operand ctx env' t in
           release_for_return ctx env' (Some t);
           emit_terminator ctx
-            (Printf.sprintf "return %s" (operand_text opnd))
+            ("return " ^ ((operand_text opnd)))
       | Some t, Box_ty elem ->
           box_check_elem t.espan elem;
           let (opnd, ty) =
@@ -21301,18 +20915,16 @@ let lower_func ctx (f : func_decl) =
           in
           if ty <> Box_ty elem then
             err t.espan
-              (Printf.sprintf
-                 "function tail has type %s, expected %s"
-                 (ty_name ty) (ty_name (Box_ty elem)));
+              ("function tail has type " ^ ((ty_name ty)) ^ ", expected " ^ ((ty_name (Box_ty elem))));
           release_for_return ctx env' (Some t);
           emit_terminator ctx
-            (Printf.sprintf "return %s" (operand_text opnd))
+            ("return " ^ ((operand_text opnd)))
       | Some t, Prim ret when ret <> Sa_types.Void ->
           let (opnd, ty) = lower_expr ctx env' ~expected:(Some (Prim ret)) t in
           let opnd = coerce ctx t.espan opnd ty (Prim ret) in
           let wrapped = wrap ctx t.espan opnd ret in
           release_for_return ctx env' (Some t);
-          emit_terminator ctx (Printf.sprintf "return %s" (operand_text wrapped))
+          emit_terminator ctx ("return " ^ ((operand_text wrapped)))
       | Some t, _ ->
           let (_opnd, _ty) = lower_expr ctx env' ~expected:None t in
           release_for_return ctx env' (Some t);
@@ -21322,9 +20934,7 @@ let lower_func ctx (f : func_decl) =
           emit_terminator ctx "return"
       | None, _ ->
           err f.fspan
-            (Printf.sprintf
-               "function '%s' may reach its end without returning a value"
-               (display_fname f.fname))
+            ("function '" ^ ((display_fname f.fname)) ^ "' may reach its end without returning a value")
     end;
     Hashtbl.clear ctx.va_cursors;
     Buffer.add_char ctx.out '\n'
@@ -21391,7 +21001,7 @@ let lower_test ctx (t : test_decl) =
     Buffer.contents b
   in
   Buffer.add_string ctx.out
-    (Printf.sprintf "@test \"%s\"() -> void:\n" escaped);
+    ("@test \"" ^ (escaped) ^ "\"() -> void:\n");
   emit_label ctx "L_ENTRY";
   let (env', diverged) = lower_stmts ctx [] t.tbody.stmts in
   (match t.tbody.tail with
@@ -21487,14 +21097,20 @@ let lower_program (prog : program) : string =
   fresh_home_ctr := 0; vgrow_used := false;
   let prog = Sla_mono.monomorphize prog in
   let (structs, enums) = build_layouts prog in
-  let sigs = Hashtbl.create 16 in
-  let methods = Hashtbl.create 16 in
+  (* AW lower: presize the program-scale tables and the SA
+     output buffer from the declaration count.  A large crate
+     has ~4.8k functions / ~2.9k string consts / ~14.5MB of SA;
+     starting every table at 16 buckets and the buffer at 4KiB
+     paid repeated rehash/doubling copies on every compile. *)
+  let ndecls = List.length prog.decls in
+  let sigs = Hashtbl.create (max 16 ndecls) in
+  let methods = Hashtbl.create (max 16 (ndecls / 2)) in
   List.iter
     (fun d ->
        match d with
        | Func f ->
            if Hashtbl.mem sigs f.fname then
-             err f.fspan (Printf.sprintf "duplicate function '%s'" f.fname);
+             err f.fspan ("duplicate function '" ^ (f.fname) ^ "'");
            Hashtbl.add sigs f.fname f
        | Impl im ->
            let self_ty =
@@ -21511,16 +21127,13 @@ let lower_program (prog : program) : string =
              (fun ((m : func_decl), has_self) ->
                 if Hashtbl.mem methods (im.itype, m.fname) then
                   err m.fspan
-                    (Printf.sprintf
-                       "duplicate method '%s::%s'" im.itype m.fname);
+                    ("duplicate method '" ^ (im.itype) ^ "::" ^ (m.fname) ^ "'");
                 let mangled =
                   Printf.sprintf "__sla_m_%s_%s" im.itype m.fname
                 in
                 if Hashtbl.mem sigs mangled then
                   err m.fspan
-                    (Printf.sprintf
-                       "method '%s::%s' collides with function '%s'"
-                       im.itype m.fname mangled);
+                    ("method '" ^ (im.itype) ^ "::" ^ (m.fname) ^ "' collides with function '" ^ (mangled) ^ "'");
                 let full =
                   { m with
                     fname = mangled;
@@ -21591,13 +21204,14 @@ let lower_program (prog : program) : string =
   let ctx =
     { sigs; structs; enums; methods;
       const_values = Hashtbl.create 16;
-      out = Buffer.create 4096; reg_counter = 0; label_counter = 0;
+      out = Buffer.create (max 4096 (min (1 lsl 24) (ndecls * 2048)));
+      reg_counter = 0; label_counter = 0;
       cur_ret = Prim Sa_types.Void; cur_out = None;
       cur_fname = ""; diverged = false;
       cur_fcaps = None; cur_ffails = None;
       cap_used = Hashtbl.create 4; contract_regs = [];
-      consts = Hashtbl.create 16; const_order = [];
-      str_info = Hashtbl.create 16;
+      consts = Hashtbl.create (max 16 (ndecls / 2)); const_order = [];
+      str_info = Hashtbl.create (max 16 (ndecls / 2));
     str_lens = Hashtbl.create 16;
     str_len_slots = Hashtbl.create 16;
     str_slots = Hashtbl.create 16;
@@ -21623,8 +21237,8 @@ let lower_program (prog : program) : string =
       need_fmt_f64 = false; loops = [];
       borrow_params = Hashtbl.create 8;
       ref_params = Hashtbl.create 8;
-      may_write = Hashtbl.create 64; may_write_ready = false;
-      ret_view = Hashtbl.create 64; ret_view_ready = false;
+      may_write = Hashtbl.create (max 64 ndecls); may_write_ready = false;
+      ret_view = Hashtbl.create (max 64 ndecls); ret_view_ready = false;
       active_borrows = []; borrow_group_counter = 0;
       view_origins = []; view_invalidated = Hashtbl.create 8;
       cur_ret_origin = None;
@@ -21724,8 +21338,7 @@ let lower_program (prog : program) : string =
       let name = List.nth ctx.copy_helper_order idx in
       let ty = Hashtbl.find ctx.copy_helpers name in
       Buffer.add_string ctx.out
-        (Printf.sprintf "@%s(sla_cpy_dst: ptr, sla_cpy_src: ptr) -> void:\n"
-           (deepcopy_helper_name name));
+        ("@" ^ ((deepcopy_helper_name name)) ^ "(sla_cpy_dst: ptr, sla_cpy_src: ptr) -> void:\n");
       emit_label ctx "L_ENTRY";
       ctx.copy_expanding <- [ name ];
       copy_bytes ctx "sla_cpy_dst" "sla_cpy_src"
@@ -21744,8 +21357,7 @@ let lower_program (prog : program) : string =
       let hname = List.nth !vcopy_helper_order idx in
       let elem = Hashtbl.find vcopy_helpers hname in
       Buffer.add_string ctx.out
-        (Printf.sprintf "@%s(sla_cpy_dst: ptr, sla_cpy_src: ptr) -> void:\n"
-           hname);
+        ("@" ^ (hname) ^ "(sla_cpy_dst: ptr, sla_cpy_src: ptr) -> void:\n");
       emit_label ctx "L_ENTRY";
       ctx.copy_expanding <- [];
       Hashtbl.clear ctx.vec_roots;
@@ -21768,7 +21380,7 @@ let lower_program (prog : program) : string =
   List.iter
     (fun size ->
        Buffer.add_string ctx.out
-         (Printf.sprintf "@__sla_move_%d(sla_mv_dst: ptr, sla_mv_src: ptr) -> void:\n" size);
+         ("@__sla_move_" ^ string_of_int (size) ^ "(sla_mv_dst: ptr, sla_mv_src: ptr) -> void:\n");
        emit_label ctx "L_ENTRY";
        copy_bytes ctx "sla_mv_dst" "sla_mv_src" size;
        emit_terminator ctx "return";
@@ -21786,8 +21398,7 @@ let lower_program (prog : program) : string =
       let name = List.nth ctx.release_helper_order idx in
       let ty = Hashtbl.find ctx.release_helpers name in
       Buffer.add_string ctx.out
-        (Printf.sprintf "@%s(sla_rel_addr: ptr) -> void:\n"
-           (release_helper_name "__sla_release_" name));
+        ("@" ^ ((release_helper_name "__sla_release_" name)) ^ "(sla_rel_addr: ptr) -> void:\n");
       emit_label ctx "L_ENTRY";
       ctx.release_expanding <- [ name ];
       (match ty with
@@ -21809,8 +21420,7 @@ let lower_program (prog : program) : string =
       let hname = List.nth !relelems_helper_order idx in
       let elem = Hashtbl.find relelems_helpers hname in
       Buffer.add_string ctx.out
-        (Printf.sprintf "@%s(sla_rel_buf: ptr, sla_rel_len: u64) -> void:\n"
-           hname);
+        ("@" ^ (hname) ^ "(sla_rel_buf: ptr, sla_rel_len: u64) -> void:\n");
       emit_label ctx "L_ENTRY";
       ctx.release_expanding <- [];
       release_elems_loop ctx "sla_rel_buf" "sla_rel_len" elem;
@@ -21832,8 +21442,7 @@ let lower_program (prog : program) : string =
       let name = List.nth ctx.reldup_helper_order idx in
       let ty = Hashtbl.find ctx.reldup_helpers name in
       Buffer.add_string ctx.out
-        (Printf.sprintf "@%s(sla_rel_addr: ptr) -> void:\n"
-           (release_helper_name "__sla_reldup_" name));
+        ("@" ^ ((release_helper_name "__sla_reldup_" name)) ^ "(sla_rel_addr: ptr) -> void:\n");
       emit_label ctx "L_ENTRY";
       ctx.reldup_expanding <- [ name ];
       (match ty with
@@ -21893,8 +21502,7 @@ let lower_program (prog : program) : string =
            ctx.consts ""
        in
        Buffer.add_string head
-         (Printf.sprintf "@const %s = utf8:\"%s\"\n" name
-            (escape_utf8 content)))
+         ("@const " ^ (name) ^ " = utf8:\"" ^ ((escape_utf8 content)) ^ "\"\n"))
     (List.rev ctx.const_order);
   if ctx.const_order <> [] then Buffer.add_char head '\n';
   if ctx.need_str_eq_helper then
