@@ -38,6 +38,13 @@ let usage =
   \        [--jobs N] [--out-dir DIR] [-o out]  SLA -> SA -> asm/.o in-process\n\
   \        (cold by default: defcache off unless SLA_DEFCACHE is set\n\
   \         or --defcache; batch needs --out-dir, default jobs = cores<=4)\n\
+  \  build [file.sla|dir]... [-o out] [--jobs N] [--cold|--defcache]\n\
+  \        [--emit exe|obj|asm|sa] [--out-dir DIR] [--keep-sa] [--keep-asm]\n\
+  \        [--strip]  sla build: single file, multi-unit, or project\n\
+  \        (no arg / dir: sa.mod|sla.toml upward, entry src/main.sla,\n\
+  \         out target/<name>); SA text stays in memory, asm is piped\n\
+  \         to as on stdin -- neither lands on disk unless --keep-*\n\
+  \        (alias: sa sla build ...; symlink sla -> sa for sla build)\n\
   \  build-js <file.sa> [-o out.mjs] [--format esm|cjs]\n\
   \  build-ll <file.sa> [-o out.ll]           LLVM IR text\n\
   \  build-wasm <file.sa> [-o out.wasm]       WebAssembly binary\n\
@@ -156,6 +163,14 @@ let split_options args =
     | x :: rest when String.length x > 7 && String.sub x 0 7 = "--link=" ->
         value_opts := ("link", String.sub x 7 (String.length x - 7)) :: !value_opts;
         go rest
+    | "--emit" :: v :: rest ->
+        value_opts := ("emit", v) :: !value_opts; go rest
+    | x :: rest when String.length x > 7 && String.sub x 0 7 = "--emit=" ->
+        value_opts := ("emit", String.sub x 7 (String.length x - 7)) :: !value_opts;
+        go rest
+    | "--keep-sa" :: rest -> flags := "keep-sa" :: !flags; go rest
+    | "--keep-asm" :: rest -> flags := "keep-asm" :: !flags; go rest
+    | "--strip" :: rest -> flags := "strip" :: !flags; go rest
     | "--object" :: rest -> flags := "object" :: !flags; go rest
     | "--emit-obj" :: rest -> flags := "emit-obj" :: !flags; go rest
     | "--cold" :: rest -> flags := "cold" :: !flags; go rest
@@ -1321,6 +1336,702 @@ let do_build_sla opts flags pos =
         buckets;
       if !failures > 0 then 1 else 0
 
+(* sla build: user-facing build over the same in-process path
+   as build-sla, one step further -- it links an executable.
+
+     sla build hello.sla            single file -> ./hello
+     sla build a.sla b.sla -o prog  multi-unit (object mode +
+                                    synthesized runtime unit)
+     sla build [dir]                project: sa.mod / sla.toml /
+                                    sla.mod found upward from dir
+                                    (default cwd), entry
+                                    src/main.sla (or main.sla, or
+                                    manifest entry/units), output
+                                    <root>/target/<name>
+
+   The SA text never lands on disk: compile_to_sa feeds
+   Compile.load_source in memory exactly as build-sla does.
+   The asm text does not land either: it is piped to
+   `as -o unit.o -` on stdin.  Only the intermediate .o files
+   (in a private temp dir, removed after linking) and the
+   final executable touch disk.  --keep-sa / --keep-asm are
+   the explicit opt-in to also write those texts beside the
+   output; --emit sa|asm writes just that text (single unit).
+
+   Multi-unit: each .sla compiles in object mode; the runtime
+   unit is synthesized in memory from the builtin names the
+   units' asm references but does not define (declared as
+   @extern lines, Emit_asm Runtime mode), so no runtime.sa
+   file is needed either.  Cross-unit calls use the ordinary
+   `extern fn helper() -> i32;` declaration in the caller.
+
+   Cold by default, same contract as build-sla (defcache off
+   unless SLA_DEFCACHE is set or --defcache).  Static only. *)
+
+let build_mkdir_p dir =
+  let rec go d =
+    if d = "" || d = "." || d = "/" then ()
+    else if Sys.file_exists d then ()
+    else begin
+      go (Filename.dirname d);
+      try Unix.mkdir d 0o755
+      with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+    end
+  in
+  go dir
+
+let build_run ?stdin_text argv =
+  (* Run argv, optionally feeding stdin_text on stdin (the asm
+     pipe).  Returns the exit code; 127 if exec fails. *)
+  Sys.set_signal Sys.sigpipe Sys.Signal_ignore;
+  try
+    match stdin_text with
+    | None ->
+        (match Unix.fork () with
+         | 0 ->
+             (try Unix.execvp argv.(0) argv with _ -> Unix._exit 127)
+         | pid ->
+             (match Unix.waitpid [] pid with
+              | (_, Unix.WEXITED n) -> n
+              | _ -> 1))
+    | Some text ->
+        let (rd, wr) = Unix.pipe () in
+        (match Unix.fork () with
+         | 0 ->
+             Unix.close wr;
+             Unix.dup2 rd Unix.stdin;
+             Unix.close rd;
+             (try Unix.execvp argv.(0) argv with _ -> Unix._exit 127)
+         | pid ->
+             Unix.close rd;
+             let bytes = Bytes.of_string text in
+             let len = Bytes.length bytes in
+             let rec write_all off =
+               if off < len then
+                 match Unix.write wr bytes off (len - off) with
+                 | n -> write_all (off + n)
+                 | exception Unix.Unix_error (Unix.EINTR, _, _) ->
+                     write_all off
+                 | exception Unix.Unix_error (Unix.EPIPE, _, _) -> ()
+             in
+             write_all 0;
+             Unix.close wr;
+             (match Unix.waitpid [] pid with
+              | (_, Unix.WEXITED n) -> n
+              | _ -> 1))
+  with Unix.Unix_error (e, _, _) ->
+    Printf.eprintf "error: build: cannot run %s: %s\n%!" argv.(0)
+      (Unix.error_message e);
+    127
+
+let build_compile_unit mode path =
+  (* (code, sa_text, asm_text); SA stays in memory. *)
+  try
+    let src = read_file path in
+    let sa = Sla_frontend.compile_to_sa ~filename:path src in
+    let m =
+      Compile.load_source
+        ~filename:(replace_sla_extension path ".sa") sa
+    in
+    let _gas = Compile.verify m in
+    let asm = Emit_asm.emit_asm ~link:Emit_asm.Static ~mode m in
+    (0, sa, asm)
+  with
+  | Sla_error.Error (span, msg) ->
+      Printf.eprintf "%s\n%!" (Sla_error.format ~filename:path (span, msg));
+      (2, "", "")
+  | Trap.Trap_exn r ->
+      Printf.eprintf "%s: " path;
+      print_trap r;
+      (1, "", "")
+  | Emit_asm.Emit_error msg ->
+      Printf.eprintf "error: build %s: %s\n%!" path msg;
+      (1, "", "")
+  | Sys_error msg ->
+      Printf.eprintf "error: build %s: %s\n%!" path msg;
+      (1, "", "")
+
+let build_builtin_set =
+  lazy
+    (let set = Hashtbl.create 2048 in
+     String.split_on_char '\n' Emit_asm.builtin_externs_raw
+     |> List.iter (fun line ->
+            String.split_on_char ' ' line
+            |> List.iter (fun w ->
+                   if w <> "" then Hashtbl.replace set w ()));
+     set)
+
+let build_undefined_builtins asm =
+  (* Builtin names referenced by the asm but not defined in it.
+     Token scan (idents only); a name inside a comment or string
+     may over-declare a runtime builtin, which is harmless --
+     the runtime unit just carries an unused implementation.
+     Defined labels (name: / .set name,) are excluded. *)
+  let builtins = Lazy.force build_builtin_set in
+  let defined = Hashtbl.create 256 in
+  let is_ident c =
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9') || c = '_' || c = '.'
+  in
+  List.iter
+    (fun line ->
+       let t = String.trim line in
+       let n = String.length t in
+       if n > 1 && t.[n - 1] = ':' then begin
+         let name = String.sub t 0 (n - 1) in
+         if String.for_all is_ident name then
+           Hashtbl.replace defined name ()
+       end
+       else if Util.starts_with t ".set " then begin
+         let rest = String.sub t 5 (n - 5) in
+         match String.index_opt rest ',' with
+         | Some i ->
+             Hashtbl.replace defined (String.trim (String.sub rest 0 i)) ()
+         | None -> ()
+       end)
+    (String.split_on_char '\n' asm);
+  let found = Hashtbl.create 64 in
+  let n = String.length asm in
+  let i = ref 0 in
+  while !i < n do
+    if is_ident asm.[!i] then begin
+      let start = !i in
+      while !i < n && is_ident asm.[!i] do incr i done;
+      let tok = String.sub asm start (!i - start) in
+      if Hashtbl.mem builtins tok && not (Hashtbl.mem defined tok) then
+        Hashtbl.replace found tok ()
+    end
+    else incr i
+  done;
+  Hashtbl.fold (fun k () acc -> k :: acc) found []
+  |> List.sort String.compare
+
+let build_runtime_asm undef =
+  (* Synthesize the runtime unit in memory: one @extern line
+     per referenced builtin, Runtime-mode emit (global builtin
+     implementations + _start).  No runtime.sa on disk. *)
+  let decls =
+    match undef with
+    | [] -> "@extern sa_print_bytes() -> void\n"
+    | names ->
+        String.concat ""
+          (List.map (fun name -> "@extern " ^ name ^ "() -> void\n") names)
+  in
+  let m = Compile.load_source ~filename:"<sla-build-runtime>.sa" decls in
+  let _gas = Compile.verify m in
+  Emit_asm.emit_asm ~link:Emit_asm.Static ~mode:Emit_asm.Runtime m
+
+let build_stem path =
+  let base = Filename.basename path in
+  if Util.ends_with base ".sla" then
+    String.sub base 0 (String.length base - 4)
+  else base
+
+(* Manifest: sa.mod (BG sla init form: package "name"),
+   sla.toml / sla.mod (key = "value").  Recognised keys:
+   name/package, entry/main/bin, units = ["a.sla", ...]. *)
+let build_parse_manifest path =
+  let name = ref None and entry = ref None and units = ref [] in
+  let quoted s =
+    match String.index_opt s '"' with
+    | None -> None
+    | Some a ->
+        (match String.index_from_opt s (a + 1) '"' with
+         | None -> None
+         | Some b -> Some (String.sub s (a + 1) (b - a - 1)))
+  in
+  let all_quoted s =
+    let rec go i acc =
+      match String.index_from_opt s i '"' with
+      | None -> List.rev acc
+      | Some a ->
+          (match String.index_from_opt s (a + 1) '"' with
+           | None -> List.rev acc
+           | Some b ->
+               go (b + 1) (String.sub s (a + 1) (b - a - 1) :: acc))
+    in
+    go 0 []
+  in
+  let text = try read_file path with _ -> "" in
+  List.iter
+    (fun line ->
+       let t = String.trim line in
+       let key_value key =
+         if Util.starts_with t key then
+           let rest =
+             String.trim
+               (String.sub t (String.length key)
+                  (String.length t - String.length key))
+           in
+           let rest =
+             if Util.starts_with rest "=" then
+               String.trim (String.sub rest 1 (String.length rest - 1))
+             else rest
+           in
+           quoted rest
+         else None
+       in
+       (match key_value "package" with
+        | Some v -> name := Some v
+        | None -> ());
+       (match key_value "name" with
+        | Some v -> name := Some v
+        | None -> ());
+       List.iter
+         (fun key ->
+            match key_value key with
+            | Some v -> entry := Some v
+            | None -> ())
+         [ "entry"; "main"; "bin" ];
+       if Util.starts_with t "units" then
+         units :=
+           List.filter (fun s -> Util.ends_with s ".sla") (all_quoted t))
+    (String.split_on_char '\n' text);
+  (!name, !entry, !units)
+
+let build_find_project start_dir =
+  (* (root, manifest_path option) searching upward; a directory
+     with src/main.sla or main.sla but no manifest is its own
+     project root. *)
+  let manifest_names = [ "sa.mod"; "sla.toml"; "sla.mod" ] in
+  let rec up dir =
+    let manifest =
+      List.find_map
+        (fun n ->
+           let p = Filename.concat dir n in
+           if Sys.file_exists p then Some p else None)
+        manifest_names
+    in
+    match manifest with
+    | Some p -> Some (dir, Some p)
+    | None ->
+        let parent = Filename.dirname dir in
+        if parent = dir then None else up parent
+  in
+  let start =
+    let joined =
+      if Filename.is_relative start_dir then
+        Filename.concat (Sys.getcwd ()) start_dir
+      else start_dir
+    in
+    if Util.ends_with joined "/." then
+      String.sub joined 0 (String.length joined - 2)
+    else joined
+  in
+  match up start with
+  | Some _ as hit -> hit
+  | None ->
+      if Sys.file_exists (Filename.concat start "src/main.sla")
+         || Sys.file_exists (Filename.concat start "main.sla")
+      then Some (start, None)
+      else None
+
+let build_resolve_project start_dir =
+  (* (units, default_out, project_name) or exit 2 loudly. *)
+  match build_find_project start_dir with
+  | None ->
+      Printf.eprintf
+        "error: build: no project found from %s (looked upward for sa.mod/sla.toml/sla.mod, and for src/main.sla)\n%!"
+        start_dir;
+      exit 2
+  | Some (root, manifest) ->
+      let (mname, mentry, munits) =
+        match manifest with
+        | Some p -> build_parse_manifest p
+        | None -> (None, None, [])
+      in
+      let name =
+        match mname with
+        | Some n when n <> "" -> Filename.basename n
+        | _ ->
+            let base = Filename.basename root in
+            if base = "" || base = "/" then "app" else base
+      in
+      let units =
+        if munits <> [] then
+          List.map (fun u -> Filename.concat root u) munits
+        else
+          let entry =
+            match mentry with
+            | Some e -> Filename.concat root e
+            | None ->
+                let src_main = Filename.concat root "src/main.sla" in
+                if Sys.file_exists src_main then src_main
+                else Filename.concat root "main.sla"
+          in
+          [ entry ]
+      in
+      List.iter
+        (fun u ->
+           if not (Sys.file_exists u) then begin
+             Printf.eprintf "error: build: project unit not found: %s\n%!" u;
+             exit 2
+           end)
+        units;
+      (units, Filename.concat (Filename.concat root "target") name, name)
+
+let do_build opts flags pos =
+  (match opt_value opts "link" with
+   | None | Some "static" -> ()
+   | Some other ->
+       Printf.eprintf
+         "error: build is static-only (--link=%s unsupported)\n%!" other;
+       exit 2);
+  (match opt_value opts "cache-dir" with
+   | Some _ ->
+       Printf.eprintf "error: build has no --cache-dir\n%!";
+       exit 2
+   | None -> ());
+  let emit =
+    match opt_value opts "emit" with
+    | None | Some "exe" -> `Exe
+    | Some "obj" -> `Obj
+    | Some "asm" -> `Asm
+    | Some "sa" -> `Sa
+    | Some other ->
+        Printf.eprintf
+          "error: build --emit expects exe|obj|asm|sa (got '%s')\n%!" other;
+        exit 2
+  in
+  (* Cold by default, same contract as build-sla. *)
+  (match (List.mem "cold" flags, List.mem "defcache" flags) with
+   | (true, true) ->
+       Printf.eprintf "error: --cold and --defcache are exclusive\n%!";
+       exit 2
+   | (true, false) -> Unix.putenv "SLA_DEFCACHE" "0"
+   | (false, true) -> Unix.putenv "SLA_DEFCACHE" "1"
+   | (false, false) ->
+       (match Sys.getenv_opt "SLA_DEFCACHE" with
+        | Some _ -> ()
+        | None -> Unix.putenv "SLA_DEFCACHE" "0"));
+  let is_dir p =
+    try (Unix.stat p).Unix.st_kind = Unix.S_DIR with _ -> false
+  in
+  (* Resolve target: project (no arg / one dir), single file
+     (xxx.sla, or xxx meaning xxx.sla), or multi-unit list. *)
+  let (units, default_out) =
+    match pos with
+    | [] ->
+        let (units, out, _name) = build_resolve_project "." in
+        (units, out)
+    | [ p ] when is_dir p ->
+        let (units, out, _name) = build_resolve_project p in
+        (units, out)
+    | [ p ] when not (Util.ends_with p ".sla")
+                 && Sys.file_exists (p ^ ".sla") ->
+        ([ p ^ ".sla" ], Filename.concat (Sys.getcwd ()) (build_stem p))
+    | [ p ] when Sys.file_exists p && Util.ends_with p ".sla" ->
+        ([ p ], Filename.concat (Sys.getcwd ()) (build_stem p))
+    | [ p ] ->
+        Printf.eprintf
+          "error: build: '%s' is not a .sla file or project directory\n%!" p;
+        exit 2
+    | files ->
+        List.iter
+          (fun f ->
+             if not (Sys.file_exists f && Util.ends_with f ".sla") then begin
+               Printf.eprintf
+                 "error: build: multi-unit input must be .sla files: %s\n%!" f;
+               exit 2
+             end)
+          files;
+        (files,
+         Filename.concat (Sys.getcwd ()) (build_stem (List.hd files)))
+  in
+  let out =
+    match (opt_value opts "o", opt_value opts "out-dir") with
+    | Some o, _ -> o
+    | None, Some dir -> Filename.concat dir (Filename.basename default_out)
+    | None, None -> default_out
+  in
+  if List.mem out units then begin
+    Printf.eprintf "error: build: output would overwrite input %s\n%!" out;
+    exit 2
+  end;
+  let t0 = Unix.gettimeofday () in
+  let keep_dir =
+    match opt_value opts "out-dir" with
+    | Some dir -> dir
+    | None -> Filename.dirname out
+  in
+  let write_kept path sa asm =
+    if List.mem "keep-sa" flags then begin
+      build_mkdir_p keep_dir;
+      write_file
+        (Filename.concat keep_dir (build_stem path ^ ".sa")) sa
+    end;
+    if List.mem "keep-asm" flags then begin
+      build_mkdir_p keep_dir;
+      write_file
+        (Filename.concat keep_dir (build_stem path ^ ".s")) asm
+    end
+  in
+  match emit with
+  | `Sa | `Asm ->
+      (match units with
+       | [ single ] ->
+           let mode =
+             if List.mem "object" flags then Emit_asm.Object
+             else Emit_asm.Whole
+           in
+           let (code, sa, asm) = build_compile_unit mode single in
+           if code <> 0 then code
+           else begin
+             let text = if emit = `Sa then sa else asm in
+             (match opt_value opts "o" with
+              | Some "-" -> print_string text; flush stdout
+              | _ ->
+                  let dest =
+                    if opt_value opts "o" <> None
+                       || opt_value opts "out-dir" <> None
+                    then out
+                    else
+                      Filename.concat (Sys.getcwd ())
+                        (build_stem single
+                         ^ if emit = `Sa then ".sa" else ".s")
+                  in
+                  build_mkdir_p (Filename.dirname dest);
+                  write_file dest text;
+                  Printf.eprintf "[build] %s\n%!" dest);
+             0
+           end
+       | _ ->
+           Printf.eprintf
+             "error: build --emit %s is single-unit only\n%!"
+             (if emit = `Sa then "sa" else "asm");
+           2)
+  | `Obj ->
+      (* Object(s) only, no link, no runtime unit. *)
+      let dest_of path =
+        match units with
+        | [ _ ] when opt_value opts "o" <> None -> out
+        | _ ->
+            (match opt_value opts "out-dir" with
+             | Some dir ->
+                 Filename.concat dir (build_stem path ^ ".o")
+             | None ->
+                 if List.length units > 1 then begin
+                   Printf.eprintf
+                     "error: build --emit obj with multiple units requires --out-dir\n%!";
+                   exit 2
+                 end
+                 else Filename.concat (Sys.getcwd ()) (build_stem path ^ ".o"))
+      in
+      let failures = ref 0 in
+      List.iter
+        (fun path ->
+           let (code, sa, asm) =
+             build_compile_unit Emit_asm.Object path
+           in
+           if code <> 0 then incr failures
+           else begin
+             write_kept path sa asm;
+             let dest = dest_of path in
+             build_mkdir_p (Filename.dirname dest);
+             let acode =
+               build_run ~stdin_text:asm [| "as"; "-o"; dest; "-" |]
+             in
+             if acode <> 0 then incr failures
+             else Printf.eprintf "[build] %s\n%!" dest
+           end)
+        units;
+      if !failures > 0 then 1 else 0
+  | `Exe ->
+      let tmp_dir =
+        let base = Filename.get_temp_dir_name () in
+        let dir =
+          Filename.concat base
+            (Printf.sprintf "sla-build-%d" (Unix.getpid ()))
+        in
+        build_mkdir_p dir;
+        dir
+      in
+      let cleanup objs =
+        List.iter (fun o -> try Sys.remove o with _ -> ()) objs;
+        try Unix.rmdir tmp_dir with _ -> ()
+      in
+      let single = List.length units = 1 in
+      let mode = if single then Emit_asm.Whole else Emit_asm.Object in
+      (* Compile + assemble one unit; SA and asm in memory,
+         asm piped to as.  Returns (code, sa_b, asm_b, undef). *)
+      let unit_to_obj idx path =
+        let obj =
+          Filename.concat tmp_dir (Printf.sprintf "unit%d.o" idx)
+        in
+        let (code, sa, asm) = build_compile_unit mode path in
+        if code <> 0 then (code, obj, 0, 0, [])
+        else begin
+          write_kept path sa asm;
+          let acode =
+            build_run ~stdin_text:asm [| "as"; "-o"; obj; "-" |]
+          in
+          (acode, obj, String.length sa, String.length asm,
+           if single then [] else build_undefined_builtins asm)
+        end
+      in
+      let jobs = batch_jobs opts units in
+      let results =
+        if single || jobs <= 1 then
+          List.mapi (fun i p -> unit_to_obj i p) units
+        else begin
+          (* Fork pool: child compiles its unit (SA/asm stay in
+             the child's memory) and reports sizes + undefined
+             builtin names over a pipe. *)
+          let indexed = List.mapi (fun i p -> (i, p)) units in
+          let pending = ref indexed in
+          let running = ref [] in
+          let done_results = ref [] in
+          let reap () =
+            let (pid, status) = Unix.wait () in
+            let (idx, fd) =
+              match List.assoc_opt pid !running with
+              | Some v -> v
+              | None -> (-1, Unix.stdin)
+            in
+            running := List.remove_assoc pid !running;
+            let buf = Buffer.create 1024 in
+            let chunk = Bytes.create 4096 in
+            (try
+               while true do
+                 let n = Unix.read fd chunk 0 4096 in
+                 if n = 0 then raise Exit;
+                 Buffer.add_subbytes buf chunk 0 n
+               done
+             with Exit | Unix.Unix_error _ -> ());
+            (try Unix.close fd with _ -> ());
+            let exit_code =
+              match status with Unix.WEXITED n -> n | _ -> 1
+            in
+            let lines =
+              String.split_on_char '\n' (Buffer.contents buf)
+              |> List.filter (fun s -> s <> "")
+            in
+            let (sa_b, asm_b, undef) =
+              match lines with
+              | head :: rest ->
+                  (match String.split_on_char ' ' head with
+                   | [ a; b ] ->
+                       ( (match int_of_string_opt a with
+                          | Some v -> v | None -> 0),
+                         (match int_of_string_opt b with
+                          | Some v -> v | None -> 0),
+                         rest )
+                   | _ -> (0, 0, []))
+              | [] -> (0, 0, [])
+            in
+            done_results :=
+              (idx,
+               (exit_code,
+                Filename.concat tmp_dir
+                  (Printf.sprintf "unit%d.o" idx),
+                sa_b, asm_b, undef))
+              :: !done_results
+          in
+          while !pending <> [] || !running <> [] do
+            while !pending <> [] && List.length !running < jobs do
+              let (idx, path) = List.hd !pending in
+              pending := List.tl !pending;
+              let (rd, wr) = Unix.pipe () in
+              Unix.set_close_on_exec rd;
+              (match Unix.fork () with
+               | 0 ->
+                   Unix.close rd;
+                   let (code, _obj, sa_b, asm_b, undef) =
+                     try unit_to_obj idx path
+                     with _ -> (1, "", 0, 0, [])
+                   in
+                   let report =
+                     Printf.sprintf "%d %d\n%s" sa_b asm_b
+                       (String.concat "\n" undef)
+                   in
+                   (try
+                      ignore
+                        (Unix.write wr (Bytes.of_string report) 0
+                           (String.length report))
+                    with _ -> ());
+                   Unix.close wr;
+                   flush stdout; flush stderr;
+                   Unix._exit code
+               | pid ->
+                   Unix.close wr;
+                   running := (pid, (idx, rd)) :: !running)
+            done;
+            if !running <> [] then reap ()
+          done;
+          List.sort (fun (a, _) (b, _) -> compare a b) !done_results
+          |> List.map snd
+        end
+      in
+      let objs = List.map (fun (_, obj, _, _, _) -> obj) results in
+      let failures =
+        List.fold_left
+          (fun acc (code, _, _, _, _) -> if code <> 0 then acc + 1 else acc)
+          0 results
+      in
+      if failures > 0 then begin
+        cleanup objs;
+        Printf.eprintf "[build] failed: %d unit(s)\n%!" failures;
+        1
+      end
+      else begin
+        let link_objs =
+          if single then objs
+          else begin
+            let undef =
+              List.concat_map (fun (_, _, _, _, u) -> u) results
+              |> List.sort_uniq String.compare
+            in
+            let runtime_obj = Filename.concat tmp_dir "runtime.o" in
+            let rcode =
+              try
+                let rasm = build_runtime_asm undef in
+                build_run ~stdin_text:rasm
+                  [| "as"; "-o"; runtime_obj; "-" |]
+              with
+              | Trap.Trap_exn r -> print_trap r; 1
+              | Emit_asm.Emit_error msg ->
+                  Printf.eprintf "error: build runtime: %s\n%!" msg;
+                  1
+            in
+            if rcode <> 0 then begin
+              cleanup (runtime_obj :: objs);
+              Printf.eprintf "[build] runtime unit failed\n%!";
+              exit 1
+            end;
+            objs @ [ runtime_obj ]
+          end
+        in
+        build_mkdir_p (Filename.dirname out);
+        let lcode =
+          build_run
+            (Array.of_list ("ld" :: "-o" :: out :: link_objs))
+        in
+        cleanup link_objs;
+        if lcode <> 0 then begin
+          Printf.eprintf "[build] link failed (ld exit %d)\n%!" lcode;
+          lcode
+        end
+        else begin
+          if List.mem "strip" flags then
+            ignore (build_run [| "strip"; out |]);
+          let sa_total =
+            List.fold_left (fun a (_, _, s, _, _) -> a + s) 0 results
+          in
+          let asm_total =
+            List.fold_left (fun a (_, _, _, s, _) -> a + s) 0 results
+          in
+          Printf.eprintf "[build] %s (%d unit%s, SA in-memory)\n%!"
+            out (List.length units)
+            (if single then "" else "s");
+          if !timing_mode then
+            Printf.eprintf
+              "[timing] build units=%d jobs=%d sa_bytes=%d asm_bytes=%d total=%.3fs out=%s\n%!"
+              (List.length units) jobs sa_total asm_total
+              (Unix.gettimeofday () -. t0) out;
+          0
+        end
+      end
+
 let do_build_js opts pos =
   let path = file_arg pos "build-js" in
   let (m, _gas) = load_and_verify path in
@@ -1522,6 +2233,9 @@ let run argv =
          else true)
       argv
   in
+  let argv =
+    match argv with "sla" :: rest -> rest | _ -> argv
+  in
   match argv with
   | [] ->
       prerr_string usage;
@@ -1540,6 +2254,7 @@ let run argv =
        | "run" -> do_run opts pos
        | "build-asm" -> do_build_asm opts flags pos
        | "build-sla" -> do_build_sla opts flags pos
+       | "build" -> do_build opts flags pos
        | "build-js" -> do_build_js opts pos
        | "build-ll" | "emit-llvm" -> do_build_ll opts pos
        | "build-wasm" -> do_build_wasm opts pos
