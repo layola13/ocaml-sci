@@ -32138,11 +32138,13 @@ static SA_UNUSED int32_t sa_cx_fs_read_exact_fd(int fd, void *buf,
                                                 int64_t len) {
   /* loop into a temp and copy only on full success, so a
      short read leaves buf untouched like the interpreter;
-     the null-buffer failure also lands after the reads */
+     a null buffer consumes and succeeds like the
+     interpreter mem_copy_in no-op (ff1 92248) */
   int64_t want = sa_cx_fs_i63(len);
   int64_t got = 0;
   char *tmp;
-  if (want < 0 || want > SA_CX_DATA_MAX || !sa_cx_out_ok(buf, want))
+  if (want < 0 || want > SA_CX_DATA_MAX
+      || (buf && !sa_cx_out_ok(buf, want)))
     return 6;
   if (want == 0) return 0;
   tmp = malloc((size_t)want);
@@ -32155,8 +32157,7 @@ static SA_UNUSED int32_t sa_cx_fs_read_exact_fd(int fd, void *buf,
     if (n <= 0) { free(tmp); return 6; }
     got += n;
   }
-  if (!buf) { free(tmp); return 6; }
-  memcpy(buf, tmp, (size_t)want);
+  if (buf) memcpy(buf, tmp, (size_t)want);
   free(tmp);
   return 0;
 }
