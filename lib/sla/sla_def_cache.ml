@@ -1705,7 +1705,7 @@ type counter_span = {
   span_macro : int list;
 }
 
-let section_counter_span section =
+let compute_section_counter_span section =
   let n = String.length section in
   let is_digit c = c >= '0' && c <= '9' in
   let is_ident c =
@@ -1811,6 +1811,29 @@ let section_counter_span section =
   let uniq xs = List.sort_uniq compare xs in
   { span_reg = uniq !regs; span_label = uniq !labels;
     span_str = uniq !strs; span_macro = uniq !macros }
+
+(* Layer 2b step 54: in-process counter-span memo keyed by
+   exact section text.  [splice_changed] audits the whole
+   body twice (before and after replacing one section), so
+   399 of 400 sections were re-scanned token by token, and
+   [counter_align_delta] rescanned the cached section a
+   third time.  Spans are pure functions of the text and
+   immutable, so memoize them; the table clears wholesale
+   past 8192 entries rather than growing without bound in a
+   long-lived process.  A one-shot process or a changed
+   section computes exactly as step 53. *)
+let counter_span_memo : (string, counter_span) Hashtbl.t =
+  Hashtbl.create 1024
+
+let section_counter_span section =
+  match Hashtbl.find_opt counter_span_memo section with
+  | Some span -> span
+  | None ->
+      let span = compute_section_counter_span section in
+      if Hashtbl.length counter_span_memo >= 8192 then
+        Hashtbl.clear counter_span_memo;
+      Hashtbl.replace counter_span_memo section span;
+      span
 
 let audit_counter_order body =
   let problems = ref [] in

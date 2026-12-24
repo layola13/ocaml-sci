@@ -3779,6 +3779,40 @@ let () =
   check "e2e53: 400-def successive chain x30 byte-equal off"
     !chain53_bench_ok;
 
+  (* layer2b-54: counter-span memo -- repeated audits of
+     the same sections (splice_changed audits body and
+     body') must give identical verdicts, a corrupt body
+     must still report problems on the memo-hit pass, and
+     the successive chain stays byte-equal. *)
+  check "e2e54: audit_counter_order stable across memo hits"
+    (match partition_sa_output big_edit_off with
+     | Some (body, _) ->
+         let first = audit_counter_order body in
+         first = [] && audit_counter_order body = first
+         && audit_counter_order (List.rev body) <> []
+         && audit_counter_order (List.rev body)
+            = audit_counter_order (List.rev body)
+     | None -> false);
+  let chain54_idx = ref 0 in
+  let chain54_bench_ok = ref true in
+  bench43 "compile_prev54_chain400def" (fun () ->
+    let prev, prev_out, cur, cur_off =
+      List.nth chain53_pairs !chain54_idx
+    in
+    incr chain54_idx;
+    match
+      compile_prev_or_whole ~enabled:true ~prev_source:prev
+        ~prev_out ~source:cur ~whole:(fun () -> cur_off)
+    with
+    | out, Spliced ->
+        if out <> cur_off then chain54_bench_ok := false;
+        String.length out
+    | _ ->
+        chain54_bench_ok := false;
+        0);
+  check "e2e54: 400-def successive chain x30 byte-equal off"
+    !chain54_bench_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
