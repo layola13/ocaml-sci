@@ -117749,12 +117749,16 @@ end;
     e "    mov qword ptr [rsp+40], r9";
     e "    mov rax, qword ptr [rsp+8208]";
     e "    mov qword ptr [rsp+48], rax";
+    (* ch1 (89183): signed len guard -- negative
+       nlen/elen scanned memory unsigned until an
+       accidental '=' byte (bss layout dependent,
+       exposed when the chan tables grew). *)
     e "    test rsi, rsi";
-    e "    jz .Lrsa_j_bad";
+    e "    jle .Lrsa_j_bad";
     e "    test rdi, rdi";
     e "    jz .Lrsa_j_bad";
     e "    test rcx, rcx";
-    e "    jz .Lrsa_j_bad";
+    e "    jle .Lrsa_j_bad";
     e "    test rdx, rdx";
     e "    jz .Lrsa_j_bad";
     e "    xor ecx, ecx";
