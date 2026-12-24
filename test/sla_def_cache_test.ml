@@ -2693,6 +2693,101 @@ let () =
      && plain_run () = plain_off);
   Unix.putenv "SLA_DEFCACHE" "0";
 
+  (* layer 2b step 39: multi-dep, nested-import and root-edit
+     end-to-end differentials through real compile_to_sa.
+     Multi-dep root must mint/hit/cache byte-equal off and
+     track a second-dep edit; nested import (dep itself
+     importing) is refused by the textual audit, so every
+     on-run must still be whole byte-equal off, including
+     after editing the innermost file; a root-body edit with
+     imports present must byte-equal off on every on-run. *)
+  let e2e39_dir = Filename.concat gather_dir "e2e39" in
+  (try Unix.mkdir e2e39_dir 0o755 with _ -> ());
+  let multi_root_path = Filename.concat e2e39_dir "root.sla" in
+  let multi_a = Filename.concat e2e39_dir "a.sla" in
+  let multi_b = Filename.concat e2e39_dir "b.sla" in
+  let multi_cache = Filename.concat e2e39_dir "cache39" in
+  let multi_src =
+    "@import \"a.sla\"; @import \"b.sla\"; \
+     fn main() -> i32 { return a() + b(); }"
+  in
+  write_file multi_a audit_dep;
+  write_file multi_b "fn b() -> i32 { return 2; }";
+  write_file multi_root_path multi_src;
+  Unix.putenv "SLA_DEFCACHE_DIR" multi_cache;
+  Unix.putenv "SLA_DEFCACHE" "0";
+  let multi_off =
+    Sla_frontend.compile_to_sa ~filename:multi_root_path multi_src
+  in
+  Unix.putenv "SLA_DEFCACHE" "1";
+  let multi_run src =
+    Sla_frontend.compile_to_sa ~filename:multi_root_path src
+  in
+  check "e2e39: multi-dep mint/textual/cached byte-equal off"
+    (multi_run multi_src = multi_off
+     && multi_run multi_src = multi_off
+     && multi_run multi_src = multi_off);
+  write_file multi_b "fn b() -> i32 { return 20; }";
+  Unix.putenv "SLA_DEFCACHE" "0";
+  let multi_off2 =
+    Sla_frontend.compile_to_sa ~filename:multi_root_path multi_src
+  in
+  Unix.putenv "SLA_DEFCACHE" "1";
+  check "e2e39: second-dep edit on-runs byte-equal new off"
+    (multi_off2 <> multi_off && multi_run multi_src = multi_off2
+     && multi_run multi_src = multi_off2
+     && multi_run multi_src = multi_off2);
+  let multi_src2 =
+    "@import \"a.sla\"; @import \"b.sla\"; \
+     fn main() -> i32 { return a() + b() + 100; }"
+  in
+  write_file multi_root_path multi_src2;
+  Unix.putenv "SLA_DEFCACHE" "0";
+  let multi_off3 =
+    Sla_frontend.compile_to_sa ~filename:multi_root_path multi_src2
+  in
+  Unix.putenv "SLA_DEFCACHE" "1";
+  check "e2e39: root edit with imports on-runs byte-equal off"
+    (multi_off3 <> multi_off2 && multi_run multi_src2 = multi_off3
+     && multi_run multi_src2 = multi_off3
+     && multi_run multi_src2 = multi_off3);
+  let nested_dir = Filename.concat e2e39_dir "nested" in
+  (try Unix.mkdir nested_dir 0o755 with _ -> ());
+  let nested_root_path = Filename.concat nested_dir "root.sla" in
+  let nested_cache = Filename.concat nested_dir "cache39" in
+  let nested_src =
+    "@import \"a.sla\"; fn main() -> i32 { return a(); }"
+  in
+  write_file (Filename.concat nested_dir "c.sla")
+    "fn c() -> i32 { return 3; }";
+  write_file (Filename.concat nested_dir "a.sla")
+    "@import \"c.sla\"; fn a() -> i32 { return c(); }";
+  write_file nested_root_path nested_src;
+  Unix.putenv "SLA_DEFCACHE_DIR" nested_cache;
+  Unix.putenv "SLA_DEFCACHE" "0";
+  let nested_off =
+    Sla_frontend.compile_to_sa ~filename:nested_root_path nested_src
+  in
+  Unix.putenv "SLA_DEFCACHE" "1";
+  let nested_run () =
+    Sla_frontend.compile_to_sa ~filename:nested_root_path nested_src
+  in
+  check "e2e39: nested import on-runs byte-equal off"
+    (nested_run () = nested_off && nested_run () = nested_off
+     && nested_run () = nested_off);
+  write_file (Filename.concat nested_dir "c.sla")
+    "fn c() -> i32 { return 30; }";
+  Unix.putenv "SLA_DEFCACHE" "0";
+  let nested_off2 =
+    Sla_frontend.compile_to_sa ~filename:nested_root_path nested_src
+  in
+  Unix.putenv "SLA_DEFCACHE" "1";
+  check "e2e39: innermost edit on-runs byte-equal new off"
+    (nested_off2 <> nested_off && nested_run () = nested_off2
+     && nested_run () = nested_off2
+     && nested_run () = nested_off2);
+  Unix.putenv "SLA_DEFCACHE" "0";
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
