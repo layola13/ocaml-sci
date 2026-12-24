@@ -3203,6 +3203,83 @@ let () =
   check "e2e47: direct splice x30 byte-equal edited-off"
     !splice47_ok;
 
+  (* layer 2b step 48: concurrent same-cache compiles.
+     Four forked children compile the same 400-def file
+     against the same cache dir/key five times each
+     (mint/splice/hit races on one prev pair).  Every
+     child output must byte-equal the cache-off whole
+     lowering, the surviving pair must load clean with
+     the edited source, and no pid temp may be left
+     behind: pid-suffixed temps + atomic rename (step 19)
+     keep last-writer-wins whole, never torn. *)
+  Unix.putenv "SLA_DEFCACHE_DIR" big_cache;
+  Unix.putenv "SLA_DEFCACHE" "1";
+  flush stdout;
+  let child_result i =
+    Filename.concat e2e42_dir
+      (Printf.sprintf "child48_%d.txt" i)
+  in
+  let spawn48 i =
+    match Unix.fork () with
+    | 0 ->
+        let ok = ref true in
+        (try
+           for _ = 1 to 5 do
+             let out =
+               Sla_frontend.compile_to_sa ~filename:big_path
+                 src42e
+             in
+             if out <> big_edit_off then ok := false
+           done
+         with _ -> ok := false);
+        let oc = open_out_bin (child_result i) in
+        output_string oc (if !ok then "ok" else "bad");
+        close_out oc;
+        Unix._exit (if !ok then 0 else 1)
+    | pid -> pid
+  in
+  let pids48 = List.map spawn48 [ 0; 1; 2; 3 ] in
+  let exits48 =
+    List.map
+      (fun pid ->
+         match snd (Unix.waitpid [] pid) with
+         | Unix.WEXITED 0 -> true
+         | _ -> false)
+      pids48
+  in
+  Unix.putenv "SLA_DEFCACHE" "0";
+  let read_small path =
+    try
+      let ic = open_in_bin path in
+      let data =
+        really_input_string ic (in_channel_length ic)
+      in
+      close_in ic;
+      data
+    with _ -> ""
+  in
+  check "e2e48: 4 concurrent children exit clean"
+    (List.for_all (fun b -> b) exits48);
+  check "e2e48: every concurrent output byte-equal off"
+    (List.for_all
+       (fun i -> read_small (child_result i) = "ok")
+       [ 0; 1; 2; 3 ]);
+  check "e2e48: surviving pair loads, edited source"
+    (match load_prev_pair ~dir:big_cache ~key:big_path with
+     | Ok pair ->
+         pair.prev_source = src42e
+         && pair.prev_out = big_edit_off
+     | Error _ -> false);
+  check "e2e48: no pid temp left in cache dir"
+    (Sys.readdir big_cache |> Array.to_list
+     |> List.for_all (fun f ->
+            let rec has_tmp i =
+              i + 5 <= String.length f
+              && (String.sub f i 5 = ".tmp."
+                  || has_tmp (i + 1))
+            in
+            not (has_tmp 0)));
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
