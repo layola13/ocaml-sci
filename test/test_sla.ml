@@ -4259,22 +4259,25 @@ let test_unit20 () =
      return v.iter().product(); }"
     "has no method 'product'"
 
-(* Unit 21 S4d: async/@derive minimal subset.  Async lowers
-   eagerly ([await e] is [e], no suspension); @derive(Clone)
-   is satisfied by the builtin deep-copy [.clone()]. *)
+(* Unit 21 S4d: @derive minimal subset (@derive(Clone) is
+   satisfied by the builtin deep-copy [.clone()]).  Async
+   semantics are BA (true suspension, see test_ba_async);
+   the two cases below keep the S4d surface shapes under the
+   original Zig semantics: an async call constructs a future,
+   [.await] in a sync function block-on polls it. *)
 let test_s4d () =
   expect_run "s4d async fn with await"
     "async fn add(a: i32, b: i32) -> i32 { return a + b; } \
-     async fn main2() -> i32 { let x = await add(20, 22); \
-     return await x + 1; } \
-     fn main() -> i32 { return main2(); }"
+     async fn main2() -> i32 { let x = add(20, 22).await; \
+     return x + 1; } \
+     fn main() -> i32 { return main2().await; }"
     43;
   expect_run "s4d pub async fn and async method"
     "struct C { n: i32 } \
-     impl C { async fn bump(self) -> i32 { return await self.n + 1; } } \
+     impl C { async fn bump(self) -> i32 { return self.n + 1; } } \
      pub async fn run_go() -> i32 { let c = C { n: 41 }; \
-     return await c.bump(); } \
-     fn main() -> i32 { return run_go(); }"
+     return c.bump().await; } \
+     fn main() -> i32 { return run_go().await; }"
     42;
   expect_run "s4d derive Clone struct deep copy"
     "@derive(Clone) struct Bag { xs: Vec<i32>, n: i32 } \
@@ -4294,9 +4297,9 @@ let test_s4d () =
      if w.len() != 1 { return 3; }; }, _ => { return 4; } }; \
      return 5; }"
     5;
-  expect_sla_error "s4d await outside async rejected"
+  expect_sla_error "s4d await of non-future rejected"
     "fn main() -> i32 { return await 1; }"
-    "'await' outside an 'async fn'";
+    "await of a non-future";
   expect_run "s4d derive PartialEq struct fields"
     "@derive(PartialEq) struct P { x: i32, ok: bool, name: string } \
      fn main() -> i32 { let a = P { x: 3, ok: true, name: \"hi\" }; \
@@ -4736,6 +4739,233 @@ let expect_compile_import name src =
     report name true ""
   with Sla_error.Error (span, msg) ->
     report name false (Sla_error.format ~filename:"<test>" (span, msg))
+
+(* BA async: true suspension / future state machine / task /
+   executor, original Zig semantics (sa_plugin_sla 0679f0f
+   async tests).  Poll counts are the observable contract:
+   ready awaits do not suspend, each defer_ready await costs
+   one pending poll. *)
+let test_ba_async () =
+  expect_run "ba async ready await and future type"
+    "async fn step_one() -> int { return 1; } \
+     async fn run_async() -> int { \
+       let value = step_one().await; return value + 1; } \
+     fn main() -> i32 { \
+       if run_async().await != 2 { return 1; }; \
+       let future: future<int> = step_one(); \
+       if future.await != 1 { return 2; }; return 42; }"
+    42;
+  expect_run "ba defer_ready two awaits resume on third poll"
+    "async fn await_two() -> i32 { \
+       let a = future::defer_ready(20).await; \
+       let b = future::defer_ready(22).await; return a + b; } \
+     fn main() -> i32 { let task = task::new(await_two()); \
+       if task::poll(task) != false { return 1; }; \
+       if task::is_ready(task) != false { return 2; }; \
+       if task::poll(task) != false { return 3; }; \
+       if task::poll(task) != true { return 4; }; \
+       if task::is_ready(task) != true { return 5; }; \
+       if task::result(task) != 42 { return 6; }; \
+       if task::poll(task) != false { return 7; }; \
+       if task::result(task) != 42 { return 8; }; return 42; }"
+    42;
+  expect_run "ba defer_ready three awaits resume on fourth poll"
+    "async fn await_three() -> i32 { \
+       let a = future::defer_ready(20).await; \
+       let b = future::defer_ready(21).await; \
+       let c = future::defer_ready(1).await; return c; } \
+     fn main() -> i32 { let task = task::new(await_three()); \
+       if task::poll(task) { return 1; }; \
+       if task::poll(task) { return 2; }; \
+       if task::poll(task) { return 3; }; \
+       if task::poll(task) != true { return 4; }; \
+       return task::result(task) + 41; }"
+    42;
+  expect_run "ba nested async pending resume"
+    "async fn step(x: i32) -> i32 { \
+       let value = future::defer_ready(x).await; return value * 2; } \
+     async fn run() -> i32 { \
+       let first = step(10).await; \
+       let second = step(first + 1).await; return second; } \
+     fn main() -> i32 { let task = task::new(run()); \
+       if task::poll(task) { return 1; }; \
+       if task::poll(task) { return 2; }; \
+       if task::poll(task) != true { return 3; }; \
+       return task::result(task); }"
+    42;
+  expect_run "ba pending await stays pending"
+    "async fn wait_pending() -> i32 { \
+       let value = future::pending::<i32>().await; return value + 1; } \
+     fn main() -> i32 { let task = task::new(wait_pending()); \
+       if task::poll(task) { return 1; }; \
+       if task::is_ready(task) { return 2; }; \
+       if task::state(task) != 0 { return 3; }; return 42; }"
+    42;
+  expect_run "ba loop await interleave independent tasks"
+    "async fn spin_count(n: i32) -> i32 { let i: i32 = 0; \
+       while i < n { \
+         let tick: i32 = future::defer_ready(0).await; \
+         i = i + 1 + tick; } return i; } \
+     fn main() -> i32 { \
+       let ta = task::new(spin_count(10)); \
+       let tb = task::new(spin_count(50)); \
+       let guard: i32 = 0; \
+       while task::poll(tb) == false { guard = guard + 1; \
+         if guard > 100000 { return 1; }; \
+         let step: bool = task::poll(ta); } \
+       if task::result(ta) != 10 { return 2; }; \
+       if task::result(tb) != 50 { return 3; }; return 42; }"
+    42;
+  expect_run "ba loop repoll after pending completes"
+    "async fn spin_repoll(tag: i32) -> i32 { let i: i32 = 0; \
+       while i < 1 { \
+         let tick: i32 = future::defer_ready(0).await; \
+         i = i + 1 + tick; } return tag; } \
+     fn main() -> i32 { let t = task::new(spin_repoll(7)); \
+       if task::poll(t) { return 1; }; \
+       if task::poll(t) != true { return 2; }; \
+       return task::result(t) + 35; }"
+    42;
+  expect_run "ba future parameter ready and pending"
+    "async fn await_param(fut: future<i32>) -> i32 { \
+       let value = fut.await; return value + 1; } \
+     fn main() -> i32 { \
+       let t = task::new(await_param(future::ready(40))); \
+       if task::poll(t) != true { return 1; }; \
+       if task::result(t) != 41 { return 2; }; \
+       let u = task::new(await_param(future::pending::<i32>())); \
+       if task::poll(u) { return 3; }; return 42; }"
+    42;
+  expect_run "ba local future awaits"
+    "async fn await_local_two() -> i32 { \
+       let left = future::defer_ready(20); let a = left.await; \
+       let right = future::defer_ready(22); let b = right.await; \
+       return a + b; } \
+     fn main() -> i32 { let task = task::new(await_local_two()); \
+       if task::poll(task) { return 1; }; \
+       if task::poll(task) { return 2; }; \
+       if task::poll(task) != true { return 3; }; \
+       return task::result(task); }"
+    42;
+  expect_run "ba branch await and post-bind addend"
+    "async fn branch_await(flag: bool) -> i32 { let x: i32 = 0; \
+       if flag { x = future::defer_ready(10).await; } \
+       else { x = future::defer_ready(20).await; }; return x + 1; } \
+     async fn post_addend() -> i32 { \
+       let a = future::defer_ready(20).await + 22; return a; } \
+     fn main() -> i32 { \
+       if branch_await(true).await != 11 { return 1; }; \
+       if branch_await(false).await != 21 { return 2; }; \
+       return post_addend().await; }"
+    42;
+  expect_run "ba task ready poll once and state"
+    "fn main() -> i32 { \
+       let task = task::new(future::ready(41)); \
+       if task::state(task) != 0 { return 1; }; \
+       if task::poll(task) != true { return 2; }; \
+       if task::state(task) != 1 { return 3; }; \
+       if task::poll(task) { return 4; }; \
+       return task::result(task) + 1; }"
+    42;
+  expect_run "ba join2 ready pending and awaited pair"
+    "async fn joined_sum() -> i32 { \
+       let pair = future::join2(future::defer_ready(20), \
+                                 future::ready(22)).await; \
+       return future::pair_left(pair) + future::pair_right(pair); } \
+     fn main() -> i32 { \
+       let t = task::new(future::join2(future::ready(11), \
+                                        future::ready(31))); \
+       if task::poll(t) != true { return 1; }; \
+       let pair = task::result(t); \
+       if future::pair_left(pair) != 11 { return 2; }; \
+       if future::pair_right(pair) != 31 { return 3; }; \
+       let u = task::new(future::join2(future::ready(7), \
+                                        future::pending::<i32>())); \
+       if task::poll(u) { return 4; }; \
+       return joined_sum().await; }"
+    42;
+  expect_run "ba select2 left right pending"
+    "fn main() -> i32 { \
+       let t = task::new(future::select2(future::ready(13), \
+                                          future::pending::<i32>())); \
+       if task::poll(t) != true { return 1; }; \
+       if future::either_side(task::result(t)) != 1 { return 2; }; \
+       if future::either_left(task::result(t)) != 13 { return 3; }; \
+       let u = task::new(future::select2(future::pending::<i32>(), \
+                                          future::ready(29))); \
+       if task::poll(u) != true { return 4; }; \
+       if future::either_side(task::result(u)) != 2 { return 5; }; \
+       if future::either_right(task::result(u)) != 29 { return 6; }; \
+       let v = task::new(future::select2(future::pending::<i32>(), \
+                                          future::pending::<i32>())); \
+       if task::poll(v) { return 7; }; return 42; }"
+    42;
+  expect_run "ba poll ready pending value"
+    "fn main() -> i32 { let p = poll::ready(42); \
+       if poll::is_pending(p) { return 1; }; \
+       if poll::is_ready(p) != true { return 2; }; \
+       if poll::value(p) != 42 { return 3; }; \
+       let q = poll::pending::<i32>(); \
+       if poll::is_ready(q) { return 4; }; \
+       if poll::is_pending(q) != true { return 5; }; return 42; }"
+    42;
+  expect_run "ba executor array poll count and one"
+    "fn main() -> i32 { \
+       let first = task::new(future::ready(1)); \
+       let second = task::new(future::ready(2)); \
+       let third = task::new(future::ready(3)); \
+       let tasks = [first, second, third]; \
+       let executor = executor::new(tasks); \
+       if executor::poll_ready_count(executor) != 3 { return 1; }; \
+       let pending = task::new(future::pending::<i32>()); \
+       let ptasks = [pending]; \
+       let pexecutor = executor::new(ptasks); \
+       if executor::poll_one(pexecutor, 0) { return 2; }; \
+       if executor::poll_ready_count(pexecutor) != 0 { return 3; }; \
+       return 42; }"
+    42;
+  expect_run "ba executor vec poll count and one"
+    "fn main() -> i32 { \
+       let tasks: Vec<Task<i32>> = Vec::new(); \
+       tasks.push(task::new(future::ready(7))); \
+       tasks.push(task::new(future::pending::<i32>())); \
+       let executor = executor::new(tasks); \
+       if executor::poll_one(executor, 0) != true { return 1; }; \
+       if executor::poll_one(executor, 1) { return 2; }; \
+       if executor::poll_ready_count(executor) != 1 { return 3; }; \
+       return 42; }"
+    42;
+  expect_run "ba async method self capture across await"
+    "struct C { n: i32 } \
+     impl C { async fn bump(self) -> i32 { \
+       let v = future::defer_ready(self.n).await; return v + 1; } } \
+     fn main() -> i32 { let c = C { n: 41 }; \
+       let task = task::new(c.bump()); \
+       if task::poll(task) { return 1; }; \
+       if task::poll(task) != true { return 2; }; \
+       return task::result(task); }"
+    42;
+  expect_run "ba async not run until polled"
+    "async fn side() -> i32 { \
+       let v = future::defer_ready(1).await; return v; } \
+     fn main() -> i32 { let fut = side(); \
+       let task = task::new(fut); \
+       if task::is_ready(task) { return 1; }; \
+       if task::poll(task) { return 2; }; \
+       if task::poll(task) != true { return 3; }; return 42; }"
+    42;
+  expect_sla_error "ba await non-future rejected"
+    "async fn f() -> i32 { let x = 1; return x.await; } \
+     fn main() -> i32 { return f().await; }"
+    "await of a non-future";
+  expect_sla_error "ba string future rejected"
+    "async fn f() -> string { return \"hi\"; } \
+     fn main() -> i32 { return 0; }"
+    "future element type is not in the async subset";
+  expect_sla_error "ba generic async rejected"
+    "async fn id<T>(x: T) -> T { return x; } \
+     fn main() -> i32 { return 0; }"
+    "generic async fn is not in the async subset"
 
 let test_unit21_s4b4 () =
   expect_compile_import "s4b4 net fallible unannotated let match (P1 direct)"
@@ -5521,6 +5751,7 @@ let () =
       test_unit19 ();
       test_unit20 ();
       test_s4d ();
+      test_ba_async ();
       test_unit21_s4b4 ();
       test_cap_contract ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;

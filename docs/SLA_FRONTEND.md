@@ -1941,11 +1941,9 @@ report sent 67234.
 
 ## Unit 21 S4d — async/@derive subset (this commit)
 
-`async fn` / `pub async fn` / `async` impl methods parse and
-lower eagerly: the body runs to completion at the call and
-`await e` (only inside an async body, loud error elsewhere)
-is identity.  No suspension, future state machine, executor
-or interleaving semantics are modelled.  `@derive(Clone)` on
+`async fn` / `pub async fn` / `async` impl methods originally
+lowered eagerly in this unit; superseded by BA async below
+(true suspension).  `@derive(Clone)` on
 a struct/enum (optionally `pub`) has the existing builtin
 deep-copy `.clone()` semantics; `@derive(Copy)` is a validated
 marker (primitive/raw-ptr/array/`Option`/`Result`-of-Copy
@@ -2236,3 +2234,51 @@ paths) exits 42. Unproven: referee gen_report.json / wrap
 corpus call-site types (not present locally); test_sci ssh
 strict-kex FAIL is outside this change (test_sci links only
 sci, not sla).
+
+
+## BA async — true suspension / future state machine / executor
+
+Modelled on the original Zig SLA semantics (sa_plugin_sla
+0679f0f, read as text only).  An `async fn` call constructs a
+future state machine and does not run the body; polling runs
+it until it awaits a pending future (suspend, poll = false)
+or completes (poll = true).  Awaiting a ready future does
+not suspend.  `future::ready(v)` is ready on the first poll,
+`future::pending::<T>()` never becomes ready, and
+`future::defer_ready(v)` is pending on its first poll and
+ready on the second, so N sequential defer_ready awaits
+complete on poll N+1.  `future::join2` completes when both
+children are ready (both polled each time; result read with
+`future::pair_left/right`), `future::select2` completes with
+the first ready side, left polled first (`future::either_side`
+is 1 for left, 2 for right; `either_left/right` read the
+value).  `task::new/poll/is_ready/state/result`: `task::poll`
+returns true only on the transitioning poll, later polls
+return false and keep the result; `task::state` is 0 pending
+/ 1 ready.  `executor::new` takes an array or `Vec<Task<T>>`;
+`executor::poll_one(exec, i)` polls one task,
+`executor::poll_ready_count(exec)` polls each task once and
+counts the ready ones.  `poll::ready/pending/is_ready/
+is_pending/value` is the poll-result surface.  `e.await`
+(prefix `await e` also parses) suspends inside an `async fn`
+and block-on polls in a sync function.  `future<T>` /
+`Task<T>` types and the `sa_std/future.sa` /
+`sa_std/core/task.sa` imports resolve to this runtime.
+
+Implementation (`lib/sla/sla_async.ml`, a whole-program AST
+transform before monomorphization; programs without the
+async surface are unchanged): every future is a runtime
+state struct (kind/stage/value, 16 scalar slots, two child
+futures); each async function becomes a constructor plus one
+poll segment function per suspension point, locals living in
+slots across suspension, so interleaved tasks of one async
+fn keep independent state.
+
+Subset (loud errors outside it): future element types are
+integer/bool/void (plus join2 pair / select2 either);
+async parameters and locals live across an await are scalar,
+future-typed, or scalar-field structs (at most 16 scalar
+slots and 2 child futures); awaits are in statement position
+after hoisting out of plain expressions (not in loop/if
+conditions, short-circuit operands, closures, macros, or
+generic async functions).
