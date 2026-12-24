@@ -2132,9 +2132,41 @@ let cache_dir_of_env () =
   | Some dir when dir <> "" -> dir
   | _ -> Filename.concat (Filename.get_temp_dir_name ()) "sla-defcache"
 
+(* Layer 2b step 20: canonical cache key.  The caller passes
+   the filename as given, so the same file compiled as
+   [a.sla], [./a.sla], [sub/../a.sla] or by absolute path
+   used to persist four separate prev pairs that never hit
+   each other.  Normalize lexically before digesting: make
+   relative keys absolute against the cwd, drop [.] and
+   empty components, resolve [..] against the components
+   before it (clamped at the root).  Purely lexical, no
+   filesystem access: symlinked aliases of one file still
+   get separate pairs (a missed hit, never a wrong splice,
+   since the pair is digest-checked against the source).
+   A clean absolute key normalizes to itself, so pairs
+   persisted by earlier steps keep hitting. *)
+let canonical_key key =
+  if key = "" then key
+  else
+    let abs =
+      if Filename.is_relative key then
+        Filename.concat (Sys.getcwd ()) key
+      else key
+    in
+    let rec go acc = function
+      | [] -> List.rev acc
+      | ("" | ".") :: rest -> go acc rest
+      | ".." :: rest -> (
+          match acc with
+          | _ :: acc' -> go acc' rest
+          | [] -> go [] rest)
+      | comp :: rest -> go (comp :: acc) rest
+    in
+    "/" ^ String.concat "/" (go [] (String.split_on_char '/' abs))
+
 let prev_pair_path ~dir ~key =
   Filename.concat dir
-    (Digest.to_hex (Digest.string key) ^ ".prev")
+    (Digest.to_hex (Digest.string (canonical_key key)) ^ ".prev")
 
 let rec ensure_dir_p dir =
   if dir = "" || dir = "." || Sys.file_exists dir then ()

@@ -1348,6 +1348,29 @@ let () =
      && (match load_prev_pair ~dir:cache_dir ~key:"/probe/b.sla" with
          | Ok pair -> pair.prev_source = mid2_v1
          | Error _ -> false));
+  (* layer 2b step 20: canonical cache key.  Spellings of
+     one file share one prev pair; a clean absolute key is
+     unchanged (old pairs keep hitting); distinct files and
+     root-clamped [..] stay distinct/correct. *)
+  check "canonical key: dot and dotdot spellings share pair"
+    (prev_pair_path ~dir:cache_dir ~key:"/probe/./b.sla"
+     = prev_pair_path ~dir:cache_dir ~key:"/probe/b.sla"
+     && prev_pair_path ~dir:cache_dir ~key:"/probe/sub/../b.sla"
+        = prev_pair_path ~dir:cache_dir ~key:"/probe/b.sla"
+     && prev_pair_path ~dir:cache_dir ~key:"//probe//b.sla"
+        = prev_pair_path ~dir:cache_dir ~key:"/probe/b.sla");
+  check "canonical key: relative spellings share pair"
+    (prev_pair_path ~dir:cache_dir ~key:"rel20.sla"
+     = prev_pair_path ~dir:cache_dir ~key:"./rel20.sla"
+     && prev_pair_path ~dir:cache_dir ~key:"rel20.sla"
+        = prev_pair_path ~dir:cache_dir
+            ~key:(Filename.concat (Sys.getcwd ()) "rel20.sla"));
+  check "canonical key: distinct files, root clamp"
+    (prev_pair_path ~dir:cache_dir ~key:"/probe/c.sla"
+     <> prev_pair_path ~dir:cache_dir ~key:"/probe/b.sla"
+     && prev_pair_path ~dir:cache_dir ~key:"/../../b.sla"
+        = prev_pair_path ~dir:cache_dir ~key:"/b.sla"
+     && canonical_key "/probe/b.sla" = "/probe/b.sla");
   check "has_import detects import definitions only"
     (has_import "@import \"x.sla\";\nfn main() -> i32 { return 0; }"
      && not (has_import mid2_v1));
