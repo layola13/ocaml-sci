@@ -3152,6 +3152,33 @@ let test_unit13 () =
      if skipped.is_none() { 1 } else { 0 }, \
      n.unwrap_or_else(|| 9)); return 0; }"
     0 "7,10,1,9\n";
+  expect_run_stdout "option unwrap_or_default plain"
+    "fn main() -> i32 { let s: Option<i32> = Some(7); \
+     let n: Option<i32> = None; \
+     let b: Option<bool> = None; \
+     let t: Option<string> = Some(\"hi\"); \
+     let e: Option<string> = None; \
+     println(\"{},{},{}\", s.unwrap_or_default(), \
+     n.unwrap_or_default(), if b.unwrap_or_default() { 1 } else { 0 }); \
+     println(\"{}\", t.unwrap_or_default()); \
+     println(\"len={}\", len(e.unwrap_or_default())); return 0; }"
+    0 "7,0,0\nhi\nlen=0\n";
+  expect_run_stdout "option copied plain and chained"
+    "fn main() -> i32 { let s: Option<i32> = Some(7); \
+     let n: Option<i32> = None; \
+     let c: Option<i32> = s.copied(); \
+     println(\"{},{},{}\", c.unwrap_or_default(), \
+     s.copied().unwrap_or_default(), \
+     n.copied().unwrap_or_default()); return 0; }"
+    0 "7,7,0\n";
+  expect_run_stdout "option unwrap_or_default struct payload"
+    "struct Payload { value: i32 } \
+     fn main() -> i32 { \
+     let s: Option<Payload> = Some(Payload { value: 11 }); \
+     let n: Option<Payload> = None; \
+     println(\"{},{}\", s.unwrap_or_default().value, \
+     n.unwrap_or_default().value); return 0; }"
+    0 "11,0\n";
   expect_run_stdout "option map none stays none"
     "fn main() -> i32 { let n: Option<i32> = None; \
      let m = n.map(|value: i32| value + 3); \

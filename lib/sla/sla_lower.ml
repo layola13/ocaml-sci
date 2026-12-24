@@ -2892,7 +2892,17 @@ and static_ty ctx env (e : expr) : ty option =
                 (match static_ty ctx env mrecv with
                  | Some (Map_ty _) -> Some (Prim Sa_types.I32)
                  | _ -> None)
-            | _ -> None)
+            | _ ->
+                (* plain [o.copied().unwrap_or_default()] /
+                   [.unwrap_or(v)]: the Option payload (derefed
+                   for a reference payload) *)
+                (match static_ty ctx env grecv with
+                 | Some (Enum_ty tname)
+                   when opt_payload_ty ctx tname <> None ->
+                     (match Option.get (opt_payload_ty ctx tname) with
+                      | Ref_ty elem -> Some elem
+                      | payload -> Some payload)
+                 | _ -> None))
        | Method_call (_, "iter", []), "collect<ptr>" ->
            (* [bytes.iter().collect<String>()] (S4c app bodies):
               fused in the lowering; a String value. *)
@@ -2916,7 +2926,12 @@ and static_ty ctx env (e : expr) : ty option =
            (match mname with
             | "is_some" | "is_none" -> Some (Prim Sa_types.I1)
             | "clone" -> Some (Enum_ty tname)
-            | "unwrap" | "unwrap_or" | "unwrap_or_else" -> Some payload
+            | "unwrap" | "unwrap_or" | "unwrap_or_else"
+            | "unwrap_or_default" -> Some payload
+            | "copied" ->
+                (match payload with
+                 | Ref_ty elem -> Some (Enum_ty (opt_enum_name elem))
+                 | _ -> Some (Enum_ty tname))
             | "map" ->
                 (match e.edesc with
                  | Method_call (_, _, [ c ]) ->
@@ -12793,6 +12808,147 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
            emit_label ctx l_end;
            result_operand result)
   | "unwrap_or", _ -> err e.espan "unwrap_or takes exactly one argument"
+  | "unwrap_or_default", [] ->
+      (* Plain-[Option] default (referee p0_option_copied_default
+         surface): [None] yields the payload zero value -- 0 /
+         false / 0.0 for scalars, the empty string for [string],
+         and a zeroed home for aggregates (enum tag 0 = [None]
+         for a nested [Option]).  Vec/Map/Set payloads have no
+         zero home in this subset and reject loudly. *)
+      (match payload with
+       | Prim Sa_types.Ptr ->
+           let pair = fresh_reg ctx in
+           emit ctx (Printf.sprintf "%s = stack_alloc 16" pair);
+           let (l_some, l_none, l_end) = branch_on_tag () in
+           emit_label ctx l_some;
+           copy_bytes ctx pair (addr_of ctx home payload_off) 16;
+           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_label ctx l_none;
+           emit ctx (Printf.sprintf "store %s+0, 0 as ptr" pair);
+           emit ctx (Printf.sprintf "store %s+8, 0 as u64" pair);
+           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_label ctx l_end;
+           let p = fresh_reg ctx in
+           emit ctx (Printf.sprintf "%s = load %s+0 as ptr" p pair);
+           let l = fresh_reg ctx in
+           emit ctx (Printf.sprintf "%s = load %s+8 as u64" l pair);
+           Hashtbl.replace ctx.str_lens p l;
+           Hashtbl.replace ctx.str_durable p false;
+           (Reg p, Prim Sa_types.Ptr)
+       | Prim _ | Struct_ty _ | Enum_ty _ | Array_ty _ ->
+           let result = make_result_slot ctx e.espan payload 1 in
+           (match result with
+            | `Agg (agg_home, _) ->
+                let size = aggregate_size ctx e.espan payload in
+                let rec zero_go off =
+                  if off + 8 <= size then begin
+                    emit ctx
+                      (Printf.sprintf "store %s+%d, 0 as u64"
+                         agg_home off);
+                    zero_go (off + 8)
+                  end else if off < size then begin
+                    emit ctx
+                      (Printf.sprintf "store %s+%d, 0 as u8"
+                         agg_home off);
+                    zero_go (off + 1)
+                  end
+                in
+                zero_go 0
+            | `Array (arr_home, elem, n) ->
+                let size = n * array_elem_stride ctx e.espan elem in
+                let rec zero_go off =
+                  if off + 8 <= size then begin
+                    emit ctx
+                      (Printf.sprintf "store %s+%d, 0 as u64"
+                         arr_home off);
+                    zero_go (off + 8)
+                  end else if off < size then begin
+                    emit ctx
+                      (Printf.sprintf "store %s+%d, 0 as u8"
+                         arr_home off);
+                    zero_go (off + 1)
+                  end
+                in
+                zero_go 0
+            | _ -> ());
+           let (l_some, l_none, l_end) = branch_on_tag () in
+           emit_label ctx l_some;
+           let env' =
+             bind_payload_field ctx env e.espan home payload payload_off
+               "__sla_opt_payload"
+           in
+           lower_block_into ctx env' (payload_tail "__sla_opt_payload")
+             result;
+           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_label ctx l_none;
+           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_label ctx l_end;
+           result_operand result
+       | _ ->
+           err e.espan
+             (Printf.sprintf
+                "Option.unwrap_or_default payloads of type %s are \
+                 not in the sla subset (no zero home)"
+                (ty_name payload)))
+  | "unwrap_or_default", _ ->
+      err e.espan "unwrap_or_default takes no arguments"
+  | "copied", [] ->
+      (* Plain-[Option] [copied]: [Option<&T>] dereferences to
+         [Option<T>]; a plain copyable payload is the identity
+         copy (fresh home, source untouched). *)
+      (match payload with
+       | Ref_ty elem ->
+           let rname = opt_enum_name elem in
+           let rel = enum_layout ctx e.espan rname in
+           let (_, rdisc, rfields, _) =
+             List.find (fun (n, _, _, _) -> n = "Some") rel.el_variants
+           in
+           let u_off = match rfields with [ (_, _, off) ] -> off | _ -> 8 in
+           let result_home = aggregate_alloc ctx rel.el_size in
+           let (l_some, l_none, l_end) = branch_on_tag () in
+           emit_label ctx l_some;
+           let ptr = fresh_reg ctx in
+           emit ctx
+             (Printf.sprintf "%s = load %s+%d as ptr" ptr home
+                payload_off);
+           (match elem with
+            | Prim t ->
+                let v = fresh_reg ctx in
+                emit ctx
+                  (Printf.sprintf "%s = load %s+0 as %s" v ptr
+                     (prim_name t));
+                emit ctx
+                  (Printf.sprintf "store %s+%d, %s as %s" result_home
+                     u_off v (prim_name t))
+            | Struct_ty _ | Enum_ty _ ->
+                copy_aggregate ctx e.espan
+                  (addr_of ctx result_home u_off) ptr elem
+            | _ ->
+                err e.espan
+                  (Printf.sprintf
+                     "Option.copied payloads of type %s are not in \
+                      the sla subset"
+                     (ty_name payload)));
+           emit ctx
+             (Printf.sprintf "store %s+0, %Ld as i64" result_home rdisc);
+           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_label ctx l_none;
+           emit ctx (Printf.sprintf "store %s+0, 0 as i64" result_home);
+           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_label ctx l_end;
+           (Reg result_home, Enum_ty rname)
+       | Prim _ | Struct_ty _ | Enum_ty _ | Array_ty _ ->
+           let dst = aggregate_alloc ctx (aggregate_size ctx e.espan
+                                            (Enum_ty tname)) in
+           copy_aggregate ctx e.espan dst home (Enum_ty tname);
+           (Reg dst, Enum_ty tname)
+       | _ ->
+           err e.espan
+             (Printf.sprintf
+                "Option.copied payloads of type %s are not in the \
+                 sla subset"
+                (ty_name payload)))
+  | "copied", _ -> err e.espan "copied takes no arguments"
   | "unwrap_or_else", [ c ] ->
       let (params, body, denv) = opt_closure c in
       if params <> [] then
@@ -12955,7 +13111,8 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
         (Printf.sprintf
            "Option has no method '%s' in sla unit 13 (the Option \
             method surface is is_some, is_none, unwrap, \
-            unwrap_or, unwrap_or_else, map, and and_then)"
+            unwrap_or, unwrap_or_default, copied, \
+            unwrap_or_else, map, and and_then)"
            mname)
 
 (* [Result] method surface (unit 14), mirroring the SA
@@ -13159,7 +13316,10 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
   (* Fused [m.get(k).copied().unwrap_or_default()] /
      [.unwrap_or(v)] (unit 10): [get] alone is an [Option]
      value, which this subset does not model. *)
-  | Method_call (grecv, "copied", []), "unwrap_or_default", [] ->
+  | Method_call (grecv, "copied", []), "unwrap_or_default", []
+    when (match grecv.edesc with
+          | Method_call (_, "get", _) -> true
+          | _ -> false) ->
       (match grecv.edesc with
        | Method_call (mrecv, "get", [ k ]) ->
            (match static_ty ctx env mrecv with
@@ -13175,7 +13335,10 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
              "copied() is only supported in the \
               m.get(k).copied().unwrap_or_default() / \
               .unwrap_or(v) chains in sla unit 10")
-  | Method_call (grecv, "copied", []), "unwrap_or", [ d ] ->
+  | Method_call (grecv, "copied", []), "unwrap_or", [ d ]
+    when (match grecv.edesc with
+          | Method_call (_, "get", _) -> true
+          | _ -> false) ->
       (match grecv.edesc with
        | Method_call (mrecv, "get", [ k ]) ->
            (match static_ty ctx env mrecv with

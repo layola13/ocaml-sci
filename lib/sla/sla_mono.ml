@@ -1151,7 +1151,12 @@ and infer_method_ty ctx subst env _e recv mname args =
            (match mname with
             | "is_some" | "is_none" -> Some (Prim Sa_types.I1)
             | "clone" -> Some ty
-            | "unwrap" | "unwrap_or" | "unwrap_or_else" -> Some payload
+            | "unwrap" | "unwrap_or" | "unwrap_or_else"
+            | "unwrap_or_default" -> Some payload
+            | "copied" ->
+                (match payload with
+                 | Ref_ty elem -> Some (Enum_ty (register_opt ctx elem))
+                 | _ -> Some ty)
             | "map" ->
                 (match args with
                  | [ c ] ->

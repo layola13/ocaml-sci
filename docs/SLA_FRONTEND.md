@@ -691,9 +691,14 @@ constructs or unresolved imports, 0 test-fail.
   binds it first); `unwrap_or_else` expands its closure
   only on the `None` edge; `map`/`and_then` expand their
   closure only on the `Some` edge with the payload bound
-  to the parameter. Any other `Option` method (`expect`,
-  `copied`, `unwrap_or_default`, ...) rejects loudly and
-  lists the supported surface.
+  to the parameter. Plain-`Option` `unwrap_or_default`
+  yields the payload zero value on `None` (0/false/0.0,
+  the empty string, a zeroed aggregate home; Vec/Map/Set
+  payloads reject loudly), and plain `copied` copies the
+  Option (dereferencing an `Option<&T>` payload), so
+  `o.copied().unwrap_or_default()` works outside the map
+  fused chain. Any other `Option` method (`expect`, ...)
+  rejects loudly and lists the supported surface.
 - `None` without an expected type rejects loudly
   (annotate the binding); `Some(v)` without one infers
   the payload from `v`. Generic enums, generic
@@ -955,9 +960,9 @@ constructs or unresolved imports, 0 test-fail.
   checking is not modelled); generic enums, generic
   impls/methods, generic extern functions; `Option`
   methods beyond `is_some`/`is_none`/`unwrap`/
-  `unwrap_or`/`unwrap_or_else`/`map`/`and_then`
-  (`expect`, plain-`Option` `copied`/
-  `unwrap_or_default`) and `Result` methods beyond
+  `unwrap_or`/`unwrap_or_default`/`copied`/
+  `unwrap_or_else`/`map`/`and_then` (`expect`) and
+  `Result` methods beyond
   `is_ok`/`is_err`/`unwrap`/`unwrap_or`; `Vec<string>`,
   `Vec<f64>`, `Vec` of arrays/maps, `Vec::with_capacity`,
   `clear()` and other unlisted methods, bare `pop()`
@@ -2151,7 +2156,9 @@ unit 17), so further units widen the loudly-rejected
 surface above rather than chasing corpus demos.
 Candidates already pinned by referee `tests/` cases
 that still expect loud rejection in Arm E: map
-`remove` and B-tree `keys`, plain-`Option`
-`copied`/`unwrap_or_default`, and optional chaining.
+`remove` and B-tree `keys`, and optional chaining.
+(Plain-`Option` `copied`/`unwrap_or_default` landed
+2026-12-24: test_sla 880/0, native probe
+7,0,0/hi/len=0/11,0.)
 Reconcile with CB's `cb-ocaml-merge` emit work once it
 lands.
