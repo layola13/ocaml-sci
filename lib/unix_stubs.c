@@ -342,3 +342,34 @@ CAMLprim value sa_fstat_c(value fd, value out)
   memcpy(Bytes_val(out), &st, sizeof st < 144 ? sizeof st : 144);
   return Val_int(0);
 }
+
+/* copy_file_range(2) for def-cache atomic patch publish:
+ * clone the previous .o into a unique temp (reflink on
+ * btrfs/xfs, kernel copy elsewhere) instead of reading and
+ * rewriting the whole object through OCaml.  Returns bytes
+ * copied, or -errno (caller falls back to chunked copy). */
+CAMLprim value sa_copy_file_range_c(value fd_in, value fd_out,
+                                    value len)
+{
+#ifdef SYS_copy_file_range
+  loff_t off_in = -1, off_out = -1;
+  /* NULL offsets: use and advance file positions. */
+  long rc = syscall(SYS_copy_file_range, Int_val(fd_in), NULL,
+                    Int_val(fd_out), NULL,
+                    (size_t)Int64_val(len), 0u);
+  (void)off_in; (void)off_out;
+  if (rc < 0) return caml_copy_int64((int64_t)(-errno));
+  return caml_copy_int64((int64_t)rc);
+#else
+  (void)fd_in; (void)fd_out; (void)len;
+  return caml_copy_int64((int64_t)(-ENOSYS));
+#endif
+}
+
+/* syncfs(2): one durability flush for a whole def-cache
+ * batch instead of an fsync per patched .o. */
+CAMLprim value sa_syncfs_c(value fd)
+{
+  if (syncfs(Int_val(fd)) < 0) return Val_int(-errno);
+  return Val_int(0);
+}

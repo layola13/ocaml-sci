@@ -367,7 +367,7 @@ let with_project_lock dir f =
    see the complete old or complete new object, never a
    half-written one, and no fixed .tmp name collides. *)
 let atomic_write_counter = ref 0
-let atomic_write_file path bytes =
+let create_unique_temp path =
   let dir = Filename.dirname path in
   let rec attempt n =
     incr atomic_write_counter;
@@ -380,14 +380,17 @@ let atomic_write_file path bytes =
       try
         Some
           (Unix.openfile tmp
-             [ Unix.O_CREAT; Unix.O_EXCL; Unix.O_WRONLY ] 0o644)
+             [ Unix.O_CREAT; Unix.O_EXCL; Unix.O_RDWR ] 0o644)
       with Unix.Unix_error (Unix.EEXIST, _, _) -> None
     with
     | None when n < 100 -> attempt (n + 1)
     | None -> failwith ("def-cache: cannot create temp for " ^ path)
     | Some fd -> (tmp, fd)
   in
-  let (tmp, fd) = attempt 0 in
+  attempt 0
+
+let atomic_write_file path bytes =
+  let (tmp, fd) = create_unique_temp path in
   (try
      let rec wr pos =
        if pos < String.length bytes then
@@ -404,6 +407,126 @@ let atomic_write_file path bytes =
      (try Unix.close fd with _ -> ());
      (try Sys.remove tmp with _ -> ());
      raise e)
+
+external copy_file_range_c : Unix.file_descr -> Unix.file_descr
+  -> int64 -> int64 = "sa_copy_file_range_c"
+
+(* Publish a patched .o without reading/rewriting the whole
+   previous object through OCaml (the k=100 slope: ~112MB of
+   .o per 100 units, job-write was half the CPU): clone the
+   previous .o into a unique temp with copy_file_range
+   (reflink on btrfs/xfs, kernel copy elsewhere; chunked
+   read/write fallback when the syscall is unavailable or
+   cross-device), apply only the patch ranges/deltas in the
+   temp, fsync, atomic rename.  Same reader guarantee as
+   atomic_write_file: complete old or complete new, never
+   half-patched, and the published .o is never edited in
+   place.  An empty patch leaves the live .o untouched. *)
+external syncfs_c : Unix.file_descr -> int = "sa_syncfs_c"
+
+(* One syncfs for a set of output directories: the batch
+   durability point.  Best effort (a filesystem without
+   syncfs still has atomic renames). *)
+let sync_output_dirs dirs =
+  List.iter
+    (fun dir ->
+       try
+         let fd = Unix.openfile dir [ Unix.O_RDONLY ] 0 in
+         ignore (syncfs_c fd);
+         Unix.close fd
+       with _ -> ())
+    dirs
+
+let atomic_patch_file ?(sync = true) path ranges deltas =
+  if ranges = [] && deltas = [] then ()
+  else begin
+    let prev = Unix.openfile path [ Unix.O_RDONLY ] 0 in
+    let size = (Unix.fstat prev).Unix.st_size in
+    let (tmp, fd) = create_unique_temp path in
+    (try
+       let cloned =
+         let rec loop done_ =
+           if done_ >= size then true
+           else
+             let n =
+               copy_file_range_c prev fd
+                 (Int64.of_int (size - done_))
+             in
+             if n <= 0L then false
+             else loop (done_ + Int64.to_int n)
+         in
+         size = 0 || loop 0
+       in
+       if not cloned then begin
+         (* partial clone: restart as a plain chunked copy *)
+         Unix.ftruncate fd 0;
+         ignore (Unix.lseek prev 0 Unix.SEEK_SET);
+         ignore (Unix.lseek fd 0 Unix.SEEK_SET);
+         let buf = Bytes.create 262144 in
+         let rec copy left =
+           if left > 0 then
+             let n = Unix.read prev buf 0 (min left 262144) in
+             if n = 0 then failwith "def-cache: short prev .o";
+             let rec wr pos =
+               if pos < n then
+                 wr (pos + Unix.write fd buf pos (n - pos))
+             in
+             wr 0;
+             copy (left - n)
+         in
+         copy size
+       end;
+       let write_at off bytes =
+         if off < 0 || off + String.length bytes > size then
+           failwith "def-cache: patch range out of bounds";
+         ignore (Unix.lseek fd off Unix.SEEK_SET);
+         let rec wr pos =
+           if pos < String.length bytes then
+             wr
+               (pos
+                + Unix.write_substring fd bytes pos
+                    (String.length bytes - pos))
+         in
+         wr 0
+       in
+       List.iter (fun (off, bytes) -> write_at off bytes) ranges;
+       List.iter
+         (fun (off, delta) ->
+            if off < 0 || off + 8 > size then
+              failwith "def-cache: patch delta out of bounds";
+            ignore (Unix.lseek fd off Unix.SEEK_SET);
+            let buf = Bytes.create 8 in
+            let rec rd pos =
+              if pos < 8 then
+                let n = Unix.read fd buf pos (8 - pos) in
+                if n = 0 then
+                  failwith "def-cache: short patch delta";
+                rd (pos + n)
+            in
+            rd 0;
+            let v =
+              Int64.add (Bytes.get_int64_le buf 0) delta
+            in
+            Bytes.set_int64_le buf 0 v;
+            write_at off (Bytes.unsafe_to_string buf))
+         deltas;
+       (* [sync=false] is the batch path: the parent syncfses
+          the output directories once before publishing
+          batch_state, so durability is per-batch, not per-.o
+          (100 fsyncs were ~0.65s of the k=100 wall).  The
+          rename is atomic either way, and batch_state --
+          the record that lets a later batch skip a unit --
+          is only saved after that syncfs. *)
+       if sync then Unix.fsync fd;
+       Unix.close fd;
+       Unix.close prev;
+       Unix.rename tmp path
+     with e ->
+       (try Unix.close fd with _ -> ());
+       (try Unix.close prev with _ -> ());
+       (try Sys.remove tmp with _ -> ());
+       raise e)
+  end
 
 (* Cache corruption is a cold rebuild, never a fatal build
    error and never silently trusted: quarantine the bad
@@ -3867,24 +3990,14 @@ let assemble_obj_batch_inner (module S0 : STORE)
           | `Bytes bytes -> write_out j.bj_out bytes; 0
           | `Patch (ranges, deltas) ->
               (* Expert P1: never patch the published .o in
-                 place.  Apply ranges/deltas to the previous
-                 bytes in memory and publish through write_out
-                 (unique temp + atomic rename in the CLI), so
-                 readers see old or new, never half-patched. *)
+                 place.  Clone it into a unique temp
+                 (copy_file_range), apply ranges/deltas there,
+                 fsync + atomic rename, so readers see old or
+                 new, never half-patched -- without reading and
+                 rewriting the whole .o through OCaml. *)
               (try
-                 let prev = Bytes.of_string (read_source j.bj_out) in
-                 List.iter
-                   (fun (off, bytes) ->
-                      Bytes.blit_string bytes 0 prev off
-                        (String.length bytes))
-                   ranges;
-                 List.iter
-                   (fun (off, delta) ->
-                      Bytes.set_int64_le prev off
-                        (Int64.add
-                           (Bytes.get_int64_le prev off) delta))
+                 atomic_patch_file ~sync:false j.bj_out ranges
                    deltas;
-                 write_out j.bj_out (Bytes.unsafe_to_string prev);
                  0
                with _ -> 1)
           | `Fallback (why, asm) -> fallback asm j.bj_out why
@@ -3929,6 +4042,7 @@ let assemble_obj_batch_inner (module S0 : STORE)
     | Some r -> Hashtbl.replace state j.bj_unit_id r
     | None -> Hashtbl.remove state j.bj_unit_id
   in
+  let batch_dirty = ref false in
   let run () =
     let indexed = List.mapi (fun i j -> (i, j)) jobs in
     let results : batch_result option array =
@@ -3942,6 +4056,7 @@ let assemble_obj_batch_inner (module S0 : STORE)
          | None -> todo := (i, j) :: !todo)
       indexed;
     let todo = List.rev !todo in
+    batch_dirty := todo <> [];
     let run_serial chunk =
       List.iter
         (fun (i, j) ->
@@ -4073,6 +4188,45 @@ let assemble_obj_batch_inner (module S0 : STORE)
     ~finally:(fun () ->
       (match !store with Some s -> S.close s | None -> ());
       print_patch_stats ();
+      (* batch durability point: patched .o files were
+         renamed without per-file fsync; flush the output
+         filesystems once before batch_state records them
+         as skippable.  A pure stat-skip batch syncs
+         nothing. *)
+      if !batch_dirty then begin
+        sync_output_dirs
+          (List.sort_uniq compare
+             (List.map (fun j -> Filename.dirname j.bj_out) jobs));
+        (* syncfs bumps ctime on some filesystems (observed
+           overlayfs: src and .o ctimes move, mtime/ino/size
+           do not), which would stale every record captured
+           before the sync and defeat the next batch's
+           stat-skip.  Refresh ctime only, and only when
+           ino/size/mtime still match the record. *)
+        Hashtbl.filter_map_inplace
+          (fun _ r ->
+             let refresh path size mtime ino =
+               match stat_opt path with
+               | Some s
+                 when s.Unix.st_size = size
+                      && s.Unix.st_mtime = mtime
+                      && s.Unix.st_ino = ino ->
+                   Some s.Unix.st_ctime
+               | _ -> None
+             in
+             match
+               ( refresh r.rec_src r.rec_src_size
+                   r.rec_src_mtime r.rec_src_ino,
+                 refresh r.rec_out r.rec_out_size
+                   r.rec_out_mtime r.rec_out_ino )
+             with
+             | (Some sct, Some oct) ->
+                 Some
+                   { r with rec_src_ctime = sct;
+                            rec_out_ctime = oct }
+             | _ -> Some r)
+          state
+      end;
       batch_save_state dir state)
     run
 

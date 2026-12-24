@@ -627,6 +627,38 @@ let run_p1_probe () =
     (Array.for_all
        (fun f -> f = "x.o" || f = ".defcache.lock")
        (Sys.readdir dir));
+  (* atomic patch: clone + ranges/deltas, empty patch no-op,
+     out-of-bounds rejected with the old file intact *)
+  let pout = Filename.concat dir "p.o" in
+  let base = Bytes.make 64 '\x00' in
+  Bytes.set_int64_le base 16 100L;
+  Def_cache.atomic_write_file pout (Bytes.unsafe_to_string base);
+  Def_cache.atomic_patch_file pout [ (4, "ABCD") ] [ (16, 23L) ];
+  let ic = open_in_bin pout in
+  let patched = really_input_string ic (in_channel_length ic) in
+  close_in ic;
+  check "slope4 atomic patch ranges+deltas"
+    (String.length patched = 64
+     && String.sub patched 4 4 = "ABCD"
+     && Bytes.get_int64_le (Bytes.of_string patched) 16 = 123L);
+  let ino_before = (Unix.stat pout).Unix.st_ino in
+  Def_cache.atomic_patch_file pout [] [];
+  check "slope4 empty patch leaves .o untouched"
+    ((Unix.stat pout).Unix.st_ino = ino_before);
+  check "slope4 patch out of bounds rejected, old intact"
+    (try
+       Def_cache.atomic_patch_file pout [ (60, "0123456789") ] [];
+       false
+     with _ ->
+       let ic = open_in_bin pout in
+       let s = really_input_string ic (in_channel_length ic) in
+       close_in ic;
+       s = patched);
+  check "slope4 atomic patch leaves no temp"
+    (Array.for_all
+       (fun f ->
+          f = "x.o" || f = "p.o" || f = ".defcache.lock")
+       (Sys.readdir dir));
   (* single-writer lock: child holds it, parent must wait *)
   let dir = tmpdir "p1-lock" in
   let (rd, wr) = Unix.pipe () in
