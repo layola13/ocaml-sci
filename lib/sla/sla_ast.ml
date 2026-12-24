@@ -231,7 +231,11 @@ and pattern_desc =
   | PEnum of string * string * string list
       (* enum name, variant name, payload binding names in
          written order (["x"] for struct payloads, positional
-         for tuple payloads; ["_"] skips a binding) *)
+         for tuple payloads; ["_"] skips a binding).  Macro
+         expansion may encode a hygienically renamed binder
+         as ["field\x00binder"]: the field half selects the
+         struct payload slot, the binder half is the
+         environment name (see sla_lower pattern_binding helpers). *)
   | PWildcard
   | PSome of string list
       (* [Some(v)] / [Option::Some(v)] pattern (unit 13);

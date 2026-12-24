@@ -1462,7 +1462,10 @@ S3a — user macros, expanded at lowering time per call site:
   forwarded as places substitute the caller's place
   (identifier/field/index/deref), other parameters evaluate
   once into a fresh temp; macro-body locals are renamed
-  fresh per expansion (hygiene); nested macro calls expand
+  fresh per expansion (hygiene, including match payload
+  binders: a struct-payload binder keeps its written name
+  only as the field selector, so it cannot capture a caller
+  place substituted into the arm); nested macro calls expand
   recursively; `break`/`continue` bind to loops inside the
   body. Inline expansion inherits block-exit retire of
   aggregate locals and early-return cleanup ordering.

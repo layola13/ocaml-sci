@@ -5495,6 +5495,107 @@ let test_cap_contract () =
     "used more than once"
 
 
+(* BB user-macro semantics: definition / expansion / hygiene
+   against the referee surface (typed params, leading-output
+   expression form, place vs value parameters, nested calls,
+   eval-once, alpha-renamed body binders).  The match-binder
+   cases pin the hygiene completion: a payload binder must
+   not capture a caller place substituted into the arm when
+   the place root shares the binder's written name. *)
+let test_bb_macro () =
+  expect_run "bb macro hygiene let temp"
+    "macro add_one(v) { let temp = 1; v = v + temp; } \
+     fn main() -> i32 { let temp = 5; add_one(temp); \
+       return temp; }"
+    6;
+  expect_run "bb macro match some binder hygiene"
+    "macro bump_some(x, opt) { \
+       let d = match opt { \
+         Some(left) => { x = x + left; 0 }, \
+         None => { 0 }, }; } \
+     fn main() -> i32 { let left = 100;        let opt: Option<i32> = Some(1); bump_some(left, opt); \
+       return left; }"
+    101;
+  expect_run "bb macro match struct binder hygiene"
+    "enum Msg { Empty, Pair { left: i32, right: i32 } } \
+     macro bump_pair(x) { \
+       let d = match Msg::Pair { left: 1, right: 2 } { \
+         Msg::Pair { left, right } => \
+           { x = x + left + right; 0 }, \
+         Msg::Empty => { 0 }, }; } \
+     fn main() -> i32 { let left = 100; bump_pair(left); \
+       return left; }"
+    103;
+  expect_run "bb macro match tuple binder hygiene"
+    "enum Shape { Dot, Seg(i32, i32) } \
+     macro bump_seg(x) { \
+       let d = match Shape::Seg(3, 4) { \
+         Shape::Seg(left, right) => \
+           { x = x + left + right; 0 }, \
+         Shape::Dot => { 0 }, }; } \
+     fn main() -> i32 { let left = 100; bump_seg(left); \
+       return left; }"
+    107;
+  expect_run "bb macro match guard binder hygiene"
+    "enum Pick { Have { x: i32 }, Lack } \
+     macro bump_pick(v, floor) { \
+       let d = match Pick::Have { x: 30 } { \
+         Pick::Have { x } if x > floor => { v = v + x; 0 }, \
+         Pick::Have { x } => { v = v + 1; 0 }, \
+         Pick::Lack => { 0 }, }; } \
+     fn main() -> i32 { let x = 10; let floor = 5; \
+       bump_pick(x, floor); return x; }"
+    40;
+  expect_run "bb macro typed leading output expr"
+    "macro doubled(out_result: i32, x: i32) { \
+       out_result = x + x; } \
+     fn main() -> i32 { let a = doubled(20); \
+       let r: i32 = 0; doubled(r, 1); return a + r; }"
+    42;
+  expect_run "bb macro nested place forwarding"
+    "macro inner(v, d) { v = v + d; } \
+     macro outer(v, d) { let local = d + 1; \
+       inner(v, local); } \
+     fn main() -> i32 { let local = 7; outer(local, 2); \
+       return local; }"
+    10;
+  expect_run_stdout "bb macro value arg evaluated once"
+    "fn next() -> i32 { println(\"{}\", 9); return 21; } \
+     macro twice(out, x) { out = x + x; } \
+     fn main() -> i32 { let r = 0; twice(r, next()); \
+       println(\"{}\", r); return 0; }"
+    0 "9\n42\n";
+  expect_run "bb macro place field and index write"
+    "struct P { v: i32 } \
+     macro set_to(place, x) { place = x; } \
+     fn main() -> i32 { let p = P { v: 1 }; \
+       let a: [i32; 3] = [1, 2, 3]; \
+       set_to(p.v, 40); set_to(a[1], 2); \
+       return p.v + a[1]; }"
+    42;
+  expect_sla_error "bb macro redeclaration rejected"
+    "macro m(v) { let r = v + 1; } \
+     macro m(v) { let r = v + 2; } \
+     fn main() -> i32 { return 0; }"
+    "Redeclaration";
+  expect_sla_error "bb macro duplicate param rejected"
+    "macro m(v, v) { let r = v + 1; } \
+     fn main() -> i32 { return 0; }"
+    "Redeclaration";
+  expect_sla_error "bb macro typed arg mismatch rejected"
+    "macro dbl(out: i32, x: i32) { out = x + x; } \
+     fn main() -> i32 { let r: i32 = 0; let bad: f64 = 1.5; \
+       dbl(r, bad); return r; }"
+    "TypeMismatch";
+  expect_sla_error "bb macro expr output untyped rejected"
+    "macro dbl(out_result, x: i32) { out_result = x + x; } \
+     fn main() -> i32 { let y = dbl(3); return y; }"
+    "MacroExpressionOutputUntyped";
+  expect_sla_error "bb macro arity rejected"
+    "macro add2(a: i32, b: i32) { a = a + b; } \
+     fn main() -> i32 { let r: i32 = 0; add2(r); return r; }"
+    "expects 2 argument"
+
 
 
 (* AW lower: emit/fresh-name text built by concat instead of
@@ -5538,5 +5639,6 @@ let () =
       test_unit21_s4b4 ();
       test_cap_contract ();
       test_aw_lower_concat ();
+      test_bb_macro ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1
