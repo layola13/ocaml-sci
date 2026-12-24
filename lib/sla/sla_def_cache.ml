@@ -4331,7 +4331,7 @@ let compile_prev_or_whole ~enabled ~prev_source ~prev_out
    sla-defcache subdirectory of the system temp directory. *)
 type prev_pair = { prev_source : string; prev_out : string }
 
-let prev_format_version = 3 (* BL: @export header shape *)
+let prev_format_version = 4 (* BL @export header + AY SA indent/jmp-next shape *)
 
 let cache_dir_of_env () =
   match Sys.getenv_opt "SLA_DEFCACHE_DIR" with
@@ -4403,7 +4403,7 @@ let sla_version = "0.1.0"
    graph-manifest headers carry the plaintext stamp
    [sla=<version>+epoch<n>]; a missing or mismatched stamp
    is refused and re-minted, never reused. *)
-let sla_cache_epoch = 10 (* AK optional chaining + AN for-keys AST nodes *)
+let sla_cache_epoch = 11 (* AK/AN AST nodes + AY SA volume shape *)
 
 let sla_cache_tag_of version epoch =
   Printf.sprintf "%s+epoch%d" version epoch

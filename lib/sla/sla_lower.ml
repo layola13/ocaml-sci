@@ -579,7 +579,7 @@ let vcopy_helpers : (string, ty) Hashtbl.t = Hashtbl.create 16
 let vcopy_helper_order : string list ref = ref []
 
 (* hark sla-size (rebase on 562f2a5): upstream SLA_COPY_BEGIN/END
-   comment markers are always emitted; comment lines ("    //")
+   comment markers are always emitted; comment lines (" //")
    are not counted, so the outline threshold sees the same
    instruction count as before the markers. *)
 let count_lines_from buf start =
@@ -590,9 +590,9 @@ let count_lines_from buf start =
     if Buffer.nth buf i = '\n' then begin
       let j = !line_start in
       let is_comment =
-        j + 5 < len
-        && Buffer.nth buf j = ' ' && Buffer.nth buf (j + 4) = '/'
-        && Buffer.nth buf (j + 5) = '/'
+        j + 2 < len
+        && Buffer.nth buf j = ' ' && Buffer.nth buf (j + 1) = '/'
+        && Buffer.nth buf (j + 2) = '/'
       in
       if not is_comment then incr n;
       line_start := i + 1
@@ -609,9 +609,15 @@ let count_lines_from buf start =
    (string_of_int / Int64.to_string for numeric operands);
    sprintf remains only for cold error messages and the
    %.17g / %02x formatters. *)
+(* AY sa-volume: generated SA is machine-consumed text, so
+   instruction lines carry a single-space indent (labels and
+   headers stay at column 0, keeping the visual distinction;
+   the SA parser's line classification trims whitespace).
+   Four spaces cost ~8.5% of a large program's SA bytes for
+   no semantic content. *)
 let emit ctx line =
   if not ctx.diverged then begin
-    Buffer.add_string ctx.out "    ";
+    Buffer.add_string ctx.out " ";
     Buffer.add_string ctx.out line;
     Buffer.add_char ctx.out '\n'
   end
@@ -621,6 +627,19 @@ let emit_terminator ctx line =
   ctx.diverged <- true
 
 let emit_label ctx label =
+  (* AY sa-volume: a [jmp] to the label that immediately
+     follows it is a no-op fallthrough; drop the jmp line
+     instead of emitting both.  The buffer tail check is
+     exact, so only an immediately preceding [ jmp <label>]
+     line (nothing emitted between) is truncated.  Ownership
+     and CFG semantics are unchanged: the fallthrough edge
+     reaches the same block the jmp targeted. *)
+  let tail = " jmp " ^ label ^ "\n" in
+  let tlen = String.length tail in
+  let blen = Buffer.length ctx.out in
+  if blen >= tlen
+     && Buffer.sub ctx.out (blen - tlen) tlen = tail
+  then Buffer.truncate ctx.out (blen - tlen);
   Buffer.add_string ctx.out label;
   Buffer.add_string ctx.out ":\n";
   ctx.diverged <- false
@@ -25352,7 +25371,7 @@ let lower_program (prog : program) : string =
        emit_terminator ctx "return";
        Buffer.add_char ctx.out '\n')
     !move_helper_order;
-  if !vgrow_used then begin ctx.need_mem_free_extern <- true; Buffer.add_string ctx.out "@__sla_vgrow(sla_vg_h: ptr, sla_vg_stride: u64) -> void:\nL_ENTRY:\n    sla_vg_len = load sla_vg_h+8 as u64\n    sla_vg_cap = load sla_vg_h+16 as u64\n    sla_vg_nc = 4 as u64\n    sla_vg_z = eq sla_vg_cap, 0\n    br sla_vg_z -> L_VG_DONE, L_VG_DBL\nL_VG_DBL:\n    sla_vg_nc = mul sla_vg_cap, 2\n    jmp L_VG_DONE\nL_VG_DONE:\n    sla_vg_bytes = mul sla_vg_nc, sla_vg_stride\n    sla_vg_nb = alloc sla_vg_bytes\n    sla_vg_old = load sla_vg_h+0 as ptr\n    sla_vg_n = mul sla_vg_len, sla_vg_stride\n    memcpy sla_vg_nb, sla_vg_old, sla_vg_n\n    sla_vg_fr = load sla_vg_h+0 as ptr\n    call @sa_mem_free(sla_vg_fr)\n    !sla_vg_fr\n    store sla_vg_h+0, sla_vg_nb as ptr\n    store sla_vg_h+16, sla_vg_nc as u64\n    store sla_vg_h+24, 0 as u64\n    return\n\n" end;
+  if !vgrow_used then begin ctx.need_mem_free_extern <- true; Buffer.add_string ctx.out "@__sla_vgrow(sla_vg_h: ptr, sla_vg_stride: u64) -> void:\nL_ENTRY:\n sla_vg_len = load sla_vg_h+8 as u64\n sla_vg_cap = load sla_vg_h+16 as u64\n sla_vg_nc = 4 as u64\n sla_vg_z = eq sla_vg_cap, 0\n br sla_vg_z -> L_VG_DONE, L_VG_DBL\nL_VG_DBL:\n sla_vg_nc = mul sla_vg_cap, 2\nL_VG_DONE:\n sla_vg_bytes = mul sla_vg_nc, sla_vg_stride\n sla_vg_nb = alloc sla_vg_bytes\n sla_vg_old = load sla_vg_h+0 as ptr\n sla_vg_n = mul sla_vg_len, sla_vg_stride\n memcpy sla_vg_nb, sla_vg_old, sla_vg_n\n sla_vg_fr = load sla_vg_h+0 as ptr\n call @sa_mem_free(sla_vg_fr)\n !sla_vg_fr\n store sla_vg_h+0, sla_vg_nb as ptr\n store sla_vg_h+16, sla_vg_nc as u64\n store sla_vg_h+24, 0 as u64\n return\n\n" end;
   (* Unit 21 S4b-3: emit the generated deep-release helpers
      for recursive aggregate types, mirroring the copy
      helpers: each body is the same field-wise release the
@@ -25540,238 +25559,238 @@ let lower_program (prog : program) : string =
     Buffer.add_string head
       "@__sla_str_eq(&a: ptr, alen: u64, &b: ptr, blen: u64) -> i32:\n\
        L_ENTRY:\n\
-      \    i = 0 as u64\n\
-      \    len_ne = ne alen, blen\n\
-      \    br len_ne -> L_SEQ_NO, L_SEQ_HEAD\n\
+      \ i = 0 as u64\n\
+      \ len_ne = ne alen, blen\n\
+      \ br len_ne -> L_SEQ_NO, L_SEQ_HEAD\n\
        L_SEQ_HEAD:\n\
-      \    done = eq i, alen\n\
-      \    br done -> L_SEQ_YES, L_SEQ_BODY\n\
+      \ done = eq i, alen\n\
+      \ br done -> L_SEQ_YES, L_SEQ_BODY\n\
        L_SEQ_BODY:\n\
-      \    pa = ptr_add a, i\n\
-      \    ba = load pa+0 as u8\n\
-      \    !pa\n\
-      \    pb = ptr_add b, i\n\
-      \    bb = load pb+0 as u8\n\
-      \    !pb\n\
-      \    diff = ne ba, bb\n\
-      \    i = add i, 1\n\
-      \    br diff -> L_SEQ_NO, L_SEQ_HEAD\n\
+      \ pa = ptr_add a, i\n\
+      \ ba = load pa+0 as u8\n\
+      \ !pa\n\
+      \ pb = ptr_add b, i\n\
+      \ bb = load pb+0 as u8\n\
+      \ !pb\n\
+      \ diff = ne ba, bb\n\
+      \ i = add i, 1\n\
+      \ br diff -> L_SEQ_NO, L_SEQ_HEAD\n\
        L_SEQ_YES:\n\
-      \    return 1\n\
+      \ return 1\n\
        L_SEQ_NO:\n\
-      \    return 0\n\n";
+      \ return 0\n\n";
   if ctx.need_cstr_len_helper then
     Buffer.add_string head
       "@__sla_cstr_len(&p: ptr) -> u64:\n\
        L_ENTRY:\n\
-      \    i = 0 as u64\n\
+      \ i = 0 as u64\n\
        L_CLEN_HEAD:\n\
-      \    pa = ptr_add p, i\n\
-      \    b = load pa+0 as u8\n\
-      \    !pa\n\
-      \    z = eq b, 0\n\
-      \    br z -> L_CLEN_DONE, L_CLEN_BODY\n\
+      \ pa = ptr_add p, i\n\
+      \ b = load pa+0 as u8\n\
+      \ !pa\n\
+      \ z = eq b, 0\n\
+      \ br z -> L_CLEN_DONE, L_CLEN_BODY\n\
        L_CLEN_BODY:\n\
-      \    i = add i, 1\n\
-      \    jmp L_CLEN_HEAD\n\
+      \ i = add i, 1\n\
+      \ jmp L_CLEN_HEAD\n\
        L_CLEN_DONE:\n\
-      \    return i\n\n";
+      \ return i\n\n";
   if ctx.need_str_cmp_helper then
     Buffer.add_string head
       "@__sla_str_cmp(&a: ptr, alen: u64, &b: ptr, blen: u64) -> i32:\n\
        L_ENTRY:\n\
-      \    i = 0 as u64\n\
+      \ i = 0 as u64\n\
        L_SCMP_HEAD:\n\
-      \    a_done = eq i, alen\n\
-      \    br a_done -> L_SCMP_AEND, L_SCMP_BCHK\n\
+      \ a_done = eq i, alen\n\
+      \ br a_done -> L_SCMP_AEND, L_SCMP_BCHK\n\
        L_SCMP_BCHK:\n\
-      \    b_done = eq i, blen\n\
-      \    br b_done -> L_SCMP_GT, L_SCMP_BODY\n\
+      \ b_done = eq i, blen\n\
+      \ br b_done -> L_SCMP_GT, L_SCMP_BODY\n\
        L_SCMP_AEND:\n\
-      \    b_done2 = eq i, blen\n\
-      \    br b_done2 -> L_SCMP_EQ, L_SCMP_LT\n\
+      \ b_done2 = eq i, blen\n\
+      \ br b_done2 -> L_SCMP_EQ, L_SCMP_LT\n\
        L_SCMP_BODY:\n\
-      \    pa = ptr_add a, i\n\
-      \    ba = load pa+0 as u8\n\
-      \    !pa\n\
-      \    pb = ptr_add b, i\n\
-      \    bb = load pb+0 as u8\n\
-      \    !pb\n\
-      \    lt = ult ba, bb\n\
-      \    br lt -> L_SCMP_LT, L_SCMP_GCHK\n\
+      \ pa = ptr_add a, i\n\
+      \ ba = load pa+0 as u8\n\
+      \ !pa\n\
+      \ pb = ptr_add b, i\n\
+      \ bb = load pb+0 as u8\n\
+      \ !pb\n\
+      \ lt = ult ba, bb\n\
+      \ br lt -> L_SCMP_LT, L_SCMP_GCHK\n\
        L_SCMP_GCHK:\n\
-      \    gt = ugt ba, bb\n\
-      \    i = add i, 1\n\
-      \    br gt -> L_SCMP_GT, L_SCMP_HEAD\n\
+      \ gt = ugt ba, bb\n\
+      \ i = add i, 1\n\
+      \ br gt -> L_SCMP_GT, L_SCMP_HEAD\n\
        L_SCMP_LT:\n\
-      \    return -1\n\
+      \ return -1\n\
        L_SCMP_EQ:\n\
-      \    return 0\n\
+      \ return 0\n\
        L_SCMP_GT:\n\
-      \    return 1\n\n";
+      \ return 1\n\n";
   if ctx.need_print_u64 then
     Buffer.add_string head
       (Printf.sprintf
          "@__sla_print_u64(v: u64) -> void:\n\
           L_ENTRY:\n\
-         \    q = udiv v, 10\n\
-         \    r = urem v, 10\n\
-         \    more = ne q, 0\n\
-         \    br more -> L_PU_REC, L_PU_EMIT\n\
+         \ q = udiv v, 10\n\
+         \ r = urem v, 10\n\
+         \ more = ne q, 0\n\
+         \ br more -> L_PU_REC, L_PU_EMIT\n\
           L_PU_REC:\n\
-         \    call @__sla_print_u64(q)\n\
-         \    jmp L_PU_EMIT\n\
+         \ call @__sla_print_u64(q)\n\
+         \
           L_PU_EMIT:\n\
-         \    dp = %s\n\
-         \    p = ptr_add dp, r\n\
-         \    call @sa_print_bytes(&p, 1)\n\
-         \    !p\n\
-         \    return\n\n"
+         \ dp = %s\n\
+         \ p = ptr_add dp, r\n\
+         \ call @sa_print_bytes(&p, 1)\n\
+         \ !p\n\
+         \ return\n\n"
          digits_const);
   if ctx.need_print_i64 then
     Buffer.add_string head
       (Printf.sprintf
          "@__sla_print_i64(v: i64) -> void:\n\
           L_ENTRY:\n\
-         \    neg = slt v, 0\n\
-         \    br neg -> L_PI_NEG, L_PI_MAG\n\
+         \ neg = slt v, 0\n\
+         \ br neg -> L_PI_NEG, L_PI_MAG\n\
           L_PI_NEG:\n\
-         \    call @sa_print_bytes(%s, 1)\n\
-         \    v = neg v\n\
-         \    jmp L_PI_MAG\n\
+         \ call @sa_print_bytes(%s, 1)\n\
+         \ v = neg v\n\
+         \
           L_PI_MAG:\n\
-         \    q = udiv v, 10\n\
-         \    r = urem v, 10\n\
-         \    more = ne q, 0\n\
-         \    br more -> L_PI_REC, L_PI_EMIT\n\
+         \ q = udiv v, 10\n\
+         \ r = urem v, 10\n\
+         \ more = ne q, 0\n\
+         \ br more -> L_PI_REC, L_PI_EMIT\n\
           L_PI_REC:\n\
-         \    call @__sla_print_i64_mag(q)\n\
-         \    jmp L_PI_EMIT\n\
+         \ call @__sla_print_i64_mag(q)\n\
+         \
           L_PI_EMIT:\n\
-         \    dp = %s\n\
-         \    p = ptr_add dp, r\n\
-         \    call @sa_print_bytes(&p, 1)\n\
-         \    !p\n\
-         \    return\n\n\
+         \ dp = %s\n\
+         \ p = ptr_add dp, r\n\
+         \ call @sa_print_bytes(&p, 1)\n\
+         \ !p\n\
+         \ return\n\n\
           @__sla_print_i64_mag(v: i64) -> void:\n\
           L_ENTRY:\n\
-         \    q = udiv v, 10\n\
-         \    r = urem v, 10\n\
-         \    more = ne q, 0\n\
-         \    br more -> L_PM_REC, L_PM_EMIT\n\
+         \ q = udiv v, 10\n\
+         \ r = urem v, 10\n\
+         \ more = ne q, 0\n\
+         \ br more -> L_PM_REC, L_PM_EMIT\n\
           L_PM_REC:\n\
-         \    call @__sla_print_i64_mag(q)\n\
-         \    jmp L_PM_EMIT\n\
+         \ call @__sla_print_i64_mag(q)\n\
+         \
           L_PM_EMIT:\n\
-         \    dp = %s\n\
-         \    p = ptr_add dp, r\n\
-         \    call @sa_print_bytes(&p, 1)\n\
-         \    !p\n\
-         \    return\n\n"
+         \ dp = %s\n\
+         \ p = ptr_add dp, r\n\
+         \ call @sa_print_bytes(&p, 1)\n\
+         \ !p\n\
+         \ return\n\n"
          minus_const digits_const digits_const);
   if ctx.need_print_bool then
     Buffer.add_string head
       (Printf.sprintf
          "@__sla_print_bool(v: i1) -> void:\n\
           L_ENTRY:\n\
-         \    br v -> L_PB_T, L_PB_F\n\
+         \ br v -> L_PB_T, L_PB_F\n\
           L_PB_T:\n\
-         \    call @sa_print_bytes(%s, 4)\n\
-         \    return\n\
+         \ call @sa_print_bytes(%s, 4)\n\
+         \ return\n\
           L_PB_F:\n\
-         \    call @sa_print_bytes(%s, 5)\n\
-         \    return\n\n"
+         \ call @sa_print_bytes(%s, 5)\n\
+         \ return\n\n"
          true_const false_const);
   if ctx.need_str_build then
     Buffer.add_string head
       (Printf.sprintf
          "@__sla_copy_bytes(dst: ptr, &src: ptr, len: u64) -> void:\n\
           L_ENTRY:\n\
-         \    i = 0 as u64\n\
-         \    jmp L_CB_COND\n\
+         \ i = 0 as u64\n\
+         \
           L_CB_COND:\n\
-         \    done = eq i, len\n\
-         \    br done -> L_CB_END, L_CB_BODY\n\
+         \ done = eq i, len\n\
+         \ br done -> L_CB_END, L_CB_BODY\n\
           L_CB_BODY:\n\
-         \    ps = ptr_add src, i\n\
-         \    b = load ps+0 as u8\n\
-         \    !ps\n\
-         \    pd = ptr_add dst, i\n\
-         \    store pd+0, b as u8\n\
-         \    !pd\n\
-         \    i = add i, 1\n\
-         \    jmp L_CB_COND\n\
+         \ ps = ptr_add src, i\n\
+         \ b = load ps+0 as u8\n\
+         \ !ps\n\
+         \ pd = ptr_add dst, i\n\
+         \ store pd+0, b as u8\n\
+         \ !pd\n\
+         \ i = add i, 1\n\
+         \ jmp L_CB_COND\n\
           L_CB_END:\n\
-         \    return\n\n\
+         \ return\n\n\
           @__sla_u64_len(v: u64) -> u64:\n\
           L_ENTRY:\n\
-         \    q = udiv v, 10\n\
-         \    more = ne q, 0\n\
-         \    br more -> L_UL_REC, L_UL_ONE\n\
+         \ q = udiv v, 10\n\
+         \ more = ne q, 0\n\
+         \ br more -> L_UL_REC, L_UL_ONE\n\
           L_UL_REC:\n\
-         \    n = call @__sla_u64_len(q)\n\
-         \    n2 = add n, 1\n\
-         \    return n2\n\
+         \ n = call @__sla_u64_len(q)\n\
+         \ n2 = add n, 1\n\
+         \ return n2\n\
           L_UL_ONE:\n\
-         \    return 1\n\n\
+         \ return 1\n\n\
           @__sla_i64_len(v: i64) -> u64:\n\
           L_ENTRY:\n\
-         \    neg = slt v, 0\n\
-         \    br neg -> L_IL_NEG, L_IL_MAG\n\
+         \ neg = slt v, 0\n\
+         \ br neg -> L_IL_NEG, L_IL_MAG\n\
           L_IL_NEG:\n\
-         \    v = neg v\n\
-         \    m = v as u64\n\
-         \    n = call @__sla_u64_len(m)\n\
-         \    n2 = add n, 1\n\
-         \    return n2\n\
+         \ v = neg v\n\
+         \ m = v as u64\n\
+         \ n = call @__sla_u64_len(m)\n\
+         \ n2 = add n, 1\n\
+         \ return n2\n\
           L_IL_MAG:\n\
-         \    m = v as u64\n\
-         \    n = call @__sla_u64_len(m)\n\
-         \    return n\n\n\
+         \ m = v as u64\n\
+         \ n = call @__sla_u64_len(m)\n\
+         \ return n\n\n\
           @__sla_write_u64(dst: ptr, off: u64, v: u64) -> u64:\n\
           L_ENTRY:\n\
-         \    q = udiv v, 10\n\
-         \    r = urem v, 10\n\
-         \    more = ne q, 0\n\
-         \    br more -> L_WU_REC, L_WU_EMIT\n\
+         \ q = udiv v, 10\n\
+         \ r = urem v, 10\n\
+         \ more = ne q, 0\n\
+         \ br more -> L_WU_REC, L_WU_EMIT\n\
           L_WU_REC:\n\
-         \    o2 = call @__sla_write_u64(dst, off, q)\n\
-         \    off = add o2, 0\n\
-         \    jmp L_WU_EMIT\n\
+         \ o2 = call @__sla_write_u64(dst, off, q)\n\
+         \ off = add o2, 0\n\
+         \
           L_WU_EMIT:\n\
-         \    p = ptr_add dst, off\n\
-         \    d = add r, 48\n\
-         \    store p+0, d as u8\n\
-         \    !p\n\
-         \    o3 = add off, 1\n\
-         \    return o3\n\n\
+         \ p = ptr_add dst, off\n\
+         \ d = add r, 48\n\
+         \ store p+0, d as u8\n\
+         \ !p\n\
+         \ o3 = add off, 1\n\
+         \ return o3\n\n\
           @__sla_write_i64(dst: ptr, off: u64, v: i64) -> u64:\n\
           L_ENTRY:\n\
-         \    neg = slt v, 0\n\
-         \    br neg -> L_WI_NEG, L_WI_MAG\n\
+         \ neg = slt v, 0\n\
+         \ br neg -> L_WI_NEG, L_WI_MAG\n\
           L_WI_NEG:\n\
-         \    p = ptr_add dst, off\n\
-         \    store p+0, 45 as u8\n\
-         \    !p\n\
-         \    off = add off, 1\n\
-         \    v = neg v\n\
-         \    jmp L_WI_MAG\n\
+         \ p = ptr_add dst, off\n\
+         \ store p+0, 45 as u8\n\
+         \ !p\n\
+         \ off = add off, 1\n\
+         \ v = neg v\n\
+         \
           L_WI_MAG:\n\
-         \    m = v as u64\n\
-         \    o2 = call @__sla_write_u64(dst, off, m)\n\
-         \    return o2\n\n\
+         \ m = v as u64\n\
+         \ o2 = call @__sla_write_u64(dst, off, m)\n\
+         \ return o2\n\n\
           @__sla_write_bool(dst: ptr, off: u64, v: i1) -> u64:\n\
           L_ENTRY:\n\
-         \    br v -> L_WB_T, L_WB_F\n\
+         \ br v -> L_WB_T, L_WB_F\n\
           L_WB_T:\n\
-         \    p = ptr_add dst, off\n\
-         \    call @__sla_copy_bytes(p, %s, 4)\n\
-         \    o2 = add off, 4\n\
-         \    return o2\n\
+         \ p = ptr_add dst, off\n\
+         \ call @__sla_copy_bytes(p, %s, 4)\n\
+         \ o2 = add off, 4\n\
+         \ return o2\n\
           L_WB_F:\n\
-         \    p = ptr_add dst, off\n\
-         \    call @__sla_copy_bytes(p, %s, 5)\n\
-         \    o2 = add off, 5\n\
-         \    return o2\n\n"
+         \ p = ptr_add dst, off\n\
+         \ call @__sla_copy_bytes(p, %s, 5)\n\
+         \ o2 = add off, 5\n\
+         \ return o2\n\n"
          true_const false_const);
   Buffer.contents head ^ Buffer.contents ctx.out
