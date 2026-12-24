@@ -1705,6 +1705,147 @@ let () =
      | Some a, Some b -> a = b
      | _ -> false);
 
+  (* layer 2b step 24: wider local-home suffix corpus.
+     closure_<name>_<reg>, <name>_slot_<reg> (for), parameter
+     homes (bare names in SA), and prefix-colliding local
+     names (L_ prefix, sla_t, SLA_STR_ prefix) in the
+     changed middle definition, with an earlier sibling
+     (nonzero delta) and a later sibling (far-side audit).
+     Span-preserving changes must splice byte-exact vs the
+     v2 whole lowering and via prev-pair with no whole run.
+     Step 24 audit found real bugs here: [L_x_<reg>] homes
+     were excluded from shift and span as if labels and
+     silently mis-spliced; [sla_t_<reg>]/[SLA_STR_x_<reg>]
+     homes shifted but were span-invisible, false-rejecting
+     on a phantom reg gap. *)
+  let splice_diff name ~changed v1 v2 =
+    check (name ^ " splice byte-exact vs whole")
+      (splice_source_changed
+         ~prev_out:(Sla_frontend.compile_to_sa v1)
+         ~name:changed ~source:v2
+       = Ok (Sla_frontend.compile_to_sa v2)
+       && Sla_frontend.compile_to_sa v1
+          <> Sla_frontend.compile_to_sa v2);
+    let calls = ref 0 in
+    check (name ^ " prev-pair splices, no whole")
+      (compile_prev_or_whole ~enabled:true ~prev_source:v1
+         ~prev_out:(Sla_frontend.compile_to_sa v1) ~source:v2
+         ~whole:(fun () ->
+            incr calls;
+            Sla_frontend.compile_to_sa v2)
+       = (Sla_frontend.compile_to_sa v2, Spliced)
+       && !calls = 0)
+  in
+  (* closure_<name>_<reg> is allocated but never emitted
+     (calls inline): at a section start it leaves a reg gap
+     and the exact-continuation audit refuses the splice --
+     whole fallback byte-exact, never a guessed delta.
+     After an emitted local the gap is section-internal and
+     the same shape splices byte-exact. *)
+  let closure_v1 =
+    "fn a() -> i32 { return 1; } \
+     fn main() -> i32 { let f = |x: int| x + 1; return f(41); } \
+     fn z() -> i32 { return a() + 3; }"
+  in
+  let closure_v2 =
+    "fn a() -> i32 { return 1; } \
+     fn main() -> i32 { let f = |x: int| x + 2; return f(41); } \
+     fn z() -> i32 { return a() + 3; }"
+  in
+  check "closure-at-start splice refuses, whole exact"
+    (match
+       compile_prev_or_whole ~enabled:true
+         ~prev_source:closure_v1
+         ~prev_out:(Sla_frontend.compile_to_sa closure_v1)
+         ~source:closure_v2
+         ~whole:(fun () -> Sla_frontend.compile_to_sa closure_v2)
+     with
+     | out, Whole_fallback Splice_rejected ->
+         out = Sla_frontend.compile_to_sa closure_v2
+         && Sla_frontend.compile_to_sa closure_v1 <> out
+     | _ -> false);
+  splice_diff "closure home after local" ~changed:"main"
+    "fn a() -> i32 { return 1; } \
+     fn main() -> i32 { let y = a() + 40; \
+     let f = |x: int| x + 1; return f(y); } \
+     fn z() -> i32 { return a() + 3; }"
+    "fn a() -> i32 { return 1; } \
+     fn main() -> i32 { let y = a() + 40; \
+     let f = |x: int| x + 2; return f(y); } \
+     fn z() -> i32 { return a() + 3; }";
+  splice_diff "for slot home" ~changed:"main"
+    "fn a() -> i32 { return 1; } \
+     fn main() -> i32 { let s = 0; for i in 0..10 { s = s + i; } \
+     return s; } \
+     fn z() -> i32 { return a() + 3; }"
+    "fn a() -> i32 { return 1; } \
+     fn main() -> i32 { let s = 0; for i in 0..10 { s = s - i; } \
+     return s; } \
+     fn z() -> i32 { return a() + 3; }";
+  splice_diff "param homes" ~changed:"mid"
+    "fn a() -> i32 { return 1; } \
+     fn mid(p: i32, q: i32) -> i32 { let r = p + q; return r * 2; } \
+     fn z() -> i32 { return mid(a(), 3); }"
+    "fn a() -> i32 { return 1; } \
+     fn mid(p: i32, q: i32) -> i32 { let r = p + q; return r * 3; } \
+     fn z() -> i32 { return mid(a(), 3); }";
+  splice_diff "for+closure capture homes" ~changed:"main"
+    "fn a() -> i32 { return 1; } \
+     fn main() -> i32 { let s = 0; \
+     for i in 0..3 { let f = |x: int| x + i; s = s + f(1); } \
+     return s; } \
+     fn z() -> i32 { return a() + 3; }"
+    "fn a() -> i32 { return 1; } \
+     fn main() -> i32 { let s = 0; \
+     for i in 0..3 { let f = |x: int| x - i; s = s + f(1); } \
+     return s; } \
+     fn z() -> i32 { return a() + 3; }";
+  splice_diff "L_ local home" ~changed:"main"
+    "fn a() -> i32 { return 1; } \
+     fn main() -> i32 { let L_x = a() + 1; return L_x * 2; } \
+     fn z() -> i32 { return a() + 3; }"
+    "fn a() -> i32 { return 1; } \
+     fn main() -> i32 { let L_x = a() + 2; return L_x * 2; } \
+     fn z() -> i32 { return a() + 3; }";
+  splice_diff "L_ for slot home" ~changed:"main"
+    "fn a() -> i32 { return 1; } \
+     fn main() -> i32 { let s = 0; \
+     for L_i in 0..10 { s = s + L_i; } return s; } \
+     fn z() -> i32 { return a() + 3; }"
+    "fn a() -> i32 { return 1; } \
+     fn main() -> i32 { let s = 0; \
+     for L_i in 0..10 { s = s - L_i; } return s; } \
+     fn z() -> i32 { return a() + 3; }";
+  splice_diff "L_ param home" ~changed:"mid"
+    "fn a() -> i32 { return 1; } \
+     fn mid(L_p: i32) -> i32 { return L_p * 2 + a(); } \
+     fn z() -> i32 { return mid(3); }"
+    "fn a() -> i32 { return 1; } \
+     fn mid(L_p: i32) -> i32 { return L_p * 3 + a(); } \
+     fn z() -> i32 { return mid(3); }";
+  splice_diff "sla_t local home" ~changed:"main"
+    "fn a() -> i32 { return 1; } \
+     fn main() -> i32 { let sla_t = 1; return sla_t + a(); } \
+     fn z() -> i32 { return a() + 3; }"
+    "fn a() -> i32 { return 1; } \
+     fn main() -> i32 { let sla_t = 2; return sla_t + a(); } \
+     fn z() -> i32 { return a() + 3; }";
+  splice_diff "SLA_STR_ local home" ~changed:"main"
+    "fn a() -> i32 { return 1; } \
+     fn main() -> i32 { let SLA_STR_x = 1; return SLA_STR_x + a(); } \
+     fn z() -> i32 { return a() + 3; }"
+    "fn a() -> i32 { return 1; } \
+     fn main() -> i32 { let SLA_STR_x = 2; return SLA_STR_x + a(); } \
+     fn z() -> i32 { return a() + 3; }";
+  check_eq "shift L_ home but not L_ENTRY/L_SLA_ label"
+    (fun s -> s)
+    "L_ENTRY:\n    L_x_15 = add L_i_slot_16, sla_t21\n\
+     L_SLA_IF_5:\n    br L_x_15 -> L_SLA_IF_5, L_SLA_IF_5\n"
+    (shift_sa_section ~from:zero_counters
+       ~into:{ zero_counters with reg = 10; label = 3 }
+       "L_ENTRY:\n    L_x_5 = add L_i_slot_6, sla_t11\n\
+        L_SLA_IF_2:\n    br L_x_5 -> L_SLA_IF_2, L_SLA_IF_2\n");
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

@@ -569,8 +569,14 @@ let plan ~stored ~stored_edges source =
    false-rejected macro bodies (audit assumed [N] 0-based)
    and silently mis-spliced plain locals.  Bare tokens
    ending [_\d+] therefore shift/span as registers, except
-   [@]-prefixed names (functions/helpers), [L_*] labels and
-   the [SLA_STR_] family; including the suffix in the span
+   [@]-prefixed names (functions/helpers), [L_SLA_<TAG>_<N>]
+   labels and exact [SLA_STR_<N>] consts (step 24: [L_x_<reg>]
+   homes and prefix-named [sla_t_<reg>]/[SLA_STR_x_<reg>]
+   homes are registers too; [closure_<name>_<reg>] is
+   allocated but never emitted, so a closure binding at a
+   section start leaves a reg gap the exact-continuation
+   audit refuses -- safe fallback, not a splice); including
+   the suffix in the span
    makes a stray bare [<type>_<N>] name break exact
    continuation and refuse instead of shifting wrongly.
    So a cached per-definition SA section is byte-reusable only
@@ -666,8 +672,7 @@ let shift_sa_section ~from ~into section =
                       | _ -> Buffer.add_string buf tok)
                   | false -> (
                       match (bare, trailing_num tok) with
-                      | true, Some (k, v)
-                        when not (starts tok "L_") ->
+                      | true, Some (k, v) ->
                           Buffer.add_substring buf tok 0 k;
                           Buffer.add_string buf
                             (string_of_int (v + d_reg))
@@ -1591,36 +1596,52 @@ let section_counter_span section =
         Some (!k, int_of_string (String.sub tok !k (m - !k)))
       else None
     in
-    if starts "sla_t" then
-      (match digits_from tok 5 with
-       | Some (j, v) when j = m -> regs := v :: !regs
-       | _ -> ())
-    else if starts "SLA_STR_" then
-      (match digits_from tok 8 with
-       | Some (j, v) when j = m -> strs := v :: !strs
-       | _ -> ())
-    else if starts "__sla_macro" then
-      (match digits_from tok 11 with
-       | Some (j, v) when j < m && tok.[j] = '_' ->
-           macros := v :: !macros;
-           (* macro local home [<name>_<reg>] suffix *)
-           (match (bare, trailing_num ()) with
-            | true, Some (k, suffix) when k > j + 1 ->
-                regs := suffix :: !regs
-            | _ -> ())
-       | _ -> ())
-    else if starts "L_SLA_" && m > 6 then begin
-      let k = ref m in
-      while !k > 6 && is_digit tok.[!k - 1] do decr k done;
-      if !k < m && !k > 7 && tok.[!k - 1] = '_' then
-        labels :=
-          int_of_string (String.sub tok !k (m - !k)) :: !labels
-    end
-    else if bare && not (starts "L_") then
-      (* plain local/parameter home [<name>_<reg>] *)
-      match trailing_num () with
-      | Some (_, v) -> regs := v :: !regs
-      | None -> ()
+    (* Step 24: prefix families match only their exact
+       counter shape; anything else bare with a trailing
+       [_<digits>] is a local home and falls through --
+       [L_x_<reg>] / [L_i_slot_<reg>] (only [L_SLA_<TAG>_<N>]
+       and suffix-less [L_ENTRY] are labels), [sla_t_<reg>]
+       and [SLA_STR_x_<reg>] homes of prefix-named locals.
+       Excluding [L_*] wholesale silently mis-spliced [L_]
+       locals (shift skipped them, span never saw them);
+       swallowing [sla_t]/[SLA_STR_] prefixes in the span
+       while shift moved their suffix false-rejected. *)
+    let home () =
+      if bare then
+        match trailing_num () with
+        | Some (_, v) -> regs := v :: !regs
+        | None -> ()
+    in
+    match digits_from tok 5 with
+    | Some (j, v) when starts "sla_t" && j = m ->
+        regs := v :: !regs
+    | _ -> (
+        match digits_from tok 8 with
+        | Some (j, v) when starts "SLA_STR_" && j = m ->
+            strs := v :: !strs
+        | _ -> (
+            match digits_from tok 11 with
+            | Some (j, v)
+              when starts "__sla_macro" && j < m && tok.[j] = '_' ->
+                macros := v :: !macros;
+                (* macro local home [<name>_<reg>] suffix *)
+                (match (bare, trailing_num ()) with
+                 | true, Some (k, suffix) when k > j + 1 ->
+                     regs := suffix :: !regs
+                 | _ -> ())
+            | _ ->
+                if starts "L_SLA_" && m > 6 then begin
+                  let k = ref m in
+                  while !k > 6 && is_digit tok.[!k - 1] do
+                    decr k
+                  done;
+                  if !k < m && !k > 7 && tok.[!k - 1] = '_' then
+                    labels :=
+                      int_of_string (String.sub tok !k (m - !k))
+                      :: !labels
+                  else home ()
+                end
+                else home ()))
     end
   in
   let rec scan i =
