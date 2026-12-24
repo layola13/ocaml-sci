@@ -1491,6 +1491,193 @@ let splice_cached ~body ~tail =
     | Some out when audit_skeleton_plan out = [] -> Some out
     | _ -> None
 
+(* Layer 2b step 9: counter order of cached body sections.
+   To splice a freshly lowered changed definition between
+   cached bodies, [shift_sa_section] needs a per-family delta.
+   Exact counter starts are NOT recoverable from emitted text
+   (verified on the real corpus at this head): lowering
+   allocates [sla_t<N>] / [L_SLA_<TAG>_<N>] names it never
+   emits, so a section's values have internal gaps and a
+   label sequence can jump between sections (labels 3..11
+   allocated, nowhere emitted, next body starting at 12).
+   What the corpus does satisfy, and [audit_counter_order]
+   checks, is: register and macro sections continue exactly
+   (next section's minimum is the previous maximum + 1;
+   the first register minimum may exceed 1), label sections
+   are strictly increasing (gaps allowed), and string consts
+   are introduced contiguously from [SLA_STR_1] in section
+   order with later sections free to reference earlier ones.
+   [sla_t]/[L_SLA_]/[SLA_STR_] are 1-based and
+   [__sla_macro<N>_] 0-based in sla_lower.ml.  A spliced body
+   must pass this audit on both sides of the changed section:
+   a wrong register/macro delta breaks exact continuation
+   against a neighbour, and a changed section whose span
+   width differs from the whole lowering's breaks the
+   far-side continuation.  [counter_align_delta] derives the
+   delta by aligning section minima (the allocations before
+   the first emitted name are body-internal, so aligning
+   minima aligns starts when the unchanged prefix is the
+   same); string consts align only when both sections
+   reference exactly the same const set, since a skeleton
+   renumbers its table from 1 and references to consts
+   introduced by earlier bodies cannot be mapped by delta.
+   Anything else is [None] / a non-empty audit: fall back
+   to a whole lowering, never guess an offset.  Quoted
+   string contents are not counter references. *)
+
+type counter_span = {
+  span_reg : int list;
+  span_label : int list;
+  span_str : int list;
+  span_macro : int list;
+}
+
+let section_counter_span section =
+  let n = String.length section in
+  let is_digit c = c >= '0' && c <= '9' in
+  let is_ident c =
+    is_digit c || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    || c = '_'
+  in
+  let regs = ref [] and labels = ref [] in
+  let strs = ref [] and macros = ref [] in
+  let digits_from tok i =
+    let m = String.length tok in
+    let j = ref i in
+    while !j < m && is_digit tok.[!j] do incr j done;
+    if !j = i then None
+    else Some (!j, int_of_string (String.sub tok i (!j - i)))
+  in
+  let classify tok =
+    let m = String.length tok in
+    let starts prefix =
+      m >= String.length prefix
+      && String.sub tok 0 (String.length prefix) = prefix
+    in
+    if starts "sla_t" then
+      (match digits_from tok 5 with
+       | Some (j, v) when j = m -> regs := v :: !regs
+       | _ -> ())
+    else if starts "SLA_STR_" then
+      (match digits_from tok 8 with
+       | Some (j, v) when j = m -> strs := v :: !strs
+       | _ -> ())
+    else if starts "__sla_macro" then
+      (match digits_from tok 11 with
+       | Some (j, v) when j < m && tok.[j] = '_' ->
+           macros := v :: !macros
+       | _ -> ())
+    else if starts "L_SLA_" && m > 6 then begin
+      let k = ref m in
+      while !k > 6 && is_digit tok.[!k - 1] do decr k done;
+      if !k < m && !k > 7 && tok.[!k - 1] = '_' then
+        labels :=
+          int_of_string (String.sub tok !k (m - !k)) :: !labels
+    end
+  in
+  let rec scan i =
+    if i < n then begin
+      let c = section.[i] in
+      if c = '"' then begin
+        let j = ref (i + 1) in
+        while !j < n && section.[!j] <> '"' do
+          if section.[!j] = '\\' then incr j;
+          if !j < n then incr j
+        done;
+        scan (if !j < n then !j + 1 else !j)
+      end
+      else if is_ident c && not (i > 0 && is_ident section.[i - 1])
+      then begin
+        let j = ref i in
+        while !j < n && is_ident section.[!j] do incr j done;
+        classify (String.sub section i (!j - i));
+        scan !j
+      end
+      else scan (i + 1)
+    end
+  in
+  scan 0;
+  let uniq xs = List.sort_uniq compare xs in
+  { span_reg = uniq !regs; span_label = uniq !labels;
+    span_str = uniq !strs; span_macro = uniq !macros }
+
+let audit_counter_order body =
+  let problems = ref [] in
+  let prev_reg = ref None and prev_label = ref None in
+  let prev_macro = ref None and str_max = ref 0 in
+  let bounds = function
+    | [] -> None
+    | v :: rest ->
+        Some (v, List.fold_left max v rest)
+  in
+  List.iteri
+    (fun i section ->
+       let span = section_counter_span section in
+       let exact name prev values =
+         match bounds values with
+         | None -> ()
+         | Some (lo, hi) ->
+             (match !prev with
+              | None when name = "macro" && lo <> 0 ->
+                  problems :=
+                    Printf.sprintf
+                      "body %d: macro starts at %d, not 0" i lo
+                    :: !problems
+              | Some p when lo <> p + 1 ->
+                  problems :=
+                    Printf.sprintf
+                      "body %d: %s starts at %d, previous max %d"
+                      i name lo p
+                    :: !problems
+              | _ -> ());
+             prev := Some hi
+       in
+       exact "reg" prev_reg span.span_reg;
+       exact "macro" prev_macro span.span_macro;
+       (match bounds span.span_label with
+        | None -> ()
+        | Some (lo, hi) ->
+            (match !prev_label with
+             | Some p when lo <= p ->
+                 problems :=
+                   Printf.sprintf
+                     "body %d: label starts at %d, previous max %d"
+                     i lo p
+                   :: !problems
+             | _ -> ());
+            prev_label := Some hi);
+       List.iter
+         (fun v ->
+            if v = !str_max + 1 then incr str_max
+            else if v > !str_max + 1 then
+              problems :=
+                Printf.sprintf
+                  "body %d: SLA_STR_%d introduced after max %d"
+                  i v !str_max
+                :: !problems)
+         span.span_str)
+    body;
+  List.rev !problems
+
+let counter_align_delta ~cached ~fresh =
+  let c = section_counter_span cached in
+  let f = section_counter_span fresh in
+  let align cvals fvals =
+    match cvals, fvals with
+    | [], [] -> Some 0
+    | c0 :: _, f0 :: _ -> Some (c0 - f0)
+    | _ -> None
+  in
+  match
+    ( align c.span_reg f.span_reg,
+      align c.span_label f.span_label,
+      align c.span_macro f.span_macro )
+  with
+  | Some reg, Some label, Some macro_
+    when c.span_str = f.span_str ->
+      Some { reg; label; str_const = 0; macro_ }
+  | _ -> None
+
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 
 module type STORE = sig

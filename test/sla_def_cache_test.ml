@@ -573,6 +573,12 @@ let () =
               items
           in
           reassemble_canonical shuffled = Some out);
+       (* layer 2b step 9: counter order of cached bodies *)
+       check_eq ("real counter order " ^ name) (fun s -> s) ""
+         (match partition_sa_output out with
+          | Some (body, _) ->
+              String.concat ";" (audit_counter_order body)
+          | None -> "partition None");
        (* layer 2b step 8: partition into cached body + tail,
           splice back with the tail phase-reversed, byte-exact *)
        check ("real splice byte-exact " ^ name)
@@ -751,6 +757,75 @@ let () =
      = Some
          ("@extern sa_abs(n: i64) -> i64\n\n"
           ^ "@main() -> i64:\n    return 0\n"));
+
+  (* layer 2b step 9: counter-order / align synthetics *)
+  check "counter order gaps inside section ok"
+    (audit_counter_order
+       [ "@a() -> i64:\n    sla_t2 = 1\n    sla_t9 = sla_t2\n\
+          L_SLA_IF_3:\n    return sla_t9\n";
+         "@b() -> i64:\n    sla_t10 = &SLA_STR_1\n\
+          L_SLA_IF_20:\n    return sla_t10\n" ]
+     = []);
+  check "counter order quoted counters ignored"
+    (audit_counter_order
+       [ "@a() -> i64:\n    sla_t1 = \"sla_t99 SLA_STR_9\"\n\
+          return sla_t1\n" ]
+     = []);
+  check "counter order rejects reg jump"
+    (audit_counter_order
+       [ "@a() -> i64:\n    sla_t1 = 1\n    return sla_t1\n";
+         "@b() -> i64:\n    sla_t3 = 1\n    return sla_t3\n" ]
+     <> []);
+  check "counter order rejects label overlap"
+    (audit_counter_order
+       [ "@a() -> i64:\nL_SLA_IF_5:\n    return 0\n";
+         "@b() -> i64:\nL_SLA_IF_5:\n    return 0\n" ]
+     <> []);
+  check "counter order rejects str introduction gap"
+    (audit_counter_order
+       [ "@a() -> i64:\n    sla_t1 = &SLA_STR_2\n    return sla_t1\n" ]
+     <> []);
+  check "counter order str reuse ok"
+    (audit_counter_order
+       [ "@a() -> i64:\n    sla_t1 = &SLA_STR_1\n    return sla_t1\n";
+         "@b() -> i64:\n    sla_t2 = &SLA_STR_1\n\
+          sla_t3 = &SLA_STR_2\n    return sla_t2\n" ]
+     = []);
+  check "counter order rejects macro not zero based"
+    (audit_counter_order
+       [ "@a() -> i64:\n    __sla_macro1_twice = 1\n    return 0\n" ]
+     <> []);
+  check "align delta by minima"
+    (counter_align_delta
+       ~cached:"@b() -> i64:\n    sla_t10 = 1\nL_SLA_IF_20:\n\
+                __sla_macro2_twice = sla_t10\n    return sla_t10\n"
+       ~fresh:"@b() -> i64:\n    sla_t2 = 1\nL_SLA_IF_1:\n\
+               __sla_macro0_twice = sla_t2\n    return sla_t2\n"
+     = Some { reg = 8; label = 19; str_const = 0; macro_ = 2 });
+  check "align delta shifted section byte-exact"
+    (let cached =
+       "@b() -> i64:\n    sla_t10 = 1\n    sla_t12 = sla_t10\n\
+        L_SLA_IF_20:\n    return sla_t12\n" in
+     let fresh =
+       "@b() -> i64:\n    sla_t2 = 1\n    sla_t4 = sla_t2\n\
+        L_SLA_IF_1:\n    return sla_t4\n" in
+     match counter_align_delta ~cached ~fresh with
+     | Some delta ->
+         shift_sa_section ~from:zero_counters ~into:delta fresh
+         = cached
+     | None -> false);
+  check "align delta rejects str set mismatch"
+    (counter_align_delta
+       ~cached:"@b() -> i64:\n    sla_t5 = &SLA_STR_2\n\
+                return sla_t5\n"
+       ~fresh:"@b() -> i64:\n    sla_t1 = &SLA_STR_1\n\
+               return sla_t1\n"
+     = None);
+  check "align delta rejects family presence mismatch"
+    (counter_align_delta
+       ~cached:"@b() -> i64:\nL_SLA_IF_7:\n    return 0\n"
+       ~fresh:"@b() -> i64:\n    return 0\n"
+     = None);
 
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
