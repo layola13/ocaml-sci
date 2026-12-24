@@ -222,6 +222,29 @@ and parse_ty_primary ?(sugar_ok = true) st =
            err st
              "bare 'RefCell' without an element type is not in \
               the sla unit 21 subset (write RefCell<T>)")
+  | Sla_lexer.Ident (("Rc" | "Arc" | "Weak") as name)
+    when not (List.mem name st.struct_names) ->
+      (* Builtin [Rc<T>] / [Arc<T>] / [Weak<T>] (BC line);
+         a user-declared generic struct with one of these
+         names keeps the generic-struct route below. *)
+      advance st;
+      (match kind st with
+       | Sla_lexer.Symbol Sla_lexer.Less_than ->
+           advance st;
+           let elem = parse_ty ~sugar_ok st in
+           expect_gt st (name ^ " element type");
+           Rc_ty
+             ( (match name with
+                | "Rc" -> Rc
+                | "Arc" -> Arc
+                | _ -> Weak),
+               elem )
+       | _ ->
+           err st
+             (Printf.sprintf
+                "bare '%s' without an element type is not in \
+                 the sla subset (write %s<T>)"
+                name name))
   | Sla_lexer.Ident "Slice"
     when not (List.mem "Slice" st.struct_names) ->
       (* Builtin [Slice<T>] (S4c app bodies): the sa_std app
@@ -1597,6 +1620,15 @@ and parse_block st =
         advance st;
         expect_sym st Sla_lexer.Semicolon "';' after continue";
         stmts := { sdesc = Continue; sspan = sp } :: !stmts; loop ()
+    | Sla_lexer.Ident "arena"
+      when st.toks.(min (st.pos + 1) (Array.length st.toks - 1)).Sla_lexer.kind
+           = Sla_lexer.Symbol Sla_lexer.L_brace ->
+        let sp = span st in
+        advance st;
+        let b = parse_block st in
+        ignore (accept_sym st Sla_lexer.Semicolon);
+        stmts := { sdesc = Arena_block b; sspan = sp } :: !stmts;
+        loop ()
     | Sla_lexer.Ident "do"
       when st.toks.(min (st.pos + 1) (Array.length st.toks - 1)).Sla_lexer.kind
            = Sla_lexer.Symbol Sla_lexer.L_brace ->
@@ -2615,6 +2647,40 @@ let parse_decl st : decl list =
                   (Printf.sprintf
                      "expected 'extern' or 'fn' after @no_mangle, \
                       found %s"
+                     (Sla_lexer.describe (cur st))))
+       | Sla_lexer.Ident "arena" ->
+           (* [@arena fn] sugar (BC line): the whole body is
+              one arena domain; parameters stay
+              ordinary-domain.  The body tail becomes a
+              [return] inside the arena block so the escape
+              check sees it like an explicit return. *)
+           advance st;
+           ignore (accept_kw st "pub");
+           (match kind st with
+            | Sla_lexer.Keyword "fn" ->
+                let f = parse_func st ~is_extern:false () in
+                ignore (accept_sym st Sla_lexer.Semicolon);
+                let inner =
+                  match f.body.tail with
+                  | Some t ->
+                      { stmts =
+                          f.body.stmts
+                          @ [ { sdesc = Return (Some t);
+                                sspan = t.espan } ];
+                        tail = None }
+                  | None -> f.body
+                in
+                [ Func
+                    { f with
+                      body =
+                        { stmts =
+                            [ { sdesc = Arena_block inner;
+                                sspan = sp } ];
+                          tail = None } } ]
+            | _ ->
+                err st
+                  (Printf.sprintf
+                     "expected 'fn' after @arena, found %s"
                      (Sla_lexer.describe (cur st))))
        | Sla_lexer.Ident "derive" ->
            advance st;

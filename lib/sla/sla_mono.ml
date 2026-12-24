@@ -194,7 +194,7 @@ let derive_marker_method = function
 let rec ty_mentions_ty_var = function
   | Ty_var _ -> true
   | Array_ty (t, _) | Vec_ty t | Iter_ty t | Slice_ty t | Ref_ty t
-  | Box_ty t | Refcell_ty t -> ty_mentions_ty_var t
+  | Box_ty t | Refcell_ty t | Rc_ty (_, t) -> ty_mentions_ty_var t
   | Closure_ty (ps, r) ->
       List.exists ty_mentions_ty_var ps || ty_mentions_ty_var r
   | Generic_ty (_, args) -> List.exists ty_mentions_ty_var args
@@ -452,6 +452,7 @@ let rec resolve_ty ctx subst span ty =
   | Vec_ty t -> Vec_ty (resolve_ty ctx subst span t)
   | Box_ty t -> Box_ty (resolve_ty ctx subst span t)
   | Refcell_ty t -> Refcell_ty (resolve_ty ctx subst span t)
+  | Rc_ty (kind, t) -> Rc_ty (kind, resolve_ty ctx subst span t)
   | Slice_ty t -> Slice_ty (resolve_ty ctx subst span t)
   | Ref_ty t -> Ref_ty (resolve_ty ctx subst span t)
   | Iter_ty t -> Iter_ty (resolve_ty ctx subst span t)
@@ -666,6 +667,12 @@ let rec ov_ty_tag = function
   | Vec_ty elem -> "u3Vec_" ^ ov_ty_tag elem
   | Box_ty elem -> "u3Box_" ^ ov_ty_tag elem
   | Refcell_ty elem -> "u7RefCell_" ^ ov_ty_tag elem
+  | Rc_ty (kind, elem) ->
+      (match kind with
+       | Rc -> "u2Rc_"
+       | Arc -> "u3Arc_"
+       | Weak -> "u4Weak_")
+      ^ ov_ty_tag elem
   | Slice_ty elem -> "s_" ^ ov_ty_tag elem
   | Ref_ty elem -> "r_" ^ ov_ty_tag elem
   | Iter_ty elem -> "u4Iter_" ^ ov_ty_tag elem
@@ -724,6 +731,8 @@ let rec ov_ty_name = function
   | Vec_ty t -> Printf.sprintf "Vec<%s>" (ov_ty_name t)
   | Box_ty t -> Printf.sprintf "Box<%s>" (ov_ty_name t)
   | Refcell_ty t -> Printf.sprintf "RefCell<%s>" (ov_ty_name t)
+  | Rc_ty (kind, t) ->
+      Printf.sprintf "%s<%s>" (rc_kind_name kind) (ov_ty_name t)
   | Iter_ty t -> Printf.sprintf "Iter<%s>" (ov_ty_name t)
   | Slice_ty t -> Printf.sprintf "&[%s]" (ov_ty_name t)
   | Ref_ty t -> Printf.sprintf "&%s" (ov_ty_name t)
@@ -935,6 +944,22 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
                    | Some elem -> Some (Refcell_ty elem)
                    | None -> None)
               | _ -> None)
+           else if
+             (tname = "Rc" || tname = "Arc")
+             && not (Hashtbl.mem ctx.gstructs tname)
+             && not (Hashtbl.mem ctx.plain_structs tname)
+             && not (Hashtbl.mem ctx.plain_enums tname)
+           then
+             (match (mname, args) with
+              | "new", [ v ] ->
+                  (match infer_ty ctx subst env v with
+                   | Some elem ->
+                       Some
+                         (Rc_ty
+                            ( (if tname = "Rc" then Rc else Arc),
+                              elem ))
+                   | None -> None)
+              | _ -> None)
            else None)
   | Binary (op, a, b) ->
       (match op with
@@ -953,7 +978,7 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
   | Deref e' ->
       (match infer_ty ctx subst env e' with
        | Some (Box_ty elem) | Some (Refcell_ty elem)
-       | Some (Ref_ty elem) -> Some elem
+       | Some (Rc_ty (_, elem)) | Some (Ref_ty elem) -> Some elem
        | Some Raw_ptr -> None
        | t -> t)
   | Try e' ->
@@ -1205,6 +1230,27 @@ and infer_method_ty ctx subst env _e recv mname args =
                            | None -> None)
                       | _ -> None)
                  | _ -> None)
+            | Rc_ty (kind, elem) ->
+                (match mname with
+                 | "clone" -> Some (Rc_ty (kind, elem))
+                 | "strong_count" | "weak_count" ->
+                     Some (Prim Sa_types.I32)
+                 | "downgrade" when kind <> Weak ->
+                     Some (Rc_ty (Weak, elem))
+                 | "upgrade" when kind = Weak ->
+                     Some
+                       (Enum_ty
+                          (register_opt ctx (Rc_ty (Rc, elem))))
+                 | _ ->
+                     (match elem with
+                      | Struct_ty tname | Enum_ty tname ->
+                          (match
+                             Hashtbl.find_opt ctx.methods
+                               (tname, mname)
+                           with
+                           | Some (f, _) -> Some f.ret_ty
+                           | None -> None)
+                      | _ -> None))
             | Map_ty _ ->
                 (match mname with
                  | "insert" | "clear" -> Some (Prim Sa_types.Void)
@@ -1506,6 +1552,16 @@ and unify ctx span fname subst_ref pat aty (a : expr) =
                 "argument to generic function '%s' has type %s, \
                  expected a RefCell"
                 fname (ty_name_of aty)))
+  | Rc_ty (kind, p) ->
+      (match aty with
+       | Rc_ty (akind, at) when akind = kind ->
+           unify ctx span fname subst_ref p at a
+       | _ ->
+           err span
+             (Printf.sprintf
+                "argument to generic function '%s' has type %s, \
+                 expected a %s"
+                fname (ty_name_of aty) (rc_kind_name kind)))
   | Box_ty p ->
       (match aty with
        | Box_ty at -> unify ctx span fname subst_ref p at a
@@ -1548,6 +1604,8 @@ and ty_name_of = function
   | Vec_ty t -> Printf.sprintf "Vec<%s>" (ty_name_of t)
   | Box_ty t -> Printf.sprintf "Box<%s>" (ty_name_of t)
   | Refcell_ty t -> Printf.sprintf "RefCell<%s>" (ty_name_of t)
+  | Rc_ty (kind, t) ->
+      Printf.sprintf "%s<%s>" (rc_kind_name kind) (ty_name_of t)
   | Slice_ty t -> Printf.sprintf "&[%s]" (ty_name_of t)
   | Ref_ty t -> Printf.sprintf "&%s" (ty_name_of t)
   | Iter_ty t -> Printf.sprintf "Iter<%s>" (ty_name_of t)
@@ -2699,6 +2757,8 @@ and rewrite_stmt ctx subst env (s : stmt) : stmt * env =
       (mk (Expr_stmt (rewrite_expr ctx subst env ~expected:None e)), env)
   | Block_stmt b ->
       (mk (Block_stmt (rewrite_block ctx subst env ~expected:None b)), env)
+  | Arena_block b ->
+      (mk (Arena_block (rewrite_block ctx subst env ~expected:None b)), env)
   | While (cond, body) ->
       ( mk
           (While
