@@ -1883,6 +1883,116 @@ let splice_skeleton_changed ~prev_out ~name ~fresh_out =
       | None -> None)
   | _ -> None
 
+(* Layer 2b step 13: source-level end-to-end entry.  Given
+   the previous whole lowering [prev_out], the new [source]
+   and the one changed definition [name], parse the source,
+   skeleton-lower it (step 12) and splice the fresh section
+   into [prev_out] through the step-10 audits.  Unlike the
+   [option] entries above, every refusal carries its
+   [fallback_reason] so the caller can log why it fell back
+   to a whole lowering instead of guessing: parse failure,
+   unknown / duplicated / prototype / generic changed
+   definition, a generic sibling (monomorphization could
+   instantiate a body the skeleton no longer has), a
+   skeleton lowering failure, or [Splice_rejected] when the
+   fresh section shape, the previous partition, the counter
+   audits or the previous tail do not accept the splice.
+   The source is parsed as-is, without import expansion:
+   callers with imports must hand in the expanded source
+   (the same text [prev_out] was lowered from).  This entry
+   never touches the default dump-sa path; [Ok out] is
+   byte-identical to the new whole lowering on the probe
+   differentials, and any doubt is [Error _], never a guess. *)
+type fallback_reason =
+  | Parse_failed of string
+  | Unknown_changed of string
+  | Duplicate_changed of string
+  | Proto_changed of string
+  | Generic_changed of string
+  | Generic_sibling of string
+  | Lower_failed of string
+  | Splice_rejected
+
+let fallback_reason_name = function
+  | Parse_failed msg -> "parse_failed: " ^ msg
+  | Unknown_changed name -> "unknown_changed: " ^ name
+  | Duplicate_changed name -> "duplicate_changed: " ^ name
+  | Proto_changed name -> "proto_changed: " ^ name
+  | Generic_changed name -> "generic_changed: " ^ name
+  | Generic_sibling name -> "generic_sibling: " ^ name
+  | Lower_failed msg -> "lower_failed: " ^ msg
+  | Splice_rejected -> "splice_rejected"
+
+let splice_source_changed ~prev_out ~name ~source :
+    (string, fallback_reason) result =
+  let frontend_error span msg =
+    Printf.sprintf "%d:%d: %s" span.Sla_error.line
+      span.Sla_error.col msg
+  in
+  match
+    (try Ok (Sla_parser.parse_source source)
+     with
+     | Sla_error.Error (span, msg) ->
+         Error (Parse_failed (frontend_error span msg))
+     | Failure msg -> Error (Parse_failed msg))
+  with
+  | Error _ as err -> err
+  | Ok prog -> (
+      let changed =
+        List.filter_map
+          (function
+            | Sla_ast.Func f when f.Sla_ast.fname = name -> Some f
+            | _ -> None)
+          prog.Sla_ast.decls
+      in
+      let generic_sibling =
+        List.find_map
+          (function
+            | Sla_ast.Func f
+              when f.Sla_ast.fname <> name
+                   && f.Sla_ast.ftparams <> [] ->
+                Some f.Sla_ast.fname
+            | Sla_ast.Impl im ->
+                List.find_map
+                  (fun (m, _) ->
+                     if m.Sla_ast.ftparams <> [] then
+                       Some m.Sla_ast.fname
+                     else None)
+                  im.Sla_ast.imethods
+            | _ -> None)
+          prog.Sla_ast.decls
+      in
+      match changed with
+      | [] -> Error (Unknown_changed name)
+      | _ :: _ :: _ -> Error (Duplicate_changed name)
+      | [ f ] when f.Sla_ast.is_proto -> Error (Proto_changed name)
+      | [ f ] when f.Sla_ast.ftparams <> [] ->
+          Error (Generic_changed name)
+      | [ _ ] -> (
+          match generic_sibling with
+          | Some sibling -> Error (Generic_sibling sibling)
+          | None -> (
+              match skeleton_program prog ~name with
+              | None -> Error Splice_rejected
+              | Some skeleton -> (
+                  match
+                    (try Ok (Sla_lower.lower_program skeleton)
+                     with
+                     | Sla_error.Error (span, msg) ->
+                         Error
+                           (Lower_failed
+                              (frontend_error span msg))
+                     | Failure msg -> Error (Lower_failed msg))
+                  with
+                  | Error _ as err -> err
+                  | Ok fresh_out -> (
+                      match
+                        splice_skeleton_changed ~prev_out ~name
+                          ~fresh_out
+                      with
+                      | Some out -> Ok out
+                      | None -> Error Splice_rejected)))))
+
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 
 module type STORE = sig

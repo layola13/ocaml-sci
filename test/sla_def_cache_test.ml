@@ -1025,6 +1025,56 @@ let () =
          = Some (Sla_frontend.compile_to_sa mid2_v2)
      | None -> false);
 
+  (* layer 2b step 13: source end-to-end entry with fallback
+     reasons; positives byte-exact vs whole lowering *)
+  check "source e2e changed main byte-exact vs whole"
+    (splice_source_changed
+       ~prev_out:(Sla_frontend.compile_to_sa skel_src_v1)
+       ~name:"main" ~source:skel_src_v2
+     = Ok (Sla_frontend.compile_to_sa skel_src_v2));
+  check "source e2e changed middle def byte-exact vs whole"
+    (splice_source_changed
+       ~prev_out:(Sla_frontend.compile_to_sa mid2_v1) ~name:"b"
+       ~source:mid2_v2
+     = Ok (Sla_frontend.compile_to_sa mid2_v2));
+  check "source e2e unknown changed falls back with reason"
+    (splice_source_changed
+       ~prev_out:(Sla_frontend.compile_to_sa skel_src_v1)
+       ~name:"nope" ~source:skel_src_v2
+     = Error (Unknown_changed "nope"));
+  check "source e2e generic sibling falls back with reason"
+    (splice_source_changed
+       ~prev_out:(Sla_frontend.compile_to_sa skel_src_v1)
+       ~name:"main"
+       ~source:
+         ("fn id<T>(x: T) -> T { return x; } " ^ skel_src_v2)
+     = Error (Generic_sibling "id"));
+  check "source e2e duplicate changed falls back with reason"
+    (splice_source_changed
+       ~prev_out:(Sla_frontend.compile_to_sa skel_src_v1)
+       ~name:"main"
+       ~source:(skel_src_v2 ^ " fn main() -> i32 { return 0; }")
+     = Error (Duplicate_changed "main"));
+  check "source e2e parse failure falls back with reason"
+    (match
+       splice_source_changed
+         ~prev_out:(Sla_frontend.compile_to_sa skel_src_v1)
+         ~name:"main" ~source:"fn main( -> i32 { return 3; }"
+     with
+     | Error (Parse_failed _) -> true
+     | _ -> false);
+  (* changed def needing a tail the previous lowering lacks *)
+  check "source e2e splice rejected falls back with reason"
+    (splice_source_changed ~prev_out:whole_v1 ~name:"helper"
+       ~source:
+         "fn helper() -> i32 { println(\"{}\", true); \
+          return 41; } fn main() -> i32 { return helper() + 2; }"
+     = Error Splice_rejected);
+  check "fallback reason names are stable"
+    (fallback_reason_name (Generic_sibling "id")
+     = "generic_sibling: id"
+     && fallback_reason_name Splice_rejected = "splice_rejected");
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
