@@ -559,6 +559,20 @@ let () =
          (String.concat ""
             (List.map (fun it -> it.sa_text) (split_sa_output out))
           = out);
+       (* layer 2b step 7: phase-reversed shuffle (relative
+          order inside each phase kept, as replay requires for
+          phase 4 / same-group helpers) reassembles byte-exact *)
+       check ("real replay byte-exact " ^ name)
+         (let items = split_sa_output out in
+          let shuffled =
+            List.stable_sort
+              (fun a b ->
+                 let pa, _, _ = sa_item_rank a.sa_kind in
+                 let pb, _, _ = sa_item_rank b.sa_kind in
+                 compare pb pa)
+              items
+          in
+          reassemble_canonical shuffled = Some out);
        List.iter
          (fun tok ->
             check ("real corpus trigger " ^ name ^ " " ^ tok)
@@ -607,6 +621,65 @@ let () =
        ("@main() -> i64:\n    return 0\n\n\
          @main() -> i64:\n    return 1\n")
      <> []);
+
+  (* layer 2b step 7: canonical replay reassembly *)
+  check "replay shuffled whole byte-exact"
+    (let items = split_sa_output whole in
+     let shuffled =
+       List.stable_sort
+         (fun a b ->
+            let pa, _, _ = sa_item_rank a.sa_kind in
+            let pb, _, _ = sa_item_rank b.sa_kind in
+            compare pb pa)
+         items
+     in
+     reassemble_canonical shuffled = Some whole);
+  check "replay identity whole"
+    (reassemble_canonical (split_sa_output whole) = Some whole);
+  check "replay rejects duplicate func"
+    (reassemble_canonical
+       (split_sa_output
+          ("@main() -> i64:\n    return 0\n\n\
+            @main() -> i64:\n    return 1\n"))
+     = None);
+  check "replay rejects duplicate const number"
+    (reassemble_canonical
+       (split_sa_output
+          ("@const SLA_STR_1 = utf8:\"a\"\n\
+            @const SLA_STR_1 = utf8:\"b\"\n\
+            @main() -> i64:\n    return 0\n"))
+     = None);
+  check "replay rejects two preambles"
+    (reassemble_canonical
+       [ { sa_kind = Sa_preamble; sa_text = "// a\n" };
+         { sa_kind = Sa_preamble; sa_text = "// b\n" };
+         { sa_kind = Sa_func "main";
+           sa_text = "@main() -> i64:\n    return 0\n" } ]
+     = None);
+  check "replay sorts consts and head helpers by rank"
+    (reassemble_canonical
+       (split_sa_output
+          ("@main() -> i64:\n    return 0\n\n\
+            @__sla_print_i64(v: i64) -> void:\n    return\n\n\
+            @__sla_str_eq(&a: ptr) -> i32:\n    return 0\n\n\
+            @const SLA_STR_2 = utf8:\"b\"\n\
+            @const SLA_STR_1 = utf8:\"a\"\n"))
+     = Some
+         ("@const SLA_STR_1 = utf8:\"a\"\n\
+           @const SLA_STR_2 = utf8:\"b\"\n\
+           @__sla_str_eq(&a: ptr) -> i32:\n    return 0\n\n\
+           @__sla_print_i64(v: i64) -> void:\n    return\n\n\
+           @main() -> i64:\n    return 0\n\n"));
+  check "replay keeps body declaration order"
+    (reassemble_canonical
+       (split_sa_output
+          ("@zeta() -> i64:\n    return 1\n\n\
+            @alpha() -> i64:\n    return 2\n\n\
+            @const SLA_STR_1 = utf8:\"a\"\n"))
+     = Some
+         ("@const SLA_STR_1 = utf8:\"a\"\n\
+           @zeta() -> i64:\n    return 1\n\n\
+           @alpha() -> i64:\n    return 2\n\n"));
 
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;

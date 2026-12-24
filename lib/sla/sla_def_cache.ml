@@ -1310,55 +1310,57 @@ let audit_skeleton_plan out =
    here as an order mismatch and falls back, matching step 5.
    [] = order is exactly the canonical replay order. *)
 
+(* (phase, sub-rank, label); phase order is emission order.
+   Phase 4 (body stream) sub-rank is meaningless: declaration
+   order is carried by relative item order, not by name. *)
+let sa_item_rank = function
+  | Sa_preamble -> (0, 0, "preamble")
+  | Sa_extern "sa_print_bytes" -> (1, 0, "extern:sa_print_bytes")
+  | Sa_extern "sa_fmt_f64_shortest_into" ->
+      (1, 1, "extern:sa_fmt_f64_shortest_into")
+  | Sa_const (k, _) -> (2, k, Printf.sprintf "const:%d" k)
+  | Sa_head_helper h ->
+      let flag_rank = function
+        | "need_str_eq_helper" -> 0
+        | "need_cstr_len_helper" -> 1
+        | "need_str_cmp_helper" -> 2
+        | "need_print_u64" -> 3
+        | "need_print_i64" -> 4
+        | "need_print_bool" -> 5
+        | "need_str_build" -> 6
+        | _ -> 7
+      in
+      let sub_rank = function
+        | "__sla_print_i64" -> 0
+        | "__sla_print_i64_mag" -> 1
+        | "__sla_copy_bytes" -> 0
+        | "__sla_u64_len" -> 1
+        | "__sla_i64_len" -> 2
+        | "__sla_write_u64" -> 3
+        | "__sla_write_i64" -> 4
+        | "__sla_write_bool" -> 5
+        | _ -> 0
+      in
+      (match classify_helper h with
+       | Head_flag f ->
+           (3, (flag_rank f * 10) + sub_rank h, "head:" ^ h)
+       | _ -> (3, 99, "head:" ^ h))
+  | Sa_extern name -> (4, 0, "extern:" ^ name)
+  | Sa_func name -> (4, 0, "func:" ^ name)
+  | Sa_body_helper (fam, h) ->
+      let group_rank = function
+        | "deepcopy" | "vcopy" -> 0
+        | "move" -> 1
+        | "vgrow" -> 2
+        | "release" | "relelems" -> 3
+        | "reldup" -> 4
+        | _ -> 5
+      in
+      (5, group_rank fam, "body:" ^ h)
+
 let audit_sa_order out =
   let items = split_sa_output out in
-  let head_flag_rank = function
-    | "need_str_eq_helper" -> 0
-    | "need_cstr_len_helper" -> 1
-    | "need_str_cmp_helper" -> 2
-    | "need_print_u64" -> 3
-    | "need_print_i64" -> 4
-    | "need_print_bool" -> 5
-    | "need_str_build" -> 6
-    | _ -> 7
-  in
-  let head_sub_rank = function
-    | "__sla_print_i64" -> 0
-    | "__sla_print_i64_mag" -> 1
-    | "__sla_copy_bytes" -> 0
-    | "__sla_u64_len" -> 1
-    | "__sla_i64_len" -> 2
-    | "__sla_write_u64" -> 3
-    | "__sla_write_i64" -> 4
-    | "__sla_write_bool" -> 5
-    | _ -> 0
-  in
-  let body_group_rank = function
-    | "deepcopy" | "vcopy" -> 0
-    | "move" -> 1
-    | "vgrow" -> 2
-    | "release" | "relelems" -> 3
-    | "reldup" -> 4
-    | _ -> 5
-  in
-  (* (phase, sub-rank, label); phase order is emission order *)
-  let rank_of = function
-    | Sa_preamble -> (0, 0, "preamble")
-    | Sa_extern "sa_print_bytes" -> (1, 0, "extern:sa_print_bytes")
-    | Sa_extern "sa_fmt_f64_shortest_into" ->
-        (1, 1, "extern:sa_fmt_f64_shortest_into")
-    | Sa_const (k, _) -> (2, k, Printf.sprintf "const:%d" k)
-    | Sa_head_helper h -> (
-        match classify_helper h with
-        | Head_flag f ->
-            (3, (head_flag_rank f * 10) + head_sub_rank h,
-             "head:" ^ h)
-        | _ -> (3, 99, "head:" ^ h))
-    | Sa_extern name -> (4, 0, "extern:" ^ name)
-    | Sa_func name -> (4, 0, "func:" ^ name)
-    | Sa_body_helper (fam, h) ->
-        (5, body_group_rank fam, "body:" ^ h)
-  in
+  let rank_of = sa_item_rank in
   let mismatches = ref [] in
   let note s = mismatches := s :: !mismatches in
   let seen = Hashtbl.create 16 in
@@ -1384,6 +1386,41 @@ let audit_sa_order out =
        prev := Some (phase, sub, label))
     items;
   List.rev !mismatches
+
+(* Layer 2b step 7: canonical replay reassembly.  Cached
+   sections arrive grouped by provenance (reused body sections,
+   regenerated tail), not in emission order.  A stable sort by
+   (phase, sub-rank) restores emission order while preserving
+   the two orders rank cannot encode: body-stream declaration
+   order (phase 4, sub-rank forced equal) and registration
+   order inside an alternating body-helper group (phase 5,
+   sub-rank is the group).  Callers must therefore supply
+   phase-4 items in declaration order and same-group helpers
+   in registration order; everything else may arrive shuffled.
+   The result is accepted only if it passes [audit_sa_order]
+   (no duplicates, canonical order) and carries at most one
+   preamble; otherwise [None] and the caller falls back to a
+   whole lowering.  On audit-clean input whose phase-4 and
+   same-group relative orders match the original emission,
+   the result is byte-identical to that emission. *)
+let reassemble_canonical items =
+  let preambles =
+    List.fold_left
+      (fun acc it ->
+         match it.sa_kind with Sa_preamble -> acc + 1 | _ -> acc)
+      0 items
+  in
+  if preambles > 1 then None
+  else
+    let key it =
+      let phase, sub, _ = sa_item_rank it.sa_kind in
+      (phase, if phase = 4 then 0 else sub)
+    in
+    let sorted =
+      List.stable_sort (fun a b -> compare (key a) (key b)) items
+    in
+    let out = String.concat "" (List.map (fun it -> it.sa_text) sorted) in
+    if audit_sa_order out = [] then Some out else None
 
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 
