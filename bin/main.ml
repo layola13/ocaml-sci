@@ -46,6 +46,10 @@ let usage =
   \          definition block, duck-db storage; docs/DEF_CACHE.md)\n\
   \  def-cache-asm <file.sa> --def-cache-dir DIR -o out.s [--store duck|file]\n\
   \          [--unit-id ID]  (shared DIR = std hot package)\n\
+  \  def-cache-obj <file.sa> --def-cache-dir DIR -o out.o [--store duck|file]\n\
+  \          [--unit-id ID]  splice direct .o: only the closure is\n\
+  \          re-emitted/fragment-encoded, reused definitions merge\n\
+  \          stored encoded fragments (no whole .s, no as)\n\
   \  def-cache-pack <file.sa> --def-cache-dir DIR  seed hot package\n\
   \          per-definition ASM section cache (opt-in, object mode;\n\
   \          only the invalidation closure is re-emitted, the rest is\n\
@@ -1333,7 +1337,7 @@ let do_def_cache opts _flags pos =
    envtag digests the backend build fingerprint plus every SA_*
    environment switch, so any regime change rekeys to a full
    emit instead of splicing sections from another regime. *)
-let do_def_cache_asm ?(pack = false) opts _flags pos =
+let do_def_cache_asm ?(pack = false) ?(obj = false) opts _flags pos =
   let path = file_arg pos "def-cache-asm" in
   let dir =
     match opt_value opts "def-cache-dir" with
@@ -1347,7 +1351,8 @@ let do_def_cache_asm ?(pack = false) opts _flags pos =
     | Some o -> Some o
     | None when pack -> None
     | None ->
-        Printf.eprintf "error: def-cache-asm requires -o out.s\n%!";
+        Printf.eprintf "error: def-cache-%s requires -o out.%s\n%!"
+          (if obj then "obj" else "asm") (if obj then "o" else "s");
         exit 2
   in
   let store_mod : (module Def_cache.STORE) =
@@ -1383,21 +1388,44 @@ let do_def_cache_asm ?(pack = false) opts _flags pos =
          (fp ^ "|object|hash-text-labels|" ^ String.concat ";" sa_env))
   in
   let t0 = Unix.gettimeofday () in
-  let (asm, st) =
-    Def_cache.assemble_asm store_mod ~dir ~source ~envtag
-      ~unit_id:(match opt_value opts "unit-id" with
-                | Some u -> u | None -> path)
-      ~load_source:(fun src -> Compile.load_source ~filename:path src)
-      ~verify:Compile.verify
+  let unit_id =
+    match opt_value opts "unit-id" with
+    | Some u -> u | None -> path
   in
-  (match out with Some o -> write_file o asm | None -> ());
+  let load_source src = Compile.load_source ~filename:path src in
+  let (code, st) =
+    if obj then begin
+      let (result, st) =
+        Def_cache.assemble_obj store_mod ~dir ~source ~envtag
+          ~unit_id ~load_source ~verify:Compile.verify
+      in
+      let code =
+        match (result, out) with
+        | (Ok bytes, Some o) -> write_file o bytes; 0
+        | (Error (why, asm), Some o) ->
+            (* honest fallback, same contract as --emit-obj *)
+            assemble_fallback asm o why
+        | _ -> 2
+      in
+      (code, st)
+    end else begin
+      let (asm, st) =
+        Def_cache.assemble_asm ~seed_fragments:pack store_mod ~dir
+          ~source ~envtag ~unit_id ~load_source
+          ~verify:Compile.verify
+      in
+      (match out with Some o -> write_file o asm | None -> ());
+      (0, st)
+    end
+  in
   Printf.eprintf
-    "[def-cache-asm] store=%s defs=%d funcs=%d changed=%d closure=%d reused=%d full=%b reason=%s wall=%.3fs\n%!"
+    "[def-cache-%s] store=%s defs=%d funcs=%d changed=%d closure=%d reused=%d full=%b reason=%s wall=%.3fs\n%!"
+    (if obj then "obj" else "asm")
     st.Def_cache.asm_store_name st.Def_cache.asm_defs
     st.Def_cache.asm_funcs st.Def_cache.asm_changed
     st.Def_cache.asm_closure st.Def_cache.asm_reused st.Def_cache.asm_full
     st.Def_cache.asm_reason (Unix.gettimeofday () -. t0);
-  0
+  code
 
 let run argv =
   let argv =
@@ -1441,6 +1469,7 @@ let run argv =
        | "def-cache" -> do_def_cache opts flags pos
        | "def-cache-asm" -> do_def_cache_asm opts flags pos
        | "def-cache-pack" -> do_def_cache_asm ~pack:true opts flags pos
+       | "def-cache-obj" -> do_def_cache_asm ~obj:true opts flags pos
        | _ ->
            Printf.eprintf "error: unknown command '%s'\n%!" cmd;
            prerr_string usage;

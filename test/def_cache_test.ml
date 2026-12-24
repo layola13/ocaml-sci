@@ -227,6 +227,73 @@ let run_asm_backend label (module S : Def_cache.STORE) =
   Unix.putenv "SA_PANIC_STUB" "0"
 
 
+(* ---- splice direct .o (fragment merge) ---- *)
+
+let run_obj_backend label (module S : Def_cache.STORE) =
+  Unix.putenv "SA_IMM32_MOV" "1";
+  Unix.putenv "SA_PANIC_STUB" "1";
+  let dir = tmpdir ("obj-" ^ label) in
+  let assemble_obj source =
+    Def_cache.assemble_obj (module S) ~dir ~source ~envtag:"probe1"
+      ~unit_id:("probe-obj-" ^ label)
+      ~load_source:(fun src -> Compile.load_source src)
+      ~verify:Compile.verify
+  in
+  let full_obj source =
+    let m = Compile.load_source source in
+    ignore (Compile.verify m);
+    let asm =
+      Emit_asm.emit_asm ~mode:Emit_asm.Object
+        ~hash_text_labels:true m
+    in
+    match Obj_encode.encode_string asm with
+    | Ok b -> Ok b
+    | Error why -> Error (why, asm)
+  in
+  let (cold, st) = assemble_obj asm_src_v1 in
+  check (label ^ " obj cold full") st.Def_cache.asm_full;
+  check (label ^ " obj cold = whole encode")
+    (cold = full_obj asm_src_v1);
+  let (hot, st) = assemble_obj asm_src_v1 in
+  check (label ^ " obj hot reason=hot")
+    (st.Def_cache.asm_reason = "hot");
+  check (label ^ " obj hot closure=0") (st.Def_cache.asm_closure = 0);
+  check (label ^ " obj hot = whole encode")
+    (hot = full_obj asm_src_v1);
+  let (chg, st) = assemble_obj asm_src_v2 in
+  check (label ^ " obj leaf-change splice")
+    (not st.Def_cache.asm_full);
+  check (label ^ " obj leaf-change closure=2")
+    (st.Def_cache.asm_closure = 2);
+  check (label ^ " obj leaf-change reused=1")
+    (st.Def_cache.asm_reused = 1);
+  check (label ^ " obj leaf-change = whole encode")
+    (chg = full_obj asm_src_v2);
+  let (cst, st) = assemble_obj asm_src_v3 in
+  check (label ^ " obj const-change splice")
+    (not st.Def_cache.asm_full);
+  check (label ^ " obj const-change = whole encode")
+    (cst = full_obj asm_src_v3);
+  (* @import units depend on files outside the cache key:
+     bypass entirely, never a hot hit on the root text *)
+  let import_src = "@import \"other.sa\"\n" ^ asm_src_v1 in
+  let assemble_import () =
+    Def_cache.assemble_obj (module S) ~dir ~source:import_src
+      ~envtag:"probe1" ~unit_id:("probe-obj-" ^ label)
+      ~load_source:(fun _ -> Compile.load_source asm_src_v1)
+      ~verify:Compile.verify
+  in
+  let (imp, st) = assemble_import () in
+  check (label ^ " obj import-bypass reason")
+    (st.Def_cache.asm_reason = "import-bypass");
+  check (label ^ " obj import-bypass = whole encode")
+    (imp = full_obj asm_src_v1);
+  let (_imp2, st) = assemble_import () in
+  check (label ^ " obj import-bypass not hot")
+    (st.Def_cache.asm_reason = "import-bypass");
+  Unix.putenv "SA_IMM32_MOV" "0";
+  Unix.putenv "SA_PANIC_STUB" "0"
+
 let () =
   (* partition exactness on the synthetic source *)
   let defs = Def_cache.split_definitions src_v1 in
@@ -250,5 +317,7 @@ let () =
   run_backend "file" (module Def_cache.File_store);
   run_asm_backend "duck" (module Def_cache.Duck_store);
   run_asm_backend "file" (module Def_cache.File_store);
+  run_obj_backend "duck" (module Def_cache.Duck_store);
+  run_obj_backend "file" (module Def_cache.File_store);
   Printf.printf "def_cache_test: %d passed; %d failed\n%!" !passed !failed;
   exit (if !failed = 0 then 0 else 1)

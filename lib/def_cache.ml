@@ -226,6 +226,12 @@ type asm_entry = {
   a_texts : (string * string) list; (* literal, label *)
   a_panics : int list;
   a_impure : bool;
+  a_fragment : string;
+  (* "FRAG2\n" ^ Marshal of (2, Obj_encode.fragment): encoded form
+     of [a_section] for splice direct-.o (merge fragments, skip
+     writing the whole .s and running as).  "" = not encoded
+     (older store / encoder reject); obj path re-encodes from
+     [a_section] once and backfills. *)
   (* pin-clobber seed of this definition (call_indirect / native /
      call to a non-candidate), computed on the parsed module when
      the section was stored.  Lets a later skeleton emit recompute
@@ -247,6 +253,9 @@ module type STORE = sig
      drop [deleted] definitions and their edges *)
   val store : t -> defs:def list -> edges:edge list -> deleted:string list -> unit
   val fetch_asm : t -> string list -> asm_entry list (* by a_key *)
+  (* by a_key, fragment+metadata only: [a_section] may be ""
+     so the obj path never fetches whole ASM section text *)
+  val fetch_asm_obj : t -> string list -> asm_entry list
   val store_asm : t -> asm_entry list -> deleted:string list -> unit
   val get_meta : t -> string -> string option
   val set_meta : t -> (string * string) list -> unit
@@ -257,20 +266,32 @@ let ensure_dir dir =
   try Unix.mkdir dir 0o755
   with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
 
+let hex_digits = "0123456789abcdef"
+
 let hex_encode s =
-  let b = Buffer.create (String.length s * 2) in
-  String.iter
-    (fun c -> Buffer.add_string b (Printf.sprintf "%02x" (Char.code c))) s;
-  Buffer.contents b
+  let n = String.length s in
+  let b = Bytes.create (n * 2) in
+  for i = 0 to n - 1 do
+    let c = Char.code s.[i] in
+    Bytes.set b (2 * i) hex_digits.[c lsr 4];
+    Bytes.set b (2 * i + 1) hex_digits.[c land 15]
+  done;
+  Bytes.unsafe_to_string b
 
 let hex_decode s =
   let n = String.length s / 2 in
   let b = Bytes.create n in
+  let nib c =
+    if c >= '0' && c <= '9' then Char.code c - Char.code '0'
+    else if c >= 'a' && c <= 'f' then Char.code c - Char.code 'a' + 10
+    else if c >= 'A' && c <= 'F' then Char.code c - Char.code 'A' + 10
+    else invalid_arg "hex_decode"
+  in
   for i = 0 to n - 1 do
     Bytes.set b i
-      (Char.chr (int_of_string ("0x" ^ String.sub s (2 * i) 2)))
+      (Char.chr ((nib s.[2 * i] lsl 4) lor nib s.[2 * i + 1]))
   done;
-  Bytes.to_string b
+  Bytes.unsafe_to_string b
 
 module Duck_store : STORE = struct
   type t = { db : Duck_db.db; path : string; mutable dirty : bool }
@@ -299,6 +320,8 @@ module Duck_store : STORE = struct
     ensure_table "asm_sections"
       [ "key"; "name"; "hash"; "section"; "texts"; "panics" ] [ "key" ];
     ensure_table "asm_meta" [ "k"; "v" ] [ "k" ];
+    ensure_table "asm_fragments"
+      [ "key"; "name"; "texts"; "panics"; "frag" ] [ "key" ];
     { db; path; dirty = false }
 
   let text = function Duck_db.Text s -> s | _ -> ""
@@ -389,7 +412,44 @@ module Duck_store : STORE = struct
                   | s ->
                       List.mem (-1)
                         (List.map int_of_string
-                           (String.split_on_char ',' s))) }))
+                           (String.split_on_char ',' s)));
+               a_fragment = "" }))
+        rows
+    end
+
+  let fetch_asm_obj t keys =
+    if keys = [] then []
+    else begin
+      let rows =
+        die (Duck_db.lookup_many_by t.db "asm_fragments" "key"
+               (List.map (fun n -> Duck_db.Text n) keys))
+      in
+      List.concat_map
+        (List.map (fun row ->
+             let panics_s = text (List.nth row 3) in
+             { a_key = text (List.nth row 0);
+               a_name = text (List.nth row 1);
+               a_hash = "";
+               a_section = "";
+               a_texts =
+                 (Marshal.from_string (hex_decode (text (List.nth row 2))) 0
+                  : (string * string) list);
+               a_panics =
+                 (match panics_s with
+                  | "" -> []
+                  | s ->
+                      List.filter
+                        (fun n -> n >= 0)
+                        (List.map int_of_string
+                           (String.split_on_char ',' s)));
+               a_impure =
+                 (match panics_s with
+                  | "" -> false
+                  | s ->
+                      List.mem (-1)
+                        (List.map int_of_string
+                           (String.split_on_char ',' s)));
+               a_fragment = text (List.nth row 4) }))
         rows
     end
 
@@ -399,6 +459,12 @@ module Duck_store : STORE = struct
      incremental-compile correctness one. *)
   let store_asm t entries ~deleted:_ =
     if entries <> [] then begin
+      (* fragment-only entries (obj fetch, a_section="") must
+         never overwrite stored section text *)
+      let section_entries =
+        List.filter (fun a -> a.a_section <> "") entries
+      in
+      if section_entries <> [] then
       ignore
         (die (Duck_db.upsert_changed_rows t.db "asm_sections" "key"
                 (List.map
@@ -413,7 +479,40 @@ module Duck_store : STORE = struct
                              (List.map string_of_int
                                 ((if a.a_impure then [ -1 ] else [])
                                  @ a.a_panics))) ])
-                   entries)));
+                   section_entries)));
+      (* a section stored without a fragment must not leave a
+         stale fragment/texts/panics row for the same key *)
+      let stale_keys =
+        List.filter_map
+          (fun a ->
+             if a.a_fragment = "" then Some (Duck_db.Text a.a_key)
+             else None)
+          section_entries
+      in
+      (* absent rows are fine: nothing stale to clear *)
+      List.iter
+        (fun k ->
+           ignore
+             (Duck_db.delete_by_key t.db "asm_fragments" "key" k))
+        stale_keys;
+      let frag_entries =
+        List.filter (fun a -> a.a_fragment <> "") entries
+      in
+      if frag_entries <> [] then
+        ignore
+          (die (Duck_db.upsert_changed_rows t.db "asm_fragments" "key"
+                  (List.map
+                     (fun a ->
+                        [ Duck_db.Text a.a_key; Duck_db.Text a.a_name;
+                          Duck_db.Text
+                            (hex_encode (Marshal.to_string a.a_texts []));
+                          Duck_db.Text
+                            (String.concat ","
+                               (List.map string_of_int
+                                  ((if a.a_impure then [ -1 ] else [])
+                                   @ a.a_panics)));
+                          Duck_db.Text a.a_fragment ])
+                     frag_entries)));
       t.dirty <- true
     end
 
@@ -511,6 +610,8 @@ module File_store : STORE = struct
     let want : (string, unit) Hashtbl.t = Hashtbl.create 64 in
     List.iter (fun n -> Hashtbl.replace want n ()) keys;
     List.filter (fun a -> Hashtbl.mem want a.a_key) t.state.asm
+
+  let fetch_asm_obj t keys = fetch_asm t keys
 
   let store_asm t entries ~deleted:_ =
     let drop : (string, unit) Hashtbl.t = Hashtbl.create 64 in
@@ -756,6 +857,138 @@ let patch_suffix suffix ~texts ~panics =
    object ASM without splitting/parsing/verifying the source.
    Stored in meta (hex Marshal) under a per-unit key so several
    units can share one hot-package directory. *)
+(* Splice parts: prefix + ordered per-function sections +
+   suffix.  Rendered either as .s text (concatenation, the
+   original path) or directly as .o (merge encoded fragments,
+   skipping the whole-.s write and the as run). *)
+type splice_part =
+  | New_section of Emit_asm.section_info
+  | Cached_section of asm_entry
+
+type splice_parts = {
+  sp_prefix : string;
+  sp_parts : (string * splice_part) list;
+  sp_suffix : string;
+}
+
+type asm_out =
+  | Text_out of string
+  | Obj_out of string
+  | Obj_fallback_out of string * string (* why, asm text *)
+
+(* Duck Text cells are length-prefixed binary-safe, so the
+   fragment Marshal rides raw (hex would double fetch/decode
+   bytes); legacy hex form still decodes. *)
+let fragment_string_of_fragment fr =
+  "FRAG2\n" ^ Marshal.to_string (2, fr) []
+
+let fragment_string_of_text text =
+  match Obj_encode.encode_fragment_string text with
+  | Ok fr -> fragment_string_of_fragment fr
+  | Error _ -> ""
+
+let fragment_of_entry a =
+  let from_section () =
+    match Obj_encode.encode_fragment_string a.a_section with
+    | Ok fr ->
+        Ok
+          ( fr,
+            Some
+              { a with
+                a_fragment = fragment_string_of_fragment fr } )
+    | Error rj -> Error rj.Obj_encode.rj_why
+  in
+  if a.a_fragment <> "" then
+    try
+      let raw =
+        if String.length a.a_fragment > 6
+           && String.sub a.a_fragment 0 6 = "FRAG2\n"
+        then
+          String.sub a.a_fragment 6
+            (String.length a.a_fragment - 6)
+        else hex_decode a.a_fragment
+      in
+      match
+        (Marshal.from_string raw 0 : int * Obj_encode.fragment)
+      with
+      | (2, fr) -> Ok (fr, None)
+      | _ ->
+          (* stale/corrupt fragment self-heals from section *)
+          if a.a_section <> "" then from_section ()
+          else Error "fragment version mismatch"
+    with _ ->
+      if a.a_section <> "" then from_section ()
+      else Error "fragment decode failed"
+  else if a.a_section <> "" then
+    match Obj_encode.encode_fragment_string a.a_section with
+    | Ok fr ->
+        Ok
+          ( fr,
+            Some
+              { a with
+                a_fragment = fragment_string_of_fragment fr } )
+    | Error rj -> Error rj.Obj_encode.rj_why
+  else Error "fragment missing and section not fetched"
+
+let render_text_parts parts =
+  let buf = Buffer.create 65536 in
+  Buffer.add_string buf parts.sp_prefix;
+  List.iter
+    (fun (_, part) ->
+       Buffer.add_string buf
+         (match part with
+          | New_section sec -> sec.Emit_asm.sec_text
+          | Cached_section a -> a.a_section))
+    parts.sp_parts;
+  Buffer.add_string buf parts.sp_suffix;
+  Buffer.contents buf
+
+(* Returns (result, backfilled entries whose fragment was
+   re-encoded from section text and should be stored). *)
+let render_obj_parts parts =
+  let backfill = ref [] in
+  let frag_of_text text =
+    Obj_encode.encode_fragment_string text
+  in
+  let rec collect acc = function
+    | [] -> Ok (List.rev acc)
+    | (_, New_section sec) :: rest ->
+        (match frag_of_text sec.Emit_asm.sec_text with
+         | Ok fr -> collect (fr :: acc) rest
+         | Error rj -> Error rj.Obj_encode.rj_why)
+    | (_, Cached_section a) :: rest ->
+        (match fragment_of_entry a with
+         | Ok (fr, back) ->
+             (match back with
+              | Some e -> backfill := e :: !backfill
+              | None -> ());
+             collect (fr :: acc) rest
+         | Error why -> Error why)
+  in
+  let prof = Sys.getenv_opt "SA_DEFCACHE_PROFILE" <> None in
+  let t0 = Unix.gettimeofday () in
+  let pre = frag_of_text parts.sp_prefix in
+  let mids = collect [] parts.sp_parts in
+  let suf = frag_of_text parts.sp_suffix in
+  let t1 = Unix.gettimeofday () in
+  if prof then
+    Printf.eprintf "[defcache-prof] frag-decode %.3fs\n%!" (t1 -. t0);
+  let result =
+    match (pre, mids, suf) with
+    | Ok pre, Ok mids, Ok suf ->
+        (match Obj_encode.merge_fragments (pre :: mids @ [ suf ]) with
+         | Ok bytes ->
+             if prof then
+               Printf.eprintf "[defcache-prof] frag-merge+elf %.3fs\n%!"
+                 (Unix.gettimeofday () -. t1);
+             Ok bytes
+         | Error rj -> Error rj.Obj_encode.rj_why)
+    | Error rj, _, _ -> Error rj.Obj_encode.rj_why
+    | _, Error why, _ -> Error why
+    | _, _, Error rj -> Error rj.Obj_encode.rj_why
+  in
+  (result, !backfill)
+
 type hot_record = {
   hot_source_digest : string;
   hot_envtag : string;
@@ -767,7 +1000,8 @@ type hot_record = {
 }
 
 let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~dir:_ ~source ~envtag
-    ~unit_id ~hot_meta_key ~source_digest ~load_source ~verify =
+    ~unit_id ~hot_meta_key ~source_digest ~load_source ~verify
+    ~obj ~seed_fragments =
   let prof = Sys.getenv_opt "SA_DEFCACHE_PROFILE" <> None in
   let t_prof = ref (Unix.gettimeofday ()) in
   let mark label =
@@ -1145,7 +1379,8 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
   let cached : (string, asm_entry) Hashtbl.t = Hashtbl.create 64 in
   List.iter
     (fun a -> Hashtbl.replace cached a.a_name a)
-    (S.fetch_asm store (List.map snd func_keys));
+    ((if obj then S.fetch_asm_obj else S.fetch_asm)
+       store (List.map snd func_keys));
   (* emit exactly the functions with no content-addressed hit;
      a hit outside the invalidation closure is the common case,
      a hit inside it is a revert / std-package section whose
@@ -1163,6 +1398,24 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
   let reused_names =
     List.filter (fun n -> not (Hashtbl.mem emit_set n)) func_order
   in
+  (* obj upgrade path: a reused entry with no stored fragment
+     and no section text (duck obj fetch) needs its section
+     fetched once so render can encode + backfill the fragment *)
+  if obj then begin
+    let missing =
+      List.filter_map
+        (fun n ->
+           let a = Hashtbl.find cached n in
+           if a.a_fragment = "" && a.a_section = "" then
+             Some a.a_key
+           else None)
+        reused_names
+    in
+    if missing <> [] then
+      List.iter
+        (fun a -> Hashtbl.replace cached a.a_name a)
+        (S.fetch_asm store missing)
+  end;
   mark "fetch";
   let full_reason =
     if has_test then Some "test-funcs"
@@ -1254,7 +1507,93 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
       a_impure =
         (match Hashtbl.find_opt seeds sec.Emit_asm.sec_name with
          | Some b -> b
-         | None -> true) }
+         | None -> true);
+      a_fragment =
+        (if obj || seed_fragments then
+           fragment_string_of_text sec.Emit_asm.sec_text
+         else "") }
+  in
+  (* Render parts in the requested mode, store new + backfilled
+     entries, close.  Obj render failure falls back to the .s
+     text (caller encodes / shells to as), never a partial .o. *)
+  let finish_parts ?hot parts new_entries st =
+    if not obj then begin
+      store_back ?hot new_entries;
+      S.close store;
+      (Text_out (render_text_parts parts), st)
+    end else
+      match render_obj_parts parts with
+      | (Ok bytes, backfill) ->
+          mark "obj-render";
+          store_back ?hot (new_entries @ backfill);
+          mark "obj-store";
+          S.close store;
+          mark "obj-close";
+          (Obj_out bytes, st)
+      | (Error why, _backfill) ->
+          (* Fallback .s must be complete: reused duck entries
+             are fragment-only (a_section=""), so fetch their
+             section text before rendering; if any is still
+             missing, whole-emit instead of handing [as] a
+             hollow unit with undefined reused functions. *)
+          let missing_keys =
+            List.filter_map
+              (fun (_, part) ->
+                 match part with
+                 | Cached_section a when a.a_section = "" ->
+                     Some a.a_key
+                 | _ -> None)
+              parts.sp_parts
+          in
+          let fetched : (string, string) Hashtbl.t =
+            Hashtbl.create 16
+          in
+          if missing_keys <> [] then
+            (try
+               List.iter
+                 (fun a ->
+                    Hashtbl.replace fetched a.a_key a.a_section)
+                 (S.fetch_asm store missing_keys)
+             with _ -> ());
+          let filled =
+            { parts with
+              sp_parts =
+                List.map
+                  (fun (n, part) ->
+                     match part with
+                     | Cached_section a when a.a_section = "" ->
+                         ( n,
+                           Cached_section
+                             { a with
+                               a_section =
+                                 (match
+                                    Hashtbl.find_opt fetched
+                                      a.a_key
+                                  with
+                                  | Some s -> s
+                                  | None -> "") } )
+                     | _ -> (n, part))
+                  parts.sp_parts }
+          in
+          let complete =
+            List.for_all
+              (fun (_, part) ->
+                 match part with
+                 | Cached_section a -> a.a_section <> ""
+                 | New_section _ -> true)
+              filled.sp_parts
+          in
+          let text =
+            if complete then render_text_parts filled
+            else
+              Emit_asm.emit_asm ~mode:Emit_asm.Object
+                ~hash_text_labels:true (load_full ())
+          in
+          store_back ?hot new_entries;
+          S.close store;
+          ( Obj_fallback_out (why, text),
+            { st with
+              asm_reason = st.asm_reason ^ "+obj-fallback" } )
   in
   let stats full reason closure reused =
     { asm_store_name = S.name;
@@ -1273,15 +1612,32 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
       Emit_asm.emit_asm ~mode:Emit_asm.Object ~capture
         ~hash_text_labels:true m
     in
-    (match !capture with
-     | Some cap ->
-         store_back
-           ~hot:(cap.Emit_asm.cap_prefix, cap.Emit_asm.cap_suffix)
-           (List.map (entry_of_section (seed_map_of m))
-              cap.Emit_asm.cap_sections)
-     | None -> ());
-    S.close store;
-    (src, stats true reason (List.length func_order) 0)
+    match !capture with
+    | Some cap ->
+        let parts =
+          { sp_prefix = cap.Emit_asm.cap_prefix;
+            sp_parts =
+              List.map
+                (fun sec ->
+                   (sec.Emit_asm.sec_name, New_section sec))
+                cap.Emit_asm.cap_sections;
+            sp_suffix = cap.Emit_asm.cap_suffix }
+        in
+        finish_parts
+          ~hot:(cap.Emit_asm.cap_prefix, cap.Emit_asm.cap_suffix)
+          parts
+          (List.map (entry_of_section (seed_map_of m))
+             cap.Emit_asm.cap_sections)
+          (stats true reason (List.length func_order) 0)
+    | None ->
+        S.close store;
+        if obj then
+          ( Obj_fallback_out ("no capture", src),
+            stats true (reason ^ "+obj-fallback")
+              (List.length func_order) 0 )
+        else
+          ( Text_out src,
+            stats true reason (List.length func_order) 0 )
   in
   let do_splice m ?pure_callees_override ?recursive_override reason
       seeds =
@@ -1345,30 +1701,28 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
             with
             | None -> None
             | Some suffix ->
-                let buf =
-                  Buffer.create (String.length source * 3)
+                let parts =
+                  { sp_prefix = cap.Emit_asm.cap_prefix;
+                    sp_parts =
+                      List.map
+                        (fun n ->
+                           if Hashtbl.mem emit_set n then
+                             ( n,
+                               New_section
+                                 (Hashtbl.find new_sections n) )
+                           else
+                             (n, Cached_section (Hashtbl.find cached n)))
+                        func_order;
+                    sp_suffix = suffix }
                 in
-                Buffer.add_string buf cap.Emit_asm.cap_prefix;
-                List.iter
-                  (fun n ->
-                     if Hashtbl.mem emit_set n then
-                       Buffer.add_string buf
-                         (Hashtbl.find new_sections n)
-                           .Emit_asm.sec_text
-                     else
-                       Buffer.add_string buf
-                         (Hashtbl.find cached n).a_section)
-                  func_order;
-                Buffer.add_string buf suffix;
-                store_back
-                  ~hot:(cap.Emit_asm.cap_prefix, suffix)
-                  (List.map (entry_of_section seeds)
-                     cap.Emit_asm.cap_sections);
-                S.close store;
+                mark "emit-closure";
                 Some
-                  ( Buffer.contents buf,
-                    stats false reason (List.length emit_names)
-                      (List.length reused_names) )
+                  (finish_parts
+                     ~hot:(cap.Emit_asm.cap_prefix, suffix) parts
+                     (List.map (entry_of_section seeds)
+                        cap.Emit_asm.cap_sections)
+                     (stats false reason (List.length emit_names)
+                        (List.length reused_names)))
         end
   in
   (* Skeleton splice: parse+verify only the emit closure and the
@@ -1580,8 +1934,46 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
             | Some r -> r
             | None -> do_full "splice-failed"))
 
-let assemble_asm (module S : STORE) ~dir ~source ~envtag ~unit_id
-    ~load_source ~verify =
+let assemble_gen (module S : STORE) ~dir ~source ~envtag ~unit_id
+    ~load_source ~verify ~obj ~seed_fragments =
+  (* Cache keys cover only the root source text.  A unit that
+     still carries @import / INCLUDE-family tokens depends on
+     files outside the key, so it must bypass the cache
+     entirely (whole emit, nothing stored, no hot hit) until
+     the caller feeds flattened SA.  Token scan is
+     conservative: a mention in a comment/string also
+     bypasses, which costs speed, never correctness. *)
+  let contains pat =
+    let n = String.length source and m = String.length pat in
+    let rec go i =
+      i + m <= n
+      && (String.sub source i m = pat || go (i + 1))
+    in
+    go 0
+  in
+  if contains "@import" || contains "INCLUDE" then begin
+    let m = load_source source in
+    ignore (verify m);
+    let text =
+      Emit_asm.emit_asm ~mode:Emit_asm.Object
+        ~hash_text_labels:true m
+    in
+    let st =
+      { asm_store_name = S.name;
+        asm_defs = 0;
+        asm_funcs = 0;
+        asm_changed = 0;
+        asm_closure = 0;
+        asm_reused = 0;
+        asm_full = true;
+        asm_reason = "import-bypass" }
+    in
+    if not obj then (Text_out text, st)
+    else
+      match Obj_encode.encode_string text with
+      | Ok bytes -> (Obj_out bytes, st)
+      | Error why -> (Obj_fallback_out (why, text), st)
+  end else
   let store0 = S.open_store dir in
   let source_digest = hash_of source in
   let hot_meta_key = "asm_hot:" ^ unit_id in
@@ -1598,23 +1990,29 @@ let assemble_asm (module S : STORE) ~dir ~source ~envtag ~unit_id
            then Some r else None
          with _ -> None)
   in
+  let slow () =
+    assemble_asm_slow (module S) ~store:store0 ~dir ~source
+      ~envtag ~unit_id ~hot_meta_key ~source_digest
+      ~load_source ~verify ~obj ~seed_fragments
+  in
   match hot_hit with
   | Some r ->
       let fetched : (string, asm_entry) Hashtbl.t = Hashtbl.create 64 in
       List.iter
         (fun a -> Hashtbl.replace fetched a.a_key a)
-        (S.fetch_asm store0 (List.map snd r.hot_keys));
+        ((if obj then S.fetch_asm_obj else S.fetch_asm)
+           store0 (List.map snd r.hot_keys));
       if List.for_all (fun (_, k) -> Hashtbl.mem fetched k) r.hot_keys
       then begin
-        let buf = Buffer.create (String.length source * 3) in
-        Buffer.add_string buf r.hot_prefix;
-        List.iter
-          (fun (_, k) ->
-             Buffer.add_string buf (Hashtbl.find fetched k).a_section)
-          r.hot_keys;
-        Buffer.add_string buf r.hot_suffix;
-        S.close store0;
-        ( Buffer.contents buf,
+        let parts =
+          { sp_prefix = r.hot_prefix;
+            sp_parts =
+              List.map
+                (fun (n, k) -> (n, Cached_section (Hashtbl.find fetched k)))
+                r.hot_keys;
+            sp_suffix = r.hot_suffix }
+        in
+        let st =
           { asm_store_name = S.name;
             asm_defs = r.hot_defs;
             asm_funcs = r.hot_funcs;
@@ -1622,13 +2020,45 @@ let assemble_asm (module S : STORE) ~dir ~source ~envtag ~unit_id
             asm_closure = 0;
             asm_reused = r.hot_funcs;
             asm_full = false;
-            asm_reason = "hot" } )
+            asm_reason = "hot" }
+        in
+        if not obj then begin
+          let text = render_text_parts parts in
+          S.close store0;
+          (Text_out text, st)
+        end else
+          match render_obj_parts parts with
+          | (Ok bytes, []) ->
+              S.close store0;
+              (Obj_out bytes, st)
+          | _ ->
+              (* missing/stale fragments: slow path backfills *)
+              slow ()
       end
-      else assemble_asm_slow (module S) ~store:store0 ~dir ~source
-             ~envtag ~unit_id ~hot_meta_key ~source_digest
-             ~load_source ~verify
-  | None ->
-      assemble_asm_slow (module S) ~store:store0 ~dir ~source
-        ~envtag ~unit_id ~hot_meta_key ~source_digest
-        ~load_source ~verify
+      else slow ()
+  | None -> slow ()
 
+let assemble_asm ?(seed_fragments = false) (module S : STORE) ~dir
+    ~source ~envtag ~unit_id ~load_source ~verify =
+  match
+    assemble_gen (module S) ~dir ~source ~envtag ~unit_id
+      ~load_source ~verify ~obj:false ~seed_fragments
+  with
+  | (Text_out text, st) -> (text, st)
+  | _ -> failwith "def-cache: internal text/object mismatch"
+
+(* Splice direct .o: only the invalidation closure is
+   re-emitted and fragment-encoded; reused definitions merge
+   their stored encoded fragments.  No whole .s is written and
+   no as run happens on the Ok path.  Error (why, asm) is the
+   honest fallback: caller may whole-encode the asm or shell
+   to as, exactly like --emit-obj fallback. *)
+let assemble_obj (module S : STORE) ~dir ~source ~envtag ~unit_id
+    ~load_source ~verify =
+  match
+    assemble_gen (module S) ~dir ~source ~envtag ~unit_id
+      ~load_source ~verify ~obj:true ~seed_fragments:true
+  with
+  | (Obj_out bytes, st) -> (Ok bytes, st)
+  | (Obj_fallback_out (why, asm), st) -> (Error (why, asm), st)
+  | _ -> failwith "def-cache: internal text/object mismatch"

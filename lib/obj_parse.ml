@@ -38,7 +38,13 @@ type directive =
   | D_intel_syntax
   | D_text
   | D_section of string
+  (* .section/.pushsection name,"flags",@progbits[,group,comdat]:
+     name, flag letters (subset of awxG), group signature if G *)
+  | D_section_flags of string * string * string option
+  | D_pushsection of string * string * string option
+  | D_popsection
   | D_globl of string
+  | D_hidden of string
   | D_type of string * string
   | D_set of string * string
   | D_p2align of int
@@ -378,28 +384,69 @@ let parse_directive ~line ~text s =
       if arg = "noprefix" then D_intel_syntax
       else fallback line text "unsupported .intel_syntax form"
   | ".text" -> if arg = "" then D_text else fallback line text ".text with args"
-  | ".section" ->
-      (* .section .rodata | .section .note.GNU-stack,"",@progbits *)
-      let sec = match String.index_opt arg ',' with
-        | Some i -> trim (String.sub arg 0 i)
-        | None -> arg
+  | ".section" | ".pushsection" ->
+      (* .section .rodata | .section .note.GNU-stack,"",@progbits
+         | .pushsection .text.<l>,"axG",@progbits,<l>,comdat
+         | .pushsection .text.<l>,"ax",@progbits
+         | .section .rodata.<k>,"aG",@progbits,<k>,comdat
+         Only these emitted shapes are modelled; any other
+         flags/type/group form falls back rather than silently
+         using fixed section properties. *)
+      let valid_sec sec =
+        sec <> "" && sec.[0] = '.'
+        && String.for_all (fun c -> is_ident c || c = '-') sec
       in
-      (* section flags/type args are not modelled: only the
-         no-arg form and the GNU-stack note form are accepted,
-         anything else falls back rather than silently using
-         fixed section properties *)
-      let args_ok =
-        arg = sec
-        || (sec = ".note.GNU-stack"
-            && (arg = ".note.GNU-stack,\"\",@progbits"
-                || arg = ".note.GNU-stack, \"\", @progbits"))
+      let parse_flags () =
+        match split_ops arg with
+        | [ sec; flags; "@progbits" ] ->
+            let n = String.length flags in
+            if valid_sec sec && n >= 2 && flags.[0] = '"'
+               && flags.[n - 1] = '"' then begin
+              let f = String.sub flags 1 (n - 2) in
+              if f <> ""
+                 && String.for_all
+                      (fun c -> c = 'a' || c = 'w' || c = 'x') f
+                 && String.contains f 'a'
+              then Some (sec, f, None)
+              else None
+            end else None
+        | [ sec; flags; "@progbits"; grp; "comdat" ] ->
+            let n = String.length flags in
+            if valid_sec sec && is_label grp && n >= 2
+               && flags.[0] = '"' && flags.[n - 1] = '"' then begin
+              let f = String.sub flags 1 (n - 2) in
+              if String.contains f 'a' && String.contains f 'G'
+                 && String.for_all
+                      (fun c ->
+                         c = 'a' || c = 'w' || c = 'x' || c = 'G') f
+              then Some (sec, f, Some grp)
+              else None
+            end else None
+        | _ -> None
       in
-      if args_ok && sec <> "" && sec.[0] = '.'
-         && String.for_all (fun c -> is_ident c || c = '-') sec
-      then D_section sec
-      else fallback line text "bad .section"
+      (match parse_flags () with
+       | Some (sec, f, grp) ->
+           if name = ".pushsection" then D_pushsection (sec, f, grp)
+           else D_section_flags (sec, f, grp)
+       | None ->
+           if name = ".section"
+              && (valid_sec arg
+                  || arg = ".note.GNU-stack,\"\",@progbits"
+                  || arg = ".note.GNU-stack, \"\", @progbits")
+           then
+             D_section
+               (match String.index_opt arg ',' with
+                | Some i -> trim (String.sub arg 0 i)
+                | None -> arg)
+           else fallback line text ("bad " ^ name))
+  | ".popsection" ->
+      if arg = "" then D_popsection
+      else fallback line text "bad .popsection"
   | ".globl" ->
       if is_label arg then D_globl arg else fallback line text "bad .globl"
+  | ".hidden" ->
+      if is_label arg then D_hidden arg
+      else fallback line text "bad .hidden"
   | ".type" ->
       (match split_ops arg with
        | [ a; b ] when is_label a -> D_type (a, b)

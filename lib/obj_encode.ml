@@ -14,7 +14,13 @@
    symbol + label offset - 4 for local labels, symbol - 4 for
    global/undefined), R_X86_64_64 for .quad label, R_X86_64_32S
    for absolute [label] memory.  .L* labels resolve internally
-   and never enter the symbol table, as with as.
+   and never enter the symbol table, as with as.  Explicit-flags
+   sections (.pushsection/.section "ax"/"axG"/"aG",@progbits
+   with optional ,<sig>,comdat) are emitted with their flags,
+   SHF_GROUP plus one SHT_GROUP (.group, GRP_COMDAT) per
+   signature, and .hidden visibility; the group signature must
+   be a defined global, anything outside these shapes falls
+   back whole-unit.
 
    Contract: any shape outside the encoder's table raises the
    internal fallback and [encode] returns [Error why] for the
@@ -143,6 +149,9 @@ type section = {
   sbuf : Buffer.t;
   mutable salign : int; (* bytes *)
   mutable spresent : bool;
+  sty : int; (* ELF sh_type *)
+  sflags : int; (* ELF sh_flags, incl. SHF_GROUP 0x200 *)
+  sgroup : string option; (* COMDAT group signature symbol *)
 }
 
 (* relocation against a label name; resolved to a symbol or a
@@ -184,6 +193,9 @@ type state = {
   labels : (string, string * int) Hashtbl.t;
   mutable label_order : string list;
   globals : (string, unit) Hashtbl.t;
+  mutable global_order : string list; (* .globl order, reversed *)
+  hidden : (string, unit) Hashtbl.t;
+  mutable sec_stack : string list; (* .pushsection return stack *)
   types : (string, string) Hashtbl.t;
   aliases : (string, string) Hashtbl.t;
   mutable alias_order : string list;
@@ -229,9 +241,34 @@ let get_section st name =
   match Hashtbl.find_opt st.sections name with
   | Some s -> s
   | None ->
-      ignore (section_props name);
+      let (ty, flags) = section_props name in
       let s = { sname = name; sbuf = Buffer.create 16384;
-                salign = 1; spresent = false } in
+                salign = 1; spresent = false;
+                sty = ty; sflags = flags; sgroup = None } in
+      Hashtbl.replace st.sections name s;
+      st.sec_order <- name :: st.sec_order;
+      s
+
+(* Section created by an explicit flags directive
+   (.pushsection/.section with "axG" etc.): flags come from the
+   directive, never guessed from the name.  Re-entering the same
+   section must agree on flags and group, as with as. *)
+let get_section_flags st name flag_letters group =
+  let flags =
+    (if String.contains flag_letters 'w' then 0x1 else 0)
+    lor (if String.contains flag_letters 'a' then 0x2 else 0)
+    lor (if String.contains flag_letters 'x' then 0x4 else 0)
+    lor (if group <> None then 0x200 else 0)
+  in
+  match Hashtbl.find_opt st.sections name with
+  | Some s ->
+      if s.sflags <> flags || s.sgroup <> group then
+        fail "section %s redeclared with different flags/group" name;
+      s
+  | None ->
+      let s = { sname = name; sbuf = Buffer.create 1024;
+                salign = 1; spresent = false;
+                sty = 1; sflags = flags; sgroup = group } in
       Hashtbl.replace st.sections name s;
       st.sec_order <- name :: st.sec_order;
       s
@@ -1377,7 +1414,29 @@ let encode_directive st = function
       s.spresent <- true;
       st.cur <- name;
       st.cur_sec <- Some s
-  | D_globl name -> Hashtbl.replace st.globals name ()
+  | D_section_flags (name, flag_letters, group) ->
+      let s = get_section_flags st name flag_letters group in
+      s.spresent <- true;
+      st.cur <- name;
+      st.cur_sec <- Some s
+  | D_pushsection (name, flag_letters, group) ->
+      let s = get_section_flags st name flag_letters group in
+      s.spresent <- true;
+      st.sec_stack <- st.cur :: st.sec_stack;
+      st.cur <- name;
+      st.cur_sec <- Some s
+  | D_popsection ->
+      (match st.sec_stack with
+       | [] -> fail ".popsection without .pushsection"
+       | prev :: rest ->
+           st.sec_stack <- rest;
+           st.cur <- prev;
+           st.cur_sec <- None)
+  | D_globl name ->
+      if not (Hashtbl.mem st.globals name) then
+        st.global_order <- name :: st.global_order;
+      Hashtbl.replace st.globals name ()
+  | D_hidden name -> Hashtbl.replace st.hidden name ()
   | D_type (name, ty) -> Hashtbl.replace st.types name ty
   | D_set (name, target) ->
       (match Hashtbl.find_opt st.aliases name with
@@ -1398,7 +1457,9 @@ let encode_directive st = function
       st.aligns <-
         { asec = st.cur; astart = len; apad = pad; aalign = align;
           aseq = st.seq } :: st.aligns;
-      let fill = if st.cur = ".text" then '\x90' else '\x00' in
+      let fill =
+        if String.starts_with ~prefix:".text" st.cur then '\x90'
+        else '\x00' in
       add_fill_char sec.sbuf fill pad
   | D_ascii bytes ->
       if st.cur = ".note.GNU-stack" || st.cur = ".bss" then
@@ -1454,7 +1515,9 @@ let encode_directive st = function
       st.aligns <-
         { asec = st.cur; astart = len; apad = pad; aalign = align;
           aseq = st.seq } :: st.aligns;
-      let fill = if st.cur = ".text" then '\x90' else '\x00' in
+      let fill =
+        if String.starts_with ~prefix:".text" st.cur then '\x90'
+        else '\x00' in
       add_fill_char sec.sbuf fill pad
   | D_fill (count, size, value) ->
       if st.cur = ".note.GNU-stack" || st.cur = ".bss" then
@@ -1489,6 +1552,7 @@ type symbol = {
   sym_name : string;
   mutable sym_name_off : int; (* strtab offset, backfilled *)
   sym_info : int; (* bind lsl 4 lor type *)
+  sym_other : int; (* visibility: 0 default, 2 hidden *)
   sym_shndx : int;
   sym_value : int64;
 }
@@ -1873,6 +1937,14 @@ let build_elf st =
           && not (Hashtbl.mem st.referenced name)
        then fail "type-only symbol %s" name)
     st.types;
+  Hashtbl.iter
+    (fun name _ ->
+       if not (Hashtbl.mem st.labels name)
+          && not (Hashtbl.mem st.aliases name)
+          && not (Hashtbl.mem st.globals name)
+          && not (Hashtbl.mem st.referenced name)
+       then fail "hidden-only symbol %s" name)
+    st.hidden;
   (* materialise the always-present sections before snapshotting *)
   List.iter (fun name -> ignore (get_section st name))
     [ ".text"; ".data"; ".bss" ];
@@ -1916,6 +1988,8 @@ let build_elf st =
     [ ".text"; ".data"; ".bss"; ".rodata"; ".data.rel.ro";
       ".note.GNU-stack" ]
   in
+  if st.sec_stack <> [] then
+    fail "unclosed .pushsection at end of unit";
   let content_names =
     List.filter
       (fun name ->
@@ -1924,8 +1998,47 @@ let build_elf st =
                      || name = ".bss"
          | None -> name = ".text" || name = ".data" || name = ".bss")
       preferred
+    (* explicit-flags sections (.text.<l> COMDAT/function
+       sections, .rodata.<k> const COMDAT) in creation order *)
+    @ List.filter
+        (fun name ->
+           not (List.mem name preferred)
+           && (Hashtbl.find st.sections name).spresent)
+        (List.rev st.sec_order)
   in
   List.iter (fun name -> ignore (get_section st name)) content_names;
+  (* COMDAT groups: signature -> member sections, first-seen
+     order.  The signature must be a defined global (the
+     emitted stub/const shape: .globl + .hidden + label in the
+     group section); anything else falls back.  Internal key
+     carries a NUL so several .group sections can share the
+     ELF name ".group" while staying distinct in our tables. *)
+  let group_members : (string, string list) Hashtbl.t =
+    Hashtbl.create 8 in
+  let group_order = ref [] in
+  List.iter
+    (fun name ->
+       match (Hashtbl.find st.sections name).sgroup with
+       | None -> ()
+       | Some sig_ ->
+           if not (Hashtbl.mem st.labels sig_)
+              || not (Hashtbl.mem st.globals sig_) then
+             fail "COMDAT group signature %s not a defined global" sig_;
+           (match Hashtbl.find_opt group_members sig_ with
+            | Some ms ->
+                Hashtbl.replace group_members sig_ (ms @ [ name ])
+            | None ->
+                Hashtbl.replace group_members sig_ [ name ];
+                group_order := sig_ :: !group_order))
+    content_names;
+  let group_order = List.rev !group_order in
+  let group_key sig_ = ".group\x00" ^ sig_ in
+  let is_group_key name =
+    String.length name > 7 && String.sub name 0 7 = ".group\x00"
+  in
+  let group_sig_of_key name =
+    String.sub name 7 (String.length name - 7)
+  in
   (* decide which relocations use a section symbol; returns
      (addend, section-symbol section if any, symbol-index cell).
      Classification is a pure function of rlabel (globals and
@@ -2033,7 +2146,9 @@ let build_elf st =
          final_names := (".rela" ^ name) :: !final_names)
     content_names;
   let final_names =
-    List.rev !final_names @ [ ".symtab"; ".strtab"; ".shstrtab" ]
+    List.rev !final_names
+    @ List.map group_key group_order
+    @ [ ".symtab"; ".strtab"; ".shstrtab" ]
   in
   let sec_index_tbl = Hashtbl.create 16 in
   List.iteri
@@ -2081,7 +2196,9 @@ let build_elf st =
             && not (Hashtbl.mem st.aliases n)
          then add n)
       (List.rev st.ref_order);
-    List.iter add (Hashtbl.fold (fun n () acc -> n :: acc) st.globals []);
+    (* declaration order, not hash-fold order: fragment-spliced
+       and whole-encoded units must agree byte-for-byte *)
+    List.iter add (List.rev st.global_order);
     (List.rev !locals, List.rev !globals, !n_local, !n_global)
   in
   let mk_symbol bind name =
@@ -2096,22 +2213,25 @@ let build_elf st =
     match resolve_alias [] name with
     | Some (sec, off) ->
         { sym_name = name; sym_name_off = 0; sym_info = (bind lsl 4) lor ty;
+          sym_other = (if Hashtbl.mem st.hidden name then 2 else 0);
           sym_shndx = sec_index sec; sym_value = Int64.of_int off }
     | None ->
         { sym_name = name; sym_name_off = 0; sym_info = (bind lsl 4) lor ty;
+          sym_other = (if Hashtbl.mem st.hidden name then 2 else 0);
           sym_shndx = 0; sym_value = 0L }
   in
   let section_syms =
     List.map
       (fun sec ->
          { sym_name = sec; sym_name_off = 0; sym_info = 3 (* LOCAL SECTION *);
-           sym_shndx = sec_index sec; sym_value = 0L })
+           sym_other = 0; sym_shndx = sec_index sec; sym_value = 0L })
       needed_section_syms
   in
   let n_section_syms = List.length section_syms in
   let n_symbols = 1 + n_local + n_section_syms + n_global in
   let symbols =
-    { sym_name = ""; sym_name_off = 0; sym_info = 0; sym_shndx = 0; sym_value = 0L }
+    { sym_name = ""; sym_name_off = 0; sym_info = 0; sym_other = 0;
+      sym_shndx = 0; sym_value = 0L }
     :: List.map (mk_symbol 0) local_names
     @ section_syms
     @ List.map (mk_symbol 1) global_names
@@ -2172,6 +2292,7 @@ let build_elf st =
   let align_of name =
     if name = ".symtab" || is_rela name then 8
     else if name = ".strtab" || name = ".shstrtab" then 1
+    else if is_group_key name then 4
     else (get_section st name).salign
   in
   let size_of name =
@@ -2179,13 +2300,17 @@ let build_elf st =
     else if name = ".strtab" then String.length strtab
     else if name = ".shstrtab" then String.length shstrtab
     else if is_rela name then 24 * reloc_count_by_sec (rela_target name)
+    else if is_group_key name then
+      4 * (1 + List.length
+             (Hashtbl.find group_members (group_sig_of_key name)))
     else Buffer.length (get_section st name).sbuf
   in
   let type_of name =
     if name = ".symtab" then 2
     else if name = ".strtab" || name = ".shstrtab" then 3
     else if is_rela name then 4
-    else fst (section_props name)
+    else if is_group_key name then 17 (* SHT_GROUP *)
+    else (get_section st name).sty
   in
   let align_up len align = len + ((align - (len mod align)) mod align) in
   let sec_offsets = Hashtbl.create 16 in
@@ -2250,7 +2375,9 @@ let build_elf st =
                  visibility and st_size ride the zero fill *)
               Bytes.set_int32_le out !cur (Int32.of_int s.sym_name_off);
               Bytes.set_int32_le out (!cur + 4)
-                (Int32.of_int (s.sym_info lor (s.sym_shndx lsl 16)));
+                (Int32.of_int
+                   (s.sym_info lor (s.sym_other lsl 8)
+                    lor (s.sym_shndx lsl 16)));
               Bytes.set_int64_le out (!cur + 8) s.sym_value;
               cur := !cur + 24)
            symbols
@@ -2284,6 +2411,13 @@ let build_elf st =
              in
              go (List.rev !fbucket) !dbucket
        end
+       else if is_group_key name then begin
+         (* GRP_COMDAT flag word, then member section indices *)
+         put 4 1L;
+         List.iter
+           (fun member -> put 4 (Int64.of_int (sec_index member)))
+           (Hashtbl.find group_members (group_sig_of_key name))
+       end
        else if type_of name <> 8 (* not NOBITS *) then
          add_buffer (get_section st name).sbuf)
     final_names;
@@ -2293,7 +2427,10 @@ let build_elf st =
   List.iter
     (fun (fsec, foff, rel, width) ->
        match Hashtbl.find_opt sec_offsets fsec with
-       | Some off when fst (section_props fsec) <> 8 ->
+       | Some off
+         when (match Hashtbl.find_opt st.sections fsec with
+               | Some s -> s.sty <> 8
+               | None -> false) ->
            if width = 1 then
              Bytes.set_int8 out (off + foff) rel
            else
@@ -2334,9 +2471,26 @@ let build_elf st =
            ~link:(sec_index ".symtab")
            ~info:(sec_index (rela_target name))
            ~align:8 ~entsize:24
+       else if is_group_key name then
+         (* SHT_GROUP: link = symtab, info = signature symbol
+            index (validated defined global above, so present) *)
+         let sig_ = group_sig_of_key name in
+         let sig_idx =
+           let rec go i = function
+             | [] -> fail "internal: group signature %s missing" sig_
+             | s :: _ when s.sym_name = sig_ && s.sym_info <> 3 -> i
+             | _ :: rest -> go (i + 1) rest
+           in
+           go 0 symbols
+         in
+         write_shdr ~name_off:(shstr_off name) ~ty:17 ~flags:0 ~off
+           ~size:(size_of name)
+           ~link:(sec_index ".symtab") ~info:sig_idx ~align:4
+           ~entsize:4
        else begin
-         let (ty, flags) = section_props name in
-         write_shdr ~name_off:(shstr_off name) ~ty ~flags ~off
+         let sec = get_section st name in
+         write_shdr ~name_off:(shstr_off name) ~ty:sec.sty
+           ~flags:sec.sflags ~off
            ~size:(size_of name)
            ~link:0 ~info:0 ~align:(align_of name) ~entsize:0
        end)
@@ -2410,7 +2564,9 @@ let new_state () =
   { sections = Hashtbl.create 8; sec_order = []; cur = ".text";
     cur_sec = None;
     labels = Hashtbl.create 256; label_order = [];
-    globals = Hashtbl.create 64; types = Hashtbl.create 64;
+    globals = Hashtbl.create 64; global_order = [];
+    hidden = Hashtbl.create 16;
+    sec_stack = []; types = Hashtbl.create 64;
     aliases = Hashtbl.create 64; alias_order = [];
     relocs = []; fixups = []; aligns = [];
     label_seq = Hashtbl.create 256; seq = 0;
@@ -2504,3 +2660,392 @@ let encode_string (src : string) : (string, string) result =
   match encode_string_classified src with
   | Ok bytes -> Ok bytes
   | Error rj -> Error rj.rj_why
+
+(* ---------- section fragments (def-cache splice direct .o) ----------
+
+   A fragment is the encoded form of one ASM text slice (a
+   per-definition section, the module prefix, or the suffix):
+   section payloads plus labels/globals/types/aliases/relocs/
+   fixups/aligns in emission order, all offsets relative to the
+   slice's own section starts.  [merge_fragments] splices
+   fragments in text order into one encoder state and runs the
+   same [build_elf] (rel8 relaxation included) as a whole-unit
+   encode, so a spliced .o is byte-identical to encoding the
+   concatenated .s whenever the fragments partition that .s.
+   Alignment pads are recomputed at merge offsets (a fragment
+   encoded standalone assumed section offset 0); offsets after
+   a resized pad shift by the pad delta.  Any inconsistency
+   (duplicate label, section flag/group conflict, alias
+   conflict, unclosed pushsection) is a reject, never a partial
+   object: the caller falls back to whole-text encode / as. *)
+
+type fragment = {
+  fr_sections :
+    (string * int * int * string option * int * bool * string) list;
+  (* name, sh_type, sh_flags, group, align, present, payload;
+     creation order *)
+  fr_labels : (string * string * int * int) list;
+  (* name, section, offset, seq; definition order *)
+  fr_globals : string list; (* .globl order *)
+  fr_hidden : string list;
+  fr_types : (string * string) list;
+  fr_aliases : (string * string) list; (* .set order *)
+  fr_relocs : (string * int * int * string * int64) list;
+  (* section, offset, type, label, addend; emission order *)
+  fr_fixups : (string * int * int * int * bool * string * bool) list;
+  (* section, offset, start, kind, short, label, plt; emission *)
+  fr_aligns : (string * int * int * int * int) list;
+  (* section, start, pad, align, seq; emission order *)
+  fr_referenced : string list; (* first-reference order *)
+  fr_seq : int;
+}
+
+let fragment_of_state st =
+  if st.sec_stack <> [] then
+    fail "unclosed .pushsection in fragment";
+  { fr_sections =
+      List.map
+        (fun name ->
+           let s = Hashtbl.find st.sections name in
+           ( name, s.sty, s.sflags, s.sgroup, s.salign, s.spresent,
+             Buffer.contents s.sbuf ))
+        (List.rev st.sec_order);
+    fr_labels =
+      List.map
+        (fun name ->
+           let (sec, off) = Hashtbl.find st.labels name in
+           let seq =
+             try Hashtbl.find st.label_seq name with Not_found -> 0
+           in
+           (name, sec, off, seq))
+        (List.rev st.label_order);
+    fr_globals = List.rev st.global_order;
+    fr_hidden =
+      Hashtbl.fold (fun n () acc -> n :: acc) st.hidden [];
+    fr_types =
+      Hashtbl.fold (fun n t acc -> (n, t) :: acc) st.types [];
+    fr_aliases =
+      List.map
+        (fun n -> (n, Hashtbl.find st.aliases n))
+        (List.rev st.alias_order);
+    fr_relocs =
+      List.map
+        (fun r -> (r.rsec, r.roff, r.rtype, r.rlabel, r.radd))
+        (List.rev st.relocs);
+    fr_fixups =
+      List.map
+        (fun fx ->
+           ( fx.fsec, fx.foff, fx.fstart, fx.fkind, fx.fshort,
+             fx.flabel, fx.fplt ))
+        (List.rev st.fixups);
+    fr_aligns =
+      List.map
+        (fun a -> (a.asec, a.astart, a.apad, a.aalign, a.aseq))
+        (List.rev st.aligns);
+    fr_referenced = List.rev st.ref_order;
+    fr_seq = st.seq }
+
+(* Finalize a fragment standalone when every branch fixup is
+   internal to its own section and .text carries no alignment
+   directives: rel8 relaxation and internal branch displacement
+   patching are then merge-invariant (both branch and target
+   shift by the same merge base, and any later whole-unit
+   compaction event lies outside this fragment's contiguous
+   section contribution), so the fixups can be dropped and
+   unreferenced .L labels pruned.  This is the common emitted
+   shape (jcc/jmp to .L only); anything else keeps the raw
+   fragment and whole-unit relax/build_elf handles it exactly
+   as before. *)
+let finalize_fragment_state st =
+  let resolve name =
+    let rec walk seen name =
+      if List.mem name seen then None
+      else
+        match Hashtbl.find_opt st.labels name with
+        | Some loc -> Some loc
+        | None ->
+            (match Hashtbl.find_opt st.aliases name with
+             | Some target -> walk (name :: seen) target
+             | None -> None)
+    in
+    walk [] name
+  in
+  let internal fx =
+    match resolve fx.flabel with
+    | Some (sec, _) ->
+        sec = fx.fsec
+        && (not fx.fplt || is_local_label fx.flabel)
+    | None -> false
+  in
+  if st.sec_stack = []
+     && not
+          (List.exists
+             (fun a -> String.starts_with ~prefix:".text" a.asec)
+             st.aligns)
+     && List.for_all
+          (fun fx -> fx.fkind = 0 || internal fx)
+          st.fixups
+  then begin
+    relax_text st resolve;
+    (* patch + drop internal branch fixups, per section *)
+    let patches : (string, (int * int * int) list) Hashtbl.t =
+      Hashtbl.create 8
+    in
+    let kept_fixups = ref [] in
+    List.iter
+      (fun fx ->
+         if fx.fkind >= 1 && internal fx then begin
+           let (_, target) =
+             match resolve fx.flabel with
+             | Some loc -> loc
+             | None -> assert false
+           in
+           let width = if fx.fshort then 1 else 4 in
+           let rel = target - (fx.foff + width) in
+           if fx.fshort && (rel < -128 || rel > 127) then
+             fail "internal: rel8 out of range %d" rel;
+           let prev =
+             try Hashtbl.find patches fx.fsec with Not_found -> []
+           in
+           Hashtbl.replace patches fx.fsec
+             ((fx.foff, rel, width) :: prev)
+         end else
+           kept_fixups := fx :: !kept_fixups)
+      st.fixups;
+    st.fixups <- List.rev !kept_fixups;
+    Hashtbl.iter
+      (fun sec_name ps ->
+         let sec = Hashtbl.find st.sections sec_name in
+         let bytes = Bytes.of_string (Buffer.contents sec.sbuf) in
+         List.iter
+           (fun (off, rel, width) ->
+              if width = 1 then Bytes.set_int8 bytes off rel
+              else Bytes.set_int32_le bytes off (Int32.of_int rel))
+           ps;
+         Buffer.clear sec.sbuf;
+         Buffer.add_bytes sec.sbuf bytes)
+      patches;
+    (* prune .L labels nothing outside the dropped fixups needs *)
+    let keep : (string, unit) Hashtbl.t = Hashtbl.create 64 in
+    List.iter (fun r -> Hashtbl.replace keep r.rlabel ()) st.relocs;
+    List.iter
+      (fun fx -> Hashtbl.replace keep fx.flabel ()) st.fixups;
+    Hashtbl.iter (fun _ t -> Hashtbl.replace keep t ()) st.aliases;
+    Hashtbl.iter (fun n () -> Hashtbl.replace keep n ()) st.globals;
+    Hashtbl.iter (fun n () -> Hashtbl.replace keep n ()) st.hidden;
+    Hashtbl.iter (fun n _ -> Hashtbl.replace keep n ()) st.types;
+    Hashtbl.iter
+      (fun _ sec ->
+         match sec.sgroup with
+         | Some g -> Hashtbl.replace keep g ()
+         | None -> ())
+      st.sections;
+    let dropped =
+      List.filter
+        (fun name ->
+           is_local_label name && not (Hashtbl.mem keep name))
+        st.label_order
+    in
+    if dropped <> [] then begin
+      let drop_set : (string, unit) Hashtbl.t =
+        Hashtbl.create 256
+      in
+      List.iter (fun n -> Hashtbl.replace drop_set n ()) dropped;
+      List.iter
+        (fun n ->
+           Hashtbl.remove st.labels n;
+           Hashtbl.remove st.label_seq n)
+        dropped;
+      st.label_order <-
+        List.filter
+          (fun n -> not (Hashtbl.mem drop_set n)) st.label_order
+    end
+  end
+
+let encode_fragment_string (src : string) : (fragment, reject) result =
+  let st = new_state () in
+  try
+    ignore (get_section st ".text");
+    (match parse_fold (fun () item -> encode_item st item) () src with
+     | Ok () ->
+         finalize_fragment_state st;
+         Ok (fragment_of_state st)
+     | Error fb ->
+         Error
+           { rj_stage = "parse";
+             rj_bucket = bucket_of_parse_why fb.fb_why;
+             rj_why =
+               Printf.sprintf "parse fallback line %d: %s (%s)"
+                 fb.fb_line fb.fb_why fb.fb_text })
+  with
+  | Enc_fallback why -> Error (encode_reject st why)
+  | exn ->
+      Error
+        { rj_stage = "internal"; rj_bucket = "internal";
+          rj_why = "encoder internal: " ^ Printexc.to_string exn }
+
+let merge_fragment st fr =
+  (* per-section base offsets and align-pad shift tables *)
+  let bases : (string, int) Hashtbl.t = Hashtbl.create 8 in
+  let shifts : (string, (int * int) list) Hashtbl.t =
+    Hashtbl.create 8
+  in
+  let merged_aligns = ref [] in
+  List.iter
+    (fun (name, ty, flags, group, align, present, payload) ->
+       let sec =
+         match Hashtbl.find_opt st.sections name with
+         | Some s ->
+             if s.sty <> ty || s.sflags <> flags
+                || s.sgroup <> group
+             then
+               fail "section %s redeclared with different flags/group"
+                 name;
+             s
+         | None ->
+             let s =
+               { sname = name; sbuf = Buffer.create 1024;
+                 salign = 1; spresent = false; sty = ty;
+                 sflags = flags; sgroup = group }
+             in
+             Hashtbl.replace st.sections name s;
+             st.sec_order <- name :: st.sec_order;
+             s
+       in
+       if align > sec.salign then sec.salign <- align;
+       if present then sec.spresent <- true;
+       let base = Buffer.length sec.sbuf in
+       Hashtbl.replace bases name base;
+       let sec_aligns =
+         List.filter (fun (asec, _, _, _, _) -> asec = name)
+           fr.fr_aligns
+         |> List.sort (fun (_, a, _, _, sa) (_, b, _, _, sb) ->
+                if a <> b then compare a b else compare sa sb)
+       in
+       let bytes = ref payload in
+       let cum = ref 0 in
+       let shift_list = ref [] in
+       List.iter
+         (fun (_, astart, apad, aalign, aseq) ->
+            if aalign > sec.salign then sec.salign <- aalign;
+            let pos = astart + !cum in
+            let merged_pos = base + pos in
+            let pad_new =
+              (aalign - (merged_pos mod aalign)) mod aalign
+            in
+            merged_aligns :=
+              { asec = name; astart = merged_pos; apad = pad_new;
+                aalign; aseq = aseq + st.seq }
+              :: !merged_aligns;
+            let delta = pad_new - apad in
+            if delta <> 0 then begin
+              let b = !bytes in
+              let fill =
+                if String.starts_with ~prefix:".text" name
+                then '\x90' else '\x00'
+              in
+              bytes :=
+                if delta > 0 then
+                  String.sub b 0 (pos + apad)
+                  ^ String.make delta fill
+                  ^ String.sub b (pos + apad)
+                      (String.length b - pos - apad)
+                else
+                  String.sub b 0 (pos + pad_new)
+                  ^ String.sub b (pos + apad)
+                      (String.length b - pos - apad);
+              cum := !cum + delta
+            end;
+            shift_list := (astart + apad, !cum) :: !shift_list)
+         sec_aligns;
+       Hashtbl.replace shifts name (List.rev !shift_list);
+       Buffer.add_string sec.sbuf !bytes)
+    fr.fr_sections;
+  let shift_of sec off =
+    match Hashtbl.find_opt shifts sec with
+    | None -> 0
+    | Some lst ->
+        List.fold_left
+          (fun acc (threshold, cum) ->
+             if off >= threshold then cum else acc)
+          0 lst
+  in
+  let base_of sec =
+    match Hashtbl.find_opt bases sec with
+    | Some b -> b
+    | None -> fail "fragment references unknown section %s" sec
+  in
+  List.iter
+    (fun (name, sec, off, seq) ->
+       if Hashtbl.mem st.labels name then
+         fail "duplicate label %s" name;
+       Hashtbl.replace st.labels name
+         (sec, base_of sec + off + shift_of sec off);
+       Hashtbl.replace st.label_seq name (seq + st.seq))
+    fr.fr_labels;
+  st.label_order <-
+    List.rev_map (fun (name, _, _, _) -> name) fr.fr_labels
+    @ st.label_order;
+  List.iter
+    (fun name ->
+       if not (Hashtbl.mem st.globals name) then
+         st.global_order <- name :: st.global_order;
+       Hashtbl.replace st.globals name ())
+    fr.fr_globals;
+  List.iter (fun n -> Hashtbl.replace st.hidden n ()) fr.fr_hidden;
+  List.iter
+    (fun (n, t) -> Hashtbl.replace st.types n t)
+    fr.fr_types;
+  let new_aliases = ref [] in
+  List.iter
+    (fun (name, target) ->
+       match Hashtbl.find_opt st.aliases name with
+       | Some prev when prev <> target ->
+           fail "duplicate .set alias %s" name
+       | Some _ -> ()
+       | None ->
+           Hashtbl.replace st.aliases name target;
+           new_aliases := name :: !new_aliases)
+    fr.fr_aliases;
+  st.alias_order <- !new_aliases @ st.alias_order;
+  st.relocs <-
+    List.rev_map
+      (fun (sec, off, ty, label, add) ->
+         { rsec = sec;
+           roff = base_of sec + off + shift_of sec off;
+           rtype = ty; rlabel = label; radd = add })
+      fr.fr_relocs
+    @ st.relocs;
+  st.fixups <-
+    List.rev_map
+      (fun (sec, off, start, kind, short, label, plt) ->
+         { fsec = sec;
+           foff = base_of sec + off + shift_of sec off;
+           fstart = base_of sec + start + shift_of sec start;
+           fkind = kind; fshort = short; flabel = label;
+           fplt = plt })
+      fr.fr_fixups
+    @ st.fixups;
+  st.aligns <-
+    List.sort (fun a b -> compare b.aseq a.aseq) !merged_aligns
+    @ st.aligns;
+  List.iter (reference st) fr.fr_referenced;
+  st.seq <- st.seq + fr.fr_seq;
+  st.cur_sec <- None
+
+let merge_fragments (frs : fragment list) : (string, reject) result =
+  let st = new_state () in
+  try
+    ignore (get_section st ".text");
+    let t0 = Unix.gettimeofday () in
+    List.iter (merge_fragment st) frs;
+    if Sys.getenv_opt "SA_DEFCACHE_PROFILE" <> None then
+      Printf.eprintf "[defcache-prof] frag-merge-only %.3fs\n%!"
+        (Unix.gettimeofday () -. t0);
+    finish_state st
+  with
+  | Enc_fallback why -> Error (encode_reject st why)
+  | exn ->
+      Error
+        { rj_stage = "internal"; rj_bucket = "internal";
+          rj_why = "encoder internal: " ^ Printexc.to_string exn }
