@@ -1846,6 +1846,50 @@ let () =
        "L_ENTRY:\n    L_x_5 = add L_i_slot_6, sla_t11\n\
         L_SLA_IF_2:\n    br L_x_5 -> L_SLA_IF_2, L_SLA_IF_2\n");
 
+  (* layer 2b step 25: edit adds/removes an unemitted
+     closure allocation at the changed section start *)
+  let gap_cases = [
+    ("closure added at middle start",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; return y + 1; } fn z() -> i32 { return a() + 3; }",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let f = |x: int| x + 1; let y = a() + 40; return f(y); } fn z() -> i32 { return a() + 3; }");
+    ("closure removed at middle start",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let f = |x: int| x + 1; let y = a() + 40; return f(y); } fn z() -> i32 { return a() + 3; }",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; return y + 1; } fn z() -> i32 { return a() + 3; }");
+    ("unused closure added at middle start",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let y = a() + 40; return y + 1; } fn z() -> i32 { return a() + 3; }",
+     "fn a() -> i32 { return 1; } fn main() -> i32 { let f = |x: int| x + 1; let y = a() + 40; return y + 1; } fn z() -> i32 { return a() + 3; }");
+    ("unused closure added at first start",
+     "fn main() -> i32 { let y = 40; return y + 1; } fn z() -> i32 { return 3; }",
+     "fn main() -> i32 { let f = |x: int| x + 1; let y = 40; return y + 1; } fn z() -> i32 { return 3; }");
+    ("closure added at first start",
+     "fn main() -> i32 { let y = 40; return y + 1; } fn z() -> i32 { return 3; }",
+     "fn main() -> i32 { let f = |x: int| x + 1; let y = 40; return f(y); } fn z() -> i32 { return 3; }");
+  ] in
+  List.iter (fun (nm, v1, v2) ->
+    let calls = ref 0 in
+    check (nm ^ " refuses splice, whole exact")
+      (match
+         compile_prev_or_whole ~enabled:true ~prev_source:v1
+           ~prev_out:(Sla_frontend.compile_to_sa v1) ~source:v2
+           ~whole:(fun () ->
+              incr calls;
+              Sla_frontend.compile_to_sa v2)
+       with
+       | out, Whole_fallback Splice_rejected ->
+           out = Sla_frontend.compile_to_sa v2 && !calls = 1
+       | _ -> false)) gap_cases;
+  check "param count change refuses splice, whole exact"
+    (match
+       compile_prev_or_whole ~enabled:true
+         ~prev_source:"fn a() -> i32 { return 1; } fn mid(p: i32) -> i32 { let r = p + a(); return r * 2; } fn z() -> i32 { return a() + 3; }"
+         ~prev_out:(Sla_frontend.compile_to_sa "fn a() -> i32 { return 1; } fn mid(p: i32) -> i32 { let r = p + a(); return r * 2; } fn z() -> i32 { return a() + 3; }")
+         ~source:"fn a() -> i32 { return 1; } fn mid(p: i32, q: i32) -> i32 { let r = p + q + a(); return r * 2; } fn z() -> i32 { return a() + 3; }"
+         ~whole:(fun () -> Sla_frontend.compile_to_sa "fn a() -> i32 { return 1; } fn mid(p: i32, q: i32) -> i32 { let r = p + q + a(); return r * 2; } fn z() -> i32 { return a() + 3; }")
+     with
+     | out, Whole_fallback Splice_rejected ->
+         out = Sla_frontend.compile_to_sa "fn a() -> i32 { return 1; } fn mid(p: i32, q: i32) -> i32 { let r = p + q + a(); return r * 2; } fn z() -> i32 { return a() + 3; }"
+     | _ -> false);
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

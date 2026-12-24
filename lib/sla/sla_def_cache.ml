@@ -2441,6 +2441,62 @@ let single_changed_def ~prev_source ~source :
    exact equality shortcuts; a hash-equal but textually
    different source still goes through detection below, so
    every other route and fallback reason is unchanged. *)
+(* Layer 2b step 25: start-gap proof.  [counter_align_delta]
+   aligns section minima, which silently absorbs a change in
+   allocations before the first emitted name: adding an
+   unused closure binding at the changed section start
+   (allocated [closure_<name>_<reg>], never emitted) left
+   the emitted span width unchanged, passed both neighbour
+   audits, and spliced byte-different from whole (later
+   sections off by one) -- a silent mis-splice found by
+   audit.  The prev pair holds both sources, and both
+   skeletons share the same preamble (only the changed
+   definition differs), so each counter family's fresh
+   minimum encodes preamble allocations plus that version's
+   start gap: minima must match exactly, else the gap
+   changed and the splice refuses.  This also catches
+   parameter-count changes shifting the first emitted reg.
+   If either skeleton cannot be lowered here, defer to the
+   downstream splice audits (which refuse on their own
+   doubts) rather than inventing a verdict. *)
+let fresh_span_of_source ~name source =
+  try
+    let prog = Sla_parser.parse_source source in
+    match skeleton_program prog ~name with
+    | None -> None
+    | Some skeleton -> (
+        let out = Sla_lower.lower_program skeleton in
+        match partition_sa_output out with
+        | None -> None
+        | Some (body, _) -> (
+            let funcs =
+              List.filter_map
+                (fun section ->
+                   match split_sa_output section with
+                   | [ it ] -> (
+                       match it.sa_kind with
+                       | Sa_func _ -> Some section
+                       | _ -> None)
+                   | _ -> None)
+                body
+            in
+            match funcs with
+            | [ section ] -> Some (section_counter_span section)
+            | _ -> None))
+  with _ -> None
+
+let start_gap_unchanged ~prev_source ~source ~name =
+  match
+    ( fresh_span_of_source ~name prev_source,
+      fresh_span_of_source ~name source )
+  with
+  | Some a, Some b ->
+      let min_of = function [] -> None | v :: _ -> Some v in
+      min_of a.span_reg = min_of b.span_reg
+      && min_of a.span_label = min_of b.span_label
+      && min_of a.span_macro = min_of b.span_macro
+  | _ -> true
+
 let compile_prev_or_whole ~enabled ~prev_source ~prev_out
     ~source ~whole : string * compile_outcome =
   if not enabled then (whole (), Whole_disabled)
@@ -2449,8 +2505,10 @@ let compile_prev_or_whole ~enabled ~prev_source ~prev_out
     match single_changed_def ~prev_source ~source with
     | Error reason -> (whole (), Whole_fallback reason)
     | Ok name ->
-        compile_changed_or_whole ~enabled:true ~prev_out ~name
-          ~source ~whole
+        if start_gap_unchanged ~prev_source ~source ~name then
+          compile_changed_or_whole ~enabled:true ~prev_out ~name
+            ~source ~whole
+        else (whole (), Whole_fallback Splice_rejected)
 
 (* Layer 2b step 16: persist the prev pair keyed by file, and
    a gated entry a real caller (compile_to_sa) can sit behind
