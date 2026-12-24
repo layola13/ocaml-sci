@@ -40524,7 +40524,13 @@ e ".Lmp_fin_fail1:";
     e "    mov [rdx], rax";
     e "    mov [rdx+8], rdi";
     e "    mov qword ptr [rdx+16], 1";
-    e "    ret";
+    e "    ret"
+  end;
+  if List.exists (fun n -> declared n && not (defined n))
+       [ "sa_fs_read_dir_entries"; "sa_std_fs_read_dir_entries";
+         "sa_std_fs_dir_entries_get"; "sa_fs_read_dir_json";
+         "sa_std_fs_read_dir_json" ]
+  then begin
     (* .Lsa_fs_read_entries: rdi=pathz rsi=max rdx=errptr -> rax=handle|0 *)
     e ".Lsa_fs_read_entries:";
     (* dr1: maxe i63-normalized, negative clamps to 0
