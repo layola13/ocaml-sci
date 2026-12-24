@@ -3499,3 +3499,90 @@ let compile_textual_or_whole loaded ~root ~deps ~compile_textual
   | Use_textual source -> (
       try (compile_textual source, Assembled_textual)
       with _ -> (whole (), Assembled_whole_after_textual_failure))
+
+(* Layer 2b step 35: gather the dep texts the frontend import
+   path would present to the step-33/34 decision, from disk.
+   Resolution mirrors [Sla_import.resolve] exactly (absolute
+   path as-is; relative path against [dir] then each ancestor,
+   first existing non-directory candidate) and dedup identity
+   mirrors its lexical [canonical], because a gather that
+   resolved differently from the expander would fingerprint a
+   different graph than the one compiled.  Deps come back
+   keyed by the literal import path, in source order, which
+   is the keying the step-29 audit expects.  Every doubt is
+   [None] (whole fallback, where the expander raises its own
+   loud FileNotFound): a non-[.sla] import, a duplicated
+   literal path, two literals resolving to one canonical file
+   (the expander merges it once; concatenation would not), a
+   missing file, or any read error.  A dep carrying its own
+   [@import] is gathered as-is; the audit refuses it as
+   [Nested_import], so transitive gathering stays out until
+   the audit admits that shape.  Nothing calls this yet: the
+   frontend still routes imports to [whole] until a later
+   step wires gather + decision + mint behind SLA_DEFCACHE. *)
+let gather_import_deps ~dir ~root =
+  let file_exists p =
+    try Sys.file_exists p && not (Sys.is_directory p) with _ -> false
+  in
+  let resolve path =
+    if not (Filename.is_relative path) then
+      if file_exists path then Some path else None
+    else
+      let rec go d =
+        let cand = Filename.concat d path in
+        if file_exists cand then Some cand
+        else
+          let parent = Filename.dirname d in
+          if parent = d then None else go parent
+      in
+      go dir
+  in
+  let canonical path =
+    let abs =
+      if Filename.is_relative path then
+        Filename.concat (Sys.getcwd ()) path
+      else path
+    in
+    let parts =
+      List.fold_left
+        (fun acc part ->
+           match part with
+           | "" | "." -> acc
+           | ".." -> (match acc with _ :: tl -> tl | [] -> [])
+           | p -> p :: acc)
+        [] (String.split_on_char '/' abs)
+    in
+    "/" ^ String.concat "/" (List.rev parts)
+  in
+  let read_file path =
+    let ic = open_in_bin path in
+    let s = really_input_string ic (in_channel_length ic) in
+    close_in ic;
+    s
+  in
+  match import_eligibility root with
+  | No_import -> Some []
+  | Refused_imports _ -> None
+  | Sla_only -> (
+      let paths = import_paths root in
+      let rec go seen_literals seen_canonical acc = function
+        | [] -> Some (List.rev acc)
+        | path :: rest ->
+            if List.mem path seen_literals then None
+            else
+              match resolve path with
+              | None -> None
+              | Some file ->
+                  let key = canonical file in
+                  if List.mem key seen_canonical then None
+                  else
+                    match
+                      (try Some (read_file file) with _ -> None)
+                    with
+                    | None -> None
+                    | Some content ->
+                        go (path :: seen_literals)
+                          (key :: seen_canonical)
+                          ((path, content) :: acc) rest
+      in
+      go [] [] [] paths)

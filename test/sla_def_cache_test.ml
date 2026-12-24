@@ -2435,6 +2435,58 @@ let () =
        false
      with Failure msg -> msg = "real");
 
+
+  (* layer 2b step 35: gather dep texts from disk. *)
+  let gather_dir =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "sla_defcache_gather_%d" (Unix.getpid ()))
+  in
+  let gather_sub = Filename.concat gather_dir "sub" in
+  let write_file path content =
+    let oc = open_out_bin path in
+    output_string oc content;
+    close_out oc
+  in
+  (try Unix.mkdir gather_dir 0o755 with _ -> ());
+  (try Unix.mkdir gather_sub 0o755 with _ -> ());
+  write_file (Filename.concat gather_dir "a.sla") audit_dep;
+  write_file (Filename.concat gather_sub "b.sla")
+    "fn b() -> i32 { return 2; }";
+  check "gather: no import gathers empty"
+    (gather_import_deps ~dir:gather_sub
+       ~root:"fn m() -> i32 { return 0; }" = Some []);
+  check "gather: direct dep keyed by literal, content from disk"
+    (gather_import_deps ~dir:gather_sub ~root:audit_root
+     = Some [ ("a.sla", audit_dep) ]);
+  check "gather: ancestor resolution mirrors expander"
+    (gather_import_deps ~dir:gather_sub
+       ~root:"@import \"a.sla\"; @import \"b.sla\"; fn m() -> i32 { return a() + b(); }"
+     = Some
+         [ ("a.sla", audit_dep);
+           ("b.sla", "fn b() -> i32 { return 2; }") ]);
+  check "gather: missing dep is None (whole raises FileNotFound)"
+    (gather_import_deps ~dir:gather_sub
+       ~root:"@import \"nope.sla\"; fn m() -> i32 { return 0; }"
+     = None);
+  check "gather: non-sla import refused"
+    (gather_import_deps ~dir:gather_sub
+       ~root:"@import \"a.sai\"; fn m() -> i32 { return 0; }"
+     = None);
+  check "gather: duplicate literal refused"
+    (gather_import_deps ~dir:gather_sub
+       ~root:"@import \"a.sla\"; @import \"a.sla\"; fn m() -> i32 { return a(); }"
+     = None);
+  check "gather: two literals, one canonical file, refused"
+    (gather_import_deps ~dir:gather_sub
+       ~root:"@import \"a.sla\"; @import \"../a.sla\"; fn m() -> i32 { return a(); }"
+     = None);
+  check "gather: gathered deps feed audit candidate"
+    (match gather_import_deps ~dir:gather_sub ~root:audit_root with
+     | Some deps ->
+         textual_expansion_audit ~root:audit_root ~deps
+         = Textual_candidate
+     | None -> false);
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
