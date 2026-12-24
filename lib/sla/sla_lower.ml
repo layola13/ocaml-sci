@@ -109,6 +109,13 @@ type ctx = {
   (* out-parameter home register when [cur_ret] is an aggregate *)
   mutable cur_out : string option;
   mutable cur_fname : string;
+  (* Capability contract (muse 84677/84954): current function's
+     @capability/@fails annotation, linear token uses so far in
+     this function, and contract registration lines for head. *)
+  mutable cur_fcaps : string list option;
+  mutable cur_ffails : string list option;
+  cap_used : (string, unit) Hashtbl.t;
+  mutable contract_regs : string list;
   mutable diverged : bool;
   (* string literal content -> const name (without [&]) *)
   consts : (string, string) Hashtbl.t;
@@ -566,6 +573,91 @@ let fresh_label ctx tag =
   Printf.sprintf "L_SLA_%s_%d" tag ctx.label_counter
 
 let err span msg = Sla_error.error span msg
+
+(* Capability contract helpers (muse 84677/84954, bear 85048
+   spelling).  Only the builtin @capability/@fails/@handle
+   surfaces reach these; user macros cannot mint assume /
+   handle / token / registration nodes (guarded at macro
+   expansion and at reserved call names). *)
+let cap_token_reg cap = "__sla_cap_" ^ cap
+let cap_contract_id fname cap = "sla_" ^ fname ^ "_cap_" ^ cap
+let fails_contract_id fname = "sla_" ^ fname ^ "_fails"
+let cap_kind_name cap = "cap_" ^ cap
+
+(* Hidden token parameters for an annotated non-root function:
+   held caps as [cap_fs(i64)] tokens, renounced caps as
+   [cap_fs_none(i64)] (bear unit 1: any token parameter makes
+   the function annotated, holding exactly the declared set).
+   [main] is a root: no token parameters; its entry assume
+   binds the same token register name a parameter would
+   carry (the native entry passes no token), so root call
+   sites pass that register as explicit holding evidence. *)
+let cap_param_texts (f : func_decl) : string list =
+  match f.fcaps with
+  | None -> []
+  | Some _ when f.fname = "main" -> []
+  | Some caps ->
+      List.map
+        (fun cap ->
+           if List.mem cap caps then
+             Printf.sprintf "%s: %s(i64)" (cap_token_reg cap)
+               (cap_kind_name cap)
+           else
+             Printf.sprintf "%s_none: %s_none(i64)" (cap_token_reg cap)
+               (cap_kind_name cap))
+        [ "fs"; "net" ]
+
+let fails_suffix (f : func_decl) : string =
+  match f.ffails with
+  | None -> ""
+  | Some [] -> " fails none"
+  | Some ks -> " fails " ^ String.concat "," ks
+
+(* Call-site token arguments for an annotated callee, with the
+   SLA-side checks bear's SA checker also enforces: the caller
+   must hold each required cap (annotated caller passing its
+   linear token at most once; root [main] passing the token
+   register its entry assume binds, so the dump shows the
+   holding evidence chain contract -> assume -> call arg ->
+   callee token parameter instead of a literal [0] that is
+   indistinguishable from a renounced cap), otherwise the
+   call is rejected here instead of laundering authority
+   through an unannotated helper.  Renounced caps keep the
+   bear [0] spelling.  The root assume grant is ambient
+   (reusable across calls, e.g. two generic instantiations);
+   linearity is enforced for non-root token parameters. *)
+let cap_call_args ctx span (callee : func_decl) : string list =
+  match callee.fcaps with
+  | None -> []
+  | Some _ when callee.fname = "main" -> []
+  | Some caps ->
+      List.map
+        (fun cap ->
+           if not (List.mem cap caps) then "0"
+           else
+             match ctx.cur_fcaps with
+             | Some held when List.mem cap held ->
+                 if ctx.cur_fname = "main" then cap_token_reg cap
+                 else begin
+                   if Hashtbl.mem ctx.cap_used cap then
+                     err span
+                       (Printf.sprintf
+                          "capability token for '%s' in function \
+                           '%s' used more than once (tokens are \
+                           linear, move-only; @capability)"
+                          cap ctx.cur_fname);
+                   Hashtbl.replace ctx.cap_used cap ();
+                   cap_token_reg cap
+                 end
+             | _ ->
+                 err span
+                   (Printf.sprintf
+                      "call to '%s' requires @capability(%s) but \
+                       caller '%s' does not hold it (annotate the \
+                       caller; authority cannot be laundered)"
+                      callee.fname cap ctx.cur_fname))
+        [ "fs"; "net" ]
+
 
 let is_integer_ty = function
   | Sa_types.I8 | Sa_types.I16 | Sa_types.I32 | Sa_types.I64
@@ -3199,7 +3291,7 @@ let macro_classify_params (macros : (string, macro_decl) Hashtbl.t)
         walk_expr shadowed v;
         shadowed
     | Return (Some e) -> walk_expr shadowed e; shadowed
-    | Return None | Break | Continue -> shadowed
+    | Return None | Break | Continue | Handle_fails _ -> shadowed
     | Expr_stmt e -> walk_expr shadowed e; shadowed
     | Block_stmt b -> walk_block shadowed b; shadowed
     | While (c, b) ->
@@ -3482,6 +3574,7 @@ let macro_consume_classes (macros : (string, macro_decl) Hashtbl.t) =
            | None -> ());
           (st, false, shadowed)
       | Continue -> (st, false, shadowed)
+      | Handle_fails _ -> (st, true, shadowed)
       | Expr_stmt e ->
           let (st, falls) = walk_expr breaks shadowed st e in
           (st, falls, shadowed)
@@ -3800,7 +3893,7 @@ let macro_expand_body (fresh : string -> string) (m : macro_decl)
     | Place_assign (p, op, v) ->
         (env, mk (Place_assign (subst_expr env p, op, subst_expr env v)))
     | Return (Some e) -> (env, mk (Return (Some (subst_expr env e))))
-    | Return None | Break | Continue -> (env, s)
+    | Return None | Break | Continue | Handle_fails _ -> (env, s)
     | Expr_stmt e -> (env, mk (Expr_stmt (subst_expr env e)))
     | Block_stmt b -> (env, mk (Block_stmt (subst_block env b)))
     | While (c, b) ->
@@ -4124,7 +4217,7 @@ let mw_scan_func ctx (target : string) (body : block) : bool =
                scan_expr !shadow lo;
                scan_expr !shadow hi;
                scan_block (vname :: !shadow) b
-           | Break | Continue -> ())
+           | Break | Continue | Handle_fails _ -> ())
       b.stmts;
     (match b.tail with Some t -> scan_expr !shadow t | None -> ());
     aliases := saved_aliases
@@ -4325,7 +4418,7 @@ let compute_borrow_writes ctx (stmts : stmt list) (tail : expr option) :
         scan_expr shadow lo;
         scan_expr shadow hi;
         scan_block (vname :: shadow) b
-    | Break | Continue -> ()
+    | Break | Continue | Handle_fails _ -> ()
   in
   List.iter (scan_stmt []) stmts;
   (match tail with Some t -> scan_expr [] t | None -> ());
@@ -12467,7 +12560,7 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
   let all_texts =
     (match out_home with Some h -> [ h ] | None -> [])
     @ (match receiver with Some h -> [ h ] | None -> [])
-    @ arg_texts @ va_texts
+    @ arg_texts @ va_texts @ cap_call_args ctx e.espan f
   in
   let call_text =
     Printf.sprintf "call @%s(%s)" f.fname (String.concat ", " all_texts)
@@ -14748,6 +14841,18 @@ and lower_call ctx env ~expected (e : expr) name args =
                 "internal: closure binding '%s' has no literal"
                 name))
   | _ ->
+  (if
+     List.mem name
+       [ "assume_cap"; "assert_cap"; "assume_pred"; "assert_pred";
+         "handle"; "contract"; "capability"; "fails" ]
+   then
+     err e.espan
+       (Printf.sprintf
+          "'%s' is a builtin capability-contract surface, not a \
+           callable function (user code/macros cannot generate \
+           assume/handle/token/registration nodes; use \
+           @capability/@fails/@handle)"
+          name));
   (match Hashtbl.find_opt ctx.macros name with
    | Some m -> lower_macro_call ctx env ~expected e m args
    | None ->
@@ -16606,7 +16711,7 @@ and block_diverges ctx env (b : block) =
 
 and stmt_diverges ctx env (s : stmt) =
   match s.sdesc with
-  | Return _ | Break | Continue -> true
+  | Return _ | Break | Continue | Handle_fails _ -> true
   | Expr_stmt e ->
       (match e.edesc with
        | If_expr (_, t, Some el) ->
@@ -17446,7 +17551,7 @@ and free_scalar_captures (env : env) (params : closure_param list)
     | Place_assign (place, _, v) ->
         walk_expr bound place; walk_expr bound v; bound
     | Return (Some e) -> walk_expr bound e; bound
-    | Return None | Break | Continue -> bound
+    | Return None | Break | Continue | Handle_fails _ -> bound
     | Expr_stmt e -> walk_expr bound e; bound
     | Block_stmt b -> walk_block bound b; bound
     | While (c, b) -> walk_expr bound c; walk_block bound b; bound
@@ -17529,7 +17634,7 @@ and collect_carried env (b : block) : string list =
              ());
         locals
     | Return (Some e) -> walk_expr locals e; locals
-    | Return None | Break | Continue -> locals
+    | Return None | Break | Continue | Handle_fails _ -> locals
     | Expr_stmt e -> walk_expr locals e; locals
     | Block_stmt b -> walk_block locals b; locals
     | While (c, b) -> walk_expr locals c; walk_block locals b; locals
@@ -17926,6 +18031,43 @@ and lower_string_return ctx env (e : expr) =
 
 and lower_stmt ctx env (s : stmt) : env * bool =
   match s.sdesc with
+  | Handle_fails kinds ->
+      if ctx.macro_depth > 0 then
+        err s.sspan
+          "user macro cannot generate @handle (handle/assume/\
+           token/registration nodes are builtin-only)";
+      let source =
+        match ctx.cur_ffails with
+        | Some declared ->
+            List.iter
+              (fun k ->
+                 if not (List.mem k declared) then
+                   err s.sspan
+                     (Printf.sprintf
+                        "@handle(%s) in '%s' discharges a kind not \
+                         declared by its @fails set"
+                        k ctx.cur_fname))
+              kinds;
+            Printf.sprintf "contract:%s:%d"
+              (fails_contract_id ctx.cur_fname)
+              (match Hashtbl.find_opt ctx.sigs ctx.cur_fname with
+               | Some f -> f.fspan.line
+               | None -> s.sspan.line)
+        | None when ctx.cur_fname = "main" -> "entry_policy"
+        | None ->
+            err s.sspan
+              (Printf.sprintf
+                 "@handle in '%s' requires an @fails declaration \
+                  on the function (or root main entry policy)"
+                 ctx.cur_fname)
+      in
+      emit ctx
+        (Printf.sprintf "handle fails=%s from %s"
+           (match kinds with
+            | [] -> "none"
+            | ks -> String.concat "," ks)
+           source);
+      (env, false)
   | Let (name, ann, value)
     when (match value.edesc with
           | Closure _ -> true
@@ -20054,7 +20196,7 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
           (match b.tail with Some t -> walk_expr t | None -> ());
           tenv := saved_tenv;
           records := saved_records
-      | Break | Continue -> ()
+      | Break | Continue | Handle_fails _ -> ()
     in
     List.iter walk_stmt body.stmts;
     (match body.tail with
@@ -20231,6 +20373,9 @@ let lower_func ctx (f : func_decl) =
         (an array-returning main is outside the subset)");
   ctx.cur_ret <- f.ret_ty;
   ctx.cur_fname <- f.fname;
+  ctx.cur_fcaps <- f.fcaps;
+  ctx.cur_ffails <- f.ffails;
+  Hashtbl.clear ctx.cap_used;
   (* unit 21 d23: resolve unannotated [Vec::new()] element
      types before the body lowers. *)
   vec_infer_scan ctx f.fname f.ret_ty f.params f.body;
@@ -20339,7 +20484,8 @@ let lower_func ctx (f : func_decl) =
                      passed)"
               | Ty_var _ | Generic_ty _ -> err f.fspan "internal: generic type was not monomorphized")
            f.params
-       @ (if f.is_variadic then [ "__sla_va: ptr" ] else []))
+       @ (if f.is_variadic then [ "__sla_va: ptr" ] else [])
+       @ cap_param_texts f)
   in
   if f.is_extern then begin
     (match f.ret_ty with
@@ -20450,12 +20596,24 @@ let lower_func ctx (f : func_decl) =
   end;
   if f.is_proto then begin
     Buffer.add_string ctx.out
-      (Printf.sprintf "@extern %s(%s) -> %s\n\n" f.fname param_text
-         sa_ret_name)
+      (Printf.sprintf "@extern %s(%s) -> %s%s\n\n" f.fname param_text
+         sa_ret_name (fails_suffix f))
   end else begin
     Buffer.add_string ctx.out
-      (Printf.sprintf "@%s(%s) -> %s:\n" f.fname param_text sa_ret_name);
+      (Printf.sprintf "@%s(%s) -> %s%s:\n" f.fname param_text
+         sa_ret_name (fails_suffix f));
     emit_label ctx "L_ENTRY";
+    (match f.fcaps with
+     | Some caps when f.fname = "main" ->
+         List.iter
+           (fun cap ->
+              emit ctx
+                (Printf.sprintf
+                   "%s = assume_cap %s from contract:%s:%d"
+                   (cap_token_reg cap) (cap_kind_name cap)
+                   (cap_contract_id f.fname cap) f.fspan.line))
+           caps
+     | _ -> ());
     (* Aggregate parameters arrive as caller home pointers and
        copy into fresh local homes at entry (value semantics,
        referee demo 182); array parameters stay caller-visible
@@ -20969,6 +21127,17 @@ let lower_program (prog : program) : string =
     (fun d ->
        match d with
        | Macro m ->
+           if
+             List.mem m.mname
+               [ "capability"; "fails"; "handle"; "assume_cap";
+                 "assert_cap"; "contract" ]
+           then
+             err m.mspan
+               (Printf.sprintf
+                  "macro `%s` reuses a builtin capability-contract \
+                   name (user macros cannot generate assume/handle/\
+                   token/registration nodes)"
+                  m.mname);
            if Hashtbl.mem macros m.mname then
              err m.mspan
                (Printf.sprintf
@@ -21005,6 +21174,8 @@ let lower_program (prog : program) : string =
       out = Buffer.create 4096; reg_counter = 0; label_counter = 0;
       cur_ret = Prim Sa_types.Void; cur_out = None;
       cur_fname = ""; diverged = false;
+      cur_fcaps = None; cur_ffails = None;
+      cap_used = Hashtbl.create 4; contract_regs = [];
       consts = Hashtbl.create 16; const_order = [];
       str_info = Hashtbl.create 16;
     str_lens = Hashtbl.create 16;
@@ -21057,6 +21228,52 @@ let lower_program (prog : program) : string =
       reldup_helper_order = [];
       macros; macro_depth = 0; macro_counter = 0 }
   in
+  ctx.contract_regs <-
+    List.concat_map
+      (fun d ->
+         match d with
+         | Func f ->
+             (match f.fcaps with
+              | Some caps ->
+                  List.map
+                    (fun cap ->
+                       Printf.sprintf "contract %s %s line %d"
+                         (cap_contract_id f.fname cap)
+                         (cap_kind_name cap) f.fspan.line)
+                    caps
+              | None -> [])
+             @ (match f.ffails with
+                | Some _ ->
+                    [ Printf.sprintf "contract %s fails line %d"
+                        (fails_contract_id f.fname) f.fspan.line ]
+                | None -> [])
+         | Impl im ->
+             (* cap unit2: annotated impl methods register
+                under their mangled SA name, matching the
+                emitted @__sla_m_<Type>_<name> signature. *)
+             List.concat_map
+               (fun ((m : func_decl), _has_self) ->
+                  let mangled =
+                    Printf.sprintf "__sla_m_%s_%s" im.itype m.fname
+                  in
+                  (match m.fcaps with
+                   | Some caps ->
+                       List.map
+                         (fun cap ->
+                            Printf.sprintf "contract %s %s line %d"
+                              (cap_contract_id mangled cap)
+                              (cap_kind_name cap) m.fspan.line)
+                         caps
+                   | None -> [])
+                  @ (match m.ffails with
+                     | Some _ ->
+                         [ Printf.sprintf
+                             "contract %s fails line %d"
+                             (fails_contract_id mangled) m.fspan.line ]
+                     | None -> []))
+               im.imethods
+         | _ -> [])
+      prog.decls;
   build_consts ctx prog;
   List.iter
     (fun d ->
@@ -21234,6 +21451,10 @@ let lower_program (prog : program) : string =
   let head = Buffer.create 1024 in
   Buffer.add_string head
     "// generated by ocaml-sci sla frontend unit 7 (sla -> sa)\n";
+  List.iter
+    (fun r -> Buffer.add_string head (r ^ "\n"))
+    ctx.contract_regs;
+  if ctx.contract_regs <> [] then Buffer.add_char head '\n';
   if ctx.need_print_extern && not (Hashtbl.mem ctx.sigs "sa_print_bytes")
   then
     Buffer.add_string head

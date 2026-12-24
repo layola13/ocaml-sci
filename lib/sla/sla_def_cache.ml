@@ -209,6 +209,34 @@ let rec decl_header s i =
          | Some (ty, _) -> Some ("impl:" ^ ty, Impl)
          | None -> Some ("impl:?", Impl))
     | Some ("no_mangle", j) -> decl_header s (skip_ws_comments s j)
+    | Some (("capability" | "fails"), j) ->
+        (* Stacked contract attributes annotate the following
+           [fn]/[extern fn]: the section is that definition
+           (name/kind from it, hash covering the annotation
+           text), not an anonymous [@capability] other, so a
+           cap change rehashes the extern/func section and
+           the splice audit sees the real definition. *)
+        let j = skip_ws_comments s j in
+        let j =
+          if j < n && s.[j] = '(' then begin
+            let depth = ref 0 in
+            let k = ref j in
+            while !k < n && (!depth > 0 || s.[!k] = '(') do
+              (match s.[!k] with
+               | '(' -> incr depth
+               | ')' -> decr depth
+               | _ -> ());
+              incr k
+            done;
+            !k
+          end else j
+        in
+        let j = skip_ws_comments s j in
+        if j < n && s.[j] = '@' then decl_header s j
+        else
+          (match read_ident s j with
+           | Some (word, j') -> decl_after_prefix s word j' false
+           | None -> Some ("@capability", Other))
     | Some (word, _) -> Some ("@" ^ word, Other)
   else
     match read_ident s i with
@@ -2415,7 +2443,8 @@ let collect_ref_names prog changed_body changed_sig_tys =
         walk_expr place;
         walk_expr e
     | Sla_ast.Return (Some e) | Sla_ast.Expr_stmt e -> walk_expr e
-    | Sla_ast.Return None | Sla_ast.Break | Sla_ast.Continue -> ()
+    | Sla_ast.Return None | Sla_ast.Break | Sla_ast.Continue
+    | Sla_ast.Handle_fails _ -> ()
     | Sla_ast.Block_stmt b -> walk_block b
     | Sla_ast.While (cond, b) ->
         walk_expr cond;

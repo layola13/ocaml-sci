@@ -2155,6 +2155,44 @@ views out of the branch, closure-captured aggregates
 (closure aggregate results already reject loudly),
 inclusive `..=` slice bounds.
 
+## Capability contract attributes (@capability/@fails/@handle)
+
+Stacked `@capability(fs|net|none)` / `@fails(io|net|oom|parse|arith|unknown|none)`
+annotate free functions, `extern fn` prototypes (single and
+inside `extern "C" { ... }` blocks), impl/assoc methods and
+`@overload` operators; `@handle(kinds);` discharges declared
+fails kinds.  Lowering registers contracts in the SA head
+(`contract sla_<fn>_cap_fs cap_fs line <n>`), gives annotated
+non-root functions hidden linear token parameters
+(`__sla_cap_fs: cap_fs(i64)`, renounced caps as
+`__sla_cap_net_none: cap_net_none(i64)`), and charges call
+sites: the caller must hold each required cap (unannotated or
+wrong-cap callers reject, including through closures, macro
+expansions, methods, operators and generic instantiations)
+and a non-root token passes at most once.  Root `main` has no
+token parameters; its entry assume binds the token register
+explicitly (`__sla_cap_fs = assume_cap cap_fs from
+contract:sla_main_cap_fs:<line>`) and root call sites pass
+that register, so an annotated extern dump shows the whole
+holding-evidence chain (contract registration, assume
+binding, call argument, `@extern` token parameters) and
+never a literal `0` for a held cap; renounced caps keep the
+`0` spelling.  The root assume grant is ambient/reusable;
+linearity is enforced for non-root tokens.  User macros may
+not reuse the builtin names or generate `@handle`, and
+direct `assume_cap()` calls reject.  Definition-cache
+splitting names a stacked-attribute section by the annotated
+definition (extern/func), with the section hash covering the
+annotation text.  Gates: test_sla 916/0, sla_def_cache_test
+734/0 (htch-runtime, no `--run-file`); dump-sa probe of an
+annotated extern shows the explicit chain above and a
+fs->net edit under the default definition cache re-dumps
+net (no stale cap).  Unproven: SA-side verification against
+bear's cap-contract checker (checker unavailable locally;
+the contract/assume lines are checker syntax the asm backend
+rejects), native execution of annotated-extern programs,
+root-token linearity.
+
 ## Next units (planned)
 
 The referee basic corpus is fully covered (925/925 at

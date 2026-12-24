@@ -2722,6 +2722,7 @@ and rewrite_stmt ctx subst env (s : stmt) : stmt * env =
         env )
   | Break -> (s, env)
   | Continue -> (s, env)
+  | Handle_fails _ -> (s, env)
 
 let rewrite_func ctx subst ?self_ty (f : func_decl) : func_decl =
   let params =
