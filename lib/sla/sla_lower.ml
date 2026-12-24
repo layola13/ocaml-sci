@@ -10187,7 +10187,10 @@ and aggregate_view_origins ctx env (key : string) (e : expr)
           let from_args =
             List.concat_map
               (fun arg ->
-                 let base = arg_carried_origins ctx env None arg in
+                 let base =
+                   arg_carried_origins ctx env None arg
+                   @ closure_arg_origins ctx env arg
+                 in
                  if is_string_like ctx env arg then
                    match str_view_origin_of ctx env arg with
                    | Some origin -> origin :: base
@@ -10212,7 +10215,10 @@ and aggregate_view_origins ctx env (key : string) (e : expr)
       | Some ty when ty_can_carry_view ty ->
           collapsed
             (List.concat_map
-               (arg_carried_origins ctx env None) args
+               (fun arg ->
+                  arg_carried_origins ctx env None arg
+                  @ closure_arg_origins ctx env arg)
+               args
             |> List.sort_uniq String.compare)
       | _ -> [])
   | If_expr (_, then_b, else_b) ->
@@ -10244,6 +10250,61 @@ and aggregate_view_origins ctx env (key : string) (e : expr)
   | Try inner | Deref inner | Ref inner | Borrow inner ->
       aggregate_view_origins ctx env key inner
   | _ -> []
+
+(* Origins a closure argument's body carries through its
+   captures: a closure handed to [Option.map]/[and_then]/
+   [unwrap_or_else] or [iter().map]/[fold] is expanded
+   inline and its result stored into the Option/Vec/
+   accumulator, so a captured aggregate/view/String the
+   body returns (or constructs from) escapes exactly as if
+   stored directly — [o.map(|x| h)] with [h] viewing a
+   frame-local String must not return silently.  Closure
+   parameters shadow same-named places: their registry
+   entries are hidden while the body is scanned (payload/
+   element/accumulator origins already transfer through
+   the receiver and the fold initial value).  A captured
+   String/substring body coerces to a [Str] result, so its
+   source origin transfers too. *)
+and closure_arg_origins ctx env (arg : expr) : string list =
+  let resolved =
+    match arg.edesc with
+    | Closure (params, body) -> Some (params, body, env)
+    | Borrow { edesc = Closure (params, body); _ } ->
+        Some (params, body, env)
+    | Ident name -> (
+        match List.assoc_opt name env with
+        | Some (reg, Closure_ty _, _) ->
+            Hashtbl.find_opt ctx.closure_lits reg
+        | _ -> None)
+    | _ -> None
+  in
+  match resolved with
+  | None -> []
+  | Some (params, body, denv) ->
+      let param_names =
+        List.map (fun (p : closure_param) -> p.cpname) params
+      in
+      let saved = ctx.view_origins in
+      ctx.view_origins <-
+        List.filter
+          (fun (k, _) ->
+             not
+               (List.exists
+                  (fun pn -> place_is_prefix pn k)
+                  param_names))
+          saved;
+      let from_body =
+        List.map snd (aggregate_view_origins ctx denv "" body)
+      in
+      let from_string =
+        if is_string_like ctx denv body then
+          match str_view_origin_of ctx denv body with
+          | Some origin -> [ origin ]
+          | None -> []
+        else []
+      in
+      ctx.view_origins <- saved;
+      List.sort_uniq String.compare (from_body @ from_string)
 
 (* Origins [value] carries when stored against an expected
    type: a [Str] expectation coerces a String/substring

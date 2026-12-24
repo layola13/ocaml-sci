@@ -2051,6 +2051,40 @@ views out of the branch, closure-captured aggregates
 (closure aggregate results already reject loudly),
 inclusive `..=` slice bounds.
 
+## str_view closure-captured aggregate escape (2026-12-24)
+
+A closure handed to `Option.map`/`and_then`/
+`unwrap_or_else` or `iter().map`/`fold` expands inline
+and its result is stored into the Option/Vec/accumulator,
+so the origins its body carries through captures now
+transfer to the method result (`closure_arg_origins`):
+`o.map(|x| h)`, `o.map(|x| Holder { s: m })`,
+`o.and_then(|x| Some(h))`, `o.unwrap_or_else(|| h)`,
+`v.iter().map(|x| h)`, `fold(init, |acc, x| h)`, a
+closure alias binding (`let f = |x| h; o.map(f)`) and
+nested closures all register the captured view origin on
+the result place.  Returning it with a frame-local origin
+rejects BorrowEscape, reading it after the origin is
+moved rejects BorrowUseAfterInvalidation, moving it into
+a `^` parameter rejects BorrowEscape; durable
+(parameter/literal) captures and local use stay legal.
+Closure parameters shadow same-named places while the
+body is scanned (payload/element/accumulator origins
+already transfer through the receiver / fold initial
+value), and a captured String/substring body coerces to
+a `Str` result with its source origin.  Direct closure
+calls returning aggregates already rejected loudly, and
+captured reads after the origin moved already rejected
+at the inline expansion point.  Gates: test_sla 803/0
+(791 + 12 new), native dump-sa -> build-asm -> as/ld
+probe exits 42.  Unproven: referee corpus equivalence
+for these shapes (no corpus locally), branch-local
+if/match tail bindings carrying views out of the branch,
+inclusive `..=` slice bounds, conservative caliber: a
+closure body origin transfers even on paths the inline
+expansion may not store (e.g. `unwrap_or_else` on the
+`Some` edge).
+
 ## Next units (planned)
 
 The referee basic corpus is fully covered (925/925 at

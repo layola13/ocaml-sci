@@ -4376,6 +4376,109 @@ let test_unit21_s4b4 () =
      fn bad() -> Holder { let m: String = format(\"abcd\"); \
        let h = Holder { s: m }; return h.me(); } \
      fn main() -> i32 { return bad().s.len as i32; }"
+    "BorrowEscape";
+  (* str_view closure-captured aggregate escape: a closure
+     handed to Option.map/and_then/unwrap_or_else or
+     iter().map/fold expands inline and its result is
+     stored into the Option/Vec/accumulator, so captured
+     view origins transfer to the method result. *)
+  expect_run "str_view closure capture local use"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn main() -> i32 { let m: String = format(\"abcd\"); \
+       let h = Holder { s: m }; let o = Some(1); \
+       let r = o.map(|x| h); \
+       if r.unwrap().s.len != 4 { return 1; }; \
+       let f = |x| h; let r2 = o.map(f); \
+       if r2.unwrap().s.len != 4 { return 2; }; \
+       let v: Vec<i32> = Vec::new(); v.push(1); \
+       let mapped = v.iter().map(|x| h); \
+       if mapped[0].s.len != 4 { return 3; }; return 0; }"
+    0;
+  expect_run "str_view closure capture of param returns"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn ok(m: String) -> Option<Holder> { \
+       let h = Holder { s: m }; let o = Some(1); \
+       return o.map(|x| h); } \
+     fn okv(m: String) -> Vec<Holder> { \
+       let h = Holder { s: m }; let v: Vec<i32> = Vec::new(); \
+       v.push(1); return v.iter().map(|x| h); } \
+     fn main() -> i32 { let m: String = format(\"abcd\"); \
+       let n: String = format(\"wxyz\"); \
+       if ok(m).unwrap().s.len != 4 { return 1; }; \
+       if okv(n)[0].s.len != 4 { return 2; }; return 0; }"
+    0;
+  expect_sla_error "str_view option map capture return escapes"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn bad() -> Option<Holder> { let m: String = format(\"abcd\"); \
+       let h = Holder { s: m }; let o = Some(1); \
+       return o.map(|x| h); } \
+     fn main() -> i32 { return bad().unwrap().s.len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str_view option map construct capture escapes"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn bad() -> Option<Holder> { let m: String = format(\"abcd\"); \
+       let o = Some(1); return o.map(|x| Holder { s: m }); } \
+     fn main() -> i32 { return bad().unwrap().s.len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str_view option and_then capture escapes"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn bad() -> Option<Holder> { let m: String = format(\"abcd\"); \
+       let h = Holder { s: m }; let o = Some(1); \
+       return o.and_then(|x| Some(h)); } \
+     fn main() -> i32 { return bad().unwrap().s.len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str_view unwrap_or_else capture escapes"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn bad() -> Holder { let m: String = format(\"abcd\"); \
+       let h = Holder { s: m }; let o: Option<Holder> = None; \
+       return o.unwrap_or_else(|| h); } \
+     fn main() -> i32 { return bad().s.len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str_view iter map capture return escapes"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn bad() -> Vec<Holder> { let m: String = format(\"abcd\"); \
+       let h = Holder { s: m }; let v: Vec<i32> = Vec::new(); \
+       v.push(1); return v.iter().map(|x| h); } \
+     fn main() -> i32 { return bad()[0].s.len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str_view fold capture return escapes"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn bad() -> Holder { let m: String = format(\"abcd\"); \
+       let h = Holder { s: m }; let v: Vec<i32> = Vec::new(); \
+       v.push(1); \
+       return v.iter().fold(Holder { s: \"hi\" }, |acc, x| h); } \
+     fn main() -> i32 { return bad().s.len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str_view closure alias capture escapes"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn bad() -> Option<Holder> { let m: String = format(\"abcd\"); \
+       let h = Holder { s: m }; let f = |x| h; let o = Some(1); \
+       return o.map(f); } \
+     fn main() -> i32 { return bad().unwrap().s.len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str_view closure capture read after origin moved"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn take(s: String) -> i32 { return len(s) as i32; } \
+     fn main() -> i32 { let m: String = format(\"abcd\"); \
+       let h = Holder { s: m }; let o = Some(1); \
+       let r = o.map(|x| h); let n = take(m); \
+       return r.unwrap().s.len as i32 + n; }"
+    "BorrowUseAfterInvalidation";
+  expect_sla_error "str_view borrow of closure capture escapes"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn greet(^o: Option<Holder>) -> i32 { \
+       return o.unwrap().s.len as i32; } \
+     fn main() -> i32 { let m: String = format(\"abcd\"); \
+       let h = Holder { s: m }; let o = Some(1); \
+       let r = o.map(|x| h); return greet(^r); }"
+    "BorrowEscape";
+  expect_sla_error "str_view nested closure capture escapes"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn bad() -> Option<Option<Holder>> { \
+       let m: String = format(\"abcd\"); \
+       let h = Holder { s: m }; let o = Some(1); \
+       return o.map(|x| Some(2).map(|y| h)); } \
+     fn main() -> i32 { return bad().unwrap().unwrap().s.len as i32; }"
     "BorrowEscape"
 
 let () =
