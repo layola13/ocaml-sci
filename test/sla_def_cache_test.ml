@@ -953,6 +953,78 @@ let () =
             "fn helper() -> i32 { println(\"second\"); return 41; }")
      = None);
 
+  (* layer 2b step 12: skeleton with sibling signatures,
+     types and consts; changed def references all three *)
+  let skel_src_v1 =
+    "const LIMIT: i32 = 40; struct Point { x: i32, y: i32 } \
+     fn helper(p: Point) -> i32 { return p.x + LIMIT; } \
+     fn main() -> i32 { let q = Point { x: 1, y: 2 }; \
+     return helper(q) + 2; }"
+  in
+  let skel_src_v2 =
+    "const LIMIT: i32 = 40; struct Point { x: i32, y: i32 } \
+     fn helper(p: Point) -> i32 { return p.x + LIMIT; } \
+     fn main() -> i32 { let q = Point { x: 1, y: 2 }; \
+     return helper(q) + 3; }"
+  in
+  let skel_fresh =
+    match
+      skeleton_program (Sla_parser.parse_source skel_src_v2)
+        ~name:"main"
+    with
+    | Some prog -> Some (Sla_lower.lower_program prog)
+    | None -> None
+  in
+  check "skeleton program built for changed main"
+    (skel_fresh <> None);
+  check "skeleton changed main byte-exact vs whole"
+    (match skel_fresh with
+     | Some fresh_out ->
+         splice_skeleton_changed
+           ~prev_out:(Sla_frontend.compile_to_sa skel_src_v1)
+           ~name:"main" ~fresh_out
+         = Some (Sla_frontend.compile_to_sa skel_src_v2)
+     | None -> false);
+  check "skeleton fresh section is the changed func"
+    (match skel_fresh with
+     | Some fresh_out -> (
+         match
+           fresh_section_of_skeleton ~out:fresh_out ~name:"main"
+         with
+         | Some section ->
+             contains section "@main" && contains section "helper"
+         | None -> false)
+     | None -> false);
+  check "skeleton rejects unknown changed name"
+    (skeleton_program (Sla_parser.parse_source skel_src_v2)
+       ~name:"nope"
+     = None);
+  check "skeleton fresh rejects whole lowering"
+    (fresh_section_of_skeleton
+       ~out:(Sla_frontend.compile_to_sa skel_src_v2) ~name:"main"
+     = None);
+  (* changed middle def referencing a later sibling + const *)
+  let mid2_v1 =
+    "const K: i32 = 10; fn a() -> i32 { return 1; } \
+     fn b() -> i32 { return a() + K + 40; } \
+     fn main() -> i32 { return b(); }"
+  in
+  let mid2_v2 =
+    "const K: i32 = 10; fn a() -> i32 { return 1; } \
+     fn b() -> i32 { return a() + K + 41; } \
+     fn main() -> i32 { return b(); }"
+  in
+  check "skeleton changed middle def byte-exact vs whole"
+    (match
+       skeleton_program (Sla_parser.parse_source mid2_v2) ~name:"b"
+     with
+     | Some prog ->
+         splice_skeleton_changed
+           ~prev_out:(Sla_frontend.compile_to_sa mid2_v1) ~name:"b"
+           ~fresh_out:(Sla_lower.lower_program prog)
+         = Some (Sla_frontend.compile_to_sa mid2_v2)
+     | None -> false);
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

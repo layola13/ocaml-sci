@@ -1767,6 +1767,122 @@ let splice_single_changed ~prev_out ~name ~fresh_out =
       | None -> None)
   | _ -> None
 
+(* Layer 2b step 12: skeleton program for a changed
+   definition that references its siblings.  Step 11 only
+   lowered self-contained definitions; here the caller
+   parses the new source and [skeleton_program] keeps every
+   declaration the changed body may resolve against --
+   structs, enums, consts, macros, imports verbatim, and
+   each sibling function / impl method reduced to its
+   signature ([is_proto], empty body) -- while the changed
+   function keeps its real body.  Lowering that skeleton
+   emits one [@extern] line per sibling plus the one real
+   body; [fresh_section_of_skeleton] accepts exactly that
+   shape and extracts the changed section, and
+   [splice_skeleton_changed] splices it into the previous
+   whole lowering through the step-10 audits.  Guards, all
+   [None] (fall back to whole lowering, never guess): the
+   changed name is absent, duplicated, already a prototype
+   or generic, or any sibling function is generic
+   (monomorphization could instantiate a body the skeleton
+   no longer has).  [@test] declarations are dropped: they
+   emit no body the changed definition can reference. *)
+let skeleton_program (prog : Sla_ast.program) ~name :
+    Sla_ast.program option =
+  let changed =
+    List.filter_map
+      (function
+        | Sla_ast.Func f when f.Sla_ast.fname = name -> Some f
+        | _ -> None)
+      prog.Sla_ast.decls
+  in
+  let generic_sibling =
+    List.exists
+      (function
+        | Sla_ast.Func f -> f.Sla_ast.ftparams <> []
+        | Sla_ast.Impl im ->
+            List.exists
+              (fun (m, _) -> m.Sla_ast.ftparams <> [])
+              im.Sla_ast.imethods
+        | _ -> false)
+      prog.Sla_ast.decls
+  in
+  match changed with
+  | [ f ]
+    when (not f.Sla_ast.is_proto) && f.Sla_ast.ftparams = []
+         && not generic_sibling ->
+      let proto (g : Sla_ast.func_decl) : Sla_ast.func_decl =
+        { g with
+          Sla_ast.is_proto = true;
+          Sla_ast.is_extern = false;
+          Sla_ast.body = { Sla_ast.stmts = []; Sla_ast.tail = None } }
+      in
+      let decls =
+        List.filter_map
+          (function
+            | Sla_ast.Func g when g.Sla_ast.fname = name ->
+                Some (Sla_ast.Func g)
+            | Sla_ast.Func g -> Some (Sla_ast.Func (proto g))
+            | Sla_ast.Impl im ->
+                Some
+                  (Sla_ast.Impl
+                     { im with
+                       Sla_ast.imethods =
+                         List.map
+                           (fun (m, has_self) -> (proto m, has_self))
+                           im.Sla_ast.imethods })
+            | Sla_ast.Test _ -> None
+            | d -> Some d)
+          prog.Sla_ast.decls
+      in
+      Some { Sla_ast.decls }
+  | _ -> None
+
+let fresh_section_of_skeleton ~out ~name =
+  match partition_sa_output out with
+  | Some (body, _) ->
+      let kinds =
+        List.map
+          (fun section ->
+             match split_sa_output section with
+             | [ it ] -> Some (it.sa_kind, section)
+             | _ -> None)
+          body
+      in
+      if List.exists (fun k -> k = None) kinds then None
+      else
+        let items = List.filter_map (fun k -> k) kinds in
+        let funcs =
+          List.filter_map
+            (function
+              | Sa_func n, section when n = name -> Some section
+              | _ -> None)
+            items
+        in
+        let others_ok =
+          List.for_all
+            (function
+              | Sa_func n, _ -> n = name
+              | Sa_extern _, _ -> true
+              | _ -> false)
+            items
+        in
+        (match funcs with
+         | [ section ] when others_ok -> Some section
+         | _ -> None)
+  | None -> None
+
+let splice_skeleton_changed ~prev_out ~name ~fresh_out =
+  match
+    ( partition_sa_output prev_out,
+      fresh_section_of_skeleton ~out:fresh_out ~name )
+  with
+  | Some (body, tail), Some fresh -> (
+      match body_index_of_func ~body ~name with
+      | Some index -> splice_changed ~body ~index ~fresh ~tail
+      | None -> None)
+  | _ -> None
+
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 
 module type STORE = sig
