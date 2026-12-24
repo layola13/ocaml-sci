@@ -163943,6 +163943,1449 @@ L_D:
      && panb1_count t "cmp r15, 1073741824" = 3
      && panb1_count t "shl r13, 1" = 6
      && panb1_count t "shl r15, 1" = 3);
+  (* mp1 (90469): sa_std_multipart guard, all 18
+     names (parse/free/count/part_name/
+     part_filename/part_content_type/part_header/
+     part_body/builder_new/builder_free/
+     builder_add_field/builder_add_file/
+     builder_boundary/builder_content_type/
+     builder_finish/buffer_data/buffer_len/
+     buffer_free).  ASM parse/header/add lengths
+     unsigned (negative body/add lengths SIGSEGV,
+     bit63 body missed the empty string), cap
+     unsigned in write_out (negative/huge62/bit63
+     cap wrote through), idx unsigned (bit63
+     missed part 0), zero handle aliased slot255
+     generation 0 (free/builder unknown zero
+     accepted), buffer trio unchecked descriptor
+     (unknown data non-null, negative handle
+     SIGSEGV, dead buffer still live); emit_c
+     input_len/cap/idx not i63-normalised (huge62
+     length panic101, huge62 cap wrote, bit63 idx
+     missed), null slots silently skipped and
+     null input SIGSEGV.  Direction interp:
+     Int64.to_int i63 (huge62 negative, bit63
+     zero), negative length is the empty string,
+     over DATA_MAX panic101, null with positive
+     length loud expected pointer, null out slot
+     loud store to non-pointer, cap short 9 with
+     out_len written first, absent filename/ct
+     100, unknown part 3, unknown builder/buffer
+     2.  Probe 101 shapes match40/fork61/
+     silent15 -> match95/fork6/segment silent0
+     (fork6 only panic101 detail text). *)
+  try4_all "mp1 parse body len neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const BODY = hex:\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x74\x69\x74\x6c\x65\x22\x0d\x0a\x58\x2d\x54\x61\x67\x3a\x20\x68\x65\x6c\x6c\x6f\x0d\x0a\x0d\x0a\x57\x6f\x72\x6c\x64\x0d\x0a\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x66\x69\x6c\x65\x22\x3b\x20\x66\x69\x6c\x65\x6e\x61\x6d\x65\x3d\x22\x61\x2e\x74\x78\x74\x22\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x54\x79\x70\x65\x3a\x20\x74\x65\x78\x74\x2f\x70\x6c\x61\x69\x6e\x0d\x0a\x0d\x0a\x44\x41\x54\x41\x0d\x0a\x2d\x2d\x42\x62\x2d\x2d\x0d\x0a
+@const CT = utf8:"multipart/form-data; boundary=Bb"
+@const BADCT = utf8:"text/plain"
+@const EMPTYCT = utf8:"multipart/form-data; boundary="
+@const XTAG = utf8:"x-tag"
+@const XTAGU = utf8:"X-TAG"
+@const XNONE = utf8:"x-none"
+@const F1 = utf8:"field1"
+@const V1 = utf8:"value1"
+@const F2 = utf8:"upload"
+@const FN = utf8:"b.bin"
+@const FCT = utf8:"application/octet-stream"
+@const FD = utf8:"xyz"
+@const ESCN = utf8:"a\"b\\c"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_multipart_parse(body: ptr, body_len: u64, ct: ptr, ct_len: u64, out: ptr) -> i32
+@extern sa_std_multipart_free(h: u64) -> i32
+@extern sa_std_multipart_count(h: u64) -> u64
+@extern sa_std_multipart_part_name(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_filename(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_content_type(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_header(h: u64, idx: u64, name: ptr, name_len: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_body(h: u64, idx: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_new(out: ptr) -> i32
+@extern sa_std_multipart_builder_free(h: u64) -> i32
+@extern sa_std_multipart_builder_add_field(h: u64, name: ptr, nlen: u64, val: ptr, vlen: u64) -> i32
+@extern sa_std_multipart_builder_add_file(h: u64, name: ptr, nlen: u64, file: ptr, flen: u64, ct: ptr, ct_len: u64, data: ptr, dlen: u64) -> i32
+@extern sa_std_multipart_builder_boundary(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_content_type(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_finish(h: u64, out: ptr) -> i32
+@extern sa_std_multipart_buffer_data(h: u64) -> ptr
+@extern sa_std_multipart_buffer_len(h: u64) -> u64
+@extern sa_std_multipart_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    olen = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store olen+0, 999 as i64
+    store buf+0, 0x4141414141414141 as i64
+    body2 = alloc 1024
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_multipart_parse(&BODY, n1, &CT, 32, slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !olen
+    !body2
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "mp1 parse ct len huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const BODY = hex:\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x74\x69\x74\x6c\x65\x22\x0d\x0a\x58\x2d\x54\x61\x67\x3a\x20\x68\x65\x6c\x6c\x6f\x0d\x0a\x0d\x0a\x57\x6f\x72\x6c\x64\x0d\x0a\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x66\x69\x6c\x65\x22\x3b\x20\x66\x69\x6c\x65\x6e\x61\x6d\x65\x3d\x22\x61\x2e\x74\x78\x74\x22\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x54\x79\x70\x65\x3a\x20\x74\x65\x78\x74\x2f\x70\x6c\x61\x69\x6e\x0d\x0a\x0d\x0a\x44\x41\x54\x41\x0d\x0a\x2d\x2d\x42\x62\x2d\x2d\x0d\x0a
+@const CT = utf8:"multipart/form-data; boundary=Bb"
+@const BADCT = utf8:"text/plain"
+@const EMPTYCT = utf8:"multipart/form-data; boundary="
+@const XTAG = utf8:"x-tag"
+@const XTAGU = utf8:"X-TAG"
+@const XNONE = utf8:"x-none"
+@const F1 = utf8:"field1"
+@const V1 = utf8:"value1"
+@const F2 = utf8:"upload"
+@const FN = utf8:"b.bin"
+@const FCT = utf8:"application/octet-stream"
+@const FD = utf8:"xyz"
+@const ESCN = utf8:"a\"b\\c"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_multipart_parse(body: ptr, body_len: u64, ct: ptr, ct_len: u64, out: ptr) -> i32
+@extern sa_std_multipart_free(h: u64) -> i32
+@extern sa_std_multipart_count(h: u64) -> u64
+@extern sa_std_multipart_part_name(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_filename(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_content_type(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_header(h: u64, idx: u64, name: ptr, name_len: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_body(h: u64, idx: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_new(out: ptr) -> i32
+@extern sa_std_multipart_builder_free(h: u64) -> i32
+@extern sa_std_multipart_builder_add_field(h: u64, name: ptr, nlen: u64, val: ptr, vlen: u64) -> i32
+@extern sa_std_multipart_builder_add_file(h: u64, name: ptr, nlen: u64, file: ptr, flen: u64, ct: ptr, ct_len: u64, data: ptr, dlen: u64) -> i32
+@extern sa_std_multipart_builder_boundary(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_content_type(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_finish(h: u64, out: ptr) -> i32
+@extern sa_std_multipart_buffer_data(h: u64) -> ptr
+@extern sa_std_multipart_buffer_len(h: u64) -> u64
+@extern sa_std_multipart_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    olen = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store olen+0, 999 as i64
+    store buf+0, 0x4141414141414141 as i64
+    body2 = alloc 1024
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_multipart_parse(&BODY, 186, &CT, huge62, slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !olen
+    !body2
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "mp1 part name idx bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const BODY = hex:\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x74\x69\x74\x6c\x65\x22\x0d\x0a\x58\x2d\x54\x61\x67\x3a\x20\x68\x65\x6c\x6c\x6f\x0d\x0a\x0d\x0a\x57\x6f\x72\x6c\x64\x0d\x0a\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x66\x69\x6c\x65\x22\x3b\x20\x66\x69\x6c\x65\x6e\x61\x6d\x65\x3d\x22\x61\x2e\x74\x78\x74\x22\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x54\x79\x70\x65\x3a\x20\x74\x65\x78\x74\x2f\x70\x6c\x61\x69\x6e\x0d\x0a\x0d\x0a\x44\x41\x54\x41\x0d\x0a\x2d\x2d\x42\x62\x2d\x2d\x0d\x0a
+@const CT = utf8:"multipart/form-data; boundary=Bb"
+@const BADCT = utf8:"text/plain"
+@const EMPTYCT = utf8:"multipart/form-data; boundary="
+@const XTAG = utf8:"x-tag"
+@const XTAGU = utf8:"X-TAG"
+@const XNONE = utf8:"x-none"
+@const F1 = utf8:"field1"
+@const V1 = utf8:"value1"
+@const F2 = utf8:"upload"
+@const FN = utf8:"b.bin"
+@const FCT = utf8:"application/octet-stream"
+@const FD = utf8:"xyz"
+@const ESCN = utf8:"a\"b\\c"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_multipart_parse(body: ptr, body_len: u64, ct: ptr, ct_len: u64, out: ptr) -> i32
+@extern sa_std_multipart_free(h: u64) -> i32
+@extern sa_std_multipart_count(h: u64) -> u64
+@extern sa_std_multipart_part_name(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_filename(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_content_type(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_header(h: u64, idx: u64, name: ptr, name_len: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_body(h: u64, idx: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_new(out: ptr) -> i32
+@extern sa_std_multipart_builder_free(h: u64) -> i32
+@extern sa_std_multipart_builder_add_field(h: u64, name: ptr, nlen: u64, val: ptr, vlen: u64) -> i32
+@extern sa_std_multipart_builder_add_file(h: u64, name: ptr, nlen: u64, file: ptr, flen: u64, ct: ptr, ct_len: u64, data: ptr, dlen: u64) -> i32
+@extern sa_std_multipart_builder_boundary(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_content_type(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_finish(h: u64, out: ptr) -> i32
+@extern sa_std_multipart_buffer_data(h: u64) -> ptr
+@extern sa_std_multipart_buffer_len(h: u64) -> u64
+@extern sa_std_multipart_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    olen = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store olen+0, 999 as i64
+    store buf+0, 0x4141414141414141 as i64
+    body2 = alloc 1024
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_multipart_parse(&BODY, 186, &CT, 32, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_multipart_part_name(h, h63, buf, 256, olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&buf, 5)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !olen
+    !body2
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|}
+    (42, "title\nok\n", "") (42, "title\nok\n", "") (42, "title\nok\n", "");
+  try4_all "mp1 part name cap huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const BODY = hex:\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x74\x69\x74\x6c\x65\x22\x0d\x0a\x58\x2d\x54\x61\x67\x3a\x20\x68\x65\x6c\x6c\x6f\x0d\x0a\x0d\x0a\x57\x6f\x72\x6c\x64\x0d\x0a\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x66\x69\x6c\x65\x22\x3b\x20\x66\x69\x6c\x65\x6e\x61\x6d\x65\x3d\x22\x61\x2e\x74\x78\x74\x22\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x54\x79\x70\x65\x3a\x20\x74\x65\x78\x74\x2f\x70\x6c\x61\x69\x6e\x0d\x0a\x0d\x0a\x44\x41\x54\x41\x0d\x0a\x2d\x2d\x42\x62\x2d\x2d\x0d\x0a
+@const CT = utf8:"multipart/form-data; boundary=Bb"
+@const BADCT = utf8:"text/plain"
+@const EMPTYCT = utf8:"multipart/form-data; boundary="
+@const XTAG = utf8:"x-tag"
+@const XTAGU = utf8:"X-TAG"
+@const XNONE = utf8:"x-none"
+@const F1 = utf8:"field1"
+@const V1 = utf8:"value1"
+@const F2 = utf8:"upload"
+@const FN = utf8:"b.bin"
+@const FCT = utf8:"application/octet-stream"
+@const FD = utf8:"xyz"
+@const ESCN = utf8:"a\"b\\c"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_multipart_parse(body: ptr, body_len: u64, ct: ptr, ct_len: u64, out: ptr) -> i32
+@extern sa_std_multipart_free(h: u64) -> i32
+@extern sa_std_multipart_count(h: u64) -> u64
+@extern sa_std_multipart_part_name(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_filename(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_content_type(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_header(h: u64, idx: u64, name: ptr, name_len: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_body(h: u64, idx: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_new(out: ptr) -> i32
+@extern sa_std_multipart_builder_free(h: u64) -> i32
+@extern sa_std_multipart_builder_add_field(h: u64, name: ptr, nlen: u64, val: ptr, vlen: u64) -> i32
+@extern sa_std_multipart_builder_add_file(h: u64, name: ptr, nlen: u64, file: ptr, flen: u64, ct: ptr, ct_len: u64, data: ptr, dlen: u64) -> i32
+@extern sa_std_multipart_builder_boundary(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_content_type(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_finish(h: u64, out: ptr) -> i32
+@extern sa_std_multipart_buffer_data(h: u64) -> ptr
+@extern sa_std_multipart_buffer_len(h: u64) -> u64
+@extern sa_std_multipart_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    olen = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store olen+0, 999 as i64
+    store buf+0, 0x4141414141414141 as i64
+    body2 = alloc 1024
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_multipart_parse(&BODY, 186, &CT, 32, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_multipart_part_name(h, 0, buf, huge62, olen)
+    c = call @chk(st, 9)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&buf, 8)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !olen
+    !body2
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|}
+    (42, "AAAAAAAA\nok\n", "") (42, "AAAAAAAA\nok\n", "") (42, "AAAAAAAA\nok\n", "");
+  try4_all "mp1 header nlen huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const BODY = hex:\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x74\x69\x74\x6c\x65\x22\x0d\x0a\x58\x2d\x54\x61\x67\x3a\x20\x68\x65\x6c\x6c\x6f\x0d\x0a\x0d\x0a\x57\x6f\x72\x6c\x64\x0d\x0a\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x66\x69\x6c\x65\x22\x3b\x20\x66\x69\x6c\x65\x6e\x61\x6d\x65\x3d\x22\x61\x2e\x74\x78\x74\x22\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x54\x79\x70\x65\x3a\x20\x74\x65\x78\x74\x2f\x70\x6c\x61\x69\x6e\x0d\x0a\x0d\x0a\x44\x41\x54\x41\x0d\x0a\x2d\x2d\x42\x62\x2d\x2d\x0d\x0a
+@const CT = utf8:"multipart/form-data; boundary=Bb"
+@const BADCT = utf8:"text/plain"
+@const EMPTYCT = utf8:"multipart/form-data; boundary="
+@const XTAG = utf8:"x-tag"
+@const XTAGU = utf8:"X-TAG"
+@const XNONE = utf8:"x-none"
+@const F1 = utf8:"field1"
+@const V1 = utf8:"value1"
+@const F2 = utf8:"upload"
+@const FN = utf8:"b.bin"
+@const FCT = utf8:"application/octet-stream"
+@const FD = utf8:"xyz"
+@const ESCN = utf8:"a\"b\\c"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_multipart_parse(body: ptr, body_len: u64, ct: ptr, ct_len: u64, out: ptr) -> i32
+@extern sa_std_multipart_free(h: u64) -> i32
+@extern sa_std_multipart_count(h: u64) -> u64
+@extern sa_std_multipart_part_name(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_filename(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_content_type(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_header(h: u64, idx: u64, name: ptr, name_len: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_body(h: u64, idx: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_new(out: ptr) -> i32
+@extern sa_std_multipart_builder_free(h: u64) -> i32
+@extern sa_std_multipart_builder_add_field(h: u64, name: ptr, nlen: u64, val: ptr, vlen: u64) -> i32
+@extern sa_std_multipart_builder_add_file(h: u64, name: ptr, nlen: u64, file: ptr, flen: u64, ct: ptr, ct_len: u64, data: ptr, dlen: u64) -> i32
+@extern sa_std_multipart_builder_boundary(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_content_type(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_finish(h: u64, out: ptr) -> i32
+@extern sa_std_multipart_buffer_data(h: u64) -> ptr
+@extern sa_std_multipart_buffer_len(h: u64) -> u64
+@extern sa_std_multipart_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    olen = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store olen+0, 999 as i64
+    store buf+0, 0x4141414141414141 as i64
+    body2 = alloc 1024
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_multipart_parse(&BODY, 186, &CT, 32, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_multipart_part_header(h, 0, &XTAG, huge62, buf, 256, olen)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 999)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !olen
+    !body2
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "mp1 builder unknown zero"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const BODY = hex:\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x74\x69\x74\x6c\x65\x22\x0d\x0a\x58\x2d\x54\x61\x67\x3a\x20\x68\x65\x6c\x6c\x6f\x0d\x0a\x0d\x0a\x57\x6f\x72\x6c\x64\x0d\x0a\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x66\x69\x6c\x65\x22\x3b\x20\x66\x69\x6c\x65\x6e\x61\x6d\x65\x3d\x22\x61\x2e\x74\x78\x74\x22\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x54\x79\x70\x65\x3a\x20\x74\x65\x78\x74\x2f\x70\x6c\x61\x69\x6e\x0d\x0a\x0d\x0a\x44\x41\x54\x41\x0d\x0a\x2d\x2d\x42\x62\x2d\x2d\x0d\x0a
+@const CT = utf8:"multipart/form-data; boundary=Bb"
+@const BADCT = utf8:"text/plain"
+@const EMPTYCT = utf8:"multipart/form-data; boundary="
+@const XTAG = utf8:"x-tag"
+@const XTAGU = utf8:"X-TAG"
+@const XNONE = utf8:"x-none"
+@const F1 = utf8:"field1"
+@const V1 = utf8:"value1"
+@const F2 = utf8:"upload"
+@const FN = utf8:"b.bin"
+@const FCT = utf8:"application/octet-stream"
+@const FD = utf8:"xyz"
+@const ESCN = utf8:"a\"b\\c"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_multipart_parse(body: ptr, body_len: u64, ct: ptr, ct_len: u64, out: ptr) -> i32
+@extern sa_std_multipart_free(h: u64) -> i32
+@extern sa_std_multipart_count(h: u64) -> u64
+@extern sa_std_multipart_part_name(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_filename(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_content_type(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_header(h: u64, idx: u64, name: ptr, name_len: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_body(h: u64, idx: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_new(out: ptr) -> i32
+@extern sa_std_multipart_builder_free(h: u64) -> i32
+@extern sa_std_multipart_builder_add_field(h: u64, name: ptr, nlen: u64, val: ptr, vlen: u64) -> i32
+@extern sa_std_multipart_builder_add_file(h: u64, name: ptr, nlen: u64, file: ptr, flen: u64, ct: ptr, ct_len: u64, data: ptr, dlen: u64) -> i32
+@extern sa_std_multipart_builder_boundary(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_content_type(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_finish(h: u64, out: ptr) -> i32
+@extern sa_std_multipart_buffer_data(h: u64) -> ptr
+@extern sa_std_multipart_buffer_len(h: u64) -> u64
+@extern sa_std_multipart_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    olen = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store olen+0, 999 as i64
+    store buf+0, 0x4141414141414141 as i64
+    body2 = alloc 1024
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_multipart_builder_add_field(0, &F1, 6, &V1, 6)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_multipart_builder_add_file(0, &F2, 6, &FN, 5, &FCT, 24, &FD, 3)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_multipart_builder_boundary(0, buf, 256, olen)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 999)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_multipart_builder_content_type(0, buf, 256, olen)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_multipart_builder_finish(0, slot2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_multipart_builder_free(0)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 8
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !olen
+    !body2
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "mp1 add field vlen neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const BODY = hex:\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x74\x69\x74\x6c\x65\x22\x0d\x0a\x58\x2d\x54\x61\x67\x3a\x20\x68\x65\x6c\x6c\x6f\x0d\x0a\x0d\x0a\x57\x6f\x72\x6c\x64\x0d\x0a\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x66\x69\x6c\x65\x22\x3b\x20\x66\x69\x6c\x65\x6e\x61\x6d\x65\x3d\x22\x61\x2e\x74\x78\x74\x22\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x54\x79\x70\x65\x3a\x20\x74\x65\x78\x74\x2f\x70\x6c\x61\x69\x6e\x0d\x0a\x0d\x0a\x44\x41\x54\x41\x0d\x0a\x2d\x2d\x42\x62\x2d\x2d\x0d\x0a
+@const CT = utf8:"multipart/form-data; boundary=Bb"
+@const BADCT = utf8:"text/plain"
+@const EMPTYCT = utf8:"multipart/form-data; boundary="
+@const XTAG = utf8:"x-tag"
+@const XTAGU = utf8:"X-TAG"
+@const XNONE = utf8:"x-none"
+@const F1 = utf8:"field1"
+@const V1 = utf8:"value1"
+@const F2 = utf8:"upload"
+@const FN = utf8:"b.bin"
+@const FCT = utf8:"application/octet-stream"
+@const FD = utf8:"xyz"
+@const ESCN = utf8:"a\"b\\c"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_multipart_parse(body: ptr, body_len: u64, ct: ptr, ct_len: u64, out: ptr) -> i32
+@extern sa_std_multipart_free(h: u64) -> i32
+@extern sa_std_multipart_count(h: u64) -> u64
+@extern sa_std_multipart_part_name(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_filename(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_content_type(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_header(h: u64, idx: u64, name: ptr, name_len: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_body(h: u64, idx: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_new(out: ptr) -> i32
+@extern sa_std_multipart_builder_free(h: u64) -> i32
+@extern sa_std_multipart_builder_add_field(h: u64, name: ptr, nlen: u64, val: ptr, vlen: u64) -> i32
+@extern sa_std_multipart_builder_add_file(h: u64, name: ptr, nlen: u64, file: ptr, flen: u64, ct: ptr, ct_len: u64, data: ptr, dlen: u64) -> i32
+@extern sa_std_multipart_builder_boundary(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_content_type(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_finish(h: u64, out: ptr) -> i32
+@extern sa_std_multipart_buffer_data(h: u64) -> ptr
+@extern sa_std_multipart_buffer_len(h: u64) -> u64
+@extern sa_std_multipart_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    olen = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store olen+0, 999 as i64
+    store buf+0, 0x4141414141414141 as i64
+    body2 = alloc 1024
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_multipart_builder_new(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_multipart_builder_add_field(h, &F1, 6, &V1, n1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_multipart_builder_content_type(h, buf, 256, olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    unk = load olen+0 as i64
+    st = call @sa_std_multipart_builder_finish(h, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot2+0 as i64
+    v = eq h2, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    gp = call @sa_std_multipart_buffer_data(h2)
+    np = call @sa_std_multipart_buffer_len(h2)
+    i = 0
+L_CLOOP:
+    done_i = eq i, np
+    br done_i -> L_CDONE, L_CBODY
+L_CBODY:
+    !done_i
+    sp = ptr_add gp, i
+    byte = load sp+0 as u8
+    dp = ptr_add body2, i
+    store dp+0, byte as u8
+    !sp
+    !dp
+    !byte
+    i = add i, 1
+    jmp L_CLOOP
+L_CDONE:
+    !done_i
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_multipart_parse(&body2, np, &buf, unk, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    v = call @sa_std_multipart_count(h)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_multipart_part_name(h, 0, buf, 256, olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&buf, 6)
+    call @sa_print_bytes(&NL, 1)
+    st = call @sa_std_multipart_part_body(h, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    gp = load slot+0 as i64
+    v = load slot2+0 as i64
+    call @sa_print_bytes(&gp, v)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 11
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !olen
+    !body2
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|}
+    (42, "field1\n\nok\n", "") (42, "field1\n\nok\n", "") (42, "field1\n\nok\n", "");
+  try4_all "mp1 boundary cap bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const BODY = hex:\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x74\x69\x74\x6c\x65\x22\x0d\x0a\x58\x2d\x54\x61\x67\x3a\x20\x68\x65\x6c\x6c\x6f\x0d\x0a\x0d\x0a\x57\x6f\x72\x6c\x64\x0d\x0a\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x66\x69\x6c\x65\x22\x3b\x20\x66\x69\x6c\x65\x6e\x61\x6d\x65\x3d\x22\x61\x2e\x74\x78\x74\x22\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x54\x79\x70\x65\x3a\x20\x74\x65\x78\x74\x2f\x70\x6c\x61\x69\x6e\x0d\x0a\x0d\x0a\x44\x41\x54\x41\x0d\x0a\x2d\x2d\x42\x62\x2d\x2d\x0d\x0a
+@const CT = utf8:"multipart/form-data; boundary=Bb"
+@const BADCT = utf8:"text/plain"
+@const EMPTYCT = utf8:"multipart/form-data; boundary="
+@const XTAG = utf8:"x-tag"
+@const XTAGU = utf8:"X-TAG"
+@const XNONE = utf8:"x-none"
+@const F1 = utf8:"field1"
+@const V1 = utf8:"value1"
+@const F2 = utf8:"upload"
+@const FN = utf8:"b.bin"
+@const FCT = utf8:"application/octet-stream"
+@const FD = utf8:"xyz"
+@const ESCN = utf8:"a\"b\\c"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_multipart_parse(body: ptr, body_len: u64, ct: ptr, ct_len: u64, out: ptr) -> i32
+@extern sa_std_multipart_free(h: u64) -> i32
+@extern sa_std_multipart_count(h: u64) -> u64
+@extern sa_std_multipart_part_name(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_filename(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_content_type(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_header(h: u64, idx: u64, name: ptr, name_len: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_body(h: u64, idx: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_new(out: ptr) -> i32
+@extern sa_std_multipart_builder_free(h: u64) -> i32
+@extern sa_std_multipart_builder_add_field(h: u64, name: ptr, nlen: u64, val: ptr, vlen: u64) -> i32
+@extern sa_std_multipart_builder_add_file(h: u64, name: ptr, nlen: u64, file: ptr, flen: u64, ct: ptr, ct_len: u64, data: ptr, dlen: u64) -> i32
+@extern sa_std_multipart_builder_boundary(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_content_type(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_finish(h: u64, out: ptr) -> i32
+@extern sa_std_multipart_buffer_data(h: u64) -> ptr
+@extern sa_std_multipart_buffer_len(h: u64) -> u64
+@extern sa_std_multipart_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    olen = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store olen+0, 999 as i64
+    store buf+0, 0x4141414141414141 as i64
+    body2 = alloc 1024
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_multipart_builder_new(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_multipart_builder_boundary(h, buf, h63, olen)
+    c = call @chk(st, 9)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    st = sgt v, 20
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !olen
+    !body2
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "mp1 buffer unknown unk"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const BODY = hex:\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x74\x69\x74\x6c\x65\x22\x0d\x0a\x58\x2d\x54\x61\x67\x3a\x20\x68\x65\x6c\x6c\x6f\x0d\x0a\x0d\x0a\x57\x6f\x72\x6c\x64\x0d\x0a\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x66\x69\x6c\x65\x22\x3b\x20\x66\x69\x6c\x65\x6e\x61\x6d\x65\x3d\x22\x61\x2e\x74\x78\x74\x22\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x54\x79\x70\x65\x3a\x20\x74\x65\x78\x74\x2f\x70\x6c\x61\x69\x6e\x0d\x0a\x0d\x0a\x44\x41\x54\x41\x0d\x0a\x2d\x2d\x42\x62\x2d\x2d\x0d\x0a
+@const CT = utf8:"multipart/form-data; boundary=Bb"
+@const BADCT = utf8:"text/plain"
+@const EMPTYCT = utf8:"multipart/form-data; boundary="
+@const XTAG = utf8:"x-tag"
+@const XTAGU = utf8:"X-TAG"
+@const XNONE = utf8:"x-none"
+@const F1 = utf8:"field1"
+@const V1 = utf8:"value1"
+@const F2 = utf8:"upload"
+@const FN = utf8:"b.bin"
+@const FCT = utf8:"application/octet-stream"
+@const FD = utf8:"xyz"
+@const ESCN = utf8:"a\"b\\c"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_multipart_parse(body: ptr, body_len: u64, ct: ptr, ct_len: u64, out: ptr) -> i32
+@extern sa_std_multipart_free(h: u64) -> i32
+@extern sa_std_multipart_count(h: u64) -> u64
+@extern sa_std_multipart_part_name(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_filename(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_content_type(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_header(h: u64, idx: u64, name: ptr, name_len: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_body(h: u64, idx: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_new(out: ptr) -> i32
+@extern sa_std_multipart_builder_free(h: u64) -> i32
+@extern sa_std_multipart_builder_add_field(h: u64, name: ptr, nlen: u64, val: ptr, vlen: u64) -> i32
+@extern sa_std_multipart_builder_add_file(h: u64, name: ptr, nlen: u64, file: ptr, flen: u64, ct: ptr, ct_len: u64, data: ptr, dlen: u64) -> i32
+@extern sa_std_multipart_builder_boundary(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_content_type(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_finish(h: u64, out: ptr) -> i32
+@extern sa_std_multipart_buffer_data(h: u64) -> ptr
+@extern sa_std_multipart_buffer_len(h: u64) -> u64
+@extern sa_std_multipart_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    olen = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store olen+0, 999 as i64
+    store buf+0, 0x4141414141414141 as i64
+    body2 = alloc 1024
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    gp = call @sa_std_multipart_buffer_data(unk)
+    c = call @chk(gp, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_multipart_buffer_len(unk)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_multipart_buffer_free(unk)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !olen
+    !body2
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "mp1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const BODY = hex:\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x74\x69\x74\x6c\x65\x22\x0d\x0a\x58\x2d\x54\x61\x67\x3a\x20\x68\x65\x6c\x6c\x6f\x0d\x0a\x0d\x0a\x57\x6f\x72\x6c\x64\x0d\x0a\x2d\x2d\x42\x62\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x44\x69\x73\x70\x6f\x73\x69\x74\x69\x6f\x6e\x3a\x20\x66\x6f\x72\x6d\x2d\x64\x61\x74\x61\x3b\x20\x6e\x61\x6d\x65\x3d\x22\x66\x69\x6c\x65\x22\x3b\x20\x66\x69\x6c\x65\x6e\x61\x6d\x65\x3d\x22\x61\x2e\x74\x78\x74\x22\x0d\x0a\x43\x6f\x6e\x74\x65\x6e\x74\x2d\x54\x79\x70\x65\x3a\x20\x74\x65\x78\x74\x2f\x70\x6c\x61\x69\x6e\x0d\x0a\x0d\x0a\x44\x41\x54\x41\x0d\x0a\x2d\x2d\x42\x62\x2d\x2d\x0d\x0a
+@const CT = utf8:"multipart/form-data; boundary=Bb"
+@const BADCT = utf8:"text/plain"
+@const EMPTYCT = utf8:"multipart/form-data; boundary="
+@const XTAG = utf8:"x-tag"
+@const XTAGU = utf8:"X-TAG"
+@const XNONE = utf8:"x-none"
+@const F1 = utf8:"field1"
+@const V1 = utf8:"value1"
+@const F2 = utf8:"upload"
+@const FN = utf8:"b.bin"
+@const FCT = utf8:"application/octet-stream"
+@const FD = utf8:"xyz"
+@const ESCN = utf8:"a\"b\\c"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_multipart_parse(body: ptr, body_len: u64, ct: ptr, ct_len: u64, out: ptr) -> i32
+@extern sa_std_multipart_free(h: u64) -> i32
+@extern sa_std_multipart_count(h: u64) -> u64
+@extern sa_std_multipart_part_name(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_filename(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_content_type(h: u64, idx: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_header(h: u64, idx: u64, name: ptr, name_len: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_part_body(h: u64, idx: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_new(out: ptr) -> i32
+@extern sa_std_multipart_builder_free(h: u64) -> i32
+@extern sa_std_multipart_builder_add_field(h: u64, name: ptr, nlen: u64, val: ptr, vlen: u64) -> i32
+@extern sa_std_multipart_builder_add_file(h: u64, name: ptr, nlen: u64, file: ptr, flen: u64, ct: ptr, ct_len: u64, data: ptr, dlen: u64) -> i32
+@extern sa_std_multipart_builder_boundary(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_content_type(h: u64, out: ptr, cap: u64, out_len: ptr) -> i32
+@extern sa_std_multipart_builder_finish(h: u64, out: ptr) -> i32
+@extern sa_std_multipart_buffer_data(h: u64) -> ptr
+@extern sa_std_multipart_buffer_len(h: u64) -> u64
+@extern sa_std_multipart_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    olen = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store olen+0, 999 as i64
+    store buf+0, 0x4141414141414141 as i64
+    body2 = alloc 1024
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_multipart_parse(&BODY, 186, &CT, 32, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_multipart_count(h)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_multipart_part_name(h, 0, buf, 256, olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&buf, 5)
+    call @sa_print_bytes(&NL, 1)
+    st = call @sa_std_multipart_part_filename(h, 0, buf, 256, olen)
+    c = call @chk(st, 100)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_multipart_part_content_type(h, 0, buf, 256, olen)
+    c = call @chk(st, 100)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_multipart_part_body(h, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    gp = load slot+0 as i64
+    v = load slot2+0 as i64
+    call @sa_print_bytes(&gp, v)
+    call @sa_print_bytes(&NL, 1)
+    st = call @sa_std_multipart_part_name(h, 1, buf, 256, olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&buf, 4)
+    call @sa_print_bytes(&NL, 1)
+    st = call @sa_std_multipart_part_filename(h, 1, buf, 256, olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&buf, 5)
+    call @sa_print_bytes(&NL, 1)
+    st = call @sa_std_multipart_part_content_type(h, 1, buf, 256, olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&buf, 10)
+    call @sa_print_bytes(&NL, 1)
+    st = call @sa_std_multipart_part_body(h, 1, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    gp = load slot+0 as i64
+    v = load slot2+0 as i64
+    call @sa_print_bytes(&gp, v)
+    call @sa_print_bytes(&NL, 1)
+    st = call @sa_std_multipart_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_multipart_free(h)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_multipart_count(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 20
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !olen
+    !body2
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|} in
+     panb1_count t ".Lmp_loud_ptr:" = 1
+     && panb1_count t ".Lmp_loud_store:" = 1
+     && panb1_count t ".Lmp_panic101:" = 1
+     && panb1_count t ".Lmp_buf_valid:" = 1
+     && panb1_count t "cmp rsi, 1073741824" = 1
+     && panb1_count t "cmp rcx, 1073741824" = 1
+     && panb1_count t "cmp r14, 1073741824" = 3
+     && panb1_count t "cmp rax, 1073741824" = 4
+     && panb1_count t "shl r12, 1" = 5
+     && panb1_count t "call .Lmp_buf_valid" = 3);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
