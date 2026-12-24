@@ -20214,11 +20214,15 @@ let emit_builtins m buf =
       e "    mov edi, 1";
       e "    syscall";
       e "    ud2";
-      e ".Lio_panic101:";
-      e "    mov edi, 101";
-      e "    lea rsi, [rip + .Lsa_panic_msg_oob]";
-      e "    mov edx, 27";
-      e "    jmp .Lsa_panic_dyn";
+      if (declared "sa_io_write" && not (defined "sa_io_write"))
+         || (declared "sa_io_write_all"
+             && not (defined "sa_io_write_all")) then begin
+        e ".Lio_panic101:";
+        e "    mov edi, 101";
+        e "    lea rsi, [rip + .Lsa_panic_msg_oob]";
+        e "    mov edx, 27";
+        e "    jmp .Lsa_panic_dyn"
+      end;
       e ".Lio_alloc_raw:";
       e "    mov rcx, [rip + sa_heap_cursor]";
       e "    mov rdx, rcx";
