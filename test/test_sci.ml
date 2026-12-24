@@ -187603,6 +187603,1029 @@ L_D:
      && panb1_count t "jne .Lb64d_skip3" = 1
      && panb1_count t "sa_fs_read_buffer_data:" = 1
      && panb1_count t "call .Ltime_buf_valid" = 3);
+  (* mv1 (92142): sa_fs path-mutation surface, all
+     18 names (remove_file/remove_path/rename/
+     make_dir/create_dir/make_dir_mode/
+     create_dir_mode/mkdir_p/remove_dir/
+     remove_dir_all/copy_file/set_permissions/
+     set_times_ms/hard_link/symlink/chown/lchown/
+     mkfifo) plus std_fs_remove observational.
+     ASM plen was unsigned >4095 err6 (bit63+len
+     rejected, neg/huge62 err6 vs empty-path 3 or
+     mkdir_p 0), null path SIGSEGV, embedded NUL
+     truncated silently (remove/rename/copy hit
+     the prefix), lchown used lchown(94) vs interp
+     Unix.chown follow, mkfifo called chdir(80)
+     instead of mknod, copy truncated the
+     destination before reading (self-copy emptied
+     the file, directory source created/truncated
+     it), set_times used exact idiv (far ms off by
+     the float rounding, zero-zero set epoch vs
+     interp now).  emit_c two-path NUL 3 beat a
+     null second path 6 and a directory copy
+     source 6, set_times i63-truncated ms.
+     Direction interp: path guard on every name,
+     two-path hard-6 before NUL-3, copy source
+     read before destination NUL, set_times full
+     int64 ms float seconds with zero-zero now;
+     interp fs_mkdir_p now pre-validates NUL
+     (was partial component creation).  Probe 165
+     shapes match84/fork81/silent61 ->
+     match165/segment silent0.  Pin shapes are
+     dot/miss forms (cwd-independent, no file
+     created). *)
+  try4_all "mv1 plen neg miss"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PO = utf8:"out.txt"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNEW = utf8:"newdir"
+@const PNOSUB = utf8:"no/sub"
+@const PAB = utf8:"a/b"
+@const PFIFO = utf8:"newfifo"
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PNULO = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULNEW = hex:\x6e\x65\x77\x64\x69\x72\x00\x78
+@const PNULAB = hex:\x61\x2f\x62\x00\x78
+@const PNULFIFO = hex:\x6e\x65\x77\x66\x69\x66\x6f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_remove_file(p: ptr, plen: u64) -> i64
+@extern sa_std_fs_remove(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_make_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_mkdir_p(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_path(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir_all(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_make_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_set_permissions(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_mkfifo(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_rename(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_hard_link(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_symlink(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_copy_file(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_set_times_ms(p: ptr, plen: u64, a: u64, m: u64) -> i64
+@extern sa_fs_chown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@extern sa_fs_lchown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    st = call @sa_fs_remove_file(&PMISS, n1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_remove_dir(&PMISS, huge62)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_create_dir(&PMISS, n1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_mkdir_p(&PMISS, n1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_remove_path(&PMISS, n1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_remove_dir_all(&PMISS, huge62)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 6
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !v
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "mv1 plen bit63 miss"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PO = utf8:"out.txt"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNEW = utf8:"newdir"
+@const PNOSUB = utf8:"no/sub"
+@const PAB = utf8:"a/b"
+@const PFIFO = utf8:"newfifo"
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PNULO = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULNEW = hex:\x6e\x65\x77\x64\x69\x72\x00\x78
+@const PNULAB = hex:\x61\x2f\x62\x00\x78
+@const PNULFIFO = hex:\x6e\x65\x77\x66\x69\x66\x6f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_remove_file(p: ptr, plen: u64) -> i64
+@extern sa_std_fs_remove(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_make_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_mkdir_p(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_path(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir_all(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_make_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_set_permissions(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_mkfifo(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_rename(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_hard_link(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_symlink(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_copy_file(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_set_times_ms(p: ptr, plen: u64, a: u64, m: u64) -> i64
+@extern sa_fs_chown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@extern sa_fs_lchown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    i = add h63, 11
+    st = call @sa_fs_remove_file(&PMISS, i)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_rename(&PMISS, i, &PMISS, 11)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_hard_link(&PMISS, i, &PMISS, 11)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_copy_file(&PMISS, 11, &PMISS, i)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_symlink(&PMISS, 11, &PMISS, n1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !v
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "mv1 embedded nul"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PO = utf8:"out.txt"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNEW = utf8:"newdir"
+@const PNOSUB = utf8:"no/sub"
+@const PAB = utf8:"a/b"
+@const PFIFO = utf8:"newfifo"
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PNULO = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULNEW = hex:\x6e\x65\x77\x64\x69\x72\x00\x78
+@const PNULAB = hex:\x61\x2f\x62\x00\x78
+@const PNULFIFO = hex:\x6e\x65\x77\x66\x69\x66\x6f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_remove_file(p: ptr, plen: u64) -> i64
+@extern sa_std_fs_remove(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_make_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_mkdir_p(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_path(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir_all(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_make_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_set_permissions(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_mkfifo(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_rename(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_hard_link(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_symlink(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_copy_file(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_set_times_ms(p: ptr, plen: u64, a: u64, m: u64) -> i64
+@extern sa_fs_chown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@extern sa_fs_lchown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    st = call @sa_fs_remove_file(&PNULF, 8)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_create_dir(&PNULNEW, 8)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_mkdir_p(&PNULAB, 5)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_rename(&PNULF, 8, &PMISS, 11)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_set_permissions(&PNULF, 8, 384)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_mkfifo(&PNULFIFO, 9, 438)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 6
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !v
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "mv1 null path"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PO = utf8:"out.txt"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNEW = utf8:"newdir"
+@const PNOSUB = utf8:"no/sub"
+@const PAB = utf8:"a/b"
+@const PFIFO = utf8:"newfifo"
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PNULO = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULNEW = hex:\x6e\x65\x77\x64\x69\x72\x00\x78
+@const PNULAB = hex:\x61\x2f\x62\x00\x78
+@const PNULFIFO = hex:\x6e\x65\x77\x66\x69\x66\x6f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_remove_file(p: ptr, plen: u64) -> i64
+@extern sa_std_fs_remove(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_make_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_mkdir_p(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_path(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir_all(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_make_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_set_permissions(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_mkfifo(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_rename(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_hard_link(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_symlink(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_copy_file(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_set_times_ms(p: ptr, plen: u64, a: u64, m: u64) -> i64
+@extern sa_fs_chown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@extern sa_fs_lchown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    st = call @sa_fs_remove_file(np, 6)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_rename(&PMISS, 11, np, 11)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_symlink(&PMISS, 11, np, 11)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_chown(np, 6, 0, 0, 0, 0)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_set_times_ms(np, 6, 0, 0)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !v
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "mv1 two path precedence"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PO = utf8:"out.txt"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNEW = utf8:"newdir"
+@const PNOSUB = utf8:"no/sub"
+@const PAB = utf8:"a/b"
+@const PFIFO = utf8:"newfifo"
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PNULO = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULNEW = hex:\x6e\x65\x77\x64\x69\x72\x00\x78
+@const PNULAB = hex:\x61\x2f\x62\x00\x78
+@const PNULFIFO = hex:\x6e\x65\x77\x66\x69\x66\x6f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_remove_file(p: ptr, plen: u64) -> i64
+@extern sa_std_fs_remove(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_make_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_mkdir_p(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_path(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir_all(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_make_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_set_permissions(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_mkfifo(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_rename(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_hard_link(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_symlink(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_copy_file(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_set_times_ms(p: ptr, plen: u64, a: u64, m: u64) -> i64
+@extern sa_fs_chown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@extern sa_fs_lchown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    st = call @sa_fs_rename(&PNULF, 8, np, 8)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_copy_file(&PNULF, 8, np, 7)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_symlink(&PNULF, 8, np, 7)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_hard_link(&PNULF, 8, np, 8)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !v
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "mv1 dot forms"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PO = utf8:"out.txt"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNEW = utf8:"newdir"
+@const PNOSUB = utf8:"no/sub"
+@const PAB = utf8:"a/b"
+@const PFIFO = utf8:"newfifo"
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PNULO = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULNEW = hex:\x6e\x65\x77\x64\x69\x72\x00\x78
+@const PNULAB = hex:\x61\x2f\x62\x00\x78
+@const PNULFIFO = hex:\x6e\x65\x77\x66\x69\x66\x6f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_remove_file(p: ptr, plen: u64) -> i64
+@extern sa_std_fs_remove(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_make_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_mkdir_p(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_path(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir_all(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_make_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_set_permissions(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_mkfifo(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_rename(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_hard_link(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_symlink(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_copy_file(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_set_times_ms(p: ptr, plen: u64, a: u64, m: u64) -> i64
+@extern sa_fs_chown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@extern sa_fs_lchown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    st = call @sa_fs_remove_file(&PDOT, 1)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_create_dir(&PDOT, 1)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_mkdir_p(&PDOT, 1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_mkfifo(&PDOT, 1, 438)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_hard_link(&PDOT, 1, &PMISS, 11)
+    c = call @chk(st, 4)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_copy_file(&PDOT, 1, &PMISS, 11)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_symlink(&PMISS, 11, &PDOT, 1)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 7
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !v
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "mv1 mode miss"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PO = utf8:"out.txt"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNEW = utf8:"newdir"
+@const PNOSUB = utf8:"no/sub"
+@const PAB = utf8:"a/b"
+@const PFIFO = utf8:"newfifo"
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PNULO = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULNEW = hex:\x6e\x65\x77\x64\x69\x72\x00\x78
+@const PNULAB = hex:\x61\x2f\x62\x00\x78
+@const PNULFIFO = hex:\x6e\x65\x77\x66\x69\x66\x6f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_remove_file(p: ptr, plen: u64) -> i64
+@extern sa_std_fs_remove(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_make_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_mkdir_p(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_path(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir_all(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_make_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_set_permissions(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_mkfifo(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_rename(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_hard_link(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_symlink(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_copy_file(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_set_times_ms(p: ptr, plen: u64, a: u64, m: u64) -> i64
+@extern sa_fs_chown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@extern sa_fs_lchown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    i = add h63, 489
+    st = call @sa_fs_create_dir_mode(&PNOSUB, 6, i)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_set_permissions(&PMISS, 11, n1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_mkfifo(&PNOSUB, 6, 438)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_make_dir_mode(&PMISS, n1, 489)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !v
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "mv1 times miss"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PO = utf8:"out.txt"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNEW = utf8:"newdir"
+@const PNOSUB = utf8:"no/sub"
+@const PAB = utf8:"a/b"
+@const PFIFO = utf8:"newfifo"
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PNULO = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULNEW = hex:\x6e\x65\x77\x64\x69\x72\x00\x78
+@const PNULAB = hex:\x61\x2f\x62\x00\x78
+@const PNULFIFO = hex:\x6e\x65\x77\x66\x69\x66\x6f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_remove_file(p: ptr, plen: u64) -> i64
+@extern sa_std_fs_remove(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_make_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_mkdir_p(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_path(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir_all(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_make_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_set_permissions(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_mkfifo(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_rename(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_hard_link(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_symlink(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_copy_file(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_set_times_ms(p: ptr, plen: u64, a: u64, m: u64) -> i64
+@extern sa_fs_chown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@extern sa_fs_lchown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    st = call @sa_fs_set_times_ms(&PMISS, 11, 0, 0)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_set_times_ms(&PMISS, 11, n1, n1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_set_times_ms(&PMISS, 11, h63, h63)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_set_times_ms(&PNULF, 8, 0, 0)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !v
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "mv1 chown miss"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PO = utf8:"out.txt"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNEW = utf8:"newdir"
+@const PNOSUB = utf8:"no/sub"
+@const PAB = utf8:"a/b"
+@const PFIFO = utf8:"newfifo"
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PNULO = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULNEW = hex:\x6e\x65\x77\x64\x69\x72\x00\x78
+@const PNULAB = hex:\x61\x2f\x62\x00\x78
+@const PNULFIFO = hex:\x6e\x65\x77\x66\x69\x66\x6f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_remove_file(p: ptr, plen: u64) -> i64
+@extern sa_std_fs_remove(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_make_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_mkdir_p(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_path(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir_all(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_make_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_set_permissions(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_mkfifo(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_rename(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_hard_link(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_symlink(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_copy_file(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_set_times_ms(p: ptr, plen: u64, a: u64, m: u64) -> i64
+@extern sa_fs_chown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@extern sa_fs_lchown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    st = call @sa_fs_chown(&PMISS, 11, 0, 0, 0, 0)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_lchown(&PMISS, 11, 0, 0, 0, 0)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    i = add h63, 1000
+    st = call @sa_fs_chown(&PMISS, 11, i, 0, 1, 0)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_lchown(&PNULF, 8, 0, 0, 0, 0)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !v
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "mv1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PO = utf8:"out.txt"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNEW = utf8:"newdir"
+@const PNOSUB = utf8:"no/sub"
+@const PAB = utf8:"a/b"
+@const PFIFO = utf8:"newfifo"
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PNULO = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULNEW = hex:\x6e\x65\x77\x64\x69\x72\x00\x78
+@const PNULAB = hex:\x61\x2f\x62\x00\x78
+@const PNULFIFO = hex:\x6e\x65\x77\x66\x69\x66\x6f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_remove_file(p: ptr, plen: u64) -> i64
+@extern sa_std_fs_remove(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_make_dir(p: ptr, plen: u64) -> i64
+@extern sa_fs_mkdir_p(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_path(p: ptr, plen: u64) -> i64
+@extern sa_fs_remove_dir_all(p: ptr, plen: u64) -> i64
+@extern sa_fs_create_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_make_dir_mode(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_set_permissions(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_mkfifo(p: ptr, plen: u64, mode: u64) -> i64
+@extern sa_fs_rename(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_hard_link(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_symlink(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_copy_file(a: ptr, alen: u64, b: ptr, blen: u64) -> i64
+@extern sa_fs_set_times_ms(p: ptr, plen: u64, a: u64, m: u64) -> i64
+@extern sa_fs_chown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@extern sa_fs_lchown(p: ptr, plen: u64, uid: u64, gid: u64, hu: u64, hg: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    st = call @sa_fs_remove_file(&PMISS, n1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_remove_dir(&PMISS, huge62)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_create_dir(&PMISS, n1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_mkdir_p(&PMISS, n1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_remove_path(&PMISS, n1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_remove_dir_all(&PMISS, huge62)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 6
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !v
+    return 42|} in
+     panb1_count t "call .Lsa_meta_path_guard" = 22
+     && panb1_count t "mov eax, 133" = 1
+     && panb1_count t "or rsi, 4096" = 1
+     && panb1_count t ".Lfstm_conv:" = 1
+     && panb1_count t "sa_fs_mkfifo:" = 1
+     && panb1_count t "sa_fs_copy_file:" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
