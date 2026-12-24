@@ -3089,7 +3089,22 @@ let make_ctx (prog : program) ~validate =
     prog.decls;
   ctx
 
+(* SLA_FRONTEND_PROF=1: per-stage frontend wall time and
+   cumulative minor words on stderr (expand is timed by the
+   caller; mono validate/main and lower rest split here).
+   Off by default; output SA is unaffected. *)
+let frontend_prof = Sys.getenv_opt "SLA_FRONTEND_PROF" <> None
+let frontend_prof_t0 = ref 0.0
+let frontend_prof_mark label =
+  if frontend_prof then begin
+    let t = Unix.gettimeofday () in
+    let g = Gc.quick_stat () in
+    Printf.eprintf "[frontend-prof] %s t=%.3f minor=%.0f\n%!" label (t -. !frontend_prof_t0) g.Gc.minor_words;
+    frontend_prof_t0 := t
+  end
+
 let monomorphize (prog : program) : program =
+  if frontend_prof then frontend_prof_t0 := Unix.gettimeofday ();
   (* Validation pass over the templates under the identity
      substitution, in a throwaway context. *)
   let vctx = make_ctx prog ~validate:true in
@@ -3116,6 +3131,7 @@ let monomorphize (prog : program) : program =
        ignore (rewrite_func vctx subst f))
     vctx.gfns;
   process_fn_queue vctx;
+  frontend_prof_mark "mono-validate";
   let ctx = make_ctx prog ~validate:false in
   let decls' =
     List.filter_map
@@ -3218,6 +3234,7 @@ let monomorphize (prog : program) : program =
   let inst_impl_decls =
     List.map (fun im -> Impl im) (List.rev !(ctx.inst_impls))
   in
+  frontend_prof_mark "mono-main";
   { decls =
       opt_decls @ res_decls @ inst_struct_decls @ inst_enum_decls
       @ inst_impl_decls
