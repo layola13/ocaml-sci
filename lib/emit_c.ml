@@ -42959,7 +42959,11 @@ static SA_UNUSED int32_t sa_cx_tm_epoll_wait(uint64_t ep, void *buf,
   if (max <= 0) return 1;
   e = sa_cx_tm_ep_find(ep);
   if (!e) return 2;
-  if (max > SA_CX_DATA_MAX / 16 || !sa_cx_out_ok(buf, max * 16))
+  /* te1 (91544): interp writes at most one record per
+     registered entry, so the out_ok need is capped at
+     min(max, ents) records; a huge max alone is not 6. */
+  if (!sa_cx_out_ok(buf,
+                    (max < (int64_t)e->n ? max : (int64_t)e->n) * 16))
     return 6;
 #if SA_CX_TM_POSIX
   {
