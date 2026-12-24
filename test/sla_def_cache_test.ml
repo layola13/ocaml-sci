@@ -4451,6 +4451,71 @@ let () =
   check "e2e64: 400-def successive chain x30 byte-equal off"
     !chain64_bench_ok;
 
+  (* layer2b-65: shape_changed single walk vs old shape-list
+     + combine/mapi/filter_map, over synthetic def lists
+     (empty, equal, hash changes at head/mid/tail/all, name
+     and kind mismatch, length mismatch both ways). *)
+  let mk65 name kind hash =
+    { name; kind; hash; section = ""; offset = 0 }
+  in
+  let old65 prev cur =
+    let shape defs = List.map (fun d -> (d.name, d.kind)) defs in
+    if shape prev <> shape cur then None
+    else
+      Some
+        (List.combine prev cur
+         |> List.mapi (fun i (a, b) ->
+                if a.hash = b.hash then None else Some (i, a, b))
+         |> List.filter_map Fun.id)
+  in
+  let base65 =
+    [ mk65 "a" Func "h1"; mk65 "b" Struct "h2";
+      mk65 "c" Func "h3"; mk65 "d" Enum "h4" ]
+  in
+  let variants65 =
+    [ []; base65;
+      mk65 "a" Func "H1" :: List.tl base65;
+      [ mk65 "a" Func "h1"; mk65 "b" Struct "H2";
+        mk65 "c" Func "h3"; mk65 "d" Enum "H4" ];
+      List.map (fun d -> { d with hash = d.hash ^ "x" }) base65;
+      mk65 "z" Func "h1" :: List.tl base65;
+      mk65 "a" Struct "h1" :: List.tl base65;
+      List.tl base65; base65 @ [ mk65 "e" Func "h5" ] ]
+  in
+  check "e2e65: shape_changed matches old two-pass"
+    (List.for_all
+       (fun cur -> shape_changed base65 cur = old65 base65 cur)
+       variants65
+     && shape_changed [] [] = Some []
+     && shape_changed [] base65 = None);
+  check "e2e65: pinned changed indices"
+    (match
+       shape_changed base65
+         [ mk65 "a" Func "h1"; mk65 "b" Struct "H2";
+           mk65 "c" Func "h3"; mk65 "d" Enum "H4" ]
+     with
+     | Some [ (1, _, _); (3, _, _) ] -> true
+     | _ -> false);
+  let chain65_idx = ref 0 in
+  let chain65_bench_ok = ref true in
+  bench43 "compile_prev65_chain400def" (fun () ->
+    let prev, prev_out, cur, cur_off =
+      List.nth chain53_pairs !chain65_idx
+    in
+    incr chain65_idx;
+    match
+      compile_prev_or_whole ~enabled:true ~prev_source:prev
+        ~prev_out ~source:cur ~whole:(fun () -> cur_off)
+    with
+    | out, Spliced ->
+        if out <> cur_off then chain65_bench_ok := false;
+        String.length out
+    | _ ->
+        chain65_bench_ok := false;
+        0);
+  check "e2e65: 400-def successive chain x30 byte-equal off"
+    !chain65_bench_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

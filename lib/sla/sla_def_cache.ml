@@ -3361,21 +3361,36 @@ let count_struct_enum_fn s =
   in
   go 0 0 0 0
 
+(* Layer 2b step 65: one walk for the shape check and the
+   changed list in [reuse_prev_prog], replacing two
+   [(name, kind)] shape lists (800 pairs on the 400-def
+   chain), a [List.combine] and a [mapi]/[filter_map] pass.
+   [None] exactly when the old shape lists differed (length,
+   name or kind at any index); otherwise [Some] of the
+   hash-differing [(index, prev, cur)] triples in index
+   order, exactly the old [changed]. *)
+let shape_changed prev cur =
+  let rec go i acc = function
+    | [], [] -> Some (List.rev acc)
+    | a :: pa, b :: cb ->
+        if a.name <> b.name || a.kind <> b.kind then None
+        else
+          go (i + 1)
+            (if a.hash = b.hash then acc else (i, a, b) :: acc)
+            (pa, cb)
+    | _ -> None
+  in
+  go 0 [] (prev, cur)
+
 let reuse_prev_prog ~prev_source ~prev_prog ~source ~name :
     Sla_ast.program option =
   try
     let prev = split_definitions prev_source in
     let cur = split_definitions source in
-    let shape defs = List.map (fun d -> (d.name, d.kind)) defs in
-    if shape prev <> shape cur then None
-    else
-      let changed =
-        List.combine prev cur
-        |> List.mapi (fun i (a, b) ->
-               if a.hash = b.hash then None else Some (i, a, b))
-        |> List.filter_map Fun.id
-      in
-      match changed with
+    match shape_changed prev cur with
+    | None -> None
+    | Some changed -> (
+        match changed with
       | [ (def_idx, _pd, cd) ]
         when cd.kind = Func && cd.name = name -> (
           let signatures = List.map split_signature prev in
@@ -3487,7 +3502,7 @@ let reuse_prev_prog ~prev_source ~prev_prog ~source ~name :
                                else d)
                             decls }
                 | _ -> None)
-      | _ -> None
+        | _ -> None)
   with _ -> None
 
 (* Returns the proof plus, when [source] parsed, the
