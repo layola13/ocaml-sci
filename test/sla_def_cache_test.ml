@@ -2496,7 +2496,7 @@ let () =
   let run_import ?(enabled = true) ?(cache_dir = import_cache)
       ?(key = import_key) ?(root = audit_root)
       ?(compile_textual = fun _ -> "SA") whole_calls =
-    compile_import_or_whole ~enabled ~cache_dir
+    compile_import_or_whole ~expand_prog:None ~enabled ~cache_dir
       ~source_dir:gather_dir ~key ~root ~compile_textual
       ~whole:(fun () -> incr whole_calls; "SA")
   in
@@ -2657,7 +2657,7 @@ let () =
     "@import \"a.sla\"; fn m() -> i32 { return a(); }" in
   let nested_cache = Filename.concat nested_dir "cache70" in
   let run_nested wc =
-    compile_import_or_whole ~enabled:true
+    compile_import_or_whole ~expand_prog:None ~enabled:true
       ~cache_dir:nested_cache ~source_dir:nested_dir
       ~key:(Filename.concat nested_dir "root.sla")
       ~root:nested_root
@@ -5036,7 +5036,7 @@ let () =
   Unix.putenv "SA_STD_PATH" std71;
   Unix.putenv "SLA_DEFCACHE_WHOLE_SA_KEEP" "2";
   let run71 wc =
-    compile_import_or_whole ~enabled:true ~cache_dir:cache71
+    compile_import_or_whole ~expand_prog:None ~enabled:true ~cache_dir:cache71
       ~source_dir:src71
       ~key:(Filename.concat src71 "root.sla") ~root:root71
       ~compile_textual:(fun _ -> "XX")
@@ -5221,6 +5221,210 @@ let () =
   Unix.putenv "SLA_DEFCACHE_MAX_MB" "1024";
   Unix.putenv "SLA_DEFCACHE_MAX_ENTRIES" "10000";
   Unix.putenv "SLA_DEFCACHE_EVICT_INTERVAL_S" "60";
+
+  (* layer 2b step 73a: unified cross-layer budget.  Each
+     layer alone fits the entries cap (4 files, 2 textual,
+     cap 3 for files alone would evict 1 -- combined 6
+     evicts the 3 globally coldest across layers,
+     including a .graphprev manifest); keep protections;
+     under combined cap no-op; env-gated unified sweep. *)
+  let dir73 =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "sla-defcache73-%d" (Unix.getpid ()))
+  in
+  (try Unix.mkdir dir73 0o755 with _ -> ());
+  let wf73 path data =
+    let oc = open_out_bin path in
+    output_string oc data; close_out oc
+  in
+  let age73 path t = Unix.utimes path t t in
+  let p73 n = Filename.concat dir73 n in
+  (try Unix.mkdir (p73 "whole_sa") 0o755 with _ -> ());
+  List.iter
+    (fun (n, t) ->
+       wf73 (p73 n) (String.make 100 'x'); age73 (p73 n) t)
+    [ ("x.graphprev", 500.); ("a.prev", 1000.);
+      ("whole_sa/c.sa", 2000.); ("b.prev", 3000.) ];
+  let module ES73 = Textual_entry_store (Duck_store) in
+  let st73 = Duck_store.open_store dir73 in
+  let entry73 src =
+    { entry_fingerprint = "fp73"; entry_source = src }
+  in
+  ES73.save_keyed st73 "rootA" (entry73 "srcA");
+  ES73.save_keyed st73 "rootB" (entry73 "srcB");
+  Duck_store.set_meta st73
+    [ (ES73.lru_key_of (ES73.meta_key_for "rootA"), "1500.000");
+      (ES73.lru_key_of (ES73.meta_key_for "rootB"), "2500.000") ];
+  check "unified73: combined cap evicts globally coldest"
+    (let evicted, _ =
+       ES73.evict_unified st73 ~dir:dir73 ~max_bytes:0
+         ~max_entries:3 ~keep_files:[] ~keep_key:None
+     in
+     evicted = 3
+     && not (Sys.file_exists (p73 "x.graphprev"))
+     && not (Sys.file_exists (p73 "a.prev"))
+     && ES73.load_keyed st73 "rootA" = None
+     && Sys.file_exists (p73 "whole_sa/c.sa")
+     && Sys.file_exists (p73 "b.prev")
+     && Duck_store.get_meta st73 (ES73.meta_key_for "rootB")
+        <> None);
+  check "unified73: under combined cap is a no-op"
+    (ES73.evict_unified st73 ~dir:dir73 ~max_bytes:0
+       ~max_entries:3 ~keep_files:[] ~keep_key:None
+     = (0, 0));
+  check "unified73: keep file+key survive, next coldest goes"
+    (let evicted, _ =
+       ES73.evict_unified st73 ~dir:dir73 ~max_bytes:0
+         ~max_entries:2
+         ~keep_files:[ p73 "whole_sa/c.sa" ]
+         ~keep_key:(Some (ES73.meta_key_for "rootB"))
+     in
+     evicted = 1
+     && Sys.file_exists (p73 "whole_sa/c.sa")
+     && not (Sys.file_exists (p73 "b.prev"))
+     && Duck_store.get_meta st73 (ES73.meta_key_for "rootB")
+        <> None);
+  Unix.putenv "SLA_DEFCACHE_MAX_MB" "0";
+  Unix.putenv "SLA_DEFCACHE_MAX_ENTRIES" "1";
+  Unix.putenv "SLA_DEFCACHE_EVICT_INTERVAL_S" "0";
+  ES73.maybe_evict_unified st73 ~dir:dir73
+    ~marker_name:".defcache.evict-duck" ~keep_files:[]
+    ~keep_key:(Some (ES73.meta_key_for "rootB"));
+  check "unified73: env-gated unified sweep enforces cap"
+    (not (Sys.file_exists (p73 "whole_sa/c.sa"))
+     && Duck_store.get_meta st73 (ES73.meta_key_for "rootB")
+        <> None);
+  Duck_store.close st73;
+  Unix.putenv "SLA_DEFCACHE_MAX_MB" "1024";
+  Unix.putenv "SLA_DEFCACHE_MAX_ENTRIES" "10000";
+  Unix.putenv "SLA_DEFCACHE_EVICT_INTERVAL_S" "60";
+
+  (* layer 2b step 73b: dep-edit splice on an
+     audit-refused (nested import) graph.  Body-only
+     single-fn dep edit splices byte-equal without whole;
+     allocation-changing / const / two-def / two-file
+     edits and a corrupt manifest re-mint whole. *)
+  let src73 = Filename.concat dir73 "src" in
+  (try Unix.mkdir src73 0o755 with _ -> ());
+  let b73_v1 =
+    "const K73: i32 = 7; \
+     fn b() -> i32 { let x = 2; return x + K73; } \
+     fn b2() -> i32 { return 10; }"
+  in
+  wf73 (Filename.concat src73 "b.sla") b73_v1;
+  wf73 (Filename.concat src73 "a.sla")
+    "@import \"b.sla\"; fn a() -> i32 { return b() + b2(); }";
+  let root73 =
+    "@import \"a.sla\"; fn m() -> i32 { return a(); }"
+  in
+  let cache73 = Filename.concat dir73 "cache" in
+  let key73 = Filename.concat src73 "root.sla" in
+  let expected73 () =
+    Sla_lower.lower_program
+      (Sla_import.expand_source ~dir:src73 root73)
+  in
+  let run73 wc =
+    compile_import_or_whole
+      ~expand_prog:
+        (Some
+           (fun () ->
+             Sla_import.expand_source ~dir:src73 root73))
+      ~enabled:true ~cache_dir:cache73 ~source_dir:src73
+      ~key:key73 ~root:root73
+      ~compile_textual:(fun t ->
+        Sla_lower.lower_program (Sla_parser.parse_source t))
+      ~whole:(fun () -> incr wc; expected73 ())
+  in
+  check "depsplice73: nested graph mints + manifest"
+    (let wc = ref 0 in
+     let out, oc = run73 wc in
+     out = expected73 () && !wc = 1
+     && oc = Import_whole_sa_minted true
+     && load_graph_manifest ~cache_dir:cache73 ~key:key73
+        <> None);
+  check "depsplice73: warm hit skips whole"
+    (let wc = ref 0 in
+     let out, oc = run73 wc in
+     out = expected73 () && !wc = 0
+     && oc = Import_whole_sa_hit);
+  wf73 (Filename.concat src73 "b.sla")
+    (replace_once b73_v1 "let x = 2" "let x = 5");
+  check "depsplice73: body-only dep edit splices, byte-equal"
+    (let wc = ref 0 in
+     let out, oc = run73 wc in
+     out = expected73 () && !wc = 0
+     && oc = Import_whole_sa_spliced true);
+  check "depsplice73: spliced version warm-hits"
+    (let wc = ref 0 in
+     let out, oc = run73 wc in
+     out = expected73 () && !wc = 0
+     && oc = Import_whole_sa_hit);
+  wf73 (Filename.concat src73 "b.sla")
+    "const K73: i32 = 7; \
+     fn b() -> i32 { let x = 5; let y = 9; return x + K73; } \
+     fn b2() -> i32 { return 10; }";
+  check "depsplice73: allocation-changing edit re-mints whole"
+    (let wc = ref 0 in
+     let out, oc = run73 wc in
+     out = expected73 () && !wc = 1
+     && oc = Import_whole_sa_minted true);
+  wf73 (Filename.concat src73 "b.sla")
+    "const K73: i32 = 8; \
+     fn b() -> i32 { let x = 5; let y = 9; return x + K73; } \
+     fn b2() -> i32 { return 10; }";
+  check "depsplice73: const edit re-mints whole"
+    (let wc = ref 0 in
+     let out, oc = run73 wc in
+     out = expected73 () && !wc = 1
+     && oc = Import_whole_sa_minted true);
+  wf73 (Filename.concat src73 "b.sla")
+    "const K73: i32 = 8; \
+     fn b() -> i32 { let x = 6; let y = 9; return x + K73; } \
+     fn b2() -> i32 { return 11; }";
+  check "depsplice73: two-def edit re-mints whole"
+    (let wc = ref 0 in
+     let out, oc = run73 wc in
+     out = expected73 () && !wc = 1
+     && oc = Import_whole_sa_minted true);
+  wf73 (Filename.concat src73 "b.sla")
+    "const K73: i32 = 8; \
+     fn b() -> i32 { let x = 7; let y = 9; return x + K73; } \
+     fn b2() -> i32 { return 11; }";
+  wf73 (graph_manifest_path ~cache_dir:cache73 ~key:key73)
+    "corrupt";
+  check "depsplice73: corrupt manifest re-mints whole"
+    (let wc = ref 0 in
+     let out, oc = run73 wc in
+     out = expected73 () && !wc = 1
+     && oc = Import_whole_sa_minted true
+     && load_graph_manifest ~cache_dir:cache73 ~key:key73
+        <> None);
+  (* step 73 regression: a string-literal content edit
+     keeps every counter total and the SLA_STR set, but
+     the previous tail's const content is stale; the
+     allocation proof now compares skeleton const tables
+     and refuses instead of mis-splicing *)
+  check "const73: literal content edit does not mis-splice"
+    (let prev =
+       "fn f() -> string { return \"aaa\"; } \
+        fn g() -> string { return f(); }"
+     in
+     let cur =
+       "fn f() -> string { return \"bbb\"; } \
+        fn g() -> string { return f(); }"
+     in
+     let prev_out =
+       Sla_lower.lower_program (Sla_parser.parse_source prev)
+     in
+     let cur_out =
+       Sla_lower.lower_program (Sla_parser.parse_source cur)
+     in
+     let out, oc =
+       compile_prev_or_whole ~enabled:true ~prev_source:prev
+         ~prev_out ~source:cur ~whole:(fun () -> cur_out)
+     in
+     out = cur_out
+     && (match oc with Whole_fallback _ -> true | _ -> false));
 
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;

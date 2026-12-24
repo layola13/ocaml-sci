@@ -31,6 +31,11 @@ let compile_to_sa ?filename src =
       if Sla_def_cache.has_import src then
         fst
           (Sla_def_cache.compile_import_or_whole ~enabled:true
+             ~expand_prog:
+               (Some
+                  (fun () ->
+                    Sla_import.expand_source
+                      ~dir:(Filename.dirname f) src))
              ~cache_dir:(Sla_def_cache.cache_dir_of_env ())
              ~source_dir:(Filename.dirname f) ~key:f ~root:src
              ~compile_textual:(fun text ->

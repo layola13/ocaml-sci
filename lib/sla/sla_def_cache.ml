@@ -2681,6 +2681,255 @@ let splice_skeleton_changed ~prev_out ~name ~fresh_out =
       | None -> None)
   | _ -> None
 
+(* Layer 2b step 73: graph-shape splice.  A modelled
+   import graph's whole SA does not pass the step-5/6
+   audits: modelled [.sai] externs (including
+   [sa_print_bytes]) are ordinary body-stream declarations
+   emitted after the const table in declaration order, not
+   generated head externs before it, so [partition_sa_output]
+   refuses every real crate and the step-12 splice can
+   never fire there.  This route replaces the changed
+   section in place in the previous output -- head, consts,
+   externs, helpers and every other section stay
+   byte-identical, no canonical reassembly -- under audits
+   adapted to that shape, every doubt [None]:
+   - item order is preamble, consts, head helpers, body
+     stream (externs/functions interleaved), body helpers,
+     with no duplicate definition names and exactly one
+     [Sa_func name];
+   - the fresh section is the skeleton lowering's only
+     function section (its externs/consts/helpers are
+     discarded; the previous tail must already serve them);
+   - counter alignment plus neighbour bounds: real
+     function sections do not continue exactly (unemitted
+     allocations leave register gaps between sections), so
+     [audit_counter_order]'s exact continuation is false
+     on this corpus and is not required here; instead the
+     shifted section must sit strictly between its
+     neighbours' counter bounds per family.  The caller
+     must have run the strict allocation proof first
+     (start-gap and per-family totals unchanged, const
+     tables identical): that proof is what makes the
+     minima-aligned shift equal the whole lowering's
+     section, and the bounds audit is the local sanity
+     check that it collides with no neighbour;
+   - the tail delta audit below: the replacement
+     section's tail requirements and generated-extern
+     mentions are identical to the cached section's, so
+     helper/const/extern registration replays exactly.
+   The fresh section's trailing-whitespace separator is
+   taken from the cached section it replaces. *)
+let splice_graph_changed ~prev_out ~name ~skeleton
+    ~fresh_section =
+  try
+    let fresh =
+      match fresh_section with
+      | Some section -> (
+          match body_item_of_section section with
+          | Some { sa_kind = Sa_func n; _ } when n = name ->
+              Some section
+          | _ -> None)
+      | None -> (
+          match skeleton with
+          | None -> None
+          | Some skeleton ->
+              let items =
+                split_sa_output
+                  (Sla_lower.lower_program skeleton)
+              in
+              let funcs =
+                List.filter_map
+                  (fun it ->
+                     match it.sa_kind with
+                     | Sa_func n -> Some (n, it.sa_text)
+                     | _ -> None)
+                  items
+              in
+              (match funcs with
+               | [ (n, section) ] when n = name -> Some section
+               | _ -> None))
+    in
+    match fresh with
+    | None -> None
+    | Some fresh ->
+        let items = split_sa_output prev_out in
+        let graph_rank = function
+          | Sa_preamble -> 0
+          | Sa_const _ -> 1
+          | Sa_head_helper _ -> 2
+          | Sa_extern _ | Sa_func _ -> 3
+          | Sa_body_helper _ -> 4
+        in
+        let order_ok =
+          let rec go prev = function
+            | [] -> true
+            | it :: rest ->
+                let r = graph_rank it.sa_kind in
+                r >= prev && go r rest
+          in
+          go 0 items
+        in
+        let seen = Hashtbl.create 64 in
+        let dup =
+          List.exists
+            (fun it ->
+               match it.sa_kind with
+               | Sa_preamble | Sa_const _ -> false
+               | Sa_extern n | Sa_func n | Sa_head_helper n
+               | Sa_body_helper (_, n) ->
+                   if Hashtbl.mem seen n then true
+                   else begin
+                     Hashtbl.add seen n ();
+                     false
+                   end)
+            items
+        in
+        let func_items =
+          List.filter_map
+            (fun it ->
+               match it.sa_kind with
+               | Sa_func n -> Some (n, it.sa_text)
+               | _ -> None)
+            items
+        in
+        let cached =
+          List.filter (fun (n, _) -> n = name) func_items
+        in
+        (match (order_ok, dup, cached) with
+         | true, false, [ (_, cached_section) ] -> (
+             match
+               counter_align_delta ~cached:cached_section ~fresh
+             with
+             | None -> None
+             | Some delta ->
+                 let shifted =
+                   shift_sa_section ~from:zero_counters
+                     ~into:delta fresh
+                 in
+                 (* separator from the cached section *)
+                 let rstrip s =
+                   let i = ref (String.length s) in
+                   while
+                     !i > 0
+                     && (match s.[!i - 1] with
+                         | ' ' | '\t' | '\n' | '\r' -> true
+                         | _ -> false)
+                   do
+                     decr i
+                   done;
+                   ( String.sub s 0 !i,
+                     String.sub s !i (String.length s - !i) )
+                 in
+                 let shifted_core, _ = rstrip shifted in
+                 let _, cached_sep = rstrip cached_section in
+                 let replacement = shifted_core ^ cached_sep in
+                 (* neighbour bounds per counter family *)
+                 let bounds_ok =
+                   let spans =
+                     List.map
+                       (fun (n, text) ->
+                          ( n,
+                            section_counter_span
+                              (if n = name then replacement
+                               else text) ))
+                       func_items
+                   in
+                   let rec find_prev prev = function
+                     | [] -> None
+                     | (n, span) :: rest ->
+                         if n = name then
+                           Some (prev, span, rest)
+                         else find_prev (Some span) rest
+                   in
+                   match find_prev None spans with
+                   | None -> false
+                   | Some (prev_span, span, rest) ->
+                       let next_span =
+                         match rest with
+                         | (_, s) :: _ -> Some s
+                         | [] -> None
+                       in
+                       let fam get =
+                         let cur = get span in
+                         let prev_max =
+                           match prev_span with
+                           | Some s -> (
+                               match get s with
+                               | [] -> None
+                               | vs ->
+                                   Some (List.fold_left max 0 vs))
+                           | None -> None
+                         in
+                         let next_min =
+                           match next_span with
+                           | Some s -> (
+                               match get s with
+                               | [] -> None
+                               | v :: _ -> Some v)
+                           | None -> None
+                         in
+                         (match (cur, prev_max) with
+                          | v :: _, Some pm -> v > pm
+                          | _ -> true)
+                         &&
+                         match (cur, next_min) with
+                         | _ :: _, Some nm ->
+                             List.fold_left max 0 cur < nm
+                         | _ -> true
+                       in
+                       fam (fun s -> s.span_reg)
+                       && fam (fun s -> s.span_label)
+                       && fam (fun s -> s.span_macro)
+                 in
+                 if not bounds_ok then None
+                 else
+                   (* Tail delta audit: the replacement
+                      section's tail requirements (helper /
+                      string-const first references, in
+                      order) and generated-extern mentions
+                      are identical to the cached
+                      section's.  Every other section is
+                      byte-identical and the extern
+                      declaration set is fixed by the
+                      unchanged graph, so helper/const/
+                      extern registration during a whole
+                      lowering of the new graph replays the
+                      previous sequence exactly and the
+                      previous head/tail stays byte-exact.
+                      Invisible registrations are covered
+                      by the caller's const-table proof
+                      (unused literals) and head-flag
+                      identity (implied consts).  This is
+                      stricter than the step-5 plan audit
+                      (which compares helper sets, not
+                      registration order) and needs no
+                      scan of the other sections. *)
+                   let tail_ok =
+                     tail_requirements replacement
+                     = tail_requirements cached_section
+                     && section_mentions replacement
+                          "sa_print_bytes"
+                        = section_mentions cached_section
+                            "sa_print_bytes"
+                     && section_mentions replacement
+                          "sa_fmt_f64_shortest_into"
+                        = section_mentions cached_section
+                            "sa_fmt_f64_shortest_into"
+                   in
+                   if not tail_ok then None
+                   else
+                     Some
+                       (String.concat ""
+                          (List.map
+                             (fun it ->
+                                match it.sa_kind with
+                                | Sa_func n when n = name ->
+                                    replacement
+                                | _ -> it.sa_text)
+                             items)))
+         | _ -> None)
+  with _ -> None
+
 (* Layer 2b step 13: source-level end-to-end entry.  Given
    the previous whole lowering [prev_out], the new [source]
    and the one changed definition [name], parse the source,
@@ -2771,6 +3020,11 @@ type preparsed = {
   pp_prog : Sla_ast.program;
   pp_skeleton : Sla_ast.program option option;
   pp_fresh_section : string option;
+  (* step 73: the proof-lowered changed section without
+     the step-56 audit gate, for the graph splice whose
+     own tail/const audits discharge what the gate
+     protected on the [splice_cached] route *)
+  pp_changed_section : string option;
 }
 
 let splice_source_changed_pp ~preparsed ~prev_out ~name ~source :
@@ -3236,10 +3490,21 @@ let sentinel_source =
    these decls. *)
 let sentinel_prog = lazy (Sla_parser.parse_source sentinel_source)
 
+(* Step 73: [Proof_spans] also carries the skeleton const
+   table [(number, content)].  Counter alignment only
+   proves the changed section references the same
+   [SLA_STR_<k>] set; a string-literal content edit
+   (["aaa"] -> ["bbb"]) keeps that set and every counter
+   total, yet the spliced output would reuse the previous
+   tail's stale const content -- a silent mis-splice the
+   step-73 real-corpus audit reproduced on the
+   single-file path.  Prev/cur skeleton const tables must
+   be identical for the splice to proceed. *)
 type allocation_proof =
   | Proof_defer
   | Proof_refuse
-  | Proof_spans of counter_span * counter_span
+  | Proof_spans of
+      counter_span * counter_span * (int * string) list
 
 let body_func_sections body =
   List.filter_map
@@ -3550,19 +3815,19 @@ let reuse_prev_prog ~prev_source ~prev_prog ~source ~name :
    re-parses to report its own [Parse_failed].  Step 61:
    [prog_override] is a step-61 reused-decl program for
    exactly this [source], standing in for its full parse. *)
-let allocation_spans_of_source_uncached ?prog_override ~name
-    source =
+(* Step 73: the proof core over an already-built program,
+   so the import-graph splice (whose current program is
+   [Sla_import.expand_source]'s output, not a parse of one
+   text) runs exactly the step-25/26 proof the single-file
+   path runs. *)
+let allocation_spans_of_prog ~name prog =
   try
-    let prog =
-      match prog_override with
-      | Some prog -> prog
-      | None -> Sla_parser.parse_source source
-    in
-    let pp ?(fresh = None) skeleton =
+    let pp ?(fresh = None) ?(changed = None) skeleton =
       Some
         { pp_prog = prog;
           pp_skeleton = skeleton;
-          pp_fresh_section = fresh
+          pp_fresh_section = fresh;
+          pp_changed_section = changed
         }
     in
     let collides =
@@ -3624,21 +3889,43 @@ let allocation_spans_of_source_uncached ?prog_override ~name
                     then Some changed
                     else None
                   in
+                  let consts =
+                    List.filter_map
+                      (fun it ->
+                         match it.sa_kind with
+                         | Sa_const (k, c) -> Some (k, c)
+                         | _ -> None)
+                      items
+                    |> List.sort compare
+                  in
                   Some
                     ( section_counter_span changed,
                       section_counter_span sentinel_section,
-                      fresh )
+                      consts, fresh, changed )
               | _ -> None
             with _ -> None
           in
           match spans with
-          | Some (changed, sentinel_span, fresh) ->
-              ( Proof_spans (changed, sentinel_span),
-                pp ~fresh (Some (Some skeleton)) )
+          | Some (changed, sentinel_span, consts, fresh,
+                  changed_section) ->
+              ( Proof_spans (changed, sentinel_span, consts),
+                pp ~fresh ~changed:(Some changed_section)
+                  (Some (Some skeleton)) )
           | None ->
               if plain_skeleton_ok skeleton then
                 (Proof_refuse, pp (Some (Some skeleton)))
               else (Proof_defer, pp (Some (Some skeleton))))
+  with _ -> (Proof_defer, None)
+
+let allocation_spans_of_source_uncached ?prog_override ~name
+    source =
+  try
+    let prog =
+      match prog_override with
+      | Some prog -> prog
+      | None -> Sla_parser.parse_source source
+    in
+    allocation_spans_of_prog ~name prog
   with _ -> (Proof_defer, None)
 
 (* Layer 2b step 52: in-process memo for the proof above.
@@ -3678,6 +3965,47 @@ let allocation_spans_of_source ?prog_override ~name source =
             | [] -> []);
       result
 
+let proofs_unchanged prev_proof cur_proof =
+  match (prev_proof, cur_proof) with
+  | Proof_spans (a_changed, a_sentinel, a_consts),
+    Proof_spans (b_changed, b_sentinel, b_consts) ->
+      let min_of = function [] -> None | v :: _ -> Some v in
+      let minima_eq a b =
+        min_of a.span_reg = min_of b.span_reg
+        && min_of a.span_label = min_of b.span_label
+        && min_of a.span_macro = min_of b.span_macro
+      in
+      let sentinel_ok s =
+        min_of s.span_reg <> None
+        && min_of s.span_label <> None
+        && min_of s.span_macro <> None
+      in
+      sentinel_ok a_sentinel && sentinel_ok b_sentinel
+      && minima_eq a_changed b_changed
+      && minima_eq a_sentinel b_sentinel
+      && a_consts = b_consts
+  | Proof_refuse, _ | _, Proof_refuse -> false
+  | _ -> true
+
+(* Step 73 strict form for the import-graph splice: both
+   sides must produce [Proof_spans] with equal minima.
+   The single-file path may defer to the downstream splice
+   audits (a skeleton that cannot be built refuses there
+   on its own); the graph path reconstructs the previous
+   program, so any deferral is a refusal -- whole re-mint
+   stays the answer for every unproven shape.  Returns
+   the current preparsed program for the splice. *)
+let start_gap_unchanged_prog ~prev_prog ~prog ~name =
+  let prev_proof, _ = allocation_spans_of_prog ~name prev_prog in
+  let cur_proof, cur_pp = allocation_spans_of_prog ~name prog in
+  let unchanged =
+    match (prev_proof, cur_proof) with
+    | Proof_spans _, Proof_spans _ ->
+        proofs_unchanged prev_proof cur_proof
+    | _ -> false
+  in
+  (unchanged, cur_pp)
+
 (* Also returns the current source's preparsed program so
    the splice need not parse it again (step 51). *)
 let start_gap_unchanged ~prev_source ~source ~name =
@@ -3697,28 +4025,7 @@ let start_gap_unchanged ~prev_source ~source ~name =
   let cur_proof, cur_pp =
     allocation_spans_of_source ?prog_override ~name source
   in
-  let unchanged =
-    match (prev_proof, cur_proof) with
-    | Proof_spans (a_changed, a_sentinel),
-      Proof_spans (b_changed, b_sentinel) ->
-        let min_of = function [] -> None | v :: _ -> Some v in
-        let minima_eq a b =
-          min_of a.span_reg = min_of b.span_reg
-          && min_of a.span_label = min_of b.span_label
-          && min_of a.span_macro = min_of b.span_macro
-        in
-        let sentinel_ok s =
-          min_of s.span_reg <> None
-          && min_of s.span_label <> None
-          && min_of s.span_macro <> None
-        in
-        sentinel_ok a_sentinel && sentinel_ok b_sentinel
-        && minima_eq a_changed b_changed
-        && minima_eq a_sentinel b_sentinel
-    | Proof_refuse, _ | _, Proof_refuse -> false
-    | _ -> true
-  in
-  (unchanged, cur_pp)
+  (proofs_unchanged prev_proof cur_proof, cur_pp)
 
 let compile_prev_or_whole ~enabled ~prev_source ~prev_out
     ~source ~whole : string * compile_outcome =
@@ -3827,7 +4134,7 @@ let envtag_excluded =
     "SLA_DEFCACHE_LOCK_TIMEOUT_MS"; "SLA_MOVE_STATS";
     "SLA_DEFCACHE_MAX_MB"; "SLA_DEFCACHE_MAX_ENTRIES";
     "SLA_DEFCACHE_EVICT_INTERVAL_S";
-    "SLA_DEFCACHE_WHOLE_SA_KEEP" ]
+    "SLA_DEFCACHE_WHOLE_SA_KEEP"; "SLA_DEFCACHE_TRACE" ]
 
 let envtag_of_pairs ~build pairs =
   let body =
@@ -4035,7 +4342,9 @@ let cache_entry_files ~dir =
   scan ""
     (fun n ->
       Filename.check_suffix n ".prev"
-      || contains_sub n ".prev.tmp.")
+      || contains_sub n ".prev.tmp."
+      || Filename.check_suffix n ".graphprev"
+      || contains_sub n ".graphprev.tmp.")
   @ scan "whole_sa"
       (fun n ->
         Filename.check_suffix n ".sa"
@@ -4116,10 +4425,39 @@ let evict_due ~dir ~marker_name =
   end;
   due
 
+(* Layer 2b step 73: cross-layer unified budget.  Steps
+   71/72 each applied the full caps to their own layer, so
+   the cache could reach ~2x MAX_MB (files + textual).
+   The caps are now one budget over both layers: the
+   unified sweep in [Textual_entry_store.evict_unified]
+   (run where the store is open, the import path) evicts
+   globally coldest across layers until the combined
+   bytes/entries fit.  This file-only sweep (prev-pair
+   save, no store open -- opening Duck here could race the
+   import path's already-open store and resurrect evicted
+   rows at its close) charges the Duck store file's size
+   against the byte budget by stat alone: conservative
+   (the file also holds defs/edges/meta overhead), so the
+   file layer shrinks to fit what the textual layer
+   leaves.  The entries dimension is unified only at the
+   unified sweep; here it stays file-only.  A Duck file
+   alone over budget leaves a 1-byte file budget: every
+   file but [keep] is evictable, which is the budget
+   speaking, not a malfunction. *)
+let duck_store_bytes ~dir =
+  try
+    (Unix.stat (Filename.concat dir "sla_defcache.duck"))
+      .Unix.st_size
+  with _ -> 0
+
 let maybe_evict_cache ~dir ~keep =
   try
     if evict_due ~dir ~marker_name:".defcache.evict" then begin
       let max_bytes, max_entries = evict_limits_of_env () in
+      let max_bytes =
+        if max_bytes <= 0 then max_bytes
+        else max 1 (max_bytes - duck_store_bytes ~dir)
+      in
       ignore
         (evict_cache_dir ~dir ~max_bytes ~max_entries ~keep)
     end
@@ -5084,7 +5422,11 @@ module Textual_entry_store (S : STORE) = struct
      evicted entries go with them; a companion whose entry
      is already gone is orphan litter and is deleted (not
      counted as an entry) whenever a sweep runs. *)
-  let evict store ~max_bytes ~max_entries ~keep =
+  (* [(key, bytes, lru_time)] per textual entry plus orphan
+     companion keys; shared by the textual-only sweep and
+     the step-73 unified sweep so both layers measure a
+     textual entry identically. *)
+  let textual_entries store =
     let rows = S.meta_entries store in
     let lru_of k =
       match List.assoc_opt (lru_key_of k) rows with
@@ -5127,6 +5469,10 @@ module Textual_entry_store (S : STORE) = struct
            else None)
         rows
     in
+    (entries, orphans)
+
+  let evict store ~max_bytes ~max_entries ~keep =
+    let entries, orphans = textual_entries store in
     let total =
       List.fold_left (fun a (_, size, _) -> a + size) 0 entries
     in
@@ -5178,6 +5524,121 @@ module Textual_entry_store (S : STORE) = struct
       then begin
         let max_bytes, max_entries = evict_limits_of_env () in
         ignore (evict store ~max_bytes ~max_entries ~keep)
+      end
+    with _ -> ()
+
+  (* Layer 2b step 73: unified cross-layer budget.  One
+     cap pair over file entries ([*.prev] / [*.graphprev] /
+     [whole_sa/*.sa], step 71) plus textual entries (step
+     72) combined -- previously each layer spent the full
+     cap, so the cache could reach ~2x MAX_MB.  Victims
+     are globally coldest across layers (stale tmp first,
+     then recency: file mtime vs textual LRU stamp, legacy
+     unstamped textual at time 0), so a hot textual entry
+     survives a cold whole-SA file and vice versa.
+     [keep_files] / [keep_key] (the root being compiled:
+     its whole-SA target, graph manifest and textual
+     entry) are never evicted, so a single entry larger
+     than the cap survives its own mint and is retired by
+     a later sweep.  Returns (evicted, bytes_freed) over
+     both layers; orphan companions are cleaned whenever
+     the sweep runs.  Best-effort like both parents: a
+     failed remove/delete only leaves the cache larger. *)
+  let evict_unified store ~dir ~max_bytes ~max_entries
+      ~keep_files ~keep_key =
+    let entries, orphans = textual_entries store in
+    let files = cache_entry_files ~dir in
+    let total =
+      List.fold_left (fun a f -> a + f.cef_size) 0 files
+      + List.fold_left (fun a (_, size, _) -> a + size) 0 entries
+    in
+    let count = List.length files + List.length entries in
+    let over total count =
+      (max_bytes > 0 && total > max_bytes)
+      || (max_entries > 0 && count > max_entries)
+    in
+    if not (over total count) then begin
+      if orphans <> [] then S.delete_meta store orphans;
+      (0, 0)
+    end
+    else
+      let victims =
+        List.map
+          (fun f -> (`File f, f.cef_size, f.cef_mtime, f.cef_tmp))
+          files
+        @ List.map
+            (fun (k, size, ts) -> (`Textual k, size, ts, false))
+            entries
+        |> List.sort
+             (fun (ka, _, ta, tmpa) (kb, _, tb, tmpb) ->
+                match (tmpa, tmpb) with
+                | true, false -> -1
+                | false, true -> 1
+                | _ -> (
+                    match compare ta tb with
+                    | 0 ->
+                        String.compare
+                          (match ka with
+                           | `File f -> f.cef_path
+                           | `Textual k -> k)
+                          (match kb with
+                           | `File f -> f.cef_path
+                           | `Textual k -> k)
+                    | c -> c))
+      in
+      let rec go total count evicted freed textual_victims =
+        function
+        | [] -> (evicted, freed, textual_victims)
+        | (victim, size, _, _) :: rest ->
+            if not (over total count) then
+              (evicted, freed, textual_victims)
+            else
+              match victim with
+              | `File f when List.mem f.cef_path keep_files ->
+                  go total count evicted freed textual_victims
+                    rest
+              | `Textual k when Some k = keep_key ->
+                  go total count evicted freed textual_victims
+                    rest
+              | `File f -> (
+                  match
+                    (try Sys.remove f.cef_path; true
+                     with _ -> false)
+                  with
+                  | true ->
+                      go (total - size) (count - 1)
+                        (evicted + 1) (freed + size)
+                        textual_victims rest
+                  | false ->
+                      go total count evicted freed
+                        textual_victims rest)
+              | `Textual k ->
+                  go (total - size) (count - 1) (evicted + 1)
+                    (freed + size) (k :: textual_victims) rest
+      in
+      let evicted, freed, textual_victims =
+        go total count 0 0 [] victims
+      in
+      if textual_victims <> [] || orphans <> [] then
+        S.delete_meta store
+          (orphans
+           @ List.concat_map
+               (fun k -> [ k; lru_key_of k ])
+               textual_victims);
+      (evicted, freed)
+
+  (* Throttled unified sweep; [marker_name] keeps the two
+     step-71/72 trigger slots (store-open and post-mint)
+     from consuming each other, both now enforcing the
+     one combined budget. *)
+  let maybe_evict_unified store ~dir ~marker_name ~keep_files
+      ~keep_key =
+    try
+      if evict_due ~dir ~marker_name then begin
+        let max_bytes, max_entries = evict_limits_of_env () in
+        ignore
+          (evict_unified store ~dir ~max_bytes ~max_entries
+             ~keep_files ~keep_key)
       end
     with _ -> ()
 end
@@ -5359,6 +5820,19 @@ type import_assemble_outcome =
       textual_assemble_outcome * compile_outcome option * bool
   | Import_whole_sa_hit
   | Import_whole_sa_minted of bool
+  | Import_whole_sa_spliced of bool
+(* step 73: a dep edit spliced into the previous whole SA
+   without running [whole]; the bool is whether the spliced
+   output was persisted under the new fingerprint. *)
+
+let import_outcome_name = function
+  | Import_disabled -> "disabled"
+  | Import_gather_refused -> "gather_refused"
+  | Import_store_unavailable -> "store_unavailable"
+  | Import_assembled _ -> "assembled"
+  | Import_whole_sa_hit -> "whole_sa_hit"
+  | Import_whole_sa_minted _ -> "whole_sa_minted"
+  | Import_whole_sa_spliced _ -> "whole_sa_spliced"
 (* second component (layer 2b step 37): on a textual hit, how
    the prev-pair splice cache served the entry source
    ([Cached_no_change] = compile_textual not called at all,
@@ -5543,10 +6017,450 @@ let whole_sa_file ~cache_dir ~key ~fingerprint =
              ^ envtag_sla ()))
      ^ ".sa")
 
-let compile_import_or_whole_locked ~cache_dir ~source_dir ~key
-    ~root ~compile_textual ~whole : string * import_assemble_outcome =
+(* Layer 2b step 73: dep-edit incremental splice for
+   whole-SA (audit-refused) graphs.  Until now any dep
+   edit changed the closure fingerprint and re-ran [whole]
+   once -- the coarsest granularity left.  The largest
+   subset provable with the machinery already trusted on
+   the single-file path: exactly one file of the graph
+   (root or one [.sla] dep; modelled surfaces byte-identical,
+   path set unchanged) differs from the persisted graph
+   manifest, inside it exactly one plain [fn] definition
+   differs, its header (name/params/return, whitespace
+   aside) is identical -- a body-only edit -- and the
+   section carries no [struct]/[enum] and exactly its own
+   [fn] (so the graph type surface is unchanged).  Then:
+   the current program is the caller's real expansion
+   ([expand_prog], [Sla_import.expand_source] in the
+   frontend -- no textual-expansion equivalence is
+   claimed), the previous program is that same program
+   with the changed decl swapped back to the manifest's
+   previous section parsed under the previous graph's
+   exact union type surface (tokenized from the manifest;
+   duplicate surface names refuse, since seed order would
+   matter), and the splice must pass the strict
+   step-25/26 allocation proof on both programs plus every
+   [splice_source_changed_pp] audit against the previous
+   whole SA (located by the manifest graph's fingerprint
+   name, so it is the whole lowering of exactly that
+   graph).  Allocation-changing edits, signature edits,
+   generic siblings, duplicate names, multi-file edits,
+   const/struct/macro/impl edits: all refuse and [whole]
+   re-mints as before.  Spans of the swapped-back decl are
+   section-local; lowering does not embed spans (step 61),
+   and generic siblings -- the span-keyed mono case --
+   refuse in the skeleton.  The manifest is the previous
+   root + transitive dep contents, strict-format and
+   digest/envtag-checked like the prev pair, one per root,
+   refreshed on every whole-SA mint/splice and evictable
+   with the file layer (a missing manifest is an ordinary
+   whole re-mint). *)
+type graph_manifest = {
+  gm_root : string;
+  gm_deps : (string * string) list;
+}
+
+let graph_manifest_path ~cache_dir ~key =
+  Filename.concat cache_dir
+    (hash_of (canonical_key key) ^ ".graphprev")
+
+let graph_manifest_encode ~root ~deps =
+  let buf = Buffer.create 4096 in
+  let entry path content =
+    Printf.bprintf buf "%d %d\n" (String.length path)
+      (String.length content);
+    Buffer.add_string buf path;
+    Buffer.add_string buf content
+  in
+  entry "" root;
+  List.iter (fun (p, c) -> entry p c) deps;
+  Buffer.contents buf
+
+let save_graph_manifest ~cache_dir ~key ~root ~deps =
+  ensure_dir_p cache_dir;
+  let path = graph_manifest_path ~cache_dir ~key in
+  let body = graph_manifest_encode ~root ~deps in
+  let tmp =
+    Printf.sprintf "%s.tmp.%d" path (Unix.getpid ())
+  in
+  let oc = open_out_bin tmp in
+  (try
+     Printf.fprintf oc "sla-defcache-graphprev 1 %s %s\n%d %s\n"
+       Sys.ocaml_version (envtag_sla ()) (String.length body)
+       (Digest.to_hex (Digest.string body));
+     output_string oc body;
+     close_out oc
+   with exn ->
+     close_out_noerr oc;
+     (try Sys.remove tmp with _ -> ());
+     raise exn);
+  Unix.rename tmp path
+
+let load_graph_manifest ~cache_dir ~key : graph_manifest option =
+  let path = graph_manifest_path ~cache_dir ~key in
+  if not (Sys.file_exists path) then None
+  else
+    try
+      let ic = open_in_bin path in
+      let data =
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr ic)
+          (fun () -> really_input_string ic (in_channel_length ic))
+      in
+      match String.index_opt data '\n' with
+      | None -> None
+      | Some nl1 -> (
+          let header = String.sub data 0 nl1 in
+          let want =
+            Printf.sprintf "sla-defcache-graphprev 1 %s %s"
+              Sys.ocaml_version (envtag_sla ())
+          in
+          if header <> want then None
+          else
+            match String.index_from_opt data (nl1 + 1) '\n' with
+            | None -> None
+            | Some nl2 -> (
+                let meta =
+                  String.sub data (nl1 + 1) (nl2 - nl1 - 1)
+                in
+                match String.split_on_char ' ' meta with
+                | [ len_s; digest ] -> (
+                    match int_of_string_opt len_s with
+                    | Some len
+                      when len >= 0
+                           && String.length data - (nl2 + 1)
+                              = len ->
+                        let body =
+                          String.sub data (nl2 + 1) len
+                        in
+                        if
+                          Digest.to_hex (Digest.string body)
+                          <> digest
+                        then None
+                        else
+                          let rec entries i acc =
+                            if i = len then Some (List.rev acc)
+                            else
+                              match
+                                String.index_from_opt body i '\n'
+                              with
+                              | None -> None
+                              | Some nl -> (
+                                  match
+                                    String.split_on_char ' '
+                                      (String.sub body i
+                                         (nl - i))
+                                  with
+                                  | [ ps; cs ] -> (
+                                      match
+                                        ( int_of_string_opt ps,
+                                          int_of_string_opt cs )
+                                      with
+                                      | Some pl, Some cl
+                                        when pl >= 0 && cl >= 0
+                                             && nl + 1 + pl + cl
+                                                <= len ->
+                                          entries
+                                            (nl + 1 + pl + cl)
+                                            ( ( String.sub body
+                                                  (nl + 1) pl,
+                                                String.sub body
+                                                  (nl + 1 + pl)
+                                                  cl )
+                                              :: acc )
+                                      | _ -> None)
+                                  | _ -> None)
+                          in
+                          (match entries 0 [] with
+                           | Some (("", gm_root) :: gm_deps) ->
+                               touch_file path;
+                               Some { gm_root; gm_deps }
+                           | _ -> None)
+                    | _ -> None)
+                | _ -> None))
+    with _ -> None
+
+(* Whitespace-collapsed [fn] header: section text through
+   the body opening brace (the first [{] after the
+   parameter list closes, strings/comments skipped).
+   [None] on any shape this scan cannot delimit. *)
+let fn_header_text section =
+  let n = String.length section in
+  let rec skip i =
+    if i >= n then i
+    else
+      match section.[i] with
+      | '"' -> skip (skip_string section i)
+      | '/' when i + 1 < n && section.[i + 1] = '/' ->
+          let j = ref i in
+          while !j < n && section.[!j] <> '\n' do incr j done;
+          skip !j
+      | _ -> i
+  in
+  let rec find_paren i =
+    let i = skip i in
+    if i >= n then None
+    else if section.[i] = '(' then Some i
+    else if section.[i] = '{' || section.[i] = ';' then None
+    else find_paren (i + 1)
+  in
+  let rec close_paren i depth =
+    let i = skip i in
+    if i >= n then None
+    else
+      match section.[i] with
+      | '(' -> close_paren (i + 1) (depth + 1)
+      | ')' ->
+          if depth <= 1 then Some (i + 1)
+          else close_paren (i + 1) (depth - 1)
+      | _ -> close_paren (i + 1) depth
+  in
+  let rec find_brace i =
+    let i = skip i in
+    if i >= n then None
+    else if section.[i] = '{' then Some i
+    else if section.[i] = ';' then None
+    else find_brace (i + 1)
+  in
+  match find_paren 0 with
+  | None -> None
+  | Some p -> (
+      match close_paren p 0 with
+      | None -> None
+      | Some after -> (
+          match find_brace after with
+          | None -> None
+          | Some b ->
+              let buf = Buffer.create b in
+              let pending_space = ref false in
+              for i = 0 to b - 1 do
+                match section.[i] with
+                | ' ' | '\t' | '\n' | '\r' ->
+                    pending_space := true
+                | c ->
+                    if !pending_space && Buffer.length buf > 0
+                    then Buffer.add_char buf ' ';
+                    pending_space := false;
+                    Buffer.add_char buf c
+              done;
+              Some (Buffer.contents buf)))
+
+(* Exact union type surface of the manifest graph, as
+   [Sla_import.expand_source] seeded each file: root plus
+   every [.sla] dep (modelled surfaces were never walked).
+   Duplicate names refuse: with duplicates, seed order
+   (walk order, not reproduced here) could matter. *)
+let graph_surface (gm : graph_manifest) :
+    Sla_parser.type_surface option =
+  try
+    let texts =
+      gm.gm_root
+      :: List.filter_map
+           (fun (p, c) ->
+              if Filename.check_suffix p ".sla" then Some c
+              else None)
+           gm.gm_deps
+    in
+    let structs, enums, generics, variants =
+      List.fold_left
+        (fun (s1, e1, g1, v1) text ->
+           let s2, e2, g2, v2 =
+             Sla_parser.scan_type_surface
+               (Sla_lexer.tokenize text)
+           in
+           (s1 @ s2, e1 @ e2, g1 @ g2, v1 @ v2))
+        ([], [], [], []) texts
+    in
+    let dup xs =
+      List.length xs
+      <> List.length (List.sort_uniq String.compare xs)
+    in
+    if dup structs || dup enums || dup generics then None
+    else if
+      List.length variants
+      <> List.length
+           (List.sort_uniq
+              (fun (a, b, _) (c, d, _) ->
+                 match String.compare a c with
+                 | 0 -> String.compare b d
+                 | x -> x)
+              variants)
+    then None
+    else Some (structs, enums, generics, variants)
+  with _ -> None
+
+let try_dep_splice ~cache_dir ~key ~root ~tdeps ~expand_prog :
+    string option =
+  let refuse reason =
+    (match Sys.getenv_opt "SLA_DEFCACHE_TRACE" with
+     | Some ("1" | "true" | "on") ->
+         Printf.eprintf "sla-defcache: dep_splice_refused %s %s\n%!"
+           reason key
+     | _ -> ());
+    None
+  in
+  try
+    match load_graph_manifest ~cache_dir ~key with
+    | None -> refuse "no_manifest"
+    | Some gm ->
+        (* exactly one differing file, same path set *)
+        let prev_entries = ("", gm.gm_root) :: gm.gm_deps in
+        let cur_entries = ("", root) :: tdeps in
+        let prev_paths =
+          List.sort String.compare (List.map fst prev_entries)
+        in
+        let cur_paths =
+          List.sort String.compare (List.map fst cur_entries)
+        in
+        if prev_paths <> cur_paths then refuse "path_set_changed"
+        else
+          let differing =
+            List.filter_map
+              (fun (p, prev_c) ->
+                 match List.assoc_opt p cur_entries with
+                 | Some cur_c when cur_c <> prev_c ->
+                     Some (p, prev_c, cur_c)
+                 | _ -> None)
+              prev_entries
+          in
+          (match differing with
+           | [ (path, prev_src, cur_src) ]
+             when path = ""
+                  || Filename.check_suffix path ".sla" -> (
+               (* one plain fn, body-only *)
+               match
+                 shape_changed
+                   (split_definitions prev_src)
+                   (split_definitions cur_src)
+               with
+               | Some [ (_, pd, cd) ]
+                 when pd.kind = Func && cd.kind = Func
+                      && pd.name = cd.name
+                      && count_struct_enum_fn pd.section
+                         = (0, 0, 1)
+                      && count_struct_enum_fn cd.section
+                         = (0, 0, 1)
+                      && fn_header_text pd.section
+                         = fn_header_text cd.section
+                      && fn_header_text cd.section <> None -> (
+                   let name = cd.name in
+                   (* previous whole SA by fingerprint name *)
+                   let prev_sa_path =
+                     whole_sa_file ~cache_dir ~key
+                       ~fingerprint:
+                         (expanded_fingerprint ~root:gm.gm_root
+                            ~deps:gm.gm_deps)
+                   in
+                   if not (Sys.file_exists prev_sa_path) then
+                     refuse "prev_sa_missing"
+                   else
+                     let prev_out =
+                       let ic = open_in_bin prev_sa_path in
+                       Fun.protect
+                         ~finally:(fun () -> close_in_noerr ic)
+                         (fun () ->
+                            really_input_string ic
+                              (in_channel_length ic))
+                     in
+                     (* current program: real expansion *)
+                     let prog = expand_prog () in
+                     let changed_decls =
+                       List.filter_map
+                         (function
+                           | Sla_ast.Func f
+                             when f.Sla_ast.fname = name ->
+                               Some f
+                           | _ -> None)
+                         prog.Sla_ast.decls
+                     in
+                     (match changed_decls with
+                      | [ cur_fn ]
+                        when cur_fn.Sla_ast.ftparams = []
+                             && (not cur_fn.Sla_ast.is_proto)
+                             && not cur_fn.Sla_ast.is_extern -> (
+                          match graph_surface gm with
+                          | None -> refuse "surface_duplicate"
+                          | Some seed -> (
+                              match
+                                (Sla_parser.parse_source ~seed
+                                   pd.section)
+                                  .Sla_ast.decls
+                              with
+                              | [ Sla_ast.Func prev_fn ]
+                                when prev_fn.Sla_ast.fname = name
+                                     && prev_fn.Sla_ast.ftparams
+                                        = []
+                                     && (not
+                                           prev_fn.Sla_ast
+                                             .is_proto)
+                                     && not
+                                          prev_fn.Sla_ast
+                                            .is_extern ->
+                                  let prev_prog =
+                                    { Sla_ast.decls =
+                                        List.map
+                                          (function
+                                            | Sla_ast.Func f
+                                              when f.Sla_ast.fname
+                                                   = name ->
+                                                Sla_ast.Func
+                                                  prev_fn
+                                            | d -> d)
+                                          prog.Sla_ast.decls }
+                                  in
+                                  let unchanged, preparsed =
+                                    start_gap_unchanged_prog
+                                      ~prev_prog ~prog ~name
+                                  in
+                                  if not unchanged then
+                                    refuse "allocation_proof"
+                                  else
+                                    (match
+                                       splice_source_changed_pp
+                                         ~preparsed ~prev_out
+                                         ~name ~source:cur_src
+                                     with
+                                     | Ok out -> Some out
+                                     | Error reason -> (
+                                         (* modelled-graph shape:
+                                            in-place replacement
+                                            under graph audits *)
+                                         let skeleton,
+                                             fresh_section =
+                                           match preparsed with
+                                           | Some pp ->
+                                               ( (match
+                                                    pp.pp_skeleton
+                                                  with
+                                                  | Some sk -> sk
+                                                  | None -> None),
+                                                 pp.pp_changed_section )
+                                           | None -> (None, None)
+                                         in
+                                         match
+                                           splice_graph_changed
+                                             ~prev_out ~name
+                                             ~skeleton
+                                             ~fresh_section
+                                         with
+                                         | Some out -> Some out
+                                         | None ->
+                                             refuse
+                                               ("splice_"
+                                                ^ fallback_reason_name
+                                                    reason)))
+                              | _ -> refuse "prev_section_parse"))
+                      | _ -> refuse "changed_decl_shape"))
+               | _ -> refuse "not_single_fn_body_edit")
+           | _ -> refuse "not_single_file_edit")
+  with exn -> refuse ("exception_" ^ Printexc.to_string exn)
+
+let compile_import_or_whole_locked ~expand_prog ~cache_dir
+    ~source_dir ~key ~root ~compile_textual ~whole :
+    string * import_assemble_outcome =
+    let tdeps_opt = gather_transitive_deps ~dir:source_dir ~root in
     let whole_sa =
-      match gather_transitive_deps ~dir:source_dir ~root with
+      match tdeps_opt with
       | Some tdeps ->
           Some
             (whole_sa_file ~cache_dir ~key
@@ -5554,6 +6468,7 @@ let compile_import_or_whole_locked ~cache_dir ~source_dir ~key
                  (expanded_fingerprint ~root ~deps:tdeps))
       | None -> None
     in
+    let manifest_path = graph_manifest_path ~cache_dir ~key in
     let whole_sa_hit =
       match whole_sa with
       | Some path when Sys.file_exists path ->
@@ -5570,6 +6485,10 @@ let compile_import_or_whole_locked ~cache_dir ~source_dir ~key
         (match whole_sa with
          | Some path -> touch_file path
          | None -> ());
+        (* keep the graph manifest as recent as the SA it
+           describes, so a later dep edit can still splice *)
+        if Sys.file_exists manifest_path then
+          touch_file manifest_path;
         (sa, Import_whole_sa_hit)
     | None ->
     match gather_import_deps ~dir:source_dir ~root with
@@ -5587,15 +6506,58 @@ let compile_import_or_whole_locked ~cache_dir ~source_dir ~key
               ~finally:(fun () ->
                 try Duck_store.close store with _ -> ())
               (fun () ->
-                (* Step 72: throttled Duck/textual sweep
-                   while the store is open, whichever branch
-                   follows; the current root's entry is kept. *)
-                Duck_textual_entry_store.maybe_evict store
-                  ~dir:cache_dir
-                  ~keep:
-                    (Some
-                       (Duck_textual_entry_store.meta_key_for
-                          key));
+                let keep_key =
+                  Some
+                    (Duck_textual_entry_store.meta_key_for key)
+                in
+                let keep_files =
+                  manifest_path
+                  ::
+                  (match whole_sa with
+                   | Some path -> [ path ]
+                   | None -> [])
+                in
+                (* Step 73: throttled unified sweep while
+                   the store is open, whichever branch
+                   follows; the current root's textual
+                   entry, whole-SA target and graph manifest
+                   are kept.  One budget over both layers. *)
+                Duck_textual_entry_store.maybe_evict_unified
+                  store ~dir:cache_dir
+                  ~marker_name:".defcache.evict-duck"
+                  ~keep_files ~keep_key;
+                (* Persist a whole-SA output (whole-minted
+                   or spliced) under the current fingerprint
+                   plus the graph manifest describing it,
+                   then prune versions and run the post-mint
+                   unified sweep. *)
+                let persist_whole_sa path tdeps out =
+                  let minted =
+                    try
+                      ensure_dir_p (Filename.dirname path);
+                      let tmp = path ^ ".tmp" in
+                      let oc = open_out_bin tmp in
+                      output_string oc out; close_out oc;
+                      Sys.rename tmp path; true
+                    with _ -> false
+                  in
+                  if minted then begin
+                    (try
+                       save_graph_manifest ~cache_dir ~key
+                         ~root ~deps:tdeps
+                     with _ -> ());
+                    ignore
+                      (prune_whole_sa_versions ~cache_dir
+                         ~keep_path:path
+                         ~keep_n:(whole_sa_keep_of_env ()));
+                    Duck_textual_entry_store
+                    .maybe_evict_unified store ~dir:cache_dir
+                      ~marker_name:".defcache.evict"
+                      ~keep_files:(path :: keep_files)
+                      ~keep_key
+                  end;
+                  minted
+                in
                 if
                   String.length root
                   + List.fold_left
@@ -5605,29 +6567,32 @@ let compile_import_or_whole_locked ~cache_dir ~source_dir ~key
                   || textual_expansion_audit ~root ~deps
                      <> Textual_candidate
                 then
-                  (match whole_sa with
-                   | Some path ->
-                       let out = whole () in
-                       let minted =
-                         try
-                           ensure_dir_p
-                             (Filename.dirname path);
-                           let tmp = path ^ ".tmp" in
-                           let oc = open_out_bin tmp in
-                           output_string oc out; close_out oc;
-                           Sys.rename tmp path; true
-                         with _ -> false
+                  (match (whole_sa, tdeps_opt) with
+                   | Some path, Some tdeps -> (
+                       (* Step 73: body-only single-fn dep
+                          edit splices into the previous
+                          whole SA; every doubt re-mints
+                          whole exactly as step 70 did. *)
+                       let spliced =
+                         match expand_prog with
+                         | Some expand_prog ->
+                             try_dep_splice ~cache_dir ~key
+                               ~root ~tdeps ~expand_prog
+                         | None -> None
                        in
-                       if minted then begin
-                         ignore
-                           (prune_whole_sa_versions
-                              ~cache_dir ~keep_path:path
-                              ~keep_n:(whole_sa_keep_of_env ()));
-                         maybe_evict_cache ~dir:cache_dir
-                           ~keep:(Some path)
-                       end;
-                       (out, Import_whole_sa_minted minted)
-                   | None -> (whole (), Import_gather_refused))
+                       match spliced with
+                       | Some out ->
+                           let minted =
+                             persist_whole_sa path tdeps out
+                           in
+                           (out, Import_whole_sa_spliced minted)
+                       | None ->
+                           let out = whole () in
+                           let minted =
+                             persist_whole_sa path tdeps out
+                           in
+                           (out, Import_whole_sa_minted minted))
+                   | _ -> (whole (), Import_gather_refused))
                 else
                 let loaded =
                   try
@@ -5698,16 +6663,30 @@ let compile_import_or_whole_locked ~cache_dir ~source_dir ~key
    neither reads nor writes any cache (reported as
    [Import_store_unavailable], the existing no-cache outcome).
    The nested prev-pair entry re-enters via the depth guard. *)
-let compile_import_or_whole ~enabled ~cache_dir ~source_dir ~key
-    ~root ~compile_textual ~whole : string * import_assemble_outcome =
-  if not enabled then (whole (), Import_disabled)
-  else
-    match
-      with_defcache_lock ~dir:cache_dir
-        ~timeout_ms:(lock_timeout_ms_of_env ())
-        (fun () ->
-          compile_import_or_whole_locked ~cache_dir ~source_dir
-            ~key ~root ~compile_textual ~whole)
-    with
-    | Ok result -> result
-    | Error _ -> (whole (), Import_store_unavailable)
+let compile_import_or_whole ~expand_prog ~enabled ~cache_dir
+    ~source_dir ~key ~root ~compile_textual ~whole :
+    string * import_assemble_outcome =
+  let result =
+    if not enabled then (whole (), Import_disabled)
+    else
+      match
+        with_defcache_lock ~dir:cache_dir
+          ~timeout_ms:(lock_timeout_ms_of_env ())
+          (fun () ->
+            compile_import_or_whole_locked ~expand_prog
+              ~cache_dir ~source_dir ~key ~root
+              ~compile_textual ~whole)
+      with
+      | Ok result -> result
+      | Error _ -> (whole (), Import_store_unavailable)
+  in
+  (* Step 73: opt-in outcome trace (plumbing, excluded
+     from envtag) so a caller that discards the outcome --
+     the frontend -- can still show which route served a
+     compile when verifying incremental behaviour. *)
+  (match Sys.getenv_opt "SLA_DEFCACHE_TRACE" with
+   | Some ("1" | "true" | "on") ->
+       Printf.eprintf "sla-defcache: %s %s\n%!"
+         (import_outcome_name (snd result)) key
+   | _ -> ());
+  result
