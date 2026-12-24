@@ -15174,11 +15174,20 @@ typedef struct {
 static sa_cx_mp_buf *sa_cx_mp_bufs SA_UNUSED;
 static uint64_t sa_cx_mp_bufs_n SA_UNUSED;
 static uint64_t sa_cx_mp_bnd_counter SA_UNUSED;
+static SA_UNUSED void sa_cx_mp_loud(const char *msg) {
+  /* mp1 (90469): interpreter Runtime loud shapes, rc1. */
+  fprintf(stderr, "error[Runtime]: %s\n", msg);
+  exit(1);
+}
 static SA_UNUSED uint64_t sa_cx_mp_input_len(uint64_t len) {
-  /* interpreter bytes_of_ptr: len <= 0 (as int64) is empty */
-  return (int64_t)len > 0 ? len : 0;
+  /* mp1 (90469): interpreter Int64.to_int i63 length (huge62
+     negative, bit63 zero); len <= 0 is the empty string. */
+  int64_t v = (int64_t)(len << 1);
+  v >>= 1;
+  return v > 0 ? (uint64_t)v : 0;
 }
 static SA_UNUSED char *sa_cx_mp_dup(const char *p, uint64_t len) {
+  if (len && !p) sa_cx_mp_loud("expected pointer");
   if ((int64_t)len > SA_CX_DATA_MAX) sa_panic(101);
   char *copy = malloc(len ? (size_t)len : 1);
   if (len) memcpy(copy, p, (size_t)len);
@@ -15326,8 +15335,12 @@ static SA_UNUSED int sa_cx_mp_extract_boundary(const char *ct, uint64_t clen,
 static SA_UNUSED int32_t sa_cx_mp_write_out(const char *data, uint64_t len,
                                             void *out, uint64_t cap,
                                             void *out_len) {
+  if (!out_len) sa_cx_mp_loud("store to non-pointer");
   sa_cx_slot64(out_len, len);
-  if ((int64_t)cap < (int64_t)len) return 9;
+  /* mp1 (90469): cap i63-normalised like the interpreter. */
+  int64_t cap63 = (int64_t)(cap << 1);
+  cap63 >>= 1;
+  if (cap63 < (int64_t)len) return 9;
   if (out && len) sa_cx_out_copy(out, data, (int64_t)len);
   return 0;
 }
@@ -15354,8 +15367,11 @@ static SA_UNUSED sa_cx_mp_buf *sa_cx_mp_find_buf(uint64_t h) {
 }
 static SA_UNUSED sa_cx_mp_part *sa_cx_mp_part_at(uint64_t h, uint64_t idx) {
   sa_cx_mp_doc *d = sa_cx_mp_find_doc(h);
-  if (!d || (int64_t)idx < 0 || idx >= d->n) return 0;
-  return &d->parts[idx];
+  /* mp1 (90469): idx i63-normalised (bit63 is part 0). */
+  int64_t i63 = (int64_t)(idx << 1);
+  i63 >>= 1;
+  if (!d || i63 < 0 || (uint64_t)i63 >= d->n) return 0;
+  return &d->parts[i63];
 }
 static SA_UNUSED int32_t sa_cx_mp_parse(void *body, uint64_t body_len,
                                         void *ct, uint64_t ct_len,
@@ -15366,6 +15382,7 @@ static SA_UNUSED int32_t sa_cx_mp_parse(void *body, uint64_t body_len,
      string reads (out may alias body/ct) */
   char *bcopy = sa_cx_mp_dup((const char *)body, blen);
   char *ccopy = sa_cx_mp_dup((const char *)ct, clen);
+  if (!out) sa_cx_mp_loud("store to non-pointer");
   sa_cx_slot64(out, 0);
   uint64_t boff, bound_len;
   if (!sa_cx_mp_extract_boundary(ccopy, clen, &boff, &bound_len) ||
@@ -15486,6 +15503,7 @@ static SA_UNUSED int32_t sa_cx_mp_part_field(int which, uint64_t h,
     return sa_cx_mp_write_out(p->name, p->name_len, out, cap, out_len);
   if (which == 1) {
     if (!p->has_filename) {
+      if (!out_len) sa_cx_mp_loud("store to non-pointer");
       sa_cx_slot64(out_len, 0);
       return 100;
     }
@@ -15493,6 +15511,7 @@ static SA_UNUSED int32_t sa_cx_mp_part_field(int which, uint64_t h,
                               out_len);
   }
   if (!p->has_ct) {
+    if (!out_len) sa_cx_mp_loud("store to non-pointer");
     sa_cx_slot64(out_len, 0);
     return 100;
   }
@@ -15525,7 +15544,9 @@ static SA_UNUSED int32_t sa_cx_mp_part_body(uint64_t h, uint64_t idx,
   sa_cx_mp_part *p = sa_cx_mp_part_at(h, idx);
   if (!p) return 3;
   if (p->body) sa_reg_add((void *)p->body, p->body_len);
+  if (!out_ptr) sa_cx_mp_loud("store to non-pointer");
   sa_cx_slotptr(out_ptr, (void *)p->body);
+  if (!out_len) sa_cx_mp_loud("store to non-pointer");
   sa_cx_slot64(out_len, p->body_len);
   return 0;
 }
@@ -15548,6 +15569,7 @@ static SA_UNUSED int32_t sa_cx_mp_builder_new(void *out) {
   b->body_len = 0;
   b->body_cap = 1;
   sa_cx_mp_builders_n++;
+  if (!out) sa_cx_mp_loud("store to non-pointer");
   sa_cx_slot64(out, h);
   return 0;
 }
@@ -15654,6 +15676,7 @@ static SA_UNUSED int32_t sa_cx_mp_builder_content_type(uint64_t h, void *out,
   return r;
 }
 static SA_UNUSED int32_t sa_cx_mp_builder_finish(uint64_t h, void *out) {
+  if (!out) sa_cx_mp_loud("store to non-pointer");
   sa_cx_slot64(out, 0);
   sa_cx_mp_builder *b = sa_cx_mp_find_builder(h);
   if (!b) return 2;
