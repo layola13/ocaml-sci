@@ -2660,6 +2660,74 @@ let test_unit10 () =
      println(\"{},{},{} {}\", s.remove(\"a\"), s.remove(\"a\"), \
        s.contains(\"b\"), s.len()); return 0; }"
     0 "true,false,true 1\n";
+  (* keys/values/iter snapshot iteration: B-tree snapshots
+     sort by key ascending (values aligned), hash snapshots
+     keep insertion order, later mutation does not disturb a
+     live iterator. *)
+  expect_run_stdout "btreemap keys values iter sorted"
+    "fn main() -> i32 { let m = BTreeMap::new(); \
+     m.insert(\"pear\", 3); m.insert(\"apple\", 1); \
+     m.insert(\"kiwi\", 2); m.insert(\"apple\", 10); \
+     println(\"{}\", m.keys().fold(\"\", |acc, k| acc + k + \",\")); \
+     println(\"{},{} {}\", m.values().sum(), m.keys().count(), \
+       m.iter().fold(\"\", |acc, e| acc + e.k + \"=\" + \
+         format(\"{};\", e.v))); \
+     println(\"{}\", m.keys().rev().fold(\"\", |acc, k| acc + k + \",\")); \
+     return 0; }"
+    0 "apple,kiwi,pear,\n15,3 apple=10;kiwi=2;pear=3;\npear,kiwi,apple,\n";
+  expect_run_stdout "btreemap keys prefix order and growth sort"
+    "fn main() -> i32 { let m = BTreeMap::new(); \
+     m.insert(\"b\", 2); m.insert(\"aa\", 3); m.insert(\"a\", 1); \
+     m.insert(\"aab\", 4); m.insert(\"aaa\", 5); \
+     println(\"{}\", m.keys().fold(\"\", |acc, k| acc + k + \",\")); \
+     println(\"{}\", m.values().fold(\"\", |acc, v| acc + format(\"{},\", v))); \
+     return 0; }"
+    0 "a,aa,aaa,aab,b,\n1,3,5,4,2,\n";
+  expect_run_stdout "hashmap keys values iter insertion order"
+    "fn main() -> i32 { let h = HashMap::new(); \
+     h.insert(30, 300); h.insert(10, 100); h.insert(20, 200); let mx = h.keys().max(); \
+     println(\"{},{} {} {}\", \
+       h.keys().fold(\"\", |acc, k| acc + format(\"{},\", k)), \
+       h.values().sum(), \
+       h.iter().fold(0, |acc, e| acc + e.k + e.v), \
+       mx.unwrap()); \
+     return 0; }"
+    0 "30,10,20,,600 660 30\n";
+  expect_run_stdout "map iter snapshot isolated from mutation"
+    "fn main() -> i32 { let m = BTreeMap::new(); \
+     m.insert(\"b\", 2); m.insert(\"a\", 1); \
+     let it = m.keys(); \
+     m.insert(\"c\", 3); m.remove(\"a\").unwrap_or_default(); \
+     println(\"{}\", it.fold(\"\", |acc, k| acc + k + \",\")); \
+     println(\"{}\", m.keys().fold(\"\", |acc, k| acc + k + \",\")); \
+     return 0; }"
+    0 "a,b,\nb,c,\n";
+  expect_run_stdout "set iter sorted and hash order"
+    "fn main() -> i32 { let s = BTreeSet::new(); \
+     s.insert(\"b\"); s.insert(\"a\"); s.insert(\"c\"); \
+     let t = HashSet::new(); t.insert(3); t.insert(1); t.insert(2); \
+     println(\"{}\", s.iter().fold(\"\", |acc, k| acc + k + \",\")); \
+     println(\"{},{} {}\", \
+       t.iter().fold(\"\", |acc, k| acc + format(\"{},\", k)), \
+       t.iter().sum(), t.iter().count()); \
+     return 0; }"
+    0 "a,b,c,\n3,1,2,,6 3\n";
+  expect_run_stdout "map keys values empty and cleared"
+    "fn main() -> i32 { let m = BTreeMap::new(); \
+     m.insert(\"x\", 1); m.clear(); \
+     println(\"{},{} {}\", m.keys().count(), m.values().sum(), \
+       m.iter().count()); \
+     return 0; }"
+    0 "0,0 0\n";
+  expect_run_stdout "map iter map entries to values"
+    "fn main() -> i32 { let m = BTreeMap::new(); \
+     m.insert(\"b\", 2); m.insert(\"a\", 1); \
+     let vs = m.iter().map(|e| e.v); \
+     println(\"{},{} {}\", vs.len(), vs[0], vs.iter().sum()); \
+     let ks = m.keys().map(|k| k); \
+     println(\"{}\", ks[1]); \
+     return 0; }"
+    0 "2,1 3\nb\n";
   (* Negatives: outside the unit-10 subset, loudly. *)
   expect_sla_error "reject btreemap int key"
     "fn main() -> i32 { let m = BTreeMap::new(); m.insert(1, 2); \
@@ -2747,6 +2815,30 @@ let test_unit10 () =
   expect_sla_error "reject copy uninferred map"
     "fn main() -> i32 { let m = HashMap::new(); \
      let m2 = m; return 0; }"
+    "not yet inferred";
+  expect_sla_error "reject keys with argument"
+    "fn main() -> i32 { let m = BTreeMap::new(); \
+     m.insert(\"a\", 1); return m.keys(1).count(); }"
+    "keys takes no arguments";
+  expect_sla_error "reject values with argument"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"a\", 1); return m.values(1).count(); }"
+    "values takes no arguments";
+  expect_sla_error "reject set values"
+    "fn main() -> i32 { let s = BTreeSet::new(); \
+     s.insert(\"a\"); return s.values().count(); }"
+    "no method 'values'";
+  expect_sla_error "reject set keys"
+    "fn main() -> i32 { let s = HashSet::new(); \
+     s.insert(1); return s.keys().count(); }"
+    "no method 'keys'";
+  expect_sla_error "reject iterate uninferred map"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     return m.keys().count(); }"
+    "not yet inferred";
+  expect_sla_error "reject iterate uninferred set"
+    "fn main() -> i32 { let s = BTreeSet::new(); \
+     return s.iter().count(); }"
     "not yet inferred";
   expect_sla_error "reject map field access"
     "fn main() -> i32 { let m = HashMap::new(); \

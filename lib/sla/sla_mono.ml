@@ -140,6 +140,19 @@ let register_opt ctx payload =
   end;
   m
 
+(* Register the synthetic map-entry struct an [m.iter()]
+   element carries (fields [k]/[v]); emitted with the other
+   instantiated structs so the lowering lays it out like a
+   declared struct. *)
+let register_coll_entry ctx key =
+  let name = coll_entry_name key in
+  if not (Hashtbl.mem ctx.inst_structs name) then
+    Hashtbl.add ctx.inst_structs name
+      { sname = name; stparams = [];
+        sfields = [ ("k", coll_key_ty key); ("v", Prim Sa_types.I32) ];
+        sspan = Sla_error.dummy_span };
+  name
+
 let res_payloads_of ctx = function
   | Enum_ty m when is_res_enum_name m ->
       (match Hashtbl.find_opt ctx.inst_info m with
@@ -1205,18 +1218,34 @@ and infer_method_ty ctx subst env _e recv mname args =
                            | None -> None)
                       | _ -> None)
                  | _ -> None)
-            | Map_ty _ ->
+            | Map_ty (_, keyref) ->
                 (match mname with
                  | "insert" | "clear" -> Some (Prim Sa_types.Void)
                  | "contains_key" -> Some (Prim Sa_types.I1)
                  | "len" -> Some (Prim Sa_types.I32)
+                 | "keys" ->
+                     (match !keyref with
+                      | Some key -> Some (Iter_ty (coll_key_ty key))
+                      | None -> None)
+                 | "values" -> Some (Iter_ty (Prim Sa_types.I32))
+                 | "iter" ->
+                     (match !keyref with
+                      | Some key ->
+                          Some
+                            (Iter_ty
+                               (Struct_ty (register_coll_entry ctx key)))
+                      | None -> None)
                  | _ -> None)
-            | Set_ty _ ->
+            | Set_ty (_, keyref) ->
                 (match mname with
                  | "clear" -> Some (Prim Sa_types.Void)
                  | "insert" | "contains" | "remove" ->
                      Some (Prim Sa_types.I1)
                  | "len" -> Some (Prim Sa_types.I32)
+                 | "iter" ->
+                     (match !keyref with
+                      | Some key -> Some (Iter_ty (coll_key_ty key))
+                      | None -> None)
                  | _ -> None)
             | _ -> None)))
   | None ->
@@ -1295,12 +1324,34 @@ and fold_acc_ty ctx subst env (init : expr) (c : expr) elem : ty option =
                 (match init_anchored with
                  | Some _ as t -> t
                  | None ->
-                     let env_e =
-                       (pa.cpname, elem) :: (px.cpname, elem) :: env
+                     (* Mirror the lowering: an unanchored
+                        integer [init] can only seed an integer
+                        accumulator, so the element-as-
+                        accumulator probe applies only to
+                        integer elements (a struct element, e.g.
+                        a map [iter()] entry, must not capture
+                        the accumulator through [acc + e.v]). *)
+                     let elem_acc =
+                       match elem with
+                       | Prim t
+                         when t = Sa_types.I8 || t = Sa_types.I16
+                              || t = Sa_types.I32
+                              || t = Sa_types.I64
+                              || t = Sa_types.U8 || t = Sa_types.U16
+                              || t = Sa_types.U32
+                              || t = Sa_types.U64 ->
+                           let env_e =
+                             (pa.cpname, elem) :: (px.cpname, elem)
+                             :: env
+                           in
+                           (match infer_ty ctx subst env_e body with
+                            | Some t when t = elem -> Some elem
+                            | _ -> None)
+                       | _ -> None
                      in
-                     (match infer_ty ctx subst env_e body with
-                      | Some t when t = elem -> Some elem
-                      | _ ->
+                     (match elem_acc with
+                      | Some _ as t -> t
+                      | None ->
                           let env_i =
                             (pa.cpname, Prim Sa_types.I32)
                             :: (px.cpname, elem) :: env

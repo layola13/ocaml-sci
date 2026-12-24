@@ -641,6 +641,22 @@ let ty_decode (s : string) : ty option =
   | Some ty when !pos = n -> Some ty
   | _ -> None
 
+(* Map iteration entry (keys/values/iter surface): the
+   synthetic struct an [m.iter()] element carries, with
+   fields [k] (the key) and [v] (the [i32] value).  Its
+   layout matches the stored map entry byte for byte
+   ([str] key pair at +0, value at +16, size 20 / Vec
+   stride 24; [i32] key at +0, value at +4, size 8), so a
+   snapshot buffer is a verbatim entry copy.  The name is
+   not writable in source. *)
+let coll_key_ty = function
+  | Str_key -> Prim Sa_types.Ptr
+  | I32_key -> Prim Sa_types.I32
+
+let coll_entry_name = function
+  | Str_key -> "__sla_map_entry_str"
+  | I32_key -> "__sla_map_entry_i32"
+
 let opt_enum_name payload = "__sla_opt_" ^ ty_mangle payload
 
 let is_opt_enum_name name =

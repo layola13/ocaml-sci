@@ -2608,6 +2608,36 @@ and opt_closure_result_ty ctx env payload (c : expr) : ty option =
        | _ -> None)
   | _ -> None
 
+(* Install the synthetic [Option<elem>] layout if
+   monomorphization did not register it.  That happens for
+   map/set snapshot iterators over a locally inferred key
+   type: at mono time the key ref is still unresolved, so
+   [keys()]/[iter()] infer as unknown there and no
+   [Option] instantiation is registered for a following
+   [find]/[max], even though the lowering knows the
+   element type.  The layout mirrors [compute_enum] over
+   the registered declaration (tag at +0, payload at +8). *)
+and ensure_opt_layout ctx elem =
+  let name = opt_enum_name elem in
+  if not (Hashtbl.mem ctx.enums name) then begin
+    let payload_size =
+      match elem with
+      | Prim Sa_types.Ptr -> 16
+      | Prim t -> elem_stride t
+      | Struct_ty sname ->
+          (struct_layout ctx Sla_error.dummy_span sname).sl_size
+      | Enum_ty ename ->
+          (enum_layout ctx Sla_error.dummy_span ename).el_size
+      | Vec_ty _ -> 32
+      | _ -> 8
+    in
+    Hashtbl.add ctx.enums name
+      { el_variants =
+          [ ("None", 0L, [], false);
+            ("Some", 1L, [ ("0", elem, 8) ], true) ];
+        el_size = 8 + payload_size }
+  end
+
 (* Accumulator type of [iter().fold(init, |acc, x| body)]
    (unit 20 slice D), mirroring the monomorphizer's
    [fold_acc_ty]: the accumulator parameter annotation wins,
@@ -2627,13 +2657,28 @@ and iter_fold_acc_ty ctx env (init : expr) (c : expr) elem : ty option =
                 (match static_ty ctx env init with
                  | Some _ as t -> t
                  | None ->
-                     let env_e =
-                       (pa.cpname, ("", elem, false))
-                       :: (px.cpname, ("", elem, false)) :: env
+                     (* An unanchored integer [init] can only
+                        seed an integer accumulator, so the
+                        element-as-accumulator probe applies
+                        only to integer elements; a struct
+                        element (map [iter()] entries) must not
+                        capture the accumulator type through a
+                        body like [acc + e.v]. *)
+                     let elem_acc =
+                       match elem with
+                       | Prim t when is_integer_ty t ->
+                           let env_e =
+                             (pa.cpname, ("", elem, false))
+                             :: (px.cpname, ("", elem, false)) :: env
+                           in
+                           (match static_ty ctx env_e body with
+                            | Some t when t = elem -> Some elem
+                            | _ -> None)
+                       | _ -> None
                      in
-                     (match static_ty ctx env_e body with
-                      | Some t when t = elem -> Some elem
-                      | _ ->
+                     (match elem_acc with
+                      | Some _ as t -> t
+                      | None ->
                           let env_i =
                             (pa.cpname, ("", Prim Sa_types.I32, false))
                             :: (px.cpname, ("", elem, false)) :: env
@@ -2998,20 +3043,34 @@ and static_ty ctx env (e : expr) : ty option =
                       | None -> None)
                  | _ -> None)
             | _ -> None)
-       | Some (Map_ty _ as ty) ->
+       | Some (Map_ty (_, keyref) as ty) ->
            (match mname with
             | "clone" -> Some ty
             | "insert" | "clear" -> Some (Prim Sa_types.Void)
             | "contains_key" -> Some (Prim Sa_types.I1)
             | "len" -> Some (Prim Sa_types.I32)
+            | "keys" ->
+                (match !keyref with
+                 | Some key -> Some (Iter_ty (coll_key_ty key))
+                 | None -> None)
+            | "values" -> Some (Iter_ty (Prim Sa_types.I32))
+            | "iter" ->
+                (match !keyref with
+                 | Some key ->
+                     Some (Iter_ty (Struct_ty (coll_entry_name key)))
+                 | None -> None)
             | _ -> None)
-       | Some (Set_ty _ as ty) ->
+       | Some (Set_ty (_, keyref) as ty) ->
            (match mname with
             | "clone" -> Some ty
             | "clear" -> Some (Prim Sa_types.Void)
             | "insert" | "contains" | "remove" ->
                 Some (Prim Sa_types.I1)
             | "len" -> Some (Prim Sa_types.I32)
+            | "iter" ->
+                (match !keyref with
+                 | Some key -> Some (Iter_ty (coll_key_ty key))
+                 | None -> None)
             | _ -> None)
        | _ ->
            (* [v.pop().unwrap()] is fused in the lowering; its
@@ -8389,6 +8448,7 @@ and iter_walk ctx (e : expr) src elem body_fn =
    fresh [Option] home (tag 0 = [None] until a match). *)
 and iter_find ctx env (e : expr) src elem c : operand * ty =
   let stride = vec_elem_stride ctx e.espan elem in
+  ensure_opt_layout ctx elem;
   let rname = opt_enum_name elem in
   let rel = enum_layout ctx e.espan rname in
   let (_, some_disc, some_fields, _) =
@@ -8495,6 +8555,7 @@ and iter_max ctx (e : expr) src elem : operand * ty =
               not %s"
              (ty_name elem))
   in
+  ensure_opt_layout ctx elem;
   let rname = opt_enum_name elem in
   let rel = enum_layout ctx e.espan rname in
   let (_, some_disc, some_fields, _) =
@@ -9450,6 +9511,7 @@ and vec_pop_unwrap ctx _env (e : expr) home elem : operand * ty =
    decrements the length. *)
 and vec_pop_option ctx (e : expr) home elem : operand * ty =
   let stride = vec_elem_stride ctx e.espan elem in
+  ensure_opt_layout ctx elem;
   let rname = opt_enum_name elem in
   let rel = enum_layout ctx e.espan rname in
   let (_, some_disc, some_fields, _) =
@@ -9683,9 +9745,13 @@ and vec_remove ctx env (e : expr) home elem idx : operand * ty =
    [stack_alloc] home of 24 bytes (buffer pointer at +0,
    length (u64) at +8, capacity (u64) at +16) over a heap
    entry buffer.  Entries are stored in insertion order and
-   found by linear scan; no iteration surface is exposed, so
-   the referee's hash/B-tree orderings are unobservable in
-   this subset.  Entry layouts: [str -> i32] is key ptr +0,
+   found by linear scan.  The iteration surface
+   ([keys]/[values]/[iter], set [iter]) materialises a
+   snapshot Vec at the call: B-tree snapshots are sorted by
+   key ascending, hash snapshots keep insertion order (the
+   order derived [debug] already prints), and later
+   mutation of the collection does not disturb a live
+   iterator.  Entry layouts: [str -> i32] is key ptr +0,
    key len +8, value +16 (stride 24); [i32 -> i32] is key
    +0, value +4 (stride 8); a [str] set entry is ptr +0,
    len +8 (stride 16); an [i32] set entry is the key at +0
@@ -10152,6 +10218,240 @@ and coll_remove_bool ctx env (e : expr) home kind keyref key_e
        emit_terminator ctx (Printf.sprintf "jmp %s" l_end))
     (fun () -> ());
   (Reg slot, Prim Sa_types.I1)
+
+(* The synthetic map-entry layout ([k]/[v] fields), normally
+   registered by monomorphization as an instantiated struct;
+   installed here too so a lowering that reaches [iter()]
+   without that registration still lays the entry out.  The
+   layout matches the stored entry (see [coll_entry_name]). *)
+and ensure_coll_entry_layout ctx key =
+  let name = coll_entry_name key in
+  if not (Hashtbl.mem ctx.structs name) then
+    Hashtbl.add ctx.structs name
+      (match key with
+       | Str_key ->
+           { sl_fields =
+               [ ("k", Prim Sa_types.Ptr, 0);
+                 ("v", Prim Sa_types.I32, 16) ];
+             sl_size = 20 }
+       | I32_key ->
+           { sl_fields =
+               [ ("k", Prim Sa_types.I32, 0);
+                 ("v", Prim Sa_types.I32, 4) ];
+             sl_size = 8 })
+
+(* [m.keys()] / [m.values()] / [m.iter()] / [s.iter()]: a
+   snapshot iterator.  The entries are copied verbatim into
+   a fresh buffer at the call (B-tree snapshots then
+   insertion-sort by key ascending, through
+   [__sla_str_cmp] for string keys; hash snapshots keep
+   insertion order, the order derived [debug] prints), then
+   projected into a fresh Vec home ([keys]: key slots,
+   [values]: [i32] slots in key order, [iter]: whole
+   entries as the synthetic [k]/[v] struct, [s.iter()]:
+   element slots) and wrapped in the usual iterator
+   descriptor, so [rev]/[skip]/[take]/[count]/[sum]/[find]/
+   [max]/[fold]/[map] all reuse the Vec iterator surface.
+   Snapshot semantics: later insert/remove/clear on the
+   collection does not disturb a live iterator, and string
+   key bytes are shared with the collection's durable heap
+   copies (never freed individually, the [clear] caliber).
+   The snapshot buffer itself is untracked like a
+   [coll_copy_into] buffer.  An unresolved key type is loud,
+   like copying an uninferred collection. *)
+and coll_snapshot_iter ctx (e : expr) home is_map kind keyref what
+    : operand * ty =
+  let key =
+    match !keyref with
+    | Some k -> k
+    | None ->
+        err e.espan
+          (Printf.sprintf
+             "cannot iterate a %s whose key type is not yet \
+              inferred in sla unit 10 (insert a key first)"
+             (coll_kind_name is_map kind))
+  in
+  let elem =
+    match what with
+    | `Keys -> coll_key_ty key
+    | `Values -> Prim Sa_types.I32
+    | `Entries ->
+        ensure_coll_entry_layout ctx key;
+        Struct_ty (coll_entry_name key)
+  in
+  let stride = coll_stride is_map key in
+  let n = vec_load_len ctx home in
+  let src_buf = vec_load_buf ctx home in
+  ctx.need_str_build <- true;
+  let slots = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = add %s, 1" slots n);
+  let ebytes = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = mul %s, %d" ebytes slots stride);
+  let entries = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = alloc %s" entries ebytes);
+  let live_bytes = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = mul %s, %d" live_bytes n stride);
+  emit ctx
+    (Printf.sprintf "call @__sla_copy_bytes(%s, %s, %s)" entries
+       (borrow_text src_buf) live_bytes);
+  if kind = Btree then begin
+    (* Insertion sort the snapshot entries by key ascending:
+       for i in 1..n, bubble entry i left while its
+       predecessor's key is greater. *)
+    let swapbuf = fresh_reg ctx in
+    emit ctx (Printf.sprintf "%s = stack_alloc %d" swapbuf stride);
+    let i = fresh_reg ctx in
+    emit ctx (Printf.sprintf "%s = 1 as u64" i);
+    let l_cond = fresh_label ctx "CSORT_COND" in
+    let l_body = fresh_label ctx "CSORT_BODY" in
+    let l_inner = fresh_label ctx "CSORT_INNER" in
+    let l_cmp = fresh_label ctx "CSORT_CMP" in
+    let l_swap = fresh_label ctx "CSORT_SWAP" in
+    let l_noswap = fresh_label ctx "CSORT_NOSWAP" in
+    let l_next = fresh_label ctx "CSORT_NEXT" in
+    let l_end = fresh_label ctx "CSORT_END" in
+    emit_label ctx l_cond;
+    let more = fresh_reg ctx in
+    emit ctx (Printf.sprintf "%s = ult %s, %s" more i n);
+    emit_terminator ctx
+      (Printf.sprintf "br %s -> %s, %s" more l_body l_end);
+    emit_label ctx l_body;
+    let j = fresh_reg ctx in
+    emit ctx (Printf.sprintf "%s = add %s, 0" j i);
+    emit_terminator ctx (Printf.sprintf "jmp %s" l_inner);
+    emit_label ctx l_inner;
+    let jnz = fresh_reg ctx in
+    emit ctx (Printf.sprintf "%s = ne %s, 0" jnz j);
+    emit_terminator ctx
+      (Printf.sprintf "br %s -> %s, %s" jnz l_cmp l_next);
+    emit_label ctx l_cmp;
+    let jm1 = fresh_reg ctx in
+    emit ctx (Printf.sprintf "%s = sub %s, 1" jm1 j);
+    let poff = fresh_reg ctx in
+    emit ctx (Printf.sprintf "%s = mul %s, %d" poff jm1 stride);
+    let prev = fresh_reg ctx in
+    emit ctx (Printf.sprintf "%s = ptr_add %s, %s" prev entries poff);
+    let coff = fresh_reg ctx in
+    emit ctx (Printf.sprintf "%s = mul %s, %d" coff j stride);
+    let cur = fresh_reg ctx in
+    emit ctx (Printf.sprintf "%s = ptr_add %s, %s" cur entries coff);
+    let gt =
+      match key with
+      | Str_key ->
+          ctx.need_str_cmp_helper <- true;
+          let kp = fresh_reg ctx in
+          emit ctx (Printf.sprintf "%s = load %s+0 as ptr" kp prev);
+          let kl = fresh_reg ctx in
+          emit ctx (Printf.sprintf "%s = load %s+8 as u64" kl prev);
+          let cp = fresh_reg ctx in
+          emit ctx (Printf.sprintf "%s = load %s+0 as ptr" cp cur);
+          let cl = fresh_reg ctx in
+          emit ctx (Printf.sprintf "%s = load %s+8 as u64" cl cur);
+          let c = fresh_reg ctx in
+          emit ctx
+            (Printf.sprintf
+               "%s = call @__sla_str_cmp(%s, %s, %s, %s)" c
+               (borrow_text kp) kl (borrow_text cp) cl);
+          let r = fresh_reg ctx in
+          emit ctx (Printf.sprintf "%s = sgt %s, 0" r c);
+          r
+      | I32_key ->
+          let kv = fresh_reg ctx in
+          emit ctx (Printf.sprintf "%s = load %s+0 as i32" kv prev);
+          let cv = fresh_reg ctx in
+          emit ctx (Printf.sprintf "%s = load %s+0 as i32" cv cur);
+          let r = fresh_reg ctx in
+          emit ctx (Printf.sprintf "%s = sgt %s, %s" r kv cv);
+          r
+    in
+    emit_terminator ctx
+      (Printf.sprintf "br %s -> %s, %s" gt l_swap l_noswap);
+    emit_label ctx l_noswap;
+    emit ctx (Printf.sprintf "!%s" prev);
+    emit ctx (Printf.sprintf "!%s" cur);
+    emit_terminator ctx (Printf.sprintf "jmp %s" l_next);
+    emit_label ctx l_swap;
+    emit ctx
+      (Printf.sprintf "call @__sla_copy_bytes(%s, %s, %d)" swapbuf
+         (borrow_text prev) stride);
+    emit ctx
+      (Printf.sprintf "call @__sla_copy_bytes(%s, %s, %d)" prev
+         (borrow_text cur) stride);
+    emit ctx
+      (Printf.sprintf "call @__sla_copy_bytes(%s, %s, %d)" cur
+         (borrow_text swapbuf) stride);
+    emit ctx (Printf.sprintf "!%s" prev);
+    emit ctx (Printf.sprintf "!%s" cur);
+    emit ctx (Printf.sprintf "%s = %s" j jm1);
+    emit_terminator ctx (Printf.sprintf "jmp %s" l_inner);
+    emit_label ctx l_next;
+    emit ctx (Printf.sprintf "%s = add %s, 1" i i);
+    emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+    emit_label ctx l_end
+  end;
+  (* Project the (ordered) entries into a snapshot Vec home. *)
+  let dst_stride = vec_elem_stride ctx e.espan elem in
+  let dst = vec_home_alloc ctx in
+  let dbytes = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = mul %s, %d" dbytes slots dst_stride);
+  let dst_buf = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = alloc %s" dst_buf dbytes);
+  let i = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = 0 as u64" i);
+  let l_cond = fresh_label ctx "CITER_COND" in
+  let l_body = fresh_label ctx "CITER_BODY" in
+  let l_end = fresh_label ctx "CITER_END" in
+  emit_label ctx l_cond;
+  let more = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = ult %s, %s" more i n);
+  emit_terminator ctx
+    (Printf.sprintf "br %s -> %s, %s" more l_body l_end);
+  emit_label ctx l_body;
+  let soff = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = mul %s, %d" soff i stride);
+  let sp = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" sp entries soff);
+  let doff = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = mul %s, %d" doff i dst_stride);
+  let dp = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" dp dst_buf doff);
+  (match (what, key) with
+   | `Entries, _ ->
+       emit ctx
+         (Printf.sprintf "call @__sla_copy_bytes(%s, %s, %d)" dp
+            (borrow_text sp) stride)
+   | `Keys, Str_key ->
+       emit ctx
+         (Printf.sprintf "call @__sla_copy_bytes(%s, %s, 16)" dp
+            (borrow_text sp))
+   | `Keys, I32_key ->
+       let kv = fresh_reg ctx in
+       emit ctx (Printf.sprintf "%s = load %s+0 as i32" kv sp);
+       let wide =
+         operand_text
+           (convert ctx e.espan (Reg kv) Sa_types.I32 Sa_types.I64)
+       in
+       emit ctx (Printf.sprintf "store %s+0, %s as i64" dp wide)
+   | `Values, _ ->
+       let voff = match key with Str_key -> 16 | I32_key -> 4 in
+       let v = fresh_reg ctx in
+       emit ctx (Printf.sprintf "%s = load %s+%d as i32" v sp voff);
+       let wide =
+         operand_text
+           (convert ctx e.espan (Reg v) Sa_types.I32 Sa_types.I64)
+       in
+       emit ctx (Printf.sprintf "store %s+0, %s as i64" dp wide));
+  emit ctx (Printf.sprintf "!%s" sp);
+  emit ctx (Printf.sprintf "!%s" dp);
+  emit ctx (Printf.sprintf "%s = add %s, 1" i i);
+  emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+  emit_label ctx l_end;
+  emit ctx (Printf.sprintf "store %s+0, %s as ptr" dst dst_buf);
+  emit ctx (Printf.sprintf "store %s+8, %s as u64" dst n);
+  emit ctx (Printf.sprintf "store %s+16, %s as u64" dst n);
+  let desc = iter_desc_alloc ctx in
+  iter_desc_store ctx desc dst "0" n "1";
+  (Reg desc, Iter_ty elem)
 
 (* Deep-copy the collection at [src] home into [dst] (fresh
    buffer; string keys are re-copied so no aliasing escapes). *)
@@ -13569,6 +13869,15 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
            coll_copy_into ctx e.espan dst home (Map_ty (kind, keyref));
            (Reg dst, Map_ty (kind, keyref))
        | "clone", _ -> err e.espan "clone takes no arguments"
+       | "keys", [] ->
+           coll_snapshot_iter ctx e home true kind keyref `Keys
+       | "keys", _ -> err e.espan "keys takes no arguments"
+       | "values", [] ->
+           coll_snapshot_iter ctx e home true kind keyref `Values
+       | "values", _ -> err e.espan "values takes no arguments"
+       | "iter", [] ->
+           coll_snapshot_iter ctx e home true kind keyref `Entries
+       | "iter", _ -> err e.espan "iter takes no arguments"
        | _ ->
            err e.espan
              (Printf.sprintf
@@ -13577,8 +13886,8 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
                  get(k).copied().unwrap_or_default()/\
                  unwrap_or(v), \
                  remove(k).unwrap_or_default()/unwrap_or(v), \
-                 contains_key, clear, len, and \
-                 clone)"
+                 contains_key, clear, len, clone, keys, \
+                 values, and iter)"
                 (coll_kind_name true kind) mname))
   | Some (Set_ty (kind, keyref)) ->
       let (home, _ty) = lower_coll_value ctx env recv in
@@ -13612,12 +13921,15 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
            coll_copy_into ctx e.espan dst home (Set_ty (kind, keyref));
            (Reg dst, Set_ty (kind, keyref))
        | "clone", _ -> err e.espan "clone takes no arguments"
+       | "iter", [] ->
+           coll_snapshot_iter ctx e home false kind keyref `Keys
+       | "iter", _ -> err e.espan "iter takes no arguments"
        | _ ->
            err e.espan
              (Printf.sprintf
                 "%s has no method '%s' in sla unit 10 (the set \
                  method surface is insert, contains, remove, \
-                 clear, len, and clone)"
+                 clear, len, clone, and iter)"
                 (coll_kind_name false kind) mname))
   | Some (Vec_ty elem) ->
       let (home, _elem) = lower_vec_value ctx env recv in

@@ -499,18 +499,39 @@ constructs or unresolved imports, 0 test-fail.
   `remove(k)` returning whether the element was present,
   `contains_key`, `contains`, `clear`,
   and both `len(m)` and `m.len()` (referee
-  `test_unit_p0_hashmap_len`).  Bare `get`/`copied` values
-  reject loudly (the generic `Option` surface is not
-  modelled for maps), as do bare `remove`,
-  `keys`/`values`, iteration,
-  indexing, equality, formatting, string values, and
-  map/set parameters, returns, and fields (generic
-  annotations are outside the subset).
+  `test_unit_p0_hashmap_len`).  Iteration is a snapshot
+  surface over the unit-20 iterator machinery: map
+  `keys()` (key elements), `values()` (`i32` elements in
+  key order) and `iter()` (entry elements with `.k`/`.v`
+  fields; the tuple spelling is not in the subset), and
+  set `iter()` (element values), each returning an
+  iterator supporting `rev`/`skip`/`take`/`count`/`sum`/
+  `find`/`max`/`fold`/`map`.  B-tree snapshots are sorted
+  by key ascending (lexicographic for string keys, the
+  only B-tree key type in the subset); hash snapshots keep
+  insertion order, the order derived `debug` already
+  prints.  The snapshot is taken at the call: later
+  insert/remove/clear does not disturb a live iterator,
+  and string key bytes are shared with the collection's
+  durable heap copies.  Iterating a collection whose key
+  type is not yet inferred rejects loudly (insert a key
+  first), as do set `keys()`/`values()`.  Bare
+  `get`/`copied` values reject loudly (the generic
+  `Option` surface is not modelled for maps), as do bare
+  `remove`, `for` over collections, indexing, equality,
+  formatting, string values, and map/set parameters,
+  returns, and fields (generic annotations are outside
+  the subset).
 - Representation: the Vec home shape (24-byte
   `stack_alloc` home over a heap entry buffer, growth
   max(4, 2*cap)) with entries in insertion order found by
-  linear scan — no iteration surface is exposed, so hash
-  vs B-tree ordering is unobservable.  String keys are
+  linear scan.  An iteration call copies the entries
+  verbatim into a fresh buffer (B-tree snapshots then
+  insertion-sort by key through `__sla_str_cmp`), projects
+  keys/values/entries into a snapshot Vec home, and wraps
+  it in the usual iterator descriptor; the entry element
+  is a synthetic `k`/`v` struct whose layout matches the
+  stored entry byte for byte.  String keys are
   copied into fresh heap allocations on insert (a stored
   key never aliases the caller's buffer) and compared
   through `__sla_str_eq`.  Value semantics at every
@@ -524,7 +545,7 @@ constructs or unresolved imports, 0 test-fail.
   268, 269, 273) join Arm A stdout-asserted, referee
   `tests/` map/set cases run verbatim in Arm E (get
   chains, map clear, tailcall get-copied, sets smoke
-  pass; keys/bare-remove/generic-Option cases stay loud);
+  pass; bare-remove/generic-Option cases stay loud);
   full-corpus scan 890/925 pass (unit 9: 880, +10 exactly
   the collection targets), 0 test-failures, 0 regressions.
 - Still loudly rejected: move/borrow parameters
@@ -973,7 +994,8 @@ constructs or unresolved imports, 0 test-fail.
   `Vec<f64>`, `Vec` of arrays/maps, `Vec::with_capacity`,
   `clear()` and other unlisted methods, bare `pop()`
   Option values, enum-element `Vec` equality; map/set
-  bare `remove`, `keys`/`values`, iteration, indexing,
+  bare `remove`, set `keys`/`values`, `for` over
+  collections, indexing,
   equality, formatting, B-tree `i32` keys, non-`i32`
   map values, map/set parameters, returns, fields and
   payloads, bare `get`/`copied` values; string `==`/
@@ -2017,8 +2039,8 @@ derived `debug` prints insertion order as
 `{"k": v, ...}` / `{"a", ...}` (string keys quoted, `i32`
 keys bare) through a recursive assoc helper over the lowering
 intrinsics `__derive_coll_key_str`/`key_i32`/`val`/
-`contains`/`get` (there is no source-level collection
-iteration).  `Default` is the empty collection; `Copy` over a
+`contains`/`get` (derived code does not use the
+source-level snapshot iteration surface).  `Default` is the empty collection; `Copy` over a
 map/set field is loud.  Slice fields `&[T]` derive
 elementwise like `Vec<T>` (debug `[a, b]`), are always
 `Copy` (a non-owning pair), and default to the empty slice;
@@ -2161,8 +2183,10 @@ The referee basic corpus is fully covered (925/925 at
 unit 17), so further units widen the loudly-rejected
 surface above rather than chasing corpus demos.
 Candidates already pinned by referee `tests/` cases
-that still expect loud rejection in Arm E: map
-`remove` and B-tree `keys`, and optional chaining.
+that still expect loud rejection in Arm E: optional
+chaining.  (Map `remove` landed 2026-12-24; B-tree
+`keys`/`values`/`iter` snapshot iteration landed
+2026-12-24 on top of it.)
 (Plain-`Option` `copied`/`unwrap_or_default` landed
 2026-12-24: test_sla 880/0, native probe
 7,0,0/hi/len=0/11,0.)
