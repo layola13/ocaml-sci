@@ -5882,6 +5882,37 @@ let test_bq_demos () =
     "fn main() -> i32 { let r: Result<i32, string> = Err(\"e\"); \
        let x: i32 = r.unwrap_or(7); \
        return if r.is_err() { 1 } else { 0 }; }"
+    "UseAfterMove";
+  (* BZ: iterator methods take self by value; a named iterator
+     is moved by adaptors and terminals alike, while chained
+     temporaries and fresh iter() calls stay usable. *)
+  expect_run "bz chained iter temporaries still work"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+       v.push(1); v.push(2); v.push(3); \
+       return v.iter().sum() + v.iter().count(); }"
+    9;
+  expect_run "bz adaptor result binding consumed once"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+       v.push(1); v.push(2); v.push(3); \
+       let it = v.iter().skip(1); \
+       return it.sum(); }"
+    5;
+  expect_sla_error "bz reject iter terminal reuse"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+       v.push(1); let it = v.iter(); \
+       return it.count() + it.count(); }"
+    "UseAfterMove";
+  expect_sla_error "bz reject iter adaptor reuse"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+       v.push(1); v.push(2); let it = v.iter(); \
+       let r = it.rev(); \
+       return it.count() + r.count(); }"
+    "UseAfterMove";
+  expect_sla_error "bz reject iter sum after map"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+       v.push(1); let it = v.iter(); \
+       let m = it.map(|x: i32| x + 1); \
+       return it.sum() + m.sum(); }"
     "UseAfterMove"
 
 

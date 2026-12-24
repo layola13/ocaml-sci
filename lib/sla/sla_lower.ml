@@ -14489,6 +14489,27 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
                 mname))
   | Some (Iter_ty elem) ->
       let (desc, _elem) = lower_iter_value ctx env recv in
+      (* BZ: every modelled iterator method takes [self] by
+         value (adaptors rev/skip/take/map/filter/copied and
+         terminals count/sum/find/max/fold alike), so a named
+         iterator place is moved by the call and a later read
+         is UseAfterMove (BX/BY semantics).  Chained receivers
+         are temporaries, not places, and stay unaffected. *)
+      (match mname with
+       | "rev" | "skip" | "take" | "count" | "sum" | "find"
+       | "max" | "fold" | "map" | "filter" | "copied" -> (
+           match recv.edesc with
+           | Ident name when List.mem_assoc name env ->
+               mark_place_moved ctx env e.espan name
+                 ("by iterator " ^ mname)
+           | Field _ -> (
+               match place_of_expr recv with
+               | Some place ->
+                   mark_place_moved ctx env e.espan place
+                     ("by iterator " ^ mname)
+               | None -> ())
+           | _ -> ())
+       | _ -> ());
       (match (mname, args) with
        | "rev", [] -> (Reg (iter_rev ctx desc), Iter_ty elem)
        | "rev", _ -> err e.espan "rev takes no arguments"
