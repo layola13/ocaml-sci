@@ -3073,6 +3073,46 @@ let () =
   check "e2e44: direct splice x30 byte-equal edited-off"
     !splice44_ok;
 
+  (* layer 2b step 45: dedupe repeated whole-output audits
+     in the splice path -- partition splits once for both
+     audits and the partition, reassemble/splice audit the
+     sorted items when split-stable and keep the whole-text
+     audit otherwise.  Semantics unchanged: items audits
+     equal whole-text audits, a tail item embedding a second
+     item is still refused via the fallback, a body section
+     without trailing newline still splices, direct splice
+     x30 byte-equal edited-off, timing printed. *)
+  check "e2e45: items audits equal whole-text audits"
+    (audit_sa_order_items (split_sa_output big_edit_off)
+     = audit_sa_order big_edit_off
+     && audit_skeleton_plan_items (split_sa_output big_edit_off)
+        = audit_skeleton_plan big_edit_off);
+  check "e2e45: splice rejects tail item embedding a func"
+    (splice_cached
+       ~body:[ "@main() -> i64:\n    return 0\n" ]
+       ~tail:[ { sa_kind = Sa_const (1, "zzz");
+                 sa_text =
+                   "@const SLA_STR_1 = utf8:\"zzz\"\n\
+                    @evil() -> i64:\n    return 1\n" } ]
+     = None);
+  check "e2e45: splice accepts body without trailing newline"
+    (splice_cached ~body:[ "@main() -> i64:\n    return 0" ] ~tail:[]
+     = Some "@main() -> i64:\n    return 0");
+  let splice45_ok = ref true in
+  bench43 "splice45_source_changed" (fun () ->
+    match
+      splice_source_changed ~prev_out:big_off ~name:"f200"
+        ~source:src42e
+    with
+    | Ok out ->
+        if out <> big_edit_off then splice45_ok := false;
+        String.length out
+    | Error _ ->
+        splice45_ok := false;
+        0);
+  check "e2e45: direct splice x30 byte-equal edited-off"
+    !splice45_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

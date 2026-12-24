@@ -1062,6 +1062,59 @@ type sa_item_kind =
 
 type sa_item = { sa_kind : sa_item_kind; sa_text : string }
 
+let classify_sa_item_text text =
+  let line_end =
+    match String.index_opt text '\n' with
+    | Some i -> i | None -> String.length text
+  in
+  let line = String.sub text 0 line_end in
+  let after prefix =
+    let m = String.length prefix in
+    if String.length line >= m && String.sub line 0 m = prefix
+    then Some (String.sub line m (String.length line - m))
+    else None
+  in
+  let ident s =
+    let j = ref 0 in
+    while !j < String.length s
+          && (is_ident_char s.[!j] || s.[!j] = '.')
+    do incr j done;
+    String.sub s 0 !j
+  in
+  match after "@extern " with
+  | Some rest -> Sa_extern (ident rest)
+  | None -> (
+      match after "@const SLA_STR_" with
+      | Some rest ->
+          let j = ref 0 in
+          while !j < String.length rest
+                && rest.[!j] >= '0' && rest.[!j] <= '9'
+          do incr j done;
+          let num = int_of_string (String.sub rest 0 !j) in
+          let content =
+            match String.index_opt rest '"' with
+            | Some q -> (
+                match String.rindex_opt rest '"' with
+                | Some r when r > q ->
+                    String.sub rest (q + 1) (r - q - 1)
+                | _ -> "")
+            | None -> ""
+          in
+          Sa_const (num, content)
+      | None -> (
+          match after "@" with
+          | Some rest ->
+              let name = ident rest in
+              if String.length name > 6
+                 && String.sub name 0 6 = "__sla_"
+              then
+                match classify_helper name with
+                | Head_flag _ -> Sa_head_helper name
+                | Body_fixpoint fam -> Sa_body_helper (fam, name)
+                | Method_def | Unknown_helper -> Sa_func name
+              else Sa_func name
+          | None -> Sa_preamble))
+
 let split_sa_output out =
   let n = String.length out in
   let starts = ref [] in
@@ -1085,71 +1138,19 @@ let split_sa_output out =
     (match starts with [] -> [ (0, n) ] | s :: _ -> [ (0, s) ])
     @ pair_bounds starts
   in
-  let classify text =
-    let line_end =
-      match String.index_opt text '\n' with
-      | Some i -> i | None -> String.length text
-    in
-    let line = String.sub text 0 line_end in
-    let after prefix =
-      let m = String.length prefix in
-      if String.length line >= m && String.sub line 0 m = prefix
-      then Some (String.sub line m (String.length line - m))
-      else None
-    in
-    let ident s =
-      let j = ref 0 in
-      while !j < String.length s
-            && (is_ident_char s.[!j] || s.[!j] = '.')
-      do incr j done;
-      String.sub s 0 !j
-    in
-    match after "@extern " with
-    | Some rest -> Sa_extern (ident rest)
-    | None -> (
-        match after "@const SLA_STR_" with
-        | Some rest ->
-            let j = ref 0 in
-            while !j < String.length rest
-                  && rest.[!j] >= '0' && rest.[!j] <= '9'
-            do incr j done;
-            let num = int_of_string (String.sub rest 0 !j) in
-            let content =
-              match String.index_opt rest '"' with
-              | Some q -> (
-                  match String.rindex_opt rest '"' with
-                  | Some r when r > q ->
-                      String.sub rest (q + 1) (r - q - 1)
-                  | _ -> "")
-              | None -> ""
-            in
-            Sa_const (num, content)
-        | None -> (
-            match after "@" with
-            | Some rest ->
-                let name = ident rest in
-                if String.length name > 6
-                   && String.sub name 0 6 = "__sla_"
-                then
-                  match classify_helper name with
-                  | Head_flag _ -> Sa_head_helper name
-                  | Body_fixpoint fam -> Sa_body_helper (fam, name)
-                  | Method_def | Unknown_helper -> Sa_func name
-                else Sa_func name
-            | None -> Sa_preamble))
-  in
   List.filter_map
     (fun (a, b) ->
        if b <= a then None
        else
          let text = String.sub out a (b - a) in
-         Some { sa_kind = classify text; sa_text = text })
+         Some { sa_kind = classify_sa_item_text text; sa_text = text })
     bounds
 
 (* [] = plan reproduces the emitted tail; otherwise one named
    mismatch per divergence, in extern/head/body/const order. *)
-let audit_skeleton_plan out =
-  let items = split_sa_output out in
+(* layer2b-45: items form so callers that already split the
+   output audit without re-splitting the whole text. *)
+let audit_skeleton_plan_items items =
   let user_sections =
     List.filter_map
       (fun it ->
@@ -1331,6 +1332,9 @@ let audit_skeleton_plan out =
         actual_consts;
       List.rev !mismatches
 
+let audit_skeleton_plan out =
+  audit_skeleton_plan_items (split_sa_output out)
+
 (* Layer 2b step 6: emission-order audit, the replay
    precondition.  [audit_skeleton_plan] proves the plan predicts
    WHICH tail items a whole lowering emitted; splice replay
@@ -1399,8 +1403,7 @@ let sa_item_rank = function
       in
       (5, group_rank fam, "body:" ^ h)
 
-let audit_sa_order out =
-  let items = split_sa_output out in
+let audit_sa_order_items items =
   let rank_of = sa_item_rank in
   let mismatches = ref [] in
   let note s = mismatches := s :: !mismatches in
@@ -1428,6 +1431,8 @@ let audit_sa_order out =
     items;
   List.rev !mismatches
 
+let audit_sa_order out = audit_sa_order_items (split_sa_output out)
+
 (* Layer 2b step 7: canonical replay reassembly.  Cached
    sections arrive grouped by provenance (reused body sections,
    regenerated tail), not in emission order.  A stable sort by
@@ -1444,7 +1449,48 @@ let audit_sa_order out =
    whole lowering.  On audit-clean input whose phase-4 and
    same-group relative orders match the original emission,
    the result is byte-identical to that emission. *)
-let reassemble_canonical items =
+(* An item list is split-stable when re-splitting its
+   concatenation provably yields the same items: every item
+   alone splits to itself, every non-first item starts with
+   [@] (all kinds but preamble do; a preamble sorts first),
+   and every non-last item ends with a newline so the next
+   [@] sits at a line start.  Only then may audits run on
+   the items instead of re-splitting the whole output;
+   anything else keeps the original whole-text audit. *)
+let split_stable items =
+  (* allocation-free form of [split_sa_output text = [it]]:
+     non-empty, no line-start [@] inside, first line
+     classifies to the claimed kind *)
+  let single it =
+    let text = it.sa_text in
+    let n = String.length text in
+    n > 0
+    && classify_sa_item_text text = it.sa_kind
+    &&
+    let rec scan i =
+      i + 1 >= n
+      || not (text.[i] = '\n' && text.[i + 1] = '@') && scan (i + 1)
+    in
+    scan 0
+  in
+  let rec go first = function
+    | [] -> true
+    | [ it ] ->
+        single it
+        && (first || it.sa_text.[0] = '@')
+    | it :: rest ->
+        single it
+        && (first || it.sa_text.[0] = '@')
+        && it.sa_text.[String.length it.sa_text - 1] = '\n'
+        && go false rest
+  in
+  go true items
+
+(* [Some (out, Some sorted)] when split-stable, so the
+   caller may audit [sorted] in place of [out];
+   [Some (out, None)] when accepted via the whole-text
+   audit; [None] when refused. *)
+let reassemble_canonical_items items =
   let preambles =
     List.fold_left
       (fun acc it ->
@@ -1461,7 +1507,16 @@ let reassemble_canonical items =
       List.stable_sort (fun a b -> compare (key a) (key b)) items
     in
     let out = String.concat "" (List.map (fun it -> it.sa_text) sorted) in
-    if audit_sa_order out = [] then Some out else None
+    if split_stable sorted then
+      if audit_sa_order_items sorted = [] then Some (out, Some sorted)
+      else None
+    else if audit_sa_order out = [] then Some (out, None)
+    else None
+
+let reassemble_canonical items =
+  match reassemble_canonical_items items with
+  | Some (out, _) -> Some out
+  | None -> None
 
 (* Layer 2b step 8: cached-section supply splice, the assembly
    entry.  [partition_sa_output] is the extraction side: a whole
@@ -1486,7 +1541,11 @@ let generated_extern = function
   | _ -> false
 
 let partition_sa_output out =
-  if audit_sa_order out <> [] || audit_skeleton_plan out <> []
+  (* layer2b-45: one split feeds both audits and the
+     body/tail partition (was three whole-output splits) *)
+  let items = split_sa_output out in
+  if audit_sa_order_items items <> []
+     || audit_skeleton_plan_items items <> []
   then None
   else
     let body = ref [] and tail = ref [] in
@@ -1497,7 +1556,7 @@ let partition_sa_output out =
          | Sa_extern name when not (generated_extern name) ->
              body := it.sa_text :: !body
          | _ -> tail := it :: !tail)
-      (split_sa_output out);
+      items;
     Some (List.rev !body, List.rev !tail)
 
 let splice_cached ~body ~tail =
@@ -1526,10 +1585,13 @@ let splice_cached ~body ~tail =
   then None
   else
     match
-      reassemble_canonical
+      reassemble_canonical_items
         (List.filter_map (fun it -> it) body_items @ tail)
     with
-    | Some out when audit_skeleton_plan out = [] -> Some out
+    | Some (out, Some sorted)
+      when audit_skeleton_plan_items sorted = [] ->
+        Some out
+    | Some (out, None) when audit_skeleton_plan out = [] -> Some out
     | _ -> None
 
 (* Layer 2b step 9: counter order of cached body sections.
