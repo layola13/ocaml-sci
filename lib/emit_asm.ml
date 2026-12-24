@@ -111473,6 +111473,11 @@ jz .Lssh_sac_inv
 mov qword ptr [r13], 0
 test r12, r12
 jz .Lssh_sac_handle
+mov rax, r12
+lea rcx, [rip + sa_heap]
+sub rax, rcx
+cmp rax, SA_HEAP_BYTES-8192
+ja .Lssh_sac_handle
 cmp qword ptr [r12], 1397969748
 jne .Lssh_sac_handle
 mov rdi, [r12+8]
@@ -112081,6 +112086,11 @@ ret
         mov r14, rcx
         test rbx, rbx
         jz .Lssh_fp_handle
+        mov rax, rbx
+        lea rcx, [rip + sa_heap]
+        sub rax, rcx
+        cmp rax, SA_HEAP_BYTES-8192
+        ja .Lssh_fp_handle
         cmp qword ptr [rbx], 1397969747
         jne .Lssh_fp_handle
         cmp qword ptr [rbx+1144], 0
@@ -112175,6 +112185,11 @@ ret
     sa_std_ssh_session_close:
         test rdi, rdi
         jz .Lssh_handle
+        mov rax, rdi
+        lea rcx, [rip + sa_heap]
+        sub rax, rcx
+        cmp rax, SA_HEAP_BYTES-8192
+        ja .Lssh_handle
         cmp qword ptr [rdi], 1397969747
         jne .Lssh_handle
         cmp qword ptr [rdi+1504], 0
@@ -112263,6 +112278,11 @@ sa_std_ssh_auth_password:
             mov r15, r8
             test rbx, rbx
             jz .Lssh_ap_handle
+            mov rax, rbx
+            lea rcx, [rip + sa_heap]
+            sub rax, rcx
+            cmp rax, SA_HEAP_BYTES-8192
+            ja .Lssh_ap_handle
             cmp qword ptr [rbx], 1397969747
             jne .Lssh_ap_handle
             test r12, r12
@@ -112825,6 +112845,11 @@ mov rax, [rsp+2112]
 mov [rsp+192], rax
 test rbx, rbx
 jz .Lssh_ak_handle
+mov rax, rbx
+lea rcx, [rip + sa_heap]
+sub rax, rcx
+cmp rax, SA_HEAP_BYTES-8192
+ja .Lssh_ak_handle
 cmp qword ptr [rbx], 1397969747
 jne .Lssh_ak_handle
 cmp qword ptr [rsp], 0
@@ -113335,6 +113360,11 @@ mov qword ptr [rsp+40], 0
 mov qword ptr [rsp+56], 0
 test rbx, rbx
 jz .Lssh_ex_handle
+mov rax, rbx
+lea rcx, [rip + sa_heap]
+sub rax, rcx
+cmp rax, SA_HEAP_BYTES-8192
+ja .Lssh_ex_handle
 cmp qword ptr [rbx], 1397969747
 jne .Lssh_ex_handle
 cmp qword ptr [rsp], 0
@@ -114419,6 +114449,11 @@ mov [rsp+16], rcx
 mov [rsp+24], r8
 test rbx, rbx
 jz .Lssh_sfst_handle
+mov rax, rbx
+lea rcx, [rip + sa_heap]
+sub rax, rcx
+cmp rax, SA_HEAP_BYTES-8192
+ja .Lssh_sfst_handle
 cmp qword ptr [rbx], 1397969747
 jne .Lssh_sfst_handle
 cmp qword ptr [rbx+72], 0
@@ -114694,6 +114729,11 @@ mov [rsp+16], rcx
 mov qword ptr [rsp+48], 0
 test rbx, rbx
 jz .Lssh_sfrd_handle
+mov rax, rbx
+lea rcx, [rip + sa_heap]
+sub rax, rcx
+cmp rax, SA_HEAP_BYTES-8192
+ja .Lssh_sfrd_handle
 cmp qword ptr [rbx], 1397969747
 jne .Lssh_sfrd_handle
 cmp qword ptr [rbx+72], 0
@@ -114843,6 +114883,11 @@ mov [rsp+16], rcx
 mov [rsp+24], r8
 test rbx, rbx
 jz .Lssh_sfwt_handle
+mov rax, rbx
+lea rcx, [rip + sa_heap]
+sub rax, rcx
+cmp rax, SA_HEAP_BYTES-8192
+ja .Lssh_sfwt_handle
 cmp qword ptr [rbx], 1397969747
 jne .Lssh_sfwt_handle
 cmp qword ptr [rbx+72], 0
@@ -114971,6 +115016,11 @@ ret|};
     e {|sa_std_ssh_server_bind_close:
     test rdi, rdi
     jz .Lssh_handle
+    mov rax, rdi
+    lea rcx, [rip + sa_heap]
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-8192
+    ja .Lssh_handle
     cmp qword ptr [rdi], 1397969748
     jne .Lssh_handle
     mov qword ptr [rdi], 0
@@ -114993,6 +115043,13 @@ ret|};
 .Lssh_srv_valid:
 test rdi, rdi
 jz .Lssh_sv_bad
+# CU: ssh handles are 8192B sa_heap blocks; validate arena range
+# (offset <= SA_HEAP_BYTES-8192 unsigned) before deref, bogus -> 2
+mov rax, rdi
+lea rcx, [rip + sa_heap]
+sub rax, rcx
+cmp rax, SA_HEAP_BYTES-8192
+ja .Lssh_sv_bad
 cmp qword ptr [rdi], 1397969747
 jne .Lssh_sv_bad
 cmp qword ptr [rdi+1504], 1
@@ -116017,6 +116074,11 @@ ret
 sa_std_ssh_server_session_close:
     test rdi, rdi
     jz .Lssh_handle
+    mov rax, rdi
+    lea rcx, [rip + sa_heap]
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-8192
+    ja .Lssh_handle
     cmp qword ptr [rdi], 1397969747
     jne .Lssh_handle
     cmp qword ptr [rdi+1504], 1
