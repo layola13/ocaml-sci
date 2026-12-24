@@ -3133,9 +3133,11 @@ let test_unit13 () =
     "fn main() -> i32 { let o: Option<int> = Some(1); \
      let m = o.and_then(|v: int| v + 1); return 0; }"
     "must return an Option";
-  expect_sla_error "reject generic enum"
-    "enum E<T> { A(T), B } fn main() -> i32 { return 0; }"
-    "generic enums";
+  expect_run "generic enum decl (unit 21 S4d)"
+    "enum E<T> { A(T), B } \
+     fn main() -> i32 { let e = E<int>::A(3); \
+     match e { E::A(v) => { return v; }, E::B => { return 0; } } }"
+    3;
   expect_sla_error "reject generic impl"
     "struct Box<T> { v: T } \
      impl Box<T> { fn get(self) -> i32 { return 0; } } \
@@ -4272,7 +4274,214 @@ let test_s4d () =
     "duplicate @derive(Clone)";
   expect_sla_error "s4d derive on fn rejected"
     "@derive(Clone) fn main() -> i32 { return 0; }"
-    "expected 'struct' or 'enum' after @derive(...)"
+    "expected 'struct' or 'enum' after @derive(...)";
+  (* unit 21 S4d batch: generic enum derive + map/set/slice
+     field derive. *)
+  expect_run_stdout "s4d generic enum derive full"
+    "@derive(Clone, Debug, PartialEq, Eq, Hash, Default) \
+     enum E<T> { A, B(T, string), C { x: T, ok: bool } } \
+     fn main() -> i32 { \
+       let a = E<int>::B(3, \"hi\"); \
+       let b: E<int> = E::B(3, \"hi\"); \
+       let c = E<string>::C { x: \"yo\", ok: true }; \
+       println(\"{}\", a.debug()); \
+       println(\"{}\", c.debug()); \
+       println(\"{}\", E<int>::default().debug()); \
+       if !a.eq(b) { return 1; }; \
+       if a.hash() != b.hash() { return 2; }; \
+       match a { E::B(v, s) => { println(\"{} {}\", v, s); }, \
+                 _ => { return 3; } }; \
+       match c { E<string>::C { x, ok } => \
+                   { println(\"{} {}\", x, ok); }, \
+                 _ => { return 4; } }; \
+       if a != b { return 5; }; \
+       println(\"{:?}\", a); \
+       return 6; }"
+    6 "B(3, hi)\nC { x: yo, ok: true }\nA\n3 hi\nyo true\nB(3, hi)\n";
+  expect_run_stdout "s4d generic enum two params nested"
+    "@derive(Debug, PartialEq, Hash, Default) \
+     enum Pair2<T, U> { Both(T, U), One { v: T }, None2 } \
+     @derive(Debug, PartialEq, Default) \
+     struct Wrap { e: Pair2<int, string>, n: i32 } \
+     @derive(Debug, PartialEq) \
+     enum Tree<T> { Leaf(T), Node(Vec<Tree<T>>) } \
+     fn id2<T>(x: Pair2<T, int>) -> i32 { \
+       match x { Pair2::Both(v, w) => { return v + w; }, \
+                 _ => { return 0; } } } \
+     fn main() -> i32 { \
+       println(\"{}\", Wrap::default().debug()); \
+       let a = Pair2<int, string>::Both(3, \"hi\"); \
+       let vs: Vec<Pair2<int, string>> = Vec::new(); \
+       vs.push(a.clone()); \
+       let o: Option<Pair2<int, string>> = Some(a); \
+       match o { Some(v) => { println(\"{}\", v.debug()); }, \
+                 None => { return 1; } }; \
+       println(\"{}\", vs[0].debug()); \
+       let t = Tree<int>::Node(Vec::new()); \
+       println(\"{}\", t.debug()); \
+       if t == Tree<int>::Leaf(7) { return 3; }; \
+       println(\"{}\", id2(Pair2<int, int>::Both(20, 22))); \
+       return 4; }"
+    4
+    "Wrap { e: Both(0, ), n: 0 }\nBoth(3, hi)\nBoth(3, hi)\nNode([])\n42\n";
+  expect_run_stdout "s4d generic enum copy"
+    "@derive(Clone, Copy, Debug, PartialEq) \
+     enum E<T> { B(T), A } \
+     fn main() -> i32 { let a = E<int>::B(3); let b = a; \
+       println(\"{} {}\", a.debug(), b.debug()); \
+       if a != b { return 1; }; return 2; }"
+    2 "B(3) B(3)\n";
+  expect_sla_error "s4d generic enum copy string instantiation rejected"
+    "@derive(Copy) enum E<T> { B(T), A } \
+     fn main() -> i32 { let a = E<string>::B(\"x\"); return 0; }"
+    "instantiation 'E__ptr'";
+  expect_sla_error "s4d generic enum hash float instantiation rejected"
+    "@derive(Hash) enum E<T> { B(T), A } \
+     fn main() -> i32 { let a = E<f64>::B(1.5); return a.hash(); }"
+    "instantiation 'E__f64'";
+  expect_sla_error "s4d generic enum literal needs type args"
+    "@derive(Debug) enum E<T> { B(T), A } \
+     fn main() -> i32 { let a = E::B(3); return 0; }"
+    "needs type arguments";
+  expect_sla_error "s4d generic enum impl rejected"
+    "enum E<T> { B(T), A } \
+     impl E { fn f(self) -> i32 { return 1; } } \
+     fn main() -> i32 { return 0; }"
+    "impl for generic enum 'E'";
+  expect_sla_error "s4d generic enum arity rejected"
+    "enum E<T> { B(T), A } \
+     fn main() -> i32 { let a = E<int, string>::B(3); return 0; }"
+    "takes 1 type argument(s), got 2";
+  expect_sla_error "s4d generic enum pattern mismatch rejected"
+    "@derive(Debug) enum E<T> { B(T), A } enum F { C(i32) } \
+     fn main() -> i32 { let f = F::C(1); \
+       match f { E<int>::B(v) => { return v; }, _ => { return 0; } } }"
+    "on a scrutinee of type F";
+  expect_run_stdout "s4d map set slice field derive"
+    "@derive(Clone, Debug, PartialEq, Eq, Hash, Default) \
+     struct Bag { m: HashMap<string, i32>, s: HashSet<i32>, \
+                  xs: &[i32], n: i32 } \
+     fn mk(xs: &[i32]) -> Bag { \
+       let b = Bag { m: HashMap::new(), s: HashSet::new(), \
+                     xs: xs, n: 1 }; \
+       b.m.insert(\"a\", 1); b.m.insert(\"b\", 2); \
+       b.s.insert(7); b.s.insert(8); return b; } \
+     fn main() -> i32 { \
+       let arr: [i32; 3] = [10, 20, 30]; \
+       let a = mk(__slice_view(arr)); \
+       println(\"{}\", a.debug()); \
+       println(\"{}\", Bag::default().debug()); \
+       let c = a.clone(); \
+       if a != c { return 1; }; \
+       if a.hash() != c.hash() { return 2; }; \
+       c.m.insert(\"a\", 99); \
+       if a == c { return 3; }; \
+       println(\"{} {} {}\", \
+         a.m.get(\"a\").copied().unwrap_or_default(), \
+         len(a.m), len(a.xs)); \
+       let e = Bag { m: HashMap::new(), s: HashSet::new(), \
+                     xs: a.xs, n: 1 }; \
+       e.m.insert(\"b\", 2); e.m.insert(\"a\", 1); \
+       e.s.insert(8); e.s.insert(7); \
+       if a != e { return 4; }; \
+       if a.hash() != e.hash() { return 5; }; \
+       println(\"{}\", e.debug()); \
+       return 6; }"
+    6
+    "Bag { m: {\"a\": 1, \"b\": 2}, s: {7, 8}, xs: [10, 20, 30], n: 1 }\nBag { m: {}, s: {}, xs: [], n: 0 }\n1 2 3\nBag { m: {\"b\": 2, \"a\": 1}, s: {8, 7}, xs: [10, 20, 30], n: 1 }\n";
+  expect_run_stdout "s4d map set kinds and enum payload"
+    "@derive(Clone, Debug, PartialEq, Hash, Default) \
+     struct M { a: BTreeMap<string, i32>, b: HashMap<i32, i32>, \
+                c: BTreeSet<string>, \
+                d: Option<HashMap<string, i32>> } \
+     @derive(Debug, PartialEq, Hash, Default) \
+     enum E2 { Has(HashMap<string, i32>), Slice(&[i32]), Empty } \
+     fn main() -> i32 { \
+       let x = M::default(); \
+       x.a.insert(\"k\", 1); x.b.insert(2, 20); x.c.insert(\"s\"); \
+       println(\"{}\", x.debug()); \
+       let y = x.clone(); y.a.insert(\"k\", 99); \
+       if x == y { return 1; }; \
+       println(\"{} {}\", \
+         x.a.get(\"k\").copied().unwrap_or_default(), \
+         y.a.get(\"k\").copied().unwrap_or_default()); \
+       let e = E2::Has(HashMap::new()); \
+       println(\"{} {}\", e.debug(), E2::default().debug()); \
+       match e { E2::Has(m) => { m.insert(\"q\", 5); \
+           println(\"{}\", m.get(\"q\").copied().unwrap_or_default()); }, \
+         _ => { return 2; } }; \
+       return 4; }"
+    4
+    "M { a: {\"k\": 1}, b: {2: 20}, c: {\"s\"}, d: None }\n1 99\nHas({}) Has({})\n5\n";
+  expect_run_stdout "s4d generic struct map field param return"
+    "@derive(Debug, PartialEq, Default) \
+     struct Box2<T> { v: T } \
+     fn take(m: HashMap<string, i32>) -> HashMap<string, i32> { \
+       m.insert(\"z\", 26); return m; } \
+     fn main() -> i32 { \
+       let bx = Box2<HashMap<string, i32>>::default(); \
+       println(\"{}\", bx.debug()); \
+       bx.v.insert(\"p\", 3); \
+       let bx2 = Box2<HashMap<string, i32>> { v: bx.v }; \
+       if bx != bx2 { return 3; }; \
+       let m2 = take(bx.v); \
+       println(\"{} {}\", \
+         m2.get(\"z\").copied().unwrap_or_default(), \
+         bx.v.contains_key(\"z\")); \
+       return 4; }"
+    4 "Box2 { v: {} }\n26 false\n";
+  expect_run_stdout "s4d map field assign deep copy"
+    "@derive(Clone, Debug, PartialEq, Default) \
+     struct M { a: HashMap<string, i32> } \
+     fn main() -> i32 { \
+       let x = M::default(); x.a.insert(\"k\", 1); \
+       let y = M::default(); y.a = x.a; y.a.insert(\"k\", 55); \
+       println(\"{} {}\", \
+         x.a.get(\"k\").copied().unwrap_or_default(), \
+         y.a.get(\"k\").copied().unwrap_or_default()); \
+       return 4; }"
+    4 "1 55\n";
+  expect_sla_error "s4d map field copy rejected"
+    "@derive(Copy) struct S { m: HashMap<string, i32> } \
+     fn main() -> i32 { return 0; }"
+    "@derive(Copy) on struct 'S': field 'm'";
+  expect_sla_error "s4d btree i32 key field rejected"
+    "struct S { m: BTreeMap<i32, i32> } fn main() -> i32 { return 0; }"
+    "BTreeMap with i32 keys";
+  expect_sla_error "s4d map value non i32 rejected"
+    "struct S { m: HashMap<string, string> } \
+     fn main() -> i32 { return 0; }"
+    "map values are i32";
+  expect_run_stdout "s4d slice field copy default elems"
+    "@derive(Clone, Copy, Debug, PartialEq, Hash, Default) \
+     struct S { xs: &[i32], n: i32 } \
+     @derive(Debug, PartialEq, Hash) struct Inner { v: i32 } \
+     @derive(Debug, PartialEq, Hash, Default) \
+     struct Outer { items: &[Inner], names: &[string] } \
+     fn mk(xs: &[i32]) -> S { return S { xs: xs, n: 9 }; } \
+     fn mk2(items: &[Inner], names: &[string]) -> Outer { \
+       return Outer { items: items, names: names }; } \
+     fn main() -> i32 { \
+       let s = S::default(); \
+       println(\"{}\", s.debug()); \
+       let arr: [i32; 2] = [4, 5]; \
+       let s2 = mk(__slice_view(arr)); let s3 = s2; \
+       println(\"{} {}\", s2.debug(), s3.debug()); \
+       if s2 != s3 { return 2; }; \
+       let inners = [Inner { v: 1 }, Inner { v: 2 }]; \
+       let strs = [\"x\", \"y\"]; \
+       let o = mk2(__slice_view(inners), __slice_view(strs)); \
+       println(\"{}\", o.debug()); \
+       let o2 = Outer::default(); \
+       println(\"{}\", o2.debug()); \
+       if o == o2 { return 3; }; \
+       return 4; }"
+    4
+    "S { xs: [], n: 0 }\nS { xs: [4, 5], n: 9 } S { xs: [4, 5], n: 9 }\nOuter { items: [Inner { v: 1 }, Inner { v: 2 }], names: [x, y] }\nOuter { items: [], names: [] }\n";
+  expect_sla_error "s4d slice eq float elem rejected"
+    "@derive(PartialEq, Eq) struct S { xs: &[f64] } \
+     fn main() -> i32 { return 0; }"
+    "@derive(Eq) on struct 'S': field 'xs'"
 
 let () =
   match Array.to_list Sys.argv with

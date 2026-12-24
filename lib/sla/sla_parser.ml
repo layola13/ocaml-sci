@@ -222,6 +222,73 @@ and parse_ty_primary ?(sugar_ok = true) st =
            err st
              "bare 'RefCell' without an element type is not in \
               the sla unit 21 subset (write RefCell<T>)")
+  | Sla_lexer.Ident
+      (("HashMap" | "BTreeMap" | "HashSet" | "BTreeSet") as name)
+    when not (List.mem name st.struct_names)
+         && not (List.mem name st.enum_names) ->
+      (* Builtin collection types (unit 21 S4d field derive):
+         [HashMap<K, i32>] / [BTreeMap<K, i32>] /
+         [HashSet<K>] / [BTreeSet<K>] with [K] = [string] /
+         [str] / [i32] (map values are always [i32] in this
+         subset; B-tree [i32] keys stay the loud referee
+         gate).  A user-declared type with one of these names
+         keeps the named-type route below. *)
+      advance st;
+      let is_map = name = "HashMap" || name = "BTreeMap" in
+      let coll_kind =
+        if name = "BTreeMap" || name = "BTreeSet" then Btree
+        else Hash
+      in
+      (match kind st with
+       | Sla_lexer.Symbol Sla_lexer.Less_than ->
+           advance st;
+           let key =
+             match kind st with
+             | Sla_lexer.Ident ("string" | "String" | "str") ->
+                 advance st;
+                 Str_key
+             | Sla_lexer.Ident "i32" ->
+                 advance st;
+                 if coll_kind = Btree then
+                   err st
+                     (Printf.sprintf
+                        "%s with i32 keys is not in the sla unit \
+                         10 subset (the referee gates B-tree \
+                         integer keys loudly, gaps #30/#16; use \
+                         %s for i32 keys)"
+                        name
+                        (if is_map then "HashMap" else "HashSet"));
+                 I32_key
+             | _ ->
+                 err st
+                   (Printf.sprintf
+                      "%s keys must be str or i32 in sla unit 10 \
+                       (write %s<string%s> or %s<i32%s>)"
+                      name name
+                      (if is_map then ", i32" else "")
+                      name
+                      (if is_map then ", i32" else ""))
+           in
+           if is_map then begin
+             expect_sym st Sla_lexer.Comma "',' in map type";
+             (match kind st with
+              | Sla_lexer.Ident "i32" -> advance st
+              | _ ->
+                  err st
+                    "map values are i32 in sla unit 10 (write \
+                     HashMap<K, i32> / BTreeMap<K, i32>)")
+           end;
+           expect_gt st (Printf.sprintf "%s type arguments" name);
+           if is_map then Map_ty (coll_kind, ref (Some key))
+           else Set_ty (coll_kind, ref (Some key))
+       | _ ->
+           err st
+             (Printf.sprintf
+                "bare '%s' without type arguments is not in the \
+                 sla unit 21 S4d subset (write %s)"
+                name
+                (if is_map then name ^ "<string, i32>"
+                 else name ^ "<string>")))
   | Sla_lexer.Ident "Vec" ->
       advance st;
       (match kind st with
@@ -252,6 +319,7 @@ and parse_ty_primary ?(sugar_ok = true) st =
               | Sla_lexer.Symbol Sla_lexer.Less_than ->
                   if
                     List.mem name st.struct_names
+                    || List.mem name st.enum_names
                     || name = "Option" || name = "Result"
                   then begin
                     advance st;
@@ -787,10 +855,13 @@ and parse_primary st =
            let (fields, update) = parse_field_inits st ~allow_update:true in
            { edesc = Struct_lit (name, fields, update); espan = sp }
        | Sla_lexer.Symbol Sla_lexer.Less_than
-         when List.mem name st.struct_names ->
-           (* [Box<int> { v: 5 }] generic struct literal (unit 13),
-              or [Box<int>::default()] generic associated call
-              (unit 21 S4d): the type arguments ride encoded in
+         when List.mem name st.struct_names
+              || List.mem name st.enum_names ->
+           (* [Box<int> { v: 5 }] generic struct literal (unit
+              13), [E<int>::A(5)] generic enum literal (unit 21
+              S4d), or [Box<int>::default()] /
+              [E<int>::default()] generic associated call: the
+              associated call's type arguments ride encoded in
               the [Assoc_call] type name for monomorphization
               (see [Sla_ast.ty_encode]). *)
            advance st;
@@ -799,31 +870,74 @@ and parse_primary st =
            expect_gt st (Printf.sprintf "%s type arguments" name);
            if accept_sym st Sla_lexer.Double_colon then begin
              let member =
-               expect_ident st "an associated function name"
+               expect_ident st "a variant or associated function name"
              in
-             expect_sym st Sla_lexer.L_paren
-               "'(' after Type<T>::name (associated function call)";
-             let args = parse_args st in
-             expect_sym st Sla_lexer.R_paren "')'";
-             let encoded =
-               List.map
-                 (fun t ->
-                    match ty_encode t with
-                    | Some e -> e
-                    | None ->
-                        err st
-                          "this type argument is not in the sla \
-                           unit 21 S4d generic associated-call \
-                           subset (map/set/iter/ref/closure type \
-                           arguments)")
-                 targs
+             let vkind : [ `Unit | `Struct | `Tuple | `Unknown ] =
+               if List.mem name st.enum_names then
+                 match
+                   List.find_opt
+                     (fun (en, vn, _) -> en = name && vn = member)
+                     st.variant_kinds
+                 with
+                 | Some (_, _, k) ->
+                     (k :> [ `Unit | `Struct | `Tuple | `Unknown ])
+                 | None -> `Unknown
+               else `Unknown
              in
-             { edesc =
-                 Assoc_call
-                   ( name ^ "<" ^ String.concat ";" encoded ^ ">",
-                     member, args );
-               espan = sp }
-           end else begin
+             match (vkind, kind st) with
+             | (`Struct | `Tuple | `Unknown),
+               Sla_lexer.Symbol Sla_lexer.L_brace
+               when List.mem name st.enum_names ->
+                 let (fields, _) =
+                   parse_field_inits st ~allow_update:false
+                 in
+                 { edesc =
+                     Generic_enum_lit (name, targs, member, fields);
+                   espan = sp }
+             | (`Struct | `Tuple), Sla_lexer.Symbol Sla_lexer.L_paren ->
+                 advance st;
+                 let args = parse_args st in
+                 expect_sym st Sla_lexer.R_paren "')'";
+                 let fields =
+                   List.mapi (fun i a -> (string_of_int i, a)) args
+                 in
+                 { edesc =
+                     Generic_enum_lit (name, targs, member, fields);
+                   espan = sp }
+             | (`Unit | `Struct | `Tuple), _ ->
+                 { edesc = Generic_enum_lit (name, targs, member, []);
+                   espan = sp }
+             | `Unknown, _ ->
+                 expect_sym st Sla_lexer.L_paren
+                   "'(' after Type<T>::name (associated function \
+                    call)";
+                 let args = parse_args st in
+                 expect_sym st Sla_lexer.R_paren "')'";
+                 let encoded =
+                   List.map
+                     (fun t ->
+                        match ty_encode t with
+                        | Some e -> e
+                        | None ->
+                            err st
+                              "this type argument is not in the \
+                               sla unit 21 S4d generic \
+                               associated-call subset \
+                               (iter/ref/closure type arguments)")
+                     targs
+                 in
+                 { edesc =
+                     Assoc_call
+                       ( name ^ "<" ^ String.concat ";" encoded ^ ">",
+                         member, args );
+                   espan = sp }
+           end else if List.mem name st.enum_names then
+             err st
+               (Printf.sprintf
+                  "generic enum literal needs a variant (write \
+                   %s<T>::Variant(...)) in sla unit 21 S4d"
+                  name)
+           else begin
              let (fields, update) =
                parse_field_inits st ~allow_update:true
              in
@@ -842,9 +956,6 @@ and parse_primary st =
            let args = parse_args st in
            expect_sym st Sla_lexer.R_paren "')'";
            { edesc = Generic_call (name, targs, args); espan = sp }
-       | Sla_lexer.Symbol Sla_lexer.Less_than
-         when List.mem name st.enum_names ->
-           unsupported st (Printf.sprintf "generic type literals (%s<...>)" name)
        | Sla_lexer.Symbol Sla_lexer.L_paren when name = "Some" ->
            advance st;
            advance st;
@@ -1106,6 +1217,47 @@ and parse_pattern st =
   | Sla_lexer.Ident name ->
       advance st;
       (match kind st with
+       | Sla_lexer.Symbol Sla_lexer.Less_than
+         when List.mem name st.enum_names ->
+           (* [E<int>::A(v)] generic enum pattern (unit 21
+              S4d); the plain [E::A(v)] spelling below resolves
+              against the scrutinee type in monomorphization. *)
+           advance st;
+           let targs = parse_ty_args st in
+           expect_gt st (Printf.sprintf "%s type arguments" name);
+           expect_sym st Sla_lexer.Double_colon
+             "'::' after generic enum pattern type";
+           let variant = expect_ident st "a variant name" in
+           let bindings =
+             match kind st with
+             | Sla_lexer.Symbol Sla_lexer.L_brace ->
+                 advance st;
+                 let rec go acc =
+                   match kind st with
+                   | Sla_lexer.Symbol Sla_lexer.R_brace ->
+                       advance st; List.rev acc
+                   | _ ->
+                       let b = expect_ident st "a payload binding name" in
+                       ignore (accept_sym st Sla_lexer.Comma);
+                       go (b :: acc)
+                 in
+                 go []
+             | Sla_lexer.Symbol Sla_lexer.L_paren ->
+                 advance st;
+                 let rec go acc =
+                   match kind st with
+                   | Sla_lexer.Symbol Sla_lexer.R_paren ->
+                       advance st; List.rev acc
+                   | _ ->
+                       let b = expect_ident st "a payload binding name" in
+                       ignore (accept_sym st Sla_lexer.Comma);
+                       go (b :: acc)
+                 in
+                 go []
+             | _ -> []
+           in
+           { pdesc = PGenericEnum (name, targs, variant, bindings);
+             pspan = sp }
        | Sla_lexer.Symbol Sla_lexer.Double_colon ->
            advance st;
            let variant = expect_ident st "a variant name" in
@@ -1687,11 +1839,10 @@ let parse_enum_decl st =
   let sp = span st in
   expect_kw st "enum";
   let ename = expect_ident st "an enum name" in
-  (match kind st with
-   | Sla_lexer.Symbol Sla_lexer.Less_than ->
-       unsupported st "generic enums"
-   | _ -> ());
+  let etparams = parse_tparams st in
   expect_sym st Sla_lexer.L_brace "'{' after enum name";
+  let saved_tparams = st.tparams in
+  st.tparams <- etparams;
   let variants = ref [] in
   let rec loop () =
     match kind st with
@@ -1746,8 +1897,9 @@ let parse_enum_decl st =
         loop ()
   in
   loop ();
+  st.tparams <- saved_tparams;
   ignore (accept_sym st Sla_lexer.Semicolon);
-  Enum { ename; evariants = List.rev !variants; espan = sp }
+  Enum { ename; etparams; evariants = List.rev !variants; espan = sp }
 
 let parse_method st =
   let sp = span st in
@@ -2008,11 +2160,13 @@ let parse_macro_decl st =
    [Clone]/[Copy] generate no code; [Debug]/[PartialEq]/[Eq]/
    [Hash]/[Default] synthesize [debug]/[eq]/[hash]/[default]
    methods over the fields/payloads, recursing into container
-   fields ([Vec]/array/[Box]/[RefCell]/[Option]/[Result]).
-   A generic struct cannot synthesize at parse time (a [T]
-   field compares differently per instantiation), so it emits
-   a marker [impl] ([__derive_eq]/[__derive_debug]/
-   [__derive_hash]/[__derive_default] methods) that
+   fields ([Vec]/array/[Box]/[RefCell]/[Option]/[Result]/
+   slice/map/set).
+   A generic struct/enum cannot synthesize at parse time (a
+   [T] field compares differently per instantiation), so it
+   emits a marker [impl] ([__derive_eq]/[__derive_debug]/
+   [__derive_hash]/[__derive_default]/[__derive_copy]
+   methods) that
    monomorphization expands per instantiation over the
    concrete field types, loudly rejecting instantiations
    whose fields fall outside the subset.  Other derive names,
@@ -2038,58 +2192,69 @@ let derive_ctx : Sla_derive.ctx =
     ok_ctor = (fun _ _ e -> Ok_ctor e);
     err_ctor = (fun _ _ e -> Err_ctor e) }
 
+(* Marker impl for a generic struct/enum derive: placeholder
+   bodies monomorphization expands per instantiation (see
+   above); [__derive_copy] carries no method, only the
+   per-instantiation [Copy] validation. *)
+let derive_marker_impl sp tparams type_name default_tail names =
+  let expr edesc = { edesc; espan = sp } in
+  let marker fname params ret_ty tail has_self =
+    ( { fname; ftparams = tparams; params; ret_ty;
+        ret_borrow_origin = None;
+        body = { stmts = []; tail = Some tail };
+        is_extern = false; is_proto = false; is_variadic = false;
+        va_name = None; fspan = sp },
+      has_self )
+  in
+  let self_ty =
+    Generic_ty (type_name, List.map (fun tp -> Ty_var tp) tparams)
+  in
+  let methods = ref [] in
+  if Sla_derive.wants_eq names then
+    methods :=
+      marker "__derive_eq"
+        [ { pname = "other"; pty = self_ty;
+            pborrow = false; pref = false } ]
+        (Prim Sa_types.I1) (expr (Bool_lit true)) true
+      :: !methods;
+  if List.mem "Debug" names then
+    methods :=
+      marker "__derive_debug" [] (Prim Sa_types.Ptr)
+        (expr (String_lit "")) true
+      :: !methods;
+  if List.mem "Hash" names then
+    methods :=
+      marker "__derive_hash" [] (Prim Sa_types.I64)
+        (expr (Int_lit ("0", None))) true
+      :: !methods;
+  if List.mem "Default" names then
+    methods :=
+      marker "__derive_default" [] self_ty default_tail false
+      :: !methods;
+  if List.mem "Copy" names then
+    methods :=
+      marker "__derive_copy" [] (Prim Sa_types.Void)
+        (expr (Int_lit ("0", None))) true
+      :: !methods;
+  match !methods with
+  | [] -> []
+  | ms -> [ Impl { itype = type_name; imethods = List.rev ms; ispan = sp } ]
+
 let synthesize_derive_impl _st (sd : struct_decl) names =
   let sp = sd.sspan in
   if sd.stparams <> [] then begin
     Sla_derive.validate_fields derive_ctx sp ~kind:"struct"
       ~type_name:sd.sname ~variant:None sd.sfields names;
-    (* Marker impl for monomorphization (see above); the
-       placeholder bodies never reach lowering. *)
     let expr edesc = { edesc; espan = sp } in
-    let marker fname params ret_ty tail has_self =
-      ( { fname; ftparams = sd.stparams; params; ret_ty;
-          ret_borrow_origin = None;
-          body = { stmts = []; tail = Some tail };
-          is_extern = false; is_proto = false; is_variadic = false;
-          va_name = None; fspan = sp },
-        has_self )
-    in
-    let self_ty =
-      Generic_ty (sd.sname, List.map (fun tp -> Ty_var tp) sd.stparams)
-    in
-    let methods = ref [] in
-    if Sla_derive.wants_eq names then
-      methods :=
-        marker "__derive_eq"
-          [ { pname = "other"; pty = self_ty;
-              pborrow = false; pref = false } ]
-          (Prim Sa_types.I1) (expr (Bool_lit true)) true
-        :: !methods;
-    if List.mem "Debug" names then
-      methods :=
-        marker "__derive_debug" [] (Prim Sa_types.Ptr)
-          (expr (String_lit "")) true
-        :: !methods;
-    if List.mem "Hash" names then
-      methods :=
-        marker "__derive_hash" [] (Prim Sa_types.I64)
-          (expr (Int_lit ("0", None))) true
-        :: !methods;
-    if List.mem "Default" names then
-      methods :=
-        marker "__derive_default" [] self_ty
-          (expr
-             (Struct_lit
-                ( sd.sname,
-                  List.map
-                    (fun (fname, _) -> (fname, expr (Int_lit ("0", None))))
-                    sd.sfields,
-                  None )))
-          false
-        :: !methods;
-    match !methods with
-    | [] -> []
-    | ms -> [ Impl { itype = sd.sname; imethods = List.rev ms; ispan = sp } ]
+    derive_marker_impl sp sd.stparams sd.sname
+      (expr
+         (Struct_lit
+            ( sd.sname,
+              List.map
+                (fun (fname, _) -> (fname, expr (Int_lit ("0", None))))
+                sd.sfields,
+              None )))
+      names
   end else
     match
       Sla_derive.synthesize_struct derive_ctx sp ~validate:true
@@ -2100,9 +2265,38 @@ let synthesize_derive_impl _st (sd : struct_decl) names =
     | ms -> [ Impl { itype = sd.sname; imethods = ms; ispan = sp } ]
 
 let synthesize_derive_enum_impl _st (ed : enum_decl) names =
-  match Sla_derive.synthesize_enum derive_ctx ed names with
-  | [] -> []
-  | ms -> [ Impl { itype = ed.ename; imethods = ms; ispan = ed.espan } ]
+  if ed.etparams <> [] then begin
+    List.iter
+      (fun (v : enum_variant) ->
+         Sla_derive.validate_fields derive_ctx ed.espan
+           ~kind:"enum" ~type_name:ed.ename
+           ~variant:(Some v.vname) v.vfields names)
+      ed.evariants;
+    if List.mem "Default" names && ed.evariants = [] then
+      Sla_error.error ed.espan
+        (Printf.sprintf
+           "@derive(Default) on enum '%s': an empty enum has no \
+            default variant in the sla unit 21 S4d derive subset"
+           ed.ename);
+    let expr edesc = { edesc; espan = ed.espan } in
+    let default_tail =
+      match ed.evariants with
+      | v :: _ ->
+          expr
+            (Enum_lit
+               ( ed.ename, v.vname,
+                 List.map
+                   (fun (fname, _) ->
+                      (fname, expr (Int_lit ("0", None))))
+                   v.vfields ))
+      | [] -> expr (Int_lit ("0", None))
+    in
+    derive_marker_impl ed.espan ed.etparams ed.ename default_tail
+      names
+  end else
+    match Sla_derive.synthesize_enum derive_ctx ed names with
+    | [] -> []
+    | ms -> [ Impl { itype = ed.ename; imethods = ms; ispan = ed.espan } ]
 
 let parse_derive_decl st =
   expect_sym st Sla_lexer.L_paren "'(' after @derive";

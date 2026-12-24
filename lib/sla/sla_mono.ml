@@ -13,7 +13,15 @@
      method calls and are lowered by the [Option] method
      surface in the lowering.
    - A generic struct [Box<T>] becomes one concrete struct
-     per distinct type-argument tuple ([Box__i64], ...).
+     per distinct type-argument tuple ([Box__i64], ...), and
+     a generic enum [E<T>] (unit 21 S4d) one concrete enum
+     per tuple the same way; [E<int>::A(v)] literals,
+     expected-type [E::A(v)] literals, scrutinee-driven
+     [E::A(v)] patterns, explicit [E<int>::A(v)] patterns,
+     and [E<int>::default()] all resolve to the
+     instantiation.  [@derive] marker impls on either expand
+     per instantiation over the concrete field/payload
+     types.
    - A generic function [id<T>] becomes one concrete
      function per distinct instantiation; explicit
      [id<int>(5)] calls take their type arguments as
@@ -56,6 +64,7 @@ let fn_out_key name (f : func_decl) =
 
 type ctx = {
   gstructs : (string, struct_decl) Hashtbl.t;
+  genums : (string, enum_decl) Hashtbl.t;
   gfns : (string, func_decl) Hashtbl.t;
   plain_structs : (string, struct_decl) Hashtbl.t;
   plain_enums : (string, enum_decl) Hashtbl.t;
@@ -78,13 +87,15 @@ type ctx = {
   methods : (string * string, func_decl * bool) Hashtbl.t;
   const_tys : (string, ty) Hashtbl.t;
   inst_structs : (string, struct_decl) Hashtbl.t;
+  inst_enums : (string, enum_decl) Hashtbl.t;
   derive_templates : (string, string list) Hashtbl.t;
-      (* generic struct name -> derived method names
-         (["eq"]/["debug"], unit 21 S4d @derive marker impls);
-         expanded per instantiation by
-         [derive_instantiation] *)
+      (* generic struct/enum name -> derived method names
+         (["eq"]/["debug"]/["hash"]/["default"]/["Copy"],
+         unit 21 S4d @derive marker impls); expanded per
+         instantiation by [derive_instantiation] /
+         [derive_enum_instantiation] *)
   inst_impls : impl_decl list ref;
-      (* synthesized derive impls for generic-struct
+      (* synthesized derive impls for generic struct/enum
          instantiations, newest first *)
   inst_info : (string, string * ty list) Hashtbl.t;
   opt_enums : (string, enum_decl) Hashtbl.t;
@@ -115,7 +126,7 @@ let register_opt ctx payload =
   let m = opt_enum_name payload in
   if not (Hashtbl.mem ctx.opt_enums m) then begin
     let ed =
-      { ename = m;
+      { ename = m; etparams = [];
         evariants =
           [ { vname = "None"; vfields = []; vtuple = false;
               vdisc = None; vspan = Sla_error.dummy_span };
@@ -140,7 +151,7 @@ let register_res ctx ok_ty err_ty =
   let m = res_enum_name ok_ty err_ty in
   if not (Hashtbl.mem ctx.res_enums m) then begin
     let ed =
-      { ename = m;
+      { ename = m; etparams = [];
         evariants =
           [ { vname = "Ok"; vfields = [ ("0", ok_ty) ];
               vtuple = true; vdisc = None;
@@ -155,25 +166,29 @@ let register_res ctx ok_ty err_ty =
   end;
   m
 
-(* ---- @derive on generic structs (unit 21 S4d) ----
+(* ---- @derive on generic structs/enums (unit 21 S4d) ----
 
    The parser emits a marker [impl] whose methods are named
    [__derive_eq]/[__derive_debug]/[__derive_hash]/
-   [__derive_default]; [make_ctx] registers the template in
-   [derive_templates] before any instantiation can happen,
-   and [instantiate_struct] expands it here over the concrete
-   field types through [Sla_derive] (a [T] field compares/
-   formats differently per instantiation, so parse-time
-   synthesis cannot).  A concrete field outside the subset
-   is a loud error naming the instantiation and field.  An
-   instantiation still mentioning a type variable (only
-   reachable from the validation pass over templates)
-   registers method signatures only and emits no impl. *)
+   [__derive_default]/[__derive_copy]; [make_ctx] registers
+   the template in [derive_templates] before any
+   instantiation can happen, and [instantiate_struct] /
+   [instantiate_enum] expand it here over the concrete
+   field/payload types through [Sla_derive] (a [T] field
+   compares/formats differently per instantiation, so
+   parse-time synthesis cannot; [Copy] likewise validates
+   per instantiation and emits no method).  A concrete
+   field outside the subset is a loud error naming the
+   instantiation and field.  An instantiation still
+   mentioning a type variable (only reachable from the
+   validation pass over templates) registers method
+   signatures only and emits no impl. *)
 let derive_marker_method = function
   | "__derive_eq" -> Some "eq"
   | "__derive_debug" -> Some "debug"
   | "__derive_hash" -> Some "hash"
   | "__derive_default" -> Some "default"
+  | "__derive_copy" -> Some "Copy"
   | _ -> None
 
 let rec ty_mentions_ty_var = function
@@ -282,6 +297,81 @@ let derive_instantiation ctx span name mangled fields =
           { itype = mangled; imethods = methods; ispan = span }
           :: !(ctx.inst_impls)
 
+let derive_enum_instantiation ctx span name mangled variants =
+  match Hashtbl.find_opt ctx.derive_templates name with
+  | None -> ()
+  | Some derives ->
+      let concrete =
+        not
+          (List.exists
+             (fun (v : enum_variant) ->
+                List.exists
+                  (fun (_, fty) -> ty_mentions_ty_var fty)
+                  v.vfields)
+             variants)
+      in
+      let names =
+        List.map
+          (function
+           | "eq" -> "PartialEq"
+           | "debug" -> "Debug"
+           | "hash" -> "Hash"
+           | "default" -> "Default"
+           | other -> other)
+          derives
+      in
+      if concrete then
+        List.iter
+          (fun derive ->
+             List.iter
+               (fun (v : enum_variant) ->
+                  List.iter
+                    (fun (fname, fty) ->
+                       if
+                         not
+                           (Sla_derive.supported (derive_ctx ctx)
+                              derive fty)
+                       then
+                         err span
+                           (Printf.sprintf
+                              "@derive(%s) on generic enum '%s': \
+                               field '%s' of variant '%s' of \
+                               instantiation '%s' has a type \
+                               outside the sla unit 21 S4d \
+                               derive subset %s"
+                              derive name fname v.vname mangled
+                              Sla_derive.subset_note))
+                    v.vfields)
+               variants)
+          names;
+      let template =
+        { ename = name; etparams = []; evariants = variants;
+          espan = span }
+      in
+      let methods =
+        Sla_derive.synthesize_enum (derive_ctx ctx) ~validate:false
+          ~display:name ~self_name:mangled
+          ~self_ty:(Enum_ty mangled) template names
+      in
+      List.iter
+        (fun ((m : func_decl), has_self) ->
+           let full =
+             if has_self then
+               { m with
+                 params =
+                   { pname = "self"; pty = Enum_ty mangled;
+                     pborrow = false; pref = false }
+                   :: m.params }
+             else m
+           in
+           Hashtbl.replace ctx.methods (mangled, m.fname)
+             (full, has_self))
+        methods;
+      if concrete && methods <> [] then
+        ctx.inst_impls :=
+          { itype = mangled; imethods = methods; ispan = span }
+          :: !(ctx.inst_impls)
+
 let rec resolve_ty ctx subst span ty =
   match ty with
   | Ty_var n ->
@@ -325,6 +415,9 @@ let rec resolve_ty ctx subst span ty =
       if Hashtbl.mem ctx.gstructs name then begin
         let args' = List.map (resolve_ty ctx subst span) args in
         Struct_ty (instantiate_struct ctx span name args')
+      end else if Hashtbl.mem ctx.genums name then begin
+        let args' = List.map (resolve_ty ctx subst span) args in
+        Enum_ty (instantiate_enum ctx span name args')
       end else if
         Hashtbl.mem ctx.plain_structs name
         || Hashtbl.mem ctx.plain_enums name
@@ -348,6 +441,14 @@ let rec resolve_ty ctx subst span ty =
               unit 13 (write %s<T>)"
              name name)
       else ty
+  | Enum_ty name ->
+      if Hashtbl.mem ctx.genums name then
+        err span
+          (Printf.sprintf
+             "generic enum '%s' needs type arguments in sla \
+              unit 21 S4d (write %s<T>)"
+             name name)
+      else ty
   | Vec_ty t -> Vec_ty (resolve_ty ctx subst span t)
   | Box_ty t -> Box_ty (resolve_ty ctx subst span t)
   | Refcell_ty t -> Refcell_ty (resolve_ty ctx subst span t)
@@ -359,7 +460,7 @@ let rec resolve_ty ctx subst span ty =
         (List.map (resolve_ty ctx subst span) ps,
          resolve_ty ctx subst span r)
   | Array_ty (elem, n) -> Array_ty (resolve_ty ctx subst span elem, n)
-  | Prim _ | Raw_ptr | Enum_ty _ | Map_ty _ | Set_ty _ -> ty
+  | Prim _ | Raw_ptr | Map_ty _ | Set_ty _ -> ty
 
 and instantiate_struct ctx span name args =
   let mangled = mangle_args name args in
@@ -404,11 +505,58 @@ and instantiate_struct ctx span name args =
     mangled
   end
 
+and instantiate_enum ctx span name args =
+  let mangled = mangle_args name args in
+  if Hashtbl.mem ctx.inst_enums mangled then mangled
+  else begin
+    let template =
+      match Hashtbl.find_opt ctx.genums name with
+      | Some ed -> ed
+      | None -> err span (Printf.sprintf "enum '%s' is not declared" name)
+    in
+    if List.length args <> List.length template.etparams then
+      err span
+        (Printf.sprintf
+           "generic enum '%s' takes %d type argument(s), got %d"
+           name
+           (List.length template.etparams)
+           (List.length args));
+    (* Pre-register a placeholder so a payload mentioning the
+       same instantiation through a container ([Vec<E<T>>],
+       [Option<E<T>>]) resolves to this instantiation instead
+       of recursing; a by-value self payload still has no
+       finite layout and the lowering's layout recursion
+       rejects it loudly. *)
+    Hashtbl.add ctx.inst_enums mangled
+      { ename = mangled; etparams = []; evariants = [];
+        espan = template.espan };
+    Hashtbl.replace ctx.inst_info mangled (name, args);
+    let subst = List.combine template.etparams args in
+    let variants =
+      List.map
+        (fun (v : enum_variant) ->
+           { v with
+             vfields =
+               List.map
+                 (fun (fname, fty) ->
+                    (fname, resolve_ty ctx subst span fty))
+                 v.vfields })
+        template.evariants
+    in
+    Hashtbl.replace ctx.inst_enums mangled
+      { ename = mangled; etparams = []; evariants = variants;
+        espan = template.espan };
+    derive_enum_instantiation ctx template.espan name mangled
+      variants;
+    mangled
+  end
+
 (* Generic associated call [Box<int>::default()] (unit 21
    S4d): the parser carries the type arguments encoded in the
    [Assoc_call] type name ([Name<enc;enc>], see
-   [Sla_ast.ty_encode]); decode, instantiate, and return the
-   mangled instantiation name.  [None] for a plain type name. *)
+   [Sla_ast.ty_encode]); decode, instantiate (struct or
+   enum), and return the mangled instantiation name.  [None]
+   for a plain type name. *)
 let assoc_mangled ctx subst span tname =
   match String.index_opt tname '<' with
   | None -> None
@@ -437,7 +585,10 @@ let assoc_mangled ctx subst span tname =
                       tname))
           (String.split_on_char ';' inner)
       in
-      Some (instantiate_struct ctx span name args)
+      Some
+        (if Hashtbl.mem ctx.genums name then
+           instantiate_enum ctx span name args
+         else instantiate_struct ctx span name args)
 
 let struct_fields_of ctx name =
   match Hashtbl.find_opt ctx.plain_structs name with
@@ -451,12 +602,15 @@ let enum_variants_of ctx name =
   match Hashtbl.find_opt ctx.plain_enums name with
   | Some ed -> Some ed.evariants
   | None ->
+      (match Hashtbl.find_opt ctx.inst_enums name with
+       | Some ed -> Some ed.evariants
+       | None ->
       (match Hashtbl.find_opt ctx.opt_enums name with
        | Some ed -> Some ed.evariants
        | None ->
            (match Hashtbl.find_opt ctx.res_enums name with
             | Some ed -> Some ed.evariants
-            | None -> None))
+            | None -> None)))
 
 let is_int_lit = function
   | { edesc = Int_lit _; _ } -> true
@@ -685,6 +839,15 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
   | Call ("STR_PTR", _) -> Some Raw_ptr
   | Call ("STR_LEN", _) -> Some (Prim Sa_types.U64)
   | Call ("VEC_AS_PTR", _) -> Some Raw_ptr
+  | Call ("__derive_coll_key_str", _) -> Some (Prim Sa_types.Ptr)
+  | Call
+      ( ("__derive_coll_key_i32" | "__derive_coll_val"
+        | "__derive_coll_get"),
+        _ ) ->
+      Some (Prim Sa_types.I32)
+  | Call ("__derive_coll_contains", _) -> Some (Prim Sa_types.I1)
+  | Call ("__derive_empty_slice", _) ->
+      Some (Slice_ty (Prim Sa_types.U8))
   | Call (name, args) ->
       (match List.assoc_opt name env with
        | Some (Closure_ty _) -> closure_result_ty ctx subst env name args
@@ -715,7 +878,15 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
   | Generic_struct_lit (name, targs, _, _) ->
       let targs' = List.map (resolve_ty ctx subst e.espan) targs in
       Some (Struct_ty (instantiate_struct ctx e.espan name targs'))
-  | Enum_lit (name, _, _) -> Some (Enum_ty name)
+  | Enum_lit (name, _, _) ->
+      (* A plain [E::A(v)] literal of a generic enum types
+         only against an expected type (see [rewrite_expr]);
+         inference alone cannot name the instantiation. *)
+      if Hashtbl.mem ctx.genums name then None
+      else Some (Enum_ty name)
+  | Generic_enum_lit (name, targs, _, _) ->
+      let targs' = List.map (resolve_ty ctx subst e.espan) targs in
+      Some (Enum_ty (instantiate_enum ctx e.espan name targs'))
   | Field (base, fname) ->
       (match infer_ty ctx subst env base with
        | Some (Struct_ty sname) ->
@@ -928,7 +1099,11 @@ and arm_env ctx _subst env sty (arm : match_arm) : env =
       (match res_payloads_of ctx sty' with
        | Some (_, e) when b <> "_" -> (b, e) :: env
        | _ -> env)
-  | PEnum (pe, pv, bindings), Some (Enum_ty ename) when pe = ename ->
+  | PEnum (pe, pv, bindings), Some (Enum_ty ename)
+    when pe = ename
+         || (match Hashtbl.find_opt ctx.inst_info ename with
+             | Some (tname, _) -> tname = pe
+             | None -> false) ->
       (match enum_variants_of ctx ename with
        | Some variants ->
            (match List.find_opt (fun (v : enum_variant) -> v.vname = pv) variants with
@@ -1696,6 +1871,28 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
       in
       mk (Struct_lit (name, fields', update'))
   | Enum_lit (name, vname, fields) ->
+      (* A plain [E::A(v)] literal of a generic enum resolves
+         against the expected type when it names an
+         instantiation of [E]; without one it is loud (write
+         [E<T>::A(v)] or annotate). *)
+      let name =
+        if Hashtbl.mem ctx.genums name then
+          match expected with
+          | Some (Enum_ty m)
+            when (match Hashtbl.find_opt ctx.inst_info m with
+                  | Some (tname, _) -> tname = name
+                  | None -> false) ->
+              m
+          | _ ->
+              err e.espan
+                (Printf.sprintf
+                   "generic enum '%s' literal needs type \
+                    arguments in sla unit 21 S4d (write \
+                    %s<T>::%s(...) or annotate the binding \
+                    with %s<T>)"
+                   name name vname name)
+        else name
+      in
       let vfields =
         match enum_variants_of ctx name with
         | Some variants ->
@@ -1716,6 +1913,29 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
           fields
       in
       mk (Enum_lit (name, vname, fields'))
+  | Generic_enum_lit (name, targs, vname, fields) ->
+      let targs' = List.map (resolve_ty ctx subst e.espan) targs in
+      let mangled = instantiate_enum ctx e.espan name targs' in
+      let vfields =
+        match enum_variants_of ctx mangled with
+        | Some variants ->
+            (match
+               List.find_opt
+                 (fun (v : enum_variant) -> v.vname = vname)
+                 variants
+             with
+             | Some v -> v.vfields
+             | None -> [])
+        | None -> []
+      in
+      let fields' =
+        List.map
+          (fun (fname, v) ->
+             let expected = List.assoc_opt fname vfields in
+             (fname, rewrite_expr ctx subst env ~expected v))
+          fields
+      in
+      mk (Enum_lit (mangled, vname, fields'))
   | Method_call (recv, mname, args) ->
       rewrite_method_call ctx subst env e recv mname args
   | Assoc_call (tname, mname, args) ->
@@ -2380,8 +2600,40 @@ and rewrite_arm ctx subst env sty expected (arm : match_arm) : match_arm =
              "Option has no variant '%s' in sla unit 13 (the \
               variants are Some and None)"
              v)
-    | PEnum _ | PWildcard ->
-        (arm.pat, arm_env ctx subst env sty arm)
+    | PGenericEnum (name, targs, variant, bindings) ->
+        let targs' =
+          List.map (resolve_ty ctx subst arm.pat.pspan) targs
+        in
+        let mangled =
+          instantiate_enum ctx arm.pat.pspan name targs'
+        in
+        (match sty with
+         | Some (Enum_ty m) when m <> mangled ->
+             err arm.pat.pspan
+               (Printf.sprintf
+                  "pattern for '%s' instantiation '%s' on a \
+                   scrutinee of type %s in sla unit 21 S4d"
+                  name mangled (ty_name_of (Enum_ty m)))
+         | _ -> ());
+        let pat' =
+          { arm.pat with pdesc = PEnum (mangled, variant, bindings) }
+        in
+        (pat', arm_env ctx subst env sty { arm with pat = pat' })
+    | PEnum (pe, pv, bindings) ->
+        (* A plain [E::A(v)] pattern of a generic enum
+           resolves against the scrutinee instantiation. *)
+        let pat' =
+          match sty with
+          | Some (Enum_ty m)
+            when Hashtbl.mem ctx.genums pe
+                 && (match Hashtbl.find_opt ctx.inst_info m with
+                     | Some (tname, _) -> tname = pe
+                     | None -> false) ->
+              { arm.pat with pdesc = PEnum (m, pv, bindings) }
+          | _ -> arm.pat
+        in
+        (pat', arm_env ctx subst env sty { arm with pat = pat' })
+    | PWildcard -> (arm.pat, arm_env ctx subst env sty arm)
   in
   let guard' =
     Option.map (rewrite_expr ctx subst env' ~expected:None) arm.guard
@@ -2520,7 +2772,8 @@ let make_ctx (prog : program) ~validate =
       prog.decls
   in
   let ctx =
-    { gstructs = Hashtbl.create 8; gfns = Hashtbl.create 8;
+    { gstructs = Hashtbl.create 8; genums = Hashtbl.create 8;
+      gfns = Hashtbl.create 8;
       plain_structs = Hashtbl.create 16;
       plain_enums = Hashtbl.create 16;
       fn_sigs = Hashtbl.create 16; ov_sets = Hashtbl.create 8;
@@ -2528,6 +2781,7 @@ let make_ctx (prog : program) ~validate =
       methods = Hashtbl.create 16;
       const_tys = Hashtbl.create 8;
       inst_structs = Hashtbl.create 8;
+      inst_enums = Hashtbl.create 8;
       derive_templates = Hashtbl.create 4;
       inst_impls = ref [];
       inst_info = Hashtbl.create 8; opt_enums = Hashtbl.create 8;
@@ -2548,6 +2802,14 @@ let make_ctx (prog : program) ~validate =
              err sd.sspan
                (Printf.sprintf "duplicate type declaration '%s'" sd.sname);
            Hashtbl.add ctx.gstructs sd.sname sd
+       | Enum ed when ed.etparams <> [] ->
+           if
+             Hashtbl.mem ctx.genums ed.ename
+             || Hashtbl.mem ctx.gstructs ed.ename
+           then
+             err ed.espan
+               (Printf.sprintf "duplicate type declaration '%s'" ed.ename);
+           Hashtbl.add ctx.genums ed.ename ed
        | Func f when f.ftparams <> [] ->
            if contains_ov_marker f.fname then
              err f.fspan
@@ -2561,13 +2823,15 @@ let make_ctx (prog : program) ~validate =
            Hashtbl.add ctx.gfns f.fname f
        | _ -> ())
     prog.decls;
-  (* Register @derive marker impls on generic structs before
+  (* Register @derive marker impls on generic structs/enums before
      any field/signature resolution can instantiate them
      (unit 21 S4d; see [derive_instantiation]). *)
   List.iter
     (fun d ->
        match d with
-       | Impl im when Hashtbl.mem ctx.gstructs im.itype ->
+       | Impl im
+         when Hashtbl.mem ctx.gstructs im.itype
+              || Hashtbl.mem ctx.genums im.itype ->
            let derives =
              List.filter_map
                (fun ((m : func_decl), _) ->
@@ -2585,7 +2849,10 @@ let make_ctx (prog : program) ~validate =
     (fun d ->
        match d with
        | Struct sd when sd.stparams = [] ->
-           if Hashtbl.mem ctx.gstructs sd.sname then
+           if
+             Hashtbl.mem ctx.gstructs sd.sname
+             || Hashtbl.mem ctx.genums sd.sname
+           then
              err sd.sspan
                (Printf.sprintf "duplicate type declaration '%s'" sd.sname);
            let fields =
@@ -2595,7 +2862,13 @@ let make_ctx (prog : program) ~validate =
            in
            Hashtbl.add ctx.plain_structs sd.sname
              { sd with sfields = fields }
-       | Enum ed ->
+       | Enum ed when ed.etparams = [] ->
+           if
+             Hashtbl.mem ctx.genums ed.ename
+             || Hashtbl.mem ctx.gstructs ed.ename
+           then
+             err ed.espan
+               (Printf.sprintf "duplicate type declaration '%s'" ed.ename);
            let variants =
              List.map
                (fun (v : enum_variant) ->
@@ -2751,6 +3024,13 @@ let make_ctx (prog : program) ~validate =
                   "impl for generic struct '%s' is not in the sla \
                    unit 13 subset (generic impls are a later unit)"
                   im.itype)
+           else if Hashtbl.mem ctx.genums im.itype then
+             err im.ispan
+               (Printf.sprintf
+                  "impl for generic enum '%s' is not in the sla \
+                   unit 21 S4d subset (generic impls are a \
+                   later unit; @derive expands per instantiation)"
+                  im.itype)
            else begin
            let self_ty =
              if Hashtbl.mem ctx.plain_structs im.itype then
@@ -2806,6 +3086,16 @@ let monomorphize (prog : program) : program =
          sd.sfields)
     vctx.gstructs;
   Hashtbl.iter
+    (fun _name (ed : enum_decl) ->
+       let subst = List.map (fun tp -> (tp, Ty_var tp)) ed.etparams in
+       List.iter
+         (fun (v : enum_variant) ->
+            List.iter
+              (fun (_, t) -> ignore (resolve_ty vctx subst v.vspan t))
+              v.vfields)
+         ed.evariants)
+    vctx.genums;
+  Hashtbl.iter
     (fun _name (f : func_decl) ->
        let subst = List.map (fun tp -> (tp, Ty_var tp)) f.ftparams in
        ignore (rewrite_func vctx subst f))
@@ -2834,6 +3124,7 @@ let monomorphize (prog : program) : program =
          | Struct sd when sd.stparams <> [] -> None
          | Struct sd ->
              Some (Struct (Hashtbl.find ctx.plain_structs sd.sname))
+         | Enum ed when ed.etparams <> [] -> None
          | Enum ed -> Some (Enum (Hashtbl.find ctx.plain_enums ed.ename))
          | Impl im when Hashtbl.mem ctx.derive_templates im.itype ->
              (* @derive marker impl: the per-instantiation
@@ -2903,6 +3194,9 @@ let monomorphize (prog : program) : program =
   let inst_struct_decls =
     Hashtbl.fold (fun _ sd acc -> Struct sd :: acc) ctx.inst_structs []
   in
+  let inst_enum_decls =
+    Hashtbl.fold (fun _ ed acc -> Enum ed :: acc) ctx.inst_enums []
+  in
   let inst_fn_decls =
     Hashtbl.fold (fun _ f acc -> Func f :: acc) ctx.inst_fns []
   in
@@ -2910,5 +3204,6 @@ let monomorphize (prog : program) : program =
     List.map (fun im -> Impl im) (List.rev !(ctx.inst_impls))
   in
   { decls =
-      opt_decls @ res_decls @ inst_struct_decls @ inst_impl_decls
+      opt_decls @ res_decls @ inst_struct_decls @ inst_enum_decls
+      @ inst_impl_decls
       @ decls' @ inst_fn_decls }

@@ -710,6 +710,21 @@ let is_array_ty = function Array_ty _ -> true | _ -> false
 
 let is_coll_ty = function Map_ty _ | Set_ty _ -> true | _ -> false
 
+(* Collection type compatibility (unit 21 S4d): same flavour
+   and kind, and key types agree where both are resolved (an
+   unresolved [HashMap::new()] source adopts the expected
+   key type). *)
+let coll_compat a b =
+  match (a, b) with
+  | Map_ty (k1, r1), Map_ty (k2, r2)
+  | Set_ty (k1, r1), Set_ty (k2, r2) ->
+      k1 = k2
+      &&
+      (match (!r1, !r2) with
+       | Some x, Some y -> x = y
+       | _ -> true)
+  | _ -> false
+
 (* Method functions are mangled [__sla_m_<Type>_<name>] in SA;
    diagnostics show the source-level [Type::name] form. *)
 let display_fname name =
@@ -855,10 +870,26 @@ let scalar_size_align span ty : int * int =
       err span
         "reference fields are not in the sla unit 21 subset \
          (references cannot be stored)"
-  | Map_ty _ | Set_ty _ ->
-      err span
-        "map/set fields are not in the sla unit 10 subset (a \
-         map or set cannot be a struct/enum field yet)"
+  | Map_ty (kind, key) | Set_ty (kind, key) ->
+      (* Unit 21 S4d: a map/set field is its 32-byte
+         collection home, like a Vec field.  The key type is
+         written in the field type, so it is already
+         resolved; B-tree [i32] keys stay the loud referee
+         gate. *)
+      (match !key with
+       | Some Str_key -> ()
+       | Some I32_key ->
+           if kind = Btree then
+             err span
+               "B-tree collections with i32 keys are not in \
+                the sla unit 10 subset (the referee gates \
+                B-tree integer keys loudly, gaps #30/#16)"
+       | None ->
+           err span
+             "map/set field key type is not resolved in sla \
+              unit 21 S4d (write HashMap<string, i32> / \
+              HashSet<i32> in the field type)");
+      (32, 8)
   | Ty_var _ | Generic_ty _ ->
       err span "internal: generic type was not monomorphized"
   | _ -> err span "internal: scalar_size_align on an aggregate type"
@@ -2617,6 +2648,15 @@ and static_ty ctx env (e : expr) : ty option =
        | Some (Slice_ty e) -> Some (Slice_ty e)
        | _ -> Some (Slice_ty (Prim Sa_types.U8)))
   | Call ("__slice_view", _) -> Some (Slice_ty (Prim Sa_types.U8))
+  | Call ("__derive_empty_slice", _) ->
+      Some (Slice_ty (Prim Sa_types.U8))
+  | Call ("__derive_coll_key_str", _) -> Some (Prim Sa_types.Ptr)
+  | Call
+      ( ("__derive_coll_key_i32" | "__derive_coll_val"
+        | "__derive_coll_get"),
+        _ ) ->
+      Some (Prim Sa_types.I32)
+  | Call ("__derive_coll_contains", _) -> Some (Prim Sa_types.I1)
   | Call ("STR_PTR", _) -> Some Raw_ptr
   | Call ("STR_LEN", _) -> Some (Prim Sa_types.U64)
   | Call ("PTR_BYTE_ADD", _) -> Some Raw_ptr
@@ -2853,14 +2893,16 @@ and static_ty ctx env (e : expr) : ty option =
                       | None -> None)
                  | _ -> None)
             | _ -> None)
-       | Some (Map_ty _) ->
+       | Some (Map_ty _ as ty) ->
            (match mname with
+            | "clone" -> Some ty
             | "insert" | "clear" -> Some (Prim Sa_types.Void)
             | "contains_key" -> Some (Prim Sa_types.I1)
             | "len" -> Some (Prim Sa_types.I32)
             | _ -> None)
-       | Some (Set_ty _) ->
+       | Some (Set_ty _ as ty) ->
            (match mname with
+            | "clone" -> Some ty
             | "clear" -> Some (Prim Sa_types.Void)
             | "insert" | "contains" -> Some (Prim Sa_types.I1)
             | "len" -> Some (Prim Sa_types.I32)
@@ -2941,8 +2983,8 @@ and static_ty ctx env (e : expr) : ty option =
       first_tail arms
   | Switch_expr _ -> Some (Prim Sa_types.Void)
   | Cast (_, ty) -> Some ty
-  | Generic_call _ | Generic_struct_lit _ | Some_ctor _ | None_ctor
-  | Ok_ctor _ | Err_ctor _ ->
+  | Generic_call _ | Generic_struct_lit _ | Generic_enum_lit _
+  | Some_ctor _ | None_ctor | Ok_ctor _ | Err_ctor _ ->
       None
 
 (* The primitive type an integer literal should take (unit 16,
@@ -3024,7 +3066,7 @@ let macro_root_ident (e : expr) : string option =
 
 let macro_pattern_bindings (pat : pattern) : string list =
   match pat.pdesc with
-  | PEnum (_, _, bs) -> bs
+  | PEnum (_, _, bs) | PGenericEnum (_, _, _, bs) -> bs
   | PSome bs | POk bs | PErr bs -> bs
   | PWildcard | PNone -> []
 
@@ -3148,7 +3190,7 @@ let macro_classify_params (macros : (string, macro_decl) Hashtbl.t)
     | Struct_lit (_, fields, update) ->
         List.iter (fun (_, v) -> walk_expr shadowed v) fields;
         (match update with Some b -> walk_expr shadowed b | None -> ())
-    | Enum_lit (_, _, fields) ->
+    | Enum_lit (_, _, fields) | Generic_enum_lit (_, _, _, fields) ->
         List.iter (fun (_, v) -> walk_expr shadowed v) fields
     | Assoc_call (_, _, args) -> List.iter (walk_expr shadowed) args
     | Closure (ps, body) ->
@@ -3565,7 +3607,7 @@ let macro_consume_classes (macros : (string, macro_decl) Hashtbl.t) =
           (match update with
            | Some b -> seq st falls (fun st -> walk_expr breaks shadowed st b)
            | None -> (st, falls))
-      | Enum_lit (_, _, fields) ->
+      | Enum_lit (_, _, fields) | Generic_enum_lit (_, _, _, fields) ->
           List.fold_left
             (fun (st, falls) (_, v) -> seq st falls (fun st -> walk_expr breaks shadowed st v))
             (st, true) fields
@@ -3700,6 +3742,11 @@ let macro_expand_body (fresh : string -> string) (m : macro_decl)
           (Enum_lit
              ( en, vn,
                List.map (fun (f, v) -> (f, subst_expr env v)) fields ))
+    | Generic_enum_lit (en, targs, vn, fields) ->
+        mk
+          (Generic_enum_lit
+             ( en, targs, vn,
+               List.map (fun (f, v) -> (f, subst_expr env v)) fields ))
     | Field (b, f) -> mk (Field (subst_expr env b, f))
     | Method_call (recv, mn, args) ->
         mk
@@ -3802,7 +3849,8 @@ let rec mw_root_of_expr (e : expr) : string option =
 
 let mw_pattern_names (pat : pattern) : string list =
   match pat.pdesc with
-  | PEnum (_, _, names) | PSome names | POk names | PErr names -> names
+  | PEnum (_, _, names) | PGenericEnum (_, _, _, names)
+  | PSome names | POk names | PErr names -> names
   | PWildcard | PNone -> []
 
 let mw_param_is_borrow (idx : int) (p : param) : bool =
@@ -3928,7 +3976,7 @@ let mw_scan_func ctx (target : string) (body : block) : bool =
       | Struct_lit (_, fields, base) ->
           List.iter (fun (_, fe) -> scan_expr shadow fe) fields;
           (match base with Some b -> scan_expr shadow b | None -> ())
-      | Enum_lit (_, _, fields) ->
+      | Enum_lit (_, _, fields) | Generic_enum_lit (_, _, _, fields) ->
           List.iter (fun (_, fe) -> scan_expr shadow fe) fields
       | Generic_struct_lit (_, _, fields, base) ->
           List.iter (fun (_, fe) -> scan_expr shadow fe) fields;
@@ -4132,7 +4180,7 @@ let compute_borrow_writes ctx (stmts : stmt list) (tail : expr option) :
     | Struct_lit (_, fields, base) ->
         List.iter (fun (_, fe) -> scan_expr shadow fe) fields;
         (match base with Some b -> scan_expr shadow b | None -> ())
-    | Enum_lit (_, _, fields) ->
+    | Enum_lit (_, _, fields) | Generic_enum_lit (_, _, _, fields) ->
         List.iter (fun (_, fe) -> scan_expr shadow fe) fields
     | Generic_struct_lit (_, _, fields, base) ->
         List.iter (fun (_, fe) -> scan_expr shadow fe) fields;
@@ -4789,7 +4837,8 @@ and release_helper_name prefix name =
    conservative keeps the loop. *)
 and has_releasable_interior ctx ty =
   let rec go seen = function
-    | Box_ty _ | Refcell_ty _ | Vec_ty _ -> true
+    | Box_ty _ | Refcell_ty _ | Vec_ty _ | Map_ty _ | Set_ty _ ->
+        true
     | Array_ty (elem, n) -> n > 0 && go seen elem
     | Struct_ty name ->
         if List.mem name seen then true
@@ -4807,7 +4856,7 @@ and has_releasable_interior ctx ty =
    struct/array interiors holding them) count. *)
 and has_dup_releasable_interior ctx ty =
   let rec go seen = function
-    | Vec_ty _ -> true
+    | Vec_ty _ | Map_ty _ | Set_ty _ -> true
     | Array_ty (elem, n) -> n > 0 && go seen elem
     | Struct_ty name ->
         if List.mem name seen then true
@@ -4835,7 +4884,8 @@ and has_dup_releasable_interior ctx ty =
    types everywhere else. *)
 and release_at ctx addr ty =
   match ty with
-  | Box_ty _ | Refcell_ty _ | Struct_ty _ | Array_ty _ | Vec_ty _ ->
+  | Box_ty _ | Refcell_ty _ | Struct_ty _ | Array_ty _ | Vec_ty _
+  | Map_ty _ | Set_ty _ ->
       with_mark ctx "REL" (ty_name ty) (fun () -> release_at_raw ctx addr ty)
   | _ -> ()
 
@@ -4927,6 +4977,13 @@ and release_at_raw ctx addr ty =
       (* Route A: free the current buffer generation's
          alloc root; releasing the loaded [buf] alone is a
          machine no-op (F4 provenance). *)
+      vec_release_current_root ctx addr buf ~except:None
+  | Map_ty _ | Set_ty _ ->
+      (* A collection home releases its current entry buffer
+         like a Vec home; the string-key byte allocations are
+         not tracked individually (the same policy as a
+         map/set local, whose home release this mirrors). *)
+      let buf = vec_load_buf ctx addr in
       vec_release_current_root ctx addr buf ~except:None
   | _ -> ()
 
@@ -5020,6 +5077,9 @@ and release_dup_at_raw ctx addr ty =
         emit_label ctx l_end
       end;
       vec_release_current_root ctx addr buf ~except:None
+  | Map_ty _ | Set_ty _ ->
+      let buf = vec_load_buf ctx addr in
+      vec_release_current_root ctx addr buf ~except:None
   | Struct_ty name ->
       if List.mem name ctx.reldup_expanding then begin
         if not (Hashtbl.mem ctx.reldup_helpers name) then begin
@@ -5078,7 +5138,8 @@ and release_owned_locals ctx env ~except =
            match ty with
            | Box_ty elem | Refcell_ty elem ->
                release_box_base ctx reg elem
-           | Struct_ty _ | Array_ty _ | Vec_ty _ ->
+           | Struct_ty _ | Array_ty _ | Vec_ty _ | Map_ty _
+           | Set_ty _ ->
                release_at ctx reg ty
            | Raw_ptr ->
                (* unit 21 S3b L2b: a raw-ptr binding that owns
@@ -5148,7 +5209,7 @@ and release_for_return ctx env (e_opt : expr option) =
   let except =
     match (ctx.cur_ret, e_opt) with
     | ( ( Box_ty _ | Refcell_ty _ | Struct_ty _ | Enum_ty _
-        | Vec_ty _ | Array_ty _ | Raw_ptr ),
+        | Vec_ty _ | Array_ty _ | Map_ty _ | Set_ty _ | Raw_ptr ),
         Some e ) ->
         expr_root_name e
     | _ -> []
@@ -5181,7 +5242,7 @@ and release_overwritten ctx name old_reg ty =
     match ty with
     | Box_ty elem | Refcell_ty elem ->
         release_box_base ctx old_reg elem
-    | Struct_ty _ | Array_ty _ | Vec_ty _ ->
+    | Struct_ty _ | Array_ty _ | Vec_ty _ | Map_ty _ | Set_ty _ ->
         release_at ctx old_reg ty
     | _ -> ()
 
@@ -5535,8 +5596,8 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
          pointer at type [&pointee]. *)
       let (addr, pointee) = ref_value_addr ctx env place in
       (Reg addr, Ref_ty pointee)
-  | Generic_call _ | Generic_struct_lit _ | Some_ctor _ | None_ctor
-  | Ok_ctor _ | Err_ctor _ ->
+  | Generic_call _ | Generic_struct_lit _ | Generic_enum_lit _
+  | Some_ctor _ | None_ctor | Ok_ctor _ | Err_ctor _ ->
       err e.espan "internal: generic construct was not monomorphized"
   | Cast (inner, ty) ->
       (match ty with
@@ -6448,6 +6509,39 @@ and slice_pair ctx env (e : expr) : string * string * ty =
       let (p, l) = string_operand ctx env e in
       (p, l, Prim Sa_types.U8)
   | Call ("__slice_view", args) -> slice_view_pair ctx env e args None
+  | Call ("__derive_empty_slice", []) ->
+      (* The [@derive(Default)] empty slice (unit 21 S4d): a
+         null (ptr, 0) pair; the element type comes from the
+         storing field / expected type at the call site,
+         [u8] here as the neutral default. *)
+      let p = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = 0 as ptr" p);
+      Hashtbl.replace ctx.str_lens p "0";
+      Hashtbl.replace ctx.str_durable p true;
+      (p, "0", Prim Sa_types.U8)
+  | Field _ -> (
+      match static_ty ctx env e with
+      | Some (Slice_ty elem) ->
+          let (opnd, _ty) = lower_expr ctx env ~expected:None e in
+          let text = operand_text opnd in
+          (match Hashtbl.find_opt ctx.str_lens text with
+           | Some l -> (text, l, elem)
+           | None ->
+               err e.espan "slice field lost its length in sla unit 21")
+      | _ ->
+          let (opnd, ty) = lower_expr ctx env ~expected:None e in
+          (match ty with
+           | Slice_ty elem ->
+               let text = operand_text opnd in
+               (match Hashtbl.find_opt ctx.str_lens text with
+                | Some l -> (text, l, elem)
+                | None ->
+                    err e.espan
+                      "slice value lost its length in sla unit 21")
+           | _ ->
+               err e.espan
+                 (Printf.sprintf
+                    "expected a slice value, got %s" (ty_name ty))))
   | Ref _ ->
       err e.espan
         "ref expressions (&x) are only supported as call \
@@ -9390,6 +9484,30 @@ and coll_copy_into ctx span dst src (ty : ty) =
    and type. *)
 and lower_coll_value ctx env (e : expr) : string * ty =
   match e.edesc with
+  | Field (base, fname) -> (
+      (* A map/set struct field (unit 21 S4d): its home is
+         the field slot inside the base aggregate. *)
+      match static_ty ctx env e with
+      | Some (Map_ty _ | Set_ty _ as ty) ->
+          let (home, bty) = aggregate_home ctx env base in
+          (match bty with
+           | Struct_ty sname ->
+               let sl = struct_layout ctx e.espan sname in
+               (match
+                  List.find_opt (fun (n, _, _) -> n = fname)
+                    sl.sl_fields
+                with
+                | Some (_, _, off) -> (addr_of ctx home off, ty)
+                | None ->
+                    err e.espan
+                      (Printf.sprintf
+                         "struct '%s' has no field '%s'" sname fname))
+           | _ ->
+               err e.espan
+                 "expected a map or set field in sla unit 21 S4d")
+      | _ ->
+          err e.espan
+            "expected a map or set value in sla unit 10")
   | Ident name ->
       (match List.assoc_opt name env with
        | Some (reg, (Map_ty _ | Set_ty _ as ty), _) -> (reg, ty)
@@ -9413,9 +9531,9 @@ and lower_coll_value ctx env (e : expr) : string * ty =
                 "expected a map or set value, got %s" (ty_name ty)))
   | _ ->
       err e.espan
-        "expected a map or set value (a map/set variable, a \
-         HashMap::new() constructor, a call, or a value branch) \
-         in sla unit 10"
+        "expected a map or set value (a map/set variable or \
+         field, a HashMap::new() constructor, a call, or a \
+         value branch) in sla unit 10"
 
 (* Vec content equality: lengths equal and every element
    equal (scalar [eq], nested Vecs recurse, struct elements
@@ -9737,11 +9855,13 @@ and dc_helper_min_cost =
 and dc_fixup_cost ctx span visiting ty =
   let field_cost (_, fty, _) =
     match fty with
-    | Vec_ty _ | Struct_ty _ | Enum_ty _ | Array_ty _ ->
+    | Vec_ty _ | Struct_ty _ | Enum_ty _ | Array_ty _ | Map_ty _
+    | Set_ty _ ->
         dc_fixup_cost ctx span visiting fty
     | _ -> 0
   in
   match ty with
+  | Map_ty _ | Set_ty _ -> 55
   | Vec_ty elem -> 55 + dc_elem_copy_cost ctx span visiting elem
   | Struct_ty name ->
       if List.mem name visiting then 100000
@@ -9891,7 +10011,8 @@ and copy_aggregate_raw ctx span dst src ty =
    the tag: only the active variant's fields are fixed up. *)
 and deep_fixup ctx span dst src ty =
   let rec ty_needs_fixup = function
-    | Vec_ty _ | Struct_ty _ | Enum_ty _ -> true
+    | Vec_ty _ | Struct_ty _ | Enum_ty _ | Map_ty _ | Set_ty _ ->
+        true
     | Array_ty (elem, _) -> ty_needs_fixup elem
     | _ -> false
   in
@@ -9910,6 +10031,12 @@ and deep_fixup ctx span dst src ty =
              let da = addr_of ctx dst off in
              let sa = addr_of ctx src off in
              vec_copy_into ctx span da sa elem;
+             release sa;
+             release da
+         | Map_ty _ | Set_ty _ ->
+             let da = addr_of ctx dst off in
+             let sa = addr_of ctx src off in
+             coll_copy_into ctx span da sa fty;
              release sa;
              release da
          | Struct_ty fname | Enum_ty fname ->
@@ -10182,9 +10309,14 @@ and store_value_at ctx env span home off fty (value : expr) =
            (operand_text opnd))
   | Slice_ty elem ->
       (* Slice field: store the (ptr, len) pair, heap-copying
-         frame-local viewed bytes first, like a string field. *)
+         frame-local viewed bytes first, like a string field.
+         The [@derive(Default)] empty slice carries no
+         element type of its own and fits any slice field. *)
       let (ptr, len, eelem) = slice_pair ctx env value in
-      if eelem <> elem then
+      if
+        eelem <> elem
+        && value.edesc <> Call ("__derive_empty_slice", [])
+      then
         err span
           (Printf.sprintf "value has type %s, expected %s"
              (ty_name (Slice_ty eelem)) (ty_name fty));
@@ -10197,8 +10329,23 @@ and store_value_at ctx env span home off fty (value : expr) =
         "reference fields are not in the sla unit 21 subset \
          (references cannot be stored)"
   | Map_ty _ | Set_ty _ ->
-      err span
-        "map/set fields are not in the sla unit 10 subset"
+      (* Map/set field (unit 21 S4d): deep-copy the source
+         collection into the field home (fresh entry buffer,
+         string keys re-copied), like a Vec field fill.  A
+         fresh [HashMap::new()] source moves its home words
+         in verbatim.  The source key type must match the
+         field's; an unresolved source (a bare [::new()])
+         adopts the field's for the copy. *)
+      let (src, sty) = lower_coll_value ctx env value in
+      let compat = coll_compat fty sty in
+      if not compat then
+        err span
+          (Printf.sprintf "value has type %s, expected %s"
+             (ty_name sty) (ty_name fty));
+      let dst = addr_of ctx home off in
+      (match value.edesc with
+       | Assoc_call _ -> move_home ctx "fill_coll" dst src 32
+       | _ -> coll_copy_into ctx span dst src fty)
   | Closure_ty _ ->
       err span
         "closure fields are not in the sla unit 12 subset \
@@ -10377,11 +10524,9 @@ and lower_field_read ctx env (e : expr) base fname : operand * ty =
                 err e.espan
                   "reference fields are not in the sla unit 21 \
                    subset (references cannot be stored)"
-            | Array_ty _ | Struct_ty _ | Enum_ty _ | Vec_ty _ ->
-                (Reg (addr_of ctx home off), fty)
+            | Array_ty _ | Struct_ty _ | Enum_ty _ | Vec_ty _
             | Map_ty _ | Set_ty _ ->
-                err e.espan
-                  "map/set fields are not in the sla unit 10 subset"
+                (Reg (addr_of ctx home off), fty)
             | Closure_ty _ ->
                 err e.espan
                   "closure fields are not in the sla unit 12 \
@@ -10577,8 +10722,17 @@ and lower_arg ctx env (p : param) arg : string list =
       if p.pborrow then [ operand_text opnd ]
       else [ refcell_clone ctx arg.espan opnd elem ]
   | Map_ty _ | Set_ty _ ->
-      err arg.espan
-        "map/set parameters are not in the sla unit 10 subset          (generic parameter annotations are outside the subset)"
+      (* Map/set parameter (unit 21 S4d): the home pointer
+         travels like a Vec parameter; the callee deep-copies
+         at entry (value semantics), a [^]/[&] parameter
+         binds the caller's home directly. *)
+      let (home, sty) = lower_coll_value ctx env arg in
+      if not (coll_compat p.pty sty) then
+        err arg.espan
+          (Printf.sprintf
+             "argument for '%s' has type %s, expected %s" p.pname
+             (ty_name sty) (ty_name p.pty));
+      [ home ]
   | Closure_ty _ ->
       err arg.espan
         "closure parameters are not in the sla unit 12 \
@@ -10714,6 +10868,7 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
     | None, (Struct_ty _ | Enum_ty _) ->
         Some (aggregate_alloc ctx (aggregate_size ctx e.espan f.ret_ty))
     | None, Vec_ty _ -> Some (vec_home_alloc ctx)
+    | None, (Map_ty _ | Set_ty _) -> Some (vec_home_alloc ctx)
     | None, Array_ty (elem, n) -> Some (array_home ctx e.espan elem n)
     | None, (Prim Sa_types.Ptr | Slice_ty _) ->
         (* String and slice returns travel through a
@@ -11015,7 +11170,8 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
       emit ctx call_text;
       drain_pending ctx;
       (Imm "0", Prim Sa_types.Void)
-  | Struct_ty _ | Enum_ty _ | Vec_ty _ | Array_ty _ ->
+  | Struct_ty _ | Enum_ty _ | Vec_ty _ | Array_ty _ | Map_ty _
+  | Set_ty _ ->
       emit ctx call_text;
       drain_pending ctx;
       (Reg (Option.get out_home), f.ret_ty)
@@ -11807,13 +11963,19 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
            let len = vec_load_len ctx home in
            (wrap ctx e.espan (Reg len) Sa_types.I32, Prim Sa_types.I32)
        | "len", _ -> err e.espan "len takes no arguments"
+       | "clone", [] ->
+           let dst = vec_home_alloc ctx in
+           coll_copy_into ctx e.espan dst home (Map_ty (kind, keyref));
+           (Reg dst, Map_ty (kind, keyref))
+       | "clone", _ -> err e.espan "clone takes no arguments"
        | _ ->
            err e.espan
              (Printf.sprintf
                 "%s has no method '%s' in sla unit 10 (the map \
                  method surface is insert, \
                  get(k).copied().unwrap_or_default()/\
-                 unwrap_or(v), contains_key, clear, and len)"
+                 unwrap_or(v), contains_key, clear, len, and \
+                 clone)"
                 (coll_kind_name true kind) mname))
   | Some (Set_ty (kind, keyref)) ->
       let (home, _ty) = lower_coll_value ctx env recv in
@@ -11838,11 +12000,17 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
            let len = vec_load_len ctx home in
            (wrap ctx e.espan (Reg len) Sa_types.I32, Prim Sa_types.I32)
        | "len", _ -> err e.espan "len takes no arguments"
+       | "clone", [] ->
+           let dst = vec_home_alloc ctx in
+           coll_copy_into ctx e.espan dst home (Set_ty (kind, keyref));
+           (Reg dst, Set_ty (kind, keyref))
+       | "clone", _ -> err e.espan "clone takes no arguments"
        | _ ->
            err e.espan
              (Printf.sprintf
                 "%s has no method '%s' in sla unit 10 (the set \
-                 method surface is insert, contains, clear, and len)"
+                 method surface is insert, contains, clear, len, \
+                 and clone)"
                 (coll_kind_name false kind) mname))
   | Some (Vec_ty elem) ->
       let (home, _elem) = lower_vec_value ctx env recv in
@@ -12944,6 +13112,137 @@ and lower_call ctx env ~expected (e : expr) name args =
       slice_view_pair ctx env e args expected_elem
     in
     (Reg ptr, Slice_ty elem)
+  end else if name = "__derive_empty_slice" then begin
+    (* The [@derive(Default)] empty slice (unit 21 S4d). *)
+    (match args with
+     | [] ->
+         let elem =
+           match expected with
+           | Some (Slice_ty elem) -> elem
+           | _ -> Prim Sa_types.U8
+         in
+         let ptr = fresh_reg ctx in
+         emit ctx (Printf.sprintf "%s = 0 as ptr" ptr);
+         Hashtbl.replace ctx.str_lens ptr "0";
+         Hashtbl.replace ctx.str_durable ptr true;
+         (Reg ptr, Slice_ty elem)
+     | _ -> err e.espan "__derive_empty_slice takes no arguments")
+  end else if
+    List.mem name
+      [ "__derive_coll_key_str"; "__derive_coll_key_i32";
+        "__derive_coll_val"; "__derive_coll_contains";
+        "__derive_coll_get" ]
+  then begin
+    (* Entry intrinsics for [@derive] map/set synthesis
+       (unit 21 S4d): there is no source-level iteration
+       over a map/set, so the synthesized eq/hash/debug
+       bodies read entries by index through these.  The
+       index is bounds-checked (panic 32, like a Vec index
+       read); [contains]/[get] reuse the collection lookup. *)
+    match args with
+    | [ m; a ] ->
+        let (home, ty) = lower_coll_value ctx env m in
+        let (is_map, kind, keyref) =
+          match ty with
+          | Map_ty (kind, keyref) -> (true, kind, keyref)
+          | Set_ty (kind, keyref) -> (false, kind, keyref)
+          | _ ->
+              err e.espan
+                (Printf.sprintf
+                   "%s needs a map/set first argument, got %s" name
+                   (ty_name ty))
+        in
+        if name = "__derive_coll_contains" then
+          coll_contains ctx env e home is_map kind keyref a
+        else if name = "__derive_coll_get" then begin
+          if not is_map then
+            err e.espan "__derive_coll_get needs a map argument";
+          coll_get_or ctx env e home kind keyref a None
+        end else begin
+          let key =
+            match !keyref with
+            | Some k -> k
+            | None ->
+                err e.espan
+                  "cannot read entries of a map/set whose key \
+                   type is not yet inferred in sla unit 21 S4d"
+          in
+          let (iopnd, ity) =
+            lower_expr ctx env ~expected:(Some (Prim Sa_types.I64)) a
+          in
+          (match ity with
+           | Prim t when is_integer_ty t -> ()
+           | _ -> err a.espan "collection entry index must be an integer");
+          let ix =
+            match ity with
+            | Prim t ->
+                ensure_reg ctx (convert ctx a.espan iopnd t Sa_types.I64)
+                  Sa_types.I64
+            | _ -> ensure_reg ctx iopnd Sa_types.I64
+          in
+          let len = vec_load_len ctx home in
+          let inb = fresh_reg ctx in
+          emit ctx
+            (Printf.sprintf "%s = ult %s, %s" inb (operand_text ix) len);
+          let l_hit = fresh_label ctx "COLLIDX_HIT" in
+          let l_miss = fresh_label ctx "COLLIDX_MISS" in
+          let l_end = fresh_label ctx "COLLIDX_END" in
+          let result = fresh_reg ctx in
+          let result_len = fresh_reg ctx in
+          emit ctx (Printf.sprintf "%s = 0 as i64" result);
+          emit ctx (Printf.sprintf "%s = 0 as u64" result_len);
+          emit_terminator ctx
+            (Printf.sprintf "br %s -> %s, %s" inb l_hit l_miss);
+          emit_label ctx l_hit;
+          let buf = vec_load_buf ctx home in
+          let off = fresh_reg ctx in
+          emit ctx
+            (Printf.sprintf "%s = mul %s, %d" off (operand_text ix)
+               (coll_stride is_map key));
+          let ep = fresh_reg ctx in
+          emit ctx (Printf.sprintf "%s = ptr_add %s, %s" ep buf off);
+          (match (name, key) with
+           | "__derive_coll_key_str", Str_key ->
+               let kp = fresh_reg ctx in
+               emit ctx (Printf.sprintf "%s = load %s+0 as ptr" kp ep);
+               emit ctx (Printf.sprintf "%s = %s" result kp);
+               let kl = fresh_reg ctx in
+               emit ctx (Printf.sprintf "%s = load %s+8 as u64" kl ep);
+               emit ctx (Printf.sprintf "%s = %s" result_len kl)
+           | "__derive_coll_key_i32", I32_key ->
+               let kv = fresh_reg ctx in
+               emit ctx (Printf.sprintf "%s = load %s+0 as i32" kv ep);
+               emit ctx (Printf.sprintf "%s = %s" result kv)
+           | "__derive_coll_val", _ ->
+               if not is_map then
+                 err e.espan "__derive_coll_val needs a map argument";
+               let voff = match key with Str_key -> 16 | I32_key -> 4 in
+               let vv = fresh_reg ctx in
+               emit ctx
+                 (Printf.sprintf "%s = load %s+%d as i32" vv ep voff);
+               emit ctx (Printf.sprintf "%s = %s" result vv)
+           | _ ->
+               err e.espan
+                 (Printf.sprintf
+                    "%s does not match the collection key type \
+                     in sla unit 21 S4d"
+                    name));
+          emit ctx (Printf.sprintf "!%s" ep);
+          emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+          emit_label ctx l_miss;
+          emit_terminator ctx "panic(32)";
+          emit_label ctx l_end;
+          if name = "__derive_coll_key_str" then begin
+            Hashtbl.replace ctx.str_lens result result_len;
+            Hashtbl.replace ctx.str_durable result true;
+            (Reg result, Prim Sa_types.Ptr)
+          end else
+            (wrap ctx e.espan (Reg result) Sa_types.I32,
+             Prim Sa_types.I32)
+        end
+    | _ ->
+        err e.espan
+          (Printf.sprintf "%s takes a collection and one argument" name)
   end else if name = "println" then begin
     let newline () =
       let nl = string_const ctx "\n" in
@@ -14663,7 +14962,7 @@ and normalize_opt_pat ename (pat : pattern) : pattern =
   | PNone -> { pat with pdesc = PEnum (ename, "None", []) }
   | POk bs -> { pat with pdesc = PEnum (ename, "Ok", bs) }
   | PErr bs -> { pat with pdesc = PEnum (ename, "Err", bs) }
-  | PEnum _ | PWildcard -> pat
+  | PEnum _ | PGenericEnum _ | PWildcard -> pat
 
 and match_arm_static_env ctx env scrut_ty (arm : match_arm) =
   let arm =
@@ -14808,7 +15107,14 @@ and bind_payload_field ctx env span home fty off bname =
         "reference payload fields are not in the sla unit 21 \
          subset (references cannot be stored)"
   | Map_ty _ | Set_ty _ ->
-      err span "map/set payload fields are not in the sla unit 10 subset"
+      (* Map/set payload: deep-copy into a fresh home; the
+         match consumes the scrutinee, so the binding owns
+         the copy (the scrutinee home itself is not
+         released, like a Vec payload). *)
+      let dst = vec_home_alloc ctx in
+      coll_copy_into ctx span dst (addr_of ctx home off) fty;
+      Hashtbl.replace owned_homes dst ();
+      (bname, (dst, fty, true)) :: env
   | Closure_ty _ ->
       err span
         "closure payload fields are not in the sla unit 12 \
@@ -14824,6 +15130,10 @@ and bind_match_arm ctx env home el (arm : match_arm) =
   | PWildcard -> env
   | PSome _ | PNone | POk _ | PErr _ ->
       err arm.pat.pspan "internal: Option/Result pattern was not monomorphized"
+  | PGenericEnum _ ->
+      err arm.pat.pspan
+        "generic enum pattern in a macro body is not in the sla \
+         unit 21 S4d subset (macro bodies are not monomorphized)"
   | PEnum (_, pv, bindings) ->
       let (_, _, vfields, vtuple) =
         List.find (fun (n, _, _, _) -> n = pv) el.el_variants
@@ -14910,6 +15220,11 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
        | PSome _ | PNone | POk _ | PErr _ ->
            err arm.pat.pspan
              "internal: Option/Result pattern was not monomorphized"
+       | PGenericEnum _ ->
+           err arm.pat.pspan
+             "generic enum pattern in a macro body is not in the \
+              sla unit 21 S4d subset (macro bodies are not \
+              monomorphized)"
        | PWildcard ->
            if !wildcard_unguarded then
              err arm.pat.pspan "unreachable match arm after an unguarded _ arm";
@@ -15033,6 +15348,11 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
         | PSome _ | PNone | POk _ | PErr _ ->
             err arm.pat.pspan
               "internal: Option/Result pattern was not monomorphized"
+        | PGenericEnum _ ->
+            err arm.pat.pspan
+              "generic enum pattern in a macro body is not in \
+               the sla unit 21 S4d subset (macro bodies are \
+               not monomorphized)"
         | PWildcard ->
             emit_terminator ctx (Printf.sprintf "jmp %s" l_body)
         | PEnum (_, pv, _) ->
@@ -15483,7 +15803,7 @@ and free_scalar_captures (env : env) (params : closure_param list)
           (fun (arm : match_arm) ->
              let bindings =
                match arm.pat.pdesc with
-               | PEnum (_, _, bs) -> bs
+               | PEnum (_, _, bs) | PGenericEnum (_, _, _, bs) -> bs
                | PWildcard -> []
                | PSome bs | POk bs | PErr bs -> bs
                | PNone -> []
@@ -15560,7 +15880,7 @@ and collect_carried env (b : block) : string list =
           (fun (arm : match_arm) ->
              let bindings =
                match arm.pat.pdesc with
-               | PEnum (_, _, bs) -> bs
+               | PEnum (_, _, bs) | PGenericEnum (_, _, _, bs) -> bs
                | PWildcard -> []
                | PSome bs | POk bs | PErr bs -> bs
                | PNone -> []
@@ -17118,9 +17438,26 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            array_copy ctx s.sspan out src elem n;
            release_for_return ctx env (Some e);
            emit_terminator ctx "return"
-       | Some _, (Map_ty _ | Set_ty _) ->
-           err s.sspan
-             "map/set return values are not in the sla unit 10               subset (generic return annotations are outside               the subset)"
+       | Some e, (Map_ty _ | Set_ty _ as ret) ->
+           (* Map/set return (unit 21 S4d): deep-copy into
+              the caller out-home, like a Vec return. *)
+           let out =
+             match ctx.cur_out with
+             | Some o -> o
+             | None ->
+                 err s.sspan
+                   "internal: map/set return without an \
+                    out-parameter home"
+           in
+           let (src, sty) = lower_coll_value ctx env e in
+           if not (coll_compat ret sty) then
+             err s.sspan
+               (Printf.sprintf
+                  "return value has type %s, expected %s"
+                  (ty_name sty) (ty_name ret));
+           coll_copy_into ctx s.sspan out src ret;
+           release_for_return ctx env (Some e);
+           emit_terminator ctx "return"
        | Some _, Closure_ty _ ->
            err s.sspan
              "closure return values are not in the sla unit \
@@ -17675,6 +18012,8 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
       | Generic_struct_lit (_, _, fields, base) ->
           List.iter (fun (_, fexpr) -> walk_expr fexpr) fields;
           (match base with Some b -> walk_expr b | None -> ())
+      | Generic_enum_lit (_, _, _, fields) ->
+          List.iter (fun (_, fexpr) -> walk_expr fexpr) fields
       | Some_ctor e' -> walk_expr e'
       | Ok_ctor e' -> walk_expr e'
       | Err_ctor e' -> walk_expr e'
@@ -17853,8 +18192,7 @@ let lower_func ctx (f : func_decl) =
    | Struct_ty _ | Enum_ty _ -> ()
    | Vec_ty elem -> vec_check_elem ctx f.fspan elem
    | Map_ty _ | Set_ty _ ->
-       err f.fspan
-         "map/set return values are not in the sla unit 10 subset"
+       ignore (scalar_size_align f.fspan f.ret_ty)
    | Closure_ty _ ->
        err f.fspan
          "closure return values are not in the sla unit 12 \
@@ -17885,8 +18223,7 @@ let lower_func ctx (f : func_decl) =
         | Slice_ty elem -> check_slice_elem ctx f.fspan elem
         | Ref_ty _ -> err f.fspan "internal: ref type was not normalised"
         | Map_ty _ | Set_ty _ ->
-            err f.fspan
-              "map/set parameters are not in the sla unit 10 subset"
+            ignore (scalar_size_align f.fspan p.pty)
         | Closure_ty _ ->
             err f.fspan
               "closure parameters are not in the sla unit 12 \
@@ -17899,7 +18236,8 @@ let lower_func ctx (f : func_decl) =
        if p.pborrow then
          match p.pty with
          | Prim _ | Raw_ptr | Array_ty _ | Struct_ty _ | Enum_ty _
-         | Vec_ty _ | Box_ty _ | Refcell_ty _ -> ()
+         | Vec_ty _ | Box_ty _ | Refcell_ty _ | Map_ty _
+         | Set_ty _ -> ()
          | _ ->
              err f.fspan
                (Printf.sprintf
@@ -17961,7 +18299,7 @@ let lower_func ctx (f : func_decl) =
     f.params;
   let agg_ret =
     is_aggregate_ty f.ret_ty || is_vec_ty f.ret_ty
-    || is_array_ty f.ret_ty
+    || is_array_ty f.ret_ty || is_coll_ty f.ret_ty
   in
   let str_ret = f.ret_ty = Prim Sa_types.Ptr in
   let slice_ret = is_slice_ty f.ret_ty in
@@ -18019,11 +18357,9 @@ let lower_func ctx (f : func_decl) =
               | Raw_ptr -> [ Printf.sprintf "%s: ptr" p.pname ]
               | Box_ty _ -> [ Printf.sprintf "%s: ptr" p.pname ]
               | Refcell_ty _ -> [ Printf.sprintf "%s: ptr" p.pname ]
-              | Array_ty _ | Struct_ty _ | Enum_ty _ | Vec_ty _ ->
-                  [ Printf.sprintf "%s: ptr" p.pname ]
+              | Array_ty _ | Struct_ty _ | Enum_ty _ | Vec_ty _
               | Map_ty _ | Set_ty _ ->
-                  err f.fspan
-                    "map/set parameters are not in the sla unit                      10 subset"
+                  [ Printf.sprintf "%s: ptr" p.pname ]
               | Closure_ty _ ->
                   err f.fspan
                     "closure parameters are not in the sla \
@@ -18182,6 +18518,16 @@ let lower_func ctx (f : func_decl) =
                     pushes never reach the caller's Vec. *)
                  let home = vec_home_alloc ctx in
                  vec_copy_into ctx f.fspan home p.pname elem;
+                 Hashtbl.replace owned_homes home ();
+                 (p.pname, (home, p.pty, true))
+               end
+           | Map_ty _ | Set_ty _ ->
+               if p.pborrow || p.pref then (p.pname, (p.pname, p.pty, true))
+               else begin
+                 (* Map/set parameters copy at entry (value
+                    semantics, like Vec parameters). *)
+                 let home = vec_home_alloc ctx in
+                 coll_copy_into ctx f.fspan home p.pname p.pty;
                  Hashtbl.replace owned_homes home ();
                  (p.pname, (home, p.pty, true))
                end
@@ -18347,6 +18693,24 @@ let lower_func ctx (f : func_decl) =
                  "function tail has type %s, expected %s"
                  (ty_name (Vec_ty selem)) (ty_name (Vec_ty elem)));
           vec_copy_into ctx t.espan out src elem;
+          release_for_return ctx env' (Some t);
+          emit_terminator ctx "return"
+      | Some t, (Map_ty _ | Set_ty _ as ret) ->
+          let out =
+            match ctx.cur_out with
+            | Some o -> o
+            | None ->
+                err t.espan
+                  "internal: map/set return without an \
+                   out-parameter home"
+          in
+          let (src, sty) = lower_coll_value ctx env' t in
+          if not (coll_compat ret sty) then
+            err t.espan
+              (Printf.sprintf
+                 "function tail has type %s, expected %s"
+                 (ty_name sty) (ty_name ret));
+          coll_copy_into ctx t.espan out src ret;
           release_for_return ctx env' (Some t);
           emit_terminator ctx "return"
       | Some t, Array_ty (elem, n) ->

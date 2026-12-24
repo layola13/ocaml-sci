@@ -24,9 +24,18 @@
    loop eq/hash, recursive assoc-helper debug because string
    assignment inside a loop is outside the subset),
    [[T; N]] (unrolled), [Box<T>]/[RefCell<T>] (through the
-   deref), and [Option<T>]/[Result<T, E>] (nested [match]).
-   Anything else (map/set/slice/iter/closure/ref fields) is
-   a loud error naming the field.  A user-written method with
+   deref), [Option<T>]/[Result<T, E>] (nested [match]),
+   [&[T]] slices (elementwise like [Vec]; [Copy] always,
+   [Default] is the empty slice), and map/set fields
+   ([HashMap<K, i32>]/[BTreeMap<K, i32>]/[HashSet<K>]/
+   [BTreeSet<K>], [K] = string or [i32], B-tree [i32] keys
+   excluded as everywhere: order-insensitive [eq]/[hash]
+   over the entries through the [__derive_coll_*] entry
+   intrinsics the lowering provides, insertion-order
+   [debug] [{k: v, ...}] / [{k, ...}], [Default] is the
+   empty collection, [Copy] is loud).  Anything else
+   (iter/closure/ref fields) is a loud error naming the
+   field.  A user-written method with
    a synthesized name collides as a duplicate method at
    lowering.
 
@@ -74,9 +83,37 @@ let rec supported ctx derive ty =
           | Some (t, e) ->
               supported ctx derive t && supported ctx derive e
           | None -> derive <> "Copy"))
-  | Map_ty _ | Set_ty _ | Iter_ty _ | Slice_ty _ | Ref_ty _
-  | Closure_ty _ ->
-      false
+  | Slice_ty elem ->
+      (* A slice is a non-owning (ptr, len) pair: [Copy]
+         always, [Default] is the empty slice regardless of
+         the element; the other derives recurse. *)
+      derive = "Copy" || derive = "Default"
+      || supported ctx derive elem
+  | Map_ty (kind, key) | Set_ty (kind, key) ->
+      derive <> "Copy"
+      &&
+      (match !key with
+       | Some I32_key -> kind = Hash
+       | Some Str_key -> true
+       | None -> false)
+  | Iter_ty _ | Ref_ty _ | Closure_ty _ -> false
+
+(* The collection key type of a map/set field type;
+   [supported] has already rejected unresolved and B-tree
+   [i32] keys before synthesis. *)
+let coll_key_of = function
+  | Map_ty (_, key) | Set_ty (_, key) -> (
+      match !key with Some k -> k | None -> Str_key)
+  | _ -> Str_key
+
+let coll_name = function
+  | Map_ty (Hash, _) -> "HashMap"
+  | Map_ty (Btree, _) -> "BTreeMap"
+  | Set_ty (Hash, _) -> "HashSet"
+  | Set_ty (Btree, _) -> "BTreeSet"
+  | _ -> "HashMap"
+
+let is_map_ty = function Map_ty _ -> true | _ -> false
 
 (* Synthesis state: deterministic fresh names and the debug
    helper methods collected while generating [debug]. *)
@@ -151,7 +188,7 @@ let rec gen_eq g ty a b : stmt list * expr =
           match g.ctx.res_payloads ty with
           | Some (t, e) -> gen_eq_res g t e a b
           | None -> ([], expr g (Method_call (a, "eq", [ b ])))))
-  | Vec_ty elem ->
+  | Vec_ty elem | Slice_ty elem ->
       let ok = fresh g "e" in
       let i = fresh g "e" in
       let idx v = expr g (Index (v, ident g i)) in
@@ -198,8 +235,52 @@ let rec gen_eq g ty a b : stmt list * expr =
         expr g (Deref (expr g (Method_call (v, "borrow", []))))
       in
       gen_eq g elem (borrow a) (borrow b)
-  | Map_ty _ | Set_ty _ | Iter_ty _ | Slice_ty _ | Ref_ty _
-  | Closure_ty _ ->
+  | (Map_ty _ | Set_ty _) as ty ->
+      (* Order-insensitive: equal lengths and every entry of
+         [a] present in [b] with the same value.  Entries are
+         read through the lowering's [__derive_coll_*]
+         intrinsics (there is no source-level iteration). *)
+      let ok = fresh g "e" in
+      let i = fresh g "e" in
+      let key_call =
+        match coll_key_of ty with
+        | Str_key -> "__derive_coll_key_str"
+        | I32_key -> "__derive_coll_key_i32"
+      in
+      let key = expr g (Call (key_call, [ a; ident g i ])) in
+      let contains =
+        expr g (Call ("__derive_coll_contains", [ b; key ]))
+      in
+      let checks =
+        [ if_stmt g
+            (expr g (Unary (Not, contains)))
+            [ assign g ok (expr g (Bool_lit false)) ] ]
+      in
+      let checks =
+        if is_map_ty ty then
+          checks
+          @ [ if_stmt g
+                (expr g
+                   (Binary
+                      ( Ne,
+                        expr g (Call ("__derive_coll_get", [ b; key ])),
+                        expr g
+                          (Call ("__derive_coll_val", [ a; ident g i ]))
+                      )))
+                [ assign g ok (expr g (Bool_lit false)) ] ]
+        else checks
+      in
+      let body =
+        { stmts = checks @ [ incr g i ]; tail = None }
+      in
+      let stmts =
+        [ stmt g
+            (Let (ok, None, expr g (Binary (Eq, len_call g a, len_call g b))));
+          stmt g (Let (i, None, int_lit g 0));
+          stmt g (While (lt_len g i a, body)) ]
+      in
+      (stmts, ident g ok)
+  | Iter_ty _ | Ref_ty _ | Closure_ty _ ->
       (* rejected by [supported] before synthesis *)
       ([], expr g (Bool_lit false))
 
@@ -304,7 +385,7 @@ let rec gen_debug g ty a : expr =
           match g.ctx.res_payloads ty with
           | Some (t, e) -> gen_debug_res g t e a
           | None -> expr g (Method_call (a, "debug", []))))
-  | Vec_ty elem ->
+  | (Vec_ty elem | Slice_ty elem) as ty ->
       let helper = fresh g "debug_" in
       let elem_debug =
         gen_debug_arg g elem (expr g (Index (ident g "xs", ident g "i")))
@@ -337,7 +418,7 @@ let rec gen_debug g ty a : expr =
       in
       g.helpers <-
         mk_method g helper
-          [ param "xs" (Vec_ty elem); param "i" (Prim Sa_types.I32) ]
+          [ param "xs" ty; param "i" (Prim Sa_types.I32) ]
           (Prim Sa_types.Ptr) body false
         :: g.helpers;
       format_call g "[{}"
@@ -355,9 +436,68 @@ let rec gen_debug g ty a : expr =
   | Refcell_ty elem ->
       gen_debug g elem
         (expr g (Deref (expr g (Method_call (a, "borrow", [])))))
-  | Map_ty _ | Set_ty _ | Iter_ty _ | Slice_ty _ | Ref_ty _
-  | Closure_ty _ ->
-      format_call g "{}" [ a ]
+  | (Map_ty _ | Set_ty _) as ty ->
+      (* Insertion-order [{k: v, ...}] / [{k, ...}] through a
+         recursive assoc helper over the entry intrinsics,
+         like the [Vec] debug helper. *)
+      let helper = fresh g "debug_" in
+      let key_call =
+        match coll_key_of ty with
+        | Str_key -> "__derive_coll_key_str"
+        | I32_key -> "__derive_coll_key_i32"
+      in
+      let key =
+        expr g (Call (key_call, [ ident g "m"; ident g "i" ]))
+      in
+      let entry =
+        match (is_map_ty ty, coll_key_of ty) with
+        | true, Str_key ->
+            format_call g "\"{}\": {}"
+              [ key;
+                expr g
+                  (Call ("__derive_coll_val", [ ident g "m"; ident g "i" ])) ]
+        | true, I32_key ->
+            format_call g "{}: {}"
+              [ key;
+                expr g
+                  (Call ("__derive_coll_val", [ ident g "m"; ident g "i" ])) ]
+        | false, Str_key -> format_call g "\"{}\"" [ key ]
+        | false, I32_key -> format_call g "{}" [ key ]
+      in
+      let recurse =
+        expr g
+          (Assoc_call
+             ( g.self_name, helper,
+               [ ident g "m";
+                 expr g (Binary (Add, ident g "i", int_lit g 1)) ] ))
+      in
+      let body =
+        { stmts =
+            [ if_stmt g
+                (expr g
+                   (Binary
+                      ( Ge, ident g "i",
+                        expr g
+                          (Cast
+                             ( expr g (Call ("len", [ ident g "m" ])),
+                               Prim Sa_types.I32 )) )))
+                [ return_stmt g (expr g (String_lit "}")) ];
+              if_stmt g
+                (expr g (Binary (Gt, ident g "i", int_lit g 0)))
+                [ return_stmt g
+                    (format_call g ", {}{}" [ entry; recurse ]) ];
+              return_stmt g
+                (format_call g "{}{}" [ entry; recurse ]) ];
+          tail = None }
+      in
+      g.helpers <-
+        mk_method g helper
+          [ param "m" ty; param "i" (Prim Sa_types.I32) ]
+          (Prim Sa_types.Ptr) body false
+        :: g.helpers;
+      format_call g "{{{}"
+        [ expr g (Assoc_call (g.self_name, helper, [ a; int_lit g 0 ])) ]
+  | Iter_ty _ | Ref_ty _ | Closure_ty _ -> format_call g "{}" [ a ]
 
 (* Debug rendering in a [format] hole: primitives and strings
    pass through directly (the pre-container shape), aggregates
@@ -523,7 +663,7 @@ let rec gen_hash g ty a : stmt list * expr =
                            { stmts = err_stmts;
                              tail = Some (combine err_h 2) } ] )) )
           | None -> ([], expr g (Method_call (a, "hash", [])))))
-  | Vec_ty elem ->
+  | Vec_ty elem | Slice_ty elem ->
       let acc = fresh g "h" in
       let i = fresh g "h" in
       let (elem_stmts, elem_h) =
@@ -564,9 +704,46 @@ let rec gen_hash g ty a : stmt list * expr =
   | Refcell_ty elem ->
       gen_hash g elem
         (expr g (Deref (expr g (Method_call (a, "borrow", [])))))
-  | Map_ty _ | Set_ty _ | Iter_ty _ | Slice_ty _ | Ref_ty _
-  | Closure_ty _ ->
-      ([], int_lit g 0)
+  | (Map_ty _ | Set_ty _) as ty ->
+      (* Order-insensitive: the length plus the sum of the
+         per-entry hashes, so equal collections hash equally
+         whatever their insertion order. *)
+      let acc = fresh g "h" in
+      let i = fresh g "h" in
+      let (key_ty, key_call) =
+        match coll_key_of ty with
+        | Str_key -> (Prim Sa_types.Ptr, "__derive_coll_key_str")
+        | I32_key -> (Prim Sa_types.I32, "__derive_coll_key_i32")
+      in
+      let key = expr g (Call (key_call, [ a; ident g i ])) in
+      let (key_stmts, key_h) = gen_hash g key_ty key in
+      let entry_h =
+        if is_map_ty ty then
+          combine g key_h 31
+            (expr g
+               (Cast
+                  ( expr g (Call ("__derive_coll_val", [ a; ident g i ])),
+                    Prim Sa_types.I64 )))
+        else key_h
+      in
+      let body =
+        { stmts =
+            key_stmts
+            @ [ assign g acc
+                  (expr g (Binary (Add, ident g acc, entry_h)));
+                incr g i ];
+          tail = None }
+      in
+      let stmts =
+        [ stmt g
+            (Let
+               ( acc, Some (Prim Sa_types.I64),
+                 expr g (Cast (len_call g a, Prim Sa_types.I64)) ));
+          stmt g (Let (i, None, int_lit g 0));
+          stmt g (While (lt_len g i a, body)) ]
+      in
+      (stmts, ident g acc)
+  | Iter_ty _ | Ref_ty _ | Closure_ty _ -> ([], int_lit g 0)
 
 (* ---- default ---- *)
 
@@ -600,16 +777,18 @@ let rec gen_default g ty : expr =
       expr g (Assoc_call ("Box", "new", [ gen_default g elem ]))
   | Refcell_ty elem ->
       expr g (Assoc_call ("RefCell", "new", [ gen_default g elem ]))
-  | Map_ty _ | Set_ty _ | Iter_ty _ | Slice_ty _ | Ref_ty _
-  | Closure_ty _ ->
-      int_lit g 0
+  | (Map_ty _ | Set_ty _) as ty ->
+      expr g (Assoc_call (coll_name ty, "new", []))
+  | Slice_ty _ -> expr g (Call ("__derive_empty_slice", []))
+  | Iter_ty _ | Ref_ty _ | Closure_ty _ -> int_lit g 0
 
 (* ---- struct / enum synthesis ---- *)
 
 let subset_note =
   "(primitive, string, raw ptr, struct, enum, Vec, array, \
-   Box, RefCell, Option or Result fields only; Eq/Hash \
-   exclude float fields, Copy excludes owning fields)"
+   Box, RefCell, Option, Result, slice, map or set fields \
+   only; Eq/Hash exclude float fields, Copy excludes \
+   owning fields)"
 
 let validate_fields ctx span ~kind ~type_name ~variant fields names =
   List.iter
@@ -745,8 +924,12 @@ let synthesize_struct ctx span ~validate ~display ~self_name ~self_ty
    plain [let] would move it.  [debug] returns from each arm
    because string-valued [match] arms may not end in a
    [format] call. *)
-let synthesize_enum ctx (ed : enum_decl) names =
+let synthesize_enum ctx ?(validate = true) ?display ?self_name
+    ?self_ty (ed : enum_decl) names =
   let span = ed.espan in
+  let display = Option.value display ~default:ed.ename in
+  let self_name = Option.value self_name ~default:ed.ename in
+  let self_ty = Option.value self_ty ~default:(Enum_ty ed.ename) in
   List.iter
     (fun (v : enum_variant) ->
        List.iter
@@ -757,19 +940,20 @@ let synthesize_enum ctx (ed : enum_decl) names =
                    "@derive(PartialEq) on enum '%s': payload field \
                     '%s' of variant '%s' collides with the sla \
                     unit 21 S4d derive synthesis"
-                   ed.ename fname v.vname))
+                   display fname v.vname))
          v.vfields;
-       validate_fields ctx span ~kind:"enum" ~type_name:ed.ename
-         ~variant:(Some v.vname) v.vfields names)
+       if validate then
+         validate_fields ctx span ~kind:"enum" ~type_name:display
+           ~variant:(Some v.vname) v.vfields names)
     ed.evariants;
   if List.mem "Default" names && ed.evariants = [] then
     Sla_error.error span
       (Printf.sprintf
          "@derive(Default) on enum '%s': an empty enum has no \
           default variant in the sla unit 21 S4d derive subset"
-         ed.ename);
+         display);
   let g =
-    { ctx; span; self_name = ed.ename; counter = 0; helpers = [] }
+    { ctx; span; self_name; counter = 0; helpers = [] }
   in
   let bindings prefix (v : enum_variant) =
     if v.vtuple then
@@ -779,7 +963,7 @@ let synthesize_enum ctx (ed : enum_decl) names =
     else List.map fst v.vfields
   in
   let pat v binds =
-    { pdesc = PEnum (ed.ename, v.vname, binds); pspan = span }
+    { pdesc = PEnum (self_name, v.vname, binds); pspan = span }
   in
   let wildcard_arm tail =
     { pat = { pdesc = PWildcard; pspan = span }; guard = None;
@@ -846,8 +1030,7 @@ let synthesize_enum ctx (ed : enum_decl) names =
                    (Match_expr (ident g "self", List.map arm variants))) }
     in
     methods :=
-      mk_method g "eq"
-        [ param "other" (Enum_ty ed.ename) ]
+      mk_method g "eq" [ param "other" self_ty ]
         (Prim Sa_types.I1) body true
       :: !methods
   end;
@@ -938,13 +1121,13 @@ let synthesize_enum ctx (ed : enum_decl) names =
     let lit =
       expr g
         (Enum_lit
-           ( ed.ename, v.vname,
+           ( self_name, v.vname,
              List.map
                (fun (fname, fty) -> (fname, gen_default g fty))
                v.vfields ))
     in
     methods :=
-      mk_method g "default" [] (Enum_ty ed.ename)
+      mk_method g "default" [] self_ty
         { stmts = [ return_stmt g lit ]; tail = None }
         false
       :: !methods

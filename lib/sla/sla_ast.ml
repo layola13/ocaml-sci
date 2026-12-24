@@ -192,6 +192,14 @@ and expr_desc =
       (* generic struct literal (unit 13):
          [Box<int> { v: 5 }]; monomorphization resolves it
          to a plain [Struct_lit] of the instantiation *)
+  | Generic_enum_lit of string * ty list * string
+      * (string * expr) list
+      (* generic enum literal (unit 21 S4d):
+         [E<int>::A(5)] / [E<int>::C { x: 5 }] / [E<int>::Unit];
+         monomorphization resolves it to a plain [Enum_lit]
+         of the instantiation.  The plain [E::A(5)] spelling
+         stays an [Enum_lit] and resolves against the
+         expected type. *)
   | Some_ctor of expr
       (* [Some(v)] / [Option::Some(v)] (unit 13);
          monomorphization resolves it to an [Enum_lit] of
@@ -239,6 +247,11 @@ and pattern_desc =
   | PErr of string list
       (* [Err(v)] / [Result::Err(v)] pattern (unit 14);
          monomorphization rewrites it to [PEnum] *)
+  | PGenericEnum of string * ty list * string * string list
+      (* [E<int>::A(v)] pattern (unit 21 S4d);
+         monomorphization rewrites it to [PEnum] of the
+         instantiation.  The plain [E::A(v)] spelling stays
+         a [PEnum] and resolves against the scrutinee type. *)
 
 and switch_case = { spat : switch_pat; sbody : block }
 
@@ -336,6 +349,9 @@ type enum_variant = {
 
 type enum_decl = {
   ename : string;
+  etparams : string list;
+      (* generic type parameters (unit 21 S4d); empty for
+         plain enums and for monomorphized instantiations *)
   evariants : enum_variant list;
   espan : Sla_error.span;
 }
@@ -408,8 +424,20 @@ let rec ty_mangle = function
   | Refcell_ty elem -> "refcell_" ^ ty_mangle elem
   | Ref_ty elem -> "ref_" ^ ty_mangle elem
   | Iter_ty elem -> "iter_" ^ ty_mangle elem
-  | Map_ty _ -> "map"
-  | Set_ty _ -> "set"
+  | Map_ty (kind, key) ->
+      (match kind with Hash -> "hashmap" | Btree -> "btreemap")
+      ^ "_"
+      ^ (match !key with
+         | Some Str_key -> "str"
+         | Some I32_key -> "i32"
+         | None -> "infer")
+  | Set_ty (kind, key) ->
+      (match kind with Hash -> "hashset" | Btree -> "btreeset")
+      ^ "_"
+      ^ (match !key with
+         | Some Str_key -> "str"
+         | Some I32_key -> "i32"
+         | None -> "infer")
   | Closure_ty _ -> "closure"
   | Ty_var name -> name
   | Generic_ty (name, args) ->
@@ -461,7 +489,23 @@ let rec ty_encode = function
        | Some es ->
            Some ("g<" ^ name ^ ";" ^ String.concat ";" es ^ ">")
        | None -> None)
-  | Map_ty _ | Set_ty _ | Iter_ty _ | Ref_ty _ | Closure_ty _ -> None
+  | Map_ty (kind, key) -> (
+      match !key with
+      | Some k ->
+          Some
+            (Printf.sprintf "m<%s,%s>"
+               (match kind with Hash -> "h" | Btree -> "b")
+               (match k with Str_key -> "s" | I32_key -> "i"))
+      | None -> None)
+  | Set_ty (kind, key) -> (
+      match !key with
+      | Some k ->
+          Some
+            (Printf.sprintf "n<%s,%s>"
+               (match kind with Hash -> "h" | Btree -> "b")
+               (match k with Str_key -> "s" | I32_key -> "i"))
+      | None -> None)
+  | Iter_ty _ | Ref_ty _ | Closure_ty _ -> None
 
 let ty_decode (s : string) : ty option =
   let n = String.length s in
@@ -541,6 +585,37 @@ let ty_decode (s : string) : ty option =
                    | None -> None)
                | _ -> None)
            | _ -> None)
+    | Some ('m' | 'n') ->
+        let is_map = s.[!pos] = 'm' in
+        incr pos;
+        if not (expect '<') then None
+        else
+          let kc = peek () in
+          incr pos;
+          if not (expect ',') then None
+          else
+            let tc = peek () in
+            incr pos;
+            if not (expect '>') then None
+            else
+              let kind =
+                match kc with
+                | Some 'h' -> Some Hash
+                | Some 'b' -> Some Btree
+                | _ -> None
+              in
+              let key =
+                match tc with
+                | Some 's' -> Some Str_key
+                | Some 'i' -> Some I32_key
+                | _ -> None
+              in
+              (match (kind, key) with
+               | Some kind, Some key ->
+                   Some
+                     (if is_map then Map_ty (kind, ref (Some key))
+                      else Set_ty (kind, ref (Some key)))
+               | _ -> None)
     | Some 'g' ->
         incr pos;
         if not (expect '<') then None
