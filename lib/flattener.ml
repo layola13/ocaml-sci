@@ -2487,6 +2487,20 @@ let rec cf_operands ctx gate t n acc i =
         cf_operands ctx gate t n (v :: acc) (cf_skip_ws t n (j + 1))
       else Some (List.rev (v :: acc), j)
 
+(* plain-assign value at [i]: operand with an optional trailing
+   [as|to ty] cast suffix.  The slow path (parse_value) strips
+   exactly the token triple [v as ty] without validating [ty],
+   so the suffix is consumed syntactically here and the type
+   name is not parsed; any other shape returns None and the
+   general path re-parses from scratch.  This is the frontend's
+   most common miss shape ([dst = 0 as i64] per zero-init). *)
+let cf_assign_value ctx gate t n i =
+  match cf_operand ctx gate t n i with
+  | Some (v, j) ->
+      let (_ty, ok) = cf_ty_suffix ctx gate t n j in
+      if ok then Some v else None
+  | None -> None
+
 let cf_borrow ctx gate ln t n dst mut j =
   match cf_ident_end t n j with
   | Some e when cf_at_end t n e && not (cf_gate_hit gate t j e) ->
@@ -2676,13 +2690,13 @@ let classify_fast ctx ln t =
                     | _ when Util.starts_with op_name "atomic_rmw_" ->
                         false
                     | _ ->
-                        (* plain assign dst = ident/int *)
-                        (match cf_operand ctx gate t n rhs with
-                         | Some (v, j) when cf_at_end t n j ->
+                        (* plain assign dst = ident/int [as ty] *)
+                        (match cf_assign_value ctx gate t n rhs with
+                         | Some v ->
                              append_inst ctx ln
                                (Assign { dst; src = v }) t;
                              true
-                         | _ -> false)))
+                         | None -> false)))
           | None ->
               if cf_is_mut_at t n rhs
               then cf_borrow ctx gate ln t n dst true (cf_skip_ws t n (rhs + 4))
@@ -2722,11 +2736,11 @@ let classify_fast ctx ln t =
                      true
                  | _ -> false)
               else
-                (match cf_operand ctx gate t n rhs with
-                 | Some (v, j) when cf_at_end t n j ->
+                (match cf_assign_value ctx gate t n rhs with
+                 | Some v ->
                      append_inst ctx ln (Assign { dst; src = v }) t;
                      true
-                 | _ -> false)
+                 | None -> false)
         end
         else if cf_word_is t 0 w1_end "store" && not (cf_gate_hit gate t 0 w1_end)
         then begin
@@ -2827,6 +2841,46 @@ let classify_fast ctx ln t =
               end
               else false
           | _ -> false
+        end
+        else if
+          (cf_word_is t 0 w1_end "panic"
+           || cf_word_is t 0 w1_end "panic_msg")
+          && not (cf_gate_hit gate t 0 w1_end)
+        then begin
+          (* panic(code) / panic code / panic_msg(code[, ptr, len]):
+             the frontend emits panic(N) per bounds check.  Strict
+             operand list only; anything else falls back to the
+             general path, which also owns the arity traps. *)
+          let is_msg = cf_word_is t 0 w1_end "panic_msg" in
+          let (args_at, paren) =
+            if i < n && t.[i] = '(' then (cf_skip_ws t n (i + 1), true)
+            else (i, false)
+          in
+          match cf_operands ctx gate t n [] args_at with
+          | Some (args, j) ->
+              let j = cf_skip_ws t n j in
+              let closed =
+                if paren then j < n && t.[j] = ')' && cf_at_end t n (j + 1)
+                else j >= n
+              in
+              if not closed then false
+              else
+                (match (is_msg, args) with
+                 | false, [ code ] ->
+                     append_inst ctx ln (Panic code) t;
+                     true
+                 | true, [ code ] ->
+                     append_inst ctx ln
+                       (Panic_msg { code; msg = None; len = None }) t;
+                     true
+                 | true, [ code; msg; len ] ->
+                     append_inst ctx ln
+                       (Panic_msg
+                          { code; msg = Some msg; len = Some len })
+                       t;
+                     true
+                 | _ -> false)
+          | None -> false
         end
         else false
 

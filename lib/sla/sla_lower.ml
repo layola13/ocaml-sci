@@ -564,13 +564,16 @@ let emit_label ctx label =
   Buffer.add_string ctx.out ":\n";
   ctx.diverged <- false
 
+(* fresh names are minted per temporary/label (tens of thousands
+   per crate); concat + string_of_int skips Printf's format
+   machinery on this hot path.  Output text is unchanged. *)
 let fresh_reg ctx =
   ctx.reg_counter <- ctx.reg_counter + 1;
-  Printf.sprintf "sla_t%d" ctx.reg_counter
+  "sla_t" ^ string_of_int ctx.reg_counter
 
 let fresh_label ctx tag =
   ctx.label_counter <- ctx.label_counter + 1;
-  Printf.sprintf "L_SLA_%s_%d" tag ctx.label_counter
+  "L_SLA_" ^ tag ^ "_" ^ string_of_int ctx.label_counter
 
 let err span msg = Sla_error.error span msg
 
@@ -21171,7 +21174,13 @@ let lower_program (prog : program) : string =
   let ctx =
     { sigs; structs; enums; methods;
       const_values = Hashtbl.create 16;
-      out = Buffer.create 4096; reg_counter = 0; label_counter = 0;
+      (* presize the SA text buffer from the declaration count
+         (~4 KiB of SA per decl on ococ-shaped crates, capped)
+         instead of doubling-copying up from 4 KiB *)
+      out =
+        Buffer.create
+          (min 4194304 (4096 + 4096 * List.length prog.decls));
+      reg_counter = 0; label_counter = 0;
       cur_ret = Prim Sa_types.Void; cur_out = None;
       cur_fname = ""; diverged = false;
       cur_fcaps = None; cur_ffails = None;
