@@ -206,3 +206,54 @@ Revert is a pure section hit (closure 0, reused 135).
 
 Probe: 83/0 (adds hot reason=hot, cross-unit package seed/app
 reuse 2/3 with closure=1, per-unit hot records, both stores).
+
+## Unit 4: skeleton splice -- parse+verify only the closure
+
+User order 2026-12-24: cut the parse+verify floor; verify only
+the invalidation closure, unchanged definitions skip parse/verify
+by hash, the std hot package skips std parse.
+
+Route: when every top-level form is splitter-exact
+(@const/@extern/@name(...) functions/preamble; @export/@test/
+@import/macro directives keep the whole-module path, as do
+duplicate names and regalloc/zero-elide density), the splice no
+longer parses the whole module.  It builds a skeleton module:
+consts/externs/preamble verbatim, every function header line,
+full bodies only for the emit closure plus small callees within
+two call hops (the only bodies inline expansion can reach; a
+larger callee is never inlineable and its stripped dummy body --
+1MiB stack_alloc + panic -- is rejected by the inline stack-byte
+gate, so inline verdicts match the full module).  Only that
+skeleton is parsed and verified: unchanged definitions were
+verified when their section was stored under this envtag and are
+trusted by section hash.  Pure-callee and recursive facts, which
+stripped bodies cannot carry, are recomputed from per-section
+impure seeds stored with each ASM section plus current call
+edges, and passed to emit as overrides (defaults unchanged for
+every other caller).  Any doubt falls back to the whole-module
+splice, which re-raises a genuine error in a changed definition.
+Reason is reported as `splice-skeleton`, never hidden.
+
+Supporting cuts: manifest v2 caches edge kinds + normalized
+definition hashes, so unchanged definitions are neither
+re-scanned for edges nor re-normalized (only the section Digest
+is recomputed); split no longer materializes non-@ lines;
+profile switches no longer rekey the envtag.
+
+Real unit `tool_updates.sa`, BEAR local, load ~3 (parallel
+queue; ratios are the reading, absolutes are inflated):
+one-def changed interleaved paired median def-cache-asm 0.573s
+vs module cache 2.433s (0.24x; previously ~0.9x), closure 2/135
+reused 133, splice byte-identical to fresh full emit.  Cross-unit
+std package: `ai_job_outcomes.sa` first compile in the seeded
+package 0.696s vs 1.230s fresh full (0.57x; previously 0.93x),
+reused 63/101, assembled `.o` byte-identical to fresh (`.s`
+differs only in local label numbering inside reused sections).
+Hot unchanged parity with module cache (0.307 vs 0.297s).
+Profile of a changed splice: split+edges+closure 0.09s,
+fingerprint ~0, fetch 0.03-0.11s, skeleton parse+verify 0.07s
+(was parse+verify+fingerprint 0.81s); the remaining floor is
+fetching/writing 16MB of sections plus duck save.
+
+Probe: 87/0 (adds splice-skeleton reason checks on leaf-change
+and cross-unit package app, both byte-identical to full emit).

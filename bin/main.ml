@@ -1364,7 +1364,13 @@ let do_def_cache_asm ?(pack = false) opts _flags pos =
       Unix.environment ()
       |> Array.to_list
       |> List.filter (fun kv ->
-             String.length kv > 3 && String.sub kv 0 3 = "SA_")
+             String.length kv > 3 && String.sub kv 0 3 = "SA_"
+             (* profile switches do not affect emitted bytes;
+                keying on them would make profiling a cache miss *)
+             && not (String.length kv > 19
+                     && String.sub kv 0 19 = "SA_DEFCACHE_PROFILE")
+             && not (String.length kv > 11
+                     && String.sub kv 0 11 = "SA_PROFILE="))
       |> List.sort compare
     in
     let fp =

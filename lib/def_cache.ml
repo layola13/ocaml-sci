@@ -115,10 +115,12 @@ let split_definitions source =
       | Some e -> e
       | None -> n
     in
-    let line = String.sub source !i (line_end - !i) in
-    (match def_start line with
-     | Some (name, kind) -> starts := (!i, name, kind) :: !starts
-     | None -> ());
+    if !i < n && source.[!i] = '@' then begin
+      let line = String.sub source !i (line_end - !i) in
+      match def_start line with
+      | Some (name, kind) -> starts := (!i, name, kind) :: !starts
+      | None -> ()
+    end;
     i := line_end + 1
   done;
   let starts = List.rev !starts in
@@ -154,7 +156,12 @@ let split_definitions source =
    see header); [&CONST] or a bare token naming a @const ->
    Const_ref.  Only edges to known definition names are kept;
    self-edges are dropped (they cannot widen a closure). *)
-let extract_edges defs =
+let extract_edges_gen defs only =
+  let wanted d =
+    match only with
+    | None -> true
+    | Some set -> Hashtbl.mem set d.name
+  in
   let funcs : (string, unit) Hashtbl.t = Hashtbl.create 256 in
   let consts : (string, unit) Hashtbl.t = Hashtbl.create 256 in
   List.iter
@@ -197,7 +204,9 @@ let extract_edges defs =
     Hashtbl.fold (fun (dst, ekind) () acc -> { src = d.name; dst; ekind } :: acc)
       found []
   in
-  List.concat_map edges_of defs
+  List.concat_map edges_of (List.filter wanted defs)
+
+let extract_edges defs = extract_edges_gen defs None
 
 (* ---------- replaceable storage ---------- *)
 
@@ -216,6 +225,12 @@ type asm_entry = {
   a_section : string;
   a_texts : (string * string) list; (* literal, label *)
   a_panics : int list;
+  a_impure : bool;
+  (* pin-clobber seed of this definition (call_indirect / native /
+     call to a non-candidate), computed on the parsed module when
+     the section was stored.  Lets a later skeleton emit recompute
+     the pure-callee set without parsing reused bodies.  Duck
+     encoding: sentinel -1 in the panics cell. *)
 }
 
 module type STORE = sig
@@ -363,7 +378,18 @@ module Duck_store : STORE = struct
                a_panics =
                  (match text (List.nth row 5) with
                   | "" -> []
-                  | s -> List.map int_of_string (String.split_on_char ',' s)) }))
+                  | s ->
+                      List.filter
+                        (fun n -> n >= 0)
+                        (List.map int_of_string
+                           (String.split_on_char ',' s)));
+               a_impure =
+                 (match text (List.nth row 5) with
+                  | "" -> false
+                  | s ->
+                      List.mem (-1)
+                        (List.map int_of_string
+                           (String.split_on_char ',' s))) }))
         rows
     end
 
@@ -384,7 +410,9 @@ module Duck_store : STORE = struct
                           (hex_encode (Marshal.to_string a.a_texts []));
                         Duck_db.Text
                           (String.concat ","
-                             (List.map string_of_int a.a_panics)) ])
+                             (List.map string_of_int
+                                ((if a.a_impure then [ -1 ] else [])
+                                 @ a.a_panics))) ])
                    entries)));
       t.dirty <- true
     end
@@ -750,17 +778,51 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
     end
   in
   let defs = split_definitions source in
-  let edges = extract_edges defs in
   (* per-unit manifest in meta: several units share one hot
      package directory without polluting each other's
-     changed/closure accounting *)
+     changed/closure accounting.  Manifest v2 additionally caches
+     per-definition normalized hashes and edge kinds, so an
+     unchanged definition is neither re-scanned for edges nor
+     re-normalized for its fingerprint -- only its section hash
+     (Digest over the bytes) is recomputed. *)
   let manifest_key = "asm_manifest:" ^ unit_id in
-  let (old_hash_list, old_edge_list) :
-      (string * string) list * (string * string) list =
-    match S.get_meta store manifest_key with
-    | None -> ([], [])
+  let manifest2_key = "asm_manifest2:" ^ unit_id in
+  let (old_hash_list, old_edge_list, old_norm_list, old_edges_v2) :
+      (string * string) list * (string * string) list
+      * (string * string) list * edge list option =
+    match S.get_meta store manifest2_key with
     | Some v ->
-        (try Marshal.from_string (hex_decode v) 0 with _ -> ([], []))
+        (try
+           let (h, e, n) :
+               (string * string) list
+               * (string * string * string) list
+               * (string * string) list =
+             Marshal.from_string (hex_decode v) 0
+           in
+           let edges =
+             List.map
+               (fun (src, dst, k) ->
+                  { src; dst;
+                    ekind =
+                      (match k with
+                       | "inline" -> Inline
+                       | "const_ref" -> Const_ref
+                       | _ -> Call) })
+               e
+           in
+           (h, List.map (fun (a, b, _) -> (a, b)) e, n, Some edges)
+         with _ -> ([], [], [], None))
+    | None ->
+        (match S.get_meta store manifest_key with
+         | None -> ([], [], [], None)
+         | Some v ->
+             (try
+                let (h, e) :
+                    (string * string) list * (string * string) list =
+                  Marshal.from_string (hex_decode v) 0
+                in
+                (h, e, [], None)
+              with _ -> ([], [], [], None)))
   in
   let old_hashes : (string, string) Hashtbl.t = Hashtbl.create 256 in
   List.iter (fun (n, h) -> Hashtbl.replace old_hashes n h) old_hash_list;
@@ -784,6 +846,26 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
     Hashtbl.fold
       (fun n _ acc -> if Hashtbl.mem current n then acc else n :: acc)
       old_hashes []
+  in
+  let added =
+    List.filter (fun d -> not (Hashtbl.mem old_hashes d.name)) defs
+  in
+  (* Edge extraction is a token scan of every section; reuse the
+     stored edges of unchanged definitions when the definition
+     name set is unchanged (extraction depends on that set), and
+     scan only changed definitions. *)
+  let edges =
+    match old_edges_v2 with
+    | Some old_edges when added = [] && deleted = [] ->
+        let changed_set : (string, unit) Hashtbl.t =
+          Hashtbl.create 64
+        in
+        List.iter
+          (fun d -> Hashtbl.replace changed_set d.name ()) changed;
+        List.filter
+          (fun e -> not (Hashtbl.mem changed_set e.src)) old_edges
+        @ extract_edges_gen defs (Some changed_set)
+    | _ -> extract_edges defs
   in
   let rev_new : (string, string list) Hashtbl.t = Hashtbl.create 256 in
   List.iter
@@ -816,35 +898,92 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
     frontier := !next
   done;
   mark "split+edges+closure";
-  let m = load_source source in
-  ignore (verify m);
-  let func_order =
-    List.filter_map
-      (fun fs ->
-         if Syntax.has_body fs && fs.Syntax.fkind <> Sa_types.Test_func then
-           Some fs.Syntax.fname
-         else None)
-      m.Syntax.sigs
-  in
-  let has_test =
-    List.exists
-      (fun fs -> fs.Syntax.fkind = Sa_types.Test_func) m.Syntax.sigs
-  in
-  let dup_func =
-    let seen = Hashtbl.create 64 in
-    List.exists
-      (fun n ->
-         if Hashtbl.mem seen n then true
-         else begin
-           Hashtbl.replace seen n ();
-           false
-         end)
-      func_order
-  in
   let regalloc_on =
     match Sys.getenv_opt "SA_REGALLOC" with
     | Some ("1" | "true") -> true
     | _ -> false
+  in
+  let zero_elide_on =
+    Sys.getenv_opt "SA_ZERO_ELIDE" = Some "1"
+  in
+  (* Skeleton eligibility: every top-level form is one the
+     splitter understands exactly (@const/@extern/@name(...)
+     functions/preamble).  @export/@test/@import/macro directives
+     land in Other and keep the whole-module parse path, as do
+     duplicate names (splitter #n suffixes) and the density
+     regimes whose suffix facts are not spliced. *)
+  let header_line d =
+    match String.index_opt d.section '\n' with
+    | Some i -> String.sub d.section 0 i
+    | None -> d.section
+  in
+  let header_has_body d =
+    let h = header_line d in
+    let n = String.length h in
+    let i = ref (n - 1) in
+    while !i >= 0 && (h.[!i] = ' ' || h.[!i] = '\t' || h.[!i] = '\r')
+    do decr i done;
+    !i >= 0 && h.[!i] = ':'
+  in
+  let skeleton_eligible =
+    (not regalloc_on) && (not zero_elide_on)
+    && List.for_all
+         (fun d ->
+            d.kind <> Other
+            && not (String.contains d.name '#'))
+         defs
+  in
+  (* Whole-module parse is lazy: on the skeleton splice path it
+     never runs.  Unchanged definitions are trusted by hash --
+     they were parsed and verified when their section was stored
+     under this envtag; only the emit closure (plus small inline
+     callees) is parsed and verified, in a skeleton module
+     carrying every signature/const/extern verbatim. *)
+  let m_full : Syntax.module_ option ref = ref None in
+  let load_full () =
+    match !m_full with
+    | Some m -> m
+    | None ->
+        let m = load_source source in
+        ignore (verify m);
+        m_full := Some m;
+        m
+  in
+  let (func_order, has_test, dup_func) =
+    if skeleton_eligible then
+      ( List.filter_map
+          (fun d ->
+             if d.kind = Func && header_has_body d then Some d.name
+             else None)
+          defs,
+        false, false )
+    else begin
+      let m = load_full () in
+      let order =
+        List.filter_map
+          (fun fs ->
+             if Syntax.has_body fs
+                && fs.Syntax.fkind <> Sa_types.Test_func
+             then Some fs.Syntax.fname
+             else None)
+          m.Syntax.sigs
+      in
+      let dup =
+        let seen = Hashtbl.create 64 in
+        List.exists
+          (fun n ->
+             if Hashtbl.mem seen n then true
+             else begin
+               Hashtbl.replace seen n ();
+               false
+             end)
+          order
+      in
+      ( order,
+        List.exists
+          (fun fs -> fs.Syntax.fkind = Sa_types.Test_func) m.Syntax.sigs,
+        dup )
+    end
   in
   (* Content-addressed section keys: fingerprint of envtag +
      name + own hash + transitive dependency fingerprints
@@ -879,7 +1018,21 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
          Hashtbl.replace const_content d.name (hash_of normalized)
        end)
     defs;
+  let norm_cache : (string, string) Hashtbl.t = Hashtbl.create 256 in
+  List.iter
+    (fun (n, h) ->
+       (* cached normalized hash is valid only for the exact
+          section it was computed from *)
+       match (Hashtbl.find_opt old_hashes n, Hashtbl.find_opt current n) with
+       | Some oh, Some d when oh = d.hash ->
+           Hashtbl.replace norm_cache n h
+       | _ -> ())
+    old_norm_list;
   let normalized_own_hash d =
+    match Hashtbl.find_opt norm_cache d.name with
+    | Some h -> h
+    | None ->
+    let h =
     if d.kind = Const then
       try Hashtbl.find const_content d.name with Not_found -> d.hash
     else begin
@@ -937,6 +1090,9 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
       done;
       hash_of (Buffer.contents buf)
     end
+    in
+    Hashtbl.replace norm_cache d.name h;
+    h
   in
   let fp_memo : (string, string) Hashtbl.t = Hashtbl.create 256 in
   let fp_visiting : (string, unit) Hashtbl.t = Hashtbl.create 64 in
@@ -984,7 +1140,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
              (List.sort compare
                 (List.map (fun d -> d.name ^ "=" ^ d.hash) defs)))
   in
-  mark "parse+verify+fingerprint";
+  mark "fingerprint";
   let func_keys = List.map (fun n -> (n, key_of n)) func_order in
   let cached : (string, asm_entry) Hashtbl.t = Hashtbl.create 64 in
   List.iter
@@ -1021,8 +1177,15 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
       ( List.map (fun d -> (d.name, d.hash)) defs,
         List.map (fun e -> (e.src, e.dst)) edges )
     in
+    let manifest2 =
+      ( List.map (fun d -> (d.name, d.hash)) defs,
+        List.map
+          (fun e -> (e.src, e.dst, edge_kind_name e.ekind)) edges,
+        Hashtbl.fold (fun n h acc -> (n, h) :: acc) norm_cache [] )
+    in
     let kvs =
-      [ (manifest_key, hex_encode (Marshal.to_string manifest [])) ]
+      [ (manifest_key, hex_encode (Marshal.to_string manifest []));
+        (manifest2_key, hex_encode (Marshal.to_string manifest2 [])) ]
     in
     let kvs =
       match hot with
@@ -1042,7 +1205,43 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
     in
     S.set_meta store kvs
   in
-  let entry_of_section sec =
+  (* Pin-clobber seed of one parsed function, mirroring
+     Emit_asm's pure-callee classification exactly: a candidate
+     (Normal/Exported with body) is seeded impure by a
+     call_indirect, a native, or a call to a non-candidate /
+     unknown sig. *)
+  let impure_seed_of m fs =
+    let candidate fs =
+      Syntax.has_body fs
+      && (fs.Syntax.fkind = Sa_types.Normal
+          || fs.Syntax.fkind = Sa_types.Exported)
+    in
+    if not (candidate fs) then true
+    else begin
+      let (lo, hi) = Syntax.func_range m fs in
+      let seed = ref false in
+      for i = lo to hi - 1 do
+        match m.Syntax.insts.(i).Syntax.body with
+        | Syntax.Call_indirect _ | Syntax.Native _ -> seed := true
+        | Syntax.Call { func; _ } ->
+            (match Syntax.find_sig m func with
+             | Some cs when candidate cs -> ()
+             | _ -> seed := true)
+        | _ -> ()
+      done;
+      !seed
+    end
+  in
+  let seed_map_of m =
+    let t : (string, bool) Hashtbl.t = Hashtbl.create 64 in
+    List.iter
+      (fun fs ->
+         if Syntax.has_body fs then
+           Hashtbl.replace t fs.Syntax.fname (impure_seed_of m fs))
+      m.Syntax.sigs;
+    t
+  in
+  let entry_of_section seeds sec =
     { a_key = key_of sec.Emit_asm.sec_name;
       a_name = sec.Emit_asm.sec_name;
       a_hash =
@@ -1051,7 +1250,11 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
          | None -> hash_of sec.Emit_asm.sec_text);
       a_section = sec.Emit_asm.sec_text;
       a_texts = sec.Emit_asm.sec_texts;
-      a_panics = sec.Emit_asm.sec_panics }
+      a_panics = sec.Emit_asm.sec_panics;
+      a_impure =
+        (match Hashtbl.find_opt seeds sec.Emit_asm.sec_name with
+         | Some b -> b
+         | None -> true) }
   in
   let stats full reason closure reused =
     { asm_store_name = S.name;
@@ -1064,6 +1267,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
       asm_reason = reason }
   in
   let do_full reason =
+    let m = load_full () in
     let capture = ref None in
     let src =
       Emit_asm.emit_asm ~mode:Emit_asm.Object ~capture
@@ -1073,96 +1277,308 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
      | Some cap ->
          store_back
            ~hot:(cap.Emit_asm.cap_prefix, cap.Emit_asm.cap_suffix)
-           (List.map entry_of_section cap.Emit_asm.cap_sections)
+           (List.map (entry_of_section (seed_map_of m))
+              cap.Emit_asm.cap_sections)
      | None -> ());
     S.close store;
     (src, stats true reason (List.length func_order) 0)
   in
+  let do_splice m ?pure_callees_override ?recursive_override reason
+      seeds =
+    let capture = ref None in
+    let _partial =
+      Emit_asm.emit_asm ~mode:Emit_asm.Object ~only_funcs:emit_names
+        ~capture ~hash_text_labels:true ?pure_callees_override
+        ?recursive_override m
+    in
+    match !capture with
+    | None -> None
+    | Some cap ->
+        let new_sections : (string, Emit_asm.section_info) Hashtbl.t =
+          Hashtbl.create 64
+        in
+        List.iter
+          (fun sec ->
+             Hashtbl.replace new_sections sec.Emit_asm.sec_name sec)
+          cap.Emit_asm.cap_sections;
+        if
+          List.exists
+            (fun n -> not (Hashtbl.mem new_sections n))
+            emit_names
+        then None
+        else begin
+          (* union of suffix facts over reused + re-emitted *)
+          let text_by_label : (string, string) Hashtbl.t =
+            Hashtbl.create 64
+          in
+          let conflict = ref false in
+          let add_texts ts =
+            List.iter
+              (fun (lit, label) ->
+                 match Hashtbl.find_opt text_by_label label with
+                 | Some old when old <> lit -> conflict := true
+                 | _ -> Hashtbl.replace text_by_label label lit)
+              ts
+          in
+          List.iter
+            (fun n -> add_texts (Hashtbl.find cached n).a_texts)
+            reused_names;
+          List.iter
+            (fun sec -> add_texts sec.Emit_asm.sec_texts)
+            cap.Emit_asm.cap_sections;
+          let panics =
+            List.concat_map
+              (fun n -> (Hashtbl.find cached n).a_panics)
+              reused_names
+            @ List.concat_map
+                (fun sec -> sec.Emit_asm.sec_panics)
+                cap.Emit_asm.cap_sections
+          in
+          let texts =
+            Hashtbl.fold (fun label lit acc -> (lit, label) :: acc)
+              text_by_label []
+          in
+          if !conflict then None
+          else
+            match
+              patch_suffix cap.Emit_asm.cap_suffix ~texts ~panics
+            with
+            | None -> None
+            | Some suffix ->
+                let buf =
+                  Buffer.create (String.length source * 3)
+                in
+                Buffer.add_string buf cap.Emit_asm.cap_prefix;
+                List.iter
+                  (fun n ->
+                     if Hashtbl.mem emit_set n then
+                       Buffer.add_string buf
+                         (Hashtbl.find new_sections n)
+                           .Emit_asm.sec_text
+                     else
+                       Buffer.add_string buf
+                         (Hashtbl.find cached n).a_section)
+                  func_order;
+                Buffer.add_string buf suffix;
+                store_back
+                  ~hot:(cap.Emit_asm.cap_prefix, suffix)
+                  (List.map (entry_of_section seeds)
+                     cap.Emit_asm.cap_sections);
+                S.close store;
+                Some
+                  ( Buffer.contents buf,
+                    stats false reason (List.length emit_names)
+                      (List.length reused_names) )
+        end
+  in
+  (* Skeleton splice: parse+verify only the emit closure and the
+     small callees it may inline (1-2 call hops, section-bounded;
+     a larger callee cannot be inlineable under any
+     SA_INLINE_MAX_BODY setting, and its stripped dummy body --
+     a 1MiB stack_alloc + panic -- is rejected by the inline
+     stack-byte gate, so verdicts match the full module).
+     Every other function contributes only its header line;
+     consts/externs/preamble are verbatim, so sig/const
+     resolution, const aliasing, suffix consts and the bare-alias
+     tally are the full module's.  Pure-callee and recursive
+     facts, which stripped bodies cannot carry, are recomputed
+     from stored per-section impure seeds + current call edges
+     and passed as emit overrides.  Any doubt (parse/verify/emit
+     exception, missing section, suffix markers) falls back to
+     the whole-module splice, which re-raises a genuine error in
+     a changed definition. *)
+  let try_skeleton () =
+    if not skeleton_eligible then None
+    else
+      try
+        let call_fwd : (string, string list) Hashtbl.t =
+          Hashtbl.create 256
+        in
+        List.iter
+          (fun e ->
+             if e.ekind = Call then begin
+               let prev =
+                 try Hashtbl.find call_fwd e.src with Not_found -> []
+               in
+               if not (List.mem e.dst prev) then
+                 Hashtbl.replace call_fwd e.src (e.dst :: prev)
+             end)
+          edges;
+        let include_bodies : (string, unit) Hashtbl.t =
+          Hashtbl.create 64
+        in
+        List.iter
+          (fun n -> Hashtbl.replace include_bodies n ()) emit_names;
+        let small n =
+          match Hashtbl.find_opt current n with
+          | Some d -> d.kind = Func && String.length d.section <= 65536
+          | None -> false
+        in
+        let hop1 = ref [] in
+        List.iter
+          (fun n ->
+             List.iter
+               (fun c ->
+                  if small c && not (Hashtbl.mem include_bodies c)
+                  then begin
+                    Hashtbl.replace include_bodies c ();
+                    hop1 := c :: !hop1
+                  end)
+               (try Hashtbl.find call_fwd n with Not_found -> []))
+          emit_names;
+        List.iter
+          (fun n ->
+             List.iter
+               (fun c ->
+                  if small c then
+                    Hashtbl.replace include_bodies c ())
+               (try Hashtbl.find call_fwd n with Not_found -> []))
+          !hop1;
+        let buf = Buffer.create (String.length source / 8 + 4096) in
+        List.iter
+          (fun d ->
+             match d.kind with
+             | Func when header_has_body d
+                         && not (Hashtbl.mem include_bodies d.name) ->
+                 Buffer.add_string buf (header_line d);
+                 Buffer.add_string buf
+                   "\nL_ENTRY:\n    __dc_stub = stack_alloc 1048576\n    panic(0)\n"
+             | _ -> Buffer.add_string buf d.section)
+          defs;
+        let m = load_source (Buffer.contents buf) in
+        ignore (verify m);
+        mark "skeleton parse+verify";
+        (* seeds: exact for parsed bodies, stored for reused *)
+        let seeds = seed_map_of m in
+        List.iter
+          (fun n ->
+             if not (Hashtbl.mem include_bodies n) then
+               match Hashtbl.find_opt cached n with
+               | Some a -> Hashtbl.replace seeds n a.a_impure
+               | None -> Hashtbl.replace seeds n true)
+          func_order;
+        (* pure = candidate funcs whose call closure holds no seed *)
+        let impure : (string, unit) Hashtbl.t = Hashtbl.create 64 in
+        List.iter
+          (fun n ->
+             match Hashtbl.find_opt seeds n with
+             | Some true -> Hashtbl.replace impure n ()
+             | _ -> ())
+          func_order;
+        let rev_call : (string, string list) Hashtbl.t =
+          Hashtbl.create 256
+        in
+        Hashtbl.iter
+          (fun src dsts ->
+             List.iter
+               (fun dst ->
+                  let prev =
+                    try Hashtbl.find rev_call dst
+                    with Not_found -> []
+                  in
+                  Hashtbl.replace rev_call dst (src :: prev))
+               dsts)
+          call_fwd;
+        let queue =
+          ref (Hashtbl.fold (fun n () acc -> n :: acc) impure [])
+        in
+        while !queue <> [] do
+          let n = List.hd !queue in
+          queue := List.tl !queue;
+          List.iter
+            (fun c ->
+               if not (Hashtbl.mem impure c) then begin
+                 Hashtbl.replace impure c ();
+                 queue := c :: !queue
+               end)
+            (try Hashtbl.find rev_call n with Not_found -> [])
+        done;
+        let pure : (string, unit) Hashtbl.t = Hashtbl.create 64 in
+        List.iter
+          (fun n ->
+             if not (Hashtbl.mem impure n) then
+               Hashtbl.replace pure n ())
+          func_order;
+        (* recursive = nontrivial SCC / self-edge over call edges *)
+        let recursive : (string, unit) Hashtbl.t =
+          Hashtbl.create 16
+        in
+        let visited : (string, unit) Hashtbl.t = Hashtbl.create 64 in
+        let order = ref [] in
+        List.iter
+          (fun start ->
+             if not (Hashtbl.mem visited start) then begin
+               let stack = ref [ (start, false) ] in
+               while !stack <> [] do
+                 match !stack with
+                 | [] -> ()
+                 | (n, expanded) :: rest ->
+                     stack := rest;
+                     if expanded then order := n :: !order
+                     else if not (Hashtbl.mem visited n) then begin
+                       Hashtbl.replace visited n ();
+                       stack := (n, true) :: !stack;
+                       List.iter
+                         (fun c ->
+                            if Hashtbl.mem current c then
+                              stack := (c, false) :: !stack)
+                         (try Hashtbl.find call_fwd n
+                          with Not_found -> [])
+                     end
+               done
+             end)
+          func_order;
+        let comp : (string, unit) Hashtbl.t = Hashtbl.create 64 in
+        List.iter
+          (fun start ->
+             if not (Hashtbl.mem comp start) then begin
+               let members = ref [] in
+               let stack = ref [ start ] in
+               Hashtbl.replace comp start ();
+               while !stack <> [] do
+                 match !stack with
+                 | [] -> ()
+                 | n :: rest ->
+                     stack := rest;
+                     members := n :: !members;
+                     List.iter
+                       (fun c ->
+                          if Hashtbl.mem current c
+                             && not (Hashtbl.mem comp c)
+                          then begin
+                            Hashtbl.replace comp c ();
+                            stack := c :: !stack
+                          end)
+                       (try Hashtbl.find rev_call n
+                        with Not_found -> [])
+               done;
+               match !members with
+               | [ single ] ->
+                   if
+                     List.mem single
+                       (try Hashtbl.find call_fwd single
+                        with Not_found -> [])
+                   then Hashtbl.replace recursive single ()
+               | _ ->
+                   List.iter
+                     (fun n -> Hashtbl.replace recursive n ())
+                     !members
+             end)
+          !order;
+        do_splice m ~pure_callees_override:pure
+          ~recursive_override:recursive "splice-skeleton" seeds
+      with _ -> None
+  in
   match full_reason with
   | Some reason -> do_full reason
   | None ->
-      let capture = ref None in
-      let _partial =
-        Emit_asm.emit_asm ~mode:Emit_asm.Object ~only_funcs:emit_names
-          ~capture ~hash_text_labels:true m
-      in
-      (match !capture with
-       | None -> do_full "capture-missing"
-       | Some cap ->
-           let new_sections : (string, Emit_asm.section_info) Hashtbl.t =
-             Hashtbl.create 64
-           in
-           List.iter
-             (fun sec ->
-                Hashtbl.replace new_sections sec.Emit_asm.sec_name sec)
-             cap.Emit_asm.cap_sections;
-           if
-             List.exists
-               (fun n -> not (Hashtbl.mem new_sections n))
-               emit_names
-           then do_full "section-missing"
-           else begin
-             (* union of suffix facts over reused + re-emitted *)
-             let text_by_label : (string, string) Hashtbl.t =
-               Hashtbl.create 64
-             in
-             let conflict = ref false in
-             let add_texts ts =
-               List.iter
-                 (fun (lit, label) ->
-                    match Hashtbl.find_opt text_by_label label with
-                    | Some old when old <> lit -> conflict := true
-                    | _ -> Hashtbl.replace text_by_label label lit)
-                 ts
-             in
-             List.iter
-               (fun n -> add_texts (Hashtbl.find cached n).a_texts)
-               reused_names;
-             List.iter
-               (fun sec -> add_texts sec.Emit_asm.sec_texts)
-               cap.Emit_asm.cap_sections;
-             let panics =
-               List.concat_map
-                 (fun n -> (Hashtbl.find cached n).a_panics)
-                 reused_names
-               @ List.concat_map
-                   (fun sec -> sec.Emit_asm.sec_panics)
-                   cap.Emit_asm.cap_sections
-             in
-             let texts =
-               Hashtbl.fold (fun label lit acc -> (lit, label) :: acc)
-                 text_by_label []
-             in
-             if !conflict then do_full "text-label-conflict"
-             else
-               match
-                 patch_suffix cap.Emit_asm.cap_suffix ~texts ~panics
-               with
-               | None -> do_full "suffix-markers-missing"
-               | Some suffix ->
-                   let buf =
-                     Buffer.create (String.length source * 3)
-                   in
-                   Buffer.add_string buf cap.Emit_asm.cap_prefix;
-                   List.iter
-                     (fun n ->
-                        if Hashtbl.mem emit_set n then
-                          Buffer.add_string buf
-                            (Hashtbl.find new_sections n)
-                              .Emit_asm.sec_text
-                        else
-                          Buffer.add_string buf
-                            (Hashtbl.find cached n).a_section)
-                     func_order;
-                   Buffer.add_string buf suffix;
-                   store_back
-                     ~hot:(cap.Emit_asm.cap_prefix, suffix)
-                     (List.map entry_of_section cap.Emit_asm.cap_sections);
-                   S.close store;
-                   ( Buffer.contents buf,
-                     stats false "splice" (List.length emit_names)
-                       (List.length reused_names) )
-           end)
+      (match try_skeleton () with
+       | Some r -> r
+       | None ->
+           let m = load_full () in
+           (match do_splice m "splice" (seed_map_of m) with
+            | Some r -> r
+            | None -> do_full "splice-failed"))
 
 let assemble_asm (module S : STORE) ~dir ~source ~envtag ~unit_id
     ~load_source ~verify =

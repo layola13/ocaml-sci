@@ -141481,12 +141481,19 @@ type capture_info = {
   cap_bare_aliases : int;
 }
 
+(* [pure_callees_override] / [recursive_override]: module-level
+   facts recomputed by the caller for a skeleton module whose
+   stripped bodies carry no call edges (def-cache definition
+   cache).  Defaults compute both from [m] exactly as before, so
+   every non-def-cache caller is byte-identical. *)
 let emit_asm ?(link = Static) ?(mode = Whole) ?only_funcs ?capture
-    ?(hash_text_labels = false) m =
+    ?(hash_text_labels = false) ?pure_callees_override
+    ?recursive_override m =
   text_hash_labels := hash_text_labels;
   let inline_plan =
     match Sys.getenv_opt "SA_NO_INLINE" with
-    | None | Some "0" -> Some (Inline_asm.prepare m)
+    | None | Some "0" ->
+        Some (Inline_asm.prepare ?recursive_override m)
     | Some _ -> None
   in
   let prof =
@@ -141663,8 +141670,12 @@ sa_memmove_rcx:
              ("sa_k_" ^ Digest.to_hex (Digest.string key))
          end)
       m.consts;
-  let pure_callees : (string, unit) Hashtbl.t = Hashtbl.create 64 in
-  if mode <> Runtime then begin
+  let pure_callees : (string, unit) Hashtbl.t =
+    match pure_callees_override with
+    | Some t -> t
+    | None -> Hashtbl.create 64
+  in
+  if mode <> Runtime && pure_callees_override = None then begin
     let impure : (string, unit) Hashtbl.t = Hashtbl.create 64 in
     let callers : (string, string list) Hashtbl.t =
       Hashtbl.create 64 in

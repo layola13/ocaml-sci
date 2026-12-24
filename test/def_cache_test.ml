@@ -185,6 +185,8 @@ let run_asm_backend label (module S : Def_cache.STORE) =
   check (label ^ " asm leaf-change reused=1")
     (st.Def_cache.asm_reused = 1);
   check (label ^ " asm leaf-change = full emit") (chg = full asm_src_v2);
+  check (label ^ " asm leaf-change reason=splice-skeleton")
+    (st.Def_cache.asm_reason = "splice-skeleton");
   let (back, st) = assemble asm_src_v1 in
   check (label ^ " asm revert splice") (not st.Def_cache.asm_full);
   check (label ^ " asm revert = full emit") (back = full asm_src_v1);
@@ -215,6 +217,8 @@ let run_asm_backend label (module S : Def_cache.STORE) =
   check (label ^ " pkg app reused=2 (leaf+alone)")
     (st.Def_cache.asm_reused = 2);
   check (label ^ " pkg app = full emit") (app = full asm_src_v1);
+  check (label ^ " pkg app reason=splice-skeleton (std parse skipped)")
+    (st.Def_cache.asm_reason = "splice-skeleton");
   let (app_hot, st) = assemble_pkg asm_src_v1 "app" in
   check (label ^ " pkg app hot reason=hot")
     (st.Def_cache.asm_reason = "hot");

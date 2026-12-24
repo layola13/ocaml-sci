@@ -132,7 +132,10 @@ let recursive_funcs m =
     end) !order;
   recursive
 
-let prepare m =
+(* [recursive_override]: caller-computed recursive set for a
+   skeleton module whose stripped bodies carry no call edges
+   (def-cache); default computes it from [m] as before. *)
+let prepare ?recursive_override m =
   { m; verdict = Hashtbl.create 64;
     counting = (match Sys.getenv_opt "SA_PROFILE" with
                   | None | Some "" -> false | Some _ -> true);
@@ -153,7 +156,11 @@ let prepare m =
                 | Some "0" -> false | _ -> true);
     indirect = (match Sys.getenv_opt "SA_INLINE_INDIRECT" with
                 | Some "0" -> false | _ -> true);
-    recursive = recursive_funcs m; stack_bytes = Hashtbl.create 64 }
+    recursive =
+      (match recursive_override with
+       | Some t -> t
+       | None -> recursive_funcs m);
+    stack_bytes = Hashtbl.create 64 }
 
 let count_reject plan reason =
   if plan.counting then
