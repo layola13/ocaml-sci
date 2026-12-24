@@ -318,8 +318,11 @@ rewrite.  Stat moved but content identical (touch, checkout
 refresh) is digest-skipped after a source digest proof, and
 the record stat is refreshed.  A deleted/tampered .o, a changed
 source, or an envtag change always reprocesses; @import/INCLUDE
-units are never recorded cacheable.  Trust model is make/ninja
-stat trust (ctime is not forgeable by ordinary tools);
+units are never recorded cacheable.  Trust model is git's
+racy-stat model (see the racy fix below): a record whose
+source mtime/ctime is within 2s of when the record was
+captured/last digest-proven is racy and digest-proves
+instead of stat-trusting; aged records pure stat-skip.
 `SA_DEFCACHE_BATCH_DIGEST=1` forces a content digest proof
 before every skip.  Duplicate unit-ids/outputs are rejected.
 
@@ -546,6 +549,39 @@ Not yet closed, not claimed: def-cache emit inlines less
 than default build-asm (gate baseline is def-cache cold, not
 default); parent serial tail/fetch-all-fragments/journal
 growth/eviction; length-changing edits fall back to full
-merge; racy same-size rewrite within coarse fs timestamp
-granularity (SA_DEFCACHE_BATCH_DIGEST=1 is the strict mode).
-Opt-in only; k=100 3s target still not reached.
+merge.  Opt-in only; k=100 3s target still not reached.
+
+## Racy stat-skip fix (2026-12-24, bear-defcache-expert2)
+
+Expert repro: same-size rewrite inside a coarse fs
+timestamp tick left a stale .o 26-28/30 (stat tuple
+unchanged).  Reproduced here under coarse-tick semantics
+(recorded mtime restored, record ctime = live ctime, as a
+1s/2s-granularity fs reports): 30/30 stale stat-skip
+before, 0/30 after; on this ns-granularity fs the rapid
+rewrite loop was already 0/30 (ctime moves).  Fix is git's
+racy model: each batch record carries `recorded_at` (wall
+time its stat was captured / last digest-proven, 15th
+field; pre-racy 14-field records parse as recorded_at=0,
+always racy, digest-prove or reprocess once).  A record is
+racy when max(src mtime, src ctime) >= recorded_at - 2s
+(FAT tick, the coarsest defended granularity): only then
+could a later same-size edit land in the recorded tick.
+Racy units never stat-skip; the parent reads+digests the
+source against the recorded digest (recorded at build time
+for young sources only -- an old source's record can never
+become racy and pays no digest) and digest-skips on match
+(refreshing recorded_at, no store open, no .o rewrite, no
+syncfs) or reprocesses on mismatch.  Future-dated sources
+stay racy until wall time passes them, as in git.  Once
+recorded_at is >2s past both timestamps any edit moves a
+tick, so unchanged old sources keep pure stat-skip (no
+source read): synthetic gradient hot 0.02s and k=1
+0.02-0.03s, byte-identical 100/100, same as pre-fix
+baseline (hot 0.02, k=1 0.04, same machine/load noise).
+Residual: timestamp granularity >2s, and same-tick
+tampering of the .o itself (patch/stat still trust the
+recorded .o stat tuple), are not defended.
+def_cache_test 199/0 (adds aged pure stat-skip, coarse-tick
+same-size rewrite reprocess + fresh-encode equality, racy
+hot digest-skip, pre-racy migration, both stores).

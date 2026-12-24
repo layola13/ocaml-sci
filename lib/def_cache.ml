@@ -3723,8 +3723,28 @@ let assemble_obj (module S : STORE) ~dir ~source ~envtag ~unit_id
    same envtag is skipped without reading the source, opening
    duck, fetching fragments or rewriting the .o.
 
-   Trust model is make/ninja stat trust: ctime cannot be forged
-   by ordinary tools, so a same-size edit still invalidates.
+   Trust model is git's racy-stat model, not plain make/ninja
+   stat trust.  On a filesystem with coarse timestamp
+   granularity (1s, FAT 2s) a same-size rewrite inside the
+   same tick as the recorded mtime/ctime leaves the whole
+   stat tuple unchanged, so stat equality alone would keep a
+   stale .o (expert repro: 26-28/30 stale).  Each record
+   therefore carries [rec_recorded_at], the wall time its
+   stat was captured / last digest-proven.  A record is racy
+   when max(src mtime, src ctime) is within
+   [batch_racy_margin] (2s, the FAT tick) of recorded_at:
+   only then could a later same-size edit still land in the
+   recorded tick.  Racy units are never stat-skipped; the
+   parent reads and digests the source against the recorded
+   digest (recorded for every young source at build time)
+   and digest-skips on a match, refreshing recorded_at, or
+   reprocesses on a mismatch.  Once recorded_at is more
+   than the margin past both timestamps, any later edit
+   necessarily moves a tick, so the unit returns to pure
+   stat-skip (no source read) -- the hot gradient posture,
+   where unchanged sources are old, is unchanged, and only
+   just-edited units pay one source digest.  A future-dated
+   source stays racy until wall time passes it, as in git.
    SA_DEFCACHE_BATCH_DIGEST=1 additionally reads and digests
    every source before skipping, for callers who want content
    proof over stat proof.  Units carrying @import/INCLUDE are
@@ -3761,7 +3781,20 @@ type batch_record = {
   rec_out_mtime : float;
   rec_out_ctime : float;
   rec_out_ino : int;
+  (* wall time the source stat was captured, or last
+     digest-proven; 0.0 for pre-racy records (always racy) *)
+  rec_recorded_at : float;
 }
+
+(* Coarsest timestamp tick we defend against (FAT 2s).  A
+   stale same-tick edit after recorded_at implies the
+   recorded timestamp is within one tick of recorded_at,
+   so this margin is sufficient for granularity <= 2s. *)
+let batch_racy_margin = 2.0
+
+let batch_record_racy r =
+  max r.rec_src_mtime r.rec_src_ctime
+  >= r.rec_recorded_at -. batch_racy_margin
 
 let batch_state_path dir = Filename.concat dir "batch_state.tsv"
 
@@ -3777,12 +3810,27 @@ let batch_record_line r =
       string_of_int r.rec_out_size;
       Printf.sprintf "%.17g" r.rec_out_mtime;
       Printf.sprintf "%.17g" r.rec_out_ctime;
-      string_of_int r.rec_out_ino ]
+      string_of_int r.rec_out_ino;
+      Printf.sprintf "%.17g" r.rec_recorded_at ]
 
 let batch_record_of_line line =
-  match String.split_on_char '\t' line with
-  | [ u; s; o; env; cacheable; ssize; smtime; sctime; sino; digest;
-      osize; omtime; octime; oino ] ->
+  (* 15th field (recorded_at) added with the racy fix;
+     14-field pre-racy records parse with recorded_at = 0,
+     which is always racy, so they digest-prove or
+     reprocess once and are then rewritten in new form --
+     never stat-skipped on trust they did not earn. *)
+  let fields =
+    match String.split_on_char '\t' line with
+    | [ _; _; _; _; _; _; _; _; _; _; _; _; _; _ ] as f ->
+        Some (f @ [ "0" ])
+    | [ _; _; _; _; _; _; _; _; _; _; _; _; _; _; _ ] as f ->
+        Some f
+    | _ -> None
+  in
+  match fields with
+  | Some
+      [ u; s; o; env; cacheable; ssize; smtime; sctime; sino;
+        digest; osize; omtime; octime; oino; recorded_at ] ->
       (try
          Some
            { rec_unit_id = hex_decode u; rec_src = hex_decode s;
@@ -3796,7 +3844,8 @@ let batch_record_of_line line =
              rec_out_size = int_of_string osize;
              rec_out_mtime = float_of_string omtime;
              rec_out_ctime = float_of_string octime;
-             rec_out_ino = int_of_string oino }
+             rec_out_ino = int_of_string oino;
+             rec_recorded_at = float_of_string recorded_at }
        with _ -> None)
   | _ -> None
 
@@ -3936,9 +3985,16 @@ let assemble_obj_batch_inner (module S0 : STORE)
        Hashtbl.replace seen_units j.bj_unit_id ();
        Hashtbl.replace seen_outs j.bj_out ())
     jobs;
-  (* Parent-side stat-skip classification (no source read, no
-     store open).  With digest proof requested the unit goes
-     to a worker, whose digest-skip check reads the source. *)
+  (* Parent-side skip classification (no store open).
+     Non-racy stat match: pure stat-skip, source not read.
+     Racy stat match: read + digest the source here in the
+     parent (serial, young units only) and digest-skip on a
+     match, refreshing recorded_at; a mismatch or a record
+     with no digest goes to a worker to reprocess.  With
+     SA_DEFCACHE_BATCH_DIGEST=1 every unit goes to a worker,
+     whose digest-skip check reads the source in parallel.
+     Returns the result plus the record to install, if any. *)
+  let wrote_any = ref false in
   let stat_skip j =
     if digest_check then None
     else
@@ -3959,11 +4015,29 @@ let assemble_obj_batch_inner (module S0 : STORE)
                   && r.rec_out_mtime = os.Unix.st_mtime
                   && r.rec_out_ctime = os.Unix.st_ctime
                   && r.rec_out_ino = os.Unix.st_ino ->
-               Some
-                 { br_unit_id = j.bj_unit_id;
-                   br_reason = "stat-skip"; br_stats = None;
-                   br_code = 0;
-                   br_wall = Unix.gettimeofday () -. t0 }
+               if not (batch_record_racy r) then
+                 Some
+                   ( { br_unit_id = j.bj_unit_id;
+                       br_reason = "stat-skip"; br_stats = None;
+                       br_code = 0;
+                       br_wall = Unix.gettimeofday () -. t0 },
+                     None )
+               else if
+                 r.rec_src_digest <> ""
+                 && (try
+                       hash_of (read_source j.bj_src)
+                       = r.rec_src_digest
+                     with _ -> false)
+               then
+                 Some
+                   ( { br_unit_id = j.bj_unit_id;
+                       br_reason = "digest-skip"; br_stats = None;
+                       br_code = 0;
+                       br_wall = Unix.gettimeofday () -. t0 },
+                     Some
+                       { r with
+                         rec_recorded_at = Unix.gettimeofday () } )
+               else None
            | _ -> None)
       | _ -> None
   in
@@ -3979,18 +4053,34 @@ let assemble_obj_batch_inner (module S0 : STORE)
     (* one digest per processed unit, shared by the
        digest-skip proof, assemble's hot check and the
        batch record (was computed up to three times) *)
-    (* Whole-source MD5 only when content-proof digest-skip
-       was explicitly requested; otherwise touch detection is
-       definition-hash based inside assemble (changed=0 ->
-       empty patch), saving ~6ms per MB-scale unit. *)
+    (* Whole-source MD5 when content-proof digest-skip was
+       explicitly requested, or when the source is young
+       (mtime/ctime within the racy margin of now, future
+       included): its record will be racy, so the next batch
+       needs a recorded digest to prove it.  An old source's
+       record can never become racy, so it pays no digest;
+       touch detection there is definition-hash based inside
+       assemble (changed=0 -> empty patch), saving ~6ms per
+       MB-scale unit. *)
+    let source_young =
+      match src_stat with
+      | Some ss ->
+          max ss.Unix.st_mtime ss.Unix.st_ctime
+          >= t0 -. batch_racy_margin
+      | None -> false
+    in
     let source_digest =
-      if digest_check then hash_of source else ""
+      if digest_check || source_young then hash_of source else ""
     in
     let t_digest = Unix.gettimeofday () in
     (* Stat moved but content did not (touch, checkout
-       refresh): digest proof + live .o still skips, and the
-       record stat is refreshed so the next batch is a pure
-       stat-skip. *)
+       refresh), or a racy record the parent could not prove
+       (no recorded digest): digest proof + live .o still
+       skips, and the record stat/recorded_at are refreshed
+       so the unit ages into pure stat-skip.  Without
+       digest_check this needs a racy record with a recorded
+       digest; a non-racy touch keeps the old assemble path
+       (definition hashes prove changed=0 there). *)
     let digest_skip_record =
       match (record, src_stat, stat_opt j.bj_out) with
       | (Some r, Some ss, Some os)
@@ -4000,13 +4090,15 @@ let assemble_obj_batch_inner (module S0 : STORE)
              && r.rec_out_mtime = os.Unix.st_mtime
              && r.rec_out_ctime = os.Unix.st_ctime
              && r.rec_out_ino = os.Unix.st_ino
-             && digest_check
+             && r.rec_src_digest <> ""
+             && (digest_check || batch_record_racy r)
              && source_digest = r.rec_src_digest ->
           Some
             { r with rec_src_size = ss.Unix.st_size;
                      rec_src_mtime = ss.Unix.st_mtime;
                      rec_src_ctime = ss.Unix.st_ctime;
-                     rec_src_ino = ss.Unix.st_ino }
+                     rec_src_ino = ss.Unix.st_ino;
+                     rec_recorded_at = Unix.gettimeofday () }
       | _ -> None
     in
     match digest_skip_record with
@@ -4079,6 +4171,7 @@ let assemble_obj_batch_inner (module S0 : STORE)
           | _ -> failwith "def-cache: internal text/object mismatch"
         in
         let t_assemble = Unix.gettimeofday () in
+        wrote_any := true;
         let code =
           match result with
           | `Bytes bytes -> write_out j.bj_out bytes; 0
@@ -4126,7 +4219,8 @@ let assemble_obj_batch_inner (module S0 : STORE)
                   rec_out_size = os.Unix.st_size;
                   rec_out_mtime = os.Unix.st_mtime;
                   rec_out_ctime = os.Unix.st_ctime;
-                  rec_out_ino = os.Unix.st_ino }
+                  rec_out_ino = os.Unix.st_ino;
+                  rec_recorded_at = Unix.gettimeofday () }
           | _ -> None
         in
         ( { br_unit_id = j.bj_unit_id; br_reason = st.asm_reason;
@@ -4138,7 +4232,6 @@ let assemble_obj_batch_inner (module S0 : STORE)
     | Some r -> Hashtbl.replace state j.bj_unit_id r
     | None -> Hashtbl.remove state j.bj_unit_id
   in
-  let batch_dirty = ref false in
   let run () =
     let indexed = List.mapi (fun i j -> (i, j)) jobs in
     let results : batch_result option array =
@@ -4148,11 +4241,15 @@ let assemble_obj_batch_inner (module S0 : STORE)
     List.iter
       (fun (i, j) ->
          match stat_skip j with
-         | Some r -> results.(i) <- Some r
+         | Some (r, record) ->
+             (match record with
+              | Some rec_ ->
+                  Hashtbl.replace state j.bj_unit_id rec_
+              | None -> ());
+             results.(i) <- Some r
          | None -> todo := (i, j) :: !todo)
       indexed;
     let todo = List.rev !todo in
-    batch_dirty := todo <> [];
     let run_serial chunk =
       List.iter
         (fun (i, j) ->
@@ -4265,6 +4362,7 @@ let assemble_obj_batch_inner (module S0 : STORE)
                  mutations;
                List.iter
                  (fun (i, r, record) ->
+                    if r.br_stats <> None then wrote_any := true;
                     apply_record (List.nth jobs i) record;
                     results.(i) <- Some r)
                  out
@@ -4290,9 +4388,9 @@ let assemble_obj_batch_inner (module S0 : STORE)
       (* batch durability point: patched .o files were
          renamed without per-file fsync; flush the output
          filesystems once before batch_state records them
-         as skippable.  A pure stat-skip batch syncs
-         nothing. *)
-      if !batch_dirty then begin
+         as skippable.  A batch that only stat-/digest-
+         skipped wrote no .o and syncs nothing. *)
+      if !wrote_any then begin
         sync_output_dirs
           (List.sort_uniq compare
              (List.map (fun j -> Filename.dirname j.bj_out) jobs));

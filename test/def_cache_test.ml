@@ -358,6 +358,13 @@ let run_batch_backend label (module S : Def_cache.STORE) =
   let reasons rs =
     List.map (fun r -> r.Def_cache.br_reason) rs
   in
+  (* a skip is stat-skip (aged record) or digest-skip
+     (racy/young record proven by content digest) *)
+  let is_skip r =
+    r.Def_cache.br_stats = None
+    && (r.Def_cache.br_reason = "stat-skip"
+        || r.Def_cache.br_reason = "digest-skip")
+  in
   let cold = batch "probe1" in
   check (label ^ " batch cold processed both")
     (List.for_all
@@ -367,10 +374,12 @@ let run_batch_backend label (module S : Def_cache.STORE) =
   check (label ^ " batch cold .o written")
     (Sys.file_exists out_a && Sys.file_exists out_b);
   let out_a_mtime = (Unix.stat out_a).Unix.st_mtime in
+  (* sources were just written: records are racy (young), so
+     the hot round digest-proves instead of stat-trusting *)
   let hot = batch "probe1" in
-  check (label ^ " batch hot stat-skip both")
-    (reasons hot = [ "stat-skip"; "stat-skip" ]);
-  check (label ^ " batch stat-skip leaves .o untouched")
+  check (label ^ " batch hot racy digest-skip both")
+    (reasons hot = [ "digest-skip"; "digest-skip" ]);
+  check (label ^ " batch skip leaves .o untouched")
     ((Unix.stat out_a).Unix.st_mtime = out_a_mtime);
   (* touch: stat moves, content does not *)
   let st = Unix.stat src_b in
@@ -378,18 +387,19 @@ let run_batch_backend label (module S : Def_cache.STORE) =
     (st.Unix.st_mtime +. 10.0);
   let touched = batch "probe1" in
   check (label ^ " batch touch digest-skip")
-    (reasons touched = [ "stat-skip"; "digest-skip" ]);
+    (reasons touched = [ "digest-skip"; "digest-skip" ]);
+  (* future-dated b stays racy (git semantics): digest-skip,
+     not stat-skip, until wall time passes its mtime *)
   let hot2 = batch "probe1" in
-  check (label ^ " batch after touch stat-skip both")
-    (reasons hot2 = [ "stat-skip"; "stat-skip" ]);
+  check (label ^ " batch after touch skip both")
+    (List.for_all is_skip hot2);
   (* one definition changes in a; b still skips *)
   write src_a asm_src_v2;
   let chg = batch "probe1" in
   check (label ^ " batch one-change processed+skip")
     (match chg with
      | [ ra; rb ] ->
-         ra.Def_cache.br_stats <> None
-         && rb.Def_cache.br_reason = "stat-skip"
+         ra.Def_cache.br_stats <> None && is_skip rb
      | _ -> false);
   check (label ^ " batch one-change closure=2")
     (match chg with
@@ -428,7 +438,7 @@ let run_batch_backend label (module S : Def_cache.STORE) =
   check (label ^ " batch deleted .o rebuilt")
     (match rebuilt with
      | [ ra; rb ] ->
-         ra.Def_cache.br_reason = "stat-skip"
+         is_skip ra
          && rb.Def_cache.br_stats <> None
          && Sys.file_exists out_b
      | _ -> false);
@@ -455,6 +465,105 @@ let run_batch_backend label (module S : Def_cache.STORE) =
   check (label ^ " batch sa-version mismatch no skip")
     (List.for_all
        (fun r -> r.Def_cache.br_stats <> None) ver);
+  (* ---- racy stat (git model): young records digest-prove,
+     aged records pure stat-skip, same-tick same-size rewrite
+     never keeps a stale .o ---- *)
+  let patch_state f =
+    let lines =
+      String.split_on_char '\n' (read state_path)
+      |> List.map (fun line ->
+             if line = "" || line.[0] = '#' then line
+             else
+               String.concat "\t"
+                 (f (String.split_on_char '\t' line)))
+    in
+    write state_path (String.concat "\n" lines)
+  in
+  let set_field fields i v =
+    List.mapi (fun k x -> if k = i then v else x) fields
+  in
+  (* aged: recorded_at (field 14) well past src mtime/ctime
+     (fields 6/7) -> pure stat-skip, source not read *)
+  patch_state (fun fields ->
+      let aged =
+        max (float_of_string (List.nth fields 6))
+          (float_of_string (List.nth fields 7))
+        +. 10.0
+      in
+      set_field fields 14 (Printf.sprintf "%.17g" aged));
+  let aged = batch "probe2" in
+  check (label ^ " batch aged record pure stat-skip both")
+    (reasons aged = [ "stat-skip"; "stat-skip" ]);
+  (* coarse-tick same-size rewrite of a (unit "ba" = hex
+     6261): imm 3 -> 4, mtime restored to the recorded
+     value, record ctime set to the live ctime and
+     recorded_at to the recorded mtime -- exactly the stat
+     tuple a 1s/2s-granularity fs would report for an edit
+     inside the recorded tick.  Must reprocess, not skip. *)
+  let asm_src_v5 =
+    replace_once asm_src_v4 "y = add x, 3" "y = add x, 4"
+  in
+  let rec_mtime_a = ref 0.0 in
+  patch_state (fun fields ->
+      if List.hd fields = "6261" then begin
+        rec_mtime_a := float_of_string (List.nth fields 6);
+        fields
+      end else fields);
+  let out_a_before = read out_a in
+  write src_a asm_src_v5;
+  Unix.utimes src_a !rec_mtime_a !rec_mtime_a;
+  let live_ctime_a = (Unix.stat src_a).Unix.st_ctime in
+  patch_state (fun fields ->
+      if List.hd fields = "6261" then
+        set_field
+          (set_field fields 7
+             (Printf.sprintf "%.17g" live_ctime_a))
+          14
+          (Printf.sprintf "%.17g" !rec_mtime_a)
+      else fields);
+  let racy = batch "probe2" in
+  check (label ^ " batch racy same-size rewrite reprocessed")
+    (match racy with
+     | [ ra; rb ] ->
+         ra.Def_cache.br_stats <> None
+         && ra.Def_cache.br_code = 0
+         && rb.Def_cache.br_reason = "stat-skip"
+         && read out_a <> out_a_before
+     | _ -> false);
+  let (fresh5, _st) =
+    Def_cache.assemble_obj (module S)
+      ~dir:(tmpdir ("batch-racy-fresh-" ^ label))
+      ~source:asm_src_v5 ~envtag:"probe2" ~unit_id:"ba"
+      ~load_source:(fun src -> Compile.load_source src)
+      ~verify:Compile.verify
+  in
+  check (label ^ " batch racy rewrite .o = fresh encode")
+    (match fresh5 with
+     | Ok bytes -> read out_a = bytes
+     | Error _ -> false);
+  (* immediate rerun: a is young again -> digest-skip;
+     b stayed aged -> stat-skip *)
+  let racy_hot = batch "probe2" in
+  check (label ^ " batch racy hot digest-skip + aged stat-skip")
+    (reasons racy_hot = [ "digest-skip"; "stat-skip" ]);
+  (* pre-racy 14-field records: recorded_at unknown, so
+     never stat-trusted; digest proof skips once and the
+     state is rewritten with 15 fields *)
+  patch_state (fun fields ->
+      List.filteri (fun k _ -> k < 14) fields);
+  let migrated = batch "probe2" in
+  check (label ^ " batch pre-racy record digest-proves")
+    (List.for_all is_skip migrated
+     && List.for_all
+          (fun r -> r.Def_cache.br_reason = "digest-skip")
+          migrated);
+  check (label ^ " batch state rewritten 15 fields")
+    (String.split_on_char '\n' (read state_path)
+     |> List.exists (fun line ->
+            String.length line > 5
+            && String.sub line 0 5 = "6261\t"
+            && List.length (String.split_on_char '\t' line)
+               = 15));
   Unix.putenv "SA_IMM32_MOV" "0";
   Unix.putenv "SA_PANIC_STUB" "0"
 
@@ -832,11 +941,12 @@ let run_expert2_probe () =
   in
   check "expert2 tamper rebuild byte-identical fresh"
     (match fresh with Ok b -> read out = b | Error _ -> false);
-  (* next round stat-skip safe *)
+  (* next round skips safe (young source: digest-proven) *)
   let rs2 = batch () in
-  check "expert2 after tamper rebuild stat-skip"
+  check "expert2 after tamper rebuild digest-skip"
     (List.for_all
-       (fun r -> r.Def_cache.br_reason = "stat-skip") rs2)
+       (fun r -> r.Def_cache.br_reason = "digest-skip"
+                 && r.Def_cache.br_stats = None) rs2)
 
 let () =
   (* partition exactness on the synthetic source *)
