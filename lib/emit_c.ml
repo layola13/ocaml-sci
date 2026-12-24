@@ -43502,22 +43502,22 @@ typedef struct {
   int32_t mods;
   int32_t button;
 } sa_cx_tui_event;
-static SA_UNUSED int sa_cx_tui_param(const unsigned char *p,
-                                     uint64_t n) {
-  /* interpreter int_of_string on a CSI param piece, 0 on failure:
-     optional sign then digits (0x/underscore forms diverge) */
+static SA_UNUSED int64_t sa_cx_tui_param(const unsigned char *p,
+                                         uint64_t n) {
+  /* tu1 (91448): interpreter int_of_string on a CSI param piece,
+     0 on failure (non-digit or above OCaml max_int); the bound is
+     checked before the multiply so huge pieces cannot wrap, and
+     the value stays int64 so mouse x/y truncate only at the
+     event field, mirroring the interpreter U32 store */
   uint64_t i = 0;
-  int neg = 0;
   int64_t v = 0;
   if (n == 0) return 0;
-  if (p[0] == '+' || p[0] == '-') { neg = p[0] == '-'; i = 1; }
-  if (i >= n) return 0;
   for (; i < n; i++) {
     if (p[i] < '0' || p[i] > '9') return 0;
+    if (v > (4611686018427387903LL - (p[i] - '0')) / 10) return 0;
     v = v * 10 + (p[i] - '0');
-    if (v > 4611686018427387903LL) return 0;
   }
-  return (int)(neg ? -v : v);
+  return v;
 }
 static SA_UNUSED int sa_cx_tui_parse(sa_cx_tui_sess *s,
                                      sa_cx_tui_event *ev) {
@@ -43552,7 +43552,7 @@ static SA_UNUSED int sa_cx_tui_parse(sa_cx_tui_sess *s,
     unsigned int final;
     const unsigned char *params;
     uint64_t plen;
-    int nums[16];
+    int64_t nums[16];
     int nnums = 0;
     int mods, code;
     while (i < n && q[i] >= 0x30 && q[i] <= 0x3F) i++;
@@ -43579,22 +43579,22 @@ static SA_UNUSED int sa_cx_tui_parse(sa_cx_tui_sess *s,
         && (final == 'M' || final == 'm');
       sa_cx_tui_consume(s, i + 1);
       if (is_mouse) {
-      int b = nnums > 0 ? nums[0] : 0;
-      int nx = nnums > 1 ? nums[1] : 1;
-      int ny = nnums > 2 ? nums[2] : 1;
+      int64_t b = nnums > 0 ? nums[0] : 0;
+      int64_t nx = nnums > 1 ? nums[1] : 1;
+      int64_t ny = nnums > 2 ? nums[2] : 1;
       ev->kind = 2;
       ev->mods = (b & 4 ? 1 : 0) | (b & 8 ? 2 : 0)
         | (b & 16 ? 4 : 0);
-      ev->button = b & 64 ? 64 + (b & 1) : b & 3;
+      ev->button = b & 64 ? 64 + (int)(b & 1) : (int)(b & 3);
       ev->code = final == 'm' ? 0 : b & 32 ? 2 : 1;
-      ev->x = nx - 1 > 0 ? nx - 1 : 0;
-        ev->y = ny - 1 > 0 ? ny - 1 : 0;
+      ev->x = nx > 1 ? (int32_t)(nx - 1) : 0;
+        ev->y = ny > 1 ? (int32_t)(ny - 1) : 0;
         return 1;
       }
     }
     {
-      int m = nnums > 1 ? nums[1] : 1;
-      mods = m <= 1 ? 0 : (m - 1) & 7;
+      int64_t m = nnums > 1 ? nums[1] : 1;
+      mods = m <= 1 ? 0 : (int)((m - 1) & 7);
     }
     switch (final) {
       case 'A': code = 1001; break;
@@ -43605,7 +43605,7 @@ static SA_UNUSED int sa_cx_tui_parse(sa_cx_tui_sess *s,
       case 'F': code = 1006; break;
       case 'Z': code = 1023; break;
       case '~': {
-        int v = nnums > 0 ? nums[0] : 0;
+        int64_t v = nnums > 0 ? nums[0] : 0;
         switch (v) {
           case 1: case 7: code = 1005; break;
           case 2: code = 1009; break;
