@@ -18420,7 +18420,11 @@ let resolved_imports =
     "sa_std/core/refcell.sa";
     (* S4c app/wrap: ssh + tree_sitter modelled in sla_import *)
     "sa_std/crypto/ssh.sai"; "sa_std/ssh.sai";
-    "sa_std/tree_sitter/tree_sitter.sai"; "sa_std/tree_sitter.sai" ]
+    "sa_std/tree_sitter/tree_sitter.sai"; "sa_std/tree_sitter.sai";
+    (* S4c app/wrap: mysql/postgres/quic modelled in sla_import *)
+    "sa_std/db/core/mysql_client.sai"; "sa_std/mysql_client.sai";
+    "sa_std/db/core/postgres.sai"; "sa_std/postgres.sai";
+    "sa_std/net/quic.sai"; "sa_std/quic.sai" ]
 
 let lower_program (prog : program) : string =
   (* xiaomao adopt fix: hark helper registries are module globals;

@@ -745,7 +745,100 @@ let modelled_sai : (string * string list) list =
         "@extern sa_ts_query_next_match(cursor: u64, &out_has: ptr, &out_pattern: ptr, &out_captures: ptr) -> i32";
         "@extern sa_ts_query_match_capture(cursor: u64, index: u32, &out_node: ptr, &out_capture: ptr) -> i32";
         "@extern sa_ts_tree_edit(handle: u64, start_byte: u32, old_end_byte: u32, new_end_byte: u32, start_row: u32, start_col: u32, old_end_row: u32, old_end_col: u32, new_end_row: u32, new_end_col: u32) -> i32";
-        "@extern sa_ts_parse_incremental(handle: u64, old_tree: u64, &src: ptr, src_len: u64, &out_tree: ptr) -> i32" ] ) ]
+        "@extern sa_ts_parse_incremental(handle: u64, old_tree: u64, &src: ptr, src_len: u64, &out_tree: ptr) -> i32" ] );
+    (* MySQL wrap surface (S4c app/wrap): canonical db/core/mysql_client.sai signatures verbatim; shim aliases here. *)
+    ( "sa_std/db/core/mysql_client.sai",
+      [ "@extern sa_mysql_supported(&out_supported: ptr) -> i32";
+        "@extern sa_mysql_connect(&host: ptr, host_len: u64, port: u32, &user: ptr, user_len: u64, &pass: ptr, pass_len: u64, &db: ptr, db_len: u64, &out_conn: ptr) -> i32";
+        "@extern sa_mysql_close(conn: u64) -> i32";
+        "@extern sa_mysql_ping(conn: u64) -> i32";
+        "@extern sa_mysql_query(conn: u64, &sql: ptr, sql_len: u64, &out_result: ptr) -> i32";
+        "@extern sa_mysql_prepare(conn: u64, &sql: ptr, sql_len: u64, &out_stmt: ptr) -> i32";
+        "@extern sa_mysql_stmt_bind_null(stmt: u64, idx: u64) -> i32";
+        "@extern sa_mysql_stmt_bind_i64(stmt: u64, idx: u64, value: i64) -> i32";
+        "@extern sa_mysql_stmt_bind_u64(stmt: u64, idx: u64, value: u64) -> i32";
+        "@extern sa_mysql_stmt_bind_f64(stmt: u64, idx: u64, value: f64) -> i32";
+        "@extern sa_mysql_stmt_bind_bytes(stmt: u64, idx: u64, &data: ptr, data_len: u64) -> i32";
+        "@extern sa_mysql_stmt_param_count(stmt: u64) -> u64";
+        "@extern sa_mysql_stmt_execute(stmt: u64, &out_result: ptr) -> i32";
+        "@extern sa_mysql_stmt_close(stmt: u64) -> i32";
+        "@extern sa_mysql_errno(conn: u64) -> u32";
+        "@extern sa_mysql_sqlstate(conn: u64, &out_ptr: ptr, &out_len: ptr) -> i32";
+        "@extern sa_mysql_error_message(conn: u64, &out_ptr: ptr, &out_len: ptr) -> i32";
+        "@extern sa_mysql_server_version(conn: u64, &out_ptr: ptr, &out_len: ptr) -> i32";
+        "@extern sa_mysql_connection_id(conn: u64) -> u32";
+        "@extern sa_mysql_result_free(result: u64) -> i32";
+        "@extern sa_mysql_result_has_result_set(result: u64) -> u32";
+        "@extern sa_mysql_result_column_count(result: u64) -> u64";
+        "@extern sa_mysql_result_column_name(result: u64, idx: u64, &out_ptr: ptr, &out_len: ptr) -> i32";
+        "@extern sa_mysql_result_column_type(result: u64, idx: u64) -> u32";
+        "@extern sa_mysql_result_row_count(result: u64) -> u64";
+        "@extern sa_mysql_result_next(result: u64, &out_row: ptr) -> i32";
+        "@extern sa_mysql_result_value(result: u64, row_idx: u64, col_idx: u64, &out_ptr: ptr, &out_len: ptr, &out_is_null: ptr) -> i32";
+        "@extern sa_mysql_affected_rows(result: u64) -> u64";
+        "@extern sa_mysql_last_insert_id(result: u64) -> u64";
+        "@extern sa_mysql_result_warnings(result: u64) -> u32" ] );
+    (* Postgres wrap surface (S4c app/wrap): canonical db/core/postgres.sai signatures verbatim; shim aliases here. *)
+    ( "sa_std/db/core/postgres.sai",
+      [ "@extern sa_pg_connect(&host: ptr, host_len: u64, port: u32, &user: ptr, user_len: u64, &password: ptr, password_len: u64, &database: ptr, database_len: u64, timeout_ms: u32, ssl_mode: u32, &out_handle: ptr) -> i32";
+        "@extern sa_pg_close(handle: u64) -> i32";
+        "@extern sa_pg_server_version(handle: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_pg_txn_status(handle: u64, &out_status: ptr) -> i32";
+        "@extern sa_pg_last_sqlstate(handle: u64, &out: ptr) -> i32";
+        "@extern sa_pg_last_error(handle: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_pg_last_error_detail(handle: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_pg_exec(handle: u64, &sql: ptr, sql_len: u64) -> i32";
+        "@extern sa_pg_prepare(handle: u64, &sql: ptr, sql_len: u64, &out_stmt: ptr) -> i32";
+        "@extern sa_pg_stmt_param_count(stmt: u64, &out_count: ptr) -> i32";
+        "@extern sa_pg_stmt_free(stmt: u64) -> i32";
+        "@extern sa_pg_bind_null(stmt: u64, index: u32) -> i32";
+        "@extern sa_pg_bind_text(stmt: u64, index: u32, &value: ptr, value_len: u64) -> i32";
+        "@extern sa_pg_bind_i64(stmt: u64, index: u32, value: i64) -> i32";
+        "@extern sa_pg_bind_f64(stmt: u64, index: u32, value: f64) -> i32";
+        "@extern sa_pg_bind_bool(stmt: u64, index: u32, value: u32) -> i32";
+        "@extern sa_pg_execute(handle: u64, stmt: u64) -> i32";
+        "@extern sa_pg_result_rows(handle: u64, &out_rows: ptr) -> i32";
+        "@extern sa_pg_result_cols(handle: u64, &out_cols: ptr) -> i32";
+        "@extern sa_pg_col_name(handle: u64, col: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_pg_col_type_oid(handle: u64, col: u64, &out_oid: ptr) -> i32";
+        "@extern sa_pg_cell_is_null(handle: u64, row: u64, col: u64, &out_is_null: ptr) -> i32";
+        "@extern sa_pg_cell_len(handle: u64, row: u64, col: u64, &out_len: ptr) -> i32";
+        "@extern sa_pg_cell_copy(handle: u64, row: u64, col: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_pg_cell_i64(handle: u64, row: u64, col: u64, &out_value: ptr) -> i32";
+        "@extern sa_pg_cell_f64(handle: u64, row: u64, col: u64, &out_value: ptr) -> i32";
+        "@extern sa_pg_cell_bool(handle: u64, row: u64, col: u64, &out_value: ptr) -> i32";
+        "@extern sa_pg_rows_affected(handle: u64, &out_count: ptr) -> i32" ] );
+    (* QUIC wrap surface (S4c app/wrap): canonical net/quic.sai signatures verbatim; shim aliases here. *)
+    ( "sa_std/net/quic.sai",
+      [ "@extern sa_std_quic_supported(&out_supported: ptr) -> i32";
+        "@extern sa_std_http3_supported(&out_supported: ptr) -> i32";
+        "@extern sa_std_quic_capabilities_json(&out_handle: ptr) -> i32";
+        "@extern sa_std_quic_constants_json(&out_handle: ptr) -> i32";
+        "@extern sa_std_http3_constants_json(&out_handle: ptr) -> i32";
+        "@extern sa_std_quic_endpoint_create(&out_handle: ptr) -> i32";
+        "@extern sa_std_quic_endpoint_destroy(endpoint: u64) -> i32";
+        "@extern sa_std_quic_client_connect(endpoint: u64, &host: ptr, host_len: u64, port: u32, &server_name: ptr, server_name_len: u64, &ca_file: ptr, ca_file_len: u64, &alpn: ptr, alpn_len: u64, &out_conn: ptr) -> i32";
+        "@extern sa_std_quic_server_listen(endpoint: u64, port: u32, &cert_file: ptr, cert_file_len: u64, &key_file: ptr, key_file_len: u64) -> i32";
+        "@extern sa_std_quic_server_poll(endpoint: u64, timeout_ms: u32) -> i32";
+        "@extern sa_std_quic_server_accept(endpoint: u64, &out_conn: ptr) -> i32";
+        "@extern sa_std_quic_conn_poll(conn: u64, timeout_ms: u32) -> i32";
+        "@extern sa_std_quic_conn_handshake_completed(conn: u64, &out_done: ptr) -> i32";
+        "@extern sa_std_quic_conn_close(conn: u64) -> i32";
+        "@extern sa_std_quic_stream_open(conn: u64, &out_stream_id: ptr) -> i32";
+        "@extern sa_std_quic_stream_write(conn: u64, stream_id: i64, &data: ptr, data_len: u64, fin: u32, &out_written: ptr) -> i32";
+        "@extern sa_std_quic_stream_read(conn: u64, stream_id: i64, &out: ptr, out_cap: u64, &out_read: ptr, &out_fin: ptr) -> i32";
+        "@extern sa_std_http3_session_create(&out_handle: ptr) -> i32";
+        "@extern sa_std_http3_session_bind(session: u64, quic_conn: u64) -> i32";
+        "@extern sa_std_http3_session_destroy(session: u64) -> i32";
+        "@extern sa_std_http3_submit_request(session: u64, &method: ptr, method_len: u64, &authority: ptr, authority_len: u64, &path: ptr, path_len: u64, &body: ptr, body_len: u64, &out_stream_id: ptr) -> i32";
+        "@extern sa_std_http3_server_next_request(session: u64, &out_stream_id: ptr) -> i32";
+        "@extern sa_std_http3_request_field(session: u64, stream_id: i64, &name: ptr, name_len: u64, &out: ptr, out_cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_http3_submit_response(session: u64, stream_id: i64, status: u32, &body: ptr, body_len: u64) -> i32";
+        "@extern sa_std_http3_response_status(session: u64, stream_id: i64, &out_status: ptr) -> i32";
+        "@extern sa_std_http3_stream_read(session: u64, stream_id: i64, &out: ptr, out_cap: u64, &out_read: ptr, &out_fin: ptr) -> i32";
+        "@extern sa_std_quic_buffer_data(buffer: u64) -> &ptr";
+        "@extern sa_std_quic_buffer_len(buffer: u64) -> u64";
+        "@extern sa_std_quic_buffer_free(^buffer: u64) -> i32" ] ) ]
 
 (* Import-path aliases onto modelled [.sai] surfaces (unit 21
    slice S4a): the corpus reaches the string extern surface
@@ -763,6 +856,9 @@ let canonical_modelled_sai_path path =
   | "sa_std/fmt/fmt.sai" -> "sa_std/fmt.sai"
   | "sa_std/ssh.sai" -> "sa_std/crypto/ssh.sai"
   | "sa_std/tree_sitter.sai" -> "sa_std/tree_sitter/tree_sitter.sai"
+  | "sa_std/mysql_client.sai" -> "sa_std/db/core/mysql_client.sai"
+  | "sa_std/postgres.sai" -> "sa_std/db/core/postgres.sai"
+  | "sa_std/quic.sai" -> "sa_std/net/quic.sai"
   | _ -> path
 
 let expand_modelled_sai span path =

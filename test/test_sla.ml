@@ -531,6 +531,18 @@ let test_unit4 () =
      @import \"sa_std/tree_sitter.sai\"\n\
      fn main() -> i32 { println(\"{}\", 22); return 0; }"
     0 "22\n";
+  expect_run_stdout "import mysql wrap resolved (S4c)"
+    "@import \"sa_std/db/core/mysql_client.sai\"\n@import \"sa_std/mysql_client.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 33); return 0; }"
+    0 "33\n";
+  expect_run_stdout "import postgres wrap resolved (S4c)"
+    "@import \"sa_std/db/core/postgres.sai\"\n@import \"sa_std/postgres.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 44); return 0; }"
+    0 "44\n";
+  expect_run_stdout "import quic wrap resolved (S4c)"
+    "@import \"sa_std/net/quic.sai\"\n@import \"sa_std/quic.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 55); return 0; }"
+    0 "55\n";
   expect_sla_error "reject unresolved hashmap import"
     "@import \"sa_std/deque.sa\"\nfn main() -> i32 { return 0; }"
     "not resolved";
