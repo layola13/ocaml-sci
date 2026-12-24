@@ -1421,13 +1421,26 @@ let audit_skeleton_plan out =
 
 (* (phase, sub-rank, label); phase order is emission order.
    Phase 4 (body stream) sub-rank is meaningless: declaration
-   order is carried by relative item order, not by name. *)
-let sa_item_rank = function
-  | Sa_preamble -> (0, 0, "preamble")
-  | Sa_extern "sa_print_bytes" -> (1, 0, "extern:sa_print_bytes")
-  | Sa_extern "sa_fmt_f64_shortest_into" ->
-      (1, 1, "extern:sa_fmt_f64_shortest_into")
-  | Sa_const (k, _) -> (2, k, Printf.sprintf "const:%d" k)
+   order is carried by relative item order, not by name.
+
+   Layer 2b step 62: profile of the remaining ~0.00165 s/rep
+   400-def successive chain (htch-runtime, 299 reps) put
+   [splice_cached] first (~0.00051), inside it
+   [reassemble_canonical_items] (~0.00030), inside that the
+   stable sort whose comparator recomputed [sa_item_rank] --
+   label string allocation included -- on both items of
+   every comparison (~0.00015).  The rank pair below is the
+   single source for (phase, sub-rank); [sa_item_rank] adds
+   the label, which only audit mismatch messages read, so
+   the sort decorates each item with its pair once and the
+   order audit builds labels only when noting a mismatch.
+   Key values, comparator, stability and messages are
+   unchanged, so reassembly output is byte-identical. *)
+let sa_item_rank_pair = function
+  | Sa_preamble -> (0, 0)
+  | Sa_extern "sa_print_bytes" -> (1, 0)
+  | Sa_extern "sa_fmt_f64_shortest_into" -> (1, 1)
+  | Sa_const (k, _) -> (2, k)
   | Sa_head_helper h ->
       let flag_rank = function
         | "need_str_eq_helper" -> 0
@@ -1451,12 +1464,11 @@ let sa_item_rank = function
         | _ -> 0
       in
       (match classify_helper h with
-       | Head_flag f ->
-           (3, (flag_rank f * 10) + sub_rank h, "head:" ^ h)
-       | _ -> (3, 99, "head:" ^ h))
-  | Sa_extern name -> (4, 0, "extern:" ^ name)
-  | Sa_func name -> (4, 0, "func:" ^ name)
-  | Sa_body_helper (fam, h) ->
+       | Head_flag f -> (3, (flag_rank f * 10) + sub_rank h)
+       | _ -> (3, 99))
+  | Sa_extern _ -> (4, 0)
+  | Sa_func _ -> (4, 0)
+  | Sa_body_helper (fam, _) ->
       let group_rank = function
         | "deepcopy" | "vcopy" -> 0
         | "move" -> 1
@@ -1465,17 +1477,29 @@ let sa_item_rank = function
         | "reldup" -> 4
         | _ -> 5
       in
-      (5, group_rank fam, "body:" ^ h)
+      (5, group_rank fam)
+
+let sa_item_rank kind =
+  let phase, sub = sa_item_rank_pair kind in
+  let label =
+    match kind with
+    | Sa_preamble -> "preamble"
+    | Sa_extern name -> "extern:" ^ name
+    | Sa_const (k, _) -> Printf.sprintf "const:%d" k
+    | Sa_head_helper h -> "head:" ^ h
+    | Sa_func name -> "func:" ^ name
+    | Sa_body_helper (_, h) -> "body:" ^ h
+  in
+  (phase, sub, label)
 
 let audit_sa_order_items items =
-  let rank_of = sa_item_rank in
   let mismatches = ref [] in
   let note s = mismatches := s :: !mismatches in
   let seen = Hashtbl.create 16 in
   let prev = ref None in
   List.iter
     (fun it ->
-       let phase, sub, label = rank_of it.sa_kind in
+       let phase, sub = sa_item_rank_pair it.sa_kind in
        (match it.sa_kind with
         | Sa_preamble | Sa_const _ -> ()
         | Sa_extern name | Sa_func name | Sa_head_helper name
@@ -1484,14 +1508,16 @@ let audit_sa_order_items items =
               note ("order:duplicate " ^ name)
             else Hashtbl.add seen name ());
        (match !prev with
-        | Some (pphase, psub, plabel)
+        | Some (pphase, psub, pkind)
           when phase < pphase
                || (phase = pphase && phase <> 4 && sub <= psub
                    && not (phase = 5 && sub = psub)) ->
+            let _, _, label = sa_item_rank it.sa_kind in
+            let _, _, plabel = sa_item_rank pkind in
             note
               (Printf.sprintf "order:%s after %s" label plabel)
         | _ -> ());
-       prev := Some (phase, sub, label))
+       prev := Some (phase, sub, it.sa_kind))
     items;
   List.rev !mismatches
 
@@ -1594,11 +1620,16 @@ let reassemble_canonical_items items =
   if preambles > 1 then None
   else
     let key it =
-      let phase, sub, _ = sa_item_rank it.sa_kind in
+      let phase, sub = sa_item_rank_pair it.sa_kind in
       (phase, if phase = 4 then 0 else sub)
     in
+    (* step 62: decorate-sort-undecorate; same keys, same
+       comparator, stable for equal keys as before *)
     let sorted =
-      List.stable_sort (fun a b -> compare (key a) (key b)) items
+      List.map snd
+        (List.stable_sort
+           (fun (ka, _) (kb, _) -> compare ka kb)
+           (List.map (fun it -> (key it, it)) items))
     in
     let out = String.concat "" (List.map (fun it -> it.sa_text) sorted) in
     if split_stable sorted then

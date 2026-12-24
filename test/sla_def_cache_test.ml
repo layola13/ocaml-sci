@@ -4253,6 +4253,79 @@ let () =
   check "e2e61: 400-def successive chain x30 byte-equal off"
     !chain61_bench_ok;
 
+  (* layer 2b step 62: rank pair + decorated sort in
+     reassemble, lazy labels in the order audit.  Profile:
+     splice_cached ~0.00051 of the ~0.00165 s/rep chain,
+     reassemble ~0.00030, sort key recomputation (label
+     allocation per comparison) ~0.00015.  Rank values and
+     audit messages pinned literally; shuffled reassembly
+     and the chain stay byte-equal. *)
+  let rank62_cases =
+    [ (Sa_preamble, (0, 0, "preamble"));
+      (Sa_extern "sa_print_bytes", (1, 0, "extern:sa_print_bytes"));
+      ( Sa_extern "sa_fmt_f64_shortest_into",
+        (1, 1, "extern:sa_fmt_f64_shortest_into") );
+      (Sa_const (3, "x"), (2, 3, "const:3"));
+      (Sa_extern "user_ext", (4, 0, "extern:user_ext"));
+      (Sa_func "main", (4, 0, "func:main"));
+      ( Sa_body_helper ("deepcopy", "__sla_dc"),
+        (5, 0, "body:__sla_dc") );
+      (Sa_body_helper ("move", "__sla_mv"), (5, 1, "body:__sla_mv"));
+      ( Sa_body_helper ("reldup", "__sla_rd"),
+        (5, 4, "body:__sla_rd") );
+      ( Sa_body_helper ("wat", "__sla_w"),
+        (5, 5, "body:__sla_w") ) ]
+  in
+  check "e2e62: rank pair and label pinned per kind"
+    (List.for_all
+       (fun (kind, (phase, sub, label)) ->
+          sa_item_rank_pair kind = (phase, sub)
+          && sa_item_rank kind = (phase, sub, label))
+       rank62_cases);
+  check "e2e62: head helper rank pair matches label rank"
+    (List.for_all
+       (fun h ->
+          let kind = Sa_head_helper h in
+          let phase, sub, label = sa_item_rank kind in
+          sa_item_rank_pair kind = (phase, sub)
+          && label = "head:" ^ h && phase = 3)
+       [ "__sla_print_i64"; "__sla_print_i64_mag";
+         "__sla_copy_bytes"; "__sla_u64_len"; "__sla_write_bool";
+         "__sla_no_such_helper" ]);
+  let item62 kind text = { sa_kind = kind; sa_text = text } in
+  check "e2e62: order audit messages unchanged"
+    (audit_sa_order_items
+       [ item62 (Sa_func "main") "@main() -> i64:\n    return 0\n";
+         item62 (Sa_const (1, "x")) "SLA_STR_1 = \"x\"\n";
+         item62 (Sa_func "main") "@main() -> i64:\n    return 1\n" ]
+     = [ "order:const:1 after func:main";
+         "order:duplicate main" ]);
+  check "e2e62: shuffled reassemble byte-equal canonical"
+    (reassemble_canonical
+       [ item62 (Sa_func "main") "@main() -> i64:\n    return 0\n";
+         item62 Sa_preamble "// pre\n";
+         item62 (Sa_const (1, "x")) "SLA_STR_1 = \"x\"\n" ]
+     = Some "// pre\nSLA_STR_1 = \"x\"\n@main() -> i64:\n    return 0\n");
+  let chain62_idx = ref 0 in
+  let chain62_bench_ok = ref true in
+  bench43 "compile_prev62_chain400def" (fun () ->
+    let prev, prev_out, cur, cur_off =
+      List.nth chain53_pairs !chain62_idx
+    in
+    incr chain62_idx;
+    match
+      compile_prev_or_whole ~enabled:true ~prev_source:prev
+        ~prev_out ~source:cur ~whole:(fun () -> cur_off)
+    with
+    | out, Spliced ->
+        if out <> cur_off then chain62_bench_ok := false;
+        String.length out
+    | _ ->
+        chain62_bench_ok := false;
+        0);
+  check "e2e62: 400-def successive chain x30 byte-equal off"
+    !chain62_bench_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
