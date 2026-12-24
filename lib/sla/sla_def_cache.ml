@@ -1787,8 +1787,30 @@ let splice_single_changed ~prev_out ~name ~fresh_out =
    (monomorphization could instantiate a body the skeleton
    no longer has).  [@test] declarations are dropped: they
    emit no body the changed definition can reference. *)
+(* Layer 2b step 21: a lone changed [impl] section whose
+   impl declares exactly one non-generic method splices like
+   a changed function: the skeleton keeps that one method
+   body, prototypes every other function/method, and the
+   fresh SA section is the mangled [__sla_m_<Type>_<name>].
+   Multi-method impls (which method changed is not named by
+   the section), duplicate impls of one type ([impl:T#2]
+   parses back to [T] and then fails the exactly-one check),
+   generic/proto methods and generic siblings all refuse:
+   whole fallback, never a guess. *)
+let impl_target_of_name name =
+  if String.length name > 5 && String.sub name 0 5 = "impl:" then
+    let rest = String.sub name 5 (String.length name - 5) in
+    let base =
+      match String.index_opt rest '#' with
+      | Some i -> String.sub rest 0 i
+      | None -> rest
+    in
+    if base = "" then None else Some base
+  else None
+
 let skeleton_program (prog : Sla_ast.program) ~name :
     Sla_ast.program option =
+  let impl_ty = impl_target_of_name name in
   let changed =
     List.filter_map
       (function
@@ -1796,47 +1818,79 @@ let skeleton_program (prog : Sla_ast.program) ~name :
         | _ -> None)
       prog.Sla_ast.decls
   in
+  let changed_impls =
+    match impl_ty with
+    | None -> []
+    | Some ty ->
+        List.filter_map
+          (function
+            | Sla_ast.Impl im when im.Sla_ast.itype = ty -> Some im
+            | _ -> None)
+          prog.Sla_ast.decls
+  in
+  let target_ok, keep_method =
+    match (impl_ty, changed_impls) with
+    | None, _ -> (
+        match changed with
+        | [ f ]
+          when (not f.Sla_ast.is_proto) && f.Sla_ast.ftparams = [] ->
+            (true, None)
+        | _ -> (false, None))
+    | Some _, [ im ] -> (
+        match im.Sla_ast.imethods with
+        | [ (m, _) ]
+          when (not m.Sla_ast.is_proto) && m.Sla_ast.ftparams = [] ->
+            (true, Some m.Sla_ast.fname)
+        | _ -> (false, None))
+    | Some _, _ -> (false, None)
+  in
   let generic_sibling =
     List.exists
       (function
         | Sla_ast.Func f -> f.Sla_ast.ftparams <> []
         | Sla_ast.Impl im ->
             List.exists
-              (fun (m, _) -> m.Sla_ast.ftparams <> [])
+              (fun (m, _) ->
+                 m.Sla_ast.ftparams <> []
+                 && not
+                      (impl_ty = Some im.Sla_ast.itype
+                      && keep_method = Some m.Sla_ast.fname))
               im.Sla_ast.imethods
         | _ -> false)
       prog.Sla_ast.decls
   in
-  match changed with
-  | [ f ]
-    when (not f.Sla_ast.is_proto) && f.Sla_ast.ftparams = []
-         && not generic_sibling ->
-      let proto (g : Sla_ast.func_decl) : Sla_ast.func_decl =
-        { g with
-          Sla_ast.is_proto = true;
-          Sla_ast.is_extern = false;
-          Sla_ast.body = { Sla_ast.stmts = []; Sla_ast.tail = None } }
-      in
-      let decls =
-        List.filter_map
-          (function
-            | Sla_ast.Func g when g.Sla_ast.fname = name ->
-                Some (Sla_ast.Func g)
-            | Sla_ast.Func g -> Some (Sla_ast.Func (proto g))
-            | Sla_ast.Impl im ->
-                Some
-                  (Sla_ast.Impl
-                     { im with
-                       Sla_ast.imethods =
-                         List.map
-                           (fun (m, has_self) -> (proto m, has_self))
-                           im.Sla_ast.imethods })
-            | Sla_ast.Test _ -> None
-            | d -> Some d)
-          prog.Sla_ast.decls
-      in
-      Some { Sla_ast.decls }
-  | _ -> None
+  if target_ok && not generic_sibling then
+    let proto (g : Sla_ast.func_decl) : Sla_ast.func_decl =
+      { g with
+        Sla_ast.is_proto = true;
+        Sla_ast.is_extern = false;
+        Sla_ast.body = { Sla_ast.stmts = []; Sla_ast.tail = None } }
+    in
+    let decls =
+      List.filter_map
+        (function
+          | Sla_ast.Func g
+            when impl_ty = None && g.Sla_ast.fname = name ->
+              Some (Sla_ast.Func g)
+          | Sla_ast.Func g -> Some (Sla_ast.Func (proto g))
+          | Sla_ast.Impl im ->
+              Some
+                (Sla_ast.Impl
+                   { im with
+                     Sla_ast.imethods =
+                       List.map
+                         (fun (m, has_self) ->
+                            if impl_ty = Some im.Sla_ast.itype
+                               && keep_method = Some m.Sla_ast.fname
+                            then (m, has_self)
+                            else (proto m, has_self))
+                         im.Sla_ast.imethods })
+          | Sla_ast.Test _ -> None
+          | d -> Some d)
+        prog.Sla_ast.decls
+    in
+    Some { Sla_ast.decls }
+  else None
 
 let fresh_section_of_skeleton ~out ~name =
   match partition_sa_output out with
@@ -1953,12 +2007,25 @@ let splice_source_changed ~prev_out ~name ~source :
   with
   | Error _ as err -> err
   | Ok prog -> (
-      let changed =
-        List.filter_map
-          (function
-            | Sla_ast.Func f when f.Sla_ast.fname = name -> Some f
+      let impl_ty = impl_target_of_name name in
+      let target_impls =
+        match impl_ty with
+        | None -> []
+        | Some ty ->
+            List.filter_map
+              (function
+                | Sla_ast.Impl im when im.Sla_ast.itype = ty ->
+                    Some im
+                | _ -> None)
+              prog.Sla_ast.decls
+      in
+      let keep_method =
+        match target_impls with
+        | [ im ] -> (
+            match im.Sla_ast.imethods with
+            | [ (m, _) ] -> Some m.Sla_ast.fname
             | _ -> None)
-          prog.Sla_ast.decls
+        | _ -> None
       in
       let generic_sibling =
         List.find_map
@@ -1970,20 +2037,57 @@ let splice_source_changed ~prev_out ~name ~source :
             | Sla_ast.Impl im ->
                 List.find_map
                   (fun (m, _) ->
-                     if m.Sla_ast.ftparams <> [] then
-                       Some m.Sla_ast.fname
+                     if m.Sla_ast.ftparams <> []
+                        && not
+                             (impl_ty = Some im.Sla_ast.itype
+                             && keep_method = Some m.Sla_ast.fname)
+                     then Some m.Sla_ast.fname
                      else None)
                   im.Sla_ast.imethods
             | _ -> None)
           prog.Sla_ast.decls
       in
-      match changed with
-      | [] -> Error (Unknown_changed name)
-      | _ :: _ :: _ -> Error (Duplicate_changed name)
-      | [ f ] when f.Sla_ast.is_proto -> Error (Proto_changed name)
-      | [ f ] when f.Sla_ast.ftparams <> [] ->
-          Error (Generic_changed name)
-      | [ _ ] -> (
+      (* Resolve the changed definition to its SA section
+         name, or the exact fallback reason (step 21: an
+         [impl:T] name resolves to the mangled method). *)
+      let resolved : (string, fallback_reason) result =
+        match impl_ty with
+        | Some ty -> (
+            match target_impls with
+            | [] -> Error (Unknown_changed name)
+            | _ :: _ :: _ -> Error (Duplicate_changed name)
+            | [ im ] -> (
+                match im.Sla_ast.imethods with
+                | [ (m, _) ] when m.Sla_ast.is_proto ->
+                    Error (Proto_changed name)
+                | [ (m, _) ] when m.Sla_ast.ftparams <> [] ->
+                    Error (Generic_changed name)
+                | [ (m, _) ] ->
+                    Ok
+                      (Printf.sprintf "__sla_m_%s_%s" ty
+                         m.Sla_ast.fname)
+                | _ -> Error Splice_rejected))
+        | None -> (
+            let changed =
+              List.filter_map
+                (function
+                  | Sla_ast.Func f when f.Sla_ast.fname = name ->
+                      Some f
+                  | _ -> None)
+                prog.Sla_ast.decls
+            in
+            match changed with
+            | [] -> Error (Unknown_changed name)
+            | _ :: _ :: _ -> Error (Duplicate_changed name)
+            | [ f ] when f.Sla_ast.is_proto ->
+                Error (Proto_changed name)
+            | [ f ] when f.Sla_ast.ftparams <> [] ->
+                Error (Generic_changed name)
+            | [ _ ] -> Ok name)
+      in
+      match resolved with
+      | Error _ as err -> err
+      | Ok sa_name -> (
           match generic_sibling with
           | Some sibling -> Error (Generic_sibling sibling)
           | None -> (
@@ -2002,8 +2106,8 @@ let splice_source_changed ~prev_out ~name ~source :
                   | Error _ as err -> err
                   | Ok fresh_out -> (
                       match
-                        splice_skeleton_changed ~prev_out ~name
-                          ~fresh_out
+                        splice_skeleton_changed ~prev_out
+                          ~name:sa_name ~fresh_out
                       with
                       | Some out -> Ok out
                       | None -> Error Splice_rejected)))))
@@ -2059,8 +2163,12 @@ let enabled_of_env () =
    one section hash differs, and that section is a [Func]:
    added / removed / renamed / reordered definitions are
    [Structure_changed], zero diffs [No_change], several diffs
-   [Multiple_changed], and a lone const/struct/impl/preamble
+   [Multiple_changed], and a lone const/struct/preamble
    diff [Non_func_changed] (its dependents may all shift).
+   Step 21: a lone [impl] diff is accepted by name here;
+   [splice_source_changed] still refuses multi-method or
+   duplicate impls, so detection widening alone never
+   splices an unproven shape.
    A comment-only edit inside the one function still counts
    as changed; splicing its identical lowering is harmless. *)
 let single_changed_def ~prev_source ~source :
@@ -2078,7 +2186,7 @@ let single_changed_def ~prev_source ~source :
     in
     match changed with
     | [] -> Error No_change
-    | [ d ] when d.kind = Func -> Ok d.name
+    | [ d ] when d.kind = Func || d.kind = Impl -> Ok d.name
     | [ d ] -> Error (Non_func_changed d.name)
     | ds -> Error (Multiple_changed (List.map (fun d -> d.name) ds))
 

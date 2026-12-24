@@ -1191,6 +1191,89 @@ let () =
      && fallback_reason_name Structure_changed
         = "structure_changed");
 
+  (* layer 2b step 21: lone single-method impl change
+     splices byte-exact; multi-method / duplicate impls
+     refuse and run whole once *)
+  let impl_v1 =
+    "struct C { n: i32 } \
+     impl C { fn bump(self) -> i32 { self.n = self.n + 1; \
+     return self.n; } } \
+     fn main() -> i32 { let a = C { n: 1 }; \
+     return a.bump() * 10 + a.n; }"
+  in
+  let impl_v2 =
+    "struct C { n: i32 } \
+     impl C { fn bump(self) -> i32 { self.n = self.n + 2; \
+     return self.n; } } \
+     fn main() -> i32 { let a = C { n: 1 }; \
+     return a.bump() * 10 + a.n; }"
+  in
+  check "detect single changed impl"
+    (single_changed_def ~prev_source:impl_v1 ~source:impl_v2
+     = Ok "impl:C");
+  check "source e2e changed impl method byte-exact vs whole"
+    (splice_source_changed
+       ~prev_out:(Sla_frontend.compile_to_sa impl_v1)
+       ~name:"impl:C" ~source:impl_v2
+     = Ok (Sla_frontend.compile_to_sa impl_v2));
+  let impl_calls = ref 0 in
+  let whole_impl () =
+    incr impl_calls;
+    Sla_frontend.compile_to_sa impl_v2
+  in
+  check "prev-pair impl splices detected def, no whole"
+    (compile_prev_or_whole ~enabled:true ~prev_source:impl_v1
+       ~prev_out:(Sla_frontend.compile_to_sa impl_v1)
+       ~source:impl_v2 ~whole:whole_impl
+     = (Sla_frontend.compile_to_sa impl_v2, Spliced)
+     && !impl_calls = 0);
+  let multi_v1 =
+    "struct C { n: i32 } \
+     impl C { fn bump(self) -> i32 { return self.n + 1; } \
+     fn get(self) -> i32 { return self.n; } } \
+     fn main() -> i32 { let a = C { n: 1 }; \
+     return a.bump() + a.get(); }"
+  in
+  let multi_v2 =
+    "struct C { n: i32 } \
+     impl C { fn bump(self) -> i32 { return self.n + 2; } \
+     fn get(self) -> i32 { return self.n; } } \
+     fn main() -> i32 { let a = C { n: 1 }; \
+     return a.bump() + a.get(); }"
+  in
+  check "multi-method impl change refuses splice"
+    (splice_source_changed
+       ~prev_out:(Sla_frontend.compile_to_sa multi_v1)
+       ~name:"impl:C" ~source:multi_v2
+     = Error Splice_rejected);
+  let dup_v1 =
+    "struct C { n: i32 } \
+     impl C { fn bump(self) -> i32 { return self.n + 1; } } \
+     impl C { fn get(self) -> i32 { return self.n; } } \
+     fn main() -> i32 { let a = C { n: 1 }; \
+     return a.bump() + a.get(); }"
+  in
+  let dup_v2 =
+    "struct C { n: i32 } \
+     impl C { fn bump(self) -> i32 { return self.n + 1; } } \
+     impl C { fn get(self) -> i32 { return self.n + 2; } } \
+     fn main() -> i32 { let a = C { n: 1 }; \
+     return a.bump() + a.get(); }"
+  in
+  check "duplicate impl change refuses with reason"
+    (single_changed_def ~prev_source:dup_v1 ~source:dup_v2
+     = Ok "impl:C#2"
+     && splice_source_changed
+          ~prev_out:(Sla_frontend.compile_to_sa dup_v1)
+          ~name:"impl:C#2" ~source:dup_v2
+        = Error (Duplicate_changed "impl:C#2"));
+  check "impl change with generic sibling falls back"
+    (splice_source_changed
+       ~prev_out:(Sla_frontend.compile_to_sa impl_v1)
+       ~name:"impl:C"
+       ~source:("fn id<T>(x: T) -> T { return x; } " ^ impl_v2)
+     = Error (Generic_sibling "id"));
+
   (* layer 2b step 16: prev-pair persistence + gated entry +
      compile_to_sa wiring behind SLA_DEFCACHE *)
   Unix.putenv "SLA_DEFCACHE" "";
