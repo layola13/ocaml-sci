@@ -24083,12 +24083,29 @@ static SA_UNUSED uint64_t sa_cx_yaml_register(sa_cx_yval *root) {
   sa_cx_yaml_docs_n++;
   return h;
 }
+/* ya1 (90036): interp Int64.to_int i63-normalises
+   len/plen/vlen/index (huge62 negative, bit63 zero);
+   over DATA_MAX the caught bounds check returns
+   1/0, never panic101.  Snapshot sentinel
+   *n_out = -1 marks over-cap for the caller. */
+static SA_UNUSED int64_t sa_cx_yaml_i63(int64_t v) {
+  int64_t r = (int64_t)(((uint64_t)v << 1) >> 1);
+  if (v & (int64_t)0x4000000000000000LL) r |= INT64_MIN;
+  return r;
+}
 static SA_UNUSED char *sa_cx_yaml_snapshot(void *ptr, int64_t len,
                                            uint64_t *n_out) {
-  if (len > SA_CX_DATA_MAX) sa_panic(101);
+  len = sa_cx_yaml_i63(len);
+  if (len > SA_CX_DATA_MAX) {
+    *n_out = (uint64_t)-1;
+    return sa_cx_ydup("", 0);
+  }
   uint64_t n = len > 0 ? (uint64_t)len : 0;
   *n_out = n;
-  return sa_cx_ydup(ptr ? (const char *)sa_cx_stage(ptr, len) : "", n);
+  return sa_cx_ydup(ptr && len > 0
+                        ? (const char *)sa_cx_stage(ptr, len)
+                        : "",
+                    n);
 }
 /* parse one document; index_flag/index for parse_at.  Returns the
    handle or 0 with sa_cx_yaml_err set (or cleared for the
@@ -24098,11 +24115,12 @@ static SA_UNUSED uint64_t sa_cx_yaml_parse_common(void *bytes,
                                                   int index_flag,
                                                   int64_t index) {
   sa_cx_yaml_set_err("", 0);
-  int64_t len = (int64_t)len_slot;
-  if (len < 0 || len > SA_CX_DATA_MAX || (len > 0 && !bytes)) {
+  int64_t len = sa_cx_yaml_i63((int64_t)len_slot);
+  if (len < 0 || (len > 0 && !bytes)) {
     sa_cx_yaml_set_err("yaml: invalid argument (null bytes)", 35);
     return 0;
   }
+  if (len > SA_CX_DATA_MAX) return 0;
   uint64_t n;
   char *data = sa_cx_yaml_snapshot(bytes, len, &n);
   sa_cx_yparser p;
@@ -24163,8 +24181,8 @@ static SA_UNUSED uint64_t sa_cx_yaml_parse(void *bytes,
 static SA_UNUSED uint64_t sa_cx_yaml_parse_at(void *bytes,
                                               uint64_t len_slot,
                                               uint64_t index_slot) {
-  return sa_cx_yaml_parse_common(bytes, len_slot, 1,
-                                 (int64_t)index_slot);
+  return sa_cx_yaml_parse_common(
+      bytes, len_slot, 1, sa_cx_yaml_i63((int64_t)index_slot));
 }
 static SA_UNUSED int32_t sa_cx_yaml_count_documents(void *bytes,
                                                     uint64_t len_slot,
@@ -24172,8 +24190,9 @@ static SA_UNUSED int32_t sa_cx_yaml_count_documents(void *bytes,
   sa_cx_yaml_set_err("", 0);
   if (!out) return 1;
   sa_cx_slot64(out, 0);
-  int64_t len = (int64_t)len_slot;
+  int64_t len = sa_cx_yaml_i63((int64_t)len_slot);
   if (len < 0 || (len > 0 && !bytes)) return 1;
+  if (len > SA_CX_DATA_MAX) return 1;
   uint64_t n;
   char *data = sa_cx_yaml_snapshot(bytes, len, &n);
   sa_cx_yparser p;
@@ -24226,10 +24245,14 @@ static SA_UNUSED int32_t sa_cx_yaml_kind(uint64_t h, void *path,
   sa_cx_slot32(out, 0);
   sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
   if (!d) return 2;
-  int64_t plen = (int64_t)plen_slot;
+  int64_t plen = sa_cx_yaml_i63((int64_t)plen_slot);
   if (plen < 0 || (plen > 0 && !path)) return 1;
   uint64_t n;
   char *pcopy = sa_cx_yaml_snapshot(path, plen, &n);
+  if (n == (uint64_t)-1) {
+    free(pcopy);
+    return 1;
+  }
   sa_cx_yval *v = sa_cx_yaml_resolve(d->root, pcopy, n);
   free(pcopy);
   if (!v) return 3;
@@ -24245,10 +24268,14 @@ static SA_UNUSED int32_t sa_cx_yaml_get_string(uint64_t h, void *path,
   sa_cx_slot64(out_len, 0);
   sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
   if (!d) return 2;
-  int64_t plen = (int64_t)plen_slot;
+  int64_t plen = sa_cx_yaml_i63((int64_t)plen_slot);
   if (plen < 0 || (plen > 0 && !path)) return 1;
   uint64_t n;
   char *pcopy = sa_cx_yaml_snapshot(path, plen, &n);
+  if (n == (uint64_t)-1) {
+    free(pcopy);
+    return 1;
+  }
   sa_cx_yval *v = sa_cx_yaml_resolve(d->root, pcopy, n);
   free(pcopy);
   if (!v) return 3;
@@ -24272,10 +24299,14 @@ static SA_UNUSED int32_t sa_cx_yaml_get_scalar(int which, uint64_t h,
   }
   sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
   if (!d) return 2;
-  int64_t plen = (int64_t)plen_slot;
+  int64_t plen = sa_cx_yaml_i63((int64_t)plen_slot);
   if (plen < 0 || (plen > 0 && !path)) return 1;
   uint64_t n;
   char *pcopy = sa_cx_yaml_snapshot(path, plen, &n);
+  if (n == (uint64_t)-1) {
+    free(pcopy);
+    return 1;
+  }
   sa_cx_yval *v = sa_cx_yaml_resolve(d->root, pcopy, n);
   free(pcopy);
   if (!v) return 3;
@@ -24312,10 +24343,14 @@ static SA_UNUSED int32_t sa_cx_yaml_array_get_string(
   sa_cx_slot64(out_len, 0);
   sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
   if (!d) return 2;
-  int64_t plen = (int64_t)plen_slot;
+  int64_t plen = sa_cx_yaml_i63((int64_t)plen_slot);
   if (plen < 0 || (plen > 0 && !path)) return 1;
   uint64_t n;
   char *pcopy = sa_cx_yaml_snapshot(path, plen, &n);
+  if (n == (uint64_t)-1) {
+    free(pcopy);
+    return 1;
+  }
   sa_cx_yval *v = sa_cx_yaml_resolve(d->root, pcopy, n);
   free(pcopy);
   if (!v) return 3;
@@ -24342,10 +24377,14 @@ static SA_UNUSED int32_t sa_cx_yaml_array_get_i64(uint64_t h, void *path,
   sa_cx_slot64(out, 0);
   sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
   if (!d) return 2;
-  int64_t plen = (int64_t)plen_slot;
+  int64_t plen = sa_cx_yaml_i63((int64_t)plen_slot);
   if (plen < 0 || (plen > 0 && !path)) return 1;
   uint64_t n;
   char *pcopy = sa_cx_yaml_snapshot(path, plen, &n);
+  if (n == (uint64_t)-1) {
+    free(pcopy);
+    return 1;
+  }
   sa_cx_yval *v = sa_cx_yaml_resolve(d->root, pcopy, n);
   free(pcopy);
   if (!v) return 3;
@@ -24369,13 +24408,18 @@ static SA_UNUSED int32_t sa_cx_yaml_set_text(int push, uint64_t h,
                                              uint64_t vlen_slot) {
   sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
   if (!d) return 2;
-  int64_t plen = (int64_t)plen_slot;
-  int64_t vlen = (int64_t)vlen_slot;
+  int64_t plen = sa_cx_yaml_i63((int64_t)plen_slot);
+  int64_t vlen = sa_cx_yaml_i63((int64_t)vlen_slot);
   if (plen < 0 || (plen > 0 && !path)) return 1;
   if (vlen < 0 || (vlen > 0 && !value)) return 1;
   uint64_t n, vn;
   char *pcopy = sa_cx_yaml_snapshot(path, plen, &n);
   char *vcopy = sa_cx_yaml_snapshot(value, vlen, &vn);
+  if (n == (uint64_t)-1 || vn == (uint64_t)-1) {
+    free(pcopy);
+    free(vcopy);
+    return 1;
+  }
   sa_cx_yval *v = sa_cx_ynew(5);
   v->s = vcopy;
   v->s_len = vn;
@@ -24391,10 +24435,14 @@ static SA_UNUSED int32_t sa_cx_yaml_set_scalar(int push, int which,
                                                int64_t iv, double fv) {
   sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
   if (!d) return 2;
-  int64_t plen = (int64_t)plen_slot;
+  int64_t plen = sa_cx_yaml_i63((int64_t)plen_slot);
   if (plen < 0 || (plen > 0 && !path)) return 1;
   uint64_t n;
   char *pcopy = sa_cx_yaml_snapshot(path, plen, &n);
+  if (n == (uint64_t)-1) {
+    free(pcopy);
+    return 1;
+  }
   sa_cx_yval *v;
   switch (which) {
     case 0: v = sa_cx_ynew(3); v->i = iv; break;
@@ -24415,10 +24463,14 @@ static SA_UNUSED int32_t sa_cx_yaml_remove(uint64_t h, void *path,
                                            uint64_t plen_slot) {
   sa_cx_yaml_doc *d = sa_cx_yaml_find_doc(h);
   if (!d) return 2;
-  int64_t plen = (int64_t)plen_slot;
+  int64_t plen = sa_cx_yaml_i63((int64_t)plen_slot);
   if (plen < 0 || (plen > 0 && !path)) return 1;
   uint64_t n;
   char *pcopy = sa_cx_yaml_snapshot(path, plen, &n);
+  if (n == (uint64_t)-1) {
+    free(pcopy);
+    return 1;
+  }
   int32_t r = sa_cx_yaml_remove_at(d->root, pcopy, n);
   free(pcopy);
   return r;
@@ -49274,6 +49326,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_cx_yaml_intern";
            "sa_cx_yaml_intern_ent";
            "sa_cx_yaml_interns";
+           "sa_cx_yaml_i63";
            "sa_cx_yaml_interns_n";
            "sa_cx_yaml_kind";
            "sa_cx_yaml_last_error";
