@@ -5516,7 +5516,8 @@ let emit_builtins m buf =
   end;
   (* bf1 (89550): shared fmt_buffers descriptor validator for the
      fmt/io/time buffer trios + fmt_buffer_write_to.  Live forms:
-     [h]=len,[h+8]=len (fmt/string/io) or [h]=len,[h+8]=magic
+     [h]=len,[h+8]=cap>=len (fmt/string/io, replace
+     patches len under estimated cap) or [h+8]=magic
      (time); data at h+16, h heap offset =8 mod 16.  Free poisons
      [h]=-1,[h+8]=0 so dead handles fail here on every trio. *)
   if List.exists (fun n -> declared n && not (defined n))
@@ -5541,10 +5542,12 @@ let emit_builtins m buf =
     e ("    cmp rax, " ^ heap_cap_s);
     e "    ja .Ltbv_bad";
     e "    mov rcx, [rdi+8]";
-    e "    cmp rcx, rax";
-    e "    je .Ltbv_ok";
     e "    cmp rcx, 1179992660";
-    e "    jne .Ltbv_bad";
+    e "    je .Ltbv_ok";
+    e "    cmp rcx, rax";
+    e "    jb .Ltbv_bad";
+    e ("    cmp rcx, " ^ heap_cap_s);
+    e "    ja .Ltbv_bad";
     e ".Ltbv_ok:";
     e "    xor eax, eax";
     e "    ret";
