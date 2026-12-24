@@ -92530,12 +92530,12 @@ sa_std_tls_server_session_verify_result|} || !gate_http_server_v2 then begin
     lea rsi, [rsp+256]
     mov rdx, [rbx+48]
     cmp rdx, 32
-    jbe .Lt_el_copy1
+    jbe .Lt_expand_label_copy1
     mov edx, 32
-.Lt_el_copy1:
+.Lt_expand_label_copy1:
     call .Lt_memcpy
     cmp qword ptr [rbx+48], 32
-    jbe .Lt_el_done
+    jbe .Lt_expand_label_done
     # T2 = hmac(secret, T1||info||02) -> rsp+288; msg at rsp+320
     lea rdi, [rsp+320]
     lea rsi, [rsp+256]
@@ -92559,7 +92559,7 @@ sa_std_tls_server_session_verify_result|} || !gate_http_server_v2 then begin
     mov rdx, [rbx+48]
     sub rdx, 32
     call .Lt_memcpy
-.Lt_el_done:
+.Lt_expand_label_done:
     add rsp, 512
     pop r12
     pop rbx
