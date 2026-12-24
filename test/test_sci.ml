@@ -32321,6 +32321,66 @@ let test_inline_asm () =
      report "inline leaf asm" false (Printexc.to_string e))
 
 
+(* AQ cold-compile inline budget: a mid-size leaf (24 insts) is
+   not spliced under the default budget (body <= 16, depth-2 off),
+   so emit_asm keeps one call instead of duplicating the body per
+   site; the historical env combo restores the old expansion.
+   Both budgets must run identically (call vs splice). *)
+let test_inline_cold_budget () =
+  let chain =
+    let b = Buffer.create 512 in
+    Buffer.add_string b "@mid(a: i64) -> i64:\nL_E:\n    t0 = add a, 1\n";
+    for i = 1 to 21 do
+      Printf.bprintf b "    t%d = add t%d, 1\n" i (i - 1)
+    done;
+    Buffer.add_string b "    return t21\n";
+    Buffer.contents b
+  in
+  let src = prelude ^ chain ^
+    "@main() -> i32:\n\
+     L_E:\n    r = call @mid(20)\n    ok = eq r, 42\n    !r\n\
+     \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
+  in
+  expect_run "inline cold budget interp" src 0 "ok\n";
+  let restore () =
+    Unix.putenv "SA_INLINE_MAX_BODY" "16";
+    Unix.putenv "SA_INLINE_DEPTH2" "0";
+    Unix.putenv "SA_INLINE_MAX_ADDED" "256"
+  in
+  (try
+     restore ();
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let plan = Inline_asm.prepare m in
+     report "inline cold budget default rejects mid"
+       (not (Inline_asm.is_inlineable plan "mid"))
+       "mid inlineable under cold budget";
+     let asm = Emit_asm.emit_asm m in
+     report "inline cold budget default keeps call"
+       (Util.contains asm "call sa_f_mid")
+       "call to mid spliced away under cold budget";
+     Unix.putenv "SA_INLINE_MAX_BODY" "128";
+     Unix.putenv "SA_INLINE_DEPTH2" "1";
+     Unix.putenv "SA_INLINE_MAX_ADDED" "1024";
+     let plan_old = Inline_asm.prepare m in
+     report "inline cold budget env restores mid"
+       (Inline_asm.is_inlineable plan_old "mid")
+       "mid not inlineable under historical budget";
+     let asm_old = Emit_asm.emit_asm m in
+     restore ();
+     report "inline cold budget env splices call"
+       (not (Util.contains asm_old "call sa_f_mid"))
+       "call to mid remains under historical budget";
+     report "inline cold budget shrinks asm"
+       (String.length asm < String.length asm_old)
+       (Printf.sprintf "cold=%d old=%d"
+          (String.length asm) (String.length asm_old))
+   with e ->
+     restore ();
+     report "inline cold budget" false (Printexc.to_string e))
+
 (* immediate stack_alloc inlining (komodo v_argbuf, 68606):
    frame-fixed area splices into caller, zeroed per execution;
    dynamic and >8KiB-total stack_alloc stay rejected *)
@@ -32430,6 +32490,9 @@ let test_inline_single_call () =
   in
   expect_run "inline single-call interp" src 0 "ok\n";
   (try
+     (* mechanism test: depth-2 is opt-in since the AQ cold
+        budget, so enable it explicitly here *)
+     Unix.putenv "SA_INLINE_DEPTH2" "1";
      let m = Compile.load_source ~filename:"<test>" src in
      ignore (Compile.verify m);
      let plan = Inline_asm.prepare m in
@@ -32476,9 +32539,11 @@ let test_inline_single_call () =
      let plan_off = Inline_asm.prepare m in
      let off = Inline_asm.is_inlineable plan_off "wrap" in
      Unix.putenv "SA_INLINE_SINGLE_CALL" "1";
+     Unix.putenv "SA_INLINE_DEPTH2" "0";
      report "inline single-call switch" (not off) "switch did not disable"
    with e ->
      Unix.putenv "SA_INLINE_SINGLE_CALL" "1";
+     Unix.putenv "SA_INLINE_DEPTH2" "0";
      report "inline single-call asm" false (Printexc.to_string e))
 
 (* depth-2 in a recursive caller multiplied frame size (each
@@ -32564,6 +32629,9 @@ let test_inline_pure_rename () =
   in
   expect_run "inline pure-rename interp" src 0 "ok\n";
   (try
+     (* mechanism test: work is 17 insts, one over the AQ cold
+        body budget; widen explicitly, restore after *)
+     Unix.putenv "SA_INLINE_MAX_BODY" "128";
      let m = Compile.load_source ~filename:"<test>" src in
      ignore (Compile.verify m);
      Unix.putenv "SA_PROFILE" "1";
@@ -32580,6 +32648,7 @@ let test_inline_pure_rename () =
         && Util.contains line "sig_kind=2")
        ("profile line: " ^ line);
      let asm = Emit_asm.emit_asm m in
+     Unix.putenv "SA_INLINE_MAX_BODY" "16";
      report "inline pure-rename asm text"
        (not (Util.contains asm "call sa_f_work")
         && Util.contains asm "lock xadd"
@@ -32590,6 +32659,7 @@ let test_inline_pure_rename () =
        "call remains or opcode missing"
    with e ->
      Unix.putenv "SA_PROFILE" "";
+     Unix.putenv "SA_INLINE_MAX_BODY" "16";
      report "inline pure-rename asm" false (Printexc.to_string e))
 
 let test_inline_fallible () =
@@ -34627,6 +34697,7 @@ let () =
   test_perf_quick ();
   test_modstate_hash ();
   test_inline_asm ();
+  test_inline_cold_budget ();
   test_inline_stack_alloc ();
   test_inline_single_call ();
   test_inline_depth2_recursive_frame ();

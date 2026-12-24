@@ -31,6 +31,16 @@ sidecar 新出现、解析结果变化都会换键）+ link/mode/版本/相关
 `INCLUDE_STR!`/`INCLUDE_BYTES!` 的单元仍绕过（宏展开期读文件，
 不在闭包内）。命中直接拷贝 `.s`，跳过 parse/verify/emit。
 
+内联预算（AQ 冷编削减，2026-12-24）：`emit_asm` 默认只内联
+≤16 条指令的函数体、depth-2 关、每 caller 最多新增 256 条
+（`SA_INLINE_MAX_ADDED` 可调）；历史膨胀口径
+`SA_INLINE_MAX_BODY=128 SA_INLINE_DEPTH2=1 SA_INLINE_MAX_ADDED=1024`
+逐字节恢复旧输出，`SA_NO_INLINE=1` 全关。预算只决定 call 还是
+拼接同一函数体，语义与预算无关。SLA 前端产物小函数/调用点极多，
+旧默认在 cli crate 把 372k 条 SA 指令膨胀成 95.0MB asm /
+23.5MB `.o`，新默认同口径 38.9MB asm / 10.5MB `.o`
+（emit_asm 段约 -57%，见证据文件）。
+
 运行时 `.sa` 只写 `@extern` 声明（全程序用到的 builtin 并集），
 不要写函数体：运行时模式抑制用户函数与常量，并为每个声明过的
 builtin 发射实现。声明了非 builtin extern 也不会生成 exit-99

@@ -5,7 +5,25 @@
    every emit_function pre-scan (slots, reg_ty, alloc roots,
    cmp+br fusion) sees the expanded code.  The callee definition is
    still emitted normally; interp/referee are untouched.
-   SA_NO_INLINE=1 disables (byte-identical output). *)
+   SA_NO_INLINE=1 disables (byte-identical output).
+
+   Cold-compile budget (AQ, 2026-12-24): the historical defaults
+   (body <= 128 insts, depth-2 on, +1024 added insts/caller) made
+   emit_asm the joint-largest cold-build stage on SLA-frontend
+   output: the frontend emits thousands of small helpers and tens
+   of thousands of call sites per crate, so expansion multiplied
+   the asm text (cli crate: 372k SA insts -> 95.0MB asm / 23.5MB
+   .o) and every downstream stage (emit prescan, obj encode, as)
+   paid for the copies, while the callee definition is emitted
+   anyway.  Defaults are now body <= 16, depth-2 off, +256 added
+   insts/caller -- still inlining the tiny wrappers that dominate
+   call counts, without duplicating mid-size bodies per site.
+   The historical expansion is one env combo away and reproduces
+   the old output byte-for-byte:
+     SA_INLINE_MAX_BODY=128 SA_INLINE_DEPTH2=1 SA_INLINE_MAX_ADDED=1024
+   Semantics are budget-independent: every budget only chooses
+   call vs splice for the same callee body (SA_NO_INLINE is the
+   zero budget), which the test suite checks end-to-end. *)
 
 open Syntax
 open Sa_types
@@ -27,6 +45,7 @@ type plan = {
   depth2 : bool;
   d2_expanded : int ref;
   max_body : int;
+  max_added : int;
   max_inner : int;
   (* env switches read once in prepare (per module), not per
      distinct callee in check_inlineable; toggling between
@@ -46,9 +65,9 @@ type plan = {
 
 type stats = { sites : int; expanded_insts : int }
 
-let max_body_insts = 128
+let max_body_insts = 16
 let max_sites_per_caller = 64
-let max_added_per_caller = 1024
+let max_added_per_caller = 256
 let max_params = 24
 let max_inner_args = 12
 let max_inner_calls = 8
@@ -133,9 +152,11 @@ let prepare m =
     rejects = Hashtbl.create 32; total_sites = ref 0;
     expanded_sites = ref 0;
     depth2 = (match Sys.getenv_opt "SA_INLINE_DEPTH2" with
-              | Some "0" -> false | _ -> true);
+              | Some "1" -> true | _ -> false);
     d2_expanded = ref 0;
     max_body = env_int "SA_INLINE_MAX_BODY" max_body_insts 0 512;
+    max_added =
+      env_int "SA_INLINE_MAX_ADDED" max_added_per_caller 0 8192;
     max_inner = env_int "SA_INLINE_MAX_INNER_CALLS" max_inner_calls 0 32;
     single_call = (match Sys.getenv_opt "SA_INLINE_SINGLE_CALL" with
                    | Some "0" -> false | _ -> true);
@@ -323,7 +344,7 @@ let rec check_inlineable plan (s : func_sig) =
     | None when stack_bytes_of plan s > max_inline_stack_bytes ->
         reject "stack_bytes_gt"
     | None ->
-        if !count > plan.max_body then reject (if !count <= 128 then "body_65_128" else if !count <= 256 then "body_129_256" else "body_gt256")
+        if !count > plan.max_body then reject (if !count <= 16 then "body_1_16" else if !count <= 32 then "body_17_32" else if !count <= 64 then "body_33_64" else if !count <= 128 then "body_65_128" else if !count <= 256 then "body_129_256" else "body_gt256")
         else
           let ncalls = List.length !calls in
           if ncalls = 0 then (Some (s, [], !try_srcs <> []), None)
@@ -477,7 +498,7 @@ let expand_function plan (caller : func_sig) =
   let sites = ref 0 and added = ref 0 in
   let caller_recursive = Hashtbl.mem plan.recursive caller.fname in
   let added_cap =
-    if caller_recursive then 128 else max_added_per_caller in
+    if caller_recursive then min 128 plan.max_added else plan.max_added in
   let depth2_ok = plan.depth2 && not caller_recursive in
   let site_id = ref 0 in
   let push inst = out := inst :: !out in
