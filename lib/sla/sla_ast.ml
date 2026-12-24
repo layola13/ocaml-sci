@@ -216,6 +216,30 @@ and expr_desc =
       (* [Err(v)] / [Result::Err(v)] (unit 14);
          monomorphization resolves it to an [Enum_lit] of
          the expected type's [Result] instantiation *)
+  | Opt_chain of expr * string * expr
+      (* optional chaining (2026-12-24): [recv?.field],
+         [recv?.method(args)], [recv?.[idx]] / [recv?[idx]],
+         plus plain postfix steps absorbed after the [?.]
+         ([recv?.a.b], [recv?.m()[i]]).  The receiver must be
+         a builtin [Option<T>]; the third component is the
+         step template built by the parser over a synthetic
+         placeholder binding (the string, never a writable
+         identifier) standing for the unwrapped payload.
+         Monomorphization rewrites it to a [Match_expr] over
+         the receiver: [Some(ph) => Some(template)] (or the
+         template itself when it already yields an [Option],
+         flattening like JS/Kotlin safe calls; a void
+         template stays a void match) and [None => None].
+         The receiver evaluates once; the template (method
+         arguments and index included) evaluates only on the
+         [Some] edge. *)
+  | Nullish of expr * expr
+      (* nullish coalescing [lhs ?? rhs] (2026-12-24): [lhs]
+         must be a builtin [Option<T>].  With [rhs : T] the
+         result is [T] ([Some(v) => v], [None => rhs]); with
+         [rhs : Option<T>] the result is [Option<T>].
+         [rhs] evaluates only on the [None] edge.
+         Monomorphization rewrites it to a [Match_expr]. *)
 
 and closure_param = { cpname : string; cpty : ty option }
 
@@ -275,6 +299,13 @@ and stmt_desc =
   | Place_assign of expr * binop option * expr
       (* assignment target place ([Ident], [Field] or [Index]
          chains), optional compound operator, value *)
+  | Nullish_assign of expr * expr
+      (* [place ??= rhs] (2026-12-24): [place] is an
+         [Option<T>] place; on [None] it is assigned
+         [Some(rhs)] ([rhs : T]) or [rhs] itself
+         ([rhs : Option<T>]), on [Some] nothing evaluates
+         past the place read.  Monomorphization rewrites it
+         to a match statement. *)
   | Return of expr option
   | Expr_stmt of expr
   | Block_stmt of block

@@ -471,9 +471,14 @@ let int_suffix_ty st lexeme =
 
 (* Ternary [c ? a : b] desugars to an if-expression (referee
    demo 185_nested_ternary); right-associative, lowest
-   precedence. *)
+   precedence.  Nullish coalescing [a ?? b] (2026-12-24)
+   binds tighter than the ternary and looser than every
+   binary operator, right-associative: [a ?? b ?? c] is
+   [a ?? (b ?? c)] and [a ?? b ? c : d] is [(a ?? b) ? c : d].
+   The [??=] token is distinct, so assignment statements
+   never reach here. *)
 let rec parse_expr st =
-  let cond = parse_binary st 0 in
+  let cond = parse_nullish st in
   match kind st with
   | Sla_lexer.Symbol Sla_lexer.Question_mark ->
       let sp = span st in
@@ -487,6 +492,16 @@ let rec parse_expr st =
              Some { stmts = []; tail = Some else_e });
         espan = sp }
   | _ -> cond
+
+and parse_nullish st =
+  let lhs = parse_binary st 0 in
+  match kind st with
+  | Sla_lexer.Symbol Sla_lexer.Question_question ->
+      let sp = span st in
+      advance st;
+      let rhs = parse_nullish st in
+      { edesc = Nullish (lhs, rhs); espan = sp }
+  | _ -> lhs
 
 and binop_of st =
   match kind st with
@@ -572,21 +587,34 @@ and parse_unary st =
   | _ -> parse_postfix st
 
 and parse_postfix st =
-  let rec loop e =
+  (* Optional chaining (2026-12-24): [e?.field],
+     [e?.method(args)], [e?.0], [e?.[idx]] / [e?.[lo..hi]],
+     [e?[idx]], and the optional call [e?.(args)] / [e?(args)]
+     (the payload must be callable; monomorphization rejects
+     the non-callable payloads this subset cannot represent).
+     A [?.] step builds an [Opt_chain] whose template is the
+     step applied to a synthetic placeholder for the unwrapped
+     payload; plain [.field] / [.method(args)] / [[idx]] steps
+     that follow in the same postfix chain are absorbed into
+     that template, so [e?.a.b] and [e?.m()[i]] short-circuit
+     as one chain (the JS grouping), while a further [?.]
+     starts a fresh chain over the previous chain's [Option]
+     result ([e?.a?.b]).  Casts, try [?], and plain calls end
+     the absorption and apply to the [Option] result. *)
+  let ph_name sp = Printf.sprintf "__sla_optchain#%d" sp.Sla_error.start in
+  (* One [.field] / [.method(args)] / [.N] step as a builder
+     over its base; the dot itself is already consumed. *)
+  let parse_dot_step sp : expr -> expr =
     match kind st with
-    | Sla_lexer.Symbol Sla_lexer.Dot ->
-        let sp = span st in
+    | Sla_lexer.Int_lit lexeme ->
+        (* Tuple field access [.N] (unit 21 S3a): the
+           index form of the tuple-as-array desugar. *)
         advance st;
-        (match kind st with
-         | Sla_lexer.Int_lit lexeme ->
-             (* Tuple field access [.N] (unit 21 S3a): the
-                index form of the tuple-as-array desugar. *)
-             advance st;
-             let idx =
-               { edesc = Int_lit (lexeme, None); espan = sp }
-             in
-             loop { edesc = Index (e, idx); espan = sp }
-         | _ ->
+        fun base ->
+          { edesc =
+              Index (base, { edesc = Int_lit (lexeme, None); espan = sp });
+            espan = sp }
+    | _ ->
         let field = expect_ident st "a field or method name" in
         (* Turbofish method call [recv.m<T>(args)] (S4c app
            bodies: [arr.iter().collect<String>()]).  The type
@@ -628,88 +656,133 @@ and parse_postfix st =
              advance st;
              let args = parse_args st in
              expect_sym st Sla_lexer.R_paren "')'";
-             loop { edesc = Method_call (e, field, args); espan = sp }
-         | _ -> loop { edesc = Field (e, field); espan = sp }))
+             fun base ->
+               { edesc = Method_call (base, field, args); espan = sp }
+         | _ -> fun base -> { edesc = Field (base, field); espan = sp })
+  in
+  (* One [[idx]] / [[lo..hi]] step as a builder over its base;
+     the bracket itself is already consumed.  Slice
+     expressions [a[lo..hi]] (str_view substring): either bound
+     may be omitted ([a[..hi]], [a[lo..]], [a[..]]).  Desugared
+     to the [__str_slice] intrinsic; the lowering resolves the
+     base type (String/Str/slice/Vec/array view, bounds
+     clamped) and rejects other bases loudly. *)
+  let parse_bracket_step sp : expr -> expr =
+    let lo =
+      match kind st with
+      | Sla_lexer.Symbol Sla_lexer.Range -> None
+      | _ -> Some (parse_expr st)
+    in
+    match kind st with
+    | Sla_lexer.Symbol Sla_lexer.Range ->
+        advance st;
+        let hi =
+          match kind st with
+          | Sla_lexer.Symbol Sla_lexer.R_bracket -> None
+          | _ -> Some (parse_expr st)
+        in
+        expect_sym st Sla_lexer.R_bracket "']' after slice";
+        let lo =
+          match lo with
+          | Some lo -> lo
+          | None -> { edesc = Int_lit ("0", None); espan = sp }
+        in
+        fun base ->
+          let args =
+            match hi with
+            | Some hi -> [ base; lo; hi ]
+            | None -> [ base; lo ]
+          in
+          { edesc = Call ("__str_slice", args); espan = sp }
+    | _ -> (
+        match lo with
+        | Some idx ->
+            expect_sym st Sla_lexer.R_bracket "']' after index";
+            fun base -> { edesc = Index (base, idx); espan = sp }
+        | None -> err st "expected an index or '..' after '['")
+  in
+  let parse_call_args () =
+    (* The ['('] is the current token. *)
+    advance st;
+    let args = parse_args st in
+    expect_sym st Sla_lexer.R_paren "')'";
+    args
+  in
+  let rec loop e absorb =
+    let plain_step sp step =
+      match absorb with
+      | Some (recv, ph, template) ->
+          let template' = step template in
+          loop
+            { edesc = Opt_chain (recv, ph, template'); espan = sp }
+            (Some (recv, ph, template'))
+      | None -> loop (step e) None
+    in
+    let opt_step sp step =
+      let ph = ph_name sp in
+      let template = step { edesc = Ident ph; espan = sp } in
+      loop
+        { edesc = Opt_chain (e, ph, template); espan = sp }
+        (Some (e, ph, template))
+    in
+    match kind st with
+    | Sla_lexer.Symbol Sla_lexer.Dot ->
+        let sp = span st in
+        advance st;
+        plain_step sp (parse_dot_step sp)
+    | Sla_lexer.Symbol Sla_lexer.Question_dot ->
+        let sp = span st in
+        advance st;
+        (match kind st with
+         | Sla_lexer.Symbol Sla_lexer.L_bracket ->
+             advance st;
+             opt_step sp (parse_bracket_step sp)
+         | Sla_lexer.Symbol Sla_lexer.L_paren ->
+             let args = parse_call_args () in
+             opt_step sp (fun base ->
+                 { edesc = Apply (base, args); espan = sp })
+         | _ -> opt_step sp (parse_dot_step sp))
     | Sla_lexer.Symbol Sla_lexer.L_bracket ->
         let sp = span st in
         advance st;
-        (* Slice expressions [a[lo..hi]] (str_view substring):
-           either bound may be omitted ([a[..hi]], [a[lo..]],
-           [a[..]]).  Desugared to the [__str_slice] intrinsic;
-           the lowering resolves the base type (String/Str/
-           slice/Vec/array view, bounds clamped) and rejects
-           other bases loudly. *)
-        let lo =
-          match kind st with
-          | Sla_lexer.Symbol Sla_lexer.Range -> None
-          | _ -> Some (parse_expr st)
-        in
-        (match kind st with
-         | Sla_lexer.Symbol Sla_lexer.Range ->
-             advance st;
-             let hi =
-               match kind st with
-               | Sla_lexer.Symbol Sla_lexer.R_bracket -> None
-               | _ -> Some (parse_expr st)
-             in
-             expect_sym st Sla_lexer.R_bracket "']' after slice";
-             let lo =
-               match lo with
-               | Some lo -> lo
-               | None -> { edesc = Int_lit ("0", None); espan = sp }
-             in
-             let args =
-               match hi with
-               | Some hi -> [ e; lo; hi ]
-               | None -> [ e; lo ]
-             in
-             loop { edesc = Call ("__str_slice", args); espan = sp }
-         | _ -> (
-             match lo with
-             | Some idx ->
-                 expect_sym st Sla_lexer.R_bracket "']' after index";
-                 loop { edesc = Index (e, idx); espan = sp }
-             | None ->
-                 err st "expected an index or '..' after '['"))
+        plain_step sp (parse_bracket_step sp)
     | Sla_lexer.Symbol Sla_lexer.L_paren ->
         (match e.edesc with
          | Ident name ->
-             advance st;
-             let args = parse_args st in
-             expect_sym st Sla_lexer.R_paren "')'";
-             loop { edesc = Call (name, args); espan = e.espan }
+             let args = parse_call_args () in
+             loop { edesc = Call (name, args); espan = e.espan } None
          | Closure _ ->
              (* Immediately-invoked closure literal (unit 12;
                 referee #13). *)
-             advance st;
-             let args = parse_args st in
-             expect_sym st Sla_lexer.R_paren "')'";
-             loop { edesc = Apply (e, args); espan = e.espan }
+             let args = parse_call_args () in
+             loop { edesc = Apply (e, args); espan = e.espan } None
          | Borrow ({ edesc = Closure _; _ } as lit) ->
              (* [^|x| ...](args): the move marker on a directly
                 invoked literal. *)
-             advance st;
-             let args = parse_args st in
-             expect_sym st Sla_lexer.R_paren "')'";
-             loop { edesc = Apply (lit, args); espan = e.espan }
+             let args = parse_call_args () in
+             loop { edesc = Apply (lit, args); espan = e.espan } None
          | _ ->
              err st
                "call target must be a function name, a method, a \
                 Type::name associated function, or a closure \
-                literal in sla unit 12")
+                literal in sla unit 12 (use ?.() for an optional \
+                call on an Option payload)")
     | Sla_lexer.Keyword "as" ->
         let sp = span st in
         advance st;
         let ty = parse_ty st in
-        loop { edesc = Cast (e, ty); espan = sp }
+        loop { edesc = Cast (e, ty); espan = sp } None
     | Sla_lexer.Symbol Sla_lexer.Question_mark ->
         (* [e?] try propagation vs the ternary [c ? a : b]
            (unit 21 S3a L5), mirroring the referee parser:
            speculatively parse a ternary then-branch; when a
            [:] follows, the [?] is the ternary's and is left
            for [parse_expr] (which owns the loosest
-           precedence); otherwise the [?] is the postfix try
-           operator and postfix chaining continues. *)
+           precedence); otherwise a following [[...]] or
+           [(...)] makes it an optional index/call
+           ([e?[idx]] / [e?(args)], 2026-12-24) and anything
+           else the postfix try operator, with postfix
+           chaining continuing either way. *)
         let sp = span st in
         let saved_pos = st.pos in
         let saved_toks = Array.copy st.toks in
@@ -727,11 +800,19 @@ and parse_postfix st =
         if ternary_ok then e
         else begin
           advance st;
-          loop { edesc = Try e; espan = sp }
+          match kind st with
+          | Sla_lexer.Symbol Sla_lexer.L_bracket ->
+              advance st;
+              opt_step sp (parse_bracket_step sp)
+          | Sla_lexer.Symbol Sla_lexer.L_paren ->
+              let args = parse_call_args () in
+              opt_step sp (fun base ->
+                  { edesc = Apply (base, args); espan = sp })
+          | _ -> loop { edesc = Try e; espan = sp } None
         end
     | _ -> e
   in
-  loop (parse_primary st)
+  loop (parse_primary st) None
 
 and parse_args st =
   match kind st with
@@ -1564,6 +1645,28 @@ and parse_block st =
         loop ()
     | _ ->
         let e = parse_expr st in
+        (match kind st with
+         | Sla_lexer.Symbol Sla_lexer.Question_question_equal ->
+             (* [place ??= rhs] (2026-12-24): logical nullish
+                assignment over an [Option] place; chained
+                [a ??= b ??= c] is not in the subset and the
+                second [??=] fails the [';'] expectation
+                loudly. *)
+             (match e.edesc with
+              | Ident _ | Index _ | Field _ | Deref _ ->
+                  advance st;
+                  let value = parse_expr st in
+                  expect_sym st Sla_lexer.Semicolon "';'";
+                  stmts :=
+                    { sdesc = Nullish_assign (e, value);
+                      sspan = e.espan } :: !stmts;
+                  loop ()
+              | _ ->
+                  err st
+                    "??= target must be a variable, a field \
+                     path, or an array index holding an Option \
+                     (an optional chain is not assignable)")
+         | _ ->
         (match assign_op_of (kind st) with
          | Some op ->
              (match e.edesc with
@@ -1649,7 +1752,7 @@ and parse_block st =
                          err st
                            (Printf.sprintf
                               "expected ';' or '}', found %s"
-                              (Sla_lexer.describe (cur st))))))
+                              (Sla_lexer.describe (cur st)))))))
   in
   loop ();
   { stmts = List.rev !stmts; tail = !tail }

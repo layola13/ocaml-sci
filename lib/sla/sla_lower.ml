@@ -3090,7 +3090,8 @@ and static_ty ctx env (e : expr) : ty option =
   | Switch_expr _ -> Some (Prim Sa_types.Void)
   | Cast (_, ty) -> Some ty
   | Generic_call _ | Generic_struct_lit _ | Generic_enum_lit _
-  | Some_ctor _ | None_ctor | Ok_ctor _ | Err_ctor _ ->
+  | Some_ctor _ | None_ctor | Ok_ctor _ | Err_ctor _
+  | Opt_chain _ | Nullish _ ->
       None
 
 (* The primitive type an integer literal should take (unit 16,
@@ -3191,7 +3192,7 @@ let macro_classify_params (macros : (string, macro_decl) Hashtbl.t)
   and walk_stmt shadowed (s : stmt) =
     match s.sdesc with
     | Let (n, _, v) -> walk_expr shadowed v; n :: shadowed
-    | Place_assign (p, _, v) ->
+    | Place_assign (p, _, v) | Nullish_assign (p, v) ->
         (match macro_root_ident p with
          | Some n -> mark_place shadowed n
          | None -> ());
@@ -3308,6 +3309,12 @@ let macro_classify_params (macros : (string, macro_decl) Hashtbl.t)
     | Generic_struct_lit (_, _, fields, update) ->
         List.iter (fun (_, v) -> walk_expr shadowed v) fields;
         (match update with Some b -> walk_expr shadowed b | None -> ())
+    | Opt_chain (recv, ph, template) ->
+        walk_expr shadowed recv;
+        walk_expr (ph :: shadowed) template
+    | Nullish (a, b) ->
+        walk_expr shadowed a;
+        walk_expr shadowed b
     | Some_ctor v | Ok_ctor v | Err_ctor v -> walk_expr shadowed v
     | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
     | None_ctor -> ()
@@ -3458,7 +3465,7 @@ let macro_consume_classes (macros : (string, macro_decl) Hashtbl.t) =
       | Let (n, _, v) ->
           let (st, falls) = walk_expr breaks shadowed st v in
           (st, falls, n :: shadowed)
-      | Place_assign (p, _, v) ->
+      | Place_assign (p, _, v) | Nullish_assign (p, v) ->
           let (st, falls) = walk_expr breaks shadowed st p in
           if not falls then (st, false, shadowed)
           else
@@ -3717,6 +3724,15 @@ let macro_consume_classes (macros : (string, macro_decl) Hashtbl.t) =
           List.fold_left
             (fun (st, falls) (_, v) -> seq st falls (fun st -> walk_expr breaks shadowed st v))
             (st, true) fields
+      | Opt_chain (recv, ph, template) ->
+          let (st, falls) = walk_expr breaks shadowed st recv in
+          if falls then
+            walk_expr breaks (ph :: shadowed) st template
+          else (st, falls)
+      | Nullish (a, b) ->
+          let (st, falls) = walk_expr breaks shadowed st a in
+          if falls then walk_expr breaks shadowed st b
+          else (st, falls)
       | Some_ctor v | Ok_ctor v | Err_ctor v ->
           walk_expr breaks shadowed st v
       | Closure (ps, body) ->
@@ -3799,6 +3815,8 @@ let macro_expand_body (fresh : string -> string) (m : macro_decl)
         ((n, Macro_subst_ident n') :: env, mk (Let (n', ann, v')))
     | Place_assign (p, op, v) ->
         (env, mk (Place_assign (subst_expr env p, op, subst_expr env v)))
+    | Nullish_assign (p, v) ->
+        (env, mk (Nullish_assign (subst_expr env p, subst_expr env v)))
     | Return (Some e) -> (env, mk (Return (Some (subst_expr env e))))
     | Return None | Break | Continue -> (env, s)
     | Expr_stmt e -> (env, mk (Expr_stmt (subst_expr env e)))
@@ -3896,6 +3914,12 @@ let macro_expand_body (fresh : string -> string) (m : macro_decl)
              ( name, targs,
                List.map (fun (f, v) -> (f, subst_expr env v)) fields,
                Option.map (subst_expr env) update ))
+    | Opt_chain (recv, ph, template) ->
+        mk
+          (Opt_chain
+             ( subst_expr env recv, ph,
+               subst_expr ((ph, Macro_subst_ident ph) :: env) template ))
+    | Nullish (a, b) -> mk (Nullish (subst_expr env a, subst_expr env b))
     | Some_ctor v -> mk (Some_ctor (subst_expr env v))
     | Ok_ctor v -> mk (Ok_ctor (subst_expr env v))
     | Err_ctor v -> mk (Err_ctor (subst_expr env v))
@@ -3949,7 +3973,8 @@ let macro_expand_body (fresh : string -> string) (m : macro_decl)
 let rec mw_root_of_expr (e : expr) : string option =
   match e.edesc with
   | Ident n -> Some n
-  | Field (b, _) | Index (b, _) | Deref b | Ref b | Borrow b | Try b ->
+  | Field (b, _) | Index (b, _) | Deref b | Ref b | Borrow b | Try b
+  | Opt_chain (b, _, _) | Nullish (b, _) ->
       mw_root_of_expr b
   | _ -> None
 
@@ -4073,6 +4098,12 @@ let mw_scan_func ctx (target : string) (body : block) : bool =
       | Unary (_, a) | Cast (a, _) | Ref a | Borrow a | Deref a | Try a
       | Some_ctor a | Ok_ctor a | Err_ctor a ->
           scan_expr shadow a
+      | Opt_chain (recv, ph, template) ->
+          scan_expr shadow recv;
+          scan_expr (ph :: shadow) template
+      | Nullish (a, b) ->
+          scan_expr shadow a;
+          scan_expr shadow b
       | Index (a, i) ->
           scan_expr shadow a;
           scan_expr shadow i
@@ -4109,7 +4140,8 @@ let mw_scan_func ctx (target : string) (body : block) : bool =
                     else ignore n
                 | _ -> ());
                shadow := name :: !shadow
-           | Place_assign (target_e, _, v) ->
+           | Place_assign (target_e, _, v)
+           | Nullish_assign (target_e, v) ->
                if root_is_target !shadow target_e then found := true;
                scan_expr !shadow target_e;
                scan_expr !shadow v
@@ -4277,6 +4309,12 @@ let compute_borrow_writes ctx (stmts : stmt list) (tail : expr option) :
     | Unary (_, a) | Cast (a, _) | Ref a | Borrow a | Deref a | Try a
     | Some_ctor a | Ok_ctor a | Err_ctor a ->
         scan_expr shadow a
+    | Opt_chain (recv, ph, template) ->
+        scan_expr shadow recv;
+        scan_expr (ph :: shadow) template
+    | Nullish (a, b) ->
+        scan_expr shadow a;
+        scan_expr shadow b
     | Index (a, i) ->
         scan_expr shadow a;
         scan_expr shadow i
@@ -4308,7 +4346,7 @@ let compute_borrow_writes ctx (stmts : stmt list) (tail : expr option) :
               | Some src -> aliases := (name, src) :: !aliases
               | None -> ())
          | _ -> ())
-    | Place_assign (target_e, _, v) ->
+    | Place_assign (target_e, _, v) | Nullish_assign (target_e, v) ->
         (match root_name target_e with
          | Some n when not (List.mem n shadow) -> mark n
          | _ -> ());
@@ -5396,7 +5434,8 @@ and expr_root_name (e : expr) : string list =
   match e.edesc with
   | Ident n -> [ n ]
   | Borrow inner | Deref inner | Try inner -> expr_root_name inner
-  | Field (b, _) -> expr_root_name b
+  | Field (b, _) | Opt_chain (b, _, _) | Nullish (b, _) ->
+      expr_root_name b
   | _ -> []
 
 (* Function-exit release (unit 21 S3a L5): the function body
@@ -5810,6 +5849,12 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
          pointer at type [&pointee]. *)
       let (addr, pointee) = ref_value_addr ctx env place in
       (Reg addr, Ref_ty pointee)
+  | Opt_chain _ ->
+      err e.espan
+        "optional chaining (?.) in a macro body is not in          this subset (macro bodies are not monomorphized);          move the chain to the call site"
+  | Nullish _ ->
+      err e.espan
+        "nullish coalescing (??) in a macro body is not in          this subset (macro bodies are not monomorphized);          move it to the call site"
   | Generic_call _ | Generic_struct_lit _ | Generic_enum_lit _
   | Some_ctor _ | None_ctor | Ok_ctor _ | Err_ctor _ ->
       err e.espan "internal: generic construct was not monomorphized"
@@ -11435,7 +11480,8 @@ and aggregate_home ctx env (e : expr) : string * ty =
                  have fields in sla unit 7"
                 (ty_name bty)))
   | Struct_lit _ | Enum_lit _ | Call _ | Method_call _
-  | Assoc_call _ | If_expr _ | Match_expr _ | Deref _ | Try _ ->
+  | Assoc_call _ | If_expr _ | Match_expr _ | Deref _ | Try _
+  | Opt_chain _ | Nullish _ ->
       let (opnd, ty) = lower_expr ctx env ~expected:None e in
       (match ty with
        | Struct_ty _ | Enum_ty _ -> (operand_text opnd, ty)
@@ -17443,7 +17489,7 @@ and free_scalar_captures (env : env) (params : closure_param list)
   and walk_stmt bound (s : stmt) =
     match s.sdesc with
     | Let (n, _, v) -> walk_expr bound v; n :: bound
-    | Place_assign (place, _, v) ->
+    | Place_assign (place, _, v) | Nullish_assign (place, v) ->
         walk_expr bound place; walk_expr bound v; bound
     | Return (Some e) -> walk_expr bound e; bound
     | Return None | Break | Continue -> bound
@@ -17514,7 +17560,7 @@ and collect_carried env (b : block) : string list =
   and walk_stmt locals (s : stmt) =
     match s.sdesc with
     | Let (n, _, v) -> walk_expr locals v; n :: locals
-    | Place_assign (place, _, v) ->
+    | Place_assign (place, _, v) | Nullish_assign (place, v) ->
         walk_expr locals place;
         walk_expr locals v;
         (match place.edesc with
@@ -17656,7 +17702,8 @@ and body_has_continue (b : block) : bool =
     | Continue -> true
     | Block_stmt b -> in_block b
     | Expr_stmt e -> in_expr e
-    | Place_assign (p, _, v) -> in_expr p || in_expr v
+    | Place_assign (p, _, v) | Nullish_assign (p, v) ->
+        in_expr p || in_expr v
     | Let (_, _, v) -> in_expr v
     | Return (Some e) -> in_expr e
     | _ -> false
@@ -19591,6 +19638,11 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            emit_terminator ctx (Printf.sprintf "jmp %s" l_cont);
            (env, true)
        | [] -> err s.sspan "continue outside a loop")
+  | Nullish_assign _ ->
+      err s.sspan
+        "nullish assignment (??=) in a macro body is not in \
+         this subset (macro bodies are not monomorphized); \
+         move it to the call site"
 
 (* Unit 21 d23 (DEF-D23): Vec element inference for
    unannotated [Vec::new()] bindings.
@@ -19968,6 +20020,9 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
           (match base with Some b -> walk_expr b | None -> ())
       | Generic_enum_lit (_, _, _, fields) ->
           List.iter (fun (_, fexpr) -> walk_expr fexpr) fields
+      | Opt_chain (recv, _ph, template) ->
+          walk_expr recv; walk_expr template
+      | Nullish (a, b) -> walk_expr a; walk_expr b
       | Some_ctor e' -> walk_expr e'
       | Ok_ctor e' -> walk_expr e'
       | Err_ctor e' -> walk_expr e'
@@ -20023,7 +20078,7 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
           (match ann with
            | Some t -> tenv_add name t
            | None -> ())
-      | Place_assign (place, _, value) ->
+      | Place_assign (place, _, value) | Nullish_assign (place, value) ->
           walk_expr value;
           (match place.edesc with
            | Index (t, i) -> walk_expr t; walk_expr i
