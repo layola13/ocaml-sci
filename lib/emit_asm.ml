@@ -13142,7 +13142,7 @@ sa_std_http2_perform_server_handshake|}
     ja .Lsa_fmt_fail
     push r10
     push r11
-    lea rdi, [r11+16]
+    lea rdi, [r11+17]
     call .Lsa_heap_alloc
     pop r11
     pop r10
@@ -13155,6 +13155,7 @@ sa_std_http2_perform_server_handshake|}
     lea rdi, [rax+16]
     cld
     rep movsb
+    mov byte ptr [rdi], 0
     ret
 .Lsa_fmt_fail:
     xor eax, eax
@@ -19120,13 +19121,14 @@ sa_term_restore_set_active:
     mov rcx, [rip + sa_heap_cursor]
     mov rdx, rcx
     add rdx, r8
-    add rdx, 23
+    add rdx, 24
     and rdx, -16
     cmp rdx, SA_HEAP_BYTES
     ja .Lgv_alloc_raw_fail
     mov [rip + sa_heap_cursor], rdx
     lea rax, [rip + sa_heap]
     add rax, rcx
+    mov byte ptr [rax+r8], 0
     ret
 .Lgv_alloc_raw_fail:
     xor eax, eax
@@ -19524,13 +19526,14 @@ sa_growvec_free:
     mov rcx, [rip + sa_heap_cursor]
     mov rdx, rcx
     add rdx, r8
-    add rdx, 23
+    add rdx, 24
     and rdx, -16
     cmp rdx, SA_HEAP_BYTES
     ja .Ltime_alloc_raw_fail
     mov [rip + sa_heap_cursor], rdx
     lea rax, [rip + sa_heap]
     add rax, rcx
+    mov byte ptr [rax+r8], 0
     ret
 .Ltime_alloc_raw_fail:
     xor eax, eax
@@ -20878,13 +20881,14 @@ sa_time_get_day:
     mov rcx, [rip + sa_heap_cursor]
     mov rdx, rcx
     add rdx, r8
-    add rdx, 23
+    add rdx, 24
     and rdx, -16
     cmp rdx, SA_HEAP_BYTES
     ja .Lenv_alloc_raw_fail
     mov [rip + sa_heap_cursor], rdx
     lea rax, [rip + sa_heap]
     add rax, rcx
+    mov byte ptr [rax+r8], 0
     ret
 .Lenv_alloc_raw_fail:
     xor eax, eax
@@ -20989,6 +20993,7 @@ sa_time_get_day:
     mov rcx, r13
     cld
     rep movsb
+    mov byte ptr [rdi], 0
     lea rax, [rbx+8]
     jmp .Lenv_buf_out
 .Lenv_buf_fail:
@@ -22587,13 +22592,14 @@ sa_env_buffer_free:
     mov rcx, [rip + sa_heap_cursor]
     mov rdx, rcx
     add rdx, r8
-    add rdx, 23
+    add rdx, 24
     and rdx, -16
     cmp rdx, SA_HEAP_BYTES
     ja .Lio_alloc_raw_fail
     mov [rip + sa_heap_cursor], rdx
     lea rax, [rip + sa_heap]
     add rax, rcx
+    mov byte ptr [rax+r8], 0
     ret
 .Lio_alloc_raw_fail:
     xor eax, eax
@@ -23269,13 +23275,14 @@ sa_io_writev_pairs:
     mov rcx, [rip + sa_heap_cursor]
     mov rdx, rcx
     add rdx, r8
-    add rdx, 23
+    add rdx, 24
     and rdx, -16
     cmp rdx, SA_HEAP_BYTES
     ja .Lh_alloc_raw_fail
     mov [rip + sa_heap_cursor], rdx
     lea rax, [rip + sa_heap]
     add rax, rcx
+    mov byte ptr [rax+r8], 0
     ret
 .Lh_alloc_raw_fail:
     xor eax, eax
@@ -36851,7 +36858,7 @@ sa_string_code_point_at|}
     mov rcx, [rip + sa_heap_cursor]
     mov rdx, rcx
     add rdx, r8
-    add rdx, 39
+    add rdx, 40
     and rdx, -16
     cmp rdx, SA_HEAP_BYTES
     ja .Lsa_str_alloc_fail
@@ -36861,6 +36868,7 @@ sa_string_code_point_at|}
     mov [rax], r8
     mov [rax+8], r8
     mov [rax+16], r8
+    mov byte ptr [rax+r8+24], 0
     add rax, 8
     ret
 .Lsa_str_alloc_fail:
@@ -36876,6 +36884,7 @@ sa_string_code_point_at|}
     lea rdi, [rax+16]
     cld
     rep movsb
+    mov byte ptr [rdi], 0
 .Lsf_ret:
     ret|};
     (* .Lsa_str_decode: in rdi=ptr rsi=len rdx=idx -> rax=1/0, r8=cp, r9=width *)
@@ -38026,6 +38035,7 @@ sa_string_code_point_at|}
     mov rdi, [rsp+64]
     cld
     rep movsb
+    mov byte ptr [rdi], 0
     jmp .Lrep_done_handle
 .Lrep_empty_all:
     mov rax, [rsp+40]
@@ -38064,6 +38074,7 @@ sa_string_code_point_at|}
     mov rdi, [rsp+64]
     cld
     rep movsb
+    mov byte ptr [rdi], 0
     jmp .Lrep_done_handle
 .Lrep_general:
     mov rax, [rsp+24]
@@ -38141,6 +38152,8 @@ sa_string_code_point_at|}
     inc qword ptr [rsp+72]
     jmp .Lrep_tailcopy
 .Lrep_patch:
+    mov rcx, [rsp+64]
+    mov byte ptr [rcx], 0
     mov rax, [rsp+56]
     mov rcx, [rsp+64]
     sub rcx, rax
@@ -38215,7 +38228,7 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     mov rcx, [rip + sa_heap_cursor]
     mov rdx, rcx
     add rdx, r8
-    add rdx, 39
+    add rdx, 40
     and rdx, -16
     cmp rdx, SA_HEAP_BYTES
     ja .Lsa_fs_alloc_fail
@@ -38225,6 +38238,7 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     mov [rax], r8
     mov [rax+8], r8
     mov [rax+16], r8
+    mov byte ptr [rax+r8+24], 0
     add rax, 8
     ret
 .Lsa_fs_alloc_fail:
@@ -38239,6 +38253,7 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     lea rdi, [rax+16]
     cld
     rep movsb
+    mov byte ptr [rdi], 0
 .Lfsf_ret:
     ret
 .Lsa_fs_map_err:
@@ -38581,6 +38596,7 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
 .Lfsra_done:
     mov rax, [rsp+32]
     mov rcx, [rsp+40]
+    mov byte ptr [rax+rcx+16], 0
     mov [rax], rcx
     add rsp, 8768
     ret
@@ -38788,7 +38804,7 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     mov rcx, [rip + sa_heap_cursor]
     mov rdx, rcx
     add rdx, r8
-    add rdx, 23
+    add rdx, 24
     and rdx, -16
     cmp rdx, SA_HEAP_BYTES
     ja .Lsrf_close_fail
@@ -38796,6 +38812,7 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     lea rax, [rip + sa_heap]
     add rax, rcx
     mov [rax], r8
+    mov byte ptr [rax+r8+8], 0
     add rax, 8
     mov [rsp+4120], rax
     mov qword ptr [rsp+4128], 0
@@ -38815,6 +38832,9 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     add [rsp+4128], rax
     jmp .Lsrf_loop
 .Lsrf_done:
+    mov rax, [rsp+4120]
+    mov rcx, [rsp+4112]
+    mov byte ptr [rax+rcx], 0
     mov rdi, [rsp+4104]
     mov eax, 3
     syscall
@@ -41301,6 +41321,8 @@ sa_fs_write_file_base64|}
     add qword ptr [rsp+32], 4
     jmp .Lb64d_loop
 .Lb64d_ret:
+    mov rcx, [rsp+24]
+    mov byte ptr [rcx], 0
     mov rax, [rsp+16]
     mov rcx, [rsp+40]
     mov [rax], rcx
@@ -42535,6 +42557,7 @@ sa_std_fs_dir_entries_get sa_fs_read_dir_json sa_std_fs_read_dir_json|}
     jae .Lfse_p1skip
     inc qword ptr [rsp+24]
     mov rax, [rsp+104]
+    inc rax
     add [rsp+32], rax
 .Lfse_p1skip:
     mov rax, [rsp+80]
@@ -42684,6 +42707,8 @@ sa_std_fs_dir_entries_get sa_fs_read_dir_json sa_std_fs_read_dir_json|}
     mov rdi, [rsp+48]
     cld
     rep movsb
+    mov byte ptr [rdi], 0
+    inc rdi
     mov [rsp+48], rdi
     inc qword ptr [rsp+56]
 .Lfse_p2skip:
@@ -42841,6 +42866,7 @@ sa_std_fs_dir_entries_get sa_fs_read_dir_json sa_std_fs_read_dir_json|}
     mov [rax+16], rdi
     cld
     rep movsb
+    mov byte ptr [rdi], 0
     mov rcx, [rsp+16]
     mov rax, [rsp+32]
     mov [rcx], rax
@@ -43642,13 +43668,14 @@ sa_http_server_serve_threaded|}
     mov rcx, [rip + sa_heap_cursor]
     mov rdx, rcx
     add rdx, r8
-    add rdx, 23
+    add rdx, 24
     and rdx, -16
     cmp rdx, SA_HEAP_BYTES
     ja .Lsa_net_alloc_fail
     mov [rip + sa_heap_cursor], rdx
     lea rax, [rip + sa_heap]
     add rax, rcx
+    mov byte ptr [rax+r8], 0
     ret
 .Lsa_net_alloc_fail:
     xor eax, eax
@@ -60509,7 +60536,7 @@ sa_http_server_serve_threaded|}
     mov rcx, [rip + sa_heap_cursor]
     mov rdx, rcx
     add rdx, r8
-    add rdx, 23
+    add rdx, 24
     and rdx, -16
     cmp rdx, SA_HEAP_BYTES
     ja .Lha_fail
@@ -60517,6 +60544,7 @@ sa_http_server_serve_threaded|}
     lea rax, [rip + sa_heap]
     add rax, rcx
     mov [rax], r8
+    mov byte ptr [rax+r8+8], 0
     add rax, 8
     ret
 .Lha_fail:
@@ -61401,7 +61429,7 @@ sa_hmac_sha256_hex:
     mov rcx, [rip + sa_heap_cursor]
     mov rdx, rcx
     add rdx, r8
-    add rdx, 23
+    add rdx, 24
     and rdx, -16
     cmp rdx, SA_HEAP_BYTES
     ja .L15a_fail
@@ -61409,6 +61437,7 @@ sa_hmac_sha256_hex:
     lea rax, [rip + sa_heap]
     add rax, rcx
     mov [rax], r8
+    mov byte ptr [rax+r8+8], 0
     add rax, 8
     ret
 .L15a_fail:
@@ -61995,7 +62024,7 @@ sa_http_server_serve_threaded|}
     mov rcx, [rip + sa_heap_cursor]
     mov rdx, rcx
     add rdx, r8
-    add rdx, 23
+    add rdx, 24
     and rdx, -16
     cmp rdx, SA_HEAP_BYTES
     ja .Lck_alloc_fail
@@ -62003,6 +62032,7 @@ sa_http_server_serve_threaded|}
     lea rax, [rip + sa_heap]
     add rax, rcx
     mov [rax], r8
+    mov byte ptr [rax+r8+8], 0
     add rax, 8
     ret
 .Lck_alloc_fail:
@@ -75117,13 +75147,14 @@ sa_std_process_into_pidfd sa_std_process_abort|}
     mov rcx, [rip + sa_heap_cursor]
     mov rdx, rcx
     add rdx, r8
-    add rdx, 23
+    add rdx, 24
     and rdx, -16
     cmp rdx, SA_HEAP_BYTES
     ja .Lpa_fail
     mov [rip + sa_heap_cursor], rdx
     lea rax, [rip + sa_heap]
     add rax, rcx
+    mov byte ptr [rax+r8], 0
     ret
 .Lpa_fail:
     xor eax, eax
@@ -75165,7 +75196,7 @@ sa_std_process_into_pidfd sa_std_process_abort|}
     mov rcx, [rip + sa_heap_cursor]
     mov rdx, rcx
     add rdx, r8
-    add rdx, 39
+    add rdx, 40
     and rdx, -16
     cmp rdx, SA_HEAP_BYTES
     ja .Lpaf_fail
@@ -75175,6 +75206,7 @@ sa_std_process_into_pidfd sa_std_process_abort|}
     mov [rax], r8
     mov [rax+8], r8
     mov [rax+16], r8
+    mov byte ptr [rax+r8+24], 0
     add rax, 8
     ret
 .Lpaf_fail:
@@ -76632,6 +76664,7 @@ sa_std_process_exit_status_continued|}
          e (lp ^ "done1:");
          e {|    mov rcx, [rsp+64]
     mov rax, [rsp+72]
+    mov byte ptr [rcx+rax+16], 0
     mov [rcx], rax
     mov r11, 65536
     call .Lsa_proc_alloc_fmt|};
@@ -76658,6 +76691,7 @@ sa_std_process_exit_status_continued|}
          e (lp ^ "done2:");
          e {|    mov rcx, [rsp+80]
     mov rax, [rsp+88]
+    mov byte ptr [rcx+rax+16], 0
     mov [rcx], rax
     mov rdi, [rsp+56]
     xor esi, esi
