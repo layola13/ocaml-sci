@@ -323,6 +323,7 @@ let run_batch_backend label (module S : Def_cache.STORE) =
   in
   let batch envtag =
     Def_cache.assemble_obj_batch (module S) ~dir ~envtag ~jobs
+      ~parallel:2
       ~read_source:read
       ~load_source:(fun _path src -> Compile.load_source src)
       ~verify:Compile.verify ~write_out:write

@@ -335,3 +335,83 @@ caveat, not introduced by batch.
 Probe: def_cache_test 135/0 (adds batch cold / stat-skip /
 touch digest-skip / one-change closure=2 / deleted-.o rebuild /
 envtag rekey, both stores).
+
+## Unit 7: changed-unit slope (k=50 under 3s)
+
+User order 2026-12-24: the fine gradient (k = 1/2/5/10/20/30/50
+independent rounds) showed k=50 at 10.70s -- passing at k=1-2
+is not passing.  Target: 50 changed definitions rebuild-all
+under 3s, marginal slope from ~0.21s/changed module to under
+0.05.  Per-changed-module profile (50 units, aggregate marks)
+found the slope was not emit:
+
+1. `@import`/`INCLUDE` bypass scan was a naive
+   `String.sub`-per-position substring search over the whole
+   source, run twice per changed unit (assemble + batch
+   cacheable check): ~0.16s of a 0.26s unit wall.  Now a
+   memchr-anchored scan, once; cacheability is read off the
+   assemble reason.  Source digest computed once per unit
+   instead of up to three times.
+2. Duck journal: hex-encoded Marshal meta/texts doubled
+   journal bytes, manifest v1 was written alongside its v2
+   superset, and batch rewrote the hot prefix/suffix record
+   per changed unit.  Meta/texts now ride raw in binary-safe
+   cells (legacy hex decodes), v1 is read-only legacy, and
+   batch does not store hot records (stat-skip supersedes
+   them; a stale hot record stays digest-valid for a revert,
+   a deleted .o rebuilds via splice).  Duck auto-compaction
+   threshold raised 8MiB -> 64MiB for this store: a def-cache
+   directory is rebuildable, and the ~150MB snapshot rewrite
+   at batch close (~1s) dwarfed the append it saved; the
+   bounded cost is journal replay on open.
+3. In-process caches: content-addressed section/fragment
+   entries, meta (write-through), decoded fragments and
+   prefix/suffix text encodings repeat across units in a
+   batch and are cached by key/digest.
+4. Skeleton inline-callee inclusion was bounded by 64KiB
+   section size; inlineability is bounded by instruction
+   count (SA_INLINE_MAX_BODY, default 128), so inclusion is
+   now line-count bounded (max_body + slack).  Skeleton
+   parse+verify aggregate over 50 changed units fell
+   1.05s -> 0.37s.
+5. Batch parallelism: `--jobs N` (default 2; measured best
+   on this 1.5-CPU box, jobs=1 k=50 3.46s, jobs=2 2.33s,
+   jobs=4 2.97s in interleaved trials).  Stat-skip stays in
+   the parent; changed units run in forked workers on a
+   copy-on-write store snapshot, store mutations are
+   recorded and replayed by the parent in chunk order, and
+   a dead worker's chunk is redone serially (mutations not
+   replayed).  Cold seed loses some cross-worker section
+   reuse (seed 16.3s here vs 21s serial earlier runs under
+   different load; not a controlled comparison).
+
+Gradient retest, same 100-module simulated project, independent
+rounds from hot seed, rebuild-all to .o, load ~1.6:
+
+| changed defs k | def-batch |
+|---|---|
+| hot unchanged | 0.180s (96 skip + 4 processed) |
+| 1 | 0.15s |
+| 2 | 0.17s |
+| 5 | 0.33s |
+| 10 | 0.47s |
+| 20 | 0.99s |
+| 30 | 1.67s |
+| 50 | **2.51s** |
+
+Marginal slope k=1..50 ~0.048s/changed module (was ~0.21).
+Skipped .o byte-untouched every round.  Correctness sample
+(batch .o vs fresh-dir full .o) 5/10 byte-identical this run
+(7/10 in serial runs): parallel seed changes which reused
+sections a unit splices, and cross-module reused sections
+differ in local label numbering / stack slots / register
+choice; semantic equivalence is still not byte-proven -- the
+standing caveat, widened by parallelism, stated plainly.
+Hot rounds still reprocess a few units whose recorded .o stat
+does not match on the immediately following batch (also seen
+serially); the next batch stat-skips them.
+
+Probe: def_cache_test 135/0 (batch now exercised at
+parallel=2 on both stores, covering worker mutation replay:
+cold parallel, stat-skip, touch digest-skip, one-change
+closure=2, deleted-.o rebuild, envtag rekey).

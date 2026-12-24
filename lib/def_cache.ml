@@ -52,6 +52,31 @@ let edge_kind_name = function
 
 let hash_of section = Digest.to_hex (Digest.string section)
 
+(* Substring search without allocating a substring per position.
+   The naive [String.sub source i m = pat] scan cost ~40ms per
+   pattern per MB of SA (measured 2026-12-24: two patterns over
+   a 2.1MB unit = 0.082s, and the batch path scanned twice,
+   ~0.16s of a 0.26s changed-unit wall -- the dominant slope
+   term at k=50).  Anchor on the first byte via the C memchr
+   behind [String.index_from_opt], verify in place. *)
+let contains_substring source pat =
+  let n = String.length source and m = String.length pat in
+  if m = 0 then true
+  else if m > n then false
+  else
+    let rec verify i j =
+      j >= m || (source.[i + j] = pat.[j] && verify i (j + 1))
+    in
+    let rec go i =
+      match String.index_from_opt source i pat.[0] with
+      | None -> false
+      | Some i ->
+          if i + m > n then false
+          else if verify i 1 then true
+          else go (i + 1)
+    in
+    go 0
+
 (* ---------- definition splitting ---------- *)
 
 let is_ident c =
@@ -293,8 +318,31 @@ let hex_decode s =
   done;
   Bytes.unsafe_to_string b
 
+(* Marshal payloads in duck Text cells ride raw (cells are
+   length-prefixed binary-safe, as fragments already rely on);
+   hex doubled every meta/texts journal byte, and journal bytes
+   are what trip duck auto-compaction (8MiB) into a whole-file
+   snapshot rewrite at batch close.  Legacy hex cells decode. *)
+let marshal_cell x = "RAW1\n" ^ Marshal.to_string x []
+
+let unmarshal_cell s =
+  if String.length s > 5 && String.sub s 0 5 = "RAW1\n" then
+    Marshal.from_string (String.sub s 5 (String.length s - 5)) 0
+  else Marshal.from_string (hex_decode s) 0
+
 module Duck_store : STORE = struct
-  type t = { db : Duck_db.db; path : string; mutable dirty : bool }
+  type t = {
+    db : Duck_db.db;
+    path : string;
+    mutable dirty : bool;
+    (* in-process caches: section/fragment entries are
+       content-addressed by key and immutable, meta is
+       write-through cached; a batch over a project re-fetches
+       the same shared sections for every changed unit *)
+    frag_cache : (string, asm_entry) Hashtbl.t;
+    section_cache : (string, asm_entry) Hashtbl.t;
+    meta_cache : (string, string option) Hashtbl.t;
+  }
   let name = "duck"
 
   let die = function Ok x -> x | Error e -> failwith ("duck-db: " ^ e)
@@ -322,7 +370,21 @@ module Duck_store : STORE = struct
     ensure_table "asm_meta" [ "k"; "v" ] [ "k" ];
     ensure_table "asm_fragments"
       [ "key"; "name"; "texts"; "panics"; "frag" ] [ "key" ];
-    { db; path; dirty = false }
+    (* A def-cache directory is a rebuildable cache, not a
+       precious database: duck's default 8MiB journal
+       compaction threshold rewrites the whole ~150MB snapshot
+       at batch close once accumulated journal passes it
+       (~1s, measured 2026-12-24), dwarfing the append it
+       saves.  Raise the bound so compaction is amortized over
+       hundreds of changed units; the cost is journal replay
+       on open, bounded by the same 64MiB. *)
+    ignore
+      (Duck_db.set_journal_compaction db ~max_frames:100000
+         ~max_bytes:(64 * 1024 * 1024));
+    { db; path; dirty = false;
+      frag_cache = Hashtbl.create 1024;
+      section_cache = Hashtbl.create 256;
+      meta_cache = Hashtbl.create 256 }
 
   let text = function Duck_db.Text s -> s | _ -> ""
 
@@ -382,7 +444,7 @@ module Duck_store : STORE = struct
 
   (* text literals may hold arbitrary bytes: hex-encode the
      Marshal of the (literal,label) list into the text cell *)
-  let fetch_asm t keys =
+  let fetch_asm_uncached t keys =
     if keys = [] then []
     else begin
       let rows =
@@ -396,7 +458,7 @@ module Duck_store : STORE = struct
                a_hash = text (List.nth row 2);
                a_section = text (List.nth row 3);
                a_texts =
-                 (Marshal.from_string (hex_decode (text (List.nth row 4))) 0
+                 (unmarshal_cell (text (List.nth row 4))
                   : (string * string) list);
                a_panics =
                  (match text (List.nth row 5) with
@@ -417,7 +479,26 @@ module Duck_store : STORE = struct
         rows
     end
 
-  let fetch_asm_obj t keys =
+  let fetch_cached cache uncached t keys =
+    let hits = ref [] and missing = ref [] in
+    List.iter
+      (fun k ->
+         match Hashtbl.find_opt cache k with
+         | Some a -> hits := a :: !hits
+         | None -> missing := k :: !missing)
+      keys;
+    if !missing = [] then !hits
+    else begin
+      if Hashtbl.length cache > 16384 then Hashtbl.clear cache;
+      let fetched = uncached t (List.rev !missing) in
+      List.iter (fun a -> Hashtbl.replace cache a.a_key a) fetched;
+      !hits @ fetched
+    end
+
+  let fetch_asm t keys =
+    fetch_cached t.section_cache fetch_asm_uncached t keys
+
+  let fetch_asm_obj_uncached t keys =
     if keys = [] then []
     else begin
       let rows =
@@ -432,7 +513,7 @@ module Duck_store : STORE = struct
                a_hash = "";
                a_section = "";
                a_texts =
-                 (Marshal.from_string (hex_decode (text (List.nth row 2))) 0
+                 (unmarshal_cell (text (List.nth row 2))
                   : (string * string) list);
                a_panics =
                  (match panics_s with
@@ -452,6 +533,9 @@ module Duck_store : STORE = struct
                a_fragment = text (List.nth row 4) }))
         rows
     end
+
+  let fetch_asm_obj t keys =
+    fetch_cached t.frag_cache fetch_asm_obj_uncached t keys
 
   (* Content-addressed sections are a shared hot package:
      [deleted] definitions do not evict sections other units
@@ -473,7 +557,7 @@ module Duck_store : STORE = struct
                         Duck_db.Text a.a_hash;
                         Duck_db.Text a.a_section;
                         Duck_db.Text
-                          (hex_encode (Marshal.to_string a.a_texts []));
+                          (marshal_cell a.a_texts);
                         Duck_db.Text
                           (String.concat ","
                              (List.map string_of_int
@@ -495,6 +579,14 @@ module Duck_store : STORE = struct
            ignore
              (Duck_db.delete_by_key t.db "asm_fragments" "key" k))
         stale_keys;
+      List.iter
+        (fun a ->
+           if a.a_fragment = "" then
+             Hashtbl.remove t.frag_cache a.a_key)
+        section_entries;
+      List.iter
+        (fun a -> Hashtbl.replace t.section_cache a.a_key a)
+        section_entries;
       let frag_entries =
         List.filter (fun a -> a.a_fragment <> "") entries
       in
@@ -505,7 +597,7 @@ module Duck_store : STORE = struct
                      (fun a ->
                         [ Duck_db.Text a.a_key; Duck_db.Text a.a_name;
                           Duck_db.Text
-                            (hex_encode (Marshal.to_string a.a_texts []));
+                            (marshal_cell a.a_texts);
                           Duck_db.Text
                             (String.concat ","
                                (List.map string_of_int
@@ -513,15 +605,27 @@ module Duck_store : STORE = struct
                                    @ a.a_panics)));
                           Duck_db.Text a.a_fragment ])
                      frag_entries)));
+      List.iter
+        (fun a -> Hashtbl.replace t.frag_cache a.a_key a)
+        frag_entries;
       t.dirty <- true
     end
 
   let get_meta t k =
-    match
-      die (Duck_db.lookup_many_by t.db "asm_meta" "k" [ Duck_db.Text k ])
-    with
-    | [ row :: _ ] -> Some (text (List.nth row 1))
-    | _ -> None
+    match Hashtbl.find_opt t.meta_cache k with
+    | Some v -> v
+    | None ->
+        let v =
+          match
+            die
+              (Duck_db.lookup_many_by t.db "asm_meta" "k"
+                 [ Duck_db.Text k ])
+          with
+          | [ row :: _ ] -> Some (text (List.nth row 1))
+          | _ -> None
+        in
+        Hashtbl.replace t.meta_cache k v;
+        v
 
   let set_meta t kvs =
     if kvs <> [] then begin
@@ -945,10 +1049,29 @@ let render_text_parts parts =
 
 (* Returns (result, backfilled entries whose fragment was
    re-encoded from section text and should be stored). *)
+(* Decoded fragments and text encodings repeat across units in
+   a batch (shared sections, identical prefix/suffix); both are
+   pure functions of content, so cache by key/digest in-process.
+   Cleared wholesale past a bound rather than LRU-tracked. *)
+let decoded_frag_cache : (string, Obj_encode.fragment) Hashtbl.t =
+  Hashtbl.create 1024
+
+let encoded_text_cache :
+    (string, (Obj_encode.fragment, Obj_encode.reject) result) Hashtbl.t =
+  Hashtbl.create 256
+
 let render_obj_parts parts =
   let backfill = ref [] in
   let frag_of_text text =
-    Obj_encode.encode_fragment_string text
+    let k = hash_of text in
+    match Hashtbl.find_opt encoded_text_cache k with
+    | Some r -> r
+    | None ->
+        if Hashtbl.length encoded_text_cache > 4096 then
+          Hashtbl.clear encoded_text_cache;
+        let r = Obj_encode.encode_fragment_string text in
+        Hashtbl.replace encoded_text_cache k r;
+        r
   in
   let rec collect acc = function
     | [] -> Ok (List.rev acc)
@@ -957,13 +1080,19 @@ let render_obj_parts parts =
          | Ok fr -> collect (fr :: acc) rest
          | Error rj -> Error rj.Obj_encode.rj_why)
     | (_, Cached_section a) :: rest ->
-        (match fragment_of_entry a with
-         | Ok (fr, back) ->
-             (match back with
-              | Some e -> backfill := e :: !backfill
-              | None -> ());
-             collect (fr :: acc) rest
-         | Error why -> Error why)
+        (match Hashtbl.find_opt decoded_frag_cache a.a_key with
+         | Some fr -> collect (fr :: acc) rest
+         | None ->
+             (match fragment_of_entry a with
+              | Ok (fr, back) ->
+                  if Hashtbl.length decoded_frag_cache > 16384 then
+                    Hashtbl.clear decoded_frag_cache;
+                  Hashtbl.replace decoded_frag_cache a.a_key fr;
+                  (match back with
+                   | Some e -> backfill := e :: !backfill
+                   | None -> ());
+                  collect (fr :: acc) rest
+              | Error why -> Error why))
   in
   let prof = Sys.getenv_opt "SA_DEFCACHE_PROFILE" <> None in
   let t0 = Unix.gettimeofday () in
@@ -1001,7 +1130,7 @@ type hot_record = {
 
 let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~close_store ~dir:_ ~source ~envtag
     ~unit_id ~hot_meta_key ~source_digest ~load_source ~verify
-    ~obj ~seed_fragments =
+    ~obj ~seed_fragments ~store_hot =
   let prof = Sys.getenv_opt "SA_DEFCACHE_PROFILE" <> None in
   let t_prof = ref (Unix.gettimeofday ()) in
   let mark label =
@@ -1031,7 +1160,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
                (string * string) list
                * (string * string * string) list
                * (string * string) list =
-             Marshal.from_string (hex_decode v) 0
+             unmarshal_cell v
            in
            let edges =
              List.map
@@ -1053,7 +1182,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
              (try
                 let (h, e) :
                     (string * string) list * (string * string) list =
-                  Marshal.from_string (hex_decode v) 0
+                  unmarshal_cell v
                 in
                 (h, e, [], None)
               with _ -> ([], [], [], None)))
@@ -1426,24 +1555,22 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
   in
   let store_back ?hot new_entries =
     S.store_asm store new_entries ~deleted;
-    let manifest =
-      ( List.map (fun d -> (d.name, d.hash)) defs,
-        List.map (fun e -> (e.src, e.dst)) edges )
-    in
     let manifest2 =
       ( List.map (fun d -> (d.name, d.hash)) defs,
         List.map
           (fun e -> (e.src, e.dst, edge_kind_name e.ekind)) edges,
         Hashtbl.fold (fun n h acc -> (n, h) :: acc) norm_cache [] )
     in
-    let kvs =
-      [ (manifest_key, hex_encode (Marshal.to_string manifest []));
-        (manifest2_key, hex_encode (Marshal.to_string manifest2 [])) ]
-    in
+    (* manifest v1 is no longer written: v2 is a superset and
+       the reader prefers it; a stale/absent v1 only costs a
+       downgraded binary its changed-set precision, never
+       correctness (fingerprint keys guard reuse). *)
+    let kvs = [ (manifest2_key, marshal_cell manifest2) ] in
     let kvs =
       match hot with
       | Some (prefix, suffix)
-        when String.length prefix + String.length suffix <= 4194304 ->
+        when store_hot
+             && String.length prefix + String.length suffix <= 4194304 ->
           let r =
             { hot_source_digest = source_digest;
               hot_envtag = envtag;
@@ -1453,7 +1580,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
               hot_suffix = suffix;
               hot_keys = func_keys }
           in
-          (hot_meta_key, hex_encode (Marshal.to_string r [])) :: kvs
+          (hot_meta_key, marshal_cell r) :: kvs
       | _ -> kvs
     in
     S.set_meta store kvs
@@ -1763,10 +1890,38 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
         in
         List.iter
           (fun n -> Hashtbl.replace include_bodies n ()) emit_names;
+        (* Inlineability is bounded by instruction count
+           (SA_INLINE_MAX_BODY, default 128, env-clamped to
+           512), and instructions are at most one per line, so
+           a callee whose section has more lines than that
+           plus label/blank slack cannot inline under any
+           setting the envtag covers.  The old flat 64KiB
+           bound dragged multi-10KiB bodies into the skeleton
+           parse+verify for nothing. *)
+        let max_body =
+          match Sys.getenv_opt "SA_INLINE_MAX_BODY" with
+          | Some v ->
+              (match int_of_string_opt v with
+               | Some n -> max 0 (min 512 n)
+               | None -> 128)
+          | None -> 128
+        in
         let small n =
           match Hashtbl.find_opt current n with
-          | Some d -> d.kind = Func && String.length d.section <= 65536
-          | None -> false
+          | Some d when d.kind = Func
+                        && String.length d.section <= 65536 ->
+              let limit = max_body + 128 in
+              let sec = d.section in
+              let lines = ref 0 in
+              let i = ref 0 in
+              let len = String.length sec in
+              while !i < len && !lines <= limit do
+                (match String.index_from_opt sec !i '\n' with
+                 | Some j -> incr lines; i := j + 1
+                 | None -> i := len)
+              done;
+              !lines <= limit
+          | _ -> false
         in
         let hop1 = ref [] in
         List.iter
@@ -1799,9 +1954,11 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
                    "\nL_ENTRY:\n    __dc_stub = stack_alloc 1048576\n    panic(0)\n"
              | _ -> Buffer.add_string buf d.section)
           defs;
+        mark "skeleton-build";
         let m = load_source (Buffer.contents buf) in
+        mark "skeleton-load";
         ignore (verify m);
-        mark "skeleton parse+verify";
+        mark "skeleton-verify";
         (* seeds: exact for parsed bodies, stored for reused *)
         let seeds = seed_map_of m in
         List.iter
@@ -1935,8 +2092,8 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
             | None -> do_full "splice-failed"))
 
 let assemble_gen (type a) (module S : STORE with type t = a)
-    ~shared_store ~dir ~source ~envtag ~unit_id
-    ~load_source ~verify ~obj ~seed_fragments =
+    ~shared_store ~dir ~source ~source_digest ~envtag ~unit_id
+    ~load_source ~verify ~obj ~seed_fragments ~store_hot =
   (* Cache keys cover only the root source text.  A unit that
      still carries @import / INCLUDE-family tokens depends on
      files outside the key, so it must bypass the cache
@@ -1944,15 +2101,8 @@ let assemble_gen (type a) (module S : STORE with type t = a)
      the caller feeds flattened SA.  Token scan is
      conservative: a mention in a comment/string also
      bypasses, which costs speed, never correctness. *)
-  let contains pat =
-    let n = String.length source and m = String.length pat in
-    let rec go i =
-      i + m <= n
-      && (String.sub source i m = pat || go (i + 1))
-    in
-    go 0
-  in
-  if contains "@import" || contains "INCLUDE" then begin
+  if contains_substring source "@import"
+     || contains_substring source "INCLUDE" then begin
     let m = load_source source in
     ignore (verify m);
     let text =
@@ -1985,7 +2135,11 @@ let assemble_gen (type a) (module S : STORE with type t = a)
         let s = S.open_store dir in
         (s, fun () -> S.close s)
   in
-  let source_digest = hash_of source in
+  let source_digest =
+    match source_digest with
+    | Some d -> d
+    | None -> hash_of source
+  in
   let hot_meta_key = "asm_hot:" ^ unit_id in
   let hot_hit =
     match S.get_meta store0 hot_meta_key with
@@ -1993,7 +2147,7 @@ let assemble_gen (type a) (module S : STORE with type t = a)
     | Some v ->
         (try
            let r : hot_record =
-             Marshal.from_string (hex_decode v) 0
+             unmarshal_cell v
            in
            if r.hot_source_digest = source_digest
               && r.hot_envtag = envtag
@@ -2004,7 +2158,7 @@ let assemble_gen (type a) (module S : STORE with type t = a)
     assemble_asm_slow (module S) ~store:store0 ~close_store:close0
       ~dir ~source
       ~envtag ~unit_id ~hot_meta_key ~source_digest
-      ~load_source ~verify ~obj ~seed_fragments
+      ~load_source ~verify ~obj ~seed_fragments ~store_hot
   in
   match hot_hit with
   | Some r ->
@@ -2052,8 +2206,10 @@ let assemble_gen (type a) (module S : STORE with type t = a)
 let assemble_asm ?(seed_fragments = false) (module S : STORE) ~dir
     ~source ~envtag ~unit_id ~load_source ~verify =
   match
-    assemble_gen (module S) ~shared_store:None ~dir ~source ~envtag
+    assemble_gen (module S) ~shared_store:None ~dir ~source
+      ~source_digest:None ~envtag
       ~unit_id ~load_source ~verify ~obj:false ~seed_fragments
+      ~store_hot:true
   with
   | (Text_out text, st) -> (text, st)
   | _ -> failwith "def-cache: internal text/object mismatch"
@@ -2067,8 +2223,10 @@ let assemble_asm ?(seed_fragments = false) (module S : STORE) ~dir
 let assemble_obj (module S : STORE) ~dir ~source ~envtag ~unit_id
     ~load_source ~verify =
   match
-    assemble_gen (module S) ~shared_store:None ~dir ~source ~envtag
+    assemble_gen (module S) ~shared_store:None ~dir ~source
+      ~source_digest:None ~envtag
       ~unit_id ~load_source ~verify ~obj:true ~seed_fragments:true
+      ~store_hot:true
   with
   | (Obj_out bytes, st) -> (Ok bytes, st)
   | (Obj_fallback_out (why, asm), st) -> (Error (why, asm), st)
@@ -2206,25 +2364,56 @@ let batch_save_state dir tbl =
 let stat_opt path =
   try Some (Unix.stat path) with Unix.Unix_error _ -> None
 
-let source_cacheable source =
-  let contains pat =
-    let n = String.length source and m = String.length pat in
-    let rec go i =
-      i + m <= n && (String.sub source i m = pat || go (i + 1))
-    in
-    go 0
-  in
-  not (contains "@import" || contains "INCLUDE")
+(* Store mutations a batch worker makes, recorded for replay
+   by the parent: workers run on a copy-on-write snapshot of
+   the shared store (fork), so their writes would otherwise
+   vanish with the child.  The worker also applies each
+   mutation locally, so later units in its chunk see earlier
+   units' sections/manifests exactly as in serial order
+   within the chunk. *)
+type store_mutation =
+  | Mut_store of def list * edge list * string list
+  | Mut_store_asm of asm_entry list * string list
+  | Mut_set_meta of (string * string) list
 
-(* [jobs] run serially in this process.  [read_source] and
+module Recording_store (S : STORE) :
+  STORE with type t = S.t * store_mutation list ref = struct
+  type t = S.t * store_mutation list ref
+  let name = S.name
+  let open_store _ = failwith "def-cache: recording store is shared-only"
+  let hashes (s, _) = S.hashes s
+  let fetch (s, _) = S.fetch s
+  let reverse_dependents (s, _) = S.reverse_dependents s
+  let store (s, rec_) ~defs ~edges ~deleted =
+    rec_ := Mut_store (defs, edges, deleted) :: !rec_;
+    S.store s ~defs ~edges ~deleted
+  let fetch_asm (s, _) = S.fetch_asm s
+  let fetch_asm_obj (s, _) = S.fetch_asm_obj s
+  let store_asm (s, rec_) entries ~deleted =
+    rec_ := Mut_store_asm (entries, deleted) :: !rec_;
+    S.store_asm s entries ~deleted
+  let get_meta (s, _) = S.get_meta s
+  let set_meta (s, rec_) kvs =
+    rec_ := Mut_set_meta kvs :: !rec_;
+    S.set_meta s kvs
+  let close _ = ()
+end
+
+(* [jobs] stat-skip in this process; the rest run serially
+   here ([parallel] <= 1) or in forked workers sharing a
+   copy-on-write store snapshot, with store mutations
+   replayed by the parent in chunk order.  A worker that
+   dies has its chunk redone serially in the parent (its
+   mutations are not replayed), so a crash costs time, never
+   a silently half-recorded cache.  [read_source] and
    [write_out] are the caller's file IO (same contract as the
    single-unit CLI); [fallback asm out why] must produce [out]
    from the fallback .s text and return an exit code, exactly
    like --emit-obj fallback.  Returns per-unit results in job
    order; the caller reports and exits nonzero if any code is. *)
 let assemble_obj_batch (module S0 : STORE)
-    ~dir ~envtag ~jobs ~read_source ~load_source ~verify ~write_out
-    ~fallback =
+    ~dir ~envtag ~jobs ~parallel ~read_source ~load_source ~verify
+    ~write_out ~fallback =
   let module S = S0 in
   let digest_check =
     Sys.getenv_opt "SA_DEFCACHE_BATCH_DIGEST" = Some "1"
@@ -2251,12 +2440,16 @@ let assemble_obj_batch (module S0 : STORE)
        Hashtbl.replace seen_units j.bj_unit_id ();
        Hashtbl.replace seen_outs j.bj_out ())
     jobs;
-  let run_job j =
-    let t0 = Unix.gettimeofday () in
-    let src_stat = stat_opt j.bj_src in
-    let record = Hashtbl.find_opt state j.bj_unit_id in
-    let skip =
-      match (record, src_stat) with
+  (* Parent-side stat-skip classification (no source read, no
+     store open).  With digest proof requested the unit goes
+     to a worker, whose digest-skip check reads the source. *)
+  let stat_skip j =
+    if digest_check then None
+    else
+      let t0 = Unix.gettimeofday () in
+      match
+        (Hashtbl.find_opt state j.bj_unit_id, stat_opt j.bj_src)
+      with
       | (Some r, Some ss)
         when r.rec_cacheable && r.rec_src = j.bj_src
              && r.rec_out = j.bj_out && r.rec_envtag = envtag
@@ -2270,95 +2463,242 @@ let assemble_obj_batch (module S0 : STORE)
                   && r.rec_out_mtime = os.Unix.st_mtime
                   && r.rec_out_ctime = os.Unix.st_ctime
                   && r.rec_out_ino = os.Unix.st_ino ->
-               (not digest_check)
-               || hash_of (read_source j.bj_src) = r.rec_src_digest
-           | _ -> false)
-      | _ -> false
+               Some
+                 { br_unit_id = j.bj_unit_id;
+                   br_reason = "stat-skip"; br_stats = None;
+                   br_code = 0;
+                   br_wall = Unix.gettimeofday () -. t0 }
+           | _ -> None)
+      | _ -> None
+  in
+  (* Process one non-skipped unit.  Returns the result and the
+     batch record to install ([None] removes any record).
+     [recording] is [Some] in a forked worker. *)
+  let process_job recording j =
+    let t0 = Unix.gettimeofday () in
+    let src_stat = stat_opt j.bj_src in
+    let record = Hashtbl.find_opt state j.bj_unit_id in
+    let source = read_source j.bj_src in
+    (* one digest per processed unit, shared by the
+       digest-skip proof, assemble's hot check and the
+       batch record (was computed up to three times) *)
+    let source_digest = hash_of source in
+    (* Stat moved but content did not (touch, checkout
+       refresh): digest proof + live .o still skips, and the
+       record stat is refreshed so the next batch is a pure
+       stat-skip. *)
+    let digest_skip_record =
+      match (record, src_stat, stat_opt j.bj_out) with
+      | (Some r, Some ss, Some os)
+        when r.rec_cacheable && r.rec_src = j.bj_src
+             && r.rec_out = j.bj_out && r.rec_envtag = envtag
+             && r.rec_out_size = os.Unix.st_size
+             && r.rec_out_mtime = os.Unix.st_mtime
+             && r.rec_out_ctime = os.Unix.st_ctime
+             && r.rec_out_ino = os.Unix.st_ino
+             && source_digest = r.rec_src_digest ->
+          Some
+            { r with rec_src_size = ss.Unix.st_size;
+                     rec_src_mtime = ss.Unix.st_mtime;
+                     rec_src_ctime = ss.Unix.st_ctime;
+                     rec_src_ino = ss.Unix.st_ino }
+      | _ -> None
     in
-    if skip then
-      { br_unit_id = j.bj_unit_id; br_reason = "stat-skip";
-        br_stats = None; br_code = 0;
-        br_wall = Unix.gettimeofday () -. t0 }
-    else begin
-      let source = read_source j.bj_src in
-      (* Stat moved but content did not (touch, checkout
-         refresh): digest proof + live .o still skips, and the
-         record stat is refreshed so the next batch is a pure
-         stat-skip. *)
-      let digest_skip =
-        match (record, src_stat, stat_opt j.bj_out) with
-        | (Some r, Some _, Some os)
-          when r.rec_cacheable && r.rec_src = j.bj_src
-               && r.rec_out = j.bj_out && r.rec_envtag = envtag
-               && r.rec_out_size = os.Unix.st_size
-               && r.rec_out_mtime = os.Unix.st_mtime
-               && r.rec_out_ctime = os.Unix.st_ctime
-               && r.rec_out_ino = os.Unix.st_ino
-               && hash_of source = r.rec_src_digest ->
-            let ss = Option.get src_stat in
-            Hashtbl.replace state j.bj_unit_id
-              { r with rec_src_size = ss.Unix.st_size;
-                       rec_src_mtime = ss.Unix.st_mtime;
-                       rec_src_ctime = ss.Unix.st_ctime;
-                       rec_src_ino = ss.Unix.st_ino };
-            true
-        | _ -> false
-      in
-      if digest_skip then
-        { br_unit_id = j.bj_unit_id; br_reason = "digest-skip";
-          br_stats = None; br_code = 0;
-          br_wall = Unix.gettimeofday () -. t0 }
-      else begin
-      let (result, st) =
-        match
-          assemble_gen (module S) ~shared_store:(Some (get_store ()))
-            ~dir ~source ~envtag ~unit_id:j.bj_unit_id
+    match digest_skip_record with
+    | Some r ->
+        ( { br_unit_id = j.bj_unit_id; br_reason = "digest-skip";
+            br_stats = None; br_code = 0;
+            br_wall = Unix.gettimeofday () -. t0 },
+          Some r )
+    | None ->
+        let assemble_with (type a)
+            (module M : STORE with type t = a) (shared : a) =
+          assemble_gen (module M) ~shared_store:(Some shared)
+            ~dir ~source ~source_digest:(Some source_digest) ~envtag
+            ~unit_id:j.bj_unit_id
             ~load_source:(load_source j.bj_src) ~verify ~obj:true
             ~seed_fragments:true
-        with
-        | (Obj_out bytes, st) -> (Ok bytes, st)
-        | (Obj_fallback_out (why, asm), st) -> (Error (why, asm), st)
-        | _ -> failwith "def-cache: internal text/object mismatch"
-      in
-      let code =
-        match result with
-        | Ok bytes -> write_out j.bj_out bytes; 0
-        | Error (why, asm) -> fallback asm j.bj_out why
-      in
-      (* Record only a successful build whose source stat did
-         not move under us; a moved stat redoes next batch. *)
-      (match (code, src_stat, stat_opt j.bj_src, stat_opt j.bj_out)
-       with
-       | (0, Some before, Some after, Some os)
-         when before.Unix.st_size = after.Unix.st_size
-              && before.Unix.st_mtime = after.Unix.st_mtime
-              && before.Unix.st_ctime = after.Unix.st_ctime
-              && before.Unix.st_ino = after.Unix.st_ino ->
-           Hashtbl.replace state j.bj_unit_id
-             { rec_unit_id = j.bj_unit_id; rec_src = j.bj_src;
-               rec_out = j.bj_out; rec_envtag = envtag;
-               rec_cacheable = source_cacheable source;
-               rec_src_size = after.Unix.st_size;
-               rec_src_mtime = after.Unix.st_mtime;
-               rec_src_ctime = after.Unix.st_ctime;
-               rec_src_ino = after.Unix.st_ino;
-               rec_src_digest = hash_of source;
-               rec_out_size = os.Unix.st_size;
-               rec_out_mtime = os.Unix.st_mtime;
-               rec_out_ctime = os.Unix.st_ctime;
-               rec_out_ino = os.Unix.st_ino }
-       | _ -> Hashtbl.remove state j.bj_unit_id);
-      { br_unit_id = j.bj_unit_id; br_reason = st.asm_reason;
-        br_stats = Some st; br_code = code;
-        br_wall = Unix.gettimeofday () -. t0 }
-      end
-    end
+            (* batch stat-skip supersedes the hot record for
+               unchanged units and a changed unit hot-misses
+               anyway; rewriting prefix/suffix meta per changed
+               unit is pure journal bytes toward compaction.
+               A stale hot record stays valid for a revert
+               (digest-checked), and a deleted .o rebuilds via
+               the splice path. *)
+            ~store_hot:false
+        in
+        let (result, st) =
+          match
+            match recording with
+            | Some rec_ ->
+                let module R = Recording_store (S) in
+                assemble_with (module R) (get_store (), rec_)
+            | None -> assemble_with (module S) (get_store ())
+          with
+          | (Obj_out bytes, st) -> (Ok bytes, st)
+          | (Obj_fallback_out (why, asm), st) ->
+              (Error (why, asm), st)
+          | _ -> failwith "def-cache: internal text/object mismatch"
+        in
+        let code =
+          match result with
+          | Ok bytes -> write_out j.bj_out bytes; 0
+          | Error (why, asm) -> fallback asm j.bj_out why
+        in
+        (* Record only a successful build whose source stat did
+           not move under us; a moved stat redoes next batch. *)
+        let new_record =
+          match (code, src_stat, stat_opt j.bj_src, stat_opt j.bj_out)
+          with
+          | (0, Some before, Some after, Some os)
+            when before.Unix.st_size = after.Unix.st_size
+                 && before.Unix.st_mtime = after.Unix.st_mtime
+                 && before.Unix.st_ctime = after.Unix.st_ctime
+                 && before.Unix.st_ino = after.Unix.st_ino ->
+              Some
+                { rec_unit_id = j.bj_unit_id; rec_src = j.bj_src;
+                  rec_out = j.bj_out; rec_envtag = envtag;
+                  rec_cacheable = st.asm_reason <> "import-bypass";
+                  rec_src_size = after.Unix.st_size;
+                  rec_src_mtime = after.Unix.st_mtime;
+                  rec_src_ctime = after.Unix.st_ctime;
+                  rec_src_ino = after.Unix.st_ino;
+                  rec_src_digest = source_digest;
+                  rec_out_size = os.Unix.st_size;
+                  rec_out_mtime = os.Unix.st_mtime;
+                  rec_out_ctime = os.Unix.st_ctime;
+                  rec_out_ino = os.Unix.st_ino }
+          | _ -> None
+        in
+        ( { br_unit_id = j.bj_unit_id; br_reason = st.asm_reason;
+            br_stats = Some st; br_code = code;
+            br_wall = Unix.gettimeofday () -. t0 },
+          new_record )
   in
-  let results =
-    Fun.protect
-      ~finally:(fun () ->
-        (match !store with Some s -> S.close s | None -> ());
-        batch_save_state dir state)
-      (fun () -> List.map run_job jobs)
+  let apply_record j = function
+    | Some r -> Hashtbl.replace state j.bj_unit_id r
+    | None -> Hashtbl.remove state j.bj_unit_id
   in
-  results
+  let run () =
+    let indexed = List.mapi (fun i j -> (i, j)) jobs in
+    let results : batch_result option array =
+      Array.make (List.length jobs) None
+    in
+    let todo = ref [] in
+    List.iter
+      (fun (i, j) ->
+         match stat_skip j with
+         | Some r -> results.(i) <- Some r
+         | None -> todo := (i, j) :: !todo)
+      indexed;
+    let todo = List.rev !todo in
+    let run_serial chunk =
+      List.iter
+        (fun (i, j) ->
+           let (r, record) = process_job None j in
+           apply_record j record;
+           results.(i) <- Some r)
+        chunk
+    in
+    if parallel <= 1 || List.length todo <= 1 then run_serial todo
+    else begin
+      (* open before fork: workers share the loaded snapshot *)
+      ignore (get_store ());
+      let workers = min parallel (List.length todo) in
+      let chunks = Array.make workers [] in
+      List.iteri
+        (fun n item ->
+           let w = n mod workers in
+           chunks.(w) <- item :: chunks.(w))
+        todo;
+      let children =
+        Array.mapi
+          (fun _ chunk ->
+             let chunk = List.rev chunk in
+             match Unix.fork () with
+             | 0 ->
+                 (try
+                    let recording = ref [] in
+                    let out =
+                      List.map
+                        (fun (i, j) ->
+                           let (r, record) =
+                             process_job (Some recording) j
+                           in
+                           (i, r, record))
+                        chunk
+                    in
+                    let path =
+                      Filename.concat dir
+                        (Printf.sprintf ".batch-worker-%d.marshal"
+                           (Unix.getpid ()))
+                    in
+                    let oc = open_out_bin path in
+                    Marshal.to_channel oc
+                      (out, List.rev !recording) [];
+                    close_out oc;
+                    Unix._exit 0
+                  with e ->
+                    Printf.eprintf
+                      "[def-cache-obj-batch] worker %d failed: %s\n%!"
+                      (Unix.getpid ()) (Printexc.to_string e);
+                    Unix._exit 3)
+             | pid -> (pid, chunk))
+          chunks
+      in
+      Array.iter
+        (fun (pid, chunk) ->
+           let (_, status) = Unix.waitpid [] pid in
+           let path =
+             Filename.concat dir
+               (Printf.sprintf ".batch-worker-%d.marshal" pid)
+           in
+           let payload =
+             match status with
+             | Unix.WEXITED 0 ->
+                 (try
+                    let ic = open_in_bin path in
+                    let v :
+                        (int * batch_result * batch_record option) list
+                        * store_mutation list =
+                      Marshal.from_channel ic
+                    in
+                    close_in ic;
+                    Some v
+                  with _ -> None)
+             | _ -> None
+           in
+           (try Sys.remove path with Sys_error _ -> ());
+           match payload with
+           | Some (out, mutations) ->
+               let s = get_store () in
+               List.iter
+                 (function
+                   | Mut_store (defs, edges, deleted) ->
+                       S.store s ~defs ~edges ~deleted
+                   | Mut_store_asm (entries, deleted) ->
+                       S.store_asm s entries ~deleted
+                   | Mut_set_meta kvs -> S.set_meta s kvs)
+                 mutations;
+               List.iter
+                 (fun (i, r, record) ->
+                    apply_record (List.nth jobs i) record;
+                    results.(i) <- Some r)
+                 out
+           | None ->
+               Printf.eprintf
+                 "[def-cache-obj-batch] worker %d lost; redoing %d units serially\n%!"
+                 pid (List.length chunk);
+               run_serial chunk)
+        children
+    end;
+    Array.to_list results
+    |> List.map (function
+         | Some r -> r
+         | None -> failwith "def-cache batch: missing result")
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      (match !store with Some s -> S.close s | None -> ());
+      batch_save_state dir state)
+    run

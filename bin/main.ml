@@ -51,8 +51,8 @@ let usage =
   \          re-emitted/fragment-encoded, reused definitions merge\n\
   \          stored encoded fragments (no whole .s, no as)\n\
   \  def-cache-pack <file.sa> --def-cache-dir DIR  seed hot package\n\
-  \  def-cache-obj-batch --def-cache-dir DIR <manifest.tsv> [--store duck|file]\n\
-  \          one process for many units (manifest lines:\n\
+  \  def-cache-obj-batch --def-cache-dir DIR <manifest.tsv> [--store duck|file] [--jobs N]\n\
+  \          batch for many units, --jobs fork workers default 2 (manifest lines:\n\
   \          unit-id<TAB>src.sa<TAB>out.o, or src.sa<TAB>out.o);\n\
   \          unchanged units with a live .o are stat-skipped\n\
   \          (no source read, no duck open, no .o rewrite)\n\
@@ -1485,6 +1485,16 @@ let do_def_cache_obj_batch opts _flags pos =
   let results =
     Def_cache.assemble_obj_batch store_mod ~dir
       ~envtag:(def_cache_envtag ()) ~jobs
+      ~parallel:
+        (match opt_value opts "jobs" with
+         | None -> 2
+         | Some v ->
+             (match int_of_string_opt v with
+              | Some n when n >= 1 -> n
+              | _ ->
+                  Printf.eprintf
+                    "error: --jobs expects positive int\n%!";
+                  exit 2))
       ~read_source:read_file
       ~load_source:(fun path src ->
         Compile.load_source ~filename:path src)
