@@ -702,6 +702,28 @@ let test_unit4 () =
        let h = Holder { v: Vec::new() }; !h; \
        return arr[0] as i32 + arr[3] as i32; }"
     241;
+  (* S4c ArmF native rerun regressions: raw-ptr C-string
+     surface (const NUL termination), string switch on a ptr
+     scrutinee, and the i32! fallible payload at +4. *)
+  expect_run "raw ptr len + str_eq (S4c ArmF)"
+    "fn get() -> ptr { return \"hi\"; } \
+     fn pick(s: ptr) -> i32 { if str_eq(s, \"sla\") { return 3; }; \
+       return 0; } \
+     fn main() -> i32 { return len(get()) as i32 * 10 + pick(\"sla\"); }"
+    23;
+  expect_run "string switch ptr scrutinee (S4c ArmF)"
+    "fn pick(s: ptr) -> i32 { let r: i32 = 9; \
+       switch s { \"a\" => { r = 1; }, \"b\" => { r = 2; }, \
+         default => {}, }; return r; } \
+     fn main() -> i32 { return pick(\"b\") * 10 + pick(\"z\"); }"
+    29;
+  expect_run "fallible i32 payload (S4c ArmF)"
+    "@import \"sa_std/testing/assert.sai\"\n\
+     fn main() -> i32 { let r = sa_test_fallible_i32_value(42); \
+       let out: i32 = 0; \
+       match r { Ok(v) => { out = v; }, Err(e) => { out = 0 - e; }, }; \
+       return out; }"
+    42;
   expect_sla_error "reject unresolved hashmap import"
     "@import \"sa_std/deque.sa\"\nfn main() -> i32 { return 0; }"
     "not resolved";

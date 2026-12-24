@@ -432,8 +432,15 @@ let emit_load ctx dst ty base offset =
   if Hashtbl.mem ctx.fallible_regs base && offset = 0L then begin
     load_op ctx "rax" (Reg (status_slot_name base));
     store_op ctx "rax" dst
-  end else if Hashtbl.mem ctx.fallible_regs base && offset = 8L then begin
+  end else if Hashtbl.mem ctx.fallible_regs base
+              && (offset = 8L || offset = 4L) then begin
+    (* S4c ArmF native: a fallible payload of stride <= 4 sits
+       at +4 past the i32 status word (wider payloads at +8);
+       both read the payload slot, narrowed to the load type.
+       The old +8-only arm dereferenced the payload value as
+       an address for i32! results (segv). *)
     load_op ctx "rax" (Reg base);
+    emit_extend ctx "rax" ty;
     store_op ctx "rax" dst
   end else begin
   load_op ctx "rax" (Reg base);
@@ -5916,7 +5923,11 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
   (* ---- wide copy core: 8/16/32B tiers with overlapping tail,
      32B loop above, rep only for large memmove overlap.
      Clobbers rax rcx r8 r9 xmm0 xmm1; returns dst in rax. ---- *)
-  if exists_declared {|memcpy memmove memset sa_mem_copy sa_mem_copy_nonoverlapping sa_mem_set|} then begin
+  (* S4c ArmF native: the growvec gate below emits sa_mem_copy/
+     sa_mem_set as jumps into this core even when no mem name is
+     declared (wrap growvec smoke), so it must open the gate too. *)
+  if !gate_growvec_mem
+     || exists_declared {|memcpy memmove memset sa_mem_copy sa_mem_copy_nonoverlapping sa_mem_set|} then begin
     e {|.Lwide_memcpy:
     mov rax, rdi
     cmp rdx, 32
@@ -10065,9 +10076,11 @@ sa_json_writer_finish_buffer sa_json_writer_free|} then begin
     pop rdi
     call .Ljson_release
     xor eax, eax
+    xor edx, edx
     ret
 .Lj_free_2:
     mov eax, 2
+    xor edx, edx
     ret|};
     end;
     if declared "sa_json_stringify" && not (defined "sa_json_stringify") then begin
@@ -10139,9 +10152,11 @@ sa_json_writer_finish_buffer sa_json_writer_free|} then begin
     mov qword ptr [rdi+8], 0
     call .Lsa_heap_free
     xor eax, eax
+    xor edx, edx
     ret
 .Lj_bfree_2:
     mov eax, 2
+    xor edx, edx
     ret|};
     end;
   end;
@@ -12874,10 +12889,12 @@ sa_json_stream_free:
     mov rdi, [rsp]
     call .Lsa_json_stream_release
     xor eax, eax
+    xor edx, edx
     add rsp, 8
     ret
 .Ljsnf_bad2:
     mov eax, 2
+    xor edx, edx
     add rsp, 8
     ret
     # sa_json_scanner_new(&out) -> i32
@@ -13305,6 +13322,11 @@ sa_fmt_false_str:
     ret|}
   end;
   if declared "sa_fmt_bool_into" && not (defined "sa_fmt_bool_into") then begin
+    (* S4c ArmF native: bool_into has no base argument --
+       (value, out, out_cap, out_len) is 4 args (rsi/rdx/rcx),
+       unlike the i64/u64 _into 5-arg shape.  The old body read
+       out/cap/out_len from rdx/rcx/r8 and wrote through a
+       garbage out_len pointer. *)
     e {|sa_fmt_bool_into:
     test rdi, rdi
     jnz .Lfmt_bool_into_true
@@ -13315,11 +13337,12 @@ sa_fmt_false_str:
     lea r10, [rip + sa_fmt_true_str]
     mov r11d, 4
 .Lfmt_into_copy:
-    mov [r8], r11
-    cmp rcx, r11
-    cmovae rcx, r11
+    mov [rcx], r11
+    cmp rdx, r11
+    cmovae rdx, r11
+    mov rcx, rdx
+    mov rdi, rsi
     mov rsi, r10
-    mov rdi, rdx
     cld
     rep movsb
     xor eax, eax
@@ -22647,10 +22670,9 @@ sa_env_buffer_free:
     lea rsi, [r12+r14]
     mov rdx, r13
     sub rdx, r14
-    xor r10d, r10d
-    xor r8d, r8d
-    xor r9d, r9d
-    mov eax, 45
+    # S4c ArmF native: fd read is syscall 0; 45 is recvfrom,
+    # which fails ENOTSOCK on a pipe/file stdin.
+    xor eax, eax
     syscall
     test rax, rax
     jle .Lio_rl_done
@@ -22777,10 +22799,7 @@ sa_io_buffer_free:
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
-    xor r10d, r10d
-    xor r8d, r8d
-    xor r9d, r9d
-    mov eax, 45
+    xor eax, eax
     syscall
     test rax, rax
     js .Lio_read_bad
@@ -22859,18 +22878,16 @@ sa_io_read_exact:
     jz .Lio_line_bad
     mov rbx, rax
     lea r15, [rax+24]
+    mov [rsp+8], r13
     xor r13, r13
 .Lio_line_loop:
-    cmp r13, [rsp+40]
+    cmp r13, [rsp+8]
     jae .Lio_line_done
     mov rdi, r12
     dec rdi
     lea rsi, [rsp]
     mov edx, 1
-    xor r10d, r10d
-    xor r8d, r8d
-    xor r9d, r9d
-    mov eax, 45
+    xor eax, eax
     syscall
     test rax, rax
     jle .Lio_line_done
@@ -40266,36 +40283,187 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     add rsp, 80
     ret|}
   end;
+  (* S4c ArmF native: real inotify watch (was unsupported stub).
+     Handle is fd+1 so 0 stays the invalid handle. *)
   if declared "sa_fs_watch_create" && not (defined "sa_fs_watch_create") then begin
-    e "sa_fs_watch_create:";
-    e "    mov qword ptr [rdi], 0";
-    e "    mov eax, 8";
-    e "    ret"
+    e {|sa_fs_watch_create:
+    push r12
+    mov r12, rdi
+    mov qword ptr [r12], 0
+    mov edi, 526336
+    mov eax, 294
+    syscall
+    cmp rax, 0
+    jl .Lfswc_map
+    inc rax
+    mov [r12], rax
+    xor eax, eax
+    pop r12
+    ret
+.Lfswc_map:
+    call .Lsa_fs_map_err
+    pop r12
+    ret|}
   end;
   if declared "sa_fs_watch_add" && not (defined "sa_fs_watch_add") then begin
-    e "sa_fs_watch_add:";
-    e "    mov eax, 8";
-    e "    ret"
+    e {|sa_fs_watch_add:
+    sub rsp, 4224
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov [rsp+32], r8
+    cmp qword ptr [rsp+16], 4095
+    ja .Lfswa_err1
+    lea rdx, [rsp+128]
+    mov rdi, [rsp+8]
+    mov rsi, [rsp+16]
+    call .Lsa_fs_pathz
+    mov rdi, [rsp]
+    dec rdi
+    lea rsi, [rsp+128]
+    mov rdx, [rsp+24]
+    mov eax, 254
+    syscall
+    cmp rax, 0
+    jl .Lfswa_map
+    mov rcx, [rsp+32]
+    mov [rcx], rax
+    xor eax, eax
+    add rsp, 4224
+    ret
+.Lfswa_map:
+    call .Lsa_fs_map_err
+    add rsp, 4224
+    ret
+.Lfswa_err1:
+    mov eax, 1
+    add rsp, 4224
+    ret|}
   end;
   if declared "sa_fs_watch_remove" && not (defined "sa_fs_watch_remove") then begin
-    e "sa_fs_watch_remove:";
-    e "    mov eax, 8";
-    e "    ret"
+    e {|sa_fs_watch_remove:
+    dec rdi
+    mov eax, 255
+    syscall
+    cmp rax, 0
+    jl .Lfswr_map
+    xor eax, eax
+    ret
+.Lfswr_map:
+    jmp .Lsa_fs_map_err|}
   end;
   if declared "sa_fs_watch_poll" && not (defined "sa_fs_watch_poll") then begin
-    e "sa_fs_watch_poll:";
-    e "    mov eax, 8";
-    e "    ret"
+    e {|sa_fs_watch_poll:
+    sub rsp, 40
+    mov [rsp+16], rdx
+    mov [rsp+24], rsi
+    mov rax, rdx
+    mov qword ptr [rax], 0
+    dec rdi
+    mov [rsp], edi
+    mov word ptr [rsp+4], 1
+    mov word ptr [rsp+6], 0
+    lea rdi, [rsp]
+    mov esi, 1
+    mov rdx, [rsp+24]
+    mov eax, 7
+    syscall
+    cmp rax, 0
+    jl .Lfswp_map
+    je .Lfswp_done
+    movzx eax, word ptr [rsp+6]
+    and eax, 1
+    mov rcx, [rsp+16]
+    mov [rcx], rax
+.Lfswp_done:
+    xor eax, eax
+    add rsp, 40
+    ret
+.Lfswp_map:
+    call .Lsa_fs_map_err
+    add rsp, 40
+    ret|}
   end;
   if declared "sa_fs_watch_next" && not (defined "sa_fs_watch_next") then begin
-    e "sa_fs_watch_next:";
-    e "    mov eax, 8";
-    e "    ret"
+    e {|sa_fs_watch_next:
+    sub rsp, 4240
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov [rsp+16], rdx
+    mov [rsp+24], rcx
+    mov [rsp+32], r8
+    mov [rsp+40], r9
+    mov rax, [rsp+4248]
+    mov [rsp+48], rax
+    mov rax, [rsp+4256]
+    mov [rsp+56], rax
+    mov rax, [rsp+8]
+    mov qword ptr [rax], 0
+    dec rdi
+    lea rsi, [rsp+128]
+    mov edx, 4096
+    xor eax, eax
+    syscall
+    cmp rax, 0
+    jl .Lfswn_eagain
+    cmp rax, 16
+    jb .Lfswn_done
+    mov rax, [rsp+8]
+    mov qword ptr [rax], 1
+    mov eax, [rsp+128]
+    mov rcx, [rsp+16]
+    mov [rcx], rax
+    mov eax, [rsp+132]
+    mov rcx, [rsp+24]
+    mov [rcx], rax
+    mov eax, [rsp+136]
+    mov rcx, [rsp+32]
+    mov [rcx], rax
+    mov eax, [rsp+140]
+    mov [rsp+64], rax
+    xor ecx, ecx
+.Lfswn_nlen:
+    cmp rcx, [rsp+64]
+    jae .Lfswn_copy
+    cmp byte ptr [rsp+144+rcx], 0
+    je .Lfswn_copy
+    inc rcx
+    jmp .Lfswn_nlen
+.Lfswn_copy:
+    mov [rsp+72], rcx
+    mov rax, [rsp+56]
+    mov [rax], rcx
+    cmp rcx, [rsp+48]
+    jbe .Lfswn_docopy
+    mov rcx, [rsp+48]
+.Lfswn_docopy:
+    lea rsi, [rsp+144]
+    mov rdi, [rsp+40]
+    cld
+    rep movsb
+.Lfswn_done:
+    xor eax, eax
+    add rsp, 4240
+    ret
+.Lfswn_eagain:
+    cmp rax, -11
+    je .Lfswn_done
+    call .Lsa_fs_map_err
+    add rsp, 4240
+    ret|}
   end;
   if declared "sa_fs_watch_close" && not (defined "sa_fs_watch_close") then begin
-    e "sa_fs_watch_close:";
-    e "    mov eax, 8";
-    e "    ret"
+    e {|sa_fs_watch_close:
+    dec rdi
+    mov eax, 3
+    syscall
+    cmp rax, 0
+    jl .Lfswcl_map
+    xor eax, eax
+    ret
+.Lfswcl_map:
+    jmp .Lsa_fs_map_err|}
   end;
   if declared "sa_fs_copy_file" && not (defined "sa_fs_copy_file") then begin
     e {|sa_fs_copy_file:
@@ -41829,8 +41997,13 @@ sa_fs_read_file_view|}
   end;
   if declared "sa_fs_metadata_free" && not (defined "sa_fs_metadata_free") then begin
     e "sa_fs_metadata_free:";
-    e "    xor eax, eax";
     e "    xor edx, edx";
+    e "    test rdi, rdi";
+    e "    jz .Lsfmeta_free_bad";
+    e "    xor eax, eax";
+    e "    ret";
+    e ".Lsfmeta_free_bad:";
+    e "    mov eax, 2";
     e "    ret"
   end;
   List.iter
@@ -41869,12 +42042,12 @@ sa_fs_read_file_view|}
               e (lp ^ "zero:");
               e "    xor eax, eax";
               e "    ret"
-          | 3 -> (* perm mode *)
+          | 3 -> (* full st_mode incl. file-type bits (S4c ArmF:
+                    the perm-only mask failed metadata_mode) *)
               e (nm ^ ":");
               e "    test rdi, rdi";
               e (Printf.sprintf "    jz %szero" lp);
               e "    mov eax, [rdi+40]";
-              e "    and eax, 4095";
               e "    ret";
               e (lp ^ "zero:");
               e "    xor eax, eax";
@@ -41923,8 +42096,8 @@ sa_fs_metadata_dev 1 0 0
 sa_fs_metadata_st_dev 1 0 0
 sa_fs_metadata_nlink 1 16 0
 sa_fs_metadata_st_nlink 1 16 0
-sa_fs_metadata_rdev 4 0 0
-sa_fs_metadata_st_rdev 4 0 0
+sa_fs_metadata_rdev 1 40 0
+sa_fs_metadata_st_rdev 1 40 0
 sa_fs_metadata_blksize 1 56 0
 sa_fs_metadata_st_blksize 1 56 0
 sa_fs_metadata_blocks 1 64 0
@@ -42950,6 +43123,14 @@ sa_std_fs_dir_entries_get sa_fs_read_dir_json sa_std_fs_read_dir_json|}
 .Lfsdj_loop:
     mov rax, [rsp+16]
     cmp rax, [rsp+24]
+    jae .Lfsdj_close
+    # S4c ArmF native: the JSON staging buffer is the 16KiB
+    # stack frame; a large directory overflowed it and smashed
+    # the stack.  Stop adding entries with margin for one
+    # maximal escaped name + close, keeping valid JSON.
+    mov rcx, [rsp+8]
+    lea rdx, [rsp+15000]
+    cmp rcx, rdx
     jae .Lfsdj_close
     cmp rax, 0
     je .Lfsdj_noname
@@ -47198,7 +47379,9 @@ sa_std_net_hostname sa_std_net_addr_reverse_lookup|}
   end;
   if declared "sa_std_net_hostname" && not (defined "sa_std_net_hostname") then begin
     e {|sa_std_net_hostname:
-    sub rsp, 256
+    # uname writes a 390-byte utsname at rsp+64; the old
+    # 256-byte frame overflowed into the saved frame (segv).
+    sub rsp, 512
     mov [rsp], rdi
     mov [rsp+8], rsi
     mov [rsp+16], rdx
@@ -47229,15 +47412,15 @@ sa_std_net_hostname sa_std_net_addr_reverse_lookup|}
     mov rax, [rsp+24]
     mov [rcx], rax
     xor eax, eax
-    add rsp, 256
+    add rsp, 512
     ret
 .Lnhost_trunc:
     mov eax, 9
-    add rsp, 256
+    add rsp, 512
     ret
 .Lnhost_err6:
     mov eax, 6
-    add rsp, 256
+    add rsp, 512
     ret|}
   end;
   (* ---- ASM net TCP/UDP helpers ---- *)
@@ -87254,9 +87437,11 @@ sa_regex_free:
     test eax, eax
     jnz .Lrf_bad2
     xor eax, eax
+    xor edx, edx
     ret
 .Lrf_bad2:
     mov eax, 2
+    xor edx, edx
     ret
     # sa_regex_match_free(^match) -> i32!
 sa_regex_match_free:
@@ -87265,9 +87450,11 @@ sa_regex_match_free:
     test eax, eax
     jnz .Lrmf_bad2
     xor eax, eax
+    xor edx, edx
     ret
 .Lrmf_bad2:
     mov eax, 2
+    xor edx, edx
     ret
     # .Lrx_buf_new/putc/append: bufblk [len][data@8] cap 65528
 .Lrx_buf_new:
@@ -87552,9 +87739,11 @@ sa_regex_match_list_free:
     test eax, eax
     jnz .Lrlf_bad2
     xor eax, eax
+    xor edx, edx
     ret
 .Lrlf_bad2:
     mov eax, 2
+    xor edx, edx
     ret
     # .Lrx_append_group: rdi=buf rsi=text rdx=caps rcx=idx -> eax
 .Lrx_append_group:
@@ -87972,9 +88161,11 @@ sa_regex_buffer_free:
     test eax, eax
     jnz .Lrbf_bad2
     xor eax, eax
+    xor edx, edx
     ret
 .Lrbf_bad2:
     mov eax, 2
+    xor edx, edx
     ret
     # .Lrx_piece_push: rdi=framebase rsi=so rdx=eo -> rax newcount
     # frame slots: +40 arr +48 count +56 cap (pairs 16B)
@@ -88303,9 +88494,11 @@ sa_regex_split_free:
     test eax, eax
     jnz .Lrsf_bad2
     xor eax, eax
+    xor edx, edx
     ret
 .Lrsf_bad2:
     mov eax, 2
+    xor edx, edx
     ret|};
   end;
   if exists_undef {|sa_std_tls_client_add_ca_file sa_std_tls_client_buffer_data
@@ -137532,9 +137725,16 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
         | Some n ->
             e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes));
             e (Printf.sprintf "    .fill %d, 1, %d" n
-                 (match c.crepeat_byte with Some b -> b | None -> 0))
+                 (match c.crepeat_byte with Some b -> b | None -> 0));
+            (* S4c ArmF native: NUL-terminate consts like text
+               literals above, so a raw-ptr C-string scan
+               (__sla_cstr_len / len(ptr) / str_eq on ptr)
+               stops at the const end instead of reading into
+               the next const. *)
+            e "    .byte 0"
         | None ->
-            e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes)))))
+            e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes));
+            e "    .byte 0")))
     m.consts;
   end;
   if mode = Object then

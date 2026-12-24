@@ -13719,9 +13719,12 @@ and exec_body it fsig args =
          let bv = eval_value it frame (Reg base) in
          (match bv with
           | VFallible (st, v) ->
-              (* fallible result viewed as {status, value} struct *)
+              (* fallible result viewed as {status, value} struct;
+                 payload at +4 for stride<=4, +8 wider (S4c ArmF) *)
               set_reg frame dst
-                (if offset = 0L then VInt st else if offset = 8L then v else VInt 0L);
+                (if offset = 0L then VInt st
+                 else if offset = 8L || offset = 4L then v
+                 else VInt 0L);
               set_ty dst ty;
               incr pc
           | _ when decode_ptr it bv <> None ->
