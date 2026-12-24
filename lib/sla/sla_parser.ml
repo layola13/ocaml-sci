@@ -216,6 +216,23 @@ and parse_ty_primary ?(sugar_ok = true) st =
            err st
              "bare 'RefCell' without an element type is not in \
               the sla unit 21 subset (write RefCell<T>)")
+  | Sla_lexer.Ident "Slice"
+    when not (List.mem "Slice" st.struct_names) ->
+      (* Builtin [Slice<T>] (S4c app bodies): the sa_std app
+         surface spelling of the unit-21 slice type [&[T]];
+         a user-declared generic struct named [Slice] keeps
+         the generic-struct route below. *)
+      advance st;
+      (match kind st with
+       | Sla_lexer.Symbol Sla_lexer.Less_than ->
+           advance st;
+           let elem = parse_ty ~sugar_ok st in
+           expect_gt st "Slice element type";
+           Slice_ty elem
+       | _ ->
+           err st
+             "bare 'Slice' without an element type is not in \
+              the sla subset (write Slice<T>)")
   | Sla_lexer.Ident "Vec" ->
       advance st;
       (match kind st with
@@ -302,9 +319,19 @@ and parse_ty_primary ?(sugar_ok = true) st =
       advance st;
       (match kind st with
        | Sla_lexer.Symbol Sla_lexer.L_bracket ->
-           (* Slice type [&[T]] / [&[T][owner]] (unit 21 S2). *)
+           (* Slice type [&[T]] / [&[T][owner]] (unit 21 S2),
+              or reference-to-array [&[T; N]] (S4c app bodies:
+              ip.sla [buf: &[u8; 16]]). *)
            advance st;
            let elem = parse_ty ~sugar_ok st in
+           (match kind st with
+            | Sla_lexer.Symbol Sla_lexer.Semicolon ->
+                advance st;
+                let n = parse_array_len st in
+                expect_sym st Sla_lexer.R_bracket
+                  "']' after array reference type";
+                Ref_ty (Array_ty (elem, n))
+            | _ ->
            expect_sym st Sla_lexer.R_bracket "']' after slice element type";
            (match kind st with
             | Sla_lexer.Symbol Sla_lexer.L_bracket ->
@@ -314,7 +341,7 @@ and parse_ty_primary ?(sugar_ok = true) st =
                 expect_sym st Sla_lexer.R_bracket
                   "']' after slice owner"
             | _ -> ());
-           Slice_ty elem
+           Slice_ty elem)
        | _ -> Ref_ty (parse_ty ~sugar_ok st))
   | _ ->
       err st
@@ -477,6 +504,41 @@ and parse_postfix st =
              loop { edesc = Index (e, idx); espan = sp }
          | _ ->
         let field = expect_ident st "a field or method name" in
+        (* Turbofish method call [recv.m<T>(args)] (S4c app
+           bodies: [arr.iter().collect<String>()]).  The type
+           argument rides in the method name as [m<mangled>];
+           the lowering accepts the collect<String> form and
+           rejects every other turbofish loudly. *)
+        let field =
+          match kind st with
+          | Sla_lexer.Symbol Sla_lexer.Less_than ->
+              (* Speculative: [a.end < n] is a field comparison,
+                 not a turbofish.  Only [<Ty>(] commits; any
+                 failure restores the token state (including
+                 the [>>] split [expect_gt] may have made). *)
+              let saved_pos = st.pos in
+              let saved_toks = Array.copy st.toks in
+              let saved_origin = st.slice_origin in
+              (match
+                 (try
+                    advance st;
+                    let ty = parse_ty st in
+                    expect_gt st "method type argument";
+                    (match kind st with
+                     | Sla_lexer.Symbol Sla_lexer.L_paren ->
+                         Some (field ^ "<" ^ ty_mangle ty ^ ">")
+                     | _ -> None)
+                  with Sla_error.Error _ -> None)
+               with
+               | Some f -> f
+               | None ->
+                   st.pos <- saved_pos;
+                   Array.blit saved_toks 0 st.toks 0
+                     (Array.length st.toks);
+                   st.slice_origin <- saved_origin;
+                   field)
+          | _ -> field
+        in
         (match kind st with
          | Sla_lexer.Symbol Sla_lexer.L_paren ->
              advance st;
@@ -1938,7 +2000,7 @@ let parse_macro_decl st =
   ignore (accept_sym st Sla_lexer.Semicolon);
   Macro { mname; mparams = List.rev !params; mbody; mspan = sp }
 
-let parse_decl st : decl list =
+let rec parse_decl st : decl list =
   let sp = span st in
   match kind st with
   | Sla_lexer.Symbol Sla_lexer.At ->
@@ -1962,6 +2024,22 @@ let parse_decl st : decl list =
                      "expected 'extern' or 'fn' after @no_mangle, \
                       found %s"
                      (Sla_lexer.describe (cur st))))
+       | Sla_lexer.Ident "derive" ->
+           (* [@derive(copy)] on a struct (S4c app bodies:
+              ip.sla address types).  Struct values already
+              copy by value in this subset, so the marker is
+              accepted and the declaration parses as usual;
+              any other derive is loud. *)
+           advance st;
+           expect_sym st Sla_lexer.L_paren "'(' after @derive";
+           let what = expect_ident st "a derive name" in
+           expect_sym st Sla_lexer.R_paren "')' after @derive";
+           if what <> "copy" then
+             err st
+               (Printf.sprintf
+                  "@derive(%s) is not in the sla subset (only \
+                   @derive(copy) is modelled)" what);
+           parse_decl st
        | Sla_lexer.Ident "import" ->
            advance st;
            (match kind st with
