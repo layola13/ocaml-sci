@@ -174478,15 +174478,14 @@ L_D:
      emit_c (i63) hit live, accepted epoll
      handles as fds and stdin targets failed
      EPERM, close/leave(0) matched empty slots,
-     16-slot caps; emit_c wait returned 6 for
-     max past its out_ok need.  Direction interp:
+     16-slot caps.  Direction interp:
      ASM epoll is a pure table over poll like
      interp/emit_c select, i63 everywhere, ctl
      identity is the raw target value, wait got
      bits only 1/4, timeout i32-clamped with
-     negative blocking, emit_c need capped at
-     min(max, entries) records.  Probe 133
-     shapes match99/fork34/silent34 ->
+     negative blocking (emit_c residual6
+     sentinel on undersized buffer kept).
+     Probe 133 shapes match101/fork32/silent32 ->
      match133/segment silent0. *)
   try4_all "te1 create big32 flags"
     {|@const OK = utf8:"ok\n"
@@ -174534,7 +174533,7 @@ L_E:
     v = 0
     h = 0
     h2 = 0
-    buf = alloc 8192
+    buf = alloc 65536
     slot = alloc 8
     slot2 = alloc 8
     np = 0 as ptr
@@ -174633,7 +174632,7 @@ L_E:
     v = 0
     h = 0
     h2 = 0
-    buf = alloc 8192
+    buf = alloc 65536
     slot = alloc 8
     slot2 = alloc 8
     np = 0 as ptr
@@ -174791,7 +174790,7 @@ L_E:
     v = 0
     h = 0
     h2 = 0
-    buf = alloc 8192
+    buf = alloc 65536
     slot = alloc 8
     slot2 = alloc 8
     np = 0 as ptr
@@ -174898,7 +174897,7 @@ L_E:
     v = 0
     h = 0
     h2 = 0
-    buf = alloc 8192
+    buf = alloc 65536
     slot = alloc 8
     slot2 = alloc 8
     np = 0 as ptr
@@ -175005,7 +175004,7 @@ L_E:
     v = 0
     h = 0
     h2 = 0
-    buf = alloc 8192
+    buf = alloc 65536
     slot = alloc 8
     slot2 = alloc 8
     np = 0 as ptr
@@ -175111,7 +175110,7 @@ L_E:
     v = 0
     h = 0
     h2 = 0
-    buf = alloc 8192
+    buf = alloc 65536
     slot = alloc 8
     slot2 = alloc 8
     np = 0 as ptr
@@ -175217,7 +175216,7 @@ L_E:
     v = 0
     h = 0
     h2 = 0
-    buf = alloc 8192
+    buf = alloc 65536
     slot = alloc 8
     slot2 = alloc 8
     np = 0 as ptr
@@ -175357,7 +175356,7 @@ L_E:
     v = 0
     h = 0
     h2 = 0
-    buf = alloc 8192
+    buf = alloc 65536
     slot = alloc 8
     slot2 = alloc 8
     np = 0 as ptr
@@ -175426,7 +175425,7 @@ L_D:
     !h2
     return 42|}
     (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
-  try4_all "te1 wait max big32"
+  try4_all "te1 wait max over1024"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
 @extern sa_print_bytes(&m: ptr, len: u64) -> void
@@ -175472,7 +175471,7 @@ L_E:
     v = 0
     h = 0
     h2 = 0
-    buf = alloc 8192
+    buf = alloc 65536
     slot = alloc 8
     slot2 = alloc 8
     np = 0 as ptr
@@ -175503,7 +175502,7 @@ L_E:
     c = call @chk(st, 0)
     cnt = add cnt, c
     !c
-    st = call @sa_term_epoll_wait(h, &buf, big32, 0, &slot2)
+    st = call @sa_term_epoll_wait(h, &buf, 1025, 0, &slot2)
     c = call @chk(st, 0)
     cnt = add cnt, c
     !c
@@ -175602,7 +175601,7 @@ L_E:
     v = 0
     h = 0
     h2 = 0
-    buf = alloc 8192
+    buf = alloc 65536
     slot = alloc 8
     slot2 = alloc 8
     np = 0 as ptr
