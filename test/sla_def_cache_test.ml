@@ -4840,6 +4840,197 @@ let () =
              | Ok pair -> pair.prev_source = mid2_v1
              | Error _ -> false)
      | _ -> false);
+  (* AG: envtag carries an explicit [sla_version=] field.
+     A version change alone (same exe, same switches) changes
+     the tag; a pair/manifest minted under an older version's
+     exact tag is refused (no false hit on poisoned stale
+     output), falls back to whole, and is re-minted under the
+     current tag. *)
+  check "ag-envtag: fingerprint carries sla_version= field"
+    (contains (build_fingerprint ()) ("sla_version=" ^ sla_version)
+     && envtag_sla () = envtag_sla_with_version sla_version);
+  check "ag-envtag: version change alone changes envtag"
+    (envtag_sla_with_version "0.0.0-ag-old" <> envtag_sla ()
+     && envtag_sla_with_version "999.0.0-ag-future"
+        <> envtag_sla ()
+     && envtag_sla_with_version sla_version
+        = envtag_sla_with_version sla_version);
+  let ag_dir = cache_dir ^ "-ag-envtag" in
+  save_prev_pair ~dir:ag_dir ~key:"/probe/ag.sla"
+    ~source:mid2_v1 ~out:"STALE-OLD-VERSION-OUT";
+  let ag_path = prev_pair_path ~dir:ag_dir ~key:"/probe/ag.sla" in
+  let ag_saved =
+    let ic = open_in_bin ag_path in
+    let d = really_input_string ic (in_channel_length ic) in
+    close_in ic; d
+  in
+  let ag_nl = String.index ag_saved '\n' in
+  let ag_old_tag = envtag_sla_with_version "0.0.0-ag-old" in
+  write_file ag_path
+    (Printf.sprintf "sla-defcache-prev %d %s %s%s"
+       prev_format_version Sys.ocaml_version ag_old_tag
+       (String.sub ag_saved ag_nl
+          (String.length ag_saved - ag_nl)));
+  check "ag-envtag: old-version pair refused, not false-hit"
+    (match load_prev_pair ~dir:ag_dir ~key:"/probe/ag.sla" with
+     | Error (Prev_envtag tag) -> tag = ag_old_tag
+     | _ -> false);
+  check "ag-envtag: version mismatch whole fallback + remint"
+    (match
+       compile_cached_or_whole ~enabled:true ~dir:ag_dir
+         ~key:"/probe/ag.sla" ~source:mid2_v1
+         ~whole:(fun () -> Sla_frontend.compile_to_sa mid2_v1)
+     with
+     | out, Whole_fallback (Prev_envtag tag) ->
+         tag = ag_old_tag
+         && out = Sla_frontend.compile_to_sa mid2_v1
+         && out <> "STALE-OLD-VERSION-OUT"
+         && (match load_prev_pair ~dir:ag_dir ~key:"/probe/ag.sla" with
+             | Ok pair ->
+                 pair.prev_source = mid2_v1 && pair.prev_out = out
+             | Error _ -> false)
+     | _ -> false);
+  check "ag-envtag: reminted pair no longer version-refused"
+    (match
+       compile_cached_or_whole ~enabled:true ~dir:ag_dir
+         ~key:"/probe/ag.sla" ~source:mid2_v1
+         ~whole:(fun () -> Sla_frontend.compile_to_sa mid2_v1)
+     with
+     | _out, Whole_fallback (Prev_envtag _) -> false
+     | out, _ -> out = Sla_frontend.compile_to_sa mid2_v1);
+  save_graph_manifest ~cache_dir:ag_dir ~key:"/probe/ag.sla"
+    ~root:mid2_v1 ~deps:[];
+  let ag_gm_path =
+    graph_manifest_path ~cache_dir:ag_dir ~key:"/probe/ag.sla"
+  in
+  let ag_gm_saved =
+    let ic = open_in_bin ag_gm_path in
+    let d = really_input_string ic (in_channel_length ic) in
+    close_in ic; d
+  in
+  let ag_gm_nl = String.index ag_gm_saved '\n' in
+  write_file ag_gm_path
+    (Printf.sprintf "sla-defcache-graphprev 1 %s %s%s"
+       Sys.ocaml_version ag_old_tag
+       (String.sub ag_gm_saved ag_gm_nl
+          (String.length ag_gm_saved - ag_gm_nl)));
+  check "ag-envtag: old-version graph manifest refused"
+    (load_graph_manifest ~cache_dir:ag_dir ~key:"/probe/ag.sla"
+     = None);
+  (* Epoch (bear 90994 / muse 91008): same [sla_version],
+     only the cache epoch differing, must change the envtag;
+     persisted headers carry the plaintext [sla=<v>+epoch<n>]
+     stamp and a pair/manifest minted under an older epoch
+     (exact old tag, old stamp, or stamp missing) is refused
+     and re-minted, never false-hit. *)
+  check "epoch: fingerprint+tag carry version+epoch"
+    (contains (build_fingerprint ())
+       ("sla_version=" ^ sla_version ^ " sla_epoch="
+        ^ string_of_int sla_cache_epoch)
+     && sla_cache_tag
+        = sla_version ^ "+epoch"
+          ^ string_of_int sla_cache_epoch
+     && envtag_sla ()
+        = envtag_sla_with_version_epoch sla_version
+            sla_cache_epoch);
+  check "epoch: epoch change alone changes envtag"
+    (envtag_sla_with_version_epoch sla_version
+       (sla_cache_epoch - 1)
+     <> envtag_sla ()
+     && envtag_sla_with_version_epoch sla_version
+          (sla_cache_epoch + 998)
+        <> envtag_sla ()
+     && envtag_sla_with_version_epoch sla_version
+          sla_cache_epoch
+        = envtag_sla ());
+  let ep_dir = cache_dir ^ "-epoch91008" in
+  save_prev_pair ~dir:ep_dir ~key:"/probe/epoch.sla"
+    ~source:mid2_v1 ~out:"STALE-OLD-EPOCH-OUT";
+  let ep_path = prev_pair_path ~dir:ep_dir ~key:"/probe/epoch.sla" in
+  let ep_saved =
+    let ic = open_in_bin ep_path in
+    let d = really_input_string ic (in_channel_length ic) in
+    close_in ic; d
+  in
+  check "epoch: prev header carries plaintext stamp"
+    (contains ep_saved (" sla=" ^ sla_cache_tag ^ "\n"));
+  let ep_nl = String.index ep_saved '\n' in
+  let ep_old_tag =
+    envtag_sla_with_version_epoch sla_version
+      (sla_cache_epoch - 1)
+  in
+  let ep_tail =
+    String.sub ep_saved ep_nl
+      (String.length ep_saved - ep_nl)
+  in
+  write_file ep_path
+    (Printf.sprintf "sla-defcache-prev %d %s %s sla=%s%s"
+       prev_format_version Sys.ocaml_version ep_old_tag
+       (sla_cache_tag_of sla_version (sla_cache_epoch - 1))
+       ep_tail);
+  check "epoch: old-epoch pair refused, not false-hit"
+    (match load_prev_pair ~dir:ep_dir ~key:"/probe/epoch.sla" with
+     | Error (Prev_envtag _) -> true
+     | _ -> false);
+  check "epoch: mismatch whole fallback + remint stamped"
+    (match
+       compile_cached_or_whole ~enabled:true ~dir:ep_dir
+         ~key:"/probe/epoch.sla" ~source:mid2_v1
+         ~whole:(fun () -> Sla_frontend.compile_to_sa mid2_v1)
+     with
+     | out, Whole_fallback (Prev_envtag _) ->
+         out = Sla_frontend.compile_to_sa mid2_v1
+         && out <> "STALE-OLD-EPOCH-OUT"
+         && (match load_prev_pair ~dir:ep_dir
+                   ~key:"/probe/epoch.sla" with
+             | Ok pair ->
+                 pair.prev_source = mid2_v1
+                 && pair.prev_out = out
+             | Error _ -> false)
+     | _ -> false);
+  (* Stamp missing (pre-epoch header shape, current tag):
+     refused too, so an interrupted upgrade cannot slip a
+     stamp-less pair past the gate. *)
+  save_prev_pair ~dir:ep_dir ~key:"/probe/epoch.sla"
+    ~source:mid2_v1 ~out:"STALE-NO-STAMP-OUT";
+  let ep_saved2 =
+    let ic = open_in_bin ep_path in
+    let d = really_input_string ic (in_channel_length ic) in
+    close_in ic; d
+  in
+  let ep_nl2 = String.index ep_saved2 '\n' in
+  write_file ep_path
+    (Printf.sprintf "sla-defcache-prev %d %s %s%s"
+       prev_format_version Sys.ocaml_version (envtag_sla ())
+       (String.sub ep_saved2 ep_nl2
+          (String.length ep_saved2 - ep_nl2)));
+  check "epoch: stamp-less pair refused"
+    (match load_prev_pair ~dir:ep_dir ~key:"/probe/epoch.sla" with
+     | Error (Prev_envtag _) -> true
+     | _ -> false);
+  save_graph_manifest ~cache_dir:ep_dir ~key:"/probe/epoch.sla"
+    ~root:mid2_v1 ~deps:[];
+  let ep_gm_path =
+    graph_manifest_path ~cache_dir:ep_dir ~key:"/probe/epoch.sla"
+  in
+  let ep_gm_saved =
+    let ic = open_in_bin ep_gm_path in
+    let d = really_input_string ic (in_channel_length ic) in
+    close_in ic; d
+  in
+  check "epoch: graph header carries plaintext stamp"
+    (contains ep_gm_saved (" sla=" ^ sla_cache_tag ^ "\n"));
+  let ep_gm_nl = String.index ep_gm_saved '\n' in
+  write_file ep_gm_path
+    (Printf.sprintf "sla-defcache-graphprev 1 %s %s sla=%s%s"
+       Sys.ocaml_version ep_old_tag
+       (sla_cache_tag_of sla_version (sla_cache_epoch - 1))
+       (String.sub ep_gm_saved ep_gm_nl
+          (String.length ep_gm_saved - ep_gm_nl)));
+  check "epoch: old-epoch graph manifest refused"
+    (load_graph_manifest ~cache_dir:ep_dir
+       ~key:"/probe/epoch.sla"
+     = None);
   check "e2e68lock: nested lock re-enters same dir"
     (with_defcache_lock ~dir:env68_dir ~timeout_ms:1000 (fun () ->
        with_defcache_lock ~dir:env68_dir ~timeout_ms:1000
