@@ -158783,6 +158783,1182 @@ L_D:
      && panb1_count t ".Lt_sa_toml_set_string_vlen_nn:" = 1
      && panb1_count t "cmp r12, 1073741824" = 24
      && panb1_count t "cmp r14, 1073741824" = 4);
+  (* ya1 (90036): sa_yaml guard, all 31 names.
+     ASM len/plen/vlen/index unsigned (parse/count
+     negative len SIGSEGV, getter negative plen
+     miss, write check pre-doc 1e6 cap, free(0)
+     hit empty slot, stringify float .5@ for 1.5);
+     emit_c len/plen/vlen/index not i63-normalised
+     and snapshot panic101 over DATA_MAX vs interp
+     Int64.to_int i63 + caught bounds return 1/0,
+     negative plen/vlen return 1 (not toml empty).
+     Probe 127 shapes match85/fork42/silent24 ->
+     match127/fork0/segment silent0. *)
+  try4_all "ya1 parse len bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title: hi\ncount: 42\nratio: 1.5\ndebug: true\ntags: [a, bb]\nnums: [7, 8]\nserver:\n  host: h\n  port: 80\n"
+@const MULTI = utf8:"a: 1\n---\nb: 2\n"
+@const BADDOC = utf8:"a: 1\na: 2\n"
+@const INFDOC = utf8:"x: .inf\n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_yaml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_yaml_parse_at(bytes: ptr, len: u64, index: u64) -> u64
+@extern sa_yaml_count_documents(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_yaml_new() -> u64
+@extern sa_yaml_free(doc: u64) -> i32
+@extern sa_yaml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_yaml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_yaml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_set_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_array_push_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_to_json(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_yaml_parse(&DOC, h63)
+    v = eq doc, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_yaml_kind(doc, &EMPTY, 0, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ya1 parse_at index huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title: hi\ncount: 42\nratio: 1.5\ndebug: true\ntags: [a, bb]\nnums: [7, 8]\nserver:\n  host: h\n  port: 80\n"
+@const MULTI = utf8:"a: 1\n---\nb: 2\n"
+@const BADDOC = utf8:"a: 1\na: 2\n"
+@const INFDOC = utf8:"x: .inf\n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_yaml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_yaml_parse_at(bytes: ptr, len: u64, index: u64) -> u64
+@extern sa_yaml_count_documents(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_yaml_new() -> u64
+@extern sa_yaml_free(doc: u64) -> i32
+@extern sa_yaml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_yaml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_yaml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_set_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_array_push_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_to_json(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_yaml_parse_at(&MULTI, 14, huge62)
+    c = call @chk(doc, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_yaml_last_error(slot, slot2)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ya1 count len over"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title: hi\ncount: 42\nratio: 1.5\ndebug: true\ntags: [a, bb]\nnums: [7, 8]\nserver:\n  host: h\n  port: 80\n"
+@const MULTI = utf8:"a: 1\n---\nb: 2\n"
+@const BADDOC = utf8:"a: 1\na: 2\n"
+@const INFDOC = utf8:"x: .inf\n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_yaml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_yaml_parse_at(bytes: ptr, len: u64, index: u64) -> u64
+@extern sa_yaml_count_documents(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_yaml_new() -> u64
+@extern sa_yaml_free(doc: u64) -> i32
+@extern sa_yaml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_yaml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_yaml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_set_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_array_push_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_to_json(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_yaml_count_documents(&MULTI, over, slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ya1 kind plen neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title: hi\ncount: 42\nratio: 1.5\ndebug: true\ntags: [a, bb]\nnums: [7, 8]\nserver:\n  host: h\n  port: 80\n"
+@const MULTI = utf8:"a: 1\n---\nb: 2\n"
+@const BADDOC = utf8:"a: 1\na: 2\n"
+@const INFDOC = utf8:"x: .inf\n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_yaml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_yaml_parse_at(bytes: ptr, len: u64, index: u64) -> u64
+@extern sa_yaml_count_documents(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_yaml_new() -> u64
+@extern sa_yaml_free(doc: u64) -> i32
+@extern sa_yaml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_yaml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_yaml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_set_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_array_push_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_to_json(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_yaml_parse(&DOC, 99)
+    st = call @sa_yaml_kind(doc, &PCOUNT, n1, slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ya1 kind plen bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title: hi\ncount: 42\nratio: 1.5\ndebug: true\ntags: [a, bb]\nnums: [7, 8]\nserver:\n  host: h\n  port: 80\n"
+@const MULTI = utf8:"a: 1\n---\nb: 2\n"
+@const BADDOC = utf8:"a: 1\na: 2\n"
+@const INFDOC = utf8:"x: .inf\n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_yaml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_yaml_parse_at(bytes: ptr, len: u64, index: u64) -> u64
+@extern sa_yaml_count_documents(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_yaml_new() -> u64
+@extern sa_yaml_free(doc: u64) -> i32
+@extern sa_yaml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_yaml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_yaml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_set_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_array_push_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_to_json(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_yaml_parse(&DOC, 99)
+    st = call @sa_yaml_kind(doc, &PCOUNT, h63, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ya1 free unknown zero"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title: hi\ncount: 42\nratio: 1.5\ndebug: true\ntags: [a, bb]\nnums: [7, 8]\nserver:\n  host: h\n  port: 80\n"
+@const MULTI = utf8:"a: 1\n---\nb: 2\n"
+@const BADDOC = utf8:"a: 1\na: 2\n"
+@const INFDOC = utf8:"x: .inf\n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_yaml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_yaml_parse_at(bytes: ptr, len: u64, index: u64) -> u64
+@extern sa_yaml_count_documents(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_yaml_new() -> u64
+@extern sa_yaml_free(doc: u64) -> i32
+@extern sa_yaml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_yaml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_yaml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_set_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_array_push_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_to_json(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_yaml_free(unk)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_yaml_free(0)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_yaml_free(n1)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_yaml_free(h63)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_yaml_free(huge62)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ya1 set_string vlen bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title: hi\ncount: 42\nratio: 1.5\ndebug: true\ntags: [a, bb]\nnums: [7, 8]\nserver:\n  host: h\n  port: 80\n"
+@const MULTI = utf8:"a: 1\n---\nb: 2\n"
+@const BADDOC = utf8:"a: 1\na: 2\n"
+@const INFDOC = utf8:"x: .inf\n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_yaml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_yaml_parse_at(bytes: ptr, len: u64, index: u64) -> u64
+@extern sa_yaml_count_documents(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_yaml_new() -> u64
+@extern sa_yaml_free(doc: u64) -> i32
+@extern sa_yaml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_yaml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_yaml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_set_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_array_push_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_to_json(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_yaml_parse(&DOC, 99)
+    st = call @sa_yaml_set_string(doc, &PNEW, 6, &VAL, h63)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_yaml_get_string(doc, &PNEW, 6, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ya1 set_string unknown plen neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title: hi\ncount: 42\nratio: 1.5\ndebug: true\ntags: [a, bb]\nnums: [7, 8]\nserver:\n  host: h\n  port: 80\n"
+@const MULTI = utf8:"a: 1\n---\nb: 2\n"
+@const BADDOC = utf8:"a: 1\na: 2\n"
+@const INFDOC = utf8:"x: .inf\n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_yaml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_yaml_parse_at(bytes: ptr, len: u64, index: u64) -> u64
+@extern sa_yaml_count_documents(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_yaml_new() -> u64
+@extern sa_yaml_free(doc: u64) -> i32
+@extern sa_yaml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_yaml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_yaml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_set_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_array_push_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_to_json(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_yaml_set_string(unk, &PNEW, n1, &VAL, 5)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ya1 stringify float"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title: hi\ncount: 42\nratio: 1.5\ndebug: true\ntags: [a, bb]\nnums: [7, 8]\nserver:\n  host: h\n  port: 80\n"
+@const MULTI = utf8:"a: 1\n---\nb: 2\n"
+@const BADDOC = utf8:"a: 1\na: 2\n"
+@const INFDOC = utf8:"x: .inf\n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_yaml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_yaml_parse_at(bytes: ptr, len: u64, index: u64) -> u64
+@extern sa_yaml_count_documents(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_yaml_new() -> u64
+@extern sa_yaml_free(doc: u64) -> i32
+@extern sa_yaml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_yaml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_yaml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_set_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_array_push_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_to_json(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_yaml_parse(&DOC, 99)
+    st = call @sa_yaml_stringify(doc, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    gp = load slot+0 as i64
+    v = load slot2+0 as i64
+    call @sa_print_bytes(&gp, v)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|}
+    (42, "title: hi\ncount: 42\nratio: 1.5\ndebug: true\ntags:\n  - a\n  - bb\nnums:\n  - 7\n  - 8\nserver:\n  host: h\n  port: 80\n\nok\n", "") (42, "title: hi\ncount: 42\nratio: 1.5\ndebug: true\ntags:\n  - a\n  - bb\nnums:\n  - 7\n  - 8\nserver:\n  host: h\n  port: 80\n\nok\n", "") (42, "title: hi\ncount: 42\nratio: 1.5\ndebug: true\ntags:\n  - a\n  - bb\nnums:\n  - 7\n  - 8\nserver:\n  host: h\n  port: 80\n\nok\n", "");
+  check "ya1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"title: hi\ncount: 42\nratio: 1.5\ndebug: true\ntags: [a, bb]\nnums: [7, 8]\nserver:\n  host: h\n  port: 80\n"
+@const MULTI = utf8:"a: 1\n---\nb: 2\n"
+@const BADDOC = utf8:"a: 1\na: 2\n"
+@const INFDOC = utf8:"x: .inf\n"
+@const EMPTY = utf8:""
+@const PTITLE = utf8:"title"
+@const PCOUNT = utf8:"count"
+@const PRATIO = utf8:"ratio"
+@const PDEBUG = utf8:"debug"
+@const PTAGS = utf8:"tags"
+@const PNUMS = utf8:"nums"
+@const PSERVER = utf8:"server"
+@const PMISS = utf8:"missing"
+@const PNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_yaml_parse(bytes: ptr, len: u64) -> u64
+@extern sa_yaml_parse_at(bytes: ptr, len: u64, index: u64) -> u64
+@extern sa_yaml_count_documents(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_yaml_new() -> u64
+@extern sa_yaml_free(doc: u64) -> i32
+@extern sa_yaml_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_kind(doc: u64, path: ptr, path_len: u64, out_kind: ptr) -> i32
+@extern sa_yaml_get_string(doc: u64, path: ptr, path_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_get_i64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_f64(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_get_bool(doc: u64, path: ptr, path_len: u64, out_value: ptr) -> i32
+@extern sa_yaml_array_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_table_len(doc: u64, path: ptr, path_len: u64, out_len: ptr) -> i32
+@extern sa_yaml_array_get_string(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_array_get_i64(doc: u64, path: ptr, path_len: u64, index: u64, out_value: ptr) -> i32
+@extern sa_yaml_table_key_at(doc: u64, path: ptr, path_len: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_set_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_set_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_set_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_set_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_set_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_set_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_remove(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_string(doc: u64, path: ptr, path_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_yaml_array_push_i64(doc: u64, path: ptr, path_len: u64, value: i64) -> i32
+@extern sa_yaml_array_push_f64(doc: u64, path: ptr, path_len: u64, value: f64) -> i32
+@extern sa_yaml_array_push_bool(doc: u64, path: ptr, path_len: u64, value: u32) -> i32
+@extern sa_yaml_array_push_null(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_array_push_table(doc: u64, path: ptr, path_len: u64) -> i32
+@extern sa_yaml_stringify(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_yaml_to_json(doc: u64, out_ptr: ptr, out_len: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_yaml_parse(&DOC, 99)
+    v = eq doc, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_yaml_get_i64(doc, &PCOUNT, 5, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    return 42|} in
+     panb1_count t ".Ly_pc_invalid:" = 1
+     && panb1_count t ".Ly_pc_null_root:" = 1
+     && panb1_count t "cmp r12, 1073741824" = 3
+     && panb1_count t "cmp rdx, 1073741824" = 2
+     && panb1_count t "cmp r15, 1073741824" = 2
+     && panb1_count t "shl r12, 1" = 4
+     && panb1_count t "shl r13, 1" = 13
+     && panb1_count t "shl r15, 1" = 12);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
