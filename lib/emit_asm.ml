@@ -8922,13 +8922,14 @@ sa_json_writer_finish_buffer sa_json_writer_free|} then begin
     mov r12, rsi
     cmp rsi, SA_HEAP_BYTES
     ja .Lj_buf_fail
-    lea rdi, [rsi+16]
+    lea rdi, [rsi+17]
     call .Ljson_alloc
     test rax, rax
     jz .Lj_buf_done
     mov [rax], r12
     mov rcx, 0x4a534f4e42554646
     mov [rax+8], rcx
+    mov byte ptr [rax+r12+16], 0
     xor ecx, ecx
 .Lj_buf_copy:
     cmp rcx, r12
@@ -16187,12 +16188,13 @@ sa_username_str:
     mov r13, rax
     cmp r12, SA_HEAP_BYTES
     ja .Lbtoa_fail
-    lea rdi, [r13+16]
+    lea rdi, [r13+17]
     call .Lsa_heap_alloc
     test rax, rax
     jz .Lbtoa_fail
     mov [rax], r13
     mov [rax+8], r13
+    mov byte ptr [rax+r13+16], 0
 
     mov [rsp+24], rax
     lea r14, [rax+16]
@@ -16346,12 +16348,13 @@ sa_username_str:
 .Latob_alloc:
     cmp r12, SA_HEAP_BYTES
     ja .Latob_bad
-    lea rdi, [r13+16]
+    lea rdi, [r13+17]
     call .Lsa_heap_alloc
     test rax, rax
     jz .Latob_bad
     mov [rax], r13
     mov [rax+8], r13
+    mov byte ptr [rax+r13+16], 0
 
     mov [rsp+24], rax
     lea r14, [rax+16]
@@ -34699,16 +34702,17 @@ sa_http_server_websocket_free_v2:
     mov rdi, r8
     jmp .Lsa_heap_alloc
 .Lmp_alloc_desc:
-    cmp r8, SA_HEAP_BYTES-16
+    cmp r8, SA_HEAP_BYTES-17
     ja .Lmp_alloc_desc_fail
     push r8
-    lea rdi, [r8+16]
+    lea rdi, [r8+17]
     call .Lsa_heap_alloc
     pop r8
     test rax, rax
     jz .Lmp_alloc_desc_fail
     mov [rax], r8
     mov [rax+8], r8
+    mov byte ptr [rax+r8+16], 0
     ret
 .Lmp_alloc_desc_fail:
     xor eax, eax
@@ -35706,12 +35710,11 @@ sa_std_multipart_free:
     lea r10, [rip + sa_mp_bnd_prefix]
     mov rdi, [rsp]
     mov rsi, r10
-    mov rcx, 20
+    mov rcx, 21
     cld
     rep movsb
     mov rax, r14
-    lea rdi, [rsp]
-    mov rsi, [rsp]
+    mov rdi, [rsp]
     add rdi, 21
     call .Lmp_itoa
     add rax, 21
@@ -36183,16 +36186,17 @@ e ".Lmp_fin_fail1:";
        In: r8=len.  Clobbers caller-saved (heap_alloc); both callers
        keep live state in callee-saved regs / stack slots. *)
     e {|.Lsa_comp_alloc:
-    cmp r8, SA_HEAP_BYTES
+    cmp r8, SA_HEAP_BYTES-17
     ja .Lsa_comp_alloc_fail
     push r8
-    lea rdi, [r8+16]
+    lea rdi, [r8+17]
     call .Lsa_heap_alloc
     pop r8
     test rax, rax
     jz .Lsa_comp_alloc_fail
     mov [rax], r8
     mov [rax+8], r8
+    mov byte ptr [rax+r8+16], 0
     ret
 .Lsa_comp_alloc_fail:
     xor eax, eax
