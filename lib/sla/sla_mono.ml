@@ -2723,6 +2723,9 @@ and rewrite_stmt ctx subst env (s : stmt) : stmt * env =
   | Break -> (s, env)
   | Continue -> (s, env)
   | Handle_fails _ -> (s, env)
+  | Defer _ ->
+      Sla_error.error s.sspan
+        "defer survived desugar (internal error)"
 
 let rewrite_func ctx subst ?self_ty (f : func_decl) : func_decl =
   let params =

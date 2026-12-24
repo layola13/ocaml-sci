@@ -3314,7 +3314,7 @@ let macro_classify_params (macros : (string, macro_decl) Hashtbl.t)
         walk_expr shadowed v;
         shadowed
     | Return (Some e) -> walk_expr shadowed e; shadowed
-    | Return None | Break | Continue | Handle_fails _ -> shadowed
+    | Return None | Break | Continue | Handle_fails _ | Defer _ -> shadowed
     | Expr_stmt e -> walk_expr shadowed e; shadowed
     | Block_stmt b -> walk_block shadowed b; shadowed
     | While (c, b) ->
@@ -3598,6 +3598,7 @@ let macro_consume_classes (macros : (string, macro_decl) Hashtbl.t) =
           (st, false, shadowed)
       | Continue -> (st, false, shadowed)
       | Handle_fails _ -> (st, true, shadowed)
+      | Defer _ -> (st, true, shadowed)
       | Expr_stmt e ->
           let (st, falls) = walk_expr breaks shadowed st e in
           (st, falls, shadowed)
@@ -3916,7 +3917,7 @@ let macro_expand_body (fresh : string -> string) (m : macro_decl)
     | Place_assign (p, op, v) ->
         (env, mk (Place_assign (subst_expr env p, op, subst_expr env v)))
     | Return (Some e) -> (env, mk (Return (Some (subst_expr env e))))
-    | Return None | Break | Continue | Handle_fails _ -> (env, s)
+    | Return None | Break | Continue | Handle_fails _ | Defer _ -> (env, s)
     | Expr_stmt e -> (env, mk (Expr_stmt (subst_expr env e)))
     | Block_stmt b -> (env, mk (Block_stmt (subst_block env b)))
     | While (c, b) ->
@@ -4240,7 +4241,7 @@ let mw_scan_func ctx (target : string) (body : block) : bool =
                scan_expr !shadow lo;
                scan_expr !shadow hi;
                scan_block (vname :: !shadow) b
-           | Break | Continue | Handle_fails _ -> ())
+           | Break | Continue | Handle_fails _ | Defer _ -> ())
       b.stmts;
     (match b.tail with Some t -> scan_expr !shadow t | None -> ());
     aliases := saved_aliases
@@ -4441,7 +4442,7 @@ let compute_borrow_writes ctx (stmts : stmt list) (tail : expr option) :
         scan_expr shadow lo;
         scan_expr shadow hi;
         scan_block (vname :: shadow) b
-    | Break | Continue | Handle_fails _ -> ()
+    | Break | Continue | Handle_fails _ | Defer _ -> ()
   in
   List.iter (scan_stmt []) stmts;
   (match tail with Some t -> scan_expr [] t | None -> ());
@@ -4965,8 +4966,18 @@ and ref_value_addr ctx env (place : expr) : string * ty =
                      (ty_name ty))))
   | Field _ | Index _ ->
       let (addr, fty, miss) = resolve_place ctx env place in
+      (* BD borrow unit: a [&place] value is not a call
+         argument, so no call drain will ever emit the index
+         miss label -- emit it here (bounds panic 32, the
+         [vec_elem_home] read shape) or the SA text carries
+         an unknown label.  Taking the borrow is the read. *)
       (match miss with
-       | Some m -> ctx.pending_miss <- m :: ctx.pending_miss
+       | Some m ->
+           let l_end = fresh_label ctx "VIDX_END" in
+           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_label ctx m;
+           emit_terminator ctx "panic(32)";
+           emit_label ctx l_end
        | None -> ());
       (addr, fty)
   | Deref inner ->
@@ -10975,7 +10986,7 @@ and ensure_ret_view ctx : unit =
             ignore (expr_origins env hi);
             let _ = scan_block (bind env vname []) b in
             env
-        | Break | Continue | Handle_fails _ -> env
+        | Break | Continue | Handle_fails _ | Defer _ -> env
       (* A method call on a place receiver may store its
          arguments into the receiver (push/insert/...), so the
          root binding accumulates their origins. *)
@@ -17121,7 +17132,7 @@ and block_diverges ctx env (b : block) =
 
 and stmt_diverges ctx env (s : stmt) =
   match s.sdesc with
-  | Return _ | Break | Continue | Handle_fails _ -> true
+  | Return _ | Break | Continue | Handle_fails _ | Defer _ -> true
   | Expr_stmt e ->
       (match e.edesc with
        | If_expr (_, t, Some el) ->
@@ -17961,7 +17972,7 @@ and free_scalar_captures (env : env) (params : closure_param list)
     | Place_assign (place, _, v) ->
         walk_expr bound place; walk_expr bound v; bound
     | Return (Some e) -> walk_expr bound e; bound
-    | Return None | Break | Continue | Handle_fails _ -> bound
+    | Return None | Break | Continue | Handle_fails _ | Defer _ -> bound
     | Expr_stmt e -> walk_expr bound e; bound
     | Block_stmt b -> walk_block bound b; bound
     | While (c, b) -> walk_expr bound c; walk_block bound b; bound
@@ -18044,7 +18055,7 @@ and collect_carried env (b : block) : string list =
              ());
         locals
     | Return (Some e) -> walk_expr locals e; locals
-    | Return None | Break | Continue | Handle_fails _ -> locals
+    | Return None | Break | Continue | Handle_fails _ | Defer _ -> locals
     | Expr_stmt e -> walk_expr locals e; locals
     | Block_stmt b -> walk_block locals b; locals
     | While (c, b) -> walk_expr locals c; walk_block locals b; locals
@@ -18441,6 +18452,8 @@ and lower_string_return ctx env (e : expr) =
 
 and lower_stmt ctx env (s : stmt) : env * bool =
   match s.sdesc with
+  | Defer _ ->
+      err s.sspan "defer survived desugar (internal error)"
   | Handle_fails kinds ->
       if ctx.macro_depth > 0 then
         err s.sspan
@@ -20614,7 +20627,7 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
           (match b.tail with Some t -> walk_expr t | None -> ());
           tenv := saved_tenv;
           records := saved_records
-      | Break | Continue | Handle_fails _ -> ()
+      | Break | Continue | Handle_fails _ | Defer _ -> ()
     in
     List.iter walk_stmt body.stmts;
     (match body.tail with

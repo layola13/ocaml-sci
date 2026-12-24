@@ -2236,3 +2236,34 @@ paths) exits 42. Unproven: referee gen_report.json / wrap
 corpus call-site types (not present locally); test_sci ssh
 strict-kex FAIL is outside this change (test_sci links only
 sci, not sla).
+
+## BD borrow/drop/defer (2026-12-24)
+
+`defer call(...);` lands with the referee
+`src/defer_desugar.zig` semantics, desugared at parse exit
+(before monomorphization, so lowering/defcache never see a
+defer node): the call registers for the enclosing block,
+arguments snapshot into synthetic lets at the defer
+statement (method receiver cloned and re-read at exit, as
+in the referee code), and copies run LIFO at block
+fallthrough, `return`, and `break`/`continue` crossing the
+block. Defers do not run on `?` propagation or panic.
+The return/block-tail value evaluates before defers run
+(non-identifier, non-literal values snapshot first).
+Loop bodies reset the chain; if/match/switch arm blocks
+pass it through; closure and macro bodies are independent
+roots. A non-call operand (including an
+immediately-invoked closure) is a loud parse error.
+Element borrow `let r = &v[i]` now emits its bounds-miss
+label at the borrow site (panic 32); before, the label was
+queued for a call drain that never comes in let position
+and the SA text carried an unknown label. Gates:
+test_sla 948/0 (934 + 14), sla_def_cache_test 748/0,
+native build-sla -> as/ld probes (defer order/snapshot/
+early-return/loop/continue, method+owned-Vec defer,
+try-propagation non-run, element borrow write-through,
+field-move drop) all rc0. Unproven: scalar let-borrow
+aliasing (`let r = &x; *r = 9` does not write back to the
+register binding `x` until a call drain; field/index
+borrows write through), referee corpus defer/borrow
+sweep, async defer state machines.

@@ -5496,6 +5496,98 @@ let test_cap_contract () =
 
 
 
+
+(* BD borrow/drop/defer unit: defer desugar mirroring the
+   referee defer_desugar.zig (block-scoped, LIFO, argument
+   snapshot, return/break/continue exits, no run on ?), plus
+   the element-borrow miss-label fix. *)
+let test_bd_defer_borrow () =
+  expect_run_stdout "defer lifo at block exits"
+    "fn mark(v: i64) { println(\"m{}\", v); } \
+     fn order_fn() { defer mark(1); defer mark(2); \
+       { defer mark(3); } mark(4); } \
+     fn main() -> i32 { order_fn(); return 0; }"
+    0 "m3\nm4\nm2\nm1\n";
+  expect_run_stdout "defer arguments snapshot at defer statement"
+    "fn mark(v: i64) { println(\"m{}\", v); } \
+     fn f() { let x: i64 = 5; defer mark(x); x = 9; mark(x); } \
+     fn main() -> i32 { f(); return 0; }"
+    0 "m9\nm5\n";
+  expect_run_stdout "defer runs on early return innermost first"
+    "fn mark(v: i64) { println(\"m{}\", v); } \
+     fn early(cond: bool) -> i64 { defer mark(7); \
+       if cond { defer mark(8); return 1; }; return 2; } \
+     fn main() -> i32 { println(\"e{}\", early(true)); \
+       println(\"e{}\", early(false)); return 0; }"
+    0 "m8\nm7\ne1\nm7\ne2\n";
+  expect_run_stdout "defer in loop body runs per iteration and on break"
+    "fn mark(v: i64) { println(\"m{}\", v); } \
+     fn loop_fn() { let i: i64 = 0; while i < 10 { \
+       defer mark(1); mark(2); if i == 2 { break; }; i = i + 1; } \
+       mark(9); } \
+     fn main() -> i32 { loop_fn(); return 0; }"
+    0 "m2\nm1\nm2\nm1\nm2\nm1\nm9\n";
+  expect_run_stdout "defer runs on continue"
+    "fn mark(v: i64) { println(\"m{}\", v); } \
+     fn cont_fn() { let i: i64 = 0; while i < 3 { i = i + 1; \
+       defer mark(i); if i < 3 { continue; }; mark(8); } } \
+     fn main() -> i32 { cont_fn(); return 0; }"
+    0 "m1\nm2\nm8\nm3\n";
+  expect_run_stdout "return value evaluates before defers run"
+    "fn mark(v: i64) { println(\"m{}\", v); } \
+     fn f() -> i64 { defer mark(6); return 42; } \
+     fn main() -> i32 { println(\"r{}\", f()); return 0; }"
+    0 "m6\nr42\n";
+  expect_run_stdout "defer method call and owned vec argument"
+    "struct Counter { n: i64 } \
+     impl Counter { fn bump(self) { println(\"bump{}\", self.n); } } \
+     fn show(v: Vec<i64>) { println(\"vec{} {}\", v.len(), v[0]); } \
+     fn owned_fn() { let v: Vec<i64> = Vec::new(); v.push(11); \
+       defer show(v); println(\"body{}\", v.len()); } \
+     fn main() -> i32 { let c = Counter { n: 7 }; defer c.bump(); \
+       owned_fn(); return 0; }"
+    0 "body1\nvec1 11\nbump7\n";
+  expect_run_stdout "defer does not run on try propagation"
+    "fn mark(v: i64) { println(\"m{}\", v); } \
+     fn may_fail(flag: bool) -> Option<i64> { \
+       if flag { return Some(3); }; return None; } \
+     fn try_fn() -> Option<i64> { defer mark(5); \
+       let v = may_fail(false)?; mark(6); return Some(v); } \
+     fn main() -> i32 { let r = try_fn(); \
+       match r { Some(v) => { println(\"some{}\", v); }, \
+         None => { println(\"none\"); }, } \
+       mark(9); return 0; }"
+    0 "none\nm9\n";
+  expect_run_stdout "defer in if-expression block runs at block exit"
+    "fn mark(v: i64) { println(\"m{}\", v); } \
+     fn main() -> i32 { \
+       let r = if true { defer mark(1); 10 } else { 20 }; \
+       println(\"r{}\", r); return 0; }"
+    0 "m1\nr10\n";
+  expect_sla_error "reject defer of non-call"
+    "fn main() -> i32 { defer 1 + 2; return 0; }"
+    "defer operand is not a call expression";
+  expect_sla_error "reject defer of immediately-invoked closure"
+    "fn main() -> i32 { defer (|x: i32| x + 1)(3); return 0; }"
+    "defer operand is not a call expression";
+  expect_run_stdout "element borrow reads and writes through"
+    "fn main() -> i32 { let v: Vec<i64> = Vec::new(); v.push(41); \
+       { let r = &v[0]; *r = 42; println(\"r{}\", *r); } \
+       println(\"after{}\", v[0]); return 0; }"
+    0 "r42\nafter42\n";
+  expect_panic "element borrow out of bounds panics 32"
+    "fn main() -> i32 { let v: Vec<i64> = Vec::new(); v.push(41); \
+       let r = &v[5]; println(\"r{}\", *r); return 0; }"
+    32;
+  expect_run_stdout "field move then scope exit drops rest once"
+    "struct Pair { a: Vec<i64>, b: Vec<i64> } \
+     fn main() -> i32 { let a: Vec<i64> = Vec::new(); a.push(1); \
+       let b: Vec<i64> = Vec::new(); b.push(2); \
+       let p = Pair { a: a, b: b }; let x = p.a; \
+       println(\"x{} {}\", x.len(), x[0]); \
+       println(\"pb{}\", p.b[0]); return 0; }"
+    0 "x1 1\npb2\n"
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--run-file" :: path :: _ -> run_file path
@@ -5523,5 +5615,6 @@ let () =
       test_s4d ();
       test_unit21_s4b4 ();
       test_cap_contract ();
+      test_bd_defer_borrow ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1

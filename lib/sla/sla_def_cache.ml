@@ -2445,6 +2445,7 @@ let collect_ref_names prog changed_body changed_sig_tys =
     | Sla_ast.Return (Some e) | Sla_ast.Expr_stmt e -> walk_expr e
     | Sla_ast.Return None | Sla_ast.Break | Sla_ast.Continue
     | Sla_ast.Handle_fails _ -> ()
+    | Sla_ast.Defer e -> walk_expr e
     | Sla_ast.Block_stmt b -> walk_block b
     | Sla_ast.While (cond, b) ->
         walk_expr cond;
