@@ -30743,12 +30743,16 @@ static SA_UNUSED int32_t sa_cx_tk_wg_done(int64_t h);
 static SA_UNUSED int32_t sa_cx_tk_rwlock(int64_t h, int op);
 static SA_UNUSED int32_t sa_cx_tk_sync_destroy(int64_t h);
 static SA_UNUSED void *sa_cx_tk_local_slot(int64_t key);
+static SA_UNUSED void sa_cx_tk_loud_store(void);
 static SA_UNUSED int32_t sa_cx_tk_spawn(uint64_t entry, uint64_t arg,
                                         void *out) {
   uint64_t h;
   if (!entry) return 2;
+  /* ta1 guard (91839): null out loud like interp
+     mem_store, before the entry runs (was silent skip) */
+  if (!out) sa_cx_tk_loud_store();
   h = sa_nh_alloc();
-  if (out) sa_cx_slot64(out, h);
+  sa_cx_slot64(out, h);
   ((sa_cx_tk_entry)(uintptr_t)entry)(arg);
   sa_cx_tk_done_add((int64_t)h);
   return 0;
@@ -30760,8 +30764,9 @@ static SA_UNUSED int32_t sa_cx_tk_monitor_impl(int64_t h, void *out) {
   int64_t hh = sa_cx_tk_i63(h);
   uint64_t ch;
   sa_cx_tk_chan *c;
+  if (!out) sa_cx_tk_loud_store();
   if (!sa_cx_tk_done_has(hh)) {
-    if (out) sa_cx_slot64(out, 0);
+    sa_cx_slot64(out, 0);
     return 2;
   }
   ch = sa_nh_alloc();
@@ -30771,12 +30776,13 @@ static SA_UNUSED int32_t sa_cx_tk_monitor_impl(int64_t h, void *out) {
     c->has_cap = 1;
     sa_cx_tk_chan_push(c, (uint64_t)hh, 0);
   }
-  if (out) sa_cx_slot64(out, ch);
+  sa_cx_slot64(out, ch);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_tk_net_wait(int64_t interest, void *out) {
   int64_t i = sa_cx_tk_i63(interest);
-  if (out) sa_cx_slot32(out, 0);
+  if (!out) sa_cx_tk_loud_store();
+  sa_cx_slot32(out, 0);
   if (i == 0 || (i & ~7LL) != 0) return 1;
   return 2;
 }
@@ -31086,6 +31092,11 @@ static SA_UNUSED void *sa_cx_tk_local_slot_impl(int64_t key) {
 static SA_UNUSED void sa_cx_tk_loud_store(void) {
   fprintf(stderr, "error[Runtime]: store to non-pointer\n");
   exit(1);
+}
+static SA_UNUSED int32_t sa_cx_tk_zero_slot(void *out) {
+  if (!out) sa_cx_tk_loud_store();
+  sa_cx_slot64(out, 0);
+  return 0;
 }
 static SA_UNUSED int32_t sa_cx_tk_pthread_t(uint64_t h, void *out) {
   if (!out) sa_cx_tk_loud_store();
@@ -46088,10 +46099,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
           Some ([], Printf.sprintf "sa_cx_tk_detach(%s)" (int_p 0))
       | "sa_task_current" | "sa_task_live_count" when n >= 1 ->
           Some
-            ( [],
-              Printf.sprintf
-                "(%s ? *(uint64_t *)%s = 0 : 0, 0)" (ptr_p 0)
-                (ptr_p 0) )
+            ( [], Printf.sprintf "sa_cx_tk_zero_slot(%s)" (ptr_p 0) )
       | "sa_task_deadlock_guard_arm" | "sa_task_yield"
       | "sa_coop_finish" | "sa_thread_yield_now" when n >= 0 ->
           Some ([], "0")
@@ -48793,6 +48801,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_cx_tk_sync_destroy"; "sa_cx_tk_coop_take_result";
            "sa_cx_tk_run_entry"; "sa_cx_tk_local_supported";
            "sa_cx_tk_local_slot"; "sa_cx_tk_pthread_t";
+           "sa_cx_tk_loud_store"; "sa_cx_tk_zero_slot";
            "sa_cx_tk_pthread_spawn"; "sa_cx_tk_raw_join" ]
        else [])
     @ (if mem_present then

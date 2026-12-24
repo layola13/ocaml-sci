@@ -12935,6 +12935,31 @@ let emit_builtins m buf =
     e "    mov eax, 2";
     e "    ret"
   end;
+  (* ta1 guard (91839): null out slot loud with the
+     interp store-to-non-pointer text (task spawn/
+     supervised/current/live_count/monitor/net_wait);
+     task table 4096 entries keyed by full handle
+     (was 64-slot (h-1)&63 state alias), detach/
+     monitor handle i63-normalised, net_wait interest
+     i63-normalised (was esi i32 truncation). *)
+  if List.exists
+       (fun n -> declared n && not (defined n))
+       [ "sa_task_spawn"; "sa_task_spawn_supervised";
+         "sa_task_current"; "sa_task_live_count";
+         "sa_task_monitor"; "sa_task_net_wait" ]
+  then begin
+    e ".Lta_msg_store: .ascii \"error[Runtime]: store to non-pointer\\n\"";
+    e ".Lta_loud_store:";
+    e "    lea rsi, [rip + .Lta_msg_store]";
+    e "    mov edx, 37";
+    e "    mov eax, 1";
+    e "    mov edi, 2";
+    e "    syscall";
+    e "    mov eax, 231";
+    e "    mov edi, 1";
+    e "    syscall";
+    e "    ud2"
+  end;
   (* ---- task / chan / sync / coop / global externs ----
      Synchronous model mirroring the interpreter: sa_task_spawn runs
      the entry to completion inline (its writes through the shared
@@ -12956,6 +12981,8 @@ let emit_builtins m buf =
     e "    lea rax, [rip + sa_text_end]";
     e "    cmp r12, rax";
     e "    jae .Lsa_task_spawn_bad";
+    e "    test rbx, rbx";
+    e "    jz .Lta_loud_store";
     e "    mov rax, [rip + sa_task_next]";
     e "    inc rax";
     e "    mov [rip + sa_task_next], rax";
@@ -12963,9 +12990,11 @@ let emit_builtins m buf =
     e "    mov [rbx], rax";
     e "    mov rcx, rax";
     e "    dec rcx";
-    e "    and ecx, 63";
+    e "    and ecx, 4095";
+    e "    shl rcx, 4";
     e "    lea rdx, [rip + sa_task_state]";
-    e "    mov qword ptr [rdx+rcx*8], 1";
+    e "    mov [rdx+rcx], rax";
+    e "    mov qword ptr [rdx+rcx+8], 1";
     e "    mov rdi, r13";
     e "    call r12";
     e "    pop r14";
@@ -13770,15 +13799,19 @@ let emit_builtins m buf =
     e "    lea rax, [rip + sa_text_end]";
     e "    cmp r12, rax";
     e "    jae .Lsa_sup_bad";
+    e "    test rbx, rbx";
+    e "    jz .Lta_loud_store";
     e "    mov rax, [rip + sa_task_next]";
     e "    inc rax";
     e "    mov [rip + sa_task_next], rax";
     e "    mov [rbx], rax";
     e "    mov rcx, rax";
     e "    dec rcx";
-    e "    and ecx, 63";
+    e "    and ecx, 4095";
+    e "    shl rcx, 4";
     e "    lea rdx, [rip + sa_task_state]";
-    e "    mov qword ptr [rdx+rcx*8], 1";
+    e "    mov [rdx+rcx], rax";
+    e "    mov qword ptr [rdx+rcx+8], 1";
     e "    mov rdi, r13";
     e "    call r12";
     e "    pop r13";
@@ -13795,17 +13828,22 @@ let emit_builtins m buf =
   end;
   if declared "sa_task_detach" && not (defined "sa_task_detach") then begin
     e "sa_task_detach:";
+    e "    shl rdi, 1";
+    e "    sar rdi, 1";
     e "    test rdi, rdi";
-    e "    jz .Lsa_detach_bad";
+    e "    jle .Lsa_detach_bad";
     e "    cmp rdi, [rip + sa_task_next]";
     e "    ja .Lsa_detach_bad";
     e "    mov rcx, rdi";
     e "    dec rcx";
-    e "    and ecx, 63";
+    e "    and ecx, 4095";
+    e "    shl rcx, 4";
     e "    lea rdx, [rip + sa_task_state]";
-    e "    cmp qword ptr [rdx+rcx*8], 1";
+    e "    cmp [rdx+rcx], rdi";
     e "    jne .Lsa_detach_bad";
-    e "    mov qword ptr [rdx+rcx*8], 2";
+    e "    cmp qword ptr [rdx+rcx+8], 1";
+    e "    jne .Lsa_detach_bad";
+    e "    mov qword ptr [rdx+rcx+8], 2";
     e "    xor eax, eax";
     e "    ret";
     e ".Lsa_detach_bad:";
@@ -13814,12 +13852,16 @@ let emit_builtins m buf =
   end;
   if declared "sa_task_current" && not (defined "sa_task_current") then begin
     e "sa_task_current:";
+    e "    test rdi, rdi";
+    e "    jz .Lta_loud_store";
     e "    mov qword ptr [rdi], 0";
     e "    xor eax, eax";
     e "    ret";
   end;
   if declared "sa_task_live_count" && not (defined "sa_task_live_count") then begin
     e "sa_task_live_count:";
+    e "    test rdi, rdi";
+    e "    jz .Lta_loud_store";
     e "    mov qword ptr [rdi], 0";
     e "    xor eax, eax";
     e "    ret";
@@ -13841,16 +13883,23 @@ let emit_builtins m buf =
     e "    push r13";
     e "    mov rbx, rsi";
     e "    mov r12, rdi";
+    e "    shl r12, 1";
+    e "    sar r12, 1";
+    e "    test rbx, rbx";
+    e "    jz .Lta_loud_store";
     e "    mov qword ptr [rbx], 0";
-    e "    test rdi, rdi";
-    e "    jz .Lsa_monitor_bad";
-    e "    cmp rdi, [rip + sa_task_next]";
+    e "    test r12, r12";
+    e "    jle .Lsa_monitor_bad";
+    e "    cmp r12, [rip + sa_task_next]";
     e "    ja .Lsa_monitor_bad";
-    e "    mov rcx, rdi";
+    e "    mov rcx, r12";
     e "    dec rcx";
-    e "    and ecx, 63";
+    e "    and ecx, 4095";
+    e "    shl rcx, 4";
     e "    lea rdx, [rip + sa_task_state]";
-    e "    cmp qword ptr [rdx+rcx*8], 1";
+    e "    cmp [rdx+rcx], r12";
+    e "    jne .Lsa_monitor_bad";
+    e "    cmp qword ptr [rdx+rcx+8], 1";
     e "    jne .Lsa_monitor_bad";
     e "    mov rax, [rip + sa_chan_next]";
     e "    mov r13, rax";
@@ -13886,11 +13935,15 @@ let emit_builtins m buf =
   end;
   if declared "sa_task_net_wait" && not (defined "sa_task_net_wait") then begin
     e "sa_task_net_wait:";
+    e "    test rcx, rcx";
+    e "    jz .Lta_loud_store";
     e "    mov dword ptr [rcx], 0";
-    e "    test esi, esi";
+    e "    mov rax, rsi";
+    e "    shl rax, 1";
+    e "    sar rax, 1";
+    e "    test rax, rax";
     e "    jz .Lsa_net_wait_invalid";
-    e "    mov eax, esi";
-    e "    and eax, -8";
+    e "    and rax, -8";
     e "    jnz .Lsa_net_wait_invalid";
     e "    mov eax, 2";
     e "    ret";
@@ -131843,7 +131896,7 @@ let emit_asm m =
   e "sa_thr_errno_slot: .skip 8";
   e "sa_thr_sig_mask: .skip 8";
   e "sa_thr_sig_installed: .skip 8";
-  e "sa_task_state: .skip 512";
+  e "sa_task_state: .skip 65536";
   e "sa_glob_tab: .skip 2048";
   e "sa_glob_bytes_tab: .skip 2560";
   e "sa_glob_bytes_arena: .skip 65536";
