@@ -66904,7 +66904,8 @@ end;
     .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
     .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255|};
   if declared "sa_bytes_buffer_new" && not (defined "sa_bytes_buffer_new") then begin
-    e {|# bytes_buffer handle: [len][cap][data_ptr], data grows by doubling
+    e {|# bytes_buffer handle: [len][cap][data_ptr][freed], data grows by doubling;
+# free sets freed (interp removes handle: later ops return 2, data null, len 0)
 sa_bytes_buffer_new:
     sub rsp, 24
     mov r11, 32
@@ -66920,6 +66921,7 @@ sa_bytes_buffer_new:
     mov qword ptr [rcx], 0
     mov qword ptr [rcx+8], 65536
     mov [rcx+16], rax
+    mov qword ptr [rcx+24], 0
     mov byte ptr [rax], 0
     mov rax, rcx
     add rsp, 24
@@ -66933,6 +66935,8 @@ end;
     e {|sa_bytes_buffer_append:
     test rdi, rdi
     jz .Lbb_bad2
+    cmp qword ptr [rdi+24], 0
+    jne .Lbb_bad2
     test rdx, rdx
     jz .Lbb_noincheck
     test rsi, rsi
@@ -67048,6 +67052,8 @@ end;
     e {|sa_bytes_buffer_append_byte:
     test rdi, rdi
     jz .Lbbab_bad2
+    cmp qword ptr [rdi+24], 0
+    jne .Lbbab_bad2
     sub rsp, 24
     mov [rsp], rdi
     mov [rsp+8], rsi
@@ -67130,6 +67136,8 @@ end;
     e {|sa_bytes_buffer_data:
     test rdi, rdi
     jz .Lbb_data_null
+    cmp qword ptr [rdi+24], 0
+    jne .Lbb_data_null
     cmp qword ptr [rdi], 0
     je .Lbb_data_null
     mov rax, [rdi+16]
@@ -67142,6 +67150,8 @@ end;
     e {|sa_bytes_buffer_len:
     test rdi, rdi
     jz .Lbb_len_zero
+    cmp qword ptr [rdi+24], 0
+    jne .Lbb_len_zero
     mov rax, [rdi]
     ret
 .Lbb_len_zero:
@@ -67152,6 +67162,8 @@ end;
     e {|sa_bytes_buffer_clear:
     test rdi, rdi
     jz .Lbbc_bad2
+    cmp qword ptr [rdi+24], 0
+    jne .Lbbc_bad2
     mov qword ptr [rdi], 0
     mov rax, [rdi+16]
     test rax, rax
@@ -67168,6 +67180,9 @@ end;
     e {|sa_bytes_buffer_free:
     test rdi, rdi
     jz .Lbbf_bad2
+    cmp qword ptr [rdi+24], 0
+    jne .Lbbf_bad2
+    mov qword ptr [rdi+24], 1
     xor eax, eax
     ret
 .Lbbf_bad2:
