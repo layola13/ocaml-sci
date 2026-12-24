@@ -87544,26 +87544,108 @@ sa_regex_match_free:
 .Lrmf_bad2:
     mov eax, 2
     ret
-    # .Lrx_buf_new/putc/append: bufblk [len][data@8] cap 65528
+    # .Lrx_buf_new/putc/append: bufblk [len][cap][data_ptr], grows by
+    # doubling (interp replace output is unbounded); tail NUL explicit
 .Lrx_buf_new:
-    mov rdi, 65536
+    push r12
+    sub rsp, 8
+    mov rdi, 32
     call .Lrx_alloc
     test rax, rax
     jz .Lrbn_done
-    mov qword ptr [rax], 0
+    mov r12, rax
+    mov rdi, 65536
+    call .Lrx_alloc
+    test rax, rax
+    jz .Lrbn_fail
+    mov qword ptr [r12], 0
+    mov qword ptr [r12 + 8], 65536
+    mov [r12 + 16], rax
+    mov byte ptr [rax], 0
+    mov rax, r12
+    jmp .Lrbn_done
+.Lrbn_fail:
+    xor eax, eax
 .Lrbn_done:
+    add rsp, 8
+    pop r12
     ret
-.Lrx_buf_putc:
-    mov rax, [rdi]
-    cmp rax, 65528
-    jae .Lbpc2_fail
-    mov [rdi + rax + 8], sil
-    inc rax
-    mov [rdi], rax
+    # .Lrx_buf_grow: rdi=buf rsi=need(incl tail NUL) -> eax 0 ok / 1 nomem
+.Lrx_buf_grow:
+    cmp rsi, [rdi + 8]
+    jbe .Lrbg_ok
+    push rbx
+    push r12
+    push r13
+    sub rsp, 8
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, [rbx + 8]
+    test r13, r13
+    jnz .Lrbg_loop
+    mov r13, 65536
+.Lrbg_loop:
+    cmp r13, r12
+    jae .Lrbg_alloc
+    mov rax, 4611686018427387904
+    cmp r13, rax
+    jae .Lrbg_fail
+    shl r13, 1
+    jmp .Lrbg_loop
+.Lrbg_alloc:
+    mov rdi, r13
+    call .Lrx_alloc
+    test rax, rax
+    jz .Lrbg_fail
+    mov [rsp], rax
+    mov rdi, rax
+    mov rsi, [rbx + 16]
+    mov rcx, [rbx]
+    cld
+    rep movsb
+    mov rax, [rsp]
+    mov [rbx + 16], rax
+    mov [rbx + 8], r13
+    xor eax, eax
+    jmp .Lrbg_done
+.Lrbg_fail:
+    mov eax, 1
+.Lrbg_done:
+    add rsp, 8
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lrbg_ok:
     xor eax, eax
     ret
+.Lrx_buf_putc:
+    push r12
+    push r13
+    sub rsp, 8
+    mov r12, rdi
+    mov r13d, esi
+    mov rsi, [r12]
+    add rsi, 2
+    jc .Lbpc2_fail
+    mov rdi, r12
+    call .Lrx_buf_grow
+    test eax, eax
+    jnz .Lbpc2_done
+    mov rax, [r12]
+    mov rcx, [r12 + 16]
+    mov [rcx + rax], r13b
+    inc rax
+    mov [r12], rax
+    mov byte ptr [rcx + rax], 0
+    xor eax, eax
+    jmp .Lbpc2_done
 .Lbpc2_fail:
     mov eax, 1
+.Lbpc2_done:
+    add rsp, 8
+    pop r13
+    pop r12
     ret
 .Lrx_buf_append:
     push r12
@@ -87577,17 +87659,25 @@ sa_regex_match_free:
     jz .Lbpa2_ok
     test r12, r12
     jz .Lbpa2_fail
-    mov rax, [r14]
-    add rax, r13
-    cmp rax, 65528
-    ja .Lbpa2_fail
-    mov rax, [r14]
-    lea rdi, [r14 + rax + 8]
+    mov rsi, [r14]
+    add rsi, r13
+    jc .Lbpa2_fail
+    inc rsi
+    jc .Lbpa2_fail
+    mov rdi, r14
+    call .Lrx_buf_grow
+    test eax, eax
+    jnz .Lbpa2_done
+    mov rdi, [r14 + 16]
+    add rdi, [r14]
     mov rsi, r12
     mov rcx, r13
     cld
     rep movsb
     add [r14], r13
+    mov rax, [r14 + 16]
+    add rax, [r14]
+    mov byte ptr [rax], 0
 .Lbpa2_ok:
     xor eax, eax
     jmp .Lbpa2_done
@@ -88204,7 +88294,7 @@ sa_regex_replace_all:
     jz .Lrrep_zero
     mov qword ptr [rax], 826427218
     mov rcx, [rsp+56]
-    lea rdx, [rcx + 8]
+    mov rdx, [rcx + 16]
     mov [rax + 8], rdx
     mov rcx, [rcx]
     mov [rax + 16], rcx
