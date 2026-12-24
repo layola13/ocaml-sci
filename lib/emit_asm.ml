@@ -13067,10 +13067,20 @@ sa_json_scanner_free:
     ret|}
   end;
   (* ---- sa_fmt_* buffer trio (descriptor: [len][cap][bytes]) ---- *)
+  (* CR: descriptor trios (fmt/env/io/compress/fs_read/fs_dir/
+     multipart) validate the handle lies in the sa_heap arena
+     before dereferencing descriptor+8; bogus small/huge handles
+     read null/0 and free returns the interpreter code (0, or 2
+     for compress/multipart) instead of segfaulting. *)
   if declared "sa_fmt_buffer_data" && not (defined "sa_fmt_buffer_data") then begin
     e {|sa_fmt_buffer_data:
     test rdi, rdi
     jz .Lfmt_bdata_zero
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lfmt_bdata_zero
     cmp qword ptr [rdi+8], -1
     je .Lfmt_bdata_zero
     lea rax, [rdi+16]
@@ -13083,6 +13093,11 @@ sa_json_scanner_free:
     e {|sa_fmt_buffer_len:
     test rdi, rdi
     jz .Lfmt_blen_zero
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lfmt_blen_zero
     cmp qword ptr [rdi+8], -1
     je .Lfmt_blen_zero
     mov rax, [rdi]
@@ -13098,6 +13113,11 @@ sa_json_scanner_free:
     e {|sa_fmt_buffer_free:
     test rdi, rdi
     jz .Lfmt_buf_free_done
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lfmt_buf_free_done
     cmp qword ptr [rdi+8], -1
     je .Lfmt_buf_free_done
     mov qword ptr [rdi+8], -1
@@ -22673,6 +22693,11 @@ sa_env_xdg_config_dirs:
       e {|sa_env_buffer_data:
     test rdi, rdi
     jz .Lenv_bdata_zero
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lenv_bdata_zero
     cmp qword ptr [rdi+8], -1
     je .Lenv_bdata_zero
     lea rax, [rdi+16]
@@ -22683,6 +22708,11 @@ sa_env_xdg_config_dirs:
 sa_env_buffer_len:
     test rdi, rdi
     jz .Lenv_blen_zero
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lenv_blen_zero
     cmp qword ptr [rdi+8], -1
     je .Lenv_blen_zero
     mov rax, [rdi]
@@ -22693,6 +22723,11 @@ sa_env_buffer_len:
 sa_env_buffer_free:
     test rdi, rdi
     jz .Lenv_buf_free_done
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lenv_buf_free_done
     mov qword ptr [rdi+8], -1
 .Lenv_buf_free_done:
     xor eax, eax
@@ -22814,6 +22849,11 @@ sa_io_close:
 sa_io_buffer_data:
     test rdi, rdi
     jz .Lio_bdata_zero
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lio_bdata_zero
     cmp qword ptr [rdi+8], -1
     je .Lio_bdata_zero
     lea rax, [rdi+16]
@@ -22824,6 +22864,11 @@ sa_io_buffer_data:
 sa_io_buffer_len:
     test rdi, rdi
     jz .Lio_blen_zero
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lio_blen_zero
     cmp qword ptr [rdi+8], -1
     je .Lio_blen_zero
     mov rax, [rdi]
@@ -22834,6 +22879,11 @@ sa_io_buffer_len:
 sa_io_buffer_free:
     test rdi, rdi
     jz .Lio_buf_free_done
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lio_buf_free_done
     mov qword ptr [rdi+8], -1
 .Lio_buf_free_done:
     xor eax, eax
@@ -36289,14 +36339,14 @@ e ".Lmp_fin_fail1:";
     pop rbx
     ret|};
   end;
-  if declared "sa_std_multipart_buffer_data" && not (defined "sa_std_multipart_buffer_data") then begin e "sa_std_multipart_buffer_data:"; e "    test rdi, rdi"; e "    jz .Lmp_bdata_zero"; e "    cmp qword ptr [rdi+8], -1"; e "    je .Lmp_bdata_zero"; e "    lea rax, [rdi+16]"; e "    ret"; e ".Lmp_bdata_zero:"; e "    xor eax, eax"; e "    ret" end;
-  if declared "sa_std_multipart_buffer_len" && not (defined "sa_std_multipart_buffer_len") then begin e "sa_std_multipart_buffer_len:"; e "    test rdi, rdi"; e "    jz .Lmp_blen_zero"; e "    cmp qword ptr [rdi+8], -1"; e "    je .Lmp_blen_zero"; e "    mov rax, [rdi]"; e "    ret"; e ".Lmp_blen_zero:"; e "    xor eax, eax"; e "    ret" end;
+  if declared "sa_std_multipart_buffer_data" && not (defined "sa_std_multipart_buffer_data") then begin e "sa_std_multipart_buffer_data:"; e "    test rdi, rdi"; e "    jz .Lmp_bdata_zero"; e "    lea rcx, [rip + sa_heap]"; e "    mov rax, rdi"; e "    sub rax, rcx"; e "    cmp rax, SA_HEAP_BYTES-16"; e "    ja .Lmp_bdata_zero"; e "    cmp qword ptr [rdi+8], -1"; e "    je .Lmp_bdata_zero"; e "    lea rax, [rdi+16]"; e "    ret"; e ".Lmp_bdata_zero:"; e "    xor eax, eax"; e "    ret" end;
+  if declared "sa_std_multipart_buffer_len" && not (defined "sa_std_multipart_buffer_len") then begin e "sa_std_multipart_buffer_len:"; e "    test rdi, rdi"; e "    jz .Lmp_blen_zero"; e "    lea rcx, [rip + sa_heap]"; e "    mov rax, rdi"; e "    sub rax, rcx"; e "    cmp rax, SA_HEAP_BYTES-16"; e "    ja .Lmp_blen_zero"; e "    cmp qword ptr [rdi+8], -1"; e "    je .Lmp_blen_zero"; e "    mov rax, [rdi]"; e "    ret"; e ".Lmp_blen_zero:"; e "    xor eax, eax"; e "    ret" end;
   if declared "sa_std_multipart_buffer_free" && not (defined "sa_std_multipart_buffer_free") then begin
     (* finish descriptors are core-allocator blocks, really
        released here; descriptor+8 (len copy) marked -1 on free so
        post-free data/len read null/0 and double-free returns 2,
        matching the interpreter (CQ, same marking as CP) *)
-    e "sa_std_multipart_buffer_free:"; e "    test rdi, rdi"; e "    jz .Lmp_buf_free_bad"; e "    cmp qword ptr [rdi+8], -1"; e "    je .Lmp_buf_free_bad"; e "    mov qword ptr [rdi+8], -1"; e "    call .Lsa_heap_free"; e "    xor eax, eax"; e "    ret"; e ".Lmp_buf_free_bad:"; e "    mov eax, 2"; e "    ret"
+    e "sa_std_multipart_buffer_free:"; e "    test rdi, rdi"; e "    jz .Lmp_buf_free_bad"; e "    lea rcx, [rip + sa_heap]"; e "    mov rax, rdi"; e "    sub rax, rcx"; e "    cmp rax, SA_HEAP_BYTES-16"; e "    ja .Lmp_buf_free_bad"; e "    cmp qword ptr [rdi+8], -1"; e "    je .Lmp_buf_free_bad"; e "    mov qword ptr [rdi+8], -1"; e "    call .Lsa_heap_free"; e "    xor eax, eax"; e "    ret"; e ".Lmp_buf_free_bad:"; e "    mov eax, 2"; e "    ret"
   end;
   (* ---- sa_std compress (stored-block deflate; gzip/zlib/raw) ---- *)
   if declared "sa_std_compress_supported" && not (defined "sa_std_compress_supported") then begin
@@ -36629,6 +36679,11 @@ e ".Lmp_fin_fail1:";
   if declared "sa_std_compress_buffer_data" && not (defined "sa_std_compress_buffer_data") then begin e {|sa_std_compress_buffer_data:
     test rdi, rdi
     jz .Lcomp_bdata_zero
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lcomp_bdata_zero
     cmp qword ptr [rdi+8], -1
     je .Lcomp_bdata_zero
     lea rax, [rdi+16]
@@ -36636,7 +36691,7 @@ e ".Lmp_fin_fail1:";
 .Lcomp_bdata_zero:
     xor eax, eax
     ret|} end;
-  if declared "sa_std_compress_buffer_len" && not (defined "sa_std_compress_buffer_len") then begin e "sa_std_compress_buffer_len:"; e "    test rdi, rdi"; e "    jz .Lcomp_blen_zero"; e "    cmp qword ptr [rdi+8], -1"; e "    je .Lcomp_blen_zero"; e "    mov rax, [rdi]"; e "    ret"; e ".Lcomp_blen_zero:"; e "    xor eax, eax"; e "    ret" end;
+  if declared "sa_std_compress_buffer_len" && not (defined "sa_std_compress_buffer_len") then begin e "sa_std_compress_buffer_len:"; e "    test rdi, rdi"; e "    jz .Lcomp_blen_zero"; e "    lea rcx, [rip + sa_heap]"; e "    mov rax, rdi"; e "    sub rax, rcx"; e "    cmp rax, SA_HEAP_BYTES-16"; e "    ja .Lcomp_blen_zero"; e "    cmp qword ptr [rdi+8], -1"; e "    je .Lcomp_blen_zero"; e "    mov rax, [rdi]"; e "    ret"; e ".Lcomp_blen_zero:"; e "    xor eax, eax"; e "    ret" end;
   if declared "sa_std_compress_buffer_free" && not (defined "sa_std_compress_buffer_free") then begin
     (* core-allocator descriptors (encode/decode) are really
        released; heap_free validates, so double/bogus/legacy bump
@@ -36648,8 +36703,14 @@ e ".Lmp_fin_fail1:";
     mov eax, 2
     ret
 .Lcomp_buf_free_go:
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lcomp_buf_free_bad
     cmp qword ptr [rdi+8], -1
     jne .Lcomp_buf_free_mark
+.Lcomp_buf_free_bad:
     mov eax, 2
     ret
 .Lcomp_buf_free_mark:
@@ -40573,6 +40634,11 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     e {|sa_fs_read_buffer_data:
     test rdi, rdi
     jz .Lrbdata_zero
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lrbdata_zero
     cmp qword ptr [rdi+8], -1
     je .Lrbdata_zero
     lea rax, [rdi+16]
@@ -40585,6 +40651,11 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     e {|sa_fs_read_buffer_len:
     test rdi, rdi
     jz .Lrblen_zero
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lrblen_zero
     cmp qword ptr [rdi+8], -1
     je .Lrblen_zero
     mov rax, [rdi]
@@ -40597,6 +40668,11 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     e {|sa_fs_read_buffer_free:
     test rdi, rdi
     jz .Lrbfree_done
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lrbfree_done
     mov qword ptr [rdi+8], -1
 .Lrbfree_done:
     xor eax, eax
@@ -41196,6 +41272,11 @@ sa_std_net_interface_addresses_json:
     e {|sa_fs_dir_buffer_data:
     test rdi, rdi
     jz .Ldbdata_zero
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Ldbdata_zero
     cmp qword ptr [rdi+8], -1
     je .Ldbdata_zero
     lea rax, [rdi+16]
@@ -41208,6 +41289,11 @@ sa_std_net_interface_addresses_json:
     e {|sa_fs_dir_buffer_len:
     test rdi, rdi
     jz .Ldblen_zero
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Ldblen_zero
     cmp qword ptr [rdi+8], -1
     je .Ldblen_zero
     mov rax, [rdi]
@@ -41220,6 +41306,11 @@ sa_std_net_interface_addresses_json:
     e {|sa_fs_dir_buffer_free:
     test rdi, rdi
     jz .Ldbfree_done
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Ldbfree_done
     mov qword ptr [rdi+8], -1
 .Ldbfree_done:
     xor eax, eax
