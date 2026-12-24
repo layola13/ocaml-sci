@@ -5131,7 +5131,67 @@ let test_cap_contract () =
   expect_sla_error "reject duplicate @capability"
     "@capability(fs) @capability(net) fn a() -> i32 { return 1; }\n\
      fn main() -> i32 { return 0; }"
-    "duplicate @capability"
+    "duplicate @capability";
+  (* cap unit2: extern annotated call charging (single +
+     block prototype), impl method annotation, indirect
+     closure/macro call charging. *)
+  sa_contains "extern annotated prototype charged at call site"
+    "@capability(fs) extern fn ext_read(x: i32) -> i32;\n\
+     @capability(fs) fn main() -> i32 { return ext_read(1); }"
+    [ "contract sla_ext_read_cap_fs cap_fs line 1";
+      "@extern ext_read(x: i32, __sla_cap_fs: cap_fs(i64), \
+       __sla_cap_net_none: cap_net_none(i64)) -> i32";
+      "call @ext_read(1, 0, 0)" ];
+  sa_contains "extern block annotated prototype charged"
+    "extern \"C\" { @capability(net) fn ext_ping() -> i32; }\n\
+     @capability(net) fn mid() -> i32 { return ext_ping(); }\n\
+     @capability(net) fn main() -> i32 { return mid(); }"
+    [ "@extern ext_ping(__sla_cap_fs_none: cap_fs_none(i64), \
+       __sla_cap_net: cap_net(i64)) -> i32";
+      "call @ext_ping(0, __sla_cap_net)" ];
+  expect_sla_error "reject unannotated caller of annotated extern"
+    "@capability(fs) extern fn ext_read() -> i32;\n\
+     fn b() -> i32 { return ext_read(); }\n\
+     fn main() -> i32 { return b(); }"
+    "does not hold it";
+  sa_contains "impl method annotated + charged"
+    "struct S { v: i32 }\n\
+     impl S { @capability(fs) fn get(self) -> i32 { return self.v; } }\n\
+     @capability(fs) fn main() -> i32 { let s = S { v: 7 }; \
+       return s.get(); }"
+    [ "contract sla___sla_m_S_get_cap_fs cap_fs line 2";
+      "@__sla_m_S_get(self: ptr, __sla_cap_fs: cap_fs(i64), \
+       __sla_cap_net_none: cap_net_none(i64)) -> i32:";
+      "call @__sla_m_S_get(" ];
+  expect_sla_error "reject unannotated caller of annotated method"
+    "struct S { v: i32 }\n\
+     impl S { @capability(fs) fn get(self) -> i32 { return self.v; } }\n\
+     fn b() -> i32 { let s = S { v: 7 }; return s.get(); }\n\
+     fn main() -> i32 { return b(); }"
+    "does not hold it";
+  sa_contains "assoc fn annotated + charged"
+    "struct S { v: i32 }\n\
+     impl S { @capability(net) fn make() -> i32 { return 3; } }\n\
+     @capability(net) fn main() -> i32 { return S::make(); }"
+    [ "contract sla___sla_m_S_make_cap_net cap_net line 2";
+      "call @__sla_m_S_make(0, 0)" ];
+  expect_sla_error "reject indirect closure laundering cap"
+    "@capability(fs) fn a() -> i32 { return 1; }\n\
+     fn b() -> i32 { let f = || a(); return f(); }\n\
+     fn main() -> i32 { return b(); }"
+    "does not hold it";
+  expect_sla_error "reject indirect closure token used twice"
+    "@capability(fs) fn a() -> i32 { return 1; }\n\
+     @capability(fs) fn b() -> i32 { let f = || a(); \
+       return f() + f(); }\n\
+     fn main() -> i32 { return 0; }"
+    "used more than once";
+  expect_sla_error "reject macro expansion laundering cap"
+    "@capability(fs) fn a() -> i32 { return 1; }\n\
+     macro fetch_it() { let x = a(); }\n\
+     fn b() -> i32 { fetch_it(); return 0; }\n\
+     fn main() -> i32 { return b(); }"
+    "does not hold it"
 
 
 let () =

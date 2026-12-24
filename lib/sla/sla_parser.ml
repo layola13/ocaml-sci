@@ -2038,8 +2038,52 @@ let parse_enum_decl st =
   ignore (accept_sym st Sla_lexer.Semicolon);
   Enum { ename; etparams; evariants = List.rev !variants; espan = sp }
 
+let parse_contract_attrs st =
+  (* [st] is just past the first [@]; the attribute name is
+     current.  Consumes stacked @capability/@fails and returns
+     (fcaps, ffails). *)
+  let fcaps = ref None in
+  let ffails = ref None in
+  let rec loop () =
+    match kind st with
+    | Sla_lexer.Ident "capability" ->
+        if !fcaps <> None then
+          err st "duplicate @capability attribute";
+        advance st;
+        fcaps := Some (parse_attr_kinds st "capability" [ "fs"; "net" ]);
+        if accept_sym st Sla_lexer.At then loop ()
+    | Sla_lexer.Ident "fails" ->
+        if !ffails <> None then err st "duplicate @fails attribute";
+        advance st;
+        ffails :=
+          Some
+            (parse_attr_kinds st "fails"
+               [ "io"; "net"; "oom"; "parse"; "arith"; "unknown" ]);
+        if accept_sym st Sla_lexer.At then loop ()
+    | _ -> ()
+  in
+  loop ();
+  (!fcaps, !ffails)
+
+
 let parse_method st =
   let sp = span st in
+  (* cap unit2: impl methods may carry @capability/@fails,
+     same spelling as free functions; lowering charges the
+     caller through lower_user_call like a direct call. *)
+  let (fcaps, ffails) =
+    match kind st with
+    | Sla_lexer.Symbol Sla_lexer.At ->
+        advance st;
+        (match kind st with
+         | Sla_lexer.Ident ("capability" | "fails") ->
+             parse_contract_attrs st
+         | _ ->
+             err st
+               "expected @capability/@fails before an impl method")
+    | _ -> (None, None)
+  in
+  ignore (accept_kw st "pub");
   let is_async = accept_kw st "async" in
   expect_kw st "fn";
   let fname = expect_ident st "a method name" in
@@ -2084,7 +2128,7 @@ let parse_method st =
   st.in_async <- saved_async;
   ({ fname; ftparams = []; params; ret_ty; ret_borrow_origin; body;
      is_extern = false; is_proto = false; is_variadic = false;
-     va_name = None; fcaps = None; ffails = None;
+     va_name = None; fcaps; ffails;
        fspan = sp }, has_self)
 
 let parse_impl_decl st =
@@ -2142,6 +2186,25 @@ let parse_extern_rest st =
       let rec loop () =
         match kind st with
         | Sla_lexer.Symbol Sla_lexer.R_brace -> advance st
+        | Sla_lexer.Symbol Sla_lexer.At ->
+            (* cap unit2: annotated extern prototype inside a
+               block; the call site is charged like a direct
+               annotated call (hidden token arguments). *)
+            advance st;
+            (match kind st with
+             | Sla_lexer.Ident ("capability" | "fails") -> ()
+             | _ ->
+                 err st
+                   "expected @capability/@fails in extern block");
+            let (fcaps, ffails) = parse_contract_attrs st in
+            ignore (accept_kw st "pub");
+            let f = parse_func ~fcaps ~ffails st ~is_extern:true () in
+            if not f.is_proto then
+              err st
+                "definitions are not allowed inside an extern \
+                 block (prototypes only)";
+            decls := Func f :: !decls;
+            loop ()
         | Sla_lexer.Keyword "pub" ->
             advance st;
             let f = parse_func st ~is_extern:true () in
@@ -2510,33 +2573,6 @@ let parse_derive_decl st =
    contract registrations and [assume]/[handle] provenance.
    A user macro may not reuse these names (see parse_macro_decl
    guard in lower_program) and may not generate the nodes. *)
-
-let parse_contract_attrs st =
-  (* [st] is just past the first [@]; the attribute name is
-     current.  Consumes stacked @capability/@fails and returns
-     (fcaps, ffails). *)
-  let fcaps = ref None in
-  let ffails = ref None in
-  let rec loop () =
-    match kind st with
-    | Sla_lexer.Ident "capability" ->
-        if !fcaps <> None then
-          err st "duplicate @capability attribute";
-        advance st;
-        fcaps := Some (parse_attr_kinds st "capability" [ "fs"; "net" ]);
-        if accept_sym st Sla_lexer.At then loop ()
-    | Sla_lexer.Ident "fails" ->
-        if !ffails <> None then err st "duplicate @fails attribute";
-        advance st;
-        ffails :=
-          Some
-            (parse_attr_kinds st "fails"
-               [ "io"; "net"; "oom"; "parse"; "arith"; "unknown" ]);
-        if accept_sym st Sla_lexer.At then loop ()
-    | _ -> ()
-  in
-  loop ();
-  (!fcaps, !ffails)
 
 let parse_decl st : decl list =
   let sp = span st in
