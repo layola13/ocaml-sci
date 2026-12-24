@@ -3388,12 +3388,41 @@ let () =
     "macro twice(out: i32, v) { out = v + v; } " ^ unused49
     ^ "fn main() -> i32 { return twice(1); }"
   in
-  check "e2e49: macro present keeps full skeleton"
-    (skel_len49 macro49 "main" = 5);
+  (* Step 74 supersedes the step-49 macro guard: macro
+     bodies are walked for references, so a macro no
+     longer forces the full skeleton. *)
+  check "e2e74: macro present drops unused siblings"
+    (skel_len49 macro49 "main" = 2);
   check "e2e49: macro splice byte-equal whole"
     (splice_eq49 macro49 "main"
        ("macro twice(out: i32, v) { out = v + v; } " ^ unused49
        ^ "fn main() -> i32 { return twice(2); }"));
+  let macro74 =
+    "macro addh(out: i32, v) { out = v + helper(); } " ^ unused49
+    ^ "fn main() -> i32 { return addh(1); }"
+  in
+  check "e2e74: macro-body sibling reference kept"
+    (skel_len49 macro74 "main" = 3);
+  check "e2e74: macro-body reference splice byte-equal whole"
+    (splice_eq49 macro74 "main"
+       ("macro addh(out: i32, v) { out = v + helper(); } "
+       ^ unused49 ^ "fn main() -> i32 { return addh(2); }"));
+  let macro74n =
+    "macro inner(out: i32, v) { out = v + helper(); } \
+     macro outer(out: i32, v) { out = inner(v); } " ^ unused49
+    ^ "fn main() -> i32 { return outer(1); }"
+  in
+  check "e2e74: nested macro splice byte-equal whole"
+    (splice_eq49 macro74n "main"
+       ("macro inner(out: i32, v) { out = v + helper(); } \
+         macro outer(out: i32, v) { out = inner(v); } "
+       ^ unused49 ^ "fn main() -> i32 { return outer(2); }"));
+  check "e2e74: macro/fn name collision keeps full skeleton"
+    (skel_len49
+       ("macro helper(out: i32, v) { out = v; } " ^ unused49
+       ^ "fn main() -> i32 { return 1; }")
+       "main"
+     = 5);
   check "e2e49: duplicate sibling still errors, not spliced"
     (match
        splice_source_changed
@@ -5344,6 +5373,10 @@ let () =
      && oc = Import_whole_sa_minted true
      && load_graph_manifest ~cache_dir:cache73 ~key:key73
         <> None);
+  check "depsplice74: mint manifest surface unknown (lazy)"
+    (match load_graph_manifest ~cache_dir:cache73 ~key:key73 with
+     | Some gm -> gm.gm_surface = Surface_unknown
+     | None -> false);
   check "depsplice73: warm hit skips whole"
     (let wc = ref 0 in
      let out, oc = run73 wc in
@@ -5356,6 +5389,11 @@ let () =
      let out, oc = run73 wc in
      out = expected73 () && !wc = 0
      && oc = Import_whole_sa_spliced true);
+  check "depsplice74: splice stores graph surface"
+    (match load_graph_manifest ~cache_dir:cache73 ~key:key73 with
+     | Some gm -> (
+         match gm.gm_surface with Surface _ -> true | _ -> false)
+     | None -> false);
   check "depsplice73: spliced version warm-hits"
     (let wc = ref 0 in
      let out, oc = run73 wc in

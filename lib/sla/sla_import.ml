@@ -13221,7 +13221,13 @@ let lookup_modelled_sla path =
    each import point, each canonical path merged once. *)
 let expand_source ~dir src : program =
   seeded_span_counter := 0;
-  (* Phase one: graph walk + surface union. *)
+  (* Phase one: graph walk + surface union.  Step 74: the
+     token stream of every file reached is kept for phase
+     two, which used to re-tokenize each file inside
+     [parse_source]; [parse_program] on the kept tokens is
+     the same parse (tokenize is a pure function of the
+     text).  Tokens are retained only for the duration of
+     the expansion. *)
   let files = Hashtbl.create 16 in
   let surfaces = ref [] in
   let rec walk ~dir src =
@@ -13238,8 +13244,9 @@ let expand_source ~dir src : program =
                      "modelled-sla:" ^ canonical_modelled_sla_path path
                    in
                    if not (Hashtbl.mem files key) then begin
-                     Hashtbl.add files key (path, msrc);
-                     walk ~dir msrc
+                     Hashtbl.add files key (path, msrc, []);
+                     let ctoks = walk ~dir msrc in
+                     Hashtbl.replace files key (path, msrc, ctoks)
                    end
                | None ->
                    Sla_error.error span
@@ -13251,13 +13258,17 @@ let expand_source ~dir src : program =
                let key = canonical file in
                if not (Hashtbl.mem files key) then begin
                  let fsrc = read_file file in
-                 Hashtbl.add files key (file, fsrc);
-                 walk ~dir:(Filename.dirname file) fsrc
+                 Hashtbl.add files key (file, fsrc, []);
+                 let ctoks =
+                   walk ~dir:(Filename.dirname file) fsrc
+                 in
+                 Hashtbl.replace files key (file, fsrc, ctoks)
                end
          end)
-      (imports_of_tokens toks)
+      (imports_of_tokens toks);
+    toks
   in
-  walk ~dir src;
+  let root_toks = walk ~dir src in
   let seed =
     List.fold_left
       (fun (s1, e1, g1, v1) (s2, e2, g2, v2) ->
@@ -13267,12 +13278,12 @@ let expand_source ~dir src : program =
   (* Phase two: seeded parse + splice. *)
   let spliced = Hashtbl.create 16 in
   let parsed = Hashtbl.create 16 in
-  let parse_file file fsrc =
+  let parse_file file toks =
     let key = canonical file in
     match Hashtbl.find_opt parsed key with
     | Some p -> p
     | None ->
-        let p = Sla_parser.parse_source ~seed fsrc in
+        let p = Sla_parser.parse_program ~seed toks in
         Hashtbl.add parsed key p;
         p
   in
@@ -13329,14 +13340,15 @@ let expand_source ~dir src : program =
       match resolve ~dir path with
       | None -> (
           match lookup_modelled_sla path with
-          | Some msrc ->
+          | Some _msrc ->
               let key =
                 "modelled-sla:" ^ canonical_modelled_sla_path path
               in
               if Hashtbl.mem spliced key then []
               else begin
                 Hashtbl.add spliced key ();
-                let sub = Sla_parser.parse_source ~seed msrc in
+                let (_, _, toks) = Hashtbl.find files key in
+                let sub = Sla_parser.parse_program ~seed toks in
                 expand_decls ~dir ~is_root:false sub.decls
               end
           | None ->
@@ -13348,8 +13360,8 @@ let expand_source ~dir src : program =
           if Hashtbl.mem spliced key then []
           else begin
             Hashtbl.add spliced key ();
-            let (_, fsrc) = Hashtbl.find files key in
-            let sub = parse_file file fsrc in
+            let (_, _, toks) = Hashtbl.find files key in
+            let sub = parse_file file toks in
             expand_decls ~dir:(Filename.dirname file) ~is_root:false
               sub.decls
           end
@@ -13386,5 +13398,5 @@ let expand_source ~dir src : program =
     end
     else [ Import (path, span) ]
   in
-  let root = Sla_parser.parse_source ~seed src in
+  let root = Sla_parser.parse_program ~seed root_toks in
   { decls = expand_decls ~dir ~is_root:true root.decls }
