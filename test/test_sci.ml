@@ -31809,6 +31809,94 @@ let test_fn_size_and_oom () =
      end
    with e -> report "arena oom asm" false (Printexc.to_string e))
 
+
+(* BN segfault-5 (BJ corpus sweep): arena exhaustion inside the
+   string/fmt descriptor allocators returned a 0 handle that SLA
+   Str construction dereferenced unchecked in
+   sa_fmt_buffer_len(0) -- cli/fuzzy/provider_openai/tool_grep/
+   tool_patch harnesses all segfaulted instead of dying with the
+   arena OOM diagnostic.  Descriptor allocation failure is now
+   fatal (.Lsa_oom_die 235, like Alloc/realloc), and the fmt/env
+   buffer trios read a 0 handle as empty (interp parity). *)
+let test_bn_descriptor_oom () =
+  let run_native name src =
+    try
+      let m = Compile.load_source ~filename:"<bn>" src in
+      ignore (Compile.verify m);
+      let dir =
+        let b = Filename.temp_file "bnasm" "" in
+        (try Sys.remove b with _ -> ());
+        Unix.mkdir b 0o755;
+        b
+      in
+      let spath = Filename.concat dir "h.s" in
+      let opath = Filename.concat dir "h.o" in
+      let bpath = Filename.concat dir "h" in
+      let errpath = Filename.concat dir "err.txt" in
+      let codepath = Filename.concat dir "code.txt" in
+      let oc = open_out spath in
+      output_string oc (Emit_asm.emit_asm m);
+      close_out oc;
+      let build =
+        Sys.command
+          (Printf.sprintf "as -o %s %s && ld -o %s %s"
+             opath spath bpath opath)
+      in
+      if build <> 0 then (report name false "as/ld failed"; ("", ""))
+      else begin
+        ignore
+          (Sys.command
+             (Printf.sprintf "%s 2> %s; echo $? > %s"
+                (Filename.quote bpath) (Filename.quote errpath)
+                (Filename.quote codepath)));
+        let read_all q =
+          let ic = open_in q in
+          let t = really_input_string ic (in_channel_length ic) in
+          close_in ic; t
+        in
+        (String.trim (read_all codepath), read_all errpath)
+      end
+    with e -> (report name false (Printexc.to_string e); ("", ""))
+  in
+  let null_src =
+    prelude
+    ^ "@extern sa_fmt_buffer_data(buffer: u64) -> &ptr\n\
+       @extern sa_fmt_buffer_len(buffer: u64) -> u64\n\
+       @ffi_wrapper main() -> i32:\n\
+       L_ENTRY:\n\
+       \032\032\032\032n = call @sa_fmt_buffer_len(0)\n\
+       \032\032\032\032p = call @sa_fmt_buffer_data(0)\n\
+       \032\032\032\032okn = eq n, 0\n\
+       \032\032\032\032okp = eq p, 0\n\
+       \032\032\032\032all = and okn, okp\n\
+       \032\032\032\032br all -> L_OK, L_ERR\n\
+       L_OK:\n\
+       \032\032\032\032return 0\n\
+       L_ERR:\n\
+       \032\032\032\032return 1\n"
+  in
+  let (code, _err) = run_native "bn fmt buffer null trio asm" null_src in
+  report "bn fmt buffer null trio asm" (code = "0")
+    (Printf.sprintf "code=%s" code);
+  let oom_src callee =
+    prelude
+    ^ "@const BIG = utf8:\"x\"\n"
+    ^ Printf.sprintf "@extern %s(&data: ptr, len: u64) -> u64\n" callee
+    ^ "@ffi_wrapper main() -> i32:\n\
+       L_ENTRY:\n"
+    ^ Printf.sprintf
+        "       h = call @%s(&BIG, 536870912)\n" callee
+    ^ "       return 0\n"
+  in
+  List.iter
+    (fun callee ->
+       let name = "bn " ^ callee ^ " oom 235 asm" in
+       let (code, err) = run_native name (oom_src callee) in
+       report name
+         (code = "235" && Util.contains err "arena exhausted")
+         (Printf.sprintf "code=%s err=[%s]" code err))
+    [ "sa_string_from_bytes"; "sa_fmt_bytes" ]
+
 let test_atomic_lowering () =
   let src = prelude ^
     "@main() -> i32:\nL_E:\n\
@@ -34713,5 +34801,6 @@ let () =
   test_quic_dynamic_loopback ();
   test_http3_dynamic_loopback ();
   test_fn_size_and_oom ();
+  test_bn_descriptor_oom ();
   Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed !skipped;
   if !failed > 0 then exit 1

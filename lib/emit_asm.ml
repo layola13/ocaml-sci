@@ -13066,15 +13066,31 @@ sa_json_scanner_free:
     ret|}
   end;
   (* ---- sa_fmt_* buffer trio (descriptor: [len][cap][bytes]) ---- *)
+  (* BN segfault-5: a 0 handle (failed descriptor allocation from
+     a sibling family, e.g. btoa) must read as empty, matching
+     interp buffer_data/len_value and the sa_json/sa_env trios;
+     the unguarded [rdi] deref segfaulted once the 256 MiB arena
+     was exhausted (cli/fuzzy/provider_openai/tool_grep/
+     tool_patch harnesses all died in sa_fmt_buffer_len(0)). *)
   if declared "sa_fmt_buffer_data" && not (defined "sa_fmt_buffer_data") then begin
-    e "sa_fmt_buffer_data:";
-    e "    lea rax, [rdi+16]";
-    e "    ret"
+    e {|sa_fmt_buffer_data:
+    test rdi, rdi
+    jz .Lfmt_bdata_zero
+    lea rax, [rdi+16]
+    ret
+.Lfmt_bdata_zero:
+    xor eax, eax
+    ret|}
   end;
   if declared "sa_fmt_buffer_len" && not (defined "sa_fmt_buffer_len") then begin
-    e "sa_fmt_buffer_len:";
-    e "    mov rax, [rdi]";
-    e "    ret"
+    e {|sa_fmt_buffer_len:
+    test rdi, rdi
+    jz .Lfmt_blen_zero
+    mov rax, [rdi]
+    ret
+.Lfmt_blen_zero:
+    xor eax, eax
+    ret|}
   end;
   if declared "sa_fmt_buffer_free" && not (defined "sa_fmt_buffer_free") then begin
     (* core-allocator descriptors (fmt_finish/btoa/atob) are really
@@ -13136,7 +13152,11 @@ sa_std_http2_perform_server_handshake|}
   then begin
     (* descriptor via core allocator: handle is the payload itself
        ([len][len][bytes]), so buffer_free/sa_mem_free release it.
-       In: r10=src, r11=len. *)
+       In: r10=src, r11=len.  BN: allocation failure is fatal
+       (.Lsa_oom_die 235, like the Alloc instruction and realloc),
+       not a 0 handle: every SLA-side consumer (format/str
+       construction) dereferences the handle unchecked, so
+       returning 0 turned arena exhaustion into a segfault. *)
     e {|.Lsa_fmt_finish:
     cmp r11, SA_HEAP_BYTES
     ja .Lsa_fmt_fail
@@ -13157,8 +13177,8 @@ sa_std_http2_perform_server_handshake|}
     rep movsb
     ret
 .Lsa_fmt_fail:
-    xor eax, eax
-    ret
+    mov edi, 235
+    jmp .Lsa_oom_die
 .Lsa_fmt_core:
     push r12
     mov r12, r10
@@ -22568,7 +22588,12 @@ sa_env_xdg_config_dirs:
   end;
   if (declared "sa_env_buffer_data" || declared "sa_env_buffer_len" || declared "sa_env_buffer_free") && not (defined "sa_env_buffer_data") && not (defined "sa_env_buffer_len") && not (defined "sa_env_buffer_free") then begin
       e {|sa_env_buffer_data:
+    test rdi, rdi
+    jz .Lenv_bdata_zero
     lea rax, [rdi+16]
+    ret
+.Lenv_bdata_zero:
+    xor eax, eax
     ret
 sa_env_buffer_len:
     test rdi, rdi
@@ -36845,7 +36870,12 @@ sa_string_to_lower_ascii sa_string_to_upper_ascii sa_string_repeat
 sa_string_pad_start sa_string_pad_end sa_string_replace
 sa_string_code_point_at|}
   then begin
-    (* .Lsa_str_alloc: in r11=len -> rax=handle (fmt descriptor), clobbers rax,rcx,rdx,r8 *)
+    (* .Lsa_str_alloc: in r11=len -> rax=handle (fmt descriptor), clobbers rax,rcx,rdx,r8.
+       BN: arena exhaustion is fatal (.Lsa_oom_die 235, like the
+       Alloc instruction): SLA Str construction reads the handle
+       back through sa_fmt_buffer_data/len unchecked, so the old
+       0 return segfaulted in sa_fmt_buffer_len(0) once the bump
+       arena filled (the 5 BJ sweep harness segfaults). *)
     e {|.Lsa_str_alloc:
     mov r8, r11
     mov rcx, [rip + sa_heap_cursor]
@@ -36864,8 +36894,8 @@ sa_string_code_point_at|}
     add rax, 8
     ret
 .Lsa_str_alloc_fail:
-    xor eax, eax
-    ret|};
+    mov edi, 235
+    jmp .Lsa_oom_die|};
     (* .Lsa_str_finish: in r11=len, r10=src -> rax=handle *)
     e {|.Lsa_str_finish:
     call .Lsa_str_alloc
