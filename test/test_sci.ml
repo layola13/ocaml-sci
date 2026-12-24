@@ -186114,6 +186114,1495 @@ L_D:
      && panb1_count t "sa_dir_tab" = 3
      && panb1_count t "sa_dir_next" = 3
      && panb1_count t "call .Lsa_dir_lookup" = 10);
+  (* rf1 (92079): sa_fs whole-file surface, all 9
+     names (read_file/read_to_string/read_file_base64/
+     write_file/write_file_base64/read_file_view,
+     read_buffer data/len/free) plus std read_file/
+     read_to_string/read_file_base64 observational.
+     ASM plen was unsigned >4095 err6 (bit63+len
+     rejected, neg/huge62 err6 vs empty-path 3), null
+     path SIGSEGV, embedded NUL truncated silently
+     (write hit the prefix file), maxb unsigned
+     (neg/huge62 read whole vs interp err6, bit63+2
+     ignored the cap), blen unsigned (neg/huge62
+     huge write, bit63+3 rejected), null/over-max
+     data truncated the file before failing,
+     read_buffer data=h+16/len=[h] unchecked
+     (unknown SIGSEGV) and free no-op (dead stayed
+     live), null out slots SIGSEGV, and the b64
+     decoder pad branches were inverted (non-pad
+     groups decoded 1 byte, pad groups 3).  emit_c
+     null out slots silently skipped, over-DATA_MAX
+     blen truncated before failing 6, and write_b64
+     parsed the path first (NUL 3 beat bad decode
+     6).  Direction interp: path guard (i63 plen,
+     empty 3, null 6, NUL 3, >4095 6), i63 maxb/blen
+     (negative cap err6 after open, negative blen
+     empty write), data validated before opening,
+     read_buffer through the fmt descriptor
+     validator with i63 handle and poison on free,
+     null out slots loud store-to-non-pointer.
+     Probe 104 shapes match43/fork61/silent33 ->
+     match104/segment silent0.  Pin shapes are
+     dot/miss forms (cwd-independent, no file
+     created). *)
+  try4_all "rf1 buffer unknown"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PE = utf8:"empty.txt"
+@const PB = utf8:"bad.bin"
+@const PD = utf8:"."
+@const PO = utf8:"out.txt"
+@const PMISS = utf8:"no-such-xyz"
+@const PNUL = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PDATA = utf8:"XYZ"
+@const PB64 = utf8:"WFla"
+@const PB64PAD = utf8:"WQ=="
+@const PB64BAD = utf8:"!!!!"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_file(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_to_string(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_base64(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_view(p: ptr, plen: u64, maxb: u64, out_p: ptr, out_len: ptr) -> i64
+@extern sa_fs_read_buffer_data(h: u64) -> ptr
+@extern sa_fs_read_buffer_len(h: u64) -> i64
+@extern sa_fs_read_buffer_free(h: u64) -> i64
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_fs_write_file_base64(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_std_fs_read_file(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_to_string(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_file_base64(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    fp = call @sa_fs_read_buffer_data(999999)
+    c = call @isnull(fp)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_read_buffer_len(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_read_buffer_free(999999)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    fp = call @sa_fs_read_buffer_data(n1)
+    c = call @isnull(fp)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_read_buffer_len(n1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_read_buffer_free(n1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    fp = call @sa_fs_read_buffer_data(huge62)
+    c = call @isnull(fp)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_read_buffer_len(huge62)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_read_buffer_free(huge62)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 9
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "rf1 live bit63 buffer"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PE = utf8:"empty.txt"
+@const PB = utf8:"bad.bin"
+@const PD = utf8:"."
+@const PO = utf8:"out.txt"
+@const PMISS = utf8:"no-such-xyz"
+@const PNUL = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PDATA = utf8:"XYZ"
+@const PB64 = utf8:"WFla"
+@const PB64PAD = utf8:"WQ=="
+@const PB64BAD = utf8:"!!!!"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_file(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_to_string(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_base64(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_view(p: ptr, plen: u64, maxb: u64, out_p: ptr, out_len: ptr) -> i64
+@extern sa_fs_read_buffer_data(h: u64) -> ptr
+@extern sa_fs_read_buffer_len(h: u64) -> i64
+@extern sa_fs_read_buffer_free(h: u64) -> i64
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_fs_write_file_base64(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_std_fs_read_file(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_to_string(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_file_base64(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    r = call @sa_fs_read_file(&PD, 1, 0)
+    h = ? r
+    r = 0
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    i = add h63, h
+    v = call @sa_fs_read_buffer_len(i)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_read_buffer_free(i)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_read_buffer_len(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    fp = call @sa_fs_read_buffer_data(h)
+    c = call @isnull(fp)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_read_buffer_len(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_read_buffer_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 7
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "rf1 free then buffer"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PE = utf8:"empty.txt"
+@const PB = utf8:"bad.bin"
+@const PD = utf8:"."
+@const PO = utf8:"out.txt"
+@const PMISS = utf8:"no-such-xyz"
+@const PNUL = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PDATA = utf8:"XYZ"
+@const PB64 = utf8:"WFla"
+@const PB64PAD = utf8:"WQ=="
+@const PB64BAD = utf8:"!!!!"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_file(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_to_string(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_base64(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_view(p: ptr, plen: u64, maxb: u64, out_p: ptr, out_len: ptr) -> i64
+@extern sa_fs_read_buffer_data(h: u64) -> ptr
+@extern sa_fs_read_buffer_len(h: u64) -> i64
+@extern sa_fs_read_buffer_free(h: u64) -> i64
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_fs_write_file_base64(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_std_fs_read_file(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_to_string(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_file_base64(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    r = call @sa_fs_read_file(&PD, 1, 0)
+    h = ? r
+    r = 0
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_read_buffer_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    fp = call @sa_fs_read_buffer_data(h)
+    c = call @isnull(fp)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_read_buffer_len(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_read_buffer_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "rf1 max neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PE = utf8:"empty.txt"
+@const PB = utf8:"bad.bin"
+@const PD = utf8:"."
+@const PO = utf8:"out.txt"
+@const PMISS = utf8:"no-such-xyz"
+@const PNUL = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PDATA = utf8:"XYZ"
+@const PB64 = utf8:"WFla"
+@const PB64PAD = utf8:"WQ=="
+@const PB64BAD = utf8:"!!!!"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_file(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_to_string(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_base64(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_view(p: ptr, plen: u64, maxb: u64, out_p: ptr, out_len: ptr) -> i64
+@extern sa_fs_read_buffer_data(h: u64) -> ptr
+@extern sa_fs_read_buffer_len(h: u64) -> i64
+@extern sa_fs_read_buffer_free(h: u64) -> i64
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_fs_write_file_base64(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_std_fs_read_file(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_to_string(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_file_base64(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_std_fs_read_file(&PD, 1, n1, slot)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_read_file_view(&PD, 1, n1, slot, slot2)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "rf1 plen bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PE = utf8:"empty.txt"
+@const PB = utf8:"bad.bin"
+@const PD = utf8:"."
+@const PO = utf8:"out.txt"
+@const PMISS = utf8:"no-such-xyz"
+@const PNUL = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PDATA = utf8:"XYZ"
+@const PB64 = utf8:"WFla"
+@const PB64PAD = utf8:"WQ=="
+@const PB64BAD = utf8:"!!!!"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_file(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_to_string(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_base64(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_view(p: ptr, plen: u64, maxb: u64, out_p: ptr, out_len: ptr) -> i64
+@extern sa_fs_read_buffer_data(h: u64) -> ptr
+@extern sa_fs_read_buffer_len(h: u64) -> i64
+@extern sa_fs_read_buffer_free(h: u64) -> i64
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_fs_write_file_base64(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_std_fs_read_file(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_to_string(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_file_base64(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    i = add h63, 1
+    st = call @sa_fs_read_file_view(&PD, i, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_fs_read_file(&PD, i, 0, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_read_buffer_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "rf1 embedded nul"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PE = utf8:"empty.txt"
+@const PB = utf8:"bad.bin"
+@const PD = utf8:"."
+@const PO = utf8:"out.txt"
+@const PMISS = utf8:"no-such-xyz"
+@const PNUL = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PDATA = utf8:"XYZ"
+@const PB64 = utf8:"WFla"
+@const PB64PAD = utf8:"WQ=="
+@const PB64BAD = utf8:"!!!!"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_file(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_to_string(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_base64(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_view(p: ptr, plen: u64, maxb: u64, out_p: ptr, out_len: ptr) -> i64
+@extern sa_fs_read_buffer_data(h: u64) -> ptr
+@extern sa_fs_read_buffer_len(h: u64) -> i64
+@extern sa_fs_read_buffer_free(h: u64) -> i64
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_fs_write_file_base64(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_std_fs_read_file(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_to_string(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_file_base64(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_fs_read_file_view(&PNULF, 8, 100, slot, slot2)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_write_file_base64(&PNUL, 9, &PB64BAD, 4)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "rf1 write null data"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PE = utf8:"empty.txt"
+@const PB = utf8:"bad.bin"
+@const PD = utf8:"."
+@const PO = utf8:"out.txt"
+@const PMISS = utf8:"no-such-xyz"
+@const PNUL = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PDATA = utf8:"XYZ"
+@const PB64 = utf8:"WFla"
+@const PB64PAD = utf8:"WQ=="
+@const PB64BAD = utf8:"!!!!"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_file(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_to_string(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_base64(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_view(p: ptr, plen: u64, maxb: u64, out_p: ptr, out_len: ptr) -> i64
+@extern sa_fs_read_buffer_data(h: u64) -> ptr
+@extern sa_fs_read_buffer_len(h: u64) -> i64
+@extern sa_fs_read_buffer_free(h: u64) -> i64
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_fs_write_file_base64(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_std_fs_read_file(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_to_string(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_file_base64(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_fs_write_file(&PMISS, 11, np, 3)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_write_file_base64(&PMISS, 11, np, 4)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "rf1 write blen bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PE = utf8:"empty.txt"
+@const PB = utf8:"bad.bin"
+@const PD = utf8:"."
+@const PO = utf8:"out.txt"
+@const PMISS = utf8:"no-such-xyz"
+@const PNUL = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PDATA = utf8:"XYZ"
+@const PB64 = utf8:"WFla"
+@const PB64PAD = utf8:"WQ=="
+@const PB64BAD = utf8:"!!!!"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_file(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_to_string(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_base64(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_view(p: ptr, plen: u64, maxb: u64, out_p: ptr, out_len: ptr) -> i64
+@extern sa_fs_read_buffer_data(h: u64) -> ptr
+@extern sa_fs_read_buffer_len(h: u64) -> i64
+@extern sa_fs_read_buffer_free(h: u64) -> i64
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_fs_write_file_base64(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_std_fs_read_file(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_to_string(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_file_base64(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    i = add h63, 3
+    st = call @sa_fs_write_file(&PMISS, 11, np, i)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_write_file_base64(&PMISS, 11, &PB64BAD, 4)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "rf1 std view sentinel"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PE = utf8:"empty.txt"
+@const PB = utf8:"bad.bin"
+@const PD = utf8:"."
+@const PO = utf8:"out.txt"
+@const PMISS = utf8:"no-such-xyz"
+@const PNUL = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PDATA = utf8:"XYZ"
+@const PB64 = utf8:"WFla"
+@const PB64PAD = utf8:"WQ=="
+@const PB64BAD = utf8:"!!!!"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_file(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_to_string(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_base64(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_view(p: ptr, plen: u64, maxb: u64, out_p: ptr, out_len: ptr) -> i64
+@extern sa_fs_read_buffer_data(h: u64) -> ptr
+@extern sa_fs_read_buffer_len(h: u64) -> i64
+@extern sa_fs_read_buffer_free(h: u64) -> i64
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_fs_write_file_base64(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_std_fs_read_file(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_to_string(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_file_base64(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_std_fs_read_file(&PMISS, 11, 100, slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_read_file_view(&PMISS, 11, 100, slot, slot2)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "rf1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const PE = utf8:"empty.txt"
+@const PB = utf8:"bad.bin"
+@const PD = utf8:"."
+@const PO = utf8:"out.txt"
+@const PMISS = utf8:"no-such-xyz"
+@const PNUL = hex:\x6f\x75\x74\x2e\x74\x78\x74\x00\x78
+@const PNULF = hex:\x66\x35\x2e\x74\x78\x74\x00\x78
+@const PDATA = utf8:"XYZ"
+@const PB64 = utf8:"WFla"
+@const PB64PAD = utf8:"WQ=="
+@const PB64BAD = utf8:"!!!!"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_read_file(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_to_string(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_base64(p: ptr, plen: u64, maxb: u64) -> u64!
+@extern sa_fs_read_file_view(p: ptr, plen: u64, maxb: u64, out_p: ptr, out_len: ptr) -> i64
+@extern sa_fs_read_buffer_data(h: u64) -> ptr
+@extern sa_fs_read_buffer_len(h: u64) -> i64
+@extern sa_fs_read_buffer_free(h: u64) -> i64
+@extern sa_fs_write_file(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_fs_write_file_base64(p: ptr, plen: u64, d: ptr, blen: u64) -> i64
+@extern sa_std_fs_read_file(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_to_string(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@extern sa_std_fs_read_file_base64(p: ptr, plen: u64, maxb: u64, out: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@isnull(p: ptr) -> i64:
+L_ENTRY:
+    slot = alloc 8
+    store slot+0, p as ptr
+    v = load slot+0 as u64
+    !slot
+    c = eq v, 0
+    !v
+    !p
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    arr = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    w = 0
+    fp = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    fp = call @sa_fs_read_buffer_data(999999)
+    c = call @isnull(fp)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_read_buffer_len(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_read_buffer_free(999999)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    fp = call @sa_fs_read_buffer_data(n1)
+    c = call @isnull(fp)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_read_buffer_len(n1)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_read_buffer_free(n1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    fp = call @sa_fs_read_buffer_data(huge62)
+    c = call @isnull(fp)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_read_buffer_len(huge62)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_read_buffer_free(huge62)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 9
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !arr
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !fp
+    !w
+    return 42|} in
+     panb1_count t ".Lrf_loud_store:" = 1
+     && panb1_count t "jz .Lrf_loud_store" = 5
+     && panb1_count t "call .Lsa_meta_path_guard" = 9
+     && panb1_count t "jne .Lb64d_skip2" = 1
+     && panb1_count t "jne .Lb64d_skip3" = 1
+     && panb1_count t "sa_fs_read_buffer_data:" = 1
+     && panb1_count t "call .Ltime_buf_valid" = 3);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
