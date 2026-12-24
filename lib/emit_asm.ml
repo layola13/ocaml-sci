@@ -5535,7 +5535,9 @@ let emit_builtins m buf =
          "sa_time_buffer_free"; "sa_fmt_buffer_data";
          "sa_fmt_buffer_len"; "sa_fmt_buffer_free";
          "sa_fmt_buffer_write_to"; "sa_io_buffer_data";
-         "sa_io_buffer_len"; "sa_io_buffer_free" ]
+         "sa_io_buffer_len"; "sa_io_buffer_free";
+         "sa_fs_dir_buffer_data"; "sa_fs_dir_buffer_len";
+         "sa_fs_dir_buffer_free" ]
   then begin
     e ".Ltime_buf_valid:";
     e "    mov rax, rdi";
@@ -36049,7 +36051,11 @@ e ".Lmp_fin_fail1:";
          "sa_fs_metadata_st_mtime"; "sa_fs_metadata_st_mtime_nsec";
          "sa_fs_metadata_st_ctime"; "sa_fs_metadata_st_ctime_nsec";
          "sa_fs_metadata_st_blksize"; "sa_fs_metadata_st_blocks";
-         "sa_fs_metadata_free"; "sa_fs_remove_dir_all" ]
+         "sa_fs_metadata_free"; "sa_fs_remove_dir_all";
+         (* dr1 (92003): dir wrappers reuse the path guard *)
+         "sa_fs_read_dir_entries"; "sa_fs_read_dir_json";
+         "sa_std_fs_read_dir_entries";
+         "sa_std_fs_read_dir_json" ]
   then begin
     (* md1 (91936): sa_fs_metadata handle table.  Handles are
        1000000-based ids (interp fs_next / emit_c sa_fs_alloc)
@@ -38932,10 +38938,15 @@ e ".Lmp_fin_fail1:";
       "    .section .text";
     ]
   end;
+  (* dr1 (92003): dir_buffer trio through the shared
+     fmt descriptor validator; free poisons the
+     descriptor (was: data = h+16 unchecked, len =
+     [h] deref, free no-op). *)
   if declared "sa_fs_dir_buffer_data" && not (defined "sa_fs_dir_buffer_data") then begin
     e "sa_fs_dir_buffer_data:";
-    e "    test rdi, rdi";
-    e "    jz .Ldbdata_zero";
+    e "    call .Ltime_buf_valid";
+    e "    test eax, eax";
+    e "    jnz .Ldbdata_zero";
     e "    lea rax, [rdi+16]";
     e "    ret";
     e ".Ldbdata_zero:";
@@ -38944,8 +38955,9 @@ e ".Lmp_fin_fail1:";
   end;
   if declared "sa_fs_dir_buffer_len" && not (defined "sa_fs_dir_buffer_len") then begin
     e "sa_fs_dir_buffer_len:";
-    e "    test rdi, rdi";
-    e "    jz .Ldblen_zero";
+    e "    call .Ltime_buf_valid";
+    e "    test eax, eax";
+    e "    jnz .Ldblen_zero";
     e "    mov rax, [rdi]";
     e "    ret";
     e ".Ldblen_zero:";
@@ -38954,6 +38966,12 @@ e ".Lmp_fin_fail1:";
   end;
   if declared "sa_fs_dir_buffer_free" && not (defined "sa_fs_dir_buffer_free") then begin
     e "sa_fs_dir_buffer_free:";
+    e "    call .Ltime_buf_valid";
+    e "    test eax, eax";
+    e "    jnz .Ldbfree_done";
+    e "    mov qword ptr [rdi], -1";
+    e "    mov qword ptr [rdi+8], 0";
+    e ".Ldbfree_done:";
     e "    xor eax, eax";
     e "    ret"
   end;
@@ -40439,10 +40457,86 @@ e ".Lmp_fin_fail1:";
   if List.exists (fun n -> declared n && not (defined n))
        [ "sa_fs_read_dir_entries"; "sa_std_fs_read_dir_entries";
          "sa_std_fs_dir_entries_get"; "sa_fs_read_dir_json";
-         "sa_std_fs_read_dir_json" ]
+         "sa_std_fs_read_dir_json"; "sa_fs_dir_entries_len";
+         "sa_fs_dir_entries_entry"; "sa_fs_dir_entries_free";
+         "sa_fs_dir_entries_bulk"; "sa_fs_dir_entry_name_ptr";
+         "sa_fs_dir_entry_file_name_ptr";
+         "sa_fs_dir_entry_name_len";
+         "sa_fs_dir_entry_file_name_len";
+         "sa_fs_dir_entry_kind"; "sa_fs_dir_entry_ino";
+         "sa_fs_dir_entry_free" ]
   then begin
+    (* dr1 (92003): sa_fs_dir handle table, same shape
+       as the md1 metadata table: 1000000-based ids in
+       a 4096-entry table (handle/entries ptr/state),
+       i63-normalized lookup; unknown/dead handles
+       miss instead of dereferencing the raw handle
+       (was: entries alloc pointer as handle, free
+       no-op).  Null out slots are the interp
+       store-to-non-pointer loud shape. *)
+    e ".Ldr_msg_store: .ascii \"error[Runtime]: store to non-pointer\\n\"";
+    e ".Ldr_loud_store:";
+    e "    lea rsi, [rip + .Ldr_msg_store]";
+    e "    mov edx, 37";
+    e "    mov eax, 1";
+    e "    mov edi, 2";
+    e "    syscall";
+    e "    mov eax, 231";
+    e "    mov edi, 1";
+    e "    syscall";
+    e "    ud2";
+    e ".Lsa_dir_slot:";
+    e "    shl rdi, 1";
+    e "    sar rdi, 1";
+    e "    mov rax, rdi";
+    e "    sub rax, 1000000";
+    e "    and eax, 4095";
+    e "    lea rcx, [rax+rax*2]";
+    e "    shl rcx, 3";
+    e "    lea rax, [rip + sa_dir_tab]";
+    e "    add rax, rcx";
+    e "    cmp [rax], rdi";
+    e "    jne .Ldir_slot_miss";
+    e "    cmp qword ptr [rax+16], 1";
+    e "    jne .Ldir_slot_miss";
+    e "    ret";
+    e ".Ldir_slot_miss:";
+    e "    xor eax, eax";
+    e "    ret";
+    e ".Lsa_dir_lookup:";
+    e "    call .Lsa_dir_slot";
+    e "    test rax, rax";
+    e "    jz .Ldir_lookup_done";
+    e "    mov rax, [rax+8]";
+    e ".Ldir_lookup_done:";
+    e "    ret";
+    e ".Lsa_dir_register:";
+    e "    mov rax, [rip + sa_dir_next]";
+    e "    lea rcx, [rax+1]";
+    e "    mov [rip + sa_dir_next], rcx";
+    e "    mov rcx, rax";
+    e "    and ecx, 4095";
+    e "    lea rcx, [rcx+rcx*2]";
+    e "    shl rcx, 3";
+    e "    lea rdx, [rip + sa_dir_tab]";
+    e "    add rdx, rcx";
+    e "    lea rax, [rax+1000000]";
+    e "    mov [rdx], rax";
+    e "    mov [rdx+8], rdi";
+    e "    mov qword ptr [rdx+16], 1";
+    e "    ret";
     (* .Lsa_fs_read_entries: rdi=pathz rsi=max rdx=errptr -> rax=handle|0 *)
     e ".Lsa_fs_read_entries:";
+    (* dr1: maxe i63-normalized, negative clamps to 0
+       (the directory is still opened, as in interp;
+       was: unsigned compare, neg/huge62/bit63 maxe
+       read every entry) *)
+    e "    shl rsi, 1";
+    e "    sar rsi, 1";
+    e "    cmp rsi, 0";
+    e "    jge .Lfse_max_ok";
+    e "    xor esi, esi";
+    e ".Lfse_max_ok:";
     e "    sub rsp, 16640";
     e "    mov [rsp+12576], rdi";
     e "    mov [rsp], rdx";
@@ -40702,11 +40796,12 @@ e ".Lmp_fin_fail1:";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
     e "    mov [rsp+16], rdx";
-    e "    cmp qword ptr [rsp+8], 4095";
-    e "    ja .Lfse1_err6";
+    e "    call .Lsa_meta_path_guard";
+    e "    test eax, eax";
+    e "    jnz .Lfse1_guard_err";
+    e "    mov rsi, rdx";
     e "    lea rdx, [rsp+128]";
     e "    mov rdi, [rsp]";
-    e "    mov rsi, [rsp+8]";
     e "    call .Lsa_fs_pathz";
     e "    mov rdi, rax";
     e "    mov rsi, [rsp+16]";
@@ -40714,17 +40809,15 @@ e ".Lmp_fin_fail1:";
     e "    call .Lsa_fs_read_entries";
     e "    test rax, rax";
     e "    jz .Lfse1_errslot";
+    e "    mov rdi, rax";
+    e "    call .Lsa_dir_register";
     e "    mov rdx, rax";
     e "    xor eax, eax";
     e "    add rsp, 4224";
     e "    ret";
     e ".Lfse1_errslot:";
     e "    mov eax, [rsp+32]";
-    e "    xor edx, edx";
-    e "    add rsp, 4224";
-    e "    ret";
-    e ".Lfse1_err6:";
-    e "    mov eax, 6";
+    e ".Lfse1_guard_err:";
     e "    xor edx, edx";
     e "    add rsp, 4224";
     e "    ret"
@@ -40736,13 +40829,15 @@ e ".Lmp_fin_fail1:";
     e "    mov [rsp+8], rsi";
     e "    mov [rsp+16], rdx";
     e "    mov [rsp+24], rcx";
-    e "    mov rax, rcx";
-    e "    mov qword ptr [rax], 0";
-    e "    cmp qword ptr [rsp+8], 4095";
-    e "    ja .Lsfse_err6";
+    e "    test rcx, rcx";
+    e "    jz .Ldr_loud_store";
+    e "    mov qword ptr [rcx], 0";
+    e "    call .Lsa_meta_path_guard";
+    e "    test eax, eax";
+    e "    jnz .Lsfse_guard_err";
+    e "    mov rsi, rdx";
     e "    lea rdx, [rsp+128]";
     e "    mov rdi, [rsp]";
-    e "    mov rsi, [rsp+8]";
     e "    call .Lsa_fs_pathz";
     e "    mov rdi, rax";
     e "    mov rsi, [rsp+16]";
@@ -40750,6 +40845,8 @@ e ".Lmp_fin_fail1:";
     e "    call .Lsa_fs_read_entries";
     e "    test rax, rax";
     e "    jz .Lsfse_errslot";
+    e "    mov rdi, rax";
+    e "    call .Lsa_dir_register";
     e "    mov rcx, [rsp+24]";
     e "    mov [rcx], rax";
     e "    xor eax, eax";
@@ -40757,10 +40854,7 @@ e ".Lmp_fin_fail1:";
     e "    ret";
     e ".Lsfse_errslot:";
     e "    mov rax, [rsp+32]";
-    e "    add rsp, 4224";
-    e "    ret";
-    e ".Lsfse_err6:";
-    e "    mov eax, 6";
+    e ".Lsfse_guard_err:";
     e "    add rsp, 4224";
     e "    ret"
   end;
@@ -40770,16 +40864,26 @@ e ".Lmp_fin_fail1:";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
     e "    mov [rsp+16], rdx";
-    e "    mov rax, rdx";
-    e "    mov qword ptr [rax], 0";
-    e "    test rdi, rdi";
+    (* dr1: table lookup, idx i63; the out slot is
+       not zeroed (interp stores only on success, so
+       a sentinel survives bad2/bad3; was: zeroed
+       first, null out SIGSEGV) *)
+    e "    call .Lsa_dir_lookup";
+    e "    test rax, rax";
     e "    jz .Lsfseg_bad2";
-    e "    mov rax, [rdi]";
-    e "    cmp rsi, rax";
+    e "    mov [rsp+40], rax";
+    e "    mov rax, [rsp+8]";
+    e "    shl rax, 1";
+    e "    sar rax, 1";
+    e "    cmp rax, 0";
+    e "    jl .Lsfseg_bad3";
+    e "    mov rcx, [rsp+40]";
+    e "    cmp rax, [rcx]";
     e "    jae .Lsfseg_bad3";
-    e "    mov rax, rsi";
+    e "    cmp qword ptr [rsp+16], 0";
+    e "    je .Ldr_loud_store";
     e "    shl rax, 5";
-    e "    add rax, rdi";
+    e "    add rax, rcx";
     e "    add rax, 16";
     e "    mov [rsp+24], rax";
     e "    mov rcx, [rax+8]";
@@ -40808,8 +40912,9 @@ e ".Lmp_fin_fail1:";
     e "    mov [rax+16], rdi";
     e "    cld";
     e "    rep movsb";
+    e "    mov rdi, [rsp+32]";
+    e "    call .Lsa_dir_register";
     e "    mov rcx, [rsp+16]";
-    e "    mov rax, [rsp+32]";
     e "    mov [rcx], rax";
     e "    xor eax, eax";
     e "    add rsp, 48";
@@ -40829,9 +40934,10 @@ e ".Lmp_fin_fail1:";
   end;
   if declared "sa_fs_dir_entries_len" && not (defined "sa_fs_dir_entries_len") then begin
     e "sa_fs_dir_entries_len:";
-    e "    test rdi, rdi";
+    e "    call .Lsa_dir_lookup";
+    e "    test rax, rax";
     e "    jz .Lfsel_zero";
-    e "    mov rax, [rdi]";
+    e "    mov rax, [rax]";
     e "    ret";
     e ".Lfsel_zero:";
     e "    xor eax, eax";
@@ -40839,21 +40945,33 @@ e ".Lmp_fin_fail1:";
   end;
   if declared "sa_fs_dir_entries_entry" && not (defined "sa_fs_dir_entries_entry") then begin
     e "sa_fs_dir_entries_entry:";
-    e "    test rdi, rdi";
+    (* lookup preserves rsi/rdx/rcx/r8 *)
+    e "    call .Lsa_dir_lookup";
+    e "    test rax, rax";
     e "    jz .Lfsee_bad2";
-    e "    mov rax, [rdi]";
-    e "    cmp rsi, rax";
-    e "    jae .Lfsee_bad3";
+    e "    mov r10, rax";
     e "    mov rax, rsi";
+    e "    shl rax, 1";
+    e "    sar rax, 1";
+    e "    cmp rax, 0";
+    e "    jl .Lfsee_bad3";
+    e "    cmp rax, [r10]";
+    e "    jae .Lfsee_bad3";
+    e "    test rdx, rdx";
+    e "    jz .Ldr_loud_store";
+    e "    test rcx, rcx";
+    e "    jz .Ldr_loud_store";
+    e "    test r8, r8";
+    e "    jz .Ldr_loud_store";
     e "    shl rax, 5";
-    e "    add rax, rdi";
+    e "    add rax, r10";
     e "    add rax, 16";
     e "    mov r10, [rax]";
     e "    mov [rdx], r10";
     e "    mov r10, [rax+8]";
     e "    mov [rcx], r10";
-    e "    mov r10, [rax+16]";
-    e "    mov [r8], r10";
+    e "    mov r10d, [rax+16]";
+    e "    mov [r8], r10d";
     e "    xor eax, eax";
     e "    ret";
     e ".Lfsee_bad2:";
@@ -40865,6 +40983,11 @@ e ".Lmp_fin_fail1:";
   end;
   if declared "sa_fs_dir_entries_free" && not (defined "sa_fs_dir_entries_free") then begin
     e "sa_fs_dir_entries_free:";
+    e "    call .Lsa_dir_slot";
+    e "    test rax, rax";
+    e "    jz .Lfsef_done";
+    e "    mov qword ptr [rax+16], 0";
+    e ".Lfsef_done:";
     e "    xor eax, eax";
     e "    ret"
   end;
@@ -40872,11 +40995,12 @@ e ".Lmp_fin_fail1:";
     (fun (nm, off) ->
        if declared nm && not (defined nm) then begin
          e (nm ^ ":");
-         e "    test rdi, rdi";
+         e "    call .Lsa_dir_lookup";
+         e "    test rax, rax";
          e (Printf.sprintf "    jz %s" (".Ldirent_" ^ nm ^ "_zero"));
-         e "    cmp qword ptr [rdi], 0";
+         e "    cmp qword ptr [rax], 0";
          e (Printf.sprintf "    je %s" (".Ldirent_" ^ nm ^ "_zero"));
-         e (Printf.sprintf "    mov rax, [rdi+%d]" (16 + off));
+         e (Printf.sprintf "    mov rax, [rax+%d]" (16 + off));
          e "    ret";
          e (".Ldirent_" ^ nm ^ "_zero:");
          e "    xor eax, eax";
@@ -40890,6 +41014,11 @@ e ".Lmp_fin_fail1:";
       ("sa_fs_dir_entry_ino", 24) ];
   if declared "sa_fs_dir_entry_free" && not (defined "sa_fs_dir_entry_free") then begin
     e "sa_fs_dir_entry_free:";
+    e "    call .Lsa_dir_slot";
+    e "    test rax, rax";
+    e "    jz .Lfseef_done";
+    e "    mov qword ptr [rax+16], 0";
+    e ".Lfseef_done:";
     e "    xor eax, eax";
     e "    ret"
   end;
@@ -41015,11 +41144,12 @@ e ".Lmp_fin_fail1:";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
     e "    mov [rsp+16], rdx";
-    e "    cmp qword ptr [rsp+8], 4095";
-    e "    ja .Lfrdj_err6";
+    e "    call .Lsa_meta_path_guard";
+    e "    test eax, eax";
+    e "    jnz .Lfrdj_guard_err";
+    e "    mov rsi, rdx";
     e "    lea rdx, [rsp+128]";
     e "    mov rdi, [rsp]";
-    e "    mov rsi, [rsp+8]";
     e "    call .Lsa_fs_pathz";
     e "    mov rdi, rax";
     e "    mov rsi, [rsp+16]";
@@ -41033,11 +41163,7 @@ e ".Lmp_fin_fail1:";
     e "    ret";
     e ".Lfrdj_errslot:";
     e "    mov eax, [rsp+32]";
-    e "    xor edx, edx";
-    e "    add rsp, 4224";
-    e "    ret";
-    e ".Lfrdj_err6:";
-    e "    mov eax, 6";
+    e ".Lfrdj_guard_err:";
     e "    xor edx, edx";
     e "    add rsp, 4224";
     e "    ret"
@@ -41049,13 +41175,15 @@ e ".Lmp_fin_fail1:";
     e "    mov [rsp+8], rsi";
     e "    mov [rsp+16], rdx";
     e "    mov [rsp+24], rcx";
-    e "    mov rax, rcx";
-    e "    mov qword ptr [rax], 0";
-    e "    cmp qword ptr [rsp+8], 4095";
-    e "    ja .Lsfrdj_err6";
+    e "    test rcx, rcx";
+    e "    jz .Ldr_loud_store";
+    e "    mov qword ptr [rcx], 0";
+    e "    call .Lsa_meta_path_guard";
+    e "    test eax, eax";
+    e "    jnz .Lsfrdj_guard_err";
+    e "    mov rsi, rdx";
     e "    lea rdx, [rsp+128]";
     e "    mov rdi, [rsp]";
-    e "    mov rsi, [rsp+8]";
     e "    call .Lsa_fs_pathz";
     e "    mov rdi, rax";
     e "    mov rsi, [rsp+16]";
@@ -41070,10 +41198,7 @@ e ".Lmp_fin_fail1:";
     e "    ret";
     e ".Lsfrdj_errslot:";
     e "    mov rax, [rsp+32]";
-    e "    add rsp, 4224";
-    e "    ret";
-    e ".Lsfrdj_err6:";
-    e "    mov eax, 6";
+    e ".Lsfrdj_guard_err:";
     e "    add rsp, 4224";
     e "    ret"
   end;
@@ -123537,23 +123662,34 @@ end;
   if declared "sa_fs_dir_entries_bulk" && not (defined "sa_fs_dir_entries_bulk") then begin
     e "# ---- sa_fs_dir_entries_bulk: boxed 24B records ----";
     e "sa_fs_dir_entries_bulk:";
-    e "    test rdi, rdi";
-    e "    jz .Lfbulk_zero";
+    (* dr1: table lookup; cap full-width signed <= 0
+       or null out copies 0, a positive cap past 2^62
+       truncates negative and copies 0 (was: unsigned
+       cap, neg/huge62/bit63 copied every entry) *)
+    e "    cmp rdx, 0";
+    e "    jle .Lfbulk_zero";
     e "    test rsi, rsi";
-    e "    jz .Lfbulk_zero";
-    e "    test rdx, rdx";
     e "    jz .Lfbulk_zero";
     e "    push rbx";
     e "    push r12";
     e "    push r13";
     e "    push r14";
     e "    push r15";
-    e "    mov rbx, rdi";
     e "    mov r12, rsi";
-    e "    mov r13, [rbx]";
-    e "    cmp rdx, r13";
-    e "    jae .Lfbulk_n";
     e "    mov r13, rdx";
+    e "    call .Lsa_dir_lookup";
+    e "    test rax, rax";
+    e "    jz .Lfbulk_none";
+    e "    mov rbx, rax";
+    e "    mov rax, r13";
+    e "    shl rax, 1";
+    e "    sar rax, 1";
+    e "    cmp rax, 0";
+    e "    jl .Lfbulk_none";
+    e "    mov r13, [rbx]";
+    e "    cmp rax, r13";
+    e "    jae .Lfbulk_n";
+    e "    mov r13, rax";
     e ".Lfbulk_n:";
     e "    xor r14d, r14d";
     e ".Lfbulk_loop:";
@@ -123591,6 +123727,12 @@ end;
     e "    pop r12";
     e "    pop rbx";
     e "    ret";
+    e ".Lfbulk_none:";
+    e "    pop r15";
+    e "    pop r14";
+    e "    pop r13";
+    e "    pop r12";
+    e "    pop rbx";
     e ".Lfbulk_zero:";
     e "    xor eax, eax";
     e "    ret"
@@ -132026,6 +132168,8 @@ let emit_asm m =
   e "sa_task_state: .skip 65536";
   e "sa_meta_tab: .skip 98304";
   e "sa_meta_next: .skip 8";
+  e "sa_dir_tab: .skip 98304";
+  e "sa_dir_next: .skip 8";
   e "sa_glob_tab: .skip 2048";
   e "sa_glob_bytes_tab: .skip 2560";
   e "sa_glob_bytes_arena: .skip 65536";

@@ -35330,6 +35330,14 @@ static SA_UNUSED int32_t sa_cx_fs_std_metadata(void *p,
                            : sa_cx_fs_meta_json_handle(&m));
   return 0;
 }
+/* dr1 (92003): null out slots on the dir surface are
+   the interpreter mem_store loud shape, not a silent
+   skip (std read_dir zeroes first, get/entry store on
+   the success path only). */
+static SA_UNUSED void sa_cx_fs_loud_store(void) {
+  fprintf(stderr, "error[Runtime]: store to non-pointer\n");
+  exit(1);
+}
 static SA_UNUSED int32_t sa_cx_fs_std_read_dir(void *p,
                                                int64_t plen,
                                                int64_t maxe,
@@ -35340,19 +35348,18 @@ static SA_UNUSED int32_t sa_cx_fs_std_read_dir(void *p,
   char *path;
   sa_cx_fs_dir_item *items;
   uint64_t n;
-  if (out) sa_cx_slot64(out, 0);
+  if (!out) sa_cx_fs_loud_store();
+  sa_cx_slot64(out, 0);
   path = sa_cx_fs_path(p, plen, &perr);
   if (!path) return perr;
   rc = sa_cx_fs_dir_scan(path, maxe, &items, &n);
   free(path);
   if (rc) return rc;
   if (kind == 1) {
-    if (out) sa_cx_slot64(out, sa_cx_fs_dir_json_handle(items, n));
+    sa_cx_slot64(out, sa_cx_fs_dir_json_handle(items, n));
     sa_cx_fs_dir_items_free(items, n);
-  } else if (out) {
-    sa_cx_slot64(out, sa_cx_fs_dir_add(items, n));
   } else {
-    sa_cx_fs_dir_items_free(items, n);
+    sa_cx_slot64(out, sa_cx_fs_dir_add(items, n));
   }
   return 0;
 }
@@ -35364,12 +35371,13 @@ static SA_UNUSED int32_t sa_cx_fs_dir_get(int64_t h, int64_t idx,
   uint64_t nh;
   if (!e) return 2;
   if (i < 0 || (uint64_t)i >= e->n) return 3;
+  if (!out) sa_cx_fs_loud_store();
   one = malloc(sizeof(sa_cx_fs_dir_item));
   one[0] = e->items[i];
   one[0].name = malloc((size_t)one[0].len + 1);
   memcpy(one[0].name, e->items[i].name, (size_t)one[0].len + 1);
   nh = sa_cx_fs_dir_add(one, 1);
-  if (out) sa_cx_slot64(out, nh);
+  sa_cx_slot64(out, nh);
   return 0;
 }
 static SA_UNUSED int64_t sa_cx_fs_dir_entries_len(int64_t h) {
@@ -35383,11 +35391,11 @@ static SA_UNUSED int32_t sa_cx_fs_dir_entries_entry(
   int64_t i = sa_cx_fs_i63(idx);
   if (!e) return 2;
   if (i < 0 || (uint64_t)i >= e->n) return 3;
-  if (out_p)
-    sa_cx_slotptr(out_p,
-        sa_cx_fs_intern(e->items[i].name, e->items[i].len));
-  if (out_len) sa_cx_slot64(out_len, e->items[i].len);
-  if (out_kind) sa_cx_slot32(out_kind, (uint32_t)e->items[i].kind);
+  if (!out_p || !out_len || !out_kind) sa_cx_fs_loud_store();
+  sa_cx_slotptr(out_p,
+      sa_cx_fs_intern(e->items[i].name, e->items[i].len));
+  sa_cx_slot64(out_len, e->items[i].len);
+  sa_cx_slot32(out_kind, (uint32_t)e->items[i].kind);
   return 0;
 }
 static SA_UNUSED void *sa_cx_fs_dir_entry_name_ptr(int64_t h) {
@@ -35410,11 +35418,17 @@ static SA_UNUSED int64_t sa_cx_fs_dir_bulk(int64_t h, void *out,
      pointers to {str*, is_dir, kind} records whose str
      is {name_ptr, name_len}; allocations leak by design */
   sa_cx_fs_dir_ent *e;
-  int64_t c = sa_cx_fs_i63(cap);
+  int64_t c;
   uint64_t n, i;
-  if (c <= 0 || !out) return 0;
+  /* dr1 (92003): cap is full-width signed in the
+     interpreter (bit63+2 is negative, copies 0); a
+     positive cap past 2^62 truncates negative and
+     also copies 0. */
+  if (cap <= 0 || !out) return 0;
   e = sa_cx_fs_dir_find(h);
   if (!e) return 0;
+  c = sa_cx_fs_i63(cap);
+  if (c < 0) return 0;
   n = (uint64_t)c < e->n ? (uint64_t)c : e->n;
   for (i = 0; i < n; i++) {
     uint64_t *str = malloc(16);

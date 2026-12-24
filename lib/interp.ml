@@ -21055,7 +21055,14 @@ and call_builtin it name args =
         (match Hashtbl.find_opt it.fs_entries h with
          | None -> VInt 0L
          | Some entries ->
+             (* dr1 (92003): cap is full-width signed (<= 0
+                above), so a positive cap past 2^62 truncates
+                negative through Int64.to_int; that used to
+                wrap n - 1 to max_int and crash in List.nth.
+                A negative truncated cap copies nothing. *)
              let n = min (Int64.to_int cap) (List.length entries) in
+             if n < 0 then VInt 0L
+             else begin
              for i = 0 to n - 1 do
                let (name, kind, _ino) = List.nth entries i in
                let str_id = !(it.next_block) in
@@ -21078,7 +21085,8 @@ and call_builtin it name args =
                       Ptr (VPtr (rec_id, 0L))
                 | None -> ())
              done;
-             VInt (Int64.of_int n))
+             VInt (Int64.of_int n)
+             end)
   | "sys_argc" -> VInt (Int64.of_int (List.length it.argv))
   | "sys_argv" ->
       let idx = Int64.to_int (to_int64 (need 0)) in
