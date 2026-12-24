@@ -914,8 +914,11 @@ let section_mentions section tok =
       done;
       scan (if !j < n then !j + 1 else !j)
     end
-    else if i + m <= n && String.sub section i m = tok
+    (* layer2b-44: compare only at ident starts; the old
+       form allocated a substring at every byte offset *)
+    else if is_ident section.[i]
             && not (i > 0 && is_ident section.[i - 1])
+            && i + m <= n && String.sub section i m = tok
             && not (i + m < n && is_ident section.[i + m])
     then true
     else scan (i + 1)
@@ -970,17 +973,23 @@ let skeleton_plan sections =
       has "need_print_u64" || has "need_print_i64"
       || has "need_print_bool"
     in
+    (* layer2b-44: one fold for both extern mentions,
+       skipping tokens already found (was two full scans) *)
+    let mentions_print, mentions_fmt =
+      List.fold_left
+        (fun (mp, mf) s ->
+           if mp && mf then (mp, mf)
+           else
+             ( mp || section_mentions s "sa_print_bytes",
+               mf
+               || section_mentions s
+                    "sa_fmt_f64_shortest_into" ))
+        (false, false) sections
+    in
     let extern_flags =
-      (if print_helper
-          || List.exists
-               (fun s -> section_mentions s "sa_print_bytes")
-               sections
+      (if print_helper || mentions_print
        then [ "need_print_extern" ] else [])
-      @ (if List.exists
-              (fun s ->
-                 section_mentions s "sa_fmt_f64_shortest_into")
-              sections
-         then [ "need_fmt_f64" ] else [])
+      @ (if mentions_fmt then [ "need_fmt_f64" ] else [])
     in
     let implied_consts =
       (if has "need_print_i64" || has "need_print_u64"
@@ -1065,13 +1074,16 @@ let split_sa_output out =
   in
   scan 0;
   let starts = List.rev !starts in
+  (* layer2b-44: linear bounds (was List.nth_opt per item,
+     O(items^2) on many-def outputs) *)
+  let rec pair_bounds = function
+    | [] -> []
+    | [ s ] -> [ (s, n) ]
+    | s :: (e :: _ as rest) -> (s, e) :: pair_bounds rest
+  in
   let bounds =
     (match starts with [] -> [ (0, n) ] | s :: _ -> [ (0, s) ])
-    @ List.mapi
-        (fun i s ->
-           (s, match List.nth_opt starts (i + 1) with
-               | Some e -> e | None -> n))
-        starts
+    @ pair_bounds starts
   in
   let classify text =
     let line_end =

@@ -3042,6 +3042,37 @@ let () =
   check "e2e43: direct splice x30 byte-equal edited-off"
     !splice43_ok;
 
+  (* layer 2b step 44: cut splice fixed overhead found at
+     step 43 -- section_mentions compares only at ident
+     starts (no substring per byte), skeleton_plan folds
+     both extern mentions in one pass, split_sa_output
+     bounds are linear.  Semantics unchanged: audits clean
+     on the 400-def output, split items reassemble
+     byte-equal, direct splice x30 byte-equal edited-off,
+     timing printed never asserted. *)
+  check "e2e44: audits clean on 400-def output"
+    (audit_sa_order big_edit_off = []
+     && audit_skeleton_plan big_edit_off = []);
+  check "e2e44: split items reassemble byte-equal"
+    (String.concat ""
+       (List.map (fun it -> it.sa_text)
+          (split_sa_output big_edit_off))
+     = big_edit_off);
+  let splice44_ok = ref true in
+  bench43 "splice44_source_changed" (fun () ->
+    match
+      splice_source_changed ~prev_out:big_off ~name:"f200"
+        ~source:src42e
+    with
+    | Ok out ->
+        if out <> big_edit_off then splice44_ok := false;
+        String.length out
+    | Error _ ->
+        splice44_ok := false;
+        0);
+  check "e2e44: direct splice x30 byte-equal edited-off"
+    !splice44_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
