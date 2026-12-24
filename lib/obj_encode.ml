@@ -552,6 +552,18 @@ let check_mem_width m width =
   if m.mwidth <> 0 && m.mwidth <> width then
     fail "mem operand width %d, expected %d" m.mwidth width
 
+(* r/m operand must agree with the register operand width:
+   mem was checked via check_mem_width, but a register r/m was
+   not, so GNU-as-rejected forms like imul rax, eax silently
+   encoded at the dest width (muse 89119) *)
+let check_rm_width rm width =
+  match rm with
+  | Mem m -> check_mem_width m width
+  | Reg r ->
+      if r.rwidth <> width then
+        fail "reg operand width %d, expected %d" r.rwidth width
+  | _ -> ()
+
 let operand_width = function
   | Reg r -> r.rwidth
   | Mem m -> m.mwidth
@@ -848,7 +860,7 @@ let encode_inst st mnem prefix ops =
        | [ (Reg _ | Mem _) as rm; Reg s ] ->
            let width = s.rwidth in
            if is_xmm s then fail "test xmm";
-           (match rm with Mem m -> check_mem_width m width | _ -> ());
+           check_rm_width rm width;
            emit_rm st ~legacy:(append_packed legacy (width_packed width))
              ~w:(width_w width) ~reg_idx:(reg_index s)
              ~opcode:(pack1 (if width = 8 then 0x84 else 0x85))
@@ -1071,13 +1083,15 @@ let encode_inst st mnem prefix ops =
              ~opcode:(pack1 (if width = 8 then 0xf6 else 0xf7))
              ~rm ~imm_n:0 ~imm_v:0L ~force_rex:false
        | [ Reg d; (Reg _ | Mem _) as src ] when not (is_xmm d) ->
-           (match src with Mem m -> check_mem_width m d.rwidth | _ -> ());
+           if d.rwidth = 8 then fail "imul byte dest has no encoding";
+           check_rm_width src d.rwidth;
            emit_rm st ~legacy:(append_packed legacy (width_packed d.rwidth))
              ~w:(width_w d.rwidth) ~reg_idx:(reg_index d)
              ~opcode:(pack2 (0x0f) (0xaf)) ~rm:src ~imm_n:0 ~imm_v:0L
              ~force_rex:(reg_needs_rex d)
        | [ Reg d; (Reg _ | Mem _) as src; Imm v ] when not (is_xmm d) ->
-           (match src with Mem m -> check_mem_width m d.rwidth | _ -> ());
+           if d.rwidth = 8 then fail "imul byte dest has no encoding";
+           check_rm_width src d.rwidth;
            if fits_i8 v then
              emit_rm st ~legacy:(append_packed legacy (width_packed d.rwidth))
                ~w:(width_w d.rwidth) ~reg_idx:(reg_index d)
@@ -1127,7 +1141,8 @@ let encode_inst st mnem prefix ops =
       in
       (match ops with
        | [ (Reg _ | Mem _) as rm; Reg s ] ->
-           (match rm with Mem m -> check_mem_width m s.rwidth | _ -> ());
+           if s.rwidth = 8 then fail "%s byte form has no encoding" mnem;
+           check_rm_width rm s.rwidth;
            emit_rm st ~legacy:(append_packed legacy (width_packed s.rwidth))
              ~w:(width_w s.rwidth) ~reg_idx:(reg_index s)
              ~opcode:(pack2 (0x0f) (opcode)) ~rm ~imm_n:0 ~imm_v:0L
@@ -1135,6 +1150,7 @@ let encode_inst st mnem prefix ops =
        | [ (Reg _ | Mem _) as rm; Imm v ] ->
            let width = operand_width rm in
            if width = 0 then fail "%s mem,imm without size qualifier" mnem;
+           if width = 8 then fail "%s byte form has no encoding" mnem;
            check_imm_u8 v;
            emit_rm st ~legacy:(append_packed legacy (width_packed width))
              ~w:(width_w width) ~reg_idx:ext
@@ -1144,7 +1160,7 @@ let encode_inst st mnem prefix ops =
   | "cmpxchg" | "xadd" ->
       (match ops with
        | [ (Reg _ | Mem _) as rm; Reg s ] when not (is_xmm s) ->
-           (match rm with Mem m -> check_mem_width m s.rwidth | _ -> ());
+           check_rm_width rm s.rwidth;
            let opcode =
              if mnem = "cmpxchg"
              then (if s.rwidth = 8 then 0xb0 else 0xb1)
@@ -1169,7 +1185,8 @@ let encode_inst st mnem prefix ops =
            && mnem.[2] = 'o' && mnem.[3] = 'v' && cc_code_at mnem 4 >= 0 ->
       (match ops with
        | [ Reg d; (Reg _ | Mem _) as src ] when not (is_xmm d) ->
-           (match src with Mem m -> check_mem_width m d.rwidth | _ -> ());
+           if d.rwidth = 8 then fail "%s byte form has no encoding" mnem;
+           check_rm_width src d.rwidth;
            emit_rm st ~legacy:(append_packed legacy (width_packed d.rwidth))
              ~w:(width_w d.rwidth) ~reg_idx:(reg_index d)
              ~opcode:(pack2 (0x0f) (0x40 + cc_code_at mnem 4)) ~rm:src ~imm_n:0 ~imm_v:0L
@@ -1300,7 +1317,8 @@ let encode_inst st mnem prefix ops =
       in
       (match ops with
        | [ Reg d; (Reg _ | Mem _) as src ] when not (is_xmm d) ->
-           (match src with Mem m -> check_mem_width m d.rwidth | _ -> ());
+           if d.rwidth = 8 then fail "%s byte form has no encoding" mnem;
+           check_rm_width src d.rwidth;
            emit_rm st ~legacy:(append_packed (append_packed legacy pfx) (width_packed d.rwidth))
              ~w:(width_w d.rwidth) ~reg_idx:(reg_index d)
              ~opcode:(pack2 (0x0f) (opcode)) ~rm:src ~imm_n:0 ~imm_v:0L

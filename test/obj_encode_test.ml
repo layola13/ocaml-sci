@@ -869,6 +869,41 @@ let () =
      && encodes (hdr ^ "    add al, -1\n    ret\n")
      && encodes (hdr ^ "    mov al, -128\n    ret\n")
      && encodes (hdr ^ "    test al, -1\n    ret\n"));
+  (* reg,reg width group (muse 89119): imul/cmovcc/bsf-family/
+     bt-family/cmpxchg/xadd/test checked only the mem operand
+     width, never a register source, so GNU-as-rejected forms
+     like imul rax, eax silently encoded at the dest width.
+     The first four families also have no 8-bit form in as
+     (imul/cmov/bsf/bt al, al rejected), while cmpxchg/xadd/
+     test byte forms are real and must keep encoding. *)
+  check "reg width mismatch falls back"
+    (not (encodes (hdr ^ "    imul rax, eax\n    ret\n"))
+     && not (encodes (hdr ^ "    imul eax, rax, 5\n    ret\n"))
+     && not (encodes (hdr ^ "    cmove rax, eax\n    ret\n"))
+     && not (encodes (hdr ^ "    bsf rax, eax\n    ret\n"))
+     && not (encodes (hdr ^ "    popcnt eax, rax\n    ret\n"))
+     && not (encodes (hdr ^ "    lzcnt rax, ax\n    ret\n"))
+     && not (encodes (hdr ^ "    bt rax, eax\n    ret\n"))
+     && not (encodes (hdr ^ "    bts eax, rax\n    ret\n"))
+     && not (encodes (hdr ^ "    cmpxchg rax, eax\n    ret\n"))
+     && not (encodes (hdr ^ "    xadd eax, rax\n    ret\n"))
+     && not (encodes (hdr ^ "    test eax, rax\n    ret\n")));
+  check "reg width byte forms without encoding fall back"
+    (not (encodes (hdr ^ "    imul al, al\n    ret\n"))
+     && not (encodes (hdr ^ "    cmove al, al\n    ret\n"))
+     && not (encodes (hdr ^ "    bsf al, al\n    ret\n"))
+     && not (encodes (hdr ^ "    bt al, al\n    ret\n"))
+     && not (encodes (hdr ^ "    bt al, 1\n    ret\n")));
+  check "reg width matched forms encode"
+    (encodes (hdr ^ "    imul rax, rax\n    ret\n")
+     && encodes (hdr ^ "    imul ax, ax\n    ret\n")
+     && encodes (hdr ^ "    cmove ax, ax\n    ret\n")
+     && encodes (hdr ^ "    bsf ax, ax\n    ret\n")
+     && encodes (hdr ^ "    bt ax, ax\n    ret\n")
+     && encodes (hdr ^ "    cmpxchg al, al\n    ret\n")
+     && encodes (hdr ^ "    xadd al, al\n    ret\n")
+     && encodes (hdr ^ "    test al, al\n    ret\n")
+     && encodes (hdr ^ "    imul rax, qword ptr [rbx]\n    ret\n"));
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1
