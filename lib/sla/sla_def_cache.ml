@@ -4883,6 +4883,8 @@ type import_assemble_outcome =
   | Import_store_unavailable
   | Import_assembled of
       textual_assemble_outcome * compile_outcome option * bool
+  | Import_whole_sa_hit
+  | Import_whole_sa_minted of bool
 (* second component (layer 2b step 37): on a textual hit, how
    the prev-pair splice cache served the entry source
    ([Cached_no_change] = compile_textual not called at all,
@@ -4891,8 +4893,144 @@ type import_assemble_outcome =
    no textual hit happened.  Third: an entry was
    minted+persisted this run. *)
 
+
+(* Layer 2b step 70: whole-SA mint for audit-refused graphs.
+   Real crates import deps that themselves @import (nested),
+   collide names, etc., so textual audit always refuses and
+   nothing ever mints (+75% audit overhead, no hit).  For
+   refused graphs only, cache the whole SA keyed by the
+   transitive import closure fingerprint (root + every
+   transitive .sla dep path/content) + envtag.  Hit returns
+   stored SA without compiling; miss runs whole once and
+   mints.  Any doubt (non-.sla, missing, unreadable) falls
+   back to the old textual/whole path. *)
+
+(* Line-anchored @import scan: real files write one import
+   per line without semicolons; split_definitions on every
+   transitive dep dominated warm-hit cost.  Only used for
+   fingerprint gathering; a missed exotic form makes the
+   fingerprint incomplete, so also require every @import
+   occurrence count to match the line-anchored count. *)
+let import_paths_fast src =
+  let paths = ref [] in
+  let count_all = ref 0 in
+  let n = String.length src in
+  let rec scan i =
+    if i + 7 <= n then
+      if String.sub src i 7 = "@import" then begin
+        incr count_all; scan (i + 7)
+      end else scan (i + 1)
+  in
+  scan 0;
+  List.iter
+    (fun line ->
+       let t = String.trim line in
+       if String.length t > 8 && String.sub t 0 7 = "@import" then
+         match String.index_opt t '"' with
+         | Some a -> (
+             match String.index_from_opt t (a + 1) '"' with
+             | Some b ->
+                 paths :=
+                   String.sub t (a + 1) (b - a - 1) :: !paths
+             | None -> ())
+         | None -> ())
+    (String.split_on_char '\n' src);
+  if List.length !paths = !count_all then List.rev !paths
+  else import_paths src
+
+let gather_transitive_deps ~dir ~root =
+  let file_exists p =
+    try Sys.file_exists p && not (Sys.is_directory p) with _ -> false
+  in
+  let resolve d path =
+    if not (Filename.is_relative path) then
+      if file_exists path then Some path else None
+    else
+      let rec go dd =
+        let cand = Filename.concat dd path in
+        if file_exists cand then Some cand
+        else
+          let parent = Filename.dirname dd in
+          if parent = dd then None else go parent
+      in
+      go d
+  in
+  let read_file path =
+    let ic = open_in_bin path in
+    let s = really_input_string ic (in_channel_length ic) in
+    close_in ic; s
+  in
+  let seen = Hashtbl.create 64 in
+  let acc = ref [] in
+  let rec visit d src =
+    List.fold_left
+      (fun ok path ->
+         if not ok then false
+         else if not (Filename.check_suffix path ".sla") then begin
+           (* modelled .sai/.sa surface: literal + envtag
+              (SA_STD_PATH/SA_PATH in envtag) fingerprints it;
+              include file content when resolvable *)
+           (match resolve d path with
+            | Some file ->
+                (match (try Some (read_file file) with _ -> None) with
+                 | Some content ->
+                     acc := (canonical_key file, content) :: !acc
+                 | None -> acc := (path, "<modelled>") :: !acc)
+            | None -> acc := (path, "<modelled>") :: !acc);
+           true
+         end
+         else
+           match resolve d path with
+           | None -> false
+           | Some file ->
+               let canon = canonical_key file in
+               if Hashtbl.mem seen canon then true
+               else begin
+                 Hashtbl.add seen canon ();
+                 match (try Some (read_file file) with _ -> None) with
+                 | None -> false
+                 | Some content ->
+                     acc := (canon, content) :: !acc;
+                     visit (Filename.dirname file) content
+               end)
+      true (import_paths_fast src)
+  in
+  if visit dir root then Some !acc else None
+
+let whole_sa_file ~cache_dir ~key ~fingerprint =
+  Filename.concat
+    (Filename.concat cache_dir "whole_sa")
+    (Digest.to_hex
+       (Digest.string
+          (canonical_key key ^ "\n" ^ fingerprint ^ "\n"
+           ^ envtag_sla ()))
+     ^ ".sa")
+
 let compile_import_or_whole_locked ~cache_dir ~source_dir ~key
     ~root ~compile_textual ~whole : string * import_assemble_outcome =
+    let whole_sa =
+      match gather_transitive_deps ~dir:source_dir ~root with
+      | Some tdeps ->
+          Some
+            (whole_sa_file ~cache_dir ~key
+               ~fingerprint:
+                 (expanded_fingerprint ~root ~deps:tdeps))
+      | None -> None
+    in
+    let whole_sa_hit =
+      match whole_sa with
+      | Some path when Sys.file_exists path ->
+          (try
+             let ic = open_in_bin path in
+             let sa =
+               really_input_string ic (in_channel_length ic) in
+             close_in ic; Some sa
+           with _ -> None)
+      | _ -> None
+    in
+    match whole_sa_hit with
+    | Some sa -> (sa, Import_whole_sa_hit)
+    | None ->
     match gather_import_deps ~dir:source_dir ~root with
     | None -> (whole (), Import_gather_refused)
     | Some deps -> (
@@ -4908,6 +5046,31 @@ let compile_import_or_whole_locked ~cache_dir ~source_dir ~key
               ~finally:(fun () ->
                 try Duck_store.close store with _ -> ())
               (fun () ->
+                if
+                  String.length root
+                  + List.fold_left
+                      (fun a (_, c) -> a + String.length c)
+                      0 deps
+                  > 200_000
+                  || textual_expansion_audit ~root ~deps
+                     <> Textual_candidate
+                then
+                  (match whole_sa with
+                   | Some path ->
+                       let out = whole () in
+                       let minted =
+                         try
+                           ensure_dir_p
+                             (Filename.dirname path);
+                           let tmp = path ^ ".tmp" in
+                           let oc = open_out_bin tmp in
+                           output_string oc out; close_out oc;
+                           Sys.rename tmp path; true
+                         with _ -> false
+                       in
+                       (out, Import_whole_sa_minted minted)
+                   | None -> (whole (), Import_gather_refused))
+                else
                 let loaded =
                   try
                     Duck_textual_entry_store.load_keyed store key

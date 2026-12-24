@@ -2645,6 +2645,41 @@ let () =
              true
          | _ -> false));
 
+  (* layer 2b step 70: nested-import graph (audit-refused)
+     mints whole-SA, warm hit skips whole, dep edit re-mints *)
+  let nested_dir = Filename.concat gather_dir "nested70" in
+  (try Unix.mkdir nested_dir 0o755 with _ -> ());
+  write_file (Filename.concat nested_dir "b.sla")
+    "fn b() -> i32 { return 2; }";
+  write_file (Filename.concat nested_dir "a.sla")
+    "@import \"b.sla\"; fn a() -> i32 { return b(); }";
+  let nested_root =
+    "@import \"a.sla\"; fn m() -> i32 { return a(); }" in
+  let nested_cache = Filename.concat nested_dir "cache70" in
+  let run_nested wc =
+    compile_import_or_whole ~enabled:true
+      ~cache_dir:nested_cache ~source_dir:nested_dir
+      ~key:(Filename.concat nested_dir "root.sla")
+      ~root:nested_root
+      ~compile_textual:(fun _ -> "XX")
+      ~whole:(fun () -> incr wc; "SA70")
+  in
+  check "import70: nested graph mints whole-SA"
+    (let wc = ref 0 in
+     let out, oc = run_nested wc in
+     out = "SA70" && !wc = 1 && oc = Import_whole_sa_minted true);
+  check "import70: warm hit skips whole"
+    (let wc = ref 0 in
+     let out, oc = run_nested wc in
+     out = "SA70" && !wc = 0 && oc = Import_whole_sa_hit);
+  check "import70: transitive dep edit re-mints"
+    (write_file (Filename.concat nested_dir "b.sla")
+       "fn b() -> i32 { return 3; }";
+     let wc = ref 0 in
+     let out, oc = run_nested wc in
+     out = "SA70" && !wc = 1
+     && oc = Import_whole_sa_minted true);
+
   (* layer 2b step 38: end-to-end frontend differential,
      SLA_DEFCACHE on vs off through the real compile_to_sa on
      real files (import root + dep, and a no-import file):
