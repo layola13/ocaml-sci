@@ -4012,6 +4012,55 @@ let test_unit20 () =
      return v.iter().product(); }"
     "has no method 'product'"
 
+(* Unit 21 S4d: async/@derive minimal subset.  Async lowers
+   eagerly ([await e] is [e], no suspension); @derive(Clone)
+   is satisfied by the builtin deep-copy [.clone()]. *)
+let test_s4d () =
+  expect_run "s4d async fn with await"
+    "async fn add(a: i32, b: i32) -> i32 { return a + b; } \
+     async fn main2() -> i32 { let x = await add(20, 22); \
+     return await x + 1; } \
+     fn main() -> i32 { return main2(); }"
+    43;
+  expect_run "s4d pub async fn and async method"
+    "struct C { n: i32 } \
+     impl C { async fn bump(self) -> i32 { return await self.n + 1; } } \
+     pub async fn run_go() -> i32 { let c = C { n: 41 }; \
+     return await c.bump(); } \
+     fn main() -> i32 { return run_go(); }"
+    42;
+  expect_run "s4d derive Clone struct deep copy"
+    "@derive(Clone) struct Bag { xs: Vec<i32>, n: i32 } \
+     fn main() -> i32 { let b = Bag { xs: Vec::new(), n: 7 }; \
+     b.xs.push(5); let c = b.clone(); c.xs.push(9); c.xs[0] = 99; \
+     if b.xs.len() != 1 { return 1; }; \
+     if b.xs[0] != 5 { return 2; }; \
+     if c.n != 7 { return 3; }; return 4; }"
+    4;
+  expect_run "s4d derive Clone pub enum"
+    "@derive(Clone) pub enum Shape { Dot, List(Vec<i32>) } \
+     fn main() -> i32 { let vs: Vec<i32> = Vec::new(); vs.push(3); \
+     let s = Shape::List(vs); let s2 = s.clone(); \
+     match s2 { Shape::List(w) => { w.push(5); \
+     if w.len() != 2 { return 1; }; }, _ => { return 2; } }; \
+     match s { Shape::List(w) => { \
+     if w.len() != 1 { return 3; }; }, _ => { return 4; } }; \
+     return 5; }"
+    5;
+  expect_sla_error "s4d await outside async rejected"
+    "fn main() -> i32 { return await 1; }"
+    "'await' outside an 'async fn'";
+  expect_sla_error "s4d derive Debug rejected loudly"
+    "@derive(Debug) struct C { n: i32 } fn main() -> i32 { return 0; }"
+    "@derive(Debug) is not in the sla unit 21 S4d subset";
+  expect_sla_error "s4d derive duplicate rejected"
+    "@derive(Clone, Clone) struct C { n: i32 } \
+     fn main() -> i32 { return 0; }"
+    "duplicate @derive(Clone)";
+  expect_sla_error "s4d derive on fn rejected"
+    "@derive(Clone) fn main() -> i32 { return 0; }"
+    "expected 'struct' or 'enum' after @derive(Clone)"
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--run-file" :: path :: _ -> run_file path
@@ -4036,5 +4085,6 @@ let () =
       test_unit18 ();
       test_unit19 ();
       test_unit20 ();
+      test_s4d ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1

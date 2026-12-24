@@ -1928,6 +1928,20 @@ baseline `unit21-s4b3base-gates-*`,
 `unit21-s4b3-dropplan-recon-20261219.md`, verdict
 report sent 67234.
 
+## Unit 21 S4d — async/@derive minimal subset (this commit)
+
+`async fn` / `pub async fn` / `async` impl methods parse and
+lower eagerly: the body runs to completion at the call and
+`await e` (only inside an async body, loud error elsewhere)
+is identity.  No suspension, future state machine, executor
+or interleaving semantics are modelled.  `@derive(Clone)` on
+a struct/enum (optionally `pub`) is the only derive; its
+semantics are the existing builtin deep-copy `.clone()`
+lowering.  Other derive names, duplicates, empty lists and
+`@derive` on non-struct/enum declarations are loud errors.
+Async/@derive sources dump SA byte-identical to their plain
+equivalents (differential probe in the S4d evidence).
+
 ## Next units (planned)
 
 The referee basic corpus is fully covered (925/925 at

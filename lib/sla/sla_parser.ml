@@ -40,6 +40,12 @@ type state = {
      one program) are caught again when the lowering builds
      its macro registry. *)
   mutable macro_names : string list;
+  (* inside an [async fn] body (unit 21 S4d): [await] is only
+     accepted there.  Async functions lower eagerly (the body
+     runs to completion at the call, [await e] is [e]); there
+     is no suspension/state-machine lowering in this subset,
+     so interleaving semantics are not modelled. *)
+  mutable in_async : bool;
 }
 
 let cur st = st.toks.(st.pos)
@@ -430,6 +436,16 @@ and parse_binary st min_prec =
 and parse_unary st =
   let sp = span st in
   match kind st with
+  | Sla_lexer.Keyword "await" ->
+      (* [await e] (unit 21 S4d): eager async subset, the
+         operand is already computed, so this is identity.
+         Outside an [async fn] body it is a loud error. *)
+      if not st.in_async then
+        err st
+          "'await' outside an 'async fn' body is not in the \
+           sla unit 21 S4d subset";
+      advance st;
+      parse_unary st
   | Sla_lexer.Symbol Sla_lexer.Minus ->
       advance st;
       { edesc = Unary (Neg, parse_unary st); espan = sp }
@@ -1499,7 +1515,7 @@ let parse_tparams st =
       tps
   | _ -> []
 
-let parse_func st ~is_extern =
+let parse_func st ~is_extern ?(is_async = false) () =
   let sp = span st in
   expect_kw st "fn";
   let fname = expect_ident st "a function name" in
@@ -1523,7 +1539,10 @@ let parse_func st ~is_extern =
   let result =
     match kind st with
     | Sla_lexer.Symbol Sla_lexer.L_brace ->
+        let saved_async = st.in_async in
+        st.in_async <- is_async;
         let body = parse_block st in
+        st.in_async <- saved_async;
         { fname; ftparams; params; ret_ty; ret_borrow_origin; body;
           is_extern; is_proto = false; is_variadic; va_name;
           fspan = sp }
@@ -1690,6 +1709,7 @@ let parse_enum_decl st =
 
 let parse_method st =
   let sp = span st in
+  let is_async = accept_kw st "async" in
   expect_kw st "fn";
   let fname = expect_ident st "a method name" in
   (match kind st with
@@ -1727,7 +1747,10 @@ let parse_method st =
   in
   let ret_borrow_origin = st.slice_origin in
   st.slice_origin <- None;
+  let saved_async = st.in_async in
+  st.in_async <- is_async;
   let body = parse_block st in
+  st.in_async <- saved_async;
   ({ fname; ftparams = []; params; ret_ty; ret_borrow_origin; body;
      is_extern = false; is_proto = false; is_variadic = false;
      va_name = None; fspan = sp }, has_self)
@@ -1789,7 +1812,7 @@ let parse_extern_rest st =
         | Sla_lexer.Symbol Sla_lexer.R_brace -> advance st
         | Sla_lexer.Keyword "pub" ->
             advance st;
-            let f = parse_func st ~is_extern:true in
+            let f = parse_func st ~is_extern:true () in
             if not f.is_proto then
               err st
                 "definitions are not allowed inside an extern \
@@ -1797,7 +1820,7 @@ let parse_extern_rest st =
             decls := Func f :: !decls;
             loop ()
         | Sla_lexer.Keyword "fn" ->
-            let f = parse_func st ~is_extern:true in
+            let f = parse_func st ~is_extern:true () in
             if not f.is_proto then
               err st
                 "definitions are not allowed inside an extern \
@@ -1815,7 +1838,7 @@ let parse_extern_rest st =
       ignore (accept_sym st Sla_lexer.Semicolon);
       List.rev !decls
   | _ ->
-      let f = parse_func st ~is_extern:true in
+      let f = parse_func st ~is_extern:true () in
       ignore (accept_sym st Sla_lexer.Semicolon);
       [ Func f ]
 
@@ -1938,6 +1961,55 @@ let parse_macro_decl st =
   ignore (accept_sym st Sla_lexer.Semicolon);
   Macro { mname; mparams = List.rev !params; mbody; mspan = sp }
 
+(* [@derive(Clone)] on a struct/enum (unit 21 S4d): the only
+   derive in this subset.  Its semantics are the existing
+   builtin deep-copy [.clone()] lowering for structs/enums
+   (unit 19), so no code is generated here; any other derive
+   name, a duplicate, or an empty list is a loud error, never
+   a silent no-op. *)
+let parse_derive_decl st =
+  expect_sym st Sla_lexer.L_paren "'(' after @derive";
+  let names = ref [] in
+  let rec loop () =
+    match kind st with
+    | Sla_lexer.Symbol Sla_lexer.R_paren -> advance st
+    | Sla_lexer.Ident name ->
+        advance st;
+        if name <> "Clone" then
+          err st
+            (Printf.sprintf
+               "@derive(%s) is not in the sla unit 21 S4d subset \
+                (only @derive(Clone) is supported)"
+               name);
+        if List.mem name !names then
+          err st
+            (Printf.sprintf
+               "Redeclaration: duplicate @derive(%s) in sla \
+                unit 21 S4d"
+               name);
+        names := name :: !names;
+        ignore (accept_sym st Sla_lexer.Comma);
+        loop ()
+    | _ ->
+        err st
+          (Printf.sprintf
+             "expected a derive name in @derive(...), found %s"
+             (Sla_lexer.describe (cur st)))
+  in
+  loop ();
+  if !names = [] then
+    err st "@derive() with no derive name is not in the sla unit 21 S4d subset";
+  ignore (accept_kw st "pub");
+  match kind st with
+  | Sla_lexer.Keyword "struct" -> [ parse_struct_decl st ]
+  | Sla_lexer.Keyword "enum" -> [ parse_enum_decl st ]
+  | _ ->
+      err st
+        (Printf.sprintf
+           "expected 'struct' or 'enum' after @derive(Clone), \
+            found %s"
+           (Sla_lexer.describe (cur st)))
+
 let parse_decl st : decl list =
   let sp = span st in
   match kind st with
@@ -1953,7 +2025,7 @@ let parse_decl st : decl list =
                 advance st;
                 parse_extern_rest st
             | Sla_lexer.Keyword "fn" ->
-                let f = parse_func st ~is_extern:false in
+                let f = parse_func st ~is_extern:false () in
                 ignore (accept_sym st Sla_lexer.Semicolon);
                 [ Func f ]
             | _ ->
@@ -1962,6 +2034,9 @@ let parse_decl st : decl list =
                      "expected 'extern' or 'fn' after @no_mangle, \
                       found %s"
                      (Sla_lexer.describe (cur st))))
+       | Sla_lexer.Ident "derive" ->
+           advance st;
+           parse_derive_decl st
        | Sla_lexer.Ident "import" ->
            advance st;
            (match kind st with
@@ -1997,11 +2072,16 @@ let parse_decl st : decl list =
            advance st;
            parse_extern_rest st
        | Sla_lexer.Keyword "fn" ->
-           let f = parse_func st ~is_extern:false in
+           let f = parse_func st ~is_extern:false () in
            (* The referee corpus writes [};] after some
               function declarations (rosetta demos). *)
            ignore (accept_sym st Sla_lexer.Semicolon);
             [Func f]
+       | Sla_lexer.Keyword "async" ->
+           advance st;
+           let f = parse_func st ~is_extern:false ~is_async:true () in
+           ignore (accept_sym st Sla_lexer.Semicolon);
+           [ Func f ]
        | Sla_lexer.Keyword "struct" ->  [parse_struct_decl st]
        | Sla_lexer.Keyword "enum" ->  [parse_enum_decl st]
        | Sla_lexer.Keyword "impl" ->  [parse_impl_decl st]
@@ -2016,9 +2096,14 @@ let parse_decl st : decl list =
       advance st;
       parse_extern_rest st
   | Sla_lexer.Keyword "fn" ->
-      let f = parse_func st ~is_extern:false in
+      let f = parse_func st ~is_extern:false () in
       ignore (accept_sym st Sla_lexer.Semicolon);
        [Func f]
+  | Sla_lexer.Keyword "async" ->
+      advance st;
+      let f = parse_func st ~is_extern:false ~is_async:true () in
+      ignore (accept_sym st Sla_lexer.Semicolon);
+      [ Func f ]
   | Sla_lexer.Keyword "struct" ->  [parse_struct_decl st]
   | Sla_lexer.Keyword "enum" ->  [parse_enum_decl st]
   | Sla_lexer.Keyword "impl" ->  [parse_impl_decl st]
@@ -2174,7 +2259,8 @@ let parse_program ?seed toks =
       tparams = [];
       slice_origin = None;
       variant_kinds = seed_variants @ own_variants;
-      macro_names = [] }
+      macro_names = [];
+      in_async = false }
   in
   let decls = ref [] in
   while kind st <> Sla_lexer.Eof do
