@@ -21412,6 +21412,7 @@ sa_env_remove_var:
     inc rcx
     jmp .Lenv_dir_len
 .Lenv_dir_lendone:
+    mov byte ptr [rbx+rcx+24], 0
     lea rax, [rbx+8]
     mov [rax], rcx
     jmp .Lenv_dir_out
@@ -21558,6 +21559,7 @@ sa_env_current_exe:
     syscall
     test rax, rax
     jle .Lenv_exe_zero
+    mov byte ptr [rbx+rax+24], 0
     lea rcx, [rbx+8]
     mov [rcx], rax
     mov rax, rcx
@@ -21597,7 +21599,31 @@ sa_env_argc:
     push r14
     push r15
     sub rsp, 32
-    mov r8, 65560
+    xor r8, r8
+    xor r12, r12
+    mov r13, [rip + sa_argc]
+.Lenv_aj_size_loop:
+    cmp r12, r13
+    jae .Lenv_aj_size_done
+    mov rax, [rip + sa_argv]
+    mov rsi, [rax+r12*8]
+    test rsi, rsi
+    jz .Lenv_aj_size_next
+    xor rcx, rcx
+.Lenv_aj_size_len:
+    cmp byte ptr [rsi+rcx], 0
+    je .Lenv_aj_size_add
+    inc rcx
+    jmp .Lenv_aj_size_len
+.Lenv_aj_size_add:
+    imul rcx, rcx, 6
+    add r8, rcx
+    add r8, 3
+.Lenv_aj_size_next:
+    inc r12
+    jmp .Lenv_aj_size_loop
+.Lenv_aj_size_done:
+    add r8, 64
     call .Lenv_alloc_raw
     test rax, rax
     jz .Lenv_aj_zero
@@ -21646,6 +21672,7 @@ sa_env_argc:
 .Lenv_aj_end:
     mov byte ptr [r15], 93
     inc r15
+    mov byte ptr [r15], 0
     lea rax, [r14-16]
     mov rcx, r15
     sub rcx, r14
@@ -21673,7 +21700,47 @@ sa_env_vars_json:
     push r14
     push r15
     sub rsp, 48
-    mov r8, 131096
+    mov r8, 64
+    xor r12, r12
+.Lenv_vj_size_env:
+    mov rax, r12
+    shl rax, 3
+    mov r13, [rip + sa_envp]
+    mov r13, [r13+rax]
+    test r13, r13
+    jz .Lenv_vj_size_ov
+    xor rcx, rcx
+.Lenv_vj_size_len:
+    cmp byte ptr [r13+rcx], 0
+    je .Lenv_vj_size_add
+    inc rcx
+    jmp .Lenv_vj_size_len
+.Lenv_vj_size_add:
+    imul rcx, rcx, 6
+    add r8, rcx
+    add r8, 32
+    inc r12
+    jmp .Lenv_vj_size_env
+.Lenv_vj_size_ov:
+    xor r12, r12
+.Lenv_vj_size_ov_loop:
+    cmp r12, 32
+    jae .Lenv_vj_size_done
+    mov rax, r12
+    imul rax, rax, 48
+    lea r10, [rip + sa_env_tab]
+    add r10, rax
+    cmp qword ptr [r10], 0
+    je .Lenv_vj_size_ov_next
+    mov rcx, [r10+16]
+    add rcx, [r10+32]
+    imul rcx, rcx, 6
+    add r8, rcx
+    add r8, 32
+.Lenv_vj_size_ov_next:
+    inc r12
+    jmp .Lenv_vj_size_ov_loop
+.Lenv_vj_size_done:
     call .Lenv_alloc_raw
     test rax, rax
     jz .Lenv_vj_zero
@@ -21861,6 +21928,7 @@ sa_env_vars_json:
 .Lenv_vj_end:
     mov byte ptr [r15], 93
     inc r15
+    mov byte ptr [r15], 0
     lea rax, [r14-16]
     mov rcx, r15
     sub rcx, r14
@@ -21941,6 +22009,7 @@ sa_env_vars_json:
 .Lenv_sp_end:
     mov byte ptr [r15], 93
     inc r15
+    mov byte ptr [r15], 0
     lea rax, [r14-16]
     mov rcx, r15
     sub rcx, r14
@@ -22176,6 +22245,7 @@ sa_env_join_paths_json:
     inc r15
     jmp .Lenv_jp_strloop
 .Lenv_jp_done:
+    mov byte ptr [r15], 0
     lea rax, [r14-16]
     mov rcx, r15
     sub rcx, r14
@@ -22221,7 +22291,8 @@ sa_env_join_paths_json:
     je .Lenv_xdg_zero_sa_env_xdg_data_home_dir
     mov r12, rax
     mov r13, r9
-    mov r8, 4096
+    mov r8, r13
+    add r8, 40
     call .Lenv_alloc_raw
     test rax, rax
     jz .Lenv_xdg_zero_sa_env_xdg_data_home_dir
@@ -22253,6 +22324,7 @@ sa_env_join_paths_json:
     cld
     rep movsb
     mov r15, rdi
+    mov byte ptr [r15], 0
     lea rax, [r14-16]
     mov rcx, r15
     sub rcx, r14
@@ -22306,7 +22378,8 @@ sa_env_xdg_config_home_dir:
     je .Lenv_xdg_zero_sa_env_xdg_config_home_dir
     mov r12, rax
     mov r13, r9
-    mov r8, 4096
+    mov r8, r13
+    add r8, 40
     call .Lenv_alloc_raw
     test rax, rax
     jz .Lenv_xdg_zero_sa_env_xdg_config_home_dir
@@ -22338,6 +22411,7 @@ sa_env_xdg_config_home_dir:
     cld
     rep movsb
     mov r15, rdi
+    mov byte ptr [r15], 0
     lea rax, [r14-16]
     mov rcx, r15
     sub rcx, r14
@@ -22391,7 +22465,8 @@ sa_env_xdg_state_home_dir:
     je .Lenv_xdg_zero_sa_env_xdg_state_home_dir
     mov r12, rax
     mov r13, r9
-    mov r8, 4096
+    mov r8, r13
+    add r8, 40
     call .Lenv_alloc_raw
     test rax, rax
     jz .Lenv_xdg_zero_sa_env_xdg_state_home_dir
@@ -22423,6 +22498,7 @@ sa_env_xdg_state_home_dir:
     cld
     rep movsb
     mov r15, rdi
+    mov byte ptr [r15], 0
     lea rax, [r14-16]
     mov rcx, r15
     sub rcx, r14
@@ -22476,7 +22552,8 @@ sa_env_xdg_cache_home_dir:
     je .Lenv_xdg_zero_sa_env_xdg_cache_home_dir
     mov r12, rax
     mov r13, r9
-    mov r8, 4096
+    mov r8, r13
+    add r8, 40
     call .Lenv_alloc_raw
     test rax, rax
     jz .Lenv_xdg_zero_sa_env_xdg_cache_home_dir
@@ -22508,6 +22585,7 @@ sa_env_xdg_cache_home_dir:
     cld
     rep movsb
     mov r15, rdi
+    mov byte ptr [r15], 0
     lea rax, [r14-16]
     mov rcx, r15
     sub rcx, r14
