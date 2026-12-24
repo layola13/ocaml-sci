@@ -68,6 +68,9 @@ jobs:
           set -o pipefail
           if [ -z "$TEST_SCI_SHARD" ]; then unset TEST_SCI_SHARD; fi
           ./_build/default/test/${{ matrix.exe }}.exe 2>&1 | tee test-output.log
+          grep '^FAIL' test-output.log | while IFS= read -r line; do
+            echo "::error::$line"
+          done || true
           tail -n 3 test-output.log
       - name: Upload log on failure
         if: failure()
