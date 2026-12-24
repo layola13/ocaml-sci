@@ -18424,7 +18424,49 @@ let resolved_imports =
     (* S4c app/wrap: mysql/postgres/quic modelled in sla_import *)
     "sa_std/db/core/mysql_client.sai"; "sa_std/mysql_client.sai";
     "sa_std/db/core/postgres.sai"; "sa_std/postgres.sai";
-    "sa_std/net/quic.sai"; "sa_std/quic.sai" ]
+    "sa_std/net/quic.sai"; "sa_std/quic.sai";
+    (* S4c app/wrap: remaining wrap sai surfaces + status
+       modelled in sla_import *)
+    "sa_std/compress.sai";
+    "sa_std/crypto/encoding/compress.sai";
+    "sa_std/crypto/crypto.sai";
+    "sa_std/crypto.sai";
+    "sa_std/net/dtls.sai";
+    "sa_std/dtls.sai";
+    "sa_std/core/runtime/globals.sai";
+    "sa_std/globals.sai";
+    "sa_std/growvec.sai";
+    "sa_std/collections/growvec/growvec.sai";
+    "sa_std/http/http2.sai";
+    "sa_std/http2.sai";
+    "sa_std/http/client/http_client.sai";
+    "sa_std/http_client.sai";
+    "sa_std/http/http_cookie.sai";
+    "sa_std/http_cookie.sai";
+    "sa_std/http/server/http_server.sai";
+    "sa_std/http_server.sai";
+    "sa_std/core/runtime/identity.sai";
+    "sa_std/identity.sai";
+    "sa_std/http/request/multipart.sai";
+    "sa_std/multipart.sai";
+    "sa_std/net/socket/net.sai";
+    "sa_std/net.sai";
+    "sa_std/net/net_info.sai";
+    "sa_std/net_info.sai";
+    "sa_std/net/netx.sai";
+    "sa_std/netx.sai";
+    "sa_std/task.sai";
+    "sa_std/task/spawn/thread_local.sai";
+    "sa_std/thread_local.sai";
+    "sa_std/net/tls_client.sai";
+    "sa_std/tls_client.sai";
+    "sa_std/net/tls_server.sai";
+    "sa_std/tls_server.sai";
+    "sa_std/tree_sitter/ts_unicode.sai";
+    "sa_std/ts_unicode.sai";
+    "sa_std/net/ws_client.sai";
+    "sa_std/ws_client.sai";
+    "sa_std/status.sla" ]
 
 let lower_program (prog : program) : string =
   (* xiaomao adopt fix: hark helper registries are module globals;

@@ -143,8 +143,17 @@ let extern_decl_of_line span line =
                   (String.sub p 1 (String.length p - 6) ^ ": &u64")
               else begin
                 let p =
-                  if p.[0] = '&' || p.[0] = '^' then
+                  if p.[0] = '&' || p.[0] = '^' || p.[0] = '*' then
                     String.sub p 1 (String.length p - 1)
+                  else p
+                in
+                (* SA [Fd(i32)] newtype parameter (net/tls/dtls
+                   sai): the wrap wrappers spell it [i32]. *)
+                let p =
+                  let suf = ": Fd(i32)" in
+                  let n = String.length p and m = String.length suf in
+                  if n > m && String.sub p (n - m) m = suf then
+                    String.sub p 0 (n - m) ^ ": i32"
                   else p
                 in
                 Some p
@@ -838,7 +847,681 @@ let modelled_sai : (string * string list) list =
         "@extern sa_std_http3_stream_read(session: u64, stream_id: i64, &out: ptr, out_cap: u64, &out_read: ptr, &out_fin: ptr) -> i32";
         "@extern sa_std_quic_buffer_data(buffer: u64) -> &ptr";
         "@extern sa_std_quic_buffer_len(buffer: u64) -> u64";
-        "@extern sa_std_quic_buffer_free(^buffer: u64) -> i32" ] ) ]
+        "@extern sa_std_quic_buffer_free(^buffer: u64) -> i32" ] );
+    (* compress wrap surface (S4c app/wrap): canonical sa_std/compress.sai signatures verbatim; shim sa_std/crypto/encoding/compress.sai aliases here. *)
+    ( "sa_std/compress.sai",
+      [ "@extern sa_std_compress_supported(&out_flags: ptr) -> i32";
+        "@extern sa_std_compress_encode(format: u32, &data: ptr, data_len: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_compress_decode(format: u32, &data: ptr, data_len: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_compress_buffer_data(buffer: u64) -> ptr";
+        "@extern sa_std_compress_buffer_len(buffer: u64) -> u64";
+        "@extern sa_std_compress_buffer_free(^buffer: u64) -> i32" ] );
+    (* crypto wrap surface (S4c app/wrap): canonical sa_std/crypto/crypto.sai signatures verbatim; shim sa_std/crypto.sai aliases here. *)
+    ( "sa_std/crypto/crypto.sai",
+      [ "@extern sa_bcrypt_hash(&pw: ptr, pw_len: u64, cost: u32, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_bcrypt_verify(&pw: ptr, pw_len: u64, &hash: ptr, hash_len: u64, &out_match: ptr) -> i32";
+        "@extern sa_keyring_available() -> u32";
+        "@extern sa_keyring_set(&collection: ptr, collection_len: u64, &key: ptr, key_len: u64, &secret: ptr, secret_len: u64) -> i32";
+        "@extern sa_keyring_get(&key: ptr, key_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_keyring_remove(&key: ptr, key_len: u64) -> i32";
+        "@extern sa_hmac_sha256_hex(&key: ptr, key_len: u64, &msg: ptr, msg_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_hmac_sha1_hex(&key: ptr, key_len: u64, &msg: ptr, msg_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_crypto_random_bytes(&out: ptr, len: u64) -> i32";
+        "@extern sa_deno_random_uuid() -> u64";
+        "@extern sa_md5(&data: ptr, data_len: u64, &out: ptr) -> i32";
+        "@extern sa_sha1(&data: ptr, data_len: u64, &out: ptr) -> i32";
+        "@extern sa_sha256(&data: ptr, data_len: u64, &out: ptr) -> i32";
+        "@extern sa_sha384(&data: ptr, data_len: u64, &out: ptr) -> i32";
+        "@extern sa_sha512(&data: ptr, data_len: u64, &out: ptr) -> i32";
+        "@extern sa_hmac_sha1(&key: ptr, key_len: u64, &msg: ptr, msg_len: u64, &out: ptr) -> i32";
+        "@extern sa_hmac_sha256(&key: ptr, key_len: u64, &msg: ptr, msg_len: u64, &out: ptr) -> i32";
+        "@extern sa_hmac_sha512(&key: ptr, key_len: u64, &msg: ptr, msg_len: u64, &out: ptr) -> i32";
+        "@extern sa_pbkdf2_hmac_sha256(&pw: ptr, pw_len: u64, &salt: ptr, salt_len: u64, iterations: u32, &out: ptr, out_len: u64) -> i32";
+        "@extern sa_hkdf_sha256(&salt: ptr, salt_len: u64, &ikm: ptr, ikm_len: u64, &info: ptr, info_len: u64, &out: ptr, out_len: u64) -> i32";
+        "@extern sa_crypto_timing_safe_equal(&a: ptr, a_len: u64, &b: ptr, b_len: u64, &out_equal: ptr) -> i32";
+        "@extern sa_aes_gcm_encrypt(&key: ptr, key_len: u64, &nonce: ptr, &aad: ptr, aad_len: u64, &pt: ptr, pt_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_aes_gcm_decrypt(&key: ptr, key_len: u64, &nonce: ptr, &aad: ptr, aad_len: u64, &ct: ptr, ct_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_ed25519_public_key(&seed: ptr, &out_pk: ptr) -> i32";
+        "@extern sa_ed25519_sign(&seed: ptr, &msg: ptr, msg_len: u64, &out_sig: ptr) -> i32";
+        "@extern sa_ed25519_verify(&pk: ptr, &msg: ptr, msg_len: u64, &sig: ptr, &out_valid: ptr) -> i32";
+        "@extern sa_ecdsa_p256_verify(&pk: ptr, &msg: ptr, msg_len: u64, &sig: ptr, &out_valid: ptr) -> i32";
+        "@extern sa_ecdsa_p256_verify_prehashed(&pk: ptr, &digest: ptr, &sig: ptr, &out_valid: ptr) -> i32";
+        "@extern sa_ecdsa_p256_sign(&priv: ptr, &msg: ptr, msg_len: u64, &out_sig: ptr) -> i32";
+        "@extern sa_ed25519_public_key_from_spki(&der: ptr, der_len: u64, &out_pk: ptr) -> i32";
+        "@extern sa_ed25519_seed_from_pkcs8(&der: ptr, der_len: u64, &out_seed: ptr) -> i32";
+        "@extern sa_ecdsa_p256_public_key_from_spki(&der: ptr, der_len: u64, &out_xy: ptr) -> i32";
+        "@extern sa_ecdsa_signature_der_to_raw(&der: ptr, der_len: u64, &out_raw: ptr) -> i32";
+        "@extern sa_ecdsa_signature_raw_to_der(&raw: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_rsa_pkcs1_verify(&key_der: ptr, key_len: u64, hash_alg: u32, &digest: ptr, digest_len: u64, &sig: ptr, sig_len: u64, &out_valid: ptr) -> i32";
+        "@extern sa_rsa_pkcs1_sign(&key_der: ptr, key_len: u64, hash_alg: u32, &digest: ptr, digest_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_rsa_jwk_to_spki(&n_b64: ptr, n_len: u64, &e_b64: ptr, e_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_rsa_oaep_sha256_decrypt(&key_der: ptr, key_len: u64, &label: ptr, label_len: u64, &ct: ptr, ct_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_rsa_generate_keypair(bits: u32, &pub_out: ptr, pub_cap: u64, &pub_len: ptr, &priv_out: ptr, priv_cap: u64, &priv_len: ptr) -> i32";
+        "@extern sa_rsa_spki_to_jwk(&key_der: ptr, key_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_pem_decode(&pem: ptr, pem_len: u64, &label: ptr, label_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_x509_spki(&cert: ptr, cert_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_x509_subject(&cert: ptr, cert_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_x509_subject_cn(&cert: ptr, cert_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_x509_public_key(&cert: ptr, cert_len: u64, &out: ptr, cap: u64, &out_len: ptr, &out_algo: ptr) -> i32";
+        "@extern sa_x509_validity(&cert: ptr, cert_len: u64, &out_not_before: ptr, &out_not_after: ptr) -> i32" ] );
+    (* dtls wrap surface (S4c app/wrap): canonical sa_std/net/dtls.sai signatures verbatim; shim sa_std/dtls.sai aliases here. *)
+    ( "sa_std/net/dtls.sai",
+      [ "@extern sa_std_dtls_supported(&out_supported: ptr) -> i32";
+        "@extern sa_std_dtls_server_ctx_create(&cert_path: ptr, cert_path_len: u64, &key_path: ptr, key_path_len: u64, &out_ctx: ptr) -> i32";
+        "@extern sa_std_dtls_server_ctx_free(ctx: u64) -> i32";
+        "@extern sa_std_dtls_server_accept(ctx: u64, fd: Fd(i32), &out_ssl: ptr) -> i32";
+        "@extern sa_std_dtls_server_read(ssl: u64, &out: ptr, cap: u64, &out_read: ptr) -> i32";
+        "@extern sa_std_dtls_server_write(ssl: u64, &buf: ptr, len: u64, &out_written: ptr) -> i32";
+        "@extern sa_std_dtls_server_close(ssl: u64) -> i32";
+        "@extern sa_std_dtls_status_json(&out_handle: ptr) -> i32";
+        "@extern sa_std_dtls_buffer_data(buffer: u64) -> &ptr";
+        "@extern sa_std_dtls_buffer_len(buffer: u64) -> u64";
+        "@extern sa_std_dtls_buffer_free(^buffer: u64) -> i32" ] );
+    (* globals wrap surface (S4c app/wrap): canonical sa_std/core/runtime/globals.sai signatures verbatim; shim sa_std/globals.sai aliases here. *)
+    ( "sa_std/core/runtime/globals.sai",
+      [ "@extern sa_global_u64_set(&name: ptr, name_len: u64, value: u64) -> i32";
+        "@extern sa_global_u64_get(&name: ptr, name_len: u64, &out: ptr) -> i32";
+        "@extern sa_global_u64_set_once(&name: ptr, name_len: u64, value: u64, &out_already: ptr) -> i32";
+        "@extern sa_global_u64_add(&name: ptr, name_len: u64, delta: i64, &out: ptr) -> i32";
+        "@extern sa_global_bytes_set(&name: ptr, name_len: u64, &value: ptr, value_len: u64) -> i32";
+        "@extern sa_global_bytes_get(&name: ptr, name_len: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32" ] );
+    (* growvec wrap surface (S4c app/wrap): canonical sa_std/growvec.sai signatures verbatim; shim sa_std/collections/growvec/growvec.sai aliases here. *)
+    ( "sa_std/growvec.sai",
+      [ "@extern sa_growvec_new(elem_size: u64, max_elems: u64) -> ptr";
+        "@extern sa_growvec_len(&gv: ptr) -> u64";
+        "@extern sa_growvec_reserved(&gv: ptr) -> u64";
+        "@extern sa_growvec_capacity(&gv: ptr) -> u64";
+        "@extern sa_growvec_is_empty(&gv: ptr) -> i32";
+        "@extern sa_growvec_data_ptr(&gv: ptr) -> ptr";
+        "@extern sa_growvec_push(^gv: ptr, value: u64, elem_size: u64) -> ptr";
+        "@extern sa_growvec_extend_from_slice(^gv: ptr, &slice: ptr, elem_size: u64) -> ptr";
+        "@extern sa_growvec_free(^gv: ptr) -> void" ] );
+    (* http2 wrap surface (S4c app/wrap): canonical sa_std/http/http2.sai signatures verbatim; shim sa_std/http2.sai aliases here. *)
+    ( "sa_std/http/http2.sai",
+      [ "@extern sa_std_http2_supported(&out_supported: ptr) -> i32";
+        "@extern sa_std_http2_client_request(&url: ptr, url_len: u64, &method: ptr, method_len: u64, &body: ptr, body_len: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_http2_client_request_with_settings(&url: ptr, url_len: u64, &method: ptr, method_len: u64, &body: ptr, body_len: u64, &settings: ptr, settings_len: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_http2_nghttp2_version_json(&out_handle: ptr) -> i32";
+        "@extern sa_std_http2_status_json(&out_handle: ptr) -> i32";
+        "@extern sa_std_http2_constants_json(&out_handle: ptr) -> i32";
+        "@extern sa_std_http2_sensitive_headers(&out_handle: ptr) -> i32";
+        "@extern sa_std_http2_get_default_settings_json(&out_handle: ptr) -> i32";
+        "@extern sa_std_http2_get_packed_settings(&settings_json: ptr, settings_json_len: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_http2_get_unpacked_settings_json(&buf: ptr, buf_len: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_http2_perform_server_handshake(&input: ptr, input_len: u64, &settings_json: ptr, settings_json_len: u64, &out_bytes: ptr, &out_json: ptr) -> i32";
+        "@extern sa_std_http2_buffer_data(buffer: u64) -> &ptr";
+        "@extern sa_std_http2_buffer_len(buffer: u64) -> u64";
+        "@extern sa_std_http2_buffer_free(^buffer: u64) -> i32" ] );
+    (* http_client wrap surface (S4c app/wrap): canonical sa_std/http/client/http_client.sai signatures verbatim; shim sa_std/http_client.sai aliases here. *)
+    ( "sa_std/http/client/http_client.sai",
+      [ "@extern sa_http_client_new(use_tls: u8, &out_client: ptr) -> u32";
+        "@extern sa_http_client_new_with_profile(use_tls: u8, &profile: ptr, profile_len: u64, &out_client: ptr) -> u32";
+        "@extern sa_http_client_new_with_proxy(use_tls: u8, &proxy_url: ptr, proxy_url_len: u64, &out_client: ptr) -> u32";
+        "@extern sa_http_client_new_with_profile_proxy(use_tls: u8, &profile: ptr, profile_len: u64, &proxy_url: ptr, proxy_url_len: u64, &out_client: ptr) -> u32";
+        "@extern sa_http_client_req_new(client: ptr, method: u8, &url: ptr, url_len: u64, &out_req: ptr) -> u32";
+        "@extern sa_http_client_req_new_joined(client: ptr, method: u8, &target: ptr, target_len: u64, &path: ptr, path_len: u64, preserve_base_path: u8, &out_req: ptr) -> u32";
+        "@extern sa_http_client_req_add_header(req: ptr, &key: ptr, key_len: u64, &val: ptr, val_len: u64) -> u32";
+        "@extern sa_http_client_req_add_openai_auth(req: ptr, &key: ptr, key_len: u64) -> u32";
+        "@extern sa_http_client_req_set_body(req: ptr, &body: ptr, body_len: u64) -> u32";
+        "@extern sa_http_client_req_send(req: ptr, &out_resp: ptr) -> u32";
+        "@extern sa_http_client_req_send_async(req: ptr, &out_op: ptr) -> u32";
+        "@extern sa_http_client_async_poll(op: ptr, &out_ready: ptr) -> u32";
+        "@extern sa_http_client_async_take_response(op: ptr, &out_resp: ptr) -> u32";
+        "@extern sa_http_client_async_free(op: ptr) -> u32";
+        "@extern sa_http_client_resp_status(resp: ptr) -> u16";
+        "@extern sa_http_client_resp_get_header(resp: ptr, &key: ptr, key_len: u64, &out_val: ptr, &out_len: ptr) -> u32";
+        "@extern sa_http_client_resp_header_count(resp: ptr) -> u64";
+        "@extern sa_http_client_resp_header_at(resp: ptr, index: u64, &out_name: ptr, &out_name_len: ptr, &out_val: ptr, &out_val_len: ptr) -> u32";
+        "@extern sa_http_client_resp_body_slice(resp: ptr, &out_body: ptr, &out_len: ptr) -> u32";
+        "@extern sa_http_client_resp_body_ptr(resp: ptr) -> ptr";
+        "@extern sa_http_client_resp_body_len(resp: ptr) -> u64";
+        "@extern sa_http_client_resp_body_reader(resp: ptr, &out_reader: ptr) -> u32";
+        "@extern sa_http_client_resp_read_chunk(reader: ptr, &buf: ptr, cap: u64, &out_len: ptr) -> u32";
+        "@extern sa_http_client_resp_free(resp: ptr) -> u32";
+        "@extern sa_http_client_body_reader_free(reader: ptr) -> u32";
+        "@extern sa_http_client_req_free(req: ptr) -> u32";
+        "@extern sa_http_client_free(client: ptr) -> u32";
+        "@extern sa_http_fetch_bytes(&url: ptr, url_len: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_http_client_websocket_connect(client: ptr, &url: ptr, url_len: u64, &out_ws: ptr) -> u32";
+        "@extern sa_http_websocket_read(ws: ptr, max_len: u64, &out_opcode: ptr, &out_ptr: ptr, &out_len: ptr) -> u32";
+        "@extern sa_http_websocket_write(ws: ptr, opcode: u8, &data: ptr, data_len: u64) -> u32";
+        "@extern sa_http_websocket_free(ws: ptr) -> u32";
+        "@extern sa_http_client_new_v2(use_tls: u8, &ca_bundle_path: ptr, ca_bundle_path_len: u64, &out_client: ptr) -> u32";
+        "@extern sa_http_client_req_new_v2(client: ptr, method: u8, &url: ptr, url_len: u64, &out_req: ptr) -> u32";
+        "@extern sa_http_client_req_add_header_v2(req: ptr, &key: ptr, key_len: u64, &value: ptr, value_len: u64) -> u32";
+        "@extern sa_http_client_req_set_body_v2(req: ptr, &body: ptr, body_len: u64) -> u32";
+        "@extern sa_http_client_req_set_timeout_v2(req: ptr, timeout_ms: u32) -> u32";
+        "@extern sa_http_client_req_set_max_response_bytes_v2(req: ptr, max_bytes: u64) -> u32";
+        "@extern sa_http_client_req_send_v2(req: ptr, &out_resp: ptr) -> u32";
+        "@extern sa_http_client_req_send_async_v2(req: ptr, &out_op: ptr) -> u32";
+        "@extern sa_http_client_async_poll_v2(op: ptr, timeout_ms: u32, &out_ready: ptr) -> u32";
+        "@extern sa_http_client_async_take_response_v2(op: ptr, &out_resp: ptr) -> u32";
+        "@extern sa_http_client_async_cancel_v2(op: ptr) -> u32";
+        "@extern sa_http_client_async_free_v2(op: ptr) -> u32";
+        "@extern sa_http_client_websocket_connect_v2(client: ptr, &url: ptr, url_len: u64, timeout_ms: u32, &out_ws: ptr) -> u32";
+        "@extern sa_http_client_websocket_connect_unix_v2(client: ptr, &socket_path: ptr, socket_path_len: u64, &url: ptr, url_len: u64, timeout_ms: u32, &out_ws: ptr) -> u32";
+        "@extern sa_http_client_req_websocket_connect_v2(req: ptr, timeout_ms: u32, &out_ws: ptr) -> u32";
+        "@extern sa_http_client_req_websocket_connect_unix_v2(req: ptr, &socket_path: ptr, socket_path_len: u64, timeout_ms: u32, &out_ws: ptr) -> u32";
+        "@extern sa_http_websocket_poll_v2(ws: ptr, interests: u32, timeout_ms: u32, &out_events: ptr) -> u32";
+        "@extern sa_http_websocket_read_v2(ws: ptr, max_len: u64, &out_opcode: ptr, &out_ptr: ptr, &out_len: ptr) -> u32";
+        "@extern sa_http_websocket_write_v2(ws: ptr, opcode: u8, &data: ptr, data_len: u64, &out_written: ptr) -> u32";
+        "@extern sa_http_websocket_close_v2(ws: ptr, code: u16, &reason: ptr, reason_len: u64) -> u32";
+        "@extern sa_http_websocket_free_v2(ws: ptr) -> u32";
+        "@extern sa_http_client_sse_post(&url: ptr, url_len: u64, &body: ptr, body_len: u64, &key: ptr, key_len: u64, &out_handle: ptr) -> u32";
+        "@extern sa_http_client_sse_read(handle: ptr, &buf: ptr, buf_cap: u64, &out_len: ptr) -> u32";
+        "@extern sa_http_client_sse_poll(handle: ptr, &out_done: ptr) -> u32";
+        "@extern sa_http_client_sse_status(handle: ptr) -> u16";
+        "@extern sa_http_client_sse_free(handle: ptr) -> u32";
+        "@extern sa_http_client_sse_turn(&url: ptr, url_len: u64, &body: ptr, body_len: u64, &key: ptr, key_len: u64, api_mode: u64, &out_text: ptr, &out_text_len: ptr, &out_calls: ptr, &out_calls_len: ptr) -> u32";
+        "@extern sa_http_client_sse_turn_ex(&url: ptr, url_len: u64, &body: ptr, body_len: u64, &key: ptr, key_len: u64, api_mode: u64, &out_text: ptr, &out_text_len: ptr, &out_calls: ptr, &out_calls_len: ptr, &out_usage: ptr, &out_usage_len: ptr, &out_reasoning: ptr, &out_reasoning_len: ptr) -> u32";
+        "@extern sa_http_client_sse_turn_free(&buf: ptr, len: u64) -> void";
+        "@extern sa_http_client_sse_turn_free_all(&text: ptr, text_len: u64, &calls: ptr, calls_len: u64, &usage: ptr, usage_len: u64, &reasoning: ptr, reasoning_len: u64) -> u32" ] );
+    (* http_cookie wrap surface (S4c app/wrap): canonical sa_std/http/http_cookie.sai signatures verbatim; shim sa_std/http_cookie.sai aliases here. *)
+    ( "sa_std/http/http_cookie.sai",
+      [ "@extern sa_cookie_parse_set_cookie(&bytes: ptr, len: u64) -> u64";
+        "@extern sa_cookie_last_error(&out_ptr: ptr, &out_len: ptr) -> i32";
+        "@extern sa_cookie_free(^handle: u64) -> i32";
+        "@extern sa_cookie_new(&name: ptr, name_len: u64, &value: ptr, value_len: u64) -> u64";
+        "@extern sa_cookie_name(handle: u64, &out_ptr: ptr, &out_len: ptr) -> i32";
+        "@extern sa_cookie_value(handle: u64, &out_ptr: ptr, &out_len: ptr) -> i32";
+        "@extern sa_cookie_domain(handle: u64, &out_ptr: ptr, &out_len: ptr) -> i32";
+        "@extern sa_cookie_path(handle: u64, &out_ptr: ptr, &out_len: ptr) -> i32";
+        "@extern sa_cookie_expires(handle: u64, &out_unix: ptr) -> i32";
+        "@extern sa_cookie_max_age(handle: u64, &out_secs: ptr) -> i32";
+        "@extern sa_cookie_flags(handle: u64, &out_secure: ptr, &out_http_only: ptr, &out_partitioned: ptr) -> i32";
+        "@extern sa_cookie_same_site(handle: u64, &out_mode: ptr) -> i32";
+        "@extern sa_cookie_is_host_only(handle: u64, &out_flag: ptr) -> i32";
+        "@extern sa_cookie_set_domain(handle: u64, &bytes: ptr, len: u64) -> i32";
+        "@extern sa_cookie_set_path(handle: u64, &bytes: ptr, len: u64) -> i32";
+        "@extern sa_cookie_set_expires(handle: u64, unix: i64) -> i32";
+        "@extern sa_cookie_set_max_age(handle: u64, secs: i64) -> i32";
+        "@extern sa_cookie_clear_expiry(handle: u64) -> i32";
+        "@extern sa_cookie_set_secure(handle: u64, on: i32) -> i32";
+        "@extern sa_cookie_set_http_only(handle: u64, on: i32) -> i32";
+        "@extern sa_cookie_set_partitioned(handle: u64, on: i32) -> i32";
+        "@extern sa_cookie_set_same_site(handle: u64, mode: u32) -> i32";
+        "@extern sa_cookie_serialize(handle: u64, &out_ptr: ptr, &out_len: ptr) -> i32";
+        "@extern sa_cookie_serialize_pair(handle: u64, &out_ptr: ptr, &out_len: ptr) -> i32";
+        "@extern sa_cookie_is_expired(handle: u64, now: i64, &out_flag: ptr) -> i32";
+        "@extern sa_cookie_domain_match(&domain: ptr, domain_len: u64, &host: ptr, host_len: u64, &out_flag: ptr) -> i32";
+        "@extern sa_cookie_path_match(&cookie_path: ptr, cookie_path_len: u64, &request_path: ptr, request_path_len: u64, &out_flag: ptr) -> i32";
+        "@extern sa_cookie_header_pair_count(&bytes: ptr, len: u64, &out_count: ptr) -> i32";
+        "@extern sa_cookie_header_pair_at(&bytes: ptr, len: u64, index: u64) -> u64";
+        "@extern sa_cookie_jar_new() -> u64";
+        "@extern sa_cookie_jar_free(^jar: u64) -> i32";
+        "@extern sa_cookie_jar_set_policy(jar: u64, policy: u32) -> i32";
+        "@extern sa_cookie_jar_policy(jar: u64, &out_policy: ptr) -> i32";
+        "@extern sa_cookie_jar_store(jar: u64, &url: ptr, url_len: u64, &set_cookie: ptr, set_cookie_len: u64, now: i64, &out_result: ptr) -> i32";
+        "@extern sa_cookie_jar_header(jar: u64, &url: ptr, url_len: u64, now: i64, &out_ptr: ptr, &out_len: ptr) -> i32";
+        "@extern sa_cookie_jar_count(jar: u64, &out_count: ptr) -> i32";
+        "@extern sa_cookie_jar_at(jar: u64, index: u64) -> u64";
+        "@extern sa_cookie_jar_clear(jar: u64) -> i32";
+        "@extern sa_cookie_jar_evict_expired(jar: u64, now: i64, &out_removed: ptr) -> i32";
+        "@extern sa_cookie_jar_save(jar: u64, &path: ptr, path_len: u64) -> i32";
+        "@extern sa_cookie_jar_load(jar: u64, &path: ptr, path_len: u64, &out_loaded: ptr) -> i32";
+        "@extern sa_cookie_jar_request_header(jar: u64, &url: ptr, url_len: u64, &out_ptr: ptr, &out_len: ptr) -> i32";
+        "@extern sa_cookie_jar_store_response(jar: u64, &url: ptr, url_len: u64, &set_cookie: ptr, set_cookie_len: u64) -> i32" ] );
+    (* http_server wrap surface (S4c app/wrap): canonical sa_std/http/server/http_server.sai signatures verbatim; shim sa_std/http_server.sai aliases here. *)
+    ( "sa_std/http/server/http_server.sai",
+      [ "@extern sa_http_server_new(&out_server: ptr) -> u32";
+        "@extern sa_http_server_start(server: ptr, &host: ptr, host_len: u64, port: u16) -> u32";
+        "@extern sa_http_server_accept(server: ptr, &out_req: ptr) -> u32";
+        "@extern sa_http_server_req_get_method(req: ptr, &out_method: ptr, &out_len: ptr) -> u32";
+        "@extern sa_http_server_req_get_path(req: ptr, &out_path: ptr, &out_len: ptr) -> u32";
+        "@extern sa_http_server_req_get_header(req: ptr, &key: ptr, key_len: u64, &out_val: ptr, &out_len: ptr) -> u32";
+        "@extern sa_http_server_req_get_body(req: ptr, &out_body: ptr, &out_len: ptr) -> u32";
+        "@extern sa_http_server_resp_new(req: ptr, status: u16, &out_resp: ptr) -> u32";
+        "@extern sa_http_server_resp_set_content_type(resp: ptr, &content_type: ptr, content_type_len: u64) -> u32";
+        "@extern sa_http_server_resp_send(resp: ptr, &body: ptr, body_len: u64) -> u32";
+        "@extern sa_http_server_resp_stream_new(req: ptr, status: u16, &out_resp: ptr) -> u32";
+        "@extern sa_http_server_resp_stream_write(resp: ptr, &body: ptr, body_len: u64) -> u32";
+        "@extern sa_http_server_resp_stream_flush(resp: ptr) -> u32";
+        "@extern sa_http_server_resp_stream_end(resp: ptr) -> u32";
+        "@extern sa_http_server_resp_stream_free(resp: ptr) -> u32";
+        "@extern sa_http_server_resp_free(resp: ptr) -> u32";
+        "@extern sa_http_server_req_free(req: ptr) -> u32";
+        "@extern sa_http_server_free(server: ptr) -> u32";
+        "@extern sa_http_server_websocket_upgrade(req: ptr, &out_ws: ptr) -> u32";
+        "@extern sa_http_server_websocket_read(ws: ptr, max_len: u64, &out_opcode: ptr, &out_data: ptr, &out_len: ptr) -> u32";
+        "@extern sa_http_server_websocket_write(ws: ptr, opcode: u8, &data: ptr, data_len: u64) -> u32";
+        "@extern sa_http_server_websocket_free(ws: ptr) -> u32";
+        "@extern sa_http_server_serve_threaded(server: ptr, num_threads: u32, handler: ptr, handler_ctx: ptr, max_requests: u64) -> u32";
+        "@extern sa_http_server_stop_serving(server: ptr) -> u32";
+        "@extern sa_http_server_set_max_body_bytes(server: ptr, max_bytes: u64) -> u32";
+        "@extern sa_http_server_new_v2(&out_server: ptr) -> u32";
+        "@extern sa_http_server_start_v2(server: ptr, &host: ptr, host_len: u64, port: u16) -> u32";
+        "@extern sa_http_server_try_ready_v2(server: ptr, parse_ms: u32, &out_req: ptr) -> u32";
+        "@extern sa_http_server_accept_v2(server: ptr, timeout_ms: u32, &out_req: ptr) -> u32";
+        "@extern sa_http_server_hist_v2(server: ptr, segment: u32, bucket: u32) -> u64";
+        "@extern sa_http_server_hist_reset_v2(server: ptr) -> u32";
+        "@extern sa_http_server_req_free_v2(req: ptr) -> u32";
+        "@extern sa_http_server_resp_new_v2(req: ptr, status: u16, &out_resp: ptr) -> u32";
+        "@extern sa_http_server_resp_add_header_v2(resp: ptr, &name: ptr, name_len: u64, &value: ptr, value_len: u64) -> u32";
+        "@extern sa_http_server_resp_send_v2(resp: ptr, &body: ptr, body_len: u64, timeout_ms: u32) -> u32";
+        "@extern sa_http_server_resp_send_head_v2(resp: ptr, content_length: u64, timeout_ms: u32) -> u32";
+        "@extern sa_http_server_req_get_target_v2(req: ptr, &out_target: ptr, &out_len: ptr) -> u32";
+        "@extern sa_http_server_req_get_query_v2(req: ptr, &out_query: ptr, &out_len: ptr) -> u32";
+        "@extern sa_http_server_resp_send_file_v2(resp: ptr, file_fd: i64, offset: u64, count: u64, timeout_ms: u32, &out_sent: ptr) -> u32";
+        "@extern sa_http_server_req_peer_addr_v2(req: ptr, &out: ptr, out_cap: u64, &out_len: ptr, &out_port: ptr) -> u32";
+        "@extern sa_http_server_resp_free_v2(resp: ptr) -> u32";
+        "@extern sa_http_server_resp_stream_new_v2(req: ptr, status: u16, &out_resp: ptr) -> u32";
+        "@extern sa_http_server_resp_stream_add_header_v2(resp: ptr, &name: ptr, name_len: u64, &value: ptr, value_len: u64) -> u32";
+        "@extern sa_http_server_resp_stream_write_v2(resp: ptr, &body: ptr, body_len: u64, timeout_ms: u32) -> u32";
+        "@extern sa_http_server_resp_stream_flush_v2(resp: ptr) -> u32";
+        "@extern sa_http_server_resp_stream_end_v2(resp: ptr, timeout_ms: u32) -> u32";
+        "@extern sa_http_server_resp_stream_free_v2(resp: ptr) -> u32";
+        "@extern sa_http_server_free_v2(server: ptr) -> u32";
+        "@extern sa_http_server_websocket_upgrade_v2(req: ptr, &out_ws: ptr) -> u32";
+        "@extern sa_http_server_websocket_poll_v2(ws: ptr, interests: u32, timeout_ms: u32, &out_events: ptr) -> u32";
+        "@extern sa_http_server_websocket_read_v2(ws: ptr, max_len: u64, &out_opcode: ptr, &out_data: ptr, &out_len: ptr) -> u32";
+        "@extern sa_http_server_websocket_write_v2(ws: ptr, opcode: u8, &data: ptr, data_len: u64, &out_written: ptr) -> u32";
+        "@extern sa_http_server_websocket_close_v2(ws: ptr, code: u16, &reason: ptr, reason_len: u64) -> u32";
+        "@extern sa_http_server_websocket_free_v2(ws: ptr) -> u32" ] );
+    (* identity wrap surface (S4c app/wrap): canonical sa_std/core/runtime/identity.sai signatures verbatim; shim sa_std/identity.sai aliases here. *)
+    ( "sa_std/core/runtime/identity.sai",
+      [ "@extern sa_idmap_new(&out: ptr) -> i32";
+        "@extern sa_idmap_free(handle: u64) -> i32";
+        "@extern sa_idmap_set(handle: u64, key: u64, &value: ptr, value_len: u64) -> i32";
+        "@extern sa_idmap_get(handle: u64, key: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_idmap_set_u64(handle: u64, key: u64, value: u64) -> i32";
+        "@extern sa_idmap_get_u64(handle: u64, key: u64, &out: ptr) -> i32";
+        "@extern sa_idmap_has(handle: u64, key: u64, &out: ptr) -> i32";
+        "@extern sa_idmap_remove(handle: u64, key: u64) -> i32";
+        "@extern sa_idmap_len(handle: u64, &out: ptr) -> i32";
+        "@extern sa_idmap_clear(handle: u64) -> i32";
+        "@extern sa_idset_new(&out: ptr) -> i32";
+        "@extern sa_idset_free(handle: u64) -> i32";
+        "@extern sa_idset_add(handle: u64, key: u64) -> i32";
+        "@extern sa_idset_has(handle: u64, key: u64, &out: ptr) -> i32";
+        "@extern sa_idset_remove(handle: u64, key: u64) -> i32";
+        "@extern sa_idset_len(handle: u64, &out: ptr) -> i32";
+        "@extern sa_idset_clear(handle: u64) -> i32" ] );
+    (* multipart wrap surface (S4c app/wrap): canonical sa_std/http/request/multipart.sai signatures verbatim; shim sa_std/multipart.sai aliases here. *)
+    ( "sa_std/http/request/multipart.sai",
+      [ "@extern sa_std_multipart_parse(&body: ptr, body_len: u64, &content_type: ptr, content_type_len: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_multipart_free(^handle: u64) -> i32";
+        "@extern sa_std_multipart_count(handle: u64) -> u64";
+        "@extern sa_std_multipart_part_name(handle: u64, index: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_multipart_part_filename(handle: u64, index: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_multipart_part_content_type(handle: u64, index: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_multipart_part_header(handle: u64, index: u64, &name: ptr, name_len: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_multipart_part_body(handle: u64, index: u64, &out_ptr: ptr, &out_len: ptr) -> i32";
+        "@extern sa_std_multipart_builder_new(&out_handle: ptr) -> i32";
+        "@extern sa_std_multipart_builder_free(^handle: u64) -> i32";
+        "@extern sa_std_multipart_builder_add_field(handle: u64, &name: ptr, name_len: u64, &value: ptr, value_len: u64) -> i32";
+        "@extern sa_std_multipart_builder_add_file(handle: u64, &name: ptr, name_len: u64, &filename: ptr, filename_len: u64, &content_type: ptr, content_type_len: u64, &data: ptr, data_len: u64) -> i32";
+        "@extern sa_std_multipart_builder_boundary(handle: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_multipart_builder_content_type(handle: u64, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_multipart_builder_finish(handle: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_multipart_buffer_data(buffer: u64) -> &ptr";
+        "@extern sa_std_multipart_buffer_len(buffer: u64) -> u64";
+        "@extern sa_std_multipart_buffer_free(^buffer: u64) -> i32" ] );
+    (* net wrap surface (S4c app/wrap): canonical sa_std/net/socket/net.sai signatures verbatim; shim sa_std/net.sai aliases here. *)
+    ( "sa_std/net/socket/net.sai",
+      [ "@extern sa_std_last_error() -> i32";
+        "@extern sa_std_net_error_code_from_status(status: i32) -> i32";
+        "@extern sa_std_net_error_code_from_posix_errno(errno: i32) -> i32";
+        "@extern sa_std_net_error_code_from_wsa_error(error: i32) -> i32";
+        "@extern sa_std_net_error_code_name(code: i32, &out: ptr, out_cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_net_sha256_hex(&input: ptr, input_len: u64, &out: ptr, out_cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_net_error_platform() -> i32";
+        "@extern sa_std_net_error_code_from_native_error(error: i32) -> i32";
+        "@extern sa_std_net_hostname(&out: ptr, out_cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_net_tcp_connect(&host: ptr, host_len: u64, port: u32, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_tcp_connect_timeout(&host: ptr, host_len: u64, port: u32, timeout_ns: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_tcp_connect_timeout_addr(addr: u64, timeout_ns: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_tcp_connect_timeout_all(&host: ptr, host_len: u64, port: u32, timeout_ns: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_tcp_listen(&host: ptr, host_len: u64, port: u32, &out_handle: ptr, &out_bound_port: ptr) -> i32";
+        "@extern sa_std_net_tcp_accept(listener: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_tcp_accept_addr(listener: u64, &out_stream: ptr, &out_addr: ptr) -> i32";
+        "@extern sa_std_net_tcp_listener_local_addr(listener: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_read(stream: u64, &buf: ptr, cap: u64, &out_read: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_peek(stream: u64, &buf: ptr, cap: u64, &out_read: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_read_vectored(stream: u64, &iovs: ptr, iov_count: u64, &out_read: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_write_vectored(stream: u64, &iovs: ptr, iov_count: u64, &out_written: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_write(stream: u64, &buf: ptr, len: u64, &out_written: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_set_read_timeout(stream: u64, timeout_ns: u64) -> i32";
+        "@extern sa_std_net_tcp_stream_set_write_timeout(stream: u64, timeout_ns: u64) -> i32";
+        "@extern sa_std_net_tcp_stream_set_nonblocking(stream: u64, enabled: i32) -> i32";
+        "@extern sa_std_net_tcp_stream_set_linger(stream: u64, enabled: i32, timeout_ns: u64) -> i32";
+        "@extern sa_std_net_tcp_stream_linger(stream: u64, &out_enabled: ptr, &out_timeout_ns: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_set_nodelay(stream: u64, enabled: i32) -> i32";
+        "@extern sa_std_net_poll_wait(&handles: ptr, &interests: ptr, count: u64, timeout_ms: i32, &ready: ptr, &out_ready_count: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_set_quickack(stream: u64, enabled: i32) -> i32";
+        "@extern sa_std_net_tcp_stream_quickack(stream: u64, &out_enabled: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_set_deferaccept(stream: u64, seconds: u32) -> i32";
+        "@extern sa_std_net_tcp_stream_deferaccept(stream: u64, &out_seconds: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_set_ttl(stream: u64, ttl: u32) -> i32";
+        "@extern sa_std_net_tcp_stream_read_timeout(stream: u64, &out_timeout_ns: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_write_timeout(stream: u64, &out_timeout_ns: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_set_recv_buffer_size(stream: u64, size: u32) -> i32";
+        "@extern sa_std_net_tcp_stream_recv_buffer_size(stream: u64, &out_size: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_set_send_buffer_size(stream: u64, size: u32) -> i32";
+        "@extern sa_std_net_tcp_stream_send_buffer_size(stream: u64, &out_size: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_nodelay(stream: u64, &out_enabled: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_ttl(stream: u64, &out_ttl: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_take_error(stream: u64, &out_error: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_peer_addr(stream: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_local_addr(stream: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_to_socket_addr_first(&host: ptr, host_len: u64, port: u32, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_to_socket_addr_list(&host: ptr, host_len: u64, port: u32, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_addr_list_next(list: u64, &out_ok: ptr, &out_addr: ptr) -> i32";
+        "@extern sa_std_net_addr_list_remaining(list: u64, &out_remaining: ptr) -> i32";
+        "@extern sa_std_net_addr_list_reset(list: u64) -> i32";
+        "@extern sa_std_net_addr_list_free(list: u64) -> i32";
+        "@extern sa_std_net_addr_reverse_lookup(addr: u64, &out: ptr, out_cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_net_tcp_listener_set_nonblocking(listener: u64, enabled: i32) -> i32";
+        "@extern sa_std_net_tcp_listener_set_ttl(listener: u64, ttl: u32) -> i32";
+        "@extern sa_std_net_tcp_listener_ttl(listener: u64, &out_ttl: ptr) -> i32";
+        "@extern sa_std_net_tcp_listener_take_error(listener: u64, &out_error: ptr) -> i32";
+        "@extern sa_std_net_tcp_listener_from_raw_fd(fd: Fd(i32), &out_handle: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_from_raw_fd(fd: Fd(i32), &out_handle: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_try_clone(stream: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_tcp_listener_try_clone(listener: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_udp_try_clone(socket: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_listen(&path: ptr, path_len: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_accept(listener: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_accept_addr(listener: u64, &out_stream: ptr, &out_addr: ptr) -> i32";
+        "@extern sa_std_net_unix_connect(&path: ptr, path_len: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_pair(&out_left: ptr, &out_right: ptr) -> i32";
+        "@extern sa_std_net_unix_addr_from_abstract_name(&name: ptr, name_len: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_addr_from_pathname(&path: ptr, path_len: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_listen_addr(addr: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_connect_addr(addr: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_listener_local_addr(listener: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_listener_try_clone(listener: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_listener_from_raw_fd(fd: Fd(i32), &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_stream_local_addr(stream: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_stream_try_clone(stream: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_stream_from_raw_fd(fd: Fd(i32), &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_stream_peer_addr(stream: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_stream_set_passcred(stream: u64, enabled: i32) -> i32";
+        "@extern sa_std_net_unix_stream_passcred(stream: u64, &out_enabled: ptr) -> i32";
+        "@extern sa_std_net_unix_stream_set_mark(stream: u64, mark: u32) -> i32";
+        "@extern sa_std_net_unix_stream_peer_cred(stream: u64, &out_pid: ptr, &out_uid: ptr, &out_gid: ptr) -> i32";
+        "@extern sa_std_net_unix_datagram_unbound(&out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_datagram_bind(&path: ptr, path_len: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_datagram_bind_addr(addr: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_datagram_pair(&out_left: ptr, &out_right: ptr) -> i32";
+        "@extern sa_std_net_unix_datagram_connect(socket: u64, &path: ptr, path_len: u64) -> i32";
+        "@extern sa_std_net_unix_datagram_connect_addr(socket: u64, addr: u64) -> i32";
+        "@extern sa_std_net_unix_datagram_try_clone(socket: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_datagram_from_raw_fd(fd: Fd(i32), &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_datagram_local_addr(socket: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_datagram_peer_addr(socket: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_unix_datagram_set_passcred(socket: u64, enabled: i32) -> i32";
+        "@extern sa_std_net_unix_datagram_passcred(socket: u64, &out_enabled: ptr) -> i32";
+        "@extern sa_std_net_unix_datagram_set_mark(socket: u64, mark: u32) -> i32";
+        "@extern sa_std_net_unix_datagram_shutdown(socket: u64, how: u32) -> i32";
+        "@extern sa_std_net_unix_datagram_send_to(socket: u64, &buf: ptr, len: u64, &path: ptr, path_len: u64, &out_written: ptr) -> i32";
+        "@extern sa_std_net_unix_datagram_send_to_addr(socket: u64, &buf: ptr, len: u64, addr: u64, &out_written: ptr) -> i32";
+        "@extern sa_std_net_unix_datagram_recv_from(socket: u64, &buf: ptr, cap: u64, &out_read: ptr, &out_addr: ptr) -> i32";
+        "@extern sa_std_net_unix_datagram_peek_from(socket: u64, &buf: ptr, cap: u64, &out_read: ptr, &out_addr: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_set_keepalive(stream: u64, enabled: i32) -> i32";
+        "@extern sa_std_net_tcp_stream_keepalive(stream: u64, &out_enabled: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_set_keepalive_params(stream: u64, idle_secs: u32, intvl_secs: u32, cnt: u32) -> i32";
+        "@extern sa_std_net_tcp_listener_set_reuseaddr(listener: u64, enabled: i32) -> i32";
+        "@extern sa_std_net_tcp_listener_set_reuseport(listener: u64, enabled: i32) -> i32";
+        "@extern sa_std_net_tcp_listener_set_only_v6(listener: u64, enabled: i32) -> i32";
+        "@extern sa_std_net_tcp_listener_only_v6(listener: u64, &out_enabled: ptr) -> i32";
+        "@extern sa_std_net_udp_set_only_v6(socket: u64, enabled: i32) -> i32";
+        "@extern sa_std_net_udp_only_v6(socket: u64, &out_enabled: ptr) -> i32";
+        "@extern sa_std_net_ja3_hash(&ja3: ptr, ja3_len: u64, &out: ptr, out_cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_net_ja4_hash12(&data: ptr, data_len: u64, &out: ptr, out_cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_ws_accept_key(&key: ptr, key_len: u64, &out: ptr, out_cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_ws_frame_parse(&data: ptr, data_len: u64, &out_fin: ptr, &out_opcode: ptr, &out_masked: ptr, &out_payload_offset: ptr, &out_payload_len: ptr, &out_frame_len: ptr, &out_mask: ptr) -> i32";
+        "@extern sa_std_ws_unmask(&payload: ptr, payload_len: u64, &mask: ptr) -> i32";
+        "@extern sa_std_ws_frame_build(opcode: u32, fin: u32, &payload: ptr, payload_len: u64, &mask: ptr, &out: ptr, out_cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_ws_frame_build_unmasked(opcode: u32, fin: u32, &payload: ptr, payload_len: u64, &out: ptr, out_cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_url_parse(&url: ptr, url_len: u64, &scheme_out: ptr, scheme_cap: u64, &scheme_len: ptr, &host_out: ptr, host_cap: u64, &host_len: ptr, &path_out: ptr, path_cap: u64, &path_len: ptr, &out_port: ptr) -> i32";
+        "@extern sa_std_net_udp_bind(&host: ptr, host_len: u64, port: u32, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_udp_from_raw_fd(fd: Fd(i32), &out_handle: ptr) -> i32";
+        "@extern sa_std_net_udp_local_addr(socket: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_udp_peer_addr(socket: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_udp_connect(socket: u64, &host: ptr, host_len: u64, port: u32) -> i32";
+        "@extern sa_std_net_udp_connect_addr(socket: u64, addr: u64) -> i32";
+        "@extern sa_std_net_udp_set_read_timeout(socket: u64, timeout_ns: u64) -> i32";
+        "@extern sa_std_net_udp_set_write_timeout(socket: u64, timeout_ns: u64) -> i32";
+        "@extern sa_std_net_udp_set_nonblocking(socket: u64, enabled: i32) -> i32";
+        "@extern sa_std_net_udp_set_broadcast(socket: u64, enabled: i32) -> i32";
+        "@extern sa_std_net_udp_set_ttl(socket: u64, ttl: u32) -> i32";
+        "@extern sa_std_net_udp_set_multicast_loop_v4(socket: u64, enabled: i32) -> i32";
+        "@extern sa_std_net_udp_set_multicast_ttl_v4(socket: u64, ttl: u32) -> i32";
+        "@extern sa_std_net_udp_set_multicast_loop_v6(socket: u64, enabled: i32) -> i32";
+        "@extern sa_std_net_udp_set_multicast_hops_v6(socket: u64, hops: u32) -> i32";
+        "@extern sa_std_net_udp_read_timeout(socket: u64, &out_timeout_ns: ptr) -> i32";
+        "@extern sa_std_net_udp_write_timeout(socket: u64, &out_timeout_ns: ptr) -> i32";
+        "@extern sa_std_net_udp_set_recv_buffer_size(socket: u64, size: u32) -> i32";
+        "@extern sa_std_net_udp_recv_buffer_size(socket: u64, &out_size: ptr) -> i32";
+        "@extern sa_std_net_udp_set_send_buffer_size(socket: u64, size: u32) -> i32";
+        "@extern sa_std_net_udp_send_buffer_size(socket: u64, &out_size: ptr) -> i32";
+        "@extern sa_std_net_udp_broadcast(socket: u64, &out_enabled: ptr) -> i32";
+        "@extern sa_std_net_udp_ttl(socket: u64, &out_ttl: ptr) -> i32";
+        "@extern sa_std_net_udp_multicast_loop_v4(socket: u64, &out_enabled: ptr) -> i32";
+        "@extern sa_std_net_udp_multicast_ttl_v4(socket: u64, &out_ttl: ptr) -> i32";
+        "@extern sa_std_net_udp_multicast_loop_v6(socket: u64, &out_enabled: ptr) -> i32";
+        "@extern sa_std_net_udp_multicast_hops_v6(socket: u64, &out_hops: ptr) -> i32";
+        "@extern sa_std_net_udp_set_multicast_if_v4(socket: u64, &interface_addr: ptr) -> i32";
+        "@extern sa_std_net_udp_multicast_if_v4(socket: u64, &out_interface_addr: ptr) -> i32";
+        "@extern sa_std_net_udp_set_multicast_if_v6(socket: u64, interface_index: u32) -> i32";
+        "@extern sa_std_net_udp_multicast_if_v6(socket: u64, &out_interface_index: ptr) -> i32";
+        "@extern sa_std_net_udp_take_error(socket: u64, &out_error: ptr) -> i32";
+        "@extern sa_std_net_udp_send(socket: u64, &buf: ptr, len: u64, &out_written: ptr) -> i32";
+        "@extern sa_std_net_udp_recv(socket: u64, &buf: ptr, cap: u64, &out_read: ptr) -> i32";
+        "@extern sa_std_net_udp_peek(socket: u64, &buf: ptr, cap: u64, &out_read: ptr) -> i32";
+        "@extern sa_std_net_udp_send_to(socket: u64, &buf: ptr, len: u64, &host: ptr, host_len: u64, port: u32, &out_written: ptr) -> i32";
+        "@extern sa_std_net_udp_recv_from(socket: u64, &buf: ptr, cap: u64, &out_read: ptr, &out_addr: ptr) -> i32";
+        "@extern sa_std_net_udp_peek_from(socket: u64, &buf: ptr, cap: u64, &out_read: ptr, &out_addr: ptr) -> i32";
+        "@extern sa_std_net_udp_send_vectored(socket: u64, &iovs: ptr, iov_count: u64, &out_written: ptr) -> i32";
+        "@extern sa_std_net_udp_send_to_vectored(socket: u64, &iovs: ptr, iov_count: u64, &host: ptr, host_len: u64, port: u32, &out_written: ptr) -> i32";
+        "@extern sa_std_net_udp_recv_from_vectored(socket: u64, &iovs: ptr, iov_count: u64, &out_read: ptr, &out_addr: ptr) -> i32";
+        "@extern sa_std_net_udp_join_multicast_v4(socket: u64, &multi_host: ptr, multi_host_len: u64, &interface_host: ptr, interface_host_len: u64) -> i32";
+        "@extern sa_std_net_udp_leave_multicast_v4(socket: u64, &multi_host: ptr, multi_host_len: u64, &interface_host: ptr, interface_host_len: u64) -> i32";
+        "@extern sa_std_net_udp_join_multicast_v6(socket: u64, &multi_host: ptr, multi_host_len: u64, interface_index: u32) -> i32";
+        "@extern sa_std_net_udp_leave_multicast_v6(socket: u64, &multi_host: ptr, multi_host_len: u64, interface_index: u32) -> i32";
+        "@extern sa_std_net_socket_setsockopt(handle: u64, level: i32, optname: u32, &value: ptr, value_len: u64) -> i32";
+        "@extern sa_std_net_socket_getsockopt(handle: u64, level: i32, optname: u32, &out: ptr, out_cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_net_socket_setsockopt_int(handle: u64, level: i32, optname: u32, value: i32) -> i32";
+        "@extern sa_std_net_socket_getsockopt_int(handle: u64, level: i32, optname: u32, &out_value: ptr) -> i32";
+        "@extern sa_std_net_udp_recv_msg(socket: u64, &buf: ptr, cap: u64, &out_read: ptr, &out_addr: ptr, &out_dest_addr: ptr, &out_ifindex: ptr, &out_timestamp_ns: ptr, &out_flags: ptr) -> i32";
+        "@extern sa_std_net_udp_recv_multi(socket: u64, &buf: ptr, buf_cap: u64, slot_size: u64, max_msgs: u64, &out_count: ptr, &out_lens: ptr, &out_addrs: ptr) -> i32";
+        "@extern sa_std_net_unix_datagram_peer_cred(socket: u64, &out_pid: ptr, &out_uid: ptr, &out_gid: ptr) -> i32";
+        "@extern sa_std_net_raw_socket(domain: u32, sock_type: u32, protocol: u32, &out_handle: ptr) -> i32";
+        "@extern sa_std_net_tcp_stream_send_file(stream: u64, file: u64, offset: u64, count: u64, &out_sent: ptr, &out_next_offset: ptr) -> i32";
+        "@extern sa_net_tcp_connect(&host: ptr, host_len: u64, port: u32) -> u64!";
+        "@extern sa_net_tcp_stream_read(stream: u64, &buf: ptr, cap: u64) -> u64!";
+        "@extern sa_net_tcp_stream_peek(stream: u64, &buf: ptr, cap: u64) -> i32";
+        "@extern sa_net_tcp_stream_set_read_timeout(stream: u64, timeout_ns: u64) -> i32";
+        "@extern sa_net_tcp_stream_set_write_timeout(stream: u64, timeout_ns: u64) -> i32";
+        "@extern sa_net_tcp_stream_set_nonblocking(stream: u64, enabled: i32) -> i32";
+        "@extern sa_net_tcp_stream_set_nodelay(stream: u64, enabled: i32) -> i32";
+        "@extern sa_net_tcp_stream_set_ttl(stream: u64, ttl: u32) -> i32";
+        "@extern sa_net_tcp_stream_write(stream: u64, &buf: ptr, len: u64) -> i32";
+        "@extern sa_net_tcp_stream_write_all(stream: u64, &buf: ptr, len: u64) -> i32!";
+        "@extern sa_net_tcp_stream_read_exact(stream: u64, &buf: ptr, len: u64) -> i32!";
+        "@extern sa_net_tcp_stream_flush(stream: u64) -> i32";
+        "@extern sa_net_tcp_stream_peer_addr(stream: u64) -> i32";
+        "@extern sa_net_tcp_stream_shutdown(stream: u64, how: u32) -> i32";
+        "@extern sa_net_tcp_stream_close(stream: u64) -> i32!";
+        "@extern sa_net_tcp_listener_bind(&host: ptr, host_len: u64, port: u16) -> u64!";
+        "@extern sa_net_tcp_listener_accept(listener: u64) -> u64!";
+        "@extern sa_net_tcp_listener_local_addr(listener: u64) -> u64!";
+        "@extern sa_net_tcp_listener_close(listener: u64) -> i32!";
+        "@extern sa_net_udp_bind(&host: ptr, host_len: u64, port: u16) -> i32";
+        "@extern sa_net_udp_connect(socket: u64, &host: ptr, host_len: u64, port: u16) -> i32";
+        "@extern sa_net_udp_local_addr(socket: u64) -> i32";
+        "@extern sa_net_udp_set_read_timeout(socket: u64, timeout_ns: u64) -> i32";
+        "@extern sa_net_udp_set_write_timeout(socket: u64, timeout_ns: u64) -> i32";
+        "@extern sa_net_udp_set_nonblocking(socket: u64, enabled: i32) -> i32";
+        "@extern sa_net_udp_set_broadcast(socket: u64, enabled: i32) -> i32";
+        "@extern sa_net_udp_set_ttl(socket: u64, ttl: u32) -> i32";
+        "@extern sa_net_udp_set_multicast_loop_v4(socket: u64, enabled: i32) -> i32";
+        "@extern sa_net_udp_set_multicast_ttl_v4(socket: u64, ttl: u32) -> i32";
+        "@extern sa_net_udp_send(socket: u64, &buf: ptr, len: u64) -> i32";
+        "@extern sa_net_udp_recv(socket: u64, &buf: ptr, cap: u64) -> i32";
+        "@extern sa_net_udp_peek(socket: u64, &buf: ptr, cap: u64) -> i32";
+        "@extern sa_net_udp_send_to(socket: u64, &buf: ptr, len: u64, &host: ptr, host_len: u64, port: u16) -> i32";
+        "@extern sa_net_udp_recv_from(socket: u64, &buf: ptr, cap: u64, &out_addr: ptr) -> i32";
+        "@extern sa_net_udp_peek_from(socket: u64, &buf: ptr, cap: u64, &out_addr: ptr) -> i32";
+        "@extern sa_net_udp_join_multicast_v4(socket: u64, &multi_host: ptr, multi_host_len: u64, &interface_host: ptr, interface_host_len: u64) -> i32";
+        "@extern sa_net_udp_leave_multicast_v4(socket: u64, &multi_host: ptr, multi_host_len: u64, &interface_host: ptr, interface_host_len: u64) -> i32";
+        "@extern sa_net_udp_join_multicast_v6(socket: u64, &multi_host: ptr, multi_host_len: u64, interface_index: u32) -> i32";
+        "@extern sa_net_udp_leave_multicast_v6(socket: u64, &multi_host: ptr, multi_host_len: u64, interface_index: u32) -> i32";
+        "@extern sa_net_udp_close(socket: u64) -> i32";
+        "@extern sa_net_addr_host(addr: u64) -> &ptr";
+        "@extern sa_net_addr_host_len(addr: u64) -> u64";
+        "@extern sa_net_addr_port(addr: u64) -> u32";
+        "@extern sa_net_addr_family(addr: u64) -> u32";
+        "@extern sa_net_addr_scope_id(addr: u64) -> u64";
+        "@extern sa_std_net_addr_format(addr: u64, &out: ptr, out_cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_net_addr_free(addr: u64) -> i32!";
+        "@extern sa_net_unix_addr_kind(addr: u64) -> u32";
+        "@extern sa_net_unix_addr_is_unnamed(addr: u64) -> u8";
+        "@extern sa_net_unix_addr_path_ptr(addr: u64) -> &ptr";
+        "@extern sa_net_unix_addr_path_len(addr: u64) -> u64";
+        "@extern sa_net_unix_addr_abstract_ptr(addr: u64) -> &ptr";
+        "@extern sa_net_unix_addr_abstract_len(addr: u64) -> u64";
+        "@extern sa_net_unix_addr_free(addr: u64) -> i32!";
+        "@extern sa_net_ipv4_parse_ascii(&text: ptr, text_len: u64, &out_addr: ptr) -> i32";
+        "@extern sa_net_socket_addr_v4_parse_ascii(&text: ptr, text_len: u64, &out_socket_addr: ptr) -> i32";
+        "@extern sa_net_ipv6_parse_ascii(&text: ptr, text_len: u64, &out_addr: ptr) -> i32";
+        "@extern sa_net_socket_addr_v6_parse_ascii(&text: ptr, text_len: u64, &out_socket_addr: ptr) -> i32";
+        "@extern sa_net_ipv4_format_ascii(&addr: ptr, &out: ptr, out_cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_net_ipv6_format_ascii(&addr: ptr, &out: ptr, out_cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_net_socket_addr_v4_format_ascii(&addr: ptr, &out: ptr, out_cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_net_socket_addr_v6_format_ascii(&addr: ptr, &out: ptr, out_cap: u64, &out_len: ptr) -> i32" ] );
+    (* net_info wrap surface (S4c app/wrap): canonical sa_std/net/net_info.sai signatures verbatim; shim sa_std/net_info.sai aliases here. *)
+    ( "sa_std/net/net_info.sai",
+      [ "@extern sa_std_net_interface_addresses_json(&out_handle: ptr) -> i32" ] );
+    (* netx wrap surface (S4c app/wrap): canonical sa_std/net/netx.sai signatures verbatim; shim sa_std/netx.sai aliases here. *)
+    ( "sa_std/net/netx.sai",
+      [ "@extern sa_netx_init(slot_capacity: u64, reactor_count: u32) -> i32";
+        "@extern sa_netx_listen(&host: ptr, host_len: u64, port: u16) -> i32";
+        "@extern sa_netx_recv_ticket(reactor_id: u32, &out_ticket: ptr) -> i32";
+        "@extern sa_netx_push_outbound(reactor_id: u32, slot_id: u32, &msg: ptr, len: u32) -> i32";
+        "@extern sa_netx_broadcast(reactor_id: u32, &slot_ids: ptr, n: u32, &msg: ptr, len: u32) -> i32";
+        "@extern sa_netx_close_slot(slot_id: u32) -> i32";
+        "@extern sa_netx_shutdown() -> i32" ] );
+    (* task wrap surface (S4c app/wrap): canonical sa_std/task.sai signatures verbatim. *)
+    ( "sa_std/task.sai",
+      [ "@extern sa_task_spawn(*entry: ptr, arg: ptr, &out_handle: ptr) -> i32";
+        "@extern sa_task_yield() -> i32";
+        "@extern sa_task_sleep_ns(ns: u64) -> i32";
+        "@extern sa_task_sleep_ms(ms: u64) -> i32";
+        "@extern sa_task_join(handle: u64) -> i32";
+        "@extern sa_task_detach(handle: u64) -> i32";
+        "@extern sa_task_current(&out_handle: ptr) -> i32";
+        "@extern sa_task_live_count(&out_count: ptr) -> i32";
+        "@extern sa_task_deadlock_guard_arm() -> i32";
+        "@extern sa_task_spawn_supervised(*entry: ptr, arg: ptr, *sink: ptr, *sink_ctx: ptr, &out_handle: ptr) -> i32";
+        "@extern sa_task_trap_info(handle: u64, &out_code: ptr, &out_msg_ptr: ptr, &out_msg_len: ptr) -> i32";
+        "@extern sa_task_monitor(handle: u64, &out_chan: ptr) -> i32";
+        "@extern sa_chan_make(capacity: u32, &out_handle: ptr) -> i32";
+        "@extern sa_chan_destroy(handle: u64) -> i32";
+        "@extern sa_chan_close(handle: u64) -> i32";
+        "@extern sa_chan_send(handle: u64, *value: ptr) -> i32";
+        "@extern sa_chan_recv(handle: u64, &out_value: ptr, &out_closed: ptr) -> i32";
+        "@extern sa_chan_len(handle: u64, &out_len: ptr) -> i32";
+        "@extern sa_chan_cap(handle: u64, &out_cap: ptr) -> i32";
+        "@extern sa_chan_select(*cases: ptr, *ops: ptr, *slots: ptr, count: u64, has_default: u32, timeout_ns: i64, &out_index: ptr, &out_closed: ptr) -> i32";
+        "@extern sa_task_net_wait(handle: u64, interest: u32, timeout_ns: i64, &out_ready: ptr) -> i32";
+        "@extern sa_sync_mutex_new(&out_handle: ptr) -> i32";
+        "@extern sa_sync_mutex_lock(handle: u64) -> i32";
+        "@extern sa_sync_mutex_try_lock(handle: u64, &out_acquired: ptr) -> i32";
+        "@extern sa_sync_mutex_unlock(handle: u64) -> i32";
+        "@extern sa_sync_rwlock_new(&out_handle: ptr) -> i32";
+        "@extern sa_sync_rwlock_rlock(handle: u64) -> i32";
+        "@extern sa_sync_rwlock_runlock(handle: u64) -> i32";
+        "@extern sa_sync_rwlock_lock(handle: u64) -> i32";
+        "@extern sa_sync_rwlock_unlock(handle: u64) -> i32";
+        "@extern sa_sync_waitgroup_new(&out_handle: ptr) -> i32";
+        "@extern sa_sync_waitgroup_add(handle: u64, delta: i64) -> i32";
+        "@extern sa_sync_waitgroup_done(handle: u64) -> i32";
+        "@extern sa_sync_waitgroup_wait(handle: u64) -> i32";
+        "@extern sa_sync_once_new(&out_handle: ptr) -> i32";
+        "@extern sa_sync_once_do(handle: u64, *entry: ptr, arg: ptr) -> i32";
+        "@extern sa_sync_destroy(handle: u64) -> i32";
+        "@extern sa_coop_take_result(&out_status: ptr) -> i32";
+        "@extern sa_coop_finish() -> void";
+        "@extern sa_coop_run_main(*entry: ptr, arg: ptr) -> i32" ] );
+    (* thread_local wrap surface (S4c app/wrap): canonical sa_std/task/spawn/thread_local.sai signatures verbatim; shim sa_std/thread_local.sai aliases here. *)
+    ( "sa_std/task/spawn/thread_local.sai",
+      [ "@extern sa_thread_local_slot(key: u64) -> ptr";
+        "@extern sa_thread_local_supported(&out_supported: ptr) -> i32" ] );
+    (* tls_client wrap surface (S4c app/wrap): canonical sa_std/net/tls_client.sai signatures verbatim; shim sa_std/tls_client.sai aliases here. *)
+    ( "sa_std/net/tls_client.sai",
+      [ "@extern sa_std_tls_client_supported(&out_supported: ptr) -> i32";
+        "@extern sa_std_tls_client_connect(&host: ptr, host_len: u64, port: u32, &out_handle: ptr) -> i32";
+        "@extern sa_std_tls_client_add_ca_file(&path: ptr, path_len: u64) -> i32";
+        "@extern sa_std_tls_client_read(handle: u64, &buf: ptr, cap: u64, &out_read: ptr) -> i32";
+        "@extern sa_std_tls_client_write(handle: u64, &buf: ptr, len: u64, &out_written: ptr) -> i32";
+        "@extern sa_std_tls_client_close(handle: u64) -> i32";
+        "@extern sa_std_tls_client_status_json(&out_handle: ptr) -> i32";
+        "@extern sa_std_tls_client_config_new(&out_config: ptr) -> i32";
+        "@extern sa_std_tls_client_config_free(config: u64) -> i32";
+        "@extern sa_std_tls_client_config_set_server_name(config: u64, &name: ptr, name_len: u64) -> i32";
+        "@extern sa_std_tls_client_config_add_ca_file(config: u64, &path: ptr, path_len: u64) -> i32";
+        "@extern sa_std_tls_client_config_add_ca_memory(config: u64, &pem: ptr, pem_len: u64) -> i32";
+        "@extern sa_std_tls_client_config_set_insecure_no_verification(config: u64, enabled: u32) -> i32";
+        "@extern sa_std_tls_client_config_set_verify_self_signed(config: u64, enabled: u32) -> i32";
+        "@extern sa_std_tls_client_connect_config(&host: ptr, host_len: u64, port: u32, config: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_tls_client_start_tls(fd: Fd(i32), &host: ptr, host_len: u64, config: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_tls_client_peer_cert_json(handle: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_tls_client_buffer_data(buffer: u64) -> &ptr";
+        "@extern sa_std_tls_client_buffer_len(buffer: u64) -> u64";
+        "@extern sa_std_tls_client_buffer_free(^buffer: u64) -> i32";
+        "@extern sa_std_tls_shaped_supported(&out_supported: ptr) -> i32";
+        "@extern sa_std_tls_shaped_connect(&host: ptr, host_len: u64, port: u32, &profile: ptr, profile_len: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_tls_shaped_read(handle: u64, &buf: ptr, cap: u64, &out_read: ptr) -> i32";
+        "@extern sa_std_tls_shaped_write(handle: u64, &buf: ptr, len: u64, &out_written: ptr) -> i32";
+        "@extern sa_std_tls_shaped_close(handle: u64) -> i32";
+        "@extern sa_std_tls_shaped_negotiated_json(handle: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_tls_shaped_hello_ja3(handle: u64, &out: ptr, out_cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_tls_shaped_hello_ja3_string(handle: u64, &out: ptr, out_cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_tls_shaped_hello_ja4(handle: u64, &out: ptr, out_cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_tls_shaped_start_tls(fd: Fd(i32), &host: ptr, host_len: u64, &profile: ptr, profile_len: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_tls_shaped_session_blob(handle: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_tls_shaped_peer_cert_chain_json(handle: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_tls_shaped_buffer_data(buffer: u64) -> &ptr";
+        "@extern sa_std_tls_shaped_buffer_len(buffer: u64) -> u64";
+        "@extern sa_std_tls_shaped_buffer_free(^buffer: u64) -> i32" ] );
+    (* tls_server wrap surface (S4c app/wrap): canonical sa_std/net/tls_server.sai signatures verbatim; shim sa_std/tls_server.sai aliases here. *)
+    ( "sa_std/net/tls_server.sai",
+      [ "@extern sa_std_tls_server_supported(&out_supported: ptr) -> i32";
+        "@extern sa_std_tls_server_ctx_create(&cert_path: ptr, cert_path_len: u64, &key_path: ptr, key_path_len: u64, &out_ctx: ptr) -> i32";
+        "@extern sa_std_tls_server_ctx_free(ctx: u64) -> i32";
+        "@extern sa_std_tls_server_accept(ctx: u64, fd: Fd(i32), &out_ssl: ptr) -> i32";
+        "@extern sa_std_tls_server_read(ssl: u64, &out: ptr, cap: u64, &out_read: ptr) -> i32";
+        "@extern sa_std_tls_server_write(ssl: u64, &buf: ptr, len: u64, &out_written: ptr) -> i32";
+        "@extern sa_std_tls_server_close(ssl: u64) -> i32";
+        "@extern sa_std_tls_server_status_json(&out_handle: ptr) -> i32";
+        "@extern sa_std_tls_server_ctx_create_memory(&cert_pem: ptr, cert_pem_len: u64, &key_pem: ptr, key_pem_len: u64, &out_ctx: ptr) -> i32";
+        "@extern sa_std_tls_server_ctx_set_alpn(ctx: u64, &protos: ptr, protos_len: u64) -> i32";
+        "@extern sa_std_tls_server_ctx_require_client_cert(ctx: u64, &ca_path: ptr, ca_path_len: u64) -> i32";
+        "@extern sa_std_tls_server_ctx_set_version_bounds(ctx: u64, min_version: u32, max_version: u32) -> i32";
+        "@extern sa_std_tls_server_session_verify_result(ssl: u64, &out_code: ptr) -> i32";
+        "@extern sa_std_tls_server_negotiated_json(ssl: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_tls_server_peer_cert_chain_json(ssl: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_tls_server_buffer_data(buffer: u64) -> &ptr";
+        "@extern sa_std_tls_server_buffer_len(buffer: u64) -> u64";
+        "@extern sa_std_tls_server_buffer_free(^buffer: u64) -> i32" ] );
+    (* ts_unicode wrap surface (S4c app/wrap): canonical sa_std/tree_sitter/ts_unicode.sai signatures verbatim; shim sa_std/ts_unicode.sai aliases here. *)
+    ( "sa_std/tree_sitter/ts_unicode.sai",
+      [ "@extern sa_unicode_normalize(&text: ptr, text_len: u64, form: i32, &out: ptr, out_cap: u64) -> i64" ] );
+    (* ws_client wrap surface (S4c app/wrap): canonical sa_std/net/ws_client.sai signatures verbatim; shim sa_std/ws_client.sai aliases here. *)
+    ( "sa_std/net/ws_client.sai",
+      [ "@extern sa_std_ws_client_supported(&out_supported: ptr) -> i32";
+        "@extern sa_std_ws_client_connect(&url: ptr, url_len: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_ws_client_add_ca_file(&path: ptr, path_len: u64) -> i32";
+        "@extern sa_std_ws_client_send_text(handle: u64, &buf: ptr, len: u64) -> i32";
+        "@extern sa_std_ws_client_send_binary(handle: u64, &buf: ptr, len: u64) -> i32";
+        "@extern sa_std_ws_client_ping(handle: u64, &buf: ptr, len: u64) -> i32";
+        "@extern sa_std_ws_client_recv(handle: u64, &out_opcode: ptr, &out_buf_handle: ptr) -> i32";
+        "@extern sa_std_ws_client_close(handle: u64, code: u16, &reason: ptr, reason_len: u64) -> i32";
+        "@extern sa_std_ws_client_status_json(&out_handle: ptr) -> i32";
+        "@extern sa_std_ws_client_buffer_data(buffer: u64) -> &ptr";
+        "@extern sa_std_ws_client_buffer_len(buffer: u64) -> u64";
+        "@extern sa_std_ws_client_buffer_free(^buffer: u64) -> i32" ] ) ]
 
 (* Import-path aliases onto modelled [.sai] surfaces (unit 21
    slice S4a): the corpus reaches the string extern surface
@@ -859,6 +1542,25 @@ let canonical_modelled_sai_path path =
   | "sa_std/mysql_client.sai" -> "sa_std/db/core/mysql_client.sai"
   | "sa_std/postgres.sai" -> "sa_std/db/core/postgres.sai"
   | "sa_std/quic.sai" -> "sa_std/net/quic.sai"
+  | "sa_std/crypto/encoding/compress.sai" -> "sa_std/compress.sai"
+  | "sa_std/crypto.sai" -> "sa_std/crypto/crypto.sai"
+  | "sa_std/dtls.sai" -> "sa_std/net/dtls.sai"
+  | "sa_std/globals.sai" -> "sa_std/core/runtime/globals.sai"
+  | "sa_std/collections/growvec/growvec.sai" -> "sa_std/growvec.sai"
+  | "sa_std/http2.sai" -> "sa_std/http/http2.sai"
+  | "sa_std/http_client.sai" -> "sa_std/http/client/http_client.sai"
+  | "sa_std/http_cookie.sai" -> "sa_std/http/http_cookie.sai"
+  | "sa_std/http_server.sai" -> "sa_std/http/server/http_server.sai"
+  | "sa_std/identity.sai" -> "sa_std/core/runtime/identity.sai"
+  | "sa_std/multipart.sai" -> "sa_std/http/request/multipart.sai"
+  | "sa_std/net.sai" -> "sa_std/net/socket/net.sai"
+  | "sa_std/net_info.sai" -> "sa_std/net/net_info.sai"
+  | "sa_std/netx.sai" -> "sa_std/net/netx.sai"
+  | "sa_std/thread_local.sai" -> "sa_std/task/spawn/thread_local.sai"
+  | "sa_std/tls_client.sai" -> "sa_std/net/tls_client.sai"
+  | "sa_std/tls_server.sai" -> "sa_std/net/tls_server.sai"
+  | "sa_std/ts_unicode.sai" -> "sa_std/tree_sitter/ts_unicode.sai"
+  | "sa_std/ws_client.sai" -> "sa_std/net/ws_client.sai"
   | _ -> path
 
 let expand_modelled_sai span path =
@@ -1081,6 +1783,31 @@ let imports_of_tokens toks =
   done;
   List.rev !acc
 
+(* Modelled [sa_std] [.sla] app surfaces (S4c app/wrap): the
+   corpus imports these paths but the files live in the sci
+   stdlib tree, not beside the corpus.  The embedded source is
+   the canonical file verbatim (declarations only here; the
+   redis/http_proxy/ip/jwt/dns/sse/url/smtp bodies use
+   [Slice<T>]/[@derive] forms outside the current subset and
+   stay unmodelled).  A modelled path that also resolves on
+   disk keeps the on-disk file. *)
+let modelled_sla : (string * string) list =
+  [ ( "sa_std/status.sla",
+      "const SA_STD_OK: i32 = 0;\n\
+       const SA_STD_ERR_INVALID_ARGUMENT: i32 = 1;\n\
+       const SA_STD_ERR_INVALID_HANDLE: i32 = 2;\n\
+       const SA_STD_ERR_NOT_FOUND: i32 = 3;\n\
+       const SA_STD_ERR_ACCESS: i32 = 4;\n\
+       const SA_STD_ERR_NO_MEMORY: i32 = 5;\n\
+       const SA_STD_ERR_IO: i32 = 6;\n\
+       const SA_STD_ERR_NET: i32 = 7;\n\
+       const SA_STD_ERR_UNSUPPORTED: i32 = 8;\n\
+       const SA_STD_ERR_TRUNCATED: i32 = 9;\n\
+       const SA_STD_ERR_PERMISSION_DENIED: i32 = 10;\n\
+       const SA_STD_ERR_ALREADY_EXISTS: i32 = 11;\n\
+       const SA_STD_ERR_PG_SERVER: i32 = 12;\n\
+       const SA_STD_ERR_UNKNOWN: i32 = 127;\n" ) ]
+
 (* Parse [src] (the file living in [dir]) with its whole
    import graph expanded.  Phase one walks the graph at token
    level, resolving every [.sla] import (a missing one is a
@@ -1100,12 +1827,20 @@ let expand_source ~dir src : program =
       (fun (path, span) ->
          if has_suffix path ".sla" then begin
            match resolve ~dir path with
-           | None ->
-               Sla_error.error span
-                 (Printf.sprintf
-                    "FileNotFound: import \"%s\" does not resolve \
-                     to a file (searched from %s upward)"
-                    path dir)
+           | None -> (
+               match List.assoc_opt path modelled_sla with
+               | Some msrc ->
+                   let key = "modelled-sla:" ^ path in
+                   if not (Hashtbl.mem files key) then begin
+                     Hashtbl.add files key (path, msrc);
+                     walk ~dir msrc
+                   end
+               | None ->
+                   Sla_error.error span
+                     (Printf.sprintf
+                        "FileNotFound: import \"%s\" does not resolve \
+                         to a file (searched from %s upward)"
+                        path dir))
            | Some file ->
                let key = canonical file in
                if not (Hashtbl.mem files key) then begin
@@ -1186,10 +1921,20 @@ let expand_source ~dir src : program =
   and expand_import ~dir span path =
     if has_suffix path ".sla" then begin
       match resolve ~dir path with
-      | None ->
-          (* Phase one already raised; keep the guard loud. *)
-          Sla_error.error span
-            (Printf.sprintf "FileNotFound: import \"%s\"" path)
+      | None -> (
+          match List.assoc_opt path modelled_sla with
+          | Some msrc ->
+              let key = "modelled-sla:" ^ path in
+              if Hashtbl.mem spliced key then []
+              else begin
+                Hashtbl.add spliced key ();
+                let sub = Sla_parser.parse_source ~seed msrc in
+                expand_decls ~dir ~is_root:false sub.decls
+              end
+          | None ->
+              (* Phase one already raised; keep the guard loud. *)
+              Sla_error.error span
+                (Printf.sprintf "FileNotFound: import \"%s\"" path))
       | Some file ->
           let key = canonical file in
           if Hashtbl.mem spliced key then []

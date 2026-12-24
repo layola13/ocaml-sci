@@ -543,6 +543,90 @@ let test_unit4 () =
     "@import \"sa_std/net/quic.sai\"\n@import \"sa_std/quic.sai\"\n\
      fn main() -> i32 { println(\"{}\", 55); return 0; }"
     0 "55\n";
+  expect_run_stdout "import compress wrap resolved (S4c)"
+    "@import \"sa_std/compress.sai\"\n@import \"sa_std/crypto/encoding/compress.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 60); return 0; }"
+    0 "60\n";
+  expect_run_stdout "import crypto wrap resolved (S4c)"
+    "@import \"sa_std/crypto/crypto.sai\"\n@import \"sa_std/crypto.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 61); return 0; }"
+    0 "61\n";
+  expect_run_stdout "import dtls wrap resolved (S4c)"
+    "@import \"sa_std/net/dtls.sai\"\n@import \"sa_std/dtls.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 62); return 0; }"
+    0 "62\n";
+  expect_run_stdout "import globals wrap resolved (S4c)"
+    "@import \"sa_std/core/runtime/globals.sai\"\n@import \"sa_std/globals.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 63); return 0; }"
+    0 "63\n";
+  expect_run_stdout "import growvec wrap resolved (S4c)"
+    "@import \"sa_std/growvec.sai\"\n@import \"sa_std/collections/growvec/growvec.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 64); return 0; }"
+    0 "64\n";
+  expect_run_stdout "import http2 wrap resolved (S4c)"
+    "@import \"sa_std/http/http2.sai\"\n@import \"sa_std/http2.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 65); return 0; }"
+    0 "65\n";
+  expect_run_stdout "import http_client wrap resolved (S4c)"
+    "@import \"sa_std/http/client/http_client.sai\"\n@import \"sa_std/http_client.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 66); return 0; }"
+    0 "66\n";
+  expect_run_stdout "import http_cookie wrap resolved (S4c)"
+    "@import \"sa_std/http/http_cookie.sai\"\n@import \"sa_std/http_cookie.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 67); return 0; }"
+    0 "67\n";
+  expect_run_stdout "import http_server wrap resolved (S4c)"
+    "@import \"sa_std/http/server/http_server.sai\"\n@import \"sa_std/http_server.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 68); return 0; }"
+    0 "68\n";
+  expect_run_stdout "import identity wrap resolved (S4c)"
+    "@import \"sa_std/core/runtime/identity.sai\"\n@import \"sa_std/identity.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 69); return 0; }"
+    0 "69\n";
+  expect_run_stdout "import multipart wrap resolved (S4c)"
+    "@import \"sa_std/http/request/multipart.sai\"\n@import \"sa_std/multipart.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 70); return 0; }"
+    0 "70\n";
+  expect_run_stdout "import net wrap resolved (S4c)"
+    "@import \"sa_std/net/socket/net.sai\"\n@import \"sa_std/net.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 71); return 0; }"
+    0 "71\n";
+  expect_run_stdout "import net_info wrap resolved (S4c)"
+    "@import \"sa_std/net/net_info.sai\"\n@import \"sa_std/net_info.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 72); return 0; }"
+    0 "72\n";
+  expect_run_stdout "import netx wrap resolved (S4c)"
+    "@import \"sa_std/net/netx.sai\"\n@import \"sa_std/netx.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 73); return 0; }"
+    0 "73\n";
+  expect_run_stdout "import task wrap resolved (S4c)"
+    "@import \"sa_std/task.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 74); return 0; }"
+    0 "74\n";
+  expect_run_stdout "import thread_local wrap resolved (S4c)"
+    "@import \"sa_std/task/spawn/thread_local.sai\"\n@import \"sa_std/thread_local.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 75); return 0; }"
+    0 "75\n";
+  expect_run_stdout "import tls_client wrap resolved (S4c)"
+    "@import \"sa_std/net/tls_client.sai\"\n@import \"sa_std/tls_client.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 76); return 0; }"
+    0 "76\n";
+  expect_run_stdout "import tls_server wrap resolved (S4c)"
+    "@import \"sa_std/net/tls_server.sai\"\n@import \"sa_std/tls_server.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 77); return 0; }"
+    0 "77\n";
+  expect_run_stdout "import ts_unicode wrap resolved (S4c)"
+    "@import \"sa_std/tree_sitter/ts_unicode.sai\"\n@import \"sa_std/ts_unicode.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 78); return 0; }"
+    0 "78\n";
+  expect_run_stdout "import ws_client wrap resolved (S4c)"
+    "@import \"sa_std/net/ws_client.sai\"\n@import \"sa_std/ws_client.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 79); return 0; }"
+    0 "79\n";
+  expect_run_stdout "import status app resolved (S4c)"
+    "@import \"sa_std/status.sla\"\n\
+     fn main() -> i32 { println(\"{}\", SA_STD_ERR_UNKNOWN); return 0; }"
+    0 "127\n";
   expect_sla_error "reject unresolved hashmap import"
     "@import \"sa_std/deque.sa\"\nfn main() -> i32 { return 0; }"
     "not resolved";
