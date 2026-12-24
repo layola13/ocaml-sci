@@ -4057,6 +4057,48 @@ let () =
   check "e2e58: 400-def successive chain x30 byte-equal off"
     !chain58_bench_ok;
 
+  (* layer2b-59: per-section body-item classification is
+     memoized by exact text.  A repeated splice of the same
+     body must reassemble byte-identically, and memoized
+     rejections (generated extern, two items in one
+     section, preamble, empty) must stay rejections on the
+     second, memo-hit call. *)
+  let splice59_first = splice_cached ~body:body58 ~tail:[] in
+  check "e2e59: repeated splice_cached byte-identical"
+    (splice59_first <> None
+     && splice_cached ~body:body58 ~tail:[] = splice59_first);
+  let reject59 name section =
+    check name
+      (splice_cached ~body:[ section ] ~tail:[] = None
+       && splice_cached ~body:[ section ] ~tail:[] = None)
+  in
+  reject59 "e2e59: generated extern section stays rejected"
+    "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n\n";
+  reject59 "e2e59: two items in one section stays rejected"
+    "@a() -> i64:\n    return 1\n\n@b() -> i64:\n    return 2\n\n";
+  reject59 "e2e59: preamble section stays rejected"
+    "preamble\n@a() -> i64:\n    return 1\n\n";
+  reject59 "e2e59: empty section stays rejected" "";
+  let chain59_idx = ref 0 in
+  let chain59_bench_ok = ref true in
+  bench43 "compile_prev59_chain400def" (fun () ->
+    let prev, prev_out, cur, cur_off =
+      List.nth chain53_pairs !chain59_idx
+    in
+    incr chain59_idx;
+    match
+      compile_prev_or_whole ~enabled:true ~prev_source:prev
+        ~prev_out ~source:cur ~whole:(fun () -> cur_off)
+    with
+    | out, Spliced ->
+        if out <> cur_off then chain59_bench_ok := false;
+        String.length out
+    | _ ->
+        chain59_bench_ok := false;
+        0);
+  check "e2e59: 400-def successive chain x30 byte-equal off"
+    !chain59_bench_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

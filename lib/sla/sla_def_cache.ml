@@ -1668,7 +1668,7 @@ let partition_sa_output out =
    the header directly -- no starts list, bounds, or
    [String.sub] copy of the section.  Acceptance (user
    func, or non-generated extern) is unchanged. *)
-let body_item_of_section section =
+let body_item_of_section_uncached section =
   let n = String.length section in
   if n = 0 || section.[0] <> '@' then None
   else
@@ -1684,6 +1684,30 @@ let body_item_of_section section =
       | Sa_extern name as kind when not (generated_extern name) ->
           Some { sa_kind = kind; sa_text = section }
       | _ -> None
+
+(* Layer 2b step 59: in-process memo for the per-section
+   classification above, same shape as the step-54 span
+   memo.  [splice_cached] re-scanned every body section
+   character by character (400 sections on the chain) plus
+   its header classification on every splice, although
+   successive splices present 399 unchanged sections.
+   The classification is a pure function of the exact
+   section text and the stored item is immutable, so
+   memoize it (rejections included); the table clears
+   wholesale past 8192 entries.  A one-shot process or a
+   changed section computes exactly as step 58. *)
+let body_item_memo : (string, sa_item option) Hashtbl.t =
+  Hashtbl.create 1024
+
+let body_item_of_section section =
+  match Hashtbl.find_opt body_item_memo section with
+  | Some item -> item
+  | None ->
+      let item = body_item_of_section_uncached section in
+      if Hashtbl.length body_item_memo >= 8192 then
+        Hashtbl.clear body_item_memo;
+      Hashtbl.replace body_item_memo section item;
+      item
 
 let splice_cached ~body ~tail =
   let body_items = List.map body_item_of_section body in
