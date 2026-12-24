@@ -42499,7 +42499,8 @@ static SA_UNUSED int32_t sa_cx_pty_spawn(const void *file,
     memcpy(&sp, e, 8);
     memcpy(&slen, e + 8, 8);
     slen = sa_cx_tm_i63((uint64_t)slen);
-    if (!sp || slen < 0 || slen > 1048576LL) return 6;
+    if (!sp || slen < 0) return 1;
+    if (slen > 1048576LL) return 6;
   }
 #if SA_CX_TM_POSIX
   {
@@ -42700,6 +42701,7 @@ static SA_UNUSED int32_t sa_cx_pty_winsize(uint64_t h, void *ocols,
     unsigned int c = 0, r = 0;
     if (sa_cx_tm_ioctl_winsz(e->master, 0, 0, 0, &c, &r) != 0)
       return 6;
+    if (r >= 32768) return 6;
     *(uint16_t *)ocols = (uint16_t)c;
     *(uint16_t *)orows = (uint16_t)r;
     return 0;
@@ -42721,7 +42723,14 @@ static SA_UNUSED int32_t sa_cx_pty_kill(uint64_t h, uint64_t sig) {
   sa_cx_pty_ent *e = sa_cx_pty_find(h);
   if (!e) return 2;
 #if SA_CX_TM_POSIX
-  return kill(e->pid, (int)(uint32_t)sig) == 0 ? 0 : 6;
+  {
+    static const unsigned char tab[28] = {
+      6,14,8,1,4,2,9,13,3,11,15,10,12,17,
+      18,19,20,21,22,26,27,7,29,31,5,23,24,25 };
+    int32_t s32 = (int32_t)(uint32_t)sig;
+    if (s32 >= -28 && s32 <= -1) s32 = tab[-s32 - 1];
+    return kill(e->pid, (int)s32) == 0 ? 0 : 6;
+  }
 #else
   (void)sig;
   return 6;
@@ -42748,8 +42757,12 @@ static SA_UNUSED int32_t sa_cx_pty_try_wait(uint64_t h, void *done,
       sa_cx_slot32(status, (int32_t)((raw >> 8) & 0xFF));
     else if (lo == 0x7F)
       sa_cx_slot32(status, (int32_t)raw);
-    else
+    else if (lo <= 15 && lo != 5)
       sa_cx_slot32(status, (int32_t)(128 + lo));
+    else if (lo >= 17 && lo <= 22)
+      sa_cx_slot32(status, (int32_t)(128 + lo));
+    else
+      sa_cx_slot32(status, 128);
     return 0;
   }
 #else
