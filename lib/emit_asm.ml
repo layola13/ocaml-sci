@@ -2546,14 +2546,11 @@ let emit_dtls_server_asm e =
   (* ---- helpers ---- *)
   l {|    # .Ldt_sess_valid: rdi=sess -> eax 0 ok / 1 bad
 .Ldt_sess_valid:
-    test rdi, rdi
-    jz .Ldtsv_bad
-    lea rax, [rip + sa_heap]
-    cmp rdi, rax
-    jb .Ldtsv_bad
-    lea rcx, [rax+SA_HEAP_BYTES]
-    cmp rdi, rcx
-    jae .Ldtsv_bad|};
+    mov rax, rdi
+    lea rcx, [rip + sa_heap]
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16896
+    ja .Ldtsv_bad|};
   f "    cmp dword ptr [rdi], %d" sess_magic;
   l {|    jne .Ldtsv_bad
     xor eax, eax
@@ -12351,14 +12348,11 @@ sa_json_stream_get_slice_len sa_json_stream_free|} then begin
     # [48]slice_owned(decoded string) [56]owns_input(scanner buf) [64]magic [72]ended
     # .Lsa_json_stream_valid: rdi=blk -> eax 0 ok 1 bad
 .Lsa_json_stream_valid:
-    test rdi, rdi
-    jz .Ljsv_bad
-    lea rax, [rip + sa_heap]
-    cmp rdi, rax
-    jb .Ljsv_bad
-    lea rcx, [rax + SA_HEAP_BYTES]
-    cmp rdi, rcx
-    jae .Ljsv_bad
+    mov rax, rdi
+    lea rcx, [rip + sa_heap]
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-128
+    ja .Ljsv_bad
     cmp qword ptr [rdi + 64], 1313821514
     jne .Ljsv_bad
     xor eax, eax
@@ -89081,14 +89075,11 @@ sa_http_server_serve_threaded|} then begin
     #   [48]ca_files_count [56]ca_pem_count [64]ca_pem_arr [72]unused [80]ca_files_cap [88]ca_pem_cap
     # .Ltl_cfg_valid: rdi -> eax 0 ok 1 bad
 .Ltl_cfg_valid:
-    test rdi, rdi
-    jz .Ltcv_bad
-    lea rax, [rip + sa_heap]
-    cmp rdi, rax
-    jb .Ltcv_bad
-    lea rcx, [rax + SA_HEAP_BYTES]
-    cmp rdi, rcx
-    jae .Ltcv_bad
+    mov rax, rdi
+    lea rcx, [rip + sa_heap]
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-512
+    ja .Ltcv_bad
     cmp dword ptr [rdi], 1129532500
     jne .Ltcv_bad
     xor eax, eax
@@ -91972,14 +91963,11 @@ sa_std_http2_supported:
        ctx handles are not interchangeable. accept/read/write/close
        real in B2 (emit_dtls_server_asm); supported flips to 1. *)
     e {|.Ldt_ctx_valid:
-    test rdi, rdi
-    jz .Ldtcv_bad
-    lea rax, [rip + sa_heap]
-    cmp rdi, rax
-    jb .Ldtcv_bad
-    lea rcx, [rax+SA_HEAP_BYTES]
-    cmp rdi, rcx
-    jae .Ldtcv_bad
+    mov rax, rdi
+    lea rcx, [rip + sa_heap]
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-512
+    ja .Ldtcv_bad
     cmp dword ptr [rdi], 1480807492
     jne .Ldtcv_bad
     xor eax, eax
@@ -99762,14 +99750,11 @@ sa_std_tls_client_add_ca_file:
     ret
     # .Lsv_ctx_valid: rdi=ctx -> eax 0 ok 1 bad
 .Lsv_ctx_valid:
-    test rdi, rdi
-    jz .Lsvc_bad
-    lea rax, [rip + sa_heap]
-    cmp rdi, rax
-    jb .Lsvc_bad
-    lea rcx, [rax+SA_HEAP_BYTES]
-    cmp rdi, rcx
-    jae .Lsvc_bad
+    mov rax, rdi
+    lea rcx, [rip + sa_heap]
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-512
+    ja .Lsvc_bad
     cmp dword ptr [rdi], 1482188628
     jne .Lsvc_bad
     xor eax, eax
