@@ -87423,15 +87423,18 @@ sa_regex_split_ptr sa_regex_split_len sa_regex_split_free|} then begin
     ret
     # magic checks: RGX1=827869010 RGM1=827148114 RGL1=827082578 RGS1=827541330 RGB1=826427218
     # .Lrx_valid_magic: rdi=blk esi=magic -> eax 0 ok
+    # all rx blocks are 64B (.Lrx_alloc 64; max field read +48), so
+    # require the whole descriptor inside the arena: offset <=
+    # SA_HEAP_BYTES-64 unsigned, else a handle hugging the arena end
+    # would read past it after the magic check.
 .Lrx_valid_magic:
     test rdi, rdi
     jz .Lrvm_bad
-    lea rax, [rip + sa_heap]
-    cmp rdi, rax
-    jb .Lrvm_bad
-    lea rcx, [rax + SA_HEAP_BYTES]
-    cmp rdi, rcx
-    jae .Lrvm_bad
+    mov rax, rdi
+    lea rcx, [rip + sa_heap]
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-64
+    ja .Lrvm_bad
     cmp esi, [rdi]
     jne .Lrvm_bad
     xor eax, eax
@@ -91810,15 +91813,17 @@ sa_http_server_serve_threaded|} || !gate_http_server_v2 then begin
     # buffer block 64B: [0]magic [8]data [16]len
     # magics: QUIC=1128879441 DTLS=1397511236 TLSV=1448299604 H2BF=1178743368 WSCL=1279480663
     # .Lpf_valid: rdi=blk esi=magic -> eax 0 ok
+    # descriptor fields read are [0]magic [8]data [16]len (24B), so
+    # require offset <= SA_HEAP_BYTES-24 unsigned; a handle hugging
+    # the arena end must not read past it after the magic check.
 .Lpf_valid:
     test rdi, rdi
     jz .Lpfv_bad
-    lea rax, [rip + sa_heap]
-    cmp rdi, rax
-    jb .Lpfv_bad
-    lea rcx, [rax + SA_HEAP_BYTES]
-    cmp rdi, rcx
-    jae .Lpfv_bad
+    mov rax, rdi
+    lea rcx, [rip + sa_heap]
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-24
+    ja .Lpfv_bad
     cmp esi, [rdi]
     jne .Lpfv_bad
     xor eax, eax
