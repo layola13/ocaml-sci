@@ -724,6 +724,23 @@ let test_unit4 () =
        match r { Ok(v) => { out = v; }, Err(e) => { out = 0 - e; }, }; \
        return out; }"
     42;
+  (* S4c carrier: wrap_process_smoke garbage argv ("hello" passed as
+     the argv vector) must return invalid (1), not segv; a real
+     /bin/true argv vector still runs. capture_cwd also covers the
+     7th (stack) argument read. *)
+  expect_run "process garbage argv invalid, real argv runs (S4c)"
+    "@import \"sa_std/process.sai\"\n@import \"sa_std/ptr.sa\"\n\
+     fn main() -> i32 { let cell = [0u64; 4]; \
+       let r1 = sa_std_process_run(STR_PTR(\"hello\"), 5, &cell[0]); \
+       let code = [0u64; 4]; let so = [0u64; 4]; let se = [0u64; 4]; \
+       let r2 = sa_std_process_exec_capture_cwd(STR_PTR(\"hello\"), 5, \
+         STR_PTR(\"hell\"), 4, &code[0], &so[0], &se[0]); \
+       let rec = [0u64; 2]; \
+       rec[0] = STR_PTR(\"/bin/true\") as u64; rec[1] = 9; \
+       let bp: ptr = PTR_BYTE_ADD(&rec, 0); \
+       let r3 = sa_std_process_run(bp, 1, &cell[1]); \
+       return r1 * 100 + r2 * 10 + r3; }"
+    110;
   expect_sla_error "reject unresolved hashmap import"
     "@import \"sa_std/deque.sa\"\nfn main() -> i32 { return 0; }"
     "not resolved";

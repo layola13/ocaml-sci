@@ -75363,6 +75363,257 @@ sa_std_process_into_pidfd sa_std_process_abort|}
 .Lpaf_fail:
     xor eax, eax
     ret|};
+    (* .Lsa_proc_copy_str: rdi=dst rsi=src rcx=len -> eax=0 ok / 1 bad.
+       Copies via process_vm_readv(self) so a garbage/unmapped source
+       (e.g. wrap smoke passing "hello" as the argv vector) fails cleanly
+       instead of segfaulting in rep movsb. ENOSYS falls back to rep movsb. *)
+    e {|.Lsa_proc_copy_str:
+    test rcx, rcx
+    jz .Lpcs_ok0
+    cmp rsi, 4096
+    jb .Lpcs_bad0
+    mov rax, 0x0000800000000000
+    cmp rsi, rax
+    jae .Lpcs_bad0
+    sub rsp, 72
+    mov [rsp+48], rdi
+    mov [rsp+56], rsi
+    mov [rsp+32], rcx
+    mov qword ptr [rsp+40], 0
+.Lpcs_loop:
+    mov rax, [rsp+40]
+    cmp rax, [rsp+32]
+    jae .Lpcs_ok
+    mov rcx, [rsp+48]
+    add rcx, rax
+    mov [rsp], rcx
+    mov rcx, [rsp+32]
+    sub rcx, rax
+    mov [rsp+8], rcx
+    mov rcx, [rsp+56]
+    add rcx, rax
+    mov [rsp+16], rcx
+    mov rcx, [rsp+32]
+    sub rcx, rax
+    mov [rsp+24], rcx
+    mov eax, 39
+    syscall
+    mov rdi, rax
+    lea rsi, [rsp]
+    mov edx, 1
+    lea r10, [rsp+16]
+    mov r8d, 1
+    xor r9d, r9d
+    mov eax, 310
+    syscall
+    cmp rax, 0
+    jg .Lpcs_adv
+    cmp rax, -38
+    je .Lpcs_fallback
+    add rsp, 72
+.Lpcs_bad0:
+    mov eax, 1
+    ret
+.Lpcs_adv:
+    add [rsp+40], rax
+    jmp .Lpcs_loop
+.Lpcs_fallback:
+    mov rdi, [rsp+48]
+    mov rsi, [rsp+56]
+    mov rcx, [rsp+32]
+    cld
+    rep movsb
+.Lpcs_ok:
+    add rsp, 72
+.Lpcs_ok0:
+    xor eax, eax
+    ret|};
+    (* .Lsa_proc_stage_argv: rdi=cfg rsi=caller frame (20000B) -> eax=0/1.
+       Validates + stages arg0/argv/cwd into frame+256..8192, argv ptr
+       array at frame+8192; frame slots 64 i, 72 cwd, 88 array, 96 cursor,
+       104 arg0, 112 path. Bounds: count 1..512, each string <=4096,
+       staged total (incl. chroot room) fits frame+256..8192; chroot and
+       groups readability probed in the parent so the child cannot segv
+       on garbage before exec. *)
+    e {|.Lsa_proc_stage_argv:
+    sub rsp, 64
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov rax, [rdi+8]
+    test rax, rax
+    jz .Lpsa_bad
+    cmp rax, 512
+    ja .Lpsa_bad
+    lea rax, [rsi+8192]
+    mov [rsi+88], rax
+    lea rax, [rsi+256]
+    mov [rsi+96], rax
+    mov qword ptr [rsi+64], 0
+    mov qword ptr [rsi+72], 0
+    mov qword ptr [rsi+104], 0
+    mov qword ptr [rsi+112], 0
+    mov rsi, [rdi]
+    mov rcx, [rdi+8]
+    shl rcx, 4
+    mov rax, [rsp+8]
+    lea rdi, [rax+8192]
+    call .Lsa_proc_copy_str
+    test eax, eax
+    jnz .Lpsa_bad
+    mov rax, [rsp]
+    mov rcx, [rax+40]
+    test rcx, rcx
+    jz .Lpsa_argvloop
+    cmp rcx, 4096
+    ja .Lpsa_bad
+    mov rdx, [rsp+8]
+    mov rdi, [rdx+96]
+    lea rax, [rdi+rcx+1]
+    lea rdx, [rdx+8192]
+    cmp rax, rdx
+    ja .Lpsa_bad
+    mov rax, [rsp]
+    mov rsi, [rax+32]
+    call .Lsa_proc_copy_str
+    test eax, eax
+    jnz .Lpsa_bad
+    mov rax, [rsp]
+    mov rcx, [rax+40]
+    mov rdx, [rsp+8]
+    mov rdi, [rdx+96]
+    mov byte ptr [rdi+rcx], 0
+    mov [rdx+104], rdi
+    lea rax, [rdi+rcx+1]
+    mov [rdx+96], rax
+.Lpsa_argvloop:
+    mov rax, [rsp+8]
+    mov rcx, [rax+64]
+    mov rdx, [rsp]
+    cmp rcx, [rdx+8]
+    jae .Lpsa_argvdone
+    mov rax, [rsp+8]
+    lea rax, [rax+8192]
+    mov rdx, rcx
+    shl rdx, 4
+    mov rsi, [rax+rdx]
+    mov rcx, [rax+rdx+8]
+    cmp rcx, 4096
+    ja .Lpsa_bad
+    mov rax, [rsp+8]
+    cmp qword ptr [rax+64], 0
+    jne .Lpsa_lenok
+    test rcx, rcx
+    jz .Lpsa_bad
+.Lpsa_lenok:
+    mov [rsp+16], rsi
+    mov [rsp+24], rcx
+    mov rdi, [rax+96]
+    lea rdx, [rdi+rcx+1]
+    lea rax, [rax+8192]
+    cmp rdx, rax
+    ja .Lpsa_bad
+    mov rsi, [rsp+16]
+    call .Lsa_proc_copy_str
+    test eax, eax
+    jnz .Lpsa_bad
+    mov rcx, [rsp+24]
+    mov rax, [rsp+8]
+    mov rdi, [rax+96]
+    mov byte ptr [rdi+rcx], 0
+    mov rdx, [rax+88]
+    mov rcx, [rax+64]
+    cmp rcx, 0
+    jne .Lpsa_store
+    mov [rax+112], rdi
+    mov rsi, [rax+104]
+    test rsi, rsi
+    jz .Lpsa_store
+    mov [rdx+rcx*8], rsi
+    jmp .Lpsa_next
+.Lpsa_store:
+    mov [rdx+rcx*8], rdi
+.Lpsa_next:
+    mov rcx, [rsp+24]
+    lea rdx, [rdi+rcx+1]
+    mov [rax+96], rdx
+    inc qword ptr [rax+64]
+    jmp .Lpsa_argvloop
+.Lpsa_argvdone:
+    mov rax, [rsp+8]
+    mov rdx, [rax+88]
+    mov rcx, [rsp]
+    mov rcx, [rcx+8]
+    mov qword ptr [rdx+rcx*8], 0
+    mov rax, [rsp]
+    cmp qword ptr [rax+16], 0
+    je .Lpsa_chroot
+    mov rcx, [rax+24]
+    cmp rcx, 4096
+    ja .Lpsa_bad
+    mov [rsp+16], rcx
+    mov rdx, [rsp+8]
+    mov rdi, [rdx+96]
+    lea rax, [rdi+rcx+1]
+    lea rdx, [rdx+8192]
+    cmp rax, rdx
+    ja .Lpsa_bad
+    mov rax, [rsp]
+    mov rsi, [rax+16]
+    mov rcx, [rsp+16]
+    call .Lsa_proc_copy_str
+    test eax, eax
+    jnz .Lpsa_bad
+    mov rcx, [rsp+16]
+    mov rax, [rsp+8]
+    mov rdi, [rax+96]
+    mov byte ptr [rdi+rcx], 0
+    mov [rax+72], rdi
+    lea rdx, [rdi+rcx+1]
+    mov [rax+96], rdx
+.Lpsa_chroot:
+    mov rax, [rsp]
+    cmp qword ptr [rax+144], 0
+    je .Lpsa_groups
+    mov rcx, [rax+136]
+    cmp rcx, 4096
+    ja .Lpsa_bad
+    mov rdx, [rsp+8]
+    mov rdi, [rdx+96]
+    lea rax, [rdi+rcx+1]
+    lea rdx, [rdx+8192]
+    cmp rax, rdx
+    ja .Lpsa_bad
+    mov rax, [rsp]
+    mov rsi, [rax+128]
+    mov rdx, [rsp+8]
+    lea rdi, [rdx+15000]
+    call .Lsa_proc_copy_str
+    test eax, eax
+    jnz .Lpsa_bad
+.Lpsa_groups:
+    mov rax, [rsp]
+    cmp qword ptr [rax+120], 0
+    je .Lpsa_ok
+    mov rcx, [rax+112]
+    cmp rcx, 1024
+    ja .Lpsa_bad
+    test rcx, rcx
+    jz .Lpsa_ok
+    shl rcx, 2
+    mov rsi, [rax+104]
+    mov rdx, [rsp+8]
+    lea rdi, [rdx+15000]
+    call .Lsa_proc_copy_str
+    test eax, eax
+    jnz .Lpsa_bad
+.Lpsa_ok:
+    xor eax, eax
+    add rsp, 64
+    ret
+.Lpsa_bad:
+    mov eax, 1
+    add rsp, 64
+    ret|};
     (* .Lsa_proc_wait_cached: rdi=blk esi=flags(0|1 WNOHANG) -> rax=raw|-1 notready|-2 err(rdx=errno) *)
     e {|.Lsa_proc_wait_cached:
     sub rsp, 48
@@ -75671,84 +75922,11 @@ sa_std_process_into_pidfd sa_std_process_abort|}
     mov qword ptr [rsp+40], -1
     mov qword ptr [rsp+48], -1
     mov qword ptr [rsp+56], -1
-    lea rax, [rsp+8192]
-    mov [rsp+88], rax
-    lea rax, [rsp+256]
-    mov [rsp+96], rax
-    mov rax, [rdi+40]
-    test rax, rax
-    jz .Lpsc_noarg0
-    mov rcx, [rdi+40]
-    mov rsi, [rdi+32]
-    mov rdi, [rsp+96]
-    cld
-    rep movsb
-    mov byte ptr [rdi], 0
-    mov rax, [rsp+96]
-    mov [rsp+104], rax
-    mov rax, rdi
-    inc rax
-    mov [rsp+96], rax
-    jmp .Lpsc_argvloop
-.Lpsc_noarg0:
-    mov qword ptr [rsp+104], 0
-.Lpsc_argvloop:
-    mov qword ptr [rsp+64], 0
-.Lpsc_loop:
-    mov rax, [rsp]
-    mov rcx, [rsp+64]
-    cmp rcx, [rax+8]
-    jae .Lpsc_argvdone
-    mov rax, [rsp]
-    mov rax, [rax]
-    mov rdx, [rsp+64]
-    shl rdx, 4
-    mov rsi, [rax+rdx]
-    mov rcx, [rax+rdx+8]
-    mov r8, [rsp+96]
-    mov rdi, r8
-    cld
-    rep movsb
-    mov byte ptr [rdi], 0
-    mov rdx, [rsp+88]
-    mov rcx, [rsp+64]
-    cmp rcx, 0
-    jne .Lpsc_store_r8
-    mov [rsp+112], r8
-    mov rax, [rsp+104]
-    test rax, rax
-    jz .Lpsc_store_r8
-    mov [rdx+rcx*8], rax
-    jmp .Lpsc_next
-.Lpsc_store_r8:
-    mov [rdx+rcx*8], r8
-.Lpsc_next:
-    mov rax, rdi
-    inc rax
-    mov [rsp+96], rax
-    inc qword ptr [rsp+64]
-    jmp .Lpsc_loop
-.Lpsc_argvdone:
-    mov rax, [rsp+88]
-    mov rcx, [rsp]
-    mov rcx, [rcx+8]
-    mov qword ptr [rax+rcx*8], 0
-    mov rax, [rsp]
-    cmp qword ptr [rax+16], 0
-    je .Lpsc_nocwd
-    mov rcx, [rax+24]
-    mov rsi, [rax+16]
-    mov rdi, [rsp+96]
-    mov [rsp+72], rdi
-    cld
-    rep movsb
-    mov byte ptr [rdi], 0
-    mov rax, rdi
-    inc rax
-    mov [rsp+96], rax
-    jmp .Lpsc_pipes
-.Lpsc_nocwd:
-    mov qword ptr [rsp+72], 0
+    mov rdi, [rsp]
+    lea rsi, [rsp]
+    call .Lsa_proc_stage_argv
+    test eax, eax
+    jnz .Lpsc_err1
 .Lpsc_pipes:
     cmp qword ptr [rsp+8], 2
     jne .Lpsc_noin
@@ -75923,6 +76101,11 @@ sa_std_process_into_pidfd sa_std_process_abort|}
     mov rax, [rsp+144]
     call .Lsa_proc_map_err
     mov rdx, rax
+    xor eax, eax
+    add rsp, 20000
+    ret
+.Lpsc_err1:
+    mov edx, 1
     xor eax, eax
     add rsp, 20000
     ret
@@ -76753,7 +76936,9 @@ sa_std_process_exit_status_continued|}
          let lp = ".Lcap_" ^ nm ^ "_" in
          let code_i = if has_cwd then 4 else 2 in
          let outo_i = if has_cwd then 5 else 3 in
-         let oute_i = if has_cwd then 6 else 4 in
+         (* has_cwd: 7th arg (out_stderr) is on the stack, saved at
+            [rsp+104]; slot 6 ([rsp+48]) is the cfg pointer, not an arg *)
+         let oute_i = if has_cwd then 13 else 4 in
          e (nm ^ ":");
          e {|    sub rsp, 512
     mov [rsp], rdi
@@ -76762,6 +76947,8 @@ sa_std_process_exit_status_continued|}
     mov [rsp+24], rcx
     mov [rsp+32], r8
     mov [rsp+40], r9|};
+         if has_cwd then e {|    mov rax, [rsp+520]
+    mov [rsp+104], rax|};
          e (Printf.sprintf "    mov rax, [rsp+%d]" (code_i * 8));
          e "    mov dword ptr [rax], 0";
          e (Printf.sprintf "    mov rax, [rsp+%d]" (outo_i * 8));
@@ -77105,84 +77292,11 @@ sa_std_process_exit_status_continued|}
     e {|.Lsa_proc_exec_ext:
     sub rsp, 20000
     mov [rsp], rdi
-    lea rax, [rsp+8192]
-    mov [rsp+88], rax
-    lea rax, [rsp+256]
-    mov [rsp+96], rax
-    mov rax, [rdi+40]
-    test rax, rax
-    jz .Lpe_noarg0
-    mov rcx, [rdi+40]
-    mov rsi, [rdi+32]
-    mov rdi, [rsp+96]
-    cld
-    rep movsb
-    mov byte ptr [rdi], 0
-    mov rax, [rsp+96]
-    mov [rsp+104], rax
-    mov rax, rdi
-    inc rax
-    mov [rsp+96], rax
-    jmp .Lpe_argvloop
-.Lpe_noarg0:
-    mov qword ptr [rsp+104], 0
-.Lpe_argvloop:
-    mov qword ptr [rsp+64], 0
-.Lpe_loop:
-    mov rax, [rsp]
-    mov rcx, [rsp+64]
-    cmp rcx, [rax+8]
-    jae .Lpe_argvdone
-    mov rax, [rsp]
-    mov rax, [rax]
-    mov rdx, [rsp+64]
-    shl rdx, 4
-    mov rsi, [rax+rdx]
-    mov rcx, [rax+rdx+8]
-    mov r8, [rsp+96]
-    mov rdi, r8
-    cld
-    rep movsb
-    mov byte ptr [rdi], 0
-    mov rdx, [rsp+88]
-    mov rcx, [rsp+64]
-    cmp rcx, 0
-    jne .Lpe_store_r8
-    mov [rsp+112], r8
-    mov rax, [rsp+104]
-    test rax, rax
-    jz .Lpe_store_r8
-    mov [rdx+rcx*8], rax
-    jmp .Lpe_next
-.Lpe_store_r8:
-    mov [rdx+rcx*8], r8
-.Lpe_next:
-    mov rax, rdi
-    inc rax
-    mov [rsp+96], rax
-    inc qword ptr [rsp+64]
-    jmp .Lpe_loop
-.Lpe_argvdone:
-    mov rax, [rsp+88]
-    mov rcx, [rsp]
-    mov rcx, [rcx+8]
-    mov qword ptr [rax+rcx*8], 0
-    mov rax, [rsp]
-    cmp qword ptr [rax+16], 0
-    je .Lpe_nocwd
-    mov rcx, [rax+24]
-    mov rsi, [rax+16]
-    mov rdi, [rsp+96]
-    mov [rsp+72], rdi
-    cld
-    rep movsb
-    mov byte ptr [rdi], 0
-    mov rax, rdi
-    inc rax
-    mov [rsp+96], rax
-    jmp .Lpe_setup
-.Lpe_nocwd:
-    mov qword ptr [rsp+72], 0
+    mov rdi, [rsp]
+    lea rsi, [rsp]
+    call .Lsa_proc_stage_argv
+    test eax, eax
+    jnz .Lpe_bad1
 .Lpe_setup:
     mov rax, [rsp]
     mov rax, [rsp]
@@ -77269,6 +77383,10 @@ sa_std_process_exit_status_continued|}
     mov rdx, [rip + sa_envp]
     call .Lsa_proc_execvp
     mov eax, 127
+    add rsp, 20000
+    ret
+.Lpe_bad1:
+    mov eax, 1
     add rsp, 20000
     ret
 .Lpe_setupfail:
@@ -93733,6 +93851,15 @@ sa_std_tls_server_session_verify_result|} || !gate_http_server_v2 then begin
     mov rcx, [rax+176]
     mov [rbp+1104], rcx
 .Lt_cc_not_shaped:
+    # insecure + explicit server_name is a contradiction (no SNI
+    # is sent without verification): loud -22, never silent ignore
+    cmp qword ptr [rbp+72], 0
+    je .Lt_cc_insecure_done
+    cmp qword ptr [rax+96], 0
+    jne .Lt_cc_insecure_done
+    cmp qword ptr [rax+16], 0
+    jne .Lt_cc_bad22
+.Lt_cc_insecure_done:
     cmp qword ptr [rbp+80], 0
     je .Lt_cc_cfg_done
     cmp qword ptr [rbp+72], 0
@@ -114023,7 +114150,7 @@ jnz .Lssh_sfst_miss
 mov rax, [rbx+512]
 add rax, 16384
 mov [rsp+32], rax
-mov byte ptr [rax], 16
+mov byte ptr [rax], 7
 lea rdi, [rax+1]
 mov esi, dword ptr [rbx+1392]
 call .Lssh_put_u32
@@ -114045,7 +114172,7 @@ cmp rax, 5
 jl .Lssh_sfst_miss
 mov [rsp+40], rax
 mov rax, [rbx+1448]
-cmp byte ptr [rax], 104
+cmp byte ptr [rax], 105
 jne .Lssh_sfst_miss
 mov qword ptr [rsp+48], 5
 mov rdi, [rbx+1448]
@@ -131498,10 +131625,10 @@ sa_pg_connect:
     add r13, 21
     lea rsi, [rip + .Lpg_kv_app]
     mov rdi, r13
-    mov ecx, 24
+    mov ecx, 27
     cld
     rep movsb
-    add r13, 26
+    add r13, 27
     mov byte ptr [r13], 0
     inc r13
     lea rax, [rip + sa_pg_scratch]
@@ -132337,9 +132464,9 @@ sa_pg_cell_f64:
     ja .Lpgpf_frac
     sub eax, 0x30
     mov [rsp+24], rax
-    fild qword ptr [rsp+24]
     fld qword ptr [rip + .Lpg_ten]
     fmulp st(1), st
+    fild qword ptr [rsp+24]
     faddp st(1), st
     inc r8
     inc rcx
@@ -132628,7 +132755,8 @@ sa_pg_prepare:
     add rax, [rsp+16]
     inc rax
     mov word ptr [rax], 0
-    add rax, 2
+    mov byte ptr [rax+2], 0
+    add rax, 3
     lea rcx, [rip + sa_pg_scratch]
     sub rax, rcx
     mov rdi, [r12+8]
@@ -133022,12 +133150,12 @@ sa_pg_bind_f64:
     mov [rsp], rax
     mov rdi, r12
     mov esi, 10
-    lea r10, [rsp+16]
+    lea r10, [rsp+64]
     call .Lsa_fmt_f64_core
     mov rax, [rsp]
     mov [rax], r11
     lea rdi, [rax+8]
-    lea rsi, [rsp+16]
+    mov rsi, r10
     mov rcx, r11
     cld
     rep movsb
@@ -134348,8 +134476,7 @@ sa_pg_execute:
     pop r12
     mov [rsp+32], r11
     mov rdi, r14
-    lea rsi, [rip + sa_my_scratch]
-    add rsi, 1024
+    mov rsi, r10
     mov rdx, r11
     call .Lmy_arena_put
     cmp rax, -1

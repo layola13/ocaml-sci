@@ -4393,7 +4393,7 @@ sa_ts_parser_set_language:
     mov rsi, r15
     lea rax, [rip + sa_ts_state]
     call qword ptr [rax+104]
-    test eax, eax
+    test al, al
     jz .Ltsdyn_sl_unsup
     xor eax, eax
     jmp .Ltsdyn_sl_out
@@ -4807,9 +4807,12 @@ sa_ts_node_free:
       node_stack_call idx;
       if normalize then
         List.iter e
-          [ "    test eax, eax";
-            "    jz .Ltsdyn_" ^ name ^ "_store";
+          [ "    test al, al";
+            "    jz .Ltsdyn_" ^ name ^ "_zero";
             "    mov eax, 1";
+            "    jmp .Ltsdyn_" ^ name ^ "_store";
+            ".Ltsdyn_" ^ name ^ "_zero:";
+            "    xor eax, eax";
             ".Ltsdyn_" ^ name ^ "_store:" ];
       List.iter e
         [ "    mov [r12], eax";
@@ -4889,7 +4892,7 @@ sa_ts_node_free:
     push r13
     push r14
     push r15
-    sub rsp, 48
+    sub rsp, 80
     mov r12d, esi
     mov r13d, edx
     mov r14, rcx
@@ -4931,7 +4934,7 @@ sa_ts_node_free:
     rep movsb
     lea rax, [rip + sa_ts_state]
     call qword ptr [rax+160]
-    test eax, eax
+    test al, al
     jnz .Ltsdyn_child_absent
     lea rdi, [rsp+32]
     mov rsi, r15
@@ -4948,7 +4951,7 @@ sa_ts_node_free:
 .Ltsdyn_child_handle:
     mov eax, 2
 .Ltsdyn_child_out:
-    add rsp, 48
+    add rsp, 80
     pop r15
     pop r14
     pop r13
@@ -4970,7 +4973,7 @@ sa_ts_node_child_by_field:
     push r13
     push r14
     push r15
-    sub rsp, 48
+    sub rsp, 80
     mov r12, rsi
     mov r13, rdx
     mov r14, rcx
@@ -4998,7 +5001,7 @@ sa_ts_node_child_by_field:
     rep movsb
     lea rax, [rip + sa_ts_state]
     call qword ptr [rax+160]
-    test eax, eax
+    test al, al
     jnz .Ltsdyn_cbf_absent
     lea rdi, [rsp+32]
     mov rsi, r15
@@ -5015,7 +5018,7 @@ sa_ts_node_child_by_field:
 .Ltsdyn_cbf_handle:
     mov eax, 2
 .Ltsdyn_cbf_out:
-    add rsp, 48
+    add rsp, 80
     pop r15
     pop r14
     pop r13
@@ -5031,7 +5034,7 @@ sa_ts_node_parent:
     push r13
     push r14
     push r15
-    sub rsp, 48
+    sub rsp, 80
     mov r14, rsi
     mov esi, 56
     mov edx, 48
@@ -5055,7 +5058,7 @@ sa_ts_node_parent:
     rep movsb
     lea rax, [rip + sa_ts_state]
     call qword ptr [rax+160]
-    test eax, eax
+    test al, al
     jnz .Ltsdyn_parent_absent
     lea rdi, [rsp+32]
     mov rsi, r15
@@ -5072,7 +5075,7 @@ sa_ts_node_parent:
 .Ltsdyn_parent_handle:
     mov eax, 2
 .Ltsdyn_parent_out:
-    add rsp, 48
+    add rsp, 80
     pop r15
     pop r14
     pop r13
@@ -5480,7 +5483,7 @@ sa_ts_query_cursor_free:
     lea rsi, [rsp]
     lea rax, [rip + sa_ts_state]
     call qword ptr [rax+336]
-    test eax, eax
+    test al, al
     jz .Ltsdyn_qnm_exhausted
     mov rax, [rsp]
     mov [rbx+32], rax

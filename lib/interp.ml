@@ -10460,6 +10460,10 @@ let tls_effective_cfg host (cfg : tls_cfg option) : tls_client_cfg =
   in
   if verify_ss && (insecure || ca_files <> [] || ca_pem <> []) then
     tls_fail (-22);
+  (* insecure + explicit server_name: contradiction, loud -22 *)
+  (match cfg with
+   | Some c when c.tc_insecure && c.tc_server_name <> None -> tls_fail (-22)
+   | _ -> ());
   let anchors_of_pem pem =
     List.filter_map tls_parse_cert (tls_pem_certs pem)
   in
@@ -11508,6 +11512,43 @@ let proc_parse_argv it argv_v argv_len =
     end
   in
   go 0 []
+
+(* Validated argv parse for the sa_std_process_* family, mirroring the
+   native .Lsa_proc_stage_argv bounds: count 1..512, each entry a
+   decodable pointer with len <= 4096 (argv[0] non-empty), staged
+   total <= 7936. Invalid (e.g. wrap smoke passing "hello" as the
+   argv vector) returns [] so handlers return status 1, matching
+   native instead of exec'ing garbage. *)
+let proc_parse_argv_validated it argv_v argv_len =
+  try
+    if argv_len < 1 || argv_len > 512 then []
+    else
+      match decode_ptr it argv_v with
+      | None -> []
+      | Some (b, o) ->
+          let rec go i total acc =
+            if i >= argv_len then List.rev acc
+            else begin
+              let base = VPtr (b, Int64.add o (Int64.of_int (i * 16))) in
+              let sp = mem_load it base Ptr in
+              let slen =
+                Int64.to_int
+                  (to_int64
+                     (mem_load it
+                        (VPtr (b, Int64.add o (Int64.of_int (i * 16 + 8))))
+                        U64))
+              in
+              if slen < 0 || slen > 4096 || (i = 0 && slen = 0)
+                 || total + slen + 1 > 7936
+                 || (slen > 0 && decode_ptr it sp = None)
+              then raise Exit
+              else
+                go (i + 1) (total + slen + 1)
+                  (bytes_of_ptr it sp slen :: acc)
+            end
+          in
+          go 0 0 []
+  with _ -> []
 
 let proc_spawn_common it ~argv ~cwd ~arg0 ~pgid ~setsid ~uid_opt ~gid_opt
     ~groups ~chroot ~create_pidfd ~mode =
@@ -22690,7 +22731,7 @@ and call_builtin it name args =
       let alen = Int64.to_int (to_int64 (need 1)) in
       mem_store it (need 2) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
            let (h, st) =
@@ -22710,7 +22751,7 @@ and call_builtin it name args =
       let clen = Int64.to_int (to_int64 (need 3)) in
       mem_store it (need 4) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          let cwd = bytes_of_ptr it (need 2) clen in
          if argv = [] then VInt 1L
          else begin
@@ -22738,7 +22779,7 @@ and call_builtin it name args =
       mem_store it (need outo_i) U64 (VInt 0L);
       mem_store it (need oute_i) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
            let (h, st) =
@@ -22774,7 +22815,7 @@ and call_builtin it name args =
       mem_store it (need outo_i) U64 (VInt 0L);
       mem_store it (need oute_i) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
            let (h, st) =
@@ -22992,7 +23033,7 @@ and call_builtin it name args =
       mem_store it (need outo_i) U64 (VInt 0L);
       mem_store it (need oute_i) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
            let (h, st) =
@@ -23030,7 +23071,7 @@ and call_builtin it name args =
   | "sa_std_process_exec_command_ext" ->
       let alen = Int64.to_int (to_int64 (need 1)) in
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
            let cwd_opt = if to_int64 (need 4) <> 0L then Some (bytes_of_ptr it (need 2) (Int64.to_int (to_int64 (need 3)))) else None in
@@ -23074,7 +23115,7 @@ and call_builtin it name args =
       let alen = Int64.to_int (to_int64 (need 1)) in
       mem_store it (need 11) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
                       let cwd_opt = if to_int64 (need 4) <> 0L then Some (bytes_of_ptr it (need 2) (Int64.to_int (to_int64 (need 3)))) else None in
@@ -23099,7 +23140,7 @@ and call_builtin it name args =
       let alen = Int64.to_int (to_int64 (need 1)) in
       mem_store it (need 11) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
                       let cwd_opt = if to_int64 (need 4) <> 0L then Some (bytes_of_ptr it (need 2) (Int64.to_int (to_int64 (need 3)))) else None in
@@ -23126,7 +23167,7 @@ and call_builtin it name args =
       mem_store it (need 12) U64 (VInt 0L);
       mem_store it (need 13) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
                       let cwd_opt = if to_int64 (need 4) <> 0L then Some (bytes_of_ptr it (need 2) (Int64.to_int (to_int64 (need 3)))) else None in
@@ -23160,7 +23201,7 @@ and call_builtin it name args =
       let alen = Int64.to_int (to_int64 (need 1)) in
       mem_store it (need 12) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
                       let cwd_opt = if to_int64 (need 4) <> 0L then Some (bytes_of_ptr it (need 2) (Int64.to_int (to_int64 (need 3)))) else None in
@@ -23186,7 +23227,7 @@ and call_builtin it name args =
       let alen = Int64.to_int (to_int64 (need 1)) in
       mem_store it (need 12) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
                       let cwd_opt = if to_int64 (need 4) <> 0L then Some (bytes_of_ptr it (need 2) (Int64.to_int (to_int64 (need 3)))) else None in
@@ -23214,7 +23255,7 @@ and call_builtin it name args =
       mem_store it (need 13) U64 (VInt 0L);
       mem_store it (need 14) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
                       let cwd_opt = if to_int64 (need 4) <> 0L then Some (bytes_of_ptr it (need 2) (Int64.to_int (to_int64 (need 3)))) else None in
@@ -23249,7 +23290,7 @@ and call_builtin it name args =
       let alen = Int64.to_int (to_int64 (need 1)) in
       mem_store it (need 15) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
                       let cwd_opt = if to_int64 (need 4) <> 0L then Some (bytes_of_ptr it (need 2) (Int64.to_int (to_int64 (need 3)))) else None in
@@ -23276,7 +23317,7 @@ and call_builtin it name args =
       let alen = Int64.to_int (to_int64 (need 1)) in
       mem_store it (need 15) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
                       let cwd_opt = if to_int64 (need 4) <> 0L then Some (bytes_of_ptr it (need 2) (Int64.to_int (to_int64 (need 3)))) else None in
@@ -23305,7 +23346,7 @@ and call_builtin it name args =
       mem_store it (need 16) U64 (VInt 0L);
       mem_store it (need 17) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
                       let cwd_opt = if to_int64 (need 4) <> 0L then Some (bytes_of_ptr it (need 2) (Int64.to_int (to_int64 (need 3)))) else None in
@@ -23341,7 +23382,7 @@ and call_builtin it name args =
       let alen = Int64.to_int (to_int64 (need 1)) in
       mem_store it (need 14) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
                       let cwd_opt = if to_int64 (need 4) <> 0L then Some (bytes_of_ptr it (need 2) (Int64.to_int (to_int64 (need 3)))) else None in
@@ -23367,7 +23408,7 @@ and call_builtin it name args =
       let alen = Int64.to_int (to_int64 (need 1)) in
       mem_store it (need 14) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
                       let cwd_opt = if to_int64 (need 4) <> 0L then Some (bytes_of_ptr it (need 2) (Int64.to_int (to_int64 (need 3)))) else None in
@@ -23395,7 +23436,7 @@ and call_builtin it name args =
       mem_store it (need 15) U64 (VInt 0L);
       mem_store it (need 16) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
                       let cwd_opt = if to_int64 (need 4) <> 0L then Some (bytes_of_ptr it (need 2) (Int64.to_int (to_int64 (need 3)))) else None in
@@ -23430,7 +23471,7 @@ and call_builtin it name args =
       let alen = Int64.to_int (to_int64 (need 1)) in
       mem_store it (need 14) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
                       let cwd_opt = if to_int64 (need 4) <> 0L then Some (bytes_of_ptr it (need 2) (Int64.to_int (to_int64 (need 3)))) else None in
@@ -23456,7 +23497,7 @@ and call_builtin it name args =
       let alen = Int64.to_int (to_int64 (need 1)) in
       mem_store it (need 14) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
                       let cwd_opt = if to_int64 (need 4) <> 0L then Some (bytes_of_ptr it (need 2) (Int64.to_int (to_int64 (need 3)))) else None in
@@ -23484,7 +23525,7 @@ and call_builtin it name args =
       mem_store it (need 15) U64 (VInt 0L);
       mem_store it (need 16) U64 (VInt 0L);
       (try
-         let argv = proc_parse_argv it (need 0) alen in
+         let argv = proc_parse_argv_validated it (need 0) alen in
          if argv = [] then VInt 1L
          else begin
                       let cwd_opt = if to_int64 (need 4) <> 0L then Some (bytes_of_ptr it (need 2) (Int64.to_int (to_int64 (need 3)))) else None in
