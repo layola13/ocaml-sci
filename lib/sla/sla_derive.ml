@@ -73,7 +73,7 @@ let rec supported ctx derive ty =
   | Ty_var _ -> true (* conditional: checked per instantiation *)
   | Vec_ty elem -> derive <> "Copy" && supported ctx derive elem
   | Array_ty (elem, _) -> supported ctx derive elem
-  | Box_ty elem | Refcell_ty elem ->
+  | Box_ty elem | Refcell_ty elem | Rc_ty (_, elem) ->
       derive <> "Copy" && supported ctx derive elem
   | Struct_ty _ | Enum_ty _ | Generic_ty _ -> (
       match ctx.opt_payload ty with
@@ -96,7 +96,7 @@ let rec supported ctx derive ty =
        | Some I32_key -> kind = Hash
        | Some Str_key -> true
        | None -> false)
-  | Iter_ty _ | Ref_ty _ | Closure_ty _ -> false
+  | Iter_ty _ | Ref_ty _ | Closure_ty _ | Future_ty _ | Task_ty _ -> false
 
 (* The collection key type of a map/set field type;
    [supported] has already rejected unresolved and B-tree
@@ -140,7 +140,7 @@ let mk_method _g fname params ret_ty body has_self =
   ( { fname; ftparams = []; params; ret_ty;
       ret_borrow_origin = None; body;
       is_extern = false; is_proto = false; is_variadic = false;
-      va_name = None; fcaps = None; ffails = None;
+      va_name = None; fcaps = None; ffails = None; is_async = false;
       fspan = _g.span },
     has_self )
 
@@ -231,6 +231,7 @@ let rec gen_eq g ty a b : stmt list * expr =
       in
       (stmts, tail)
   | Box_ty elem -> gen_eq g elem (expr g (Deref a)) (expr g (Deref b))
+  | Rc_ty (_, elem) -> gen_eq g elem (expr g (Deref a)) (expr g (Deref b))
   | Refcell_ty elem ->
       let borrow v =
         expr g (Deref (expr g (Method_call (v, "borrow", []))))
@@ -281,7 +282,7 @@ let rec gen_eq g ty a b : stmt list * expr =
           stmt g (While (lt_len g i a, body)) ]
       in
       (stmts, ident g ok)
-  | Iter_ty _ | Ref_ty _ | Closure_ty _ ->
+  | Iter_ty _ | Ref_ty _ | Closure_ty _ | Future_ty _ | Task_ty _ ->
       (* rejected by [supported] before synthesis *)
       ([], expr g (Bool_lit false))
 
@@ -434,6 +435,7 @@ let rec gen_debug g ty a : expr =
       in
       format_call g fmt args
   | Box_ty elem -> gen_debug g elem (expr g (Deref a))
+  | Rc_ty (_, elem) -> gen_debug g elem (expr g (Deref a))
   | Refcell_ty elem ->
       gen_debug g elem
         (expr g (Deref (expr g (Method_call (a, "borrow", [])))))
@@ -498,7 +500,7 @@ let rec gen_debug g ty a : expr =
         :: g.helpers;
       format_call g "{{{}"
         [ expr g (Assoc_call (g.self_name, helper, [ a; int_lit g 0 ])) ]
-  | Iter_ty _ | Ref_ty _ | Closure_ty _ -> format_call g "{}" [ a ]
+  | Iter_ty _ | Ref_ty _ | Closure_ty _ | Future_ty _ | Task_ty _ -> format_call g "{}" [ a ]
 
 (* Debug rendering in a [format] hole: primitives and strings
    pass through directly (the pre-container shape), aggregates
@@ -702,6 +704,7 @@ let rec gen_hash g ty a : stmt list * expr =
       in
       (stmts, tail)
   | Box_ty elem -> gen_hash g elem (expr g (Deref a))
+  | Rc_ty (_, elem) -> gen_hash g elem (expr g (Deref a))
   | Refcell_ty elem ->
       gen_hash g elem
         (expr g (Deref (expr g (Method_call (a, "borrow", [])))))
@@ -744,7 +747,7 @@ let rec gen_hash g ty a : stmt list * expr =
           stmt g (While (lt_len g i a, body)) ]
       in
       (stmts, ident g acc)
-  | Iter_ty _ | Ref_ty _ | Closure_ty _ -> ([], int_lit g 0)
+  | Iter_ty _ | Ref_ty _ | Closure_ty _ | Future_ty _ | Task_ty _ -> ([], int_lit g 0)
 
 (* ---- default ---- *)
 
@@ -778,16 +781,21 @@ let rec gen_default g ty : expr =
       expr g (Assoc_call ("Box", "new", [ gen_default g elem ]))
   | Refcell_ty elem ->
       expr g (Assoc_call ("RefCell", "new", [ gen_default g elem ]))
+  | Rc_ty ((Rc | Arc) as kind, elem) ->
+      expr g
+        (Assoc_call
+           (rc_kind_name kind, "new", [ gen_default g elem ]))
+  | Rc_ty (Weak, _) -> int_lit g 0
   | (Map_ty _ | Set_ty _) as ty ->
       expr g (Assoc_call (coll_name ty, "new", []))
   | Slice_ty _ -> expr g (Call ("__derive_empty_slice", []))
-  | Iter_ty _ | Ref_ty _ | Closure_ty _ -> int_lit g 0
+  | Iter_ty _ | Ref_ty _ | Closure_ty _ | Future_ty _ | Task_ty _ -> int_lit g 0
 
 (* ---- struct / enum synthesis ---- *)
 
 let subset_note =
   "(primitive, string, raw ptr, struct, enum, Vec, array, \
-   Box, RefCell, Option, Result, slice, map or set fields \
+   Box, RefCell, Rc, Arc, Weak, Option, Result, slice, map or set fields \
    only; Eq/Hash exclude float fields, Copy excludes \
    owning fields)"
 

@@ -391,9 +391,9 @@ let test_frontend () =
   expect_sla_error "reject for over collection"
     "fn main() -> i32 { for x in xs { } return 0; }"
     "for over collections";
-  expect_sla_error "reject while-let"
+  expect_sla_error "reject while-let non-some pattern"
     "fn main() -> i32 { while let x = 1 { } return 0; }"
-    "while-let patterns";
+    "while-let pattern is not in the sla subset";
   expect_sla_error "reject loop missing return"
     "fn f() -> i32 { while true { break; } } fn main() -> i32 { return f(); }"
     "without returning";
@@ -4259,22 +4259,25 @@ let test_unit20 () =
      return v.iter().product(); }"
     "has no method 'product'"
 
-(* Unit 21 S4d: async/@derive minimal subset.  Async lowers
-   eagerly ([await e] is [e], no suspension); @derive(Clone)
-   is satisfied by the builtin deep-copy [.clone()]. *)
+(* Unit 21 S4d: @derive minimal subset (@derive(Clone) is
+   satisfied by the builtin deep-copy [.clone()]).  Async
+   semantics are BA (true suspension, see test_ba_async);
+   the two cases below keep the S4d surface shapes under the
+   original Zig semantics: an async call constructs a future,
+   [.await] in a sync function block-on polls it. *)
 let test_s4d () =
   expect_run "s4d async fn with await"
     "async fn add(a: i32, b: i32) -> i32 { return a + b; } \
-     async fn main2() -> i32 { let x = await add(20, 22); \
-     return await x + 1; } \
-     fn main() -> i32 { return main2(); }"
+     async fn main2() -> i32 { let x = add(20, 22).await; \
+     return x + 1; } \
+     fn main() -> i32 { return main2().await; }"
     43;
   expect_run "s4d pub async fn and async method"
     "struct C { n: i32 } \
-     impl C { async fn bump(self) -> i32 { return await self.n + 1; } } \
+     impl C { async fn bump(self) -> i32 { return self.n + 1; } } \
      pub async fn run_go() -> i32 { let c = C { n: 41 }; \
-     return await c.bump(); } \
-     fn main() -> i32 { return run_go(); }"
+     return c.bump().await; } \
+     fn main() -> i32 { return run_go().await; }"
     42;
   expect_run "s4d derive Clone struct deep copy"
     "@derive(Clone) struct Bag { xs: Vec<i32>, n: i32 } \
@@ -4294,9 +4297,9 @@ let test_s4d () =
      if w.len() != 1 { return 3; }; }, _ => { return 4; } }; \
      return 5; }"
     5;
-  expect_sla_error "s4d await outside async rejected"
+  expect_sla_error "s4d await of non-future rejected"
     "fn main() -> i32 { return await 1; }"
-    "'await' outside an 'async fn'";
+    "await of a non-future";
   expect_run "s4d derive PartialEq struct fields"
     "@derive(PartialEq) struct P { x: i32, ok: bool, name: string } \
      fn main() -> i32 { let a = P { x: 3, ok: true, name: \"hi\" }; \
@@ -4736,6 +4739,368 @@ let expect_compile_import name src =
     report name true ""
   with Sla_error.Error (span, msg) ->
     report name false (Sla_error.format ~filename:"<test>" (span, msg))
+
+(* BA async: true suspension / future state machine / task /
+   executor, original Zig semantics (sa_plugin_sla 0679f0f
+   async tests).  Poll counts are the observable contract:
+   ready awaits do not suspend, each defer_ready await costs
+   one pending poll. *)
+let test_ba_async () =
+  expect_run "ba async ready await and future type"
+    "async fn step_one() -> int { return 1; } \
+     async fn run_async() -> int { \
+       let value = step_one().await; return value + 1; } \
+     fn main() -> i32 { \
+       if run_async().await != 2 { return 1; }; \
+       let future: future<int> = step_one(); \
+       if future.await != 1 { return 2; }; return 42; }"
+    42;
+  expect_run "ba defer_ready two awaits resume on third poll"
+    "async fn await_two() -> i32 { \
+       let a = future::defer_ready(20).await; \
+       let b = future::defer_ready(22).await; return a + b; } \
+     fn main() -> i32 { let task = task::new(await_two()); \
+       if task::poll(task) != false { return 1; }; \
+       if task::is_ready(task) != false { return 2; }; \
+       if task::poll(task) != false { return 3; }; \
+       if task::poll(task) != true { return 4; }; \
+       if task::is_ready(task) != true { return 5; }; \
+       if task::result(task) != 42 { return 6; }; \
+       if task::poll(task) != false { return 7; }; \
+       if task::result(task) != 42 { return 8; }; return 42; }"
+    42;
+  expect_run "ba defer_ready three awaits resume on fourth poll"
+    "async fn await_three() -> i32 { \
+       let a = future::defer_ready(20).await; \
+       let b = future::defer_ready(21).await; \
+       let c = future::defer_ready(1).await; return c; } \
+     fn main() -> i32 { let task = task::new(await_three()); \
+       if task::poll(task) { return 1; }; \
+       if task::poll(task) { return 2; }; \
+       if task::poll(task) { return 3; }; \
+       if task::poll(task) != true { return 4; }; \
+       return task::result(task) + 41; }"
+    42;
+  expect_run "ba nested async pending resume"
+    "async fn step(x: i32) -> i32 { \
+       let value = future::defer_ready(x).await; return value * 2; } \
+     async fn run() -> i32 { \
+       let first = step(10).await; \
+       let second = step(first + 1).await; return second; } \
+     fn main() -> i32 { let task = task::new(run()); \
+       if task::poll(task) { return 1; }; \
+       if task::poll(task) { return 2; }; \
+       if task::poll(task) != true { return 3; }; \
+       return task::result(task); }"
+    42;
+  expect_run "ba pending await stays pending"
+    "async fn wait_pending() -> i32 { \
+       let value = future::pending::<i32>().await; return value + 1; } \
+     fn main() -> i32 { let task = task::new(wait_pending()); \
+       if task::poll(task) { return 1; }; \
+       if task::is_ready(task) { return 2; }; \
+       if task::state(task) != 0 { return 3; }; return 42; }"
+    42;
+  expect_run "ba loop await interleave independent tasks"
+    "async fn spin_count(n: i32) -> i32 { let i: i32 = 0; \
+       while i < n { \
+         let tick: i32 = future::defer_ready(0).await; \
+         i = i + 1 + tick; } return i; } \
+     fn main() -> i32 { \
+       let ta = task::new(spin_count(10)); \
+       let tb = task::new(spin_count(50)); \
+       let guard: i32 = 0; \
+       while task::poll(tb) == false { guard = guard + 1; \
+         if guard > 100000 { return 1; }; \
+         let step: bool = task::poll(ta); } \
+       if task::result(ta) != 10 { return 2; }; \
+       if task::result(tb) != 50 { return 3; }; return 42; }"
+    42;
+  expect_run "ba loop repoll after pending completes"
+    "async fn spin_repoll(tag: i32) -> i32 { let i: i32 = 0; \
+       while i < 1 { \
+         let tick: i32 = future::defer_ready(0).await; \
+         i = i + 1 + tick; } return tag; } \
+     fn main() -> i32 { let t = task::new(spin_repoll(7)); \
+       if task::poll(t) { return 1; }; \
+       if task::poll(t) != true { return 2; }; \
+       return task::result(t) + 35; }"
+    42;
+  expect_run "ba future parameter ready and pending"
+    "async fn await_param(fut: future<i32>) -> i32 { \
+       let value = fut.await; return value + 1; } \
+     fn main() -> i32 { \
+       let t = task::new(await_param(future::ready(40))); \
+       if task::poll(t) != true { return 1; }; \
+       if task::result(t) != 41 { return 2; }; \
+       let u = task::new(await_param(future::pending::<i32>())); \
+       if task::poll(u) { return 3; }; return 42; }"
+    42;
+  expect_run "ba local future awaits"
+    "async fn await_local_two() -> i32 { \
+       let left = future::defer_ready(20); let a = left.await; \
+       let right = future::defer_ready(22); let b = right.await; \
+       return a + b; } \
+     fn main() -> i32 { let task = task::new(await_local_two()); \
+       if task::poll(task) { return 1; }; \
+       if task::poll(task) { return 2; }; \
+       if task::poll(task) != true { return 3; }; \
+       return task::result(task); }"
+    42;
+  expect_run "ba branch await and post-bind addend"
+    "async fn branch_await(flag: bool) -> i32 { let x: i32 = 0; \
+       if flag { x = future::defer_ready(10).await; } \
+       else { x = future::defer_ready(20).await; }; return x + 1; } \
+     async fn post_addend() -> i32 { \
+       let a = future::defer_ready(20).await + 22; return a; } \
+     fn main() -> i32 { \
+       if branch_await(true).await != 11 { return 1; }; \
+       if branch_await(false).await != 21 { return 2; }; \
+       return post_addend().await; }"
+    42;
+  expect_run "ba task ready poll once and state"
+    "fn main() -> i32 { \
+       let task = task::new(future::ready(41)); \
+       if task::state(task) != 0 { return 1; }; \
+       if task::poll(task) != true { return 2; }; \
+       if task::state(task) != 1 { return 3; }; \
+       if task::poll(task) { return 4; }; \
+       return task::result(task) + 1; }"
+    42;
+  expect_run "ba join2 ready pending and awaited pair"
+    "async fn joined_sum() -> i32 { \
+       let pair = future::join2(future::defer_ready(20), \
+                                 future::ready(22)).await; \
+       return future::pair_left(pair) + future::pair_right(pair); } \
+     fn main() -> i32 { \
+       let t = task::new(future::join2(future::ready(11), \
+                                        future::ready(31))); \
+       if task::poll(t) != true { return 1; }; \
+       let pair = task::result(t); \
+       if future::pair_left(pair) != 11 { return 2; }; \
+       if future::pair_right(pair) != 31 { return 3; }; \
+       let u = task::new(future::join2(future::ready(7), \
+                                        future::pending::<i32>())); \
+       if task::poll(u) { return 4; }; \
+       return joined_sum().await; }"
+    42;
+  expect_run "ba select2 left right pending"
+    "fn main() -> i32 { \
+       let t = task::new(future::select2(future::ready(13), \
+                                          future::pending::<i32>())); \
+       if task::poll(t) != true { return 1; }; \
+       if future::either_side(task::result(t)) != 1 { return 2; }; \
+       if future::either_left(task::result(t)) != 13 { return 3; }; \
+       let u = task::new(future::select2(future::pending::<i32>(), \
+                                          future::ready(29))); \
+       if task::poll(u) != true { return 4; }; \
+       if future::either_side(task::result(u)) != 2 { return 5; }; \
+       if future::either_right(task::result(u)) != 29 { return 6; }; \
+       let v = task::new(future::select2(future::pending::<i32>(), \
+                                          future::pending::<i32>())); \
+       if task::poll(v) { return 7; }; return 42; }"
+    42;
+  expect_run "ba poll ready pending value"
+    "fn main() -> i32 { let p = poll::ready(42); \
+       if poll::is_pending(p) { return 1; }; \
+       if poll::is_ready(p) != true { return 2; }; \
+       if poll::value(p) != 42 { return 3; }; \
+       let q = poll::pending::<i32>(); \
+       if poll::is_ready(q) { return 4; }; \
+       if poll::is_pending(q) != true { return 5; }; return 42; }"
+    42;
+  expect_run "ba executor array poll count and one"
+    "fn main() -> i32 { \
+       let first = task::new(future::ready(1)); \
+       let second = task::new(future::ready(2)); \
+       let third = task::new(future::ready(3)); \
+       let tasks = [first, second, third]; \
+       let executor = executor::new(tasks); \
+       if executor::poll_ready_count(executor) != 3 { return 1; }; \
+       let pending = task::new(future::pending::<i32>()); \
+       let ptasks = [pending]; \
+       let pexecutor = executor::new(ptasks); \
+       if executor::poll_one(pexecutor, 0) { return 2; }; \
+       if executor::poll_ready_count(pexecutor) != 0 { return 3; }; \
+       return 42; }"
+    42;
+  expect_run "ba executor vec poll count and one"
+    "fn main() -> i32 { \
+       let tasks: Vec<Task<i32>> = Vec::new(); \
+       tasks.push(task::new(future::ready(7))); \
+       tasks.push(task::new(future::pending::<i32>())); \
+       let executor = executor::new(tasks); \
+       if executor::poll_one(executor, 0) != true { return 1; }; \
+       if executor::poll_one(executor, 1) { return 2; }; \
+       if executor::poll_ready_count(executor) != 1 { return 3; }; \
+       return 42; }"
+    42;
+  expect_run "ba async method self capture across await"
+    "struct C { n: i32 } \
+     impl C { async fn bump(self) -> i32 { \
+       let v = future::defer_ready(self.n).await; return v + 1; } } \
+     fn main() -> i32 { let c = C { n: 41 }; \
+       let task = task::new(c.bump()); \
+       if task::poll(task) { return 1; }; \
+       if task::poll(task) != true { return 2; }; \
+       return task::result(task); }"
+    42;
+  expect_run "ba async not run until polled"
+    "async fn side() -> i32 { \
+       let v = future::defer_ready(1).await; return v; } \
+     fn main() -> i32 { let fut = side(); \
+       let task = task::new(fut); \
+       if task::is_ready(task) { return 1; }; \
+       if task::poll(task) { return 2; }; \
+       if task::poll(task) != true { return 3; }; return 42; }"
+    42;
+  expect_sla_error "ba await non-future rejected"
+    "async fn f() -> i32 { let x = 1; return x.await; } \
+     fn main() -> i32 { return f().await; }"
+    "await of a non-future";
+  expect_sla_error "ba string future rejected"
+    "async fn f() -> string { return \"hi\"; } \
+     fn main() -> i32 { return 0; }"
+    "future element type is not in the async subset";
+  expect_run "ba generic async unused compiles"
+    "async fn id<T>(x: T) -> T { return x; } \
+     fn main() -> i32 { return 0; }"
+    0
+
+(* BE async continuation: delay_ms timer future, blocking
+   thread_sleep/thread::sleep, Vec<future<T>> queue with
+   while-let drain, defer across suspension.  Shapes mirror
+   the original test_unit_async_await_loop_future,
+   test_unit_async_while_let_future_queue_direct,
+   test_unit_async_block_on_direct (sleep-in-async part) and
+   rosetta 136.  Timing assertions keep the original
+   guard-count form (sleep 1ms per repoll, guard floor well
+   under the nominal delay) so they are not wall-clock
+   exact. *)
+let test_be_async () =
+  expect_run "be delay_ms first poll pending then ready"
+    "@import \"sa_std/timer.sla\"\n\
+     @import \"sa_std/time.sla\"\n\
+     fn main() -> i32 { \
+       let t = task::new(delay_ms(30)); \
+       if task::poll(t) { return 1; }; \
+       let guard: i32 = 0; \
+       while task::poll(t) == false { guard = guard + 1; \
+         if guard > 2000 { return 2; }; \
+         thread_sleep(Duration::from_millis(1)); } \
+       if task::result(t) != 0 { return 3; }; \
+       if guard < 5 { return 4; }; \
+       let z = task::new(delay_ms(0)); \
+       if task::poll(z) != true { return 5; }; return 42; }"
+    42;
+  expect_run "be delayed_tag task drive and select2 earlier deadline"
+    "async fn delayed_tag(ms: u64, tag: i32) -> i32 { \
+       let tick: i32 = delay_ms(ms).await; return tag + tick; } \
+     fn main() -> i32 { \
+       let t = task::new(delayed_tag(30, 100)); \
+       let guard: i32 = 0; \
+       while task::poll(t) == false { guard = guard + 1; \
+         if guard > 2000 { return 1; }; \
+         thread_sleep(Duration::from_millis(1)); } \
+       if task::result(t) != 100 { return 2; }; \
+       let race = future::select2(delayed_tag(30, 100), \
+                                   delayed_tag(400, 200)); \
+       let rt = task::new(race); guard = 0; \
+       while task::poll(rt) == false { guard = guard + 1; \
+         if guard > 5000 { return 3; }; \
+         thread_sleep(Duration::from_millis(1)); } \
+       if future::either_side(task::result(rt)) != 1 { return 4; }; \
+       if future::either_left(task::result(rt)) != 100 { return 5; }; \
+       let race2 = future::select2(delayed_tag(400, 100), \
+                                    delayed_tag(10, 200)); \
+       let rt2 = task::new(race2); guard = 0; \
+       while task::poll(rt2) == false { guard = guard + 1; \
+         if guard > 5000 { return 6; }; \
+         thread_sleep(Duration::from_millis(1)); } \
+       if future::either_side(task::result(rt2)) != 2 { return 7; }; \
+       if future::either_right(task::result(rt2)) != 200 { return 8; }; \
+       return 42; }"
+    42;
+  expect_run "be two sequential delays suspend twice"
+    "async fn two_delays() -> i32 { \
+       let a: i32 = delay_ms(15).await; \
+       let b: i32 = delay_ms(15).await; return a + b + 42; } \
+     fn main() -> i32 { \
+       let t = task::new(two_delays()); \
+       if task::poll(t) { return 1; }; \
+       let guard: i32 = 0; \
+       while task::poll(t) == false { guard = guard + 1; \
+         if guard > 2000 { return 2; }; \
+         thread::sleep(Duration::from_millis(1)); } \
+       if task::result(t) != 42 { return 3; }; \
+       if guard < 10 { return 4; }; return 42; }"
+    42;
+  expect_run "be thread sleep inside async fn"
+    "async fn delayed_ready_value() -> i32 { \
+       thread::sleep(Duration::from_millis(0)); return 7; } \
+     fn main() -> i32 { \
+       let t = task::new(delayed_ready_value()); \
+       if task::poll(t) != true { return 1; }; \
+       if task::result(t) != 7 { return 2; }; \
+       let d = Duration::from_millis(1); thread::sleep(d); \
+       return 42; }"
+    42;
+  expect_run "be vec future queue while let drain lifo"
+    "async fn q1() -> i32 { 1 } \
+     async fn q2() -> i32 { \
+       let v = future::defer_ready(2).await; return v; } \
+     async fn q3() -> i32 { 3 } \
+     fn main() -> i32 { \
+       let queue = vec(q1(), q2(), q3()); \
+       let total = 0; \
+       while let Some(task) = queue.pop() { \
+         let resolved = task.await; \
+         total = total * 10 + resolved; } \
+       if total != 321 { return 1; }; \
+       let queue2: Vec<future<i32>> = Vec::new(); \
+       queue2.push(q1()); queue2.push(q3()); \
+       let sum = 0; \
+       while let Some(task) = queue2.pop() { \
+         sum = sum + task.await; } \
+       if sum != 4 { return 2; }; return 42; }"
+    42;
+  expect_run "be while let scalar vec pop continue"
+    "fn main() -> i32 { \
+       let nums: Vec<i32> = Vec::new(); \
+       nums.push(10); nums.push(20); nums.push(12); \
+       let sum = 0; \
+       while let Some(n) = nums.pop() { \
+         if n == 20 { continue; }; sum = sum + n; } \
+       if sum != 22 { return 1; }; return 42; }"
+    42;
+  expect_run "be defer snapshot across suspension"
+    "fn check_snapshot(x: i32) -> i32 { \
+       if x != 0 { panic(9101); }; return x; } \
+     async fn defer_across() -> i32 { \
+       let v = 0; defer check_snapshot(v); \
+       v = future::defer_ready(41).await; return v + 1; } \
+     fn main() -> i32 { return defer_across().await; }"
+    42;
+  expect_run "be user defined delay_ms wins"
+    "fn delay_ms(x: i32) -> i32 { return x + 1; } \
+     fn main() -> i32 { return delay_ms(41); }"
+    42;
+  expect_sla_error "be delay_ms arity rejected"
+    "fn main() -> i32 { let t = delay_ms(); return 42; }"
+    "delay_ms takes one argument";
+  expect_sla_error "be while let non-some pattern rejected"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+       while let Ok(x) = v.pop() { return x; } return 42; }"
+    "while-let pattern is not in the sla subset";
+  expect_sla_error "be async while let drain rejected loud"
+    "async fn q1() -> i32 { 1 } \
+     async fn drain() -> i32 { \
+       let queue = vec(q1()); let total = 0; \
+       while let Some(task) = queue.pop() { \
+         total = total + task.await; } \
+       return total; } \
+     fn main() -> i32 { return drain().await + 41; }"
+    "await inside an if/match/closure expression"
 
 let test_unit21_s4b4 () =
   expect_compile_import "s4b4 net fallible unannotated let match (P1 direct)"
@@ -5703,6 +6068,432 @@ let test_bd_defer_borrow () =
        println(\"pb{}\", p.b[0]); return 0; }"
     0 "x1 1\npb2\n"
 
+let test_bc_rcarc_arena () =
+  expect_run "bc rc clone counts and callee drop"
+    "struct Counter { n: i32 } \
+     fn consume(a: Rc<Counter>) -> i32 { return a.strong_count(); } \
+     fn main() -> i32 { \
+       let a = Rc::new(Counter { n: 7 }); \
+       if a.strong_count() != 1 { return 1; }; \
+       if a.weak_count() != 0 { return 2; }; \
+       if consume(a.clone()) != 2 { return 3; }; \
+       if a.strong_count() != 1 { return 4; }; \
+       if (*a).n != 7 { return 5; }; \
+       if a.n != 7 { return 6; }; \
+       return 10; }"
+    10;
+  expect_run "bc arc scope move overwrite counts"
+    "struct Counter { n: i32 } \
+     fn main() -> i32 { \
+       let a = Arc::new(Counter { n: 1 }); \
+       let keep = a.clone(); \
+       if a.strong_count() != 2 { return 1; }; \
+       if true { let b = a.clone(); \
+         if a.strong_count() != 3 { return 2; }; }; \
+       if a.strong_count() != 2 { return 3; }; \
+       let moved = keep; \
+       if a.strong_count() != 2 { return 4; }; \
+       a = Arc::new(Counter { n: 2 }); \
+       if moved.strong_count() != 1 { return 5; }; \
+       if a.strong_count() != 1 { return 6; }; \
+       if a.n != 2 { return 7; }; \
+       return 11; }"
+    11;
+  expect_run "bc arc holder field drop and extract"
+    "struct Counter { n: i32 } \
+     struct Holder { data: Arc<Counter> } \
+     fn extract(h: Holder) -> Arc<Counter> { return h.data; } \
+     fn drop_holder(a: Arc<Counter>) -> i32 { \
+       let h = Holder { data: a.clone() }; \
+       return a.strong_count(); } \
+     fn main() -> i32 { \
+       let a = Arc::new(Counter { n: 3 }); \
+       if drop_holder(a.clone()) != 3 { return 2; }; \
+       if a.strong_count() != 1 { return 3; }; \
+       let h2 = Holder { data: a.clone() }; \
+       let got = extract(h2); \
+       if a.strong_count() != 2 { return 4; }; \
+       if got.n != 3 { return 5; }; \
+       return 12; }"
+    12;
+  expect_run "bc arc vec elements drop"
+    "struct Counter { n: i32 } \
+     fn fill(a: Arc<Counter>) -> i32 { \
+       let v: Vec<Arc<Counter>> = Vec::new(); \
+       v.push(a.clone()); v.push(a.clone()); \
+       return a.strong_count(); } \
+     fn main() -> i32 { \
+       let a = Arc::new(Counter { n: 4 }); \
+       if fill(a.clone()) != 4 { return 1; }; \
+       if a.strong_count() != 1 { return 2; }; \
+       let v: Vec<Arc<Counter>> = Vec::new(); \
+       v.push(a.clone()); v.push(a.clone()); \
+       if a.strong_count() != 3 { return 3; }; \
+       let p = v.pop().unwrap(); \
+       if a.strong_count() != 3 { return 4; }; \
+       if p.n != 4 { return 5; }; \
+       return 13; }"
+    13;
+  expect_run "bc weak downgrade upgrade"
+    "struct Counter { n: i32 } \
+     fn main() -> i32 { \
+       let a = Rc::new(Counter { n: 9 }); \
+       let w = a.downgrade(); \
+       if a.weak_count() != 1 { return 1; }; \
+       if a.strong_count() != 1 { return 2; }; \
+       match w.upgrade() { \
+         Some(x) => { if x.strong_count() != 2 { return 3; }; \
+                      if x.n != 9 { return 4; }; }, \
+         None => { return 5; } }; \
+       if a.strong_count() != 1 { return 6; }; \
+       let w2 = a.downgrade(); \
+       a = Rc::new(Counter { n: 1 }); \
+       if w2.upgrade().is_some() { return 7; }; \
+       if w.upgrade().is_some() { return 8; }; \
+       return 14; }"
+    14;
+  expect_run "bc rc payload method and struct copy inc"
+    "struct Counter { n: i32 } \
+     impl Counter { fn get(self) -> i32 { return self.n; } } \
+     struct Holder { data: Rc<Counter> } \
+     fn main() -> i32 { \
+       let a = Rc::new(Counter { n: 21 }); \
+       if a.get() != 21 { return 1; }; \
+       let h = Holder { data: a.clone() }; \
+       let h2 = h; \
+       if a.strong_count() != 3 { return 2; }; \
+       let h3 = h2.clone(); \
+       if a.strong_count() != 4 { return 3; }; \
+       return 15; }"
+    15;
+  expect_run "bc rc array and option payload"
+    "fn main() -> i32 { \
+       let a = Rc::new(5); \
+       let arr = [a.clone(), a.clone()]; \
+       if a.strong_count() != 3 { return 1; }; \
+       if *arr[0] != 5 { return 2; }; \
+       let o: Option<Rc<i32>> = Some(a.clone()); \
+       if a.strong_count() != 4 { return 3; }; \
+       match o { Some(x) => { if *x != 5 { return 4; }; }, \
+                 None => { return 5; } }; \
+       return 16; }"
+    16;
+  expect_run "bc rc branch result"
+    "fn pick(c: bool, a: Rc<i32>) -> Rc<i32> { \
+       let r = if c { a.clone() } else { Rc::new(8) }; \
+       return r; } \
+     fn main() -> i32 { \
+       let a = Rc::new(6); \
+       let x = pick(true, a.clone()); \
+       if a.strong_count() != 2 { return 1; }; \
+       if *x != 6 { return 2; }; \
+       let y = pick(false, a.clone()); \
+       if *y != 8 { return 3; }; \
+       if a.strong_count() != 2 { return 4; }; \
+       return 17; }"
+    17;
+  expect_run "bc arena borrow and clone out"
+    "fn count(^v: Vec<String>) -> i32 { return len(v); } \
+     fn clone_vec(^v: Vec<String>) -> Vec<String> { return v.clone(); } \
+     fn main() -> i32 { \
+       let out: Vec<String> = Vec::new(); \
+       arena { \
+         let v: Vec<String> = Vec::new(); \
+         v.push(\"a\"); v.push(\"b\"); \
+         if count(^v) != 2 { return 1; }; \
+         out = clone_vec(^v); \
+       }; \
+       if len(out) != 2 { return 2; }; \
+       return 20; }"
+    20;
+  expect_run "bc arena recursive tree and nested borrow"
+    "struct Tree { label: String, kids: Vec<Tree> } \
+     struct Pair<T> { a: T, b: T } \
+     fn main() -> i32 { \
+       arena { \
+         let t = Tree { label: \"r\", kids: Vec::new() }; \
+         t.kids.push(Tree { label: \"k\", kids: Vec::new() }); \
+         let p = Pair<String> { a: \"x\", b: \"y\" }; \
+         if len(t.kids) != 1 { return 1; }; \
+         arena { \
+           let inner: Vec<String> = Vec::new(); \
+           inner.push(p.a); \
+           if len(t.kids) != 1 { return 2; }; \
+           if len(inner) != 1 { return 3; }; \
+         }; \
+       }; \
+       return 21; }"
+    21;
+  expect_run "bc arena fn"
+    "@arena fn total() -> i32 { \
+       let v: Vec<i32> = Vec::new(); \
+       v.push(1); v.push(2); v.push(3); \
+       return len(v); } \
+     fn main() -> i32 { return total() + 19; }"
+    22;
+  expect_sla_error "bc arena unsafe rc"
+    "fn main() -> i32 { arena { let a = Rc::new(5); }; return 0; }"
+    "ArenaUnsafe";
+  expect_sla_error "bc arena unsafe arc field"
+    "struct Counter { n: i32 } struct Holder { data: Arc<Counter> } \
+     fn main() -> i32 { arena { \
+       let h = Holder { data: Arc::new(Counter { n: 1 }) }; }; \
+       return 0; }"
+    "ArenaUnsafe";
+  expect_sla_error "bc arena unsafe box"
+    "fn main() -> i32 { arena { let b = Box::new(5); }; return 0; }"
+    "ArenaUnsafe";
+  expect_sla_error "bc arena unsafe hashmap"
+    "fn main() -> i32 { arena { \
+       let m: HashMap<String, i32> = HashMap::new(); }; return 0; }"
+    "ArenaUnsafe";
+  expect_sla_error "bc arena escape return root"
+    "fn f() -> Vec<String> { arena { \
+       let v: Vec<String> = Vec::new(); return v; }; } \
+     fn main() -> i32 { return 0; }"
+    "ArenaEscape";
+  expect_sla_error "bc arena escape by value arg"
+    "fn consume(v: Vec<String>) -> i32 { return len(v); } \
+     fn main() -> i32 { arena { \
+       let v: Vec<String> = Vec::new(); \
+       let n = consume(v); }; return 0; }"
+    "ArenaEscape";
+  expect_sla_error "bc arena escape store out"
+    "fn main() -> i32 { \
+       let out: Vec<String> = Vec::new(); \
+       arena { let v: Vec<String> = Vec::new(); out = v; }; \
+       return 0; }"
+    "ArenaEscape";
+  expect_sla_error "bc arena escape closure capture"
+    "fn main() -> i32 { arena { \
+       let v: Vec<String> = Vec::new(); \
+       let f = || len(v); \
+       let n = f(); }; return 0; }"
+    "ArenaEscape";
+  expect_sla_error "bc arena domain move in"
+    "struct Holder { items: Vec<String> } \
+     fn main() -> i32 { \
+       let h = Holder { items: Vec::new() }; \
+       arena { let inner = h; }; \
+       return 0; }"
+    "ArenaDomain";
+  expect_sla_error "bc arena domain nested cross"
+    "fn main() -> i32 { arena { \
+       let v: Vec<String> = Vec::new(); \
+       arena { let w = v; }; }; return 0; }"
+    "ArenaDomain"
+
+
+
+let test_bf_rcarc_arena () =
+  expect_run "bf static clone and count forms"
+    "struct Counter { n: i32 } \
+     fn main() -> i32 { \
+       let a = Rc::new(Counter { n: 5 }); \
+       let b = Rc::clone(&a); \
+       if a.strong_count() != 2 { return 1; }; \
+       if Rc::strong_count(&a) != 2 { return 2; }; \
+       if Rc::weak_count(&a) != 0 { return 3; }; \
+       let c = Arc::new(Counter { n: 6 }); \
+       let d = Arc::clone(&c); \
+       if Arc::strong_count(&c) != 2 { return 4; }; \
+       if b.n + d.n != 11 { return 5; }; \
+       return 30; }"
+    30;
+  expect_run "bf holder arg moves and vec arg moves"
+    "struct Counter { n: i32 } \
+     struct Holder { data: Arc<Counter> } \
+     fn extract(h: Holder) -> Arc<Counter> { return h.data; } \
+     fn vec_count(v: Vec<Arc<Counter>>) -> i32 { \
+       return v[0].strong_count(); } \
+     fn main() -> i32 { \
+       let a = Arc::new(Counter { n: 3 }); \
+       let h = Holder { data: a.clone() }; \
+       if a.strong_count() != 2 { return 1; }; \
+       let got = extract(h); \
+       if a.strong_count() != 2 { return 2; }; \
+       if got.n != 3 { return 3; }; \
+       let v: Vec<Arc<Counter>> = Vec::new(); \
+       v.push(a.clone()); \
+       if vec_count(v) != 4 { return 4; }; \
+       if a.strong_count() != 2 { return 5; }; \
+       return 31; }"
+    31;
+  expect_sla_error "bf holder use after move arg"
+    "struct Counter { n: i32 } struct Holder { data: Arc<Counter> } \
+     fn extract(h: Holder) -> Arc<Counter> { return h.data; } \
+     fn main() -> i32 { \
+       let a = Arc::new(Counter { n: 3 }); \
+       let h = Holder { data: a.clone() }; \
+       let got = extract(h); \
+       return h.data.n; }"
+    "UseAfterMove";
+  expect_run "bf match binder tail and guard fail drop"
+    "struct Counter { n: i32 } \
+     fn main() -> i32 { \
+       let a = Rc::new(Counter { n: 5 }); \
+       let w = a.downgrade(); \
+       let got = match w.upgrade() { \
+         Some(x) => { x }, \
+         None => { Rc::new(Counter { n: 0 }) } }; \
+       if a.strong_count() != 2 { return 1; }; \
+       if got.n != 5 { return 2; }; \
+       let r = match w.upgrade() { \
+         Some(x) if x.n > 100 => { 1 }, \
+         Some(x) => { x.n }, \
+         None => { 0 } }; \
+       if r != 5 { return 3; }; \
+       if a.strong_count() != 2 { return 4; }; \
+       return 32; }"
+    32;
+  expect_run "bf loop extract churn count stable"
+    "struct Counter { n: i32 } \
+     struct Holder { data: Arc<Counter> } \
+     fn extract(h: Holder) -> Arc<Counter> { return h.data; } \
+     fn main() -> i32 { \
+       let base = Arc::new(Counter { n: 3 }); \
+       let i = 0; let acc = 0; \
+       while i < 50 { \
+         let h = Holder { data: base.clone() }; \
+         let x = extract(h); \
+         acc = acc + x.n; \
+         i = i + 1; \
+       }; \
+       if acc != 150 { return 1; }; \
+       if base.strong_count() != 1 { return 2; }; \
+       return 33; }"
+    33;
+  expect_run "bf nested rc and weak clone"
+    "fn main() -> i32 { \
+       let inner = Rc::new(41); \
+       let outer = Rc::new(inner.clone()); \
+       if inner.strong_count() != 2 { return 1; }; \
+       if **outer != 41 { return 2; }; \
+       let w = inner.downgrade(); \
+       let w2 = w.clone(); \
+       if inner.weak_count() != 2 { return 3; }; \
+       return 34; }"
+    34;
+  expect_run_stdout "bf arena defer runs at arena exit"
+    "fn mark(v: i64) { println(\"m{}\", v); } \
+     fn main() -> i32 { \
+       arena { \
+         let v: Vec<i32> = Vec::new(); \
+         v.push(1); v.push(2); \
+         defer mark(7); \
+         println(\"arena {}\", len(v)); \
+       }; \
+       println(\"after\"); \
+       return 0; }"
+    0 "arena 2\nm7\nafter\n";
+  expect_sla_error "bf arena unsafe weak"
+    "fn id_weak(x: Weak<i32>) -> Weak<i32> { return x; } \
+     fn main() -> i32 { arena { \
+       let a = Rc::new(5); }; return 0; }"
+    "ArenaUnsafe";
+  (* BT async/Rc tail: Pin/waker/Box block_on, Rc<dyn Trait>,
+     generic async, Rc across await, thread pool surface. *)
+  expect_run "bt pin waker box block_on loop"
+    "async fn job(x: i32) -> i32 { \
+       let v = future::defer_ready(x).await; \
+       let w = future::defer_ready(v * 10).await; return w; } \
+     fn block_on(future: future<i32>) -> i32 { \
+       let data: ptr = PTR_NULL(); \
+       let raw = RAW_WAKER_NEW(data, data); \
+       let waker = WAKER_FROM_RAW(raw); \
+       let context = CONTEXT_FROM_WAKER(waker); \
+       let boxed = Box::new(future); \
+       let future_ref = *boxed; \
+       let pinned = stack_alloc(); \
+       PIN_MUT_NEW(pinned, future_ref); \
+       let guard: i32 = 0; \
+       while guard < 100 { \
+         let poll = FUTURE_READY_POLL_STATE(PIN_MUT_GET_MUT(pinned)); \
+         if POLL_IS_READY(poll) == true { \
+           let value: i32 = POLL_VALUE(poll); return value; }; \
+         THREAD_SLEEP_MS(1); guard = guard + 1; } \
+       panic(9600); } \
+     fn main() -> i32 { return block_on(job(4)) + 2; }"
+    42;
+  expect_run "bt rc dyn trait dispatch"
+    "trait Identified { fn get_id(&self) -> int; } \
+     struct TypeA { id: int, } \
+     struct TypeB { id: int, extra: int, } \
+     impl Identified for TypeA { \
+       fn get_id(&self) -> int { return self.id; } } \
+     impl Identified for TypeB { \
+       fn get_id(&self) -> int { return self.id + self.extra; } } \
+     fn main() -> i32 { \
+       let obj: Rc<dyn Identified> = Rc::new(TypeA { id: 42 }); \
+       let borrowed: &dyn Identified = &*obj; \
+       if borrowed.get_id() != 42 { panic(1); }; \
+       let obj2: Rc<dyn Identified> = Rc::new(TypeB { id: 20, extra: 2 }); \
+       if obj2.get_id() != 22 { panic(2); }; \
+       let obj3: Box<dyn Identified> = Box::new(TypeA { id: 7 }); \
+       let b3: &dyn Identified = &*obj3; \
+       if b3.get_id() != 7 { panic(3); }; \
+       let obj4 = obj.clone(); \
+       if obj4.strong_count() != 2 { panic(4); }; \
+       return 42; }"
+    42;
+  expect_run "bt generic async monomorphized"
+    "async fn ident<T>(x: T) -> T { \
+       let v = future::defer_ready(x).await; return v; } \
+     fn main() -> i32 { \
+       let a = ident(40); \
+       let t = task::new(a); \
+       let guard: i32 = 0; \
+       while task::poll(t) != true { guard = guard + 1; \
+         if guard > 10 { panic(1); }; } \
+       if task::result(t) != 40 { panic(2); }; \
+       let b: i32 = ident::<i32>(2).await; \
+       let c: bool = ident::<bool>(true).await; \
+       if c != true { panic(3); }; \
+       return task::result(t) + b; }"
+    42;
+  expect_run "bt rc across await drop on completion"
+    "async fn job(cell: Rc<i32>) -> i32 { \
+       let v = future::defer_ready(1).await; \
+       return *cell + v; } \
+     async fn make_rc(x: i32) -> Rc<i32> { \
+       let cell = Rc::new(x); \
+       let v = future::defer_ready(1).await; \
+       if v != 1 { panic(1); }; return cell; } \
+     fn main() -> i32 { \
+       let cell = Rc::new(41); \
+       let keep = cell.clone(); \
+       let r: i32 = job(cell).await; \
+       if r != 42 { panic(2); }; \
+       if keep.strong_count() != 1 { panic(3); }; \
+       let made: Rc<i32> = make_rc(41).await; \
+       if *made != 41 { panic(4); }; \
+       if made.strong_count() != 1 { panic(5); }; \
+       return r; }"
+    42;
+  expect_run "bt arc mutex guard unlock"
+    "fn main() -> i32 { \
+       let cell: Arc<Mutex<i32> > = Arc::new(Mutex::new(1)); \
+       { let g = (*cell).lock().unwrap(); *g = *g + 41; } \
+       { let g = (*cell).lock().unwrap(); \
+         if *g != 42 { panic(1); }; } \
+       return 42; }"
+    42;
+  expect_sla_error "bt dyn without impl rejected"
+    "trait T { fn m(&self) -> i32; } struct A { x: i32, } \
+     fn main() -> i32 { let o: Rc<dyn T> = Rc::new(A { x: 1 }); \
+       return o.m(); }"
+    "no impl T for A";
+  expect_sla_error "bt generic async uninferred rejected"
+    "async fn id<T>(x: T) -> T { return x; } \
+     fn main() -> i32 { let f = id(make()); return 0; }"
+    "cannot infer type argument";
+  expect_sla_error "bt pin get mut non-pinned rejected"
+    "fn main() -> i32 { let p = 3; let q = PIN_MUT_GET_MUT(p); \
+       return 0; }"
+    "PIN_MUT_GET_MUT takes a pinned future slot"
+
+
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--run-file" :: path :: _ -> run_file path
@@ -5728,10 +6519,14 @@ let () =
       test_unit19 ();
       test_unit20 ();
       test_s4d ();
+      test_ba_async ();
+      test_be_async ();
       test_unit21_s4b4 ();
       test_cap_contract ();
       test_aw_lower_concat ();
       test_bb_macro ();
       test_bd_defer_borrow ();
+      test_bc_rcarc_arena ();
+      test_bf_rcarc_arena ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1
