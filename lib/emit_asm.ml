@@ -132,6 +132,13 @@ type reg_info = {
   (* pin loop-weight: bonus from uses inside loop intervals,
      rank-only (raw score still gates candidacy) *)
   mutable loop_bonus : int;
+  (* discovery order in the prescan: deterministic tie-break
+     for allocation choices, so a section depends on body
+     structure only, never on generated-name numbering
+     (sla_tNNNN differs per unit for the same definition;
+     name tie-breaks made cross-unit section reuse produce
+     different bytes under one content key) *)
+  mutable disc : int;
 }
 
 type fnctx = {
@@ -2135,7 +2142,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
     | None ->
         let info =
           { slot = ""; ty = I64; defs = 0; uses = 0; br_uses = 0;
-            hinted = false; pin = ""; loop_bonus = 0 }
+            hinted = false; pin = ""; loop_bonus = 0; disc = -1 }
         in
         Hashtbl.replace reg_info name info;
         info
@@ -2148,10 +2155,13 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
      Discovery order is recorded here and breaks score ties, so
      functions with <= 16 slots keep byte-identical layout. *)
   let slot_order : string list ref = ref [] in
+  let disc_counter = ref 0 in
   let alloc_slot name =
     let info = info_of name in
     if info.slot = "" then begin
       info.slot <- "\000pending";
+      info.disc <- !disc_counter;
+      incr disc_counter;
       slot_order := name :: !slot_order
     end
   in
@@ -2299,6 +2309,10 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
      never reclaimed until epilogue, so a loop stack_alloc
      drifted rsp monotonically and exhausted the stack. *)
   let stack_areas : (string, int) Hashtbl.t = Hashtbl.create 8 in
+  (* first-encounter order: area offsets follow body order,
+     not Hashtbl bucket order (which depends on the generated
+     dst names and renumbers per unit) *)
+  let stack_area_order : string list ref = ref [] in
   (* jump_targets is constprop-only (its sole reader is
      Constprop_asm.transform, which returns the body untouched
      when disabled): with SA_NO_CONSTPROP=1 -- the shipping
@@ -2400,7 +2414,10 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
                let sz = ((Int64.to_int n + 15) / 16) * 16 in
                (match Hashtbl.find_opt stack_areas dst with
                 | Some old when old >= sz -> ()
-                | _ -> Hashtbl.replace stack_areas dst sz)
+                | Some _ -> Hashtbl.replace stack_areas dst sz
+                | None ->
+                    stack_area_order := dst :: !stack_area_order;
+                    Hashtbl.replace stack_areas dst sz)
            | _ -> ()
          end;
          if not stack && not arena then alloc_dsts := dst :: !alloc_dsts
@@ -2521,11 +2538,12 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
     Hashtbl.create 8 in
   if Hashtbl.length stack_areas > 0 then begin
     next_slot := ((!next_slot + 15) / 16) * 16;
-    Hashtbl.iter
-      (fun dst sz ->
+    List.iter
+      (fun dst ->
+         let sz = Hashtbl.find stack_areas dst in
          next_slot := !next_slot + sz;
          Hashtbl.replace stack_area_off dst (!next_slot, sz))
-      stack_areas
+      (List.rev !stack_area_order)
   end;
   Sa_regalloc.areas :=
     Hashtbl.fold (fun _ v acc -> v :: acc) stack_area_off [];
@@ -2602,14 +2620,18 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
                   | None -> true)
            then
              let rank = score + min info.loop_bonus 64 in
-             cands := (rank, score, name) :: !cands)
+             cands := (rank, score, info.disc, name) :: !cands)
         reg_info;
+      (* tie-break by discovery order, not name: generated
+         names (sla_tNNNN) renumber per unit, so a name
+         tie-break made the same definition allocate
+         different pins in different units *)
       let sorted =
         List.sort
-          (fun (ra, sa, na) (rb, sb, nb) ->
+          (fun (ra, sa, da, _) (rb, sb, db, _) ->
              if ra <> rb then compare rb ra
              else if sa <> sb then compare sb sa
-             else compare na nb)
+             else compare da db)
           !cands
       in
       (* Tier 2 r15 fifth pin (muse 77632 census): r15 is
@@ -2658,14 +2680,14 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
       in
       let (leaf, clobbers, pure_calls) =
         match sorted with
-        | _ :: _ :: _ :: _ :: (_, score5, _) :: _ when score5 >= 6 ->
+        | _ :: _ :: _ :: _ :: (_, score5, _, _) :: _ when score5 >= 6 ->
             scan_clobbers ()
         | _ when census -> scan_clobbers ()
         | _ -> (true, 0, 0)
       in
       let chosen =
         match take 5 sorted with
-        | [ a; b; c; d; (_, score, _) ] when score < 6 + clobbers ->
+        | [ a; b; c; d; (_, score, _, _) ] when score < 6 + clobbers ->
             [ a; b; c; d ]
         | l -> l
       in
@@ -2676,7 +2698,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
       if census then begin
         let (rank5, score5) =
           match sorted with
-          | _ :: _ :: _ :: _ :: (r, s, _) :: _ -> (r, s)
+          | _ :: _ :: _ :: _ :: (r, s, _, _) :: _ -> (r, s)
           | _ -> (0, 0)
         in
         Printf.eprintf "PINCENSUS\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n"
@@ -2684,7 +2706,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
           rank5 score5 clobbers pure_calls (hi - lo)
       end;
       List.map2
-        (fun (_, _, name) pin ->
+        (fun (_, _, _, name) pin ->
            (info_of name).pin <- pin;
            (name, pin))
         chosen (take (List.length chosen) phys)
@@ -2899,7 +2921,8 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
                let l =
                  List.sort
                    (fun (sa, na) (sb, nb) ->
-                      if sa <> sb then compare sb sa else compare na nb)
+                      if sa <> sb then compare sb sa
+                      else compare (info_of na).disc (info_of nb).disc)
                    l
                in
                List.iteri
@@ -2914,7 +2937,10 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
             List.map (fun (sc, n) -> (sc, `Reg n)) !others
             @ List.init !pool_n (fun k -> (Hashtbl.find pool_score k, `Pool k))
           in
-          let key = function `Reg n -> "r" ^ n | `Pool k -> Printf.sprintf "p%08d" k in
+          let key = function
+            | `Reg n -> (0, (info_of n).disc)
+            | `Pool k -> (1, k)
+          in
           let items =
             List.sort
               (fun (sa, a) (sb, b) ->
@@ -141479,6 +141505,7 @@ type capture_info = {
   cap_sections : section_info list;
   cap_suffix : string;
   cap_bare_aliases : int;
+  cap_est : (string * int) list;
 }
 
 (* [pure_callees_override] / [recursive_override]: module-level
@@ -141488,12 +141515,13 @@ type capture_info = {
    every non-def-cache caller is byte-identical. *)
 let emit_asm ?(link = Static) ?(mode = Whole) ?only_funcs ?capture
     ?(hash_text_labels = false) ?pure_callees_override
-    ?recursive_override m =
+    ?recursive_override ?est_override m =
   text_hash_labels := hash_text_labels;
   let inline_plan =
     match Sys.getenv_opt "SA_NO_INLINE" with
     | None | Some "0" ->
-        Some (Inline_asm.prepare ?recursive_override m)
+        Some
+          (Inline_asm.prepare ?recursive_override ?est_override m)
     | Some _ -> None
   in
   let prof =
@@ -142290,7 +142318,11 @@ sa_yaml_prev_len: .skip 8|};
              cap_suffix =
                Buffer.sub buf cap_loop_end
                  (Buffer.length buf - cap_loop_end);
-             cap_bare_aliases = !bare_aliases });
+             cap_bare_aliases = !bare_aliases;
+             cap_est =
+               (match inline_plan with
+                | Some plan -> Inline_asm.est_costs plan
+                | None -> []) });
   text_hash_labels := false;
   let src = Buffer.contents buf in
   let result =

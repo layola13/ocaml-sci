@@ -475,3 +475,32 @@ full merge of the same fragments, verify-proven).
 Probe: def_cache_test 139/0 (new: imm-only batch change
 obj-patches and lands byte-identical to a fresh full encode,
 both stores), obj_encode all pass.
+
+## Slope3 + semantic gate (2026-12-24, bear-defcache-slope3)
+
+Allocation-context key (ctx4): a caller fingerprint carries
+its own normalized hash, recursive flag, and per callee only
+what emit reads -- small/tainted callee bodies recursively,
+large callee header + pure flag + exact est_cost bucket
+("unk" until exact est is captured).  Closure per 100
+changed modules 297 -> 207, emit-closure CPU 0.97 -> 0.60s,
+context computation ~0.10s.  Exact est_cost is captured from
+emit, persisted in manifest v5 (only v2+v5 written), shared
+across units by definition hash; skeleton dummy bodies carry
+real stack_bytes plus a dynamic stack_alloc reject marker,
+and unknown exact est for a stripped inner callee falls back
+to the whole-module splice.  Self-edges are kept (manifest
+v3+), and emit stack-area/pin/slot-share ordering is by body
+discovery order, not generated names or Hashtbl buckets, so
+a section depends on body structure alone.
+
+Gradient (100 modules, rebuild all): k=1 0.08-0.10, k=10
+0.35-0.48, k=50 1.70-2.17, k=100 3.60-4.14s loaded --
+100 changes within 3s NOT reached on this machine.
+Semantic gate expanded to all 100 modules vs fresh full:
+81/100 byte-identical (sample was 10/10; the full sweep
+exposed inline-verdict flips the sample missed, localized
+by normalized disassembly diff).  Duck index-checksum
+corruption reproduced twice at 248-282MB journal size;
+corruption degrade-to-full and concurrent same-dir locking
+remain unimplemented.  def_cache_test 142/0.

@@ -3258,13 +3258,19 @@ let try_patch_fragments ~(secs_list : (string * int * int * int) list)
           if not !ok then begin dbg "structure"; None end
           else begin
             (* merge bases + section totals, mirroring
-               merge_fragment placement *)
+               merge_fragment placement; fragment bases are
+               recorded in the same pass for fixup offsets *)
             let cum : (string, int) Hashtbl.t = Hashtbl.create 16 in
             let placements = ref [] in
-            (* (frag idx, section, base, placed bytes) for
-               changed fragments; totals for every section *)
+            let frag_bases : (string, int) Hashtbl.t array =
+              Array.make (List.length new_frs)
+                (Hashtbl.create 4)
+            in
+            (* (frag idx, section, base, new placed, old placed)
+               for changed fragments; totals for every section *)
             List.iteri
-              (fun idx (chg, nw) ->
+              (fun idx (chg, (old, nw)) ->
+                 let tbl = Hashtbl.create 8 in
                  List.iter
                    (fun (name, _ty, _fl, _g, _al, _p, payload) ->
                       let base =
@@ -3272,16 +3278,34 @@ let try_patch_fragments ~(secs_list : (string * int * int * int) list)
                         | Some c -> c
                         | None -> 0
                       in
+                      Hashtbl.replace tbl name base;
                       let (placed, delta) =
                         placed_payload name base payload nw.fr_aligns
                       in
                       Hashtbl.replace cum name
                         (base + String.length payload + delta);
-                      if chg then
+                      if chg then begin
+                        let old_placed =
+                          match
+                            List.find_opt
+                              (fun (n, _, _, _, _, _, _) ->
+                                 n = name)
+                              old.fr_sections
+                          with
+                          | Some (_, _, _, _, _, _, opayload) ->
+                              fst
+                                (placed_payload name base opayload
+                                   old.fr_aligns)
+                          | None -> ""
+                        in
                         placements :=
-                          (idx, name, base, placed) :: !placements)
-                   nw.fr_sections)
-              (List.combine changed new_frs);
+                          (idx, name, base, placed, old_placed)
+                          :: !placements
+                      end)
+                   nw.fr_sections;
+                 frag_bases.(idx) <- tbl)
+              (List.combine changed
+                 (List.combine old_frs new_frs));
             (* section totals must match the old ELF exactly *)
             let totals_ok =
               Hashtbl.fold
@@ -3298,7 +3322,7 @@ let try_patch_fragments ~(secs_list : (string * int * int * int) list)
               let ranges = ref [] in
               let bad = ref false in
               List.iter
-                (fun (_idx, name, base, placed) ->
+                (fun (_idx, name, base, placed, old_placed) ->
                    match Hashtbl.find_opt secs name with
                    | Some (off, size, ty) ->
                        if ty = 8 (* NOBITS: no file bytes *) then begin
@@ -3306,8 +3330,44 @@ let try_patch_fragments ~(secs_list : (string * int * int * int) list)
                          then bad := true
                        end else if base + String.length placed > size
                        then bad := true
-                       else if placed <> "" then
-                         ranges := (off + base, placed) :: !ranges
+                       else if placed <> "" then begin
+                         (* byte-diff subranges against the old
+                            placed payload: a one-immediate change
+                            rewrites bytes, not the whole section;
+                            gaps under 64 bytes merge into one
+                            range to bound write syscalls *)
+                         if String.length old_placed
+                            <> String.length placed
+                         then
+                           ranges := (off + base, placed) :: !ranges
+                         else begin
+                           let n = String.length placed in
+                           let i = ref 0 in
+                           while !i < n do
+                             if placed.[!i] = old_placed.[!i]
+                             then incr i
+                             else begin
+                               let start = !i in
+                               let last = ref !i in
+                               incr i;
+                               while !i < n
+                                     && !i - !last <= 64 do
+                                 if placed.[!i]
+                                    <> old_placed.[!i]
+                                 then last := !i;
+                                 incr i
+                               done;
+                               let upto = !last + 1 in
+                               ranges :=
+                                 ( off + base + start,
+                                   String.sub placed start
+                                     (upto - start) )
+                                 :: !ranges;
+                               i := upto
+                             end
+                           done
+                         end
+                       end
                    | None ->
                        if placed <> "" then bad := true)
                 !placements;
@@ -3323,34 +3383,6 @@ let try_patch_fragments ~(secs_list : (string * int * int * int) list)
                    correct in the old .rela, but they occupy
                    rank slots for addend patching below. *)
                 let fixup_bad = ref false in
-                (* fragment section bases, for merged offsets *)
-                let frag_bases : (string, int) Hashtbl.t array =
-                  Array.make (List.length new_frs)
-                    (Hashtbl.create 4)
-                in
-                let cum2 : (string, int) Hashtbl.t =
-                  Hashtbl.create 16
-                in
-                List.iteri
-                  (fun idx nw ->
-                     let tbl = Hashtbl.create 8 in
-                     List.iter
-                       (fun (name, _t, _f, _g, _a, _p, payload) ->
-                          let base =
-                            match Hashtbl.find_opt cum2 name with
-                            | Some c -> c
-                            | None -> 0
-                          in
-                          Hashtbl.replace tbl name base;
-                          let (_, delta) =
-                            placed_payload name base payload
-                              nw.fr_aligns
-                          in
-                          Hashtbl.replace cum2 name
-                            (base + String.length payload + delta))
-                       nw.fr_sections;
-                     frag_bases.(idx) <- tbl)
-                  new_frs;
                 let merged_off idx sec off =
                   let nw = List.nth new_frs idx in
                   let base =

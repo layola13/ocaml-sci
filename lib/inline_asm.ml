@@ -48,6 +48,7 @@ type plan = {
      get no depth-2 and a small added budget. *)
   recursive : (string, unit) Hashtbl.t;
   stack_bytes : (string, int) Hashtbl.t;
+  est_override : (string, int) Hashtbl.t option;
 }
 
 type stats = { sites : int; expanded_insts : int }
@@ -135,7 +136,7 @@ let recursive_funcs m =
 (* [recursive_override]: caller-computed recursive set for a
    skeleton module whose stripped bodies carry no call edges
    (def-cache); default computes it from [m] as before. *)
-let prepare ?recursive_override m =
+let prepare ?recursive_override ?est_override m =
   { m; verdict = Hashtbl.create 64;
     counting = (match Sys.getenv_opt "SA_PROFILE" with
                   | None | Some "" -> false | Some _ -> true);
@@ -160,7 +161,7 @@ let prepare ?recursive_override m =
       (match recursive_override with
        | Some t -> t
        | None -> recursive_funcs m);
-    stack_bytes = Hashtbl.create 64 }
+    stack_bytes = Hashtbl.create 64; est_override }
 
 let count_reject plan reason =
   if plan.counting then
@@ -540,9 +541,40 @@ and inlineable plan name =
         | None -> (None, Some "unknown_sig")
       in
       Hashtbl.replace plan.verdict name v;
+      (match Sys.getenv_opt "SA_INLINE_DEBUG" with
+       | Some n when n = name ->
+           Printf.eprintf "[inline-debug] %s verdict=%s\n%!" name
+             (match v with
+              | (Some _, _) -> "inlineable"
+              | (None, Some r) -> r
+              | (None, None) -> "?")
+       | _ -> ());
       v
 
 and is_inlineable plan name = fst (inlineable plan name) <> None
+
+(* exact est_cost per defined function, for def-cache to
+   persist as allocation context (text scans underestimate
+   macro-expanded bodies) *)
+let est_costs plan =
+  List.filter_map
+    (fun (g : func_sig) ->
+       let (lo, hi) = func_range plan.m g in
+       if hi <= lo then None
+       else
+         Some
+           ( g.fname,
+             match plan.est_override with
+             | Some t ->
+                 (match Hashtbl.find_opt t g.fname with
+                  | Some e -> e
+                  | None ->
+                      (hi - lo) + List.length g.params + 8
+                      + stack_bytes_of plan g / 64)
+             | None ->
+                 (hi - lo) + List.length g.params + 8
+                 + stack_bytes_of plan g / 64 ))
+    plan.m.sigs
 
 let expand_function plan (caller : func_sig) =
   let m = plan.m in
@@ -586,9 +618,30 @@ let expand_function plan (caller : func_sig) =
   let site_id = ref 0 in
   let push inst = out := inst :: !out in
   let est_cost (g : func_sig) =
-    let (glo, ghi) = func_range m g in
-    (ghi - glo) + List.length g.params + 8
-    + stack_bytes_of plan g / 64
+    (* est_override: def-cache skeleton stripped bodies carry
+       no real length/stack, so the caller supplies the real
+       function's est_cost (insts + params + 8 + stack/64);
+       without it a dummy inner callee poisons the site-budget
+       verdict of a small verbatim callee against the full
+       module *)
+    match plan.est_override with
+    | Some t ->
+        (match Hashtbl.find_opt t g.fname with
+         | Some e ->
+             (match Sys.getenv_opt "SA_INLINE_DEBUG" with
+              | Some n when n = g.fname ->
+                  Printf.eprintf "[est-debug] %s est=%d\n%!"
+                    g.fname e
+              | _ -> ());
+             e
+         | None ->
+             let (glo, ghi) = func_range m g in
+             (ghi - glo) + List.length g.params + 8
+             + stack_bytes_of plan g / 64)
+    | None ->
+        let (glo, ghi) = func_range m g in
+        (ghi - glo) + List.length g.params + 8
+        + stack_bytes_of plan g / 64
   in
   let rec splice ~depth ~chain inst dst callee args has_try =
            incr sites;

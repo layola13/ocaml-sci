@@ -415,11 +415,90 @@ let run_batch_backend label (module S : Def_cache.STORE) =
   Unix.putenv "SA_PANIC_STUB" "0"
 
 
+(* allocation-context key: changing a large (non-inlineable)
+   callee body must not re-emit its caller, and a
+   self-recursive caller must not depth-2 inline in the
+   skeleton where the full module does not *)
+let run_ctx_probe () =
+  let dir = tmpdir "ctx" in
+  let assemble_obj source =
+    Def_cache.assemble_obj (module Def_cache.Duck_store) ~dir
+      ~source ~envtag:"ctxprobe" ~unit_id:"ctx"
+      ~load_source:(fun src -> Compile.load_source src)
+      ~verify:Compile.verify
+  in
+  let full_obj source =
+    let m = Compile.load_source source in
+    ignore (Compile.verify m);
+    let asm =
+      Emit_asm.emit_asm ~mode:Emit_asm.Object
+        ~hash_text_labels:true m
+    in
+    match Obj_encode.encode_string asm with
+    | Ok b -> Ok b
+    | Error why -> Error (why, asm)
+  in
+  let big imm =
+    let buf = Buffer.create 8192 in
+    Buffer.add_string buf "@big(x: u64) -> u64:\nL_ENTRY:\n";
+    Buffer.add_string buf "    a0 = add x, 1\n";
+    for i = 1 to 200 do
+      Printf.bprintf buf "    a%d = add a%d, %d\n" i (i - 1)
+        (if i = 100 then imm else 1)
+    done;
+    Buffer.add_string buf "    return a200\n";
+    Buffer.add_string buf
+      "@caller(x: u64) -> u64:\nL_ENTRY:\n\
+       \    r = call @big(x)\n\
+       \    return r\n";
+    Buffer.contents buf
+  in
+  let (_cold, _) = assemble_obj (big 1) in
+  let (chg, st) = assemble_obj (big 7) in
+  check "ctx large-callee change closure=1"
+    (st.Def_cache.asm_closure = 1);
+  check "ctx large-callee change = whole encode"
+    (chg = full_obj (big 7));
+  let rec_src imm =
+    Printf.sprintf
+      "@leaf(x: u64) -> u64:\nL_ENTRY:\n\
+       \    y = add x, %d\n\
+       \    return y\n\
+       @small2(x: u64) -> u64:\nL_ENTRY:\n\
+       \    a = call @leaf(x)\n\
+       \    b = call @leaf(a)\n\
+       \    return b\n\
+       @recf(x: u64) -> u64:\nL_ENTRY:\n\
+       \    c = eq x, 0\n\
+       \    br c -> L_Z, L_N\n\
+       L_Z:\n\
+       \    return 0\n\
+       L_N:\n\
+       \    d = sub x, 1\n\
+       \    e = call @small2(d)\n\
+       \    f = call @recf(d)\n\
+       \    g = add e, f\n\
+       \    return g\n"
+      imm
+  in
+  let dir2 = tmpdir "ctxrec" in
+  let assemble_rec source =
+    Def_cache.assemble_obj (module Def_cache.Duck_store)
+      ~dir:dir2 ~source ~envtag:"ctxprobe" ~unit_id:"ctxrec"
+      ~load_source:(fun src -> Compile.load_source src)
+      ~verify:Compile.verify
+  in
+  let (_cold, _) = assemble_rec (rec_src 1) in
+  let (chg, _st) = assemble_rec (rec_src 3) in
+  check "ctx self-recursive splice = whole encode"
+    (chg = full_obj (rec_src 3))
+
+
 let () =
   (* partition exactness on the synthetic source *)
   let defs = Def_cache.split_definitions src_v1 in
   check "split partition = source"
-    (String.concat "" (List.map (fun d -> d.Def_cache.section) defs) = src_v1);
+    (String.concat "" (List.map (fun d -> Def_cache.section_of d) defs) = src_v1);
   let names = List.map (fun d -> d.Def_cache.name) defs in
   check "split names"
     (names = [ "__preamble__"; "K"; "sa_print_bytes"; "leaf"; "mid"; "top";
@@ -442,5 +521,6 @@ let () =
   run_obj_backend "file" (module Def_cache.File_store);
   run_batch_backend "duck" (module Def_cache.Duck_store);
   run_batch_backend "file" (module Def_cache.File_store);
+  run_ctx_probe ();
   Printf.printf "def_cache_test: %d passed; %d failed\n%!" !passed !failed;
   exit (if !failed = 0 then 0 else 1)
