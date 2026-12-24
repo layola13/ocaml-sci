@@ -154,6 +154,14 @@ type ctx = {
      table: literals are shared consts, and a borrow is not a
      transfer.  Cleared at every function entry. *)
   str_moved : (string, string * string) Hashtbl.t;
+  (* String slot registers bound from a string literal (or a
+     plain alias of one): the bytes are a shared const, so a
+     by-value use does not move the binding, exactly like a
+     literal operand itself.  Without this,
+     [let gb: string = "..."; f(gb); g(gb)] rejects on the
+     second use even though passing the literal twice is
+     clean.  Cleared when a pinned slot is reassigned. *)
+  str_literal : (string, unit) Hashtbl.t;
   (* unit 19: field place ("h.data", "h.inner.v") -> how it was
      moved, for owned (Vec / String / owned-aggregate) fields
      consumed by a by-value use.  A later read of the place, of
@@ -276,6 +284,20 @@ type ctx = {
      as may-write. *)
   may_write : (string * int, bool) Hashtbl.t;
   mutable may_write_ready : bool;
+  (* Return-view summary keyed by function name: the parameter
+     indices whose bytes the returned value may view (a [Str]
+     coercion of a String parameter, an aggregate holding
+     one, a forwarded call result).  Computed once by
+     [ensure_ret_view]; proto/extern functions are absent and
+     count as viewing every argument.  Without it the call
+     transfer in [aggregate_view_origins] must assume every
+     argument may be viewed by the result, which rejects the
+     owned-buffer constructor shape
+     [return str_from_string(format(...))] even though
+     [str_from_string] copies into a fresh buffer and views
+     nothing. *)
+  ret_view : (string, int list) Hashtbl.t;
+  mutable ret_view_ready : bool;
   (* unit 21 S3a (muse 65086): local borrows currently in
      scope as (variable, resolved origin place, group id),
      innermost first.  A plain [let] alias of a borrow shares
@@ -2140,6 +2162,7 @@ let check_not_moved ctx span name reg =
 let mark_string_moved ctx name reg how =
   if
     (not (Hashtbl.mem ctx.str_info reg))
+    && not (Hashtbl.mem ctx.str_literal reg)
     && not (Hashtbl.mem ctx.borrow_params name)
     && not (Hashtbl.mem ctx.ref_params name)
     && not (Hashtbl.mem ctx.str_moved reg)
@@ -10491,6 +10514,319 @@ and ty_can_carry_view ctx ty =
   in
   go [] ty
 
+(* Return-view summaries (see [ctx.ret_view]): abstract
+   interpretation over each view-carrying function's body,
+   tracking for every binding the parameter indices whose
+   bytes its value may view.  Explicit [Str { ptr, len }]
+   construction views nothing (the ptr field is a raw word);
+   a String/Str/aggregate parameter views itself; a call
+   views exactly the arguments its summary names (unknown
+   or proto callees view every argument); storing a view
+   into a field/element/receiver accumulates into the root
+   binding.  Fixpoint over mutual recursion, summaries only
+   grow.  Anything unmodelled stays conservative. *)
+and ensure_ret_view ctx : unit =
+  if not ctx.ret_view_ready then begin
+    ctx.ret_view_ready <- true;
+    let funcs =
+      Hashtbl.fold
+        (fun _ f acc -> if f.is_proto then acc else f :: acc)
+        ctx.sigs []
+    in
+    List.iter
+      (fun f -> Hashtbl.replace ctx.ret_view f.fname [])
+      funcs;
+    let union a b =
+      List.sort_uniq compare (a @ b)
+    in
+    let field_carries ty =
+      ty_can_carry_view ctx ty
+      || (match ty with
+          | Prim Sa_types.Ptr | Slice_ty (Prim Sa_types.U8) -> true
+          | _ -> false)
+    in
+    let scan_func (f : func_decl) : int list =
+      let returns = ref [] in
+      let lookup env name =
+        match List.assoc_opt name env with
+        | Some idxs -> idxs
+        | None -> []
+      in
+      let bind env name idxs =
+        (name, idxs) :: List.remove_assoc name env
+      in
+      let root_of (e : expr) : string option =
+        let rec go (e : expr) =
+          match e.edesc with
+          | Ident n -> Some n
+          | Field (base, _) | Index (base, _) | Deref base
+          | Ref base | Borrow base -> go base
+          | _ -> None
+        in
+        go e
+      in
+      let rec expr_origins env (e : expr) : int list =
+        match e.edesc with
+        | Ident n -> lookup env n
+        | Int_lit _ | Float_lit _ | Bool_lit _ | String_lit _
+        | None_ctor | Closure _ -> []
+        | Call ("__str_slice", base :: _) -> expr_origins env base
+        | Call (name, args) | Generic_call (name, _, args) -> (
+            match Hashtbl.find_opt ctx.ret_view name with
+            | Some idxs ->
+                List.concat_map
+                  (fun i ->
+                     match List.nth_opt args i with
+                     | Some arg -> expr_origins env arg
+                     | None -> [])
+                  idxs
+                |> List.sort_uniq compare
+            | None -> (
+                match Hashtbl.find_opt ctx.sigs name with
+                | Some callee when ty_can_carry_view ctx callee.ret_ty ->
+                    List.concat_map (expr_origins env) args
+                    |> List.sort_uniq compare
+                | _ -> []))
+        | Method_call (recv, mname, args) ->
+            let cands =
+              Hashtbl.fold
+                (fun (_, m) (mf, has_self) acc ->
+                   if m = mname then (mf, has_self) :: acc else acc)
+                ctx.methods []
+            in
+            if cands = [] then
+              union (expr_origins env recv)
+                (List.concat_map (expr_origins env) args)
+            else
+              List.concat_map
+                (fun (mf, has_self) ->
+                   let idxs =
+                     match Hashtbl.find_opt ctx.ret_view mf.fname with
+                     | Some idxs -> idxs
+                     | None ->
+                         List.mapi (fun i _ -> i) mf.params
+                   in
+                   List.concat_map
+                     (fun i ->
+                        if has_self && i = 0 then
+                          expr_origins env recv
+                        else
+                          let ai = if has_self then i - 1 else i in
+                          match List.nth_opt args ai with
+                          | Some arg -> expr_origins env arg
+                          | None -> [])
+                     idxs)
+                cands
+              |> List.sort_uniq compare
+        | Assoc_call (tname, mname, args) -> (
+            match Hashtbl.find_opt ctx.methods (tname, mname) with
+            | Some (mf, has_self) ->
+                let idxs =
+                  match Hashtbl.find_opt ctx.ret_view mf.fname with
+                  | Some idxs -> idxs
+                  | None -> List.mapi (fun i _ -> i) mf.params
+                in
+                List.concat_map
+                  (fun i ->
+                     let ai = if has_self then i - 1 else i in
+                     if ai < 0 then []
+                     else
+                       match List.nth_opt args ai with
+                       | Some arg -> expr_origins env arg
+                       | None -> [])
+                  idxs
+                |> List.sort_uniq compare
+            | None ->
+                List.concat_map (expr_origins env) args
+                |> List.sort_uniq compare)
+        | Struct_lit (name, fields, update)
+        | Generic_struct_lit (name, _, fields, update) ->
+            let from_fields =
+              List.concat_map
+                (fun (fname, value) ->
+                   let carries =
+                     match Hashtbl.find_opt ctx.structs name with
+                     | Some sl -> (
+                         match
+                           List.find_opt
+                             (fun (n, _, _) -> n = fname) sl.sl_fields
+                         with
+                         | Some (_, fty, _) -> field_carries fty
+                         | None -> true)
+                     | None -> true
+                   in
+                   if carries then expr_origins env value else [])
+                fields
+            in
+            let from_update =
+              match update with
+              | Some base -> expr_origins env base
+              | None -> []
+            in
+            union from_fields from_update
+        | Enum_lit (ename, vname, fields)
+        | Generic_enum_lit (ename, _, vname, fields) ->
+            List.concat_map
+              (fun (fname, value) ->
+                 let carries =
+                   match Hashtbl.find_opt ctx.enums ename with
+                   | Some el -> (
+                       match
+                         List.find_opt
+                           (fun (n, _, _, _) -> n = vname) el.el_variants
+                       with
+                       | Some (_, _, vfields, _) -> (
+                           match
+                             List.find_opt
+                               (fun (n, _, _) -> n = fname) vfields
+                           with
+                           | Some (_, fty, _) -> field_carries fty
+                           | None -> true)
+                       | None -> true)
+                   | None -> true
+                 in
+                 if carries then expr_origins env value else [])
+              fields
+            |> List.sort_uniq compare
+        | Some_ctor inner | Ok_ctor inner | Err_ctor inner
+        | Array_repeat (inner, _) | Field (inner, _)
+        | Try inner | Deref inner | Ref inner | Borrow inner ->
+            expr_origins env inner
+        | Array_lit elems ->
+            List.concat_map (expr_origins env) elems
+            |> List.sort_uniq compare
+        | Index (target, _) -> expr_origins env target
+        | If_expr (cond, then_b, else_b) ->
+            ignore (expr_origins env cond);
+            let t = block_tail_origins env then_b in
+            let e =
+              match else_b with
+              | Some b -> block_tail_origins env b
+              | None -> []
+            in
+            union t e
+        | Match_expr (scrut, arms) ->
+            let scrut_o = expr_origins env scrut in
+            List.concat_map
+              (fun (arm : match_arm) ->
+                 let names =
+                   match arm.pat.pdesc with
+                   | PEnum (_, _, ns) | PSome ns | POk ns | PErr ns
+                   | PGenericEnum (_, _, _, ns) -> ns
+                   | PWildcard | PNone -> []
+                 in
+                 let env =
+                   List.fold_left
+                     (fun env n ->
+                        if n = "_" then env else bind env n scrut_o)
+                     env names
+                 in
+                 (match arm.guard with
+                  | Some g -> ignore (expr_origins env g)
+                  | None -> ());
+                 block_tail_origins env arm.body)
+              arms
+            |> List.sort_uniq compare
+        | Switch_expr (scrut, cases) ->
+            ignore (expr_origins env scrut);
+            List.concat_map
+              (fun (c : switch_case) -> block_tail_origins env c.sbody)
+              cases
+            |> List.sort_uniq compare
+        | Apply (callee, args) ->
+            union (expr_origins env callee)
+              (List.concat_map (expr_origins env) args)
+        | Binary _ | Unary _ | Cast _ -> []
+      and block_tail_origins env (b : block) : int list =
+        let env = scan_block env b in
+        match b.tail with
+        | Some t -> expr_origins env t
+        | None -> []
+      and scan_block env (b : block) =
+        List.fold_left scan_stmt env b.stmts
+      and scan_stmt env (st : stmt) =
+        match st.sdesc with
+        | Let (name, _, value) ->
+            let env = mutate_receiver env value in
+            bind env name (expr_origins env value)
+        | Place_assign (target, op, value) -> (
+            let env = mutate_receiver env value in
+            match (op, target.edesc) with
+            | None, Ident n -> bind env n (expr_origins env value)
+            | _ -> (
+                match root_of target with
+                | Some n ->
+                    bind env n
+                      (union (lookup env n) (expr_origins env value))
+                | None -> env))
+        | Return (Some value) ->
+            let env = mutate_receiver env value in
+            returns := union !returns (expr_origins env value);
+            env
+        | Return None -> env
+        | Expr_stmt e -> mutate_receiver env e
+        | Block_stmt b ->
+            let _ = scan_block env b in
+            env
+        | While (cond, b) ->
+            ignore (expr_origins env cond);
+            let env1 = scan_block env b in
+            let _ = scan_block env1 b in
+            env1
+        | For (vname, lo, hi, b) ->
+            ignore (expr_origins env lo);
+            ignore (expr_origins env hi);
+            let _ = scan_block (bind env vname []) b in
+            env
+        | Break | Continue -> env
+      (* A method call on a place receiver may store its
+         arguments into the receiver (push/insert/...), so the
+         root binding accumulates their origins. *)
+      and mutate_receiver env (e : expr) =
+        match e.edesc with
+        | Method_call (recv, _, args) -> (
+            match root_of recv with
+            | Some n ->
+                bind env n
+                  (union (lookup env n)
+                     (List.concat_map (expr_origins env) args))
+            | None -> env)
+        | _ -> env
+      in
+      let env0 =
+        List.mapi (fun i (p : param) -> (p.pname, [ i ])) f.params
+      in
+      let env = scan_block env0 f.body in
+      (match f.body.tail with
+       | Some t -> returns := union !returns (expr_origins env t)
+       | None -> ());
+      !returns
+    in
+    let changed = ref true in
+    let rounds = ref 0 in
+    while !changed && !rounds < 64 do
+      changed := false;
+      incr rounds;
+      List.iter
+        (fun f ->
+           if ty_can_carry_view ctx f.ret_ty then begin
+             let cur =
+               match Hashtbl.find_opt ctx.ret_view f.fname with
+               | Some idxs -> idxs
+               | None -> []
+             in
+             if List.length cur < List.length f.params then begin
+               let next = union cur (scan_func f) in
+               if next <> cur then begin
+                 Hashtbl.replace ctx.ret_view f.fname next;
+                 changed := true
+               end
+             end
+           end)
+        funcs
+    done
+  end
+
 and dedupe_view_origins entries =
   List.fold_left
     (fun acc entry ->
@@ -10660,22 +10996,32 @@ and aggregate_view_origins ctx env (key : string) (e : expr)
   | Call (name, args) -> (
       match Hashtbl.find_opt ctx.sigs name with
       | Some f when ty_can_carry_view ctx f.ret_ty ->
+          (* Only arguments the callee's return may view
+             transfer (return-view summary); a proto/extern
+             callee has no summary and views every argument.
+             An owned-buffer constructor therefore transfers
+             nothing, however frame-local its argument was. *)
+          ensure_ret_view ctx;
+          let viewed = Hashtbl.find_opt ctx.ret_view name in
           let from_args =
             List.concat_map
               (fun (i, arg) ->
-                 let base =
-                   arg_carried_origins ctx env
-                     (List.nth_opt f.params i) arg
-                 in
-                 (* A String argument's bytes may be viewed
-                    by the returned aggregate (callee stores
-                    a [Str] view of its String parameter), so
-                    its source origin transfers too. *)
-                 if is_string_like ctx env arg then
-                   match str_view_origin_of ctx env arg with
-                   | Some origin -> origin :: base
-                   | None -> base
-                 else base)
+                 match viewed with
+                 | Some idxs when not (List.mem i idxs) -> []
+                 | _ ->
+                     let base =
+                       arg_carried_origins ctx env
+                         (List.nth_opt f.params i) arg
+                     in
+                     (* A String argument's bytes may be viewed
+                        by the returned aggregate (callee stores
+                        a [Str] view of its String parameter), so
+                        its source origin transfers too. *)
+                     if is_string_like ctx env arg then
+                       match str_view_origin_of ctx env arg with
+                       | Some origin -> origin :: base
+                       | None -> base
+                     else base)
               (List.mapi (fun i arg -> (i, arg)) args)
           in
           let annotated =
@@ -10686,42 +11032,94 @@ and aggregate_view_origins ctx env (key : string) (e : expr)
           collapsed
             (List.sort_uniq String.compare (from_args @ annotated))
       | _ -> [])
-  | Method_call (recv, _mname, args) -> (
+  | Method_call (recv, mname, args) -> (
       match static_ty ctx env e with
       | Some ty when ty_can_carry_view ctx ty ->
           (* Receiver and arguments transfer like call
-             arguments; a String argument may coerce to a
-             [Str] parameter inside, so its source origin
-             transfers too (conservative, loud on escape). *)
+             arguments, filtered by the return-view summary
+             when the method resolves to user impls; builtin
+             method names and unresolved methods stay
+             conservative (every position may be viewed). *)
+          ensure_ret_view ctx;
+          let builtin =
+            List.mem mname
+              [ "pop"; "unwrap"; "clone"; "iter"; "push"; "insert";
+                "remove"; "get"; "first"; "last" ]
+          in
+          let cands =
+            if builtin then []
+            else
+              Hashtbl.fold
+                (fun (_, m) (mf, has_self) acc ->
+                   if m = mname then (mf, has_self) :: acc else acc)
+                ctx.methods []
+          in
+          let position_viewed pos =
+            cands = []
+            || List.exists
+                 (fun (mf, has_self) ->
+                    match Hashtbl.find_opt ctx.ret_view mf.fname with
+                    | Some idxs ->
+                        List.mem
+                          (if pos < 0 then 0
+                           else if has_self then pos + 1
+                           else pos)
+                          idxs
+                    | None -> true)
+                 cands
+          in
           let from_args =
             List.concat_map
-              (fun arg ->
-                 let base = arg_carried_origins ctx env None arg in
-                 if is_string_like ctx env arg then
-                   match str_view_origin_of ctx env arg with
-                   | Some origin -> origin :: base
-                   | None -> base
-                 else base)
-              args
+              (fun (i, arg) ->
+                 if not (position_viewed i) then []
+                 else
+                   let base = arg_carried_origins ctx env None arg in
+                   if is_string_like ctx env arg then
+                     match str_view_origin_of ctx env arg with
+                     | Some origin -> origin :: base
+                     | None -> base
+                   else base)
+              (List.mapi (fun i arg -> (i, arg)) args)
           in
           let recv_origins =
-            match recv.edesc with
-            | Method_call (vrecv, ("pop" | "iter"), []) ->
-                (* Fused [v.pop().unwrap()]: the element
-                   carries the Vec's element origins. *)
-                carried_view_origins ctx env vrecv
-            | _ -> carried_view_origins ctx env recv
+            if not (position_viewed (-1)) then []
+            else
+              match recv.edesc with
+              | Method_call (vrecv, ("pop" | "iter"), []) ->
+                  (* Fused [v.pop().unwrap()]: the element
+                     carries the Vec's element origins. *)
+                  carried_view_origins ctx env vrecv
+              | _ -> carried_view_origins ctx env recv
           in
           collapsed
             (List.sort_uniq String.compare
                (recv_origins @ from_args))
       | _ -> [])
-  | Assoc_call (_, _, args) -> (
+  | Assoc_call (tname, mname, args) -> (
       match static_ty ctx env e with
       | Some ty when ty_can_carry_view ctx ty ->
+          ensure_ret_view ctx;
+          let viewed =
+            match Hashtbl.find_opt ctx.methods (tname, mname) with
+            | Some (mf, has_self) -> (
+                match Hashtbl.find_opt ctx.ret_view mf.fname with
+                | Some idxs ->
+                    Some
+                      (List.filter_map
+                         (fun i ->
+                            let ai = if has_self then i - 1 else i in
+                            if ai >= 0 then Some ai else None)
+                         idxs)
+                | None -> None)
+            | None -> None
+          in
           collapsed
             (List.concat_map
-               (arg_carried_origins ctx env None) args
+               (fun (i, arg) ->
+                  match viewed with
+                  | Some idxs when not (List.mem i idxs) -> []
+                  | _ -> arg_carried_origins ctx env None arg)
+               (List.mapi (fun i arg -> (i, arg)) args)
             |> List.sort_uniq String.compare)
       | _ -> [])
   | If_expr (_, then_b, else_b) ->
@@ -10766,10 +11164,22 @@ and origins_for_expected ctx env (key : string) (fty : ty)
         || static_ty ctx env value = Some (Struct_ty "Str"))
   then
     match aggregate_view_origins ctx env key value with
-    | [] -> (
-        match str_view_origin_of ctx env value with
-        | Some origin -> [ (key, origin) ]
-        | None -> [])
+    | [] ->
+        (* Only a coerced String/substring source with no
+           registered origin falls back to the frame-local
+           sentinel.  An already-[Str] value (explicit
+           [Str { ptr, len }] construction from raw words, a
+           call returning an owned [Str], a place with no
+           registered view) carries exactly the origins
+           [aggregate_view_origins] found -- none -- so the
+           str_util owned-buffer constructors return cleanly
+           instead of being misread as a view of a
+           frame-local String. *)
+        if is_string_like ctx env value then
+          match str_view_origin_of ctx env value with
+          | Some origin -> [ (key, origin) ]
+          | None -> []
+        else []
     | entries -> entries
   else
     match (fty, value.edesc) with
@@ -17845,6 +18255,13 @@ and lower_stmt ctx env (s : stmt) : env * bool =
              | _ -> Hashtbl.find_opt ctx.str_durable text <> Some true
            in
            Hashtbl.replace ctx.str_slots slot slot_owned;
+           (* Literal-bound slot: shared const bytes, by-value
+              uses do not move it (see [ctx.str_literal]). *)
+           (match value.edesc with
+            | String_lit _ -> Hashtbl.replace ctx.str_literal slot ()
+            | Ident _ when Hashtbl.mem ctx.str_literal text ->
+                Hashtbl.replace ctx.str_literal slot ()
+            | _ -> ());
            (match Hashtbl.find_opt ctx.str_lens text with
             | Some len -> Hashtbl.replace ctx.str_lens slot len
             | None -> ());
@@ -18578,6 +18995,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                           the ptr slot and its len slot (see
                           [pin_carried_strings]). *)
                        Hashtbl.remove ctx.str_moved old_reg;
+                       Hashtbl.remove ctx.str_literal old_reg;
                        (match Hashtbl.find_opt ctx.str_lens old_reg with
                         | Some slot ->
                             (match
@@ -19787,6 +20205,7 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
 let lower_func ctx (f : func_decl) =
   (* Unit 18: String move state is per function. *)
   Hashtbl.clear ctx.str_moved;
+  Hashtbl.clear ctx.str_literal;
   (* Unit 19: field-place move and loop state are per function. *)
   Hashtbl.clear ctx.place_moved;
   (* Unit 21 S3b L2b: raw-ptr alloc ownership is per function. *)
@@ -20468,6 +20887,7 @@ let lower_test ctx (t : test_decl) =
      made a local cell's [borrow()] load its payload word
      as a pointer). *)
   Hashtbl.clear ctx.str_moved;
+  Hashtbl.clear ctx.str_literal;
   Hashtbl.clear ctx.place_moved;
   Hashtbl.clear ctx.raw_ptr_alloc_regs;
   Hashtbl.clear ctx.raw_ptr_owned;
@@ -20719,6 +21139,7 @@ let lower_program (prog : program) : string =
     str_maxlen = Hashtbl.create 16;
     str_durable = Hashtbl.create 16;
     str_moved = Hashtbl.create 16;
+    str_literal = Hashtbl.create 16;
     place_moved = Hashtbl.create 16;
     in_return = false; loop_frames = [];
       need_print_extern = false; need_str_eq_helper = false;
@@ -20737,6 +21158,7 @@ let lower_program (prog : program) : string =
       borrow_params = Hashtbl.create 8;
       ref_params = Hashtbl.create 8;
       may_write = Hashtbl.create 64; may_write_ready = false;
+      ret_view = Hashtbl.create 64; ret_view_ready = false;
       active_borrows = []; borrow_group_counter = 0;
       view_origins = []; view_invalidated = Hashtbl.create 8;
       cur_ret_origin = None;
