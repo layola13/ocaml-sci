@@ -5428,6 +5428,231 @@ let () =
      out = cur_out
      && (match oc with Whole_fallback _ -> true | _ -> false));
 
+  (* AL: sla_version single source + cache epoch.
+     Version/epoch come only from [Compiler_version]
+     (built-in constants, no env override); the envtag
+     preimage carries plaintext [sla_version=]/[sla_epoch=]
+     labels after the build fingerprint and before the
+     switch list; a prev pair / graph manifest minted
+     under another version or epoch (exact tag + stamp,
+     poisoned output, valid digest) is refused, falls
+     back to whole, and re-mints under the current tag --
+     stale output is never served. *)
+  check "alver: version/epoch single source"
+    (sla_version = Compiler_version.version
+     && sla_cache_epoch = Compiler_version.cache_epoch
+     && sla_cache_tag = Compiler_version.cache_tag
+     && sla_cache_stamp = Compiler_version.sla_cache_stamp
+     && Compiler_version.version_string
+        = "ocaml-sci " ^ Compiler_version.version
+     && Compiler_version.cache_tag
+        = Compiler_version.version ^ "+epoch"
+          ^ string_of_int Compiler_version.cache_epoch);
+  check "alver: sla/sa labels derive from single source"
+    (Compiler_version.sla_version_label
+     = "sla_version=" ^ sla_version
+     && Compiler_version.sla_epoch_label
+        = "sla_epoch=" ^ string_of_int sla_cache_epoch
+     && Compiler_version.sa_version_label
+        = "sa_version=" ^ sla_version
+     && Compiler_version.sa_epoch_label
+        = "sa_epoch=" ^ string_of_int sla_cache_epoch
+     && sla_cache_stamp = "sla=" ^ sla_cache_tag);
+  check "alver: preimage fingerprint/labels/switches order"
+    (match
+       String.split_on_char '\n'
+         (envtag_preimage_sla_with ~version:"9.9.9-al"
+            ~epoch:42 ())
+     with
+     | fp :: v :: e :: sw :: _ ->
+         fp = build_fingerprint ()
+         && v = "sla_version=9.9.9-al" && e = "sla_epoch=42"
+         && sw
+            = "SLA_COPY_MARK="
+              ^ Option.value (Sys.getenv_opt "SLA_COPY_MARK")
+                  ~default:"<unset>"
+     | _ -> false);
+  check "alver: current preimage carries current labels"
+    (match String.split_on_char '\n' (envtag_preimage_sla ()) with
+     | _fp :: v :: e :: _ ->
+         v = Compiler_version.sla_version_label
+         && e = Compiler_version.sla_epoch_label
+     | _ -> false);
+  check "alver: version-only or epoch-only change rekeys"
+    (envtag_sla ()
+     = envtag_sla_with ~version:sla_version
+         ~epoch:sla_cache_epoch ()
+     && envtag_sla_with ~version:"0.0.0-al-old"
+          ~epoch:sla_cache_epoch ()
+        <> envtag_sla ()
+     && envtag_sla_with ~version:"999.0.0-al-future"
+          ~epoch:sla_cache_epoch ()
+        <> envtag_sla ()
+     && envtag_sla_with ~version:sla_version
+          ~epoch:(sla_cache_epoch + 1) ()
+        <> envtag_sla ()
+     && envtag_sla_with ~version:sla_version
+          ~epoch:(sla_cache_epoch - 1) ()
+        <> envtag_sla ());
+  check "alver: env cannot override version/epoch"
+    (let before = envtag_sla () in
+     Unix.putenv "SLA_VERSION" "999.0.0-env";
+     Unix.putenv "SA_VERSION" "999.0.0-env";
+     Unix.putenv "SLA_EPOCH" "999";
+     Unix.putenv "SLA_CACHE_EPOCH" "999";
+     let ok =
+       envtag_sla () = before
+       && sla_version = Compiler_version.version
+       && sla_cache_epoch = Compiler_version.cache_epoch
+     in
+     Unix.putenv "SLA_VERSION" "";
+     Unix.putenv "SA_VERSION" "";
+     Unix.putenv "SLA_EPOCH" "";
+     Unix.putenv "SLA_CACHE_EPOCH" "";
+     ok);
+  let al_src = "fn alver() -> i32 { return 7; }" in
+  let al_whole = Sla_frontend.compile_to_sa al_src in
+  let al_stale = "STALE-AL-OUT" in
+  let al_read path =
+    let ic = open_in_bin path in
+    let d = really_input_string ic (in_channel_length ic) in
+    close_in ic; d
+  in
+  let al_header path =
+    let d = al_read path in
+    String.sub d 0 (String.index d '\n')
+  in
+  let al_mint_poison ~dir ~key ~version ~epoch =
+    ensure_dir_p dir;
+    write_file (prev_pair_path ~dir ~key)
+      (Printf.sprintf
+         "sla-defcache-prev %d %s %s %s\n%d %d %s\n%s%s"
+         prev_format_version Sys.ocaml_version
+         (envtag_sla_with ~version ~epoch ())
+         (Compiler_version.sla_cache_stamp_of ~version ~epoch)
+         (String.length al_src) (String.length al_stale)
+         (Digest.to_hex (Digest.string (al_src ^ al_stale)))
+         al_src al_stale)
+  in
+  let al_dir = cache_dir ^ "-alver" in
+  save_prev_pair ~dir:al_dir ~key:"/probe/alver.sla"
+    ~source:al_src ~out:al_whole;
+  check "alver: prev header plaintext stamp"
+    (al_header (prev_pair_path ~dir:al_dir ~key:"/probe/alver.sla")
+     = Printf.sprintf "sla-defcache-prev %d %s %s %s"
+         prev_format_version Sys.ocaml_version (envtag_sla ())
+         sla_cache_stamp
+     && load_prev_pair ~dir:al_dir ~key:"/probe/alver.sla"
+        = Ok { prev_source = al_src; prev_out = al_whole });
+  al_mint_poison ~dir:al_dir ~key:"/probe/alver.sla"
+    ~version:"0.0.0-al-old" ~epoch:sla_cache_epoch;
+  check "alver: old-version poisoned pair refused"
+    (match load_prev_pair ~dir:al_dir ~key:"/probe/alver.sla" with
+     | Error (Prev_envtag _) -> true
+     | _ -> false);
+  check "alver: old-version whole fallback, no stale, healed"
+    (match
+       compile_cached_or_whole ~enabled:true ~dir:al_dir
+         ~key:"/probe/alver.sla" ~source:al_src
+         ~whole:(fun () -> al_whole)
+     with
+     | out, Whole_fallback (Prev_envtag _) ->
+         out = al_whole && out <> al_stale
+         && load_prev_pair ~dir:al_dir ~key:"/probe/alver.sla"
+            = Ok { prev_source = al_src; prev_out = al_whole }
+     | _ -> false);
+  al_mint_poison ~dir:al_dir ~key:"/probe/alver.sla"
+    ~version:sla_version ~epoch:(sla_cache_epoch - 1);
+  check "alver: old-epoch poisoned pair refused"
+    (match load_prev_pair ~dir:al_dir ~key:"/probe/alver.sla" with
+     | Error (Prev_envtag _) -> true
+     | _ -> false);
+  check "alver: old-epoch whole fallback, no stale, healed"
+    (match
+       compile_cached_or_whole ~enabled:true ~dir:al_dir
+         ~key:"/probe/alver.sla" ~source:al_src
+         ~whole:(fun () -> al_whole)
+     with
+     | out, Whole_fallback (Prev_envtag _) ->
+         out = al_whole && out <> al_stale
+         && load_prev_pair ~dir:al_dir ~key:"/probe/alver.sla"
+            = Ok { prev_source = al_src; prev_out = al_whole }
+     | _ -> false);
+  check "alver: future version/epoch pair refused"
+    (al_mint_poison ~dir:al_dir ~key:"/probe/alver.sla"
+       ~version:"999.0.0-al-future"
+       ~epoch:(sla_cache_epoch + 1);
+     match load_prev_pair ~dir:al_dir ~key:"/probe/alver.sla" with
+     | Error (Prev_envtag _) -> true
+     | _ -> false);
+  check "alver: missing/mismatched stamp refused"
+    (ensure_dir_p al_dir;
+     write_file (prev_pair_path ~dir:al_dir ~key:"/probe/alver.sla")
+       (Printf.sprintf
+          "sla-defcache-prev %d %s %s\n%d %d %s\n%s%s"
+          prev_format_version Sys.ocaml_version (envtag_sla ())
+          (String.length al_src) (String.length al_stale)
+          (Digest.to_hex (Digest.string (al_src ^ al_stale)))
+          al_src al_stale);
+     let no_stamp =
+       match load_prev_pair ~dir:al_dir ~key:"/probe/alver.sla" with
+       | Error (Prev_envtag _) -> true
+       | _ -> false
+     in
+     write_file (prev_pair_path ~dir:al_dir ~key:"/probe/alver.sla")
+       (Printf.sprintf
+          "sla-defcache-prev %d %s %s %s\n%d %d %s\n%s%s"
+          prev_format_version Sys.ocaml_version (envtag_sla ())
+          (Compiler_version.sla_cache_stamp_of
+             ~version:"0.0.0-al-old" ~epoch:sla_cache_epoch)
+          (String.length al_src) (String.length al_stale)
+          (Digest.to_hex (Digest.string (al_src ^ al_stale)))
+          al_src al_stale);
+     no_stamp
+     &&
+     match load_prev_pair ~dir:al_dir ~key:"/probe/alver.sla" with
+     | Error (Prev_envtag _) -> true
+     | _ -> false);
+  let al_gdir = cache_dir ^ "-alver-graph" in
+  save_graph_manifest ~cache_dir:al_gdir ~key:"/probe/alver.sla"
+    ~root:al_src ~deps:[];
+  check "alver: graph header plaintext stamp + loads"
+    (al_header
+       (graph_manifest_path ~cache_dir:al_gdir
+          ~key:"/probe/alver.sla")
+     = Printf.sprintf "sla-defcache-graphprev 1 %s %s %s"
+         Sys.ocaml_version (envtag_sla ()) sla_cache_stamp
+     && load_graph_manifest ~cache_dir:al_gdir
+          ~key:"/probe/alver.sla"
+        <> None);
+  check "alver: old-version/old-epoch graph refused"
+    (let path =
+       graph_manifest_path ~cache_dir:al_gdir
+         ~key:"/probe/alver.sla"
+     in
+     let saved = al_read path in
+     let nl = String.index saved '\n' in
+     let rest =
+       String.sub saved nl (String.length saved - nl)
+     in
+     let forge ~version ~epoch =
+       write_file path
+         (Printf.sprintf "sla-defcache-graphprev 1 %s %s %s%s"
+            Sys.ocaml_version
+            (envtag_sla_with ~version ~epoch ())
+            (Compiler_version.sla_cache_stamp_of ~version
+               ~epoch)
+            rest);
+       load_graph_manifest ~cache_dir:al_gdir
+         ~key:"/probe/alver.sla"
+       = None
+     in
+     forge ~version:"0.0.0-al-old" ~epoch:sla_cache_epoch
+     && forge ~version:sla_version
+          ~epoch:(sla_cache_epoch - 1)
+     && forge ~version:"999.0.0-al-future"
+          ~epoch:(sla_cache_epoch + 1));
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

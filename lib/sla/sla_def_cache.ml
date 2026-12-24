@@ -4065,12 +4065,15 @@ let compile_prev_or_whole ~enabled ~prev_source ~prev_out
 (* Layer 2b step 16: persist the prev pair keyed by file, and
    a gated entry a real caller (compile_to_sa) can sit behind
    SLA_DEFCACHE.  On-disk format, strict:
-     "sla-defcache-prev 1 <ocaml_version>\n"
+     "sla-defcache-prev <fmt> <ocaml_version> <envtag> \
+      sla=<version>+epoch<n>\n"
      "<src_len> <out_len> <digest_hex(src ^ out)>\n"
      <src bytes><out bytes>            (exact EOF)
    Missing file is [Prev_missing]; a foreign format/compiler
-   version is [Prev_version]; any truncation, length or
-   digest mismatch is [Prev_corrupt].  Every doubt falls back
+   version is [Prev_version]; an envtag/stamp mismatch (other
+   sla_version or cache epoch) is [Prev_envtag]; any
+   truncation, length or digest mismatch is [Prev_corrupt].
+   Every doubt falls back
    to whole lowering with the reason, never a guess.  Writes
    are atomic (temp file in the same directory + rename).
    Bump the format version whenever lowering output shape
@@ -4132,16 +4135,36 @@ let rec ensure_dir_p dir =
 
 (* Layer 2b step 68 (BEAR alignment): envtag + transaction
    lock.  [envtag_sla] digests the build fingerprint (OCaml
-   version, prev format, executable size/mtime when stat-able)
-   plus every environment switch that can change emitted SA.
-   A persisted prev pair minted under a different envtag is
-   refused ([Prev_envtag]) and the compile falls back to
-   whole, then re-mints under the current tag (rekey by
-   rewrite); textual entries are keyed with the tag, so a
-   switch change orphans them instead of reusing them.
+   version, prev format, executable size/mtime when stat-able),
+   then the plaintext label segment [sla_version=<v>] /
+   [sla_epoch=<n>] (AL: version + cache epoch from the single
+   source [Compiler_version], never from the environment),
+   then every environment switch that can change emitted SA.
+   The label segment sits after the build fingerprint and
+   before the switch list, plaintext in the preimage, so it
+   stays auditable before digesting.  A persisted prev pair
+   minted under a different envtag (another version, another
+   epoch, another switch set) is refused ([Prev_envtag]) and
+   the compile falls back to whole, then re-mints under the
+   current tag (rekey by rewrite); textual and whole-SA
+   entries are keyed with the tag, so a version/epoch/switch
+   change orphans them instead of reusing them.  Prev-pair
+   and graph-manifest headers also carry the plaintext stamp
+   [sla=<version>+epoch<n>], required to match exactly.
    Excluded by design: SLA_DEFCACHE / SLA_DEFCACHE_DIR /
    SLA_DEFCACHE_LOCK_TIMEOUT_MS (cache plumbing, not codegen)
    and stats/debug switches that do not change output. *)
+
+(* Derived aliases only: the constants live in
+   [Compiler_version] (lib/compiler_version.ml), the one
+   definition site for the whole tree. *)
+let sla_version = Compiler_version.version
+
+let sla_cache_epoch = Compiler_version.cache_epoch
+
+let sla_cache_tag = Compiler_version.cache_tag
+
+let sla_cache_stamp = Compiler_version.sla_cache_stamp
 let envtag_switches =
   [ "SLA_COPY_MARK"; "SLA_COPY_OUTLINE_MIN"; "SLA_MOVE";
     "SLA_MOVE_OUTLINE_BYTES"; "SLA_REL_OUTLINE"; "SLA_MEMCPY";
@@ -4155,15 +4178,34 @@ let envtag_excluded =
     "SLA_DEFCACHE_EVICT_INTERVAL_S";
     "SLA_DEFCACHE_WHOLE_SA_KEEP"; "SLA_DEFCACHE_TRACE" ]
 
+(* Envtag preimage, plaintext and auditable: build
+   fingerprint line, then [sla_version=] / [sla_epoch=]
+   label lines, then one [KEY=value] line per switch.
+   Parameterised on version/epoch so negative tests can
+   mint an exact foreign-version / foreign-epoch tag
+   without touching the environment (which is never
+   consulted for the version). *)
+let envtag_preimage_with ~version ~epoch ~build pairs =
+  String.concat "\n"
+    (build
+     :: Compiler_version.sla_version_label_of version
+     :: Compiler_version.sla_epoch_label_of epoch
+     :: List.map
+          (fun (k, v) -> k ^ "=" ^ Option.value v ~default:"<unset>")
+          pairs)
+
+let envtag_preimage ~build pairs =
+  envtag_preimage_with ~version:sla_version
+    ~epoch:sla_cache_epoch ~build pairs
+
+let envtag_of_pairs_with ~version ~epoch ~build pairs =
+  Digest.to_hex
+    (Digest.string
+       (envtag_preimage_with ~version ~epoch ~build pairs))
+
 let envtag_of_pairs ~build pairs =
-  let body =
-    String.concat "\n"
-      (build
-       :: List.map
-            (fun (k, v) -> k ^ "=" ^ Option.value v ~default:"<unset>")
-            pairs)
-  in
-  Digest.to_hex (Digest.string body)
+  envtag_of_pairs_with ~version:sla_version
+    ~epoch:sla_cache_epoch ~build pairs
 
 let build_fingerprint () =
   let exe =
@@ -4176,9 +4218,22 @@ let build_fingerprint () =
   Printf.sprintf "ocaml=%s prevfmt=%d exe=%s" Sys.ocaml_version
     prev_format_version exe
 
-let envtag_sla () =
-  envtag_of_pairs ~build:(build_fingerprint ())
+let envtag_preimage_sla_with ~version ~epoch () =
+  envtag_preimage_with ~version ~epoch
+    ~build:(build_fingerprint ())
     (List.map (fun k -> (k, Sys.getenv_opt k)) envtag_switches)
+
+let envtag_preimage_sla () =
+  envtag_preimage_sla_with ~version:sla_version
+    ~epoch:sla_cache_epoch ()
+
+let envtag_sla_with ~version ~epoch () =
+  Digest.to_hex
+    (Digest.string
+       (envtag_preimage_sla_with ~version ~epoch ()))
+
+let envtag_sla () =
+  envtag_sla_with ~version:sla_version ~epoch:sla_cache_epoch ()
 
 let lock_timeout_ms_of_value = function
   | Some txt -> (
@@ -4545,8 +4600,9 @@ let save_prev_pair ~dir ~key ~source ~out =
   in
   let oc = open_out_bin tmp in
   (try
-     Printf.fprintf oc "sla-defcache-prev %d %s %s\n%d %d %s\n"
+     Printf.fprintf oc "sla-defcache-prev %d %s %s %s\n%d %d %s\n"
        prev_format_version Sys.ocaml_version (envtag_sla ())
+       sla_cache_stamp
        (String.length source) (String.length out)
        (Digest.to_hex (Digest.string (source ^ out)));
      output_string oc source;
@@ -4586,7 +4642,7 @@ let load_prev_pair ~dir ~key : (prev_pair, fallback_reason) result =
           then Error (Prev_version header)
           else if
             String.sub header plen (String.length header - plen)
-            <> envtag_sla ()
+            <> envtag_sla () ^ " " ^ sla_cache_stamp
           then
             Error
               (Prev_envtag
@@ -6105,8 +6161,9 @@ let save_graph_manifest ~cache_dir ~key ~root ~deps =
   in
   let oc = open_out_bin tmp in
   (try
-     Printf.fprintf oc "sla-defcache-graphprev 1 %s %s\n%d %s\n"
-       Sys.ocaml_version (envtag_sla ()) (String.length body)
+     Printf.fprintf oc "sla-defcache-graphprev 1 %s %s %s\n%d %s\n"
+       Sys.ocaml_version (envtag_sla ()) sla_cache_stamp
+       (String.length body)
        (Digest.to_hex (Digest.string body));
      output_string oc body;
      close_out oc
@@ -6132,8 +6189,8 @@ let load_graph_manifest ~cache_dir ~key : graph_manifest option =
       | Some nl1 -> (
           let header = String.sub data 0 nl1 in
           let want =
-            Printf.sprintf "sla-defcache-graphprev 1 %s %s"
-              Sys.ocaml_version (envtag_sla ())
+            Printf.sprintf "sla-defcache-graphprev 1 %s %s %s"
+              Sys.ocaml_version (envtag_sla ()) sla_cache_stamp
           in
           if header <> want then None
           else
