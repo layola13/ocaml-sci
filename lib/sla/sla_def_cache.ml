@@ -3422,6 +3422,58 @@ let decl_index_before prev def_idx =
   in
   go 0 0 prev
 
+(* Layer 2b step 67: one fold over prev decls computing
+   everything [reuse_prev_prog] used to scan for separately:
+   generic existence (was [List.exists]), struct/enum/func
+   counts (was three [count_decl] folds plus an impl-method
+   fold) and the parser seed (was two [filter_map]s and a
+   [concat_map]) -- seven walks over the decl list become
+   one.  Seed lists keep decl order (reversed accumulation,
+   one [List.rev] each; variants fold in order then rev).
+   Tradeoff: seed name lists are built even when the
+   generic/count checks then bail, where the old code built
+   them only after passing; they are proportional to
+   struct/enum count, empty on a func-only chain. *)
+let decl_stats_seed decls =
+  let generic, nstruct, nenum, nfn, structs_rev, enums_rev,
+      variants_rev =
+    List.fold_left
+      (fun (generic, ns, ne, nfn, structs, enums, variants) decl ->
+         match decl with
+         | Sla_ast.Func f ->
+             ( generic || f.Sla_ast.ftparams <> [],
+               ns, ne, nfn + 1, structs, enums, variants )
+         | Sla_ast.Impl im ->
+             ( generic
+               || List.exists
+                    (fun (m, _) -> m.Sla_ast.ftparams <> [])
+                    im.Sla_ast.imethods,
+               ns, ne,
+               nfn + List.length im.Sla_ast.imethods,
+               structs, enums, variants )
+         | Sla_ast.Struct s ->
+             ( generic, ns + 1, ne, nfn,
+               s.Sla_ast.sname :: structs, enums, variants )
+         | Sla_ast.Enum e ->
+             ( generic, ns, ne + 1, nfn, structs,
+               e.Sla_ast.ename :: enums,
+               List.fold_left
+                 (fun acc v ->
+                    ( e.Sla_ast.ename,
+                      v.Sla_ast.vname,
+                      if v.Sla_ast.vtuple then `Tuple
+                      else if v.Sla_ast.vfields <> [] then `Struct
+                      else `Unit )
+                    :: acc)
+                 variants e.Sla_ast.evariants )
+         | _ -> (generic, ns, ne, nfn, structs, enums, variants))
+      (false, 0, 0, 0, [], [], [])
+      decls
+  in
+  ( generic, nstruct, nenum, nfn,
+    ( List.rev structs_rev, List.rev enums_rev, [],
+      List.rev variants_rev ) )
+
 let reuse_prev_prog ~prev_source ~prev_prog ~source ~name :
     Sla_ast.program option =
   try
@@ -3436,32 +3488,8 @@ let reuse_prev_prog ~prev_source ~prev_prog ~source ~name :
             let decls = prev_prog.Sla_ast.decls in
             if not (signatures_match prev decls) then None
             else
-              let generic =
-                List.exists
-                  (function
-                    | Sla_ast.Func f -> f.Sla_ast.ftparams <> []
-                    | Sla_ast.Impl im ->
-                        List.exists
-                          (fun (m, _) -> m.Sla_ast.ftparams <> [])
-                          im.Sla_ast.imethods
-                    | _ -> false)
-                  decls
-              in
-              let count_decl pred =
-                List.fold_left
-                  (fun acc d -> if pred d then acc + 1 else acc)
-                  0 decls
-              in
-              let fn_expected =
-                count_decl (function
-                  | Sla_ast.Func _ -> true
-                  | _ -> false)
-                + List.fold_left
-                    (fun acc -> function
-                      | Sla_ast.Impl im ->
-                          acc + List.length im.Sla_ast.imethods
-                      | _ -> acc)
-                    0 decls
+              let generic, nstruct, nenum, fn_expected, seed =
+                decl_stats_seed decls
               in
               let prev_struct, prev_enum, prev_fn =
                 count_struct_enum_fn prev_source
@@ -3471,45 +3499,12 @@ let reuse_prev_prog ~prev_source ~prev_prog ~source ~name :
               in
               if
                 generic
-                || prev_struct
-                   <> count_decl (function
-                        | Sla_ast.Struct _ -> true
-                        | _ -> false)
-                || prev_enum
-                   <> count_decl (function
-                        | Sla_ast.Enum _ -> true
-                        | _ -> false)
+                || prev_struct <> nstruct
+                || prev_enum <> nenum
                 || prev_fn <> fn_expected
                 || cd_struct <> 0 || cd_enum <> 0 || cd_fn <> 1
               then None
               else
-                let seed =
-                  ( List.filter_map
-                      (function
-                        | Sla_ast.Struct s -> Some s.Sla_ast.sname
-                        | _ -> None)
-                      decls,
-                    List.filter_map
-                      (function
-                        | Sla_ast.Enum e -> Some e.Sla_ast.ename
-                        | _ -> None)
-                      decls,
-                    [],
-                    List.concat_map
-                      (function
-                        | Sla_ast.Enum e ->
-                            List.map
-                              (fun v ->
-                                 ( e.Sla_ast.ename,
-                                   v.Sla_ast.vname,
-                                   if v.Sla_ast.vtuple then `Tuple
-                                   else if v.Sla_ast.vfields <> []
-                                   then `Struct
-                                   else `Unit ))
-                              e.Sla_ast.evariants
-                        | _ -> [])
-                      decls )
-                in
                 match
                   (Sla_parser.parse_source ~seed cd.section)
                     .Sla_ast.decls

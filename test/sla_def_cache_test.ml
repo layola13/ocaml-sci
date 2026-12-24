@@ -4601,6 +4601,124 @@ let () =
   check "e2e66: 400-def successive chain x30 byte-equal off"
     !chain66_bench_ok;
 
+  (* layer2b-67: decl_stats_seed single fold vs old seven
+     scans (exists generic, three count_decl, impl-method
+     fold, seed filter_map/filter_map/concat_map), over
+     parsed decl lists: empty, func-only, struct/enum with
+     unit/tuple/struct variants in order, impl methods,
+     generic func, generic impl method. *)
+  let old67 decls =
+    let generic =
+      List.exists
+        (function
+          | Sla_ast.Func f -> f.Sla_ast.ftparams <> []
+          | Sla_ast.Impl im ->
+              List.exists
+                (fun (m, _) -> m.Sla_ast.ftparams <> [])
+                im.Sla_ast.imethods
+          | _ -> false)
+        decls
+    in
+    let count_decl pred =
+      List.fold_left
+        (fun acc d -> if pred d then acc + 1 else acc)
+        0 decls
+    in
+    let fn_expected =
+      count_decl (function Sla_ast.Func _ -> true | _ -> false)
+      + List.fold_left
+          (fun acc -> function
+            | Sla_ast.Impl im ->
+                acc + List.length im.Sla_ast.imethods
+            | _ -> acc)
+          0 decls
+    in
+    ( generic,
+      count_decl (function Sla_ast.Struct _ -> true | _ -> false),
+      count_decl (function Sla_ast.Enum _ -> true | _ -> false),
+      fn_expected,
+      ( List.filter_map
+          (function
+            | Sla_ast.Struct s -> Some s.Sla_ast.sname | _ -> None)
+          decls,
+        List.filter_map
+          (function
+            | Sla_ast.Enum e -> Some e.Sla_ast.ename | _ -> None)
+          decls,
+        [],
+        List.concat_map
+          (function
+            | Sla_ast.Enum e ->
+                List.map
+                  (fun v ->
+                     ( e.Sla_ast.ename,
+                       v.Sla_ast.vname,
+                       if v.Sla_ast.vtuple then `Tuple
+                       else if v.Sla_ast.vfields <> [] then `Struct
+                       else `Unit ))
+                  e.Sla_ast.evariants
+            | _ -> [])
+          decls ) )
+  in
+  let decls67 src = (Sla_parser.parse_source src).Sla_ast.decls in
+  let variants67 =
+    [ [];
+      decls67 "fn a() -> i32 { return 1; } fn b() -> i32 { return 2; }";
+      decls67
+        "struct P { x: i32 } enum E { U, T(i32), S { y: i32 } } \
+         struct Q { z: i32 } enum F { V, W(P) } \
+         fn a() -> i32 { return 1; }";
+      decls67
+        "struct P { x: i32 } impl P { fn m(self) -> i32 { return self.x; } \
+         fn n(self) -> i32 { return 2; } } fn a() -> i32 { return 1; }";
+      decls67 "fn id<T>(x: T) -> T { return x; } fn a() -> i32 { return 1; }";
+      (* generic impl method: parser rejects, build by hand *)
+      [ Sla_ast.Impl
+          { Sla_ast.itype = "P";
+            imethods =
+              [ ( { Sla_ast.fname = "m"; ftparams = [ "T" ];
+                    params = []; ret_ty = Sla_ast.Prim Sa_types.I32;
+                    ret_borrow_origin = None;
+                    body = { Sla_ast.stmts = []; tail = None };
+                    is_extern = false; is_proto = false;
+                    is_variadic = false; va_name = None;
+                    fspan = Sla_error.dummy_span },
+                  true ) ];
+            ispan = Sla_error.dummy_span } ];
+      decls67 "@test \"t1\"() { } fn a() -> i32 { return 1; }" ]
+  in
+  check "e2e67: decl_stats_seed matches old seven scans"
+    (List.for_all (fun d -> decl_stats_seed d = old67 d) variants67);
+  check "e2e67: pinned counts and seed order"
+    (let g, ns, ne, nfn, (ss, es, mid, vs) =
+       decl_stats_seed (List.nth variants67 2)
+     in
+     (not g) && ns = 2 && ne = 2 && nfn = 1
+     && ss = [ "P"; "Q" ] && es = [ "E"; "F" ] && mid = []
+     && vs
+        = [ ("E", "U", `Unit); ("E", "T", `Tuple);
+            ("E", "S", `Struct); ("F", "V", `Unit);
+            ("F", "W", `Tuple) ]);
+  let chain67_idx = ref 0 in
+  let chain67_bench_ok = ref true in
+  bench43 "compile_prev67_chain400def" (fun () ->
+    let prev, prev_out, cur, cur_off =
+      List.nth chain53_pairs !chain67_idx
+    in
+    incr chain67_idx;
+    match
+      compile_prev_or_whole ~enabled:true ~prev_source:prev
+        ~prev_out ~source:cur ~whole:(fun () -> cur_off)
+    with
+    | out, Spliced ->
+        if out <> cur_off then chain67_bench_ok := false;
+        String.length out
+    | _ ->
+        chain67_bench_ok := false;
+        0);
+  check "e2e67: 400-def successive chain x30 byte-equal off"
+    !chain67_bench_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
