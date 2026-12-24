@@ -5832,6 +5832,28 @@ let test_bq_demos () =
     "fn main() -> i32 { let a: [ptr; 2] = [\"sa\", \"asm\"]; \
        let x: i32 = a.into_iter().count(); \
        return x + a.len(); }"
+    "UseAfterMove";
+  (* BX: consuming Option methods move owned-payload Options
+     only; Copy-payload Options stay reusable, is_some borrows. *)
+  expect_run "bx copy option unwrap reuse"
+    "fn main() -> i32 { let o: Option<i32> = Some(3); \
+       return o.unwrap() * 10 + o.unwrap_or(9) \
+         + if o.is_some() { 1 } else { 0 }; }"
+    34;
+  expect_run_stdout "bx owned option is_some then unwrap"
+    "fn main() -> i32 { let s: Option<string> = Some(\"hi\"); \
+       println(\"{},{}\", if s.is_some() { 1 } else { 0 }, \
+       s.unwrap()); return 0; }"
+    0 "1,hi\n";
+  expect_sla_error "bx reject owned option unwrap reuse"
+    "fn main() -> i32 { let s: Option<string> = Some(\"hi\"); \
+       let x: string = s.unwrap(); \
+       return if s.is_some() { 1 } else { 0 }; }"
+    "UseAfterMove";
+  expect_sla_error "bx reject owned option map reuse"
+    "fn main() -> i32 { let s: Option<string> = Some(\"hi\"); \
+       let m: Option<string> = s.map(|v: string| v); \
+       return if s.is_none() { 1 } else { 0 }; }"
     "UseAfterMove"
 
 

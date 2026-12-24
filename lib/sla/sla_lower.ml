@@ -13319,6 +13319,29 @@ and lower_closure_call ctx env (e : expr)
 and lower_option_method ctx env (e : expr) recv tname payload mname args
     : operand * ty =
   let (home, _ty) = aggregate_home ctx env recv in
+  (* BX: the consuming Option methods (unwrap family, map,
+     and_then) move an owned-payload Option place (BV/BW
+     semantics); a Copy-payload Option (e.g. Option<i32>) is
+     not consumed and stays reusable.  is_some/is_none only
+     borrow (aggregate_home above already rejects a moved
+     receiver), and copied() on a reference payload moves
+     nothing owned. *)
+  (match mname with
+   | "unwrap" | "unwrap_or" | "unwrap_or_else"
+   | "unwrap_or_default" | "map" | "and_then"
+     when ty_is_owned ctx e.espan [] payload -> (
+       match recv.edesc with
+       | Ident name when List.mem_assoc name env ->
+           mark_place_moved ctx env e.espan name
+             ("by Option " ^ mname)
+       | Field _ -> (
+           match place_of_expr recv with
+           | Some place ->
+               mark_place_moved ctx env e.espan place
+                 ("by Option " ^ mname)
+           | None -> ())
+       | _ -> ())
+   | _ -> ());
   let el = enum_layout ctx e.espan tname in
   let (_, some_disc, some_fields, _) =
     List.find (fun (n, _, _, _) -> n = "Some") el.el_variants
