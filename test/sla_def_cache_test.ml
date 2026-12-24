@@ -2645,6 +2645,54 @@ let () =
              true
          | _ -> false));
 
+  (* layer 2b step 38: end-to-end frontend differential,
+     SLA_DEFCACHE on vs off through the real compile_to_sa on
+     real files (import root + dep, and a no-import file):
+     mint run, textual-hit run and cached run must all be
+     byte-identical to the cache-off output, before and after
+     a dep edit. *)
+  let e2e_dir = Filename.concat gather_dir "e2e38" in
+  (try Unix.mkdir e2e_dir 0o755 with _ -> ());
+  let e2e_root = Filename.concat e2e_dir "root.sla" in
+  let e2e_dep = Filename.concat e2e_dir "a.sla" in
+  let e2e_cache = Filename.concat e2e_dir "cache38" in
+  write_file e2e_dep audit_dep;
+  write_file e2e_root audit_root;
+  Unix.putenv "SLA_DEFCACHE_DIR" e2e_cache;
+  Unix.putenv "SLA_DEFCACHE" "0";
+  let e2e_off =
+    Sla_frontend.compile_to_sa ~filename:e2e_root audit_root in
+  check "e2e38: cache off creates no cache dir"
+    (not (Sys.file_exists e2e_cache));
+  Unix.putenv "SLA_DEFCACHE" "1";
+  let e2e_run () =
+    Sla_frontend.compile_to_sa ~filename:e2e_root audit_root in
+  check "e2e38: import mint/textual/cached runs byte-equal off"
+    (e2e_run () = e2e_off && e2e_run () = e2e_off
+     && e2e_run () = e2e_off);
+  write_file e2e_dep "fn a() -> i32 { return 9; }";
+  Unix.putenv "SLA_DEFCACHE" "0";
+  let e2e_off2 =
+    Sla_frontend.compile_to_sa ~filename:e2e_root audit_root in
+  Unix.putenv "SLA_DEFCACHE" "1";
+  check "e2e38: dep edit changes output, on-runs byte-equal off"
+    (e2e_off2 <> e2e_off && e2e_run () = e2e_off2
+     && e2e_run () = e2e_off2 && e2e_run () = e2e_off2);
+  write_file e2e_dep audit_dep;
+  let plain_path = Filename.concat e2e_dir "plain.sla" in
+  let plain_src = "fn main() -> i32 { return 42; }" in
+  write_file plain_path plain_src;
+  Unix.putenv "SLA_DEFCACHE" "0";
+  let plain_off =
+    Sla_frontend.compile_to_sa ~filename:plain_path plain_src in
+  Unix.putenv "SLA_DEFCACHE" "1";
+  let plain_run () =
+    Sla_frontend.compile_to_sa ~filename:plain_path plain_src in
+  check "e2e38: no-import on-runs byte-equal off"
+    (plain_run () = plain_off && plain_run () = plain_off
+     && plain_run () = plain_off);
+  Unix.putenv "SLA_DEFCACHE" "0";
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
