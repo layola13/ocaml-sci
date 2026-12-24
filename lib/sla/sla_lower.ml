@@ -13813,9 +13813,31 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
    panics 17 on [Err] (the referee's RESULT_UNWRAP panic),
    and [unwrap_or] evaluates its default eagerly (the macro
    binds it first). *)
-and lower_result_method ctx env (e : expr) recv tname (ok_ty, _err_ty)
+and lower_result_method ctx env (e : expr) recv tname (ok_ty, err_ty)
     mname args : operand * ty =
   let (home, _ty) = aggregate_home ctx env recv in
+  (* BY: the consuming Result methods (unwrap, unwrap_or --
+     the whole consuming surface in this subset) move a Result
+     place whose ok or err payload is owned (BX semantics);
+     a Copy-payload Result (e.g. Result<i32, i32>) is not
+     consumed and stays reusable.  is_ok/is_err only borrow
+     (aggregate_home above already rejects a moved receiver). *)
+  (match mname with
+   | "unwrap" | "unwrap_or"
+     when ty_is_owned ctx e.espan [] ok_ty
+          || ty_is_owned ctx e.espan [] err_ty -> (
+       match recv.edesc with
+       | Ident name when List.mem_assoc name env ->
+           mark_place_moved ctx env e.espan name
+             ("by Result " ^ mname)
+       | Field _ -> (
+           match place_of_expr recv with
+           | Some place ->
+               mark_place_moved ctx env e.espan place
+                 ("by Result " ^ mname)
+           | None -> ())
+       | _ -> ())
+   | _ -> ());
   let el = enum_layout ctx e.espan tname in
   let (_, ok_disc, ok_fields, _) =
     List.find (fun (n, _, _, _) -> n = "Ok") el.el_variants

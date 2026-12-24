@@ -5854,6 +5854,34 @@ let test_bq_demos () =
     "fn main() -> i32 { let s: Option<string> = Some(\"hi\"); \
        let m: Option<string> = s.map(|v: string| v); \
        return if s.is_none() { 1 } else { 0 }; }"
+    "UseAfterMove";
+  (* BY: consuming Result methods move owned-payload Results
+     only (ok or err side); Copy-payload Results stay reusable,
+     is_ok/is_err borrow. *)
+  expect_run "by copy result unwrap reuse"
+    "fn main() -> i32 { let r: Result<i32, i32> = Ok(3); \
+       return r.unwrap() * 10 + r.unwrap_or(9) \
+         + if r.is_ok() { 1 } else { 0 }; }"
+    34;
+  expect_run_stdout "by owned result is_ok then unwrap"
+    "fn main() -> i32 { let r: Result<string, i32> = Ok(\"hi\"); \
+       println(\"{},{}\", if r.is_ok() { 1 } else { 0 }, \
+       r.unwrap()); return 0; }"
+    0 "1,hi\n";
+  expect_sla_error "by reject owned-ok result unwrap reuse"
+    "fn main() -> i32 { let r: Result<string, i32> = Ok(\"hi\"); \
+       let x: string = r.unwrap(); \
+       return if r.is_ok() { 1 } else { 0 }; }"
+    "UseAfterMove";
+  expect_sla_error "by reject owned-ok result unwrap_or reuse"
+    "fn main() -> i32 { let r: Result<string, i32> = Ok(\"hi\"); \
+       let x: string = r.unwrap_or(\"d\"); \
+       return if r.is_err() { 1 } else { 0 }; }"
+    "UseAfterMove";
+  expect_sla_error "by reject owned-err result unwrap_or reuse"
+    "fn main() -> i32 { let r: Result<i32, string> = Err(\"e\"); \
+       let x: i32 = r.unwrap_or(7); \
+       return if r.is_err() { 1 } else { 0 }; }"
     "UseAfterMove"
 
 
