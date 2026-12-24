@@ -18373,8 +18373,8 @@ static SA_UNUSED sa_cx_json_stream_ent *sa_cx_json_find_stream_in(
    len/klen/vlen/index (huge62 negative, bit63 zero);
    negative klen/vlen is the empty key/value, klen 0
    or over DATA_MAX is the family bad code, never a
-   crash.  Normalised at the core entry points only;
-   writer/scanner/stream keep their own guards. */
+   crash.  jw1 (90250): writer/scanner/stream entry
+   points normalise the same way (ws/klen/dlen/len). */
 static SA_UNUSED int64_t sa_cx_json_i63(int64_t v) {
   int64_t r = (int64_t)(((uint64_t)v << 1) >> 1);
   if (v & (int64_t)0x4000000000000000LL) r |= INT64_MIN;
@@ -19218,6 +19218,7 @@ static SA_UNUSED int32_t sa_cx_json_writer_new(int64_t ws, int64_t str_arr,
                                                void *out) {
   if (!out) return 1;
   sa_cx_slot64(out, 0);
+  ws = sa_cx_json_i63(ws);
   if (ws < 0 || ws > 6) return 1;
   sa_cx_jwriter *w = calloc(1, sizeof(sa_cx_jwriter));
   w->ws = (int)ws;
@@ -19272,7 +19273,7 @@ static SA_UNUSED int32_t sa_cx_json_writer_write(int kind, uint64_t h,
     case 6: sa_cx_jbuf_puts(&text, "null"); break;
     case 5: {
       uint64_t n;
-      char *s = sa_cx_json_bytes(data, dlen, &n);
+      char *s = sa_cx_json_bytes(data, sa_cx_json_i63(dlen), &n);
       if (!s) ok = 0;
       else {
         ok = sa_cx_jw_string_text(w, s, n, &text);
@@ -19318,7 +19319,7 @@ static SA_UNUSED int32_t sa_cx_json_writer_object_field(
   if (!w) return 2;
   if (w->complete && w->stack_n == 0) return 1;
   uint64_t kn;
-  char *k = sa_cx_json_bytes(key, klen, &kn);
+  char *k = sa_cx_json_bytes(key, sa_cx_json_i63(klen), &kn);
   if (!k) return 1;
   int ok = sa_cx_jw_object_field(w, k, kn);
   free(k);
@@ -19334,7 +19335,7 @@ static SA_UNUSED int32_t sa_cx_json_writer_field(int kind, uint64_t h,
   if (!w) return 2;
   if (w->complete && w->stack_n == 0) return 1;
   uint64_t kn;
-  char *k = sa_cx_json_bytes(key, klen, &kn);
+  char *k = sa_cx_json_bytes(key, sa_cx_json_i63(klen), &kn);
   if (!k) return 1;
   sa_cx_jbuf text;
   text.buf = 0; text.len = 0; text.cap = 0;
@@ -19343,7 +19344,7 @@ static SA_UNUSED int32_t sa_cx_json_writer_field(int kind, uint64_t h,
   switch (kind) {
     case 5: {
       uint64_t n;
-      char *s = sa_cx_json_bytes(data, dlen, &n);
+      char *s = sa_cx_json_bytes(data, sa_cx_json_i63(dlen), &n);
       if (!s) ok = 0;
       else {
         ok = sa_cx_jw_string_text(w, s, n, &text);
@@ -19608,6 +19609,7 @@ static SA_UNUSED int sa_cx_json_scan_token(const char *text, uint64_t n,
   return 2;
 }
 static SA_UNUSED uint64_t sa_cx_json_stream_new(void *p, int64_t len) {
+  len = sa_cx_json_i63(len);
   if (len > 0 && !p) return 0;
   uint64_t n;
   char *text = sa_cx_json_bytes(p, len, &n);
@@ -19694,6 +19696,7 @@ static SA_UNUSED int32_t sa_cx_json_scanner_feed(uint64_t h, void *p,
       sa_cx_json_scanners, sa_cx_json_scanners_n, h);
   if (!e) return 2;
   if (e->ended) return 1;
+  len = sa_cx_json_i63(len);
   if (len > 0 && !p) return 1;
   uint64_t n;
   char *data = sa_cx_json_bytes(p, len, &n);
