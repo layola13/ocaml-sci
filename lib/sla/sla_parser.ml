@@ -1751,19 +1751,87 @@ and parse_for st =
   let name = expect_ident st "a loop variable name" in
   expect_kw st "in";
   let lo = parse_expr st in
-  (match kind st with
-   | Sla_lexer.Symbol Sla_lexer.Range -> advance st
-   | _ ->
-       unsupported st
-         "for over collections (only integer ranges 'for i in lo..hi')");
-  (match kind st with
-   | Sla_lexer.Symbol Sla_lexer.Equal ->
-       unsupported st "inclusive ranges (..=)"
-   | _ -> ());
-  let hi = parse_expr st in
-  let body = parse_block st in
-  ignore (accept_sym st Sla_lexer.Semicolon);
-  { sdesc = For (name, lo, hi, body); sspan = sp }
+  match kind st with
+  | Sla_lexer.Symbol Sla_lexer.Range ->
+      advance st;
+      (match kind st with
+       | Sla_lexer.Symbol Sla_lexer.Equal ->
+           unsupported st "inclusive ranges (..=)"
+       | _ -> ());
+      let hi = parse_expr st in
+      let body = parse_block st in
+      ignore (accept_sym st Sla_lexer.Semicolon);
+      { sdesc = For (name, lo, hi, body); sspan = sp }
+  | _ ->
+      (* CC: [for x in coll] over an array/Vec/slice
+         desugars to the range loop
+         [for __for_idx in 0..coll.len() {
+            let x = coll[__for_idx]; body }]
+         so break/continue, loop-carried and place-merge
+         handling are the range loop's own.  The element
+         binding is the usual let extraction (clone
+         semantics, the collection stays live and is not
+         consumed — borrow iteration, like [iter()]).
+         The length is read once at loop entry (the range
+         [hi] evaluation); elements are read live each
+         iteration.  A place collection (ident/field/
+         index, optionally [&]-borrowed or [.iter()]/
+         [.into_iter()]-wrapped) is indexed in place; any
+         other collection expression is bound once to a
+         synthetic let first so it evaluates once. *)
+      let body = parse_block st in
+      ignore (accept_sym st Sla_lexer.Semicolon);
+      let rec unwrap e =
+        match e.edesc with
+        | Ref inner -> unwrap inner
+        | Method_call (recv, ("iter" | "into_iter"), []) ->
+            unwrap recv
+        | _ -> e
+      in
+      let coll = unwrap lo in
+      let idx = Printf.sprintf "__for_idx_%d" sp.start in
+      let (pre, coll_expr) =
+        match coll.edesc with
+        | Ident _ | Field _ | Index _ -> ([], coll)
+        | _ ->
+            let cname =
+              Printf.sprintf "__for_coll_%d" sp.start
+            in
+            ( [ { sdesc = Let (cname, None, coll);
+                  sspan = sp } ],
+              { edesc = Ident cname; espan = sp } )
+      in
+      let elem_let =
+        { sdesc =
+            Let
+              ( name,
+                None,
+                { edesc =
+                    Index
+                      ( coll_expr,
+                        { edesc = Ident idx; espan = sp } );
+                  espan = sp } );
+          sspan = sp }
+      in
+      let loop_stmt =
+        { sdesc =
+            For
+              ( idx,
+                { edesc = Int_lit ("0", None); espan = sp },
+                { edesc =
+                    Method_call (coll_expr, "len", []);
+                  espan = sp },
+                { stmts = elem_let :: body.stmts;
+                  tail = body.tail } );
+          sspan = sp }
+      in
+      (match pre with
+       | [] -> loop_stmt
+       | _ ->
+           { sdesc =
+               Block_stmt
+                 { stmts = pre @ [ loop_stmt ]; tail = None };
+             sspan = sp })
 
 let parse_param_list st =
   (* Parses [name: type, ...] up to (not consuming) [')'].

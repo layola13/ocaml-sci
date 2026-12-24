@@ -388,9 +388,9 @@ let test_frontend () =
   expect_sla_error "reject inclusive range"
     "fn main() -> i32 { for i in 0..=3 { } return 0; }"
     "inclusive ranges";
-  expect_sla_error "reject for over collection"
-    "fn main() -> i32 { for x in xs { } return 0; }"
-    "for over collections";
+  expect_sla_error "reject for over scalar"
+    "fn main() -> i32 { for x in 5 { } return 0; }"
+    "methods exist only";
   expect_sla_error "reject while-let"
     "fn main() -> i32 { while let x = 1 { } return 0; }"
     "while-let patterns";
@@ -5982,7 +5982,56 @@ let test_bq_demos () =
        let a: Vec<i32> = Vec::new(); a.push(1); vv.push(a); \
        let x: i32 = vv[0].into_iter().sum(); \
        return x + vv[0].len(); }"
-    "UseAfterMove"
+    "UseAfterMove";
+  (* CC: [for x in coll] over array/Vec/slice desugars to
+     the range loop with a let-extraction element binding
+     (borrow iteration: the collection stays live, owned
+     elements clone out); break/continue keep range-loop
+     semantics.  Demos rosetta 65/66/68/73 shape. *)
+  expect_run "cc for-in array struct param"
+    "struct Job { ready: bool, cost: i32 } \
+     fn scheduled(jobs: [Job; 4]) -> i32 { \
+       let done: i32 = 0; \
+       for job in jobs { \
+         if job.ready { done = done + job.cost; }; } \
+       return done; } \
+     fn main() -> i32 { \
+       let jobs = [Job { ready: true, cost: 1 }, \
+         Job { ready: false, cost: 2 }, \
+         Job { ready: true, cost: 3 }, \
+         Job { ready: true, cost: 4 }]; \
+       return scheduled(jobs); }"
+    8;
+  expect_run "cc for-in vec break continue coll live"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+       v.push(1); v.push(2); v.push(3); v.push(4); \
+       let s: i32 = 0; \
+       for x in v { if x == 2 { continue; }; \
+         if x == 4 { break; }; s = s + x; } \
+       return s * 10 + v.len(); }"
+    44;
+  expect_run "cc for-in slice param"
+    "fn sum_slice(s: &[i32]) -> i32 { let t: i32 = 0; \
+       for x in s { t = t + x; } return t; } \
+     fn main() -> i32 { let arr: [i32; 3] = [4, 5, 6]; \
+       return sum_slice(&arr); }"
+    15;
+  expect_run "cc for-in owned elements nested"
+    "fn main() -> i32 { let vv: Vec<Vec<i32>> = Vec::new(); \
+       let a: Vec<i32> = Vec::new(); a.push(1); a.push(2); \
+       vv.push(a); let b: Vec<i32> = Vec::new(); b.push(4); \
+       vv.push(b); let s: i32 = 0; \
+       for inner in vv { for x in inner { s = s + x; } } \
+       return s * 10 + vv.len(); }"
+    72;
+  expect_run "cc for-in call collection iter wrap"
+    "fn mk() -> Vec<i32> { let v: Vec<i32> = Vec::new(); \
+       v.push(7); v.push(8); return v; } \
+     fn main() -> i32 { let s: i32 = 0; \
+       for x in mk() { s = s + x; } \
+       let w: Vec<i32> = Vec::new(); w.push(1); w.push(2); \
+       for y in w.iter() { s = s + y; } return s; }"
+    18
 
 
 let () =
