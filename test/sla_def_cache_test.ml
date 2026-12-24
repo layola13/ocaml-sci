@@ -553,6 +553,8 @@ let () =
        let out = Sla_frontend.compile_to_sa src in
        check_eq ("real audit " ^ name) (fun s -> s) ""
          (String.concat ";" (audit_skeleton_plan out));
+       check_eq ("real order " ^ name) (fun s -> s) ""
+         (String.concat ";" (audit_sa_order out));
        check ("real split partition " ^ name)
          (String.concat ""
             (List.map (fun it -> it.sa_text) (split_sa_output out))
@@ -563,6 +565,48 @@ let () =
               (contains out tok))
          must)
     corpus;
+
+  (* layer 2b step 6: emission-order audit negatives *)
+  check_eq "order clean whole" (fun s -> s) ""
+    (String.concat ";" (audit_sa_order whole));
+  check "order flags const after func"
+    (audit_sa_order
+       ("@main() -> i64:\n    return 0\n\n\
+         @const SLA_STR_1 = utf8:\"x\"\n")
+     <> []);
+  check "order flags head helpers out of flag order"
+    (audit_sa_order
+       ("@__sla_print_bool(v: i1) -> void:\n    return\n\n\
+         @__sla_str_eq(&a: ptr) -> i32:\n    return 0\n\n\
+         @main() -> i64:\n    return 0\n")
+     <> []);
+  check "order flags body helper before func"
+    (audit_sa_order
+       ("@__sla_vgrow(h: ptr) -> void:\n    return\n\n\
+         @main() -> i64:\n    return 0\n")
+     <> []);
+  check "order flags move before deepcopy group closes"
+    (audit_sa_order
+       ("@main() -> i64:\n    return 0\n\n\
+         @__sla_move_8(dst: ptr, src: ptr) -> void:\n    return\n\n\
+         @__sla_deepcopy_Bag(dst: ptr, src: ptr) -> void:\n\
+         \    return\n")
+     <> []);
+  check_eq "order allows deepcopy/vcopy alternation" (fun s -> s) ""
+    (String.concat ";"
+       (audit_sa_order
+          ("@main() -> i64:\n    return 0\n\n\
+            @__sla_deepcopy_Bag(dst: ptr, src: ptr) -> void:\n\
+            \    return\n\n\
+            @__sla_vcopy_i64(dst: ptr, src: ptr) -> void:\n\
+            \    return\n\n\
+            @__sla_deepcopy_Box(dst: ptr, src: ptr) -> void:\n\
+            \    return\n")));
+  check "order flags duplicate func"
+    (audit_sa_order
+       ("@main() -> i64:\n    return 0\n\n\
+         @main() -> i64:\n    return 1\n")
+     <> []);
 
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;

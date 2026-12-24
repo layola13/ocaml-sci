@@ -1290,6 +1290,101 @@ let audit_skeleton_plan out =
         actual_consts;
       List.rev !mismatches
 
+(* Layer 2b step 6: emission-order audit, the replay
+   precondition.  [audit_skeleton_plan] proves the plan predicts
+   WHICH tail items a whole lowering emitted; splice replay
+   additionally needs WHERE each item sits, byte for byte.
+   [Sla_lower.lower_program] emits head ^ body: preamble,
+   generated externs (print, then fmt), the const table in
+   registration (= ascending number) order, head helpers in
+   fixed flag order (sub-helpers in their fixed in-flag order),
+   then the body stream (user functions/methods/tests and user
+   extern declarations in declaration order), then body helpers
+   by fixpoint group: deepcopy/vcopy alternating, move, vgrow,
+   release/relelems alternating, reldup.  Within an alternating
+   group any interleaving is legal (registration order); a later
+   group never precedes an earlier one.  Duplicate definition
+   names are flagged: replaying them would duplicate a section.
+   A user-declared [sa_print_bytes]/[sa_fmt_f64_shortest_into]
+   sits in the body stream, not head position, so it surfaces
+   here as an order mismatch and falls back, matching step 5.
+   [] = order is exactly the canonical replay order. *)
+
+let audit_sa_order out =
+  let items = split_sa_output out in
+  let head_flag_rank = function
+    | "need_str_eq_helper" -> 0
+    | "need_cstr_len_helper" -> 1
+    | "need_str_cmp_helper" -> 2
+    | "need_print_u64" -> 3
+    | "need_print_i64" -> 4
+    | "need_print_bool" -> 5
+    | "need_str_build" -> 6
+    | _ -> 7
+  in
+  let head_sub_rank = function
+    | "__sla_print_i64" -> 0
+    | "__sla_print_i64_mag" -> 1
+    | "__sla_copy_bytes" -> 0
+    | "__sla_u64_len" -> 1
+    | "__sla_i64_len" -> 2
+    | "__sla_write_u64" -> 3
+    | "__sla_write_i64" -> 4
+    | "__sla_write_bool" -> 5
+    | _ -> 0
+  in
+  let body_group_rank = function
+    | "deepcopy" | "vcopy" -> 0
+    | "move" -> 1
+    | "vgrow" -> 2
+    | "release" | "relelems" -> 3
+    | "reldup" -> 4
+    | _ -> 5
+  in
+  (* (phase, sub-rank, label); phase order is emission order *)
+  let rank_of = function
+    | Sa_preamble -> (0, 0, "preamble")
+    | Sa_extern "sa_print_bytes" -> (1, 0, "extern:sa_print_bytes")
+    | Sa_extern "sa_fmt_f64_shortest_into" ->
+        (1, 1, "extern:sa_fmt_f64_shortest_into")
+    | Sa_const (k, _) -> (2, k, Printf.sprintf "const:%d" k)
+    | Sa_head_helper h -> (
+        match classify_helper h with
+        | Head_flag f ->
+            (3, (head_flag_rank f * 10) + head_sub_rank h,
+             "head:" ^ h)
+        | _ -> (3, 99, "head:" ^ h))
+    | Sa_extern name -> (4, 0, "extern:" ^ name)
+    | Sa_func name -> (4, 0, "func:" ^ name)
+    | Sa_body_helper (fam, h) ->
+        (5, body_group_rank fam, "body:" ^ h)
+  in
+  let mismatches = ref [] in
+  let note s = mismatches := s :: !mismatches in
+  let seen = Hashtbl.create 16 in
+  let prev = ref None in
+  List.iter
+    (fun it ->
+       let phase, sub, label = rank_of it.sa_kind in
+       (match it.sa_kind with
+        | Sa_preamble | Sa_const _ -> ()
+        | Sa_extern name | Sa_func name | Sa_head_helper name
+        | Sa_body_helper (_, name) ->
+            if Hashtbl.mem seen name then
+              note ("order:duplicate " ^ name)
+            else Hashtbl.add seen name ());
+       (match !prev with
+        | Some (pphase, psub, plabel)
+          when phase < pphase
+               || (phase = pphase && phase <> 4 && sub <= psub
+                   && not (phase = 5 && sub = psub)) ->
+            note
+              (Printf.sprintf "order:%s after %s" label plabel)
+        | _ -> ());
+       prev := Some (phase, sub, label))
+    items;
+  List.rev !mismatches
+
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 
 module type STORE = sig
