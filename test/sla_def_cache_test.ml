@@ -2788,6 +2788,76 @@ let () =
      && nested_run () = nested_off2);
   Unix.putenv "SLA_DEFCACHE" "0";
 
+  (* layer 2b step 40: error parity end-to-end.  A missing
+     or deleted dep, and a dep with a syntax error, must
+     raise exactly what the cache-off compile raises --
+     in particular a warm cache must never serve a stale
+     success after its dep is deleted -- and restoring
+     the dep must return to byte-equal success. *)
+  let e2e40_dir = Filename.concat gather_dir "e2e40" in
+  (try Unix.mkdir e2e40_dir 0o755 with _ -> ());
+  let err_root_path = Filename.concat e2e40_dir "root.sla" in
+  let err_dep_path = Filename.concat e2e40_dir "a40only.sla" in
+  let err_cache = Filename.concat e2e40_dir "cache40" in
+  let err_src =
+    "@import \"a40only.sla\"; fn main() -> i32 { return a(); }"
+  in
+  write_file err_root_path err_src;
+  (try Unix.unlink err_dep_path with _ -> ());
+  Unix.putenv "SLA_DEFCACHE_DIR" err_cache;
+  let try_compile () =
+    try
+      Ok
+        (Sla_frontend.compile_to_sa ~filename:err_root_path
+           err_src)
+    with e -> Error (Printexc.to_string e)
+  in
+  Unix.putenv "SLA_DEFCACHE" "0";
+  let missing_off = try_compile () in
+  Unix.putenv "SLA_DEFCACHE" "1";
+  (* dep name is unique to this dir: import resolution
+     walks ancestors, and gather_dir itself holds an
+     a.sla, so a plain a.sla here would never be missing.
+     Parity is full result equality, Ok or Error alike. *)
+  check "e2e40: missing dep on result same as off"
+    (try_compile () = missing_off
+     && try_compile () = missing_off);
+  write_file err_dep_path audit_dep;
+  Unix.putenv "SLA_DEFCACHE" "0";
+  let err_off = try_compile () in
+  Unix.putenv "SLA_DEFCACHE" "1";
+  check "e2e40: dep restored mint/hit byte-equal off"
+    (match err_off with
+     | Ok _ -> try_compile () = err_off && try_compile () = err_off
+     | Error _ -> false);
+  Unix.unlink err_dep_path;
+  Unix.putenv "SLA_DEFCACHE" "0";
+  let deleted_off = try_compile () in
+  Unix.putenv "SLA_DEFCACHE" "1";
+  check "e2e40: dep deleted warm cache same as off, no stale"
+    (deleted_off <> err_off
+     && try_compile () = deleted_off
+     && try_compile () = deleted_off);
+  write_file err_dep_path audit_dep;
+  Unix.putenv "SLA_DEFCACHE" "1";
+  check "e2e40: dep restored again byte-equal off"
+    (try_compile () = err_off && try_compile () = err_off);
+  write_file err_dep_path "fn a( -> i32 { return 1; }";
+  Unix.putenv "SLA_DEFCACHE" "0";
+  let syntax_off = try_compile () in
+  Unix.putenv "SLA_DEFCACHE" "1";
+  check "e2e40: dep syntax error on raises same as off"
+    (match syntax_off with
+     | Error _ ->
+         try_compile () = syntax_off
+         && try_compile () = syntax_off
+     | Ok _ -> false);
+  write_file err_dep_path audit_dep;
+  Unix.putenv "SLA_DEFCACHE" "1";
+  check "e2e40: dep fixed after syntax error byte-equal off"
+    (try_compile () = err_off && try_compile () = err_off);
+  Unix.putenv "SLA_DEFCACHE" "0";
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
