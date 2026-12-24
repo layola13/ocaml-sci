@@ -6,7 +6,13 @@ let compile_to_sa ?filename src =
     match filename with
     | Some f when f <> "<sla>" && f <> "<test>" ->
         Sla_import.expand_source ~dir:(Filename.dirname f) src
-    | _ -> Sla_parser.parse_source src
+    | _ ->
+        (* In-memory source: still expand imports so modelled
+           sa_std surfaces (sai externs, status.sla consts)
+           resolve exactly as for a file; unmodelled imports
+           keep their Import declaration for the lowering's
+           resolved-surface check. *)
+        Sla_import.expand_source ~dir:"." src
   in
   Sla_lower.lower_program prog
 

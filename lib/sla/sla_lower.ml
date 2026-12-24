@@ -119,6 +119,22 @@ type ctx = {
      digits for literal strings, a register for string-valued
      [if] expressions whose length is chosen at run time) *)
   str_lens : (string, string) Hashtbl.t;
+  (* length-slot registers created by [pin_carried_strings]:
+     pinning is idempotent per binding register, so a nested
+     construct does not create a second slot defined only
+     inside its branch (S4c url) *)
+  str_len_slots : (string, unit) Hashtbl.t;
+  (* named slot registers holding a String ptr value (S4c
+     string let binding): a borrow of the slot would read
+     the slot storage, so [string_operand] copies the ptr
+     value out first *)
+  str_slots : (string, unit) Hashtbl.t;
+  (* carried-string binding register -> 16-byte pair home
+     holding the current ptr+len (S4c): pinned assignment
+     stores into the home instead of redefining the binding
+     register, which the referee rejects while live and
+     whose borrow would read slot storage *)
+  str_pair_homes : (string, string) Hashtbl.t;
   (* string ptr operand text -> maximum byte length (buffer size
      for string-valued [if] expressions) *)
   str_maxlen : (string, int) Hashtbl.t;
@@ -2109,21 +2125,29 @@ let moved_restore ctx snap =
   Hashtbl.iter (Hashtbl.replace ctx.str_moved) snap
 
 let moved_merge ctx pre arms =
-  (* [arms]: (state, diverges) per arm that was lowered. *)
+  (* [arms]: (state, diverges) per arm that was lowered.
+     The join state is the intersection of the reaching arm
+     states: an arm may also clear a mark by reinitialising
+     the binding (pinned string assignment, S4c), so the pre
+     state does not survive on its own. *)
   let reaching =
     List.filter_map
       (fun (st, diverges) -> if diverges then None else Some st)
       arms
   in
-  moved_restore ctx pre;
   match reaching with
-  | [] -> ()
+  | [] -> moved_restore ctx pre
   | first :: rest ->
-      Hashtbl.iter
-        (fun reg v ->
-           if List.for_all (fun st -> Hashtbl.mem st reg) rest then
-             Hashtbl.replace ctx.str_moved reg v)
-        first
+      moved_restore ctx first;
+      let dead =
+        Hashtbl.fold
+          (fun reg _ acc ->
+             if List.for_all (fun st -> Hashtbl.mem st reg) rest
+             then acc
+             else reg :: acc)
+          ctx.str_moved []
+      in
+      List.iter (Hashtbl.remove ctx.str_moved) dead
 
 (* ---- Unit 19: field-place move tracking and the loop
    consumption guard ----
@@ -2275,6 +2299,17 @@ and clear_place ctx place =
       ctx.place_moved []
   in
   List.iter (Hashtbl.remove ctx.place_moved) dead;
+  (* Reinitialising a String binding also clears its move
+     mark: a pinned (loop-carried) string slot keeps one
+     register across the move-out and the assignment back
+     ([out = f(out)] in a loop, S4c app bodies). *)
+  let dead_str =
+    Hashtbl.fold
+      (fun reg (vname, _) acc ->
+         if place_is_prefix place vname then reg :: acc else acc)
+      ctx.str_moved []
+  in
+  List.iter (Hashtbl.remove ctx.str_moved) dead_str;
   List.iter
     (fun (_, consumed, _) ->
        let dead =
@@ -2370,16 +2405,26 @@ and check_field_read ctx _env (e : expr) =
       | None -> ())
   | _ -> ()
 
-and place_snapshot ctx = Hashtbl.copy ctx.place_moved
+and place_snapshot ctx =
+  ( Hashtbl.copy ctx.place_moved,
+    Hashtbl.copy ctx.view_invalidated,
+    Hashtbl.copy ctx.pair_writeback )
 
-and place_restore ctx snap =
+and place_restore ctx (snap, view_snap, pair_snap) =
   Hashtbl.clear ctx.place_moved;
-  Hashtbl.iter (Hashtbl.replace ctx.place_moved) snap
+  Hashtbl.iter (Hashtbl.replace ctx.place_moved) snap;
+  Hashtbl.clear ctx.view_invalidated;
+  Hashtbl.iter (Hashtbl.replace ctx.view_invalidated) view_snap;
+  Hashtbl.clear ctx.pair_writeback;
+  Hashtbl.iter (Hashtbl.replace ctx.pair_writeback) pair_snap
 
 (* Branch merge for field places: unlike String bindings, a
    field moved on any reaching path counts as moved after the
    join (the referee rejects a read after a branch-merge field
-   move); diverging arms drop out. *)
+   move); diverging arms drop out.  Borrow-view invalidation
+   merges the same way (S4c app bodies: an owner moved only
+   on a returning branch does not kill the view on the
+   fallthrough path). *)
 and place_merge ctx pre arms =
   let reaching =
     List.filter_map
@@ -2388,8 +2433,27 @@ and place_merge ctx pre arms =
   in
   place_restore ctx pre;
   List.iter
-    (fun st -> Hashtbl.iter (Hashtbl.replace ctx.place_moved) st)
-    reaching
+    (fun (st, view_st, _pair_st) ->
+       Hashtbl.iter (Hashtbl.replace ctx.place_moved) st;
+       Hashtbl.iter (Hashtbl.replace ctx.view_invalidated) view_st)
+    reaching;
+  (* Pair write-backs merge by intersection: a write-back
+     recorded on one arm names registers defined only on
+     that arm, so it may not leak to a sibling arm or past
+     the join unless every reaching arm recorded the same
+     pair (S4c sse). *)
+  (match reaching with
+   | [] -> ()
+   | (_, _, first_pair) :: rest ->
+       Hashtbl.iter
+         (fun reg pair ->
+            if
+              List.for_all
+                (fun (_, _, pair_st) ->
+                   Hashtbl.find_opt pair_st reg = Some pair)
+                rest
+            then Hashtbl.replace ctx.pair_writeback reg pair)
+         first_pair)
 
 and loop_frame_push ctx env =
   let pre_regs = Hashtbl.create 16 in
@@ -2610,13 +2674,13 @@ and static_ty ctx env (e : expr) : ty option =
   | Call ("println", _) -> Some (Prim Sa_types.Void)
   | Call ("format", _) -> Some (Prim Sa_types.Ptr)
   | Call ("len", _) -> Some (Prim Sa_types.I32)
-  | Call ("__slice_view", [ a ]) ->
+  | Call (("__slice_view" | "VEC_AS_SLICE"), [ a ]) ->
       (match static_ty ctx env a with
        | Some (Vec_ty e) -> Some (Slice_ty e)
        | Some (Array_ty (e, _)) -> Some (Slice_ty e)
        | Some (Slice_ty e) -> Some (Slice_ty e)
        | _ -> Some (Slice_ty (Prim Sa_types.U8)))
-  | Call ("__slice_view", _) -> Some (Slice_ty (Prim Sa_types.U8))
+  | Call (("__slice_view" | "VEC_AS_SLICE"), _) -> Some (Slice_ty (Prim Sa_types.U8))
   | Call ("STR_PTR", _) -> Some Raw_ptr
   | Call ("STR_LEN", _) -> Some (Prim Sa_types.U64)
   | Call ("PTR_BYTE_ADD", _) -> Some Raw_ptr
@@ -2779,8 +2843,17 @@ and static_ty ctx env (e : expr) : ty option =
                  | Some (Map_ty _) -> Some (Prim Sa_types.I32)
                  | _ -> None)
             | _ -> None)
+       | Method_call (_, "iter", []), "collect<ptr>" ->
+           (* [bytes.iter().collect<String>()] (S4c app bodies):
+              fused in the lowering; a String value. *)
+           Some (Prim Sa_types.Ptr)
        | _ ->
       (match static_ty ctx env recv with
+       | Some (Array_ty (elem, _)) ->
+           (match mname with
+            | "iter" -> Some (Iter_ty elem)
+            | "len" -> Some (Prim Sa_types.I32)
+            | _ -> None)
        | Some (Enum_ty tname) when res_payloads_ty ctx tname <> None ->
            let (ok_ty, _) = Option.get (res_payloads_ty ctx tname) in
            (match mname with
@@ -2823,6 +2896,7 @@ and static_ty ctx env (e : expr) : ty option =
             | _ -> None)
        | Some (Vec_ty elem) ->
            (match mname with
+            | "pop" -> Some (Enum_ty (opt_enum_name elem))
             | "push" -> Some (Prim Sa_types.Void)
             | "len" -> Some (Prim Sa_types.I32)
             | "clone" -> Some (Vec_ty elem)
@@ -4243,7 +4317,7 @@ let rec place_root_of_expr (e : expr) : string option =
 let view_origin_of_expr ctx (e : expr) : string option =
   match e.edesc with
   | Ident name -> List.assoc_opt name ctx.view_origins
-  | Call ("__slice_view", p :: _) -> (
+  | Call (("__slice_view" | "VEC_AS_SLICE"), p :: _) -> (
       match p.edesc with
       | Call (_, a0 :: _) -> place_root_of_expr a0
       | _ -> place_root_of_expr p)
@@ -4864,7 +4938,12 @@ and release_at_raw ctx addr ty =
           ctx.release_expanding <- name :: ctx.release_expanding;
           List.iter
             (fun (_, fty, off) ->
-               release_at ctx (addr_of ctx addr off) fty)
+               (* Skip the address materialisation for fields
+                  with nothing to release (S4c: prim fields and
+                  byte-array staging buffers otherwise unroll
+                  a ptr_add per element). *)
+               if has_releasable_interior ctx fty then
+                 release_at ctx (addr_of ctx addr off) fty)
             sl.sl_fields;
           ctx.release_expanding <-
             (match ctx.release_expanding with
@@ -4890,13 +4969,14 @@ and release_at_raw ctx addr ty =
         else expand ()
       end
   | Array_ty (elem, n) ->
-      List.iter
-        (fun i ->
-           release_at ctx
-             (addr_of ctx addr
-                (i * array_elem_stride ctx Sla_error.dummy_span elem))
-             elem)
-        (List.init n Fun.id)
+      if has_releasable_interior ctx elem then
+        List.iter
+          (fun i ->
+             release_at ctx
+               (addr_of ctx addr
+                  (i * array_elem_stride ctx Sla_error.dummy_span elem))
+               elem)
+          (List.init n Fun.id)
   | Vec_ty elem ->
       let buf = vec_load_buf ctx addr in
       (* seg80 frontend cleanup (muse 69251): an element
@@ -5472,14 +5552,26 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
             | _ ->
                 err e.espan
                   "unary '-' requires an integer or float operand"))
-  | Unary (Not, inner) ->
-      let (opnd, ty) = lower_expr ctx env ~expected:None inner in
-      (match ty with
-       | Prim t when t = Sa_types.I1 || is_integer_ty t -> ()
-       | _ -> err e.espan "unary '!' requires a bool or integer operand");
-      let r = fresh_reg ctx in
-      emit ctx (Printf.sprintf "%s = eq %s, 0" r (operand_text opnd));
-      (Reg r, Prim Sa_types.I1)
+  | Unary (Not, inner) -> (
+      (* Explicit release [!place] (S4c app bodies: [!ev;]
+         after copying an event out): an aggregate operand
+         is released and marked moved, yielding void; a
+         bool/integer operand is logical not. *)
+      match (inner.edesc, static_ty ctx env inner) with
+      | Ident name, Some ((Struct_ty _ | Enum_ty _ | Vec_ty _
+                           | Array_ty _ | Box_ty _ | Refcell_ty _) as ty) ->
+          let (reg, _ty, _pinned) = lookup_env inner.espan env name in
+          release_overwritten ctx name reg ty;
+          mark_place_moved ctx env e.espan name "by the explicit release";
+          (Imm "0", Prim Sa_types.Void)
+      | _ ->
+          let (opnd, ty) = lower_expr ctx env ~expected:None inner in
+          (match ty with
+           | Prim t when t = Sa_types.I1 || is_integer_ty t -> ()
+           | _ -> err e.espan "unary '!' requires a bool or integer operand");
+          let r = fresh_reg ctx in
+          emit ctx (Printf.sprintf "%s = eq %s, 0" r (operand_text opnd));
+          (Reg r, Prim Sa_types.I1))
   | Unary (Bit_not, inner) ->
       let (opnd, ty) = lower_expr ctx env ~expected inner in
       let ty =
@@ -5648,6 +5740,22 @@ and string_operand ctx env (e : expr) : string * string =
                   "expected a string, but '%s' has type %s" name
                   (ty_name ty));
            check_not_moved ctx e.espan name reg;
+           (match Hashtbl.find_opt ctx.str_pair_homes reg with
+            | Some home ->
+                let raw = fresh_reg ctx in
+                emit ctx
+                  (Printf.sprintf "%s = load %s+0 as ptr" raw home);
+                (* Materialise a view register: borrowing a
+                   plain load result would read the register
+                   slot storage, not the buffer bytes. *)
+                let p = fresh_reg ctx in
+                emit ctx (Printf.sprintf "%s = ptr_add %s, 0" p raw);
+                emit ctx (Printf.sprintf "!%s" raw);
+                let l = fresh_reg ctx in
+                emit ctx (Printf.sprintf "%s = load %s+8 as u64" l home);
+                Hashtbl.replace ctx.str_lens p l;
+                (p, l)
+            | None ->
            (match Hashtbl.find_opt ctx.pair_writeback reg with
             | Some (p, l) -> (p, l)
             | None ->
@@ -5678,7 +5786,7 @@ and string_operand ctx env (e : expr) : string * string =
                   (Printf.sprintf
                      "string variable '%s' has no known literal \
                       length in sla unit 7"
-                     name))))
+                     name)))))
        | None ->
            (match Hashtbl.find_opt ctx.const_values name with
             | Some { cv_val = `Str s; _ } ->
@@ -6096,6 +6204,81 @@ and lower_array_repeat ctx env ~expected (e : expr) v n : operand * ty =
       consume_place_expr ctx env v "by the array repeat element fill"
         ~record_loop_ident:true;
       (Reg home, Array_ty (elem, n))
+  | _ when n > 16 -> (
+      (* Large repeat ([0u8; 1024] staging buffers in the S4c
+         app bodies): loop-fill instead of unrolling n stores
+         into the function (fn-size guard). *)
+      match
+        (match expected with
+         | Some (Array_ty (elem, m)) ->
+             if m <> n then
+               err e.espan
+                 (Printf.sprintf
+                    "array repeat has type %s, expected %s"
+                    (ty_name (Array_ty (elem, n)))
+                    (ty_name (Array_ty (elem, m))));
+             elem
+         | _ -> (
+             match static_ty ctx env v with
+             | Some elem -> elem
+             | None -> Prim Sa_types.I64))
+      with
+      | Prim p ->
+          let home = array_home ctx e.espan (Prim p) n in
+          let (opnd, ty) =
+            lower_expr ctx env ~expected:(Some (Prim p)) v
+          in
+          let opnd =
+            match ty with
+            | Prim pf when is_integer_ty pf && is_integer_ty p ->
+                convert ctx v.espan opnd pf p
+            | Prim pf when pf = p -> opnd
+            | _ ->
+                err v.espan
+                  (Printf.sprintf
+                     "array element has type %s, expected %s"
+                     (ty_name ty) (prim_name p))
+          in
+          let stride = array_elem_stride ctx e.espan (Prim p) in
+          let i = fresh_reg ctx in
+          emit ctx (Printf.sprintf "%s = 0 as u64" i);
+          let l_cond = fresh_label ctx "AREP_COND" in
+          let l_body = fresh_label ctx "AREP_BODY" in
+          let l_end = fresh_label ctx "AREP_END" in
+          emit_label ctx l_cond;
+          let more = fresh_reg ctx in
+          emit ctx (Printf.sprintf "%s = ult %s, %d" more i n);
+          emit_terminator ctx
+            (Printf.sprintf "br %s -> %s, %s" more l_body l_end);
+          emit_label ctx l_body;
+          let off = fresh_reg ctx in
+          emit ctx (Printf.sprintf "%s = mul %s, %d" off i stride);
+          let addr = fresh_reg ctx in
+          emit ctx (Printf.sprintf "%s = ptr_add %s, %s" addr home off);
+          (match p with
+           | Sa_types.Ptr ->
+               let text = operand_text opnd in
+               let len =
+                 match Hashtbl.find_opt ctx.str_lens text with
+                 | Some l -> l
+                 | None ->
+                     err v.espan
+                       "string array repeat element lost its length"
+               in
+               emit ctx
+                 (Printf.sprintf "store %s+0, %s as ptr" addr text);
+               emit ctx
+                 (Printf.sprintf "store %s+8, %s as u64" addr len)
+           | _ ->
+               emit ctx
+                 (Printf.sprintf "store %s+0, %s as %s" addr
+                    (operand_text opnd) (prim_name p)));
+          emit ctx (Printf.sprintf "!%s" addr);
+          emit ctx (Printf.sprintf "%s = add %s, 1" i i);
+          emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+          emit_label ctx l_end;
+          (Reg home, Array_ty (Prim p, n))
+      | _ -> lower_array_lit ctx env ~expected e (List.init n (fun _ -> v)))
   | _ -> lower_array_lit ctx env ~expected e (List.init n (fun _ -> v))
 
 (* Lower an array-valued expression to its home register. *)
@@ -6395,6 +6578,59 @@ and slice_pair_load ctx home =
    element type).  Strings coerce to [&[u8]], arrays and Vecs
    view their storage; anything else must lower to a slice
    value whose pair is registered. *)
+and vec_slice_pair ctx home elem : string * string * ty =
+  let buf = vec_load_buf ctx home in
+  let len = vec_load_len ctx home in
+  match elem with
+  | Prim t when elem_stride t <> 8 ->
+      (* Vec primitive slots are 8-byte words, but a slice
+         element is packed at its own width (S4c app bodies:
+         [Slice<u8>] over a [Vec<u8>] reads bytes), so the
+         view materialises a packed copy.  Views are read
+         borrows in this subset; a write through the view
+         lands in the copy. *)
+      let stride = elem_stride t in
+      let bytes = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = mul %s, %d" bytes len stride);
+      let dst = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = alloc %s" dst bytes);
+      let i = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = 0 as u64" i);
+      let l_cond = fresh_label ctx "VSLICE_COND" in
+      let l_body = fresh_label ctx "VSLICE_BODY" in
+      let l_end = fresh_label ctx "VSLICE_END" in
+      emit_label ctx l_cond;
+      let more = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = ult %s, %s" more i len);
+      emit_terminator ctx
+        (Printf.sprintf "br %s -> %s, %s" more l_body l_end);
+      emit_label ctx l_body;
+      let soff = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = mul %s, 8" soff i);
+      let saddr = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = ptr_add %s, %s" saddr buf soff);
+      let v = fresh_reg ctx in
+      emit ctx
+        (Printf.sprintf "%s = load %s+0 as %s" v saddr (prim_name t));
+      emit ctx (Printf.sprintf "!%s" saddr);
+      let doff = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = mul %s, %d" doff i stride);
+      let daddr = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = ptr_add %s, %s" daddr dst doff);
+      emit ctx
+        (Printf.sprintf "store %s+0, %s as %s" daddr v (prim_name t));
+      emit ctx (Printf.sprintf "!%s" daddr);
+      emit ctx (Printf.sprintf "%s = add %s, 1" i i);
+      emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+      emit_label ctx l_end;
+      Hashtbl.replace ctx.str_lens dst len;
+      Hashtbl.replace ctx.str_durable dst true;
+      (dst, len, elem)
+  | _ ->
+      Hashtbl.replace ctx.str_lens buf len;
+      Hashtbl.replace ctx.str_durable buf true;
+      (buf, len, elem)
+
 and slice_pair ctx env (e : expr) : string * string * ty =
   match e.edesc with
   | Ident name ->
@@ -6434,11 +6670,7 @@ and slice_pair ctx env (e : expr) : string * string * ty =
        | Vec_ty elem ->
            check_slice_elem ctx e.espan elem;
            let (home, _e) = lower_vec_value ctx env e in
-           let buf = vec_load_buf ctx home in
-           let len = vec_load_len ctx home in
-           Hashtbl.replace ctx.str_lens buf len;
-           Hashtbl.replace ctx.str_durable buf true;
-           (buf, len, elem)
+           vec_slice_pair ctx home elem
        | _ ->
            err e.espan
              (Printf.sprintf
@@ -6447,7 +6679,7 @@ and slice_pair ctx env (e : expr) : string * string * ty =
   | String_lit _ ->
       let (p, l) = string_operand ctx env e in
       (p, l, Prim Sa_types.U8)
-  | Call ("__slice_view", args) -> slice_view_pair ctx env e args None
+  | Call (("__slice_view" | "VEC_AS_SLICE"), args) -> slice_view_pair ctx env e args None
   | Ref _ ->
       err e.espan
         "ref expressions (&x) are only supported as call \
@@ -6465,11 +6697,7 @@ and slice_pair ctx env (e : expr) : string * string * ty =
        | Some (Vec_ty elem) ->
            check_slice_elem ctx e.espan elem;
            let (home, _e) = lower_vec_value ctx env e in
-           let buf = vec_load_buf ctx home in
-           let len = vec_load_len ctx home in
-           Hashtbl.replace ctx.str_lens buf len;
-           Hashtbl.replace ctx.str_durable buf true;
-           (buf, len, elem)
+           vec_slice_pair ctx home elem
        | _ ->
            let (opnd, ty) = lower_expr ctx env ~expected:None e in
            (match ty with
@@ -6856,6 +7084,39 @@ and ref_place_addr ctx env (p : param) (inner : expr) : string =
                   | Reg r ->
                       if r <> reg then
                         emit ctx (Printf.sprintf "%s = %s" reg r))
+               :: ctx.pending_writebacks;
+             slot
+         | (Prim Sa_types.Ptr | Raw_ptr | Prim _), Prim Sa_types.U64
+           when String.length p.pname > 4
+                && String.sub p.pname 0 4 = "out_" ->
+             (* Extern [&out_*: ptr] out-slot (S4c app bodies):
+                the seeded parameter is [&u64], but the caller
+                slot may be a [ptr] or a narrower integer
+                ([&alg_p], [&fd]); the slot is 8 bytes either
+                way and the write-back lands at the caller
+                width. *)
+             let (seed_text, load_ty) =
+               match ty with
+               | Prim Sa_types.Ptr ->
+                   let (ptr, _len) = string_operand ctx env inner in
+                   (ptr, "ptr")
+               | Raw_ptr -> (reg, "ptr")
+               | Prim t -> (reg, prim_name t)
+               | _ -> assert false
+             in
+             let slot = fresh_reg ctx in
+             emit ctx (Printf.sprintf "%s = stack_alloc 8" slot);
+             emit ctx
+               (Printf.sprintf "store %s+0, %s as %s" slot seed_text
+                  load_ty);
+             ctx.pending_writebacks <-
+               (fun () ->
+                  let v = fresh_reg ctx in
+                  emit ctx
+                    (Printf.sprintf "%s = load %s+0 as %s" v slot
+                       load_ty);
+                  if v <> reg then
+                    emit ctx (Printf.sprintf "%s = %s" reg v))
                :: ctx.pending_writebacks;
              slot
          | _ ->
@@ -8746,6 +9007,74 @@ and vec_pop_unwrap ctx _env (e : expr) home elem : operand * ty =
   | Slice_ty _, Some slot, _ -> (Reg slot, elem)
   | _, _, Some dst -> (Reg dst, elem)
   | _ -> err e.espan "internal: vec pop result shape"
+
+(* [v.pop()] as an Option value (S4c app bodies:
+   [match list.tags.pop() { Some(v) => ..., None => ... }]):
+   a fresh Option home, [None] tag until a non-empty pop
+   copies the last element into the payload slot and
+   decrements the length. *)
+and vec_pop_option ctx (e : expr) home elem : operand * ty =
+  let stride = vec_elem_stride ctx e.espan elem in
+  let rname = opt_enum_name elem in
+  let rel = enum_layout ctx e.espan rname in
+  let (_, some_disc, some_fields, _) =
+    List.find (fun (n, _, _, _) -> n = "Some") rel.el_variants
+  in
+  let payload_off =
+    match some_fields with [ (_, _, off) ] -> off | _ -> 8
+  in
+  let result_home = aggregate_alloc ctx rel.el_size in
+  emit ctx (Printf.sprintf "store %s+0, 0 as i64" result_home);
+  let len = vec_load_len ctx home in
+  let empty = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = eq %s, 0" empty len);
+  let l_none = fresh_label ctx "VPOPO_NONE" in
+  let l_some = fresh_label ctx "VPOPO_SOME" in
+  let l_end = fresh_label ctx "VPOPO_END" in
+  emit_terminator ctx
+    (Printf.sprintf "br %s -> %s, %s" empty l_none l_some);
+  emit_label ctx l_some;
+  let newlen = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = sub %s, 1" newlen len);
+  emit ctx (Printf.sprintf "store %s+8, %s as u64" home newlen);
+  let buf = vec_load_buf ctx home in
+  let off = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = mul %s, %d" off newlen stride);
+  let addr = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" addr buf off);
+  let dst = fresh_reg ctx in
+  emit ctx
+    (Printf.sprintf "%s = ptr_add %s, %d" dst result_home payload_off);
+  (match elem with
+   | Prim Sa_types.Ptr | Slice_ty _ ->
+       let v = fresh_reg ctx in
+       emit ctx (Printf.sprintf "%s = load %s+0 as ptr" v addr);
+       emit ctx (Printf.sprintf "store %s+0, %s as ptr" dst v);
+       let lv = fresh_reg ctx in
+       emit ctx (Printf.sprintf "%s = load %s+8 as u64" lv addr);
+       emit ctx (Printf.sprintf "store %s+8, %s as u64" dst lv)
+   | Prim t ->
+       let v = fresh_reg ctx in
+       emit ctx
+         (Printf.sprintf "%s = load %s+0 as %s" v addr (prim_name t));
+       emit ctx
+         (Printf.sprintf "store %s+0, %s as %s" dst v (prim_name t))
+   | Struct_ty _ | Enum_ty _ -> copy_aggregate ctx e.espan dst addr elem
+   | Vec_ty inner -> vec_copy_into ctx e.espan dst addr inner
+   | _ ->
+       err e.espan
+         (Printf.sprintf
+            "Vec.pop() of %s elements is not in the sla subset"
+            (ty_name elem)));
+  emit ctx (Printf.sprintf "!%s" addr);
+  emit ctx (Printf.sprintf "!%s" dst);
+  emit ctx
+    (Printf.sprintf "store %s+0, %Ld as i64" result_home some_disc);
+  emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+  emit_label ctx l_none;
+  emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+  emit_label ctx l_end;
+  (Reg result_home, Enum_ty rname)
 
 (* [v.remove(i)] (unit 19): copy element [i] out, shift the
    tail one slot forward, decrement the length; an
@@ -11776,6 +12105,48 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
          unit 10 subset as a value; use \
          m.get(k).copied().unwrap_or_default() or \
          .unwrap_or(v)"
+  (* Fused [bytes.iter().collect<String>()] (S4c app bodies:
+     the sa_std byte-to-string idiom, [arr.iter()] over a
+     [u8] array/Vec/slice).  The bytes copy into a fresh
+     frame-local buffer registered like a computed string,
+     so [format]/[STR_PTR]/[STR_LEN] see its length.  Any
+     other turbofish collect is loud. *)
+  | Method_call (brecv, "iter", []), "collect<ptr>", [] ->
+      let (src, len_text, maxlen) =
+        match static_ty ctx env brecv with
+        | Some (Array_ty (Prim Sa_types.U8, _)) ->
+            let (home, _elem, n) = lower_array_value ctx env brecv in
+            (home, string_of_int n, Some n)
+        | Some (Vec_ty (Prim Sa_types.U8)) ->
+            let (home, _elem) = lower_vec_value ctx env brecv in
+            (vec_load_buf ctx home, vec_load_len ctx home, None)
+        | Some (Slice_ty (Prim Sa_types.U8)) ->
+            let (ptr, len, _elem) = slice_pair ctx env brecv in
+            (ptr, len, None)
+        | _ ->
+            err e.espan
+              "iter().collect<String>() needs a [u8] array, \
+               Vec<u8> or Slice<u8> receiver in the sla subset"
+      in
+      ctx.need_str_build <- true;
+      let buf = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = stack_alloc %s" buf len_text);
+      emit ctx
+        (Printf.sprintf "call @__sla_copy_bytes(%s, %s, %s)" buf
+           (borrow_text src) len_text);
+      let len_reg = len_reg_of ctx len_text in
+      Hashtbl.replace ctx.str_lens buf len_reg;
+      (match maxlen with
+       | Some m -> Hashtbl.replace ctx.str_maxlen buf m
+       | None -> ());
+      (Reg buf, Prim Sa_types.Ptr)
+  | Method_call (_, "iter", []), mname, _
+    when String.length mname > 8
+         && String.sub mname 0 8 = "collect<" ->
+      err e.espan
+        (Printf.sprintf
+           "iter().%s() is not in the sla subset (only \
+            collect<String>() over bytes is modelled)" mname)
   | _ ->
   match static_ty ctx env recv with
   | Some (Map_ty (kind, keyref)) ->
@@ -11866,11 +12237,8 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
        | "remove", [ arg ] -> vec_remove ctx env e home elem arg
        | "remove", _ ->
            err e.espan "Vec.remove takes exactly one argument"
-       | "pop", _ ->
-           err e.espan
-             "Vec.pop() returns an Option, which is not in the \
-              sla unit 8 subset as a value; use \
-              v.pop().unwrap()"
+       | "pop", [] -> vec_pop_option ctx e home elem
+       | "pop", _ -> err e.espan "pop takes no arguments"
        | "iter", [] ->
            (match place_of_expr recv with
             | Some place -> check_place_read ctx e.espan place
@@ -12796,11 +13164,16 @@ and lower_raw_ptr_arg ctx env (a : expr) : operand =
         let (addr, pointee) = ref_value_addr ctx env a in
         (match pointee with
          | Prim t when is_integer_ty t -> Some (Reg addr)
+         | Array_ty _ -> Some (Reg addr)
          | _ -> None)
     | Ref place ->
+        (* [&arr] as a raw byte base (S4c app bodies:
+           [PTR_BYTE_ADD(&arr, 0)] stages bytes through a
+           stack array): the array home is the base. *)
         let (addr, pointee) = ref_value_addr ctx env place in
         (match pointee with
          | Prim t when is_integer_ty t -> Some (Reg addr)
+         | Array_ty _ -> Some (Reg addr)
          | _ -> None)
     | _ -> None
   in
@@ -12879,7 +13252,7 @@ and lower_call ctx env ~expected (e : expr) name args =
   (match Hashtbl.find_opt ctx.macros name with
    | Some m -> lower_macro_call ctx env ~expected e m args
    | None ->
-  if name = "__slice_view" then begin
+  if name = "__slice_view" || name = "VEC_AS_SLICE" then begin
     (* The slice-view intrinsic (unit 21 slice S2): the
        expected element type, when known, pins the two-
        argument (ptr, len) form. *)
@@ -14264,7 +14637,7 @@ and lower_if ctx env ~expected (e : expr) cond then_b else_b =
        | Some b -> collect_carried env b
        | None -> [])
   in
-  let env = pin_env env carried in
+  let env = pin_carried_strings ctx (pin_env env carried) carried in
   let (oc, tc) = lower_expr ctx env ~expected:(Some (Prim Sa_types.I1)) cond in
   (match tc with
    | Prim t when t = Sa_types.I1 || is_integer_ty t -> ()
@@ -14798,7 +15171,7 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
   let carried =
     List.concat_map (fun (arm : match_arm) -> collect_carried env arm.body) arms
   in
-  let env = pin_env env carried in
+  let env = pin_carried_strings ctx (pin_env env carried) carried in
   (match static_ty ctx env scrut with
    | Some (Enum_ty _) | None -> ()
    | Some ty ->
@@ -15104,7 +15477,7 @@ and lower_switch ctx env (e : expr) scrut cases : operand * ty =
   let carried =
     List.concat_map (fun c -> collect_carried env c.sbody) cases
   in
-  let env = pin_env env carried in
+  let env = pin_carried_strings ctx (pin_env env carried) carried in
   let has_str_pat =
     List.exists
       (fun c -> match c.spat with SStr _ -> true | _ -> false)
@@ -15540,6 +15913,49 @@ and pin_env env names =
   in
   go [] env
 
+(* String bindings carried across a loop/branch edge (S4c app
+   bodies: [out = format("{}{}", out, piece)] in a loop):
+   the binding register itself becomes the ptr slot (pinned
+   assignment writes it), and its length moves into a fresh
+   len slot initialised from the current length, so reads on
+   either side of the edge observe the current pair through
+   [str_lens].  A literal-const binding ([&SLA_STR_n]) has no
+   writable register and keeps the loud rejection. *)
+and pin_carried_strings ctx env carried =
+  List.iter
+    (fun name ->
+       match List.assoc_opt name env with
+       | Some (reg, Prim Sa_types.Ptr, _)
+         when String.length reg = 0 || reg.[0] <> '&' -> (
+           match Hashtbl.find_opt ctx.str_lens reg with
+           | Some len_text when Hashtbl.mem ctx.str_len_slots len_text ->
+               ()
+           | Some len_text ->
+               let home = fresh_reg ctx in
+               emit ctx (Printf.sprintf "%s = stack_alloc 16" home);
+               emit ctx
+                 (Printf.sprintf "store %s+0, %s as ptr" home reg);
+               emit ctx
+                 (Printf.sprintf "store %s+8, %s as u64" home len_text);
+               Hashtbl.replace ctx.str_pair_homes reg home;
+               let slot = fresh_reg ctx in
+               Hashtbl.replace ctx.str_len_slots slot ();
+               let is_digits =
+                 String.length len_text > 0
+                 && len_text.[0] >= '0' && len_text.[0] <= '9'
+               in
+               if is_digits then
+                 emit ctx
+                   (Printf.sprintf "%s = %s as u64" slot len_text)
+               else if slot <> len_text then
+                 emit ctx (Printf.sprintf "%s = %s" slot len_text);
+               Hashtbl.replace ctx.str_lens reg slot;
+               Hashtbl.remove ctx.str_maxlen reg
+           | None -> ())
+       | _ -> ())
+    carried;
+  env
+
 (* Whether [b] contains a [continue] targeting the loop whose body
    [b] is (continues inside nested loops target those loops). *)
 and body_has_continue (b : block) : bool =
@@ -15965,7 +16381,27 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                 mark_string_moved ctx src text
                   (Printf.sprintf "by the let-binding of '%s'" name)
             | _ -> ());
-           ((name, (text, ty, false)) :: env, false)
+           (* S4c: bind through a named slot register.  A
+              computed-string buffer register (stack_alloc)
+              may not be redefined, so a loop/branch-carried
+              assignment ([out = format(...)]) needs a slot
+              defined by a plain copy, like an integer
+              binding; the slot also gives the new binding a
+              register distinct from a moved source. *)
+           ctx.reg_counter <- ctx.reg_counter + 1;
+           let slot = Printf.sprintf "%s_%d" name ctx.reg_counter in
+           emit ctx (Printf.sprintf "%s = %s" slot text);
+           Hashtbl.replace ctx.str_slots slot ();
+           (match Hashtbl.find_opt ctx.str_lens text with
+            | Some len -> Hashtbl.replace ctx.str_lens slot len
+            | None -> ());
+           (match Hashtbl.find_opt ctx.str_maxlen text with
+            | Some m -> Hashtbl.replace ctx.str_maxlen slot m
+            | None -> ());
+           (match Hashtbl.find_opt ctx.str_durable text with
+            | Some d -> Hashtbl.replace ctx.str_durable slot d
+            | None -> ());
+           ((name, (slot, ty, false)) :: env, false)
        | Array_ty (elem, n) ->
            (match value.edesc with
             | Array_lit _ | Array_repeat _ | If_expr _ | Match_expr _ ->
@@ -16125,7 +16561,20 @@ and lower_stmt ctx env (s : stmt) : env * bool =
               S3b L2b) and releases it when it dies. *)
            if raw_ptr_alloc_derived ctx value opnd then
              Hashtbl.replace ctx.raw_ptr_owned name ();
-           ((name, (operand_text opnd, ty, false)) :: env, false)
+           let text = operand_text opnd in
+           if String.length text > 0 && text.[0] = '&' then begin
+             (* A const-borrow operand ([STR_PTR("")]) has no
+                writable register for a later [&var] write-back
+                or assignment (S4c jwt [alg_p]); bind through a
+                named slot like a String. *)
+             ctx.reg_counter <- ctx.reg_counter + 1;
+             let slot = Printf.sprintf "%s_%d" name ctx.reg_counter in
+             emit ctx (Printf.sprintf "%s = %s" slot text);
+             (match Hashtbl.find_opt ctx.str_lens text with
+              | Some len -> Hashtbl.replace ctx.str_lens slot len
+              | None -> ());
+             ((name, (slot, ty, false)) :: env, false)
+           end else ((name, (text, ty, false)) :: env, false)
        | Prim t ->
            ctx.reg_counter <- ctx.reg_counter + 1;
            let reg = Printf.sprintf "%s_%d" name ctx.reg_counter in
@@ -16623,12 +17072,86 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                           coll_copy_into ctx s.sspan old_reg src ty;
                           (env, false))
                  | Prim Sa_types.Ptr ->
-                     if ctx.loops <> [] then
+                     let (text, len) = string_operand ctx env value in
+                     if pinned then begin
+                       (* Loop/branch-carried string (S4c): write
+                          the ptr slot and its len slot (see
+                          [pin_carried_strings]). *)
+                       Hashtbl.remove ctx.str_moved old_reg;
+                       (match Hashtbl.find_opt ctx.str_lens old_reg with
+                        | Some slot ->
+                            (match
+                               Hashtbl.find_opt ctx.str_pair_homes
+                                 old_reg
+                             with
+                             | Some home ->
+                                 (* Heap-copy the RHS bytes: a
+                                    computed-string stack buffer
+                                    reuses the same frame slot on
+                                    the next loop iteration and
+                                    would zero the carried bytes
+                                    before they are copied out. *)
+                                 let hb = fresh_reg ctx in
+                                 emit ctx
+                                   (Printf.sprintf "%s = alloc %s"
+                                      hb len);
+                                 emit ctx
+                                   (Printf.sprintf
+                                      "call @__sla_copy_bytes(%s, %s, %s)"
+                                      hb (borrow_text text) len);
+                                 ctx.need_str_build <- true;
+                                 let oldp = fresh_reg ctx in
+                                 emit ctx
+                                   (Printf.sprintf
+                                      "%s = load %s+0 as ptr" oldp
+                                      home);
+                                 let oldv = fresh_reg ctx in
+                                 emit ctx
+                                   (Printf.sprintf
+                                      "%s = ptr_add %s, 0" oldv oldp);
+                                 emit ctx
+                                   (Printf.sprintf "!%s" oldp);
+                                 emit ctx
+                                   (Printf.sprintf "!%s" oldv);
+                                 emit ctx
+                                   (Printf.sprintf
+                                      "store %s+0, %s as ptr" home
+                                      hb);
+                                 emit ctx
+                                   (Printf.sprintf
+                                      "store %s+8, %s as u64" home
+                                      len)
+                             | None ->
+                                 if text <> old_reg then begin
+                                   emit ctx
+                                     (Printf.sprintf "!%s" old_reg);
+                                   emit ctx
+                                     (Printf.sprintf "%s = %s"
+                                        old_reg text)
+                                 end);
+                            let is_digits =
+                              String.length len > 0 && len.[0] >= '0'
+                              && len.[0] <= '9'
+                            in
+                            if is_digits then
+                              emit ctx
+                                (Printf.sprintf "%s = %s as u64" slot
+                                   len)
+                            else if slot <> len then
+                              emit ctx
+                                (Printf.sprintf "%s = %s" slot len);
+                            Hashtbl.remove ctx.str_maxlen old_reg
+                        | None ->
+                            err s.sspan
+                              "assignment to a string variable \
+                               inside a loop is not in the sla \
+                               unit 7 subset");
+                       (env, false)
+                     end else if ctx.loops <> [] then
                        err s.sspan
                          "assignment to a string variable inside a \
-                          loop is not in the sla unit 7 subset";
-                     let (text, _len) = string_operand ctx env value in
-                     ((name, (text, ty, false)) :: env, false)
+                          loop is not in the sla unit 7 subset"
+                     else ((name, (text, ty, false)) :: env, false)
                  | Box_ty elem ->
                      (* Whole-Box assignment rebinds the alloc
                         base (the old block is abandoned, like a
@@ -17095,7 +17618,8 @@ and lower_stmt ctx env (s : stmt) : env * bool =
       (* Same write-through rule as [if] branches: assignments to
          outer bindings inside the block must reach the outer
          slot, since the block environment is discarded. *)
-      let env = pin_env env (collect_carried env b) in
+      let carried = collect_carried env b in
+      let env = pin_carried_strings ctx (pin_env env carried) carried in
       let (env', _diverged) = lower_stmts ctx env b.stmts in
       (match b.tail with
        | Some t ->
@@ -17105,7 +17629,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
       (env, block_diverges ctx env b)
   | While (cond, body) ->
       let carried = collect_carried env body in
-      let env' = pin_env env carried in
+      let env' = pin_carried_strings ctx (pin_env env carried) carried in
       let l_cond = fresh_label ctx "WHILE_COND" in
       let l_body = fresh_label ctx "WHILE_BODY" in
       let l_end = fresh_label ctx "WHILE_END" in
@@ -17162,7 +17686,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
        | Reg r -> emit ctx (Printf.sprintf "%s = %s" slot r));
       let hi_reg = ensure_reg ctx ohi ty in
       let carried = collect_carried env body in
-      let env' = pin_env env carried in
+      let env' = pin_carried_strings ctx (pin_env env carried) carried in
       let l_cond = fresh_label ctx "FOR_COND" in
       let l_body = fresh_label ctx "FOR_BODY" in
       let l_step = fresh_label ctx "FOR_STEP" in
@@ -18417,7 +18941,56 @@ let resolved_imports =
     "sa_std/hashset.sa"; "sa_std/btree_set.sa";
     "sa_std/core/option.sa"; "sa_std/core/result.sa";
     "sa_std/ptr.sa"; "sa_std/core/box.sa";
-    "sa_std/core/refcell.sa" ]
+    "sa_std/core/refcell.sa";
+    (* S4c app/wrap: ssh + tree_sitter modelled in sla_import *)
+    "sa_std/crypto/ssh.sai"; "sa_std/ssh.sai";
+    "sa_std/tree_sitter/tree_sitter.sai"; "sa_std/tree_sitter.sai";
+    (* S4c app/wrap: mysql/postgres/quic modelled in sla_import *)
+    "sa_std/db/core/mysql_client.sai"; "sa_std/mysql_client.sai";
+    "sa_std/db/core/postgres.sai"; "sa_std/postgres.sai";
+    "sa_std/net/quic.sai"; "sa_std/quic.sai";
+    (* S4c app/wrap: remaining wrap sai surfaces + status
+       modelled in sla_import *)
+    "sa_std/compress.sai";
+    "sa_std/crypto/encoding/compress.sai";
+    "sa_std/crypto/crypto.sai";
+    "sa_std/crypto.sai";
+    "sa_std/net/dtls.sai";
+    "sa_std/dtls.sai";
+    "sa_std/core/runtime/globals.sai";
+    "sa_std/globals.sai";
+    "sa_std/growvec.sai";
+    "sa_std/collections/growvec/growvec.sai";
+    "sa_std/http/http2.sai";
+    "sa_std/http2.sai";
+    "sa_std/http/client/http_client.sai";
+    "sa_std/http_client.sai";
+    "sa_std/http/http_cookie.sai";
+    "sa_std/http_cookie.sai";
+    "sa_std/http/server/http_server.sai";
+    "sa_std/http_server.sai";
+    "sa_std/core/runtime/identity.sai";
+    "sa_std/identity.sai";
+    "sa_std/http/request/multipart.sai";
+    "sa_std/multipart.sai";
+    "sa_std/net/socket/net.sai";
+    "sa_std/net.sai";
+    "sa_std/net/net_info.sai";
+    "sa_std/net_info.sai";
+    "sa_std/net/netx.sai";
+    "sa_std/netx.sai";
+    "sa_std/task.sai";
+    "sa_std/task/spawn/thread_local.sai";
+    "sa_std/thread_local.sai";
+    "sa_std/net/tls_client.sai";
+    "sa_std/tls_client.sai";
+    "sa_std/net/tls_server.sai";
+    "sa_std/tls_server.sai";
+    "sa_std/tree_sitter/ts_unicode.sai";
+    "sa_std/ts_unicode.sai";
+    "sa_std/net/ws_client.sai";
+    "sa_std/ws_client.sai";
+    "sa_std/status.sla" ]
 
 let lower_program (prog : program) : string =
   (* xiaomao adopt fix: hark helper registries are module globals;
@@ -18529,6 +19102,9 @@ let lower_program (prog : program) : string =
       consts = Hashtbl.create 16; const_order = [];
       str_info = Hashtbl.create 16;
     str_lens = Hashtbl.create 16;
+    str_len_slots = Hashtbl.create 16;
+    str_slots = Hashtbl.create 16;
+    str_pair_homes = Hashtbl.create 16;
     str_maxlen = Hashtbl.create 16;
     str_durable = Hashtbl.create 16;
     str_moved = Hashtbl.create 16;

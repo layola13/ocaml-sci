@@ -397,9 +397,9 @@ let test_frontend () =
   expect_sla_error "reject loop missing return"
     "fn f() -> i32 { while true { break; } } fn main() -> i32 { return f(); }"
     "without returning";
-  expect_sla_error "reject string assign in loop"
-    "fn main() -> i32 { let s = \"a\"; while true { s = \"b\"; break; } return 0; }"
-    "string variable";
+  expect_run_stdout "string assign in loop (S4c)"
+    "fn main() -> i32 { let s = \"a\"; while true { s = \"b\"; break; }        println(\"{}\", s); return 0; }"
+    0 "b\n";
   expect_sla_error "reject for float bounds"
     "fn main() -> i32 { for i in 0.0..3 { } return 0; }"
     "for range bounds must be integers";
@@ -522,6 +522,186 @@ let test_unit4 () =
     \    println(\"{}\", a);\n\
      }\n"
     1;
+  expect_run_stdout "import ssh wrap resolved (S4c)"
+    "@import \"sa_std/crypto/ssh.sai\"\n@import \"sa_std/ssh.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 11); return 0; }"
+    0 "11\n";
+  expect_run_stdout "import tree_sitter wrap resolved (S4c)"
+    "@import \"sa_std/tree_sitter/tree_sitter.sai\"\n\
+     @import \"sa_std/tree_sitter.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 22); return 0; }"
+    0 "22\n";
+  expect_run_stdout "import mysql wrap resolved (S4c)"
+    "@import \"sa_std/db/core/mysql_client.sai\"\n@import \"sa_std/mysql_client.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 33); return 0; }"
+    0 "33\n";
+  expect_run_stdout "import postgres wrap resolved (S4c)"
+    "@import \"sa_std/db/core/postgres.sai\"\n@import \"sa_std/postgres.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 44); return 0; }"
+    0 "44\n";
+  expect_run_stdout "import quic wrap resolved (S4c)"
+    "@import \"sa_std/net/quic.sai\"\n@import \"sa_std/quic.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 55); return 0; }"
+    0 "55\n";
+  expect_run_stdout "import compress wrap resolved (S4c)"
+    "@import \"sa_std/compress.sai\"\n@import \"sa_std/crypto/encoding/compress.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 60); return 0; }"
+    0 "60\n";
+  expect_run_stdout "import crypto wrap resolved (S4c)"
+    "@import \"sa_std/crypto/crypto.sai\"\n@import \"sa_std/crypto.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 61); return 0; }"
+    0 "61\n";
+  expect_run_stdout "import dtls wrap resolved (S4c)"
+    "@import \"sa_std/net/dtls.sai\"\n@import \"sa_std/dtls.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 62); return 0; }"
+    0 "62\n";
+  expect_run_stdout "import globals wrap resolved (S4c)"
+    "@import \"sa_std/core/runtime/globals.sai\"\n@import \"sa_std/globals.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 63); return 0; }"
+    0 "63\n";
+  expect_run_stdout "import growvec wrap resolved (S4c)"
+    "@import \"sa_std/growvec.sai\"\n@import \"sa_std/collections/growvec/growvec.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 64); return 0; }"
+    0 "64\n";
+  expect_run_stdout "import http2 wrap resolved (S4c)"
+    "@import \"sa_std/http/http2.sai\"\n@import \"sa_std/http2.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 65); return 0; }"
+    0 "65\n";
+  expect_run_stdout "import http_client wrap resolved (S4c)"
+    "@import \"sa_std/http/client/http_client.sai\"\n@import \"sa_std/http_client.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 66); return 0; }"
+    0 "66\n";
+  expect_run_stdout "import http_cookie wrap resolved (S4c)"
+    "@import \"sa_std/http/http_cookie.sai\"\n@import \"sa_std/http_cookie.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 67); return 0; }"
+    0 "67\n";
+  expect_run_stdout "import http_server wrap resolved (S4c)"
+    "@import \"sa_std/http/server/http_server.sai\"\n@import \"sa_std/http_server.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 68); return 0; }"
+    0 "68\n";
+  expect_run_stdout "import identity wrap resolved (S4c)"
+    "@import \"sa_std/core/runtime/identity.sai\"\n@import \"sa_std/identity.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 69); return 0; }"
+    0 "69\n";
+  expect_run_stdout "import multipart wrap resolved (S4c)"
+    "@import \"sa_std/http/request/multipart.sai\"\n@import \"sa_std/multipart.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 70); return 0; }"
+    0 "70\n";
+  expect_run_stdout "import net wrap resolved (S4c)"
+    "@import \"sa_std/net/socket/net.sai\"\n@import \"sa_std/net.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 71); return 0; }"
+    0 "71\n";
+  expect_run_stdout "import net_info wrap resolved (S4c)"
+    "@import \"sa_std/net/net_info.sai\"\n@import \"sa_std/net_info.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 72); return 0; }"
+    0 "72\n";
+  expect_run_stdout "import netx wrap resolved (S4c)"
+    "@import \"sa_std/net/netx.sai\"\n@import \"sa_std/netx.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 73); return 0; }"
+    0 "73\n";
+  expect_run_stdout "import task wrap resolved (S4c)"
+    "@import \"sa_std/task.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 74); return 0; }"
+    0 "74\n";
+  expect_run_stdout "import thread_local wrap resolved (S4c)"
+    "@import \"sa_std/task/spawn/thread_local.sai\"\n@import \"sa_std/thread_local.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 75); return 0; }"
+    0 "75\n";
+  expect_run_stdout "import tls_client wrap resolved (S4c)"
+    "@import \"sa_std/net/tls_client.sai\"\n@import \"sa_std/tls_client.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 76); return 0; }"
+    0 "76\n";
+  expect_run_stdout "import tls_server wrap resolved (S4c)"
+    "@import \"sa_std/net/tls_server.sai\"\n@import \"sa_std/tls_server.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 77); return 0; }"
+    0 "77\n";
+  expect_run_stdout "import ts_unicode wrap resolved (S4c)"
+    "@import \"sa_std/tree_sitter/ts_unicode.sai\"\n@import \"sa_std/ts_unicode.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 78); return 0; }"
+    0 "78\n";
+  expect_run_stdout "import ws_client wrap resolved (S4c)"
+    "@import \"sa_std/net/ws_client.sai\"\n@import \"sa_std/ws_client.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 79); return 0; }"
+    0 "79\n";
+  expect_run_stdout "import status app resolved (S4c)"
+    "@import \"sa_std/status.sla\"\n\
+     fn main() -> i32 { println(\"{}\", SA_STD_ERR_UNKNOWN); return 0; }"
+    0 "127\n";
+  (* S4c app bodies: canonical bodies embedded verbatim in
+     sla_import; both shim and canonical spellings splice
+     once. *)
+  expect_run_stdout "import redis app resolved (S4c)"
+    "@import \"sa_std/redis.sla\"\n@import \"sa_std/db/query/redis.sla\"\n\
+     fn main() -> i32 { println(\"{}\", 81); return 0; }"
+    0 "81\n";
+  expect_run_stdout "import http_proxy app resolved (S4c)"
+    "@import \"sa_std/http_proxy.sla\"\n\
+     @import \"sa_std/http/client/http_proxy.sla\"\n\
+     fn main() -> i32 { println(\"{}\", 82); return 0; }"
+    0 "82\n";
+  expect_run_stdout "import ip app resolved (S4c)"
+    "@import \"sa_std/ip.sla\"\n@import \"sa_std/net/ip.sla\"\n\
+     fn main() -> i32 { println(\"{}\", 83); return 0; }"
+    0 "83\n";
+  expect_run_stdout "import jwt app resolved (S4c)"
+    "@import \"sa_std/jwt.sla\"\n@import \"sa_std/db/core/jwt.sla\"\n\
+     fn main() -> i32 { println(\"{}\", 84); return 0; }"
+    0 "84\n";
+  expect_run_stdout "import dns app resolved (S4c)"
+    "@import \"sa_std/dns.sla\"\n@import \"sa_std/net/dns/dns.sla\"\n\
+     fn main() -> i32 { println(\"{}\", 85); return 0; }"
+    0 "85\n";
+  expect_run_stdout "import sse app resolved (S4c)"
+    "@import \"sa_std/sse.sla\"\n\
+     fn main() -> i32 { println(\"{}\", 86); return 0; }"
+    0 "86\n";
+  expect_run_stdout "import url app resolved (S4c)"
+    "@import \"sa_std/url.sla\"\n@import \"sa_std/http/url.sla\"\n\
+     fn main() -> i32 { println(\"{}\", 87); return 0; }"
+    0 "87\n";
+  expect_run_stdout "import smtp app resolved (S4c)"
+    "@import \"sa_std/smtp.sla\"\n@import \"sa_std/http/smtp.sla\"\n\
+     fn main() -> i32 { println(\"{}\", 88); return 0; }"
+    0 "88\n";
+  (* S4c language subset: Slice<T> spelling, VEC_AS_SLICE,
+     SLICE_GET_* macros, @derive(copy), &[u8; N],
+     iter().collect<String>(), string loop assignment,
+     PTR_COPY_BYTES, explicit !release. *)
+  expect_run "slice type spelling + macros (S4c)"
+    "@import \"sa_std/vec.sa\"\n@import \"sa_std/core/slice.sa\"\n\
+     fn sl_len(sl: &Slice<u8>) -> u64 { let n: u64 = 0; \
+       SLICE_GET_LEN(n, sl); return n; } \
+     fn sl_byte(sl: &Slice<u8>, off: u64) -> u8 { let b: u8 = 0; \
+       SLICE_GET_U8(b, sl, off); return b; } \
+     fn main() -> i32 { let v: Vec<u8> = Vec::new(); \
+       v.push(65); v.push(66); v.push(67); \
+       let sl: Slice<u8> = VEC_AS_SLICE(v); \
+       return (sl_len(&sl) * 100 + sl_byte(&sl, 1) as u64) as i32; }"
+    366;
+  expect_run "derive copy + array ref (S4c)"
+    "@derive(copy)\nstruct Addr { hi: u64, lo: u64 } \
+     fn first(buf: &[u8; 4]) -> u8 { return buf[0]; } \
+     fn main() -> i32 { let a = Addr { hi: 40, lo: 2 }; \
+       let b = a; let arr: [u8; 4] = [7, 0, 0, 0]; \
+       return (b.hi + b.lo) as i32 + first(&arr) as i32 - 7; }"
+    42;
+  expect_run_stdout "collect string + loop assign (S4c)"
+    "fn main() -> i32 { let out: String = format(\"\"); \
+       let i: u64 = 0; \
+       while i < 3 { let arr: [u8; 1] = [97 + i as u8]; \
+         let one: String = arr.iter().collect<String>(); \
+         out = format(\"{}{}\", out, one); i = i + 1; } \
+       println(\"{}\", out); return 0; }"
+    0 "abc\n";
+  expect_run "ptr copy bytes + release (S4c)"
+    "@import \"sa_std/ptr.sa\"\n\
+     struct Holder { v: Vec<u8> } \
+     fn main() -> i32 { let arr: [u8; 4] = [0, 0, 0, 0]; \
+       let p: ptr = PTR_BYTE_ADD(&arr, 0); \
+       PTR_COPY_BYTES(p, STR_PTR(\"wxyz\"), 4); \
+       let h = Holder { v: Vec::new() }; !h; \
+       return arr[0] as i32 + arr[3] as i32; }"
+    241;
   expect_sla_error "reject unresolved hashmap import"
     "@import \"sa_std/deque.sa\"\nfn main() -> i32 { return 0; }"
     "not resolved";
@@ -1740,10 +1920,10 @@ let test_unit7 () =
   expect_sla_error "reject string index"
     "fn main() -> i32 { let s = \"abc\"; return s[0]; }"
     "array";
-  expect_sla_error "reject computed assign in loop"
+  expect_run_stdout "computed assign in loop (S4c)"
     "fn main() -> i32 { let s = \"a\"; let i = 0; \
-       while i < 1 { s = format(\"{}\", i); i += 1; } return 0; }"
-    "inside a loop";
+       while i < 1 { s = format(\"{}\", i); i += 1; }        println(\"{}\", s); return 0; }"
+    0 "0\n";
   expect_sla_error "reject unterminated template"
     "fn main() -> i32 { let s = `abc; return 0; }"
     "unterminated template";
@@ -2008,10 +2188,14 @@ let test_unit8 () =
     "fn main() -> i32 { let v: Vec<i32> = Vec::new(); v.clear(); \
        return 0; }"
     "no method 'clear'";
-  expect_sla_error "reject vec bare pop"
+  expect_run "vec pop match Option (S4c)"
     "fn main() -> i32 { let v: Vec<i32> = Vec::new(); v.push(1); \
-       let x = v.pop(); return 0; }"
-    "Option";
+       v.push(41); let r = 0; \
+       match v.pop() { Some(x) => { r = x; }, None => { r = -1; } }; \
+       match v.pop() { Some(x) => { r = r + x; }, None => { r = -2; } }; \
+       match v.pop() { Some(x) => { r = -3; }, None => { r = r + 0; } }; \
+       return r; }"
+    42;
   expect_run "vec string elem accepted (unit 20 slice C)"
     "fn main() -> i32 { let v: Vec<string> = Vec::new(); \
      v.push(\"hello\"); v.push(\"world!\"); \

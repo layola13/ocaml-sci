@@ -822,6 +822,9 @@ and infer_method_ty ctx subst env _e recv mname args =
                  | None -> None)
             | Vec_ty elem ->
                 (match mname with
+                 | "pop" ->
+                     if ctx.user_option then None
+                     else Some (Enum_ty (register_opt ctx elem))
                  | "push" -> Some (Prim Sa_types.Void)
                  | "len" -> Some (Prim Sa_types.I32)
                  | "clone" -> Some (Vec_ty elem)
