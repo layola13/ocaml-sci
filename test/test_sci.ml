@@ -170170,6 +170170,981 @@ L_D:
      && panb1_count t ".Lwsb_sa_std_ws_frame_build_snap:" = 1
      && panb1_count t ".Lwsb_sa_std_ws_frame_build_unmasked_snap:" = 1
      && panb1_count t "cmp rcx, 28" = 1);
+  (* ne1 (91054): sa_std_net pure helper surface,
+     nine names (sha256_hex/ja3_hash/ja4_hash12
+     digest hex plus error_code_from_status/
+     posix/wsa/native, error_platform,
+     error_code_name).  ASM digest wrappers took
+     cap/plen unsigned (negative plen segfaulted,
+     negative cap wrote through) and returned 1
+     for null olen/input/out; emit_c returned 6
+     for negative plen and null out and skipped
+     null olen; ASM error_code_from_* and the
+     name helper compared edi (i32), so 2^32+k
+     aliased k and huge62 read as code 0; ASM
+     name cap was unsigned (neg/huge62/bit63
+     wrote the full name), interp name cap
+     negative crashed in String.sub.  Direction
+     interp: len/cap/code Int64.to_int i63
+     (huge62 negative, bit63 zero), digest olen
+     cleared first with null olen loud, cap
+     check before the input read, nonpositive
+     plen is the empty input, over DATA_MAX or
+     null positive plen returns 6, null out
+     skips the copy but reports olen; name olen
+     null skipped, cap 0 reports olen only,
+     null out returns 1, negative cap returns
+     9 with no copy.  Probe 119 shapes
+     match71/fork48/silent31 -> match119/
+     fork0/segment silent0. *)
+  try4_all "ne1 sha len neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ABC = utf8:"abc"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_sha256_hex(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja3_hash(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja4_hash12(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_error_code_from_status(v: i64) -> i64
+@extern sa_std_net_error_code_from_posix_errno(v: i64) -> i64
+@extern sa_std_net_error_code_from_wsa_error(v: i64) -> i64
+@extern sa_std_net_error_code_from_native_error(v: i64) -> i64
+@extern sa_std_net_error_platform() -> i64
+@extern sa_std_net_error_code_name(code: i64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    st = call @sa_std_net_sha256_hex(&ABC, n1, &out, 128, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 64)
+    cnt = add cnt, c
+    !c
+    !v
+    call @sa_print_bytes(&out, 64)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    return 42|}
+    (42, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\nok\n", "") (42, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\nok\n", "") (42, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\nok\n", "");
+  try4_all "ne1 sha cap neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ABC = utf8:"abc"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_sha256_hex(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja3_hash(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja4_hash12(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_error_code_from_status(v: i64) -> i64
+@extern sa_std_net_error_code_from_posix_errno(v: i64) -> i64
+@extern sa_std_net_error_code_from_wsa_error(v: i64) -> i64
+@extern sa_std_net_error_code_from_native_error(v: i64) -> i64
+@extern sa_std_net_error_platform() -> i64
+@extern sa_std_net_error_code_name(code: i64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    st = call @sa_std_net_sha256_hex(&ABC, 3, &out, n1, &olen)
+    c = call @chk(st, 9)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    call @sa_print_bytes(&out, 0)
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&out, 0, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    return 42|}
+    (42, "\nok\n", "") (42, "\nok\n", "") (42, "\nok\n", "");
+  try4_all "ne1 sha nullout"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ABC = utf8:"abc"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_sha256_hex(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja3_hash(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja4_hash12(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_error_code_from_status(v: i64) -> i64
+@extern sa_std_net_error_code_from_posix_errno(v: i64) -> i64
+@extern sa_std_net_error_code_from_wsa_error(v: i64) -> i64
+@extern sa_std_net_error_code_from_native_error(v: i64) -> i64
+@extern sa_std_net_error_platform() -> i64
+@extern sa_std_net_error_code_name(code: i64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    st = call @sa_std_net_sha256_hex(&ABC, 3, &np, 128, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 64)
+    cnt = add cnt, c
+    !c
+    !v
+    call @sa_print_bytes(&out, 0)
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&out, 0, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    return 42|}
+    (42, "\nok\n", "") (42, "\nok\n", "") (42, "\nok\n", "");
+  try4_all "ne1 ja3 len bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ABC = utf8:"abc"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_sha256_hex(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja3_hash(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja4_hash12(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_error_code_from_status(v: i64) -> i64
+@extern sa_std_net_error_code_from_posix_errno(v: i64) -> i64
+@extern sa_std_net_error_code_from_wsa_error(v: i64) -> i64
+@extern sa_std_net_error_code_from_native_error(v: i64) -> i64
+@extern sa_std_net_error_platform() -> i64
+@extern sa_std_net_error_code_name(code: i64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    st = call @sa_std_net_ja3_hash(&ABC, h63, &out, 128, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    call @sa_print_bytes(&out, 32)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    return 42|}
+    (42, "d41d8cd98f00b204e9800998ecf8427e\nok\n", "") (42, "d41d8cd98f00b204e9800998ecf8427e\nok\n", "") (42, "d41d8cd98f00b204e9800998ecf8427e\nok\n", "");
+  try4_all "ne1 ja4 nullin pos"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ABC = utf8:"abc"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_sha256_hex(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja3_hash(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja4_hash12(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_error_code_from_status(v: i64) -> i64
+@extern sa_std_net_error_code_from_posix_errno(v: i64) -> i64
+@extern sa_std_net_error_code_from_wsa_error(v: i64) -> i64
+@extern sa_std_net_error_code_from_native_error(v: i64) -> i64
+@extern sa_std_net_error_platform() -> i64
+@extern sa_std_net_error_code_name(code: i64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    st = call @sa_std_net_ja4_hash12(&np, 3, &out, 128, &olen)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    call @sa_print_bytes(&out, 0)
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&out, 0, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    return 42|}
+    (42, "\nok\n", "") (42, "\nok\n", "") (42, "\nok\n", "");
+  try4_all "ne1 from posix big32"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ABC = utf8:"abc"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_sha256_hex(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja3_hash(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja4_hash12(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_error_code_from_status(v: i64) -> i64
+@extern sa_std_net_error_code_from_posix_errno(v: i64) -> i64
+@extern sa_std_net_error_code_from_wsa_error(v: i64) -> i64
+@extern sa_std_net_error_code_from_native_error(v: i64) -> i64
+@extern sa_std_net_error_platform() -> i64
+@extern sa_std_net_error_code_name(code: i64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    v = add big32, 111
+    st = call @sa_std_net_error_code_from_posix_errno(v)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ne1 from wsa huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ABC = utf8:"abc"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_sha256_hex(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja3_hash(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja4_hash12(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_error_code_from_status(v: i64) -> i64
+@extern sa_std_net_error_code_from_posix_errno(v: i64) -> i64
+@extern sa_std_net_error_code_from_wsa_error(v: i64) -> i64
+@extern sa_std_net_error_code_from_native_error(v: i64) -> i64
+@extern sa_std_net_error_platform() -> i64
+@extern sa_std_net_error_code_name(code: i64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    st = call @sa_std_net_error_code_from_wsa_error(huge62)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ne1 name cap neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ABC = utf8:"abc"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_sha256_hex(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja3_hash(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja4_hash12(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_error_code_from_status(v: i64) -> i64
+@extern sa_std_net_error_code_from_posix_errno(v: i64) -> i64
+@extern sa_std_net_error_code_from_wsa_error(v: i64) -> i64
+@extern sa_std_net_error_code_from_native_error(v: i64) -> i64
+@extern sa_std_net_error_platform() -> i64
+@extern sa_std_net_error_code_name(code: i64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    st = call @sa_std_net_error_code_name(3, &out, n1, &olen)
+    c = call @chk(st, 9)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    call @sa_print_bytes(&out, 0)
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&out, 0, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    return 42|}
+    (42, "\nok\n", "") (42, "\nok\n", "") (42, "\nok\n", "");
+  try4_all "ne1 name cap bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ABC = utf8:"abc"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_sha256_hex(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja3_hash(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja4_hash12(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_error_code_from_status(v: i64) -> i64
+@extern sa_std_net_error_code_from_posix_errno(v: i64) -> i64
+@extern sa_std_net_error_code_from_wsa_error(v: i64) -> i64
+@extern sa_std_net_error_code_from_native_error(v: i64) -> i64
+@extern sa_std_net_error_platform() -> i64
+@extern sa_std_net_error_code_name(code: i64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    st = call @sa_std_net_error_code_name(3, &out, h63, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    call @sa_print_bytes(&out, 0)
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&out, 0, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    return 42|}
+    (42, "\nok\n", "") (42, "\nok\n", "") (42, "\nok\n", "");
+  check "ne1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ABC = utf8:"abc"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_sha256_hex(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja3_hash(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_ja4_hash12(&p: ptr, plen: u64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_net_error_code_from_status(v: i64) -> i64
+@extern sa_std_net_error_code_from_posix_errno(v: i64) -> i64
+@extern sa_std_net_error_code_from_wsa_error(v: i64) -> i64
+@extern sa_std_net_error_code_from_native_error(v: i64) -> i64
+@extern sa_std_net_error_platform() -> i64
+@extern sa_std_net_error_code_name(code: i64, &buf: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    st = call @sa_std_net_sha256_hex(&ABC, 3, &out, 128, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 64)
+    cnt = add cnt, c
+    !c
+    !v
+    call @sa_print_bytes(&out, 64)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    return 42|} in
+     panb1_count t ".Lne1_loud_store:" = 1
+     && panb1_count t "jz .Lne1_loud_store" = 3
+     && panb1_count t "shl rdi, 1" = 5
+     && panb1_count t "cmp rdi, 111" = 1
+     && panb1_count t "cmp qword ptr [rsp+8], 1073741824" = 3
+     && panb1_count t "jl .Lnecname_trunc" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
