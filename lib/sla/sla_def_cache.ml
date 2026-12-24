@@ -2335,6 +2335,13 @@ let collect_ref_names prog changed_body changed_sig_tys =
         List.iter
           (fun (fname, fe) -> add fname; walk_expr fe)
           fields
+    | Sla_ast.Generic_enum_lit (n, tys, v, fields) ->
+        add n;
+        List.iter walk_ty tys;
+        add v;
+        List.iter
+          (fun (fname, fe) -> add fname; walk_expr fe)
+          fields
     | Sla_ast.Field (a, fname) ->
         add fname;
         walk_expr a
@@ -2353,6 +2360,11 @@ let collect_ref_names prog changed_body changed_sig_tys =
              (match arm.Sla_ast.pat.Sla_ast.pdesc with
               | Sla_ast.PEnum (n, v, names) ->
                   add n;
+                  add v;
+                  List.iter add names
+              | Sla_ast.PGenericEnum (n, tys, v, names) ->
+                  add n;
+                  List.iter walk_ty tys;
                   add v;
                   List.iter add names
               | Sla_ast.PSome names | Sla_ast.POk names

@@ -4563,7 +4563,7 @@ let () =
       Sla_ast.Struct
         { Sla_ast.sname = "S"; stparams = []; sfields = []; sspan = sp66 };
       Sla_ast.Enum
-        { Sla_ast.ename = "E"; evariants = []; espan = sp66 };
+        { Sla_ast.ename = "E"; etparams = []; evariants = []; espan = sp66 };
       Sla_ast.Impl
         { Sla_ast.itype = "S"; imethods = []; ispan = sp66 };
       Sla_ast.Test { Sla_ast.tname = "t1"; tbody = { Sla_ast.stmts = []; tail = None }; tspan = sp66 } ]

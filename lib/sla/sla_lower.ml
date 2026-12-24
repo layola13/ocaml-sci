@@ -128,7 +128,7 @@ type ctx = {
      string let binding): a borrow of the slot would read
      the slot storage, so [string_operand] copies the ptr
      value out first *)
-  str_slots : (string, unit) Hashtbl.t;
+  str_slots : (string, bool) Hashtbl.t;
   (* carried-string binding register -> 16-byte pair home
      holding the current ptr+len (S4c): pinned assignment
      stores into the home instead of redefining the binding
@@ -5307,6 +5307,20 @@ and release_owned_locals ctx env ~except =
            | Struct_ty _ | Array_ty _ | Vec_ty _ | Map_ty _
            | Set_ty _ ->
                release_at ctx reg ty
+           | Prim Sa_types.Ptr ->
+               (* S4c string slot over a frame buffer: the slot
+                  copy is not an alloc site, so a loop-body
+                  binding would trap RegisterRedefinition on
+                  the next iteration unless released here.
+                  Durable slots (literal/parameter/heap-copy
+                  bytes) are not this frame's to release. *)
+               if Hashtbl.find_opt ctx.str_slots reg = Some true
+                  && not (Hashtbl.mem ctx.str_moved reg)
+                  && not (Hashtbl.mem released_regs reg)
+               then begin
+                 Hashtbl.replace released_regs reg ();
+                 emit ctx (Printf.sprintf "!%s" reg)
+               end
            | Raw_ptr ->
                (* unit 21 S3b L2b: a raw-ptr binding that owns
                   a [RAW_ALLOC] block releases it here; view
@@ -6873,6 +6887,20 @@ and slice_pair ctx env (e : expr) : string * string * ty =
       (p, "0", Prim Sa_types.U8)
   | Field _ -> (
       match static_ty ctx env e with
+      | Some (Vec_ty elem) ->
+          (* VEC_AS_SLICE(chunk.data): a Vec field views like a
+             Vec binding (the generic branch below). *)
+          check_slice_elem ctx e.espan elem;
+          let (home, _e) = lower_vec_value ctx env e in
+          vec_slice_pair ctx home elem
+      | Some (Array_ty (elem, _n)) ->
+          check_slice_elem ctx e.espan elem;
+          let (home, _selem, sn) = lower_array_value ctx env e in
+          Hashtbl.replace ctx.str_durable home false;
+          (home, string_of_int sn, elem)
+      | Some (Prim Sa_types.Ptr) ->
+          let (p, l) = string_operand ctx env e in
+          (p, l, Prim Sa_types.U8)
       | Some (Slice_ty elem) ->
           let (opnd, _ty) = lower_expr ctx env ~expected:None e in
           let text = operand_text opnd in
@@ -10424,10 +10452,44 @@ and set_view_origins ctx (key : string)
    call/method results of such types inherit the view
    origins of their arguments, since the callee may return
    the argument (or a container holding it) straight back. *)
-and ty_can_carry_view = function
-  | Struct_ty _ | Enum_ty _ | Vec_ty _ | Array_ty _
-  | Slice_ty _ | Box_ty _ | Refcell_ty _ -> true
-  | _ -> false
+and ty_can_carry_view ctx ty =
+  let rec go seen = function
+    | Struct_ty "Str" -> true
+    | Struct_ty name ->
+        if List.mem name seen then false
+        else (
+          match Hashtbl.find_opt ctx.structs name with
+          | Some sl ->
+              List.exists
+                (fun (_, fty, _) -> go (name :: seen) fty)
+                sl.sl_fields
+          | None -> true)
+    | Enum_ty name ->
+        if List.mem name seen then false
+        else (
+          match Hashtbl.find_opt ctx.enums name with
+          | Some el ->
+              List.exists
+                (fun (_, _, vfields, _) ->
+                   List.exists
+                     (fun (_, fty, _) -> go (name :: seen) fty)
+                     vfields)
+                el.el_variants
+          | None -> true)
+    | Slice_ty _ -> true
+    | Vec_ty elem | Array_ty (elem, _) | Box_ty elem
+    | Refcell_ty elem ->
+        (* Element-aware: a Vec<u8> of copied bytes carries no
+           Str view, however it was produced (jwt_range(&sl)
+           returning Vec<u8>); Vec<Str> and nested containers
+           of view-carrying elements do.  A struct/enum carries
+           only through a view-carrying field/payload
+           (ProxyDecision of owned Strings does not). *)
+        go seen elem
+    | Generic_ty _ -> true
+    | _ -> false
+  in
+  go [] ty
 
 and dedupe_view_origins entries =
   List.fold_left
@@ -10597,7 +10659,7 @@ and aggregate_view_origins ctx env (key : string) (e : expr)
       | None -> [])
   | Call (name, args) -> (
       match Hashtbl.find_opt ctx.sigs name with
-      | Some f when ty_can_carry_view f.ret_ty ->
+      | Some f when ty_can_carry_view ctx f.ret_ty ->
           let from_args =
             List.concat_map
               (fun (i, arg) ->
@@ -10626,7 +10688,7 @@ and aggregate_view_origins ctx env (key : string) (e : expr)
       | _ -> [])
   | Method_call (recv, _mname, args) -> (
       match static_ty ctx env e with
-      | Some ty when ty_can_carry_view ty ->
+      | Some ty when ty_can_carry_view ctx ty ->
           (* Receiver and arguments transfer like call
              arguments; a String argument may coerce to a
              [Str] parameter inside, so its source origin
@@ -10656,7 +10718,7 @@ and aggregate_view_origins ctx env (key : string) (e : expr)
       | _ -> [])
   | Assoc_call (_, _, args) -> (
       match static_ty ctx env e with
-      | Some ty when ty_can_carry_view ty ->
+      | Some ty when ty_can_carry_view ctx ty ->
           collapsed
             (List.concat_map
                (arg_carried_origins ctx env None) args
@@ -10676,7 +10738,7 @@ and aggregate_view_origins ctx env (key : string) (e : expr)
   | Match_expr (scrut, arms) ->
       let from_scrut =
         match static_ty ctx env e with
-        | Some ty when ty_can_carry_view ty ->
+        | Some ty when ty_can_carry_view ctx ty ->
             collapsed (carried_view_origins ctx env scrut)
         | _ -> []
       in
@@ -10719,7 +10781,10 @@ and origins_for_expected ctx env (key : string) (fty : ty)
     | Array_ty (elem, _), Array_repeat (v, _)
       when is_str_view_ty ctx value.espan elem ->
         origins_for_expected ctx env key elem v
-    | _ -> aggregate_view_origins ctx env key value
+    | _ ->
+        if ty_can_carry_view ctx fty then
+          aggregate_view_origins ctx env key value
+        else []
 
 (* Register the origins [value] carries into place [key]
    (let binding, whole-place assignment, field assignment),
@@ -12166,7 +12231,7 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
                match
                  (place_of_expr inner, static_ty ctx env inner)
                with
-               | Some place, Some ty when ty_can_carry_view ty ->
+               | Some place, Some ty when ty_can_carry_view ctx ty ->
                    List.concat_map
                      (fun ((p2 : param), arg2) ->
                         if p2.pref then []
@@ -13447,7 +13512,7 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
                            static_ty ctx env inner )
                        with
                        | Some place, Some ty
-                         when ty_can_carry_view ty ->
+                         when ty_can_carry_view ctx ty ->
                            add_view_origins ctx
                              (List.map
                                 (fun origin -> (place, origin))
@@ -17770,7 +17835,16 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            ctx.reg_counter <- ctx.reg_counter + 1;
            let slot = Printf.sprintf "%s_%d" name ctx.reg_counter in
            emit ctx (Printf.sprintf "%s = %s" slot text);
-           Hashtbl.replace ctx.str_slots slot ();
+           (* Owned slot: a fresh frame buffer (format/computed/
+              call result), released at block/loop exit.  An
+              alias of a variable/field/element or durable
+              bytes is not this binding's to release. *)
+           let slot_owned =
+             match value.edesc with
+             | Ident _ | Field _ | Index _ | String_lit _ -> false
+             | _ -> Hashtbl.find_opt ctx.str_durable text <> Some true
+           in
+           Hashtbl.replace ctx.str_slots slot slot_owned;
            (match Hashtbl.find_opt ctx.str_lens text with
             | Some len -> Hashtbl.replace ctx.str_lens slot len
             | None -> ());

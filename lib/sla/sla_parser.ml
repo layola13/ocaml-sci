@@ -2399,13 +2399,14 @@ let parse_derive_decl st =
     | Sla_lexer.Symbol Sla_lexer.R_paren -> advance st
     | Sla_lexer.Ident name ->
         advance st;
-        (* S4c app bodies spell it @derive(copy); accept as Copy. *)
-        let name = if name = "copy" then "Copy" else name in
+        (* S4c app bodies spell it @derive(copy): a no-op marker
+           (struct values already copy by value), distinct from
+           S4d @derive(Copy) validation/synthesis below. *)
         if
           not
             (List.mem name
                [ "Clone"; "Debug"; "PartialEq"; "Eq"; "Hash";
-                 "Default"; "Copy" ])
+                 "Default"; "Copy"; "copy" ])
         then
           err st
             (Printf.sprintf
@@ -2433,15 +2434,19 @@ let parse_derive_decl st =
   if !names = [] then
     err st "@derive() with no derive name is not in the sla unit 21 S4d subset";
   ignore (accept_kw st "pub");
+  let names =
+    if !names = [ "copy" ] then []
+    else List.map (fun n -> if n = "copy" then "Copy" else n) !names
+  in
   match kind st with
   | Sla_lexer.Keyword "struct" -> (
       match parse_struct_decl st with
-      | Struct sd as decl -> decl :: synthesize_derive_impl st sd !names
+      | Struct sd as decl -> decl :: synthesize_derive_impl st sd names
       | _ -> assert false)
   | Sla_lexer.Keyword "enum" -> (
       match parse_enum_decl st with
       | Enum ed as decl ->
-          decl :: synthesize_derive_enum_impl st ed !names
+          decl :: synthesize_derive_enum_impl st ed names
       | _ -> assert false)
   | _ ->
       err st
