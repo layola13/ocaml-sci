@@ -573,6 +573,21 @@ let () =
               items
           in
           reassemble_canonical shuffled = Some out);
+       (* layer 2b step 8: partition into cached body + tail,
+          splice back with the tail phase-reversed, byte-exact *)
+       check ("real splice byte-exact " ^ name)
+         (match partition_sa_output out with
+          | None -> false
+          | Some (body, tail) ->
+              let shuffled_tail =
+                List.stable_sort
+                  (fun a b ->
+                     let pa, _, _ = sa_item_rank a.sa_kind in
+                     let pb, _, _ = sa_item_rank b.sa_kind in
+                     compare pb pa)
+                  tail
+              in
+              splice_cached ~body ~tail:shuffled_tail = Some out);
        List.iter
          (fun tok ->
             check ("real corpus trigger " ^ name ^ " " ^ tok)
@@ -680,6 +695,62 @@ let () =
          ("@const SLA_STR_1 = utf8:\"a\"\n\
            @zeta() -> i64:\n    return 1\n\n\
            @alpha() -> i64:\n    return 2\n\n"));
+
+  (* layer 2b step 8: splice supply negatives *)
+  check "splice whole partition byte-exact"
+    (match partition_sa_output whole with
+     | Some (body, tail) -> splice_cached ~body ~tail = Some whole
+     | None -> false);
+  check "partition rejects unaudited output"
+    (partition_sa_output
+       "@main() -> i64:\n    call @__sla_str_cmp()\n    return 0\n"
+     = None);
+  check "splice rejects empty body"
+    (splice_cached ~body:[] ~tail:[] = None);
+  check "splice rejects const in body supply"
+    (splice_cached
+       ~body:[ "@const SLA_STR_1 = utf8:\"a\"\n";
+               "@main() -> i64:\n    return 0\n" ]
+       ~tail:[]
+     = None);
+  check "splice rejects two items in one body section"
+    (splice_cached
+       ~body:[ "@a() -> i64:\n    return 1\n\n@main() -> i64:\n    return 0\n" ]
+       ~tail:[]
+     = None);
+  check "splice rejects generated extern in body supply"
+    (splice_cached
+       ~body:[ "@extern sa_print_bytes(&m: ptr, len: u64) -> void\n\n";
+               "@main() -> i64:\n    return 0\n" ]
+       ~tail:[]
+     = None);
+  check "splice rejects func in tail supply"
+    (splice_cached
+       ~body:[ "@main() -> i64:\n    return 0\n" ]
+       ~tail:(split_sa_output "@other() -> i64:\n    return 1\n")
+     = None);
+  check "splice rejects tail missing predicted helper"
+    (match partition_sa_output whole with
+     | Some (body, tail) ->
+         splice_cached ~body
+           ~tail:(List.filter
+                    (fun it -> it.sa_kind <> Sa_head_helper "__sla_str_eq")
+                    tail)
+         = None
+     | None -> false);
+  check "splice rejects tail with unpredicted const"
+    (splice_cached
+       ~body:[ "@main() -> i64:\n    return 0\n" ]
+       ~tail:(split_sa_output "@const SLA_STR_1 = utf8:\"zzz\"\n")
+     = None);
+  check "splice accepts user extern in body supply"
+    (splice_cached
+       ~body:[ "@extern sa_abs(n: i64) -> i64\n\n";
+               "@main() -> i64:\n    return 0\n" ]
+       ~tail:[]
+     = Some
+         ("@extern sa_abs(n: i64) -> i64\n\n"
+          ^ "@main() -> i64:\n    return 0\n"));
 
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;

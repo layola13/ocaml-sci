@@ -1422,6 +1422,75 @@ let reassemble_canonical items =
     let out = String.concat "" (List.map (fun it -> it.sa_text) sorted) in
     if audit_sa_order out = [] then Some out else None
 
+(* Layer 2b step 8: cached-section supply splice, the assembly
+   entry.  [partition_sa_output] is the extraction side: a whole
+   lowering that passes both audits splits into reusable body
+   sections (user functions/methods/tests and user extern
+   declarations, declaration order) and regenerated tail items
+   (preamble, generated externs, consts, head/body helpers).
+   [splice_cached] is the supply side: body sections reused
+   from cache (declaration order) plus a freshly regenerated
+   tail (same-group body helpers in registration order, other
+   items in any order) reassemble canonically, and the result
+   is accepted only if [audit_skeleton_plan] still predicts
+   exactly that tail from those bodies.  A body section that
+   is not exactly one user item, a tail carrying a user item,
+   a generated extern smuggled into the body supply, an empty
+   body, duplicates, or a tail the bodies do not predict
+   (missing/extra helper or const) all yield [None]: fall back
+   to a whole lowering, never guess. *)
+
+let generated_extern = function
+  | "sa_print_bytes" | "sa_fmt_f64_shortest_into" -> true
+  | _ -> false
+
+let partition_sa_output out =
+  if audit_sa_order out <> [] || audit_skeleton_plan out <> []
+  then None
+  else
+    let body = ref [] and tail = ref [] in
+    List.iter
+      (fun it ->
+         match it.sa_kind with
+         | Sa_func _ -> body := it.sa_text :: !body
+         | Sa_extern name when not (generated_extern name) ->
+             body := it.sa_text :: !body
+         | _ -> tail := it :: !tail)
+      (split_sa_output out);
+    Some (List.rev !body, List.rev !tail)
+
+let splice_cached ~body ~tail =
+  let body_items =
+    List.map
+      (fun section ->
+         match split_sa_output section with
+         | [ ({ sa_kind = Sa_func _; _ } as it) ] -> Some it
+         | [ ({ sa_kind = Sa_extern name; _ } as it) ]
+           when not (generated_extern name) -> Some it
+         | _ -> None)
+      body
+  in
+  let tail_ok =
+    List.for_all
+      (fun it ->
+         match it.sa_kind with
+         | Sa_preamble | Sa_const _ | Sa_head_helper _
+         | Sa_body_helper _ -> true
+         | Sa_extern name -> generated_extern name
+         | Sa_func _ -> false)
+      tail
+  in
+  if body = [] || not tail_ok
+     || List.exists (fun it -> it = None) body_items
+  then None
+  else
+    match
+      reassemble_canonical
+        (List.filter_map (fun it -> it) body_items @ tail)
+    with
+    | Some out when audit_skeleton_plan out = [] -> Some out
+    | _ -> None
+
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 
 module type STORE = sig
