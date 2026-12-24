@@ -1979,6 +1979,67 @@ let () =
            out = Sla_frontend.compile_to_sa v2
        | _ -> false)) total_ok_cases;
 
+  (* layer 2b step 27: impl-method shapes against the
+     allocation-total sentinel proof.  A void method (or a
+     pinpointed method of a multi-method impl) gaining an
+     unemitted allocation shifts every later section, so
+     it must refuse; a dead allocation after return and a
+     plain constant change must still splice byte-exact. *)
+  let impl_total_cases = [
+    ("impl void method unused closure at end",
+     "struct C { n: i32 } impl C { fn touch(self) { let y = self.n + 1; } } fn z() -> i32 { return 3; } fn main() -> i32 { let a = C { n: 1 }; a.touch(); return z(); }",
+     "struct C { n: i32 } impl C { fn touch(self) { let y = self.n + 1; let f = |x: int| x + 1; } } fn z() -> i32 { return 3; } fn main() -> i32 { let a = C { n: 1 }; a.touch(); return z(); }");
+    ("impl void method unused closure removed",
+     "struct C { n: i32 } impl C { fn touch(self) { let y = self.n + 1; let f = |x: int| x + 1; } } fn z() -> i32 { return 3; } fn main() -> i32 { let a = C { n: 1 }; a.touch(); return z(); }",
+     "struct C { n: i32 } impl C { fn touch(self) { let y = self.n + 1; } } fn z() -> i32 { return 3; } fn main() -> i32 { let a = C { n: 1 }; a.touch(); return z(); }");
+    ("multi impl first void method unused closure",
+     "struct C { n: i32 } impl C { fn touch(self) { let y = self.n + 1; } fn get(self) -> i32 { return self.n; } } fn main() -> i32 { let a = C { n: 1 }; a.touch(); return a.get(); }",
+     "struct C { n: i32 } impl C { fn touch(self) { let y = self.n + 1; let f = |x: int| x + 1; } fn get(self) -> i32 { return self.n; } } fn main() -> i32 { let a = C { n: 1 }; a.touch(); return a.get(); }");
+    ("multi impl second void method unused closure",
+     "struct C { n: i32 } impl C { fn get(self) -> i32 { return self.n; } fn touch(self) { let y = self.n + 1; } } fn z() -> i32 { return 3; } fn main() -> i32 { let a = C { n: 1 }; a.touch(); return a.get() + z(); }",
+     "struct C { n: i32 } impl C { fn get(self) -> i32 { return self.n; } fn touch(self) { let y = self.n + 1; let f = |x: int| x + 1; } } fn z() -> i32 { return 3; } fn main() -> i32 { let a = C { n: 1 }; a.touch(); return a.get() + z(); }");
+    ("impl method macro inside unused closure",
+     "macro twice(out: i32, v) { out = v + v; } struct C { n: i32 } impl C { fn touch(self) { let y = self.n + 1; } } fn z() -> i32 { return twice(9); } fn main() -> i32 { let a = C { n: 1 }; a.touch(); return z(); }",
+     "macro twice(out: i32, v) { out = v + v; } struct C { n: i32 } impl C { fn touch(self) { let y = self.n + 1; let f = |x: int| twice(x); } } fn z() -> i32 { return twice(9); } fn main() -> i32 { let a = C { n: 1 }; a.touch(); return z(); }");
+    ("impl method label inside unused closure",
+     "struct C { n: i32 } impl C { fn touch(self) { let y = self.n + 1; } } fn z() -> i32 { if 1 > 0 { return 1; } return 2; } fn main() -> i32 { let a = C { n: 1 }; a.touch(); return z(); }",
+     "struct C { n: i32 } impl C { fn touch(self) { let y = self.n + 1; let f = |x: int| if x > 0 { 1 } else { 2 }; } } fn z() -> i32 { if 1 > 0 { return 1; } return 2; } fn main() -> i32 { let a = C { n: 1 }; a.touch(); return z(); }");
+    ("impl void method unused string at end",
+     "struct C { n: i32 } impl C { fn touch(self) { let y = self.n + 1; } } fn z() -> i32 { return 3; } fn main() -> i32 { let a = C { n: 1 }; a.touch(); return z(); }",
+     "struct C { n: i32 } impl C { fn touch(self) { let y = self.n + 1; let u = \"hi\"; } } fn z() -> i32 { return 3; } fn main() -> i32 { let a = C { n: 1 }; a.touch(); return z(); }");
+    ("impl method gains used closure",
+     "struct C { n: i32 } impl C { fn get(self) -> i32 { let y = self.n + 1; return y; } } fn z() -> i32 { return 3; } fn main() -> i32 { let a = C { n: 1 }; return a.get() + z(); }",
+     "struct C { n: i32 } impl C { fn get(self) -> i32 { let y = self.n + 1; let f = |x: int| x + 1; return f(y); } } fn z() -> i32 { return 3; } fn main() -> i32 { let a = C { n: 1 }; return a.get() + z(); }");
+  ] in
+  List.iter (fun (nm, v1, v2) ->
+    check (nm ^ " refuses splice, whole exact")
+      (match
+         compile_prev_or_whole ~enabled:true ~prev_source:v1
+           ~prev_out:(Sla_frontend.compile_to_sa v1) ~source:v2
+           ~whole:(fun () -> Sla_frontend.compile_to_sa v2)
+       with
+       | out, Whole_fallback Splice_rejected ->
+           out = Sla_frontend.compile_to_sa v2
+       | _ -> false)) impl_total_cases;
+  let impl_total_ok_cases = [
+    ("impl method dead closure after return",
+     "struct C { n: i32 } impl C { fn get(self) -> i32 { let y = self.n + 1; return y; } } fn z() -> i32 { return 3; } fn main() -> i32 { let a = C { n: 1 }; return a.get() + z(); }",
+     "struct C { n: i32 } impl C { fn get(self) -> i32 { let y = self.n + 1; return y; let f = |x: int| x + 1; } } fn z() -> i32 { return 3; } fn main() -> i32 { let a = C { n: 1 }; return a.get() + z(); }");
+    ("multi impl method constant change",
+     "struct C { n: i32 } impl C { fn get(self) -> i32 { return self.n + 1; } fn touch(self) { let y = self.n + 1; } } fn main() -> i32 { let a = C { n: 1 }; a.touch(); return a.get(); }",
+     "struct C { n: i32 } impl C { fn get(self) -> i32 { return self.n + 2; } fn touch(self) { let y = self.n + 1; } } fn main() -> i32 { let a = C { n: 1 }; a.touch(); return a.get(); }");
+  ] in
+  List.iter (fun (nm, v1, v2) ->
+    check (nm ^ " splices byte exact")
+      (match
+         compile_prev_or_whole ~enabled:true ~prev_source:v1
+           ~prev_out:(Sla_frontend.compile_to_sa v1) ~source:v2
+           ~whole:(fun () -> Sla_frontend.compile_to_sa v2)
+       with
+       | out, Spliced ->
+           out = Sla_frontend.compile_to_sa v2
+       | _ -> false)) impl_total_ok_cases;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
