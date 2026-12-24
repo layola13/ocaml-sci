@@ -4818,6 +4818,83 @@ let () =
              | Ok pair -> pair.prev_source = mid2_v1
              | Error _ -> false)
      | _ -> false);
+  (* AG: envtag carries an explicit [sla_version=] field.
+     A version change alone (same exe, same switches) changes
+     the tag; a pair/manifest minted under an older version's
+     exact tag is refused (no false hit on poisoned stale
+     output), falls back to whole, and is re-minted under the
+     current tag. *)
+  check "ag-envtag: fingerprint carries sla_version= field"
+    (contains (build_fingerprint ()) ("sla_version=" ^ sla_version)
+     && envtag_sla () = envtag_sla_with_version sla_version);
+  check "ag-envtag: version change alone changes envtag"
+    (envtag_sla_with_version "0.0.0-ag-old" <> envtag_sla ()
+     && envtag_sla_with_version "999.0.0-ag-future"
+        <> envtag_sla ()
+     && envtag_sla_with_version sla_version
+        = envtag_sla_with_version sla_version);
+  let ag_dir = cache_dir ^ "-ag-envtag" in
+  save_prev_pair ~dir:ag_dir ~key:"/probe/ag.sla"
+    ~source:mid2_v1 ~out:"STALE-OLD-VERSION-OUT";
+  let ag_path = prev_pair_path ~dir:ag_dir ~key:"/probe/ag.sla" in
+  let ag_saved =
+    let ic = open_in_bin ag_path in
+    let d = really_input_string ic (in_channel_length ic) in
+    close_in ic; d
+  in
+  let ag_nl = String.index ag_saved '\n' in
+  let ag_old_tag = envtag_sla_with_version "0.0.0-ag-old" in
+  write_file ag_path
+    (Printf.sprintf "sla-defcache-prev %d %s %s%s"
+       prev_format_version Sys.ocaml_version ag_old_tag
+       (String.sub ag_saved ag_nl
+          (String.length ag_saved - ag_nl)));
+  check "ag-envtag: old-version pair refused, not false-hit"
+    (match load_prev_pair ~dir:ag_dir ~key:"/probe/ag.sla" with
+     | Error (Prev_envtag tag) -> tag = ag_old_tag
+     | _ -> false);
+  check "ag-envtag: version mismatch whole fallback + remint"
+    (match
+       compile_cached_or_whole ~enabled:true ~dir:ag_dir
+         ~key:"/probe/ag.sla" ~source:mid2_v1
+         ~whole:(fun () -> Sla_frontend.compile_to_sa mid2_v1)
+     with
+     | out, Whole_fallback (Prev_envtag tag) ->
+         tag = ag_old_tag
+         && out = Sla_frontend.compile_to_sa mid2_v1
+         && out <> "STALE-OLD-VERSION-OUT"
+         && (match load_prev_pair ~dir:ag_dir ~key:"/probe/ag.sla" with
+             | Ok pair ->
+                 pair.prev_source = mid2_v1 && pair.prev_out = out
+             | Error _ -> false)
+     | _ -> false);
+  check "ag-envtag: reminted pair no longer version-refused"
+    (match
+       compile_cached_or_whole ~enabled:true ~dir:ag_dir
+         ~key:"/probe/ag.sla" ~source:mid2_v1
+         ~whole:(fun () -> Sla_frontend.compile_to_sa mid2_v1)
+     with
+     | _out, Whole_fallback (Prev_envtag _) -> false
+     | out, _ -> out = Sla_frontend.compile_to_sa mid2_v1);
+  save_graph_manifest ~cache_dir:ag_dir ~key:"/probe/ag.sla"
+    ~root:mid2_v1 ~deps:[];
+  let ag_gm_path =
+    graph_manifest_path ~cache_dir:ag_dir ~key:"/probe/ag.sla"
+  in
+  let ag_gm_saved =
+    let ic = open_in_bin ag_gm_path in
+    let d = really_input_string ic (in_channel_length ic) in
+    close_in ic; d
+  in
+  let ag_gm_nl = String.index ag_gm_saved '\n' in
+  write_file ag_gm_path
+    (Printf.sprintf "sla-defcache-graphprev 1 %s %s%s"
+       Sys.ocaml_version ag_old_tag
+       (String.sub ag_gm_saved ag_gm_nl
+          (String.length ag_gm_saved - ag_gm_nl)));
+  check "ag-envtag: old-version graph manifest refused"
+    (load_graph_manifest ~cache_dir:ag_dir ~key:"/probe/ag.sla"
+     = None);
   check "e2e68lock: nested lock re-enters same dir"
     (with_defcache_lock ~dir:env68_dir ~timeout_ms:1000 (fun () ->
        with_defcache_lock ~dir:env68_dir ~timeout_ms:1000
