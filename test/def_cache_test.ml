@@ -569,6 +569,85 @@ let run_expert_probe () =
     incr_raises;
   Unix.putenv "SA_DEFCACHE_CONFLICT" "log"
 
+(* Expert P1: corruption quarantine + no-cache degrade,
+   atomic publish, project single-writer lock. *)
+let run_p1_probe () =
+  let write path content =
+    let oc = open_out_bin path in
+    output_string oc content; close_out oc
+  in
+  List.iter
+    (fun (label, (module S : Def_cache.STORE), cache_file) ->
+       let dir = tmpdir ("p1-corrupt-" ^ label) in
+       let assemble () =
+         Def_cache.assemble_obj (module S) ~dir ~source:asm_src_v1
+           ~envtag:"p1probe" ~unit_id:"p1"
+           ~load_source:(fun src -> Compile.load_source src)
+           ~verify:Compile.verify
+       in
+       let (cold, _) = assemble () in
+       check (label ^ " P1 cold ok") (match cold with Ok _ -> true | _ -> false);
+       write (Filename.concat dir cache_file)
+         "GARBAGE-NOT-A-CACHE\x00\x01\x02";
+       let (after, st) = assemble () in
+       check (label ^ " P1 corrupt cache degrades to full rebuild")
+         (match (cold, after) with
+          | (Ok a, Ok b) -> a = b && st.Def_cache.asm_full
+          | _ -> false);
+       let quarantined =
+         Array.exists
+           (fun f ->
+              let n = String.length f in
+              n > 9 && String.sub f (n - 9) 9 <> ""
+              && (let rec has i =
+                    i + 9 <= n
+                    && (String.sub f i 9 = ".corrupt-" || has (i + 1))
+                  in
+                  has 0))
+           (Sys.readdir dir)
+       in
+       check (label ^ " P1 corrupt cache quarantined") quarantined;
+       let (again, _) = assemble () in
+       check (label ^ " P1 rebuilt cache reusable")
+         (match (cold, again) with Ok a, Ok b -> a = b | _ -> false))
+    [ ("duck", (module Def_cache.Duck_store : Def_cache.STORE),
+       "defcache.duck");
+      ("file", (module Def_cache.File_store : Def_cache.STORE),
+       "defcache.marshal") ];
+  (* atomic publish: content lands, no temp left behind *)
+  let dir = tmpdir "p1-atomic" in
+  let out = Filename.concat dir "x.o" in
+  Def_cache.atomic_write_file out "one";
+  Def_cache.atomic_write_file out "two-two";
+  let ic = open_in_bin out in
+  let content = really_input_string ic (in_channel_length ic) in
+  close_in ic;
+  check "P1 atomic write content" (content = "two-two");
+  check "P1 atomic write leaves no temp"
+    (Array.for_all
+       (fun f -> f = "x.o" || f = ".defcache.lock")
+       (Sys.readdir dir));
+  (* single-writer lock: child holds it, parent must wait *)
+  let dir = tmpdir "p1-lock" in
+  let (rd, wr) = Unix.pipe () in
+  (match Unix.fork () with
+   | 0 ->
+       Unix.close rd;
+       Def_cache.with_project_lock dir (fun () ->
+           ignore (Unix.write wr (Bytes.of_string "L") 0 1);
+           Unix.sleepf 0.4);
+       Unix._exit 0
+   | pid ->
+       Unix.close wr;
+       let buf = Bytes.create 1 in
+       ignore (Unix.read rd buf 0 1);
+       Unix.close rd;
+       let t0 = Unix.gettimeofday () in
+       Def_cache.with_project_lock dir (fun () -> ());
+       let waited = Unix.gettimeofday () -. t0 in
+       ignore (Unix.waitpid [] pid);
+       check "P1 project lock blocks second writer" (waited >= 0.25))
+
 let () =
   (* partition exactness on the synthetic source *)
   let defs = Def_cache.split_definitions src_v1 in
@@ -598,5 +677,6 @@ let () =
   run_batch_backend "file" (module Def_cache.File_store);
   run_ctx_probe ();
   run_expert_probe ();
+  run_p1_probe ();
   Printf.printf "def_cache_test: %d passed; %d failed\n%!" !passed !failed;
   exit (if !failed = 0 then 0 else 1)
