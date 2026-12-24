@@ -34730,6 +34730,10 @@ static SA_UNUSED struct sa_fallible sa_cx_fs_read_fallible(
   r.value = rc ? 0 : h;
   return r;
 }
+/* rf1 (92079): null out slots on the whole-file surface
+   are the interpreter mem_store loud shape (defined with
+   the dr1 dir helpers below). */
+static SA_UNUSED void sa_cx_fs_loud_store(void);
 static SA_UNUSED int32_t sa_cx_fs_std_read_whole(void *p,
                                                  int64_t plen,
                                                  int64_t maxb,
@@ -34737,9 +34741,10 @@ static SA_UNUSED int32_t sa_cx_fs_std_read_whole(void *p,
                                                  void *out) {
   uint64_t h = 0;
   int32_t rc;
-  if (out) sa_cx_slot64(out, 0);
+  if (!out) sa_cx_fs_loud_store();
+  sa_cx_slot64(out, 0);
   rc = sa_cx_fs_read_whole(p, plen, maxb, kind, &h);
-  if (rc == 0 && out) sa_cx_slot64(out, h);
+  if (rc == 0) sa_cx_slot64(out, h);
   return rc;
 }
 static SA_UNUSED int32_t sa_cx_fs_read_view(void *p, int64_t plen,
@@ -34752,8 +34757,10 @@ static SA_UNUSED int32_t sa_cx_fs_read_view(void *p, int64_t plen,
   int fd;
   char *buf = 0;
   uint64_t len = 0, alloc = 0;
-  if (out_p) sa_cx_slotptr(out_p, 0);
-  if (out_len) sa_cx_slot64(out_len, 0);
+  if (!out_p) sa_cx_fs_loud_store();
+  sa_cx_slotptr(out_p, 0);
+  if (!out_len) sa_cx_fs_loud_store();
+  sa_cx_slot64(out_len, 0);
   path = sa_cx_fs_path(p, plen, &perr);
   if (!path) return perr;
   fd = SA_CX_FS_OPEN(path, O_RDONLY, 0);
@@ -34780,8 +34787,8 @@ static SA_UNUSED int32_t sa_cx_fs_read_view(void *p, int64_t plen,
   }
   SA_CX_FS_CLOSE(fd);
   if ((int64_t)len > cap) { free(buf); return 6; }
-  if (out_p) sa_cx_slotptr(out_p, sa_cx_fs_intern(buf ? buf : "", len));
-  if (out_len) sa_cx_slot64(out_len, len);
+  sa_cx_slotptr(out_p, sa_cx_fs_intern(buf ? buf : "", len));
+  sa_cx_slot64(out_len, len);
   free(buf);
   return 0;
 }
@@ -34807,9 +34814,12 @@ static SA_UNUSED int32_t sa_cx_fs_write_whole(void *p, int64_t plen,
 }
 static SA_UNUSED int32_t sa_cx_fs_write_file(void *p, int64_t plen,
                                              void *d, int64_t blen) {
-  if (sa_cx_fs_data_bad(d, blen)) {
+  if (sa_cx_fs_data_bad(d, blen)
+      || sa_cx_fs_i63(blen) > SA_CX_DATA_MAX) {
     /* the interpreter reads the data before opening, so a
-       bad data pointer leaves the file untouched */
+       bad data pointer (or an over-DATA_MAX length, its
+       bounds trap caught as 6) leaves the file untouched;
+       was: over-max truncated the file, then failed 6 */
     int32_t perr;
     char *path = sa_cx_fs_path(p, plen, &perr);
     free(path);
@@ -34821,14 +34831,14 @@ static SA_UNUSED int32_t sa_cx_fs_write_file_b64(void *p,
                                                  int64_t plen,
                                                  void *d,
                                                  int64_t blen) {
-  int32_t perr;
-  char *path = sa_cx_fs_path(p, plen, &perr);
   uint64_t dlen;
   char *data;
   int32_t rc;
-  if (!path) return perr;
-  free(path);
-  if (sa_cx_fs_data_bad(d, blen)) return 6;
+  /* rf1 (92079): the interpreter decodes before opening,
+     so a bad decode (6) beats an embedded-NUL path (3);
+     was: path parsed first, NUL returned 3 */
+  if (sa_cx_fs_data_bad(d, blen)
+      || sa_cx_fs_i63(blen) > SA_CX_DATA_MAX) return 6;
   data = sa_cx_fs_b64_decode((const unsigned char *)d,
                              sa_cx_fs_i63(blen) > 0 ? blen : 0,
                              &dlen);
