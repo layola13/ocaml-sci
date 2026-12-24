@@ -4388,6 +4388,69 @@ let () =
   check "e2e63: 400-def successive chain x30 byte-equal off"
     !chain63_bench_ok;
 
+  (* layer2b-64: count_struct_enum_fn single pass vs the
+     old three count_word scans, over boundary/overlap
+     corpus (ident-glued, punctuation-glued, at start/end,
+     adjacent words, partial prefixes, empty). *)
+  let count_word64_old s word =
+    let n = String.length s and m = String.length word in
+    let rec matches i j =
+      j >= m || (s.[i + j] = word.[j] && matches i (j + 1))
+    in
+    let rec go i acc =
+      if i + m > n then acc
+      else if
+        s.[i] = word.[0] && matches i 1
+        && (i = 0 || not (is_ident_char s.[i - 1]))
+        && (i + m = n || not (is_ident_char s.[i + m]))
+      then go (i + m) (acc + 1)
+      else go (i + 1) acc
+    in
+    go 0 0
+  in
+  let corpus64 =
+    [ ""; "struct"; "enum"; "fn"; "struct enum fn";
+      "fn fn fn"; "xstruct structx _struct struct_";
+      "struct{enum}fn()"; "structenum fnfn enumstruct";
+      "stru structt sstruct eenum ffn fnn";
+      "fn struct enum fn struct enum";
+      "// struct in comment\nfn real() { }";
+      "\"enum\" 'fn' struct"; "a fn,b enum;c struct d";
+      "struct\nstruct\tenum\rfn"; "9fn fn9 _fn fn_";
+      "st struct en enum f fn s e f" ]
+  in
+  check "e2e64: single-pass counts match three old scans"
+    (List.for_all
+       (fun s ->
+          count_struct_enum_fn s
+          = ( count_word64_old s "struct",
+              count_word64_old s "enum",
+              count_word64_old s "fn" ))
+       corpus64);
+  check "e2e64: pinned counts"
+    (count_struct_enum_fn "struct enum fn fn" = (1, 1, 2)
+     && count_struct_enum_fn "xstruct fnx" = (0, 0, 0)
+     && count_struct_enum_fn "" = (0, 0, 0));
+  let chain64_idx = ref 0 in
+  let chain64_bench_ok = ref true in
+  bench43 "compile_prev64_chain400def" (fun () ->
+    let prev, prev_out, cur, cur_off =
+      List.nth chain53_pairs !chain64_idx
+    in
+    incr chain64_idx;
+    match
+      compile_prev_or_whole ~enabled:true ~prev_source:prev
+        ~prev_out ~source:cur ~whole:(fun () -> cur_off)
+    with
+    | out, Spliced ->
+        if out <> cur_off then chain64_bench_ok := false;
+        String.length out
+    | _ ->
+        chain64_bench_ok := false;
+        0);
+  check "e2e64: 400-def successive chain x30 byte-equal off"
+    !chain64_bench_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

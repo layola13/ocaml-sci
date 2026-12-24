@@ -3323,21 +3323,43 @@ let split_signature d =
   | Macro -> Some (Some ("macro", d.name))
   | Type_alias | Trait | Other -> None
 
-let count_word s word =
-  let n = String.length s and m = String.length word in
-  let rec matches i j =
-    j >= m || (s.[i + j] = word.[j] && matches i (j + 1))
+(* Layer 2b step 64: one pass counting the bounded words
+   [struct]/[enum]/[fn] together, replacing three separate
+   [count_word] scans of [prev_source] and three of the
+   changed section in [reuse_prev_prog].  Equivalence with
+   the three scans: each old scan counts a bounded match
+   and jumps past it, otherwise advances one char.  The
+   three words start with distinct letters (s/e/f) and no
+   word contains another word's first letter in its
+   interior ("struct": t,r,u,c,t; "enum": n,u,m; "fn": n),
+   so a jump over a matched word in one scan can never
+   skip the start of a match for another word, and the
+   single pass below makes exactly the same jumps. *)
+let count_struct_enum_fn s =
+  let n = String.length s in
+  let bounded i m =
+    (i = 0 || not (is_ident_char s.[i - 1]))
+    && (i + m = n || not (is_ident_char s.[i + m]))
   in
-  let rec go i acc =
-    if i + m > n then acc
-    else if
-      s.[i] = word.[0] && matches i 1
-      && (i = 0 || not (is_ident_char s.[i - 1]))
-      && (i + m = n || not (is_ident_char s.[i + m]))
-    then go (i + m) (acc + 1)
-    else go (i + 1) acc
+  let rec go i ns ne nf =
+    if i >= n then (ns, ne, nf)
+    else
+      match s.[i] with
+      | 's'
+        when i + 6 <= n && bounded i 6 && s.[i + 1] = 't'
+             && s.[i + 2] = 'r' && s.[i + 3] = 'u'
+             && s.[i + 4] = 'c' && s.[i + 5] = 't' ->
+          go (i + 6) (ns + 1) ne nf
+      | 'e'
+        when i + 4 <= n && bounded i 4 && s.[i + 1] = 'n'
+             && s.[i + 2] = 'u' && s.[i + 3] = 'm' ->
+          go (i + 4) ns (ne + 1) nf
+      | 'f'
+        when i + 2 <= n && bounded i 2 && s.[i + 1] = 'n' ->
+          go (i + 2) ns ne (nf + 1)
+      | _ -> go (i + 1) ns ne nf
   in
-  go 0 0
+  go 0 0 0 0
 
 let reuse_prev_prog ~prev_source ~prev_prog ~source ~name :
     Sla_ast.program option =
@@ -3394,20 +3416,24 @@ let reuse_prev_prog ~prev_source ~prev_prog ~source ~name :
                       | _ -> acc)
                     0 decls
               in
+              let prev_struct, prev_enum, prev_fn =
+                count_struct_enum_fn prev_source
+              in
+              let cd_struct, cd_enum, cd_fn =
+                count_struct_enum_fn cd.section
+              in
               if
                 generic
-                || count_word prev_source "struct"
+                || prev_struct
                    <> count_decl (function
                         | Sla_ast.Struct _ -> true
                         | _ -> false)
-                || count_word prev_source "enum"
+                || prev_enum
                    <> count_decl (function
                         | Sla_ast.Enum _ -> true
                         | _ -> false)
-                || count_word prev_source "fn" <> fn_expected
-                || count_word cd.section "struct" <> 0
-                || count_word cd.section "enum" <> 0
-                || count_word cd.section "fn" <> 1
+                || prev_fn <> fn_expected
+                || cd_struct <> 0 || cd_enum <> 0 || cd_fn <> 1
               then None
               else
                 let seed =
