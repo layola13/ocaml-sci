@@ -2302,7 +2302,8 @@ let collect_ref_names prog changed_body changed_sig_tys =
     | Sla_ast.Prim _ | Sla_ast.Raw_ptr -> ()
     | Sla_ast.Array_ty (t, _) | Sla_ast.Vec_ty t
     | Sla_ast.Iter_ty t | Sla_ast.Slice_ty t | Sla_ast.Ref_ty t
-    | Sla_ast.Box_ty t | Sla_ast.Refcell_ty t -> walk_ty t
+    | Sla_ast.Box_ty t | Sla_ast.Refcell_ty t
+    | Sla_ast.Rc_ty (_, t) -> walk_ty t
     | Sla_ast.Struct_ty n | Sla_ast.Enum_ty n | Sla_ast.Ty_var n ->
         add n
     | Sla_ast.Map_ty _ | Sla_ast.Set_ty _ -> ()
@@ -2446,7 +2447,7 @@ let collect_ref_names prog changed_body changed_sig_tys =
     | Sla_ast.Return None | Sla_ast.Break | Sla_ast.Continue
     | Sla_ast.Handle_fails _ -> ()
     | Sla_ast.Defer e -> walk_expr e
-    | Sla_ast.Block_stmt b -> walk_block b
+    | Sla_ast.Block_stmt b | Sla_ast.Arena_block b -> walk_block b
     | Sla_ast.While (cond, b) ->
         walk_expr cond;
         walk_block b
@@ -2474,7 +2475,8 @@ let rec ty_is_exotic = function
   | Sla_ast.Iter_ty _ | Sla_ast.Ty_var _ | Sla_ast.Generic_ty _
   | Sla_ast.Ref_ty _ -> true
   | Sla_ast.Array_ty (t, _) | Sla_ast.Vec_ty t | Sla_ast.Slice_ty t
-  | Sla_ast.Box_ty t | Sla_ast.Refcell_ty t -> ty_is_exotic t
+  | Sla_ast.Box_ty t | Sla_ast.Refcell_ty t
+  | Sla_ast.Rc_ty (_, t) -> ty_is_exotic t
   | Sla_ast.Prim _ | Sla_ast.Raw_ptr | Sla_ast.Struct_ty _
   | Sla_ast.Enum_ty _ -> false
 

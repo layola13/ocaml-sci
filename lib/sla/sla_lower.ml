@@ -724,6 +724,7 @@ let rec ty_name = function
   | Vec_ty elem -> "Vec<" ^ ty_name elem ^ ">"
   | Box_ty elem -> "Box<" ^ ty_name elem ^ ">"
   | Refcell_ty elem -> "RefCell<" ^ ty_name elem ^ ">"
+  | Rc_ty (kind, elem) -> rc_kind_name kind ^ "<" ^ ty_name elem ^ ">"
   | Slice_ty elem -> "&[" ^ ty_name elem ^ "]"
   | Ref_ty elem -> "&" ^ ty_name elem
   | Iter_ty elem -> "Iter<" ^ ty_name elem ^ ">"
@@ -815,10 +816,11 @@ let check_slice_elem_with span ~declared elem =
       if not (declared name) then
         err span ("type '" ^ (name) ^ "' is not declared")
   | Vec_ty _ -> ()
-  | Box_ty _ | Refcell_ty _ ->
+  | Box_ty _ | Refcell_ty _ | Rc_ty _ ->
       err span
-        "slices of Box/RefCell are not in the sla unit 21 subset \
-         (Box/RefCell elements are a later slice)"
+        "slices of Box/RefCell/Rc/Arc/Weak are not in the sla \
+         unit 21 subset (smart-pointer elements are a later \
+         slice)"
   | Slice_ty _ ->
       err span
         "slices of slices are not in the sla unit 21 subset \
@@ -920,6 +922,7 @@ let check_array_elem_ty span elem =
   | Struct_ty _ | Enum_ty _ -> ()
   | Array_ty _ ->
       err span "nested arrays are not in the sla unit 7 subset"
+  | Rc_ty _ -> () (* BC: an Rc/Arc/Weak element slot is the 8-byte handle *)
   | Box_ty _ | Refcell_ty _ ->
       err span
         "arrays of Box/RefCell are not in the sla unit 21 subset \
@@ -997,6 +1000,7 @@ let scalar_size_align span ty : int * int =
          slot, like a raw ptr field *)
       box_check_elem span elem;
       (8, 8)
+  | Rc_ty _ -> (8, 8) (* BC: Rc/Arc/Weak field is the 8-byte handle slot *)
   | Slice_ty elem ->
       (* unit 21 slice S2: a slice field is the (ptr, len)
          pair slot, like a string field *)
@@ -1093,6 +1097,7 @@ let build_layouts (prog : program) :
         if not (Hashtbl.mem edecls name) then
           err span ("enum '" ^ (name) ^ "' is not declared")
     | Vec_ty inner -> check_vec_field_elem span inner
+    | Rc_ty _ -> () (* BC: Vec<Rc/Arc/Weak> element is the 8-byte handle *)
     | Box_ty _ | Refcell_ty _ ->
         err span
           "Vec of Box/RefCell is not in the sla unit 21 subset \
@@ -1153,6 +1158,7 @@ let build_layouts (prog : program) :
         (* unit 21 S3a L5: a RefCell field is the 8-byte
            alloc-base slot, like Box. *)
         (8, 8)
+    | Rc_ty _ -> (8, 8) (* BC: handle slot, payload in the heap block *)
     | Map_ty _ | Set_ty _ -> scalar_size_align span ty
     | Closure_ty _ ->
         err span
@@ -2354,6 +2360,7 @@ and ty_is_owned ctx span visiting ty =
   | Vec_ty _ -> true
   | Box_ty _ -> true (* unit 21 S2a2: a Box owns its alloc block *)
   | Refcell_ty _ -> true (* unit 21 S3a L5: a RefCell owns its alloc block *)
+  | Rc_ty _ -> true (* BC: an Rc/Arc/Weak handle owns one count *)
   | Prim Sa_types.Ptr -> true
   | Struct_ty name ->
       if List.mem name visiting then false
@@ -2473,6 +2480,13 @@ and consume_place_expr ctx env (e : expr) how ~record_loop_ident =
   match e.edesc with
   | Field _ -> (
       match static_ty ctx env e with
+      | Some (Rc_ty _) ->
+          (* BC: extracting an Rc/Arc/Weak field bumps the
+             count (clone semantics, referee
+             extract_from_holder); the field place stays
+             live and its owner's drop decrements its own
+             count, so no move is recorded. *)
+          ()
       | Some ty when ty_is_owned ctx e.espan [] ty -> (
           match place_of_expr e with
           | Some place -> mark_place_moved ctx env e.espan place how
@@ -2891,7 +2905,7 @@ and static_ty ctx env (e : expr) : ty option =
   | Deref e' ->
       (match static_ty ctx env e' with
        | Some (Box_ty elem) | Some (Refcell_ty elem)
-       | Some (Ref_ty elem) -> Some elem
+       | Some (Rc_ty (_, elem)) | Some (Ref_ty elem) -> Some elem
        | Some Raw_ptr -> None
        | t -> t)
   | Try e' ->
@@ -2968,7 +2982,8 @@ and static_ty ctx env (e : expr) : ty option =
   | Enum_lit (name, _, _) -> Some (Enum_ty name)
   | Field (base, fname) ->
       (match static_ty ctx env base with
-       | Some (Ref_ty (Struct_ty sname)) | Some (Struct_ty sname) ->
+       | Some (Ref_ty (Struct_ty sname)) | Some (Struct_ty sname)
+       | Some (Rc_ty (_, Struct_ty sname)) ->
            (match Hashtbl.find_opt ctx.structs sname with
             | Some sl ->
                 (match
@@ -3063,6 +3078,20 @@ and static_ty ctx env (e : expr) : ty option =
            (match mname with
             | "borrow" | "borrow_mut" -> Some (Ref_ty elem)
             | _ -> None)
+       | Some (Rc_ty (kind, elem)) ->
+           (match mname with
+            | "clone" -> Some (Rc_ty (kind, elem))
+            | "strong_count" | "weak_count" -> Some (Prim Sa_types.I32)
+            | "downgrade" when kind <> Weak -> Some (Rc_ty (Weak, elem))
+            | "upgrade" when kind = Weak ->
+                Some (Enum_ty (opt_enum_name (Rc_ty (Rc, elem))))
+            | _ ->
+                (match elem with
+                 | Struct_ty tname | Enum_ty tname ->
+                     (match Hashtbl.find_opt ctx.methods (tname, mname) with
+                      | Some (f, _) -> Some f.ret_ty
+                      | None -> None)
+                 | _ -> None))
        | Some (Vec_ty elem) ->
            (match mname with
             | "pop" -> Some (Enum_ty (opt_enum_name elem))
@@ -3151,6 +3180,43 @@ and static_ty ctx env (e : expr) : ty option =
                   (match static_ty ctx env v with
                    | Some elem -> Some (Refcell_ty elem)
                    | None -> None)
+              | _ -> None)
+           else if
+             (tname = "Rc" || tname = "Arc" || tname = "Weak")
+             && not (Hashtbl.mem ctx.structs tname)
+             && not (Hashtbl.mem ctx.enums tname)
+           then
+             (match (mname, args) with
+              | "new", [ v ] when tname <> "Weak" ->
+                  (match static_ty ctx env v with
+                   | Some elem ->
+                       Some
+                         (Rc_ty
+                            ( (if tname = "Rc" then Rc else Arc),
+                              elem ))
+                   | None -> None)
+              | ("clone" | "downgrade" | "upgrade"), [ arg ] ->
+                  let inner =
+                    match arg.edesc with
+                    | Ref inner | Borrow inner -> inner
+                    | _ -> arg
+                  in
+                  (match static_ty ctx env inner with
+                   | Some (Rc_ty (_, elem)) ->
+                       if mname = "clone" then
+                         Some
+                           (Rc_ty
+                              ( (if tname = "Rc" then Rc
+                                 else if tname = "Arc" then Arc
+                                 else Weak),
+                                elem ))
+                       else if mname = "downgrade" then
+                         Some (Rc_ty (Weak, elem))
+                       else
+                         Some (Enum_ty (opt_enum_name (Rc_ty (Rc, elem))))
+                   | _ -> None)
+              | ("strong_count" | "weak_count"), [ _ ] ->
+                  Some (Prim Sa_types.I32)
               | _ -> None)
            else if
              tname = "Vec" && mname = "new" && args = []
@@ -3325,7 +3391,7 @@ let macro_classify_params (macros : (string, macro_decl) Hashtbl.t)
     | Return (Some e) -> walk_expr shadowed e; shadowed
     | Return None | Break | Continue | Handle_fails _ | Defer _ -> shadowed
     | Expr_stmt e -> walk_expr shadowed e; shadowed
-    | Block_stmt b -> walk_block shadowed b; shadowed
+    | Block_stmt b | Arena_block b -> walk_block shadowed b; shadowed
     | While (c, b) ->
         walk_expr shadowed c; walk_block shadowed b; shadowed
     | For (n, lo, hi, b) ->
@@ -3611,7 +3677,7 @@ let macro_consume_classes (macros : (string, macro_decl) Hashtbl.t) =
       | Expr_stmt e ->
           let (st, falls) = walk_expr breaks shadowed st e in
           (st, falls, shadowed)
-      | Block_stmt b ->
+      | Block_stmt b | Arena_block b ->
           let (st, falls) = walk_block breaks shadowed st b in
           (st, falls, shadowed)
       | While (c, b) ->
@@ -3929,6 +3995,7 @@ let macro_expand_body (fresh : string -> string) (m : macro_decl)
     | Return None | Break | Continue | Handle_fails _ | Defer _ -> (env, s)
     | Expr_stmt e -> (env, mk (Expr_stmt (subst_expr env e)))
     | Block_stmt b -> (env, mk (Block_stmt (subst_block env b)))
+    | Arena_block b -> (env, mk (Arena_block (subst_block env b)))
     | While (c, b) ->
         (env, mk (While (subst_expr env c, subst_block env b)))
     | For (n, lo, hi, b) ->
@@ -4283,7 +4350,7 @@ let mw_scan_func ctx (target : string) (body : block) : bool =
            | Return (Some v) -> scan_expr !shadow v
            | Return None -> ()
            | Expr_stmt e -> scan_expr !shadow e
-           | Block_stmt b -> scan_block !shadow b
+           | Block_stmt b | Arena_block b -> scan_block !shadow b
            | While (c, b) ->
                scan_expr !shadow c;
                scan_block !shadow b
@@ -4484,7 +4551,7 @@ let compute_borrow_writes ctx (stmts : stmt list) (tail : expr option) :
     | Return (Some v) -> scan_expr shadow v
     | Return None -> ()
     | Expr_stmt e -> scan_expr shadow e
-    | Block_stmt b -> scan_block shadow b
+    | Block_stmt b | Arena_block b -> scan_block shadow b
     | While (c, b) ->
         scan_expr shadow c;
         scan_block shadow b
@@ -4773,7 +4840,7 @@ let check_write_against_borrows ctx span (place : string)
 let rec refcell_payload_size ctx span (elem : ty) : int =
   match elem with
   | Prim Sa_types.Ptr -> 16
-  | Prim _ | Raw_ptr | Box_ty _ | Refcell_ty _ -> 8
+  | Prim _ | Raw_ptr | Box_ty _ | Refcell_ty _ | Rc_ty _ -> 8
   | Struct_ty _ | Enum_ty _ -> aggregate_size ctx span elem
   | Vec_ty _ -> 32
   | Array_ty (e, n) -> n * array_elem_stride ctx span e
@@ -4792,6 +4859,180 @@ and refcell_clone ctx span (opnd : operand) (elem : ty) : string =
   if mat then emit ctx ("!" ^ (base));
   nb
 
+(* ---- Rc/Arc/Weak (BC line) ----
+
+   One heap block per allocation: [strong:i64 @+0,
+   weak:i64 @+8, payload home @+16].  A handle value is the
+   block base in its own register (clone/extract copies the
+   pointer into a fresh register and bumps the count, so
+   every handle drop settles exactly its own register).
+   [Arc] strong-count updates are atomic RMWs (seq_cst);
+   [Rc] updates are plain load/add/store; weak-count
+   updates are plain (the Weak flavour is shared between
+   Rc and Arc downgrades in this subset).  A strong drop
+   decrements and, on the last strong handle, releases the
+   payload interior and frees the block once no weak
+   handle remains; a weak drop decrements the weak count
+   and frees the block when both counts reach zero.  The
+   non-freeing edge settles the handle register with a move
+   ([^reg]), the same consumption the Vec element release
+   loop uses for interior slots. *)
+
+and rc_payload_size ctx span (kind : rc_kind) (elem : ty) : int =
+  match elem with
+  | Prim Sa_types.Ptr -> 16
+  | Prim _ | Raw_ptr | Box_ty _ | Refcell_ty _ | Rc_ty _ -> 8
+  | Struct_ty _ | Enum_ty _ -> aggregate_size ctx span elem
+  | Vec_ty _ -> 32
+  | Array_ty (e, n) -> n * array_elem_stride ctx span e
+  | _ ->
+      err span
+        (Printf.sprintf "%s<%s> is not in the sla subset"
+           (rc_kind_name kind) (ty_name elem))
+
+(* Add [delta] (+1/-1) to the count at [base+off]; returns
+   the register holding the old count. *)
+and rc_count_add ctx (kind : rc_kind) base off delta : string =
+  let old = fresh_reg ctx in
+  if kind = Arc && off = 0 then
+    emit ctx
+      (Printf.sprintf "%s = atomic_rmw_%s %s+%d, 1 as i64 seq_cst"
+         old
+         (if delta > 0 then "add" else "sub")
+         base off)
+  else begin
+    emit ctx (Printf.sprintf "%s = load %s+%d as i64" old base off);
+    let nv = fresh_reg ctx in
+    emit ctx
+      (Printf.sprintf "%s = %s %s, 1" nv
+         (if delta > 0 then "add" else "sub")
+         old);
+    emit ctx (Printf.sprintf "store %s+%d, %s as i64" base off nv)
+  end;
+  old
+
+and rc_bump ctx kind base =
+  ignore (rc_count_add ctx kind base 0 1)
+
+and rc_bump_weak ctx kind base =
+  ignore (rc_count_add ctx kind base 8 1)
+
+(* A fresh handle register for the same block, count bumped:
+   the [clone()] / field-extract / copy-out transfer. *)
+and rc_clone_handle ctx kind (opnd : operand) : string =
+  let (base, _mat) = ptr_reg_of ctx opnd in
+  let nb = fresh_reg ctx in
+  (* [ptr_add base, 0]: a fresh interior handle register for
+     the same block; a plain assign would move-consume the
+     source handle register in SA capability terms. *)
+  emit ctx (Printf.sprintf "%s = ptr_add %s, 0" nb base);
+  if kind = Weak then rc_bump_weak ctx kind nb
+  else rc_bump ctx kind nb;
+  nb
+
+(* Field/index extract: [opnd] is a fresh load of the slot
+   handle; settle that load register after copying. *)
+and rc_clone_handle_from_load ctx kind (opnd : operand) : string =
+  let (base, _mat) = ptr_reg_of ctx opnd in
+  if kind = Weak then rc_bump_weak ctx kind base
+  else rc_bump ctx kind base;
+  base
+
+(* Drop one handle whose register is the block base. *)
+and rc_drop_base ctx (kind : rc_kind) base (elem : ty) : unit =
+  let l_end = fresh_label ctx "RC_DROP_END" in
+  let is_null = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = eq %s, 0" is_null base);
+  let l_live = fresh_label ctx "RC_DROP_LIVE" in
+  let l_null = fresh_label ctx "RC_DROP_NULL" in
+  emit_terminator ctx
+    (Printf.sprintf "br %s -> %s, %s" is_null l_null l_live);
+  emit_label ctx l_null;
+  emit ctx (Printf.sprintf "^%s" base);
+  emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+  emit_label ctx l_live;
+  (match kind with
+   | Weak ->
+       let old = rc_count_add ctx kind base 8 (-1) in
+       let last = fresh_reg ctx in
+       emit ctx (Printf.sprintf "%s = eq %s, 1" last old);
+       let l_maybe = fresh_label ctx "RC_DROP_MAYBE" in
+       let l_settle = fresh_label ctx "RC_DROP_SETTLE" in
+       emit_terminator ctx
+         (Printf.sprintf "br %s -> %s, %s" last l_maybe l_settle);
+       emit_label ctx l_maybe;
+       let strong = fresh_reg ctx in
+       emit ctx (Printf.sprintf "%s = load %s+0 as i64" strong base);
+       let dead = fresh_reg ctx in
+       emit ctx (Printf.sprintf "%s = eq %s, 0" dead strong);
+       let l_free = fresh_label ctx "RC_DROP_FREE" in
+       emit_terminator ctx
+         (Printf.sprintf "br %s -> %s, %s" dead l_free l_settle);
+       emit_label ctx l_free;
+       emit ctx (Printf.sprintf "!%s" base);
+       emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+       emit_label ctx l_settle;
+       emit ctx (Printf.sprintf "^%s" base)
+   | Rc | Arc ->
+       let old = rc_count_add ctx kind base 0 (-1) in
+       let last = fresh_reg ctx in
+       emit ctx (Printf.sprintf "%s = eq %s, 1" last old);
+       let l_last = fresh_label ctx "RC_DROP_LAST" in
+       let l_settle = fresh_label ctx "RC_DROP_SETTLE" in
+       emit_terminator ctx
+         (Printf.sprintf "br %s -> %s, %s" last l_last l_settle);
+       emit_label ctx l_last;
+       let payload_home = addr_of ctx base 16 in
+       release_at ctx payload_home elem;
+       emit ctx (Printf.sprintf "^%s" payload_home);
+       let weak = fresh_reg ctx in
+       emit ctx (Printf.sprintf "%s = load %s+8 as i64" weak base);
+       let dead = fresh_reg ctx in
+       emit ctx (Printf.sprintf "%s = eq %s, 0" dead weak);
+       let l_free = fresh_label ctx "RC_DROP_FREE" in
+       let l_keep = fresh_label ctx "RC_DROP_KEEP" in
+       emit_terminator ctx
+         (Printf.sprintf "br %s -> %s, %s" dead l_free l_keep);
+       emit_label ctx l_free;
+       emit ctx (Printf.sprintf "!%s" base);
+       emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+       emit_label ctx l_keep;
+       emit ctx (Printf.sprintf "^%s" base);
+       emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+       emit_label ctx l_settle;
+       emit ctx (Printf.sprintf "^%s" base));
+  emit_label ctx l_end
+
+(* Whether a type's storage contains an Rc/Arc/Weak handle
+   (through struct/enum/array/Vec interiors).  Enum release
+   and duplicate-release only dispatch for such types, so
+   pre-existing enum payload release policy is unchanged. *)
+and ty_contains_rc ctx visiting ty =
+  match ty with
+  | Rc_ty _ -> true
+  | Vec_ty elem | Array_ty (elem, _) ->
+      ty_contains_rc ctx visiting elem
+  | Struct_ty name ->
+      if List.mem name visiting then false
+      else
+        let sl = struct_layout ctx Sla_error.dummy_span name in
+        List.exists
+          (fun (_, fty, _) ->
+             ty_contains_rc ctx (name :: visiting) fty)
+          sl.sl_fields
+  | Enum_ty name ->
+      if List.mem name visiting then false
+      else
+        let el = enum_layout ctx Sla_error.dummy_span name in
+        List.exists
+          (fun (_, _, fields, _) ->
+             List.exists
+               (fun (_, fty, _) ->
+                  ty_contains_rc ctx (name :: visiting) fty)
+               fields)
+          el.el_variants
+  | _ -> false
+
 and load_payload_at ctx span base off (elem : ty) : operand * ty =
   match elem with
   | Prim Sa_types.Ptr ->
@@ -4808,7 +5049,7 @@ and load_payload_at ctx span base off (elem : ty) : operand * ty =
       emit ctx
         ((r) ^ " = load " ^ (base) ^ "+" ^ string_of_int (off) ^ " as " ^ ((prim_name t)));
       (Reg r, Prim t)
-  | Raw_ptr | Box_ty _ | Refcell_ty _ ->
+  | Raw_ptr | Box_ty _ | Refcell_ty _ | Rc_ty _ ->
       let r = fresh_reg ctx in
       emit ctx ((r) ^ " = load " ^ (base) ^ "+" ^ string_of_int (off) ^ " as ptr");
       (Reg r, elem)
@@ -4845,6 +5086,10 @@ and deref_pointer ctx env (e : expr) : string * ty option =
            let r = fresh_reg ctx in
            emit ctx ((r) ^ " = load " ^ (addr) ^ "+0 as ptr");
            (r, Some elem)
+       | Some (Rc_ty (_, elem)) ->
+           let r = fresh_reg ctx in
+           emit ctx (Printf.sprintf "%s = load %s+0 as ptr" r addr);
+           (addr_of ctx r 16, Some elem)
        | Some Raw_ptr ->
            let r = fresh_reg ctx in
            emit ctx ((r) ^ " = load " ^ (addr) ^ "+0 as ptr");
@@ -4854,7 +5099,7 @@ and deref_pointer ctx env (e : expr) : string * ty option =
              (Printf.sprintf
                 "cannot dereference a value of type %s in sla \
                  unit 21 (deref needs a & borrow, a raw ptr, \
-                 or a Box/RefCell)"
+                 or a Box/RefCell/Rc/Arc)"
                 (ty_name ty))
        | None ->
            err e.espan
@@ -4876,6 +5121,11 @@ and pointer_of_value ctx span (opnd : operand) (ty : ty)
   | Box_ty elem | Refcell_ty elem | Ref_ty elem ->
       let (base, _mat) = ptr_reg_of ctx opnd in
       (base, Some elem)
+  | Rc_ty (_, elem) ->
+      (* BC: the payload home sits at base+16, after the
+         strong/weak count header. *)
+      let (base, _mat) = ptr_reg_of ctx opnd in
+      (addr_of ctx base 16, Some elem)
   | Raw_ptr ->
       let (base, _mat) = ptr_reg_of ctx opnd in
       (base, None)
@@ -4884,7 +5134,7 @@ and pointer_of_value ctx span (opnd : operand) (ty : ty)
         (Printf.sprintf
            "cannot dereference a value of type %s in sla unit \
             21 (deref needs a & borrow, a raw ptr, or a \
-            Box/RefCell)"
+            Box/RefCell/Rc/Arc)"
            (ty_name ty))
 
 (* Lower [^inner] as the referee move expression: the value
@@ -4925,7 +5175,7 @@ and ref_value_addr ctx env (place : expr) : string * ty =
            (match ty with
             | Struct_ty _ | Enum_ty _ | Vec_ty _ | Array_ty _ ->
                 (reg, ty)
-            | Box_ty _ | Refcell_ty _ ->
+            | Box_ty _ | Refcell_ty _ | Rc_ty _ ->
                 let slot = fresh_reg ctx in
                 emit ctx ((slot) ^ " = stack_alloc 8");
                 emit ctx
@@ -5087,7 +5337,22 @@ and lower_deref ctx env ~expected (e : expr) (inner : expr)
          when addr <> ""
               && not (String.contains addr '+')
               && not (String.contains addr ' ') ->
-           emit ctx ("!" ^ (addr))
+           emit ctx (Printf.sprintf "!%s" addr)
+       | Borrow _, Some (Rc_ty (kind, elem))
+         when (match elem with
+               | Prim _ | Raw_ptr | Box_ty _ | Refcell_ty _
+               | Rc_ty _ -> true
+               | _ -> false) ->
+           (* [*^rc] with a scalar payload: the value was
+              copied out above, so the consumed handle drops
+              (decrement; payload interior is the copied
+              scalar, released by the drop on the last
+              handle).  The handle base is the payload
+              address minus the 16-byte header: recompute it
+              from the inner operand instead of [addr]. *)
+           let base = fresh_reg ctx in
+           emit ctx (Printf.sprintf "%s = ptr_add %s, -16" base addr);
+           rc_drop_base ctx kind base elem
        | _ -> ());
       result
 
@@ -5189,8 +5454,8 @@ and release_helper_name prefix name =
    conservative keeps the loop. *)
 and has_releasable_interior ctx ty =
   let rec go seen = function
-    | Box_ty _ | Refcell_ty _ | Vec_ty _ | Map_ty _ | Set_ty _ ->
-        true
+    | Box_ty _ | Refcell_ty _ | Rc_ty _ | Vec_ty _ | Map_ty _
+    | Set_ty _ -> true
     | Array_ty (elem, n) -> n > 0 && go seen elem
     | Struct_ty name ->
         if List.mem name seen then true
@@ -5199,6 +5464,7 @@ and has_releasable_interior ctx ty =
           List.exists
             (fun (_, fty, _) -> go (name :: seen) fty)
             sl.sl_fields
+    | Enum_ty _ as ty -> ty_contains_rc ctx seen ty
     | _ -> false
   in
   go [] ty
@@ -5208,6 +5474,8 @@ and has_releasable_interior ctx ty =
    struct/array interiors holding them) count. *)
 and has_dup_releasable_interior ctx ty =
   let rec go seen = function
+    | Rc_ty _ -> true
+    | Enum_ty _ as ty -> ty_contains_rc ctx seen ty
     | Vec_ty _ | Map_ty _ | Set_ty _ -> true
     | Array_ty (elem, n) -> n > 0 && go seen elem
     | Struct_ty name ->
@@ -5236,8 +5504,10 @@ and has_dup_releasable_interior ctx ty =
    types everywhere else. *)
 and release_at ctx addr ty =
   match ty with
-  | Box_ty _ | Refcell_ty _ | Struct_ty _ | Array_ty _ | Vec_ty _
-  | Map_ty _ | Set_ty _ ->
+  | Box_ty _ | Refcell_ty _ | Rc_ty _ | Struct_ty _ | Array_ty _
+  | Vec_ty _ | Map_ty _ | Set_ty _ ->
+      with_mark ctx "REL" (ty_name ty) (fun () -> release_at_raw ctx addr ty)
+  | Enum_ty _ when ty_contains_rc ctx [] ty ->
       with_mark ctx "REL" (ty_name ty) (fun () -> release_at_raw ctx addr ty)
   | _ -> ()
 
@@ -5247,7 +5517,52 @@ and release_at_raw ctx addr ty =
       let base = fresh_reg ctx in
       emit ctx ((base) ^ " = load " ^ (addr) ^ "+0 as ptr");
       release_at ctx base elem;
-      emit ctx ("!" ^ (base))
+      emit ctx (Printf.sprintf "!%s" base)
+  | Rc_ty (kind, elem) ->
+      (* BC: the slot holds one handle; dropping it
+         decrements the count (payload + block release on
+         the last handle, inside [rc_drop_base]). *)
+      let base = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" base addr);
+      rc_drop_base ctx kind base elem
+  | Enum_ty name ->
+      (* BC: only Rc-containing enums dispatch here (see
+         [release_at]); release the active variant's
+         Rc-containing payload fields.  Other enum payload
+         release policy is unchanged. *)
+      let el = enum_layout ctx Sla_error.dummy_span name in
+      let active =
+        List.filter
+          (fun (_, _, fields, _) ->
+             List.exists
+               (fun (_, fty, _) -> ty_contains_rc ctx [] fty)
+               fields)
+          el.el_variants
+      in
+      (match active with
+       | [] -> ()
+       | _ ->
+           let tag = fresh_reg ctx in
+           emit ctx (Printf.sprintf "%s = load %s+0 as i64" tag addr);
+           let l_end = fresh_label ctx "RC_ENUM_REL_END" in
+           List.iter
+             (fun (_, disc, fields, _) ->
+                let c = fresh_reg ctx in
+                emit ctx (Printf.sprintf "%s = eq %s, %Ld" c tag disc);
+                let l_rel = fresh_label ctx "RC_ENUM_REL" in
+                let l_next = fresh_label ctx "RC_ENUM_REL_NEXT" in
+                emit_terminator ctx
+                  (Printf.sprintf "br %s -> %s, %s" c l_rel l_next);
+                emit_label ctx l_rel;
+                List.iter
+                  (fun (_, fty, off) ->
+                     if ty_contains_rc ctx [] fty then
+                       release_at ctx (addr_of ctx addr off) fty)
+                  fields;
+                emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+                emit_label ctx l_next)
+             active;
+           emit_label ctx l_end)
   | Struct_ty name ->
       if List.mem name ctx.release_expanding then begin
         (* Recursive type: delegate to the generated helper
@@ -5400,6 +5715,46 @@ and release_dup_at ctx addr ty =
 
 and release_dup_at_raw ctx addr ty =
   match ty with
+  | Rc_ty (kind, elem) ->
+      (* BC: a deep copy bumped the count for the duplicate
+         slot, so the copied-from slot's drop decrements. *)
+      let base = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" base addr);
+      rc_drop_base ctx kind base elem
+  | Enum_ty name when ty_contains_rc ctx [] ty ->
+      let el = enum_layout ctx Sla_error.dummy_span name in
+      let active =
+        List.filter
+          (fun (_, _, fields, _) ->
+             List.exists
+               (fun (_, fty, _) -> ty_contains_rc ctx [] fty)
+               fields)
+          el.el_variants
+      in
+      (match active with
+       | [] -> ()
+       | _ ->
+           let tag = fresh_reg ctx in
+           emit ctx (Printf.sprintf "%s = load %s+0 as i64" tag addr);
+           let l_end = fresh_label ctx "RC_ENUM_DUP_END" in
+           List.iter
+             (fun (_, disc, fields, _) ->
+                let c = fresh_reg ctx in
+                emit ctx (Printf.sprintf "%s = eq %s, %Ld" c tag disc);
+                let l_rel = fresh_label ctx "RC_ENUM_DUP" in
+                let l_next = fresh_label ctx "RC_ENUM_DUP_NEXT" in
+                emit_terminator ctx
+                  (Printf.sprintf "br %s -> %s, %s" c l_rel l_next);
+                emit_label ctx l_rel;
+                List.iter
+                  (fun (_, fty, off) ->
+                     if ty_contains_rc ctx [] fty then
+                       release_dup_at ctx (addr_of ctx addr off) fty)
+                  fields;
+                emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+                emit_label ctx l_next)
+             active;
+           emit_label ctx l_end)
   | Vec_ty elem ->
       let buf = vec_load_buf ctx addr in
       (* Same seg80 cleanup as [release_at]: skip the loop
@@ -5488,13 +5843,26 @@ and release_owned_locals ctx env ~except =
          else if Hashtbl.mem ctx.place_moved name then ()
          else if Hashtbl.mem ctx.ref_slots reg then ()
          else if Hashtbl.mem ctx.ref_params name then ()
-         else if Hashtbl.mem ctx.fn_params name then ()
+         else if Hashtbl.mem ctx.fn_params name then
+           (* A by-value aggregate/Vec/enum parameter copied at
+              entry owns its copied Rc interiors; release them
+              (borrow/ref parameters bind the caller home and
+              are not in [owned_homes]). *)
+           (match ty with
+            | Struct_ty _ | Enum_ty _ | Array_ty _ | Vec_ty _
+              when Hashtbl.mem owned_homes reg
+                   && ty_contains_rc ctx [] ty ->
+                release_at ctx reg ty
+            | _ -> ())
          else
            match ty with
            | Box_ty elem | Refcell_ty elem ->
                release_box_base ctx reg elem
+           | Rc_ty (kind, elem) -> rc_drop_base ctx kind reg elem
            | Struct_ty _ | Array_ty _ | Vec_ty _ | Map_ty _
            | Set_ty _ ->
+               release_at ctx reg ty
+           | Enum_ty _ when ty_contains_rc ctx [] ty ->
                release_at ctx reg ty
            | Prim Sa_types.Ptr ->
                (* S4c string slot over a frame buffer: the slot
@@ -5577,6 +5945,8 @@ and expr_root_name (e : expr) : string list =
 and release_for_return ctx env (e_opt : expr option) =
   let except =
     match (ctx.cur_ret, e_opt) with
+    | Rc_ty _, Some { edesc = Ident name; _ } -> [ name ]
+    | Rc_ty _, Some _ -> []
     | ( ( Box_ty _ | Refcell_ty _ | Struct_ty _ | Enum_ty _
         | Vec_ty _ | Array_ty _ | Map_ty _ | Set_ty _ | Raw_ptr ),
         Some e ) ->
@@ -5611,7 +5981,10 @@ and release_overwritten ctx name old_reg ty =
     match ty with
     | Box_ty elem | Refcell_ty elem ->
         release_box_base ctx old_reg elem
+    | Rc_ty (kind, elem) -> rc_drop_base ctx kind old_reg elem
     | Struct_ty _ | Array_ty _ | Vec_ty _ | Map_ty _ | Set_ty _ ->
+        release_at ctx old_reg ty
+    | Enum_ty _ when ty_contains_rc ctx [] ty ->
         release_at ctx old_reg ty
     | _ -> ()
 
@@ -6281,6 +6654,7 @@ and array_elem_stride ctx span elem =
   | Struct_ty name -> align_up (struct_layout ctx span name).sl_size 8
   | Enum_ty name -> align_up (enum_layout ctx span name).el_size 8
   | Slice_ty _ -> 16 (* unit 21 slice S2: ptr+len pair slot *)
+  | Rc_ty _ -> 8 (* BC: handle slot *)
   | _ ->
       check_array_elem_ty span elem;
       err span "internal: array stride of a rejected element type"
@@ -6336,7 +6710,12 @@ and store_elem ctx span home elem i (opnd : operand) =
       emit ctx
         ("store " ^ (home) ^ "+" ^ string_of_int ((i * 16)) ^ ", " ^ (text) ^ " as ptr");
       emit ctx
-        ("store " ^ (home) ^ "+" ^ string_of_int ((i * 16 + 8)) ^ ", " ^ (len_text) ^ " as u64")
+        (Printf.sprintf "store %s+%d, %s as u64" home (i * 16 + 8)
+           len_text)
+  | Rc_ty _ ->
+      emit ctx
+        (Printf.sprintf "store %s+%d, %s as ptr" home (i * 8)
+           (operand_text opnd))
   | _ -> err span "internal: store_elem on an aggregate element"
 
 and load_elem ctx home elem i =
@@ -6383,6 +6762,15 @@ and array_copy ctx span dst src elem n =
         emit ctx
           ("store " ^ (dst) ^ "+" ^ string_of_int ((i * 16 + 8)) ^ ", " ^ (l) ^ " as u64")
       done
+  | Rc_ty (kind, _) ->
+      for i = 0 to n - 1 do
+        let r = fresh_reg ctx in
+        emit ctx (Printf.sprintf "%s = load %s+%d as ptr" r src (i * 8));
+        emit ctx (Printf.sprintf "store %s+%d, %s as ptr" dst (i * 8) r);
+        if kind = Weak then rc_bump_weak ctx kind r
+        else rc_bump ctx kind r;
+        emit ctx (Printf.sprintf "^%s" r)
+      done
   | Struct_ty _ | Enum_ty _ ->
       let stride = array_elem_stride ctx span elem in
       for i = 0 to n - 1 do
@@ -6425,6 +6813,7 @@ and array_lit_elem ctx env ~expected (e : expr) elems =
                    ([ptr]) pair-slot array form. *)
                 Prim Sa_types.Ptr
             | Some ((Struct_ty _ | Enum_ty _) as elem) -> elem
+            | Some (Rc_ty _ as elem) -> elem
             | Some (Slice_ty _ as elem) ->
                 check_slice_elem ctx e.espan
                   (match elem with Slice_ty i -> i | _ -> elem);
@@ -6509,6 +6898,25 @@ and lower_array_lit ctx env ~expected (e : expr) elems : operand * ty =
              consume_place_expr ctx env el
                "by the array literal element fill"
                ~record_loop_ident:true
+       | Rc_ty (kind, _) ->
+           let (opnd, ty) = lower_expr ctx env ~expected:(Some elem) el in
+           if ty <> elem then
+             err el.espan
+               (Printf.sprintf
+                  "array element has type %s, expected %s" (ty_name ty)
+                  (ty_name elem));
+           let text =
+             match el.edesc with
+             | Ident name ->
+                 mark_place_moved ctx env el.espan name
+                   "by the array literal element fill";
+                 operand_text opnd
+             | Field _ | Index _ -> rc_clone_handle_from_load ctx kind opnd
+             | _ -> operand_text opnd
+           in
+           emit ctx
+             (Printf.sprintf "store %s+%d, %s as ptr" home (i * 8) text);
+           emit ctx (Printf.sprintf "^%s" text)
        | Slice_ty inner ->
            let (ptr, len, eelem) = slice_pair ctx env el in
            if eelem <> inner then
@@ -6530,6 +6938,43 @@ and lower_array_lit ctx env ~expected (e : expr) elems : operand * ty =
    consumed once, not [N] times. *)
 and lower_array_repeat ctx env ~expected (e : expr) v n : operand * ty =
   match static_ty ctx env v with
+  | Some (Rc_ty (kind, _) as elem) ->
+      (match expected with
+       | Some (Array_ty (eelem, m)) ->
+           if eelem <> elem || m <> n then
+             err e.espan
+               (Printf.sprintf
+                  "array repeat has type %s, expected %s"
+                  (ty_name (Array_ty (elem, n)))
+                  (ty_name (Array_ty (eelem, m))))
+       | _ -> ());
+      let (opnd, ty) = lower_expr ctx env ~expected:(Some elem) v in
+      if ty <> elem then
+        err v.espan
+          (Printf.sprintf "array element has type %s, expected %s"
+             (ty_name ty) (ty_name elem));
+      let home = array_home ctx e.espan elem n in
+      for i = 0 to n - 1 do
+        let text = rc_clone_handle ctx kind opnd in
+        emit ctx
+          (Printf.sprintf "store %s+%d, %s as ptr" home (i * 8) text);
+        emit ctx (Printf.sprintf "^%s" text)
+      done;
+      (match v.edesc with
+       | Ident name ->
+           let (base, _mat) = ptr_reg_of ctx opnd in
+           (match elem with
+            | Rc_ty (k, e2) -> rc_drop_base ctx k base e2
+            | _ -> ());
+           mark_place_moved ctx env v.espan name
+             "by the array repeat element fill"
+       | Field _ | Index _ -> ()
+       | _ ->
+           let (base, _mat) = ptr_reg_of ctx opnd in
+           (match elem with
+            | Rc_ty (k, e2) -> rc_drop_base ctx k base e2
+            | _ -> ()));
+      (Reg home, Array_ty (elem, n))
   | Some ((Struct_ty _ | Enum_ty _) as elem) ->
       (match expected with
        | Some (Array_ty (eelem, m)) ->
@@ -6801,6 +7246,19 @@ and lower_index_read ctx env (e : expr) target idx : operand * ty =
   | Some (Array_ty ((Struct_ty _ | Enum_ty _) as elem, _)) ->
       let (ptr, _elem) = array_elem_home ctx env e in
       (Reg ptr, elem)
+  | Some (Array_ty (Rc_ty _ as elem, n)) ->
+      let (home, _selem, _n) = lower_array_value ctx env target in
+      let result = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = 0 as ptr" result);
+      let (ptr, l_miss) = index_addr ctx env e home elem n idx in
+      let v = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" v ptr);
+      emit ctx (Printf.sprintf "%s = %s" result v);
+      let l_end = fresh_label ctx "IDX_END" in
+      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+      emit_label ctx l_miss;
+      emit_label ctx l_end;
+      (Reg result, elem)
   | Some (Array_ty (Slice_ty _ as elem, _)) ->
       (* Slice element: load the pair; an out-of-bounds read
          yields the empty slice, the pair form of the
@@ -7938,6 +8396,7 @@ and vec_check_elem ctx span elem =
         "Vec of iterators is not in the sla unit 20 subset \
          (iterators cannot be stored)"
   | Slice_ty inner -> check_slice_elem ctx span inner
+  | Rc_ty _ -> () (* BC: Vec<Rc/Arc/Weak> handles *)
   | Box_ty _ | Refcell_ty _ ->
       err span
         "Vec of Box/RefCell is not in the sla unit 21 subset \
@@ -7968,6 +8427,7 @@ and vec_elem_stride ctx span elem =
   | Closure_ty _ -> err span "internal: vec stride of a closure element"
   | Iter_ty _ -> err span "internal: vec stride of an iterator element"
   | Slice_ty _ -> 16 (* unit 21 slice S2: ptr+len pair slot *)
+  | Rc_ty _ -> 8
   | Box_ty _ | Refcell_ty _ -> err span "internal: vec stride of a Box/RefCell element"
   | Ref_ty _ -> err span "internal: vec stride of a reference element"
   | Ty_var _ | Generic_ty _ -> err span "internal: generic type was not monomorphized"
@@ -8040,8 +8500,15 @@ and vec_copy_elem ctx span dst src elem =
       emit ctx ((pv) ^ " = load " ^ (src) ^ "+0 as ptr");
       emit ctx ("store " ^ (dst) ^ "+0, " ^ (pv) ^ " as ptr");
       let lv = fresh_reg ctx in
-      emit ctx ((lv) ^ " = load " ^ (src) ^ "+8 as u64");
-      emit ctx ("store " ^ (dst) ^ "+8, " ^ (lv) ^ " as u64")
+      emit ctx (Printf.sprintf "%s = load %s+8 as u64" lv src);
+      emit ctx (Printf.sprintf "store %s+8, %s as u64" dst lv)
+  | Rc_ty (kind, _) ->
+      let r = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" r src);
+      emit ctx (Printf.sprintf "store %s+0, %s as ptr" dst r);
+      if kind = Weak then rc_bump_weak ctx kind r
+      else rc_bump ctx kind r;
+      emit ctx (Printf.sprintf "^%s" r)
   | Box_ty _ | Refcell_ty _ -> err span "internal: vec copy of a Box/RefCell element"
   | Ref_ty _ -> err span "internal: vec copy of a reference element"
   | Ty_var _ | Generic_ty _ -> err span "internal: generic type was not monomorphized"
@@ -8758,6 +9225,7 @@ and iter_fold ctx env (e : expr) src elem init c : operand * ty =
           | `Slice (home, el) -> (home, Slice_ty el, true)
           | `Array (home, el, n) -> (home, Array_ty (el, n), true)
           | `Coll (home, ty) -> (home, ty, true)
+          | `Rc (r, ty) -> (r, ty, true)
           | `Str _ | `Void ->
               err e.espan
                 "internal: fold accumulator slot has no binding"
@@ -8996,6 +9464,20 @@ and lower_vec_index_read ctx env (e : expr) target idx elem
   | Struct_ty _ | Enum_ty _ | Vec_ty _ ->
       let (ptr, _elem) = vec_elem_home ctx env e in
       (Reg ptr, elem)
+  | Rc_ty _ ->
+      let (home, _elem) = lower_vec_value ctx env target in
+      let result = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = 0 as ptr" result);
+      let (ptr, l_miss) = vec_index_addr ctx env home elem idx in
+      let v = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" v ptr);
+      emit ctx (Printf.sprintf "%s = %s" result v);
+      let l_end = fresh_label ctx "VIDX_END" in
+      emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+      emit_label ctx l_miss;
+      emit_terminator ctx "panic(32)";
+      emit_label ctx l_end;
+      (Reg result, elem)
   | Slice_ty _ ->
       (* Slice element: load the ptr+len pair into result
          slots, mirroring the string element read. *)
@@ -9172,7 +9654,25 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
           emit ctx
             ("store " ^ (addr) ^ "+0, " ^ (ptr) ^ " as ptr");
           emit ctx
-            ("store " ^ (addr) ^ "+8, " ^ (len) ^ " as u64")
+            (Printf.sprintf "store %s+8, %s as u64" addr len)
+    | Rc_ty (kind, _) ->
+        let (opnd, ty) = lower_expr ctx env ~expected:(Some elem) arg in
+        if ty <> elem then
+          err arg.espan
+            (Printf.sprintf "push argument has type %s, expected %s"
+               (ty_name ty) (ty_name elem));
+        let text =
+          match arg.edesc with
+          | Ident name ->
+              mark_place_moved ctx env arg.espan name
+                "by the vec push into the container";
+              operand_text opnd
+          | Field _ | Index _ -> rc_clone_handle_from_load ctx kind opnd
+          | _ -> operand_text opnd
+        in
+        fun addr ->
+          emit ctx (Printf.sprintf "store %s+0, %s as ptr" addr text);
+          emit ctx (Printf.sprintf "^%s" text)
     | Ref_ty _ ->
         err arg.espan
           "Vec of references is not in the sla unit 21 subset \
@@ -9412,6 +9912,7 @@ and vec_pop_unwrap ctx _env (e : expr) home elem : operand * ty =
         Some (aggregate_alloc ctx (aggregate_size ctx e.espan elem))
     | Vec_ty _ -> Some (vec_home_alloc ctx)
     | Slice_ty _ -> None (* pair result slots below *)
+    | Rc_ty _ -> None (* BC: handle result slot below *)
     | Ref_ty _ ->
         err e.espan
           "Vec of references is not in the sla unit 21 subset \
@@ -9444,7 +9945,7 @@ and vec_pop_unwrap ctx _env (e : expr) home elem : operand * ty =
         let r = fresh_reg ctx in
         emit ctx ((r) ^ " = 0 as " ^ ((prim_name t)));
         Some r
-    | Slice_ty _ ->
+    | Slice_ty _ | Rc_ty _ ->
         let r = fresh_reg ctx in
         emit ctx ((r) ^ " = 0 as ptr");
         Some r
@@ -9500,6 +10001,12 @@ and vec_pop_unwrap ctx _env (e : expr) home elem : operand * ty =
    | (Struct_ty _ | Enum_ty _), _, Some dst ->
        copy_aggregate ctx e.espan dst addr elem
    | Vec_ty inner, _, Some dst -> vec_copy_into ctx e.espan dst addr inner
+   | Rc_ty _, Some slot, _ ->
+       (* BC: pop transfers the handle; length already
+          decremented, so the Vec no longer owns the slot. *)
+       let v = fresh_reg ctx in
+       emit ctx (Printf.sprintf "%s = load %s+0 as ptr" v addr);
+       emit ctx (Printf.sprintf "%s = %s" slot v);
    | _ -> err e.espan "internal: vec pop result shape");
   emit_terminator ctx ("jmp " ^ (l_end));
   emit_label ctx l_none;
@@ -9513,6 +10020,7 @@ and vec_pop_unwrap ctx _env (e : expr) home elem : operand * ty =
   match (elem, result_slot, result_home) with
   | Prim t, Some slot, _ -> (Reg slot, Prim t)
   | Slice_ty _, Some slot, _ -> (Reg slot, elem)
+  | Rc_ty _, Some slot, _ -> (Reg slot, elem)
   | _, _, Some dst -> (Reg dst, elem)
   | _ -> err e.espan "internal: vec pop result shape"
 
@@ -9569,6 +10077,10 @@ and vec_pop_option ctx (e : expr) home elem : operand * ty =
          ("store " ^ (dst) ^ "+0, " ^ (v) ^ " as " ^ ((prim_name t)))
    | Struct_ty _ | Enum_ty _ -> copy_aggregate ctx e.espan dst addr elem
    | Vec_ty inner -> vec_copy_into ctx e.espan dst addr inner
+   | Rc_ty _ ->
+       let v = fresh_reg ctx in
+       emit ctx (Printf.sprintf "%s = load %s+0 as ptr" v addr);
+       emit ctx (Printf.sprintf "store %s+0, %s as ptr" dst v);
    | _ ->
        err e.espan
          ("Vec.pop() of " ^ ((ty_name elem)) ^ " elements is not in the sla subset"));
@@ -9609,6 +10121,7 @@ and vec_remove ctx env (e : expr) home elem idx : operand * ty =
         Some (aggregate_alloc ctx (aggregate_size ctx e.espan elem))
     | Vec_ty _ -> Some (vec_home_alloc ctx)
     | Slice_ty _ -> None (* pair result slots below *)
+    | Rc_ty _ -> None (* BC: handle result slot below *)
     | Ref_ty _ ->
         err e.espan
           "Vec of references is not in the sla unit 21 subset \
@@ -9699,6 +10212,10 @@ and vec_remove ctx env (e : expr) home elem idx : operand * ty =
    | (Struct_ty _ | Enum_ty _), _, Some dst ->
        copy_aggregate ctx e.espan dst addr elem
    | Vec_ty inner, _, Some dst -> vec_copy_into ctx e.espan dst addr inner
+   | Rc_ty _, Some slot, _ ->
+       let v = fresh_reg ctx in
+       emit ctx (Printf.sprintf "%s = load %s+0 as ptr" v addr);
+       emit ctx (Printf.sprintf "%s = %s" slot v);
    | _ -> err e.espan "internal: vec remove result shape");
   emit ctx ("!" ^ (addr));
   (* Shift the tail forward: for i in ix..len-1, elem[i] = elem[i+1]. *)
@@ -9722,12 +10239,17 @@ and vec_remove ctx env (e : expr) home elem idx : operand * ty =
   let soff = fresh_reg ctx in
   emit ctx ((soff) ^ " = mul " ^ (next) ^ ", " ^ string_of_int (stride));
   let sp = fresh_reg ctx in
-  emit ctx ((sp) ^ " = ptr_add " ^ (buf) ^ ", " ^ (soff));
-  vec_copy_elem ctx e.espan dp sp elem;
-  emit ctx ("!" ^ (sp));
-  emit ctx ("!" ^ (dp));
-  emit ctx ((i) ^ " = add " ^ (i) ^ ", 1");
-  emit_terminator ctx ("jmp " ^ (l_cond));
+  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" sp buf soff);
+  (match elem with
+   | Rc_ty _ ->
+       let w = fresh_reg ctx in
+       emit ctx (Printf.sprintf "%s = load %s+0 as ptr" w sp);
+       emit ctx (Printf.sprintf "store %s+0, %s as ptr" dp w)
+   | _ -> vec_copy_elem ctx e.espan dp sp elem);
+  emit ctx (Printf.sprintf "!%s" sp);
+  emit ctx (Printf.sprintf "!%s" dp);
+  emit ctx (Printf.sprintf "%s = add %s, 1" i i);
+  emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
   emit_label ctx l_done;
   let newlen = fresh_reg ctx in
   emit ctx ((newlen) ^ " = sub " ^ (len) ^ ", 1");
@@ -9744,6 +10266,7 @@ and vec_remove ctx env (e : expr) home elem idx : operand * ty =
   match (elem, result_slot, result_home) with
   | Prim t, Some slot, _ -> (Reg slot, Prim t)
   | Slice_ty _, Some slot, _ -> (Reg slot, elem)
+  | Rc_ty _, Some slot, _ -> (Reg slot, elem)
   | _, _, Some dst -> (Reg dst, elem)
   | _ -> err e.espan "internal: vec remove result shape"
 
@@ -10439,6 +10962,27 @@ and vec_elem_eq ctx span a_addr b_addr elem : string =
       let lb = fresh_reg ctx in
       emit ctx ((lb) ^ " = load " ^ (b_addr) ^ "+8 as u64");
       slice_content_eq ctx span (pa, la) (pb, lb) inner
+  | Rc_ty (Weak, _) ->
+      let pa = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" pa a_addr);
+      let pb = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" pb b_addr);
+      let r = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = eq %s, %s" r pa pb);
+      r
+  | Rc_ty (_, inner) ->
+      let pa0 = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" pa0 a_addr);
+      let pa = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = ptr_add %s, 16" pa pa0);
+      let pb0 = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = load %s+0 as ptr" pb0 b_addr);
+      let pb = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = ptr_add %s, 16" pb pb0);
+      let r = vec_elem_eq ctx span pa pb inner in
+      emit ctx (Printf.sprintf "^%s" pa);
+      emit ctx (Printf.sprintf "^%s" pb);
+      r
   | Box_ty _ | Refcell_ty _ ->
       err span
         "Vec of Box/RefCell is not in the sla unit 21 subset \
@@ -10898,7 +11442,7 @@ and ensure_ret_view ctx : unit =
             env
         | Return None -> env
         | Expr_stmt e -> mutate_receiver env e
-        | Block_stmt b ->
+        | Block_stmt b | Arena_block b ->
             let _ = scan_block env b in
             env
         | While (cond, b) ->
@@ -11705,7 +12249,8 @@ and copy_aggregate_raw ctx span dst src ty =
    the tag: only the active variant's fields are fixed up. *)
 and deep_fixup ctx span dst src ty =
   let rec ty_needs_fixup = function
-    | Vec_ty _ | Struct_ty _ | Enum_ty _ | Map_ty _ | Set_ty _ ->
+    | Vec_ty _ | Struct_ty _ | Enum_ty _ | Map_ty _ | Set_ty _
+    | Rc_ty _ ->
         true
     | Array_ty (elem, _) -> ty_needs_fixup elem
     | _ -> false
@@ -11721,6 +12266,15 @@ and deep_fixup ctx span dst src ty =
             yields the base home itself, which must stay live. *)
          let release r = if off <> 0 then emit ctx ("!" ^ (r)) in
          match fty with
+         | Rc_ty (kind, _) ->
+             (* BC: the byte copy duplicated the handle slot;
+                the copy owns one more count. *)
+             let r = fresh_reg ctx in
+             emit ctx
+               (Printf.sprintf "%s = load %s+%d as ptr" r dst off);
+             if kind = Weak then rc_bump_weak ctx kind r
+             else rc_bump ctx kind r;
+             emit ctx (Printf.sprintf "^%s" r)
          | Vec_ty elem ->
              let da = addr_of ctx dst off in
              let sa = addr_of ctx src off in
@@ -11757,6 +12311,13 @@ and deep_fixup ctx span dst src ty =
                let da = addr_of ctx dst eoff in
                let sa = addr_of ctx src eoff in
                (match elem with
+                | Rc_ty (kind, _) ->
+                    let r = fresh_reg ctx in
+                    emit ctx
+                      (Printf.sprintf "%s = load %s+0 as ptr" r da);
+                    if kind = Weak then rc_bump_weak ctx kind r
+                    else rc_bump ctx kind r;
+                    emit ctx (Printf.sprintf "^%s" r)
                 | Vec_ty velem -> vec_copy_into ctx span da sa velem
                 | Struct_ty ename | Enum_ty ename ->
                     if dc_is_heavy ctx span elem then
@@ -11827,7 +12388,47 @@ and aggregate_home ctx env (e : expr) : string * ty =
        | Struct_ty _ | Enum_ty _ -> (reg, ty)
        | _ ->
            err e.espan
-             ("'" ^ (name) ^ "' has type " ^ ((ty_name ty)) ^ ", not a struct/enum value"))
+             (Printf.sprintf
+                "'%s' has type %s, not a struct/enum value" name
+                (ty_name ty)))
+  | Field (base, fname)
+    when (match static_ty ctx env base with
+          | Some (Rc_ty (_, (Struct_ty _ | Enum_ty _))) -> true
+          | _ -> false) ->
+      let (opnd, bty) = lower_expr ctx env ~expected:None base in
+      let payload_ty =
+        match bty with Rc_ty (_, t) -> t | _ -> bty
+      in
+      let home = fresh_reg ctx in
+      emit ctx
+        (Printf.sprintf "%s = ptr_add %s, 16" home (operand_text opnd));
+      (match payload_ty with
+       | Struct_ty sname ->
+           let sl = struct_layout ctx e.espan sname in
+           (match
+              List.find_opt (fun (n, _, _) -> n = fname) sl.sl_fields
+            with
+            | Some (_, fty, off) ->
+                (match fty with
+                 | Struct_ty _ | Enum_ty _ ->
+                     (addr_of ctx home off, fty)
+                 | _ ->
+                     err e.espan
+                       (Printf.sprintf
+                          "field '%s' of struct '%s' has type %s, \
+                           not a struct/enum value"
+                          fname sname (ty_name fty)))
+            | None ->
+                err e.espan
+                  (Printf.sprintf "struct '%s' has no field '%s'"
+                     sname fname))
+       | Enum_ty ename ->
+           err e.espan
+             (Printf.sprintf
+                "enum '%s' values have no fields; use match to \
+                 inspect them"
+                ename)
+       | _ -> err e.espan "internal: Rc payload home")
   | Field (base, fname) ->
       (match place_of_expr e with
        | Some place ->
@@ -11999,7 +12600,26 @@ and store_value_at ctx env span home off fty (value : expr) =
         err span
           ("value has type " ^ ((ty_name vty)) ^ ", expected " ^ ((ty_name fty)));
       emit ctx
-        ("store " ^ (home) ^ "+" ^ string_of_int (off) ^ ", " ^ ((operand_text opnd)) ^ " as ptr")
+        (Printf.sprintf "store %s+%d, %s as ptr" home off
+           (operand_text opnd))
+  | Rc_ty (kind, _) ->
+      let (opnd, vty) = lower_expr ctx env ~expected:(Some fty) value in
+      if vty <> fty then
+        err span
+          (Printf.sprintf "value has type %s, expected %s"
+             (ty_name vty) (ty_name fty));
+      let text =
+        match value.edesc with
+        | Ident name ->
+            mark_place_moved ctx env value.espan name
+              "by the Rc/Arc/Weak field fill";
+            operand_text opnd
+        | Field _ | Index _ -> rc_clone_handle_from_load ctx kind opnd
+        | _ -> operand_text opnd
+      in
+      emit ctx
+        (Printf.sprintf "store %s+%d, %s as ptr" home off text);
+      emit ctx (Printf.sprintf "^%s" text)
   | Refcell_ty _elem ->
       (* RefCell field: store the alloc-base register in the
          8-byte slot, like Box. *)
@@ -12126,7 +12746,15 @@ and lower_struct_lit ctx env (e : expr) name fields update : operand * ty =
                       — v1 borrows are non-escaping)"
                      name fname)
             | _ -> ());
-           store_value_at ctx env value.espan home off fty value;
+           (match (update, fty) with
+            | Some _, Rc_ty (kind, elem) ->
+                let old = fresh_reg ctx in
+                emit ctx
+                  (Printf.sprintf "%s = load %s+%d as ptr" old home off);
+                store_value_at ctx env value.espan home off fty value;
+                rc_drop_base ctx kind old elem
+            | _ ->
+                store_value_at ctx env value.espan home off fty value);
            consume_literal_fill_ident ctx env value
              "by the struct literal field fill")
     fields;
@@ -12221,8 +12849,8 @@ and lower_field_read ctx env (e : expr) base fname : operand * ty =
                 emit ctx
                   ((r) ^ " = load " ^ (home) ^ "+" ^ string_of_int (off) ^ " as ptr");
                 (Reg r, Raw_ptr)
-            | Box_ty _ | Refcell_ty _ ->
-                (* Box/RefCell field: load the stored alloc base. *)
+            | Box_ty _ | Refcell_ty _ | Rc_ty _ ->
+                (* Box/RefCell/Rc field: load the stored base. *)
                 let r = fresh_reg ctx in
                 emit ctx
                   ((r) ^ " = load " ^ (home) ^ "+" ^ string_of_int (off) ^ " as ptr");
@@ -12251,6 +12879,53 @@ and lower_field_read ctx env (e : expr) base fname : operand * ty =
                   "iterator fields are not in the sla unit 20 \
                    subset (iterators cannot be stored)"
             | Ty_var _ | Generic_ty _ -> err e.espan "internal: generic type was not monomorphized"))
+  | Some (Rc_ty (_, Struct_ty sname)) ->
+      (* BC: [rc.field] auto-derefs to the payload home. *)
+      let sl = struct_layout ctx e.espan sname in
+      (match List.find_opt (fun (n, _, _) -> n = fname) sl.sl_fields with
+       | None ->
+           err e.espan
+             (Printf.sprintf "struct '%s' has no field '%s'" sname fname)
+       | Some (_, fty, off) ->
+           let (opnd, _ty) = lower_expr ctx env ~expected:None base in
+           let home = fresh_reg ctx in
+           emit ctx
+             (Printf.sprintf "%s = ptr_add %s, 16" home
+                (operand_text opnd));
+           (match fty with
+            | Prim Sa_types.Ptr ->
+                let a = addr_of ctx home off in
+                let p = fresh_reg ctx in
+                emit ctx (Printf.sprintf "%s = load %s+0 as ptr" p a);
+                let l = fresh_reg ctx in
+                emit ctx (Printf.sprintf "%s = load %s+8 as u64" l a);
+                Hashtbl.replace ctx.str_lens p l;
+                (Reg p, Prim Sa_types.Ptr)
+            | Prim t ->
+                let r = fresh_reg ctx in
+                emit ctx
+                  (Printf.sprintf "%s = load %s+%d as %s" r home off
+                     (prim_name t));
+                (Reg r, Prim t)
+            | Raw_ptr | Box_ty _ | Refcell_ty _ | Rc_ty _ ->
+                let r = fresh_reg ctx in
+                emit ctx
+                  (Printf.sprintf "%s = load %s+%d as ptr" r home off);
+                (Reg r, fty)
+            | Slice_ty _ ->
+                let a = addr_of ctx home off in
+                let (p, _l) = slice_pair_load ctx a in
+                Hashtbl.replace ctx.str_durable p true;
+                (Reg p, fty)
+            | Array_ty _ | Struct_ty _ | Enum_ty _ | Vec_ty _
+            | Map_ty _ | Set_ty _ ->
+                (Reg (addr_of ctx home off), fty)
+            | _ ->
+                err e.espan
+                  (Printf.sprintf
+                     "field '%s' of type %s cannot be read through \
+                      an Rc/Arc handle in the sla BC subset"
+                     fname (ty_name fty))))
   | Some (Enum_ty ename) ->
       err e.espan
         (Printf.sprintf
@@ -12438,6 +13113,28 @@ and lower_arg ctx env (p : param) arg : string list =
         if mat then emit ctx ("!" ^ (base));
         [ nb ]
       end
+  | Rc_ty (kind, _) ->
+      (* BC: by-value Rc/Arc/Weak moves a whole handle,
+         bumps a field/index extract, transfers a temporary;
+         the callee adopts and drops it at exit.  A [^]
+         borrow passes the base itself. *)
+      let (opnd, ty) = lower_expr ctx env ~expected:(Some p.pty) arg in
+      if ty <> p.pty then
+        err arg.espan
+          (Printf.sprintf
+             "argument for '%s' has type %s, expected %s" p.pname
+             (ty_name ty) (ty_name p.pty));
+      if p.pborrow then [ operand_text opnd ]
+      else
+        [ (match arg.edesc with
+           | Ident name ->
+               mark_place_moved ctx env arg.espan name
+                 (Printf.sprintf
+                    "by the by-value argument for parameter '%s'"
+                    p.pname);
+               operand_text opnd
+           | Field _ | Index _ -> rc_clone_handle_from_load ctx kind opnd
+           | _ -> operand_text opnd) ]
   | Refcell_ty elem ->
       (* RefCell parameter (unit 21 S3a L5): the alloc base
          travels as one ptr argument, clone-transferred like
@@ -12746,9 +13443,58 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
            | _ -> [])
       (List.combine call_params fixed_args)
   in
+  (* BF: a by-value argument whose type contains Rc/Arc/Weak
+     (aggregate, Vec, array, enum) moves in the referee: the
+     callee entry copy bumps every handle, so the caller's
+     binding must drop right after the call and read as moved
+     afterwards, or the count stays one high until scope exit
+     (extract(h) then strong_count).  Plain aggregates keep
+     the compiler's copy semantics; only Rc-containing types
+     are move-only, matching Rc itself. *)
+  let rc_moved_args =
+    List.filter_map
+      (fun ((p : param), arg) ->
+         if p.pref || p.pborrow || not (ty_contains_rc ctx [] p.pty)
+         then None
+         else
+           match arg.edesc with
+           | Ident name -> (
+               match List.assoc_opt name env with
+               | Some (home, ty, _) when home <> "" ->
+                   if
+                     Hashtbl.mem ctx.ref_params name
+                     || (Hashtbl.mem ctx.fn_params name
+                         && not (Hashtbl.mem owned_homes home))
+                   then
+                     err arg.espan
+                       (Printf.sprintf
+                          "cannot move '%s' of Rc-containing type                            %s out of a borrow parameter                            (error.UseAfterMove: clone it first)"
+                          name (ty_name ty));
+                   Some (name, home, ty, arg.espan, p.pname)
+               | _ -> None)
+           | _ -> None)
+      (List.combine call_params fixed_args)
+  in
+  (let seen = ref [] in
+   List.iter
+     (fun (name, _, _, span, _) ->
+        if List.mem name !seen then
+          err span
+            (Printf.sprintf
+               "'%s' is moved by two by-value arguments in one                 call (error.UseAfterMove: clone it for one of                 them)"
+               name);
+        seen := name :: !seen)
+     rc_moved_args);
   let arg_texts =
     List.concat (List.map2 (lower_arg ctx env) call_params fixed_args)
   in
+  List.iter
+    (fun (name, _, _, span, pname) ->
+       mark_place_moved ctx env span name
+         (Printf.sprintf
+            "by the by-value Rc-containing argument for              parameter '%s'"
+            pname))
+    rc_moved_args;
   (* unit 21 S4b-2: call invalidation (referee
      noteCallInvalidation).  A completed call kills every
      live view whose origin root it was handed, unless the
@@ -12851,6 +13597,7 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
   let call_text =
     Printf.sprintf "call @%s(%s)" f.fname (String.concat ", " all_texts)
   in
+  let call_result =
   match f.ret_ty with
   | Enum_ty tname when fallible_ext <> None ->
       let (ok_ty, _err_ty) = Option.get fallible_ext in
@@ -12948,6 +13695,13 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
       emit ctx ((r) ^ " = " ^ (call_text));
       drain_pending ctx;
       (Reg r, f.ret_ty)
+  in
+  (* BF: drop the moved Rc-containing argument bindings now
+     that the callee copy owns its bumped handles. *)
+  List.iter
+    (fun (_, home, ty, _, _) -> release_at ctx home ty)
+    rc_moved_args;
+  call_result
 
 (* Closure parameter annotations in this subset (unit 12):
    integer/bool/float/string scalars only. *)
@@ -13153,6 +13907,23 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
           err d.espan
             ("unwrap_or default has type " ^ ((ty_name (Array_ty (selem, sn)))) ^ ", expected " ^ ((ty_name payload)));
         ("__sla_opt_default", (h, payload, true)) :: env
+    | Rc_ty (kind, _) ->
+        let (opnd, ty) = lower_expr ctx env ~expected:(Some payload) d in
+        if ty <> payload then
+          err d.espan
+            (Printf.sprintf
+               "unwrap_or default has type %s, expected %s"
+               (ty_name ty) (ty_name payload));
+        let text =
+          match d.edesc with
+          | Ident name ->
+              mark_place_moved ctx env d.espan name
+                "by the unwrap_or default";
+              operand_text opnd
+          | Field _ | Index _ -> rc_clone_handle_from_load ctx kind opnd
+          | _ -> operand_text opnd
+        in
+        ("__sla_opt_default", (text, payload, true)) :: env
     | _ ->
         err d.espan
           (Printf.sprintf
@@ -13180,13 +13951,21 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
       let tag = fresh_reg ctx in
       emit ctx ((tag) ^ " = load " ^ (home) ^ "+0 as i64");
       let c = fresh_reg ctx in
-      emit ctx ((c) ^ " = eq " ^ (tag) ^ ", " ^ Int64.to_string (some_disc));
+      emit ctx (Printf.sprintf "%s = eq %s, %Ld" c tag some_disc);
+      (match (payload, recv.edesc) with
+       | Rc_ty _, (Ident _ | Field _ | Index _) -> ()
+       | Rc_ty _, _ -> release_at ctx home (Enum_ty tname)
+       | _ -> ());
       (Reg c, Prim Sa_types.I1)
   | "is_none", [] ->
       let tag = fresh_reg ctx in
       emit ctx ((tag) ^ " = load " ^ (home) ^ "+0 as i64");
       let c = fresh_reg ctx in
-      emit ctx ((c) ^ " = eq " ^ (tag) ^ ", 0");
+      emit ctx (Printf.sprintf "%s = eq %s, 0" c tag);
+      (match (payload, recv.edesc) with
+       | Rc_ty _, (Ident _ | Field _ | Index _) -> ()
+       | Rc_ty _, _ -> release_at ctx home (Enum_ty tname)
+       | _ -> ());
       (Reg c, Prim Sa_types.I1)
   | "is_some", _ | "is_none", _ ->
       err e.espan ((mname) ^ " takes no arguments")
@@ -13214,8 +13993,8 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
            let (l_some, l_none, l_end) = branch_on_tag () in
            emit_label ctx l_some;
            let env' =
-             bind_payload_field ctx env e.espan home payload payload_off
-               "__sla_opt_payload"
+             bind_payload_field ~transfer:true ctx env e.espan home
+               payload payload_off "__sla_opt_payload"
            in
            lower_block_into ctx env' (payload_tail "__sla_opt_payload")
              result;
@@ -13223,6 +14002,10 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
            emit_label ctx l_none;
            emit_terminator ctx "panic(17)";
            emit_label ctx l_end;
+           (match (payload, recv.edesc) with
+            | Rc_ty _, (Ident _ | Field _ | Index _) -> ()
+            | Rc_ty _, _ -> release_at ctx home (Enum_ty tname)
+            | _ -> ());
            result_operand result)
   | "unwrap", _ -> err e.espan "unwrap takes no arguments"
   | "unwrap_or", [ d ] ->
@@ -13256,17 +14039,28 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
            let (l_some, l_none, l_end) = branch_on_tag () in
            emit_label ctx l_some;
            let env' =
-             bind_payload_field ctx env e.espan home payload payload_off
-               "__sla_opt_payload"
+             bind_payload_field ~transfer:true ctx env e.espan home
+               payload payload_off "__sla_opt_payload"
            in
            lower_block_into ctx env' (payload_tail "__sla_opt_payload")
              result;
-           emit_terminator ctx ("jmp " ^ (l_end));
+           (match payload with
+            | Rc_ty (kind, elem) ->
+                let (dreg, _, _) =
+                  lookup_env e.espan env_d "__sla_opt_default"
+                in
+                rc_drop_base ctx kind dreg elem
+            | _ -> ());
+           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
            emit_label ctx l_none;
            lower_block_into ctx env_d (payload_tail "__sla_opt_default")
              result;
            emit_terminator ctx ("jmp " ^ (l_end));
            emit_label ctx l_end;
+           (match (payload, recv.edesc) with
+            | Rc_ty _, (Ident _ | Field _ | Index _) -> ()
+            | Rc_ty _, _ -> release_at ctx home (Enum_ty tname)
+            | _ -> ());
            result_operand result)
   | "unwrap_or", _ -> err e.espan "unwrap_or takes exactly one argument"
   | "unwrap_or_default", [] ->
@@ -13331,8 +14125,8 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
            let (l_some, l_none, l_end) = branch_on_tag () in
            emit_label ctx l_some;
            let env' =
-             bind_payload_field ctx env e.espan home payload payload_off
-               "__sla_opt_payload"
+             bind_payload_field ~transfer:true ctx env e.espan home
+               payload payload_off "__sla_opt_payload"
            in
            lower_block_into ctx env' (payload_tail "__sla_opt_payload")
              result;
@@ -13442,8 +14236,8 @@ and lower_option_method ctx env (e : expr) recv tname payload mname args
             let (l_some, l_none, l_end) = branch_on_tag () in
             emit_label ctx l_some;
             let env' =
-              bind_payload_field ctx env e.espan home payload payload_off
-                "__sla_opt_payload"
+              bind_payload_field ~transfer:true ctx env e.espan home
+                payload payload_off "__sla_opt_payload"
             in
             lower_block_into ctx env' (payload_tail "__sla_opt_payload")
               result;
@@ -14181,6 +14975,125 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
               | Some root -> invalidate_view_origin ctx root
               | None -> ());
            result)
+  | Some (Rc_ty (kind, elem)) ->
+      let base =
+        match recv.edesc with
+        | Ident name ->
+            let (reg, _ty, _pinned) = lookup_env recv.espan env name in
+            if Hashtbl.mem ctx.ref_slots reg
+               || (reg = name && Hashtbl.mem ctx.ref_params name)
+            then begin
+              let r = fresh_reg ctx in
+              emit ctx (Printf.sprintf "%s = load %s+0 as ptr" r reg);
+              r
+            end else begin
+              let (opnd, _ty) = lower_expr ctx env ~expected:None recv in
+              fst (ptr_reg_of ctx opnd)
+            end
+        | _ ->
+            let (opnd, _ty) = lower_expr ctx env ~expected:None recv in
+            fst (ptr_reg_of ctx opnd)
+      in
+      (match (mname, args) with
+       | "clone", [] ->
+           let nb =
+             match recv.edesc with
+             | Field _ | Index _ ->
+                 rc_clone_handle_from_load ctx kind (Reg base)
+             | _ -> rc_clone_handle ctx kind (Reg base)
+           in
+           (Reg nb, Rc_ty (kind, elem))
+       | "strong_count", [] ->
+           let r = fresh_reg ctx in
+           emit ctx (Printf.sprintf "%s = load %s+0 as i64" r base);
+           (wrap ctx e.espan (Reg r) Sa_types.I32, Prim Sa_types.I32)
+       | "weak_count", [] ->
+           let r = fresh_reg ctx in
+           emit ctx (Printf.sprintf "%s = load %s+8 as i64" r base);
+           (wrap ctx e.espan (Reg r) Sa_types.I32, Prim Sa_types.I32)
+       | "downgrade", [] ->
+           if kind = Weak then
+             err e.espan "Weak has no downgrade method in the sla BC subset";
+           let r = fresh_reg ctx in
+           emit ctx (Printf.sprintf "%s = ptr_add %s, 0" r base);
+           rc_bump_weak ctx kind r;
+           (Reg r, Rc_ty (Weak, elem))
+       | "upgrade", [] ->
+           if kind <> Weak then
+             err e.espan
+               (Printf.sprintf
+                  "%s has no upgrade method in the sla BC subset \
+                   (upgrade is on Weak)"
+                  (rc_kind_name kind));
+           let rty = Rc_ty (Rc, elem) in
+           let rname = opt_enum_name rty in
+           let rel = enum_layout ctx e.espan rname in
+           let (_, some_disc, some_fields, _) =
+             List.find (fun (n, _, _, _) -> n = "Some") rel.el_variants
+           in
+           let payload_off =
+             match some_fields with [ (_, _, off) ] -> off | _ -> 8
+           in
+           let home = aggregate_alloc ctx rel.el_size in
+           emit ctx (Printf.sprintf "store %s+0, 0 as i64" home);
+           let strong = fresh_reg ctx in
+           emit ctx (Printf.sprintf "%s = load %s+0 as i64" strong base);
+           let alive = fresh_reg ctx in
+           emit ctx (Printf.sprintf "%s = sgt %s, 0" alive strong);
+           let l_some = fresh_label ctx "RC_UP_SOME" in
+           let l_none = fresh_label ctx "RC_UP_NONE" in
+           let l_end = fresh_label ctx "RC_UP_END" in
+           emit_terminator ctx
+             (Printf.sprintf "br %s -> %s, %s" alive l_some l_none);
+           emit_label ctx l_some;
+           let nb = fresh_reg ctx in
+           emit ctx (Printf.sprintf "%s = ptr_add %s, 0" nb base);
+           rc_bump ctx Rc nb;
+           emit ctx
+             (Printf.sprintf "store %s+%d, %s as ptr" home payload_off
+                nb);
+           emit ctx (Printf.sprintf "^%s" nb);
+           emit ctx
+             (Printf.sprintf "store %s+0, %Ld as i64" home some_disc);
+           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_label ctx l_none;
+           emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
+           emit_label ctx l_end;
+           (Reg home, Enum_ty rname)
+       | ("clone" | "strong_count" | "weak_count" | "downgrade"
+         | "upgrade"), _ ->
+           err e.espan (Printf.sprintf "%s takes no arguments" mname)
+       | _ ->
+           (* Auto-deref to a payload struct/enum method. *)
+           (match elem with
+            | Struct_ty tname | Enum_ty tname -> (
+                match Hashtbl.find_opt ctx.methods (tname, mname) with
+                | Some (f, true) ->
+                    let home = fresh_reg ctx in
+                    emit ctx
+                      (Printf.sprintf "%s = ptr_add %s, 16" home base);
+                    lower_user_call ctx env e f args (Some home)
+                | Some (_, false) ->
+                    err e.espan
+                      (Printf.sprintf
+                         "'%s::%s' is an associated function without \
+                          a receiver; call it as %s::%s(...)"
+                         tname mname tname mname)
+                | None ->
+                    err e.espan
+                      (Printf.sprintf
+                         "%s<%s> has no method '%s' in the sla BC \
+                          subset (the handle surface is clone, \
+                          strong_count, weak_count, downgrade, \
+                          upgrade, plus payload methods)"
+                         (rc_kind_name kind) (ty_name elem) mname))
+            | _ ->
+                err e.espan
+                  (Printf.sprintf
+                     "%s<%s> has no method '%s' in the sla BC subset \
+                      (the handle surface is clone, strong_count, \
+                      weak_count, downgrade and upgrade)"
+                     (rc_kind_name kind) (ty_name elem) mname)))
   | Some (Refcell_ty elem) ->
       (* RefCell borrow surface (unit 21 S3a L5): [borrow] and
          [borrow_mut] both yield the payload address as a [&]
@@ -14415,6 +15328,98 @@ and lower_assoc_call ctx env ~expected (e : expr) tname mname args
               (Box::new and Box::into_raw are the modelled \
               surface)"
              mname)
+  end else
+  if
+    (tname = "Rc" || tname = "Arc" || tname = "Weak")
+    && not (Hashtbl.mem ctx.structs tname)
+    && not (Hashtbl.mem ctx.enums tname)
+  then begin
+    let kind =
+      if tname = "Rc" then Rc else if tname = "Arc" then Arc else Weak
+    in
+    match mname with
+    | "new" ->
+        if kind = Weak then
+          err e.espan
+            "Weak::new is not in the sla BC subset (obtain a Weak \
+             with downgrade())";
+        (match args with
+         | [ v ] ->
+             let elem =
+               match expected with
+               | Some (Rc_ty (k, elem)) when k = kind -> elem
+               | Some ty ->
+                   err e.espan
+                     (Printf.sprintf
+                        "%s::new() used where %s was expected" tname
+                        (ty_name ty))
+               | None -> (
+                   match static_ty ctx env v with
+                   | Some elem -> elem
+                   | None -> (
+                       match box_literal_elem v with
+                       | Some elem -> elem
+                       | None ->
+                           err e.espan
+                             (Printf.sprintf
+                                "cannot infer the %s element type of \
+                                 %s::new() in the sla BC subset \
+                                 (annotate the binding)"
+                                tname tname)))
+             in
+             let size = rc_payload_size ctx e.espan kind elem in
+             let b = fresh_reg ctx in
+             emit ctx (Printf.sprintf "%s = alloc %d" b (16 + size));
+             emit ctx (Printf.sprintf "store %s+0, 1 as i64" b);
+             emit ctx (Printf.sprintf "store %s+8, 0 as i64" b);
+             let payload_home = fresh_reg ctx in
+             emit ctx
+               (Printf.sprintf "%s = ptr_add %s, 16" payload_home b);
+             store_value_at ctx env v.espan payload_home 0 elem v;
+             emit ctx (Printf.sprintf "^%s" payload_home);
+             consume_place_expr ctx env v
+               (Printf.sprintf "by the %s::new argument" tname)
+               ~record_loop_ident:false;
+             (Reg b, Rc_ty (kind, elem))
+         | _ ->
+             err e.espan
+               (Printf.sprintf "%s::new() takes exactly one argument"
+                  tname))
+    | "clone" | "strong_count" | "weak_count" | "downgrade"
+    | "upgrade" ->
+        (* BF: referee static surface Rc::clone(&a) /
+           Rc::strong_count(&a) (test_unit_text_expand_recv_
+           temp_release): desugar to the method form on the
+           borrowed handle; the borrow itself moves nothing. *)
+        (match args with
+         | [ arg ] ->
+             let inner =
+               match arg.edesc with
+               | Ref inner | Borrow inner -> inner
+               | _ -> arg
+             in
+             (match static_ty ctx env inner with
+              | Some (Rc_ty (k, _)) when k = kind -> ()
+              | Some ty ->
+                  err arg.espan
+                    (Printf.sprintf
+                       "%s::%s takes a %s handle, got %s" tname
+                       mname tname (ty_name ty))
+              | None -> ());
+             lower_expr ctx env ~expected
+               { edesc = Method_call (inner, mname, []);
+                 espan = e.espan }
+         | _ ->
+             err e.espan
+               (Printf.sprintf "%s::%s() takes exactly one argument"
+                  tname mname))
+    | _ ->
+        err e.espan
+          (Printf.sprintf
+             "%s has no associated function '%s' in the sla BC \
+              subset (%s::new, clone, strong_count, weak_count, \
+              downgrade and upgrade are the modelled surface)"
+             tname mname tname)
   end else
   if
     tname = "RefCell"
@@ -16562,6 +17567,10 @@ and make_result_slot ctx span result_ty string_buf_size =
       emit ctx ((home) ^ " = stack_alloc 16");
       Hashtbl.replace ctx.slice_homes home ();
       `Slice (home, elem)
+  | Rc_ty _ ->
+      let r = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = 0 as ptr" r);
+      `Rc (r, result_ty)
   | Box_ty _ | Refcell_ty _ ->
       err span
         "a branch producing a Box/RefCell is not in the sla \
@@ -16592,6 +17601,7 @@ and result_operand = function
   | `Vec (home, elem) -> (Reg home, Vec_ty elem)
   | `Slice (home, elem) -> (Reg home, Slice_ty elem)
   | `Coll (home, ty) -> (Reg home, ty)
+  | `Rc (r, ty) -> (Reg r, ty)
   | `Void -> (Imm "0", Prim Sa_types.Void)
 
 (* Static type of a block's tail, extending [env] with the
@@ -16866,6 +17876,31 @@ and lower_block_into ctx env (b : block) result =
            err t.espan
              ("branch tail has type " ^ ((ty_name sty)) ^ ", expected " ^ ((ty_name cty))));
       coll_copy_into ctx t.espan home src cty
+  | Some t, `Rc (dst, rty) ->
+      let (opnd, ty) = lower_expr ctx env' ~expected:(Some rty) t in
+      if ty <> rty then
+        err t.espan
+          (Printf.sprintf "branch tail has type %s, expected %s"
+             (ty_name ty) (ty_name rty));
+      let text =
+        match (t.edesc, rty) with
+        | Ident name, Rc_ty (kind, _) ->
+            (* a block-local handle moves out (exempted from
+               the block-exit release below); an outer handle
+               is cloned into the result *)
+            let rec added_here e =
+              if e == env then []
+              else match e with x :: r -> x :: added_here r | [] -> []
+            in
+            if name = "__sla_opt_default"
+               || List.exists (fun (n, _) -> n = name) (added_here env')
+            then operand_text opnd
+            else rc_clone_handle ctx kind opnd
+        | (Field _ | Index _), Rc_ty (kind, _) ->
+            rc_clone_handle_from_load ctx kind opnd
+        | _ -> operand_text opnd
+      in
+      emit ctx (Printf.sprintf "%s = %s" dst text)
   | Some t, `Void ->
       let (_opnd, _ty) = lower_expr ctx env' ~expected:None t in
       ()
@@ -16890,6 +17925,7 @@ and lower_block_into ctx env (b : block) result =
       match (b.tail, result) with
       | Some t, (`Agg _ | `Vec _ | `Array _ | `Coll _) ->
           expr_root_name t
+      | Some { edesc = Ident name; _ }, `Rc _ -> [ name ]
       | _ -> []
     in
     release_owned_locals ctx (added env') ~except
@@ -16928,7 +17964,7 @@ and stmt_diverges ctx env (s : stmt) =
        | Match_expr (scrut, arms) -> match_diverges ctx env scrut arms
        | Switch_expr (_, cases) -> switch_diverges ctx env cases
        | _ -> false)
-  | Block_stmt b -> block_diverges ctx env b
+  | Block_stmt b | Arena_block b -> block_diverges ctx env b
   | _ -> false
 
 (* Environment extension with a match arm's payload bindings
@@ -17035,7 +18071,7 @@ and switch_diverges ctx env cases =
    scalars load, strings load their (pointer, length) pair,
    arrays and aggregates copy into fresh homes (value
    semantics, like every other binding boundary). *)
-and bind_payload_field ctx env span home fty off bname =
+and bind_payload_field ?(transfer = false) ctx env span home fty off bname =
   match fty with
   | Prim Sa_types.Ptr ->
       let a = addr_of ctx home off in
@@ -17069,6 +18105,16 @@ and bind_payload_field ctx env span home fty off bname =
       vec_copy_into ctx span dst (addr_of ctx home off) elem;
       Hashtbl.replace owned_homes dst ();
       (bname, (dst, fty, true)) :: env
+  | Rc_ty (kind, _) ->
+      let r = fresh_reg ctx in
+      emit ctx (Printf.sprintf "%s = load %s+%d as ptr" r home off);
+      if transfer then
+        (* Move the handle out: clear the payload slot so the
+           scrutinee/option release sees null and skips. *)
+        emit ctx (Printf.sprintf "store %s+%d, 0 as ptr" home off)
+      else if kind = Weak then rc_bump_weak ctx kind r
+      else rc_bump ctx kind r;
+      (bname, (r, fty, true)) :: env
   | Box_ty elem ->
       (* Box payload: load the stored alloc base; the match
          consumes the scrutinee, so the binding owns it. *)
@@ -17140,7 +18186,8 @@ and bind_match_arm ctx env home el (arm : match_arm) =
                ^ (pattern_binding_field bname)
                ^ "' in match pattern");
           seen := binder :: !seen;
-          bind_payload_field ctx env arm.pat.pspan home fty off binder
+          bind_payload_field ~transfer:(arm.guard = None) ctx env
+            arm.pat.pspan home fty off binder
         end
       in
       if vtuple then begin
@@ -17359,6 +18406,35 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
               ("br " ^ (c) ^ " -> " ^ (l_body) ^ ", " ^ (l_next)));
        emit_label ctx l_body;
        let env' = bind_match_arm ctx env home el arm in
+       (* BF: payload binders of Rc-containing type own their
+          handle (transferred out of the scrutinee slot, or
+          bumped when a guard may still reject the arm); the
+          arm must drop them on every exit edge or the count
+          leaks (weak upgrade match).  Binders the body moved
+          onward are exempt via [place_moved]; a binder that
+          is the arm tail was copied/bumped into the result
+          slot by [lower_block_into], so dropping it here is
+          the balancing decrement. *)
+       let binder_entries =
+         let rec added e =
+           if e == env then []
+           else match e with x :: r -> x :: added r | [] -> []
+         in
+         List.filter
+           (fun (name, (reg, ty, _)) ->
+              reg <> "" && ty_contains_rc ctx [] ty
+              && not (Hashtbl.mem ctx.place_moved name))
+           (added env')
+       in
+       let release_binders () =
+         List.iter
+           (fun (name, (reg, ty, _)) ->
+              if not (Hashtbl.mem ctx.place_moved name) then
+                match ty with
+                | Rc_ty (kind, elem) -> rc_drop_base ctx kind reg elem
+                | _ -> release_at ctx reg ty)
+           binder_entries
+       in
        (match arm.guard with
         | Some g ->
             let (og, tg) =
@@ -17369,11 +18445,18 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
              | _ -> err g.espan "match guard must be a bool");
             let cg = ensure_reg ctx og Sa_types.I32 in
             let l_go = fresh_label ctx "MATCH_GO" in
+            let l_guard_fail = fresh_label ctx "MATCH_GUARD_FAIL" in
             emit_terminator ctx
-              ("br " ^ ((operand_text cg)) ^ " -> " ^ (l_go) ^ ", " ^ (l_next));
+              ("br " ^ ((operand_text cg)) ^ " -> " ^ (l_go) ^ ", "
+               ^ (l_guard_fail));
+            emit_label ctx l_guard_fail;
+            release_binders ();
+            emit_terminator ctx ("jmp " ^ (l_next));
             emit_label ctx l_go
         | None -> ());
        lower_block_into ctx env' arm.body result;
+       if not (block_diverges ctx env' arm.body) then
+         release_binders ();
        place_arms :=
          (place_snapshot ctx, block_diverges ctx env' arm.body)
          :: !place_arms;
@@ -17393,7 +18476,14 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
            arm.body)
       arms
   in
-  if all_diverge then ctx.diverged <- true else emit_label ctx l_end;
+  if all_diverge then ctx.diverged <- true
+  else begin
+    emit_label ctx l_end;
+    (match scrut.edesc with
+     | Ident _ | Field _ | Index _ -> ()
+     | _ ->
+         if ty_contains_rc ctx [] sty then release_at ctx home sty)
+  end;
   result_operand result
 
 and lower_switch_string ctx env (e : expr) (scrut : expr) cases
@@ -17768,7 +18858,7 @@ and free_scalar_captures (env : env) (params : closure_param list)
     | Return (Some e) -> walk_expr bound e; bound
     | Return None | Break | Continue | Handle_fails _ | Defer _ -> bound
     | Expr_stmt e -> walk_expr bound e; bound
-    | Block_stmt b -> walk_block bound b; bound
+    | Block_stmt b | Arena_block b -> walk_block bound b; bound
     | While (c, b) -> walk_expr bound c; walk_block bound b; bound
     | For (n, lo, hi, b) ->
         walk_expr bound lo; walk_expr bound hi;
@@ -17845,7 +18935,7 @@ and collect_carried env (b : block) : string list =
     | Return (Some e) -> walk_expr locals e; locals
     | Return None | Break | Continue | Handle_fails _ | Defer _ -> locals
     | Expr_stmt e -> walk_expr locals e; locals
-    | Block_stmt b -> walk_block locals b; locals
+    | Block_stmt b | Arena_block b -> walk_block locals b; locals
     | While (c, b) -> walk_expr locals c; walk_block locals b; locals
     | For (n, lo, hi, b) ->
         walk_expr locals lo; walk_expr locals hi;
@@ -17962,7 +19052,7 @@ and body_has_continue (b : block) : bool =
   and in_stmt (s : stmt) =
     match s.sdesc with
     | Continue -> true
-    | Block_stmt b -> in_block b
+    | Block_stmt b | Arena_block b -> in_block b
     | Expr_stmt e -> in_expr e
     | Place_assign (p, _, v) -> in_expr p || in_expr v
     | Let (_, _, v) -> in_expr v
@@ -18143,6 +19233,415 @@ and resolve_place ctx env (e : expr) : string * ty * string option =
       err e.espan
         "assignment target must be a variable, a field path, \
          an array index, or a dereference in sla unit 21"
+
+(* ---- Arena domains (BC line) ----
+
+   [arena { ... }] / [@arena fn] mirror the referee arena
+   rules: bindings declared inside the block are arena roots.
+   A root type must be arena-safe (no Rc/Arc/Weak/Box/RefCell,
+   maps/sets, references, raw pointers, closures, iterators,
+   slices, or unverifiable/opaque types anywhere in its
+   closure; recursive safe types are safe).  Roots may be
+   borrowed ([&root] arguments, [len(root)], [root.clone()],
+   scalar field/index reads, method receivers, same-domain
+   container pushes and moves) and fresh values cloned out
+   through a borrow may leave, but a root itself may not
+   escape (return, by-value argument, store to an outer
+   place, closure capture), an outer deep value may not move
+   in, and a root may not cross to a goroutine/channel.
+   After the check the block lowers as an ordinary scope, so
+   roots release at block exit; there is no separate arena
+   allocator in this subset. *)
+and arena_ty_safe ctx visiting ty =
+  match ty with
+  | Prim Sa_types.Ptr -> true
+  | Prim _ -> true
+  | Vec_ty elem -> arena_ty_safe ctx visiting elem
+  | Array_ty (elem, _) -> arena_ty_safe ctx visiting elem
+  | Struct_ty name ->
+      if List.mem name visiting then true
+      else if not (Hashtbl.mem ctx.structs name) then false
+      else
+        let sl = struct_layout ctx Sla_error.dummy_span name in
+        List.for_all
+          (fun (_, fty, _) ->
+             arena_ty_safe ctx (name :: visiting) fty)
+          sl.sl_fields
+  | Enum_ty name ->
+      if List.mem name visiting then true
+      else if not (Hashtbl.mem ctx.enums name) then false
+      else
+        let el = enum_layout ctx Sla_error.dummy_span name in
+        List.for_all
+          (fun (_, _, fields, _) ->
+             List.for_all
+               (fun (_, fty, _) ->
+                  arena_ty_safe ctx (name :: visiting) fty)
+               fields)
+          el.el_variants
+  | Raw_ptr | Slice_ty _ | Ref_ty _ | Box_ty _ | Refcell_ty _
+  | Rc_ty _ | Map_ty _ | Set_ty _ | Closure_ty _ | Iter_ty _
+  | Ty_var _ | Generic_ty _ -> false
+
+and arena_deep_ty = function
+  | Prim Sa_types.Ptr -> true
+  | Prim _ -> false
+  | _ -> true
+
+and arena_check ctx env (b : block) =
+  let roots : (string * ty) list ref = ref [] in
+  let is_root name = List.mem_assoc name !roots in
+  let root_ty name = List.assoc_opt name !roots in
+  let unsafe_ctor = function
+    | "Rc" | "Arc" | "Weak" | "Box" | "RefCell" | "HashMap"
+    | "HashSet" | "BTreeMap" | "BTreeSet" | "Chan" | "Mutex"
+    | "RwLock" | "OnceLock" | "StringBuf" -> true
+    | _ -> false
+  in
+  let err_escape span what =
+    err span
+      (Printf.sprintf
+         "arena escape in the sla BC subset (error.ArenaEscape: %s \
+          — arena roots may only be borrowed or cloned out)"
+         what)
+  in
+  let rec expr_root_name_of (e : expr) =
+    match e.edesc with
+    | Ident name -> Some name
+    | Field (base, _) | Index (base, _) -> expr_root_name_of base
+    | _ -> None
+  in
+  (* [sink]: the value lands in a same-domain place (a new
+     root binding, a root container, a root field), so moving
+     a root into it stays inside the domain.  [capture]:
+     inside a closure body, any root occurrence captures. *)
+  let rec walk_expr env ~sink ~capture (e : expr) =
+    match e.edesc with
+    | Ident name ->
+        if is_root name then begin
+          if capture then
+            err_escape e.espan
+              (Printf.sprintf
+                 "closure captures arena root '%s'" name)
+          else if not sink then
+            err_escape e.espan
+              (Printf.sprintf
+                 "arena root '%s' moves out of its arena" name)
+        end
+    | Field _ | Index _ ->
+        (match expr_root_name_of e with
+         | Some name when is_root name ->
+             if capture then
+               err_escape e.espan
+                 (Printf.sprintf
+                    "closure captures arena root '%s'" name)
+             else if not sink then
+               (match static_ty ctx env e with
+                | Some ty when arena_deep_ty ty ->
+                    err_escape e.espan
+                      (Printf.sprintf
+                         "a deep field/element of arena root '%s' \
+                          moves out of its arena"
+                         name)
+                | _ -> ());
+             (match e.edesc with
+              | Index (_, idx) -> walk_expr env ~sink:false ~capture idx
+              | _ -> ())
+         | _ ->
+             (match e.edesc with
+              | Field (base, _) -> walk_expr env ~sink:false ~capture base
+              | Index (t, idx) ->
+                  walk_expr env ~sink:false ~capture t;
+                  walk_expr env ~sink:false ~capture idx
+              | _ -> ()))
+    | Ref inner | Borrow inner ->
+        (* A borrow of a root is the sanctioned use; a borrow
+           captured by a closure still captures. *)
+        if capture then walk_expr env ~sink:false ~capture inner
+        else
+          (match inner.edesc with
+           | Ident _ | Field _ | Index _ -> ()
+           | _ -> walk_expr env ~sink:false ~capture inner)
+    | Deref inner ->
+        (match inner.edesc with
+         | Ref place | Borrow place ->
+             walk_expr env ~sink ~capture place
+         | _ -> walk_expr env ~sink:false ~capture inner)
+    | Call (fname, args) ->
+        if fname = "len" && not capture then
+          List.iter
+            (fun a ->
+               match a.edesc with
+               | Ident _ | Field _ | Index _ -> ()
+               | _ -> walk_expr env ~sink:false ~capture a)
+            args
+        else if fname = "go" || fname = "spawn" then
+          List.iter
+            (fun a ->
+               match expr_root_name_of a with
+               | Some name when is_root name ->
+                   err a.espan
+                     (Printf.sprintf
+                        "arena root '%s' crosses to a goroutine in \
+                         the sla BC subset (error.ArenaGoroutine)"
+                        name)
+               | _ -> walk_expr env ~sink:false ~capture:true a)
+            args
+        else
+          List.iter (walk_expr env ~sink:false ~capture) args
+    | Method_call (recv, mname, args) ->
+        if mname = "send" then begin
+          walk_expr env ~sink:false ~capture recv;
+          List.iter
+            (fun a ->
+               match expr_root_name_of a with
+               | Some name when is_root name ->
+                   err a.espan
+                     (Printf.sprintf
+                        "arena root '%s' is sent over a channel in \
+                         the sla BC subset (error.ArenaGoroutine)"
+                        name)
+               | _ -> walk_expr env ~sink:false ~capture a)
+            args
+        end else if mname = "clone" && args = [] then
+          (* clone-out: the receiver is borrowed *)
+          (match recv.edesc with
+           | Ident _ | Field _ | Index _ -> ()
+           | _ -> walk_expr env ~sink:false ~capture recv)
+        else begin
+          (* Receiver borrows; arguments consume, except a
+             same-domain container push/insert sink. *)
+          let recv_root =
+            match expr_root_name_of recv with
+            | Some name -> is_root name
+            | None -> false
+          in
+          (match recv.edesc with
+           | Ident _ | Field _ | Index _ ->
+               if capture && recv_root then
+                 err_escape recv.espan "closure captures an arena root"
+           | _ -> walk_expr env ~sink:false ~capture recv);
+          let arg_sink =
+            recv_root
+            && List.mem mname [ "push"; "insert"; "append" ]
+          in
+          List.iter
+            (walk_expr env ~sink:arg_sink ~capture)
+            args
+        end
+    | Assoc_call (tname, _mname, args) ->
+        if unsafe_ctor tname then
+          err e.espan
+            (Printf.sprintf
+               "%s values are not arena-safe in the sla BC subset \
+                (error.ArenaUnsafe: %s may not live in an arena)"
+               tname tname);
+        List.iter (walk_expr env ~sink:false ~capture) args
+    | Struct_lit (_, fields, update) ->
+        List.iter
+          (fun (_, v) -> walk_expr env ~sink ~capture v)
+          fields;
+        (match update with
+         | Some base -> walk_expr env ~sink:false ~capture base
+         | None -> ())
+    | Enum_lit (_, _, fields) ->
+        List.iter
+          (fun (_, v) -> walk_expr env ~sink ~capture v)
+          fields
+    | Some_ctor v | Ok_ctor v | Err_ctor v ->
+        walk_expr env ~sink ~capture v
+    | Array_lit elems ->
+        List.iter (walk_expr env ~sink ~capture) elems
+    | Array_repeat (v, _) -> walk_expr env ~sink ~capture v
+    | Binary (_, a, b) ->
+        walk_expr env ~sink:false ~capture a;
+        walk_expr env ~sink:false ~capture b
+    | Unary (_, x) | Cast (x, _) | Try x ->
+        walk_expr env ~sink ~capture x
+    | If_expr (c, t, el) ->
+        walk_expr env ~sink:false ~capture c;
+        walk_block env ~capture t;
+        (match el with
+         | Some b -> walk_block env ~capture b
+         | None -> ())
+    | Match_expr (scrut, arms) ->
+        (match scrut.edesc with
+         | Ident _ | Field _ | Index _ ->
+             if capture then
+               walk_expr env ~sink:false ~capture scrut
+         | _ -> walk_expr env ~sink:false ~capture scrut);
+        let scrut_ty = static_ty ctx env scrut in
+        List.iter
+          (fun (arm : match_arm) ->
+             let env' = match_arm_static_env ctx env scrut_ty arm in
+             let saved = !roots in
+             (* Deep payload bindings of a root scrutinee are
+                roots for the arm body. *)
+             (match expr_root_name_of scrut with
+              | Some name when is_root name ->
+                  List.iter
+                    (fun (n, (_, ty, _)) ->
+                       if not (List.mem_assoc n env)
+                          && arena_deep_ty ty
+                       then roots := (n, ty) :: !roots)
+                    env'
+              | _ -> ());
+             (match arm.guard with
+              | Some g -> walk_expr env' ~sink:false ~capture g
+              | None -> ());
+             walk_block env' ~capture arm.body;
+             roots := saved)
+          arms
+    | Switch_expr (scrut, cases) ->
+        walk_expr env ~sink:false ~capture scrut;
+        List.iter (fun c -> walk_block env ~capture c.sbody) cases
+    | Closure (params, body) ->
+        let env' =
+          List.fold_left
+            (fun env (p : closure_param) ->
+               match p.cpty with
+               | Some ty -> (p.cpname, ("", ty, true)) :: env
+               | None -> env)
+            env params
+        in
+        walk_expr env' ~sink:false ~capture:true body
+    | Apply (callee, args) ->
+        walk_expr env ~sink:false ~capture callee;
+        List.iter (walk_expr env ~sink:false ~capture) args
+    | Generic_call (_, _, args) ->
+        List.iter (walk_expr env ~sink:false ~capture) args
+    | Generic_struct_lit (_, _, fields, update) ->
+        List.iter
+          (fun (_, v) -> walk_expr env ~sink ~capture v)
+          fields;
+        (match update with
+         | Some base -> walk_expr env ~sink:false ~capture base
+         | None -> ())
+    | Generic_enum_lit (_, _, _, fields) ->
+        List.iter
+          (fun (_, v) -> walk_expr env ~sink ~capture v)
+          fields
+    | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _
+    | None_ctor -> ()
+  and walk_block env ~capture (b : block) =
+    let saved = !roots in
+    let env = walk_stmts env ~capture b.stmts in
+    (match b.tail with
+     | Some t -> walk_expr env ~sink:false ~capture t
+     | None -> ());
+    roots := saved
+  and walk_stmts env ~capture stmts =
+    List.fold_left (walk_stmt ~capture) env stmts
+  and walk_stmt ~capture env (s : stmt) =
+    match s.sdesc with
+    | Let (name, ann, value) ->
+        let vty =
+          match ann with
+          | Some ty -> Some ty
+          | None -> static_ty ctx env value
+        in
+        walk_expr env ~sink:true ~capture value;
+        (match vty with
+         | Some ty when arena_deep_ty ty
+                        && not (arena_ty_safe ctx [] ty) ->
+             err s.sspan
+               (Printf.sprintf
+                  "arena root '%s' has type %s, which is not \
+                   arena-safe in the sla BC subset \
+                   (error.ArenaUnsafe)"
+                  name (ty_name ty))
+         | _ -> ());
+        (* An outer deep value moving in crosses domains. *)
+        (match value.edesc with
+         | Ident src when not (is_root src) -> (
+             match List.assoc_opt src env with
+             | Some (_, ty, _) when arena_deep_ty ty ->
+                 err s.sspan
+                   (Printf.sprintf
+                      "outer value '%s' of type %s moves into an \
+                       arena in the sla BC subset \
+                       (error.ArenaDomain: clone it in through a \
+                       borrow instead)"
+                      src (ty_name ty))
+             | _ -> ())
+         | Field _ | Index _ -> (
+             match expr_root_name_of value with
+             | Some src when not (is_root src) -> (
+                 match static_ty ctx env value with
+                 | Some ty when arena_deep_ty ty ->
+                     err s.sspan
+                       (Printf.sprintf
+                          "a deep field/element of outer value \
+                           '%s' moves into an arena in the sla BC \
+                           subset (error.ArenaDomain)"
+                          src)
+                 | _ -> ())
+             | _ -> ())
+         | _ -> ());
+
+        let env =
+          match vty with
+          | Some ty -> (name, ("", ty, true)) :: env
+          | None -> env
+        in
+        (match vty with
+         | Some ty when arena_deep_ty ty ->
+             roots :=
+               (name, ty)
+               :: List.remove_assoc name !roots
+         | _ -> ());
+        env
+    | Place_assign (place, compound, value) ->
+        let place_root =
+          match expr_root_name_of place with
+          | Some name -> is_root name
+          | None -> false
+        in
+        (match compound with
+         | Some _ ->
+             walk_expr env ~sink:false ~capture value
+         | None ->
+             if place_root then begin
+               (match value.edesc with
+                | Ident src when not (is_root src) -> (
+                    match List.assoc_opt src env with
+                    | Some (_, ty, _) when arena_deep_ty ty ->
+                        err s.sspan
+                          (Printf.sprintf
+                             "outer value '%s' of type %s moves \
+                              into an arena root in the sla BC \
+                              subset (error.ArenaDomain)"
+                             src (ty_name ty))
+                    | _ -> ())
+                | _ -> ());
+               walk_expr env ~sink:true ~capture value
+             end else
+               walk_expr env ~sink:false ~capture value);
+        env
+    | Return (Some e) ->
+        walk_expr env ~sink:false ~capture e;
+        env
+    | Return None | Break | Continue | Handle_fails _ | Defer _ -> env
+    | Expr_stmt e ->
+        walk_expr env ~sink:false ~capture e;
+        env
+    | Block_stmt b | Arena_block b ->
+        walk_block env ~capture b;
+        env
+    | While (c, b) ->
+        walk_expr env ~sink:false ~capture c;
+        walk_block env ~capture b;
+        env
+    | For (name, lo, hi, b) ->
+        walk_expr env ~sink:false ~capture lo;
+        walk_expr env ~sink:false ~capture hi;
+        walk_block
+          ((name, ("", Prim Sa_types.I32, true)) :: env)
+          ~capture b;
+        env
+  in
+  ignore root_ty;
+  walk_block env ~capture:false b
 
 and lower_stmts ctx env stmts = lower_stmts_gen ctx env stmts false
 
@@ -18570,6 +20069,17 @@ and lower_stmt ctx env (s : stmt) : env * bool =
              | _ -> operand_text opnd
            in
            ((name, (reg, ty, true)) :: env, false)
+       | Rc_ty (kind, _) ->
+           let reg =
+             match value.edesc with
+             | Ident src ->
+                 mark_place_moved ctx env s.sspan src
+                   (Printf.sprintf "by the let-binding of '%s'" name);
+                 operand_text opnd
+             | Field _ | Index _ -> rc_clone_handle_from_load ctx kind opnd
+             | _ -> operand_text opnd
+           in
+           ((name, (reg, ty, true)) :: env, false)
        | Refcell_ty elem ->
            (* RefCell binding (unit 21 S3a L5): like Box, the
               env reg is the alloc base; a plain let from a
@@ -18630,7 +20140,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            Hashtbl.replace ctx.ref_params name ();
            (match elem with
             | Prim _ | Raw_ptr | Slice_ty _ | Box_ty _
-            | Refcell_ty _ ->
+            | Refcell_ty _ | Rc_ty _ ->
                 Hashtbl.replace ctx.ref_slots reg elem
             | _ -> ());
            ((name, (reg, elem, true)) :: env, false)
@@ -18876,6 +20386,37 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                           let opnd = lower_raw_ptr_arg ctx env value in
                           emit ctx
                             ("store " ^ (old_reg) ^ "+0, " ^ ((operand_text opnd)) ^ " as ptr");
+                          (env, false)
+                      | Rc_ty (kind, elem) ->
+                          let old = fresh_reg ctx in
+                          emit ctx
+                            (Printf.sprintf "%s = load %s+0 as ptr" old
+                               old_reg);
+                          let (opnd, vty) =
+                            lower_expr ctx env ~expected:(Some ty) value
+                          in
+                          if vty <> ty then
+                            err s.sspan
+                              (Printf.sprintf
+                                 "assignment to '%s' has type %s, \
+                                  expected %s"
+                                 name (ty_name vty) (ty_name ty));
+                          let text =
+                            match value.edesc with
+                            | Ident src when src <> name ->
+                                mark_place_moved ctx env s.sspan src
+                                  (Printf.sprintf
+                                     "by the assignment to '%s'" name);
+                                operand_text opnd
+                            | Field _ | Index _ ->
+                                rc_clone_handle_from_load ctx kind opnd
+                            | _ -> operand_text opnd
+                          in
+                          emit ctx
+                            (Printf.sprintf "store %s+0, %s as ptr"
+                               old_reg text);
+                          if text <> old then
+                            rc_drop_base ctx kind old elem;
                           (env, false)
                       | Box_ty _ | Refcell_ty _ ->
                           let (opnd, vty) =
@@ -19311,6 +20852,36 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                        (env, false)
                      end else
                        ((name, (text, ty, false)) :: env, false)
+                 | Rc_ty (kind, _) ->
+                     let (opnd, vty) =
+                       lower_expr ctx env ~expected:(Some ty) value
+                     in
+                     if vty <> ty then
+                       err s.sspan
+                         (Printf.sprintf
+                            "assignment to '%s' has type %s, \
+                             expected %s"
+                            name (ty_name vty) (ty_name ty));
+                     let text =
+                       match value.edesc with
+                       | Ident src when src <> name ->
+                           mark_place_moved ctx env s.sspan src
+                             (Printf.sprintf
+                                "by the assignment to '%s'" name);
+                           operand_text opnd
+                       | Field _ | Index _ ->
+                           rc_clone_handle_from_load ctx kind opnd
+                       | _ -> operand_text opnd
+                     in
+                     if text <> old_reg then
+                       release_overwritten ctx name old_reg ty;
+                     if pinned then begin
+                       if text <> old_reg then
+                         emit ctx
+                           (Printf.sprintf "%s = %s" old_reg text);
+                       (env, false)
+                     end else
+                       ((name, (text, ty, false)) :: env, false)
                  | Refcell_ty elem ->
                      (* Whole-RefCell assignment rebinds the
                         alloc base, like Box; an Ident/Field
@@ -19515,7 +21086,14 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                         && not (Hashtbl.mem ctx.ref_params root) ->
                      release_at ctx addr fty
                  | _ -> ());
-                store_value_at ctx env s.sspan addr 0 fty value;
+                (match (place.edesc, fty) with
+                 | Index _, Rc_ty (kind, elem) ->
+                     let old = fresh_reg ctx in
+                     emit ctx
+                       (Printf.sprintf "%s = load %s+0 as ptr" old addr);
+                     store_value_at ctx env s.sspan addr 0 fty value;
+                     rc_drop_base ctx kind old elem
+                 | _ -> store_value_at ctx env s.sspan addr 0 fty value);
                 (* [h.s = m] / [h.inner = Holder{...}]: register
                    the stored view origins under the place.  An
                    index place ([v[0] = m], [v[0].s = m],
@@ -19725,6 +21303,20 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            err s.sspan
              "reference return values are not in the sla unit \
               21 subset (references cannot be returned)"
+       | Some e, (Rc_ty (kind, _) as ret) ->
+           let (opnd, ty) = lower_expr ctx env ~expected:(Some ret) e in
+           if ty <> ret then
+             err s.sspan
+               (Printf.sprintf
+                  "return value has type %s, expected %s"
+                  (ty_name ty) (ty_name ret));
+           let text =
+             match e.edesc with
+             | Field _ | Index _ -> rc_clone_handle_from_load ctx kind opnd
+             | _ -> operand_text opnd
+           in
+           release_for_return ctx env (Some e);
+           emit_terminator ctx (Printf.sprintf "return %s" text)
        | Some e, Refcell_ty elem ->
            (* RefCell return: the cell base returns as a ptr
               register, like Box (unit 21 S3a L5). *)
@@ -19747,6 +21339,12 @@ and lower_stmt ctx env (s : stmt) : env * bool =
       (env, true)
   | Expr_stmt e ->
       let (_opnd, ty) = lower_expr ctx env ~expected:None e in
+      (match (ty, e.edesc) with
+       | Rc_ty (kind, elem), (Method_call _ | Assoc_call _ | Call _
+                              | If_expr _ | Match_expr _) ->
+           let (base, _mat) = ptr_reg_of ctx _opnd in
+           rc_drop_base ctx kind base elem
+       | _ -> ());
       (* A discarded fallible result is a loud error (unit
          21): the error status may not be dropped silently. *)
       check_fallible_not_discarded ctx e.espan ty;
@@ -19754,6 +21352,17 @@ and lower_stmt ctx env (s : stmt) : env * bool =
          returns or breaks (unit 21 S3a), which the static
          [stmt_diverges] walk cannot see through the call. *)
       (env, stmt_diverges ctx env s || ctx.diverged)
+  | Arena_block b ->
+      arena_check ctx env b;
+      let carried = collect_carried env b in
+      let env = pin_carried_strings ctx (pin_env env carried) carried in
+      let (env', _diverged) = lower_stmts ctx env b.stmts in
+      (match b.tail with
+       | Some t ->
+           let (_opnd, _ty) = lower_expr ctx env' ~expected:None t in
+           ()
+       | None -> ());
+      (env, block_diverges ctx env b)
   | Block_stmt b ->
       (* Same write-through rule as [if] branches: assignments to
          outer bindings inside the block must reach the outer
@@ -20335,7 +21944,7 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
           refine_from_expected ret_ty e
       | Return None -> ()
       | Expr_stmt e -> walk_expr e
-      | Block_stmt b -> walk_block b
+      | Block_stmt b | Arena_block b -> walk_block b
       | While (cond, b) ->
           walk_expr cond;
           walk_block b
@@ -20470,6 +22079,7 @@ let lower_func ctx (f : func_decl) =
    | Slice_ty elem -> check_slice_elem ctx f.fspan elem
    | Box_ty elem -> box_check_elem f.fspan elem
    | Refcell_ty elem -> ignore (refcell_payload_size ctx f.fspan elem)
+   | Rc_ty (kind, elem) -> ignore (rc_payload_size ctx f.fspan kind elem)
    | Ref_ty _ ->
        err f.fspan
          "reference return values are not in the sla unit 21 \
@@ -20486,6 +22096,8 @@ let lower_func ctx (f : func_decl) =
         | Vec_ty elem -> vec_check_elem ctx f.fspan elem
         | Box_ty elem -> box_check_elem f.fspan elem
         | Refcell_ty elem -> ignore (refcell_payload_size ctx f.fspan elem)
+        | Rc_ty (kind, elem) ->
+            ignore (rc_payload_size ctx f.fspan kind elem)
         | Slice_ty elem -> check_slice_elem ctx f.fspan elem
         | Ref_ty _ -> err f.fspan "internal: ref type was not normalised"
         | Map_ty _ | Set_ty _ ->
@@ -20503,7 +22115,7 @@ let lower_func ctx (f : func_decl) =
          match p.pty with
          | Prim _ | Raw_ptr | Array_ty _ | Struct_ty _ | Enum_ty _
          | Vec_ty _ | Box_ty _ | Refcell_ty _ | Map_ty _
-         | Set_ty _ -> ()
+         | Set_ty _ | Rc_ty _ -> ()
          | _ ->
              err f.fspan
                (Printf.sprintf
@@ -20524,6 +22136,11 @@ let lower_func ctx (f : func_decl) =
      err f.fspan
        "main must return an integer in sla unit 9 \
         (a float-returning main is outside the subset)");
+  (if f.fname = "main"
+      && (match f.ret_ty with Rc_ty _ -> true | _ -> false) then
+     err f.fspan
+       "main must return an integer (an Rc/Arc/Weak-returning \
+        main is outside the subset)");
   (if f.fname = "main" && is_array_ty f.ret_ty then
      err f.fspan
        "main must return an integer in sla unit 11 \
@@ -20561,7 +22178,7 @@ let lower_func ctx (f : func_decl) =
               err f.fspan
                 "Box & parameters are not in the sla unit 21 \
                  subset (Box ref parameters are a later slice)"
-          | Prim _ | Raw_ptr | Slice_ty _ ->
+          | Prim _ | Raw_ptr | Slice_ty _ | Rc_ty _ ->
               Hashtbl.replace ctx.ref_slots p.pname p.pty
           | _ -> ())
        end)
@@ -20581,6 +22198,7 @@ let lower_func ctx (f : func_decl) =
     | Prim Sa_types.Ptr -> "void"
     | Raw_ptr -> "ptr"
     | Box_ty _ -> "ptr"
+    | Rc_ty _ -> "ptr"
     | Prim t -> prim_name t
     | Enum_ty n when f.is_extern && res_payloads_ty ctx n <> None ->
         (* A fallible extern prototype declares its [T!]
@@ -20626,6 +22244,7 @@ let lower_func ctx (f : func_decl) =
               | Raw_ptr -> [ Printf.sprintf "%s: ptr" p.pname ]
               | Box_ty _ -> [ Printf.sprintf "%s: ptr" p.pname ]
               | Refcell_ty _ -> [ Printf.sprintf "%s: ptr" p.pname ]
+              | Rc_ty _ -> [ Printf.sprintf "%s: ptr" p.pname ]
               | Array_ty _ | Struct_ty _ | Enum_ty _ | Vec_ty _
               | Map_ty _ | Set_ty _ ->
                   [ Printf.sprintf "%s: ptr" p.pname ]
@@ -20688,6 +22307,10 @@ let lower_func ctx (f : func_decl) =
          err f.fspan
            "extern fn Box return values are not in the sla \
             unit 21 subset"
+     | Rc_ty _ ->
+         err f.fspan
+           "extern fn Rc/Arc/Weak return values are not in \
+            the sla BC subset"
      | _ -> ());
     List.iter
       (fun (p0 : param) ->
@@ -20748,6 +22371,10 @@ let lower_func ctx (f : func_decl) =
              err f.fspan
                "extern fn RefCell parameters are not in the sla \
                 unit 21 subset"
+         | Rc_ty _ ->
+             err f.fspan
+               "extern fn Rc/Arc/Weak parameters are not in \
+                the sla BC subset"
          | Ty_var _ | Generic_ty _ -> err f.fspan "internal: generic type was not monomorphized")
       f.params;
   end;
@@ -20839,6 +22466,14 @@ let lower_func ctx (f : func_decl) =
                  (p.pname ^ "__sla_len");
                Hashtbl.replace ctx.str_durable p.pname true;
                (p.pname, (p.pname, p.pty, false))
+           | Rc_ty _ when not p.pborrow && not p.pref ->
+               (* BC adopt: copy the handle into a body-local
+                  register and drop it at exit (the caller
+                  moved/cloned it in). *)
+               Hashtbl.remove ctx.fn_params p.pname;
+               let r = fresh_reg ctx in
+               emit ctx (Printf.sprintf "%s = ptr_add %s, 0" r p.pname);
+               (p.pname, (r, p.pty, true))
            | Raw_ptr ->
                (* Raw ptr parameter: a plain address with no
                   hidden length.  Clear any string side-table
@@ -21015,7 +22650,21 @@ let lower_func ctx (f : func_decl) =
           let opnd = raw_ptr_return_operand ctx env' t in
           release_for_return ctx env' (Some t);
           emit_terminator ctx
-            ("return " ^ ((operand_text opnd)))
+            (Printf.sprintf "return %s" (operand_text opnd))
+      | Some t, (Rc_ty (kind, _) as ret) ->
+          let (opnd, ty) = lower_expr ctx env' ~expected:(Some ret) t in
+          if ty <> ret then
+            err t.espan
+              (Printf.sprintf
+                 "function tail has type %s, expected %s"
+                 (ty_name ty) (ty_name ret));
+          let text =
+            match t.edesc with
+            | Field _ | Index _ -> rc_clone_handle_from_load ctx kind opnd
+            | _ -> operand_text opnd
+          in
+          release_for_return ctx env' (Some t);
+          emit_terminator ctx (Printf.sprintf "return %s" text)
       | Some t, Box_ty elem ->
           box_check_elem t.espan elem;
           let (opnd, ty) =
@@ -21143,7 +22792,8 @@ let resolved_imports =
     "sa_std/hashset.sa"; "sa_std/btree_set.sa";
     "sa_std/core/option.sa"; "sa_std/core/result.sa";
     "sa_std/ptr.sa"; "sa_std/core/box.sa";
-    "sa_std/core/refcell.sa";
+    "sa_std/core/refcell.sa"; "sa_std/core/rc.sa";
+    "sa_std/core/arc.sa";
     (* S4c app/wrap: ssh + tree_sitter modelled in sla_import *)
     "sa_std/crypto/ssh.sai"; "sa_std/ssh.sai";
     "sa_std/tree_sitter/tree_sitter.sai"; "sa_std/tree_sitter.sai";

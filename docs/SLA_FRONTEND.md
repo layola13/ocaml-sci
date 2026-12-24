@@ -2270,3 +2270,43 @@ aliasing (`let r = &x; *r = 9` does not write back to the
 register binding `x` until a call drain; field/index
 borrows write through), referee corpus defer/borrow
 sweep, async defer state machines.
+
+## BC/BF Rc/Arc/Weak/arena (2026-12-24)
+
+`Rc<T>`/`Arc<T>`/`Weak<T>` land with referee count/drop
+semantics (`tests/test_unit_rc_drop_counts.sla`,
+`test_unit_arc_drop_counts.sla`): a 16-byte header
+(strong at +0, weak at +8) precedes the payload; `Rc::new`/
+`Arc::new` start at strong 1, weak 0; `clone()` and the
+static `Rc::clone(&a)`/`Arc::clone(&a)` bump (atomic for
+Arc), `strong_count()`/`weak_count()` and their static
+forms read the header, `downgrade()`/`upgrade()` move
+between strong and weak (upgrade of a dead weak is `None`;
+a Weak does not record whether it came from Rc or Arc, so
+upgrade yields `Rc<T>`). Deref/field/method access goes
+through the payload at +16. Drop elaboration decrements on
+scope exit, inner-block exit, overwrite, callee-parameter
+exit, struct-field and Vec-element drop, and match-binder
+exit (including guard-failure edges); the last strong drop
+releases the payload interior, and the block frees when
+both counts reach zero. Moves do not drop: a by-value
+argument of Rc-containing type (aggregate, Vec, array,
+enum) moves the caller's binding (dropped right after the
+call, later reads are `UseAfterMove`), field extraction
+bumps (clone semantics), and match payload binders
+transfer out of the scrutinee slot. `arena { ... }` blocks
+and `@arena fn` land with the referee F2-A corpus rules:
+arena roots are flat-value only — Rc/Arc/Weak/Box/RefCell/
+map/set/chan/mutex-style interiors are `ArenaUnsafe`,
+returning/storing/passing-by-value/capturing a root is
+`ArenaEscape`, and moving an outside or outer-arena value
+in is `ArenaDomain`; borrowing a root and returning a
+fresh clone is the sanctioned export. Defers inside an
+arena run at arena-block exit. Gates: test_sla 993/0,
+sla_def_cache_test 748/0, native dump-sa -> build-asm ->
+as/ld probes (count precision, holder/vec move, match
+binder tail/guard, loop churn, weak death, arena+defer)
+all rc0. Unproven: referee corpus sweep (spawn-slot Arc
+drop, Rc<dyn Trait>), Arc-origin Weak upgrade atomicity,
+arena goroutine/chan escape shapes beyond the modelled
+unsafe set.

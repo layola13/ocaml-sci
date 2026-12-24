@@ -5703,6 +5703,330 @@ let test_bd_defer_borrow () =
        println(\"pb{}\", p.b[0]); return 0; }"
     0 "x1 1\npb2\n"
 
+let test_bc_rcarc_arena () =
+  expect_run "bc rc clone counts and callee drop"
+    "struct Counter { n: i32 } \
+     fn consume(a: Rc<Counter>) -> i32 { return a.strong_count(); } \
+     fn main() -> i32 { \
+       let a = Rc::new(Counter { n: 7 }); \
+       if a.strong_count() != 1 { return 1; }; \
+       if a.weak_count() != 0 { return 2; }; \
+       if consume(a.clone()) != 2 { return 3; }; \
+       if a.strong_count() != 1 { return 4; }; \
+       if (*a).n != 7 { return 5; }; \
+       if a.n != 7 { return 6; }; \
+       return 10; }"
+    10;
+  expect_run "bc arc scope move overwrite counts"
+    "struct Counter { n: i32 } \
+     fn main() -> i32 { \
+       let a = Arc::new(Counter { n: 1 }); \
+       let keep = a.clone(); \
+       if a.strong_count() != 2 { return 1; }; \
+       if true { let b = a.clone(); \
+         if a.strong_count() != 3 { return 2; }; }; \
+       if a.strong_count() != 2 { return 3; }; \
+       let moved = keep; \
+       if a.strong_count() != 2 { return 4; }; \
+       a = Arc::new(Counter { n: 2 }); \
+       if moved.strong_count() != 1 { return 5; }; \
+       if a.strong_count() != 1 { return 6; }; \
+       if a.n != 2 { return 7; }; \
+       return 11; }"
+    11;
+  expect_run "bc arc holder field drop and extract"
+    "struct Counter { n: i32 } \
+     struct Holder { data: Arc<Counter> } \
+     fn extract(h: Holder) -> Arc<Counter> { return h.data; } \
+     fn drop_holder(a: Arc<Counter>) -> i32 { \
+       let h = Holder { data: a.clone() }; \
+       return a.strong_count(); } \
+     fn main() -> i32 { \
+       let a = Arc::new(Counter { n: 3 }); \
+       if drop_holder(a.clone()) != 3 { return 2; }; \
+       if a.strong_count() != 1 { return 3; }; \
+       let h2 = Holder { data: a.clone() }; \
+       let got = extract(h2); \
+       if a.strong_count() != 2 { return 4; }; \
+       if got.n != 3 { return 5; }; \
+       return 12; }"
+    12;
+  expect_run "bc arc vec elements drop"
+    "struct Counter { n: i32 } \
+     fn fill(a: Arc<Counter>) -> i32 { \
+       let v: Vec<Arc<Counter>> = Vec::new(); \
+       v.push(a.clone()); v.push(a.clone()); \
+       return a.strong_count(); } \
+     fn main() -> i32 { \
+       let a = Arc::new(Counter { n: 4 }); \
+       if fill(a.clone()) != 4 { return 1; }; \
+       if a.strong_count() != 1 { return 2; }; \
+       let v: Vec<Arc<Counter>> = Vec::new(); \
+       v.push(a.clone()); v.push(a.clone()); \
+       if a.strong_count() != 3 { return 3; }; \
+       let p = v.pop().unwrap(); \
+       if a.strong_count() != 3 { return 4; }; \
+       if p.n != 4 { return 5; }; \
+       return 13; }"
+    13;
+  expect_run "bc weak downgrade upgrade"
+    "struct Counter { n: i32 } \
+     fn main() -> i32 { \
+       let a = Rc::new(Counter { n: 9 }); \
+       let w = a.downgrade(); \
+       if a.weak_count() != 1 { return 1; }; \
+       if a.strong_count() != 1 { return 2; }; \
+       match w.upgrade() { \
+         Some(x) => { if x.strong_count() != 2 { return 3; }; \
+                      if x.n != 9 { return 4; }; }, \
+         None => { return 5; } }; \
+       if a.strong_count() != 1 { return 6; }; \
+       let w2 = a.downgrade(); \
+       a = Rc::new(Counter { n: 1 }); \
+       if w2.upgrade().is_some() { return 7; }; \
+       if w.upgrade().is_some() { return 8; }; \
+       return 14; }"
+    14;
+  expect_run "bc rc payload method and struct copy inc"
+    "struct Counter { n: i32 } \
+     impl Counter { fn get(self) -> i32 { return self.n; } } \
+     struct Holder { data: Rc<Counter> } \
+     fn main() -> i32 { \
+       let a = Rc::new(Counter { n: 21 }); \
+       if a.get() != 21 { return 1; }; \
+       let h = Holder { data: a.clone() }; \
+       let h2 = h; \
+       if a.strong_count() != 3 { return 2; }; \
+       let h3 = h2.clone(); \
+       if a.strong_count() != 4 { return 3; }; \
+       return 15; }"
+    15;
+  expect_run "bc rc array and option payload"
+    "fn main() -> i32 { \
+       let a = Rc::new(5); \
+       let arr = [a.clone(), a.clone()]; \
+       if a.strong_count() != 3 { return 1; }; \
+       if *arr[0] != 5 { return 2; }; \
+       let o: Option<Rc<i32>> = Some(a.clone()); \
+       if a.strong_count() != 4 { return 3; }; \
+       match o { Some(x) => { if *x != 5 { return 4; }; }, \
+                 None => { return 5; } }; \
+       return 16; }"
+    16;
+  expect_run "bc rc branch result"
+    "fn pick(c: bool, a: Rc<i32>) -> Rc<i32> { \
+       let r = if c { a.clone() } else { Rc::new(8) }; \
+       return r; } \
+     fn main() -> i32 { \
+       let a = Rc::new(6); \
+       let x = pick(true, a.clone()); \
+       if a.strong_count() != 2 { return 1; }; \
+       if *x != 6 { return 2; }; \
+       let y = pick(false, a.clone()); \
+       if *y != 8 { return 3; }; \
+       if a.strong_count() != 2 { return 4; }; \
+       return 17; }"
+    17;
+  expect_run "bc arena borrow and clone out"
+    "fn count(^v: Vec<String>) -> i32 { return len(v); } \
+     fn clone_vec(^v: Vec<String>) -> Vec<String> { return v.clone(); } \
+     fn main() -> i32 { \
+       let out: Vec<String> = Vec::new(); \
+       arena { \
+         let v: Vec<String> = Vec::new(); \
+         v.push(\"a\"); v.push(\"b\"); \
+         if count(^v) != 2 { return 1; }; \
+         out = clone_vec(^v); \
+       }; \
+       if len(out) != 2 { return 2; }; \
+       return 20; }"
+    20;
+  expect_run "bc arena recursive tree and nested borrow"
+    "struct Tree { label: String, kids: Vec<Tree> } \
+     struct Pair<T> { a: T, b: T } \
+     fn main() -> i32 { \
+       arena { \
+         let t = Tree { label: \"r\", kids: Vec::new() }; \
+         t.kids.push(Tree { label: \"k\", kids: Vec::new() }); \
+         let p = Pair<String> { a: \"x\", b: \"y\" }; \
+         if len(t.kids) != 1 { return 1; }; \
+         arena { \
+           let inner: Vec<String> = Vec::new(); \
+           inner.push(p.a); \
+           if len(t.kids) != 1 { return 2; }; \
+           if len(inner) != 1 { return 3; }; \
+         }; \
+       }; \
+       return 21; }"
+    21;
+  expect_run "bc arena fn"
+    "@arena fn total() -> i32 { \
+       let v: Vec<i32> = Vec::new(); \
+       v.push(1); v.push(2); v.push(3); \
+       return len(v); } \
+     fn main() -> i32 { return total() + 19; }"
+    22;
+  expect_sla_error "bc arena unsafe rc"
+    "fn main() -> i32 { arena { let a = Rc::new(5); }; return 0; }"
+    "ArenaUnsafe";
+  expect_sla_error "bc arena unsafe arc field"
+    "struct Counter { n: i32 } struct Holder { data: Arc<Counter> } \
+     fn main() -> i32 { arena { \
+       let h = Holder { data: Arc::new(Counter { n: 1 }) }; }; \
+       return 0; }"
+    "ArenaUnsafe";
+  expect_sla_error "bc arena unsafe box"
+    "fn main() -> i32 { arena { let b = Box::new(5); }; return 0; }"
+    "ArenaUnsafe";
+  expect_sla_error "bc arena unsafe hashmap"
+    "fn main() -> i32 { arena { \
+       let m: HashMap<String, i32> = HashMap::new(); }; return 0; }"
+    "ArenaUnsafe";
+  expect_sla_error "bc arena escape return root"
+    "fn f() -> Vec<String> { arena { \
+       let v: Vec<String> = Vec::new(); return v; }; } \
+     fn main() -> i32 { return 0; }"
+    "ArenaEscape";
+  expect_sla_error "bc arena escape by value arg"
+    "fn consume(v: Vec<String>) -> i32 { return len(v); } \
+     fn main() -> i32 { arena { \
+       let v: Vec<String> = Vec::new(); \
+       let n = consume(v); }; return 0; }"
+    "ArenaEscape";
+  expect_sla_error "bc arena escape store out"
+    "fn main() -> i32 { \
+       let out: Vec<String> = Vec::new(); \
+       arena { let v: Vec<String> = Vec::new(); out = v; }; \
+       return 0; }"
+    "ArenaEscape";
+  expect_sla_error "bc arena escape closure capture"
+    "fn main() -> i32 { arena { \
+       let v: Vec<String> = Vec::new(); \
+       let f = || len(v); \
+       let n = f(); }; return 0; }"
+    "ArenaEscape";
+  expect_sla_error "bc arena domain move in"
+    "struct Holder { items: Vec<String> } \
+     fn main() -> i32 { \
+       let h = Holder { items: Vec::new() }; \
+       arena { let inner = h; }; \
+       return 0; }"
+    "ArenaDomain";
+  expect_sla_error "bc arena domain nested cross"
+    "fn main() -> i32 { arena { \
+       let v: Vec<String> = Vec::new(); \
+       arena { let w = v; }; }; return 0; }"
+    "ArenaDomain"
+
+
+
+let test_bf_rcarc_arena () =
+  expect_run "bf static clone and count forms"
+    "struct Counter { n: i32 } \
+     fn main() -> i32 { \
+       let a = Rc::new(Counter { n: 5 }); \
+       let b = Rc::clone(&a); \
+       if a.strong_count() != 2 { return 1; }; \
+       if Rc::strong_count(&a) != 2 { return 2; }; \
+       if Rc::weak_count(&a) != 0 { return 3; }; \
+       let c = Arc::new(Counter { n: 6 }); \
+       let d = Arc::clone(&c); \
+       if Arc::strong_count(&c) != 2 { return 4; }; \
+       if b.n + d.n != 11 { return 5; }; \
+       return 30; }"
+    30;
+  expect_run "bf holder arg moves and vec arg moves"
+    "struct Counter { n: i32 } \
+     struct Holder { data: Arc<Counter> } \
+     fn extract(h: Holder) -> Arc<Counter> { return h.data; } \
+     fn vec_count(v: Vec<Arc<Counter>>) -> i32 { \
+       return v[0].strong_count(); } \
+     fn main() -> i32 { \
+       let a = Arc::new(Counter { n: 3 }); \
+       let h = Holder { data: a.clone() }; \
+       if a.strong_count() != 2 { return 1; }; \
+       let got = extract(h); \
+       if a.strong_count() != 2 { return 2; }; \
+       if got.n != 3 { return 3; }; \
+       let v: Vec<Arc<Counter>> = Vec::new(); \
+       v.push(a.clone()); \
+       if vec_count(v) != 4 { return 4; }; \
+       if a.strong_count() != 2 { return 5; }; \
+       return 31; }"
+    31;
+  expect_sla_error "bf holder use after move arg"
+    "struct Counter { n: i32 } struct Holder { data: Arc<Counter> } \
+     fn extract(h: Holder) -> Arc<Counter> { return h.data; } \
+     fn main() -> i32 { \
+       let a = Arc::new(Counter { n: 3 }); \
+       let h = Holder { data: a.clone() }; \
+       let got = extract(h); \
+       return h.data.n; }"
+    "UseAfterMove";
+  expect_run "bf match binder tail and guard fail drop"
+    "struct Counter { n: i32 } \
+     fn main() -> i32 { \
+       let a = Rc::new(Counter { n: 5 }); \
+       let w = a.downgrade(); \
+       let got = match w.upgrade() { \
+         Some(x) => { x }, \
+         None => { Rc::new(Counter { n: 0 }) } }; \
+       if a.strong_count() != 2 { return 1; }; \
+       if got.n != 5 { return 2; }; \
+       let r = match w.upgrade() { \
+         Some(x) if x.n > 100 => { 1 }, \
+         Some(x) => { x.n }, \
+         None => { 0 } }; \
+       if r != 5 { return 3; }; \
+       if a.strong_count() != 2 { return 4; }; \
+       return 32; }"
+    32;
+  expect_run "bf loop extract churn count stable"
+    "struct Counter { n: i32 } \
+     struct Holder { data: Arc<Counter> } \
+     fn extract(h: Holder) -> Arc<Counter> { return h.data; } \
+     fn main() -> i32 { \
+       let base = Arc::new(Counter { n: 3 }); \
+       let i = 0; let acc = 0; \
+       while i < 50 { \
+         let h = Holder { data: base.clone() }; \
+         let x = extract(h); \
+         acc = acc + x.n; \
+         i = i + 1; \
+       }; \
+       if acc != 150 { return 1; }; \
+       if base.strong_count() != 1 { return 2; }; \
+       return 33; }"
+    33;
+  expect_run "bf nested rc and weak clone"
+    "fn main() -> i32 { \
+       let inner = Rc::new(41); \
+       let outer = Rc::new(inner.clone()); \
+       if inner.strong_count() != 2 { return 1; }; \
+       if **outer != 41 { return 2; }; \
+       let w = inner.downgrade(); \
+       let w2 = w.clone(); \
+       if inner.weak_count() != 2 { return 3; }; \
+       return 34; }"
+    34;
+  expect_run_stdout "bf arena defer runs at arena exit"
+    "fn mark(v: i64) { println(\"m{}\", v); } \
+     fn main() -> i32 { \
+       arena { \
+         let v: Vec<i32> = Vec::new(); \
+         v.push(1); v.push(2); \
+         defer mark(7); \
+         println(\"arena {}\", len(v)); \
+       }; \
+       println(\"after\"); \
+       return 0; }"
+    0 "arena 2\nm7\nafter\n";
+  expect_sla_error "bf arena unsafe weak"
+    "fn id_weak(x: Weak<i32>) -> Weak<i32> { return x; } \
+     fn main() -> i32 { arena { \
+       let a = Rc::new(5); }; return 0; }"
+    "ArenaUnsafe"
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--run-file" :: path :: _ -> run_file path
@@ -5733,5 +6057,7 @@ let () =
       test_aw_lower_concat ();
       test_bb_macro ();
       test_bd_defer_borrow ();
+      test_bc_rcarc_arena ();
+      test_bf_rcarc_arena ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1
