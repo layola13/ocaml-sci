@@ -925,6 +925,39 @@ let section_mentions section tok =
   in
   scan 0
 
+(* layer2b-46: per-section scan memo for [skeleton_plan].
+   The splice chain plans twice over nearly the same section
+   set (prev partition audit, then final splice audit with
+   one section replaced), and each plan rescanned every
+   section for tail requirements plus both extern mentions.
+   The scan is a pure function of the section text, so memoize
+   it keyed by that text: bounded (cleared past 4096 entries,
+   sections over 64KiB never cached).  Process-local and
+   unlocked: the sla library runs no threads/domains today
+   (no Thread/Domain use in lib/sla), so same-process
+   concurrent compiles would need a lock added here first.
+   Semantics unchanged: a hit returns exactly what a fresh
+   scan computes. *)
+let section_scan_cache :
+    (string, tail_req list * bool * bool) Hashtbl.t =
+  Hashtbl.create 256
+
+let section_scan section =
+  match Hashtbl.find_opt section_scan_cache section with
+  | Some scan -> scan
+  | None ->
+      let scan =
+        ( tail_requirements section,
+          section_mentions section "sa_print_bytes",
+          section_mentions section "sa_fmt_f64_shortest_into" )
+      in
+      if String.length section <= 65536 then begin
+        if Hashtbl.length section_scan_cache > 4096 then
+          Hashtbl.clear section_scan_cache;
+        Hashtbl.replace section_scan_cache section scan
+      end;
+      scan
+
 let skeleton_plan sections =
   let head_order =
     [ "need_str_eq_helper"; "need_cstr_len_helper";
@@ -942,8 +975,9 @@ let skeleton_plan sections =
   let seen_helper = Hashtbl.create 16 in
   let consts = Hashtbl.create 16 in
   let unknown = ref false in
+  let scans = List.map section_scan sections in
   List.iter
-    (fun section ->
+    (fun (reqs, _, _) ->
        List.iter
          (function
            | Str_const k -> Hashtbl.replace consts k ()
@@ -964,8 +998,8 @@ let skeleton_plan sections =
                      cell := !cell @ [ h ]
                  | Unknown_helper -> unknown := true
                end)
-         (tail_requirements section))
-    sections;
+         reqs)
+    scans;
   if !unknown then None
   else begin
     let has f = Hashtbl.mem flags f in
@@ -974,17 +1008,12 @@ let skeleton_plan sections =
       || has "need_print_bool"
     in
     (* layer2b-44: one fold for both extern mentions,
-       skipping tokens already found (was two full scans) *)
+       skipping tokens already found (was two full scans);
+       layer2b-46: mentions come from the memoized scan *)
     let mentions_print, mentions_fmt =
       List.fold_left
-        (fun (mp, mf) s ->
-           if mp && mf then (mp, mf)
-           else
-             ( mp || section_mentions s "sa_print_bytes",
-               mf
-               || section_mentions s
-                    "sa_fmt_f64_shortest_into" ))
-        (false, false) sections
+        (fun (mp, mf) (_, sp, sf) -> (mp || sp, mf || sf))
+        (false, false) scans
     in
     let extern_flags =
       (if print_helper || mentions_print

@@ -3113,6 +3113,46 @@ let () =
   check "e2e45: direct splice x30 byte-equal edited-off"
     !splice45_ok;
 
+  (* layer 2b step 46: per-section scan memo in
+     skeleton_plan -- the splice chain plans twice over
+     nearly the same sections (prev partition audit, final
+     splice audit), each plan rescanning every section.
+     Semantics unchanged: repeated plans equal, mentions
+     and unknown-helper refusal survive the memo, direct
+     splice x30 byte-equal edited-off, timing printed. *)
+  let plan46_sections =
+    [ "call @__sla_print_bool()\n"; "call @sa_print_bytes()\n";
+      "x = SLA_STR_3\n"; "call @sa_fmt_f64_shortest_into()\n" ]
+  in
+  check "e2e46: repeated skeleton_plan equal (memo hit)"
+    (skeleton_plan plan46_sections = skeleton_plan plan46_sections);
+  check "e2e46: memoized mentions keep extern flags"
+    (match skeleton_plan plan46_sections with
+     | Some plan ->
+         plan.extern_flags = [ "need_print_extern"; "need_fmt_f64" ]
+         && plan.str_consts = [ 3 ]
+     | None -> false);
+  check "e2e46: unknown helper still refused on repeat"
+    (skeleton_plan [ "call @__sla_wat_thing()\n" ] = None
+     && skeleton_plan [ "call @__sla_wat_thing()\n" ] = None);
+  check "e2e46: audit repeated equal on 400-def output"
+    (audit_skeleton_plan big_edit_off = []
+     && audit_skeleton_plan big_edit_off = []);
+  let splice46_ok = ref true in
+  bench43 "splice46_source_changed" (fun () ->
+    match
+      splice_source_changed ~prev_out:big_off ~name:"f200"
+        ~source:src42e
+    with
+    | Ok out ->
+        if out <> big_edit_off then splice46_ok := false;
+        String.length out
+    | Error _ ->
+        splice46_ok := false;
+        0);
+  check "e2e46: direct splice x30 byte-equal edited-off"
+    !splice46_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
