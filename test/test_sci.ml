@@ -162575,6 +162575,1374 @@ L_D:
      && panb1_count t "shl rbx, 1" = 1
      && panb1_count t "mov qword ptr [rdi + 64], 0" = 2
      && panb1_count t "lea rcx, [rip + sa_heap]" = 8);
+  (* ck1 (90380): sa_cookie value-layer guard, 29
+     names (last_error/parse/new/free/name/value/
+     domain/path/serialize/pair/expires/max_age/
+     flags/same_site/is_host_only/set_domain/
+     set_path/set_expires/set_max_age/clear_expiry/
+     set_secure/set_http_only/set_partitioned/
+     set_same_site/is_expired/domain_match/
+     path_match/header_pair_count/header_pair_at;
+     jar 14 names remain the residual subcluster).
+     ASM parse/new/match/pair lengths unsigned
+     (negative/huge62/bit63 parse SIGSEGV, negative
+     value/match/pair lengths missed the empty
+     string, over-cap pair_at read past the buffer,
+     null with negative length took the null-bytes
+     error text), set_flag truncated `on` to i32
+     (bit63 read as off); emit_c ck_bytes not
+     i63-normalised (huge62 over-cap failure /
+     new-value SIGSEGV) and parse over-cap took
+     the null-bytes error text.  Direction interp:
+     Int64.to_int i63 (huge62 negative, bit63
+     zero), negative length is the empty string,
+     over DATA_MAX or null with positive length
+     is the family code (parse/new/pair_at 0,
+     match/pair_count 1), unknown handle 2.
+     Probe 89 shapes match62/fork27/silent21 ->
+     match89/fork0/segment silent0. *)
+  try4_all "ck1 new value len huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const CNAME = utf8:"sid"
+@const CVAL = utf8:"abc"
+@const EMPTY = utf8:""
+@const SETC = utf8:"sid=abc; Domain=Example.COM; Path=/x; Secure; HttpOnly; Max-Age=3600; SameSite=Lax"
+@const DOM = utf8:"Example.COM"
+@const DOML = utf8:"example.com"
+@const DOMDOT = utf8:".example.com"
+@const DOMBAD = utf8:"exa mple.com"
+@const HOST = utf8:"www.example.com"
+@const HOST2 = utf8:"other.com"
+@const CPATH = utf8:"/x"
+@const RPATH = utf8:"/x/y"
+@const RPATH2 = utf8:"/xy"
+@const ROOTP = utf8:"/"
+@const HDR = utf8:"a=1; b=2"
+@const HDRBAD = utf8:"a=1; =2"
+@const BADNAME = utf8:"a b"
+@const BADVAL = utf8:"a;b"
+@const PAIRBAD = utf8:"a(b=v"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_cookie_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_parse_set_cookie(bytes: ptr, len: u64) -> u64
+@extern sa_cookie_new(name: ptr, name_len: u64, value: ptr, value_len: u64) -> u64
+@extern sa_cookie_free(handle: u64) -> i32
+@extern sa_cookie_name(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_value(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_domain(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_path(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize_pair(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_expires(handle: u64, out: ptr) -> i32
+@extern sa_cookie_max_age(handle: u64, out: ptr) -> i32
+@extern sa_cookie_flags(handle: u64, o1: ptr, o2: ptr, o3: ptr) -> i32
+@extern sa_cookie_same_site(handle: u64, out: ptr) -> i32
+@extern sa_cookie_is_host_only(handle: u64, out: ptr) -> i32
+@extern sa_cookie_set_domain(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_path(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_expires(handle: u64, unix: i64) -> i32
+@extern sa_cookie_set_max_age(handle: u64, secs: i64) -> i32
+@extern sa_cookie_clear_expiry(handle: u64) -> i32
+@extern sa_cookie_set_secure(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_http_only(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_partitioned(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_same_site(handle: u64, mode: u32) -> i32
+@extern sa_cookie_is_expired(handle: u64, now: i64, out: ptr) -> i32
+@extern sa_cookie_domain_match(domain: ptr, domain_len: u64, host: ptr, host_len: u64, out: ptr) -> i32
+@extern sa_cookie_path_match(cp: ptr, cp_len: u64, rp: ptr, rp_len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_count(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_at(bytes: ptr, len: u64, index: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    h = call @sa_cookie_new(&CNAME, 3, &CVAL, huge62)
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_cookie_value(h, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    gp = load slot+0 as i64
+    v = load slot2+0 as i64
+    call @sa_print_bytes(&gp, v)
+    call @sa_print_bytes(&NL, 1)
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|}
+    (42, "\nok\n", "") (42, "\nok\n", "") (42, "\nok\n", "");
+  try4_all "ck1 parse len neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const CNAME = utf8:"sid"
+@const CVAL = utf8:"abc"
+@const EMPTY = utf8:""
+@const SETC = utf8:"sid=abc; Domain=Example.COM; Path=/x; Secure; HttpOnly; Max-Age=3600; SameSite=Lax"
+@const DOM = utf8:"Example.COM"
+@const DOML = utf8:"example.com"
+@const DOMDOT = utf8:".example.com"
+@const DOMBAD = utf8:"exa mple.com"
+@const HOST = utf8:"www.example.com"
+@const HOST2 = utf8:"other.com"
+@const CPATH = utf8:"/x"
+@const RPATH = utf8:"/x/y"
+@const RPATH2 = utf8:"/xy"
+@const ROOTP = utf8:"/"
+@const HDR = utf8:"a=1; b=2"
+@const HDRBAD = utf8:"a=1; =2"
+@const BADNAME = utf8:"a b"
+@const BADVAL = utf8:"a;b"
+@const PAIRBAD = utf8:"a(b=v"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_cookie_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_parse_set_cookie(bytes: ptr, len: u64) -> u64
+@extern sa_cookie_new(name: ptr, name_len: u64, value: ptr, value_len: u64) -> u64
+@extern sa_cookie_free(handle: u64) -> i32
+@extern sa_cookie_name(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_value(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_domain(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_path(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize_pair(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_expires(handle: u64, out: ptr) -> i32
+@extern sa_cookie_max_age(handle: u64, out: ptr) -> i32
+@extern sa_cookie_flags(handle: u64, o1: ptr, o2: ptr, o3: ptr) -> i32
+@extern sa_cookie_same_site(handle: u64, out: ptr) -> i32
+@extern sa_cookie_is_host_only(handle: u64, out: ptr) -> i32
+@extern sa_cookie_set_domain(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_path(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_expires(handle: u64, unix: i64) -> i32
+@extern sa_cookie_set_max_age(handle: u64, secs: i64) -> i32
+@extern sa_cookie_clear_expiry(handle: u64) -> i32
+@extern sa_cookie_set_secure(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_http_only(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_partitioned(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_same_site(handle: u64, mode: u32) -> i32
+@extern sa_cookie_is_expired(handle: u64, now: i64, out: ptr) -> i32
+@extern sa_cookie_domain_match(domain: ptr, domain_len: u64, host: ptr, host_len: u64, out: ptr) -> i32
+@extern sa_cookie_path_match(cp: ptr, cp_len: u64, rp: ptr, rp_len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_count(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_at(bytes: ptr, len: u64, index: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    h = call @sa_cookie_parse_set_cookie(&SETC, n1)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_cookie_last_error(slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    gp = load slot+0 as i64
+    v = load slot2+0 as i64
+    call @sa_print_bytes(&gp, v)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|}
+    (42, "cookie: invalid Set-Cookie value\nok\n", "") (42, "cookie: invalid Set-Cookie value\nok\n", "") (42, "cookie: invalid Set-Cookie value\nok\n", "");
+  try4_all "ck1 parse len over err text"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const CNAME = utf8:"sid"
+@const CVAL = utf8:"abc"
+@const EMPTY = utf8:""
+@const SETC = utf8:"sid=abc; Domain=Example.COM; Path=/x; Secure; HttpOnly; Max-Age=3600; SameSite=Lax"
+@const DOM = utf8:"Example.COM"
+@const DOML = utf8:"example.com"
+@const DOMDOT = utf8:".example.com"
+@const DOMBAD = utf8:"exa mple.com"
+@const HOST = utf8:"www.example.com"
+@const HOST2 = utf8:"other.com"
+@const CPATH = utf8:"/x"
+@const RPATH = utf8:"/x/y"
+@const RPATH2 = utf8:"/xy"
+@const ROOTP = utf8:"/"
+@const HDR = utf8:"a=1; b=2"
+@const HDRBAD = utf8:"a=1; =2"
+@const BADNAME = utf8:"a b"
+@const BADVAL = utf8:"a;b"
+@const PAIRBAD = utf8:"a(b=v"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_cookie_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_parse_set_cookie(bytes: ptr, len: u64) -> u64
+@extern sa_cookie_new(name: ptr, name_len: u64, value: ptr, value_len: u64) -> u64
+@extern sa_cookie_free(handle: u64) -> i32
+@extern sa_cookie_name(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_value(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_domain(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_path(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize_pair(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_expires(handle: u64, out: ptr) -> i32
+@extern sa_cookie_max_age(handle: u64, out: ptr) -> i32
+@extern sa_cookie_flags(handle: u64, o1: ptr, o2: ptr, o3: ptr) -> i32
+@extern sa_cookie_same_site(handle: u64, out: ptr) -> i32
+@extern sa_cookie_is_host_only(handle: u64, out: ptr) -> i32
+@extern sa_cookie_set_domain(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_path(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_expires(handle: u64, unix: i64) -> i32
+@extern sa_cookie_set_max_age(handle: u64, secs: i64) -> i32
+@extern sa_cookie_clear_expiry(handle: u64) -> i32
+@extern sa_cookie_set_secure(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_http_only(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_partitioned(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_same_site(handle: u64, mode: u32) -> i32
+@extern sa_cookie_is_expired(handle: u64, now: i64, out: ptr) -> i32
+@extern sa_cookie_domain_match(domain: ptr, domain_len: u64, host: ptr, host_len: u64, out: ptr) -> i32
+@extern sa_cookie_path_match(cp: ptr, cp_len: u64, rp: ptr, rp_len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_count(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_at(bytes: ptr, len: u64, index: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    h = call @sa_cookie_parse_set_cookie(&SETC, over)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_cookie_last_error(slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    gp = load slot+0 as i64
+    v = load slot2+0 as i64
+    call @sa_print_bytes(&gp, v)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|}
+    (42, "cookie: invalid Set-Cookie value\nok\n", "") (42, "cookie: invalid Set-Cookie value\nok\n", "") (42, "cookie: invalid Set-Cookie value\nok\n", "");
+  try4_all "ck1 set flag on bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const CNAME = utf8:"sid"
+@const CVAL = utf8:"abc"
+@const EMPTY = utf8:""
+@const SETC = utf8:"sid=abc; Domain=Example.COM; Path=/x; Secure; HttpOnly; Max-Age=3600; SameSite=Lax"
+@const DOM = utf8:"Example.COM"
+@const DOML = utf8:"example.com"
+@const DOMDOT = utf8:".example.com"
+@const DOMBAD = utf8:"exa mple.com"
+@const HOST = utf8:"www.example.com"
+@const HOST2 = utf8:"other.com"
+@const CPATH = utf8:"/x"
+@const RPATH = utf8:"/x/y"
+@const RPATH2 = utf8:"/xy"
+@const ROOTP = utf8:"/"
+@const HDR = utf8:"a=1; b=2"
+@const HDRBAD = utf8:"a=1; =2"
+@const BADNAME = utf8:"a b"
+@const BADVAL = utf8:"a;b"
+@const PAIRBAD = utf8:"a(b=v"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_cookie_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_parse_set_cookie(bytes: ptr, len: u64) -> u64
+@extern sa_cookie_new(name: ptr, name_len: u64, value: ptr, value_len: u64) -> u64
+@extern sa_cookie_free(handle: u64) -> i32
+@extern sa_cookie_name(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_value(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_domain(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_path(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize_pair(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_expires(handle: u64, out: ptr) -> i32
+@extern sa_cookie_max_age(handle: u64, out: ptr) -> i32
+@extern sa_cookie_flags(handle: u64, o1: ptr, o2: ptr, o3: ptr) -> i32
+@extern sa_cookie_same_site(handle: u64, out: ptr) -> i32
+@extern sa_cookie_is_host_only(handle: u64, out: ptr) -> i32
+@extern sa_cookie_set_domain(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_path(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_expires(handle: u64, unix: i64) -> i32
+@extern sa_cookie_set_max_age(handle: u64, secs: i64) -> i32
+@extern sa_cookie_clear_expiry(handle: u64) -> i32
+@extern sa_cookie_set_secure(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_http_only(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_partitioned(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_same_site(handle: u64, mode: u32) -> i32
+@extern sa_cookie_is_expired(handle: u64, now: i64, out: ptr) -> i32
+@extern sa_cookie_domain_match(domain: ptr, domain_len: u64, host: ptr, host_len: u64, out: ptr) -> i32
+@extern sa_cookie_path_match(cp: ptr, cp_len: u64, rp: ptr, rp_len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_count(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_at(bytes: ptr, len: u64, index: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    h = call @sa_cookie_new(&CNAME, 3, &CVAL, 3)
+    st = call @sa_cookie_set_secure(h, 1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_cookie_set_partitioned(h, 1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_cookie_flags(h, slot, slot2, tok)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load tok+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_cookie_set_secure(h, 0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_cookie_set_http_only(h, h63)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_cookie_flags(h, slot, slot2, tok)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = load tok+0 as i32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_cookie_serialize(h, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    gp = load slot+0 as i64
+    v = load slot2+0 as i64
+    call @sa_print_bytes(&gp, v)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 13
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|}
+    (42, "sid=abc; HttpOnly; Partitioned\nok\n", "") (42, "sid=abc; HttpOnly; Partitioned\nok\n", "") (42, "sid=abc; HttpOnly; Partitioned\nok\n", "");
+  try4_all "ck1 domain match len huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const CNAME = utf8:"sid"
+@const CVAL = utf8:"abc"
+@const EMPTY = utf8:""
+@const SETC = utf8:"sid=abc; Domain=Example.COM; Path=/x; Secure; HttpOnly; Max-Age=3600; SameSite=Lax"
+@const DOM = utf8:"Example.COM"
+@const DOML = utf8:"example.com"
+@const DOMDOT = utf8:".example.com"
+@const DOMBAD = utf8:"exa mple.com"
+@const HOST = utf8:"www.example.com"
+@const HOST2 = utf8:"other.com"
+@const CPATH = utf8:"/x"
+@const RPATH = utf8:"/x/y"
+@const RPATH2 = utf8:"/xy"
+@const ROOTP = utf8:"/"
+@const HDR = utf8:"a=1; b=2"
+@const HDRBAD = utf8:"a=1; =2"
+@const BADNAME = utf8:"a b"
+@const BADVAL = utf8:"a;b"
+@const PAIRBAD = utf8:"a(b=v"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_cookie_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_parse_set_cookie(bytes: ptr, len: u64) -> u64
+@extern sa_cookie_new(name: ptr, name_len: u64, value: ptr, value_len: u64) -> u64
+@extern sa_cookie_free(handle: u64) -> i32
+@extern sa_cookie_name(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_value(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_domain(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_path(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize_pair(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_expires(handle: u64, out: ptr) -> i32
+@extern sa_cookie_max_age(handle: u64, out: ptr) -> i32
+@extern sa_cookie_flags(handle: u64, o1: ptr, o2: ptr, o3: ptr) -> i32
+@extern sa_cookie_same_site(handle: u64, out: ptr) -> i32
+@extern sa_cookie_is_host_only(handle: u64, out: ptr) -> i32
+@extern sa_cookie_set_domain(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_path(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_expires(handle: u64, unix: i64) -> i32
+@extern sa_cookie_set_max_age(handle: u64, secs: i64) -> i32
+@extern sa_cookie_clear_expiry(handle: u64) -> i32
+@extern sa_cookie_set_secure(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_http_only(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_partitioned(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_same_site(handle: u64, mode: u32) -> i32
+@extern sa_cookie_is_expired(handle: u64, now: i64, out: ptr) -> i32
+@extern sa_cookie_domain_match(domain: ptr, domain_len: u64, host: ptr, host_len: u64, out: ptr) -> i32
+@extern sa_cookie_path_match(cp: ptr, cp_len: u64, rp: ptr, rp_len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_count(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_at(bytes: ptr, len: u64, index: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    st = call @sa_cookie_domain_match(&DOML, huge62, &HOST, 15, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_cookie_domain_match(&DOML, 11, &HOST, huge62, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ck1 path match req len neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const CNAME = utf8:"sid"
+@const CVAL = utf8:"abc"
+@const EMPTY = utf8:""
+@const SETC = utf8:"sid=abc; Domain=Example.COM; Path=/x; Secure; HttpOnly; Max-Age=3600; SameSite=Lax"
+@const DOM = utf8:"Example.COM"
+@const DOML = utf8:"example.com"
+@const DOMDOT = utf8:".example.com"
+@const DOMBAD = utf8:"exa mple.com"
+@const HOST = utf8:"www.example.com"
+@const HOST2 = utf8:"other.com"
+@const CPATH = utf8:"/x"
+@const RPATH = utf8:"/x/y"
+@const RPATH2 = utf8:"/xy"
+@const ROOTP = utf8:"/"
+@const HDR = utf8:"a=1; b=2"
+@const HDRBAD = utf8:"a=1; =2"
+@const BADNAME = utf8:"a b"
+@const BADVAL = utf8:"a;b"
+@const PAIRBAD = utf8:"a(b=v"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_cookie_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_parse_set_cookie(bytes: ptr, len: u64) -> u64
+@extern sa_cookie_new(name: ptr, name_len: u64, value: ptr, value_len: u64) -> u64
+@extern sa_cookie_free(handle: u64) -> i32
+@extern sa_cookie_name(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_value(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_domain(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_path(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize_pair(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_expires(handle: u64, out: ptr) -> i32
+@extern sa_cookie_max_age(handle: u64, out: ptr) -> i32
+@extern sa_cookie_flags(handle: u64, o1: ptr, o2: ptr, o3: ptr) -> i32
+@extern sa_cookie_same_site(handle: u64, out: ptr) -> i32
+@extern sa_cookie_is_host_only(handle: u64, out: ptr) -> i32
+@extern sa_cookie_set_domain(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_path(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_expires(handle: u64, unix: i64) -> i32
+@extern sa_cookie_set_max_age(handle: u64, secs: i64) -> i32
+@extern sa_cookie_clear_expiry(handle: u64) -> i32
+@extern sa_cookie_set_secure(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_http_only(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_partitioned(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_same_site(handle: u64, mode: u32) -> i32
+@extern sa_cookie_is_expired(handle: u64, now: i64, out: ptr) -> i32
+@extern sa_cookie_domain_match(domain: ptr, domain_len: u64, host: ptr, host_len: u64, out: ptr) -> i32
+@extern sa_cookie_path_match(cp: ptr, cp_len: u64, rp: ptr, rp_len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_count(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_at(bytes: ptr, len: u64, index: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    st = call @sa_cookie_path_match(&CPATH, n1, &RPATH, 4, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_cookie_path_match(&CPATH, 2, &RPATH, n1, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ck1 pair count len neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const CNAME = utf8:"sid"
+@const CVAL = utf8:"abc"
+@const EMPTY = utf8:""
+@const SETC = utf8:"sid=abc; Domain=Example.COM; Path=/x; Secure; HttpOnly; Max-Age=3600; SameSite=Lax"
+@const DOM = utf8:"Example.COM"
+@const DOML = utf8:"example.com"
+@const DOMDOT = utf8:".example.com"
+@const DOMBAD = utf8:"exa mple.com"
+@const HOST = utf8:"www.example.com"
+@const HOST2 = utf8:"other.com"
+@const CPATH = utf8:"/x"
+@const RPATH = utf8:"/x/y"
+@const RPATH2 = utf8:"/xy"
+@const ROOTP = utf8:"/"
+@const HDR = utf8:"a=1; b=2"
+@const HDRBAD = utf8:"a=1; =2"
+@const BADNAME = utf8:"a b"
+@const BADVAL = utf8:"a;b"
+@const PAIRBAD = utf8:"a(b=v"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_cookie_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_parse_set_cookie(bytes: ptr, len: u64) -> u64
+@extern sa_cookie_new(name: ptr, name_len: u64, value: ptr, value_len: u64) -> u64
+@extern sa_cookie_free(handle: u64) -> i32
+@extern sa_cookie_name(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_value(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_domain(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_path(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize_pair(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_expires(handle: u64, out: ptr) -> i32
+@extern sa_cookie_max_age(handle: u64, out: ptr) -> i32
+@extern sa_cookie_flags(handle: u64, o1: ptr, o2: ptr, o3: ptr) -> i32
+@extern sa_cookie_same_site(handle: u64, out: ptr) -> i32
+@extern sa_cookie_is_host_only(handle: u64, out: ptr) -> i32
+@extern sa_cookie_set_domain(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_path(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_expires(handle: u64, unix: i64) -> i32
+@extern sa_cookie_set_max_age(handle: u64, secs: i64) -> i32
+@extern sa_cookie_clear_expiry(handle: u64) -> i32
+@extern sa_cookie_set_secure(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_http_only(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_partitioned(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_same_site(handle: u64, mode: u32) -> i32
+@extern sa_cookie_is_expired(handle: u64, now: i64, out: ptr) -> i32
+@extern sa_cookie_domain_match(domain: ptr, domain_len: u64, host: ptr, host_len: u64, out: ptr) -> i32
+@extern sa_cookie_path_match(cp: ptr, cp_len: u64, rp: ptr, rp_len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_count(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_at(bytes: ptr, len: u64, index: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    st = call @sa_cookie_header_pair_count(&HDR, n1, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ck1 pair at len neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const CNAME = utf8:"sid"
+@const CVAL = utf8:"abc"
+@const EMPTY = utf8:""
+@const SETC = utf8:"sid=abc; Domain=Example.COM; Path=/x; Secure; HttpOnly; Max-Age=3600; SameSite=Lax"
+@const DOM = utf8:"Example.COM"
+@const DOML = utf8:"example.com"
+@const DOMDOT = utf8:".example.com"
+@const DOMBAD = utf8:"exa mple.com"
+@const HOST = utf8:"www.example.com"
+@const HOST2 = utf8:"other.com"
+@const CPATH = utf8:"/x"
+@const RPATH = utf8:"/x/y"
+@const RPATH2 = utf8:"/xy"
+@const ROOTP = utf8:"/"
+@const HDR = utf8:"a=1; b=2"
+@const HDRBAD = utf8:"a=1; =2"
+@const BADNAME = utf8:"a b"
+@const BADVAL = utf8:"a;b"
+@const PAIRBAD = utf8:"a(b=v"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_cookie_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_parse_set_cookie(bytes: ptr, len: u64) -> u64
+@extern sa_cookie_new(name: ptr, name_len: u64, value: ptr, value_len: u64) -> u64
+@extern sa_cookie_free(handle: u64) -> i32
+@extern sa_cookie_name(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_value(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_domain(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_path(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize_pair(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_expires(handle: u64, out: ptr) -> i32
+@extern sa_cookie_max_age(handle: u64, out: ptr) -> i32
+@extern sa_cookie_flags(handle: u64, o1: ptr, o2: ptr, o3: ptr) -> i32
+@extern sa_cookie_same_site(handle: u64, out: ptr) -> i32
+@extern sa_cookie_is_host_only(handle: u64, out: ptr) -> i32
+@extern sa_cookie_set_domain(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_path(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_expires(handle: u64, unix: i64) -> i32
+@extern sa_cookie_set_max_age(handle: u64, secs: i64) -> i32
+@extern sa_cookie_clear_expiry(handle: u64) -> i32
+@extern sa_cookie_set_secure(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_http_only(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_partitioned(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_same_site(handle: u64, mode: u32) -> i32
+@extern sa_cookie_is_expired(handle: u64, now: i64, out: ptr) -> i32
+@extern sa_cookie_domain_match(domain: ptr, domain_len: u64, host: ptr, host_len: u64, out: ptr) -> i32
+@extern sa_cookie_path_match(cp: ptr, cp_len: u64, rp: ptr, rp_len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_count(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_at(bytes: ptr, len: u64, index: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    h = call @sa_cookie_header_pair_at(&HDR, n1, 0)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_cookie_last_error(slot, slot2)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ck1 pair at len over"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const CNAME = utf8:"sid"
+@const CVAL = utf8:"abc"
+@const EMPTY = utf8:""
+@const SETC = utf8:"sid=abc; Domain=Example.COM; Path=/x; Secure; HttpOnly; Max-Age=3600; SameSite=Lax"
+@const DOM = utf8:"Example.COM"
+@const DOML = utf8:"example.com"
+@const DOMDOT = utf8:".example.com"
+@const DOMBAD = utf8:"exa mple.com"
+@const HOST = utf8:"www.example.com"
+@const HOST2 = utf8:"other.com"
+@const CPATH = utf8:"/x"
+@const RPATH = utf8:"/x/y"
+@const RPATH2 = utf8:"/xy"
+@const ROOTP = utf8:"/"
+@const HDR = utf8:"a=1; b=2"
+@const HDRBAD = utf8:"a=1; =2"
+@const BADNAME = utf8:"a b"
+@const BADVAL = utf8:"a;b"
+@const PAIRBAD = utf8:"a(b=v"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_cookie_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_parse_set_cookie(bytes: ptr, len: u64) -> u64
+@extern sa_cookie_new(name: ptr, name_len: u64, value: ptr, value_len: u64) -> u64
+@extern sa_cookie_free(handle: u64) -> i32
+@extern sa_cookie_name(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_value(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_domain(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_path(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize_pair(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_expires(handle: u64, out: ptr) -> i32
+@extern sa_cookie_max_age(handle: u64, out: ptr) -> i32
+@extern sa_cookie_flags(handle: u64, o1: ptr, o2: ptr, o3: ptr) -> i32
+@extern sa_cookie_same_site(handle: u64, out: ptr) -> i32
+@extern sa_cookie_is_host_only(handle: u64, out: ptr) -> i32
+@extern sa_cookie_set_domain(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_path(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_expires(handle: u64, unix: i64) -> i32
+@extern sa_cookie_set_max_age(handle: u64, secs: i64) -> i32
+@extern sa_cookie_clear_expiry(handle: u64) -> i32
+@extern sa_cookie_set_secure(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_http_only(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_partitioned(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_same_site(handle: u64, mode: u32) -> i32
+@extern sa_cookie_is_expired(handle: u64, now: i64, out: ptr) -> i32
+@extern sa_cookie_domain_match(domain: ptr, domain_len: u64, host: ptr, host_len: u64, out: ptr) -> i32
+@extern sa_cookie_path_match(cp: ptr, cp_len: u64, rp: ptr, rp_len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_count(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_at(bytes: ptr, len: u64, index: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    h = call @sa_cookie_header_pair_at(&HDR, over, 0)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "ck1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const CNAME = utf8:"sid"
+@const CVAL = utf8:"abc"
+@const EMPTY = utf8:""
+@const SETC = utf8:"sid=abc; Domain=Example.COM; Path=/x; Secure; HttpOnly; Max-Age=3600; SameSite=Lax"
+@const DOM = utf8:"Example.COM"
+@const DOML = utf8:"example.com"
+@const DOMDOT = utf8:".example.com"
+@const DOMBAD = utf8:"exa mple.com"
+@const HOST = utf8:"www.example.com"
+@const HOST2 = utf8:"other.com"
+@const CPATH = utf8:"/x"
+@const RPATH = utf8:"/x/y"
+@const RPATH2 = utf8:"/xy"
+@const ROOTP = utf8:"/"
+@const HDR = utf8:"a=1; b=2"
+@const HDRBAD = utf8:"a=1; =2"
+@const BADNAME = utf8:"a b"
+@const BADVAL = utf8:"a;b"
+@const PAIRBAD = utf8:"a(b=v"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_cookie_last_error(out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_parse_set_cookie(bytes: ptr, len: u64) -> u64
+@extern sa_cookie_new(name: ptr, name_len: u64, value: ptr, value_len: u64) -> u64
+@extern sa_cookie_free(handle: u64) -> i32
+@extern sa_cookie_name(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_value(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_domain(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_path(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_serialize_pair(handle: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_cookie_expires(handle: u64, out: ptr) -> i32
+@extern sa_cookie_max_age(handle: u64, out: ptr) -> i32
+@extern sa_cookie_flags(handle: u64, o1: ptr, o2: ptr, o3: ptr) -> i32
+@extern sa_cookie_same_site(handle: u64, out: ptr) -> i32
+@extern sa_cookie_is_host_only(handle: u64, out: ptr) -> i32
+@extern sa_cookie_set_domain(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_path(handle: u64, bytes: ptr, len: u64) -> i32
+@extern sa_cookie_set_expires(handle: u64, unix: i64) -> i32
+@extern sa_cookie_set_max_age(handle: u64, secs: i64) -> i32
+@extern sa_cookie_clear_expiry(handle: u64) -> i32
+@extern sa_cookie_set_secure(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_http_only(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_partitioned(handle: u64, on: i32) -> i32
+@extern sa_cookie_set_same_site(handle: u64, mode: u32) -> i32
+@extern sa_cookie_is_expired(handle: u64, now: i64, out: ptr) -> i32
+@extern sa_cookie_domain_match(domain: ptr, domain_len: u64, host: ptr, host_len: u64, out: ptr) -> i32
+@extern sa_cookie_path_match(cp: ptr, cp_len: u64, rp: ptr, rp_len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_count(bytes: ptr, len: u64, out: ptr) -> i32
+@extern sa_cookie_header_pair_at(bytes: ptr, len: u64, index: u64) -> u64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    h = call @sa_cookie_new(&CNAME, 3, &CVAL, 3)
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_cookie_name(h, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    gp = load slot+0 as i64
+    v = load slot2+0 as i64
+    call @sa_print_bytes(&gp, v)
+    call @sa_print_bytes(&NL, 1)
+    st = call @sa_cookie_value(h, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    gp = load slot+0 as i64
+    v = load slot2+0 as i64
+    call @sa_print_bytes(&gp, v)
+    call @sa_print_bytes(&NL, 1)
+    st = call @sa_cookie_serialize_pair(h, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    gp = load slot+0 as i64
+    v = load slot2+0 as i64
+    call @sa_print_bytes(&gp, v)
+    call @sa_print_bytes(&NL, 1)
+    st = call @sa_cookie_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_cookie_free(h)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_cookie_name(h, slot, slot2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 7
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|} in
+     panb1_count t ".Lck_psc_invalid" = 2
+     && panb1_count t ".Lck_new_clamp" = 4
+     && panb1_count t ".Lck_dme_clamp" = 4
+     && panb1_count t ".Lck_pme_clamp" = 4
+     && panb1_count t ".Lck_hc_clamp" = 2
+     && panb1_count t ".Lck_ha_clamp" = 2
+     && panb1_count t "cmp r13, 1073741824" = 6
+     && panb1_count t "cmp r15, 1073741824" = 3
+     && panb1_count t "shl r13, 1" = 6
+     && panb1_count t "shl r15, 1" = 3);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
