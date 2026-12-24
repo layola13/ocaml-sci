@@ -32090,14 +32090,27 @@ static SA_UNUSED int32_t sa_cx_fs_read_into(int fd, void *buf,
                                             int64_t cap,
                                             int64_t *out_n) {
   /* interpreter fs_read_into: cap <= 0 reads nothing; a
-     single read otherwise.  Returns 0, -1 for the null
-     buffer shape (interpreter Runtime_error, caught as 6),
+     single read otherwise.  Returns 0, -1 for the over-cap
+     shape (interpreter allocation failure, caught as 6),
      or an fs_err_code */
   int64_t c = sa_cx_fs_i63(cap);
   long n;
   if (c <= 0) { *out_n = 0; return 0; }
-  if (c > SA_CX_DATA_MAX || !sa_cx_out_ok(buf, c)) return -1;
-  if (!buf) return -1;
+  if (c > SA_CX_DATA_MAX) return -1;
+  if (!buf) {
+    /* ff1 (92248): interp mem_copy_in on a null pointer is
+       a no-op, so a null-buffer read consumes like a real
+       one and returns 0 (EOF included), not the sentinel;
+       discard through a temp with a single read */
+    char *tmp = malloc((size_t)c);
+    if (!tmp) return -1;
+    n = (long)SA_CX_FS_READ(fd, tmp, c);
+    free(tmp);
+    if (n < 0) return sa_cx_fs_err();
+    *out_n = n;
+    return 0;
+  }
+  if (!sa_cx_out_ok(buf, c)) return -1;
   n = (long)SA_CX_FS_READ(fd, buf, c);
   if (n < 0) return sa_cx_fs_err();
   *out_n = n;
