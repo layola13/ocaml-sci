@@ -372,6 +372,30 @@ let run_batch_backend label (module S : Def_cache.STORE) =
           | Some st -> st.Def_cache.asm_closure = 2
           | None -> false)
      | [] -> false);
+  (* imm-only change patches the previous .o in place and
+     lands byte-identical to a fresh full encode *)
+  let asm_src_v4 = replace_once asm_src_v2 "y = add x, 2" "y = add x, 3" in
+  write src_a asm_src_v4;
+  let patched = batch "probe1" in
+  check (label ^ " batch imm-only obj-patch")
+    (match patched with
+     | ra :: _ ->
+         let r = ra.Def_cache.br_reason in
+         let rec has i =
+           i + 9 <= String.length r
+           && (String.sub r i 9 = "obj-patch" || has (i + 1))
+         in
+         has 0 && ra.Def_cache.br_code = 0
+     | [] -> false);
+  let fresh_dir = tmpdir ("batch-fresh-" ^ label) in
+  let (fresh, _st) =
+    Def_cache.assemble_obj (module S) ~dir:fresh_dir
+      ~source:asm_src_v4 ~envtag:"probe1" ~unit_id:"ba"
+      ~load_source:(fun src -> Compile.load_source src)
+      ~verify:Compile.verify
+  in
+  check (label ^ " batch obj-patch = fresh full encode")
+    (match fresh with Ok bytes -> read out_a = bytes | Error _ -> false);
   (* deleted .o is rebuilt, not skipped *)
   Sys.remove out_b;
   let rebuilt = batch "probe1" in

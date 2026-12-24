@@ -415,3 +415,63 @@ Probe: def_cache_test 135/0 (batch now exercised at
 parallel=2 on both stores, covering worker mutation replay:
 cold parallel, stat-skip, touch digest-skip, one-change
 closure=2, deleted-.o rebuild, envtag rekey).
+
+## Slope round 2: incremental .o patch + scale curve
+
+Batch changed units no longer re-merge the whole .o when the
+new fragment list is structure-identical to the layout stored
+at the previous render (same sections/sizes/labels/relocs/
+fixups/aligns; only payload bytes and rela addends may move,
+call fixups kind 0 only).  The patch is a list of byte ranges
+plus rela addend deltas applied in place to the previous .o;
+the layout meta now also stores the ELF section table, so the
+normal path never reads or rewrites the whole .o.  Any doubt
+(structure drift, totals mismatch, duplicate patched section,
+NOBITS payload, jmp/jcc fixup) falls back to the full merge.
+Changed-ness is judged on payload digests, not content keys:
+a same-key fragment overwritten by another unit copy must not
+be mistaken for the payload already in the .o.
+SA_DEFCACHE_PATCH_VERIFY=1 full-merges and byte-compares the
+patch result (failwith on diff); verified over the full
+100-module gradient, patch == full merge every round.
+Also: batch no longer MD5s the whole source per changed unit
+(touch detection is definition-hash based: changed=0 with a
+matching layout is an empty patch, reason digest-skip), new
+sections encode their fragment once, and the batch process
+raises its minor heap (whole-source allocation was GC-bound;
+job-read 0.86s -> 0.14s per 100 changed units).
+
+100-module gradient, independent rounds, load ~1.1-1.6:
+k=1 0.17, 5 0.28, 10 0.38, 20 0.91, 30 1.30, 50 2.09,
+60 3.07, 70 3.57, 80 3.90, 90 4.12, 100 4.86s.
+k=100 is still above the 3s target -- stated plainly.
+Remaining per-100 CPU: obj-render 1.55, emit-closure 1.39,
+split+edges+closure 1.37, skeleton-load 0.76, frag-decode
+0.48, skeleton-verify 0.33 (jobs=2, wall 4.92s profile round).
+
+Scale curve, samebench rules, k changed definitions in k modules:
+
+| N modules | hot | k=1 | k=5 | k=10 | k=50 | seed |
+|---|---|---|---|---|---|---|
+| 100 | 0.077 | 0.15 | 0.28 | 0.48 | 2.97 | 14.1s |
+| 200 | 0.043 | 0.15 | 0.28 | 0.35 | 2.86 | 22.3s |
+| 300 | 0.118 | 0.16 | 0.29 | 0.63 | 1.89 | 30.7s |
+| 500 | 0.163 | 0.16 | 0.29 | 0.55 | 2.04 | 47.7s |
+| 1000 | 0.345 | 0.16 | 0.29 | 0.41 | 1.90 | 86.5s |
+
+Load 1.2-2.5 across the run, so k=50 spread (1.89-2.97) is
+mostly load noise.  Reading: wall depends on k, not N --
+k=1/5 are flat 0.15/0.29s from 100 to 1000 modules, the
+stat scan is not the floor.  Fit wall ~= 0.12 + 0.037k
+(k=50 median ~2.0s); extrapolated k=100 ~= 3.8-4.9s,
+k=200 ~= 7.5-9.5s at any N in this range; the 3s line sits
+near k=75.  Hot scan grows slowly (1000 modules 0.35s,
+including 43 reprocessed units whose recorded .o stat moved).
+Skipped .o untouched every round.  Correctness sample still
+3/10 byte-identical vs fresh full (cross-module reused
+section caveat unchanged; patch itself is byte-equal to the
+full merge of the same fragments, verify-proven).
+
+Probe: def_cache_test 139/0 (new: imm-only batch change
+obj-patches and lands byte-identical to a fresh full encode,
+both stores), obj_encode all pass.

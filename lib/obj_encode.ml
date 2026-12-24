@@ -3049,3 +3049,560 @@ let merge_fragments (frs : fragment list) : (string, reject) result =
       Error
         { rj_stage = "internal"; rj_bucket = "internal";
           rj_why = "encoder internal: " ^ Printexc.to_string exn }
+
+(* ---------- incremental .o patch (def-cache slope) ----------
+
+   When a unit is rebuilt from fragments whose structure is
+   identical to the fragments that produced the previous .o --
+   same sections/payload lengths, labels, globals, types,
+   aliases, relocs (addends may differ), aligns, referenced
+   order, seq, and no branch fixups at all (so rel8 relaxation
+   cannot compact anything) -- the merged ELF is byte-identical
+   except for the changed fragments' payload bytes and any
+   changed reloc addends.  Patching those into a copy of the
+   previous .o skips the whole fragment merge + build_elf
+   (symtab/strtab/rela rebuild), which profiled at ~26ms of a
+   ~60ms changed unit on the 100-module gradient (2026-12-24).
+   Any doubt returns [None] and the caller full-merges exactly
+   as before; [changed] marks fragments whose content address
+   differs, everything else is trusted identical by that
+   address and not even compared. *)
+
+let fragment_structure_equal (a : fragment) (b : fragment) =
+  a.fr_seq = b.fr_seq
+  && a.fr_fixups = b.fr_fixups
+  && List.length a.fr_sections = List.length b.fr_sections
+  && List.for_all2
+       (fun (n1, t1, f1, g1, al1, p1, pay1)
+            (n2, t2, f2, g2, al2, p2, pay2) ->
+          n1 = n2 && t1 = t2 && f1 = f2 && g1 = g2 && al1 = al2
+          && p1 = p2 && String.length pay1 = String.length pay2)
+       a.fr_sections b.fr_sections
+  && a.fr_labels = b.fr_labels
+  && a.fr_globals = b.fr_globals
+  && List.sort compare a.fr_hidden = List.sort compare b.fr_hidden
+  && List.sort compare a.fr_types = List.sort compare b.fr_types
+  && a.fr_aliases = b.fr_aliases
+  && a.fr_aligns = b.fr_aligns
+  && a.fr_referenced = b.fr_referenced
+  && List.length a.fr_relocs = List.length b.fr_relocs
+  && List.for_all2
+       (fun (s1, o1, t1, l1, _) (s2, o2, t2, l2, _) ->
+          s1 = s2 && o1 = o2 && t1 = t2 && l1 = l2)
+       a.fr_relocs b.fr_relocs
+
+(* Payload as merge_fragment would place it at [base]: align
+   pads resized to the merged offset.  Returns the placed
+   bytes and the cumulative pad delta (placed length minus
+   payload length). *)
+let placed_payload name base payload aligns =
+  if aligns = [] then (payload, 0)
+  else
+  let sec_aligns =
+    List.filter (fun (asec, _, _, _, _) -> asec = name) aligns
+    |> List.sort (fun (_, a, _, _, sa) (_, b, _, _, sb) ->
+           if a <> b then compare a b else compare sa sb)
+  in
+  let bytes = ref payload in
+  let cum = ref 0 in
+  List.iter
+    (fun (_, astart, apad, aalign, _) ->
+       let pos = astart + !cum in
+       let merged_pos = base + pos in
+       let pad_new =
+         (aalign - (merged_pos mod aalign)) mod aalign
+       in
+       let delta = pad_new - apad in
+       if delta <> 0 then begin
+         let b = !bytes in
+         let fill =
+           if String.starts_with ~prefix:".text" name
+           then '\x90' else '\x00'
+         in
+         bytes :=
+           if delta > 0 then
+             String.sub b 0 (pos + apad)
+             ^ String.make delta fill
+             ^ String.sub b (pos + apad)
+                 (String.length b - pos - apad)
+           else
+             String.sub b 0 (pos + pad_new)
+             ^ String.sub b (pos + apad)
+                 (String.length b - pos - apad);
+         cum := !cum + delta
+       end)
+    sec_aligns;
+  (!bytes, !cum)
+
+(* Section table of a merged .o: (name, offset, size, type)
+   in header order, duplicates kept.  Stored in the def-cache
+   layout at render time so a later patch needs neither the
+   previous .o bytes nor a re-parse of its headers. *)
+let elf_sections (bytes : string)
+    : (string * int * int * int) list option =
+  try
+    let n = String.length bytes in
+    if n < 64 || String.sub bytes 0 4 <> "\x7fELF" then None
+    else begin
+      let b = Bytes.unsafe_of_string bytes in
+      let u16 off = Bytes.get_uint16_le b off in
+      let u32 off = Bytes.get_int32_le b off in
+      let u64 off = Int64.to_int (Bytes.get_int64_le b off) in
+      let shoff = u64 40 in
+      let shentsize = u16 58 in
+      let shnum = u16 60 in
+      let shstrndx = u16 62 in
+      if shentsize <> 64 || shnum = 0 || shstrndx >= shnum
+         || shoff + shnum * 64 > n
+      then None
+      else begin
+        let shdr i = shoff + i * 64 in
+        let shstr_off = u64 (shdr shstrndx + 24) in
+        let shstr_size = u64 (shdr shstrndx + 32) in
+        let sec_name i =
+          let noff = Int32.to_int (u32 (shdr i)) in
+          if noff >= shstr_size then failwith "shstr";
+          let start = shstr_off + noff in
+          let stop =
+            match String.index_from_opt bytes start '\x00' with
+            | Some e -> e
+            | None -> failwith "shstr"
+          in
+          String.sub bytes start (stop - start)
+        in
+        let acc = ref [] in
+        for i = shnum - 1 downto 1 do
+          acc :=
+            ( sec_name i, u64 (shdr i + 24), u64 (shdr i + 32),
+              Int32.to_int (u32 (shdr i + 4)) )
+            :: !acc
+        done;
+        Some !acc
+      end
+    end
+  with _ -> None
+
+(* Returns (ranges, addend_deltas): byte ranges to write into
+   the previous .o at file offsets, and (offset, delta) pairs
+   to add to the int64 rela addend already there.  The caller
+   applies them in place; no whole-.o read or rewrite. *)
+let try_patch_fragments ~(secs_list : (string * int * int * int) list)
+    ~(old_frs : fragment list) ~(new_frs : fragment list)
+    ~(changed : bool list)
+    : ((int * string) list * (int * int64) list) option =
+  let dbg msg =
+    if Sys.getenv_opt "SA_DEFCACHE_PATCH_DEBUG" <> None then
+      Printf.eprintf "[patch-debug] bail %s\n%!" msg
+  in
+  try
+    if List.length old_frs <> List.length new_frs
+       || List.length changed <> List.length new_frs
+    then begin dbg "header"; None end
+    else begin
+        let secs : (string, int * int * int) Hashtbl.t =
+          Hashtbl.create 32
+        in
+        (* duplicate names are normal (.group COMDAT sections);
+           a name we need to patch into must be unique, which
+           the lookups below enforce by keeping the first and
+           marking repeats with a sentinel size *)
+        List.iter
+          (fun (name, off, size, ty) ->
+             if Hashtbl.mem secs name then
+               Hashtbl.replace secs name (0, -1, 0)
+             else Hashtbl.replace secs name (off, size, ty))
+          secs_list;
+        begin
+          (* structural check on changed fragments only *)
+          let ok = ref true in
+          List.iter2
+            (fun chg (o, nw) ->
+               if chg && not (fragment_structure_equal o nw)
+               then begin
+                 ok := false;
+                 if Sys.getenv_opt "SA_DEFCACHE_PATCH_DEBUG" <> None
+                 then
+                   Printf.eprintf
+                     "[patch-debug] structure differ fixups o=%d n=%d secs %d/%d labels %d/%d relocs %d/%d aligns %d/%d seq %d/%d\n%!"
+                     (List.length o.fr_fixups)
+                     (List.length nw.fr_fixups)
+                     (List.length o.fr_sections)
+                     (List.length nw.fr_sections)
+                     (List.length o.fr_labels)
+                     (List.length nw.fr_labels)
+                     (List.length o.fr_relocs)
+                     (List.length nw.fr_relocs)
+                     (List.length o.fr_aligns)
+                     (List.length nw.fr_aligns) o.fr_seq nw.fr_seq
+               end;
+               if List.exists (fun (_, _, _, k, _, _, _) -> k <> 0)
+                    o.fr_fixups
+                  || List.exists (fun (_, _, _, k, _, _, _) -> k <> 0)
+                       nw.fr_fixups
+               then begin
+                 if !ok && Sys.getenv_opt "SA_DEFCACHE_PATCH_DEBUG" <> None
+                 then
+                   Printf.eprintf
+                     "[patch-debug] fixups present o=%d n=%d kinds=%s\n%!"
+                     (List.length o.fr_fixups)
+                     (List.length nw.fr_fixups)
+                     (String.concat ","
+                        (List.map
+                           (fun (_, _, _, k, _, _, _) ->
+                              string_of_int k)
+                           (List.filteri (fun i _ -> i < 8)
+                              nw.fr_fixups)));
+                 ok := false
+               end)
+            changed (List.combine old_frs new_frs);
+          if not !ok then begin dbg "structure"; None end
+          else begin
+            (* merge bases + section totals, mirroring
+               merge_fragment placement *)
+            let cum : (string, int) Hashtbl.t = Hashtbl.create 16 in
+            let placements = ref [] in
+            (* (frag idx, section, base, placed bytes) for
+               changed fragments; totals for every section *)
+            List.iteri
+              (fun idx (chg, nw) ->
+                 List.iter
+                   (fun (name, _ty, _fl, _g, _al, _p, payload) ->
+                      let base =
+                        match Hashtbl.find_opt cum name with
+                        | Some c -> c
+                        | None -> 0
+                      in
+                      let (placed, delta) =
+                        placed_payload name base payload nw.fr_aligns
+                      in
+                      Hashtbl.replace cum name
+                        (base + String.length payload + delta);
+                      if chg then
+                        placements :=
+                          (idx, name, base, placed) :: !placements)
+                   nw.fr_sections)
+              (List.combine changed new_frs);
+            (* section totals must match the old ELF exactly *)
+            let totals_ok =
+              Hashtbl.fold
+                (fun name total acc ->
+                   acc
+                   &&
+                   match Hashtbl.find_opt secs name with
+                   | Some (_, size, _) -> size = total
+                   | None -> total = 0)
+                cum true
+            in
+            if not totals_ok then begin dbg "totals"; None end
+            else begin
+              let ranges = ref [] in
+              let bad = ref false in
+              List.iter
+                (fun (_idx, name, base, placed) ->
+                   match Hashtbl.find_opt secs name with
+                   | Some (off, size, ty) ->
+                       if ty = 8 (* NOBITS: no file bytes *) then begin
+                         if String.exists (fun c -> c <> '\x00') placed
+                         then bad := true
+                       end else if base + String.length placed > size
+                       then bad := true
+                       else if placed <> "" then
+                         ranges := (off + base, placed) :: !ranges
+                   | None ->
+                       if placed <> "" then bad := true)
+                !placements;
+              if !bad then begin dbg "placement"; None end
+              else begin
+                (* Call fixups (kind 0, the only kind allowed):
+                   build_elf either patches rel32 directly
+                   (local label, same section) or emits a PLT
+                   fixup reloc.  Changed fragments' payloads were
+                   just blitted with imm32=0 at call sites, so
+                   direct patches must be re-applied; fixup
+                   relocs are structure-identical and already
+                   correct in the old .rela, but they occupy
+                   rank slots for addend patching below. *)
+                let fixup_bad = ref false in
+                (* fragment section bases, for merged offsets *)
+                let frag_bases : (string, int) Hashtbl.t array =
+                  Array.make (List.length new_frs)
+                    (Hashtbl.create 4)
+                in
+                let cum2 : (string, int) Hashtbl.t =
+                  Hashtbl.create 16
+                in
+                List.iteri
+                  (fun idx nw ->
+                     let tbl = Hashtbl.create 8 in
+                     List.iter
+                       (fun (name, _t, _f, _g, _a, _p, payload) ->
+                          let base =
+                            match Hashtbl.find_opt cum2 name with
+                            | Some c -> c
+                            | None -> 0
+                          in
+                          Hashtbl.replace tbl name base;
+                          let (_, delta) =
+                            placed_payload name base payload
+                              nw.fr_aligns
+                          in
+                          Hashtbl.replace cum2 name
+                            (base + String.length payload + delta))
+                       nw.fr_sections;
+                     frag_bases.(idx) <- tbl)
+                  new_frs;
+                let merged_off idx sec off =
+                  let nw = List.nth new_frs idx in
+                  let base =
+                    match Hashtbl.find_opt frag_bases.(idx) sec with
+                    | Some b -> b
+                    | None -> failwith "fixup section"
+                  in
+                  if nw.fr_aligns = [] then base + off
+                  else begin
+                    let aligns =
+                      List.filter
+                        (fun (asec, _, _, _, _) -> asec = sec)
+                        nw.fr_aligns
+                      |> List.sort
+                           (fun (_, a, _, _, sa) (_, b, _, _, sb) ->
+                              if a <> b then compare a b
+                              else compare sa sb)
+                    in
+                    let cumd = ref 0 in
+                    let shift = ref 0 in
+                    List.iter
+                      (fun (_, astart, apad, aalign, _) ->
+                         let pos = astart + !cumd in
+                         let pad_new =
+                           (aalign - ((base + pos) mod aalign))
+                           mod aalign
+                         in
+                         cumd := !cumd + (pad_new - apad);
+                         if off >= astart + apad then shift := !cumd)
+                      aligns;
+                    base + off + !shift
+                  end
+                in
+                (* Re-apply direct rel32 patches in changed
+                   fragments.  A call fixup is direct-patched by
+                   build_elf only for a local label in the same
+                   section, and local labels are defined in the
+                   fragment that references them; anything else
+                   is a PLT fixup reloc, already correct in the
+                   old .rela.  A local label not defined in its
+                   fragment bails to full merge. *)
+                List.iteri
+                  (fun idx (chg, nw) ->
+                     if chg then
+                       List.iter
+                         (fun (fsec, foff, _fstart, _kind, _short,
+                               flabel, _fplt) ->
+                            if is_local_label flabel then
+                              match
+                                List.find_opt
+                                  (fun (name, _, _, _) ->
+                                     name = flabel)
+                                  nw.fr_labels
+                              with
+                              | Some (_, tsec, toff, _)
+                                when tsec = fsec ->
+                                  let mfoff =
+                                    merged_off idx fsec foff
+                                  in
+                                  let mtoff =
+                                    merged_off idx tsec toff
+                                  in
+                                  (match
+                                     Hashtbl.find_opt secs fsec
+                                   with
+                                   | Some (off, size, ty)
+                                     when ty <> 8
+                                          && mfoff + 4 <= size ->
+                                       let b = Bytes.create 4 in
+                                       Bytes.set_int32_le b 0
+                                         (Int32.of_int
+                                            (mtoff - (mfoff + 4)));
+                                       ranges :=
+                                         ( off + mfoff,
+                                           Bytes.unsafe_to_string b )
+                                         :: !ranges
+                                   | _ -> fixup_bad := true)
+                              | _ -> fixup_bad := true)
+                         nw.fr_fixups)
+                  (List.combine changed new_frs);
+                (* fixup reloc roffs, for addend rank below;
+                   computed only when an addend actually changed *)
+                let fixup_reloc_roffs () =
+                  let acc = ref [] in
+                  List.iteri
+                    (fun idx nw ->
+                       List.iter
+                         (fun (fsec, foff, _fstart, _kind, _short,
+                               flabel, _fplt) ->
+                            let internal =
+                              is_local_label flabel
+                              && List.exists
+                                   (fun (name, tsec, _, _) ->
+                                      name = flabel && tsec = fsec)
+                                   nw.fr_labels
+                            in
+                            if not internal then
+                              acc :=
+                                (fsec, merged_off idx fsec foff)
+                                :: !acc)
+                         nw.fr_fixups)
+                    new_frs;
+                  !acc
+                in
+                if !fixup_bad then begin dbg "fixup"; None end
+                else begin
+                (* reloc addend patches for changed fragments *)
+                let addend_changes = ref [] in
+                List.iteri
+                  (fun idx (chg, (o, nw)) ->
+                     if chg then
+                       List.iter2
+                         (fun (s, off, _t, _l, add_o)
+                              (_, _, _, _, add_n) ->
+                            if add_o <> add_n then
+                              addend_changes :=
+                                (idx, s, off, add_o, add_n)
+                                :: !addend_changes)
+                         o.fr_relocs nw.fr_relocs)
+                  (List.combine changed
+                     (List.combine old_frs new_frs));
+                if List.length !addend_changes > 64 then begin dbg "addends"; None end
+                else begin
+                  (* merged roff of a reloc: fragment section
+                     base + off + align shift at off.  Bases are
+                     recomputed per fragment on demand from the
+                     same placement walk (changed fragments are
+                     few; the walk is sections-only). *)
+                  let frag_bases : (string, int) Hashtbl.t array =
+                    Array.make (List.length new_frs)
+                      (Hashtbl.create 4)
+                  in
+                  let cum2 : (string, int) Hashtbl.t =
+                    Hashtbl.create 16
+                  in
+                  List.iteri
+                    (fun idx nw ->
+                       let tbl = Hashtbl.create 8 in
+                       List.iter
+                         (fun (name, _t, _f, _g, _a, _p, payload) ->
+                            let base =
+                              match Hashtbl.find_opt cum2 name with
+                              | Some c -> c
+                              | None -> 0
+                            in
+                            Hashtbl.replace tbl name base;
+                            let (_, delta) =
+                              placed_payload name base payload
+                                nw.fr_aligns
+                            in
+                            Hashtbl.replace cum2 name
+                              (base + String.length payload + delta))
+                         nw.fr_sections;
+                       frag_bases.(idx) <- tbl)
+                    new_frs;
+                  (* rank + patch each changed addend; merged
+                     roff uses the owning fragment's base and
+                     its align shifts replayed at that base *)
+                  let merged_roff idx sec off =
+                    let nw = List.nth new_frs idx in
+                    let base =
+                      match Hashtbl.find_opt frag_bases.(idx) sec with
+                      | Some b -> b
+                      | None -> failwith "reloc section"
+                    in
+                    let aligns =
+                      List.filter
+                        (fun (asec, _, _, _, _) -> asec = sec)
+                        nw.fr_aligns
+                      |> List.sort
+                           (fun (_, a, _, _, sa) (_, b, _, _, sb) ->
+                              if a <> b then compare a b
+                              else compare sa sb)
+                    in
+                    let cumd = ref 0 in
+                    let shift = ref 0 in
+                    List.iter
+                      (fun (_, astart, apad, aalign, _) ->
+                         let pos = astart + !cumd in
+                         let pad_new =
+                           (aalign - ((base + pos) mod aalign))
+                           mod aalign
+                         in
+                         cumd := !cumd + (pad_new - apad);
+                         if off >= astart + apad then shift := !cumd)
+                      aligns;
+                    base + off + !shift
+                  in
+                  let bad2 = ref false in
+                  let addend_deltas = ref [] in
+                  List.iter
+                    (fun (idx, sec, off, add_o, add_n) ->
+                       let target = merged_roff idx sec off in
+                       (* rank among direct relocs of [sec] in
+                          merged order (roff, then emission) *)
+                       let rank = ref 0 in
+                       let emission = ref 0 in
+                       let my_emission = ref (-1) in
+                       List.iteri
+                         (fun fi nw ->
+                            List.iter
+                              (fun (s, o, _t, _l, _a) ->
+                                 if s = sec then begin
+                                   let r = merged_roff fi s o in
+                                   if fi = idx && o = off
+                                      && !my_emission < 0
+                                   then my_emission := !emission;
+                                   incr emission;
+                                   ignore r
+                                 end)
+                              nw.fr_relocs)
+                         new_frs;
+                       List.iter
+                         (fun (s, r) ->
+                            if s = sec && r <= target then incr rank)
+                         (fixup_reloc_roffs ());
+                       let emission2 = ref 0 in
+                       List.iteri
+                         (fun fi nw ->
+                            List.iter
+                              (fun (s, o, _t, _l, _a) ->
+                                 if s = sec then begin
+                                   let r = merged_roff fi s o in
+                                   if r < target
+                                      || (r = target
+                                          && !emission2 < !my_emission)
+                                   then incr rank;
+                                   incr emission2
+                                 end)
+                              nw.fr_relocs)
+                         new_frs;
+                       match Hashtbl.find_opt secs (".rela" ^ sec) with
+                       | Some (roff, rsize, _) ->
+                           if (!rank + 1) * 24 > rsize then
+                             bad2 := true
+                           else
+                             (* ELF addend = fragment addend +
+                                section-symbol delta; patch by
+                                the fragment-level delta only *)
+                             addend_deltas :=
+                               ( roff + !rank * 24 + 16,
+                                 Int64.sub add_n add_o )
+                               :: !addend_deltas
+                       | None -> bad2 := true)
+                    !addend_changes;
+                  if !bad2 then begin dbg "rela"; None end
+                  else Some (List.rev !ranges, !addend_deltas)
+                end
+                end
+              end
+            end
+          end
+        end
+    end
+  with e -> dbg ("exn " ^ Printexc.to_string e); None

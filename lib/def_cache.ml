@@ -633,6 +633,9 @@ module Duck_store : STORE = struct
         (die (Duck_db.upsert_changed_rows t.db "asm_meta" "k"
                 (List.map
                    (fun (k, v) -> [ Duck_db.Text k; Duck_db.Text v ]) kvs)));
+      List.iter
+        (fun (k, v) -> Hashtbl.replace t.meta_cache k (Some v))
+        kvs;
       t.dirty <- true
     end
 
@@ -978,6 +981,9 @@ type splice_parts = {
 type asm_out =
   | Text_out of string
   | Obj_out of string
+  | Patch_out of (int * string) list * (int * int64) list
+    (* ranges + rela addend deltas to apply in place to the
+       previous .o; only when the caller allows patching *)
   | Obj_fallback_out of string * string (* why, asm text *)
 
 (* Duck Text cells are length-prefixed binary-safe, so the
@@ -986,8 +992,23 @@ type asm_out =
 let fragment_string_of_fragment fr =
   "FRAG2\n" ^ Marshal.to_string (2, fr) []
 
+let encoded_text_memo :
+    (string, (Obj_encode.fragment, Obj_encode.reject) result) Hashtbl.t =
+  Hashtbl.create 256
+
+let encode_text_memo text =
+  let k = hash_of text in
+  match Hashtbl.find_opt encoded_text_memo k with
+  | Some r -> r
+  | None ->
+      if Hashtbl.length encoded_text_memo > 4096 then
+        Hashtbl.clear encoded_text_memo;
+      let r = Obj_encode.encode_fragment_string text in
+      Hashtbl.replace encoded_text_memo k r;
+      r
+
 let fragment_string_of_text text =
-  match Obj_encode.encode_fragment_string text with
+  match encode_text_memo text with
   | Ok fr -> fragment_string_of_fragment fr
   | Error _ -> ""
 
@@ -1056,23 +1077,24 @@ let render_text_parts parts =
 let decoded_frag_cache : (string, Obj_encode.fragment) Hashtbl.t =
   Hashtbl.create 1024
 
-let encoded_text_cache :
-    (string, (Obj_encode.fragment, Obj_encode.reject) result) Hashtbl.t =
-  Hashtbl.create 256
+(* (payload, structure) digests by fragment content key: the
+   same key recurs across units in a batch, and digesting
+   ~1MB of payload + marshaling structure per unit was most
+   of the patch path's remaining render cost.  Keyed by the
+   content address, but the digest is of the actual fragment
+   in hand, so a same-key overwrite with different payload
+   still digests differently on first sight in this process;
+   across processes the layout digest comparison catches it. *)
+let frag_digest_cache :
+    (string, Obj_encode.fragment * (string * string)) Hashtbl.t =
+  Hashtbl.create 1024
 
-let render_obj_parts parts =
+(* Collect the encoded fragments for [parts] in order
+   (prefix, functions, suffix) without merging.  Returns
+   (result, backfilled entries). *)
+let collect_obj_fragments parts =
   let backfill = ref [] in
-  let frag_of_text text =
-    let k = hash_of text in
-    match Hashtbl.find_opt encoded_text_cache k with
-    | Some r -> r
-    | None ->
-        if Hashtbl.length encoded_text_cache > 4096 then
-          Hashtbl.clear encoded_text_cache;
-        let r = Obj_encode.encode_fragment_string text in
-        Hashtbl.replace encoded_text_cache k r;
-        r
-  in
+  let frag_of_text = encode_text_memo in
   let rec collect acc = function
     | [] -> Ok (List.rev acc)
     | (_, New_section sec) :: rest ->
@@ -1099,24 +1121,35 @@ let render_obj_parts parts =
   let pre = frag_of_text parts.sp_prefix in
   let mids = collect [] parts.sp_parts in
   let suf = frag_of_text parts.sp_suffix in
-  let t1 = Unix.gettimeofday () in
   if prof then
-    Printf.eprintf "[defcache-prof] frag-decode %.3fs\n%!" (t1 -. t0);
+    Printf.eprintf "[defcache-prof] frag-decode %.3fs\n%!"
+      (Unix.gettimeofday () -. t0);
   let result =
     match (pre, mids, suf) with
-    | Ok pre, Ok mids, Ok suf ->
-        (match Obj_encode.merge_fragments (pre :: mids @ [ suf ]) with
-         | Ok bytes ->
-             if prof then
-               Printf.eprintf "[defcache-prof] frag-merge+elf %.3fs\n%!"
-                 (Unix.gettimeofday () -. t1);
-             Ok bytes
-         | Error rj -> Error rj.Obj_encode.rj_why)
+    | Ok pre, Ok mids, Ok suf -> Ok (pre :: mids @ [ suf ])
     | Error rj, _, _ -> Error rj.Obj_encode.rj_why
     | _, Error why, _ -> Error why
     | _, _, Error rj -> Error rj.Obj_encode.rj_why
   in
   (result, !backfill)
+
+let render_obj_parts parts =
+  let prof = Sys.getenv_opt "SA_DEFCACHE_PROFILE" <> None in
+  let t0 = Unix.gettimeofday () in
+  let (collected, backfill) = collect_obj_fragments parts in
+  let result =
+    match collected with
+    | Error why -> Error why
+    | Ok frags ->
+        (match Obj_encode.merge_fragments frags with
+         | Ok bytes ->
+             if prof then
+               Printf.eprintf "[defcache-prof] frag-merge+elf %.3fs\n%!"
+                 (Unix.gettimeofday () -. t0);
+             Ok bytes
+         | Error rj -> Error rj.Obj_encode.rj_why)
+  in
+  (result, backfill)
 
 type hot_record = {
   hot_source_digest : string;
@@ -1130,7 +1163,7 @@ type hot_record = {
 
 let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~close_store ~dir:_ ~source ~envtag
     ~unit_id ~hot_meta_key ~source_digest ~load_source ~verify
-    ~obj ~seed_fragments ~store_hot =
+    ~obj ~seed_fragments ~store_hot ~prev_obj ~allow_patch =
   let prof = Sys.getenv_opt "SA_DEFCACHE_PROFILE" <> None in
   let t_prof = ref (Unix.gettimeofday ()) in
   let mark label =
@@ -1150,6 +1183,25 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
      (Digest over the bytes) is recomputed. *)
   let manifest_key = "asm_manifest:" ^ unit_id in
   let manifest2_key = "asm_manifest2:" ^ unit_id in
+  let layout_key = "asm_layout:" ^ unit_id in
+  (* Previous render layout for the incremental .o patch:
+     (envtag, fragment keys in render order -- prefix, funcs,
+     suffix).  Read before store_back overwrites it. *)
+  let old_layout :
+      (string * string list * (string * string) list
+       * (string * int * int * int) list) option =
+    if not obj then None
+    else
+      match S.get_meta store layout_key with
+      | None -> None
+      | Some v ->
+          (try
+             Some
+               (unmarshal_cell v
+                : string * string list * (string * string) list
+                  * (string * int * int * int) list)
+           with _ -> None)
+  in
   let (old_hash_list, old_edge_list, old_norm_list, old_edges_v2) :
       (string * string) list * (string * string) list
       * (string * string) list * edge list option =
@@ -1505,6 +1557,37 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
   in
   mark "fingerprint";
   let func_keys = List.map (fun n -> (n, key_of n)) func_order in
+  (* Touch/checkout-refresh: no definition changed and the
+     previous render layout keys match, so the live .o already
+     represents this source exactly -- patch nothing, skip
+     skeleton/emit/render entirely. *)
+  let unchanged_patch =
+    if allow_patch && changed = [] && deleted = [] then
+      match old_layout with
+      | Some (old_env, old_keys, _, _)
+        when old_env = envtag
+             && List.length old_keys = List.length func_keys + 2
+             && List.for_all2
+                  (fun (_, k) ok -> k = ok)
+                  func_keys
+                  (List.filteri
+                     (fun i _ ->
+                        i >= 1 && i <= List.length func_keys)
+                     old_keys) ->
+          Some
+            ( Patch_out ([], []),
+              { asm_store_name = S.name;
+                asm_defs = List.length defs;
+                asm_funcs = List.length func_order;
+                asm_changed = 0; asm_closure = 0;
+                asm_reused = List.length func_order;
+                asm_full = false; asm_reason = "digest-skip" } )
+      | _ -> None
+    else None
+  in
+  match unchanged_patch with
+  | Some r -> close_store (); r
+  | None ->
   let cached : (string, asm_entry) Hashtbl.t = Hashtbl.create 64 in
   List.iter
     (fun a -> Hashtbl.replace cached a.a_name a)
@@ -1553,7 +1636,45 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
     else if reused_names = [] then Some "no-section-hits"
     else None
   in
-  let store_back ?hot new_entries =
+  let store_back ?hot ?layout new_entries =
+    (* layout: prefix/suffix fragments ride the section store
+       under their text hash so a later patch can fetch the
+       exact fragments that produced the previous .o *)
+    let layout_entries =
+      match layout with
+      | None -> []
+      | Some (prefix, suffix, _keys, _digests, _secs) ->
+          (* fragment only (no section text: suffix text is
+             ~MB per unit and journaled per store), and only
+             when the store does not already hold that key --
+             re-storing an identical suffix fragment per unit
+             per round ballooned the duck journal by ~1.4MB
+             per unit (measured 2026-12-24) *)
+          let present =
+            let tbl : (string, unit) Hashtbl.t = Hashtbl.create 4 in
+            (try
+               List.iter
+                 (fun a -> Hashtbl.replace tbl a.a_key ())
+                 (S.fetch_asm_obj store
+                    [ hash_of prefix; hash_of suffix ])
+             with _ -> ());
+            tbl
+          in
+          List.filter_map
+            (fun (name, text) ->
+               if Hashtbl.mem present (hash_of text) then None
+               else
+                 let frag = fragment_string_of_text text in
+                 if frag = "" then None
+                 else
+                   Some
+                     { a_key = hash_of text; a_name = name;
+                       a_hash = hash_of text; a_section = "";
+                       a_texts = []; a_panics = []; a_impure = true;
+                       a_fragment = frag })
+            [ ("__dc_prefix__", prefix); ("__dc_suffix__", suffix) ]
+    in
+    let new_entries = new_entries @ layout_entries in
     S.store_asm store new_entries ~deleted;
     let manifest2 =
       ( List.map (fun d -> (d.name, d.hash)) defs,
@@ -1566,6 +1687,13 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
        downgraded binary its changed-set precision, never
        correctness (fingerprint keys guard reuse). *)
     let kvs = [ (manifest2_key, marshal_cell manifest2) ] in
+    let kvs =
+      match layout with
+      | Some (_, _, keys, digests, secs) ->
+          (layout_key, marshal_cell (envtag, keys, digests, secs))
+          :: kvs
+      | _ -> kvs
+    in
     let kvs =
       match hot with
       | Some (prefix, suffix)
@@ -1649,14 +1777,267 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
       close_store ();
       (Text_out (render_text_parts parts), st)
     end else
-      match render_obj_parts parts with
-      | (Ok bytes, backfill) ->
-          mark "obj-render";
-          store_back ?hot (new_entries @ backfill);
-          mark "obj-store";
-          close_store ();
-          mark "obj-close";
-          (Obj_out bytes, st)
+      match collect_obj_fragments parts with
+      | (Ok frags, backfill) ->
+          let part_key (name, part) =
+            match part with
+            | Cached_section a -> a.a_key
+            | New_section _ -> key_of name
+          in
+          let new_keys =
+            hash_of parts.sp_prefix
+            :: List.map part_key parts.sp_parts
+            @ [ hash_of parts.sp_suffix ]
+          in
+          (* Incremental .o patch: structure-identical fragments
+             patch into the previous .o, skipping merge+ELF.
+             Any doubt falls through to the full merge. *)
+          (* payload digest per fragment: a content-addressed
+             key does not guarantee the stored fragment payload
+             is the one in the previous .o (another unit may
+             have overwritten the same key with a section whose
+             stack layout differs -- the known cross-module
+             reuse caveat), so changed-ness for patching is
+             judged on payload bytes, not keys *)
+          let frag_digest fr =
+            let payload_digest =
+              hash_of
+                (String.concat "\x00"
+                   (List.map
+                      (fun (name, _t, _f, _g, _a, _p, payload) ->
+                         name ^ ":" ^ string_of_int
+                           (String.length payload) ^ ":" ^ payload)
+                      fr.Obj_encode.fr_sections))
+            in
+            (* structure digest: everything build_elf reads
+               besides payload bytes and reloc addends.  The
+               previous .o was built from the layout fragments,
+               so patching is only sound when every fragment's
+               structure still matches the layout's. *)
+            let structure_digest =
+              hash_of
+                (Marshal.to_string
+                   ( List.map
+                       (fun (n, t, f, g, a, p, pay) ->
+                          (n, t, f, g, a, p, String.length pay))
+                       fr.Obj_encode.fr_sections,
+                     fr.Obj_encode.fr_labels,
+                     fr.Obj_encode.fr_globals,
+                     List.sort compare fr.Obj_encode.fr_hidden,
+                     List.sort compare fr.Obj_encode.fr_types,
+                     fr.Obj_encode.fr_aliases,
+                     List.map
+                       (fun (sec, off, ty, lab, _) ->
+                          (sec, off, ty, lab))
+                       fr.Obj_encode.fr_relocs,
+                     fr.Obj_encode.fr_fixups,
+                     fr.Obj_encode.fr_aligns,
+                     fr.Obj_encode.fr_referenced,
+                     fr.Obj_encode.fr_seq )
+                   [])
+            in
+            (payload_digest, structure_digest)
+          in
+          let new_digests =
+            List.map2
+              (fun key fr ->
+                 match Hashtbl.find_opt frag_digest_cache key with
+                 | Some (cached_fr, d) when cached_fr == fr -> d
+                 | _ ->
+                     if Hashtbl.length frag_digest_cache > 16384
+                     then Hashtbl.clear frag_digest_cache;
+                     let d = frag_digest fr in
+                     Hashtbl.replace frag_digest_cache key (fr, d);
+                     d)
+              new_keys frags
+          in
+          let patched =
+            if Sys.getenv_opt "SA_DEFCACHE_PATCH_DEBUG" <> None then
+              Printf.eprintf
+                "[patch-debug] prev=%b layout=%b new_keys=%d\n%!"
+                (prev_obj <> None) (old_layout <> None)
+                (List.length new_keys);
+            match old_layout with
+            | Some (old_env, old_keys, old_digests, old_secs)
+              when allow_patch && old_env = envtag
+                   && List.length old_keys = List.length new_keys
+                   && List.length old_digests
+                      = List.length new_digests ->
+                (try
+                   let fetched : (string, asm_entry) Hashtbl.t =
+                     Hashtbl.create 64
+                   in
+                   List.iter
+                     (fun a -> Hashtbl.replace fetched a.a_key a)
+                     (S.fetch_asm_obj store old_keys);
+                   let old_frags =
+                     List.map
+                       (fun k ->
+                          match Hashtbl.find_opt fetched k with
+                          | None -> raise Not_found
+                          | Some a ->
+                              (match
+                                 Hashtbl.find_opt decoded_frag_cache k
+                               with
+                               | Some fr -> fr
+                               | None ->
+                                   (match fragment_of_entry a with
+                                    | Ok (fr, _) ->
+                                        Hashtbl.replace
+                                          decoded_frag_cache k fr;
+                                        fr
+                                    | Error _ -> raise Not_found)))
+                       old_keys
+                   in
+                   if not
+                        (List.for_all2
+                           (fun (_, os) (_, ns) -> os = ns)
+                           old_digests new_digests)
+                   then None
+                   else
+                   let changed =
+                     List.map2
+                       (fun (op, _) (np, _) -> op <> np)
+                       old_digests new_digests
+                   in
+                   Obj_encode.try_patch_fragments
+                     ~secs_list:old_secs
+                     ~old_frs:old_frags ~new_frs:frags ~changed
+                 with e ->
+                   if Sys.getenv_opt "SA_DEFCACHE_PATCH_DEBUG" <> None
+                   then
+                     Printf.eprintf "[patch-debug] fetch exn %s\n%!"
+                       (Printexc.to_string e);
+                   None)
+            | _ -> None
+          in
+          let merged =
+            match patched with
+            | Some (ranges, deltas) ->
+                if Sys.getenv_opt "SA_DEFCACHE_PATCH_VERIFY" = Some "1"
+                then
+                  (match (prev_obj, Obj_encode.merge_fragments frags) with
+                   | (Some old_bytes, Ok full) ->
+                       let out = Bytes.of_string old_bytes in
+                       List.iter
+                         (fun (off, bytes) ->
+                            Bytes.blit_string bytes 0 out off
+                              (String.length bytes))
+                         ranges;
+                       List.iter
+                         (fun (off, delta) ->
+                            Bytes.set_int64_le out off
+                              (Int64.add
+                                 (Bytes.get_int64_le out off) delta))
+                         deltas;
+                       if Bytes.unsafe_to_string out <> full then begin
+                         let oc = open_out_bin "/tmp/patch.o" in
+                         output_bytes oc out; close_out oc;
+                         let oc = open_out_bin "/tmp/full.o" in
+                         output_string oc full; close_out oc;
+                         failwith
+                           (Printf.sprintf
+                              "def-cache: patch bytes differ from full merge unit=%s"
+                              unit_id)
+                       end
+                   | (_, Error rj) ->
+                       failwith
+                         ("def-cache: patch ok but merge rejects: "
+                          ^ rj.Obj_encode.rj_why)
+                   | (None, Ok _) ->
+                       failwith
+                         "def-cache: patch verify needs prev_obj");
+                Ok (Patch_out (ranges, deltas), true)
+            | None ->
+                (match Obj_encode.merge_fragments frags with
+                 | Ok bytes -> Ok (Obj_out bytes, false)
+                 | Error rj -> Error rj.Obj_encode.rj_why)
+          in
+          (match merged with
+           | Ok (out, was_patch) ->
+               mark "obj-render";
+               let secs =
+                 match (out, old_layout) with
+                 | (Patch_out _, Some (_, _, _, old_secs)) -> old_secs
+                 | (Obj_out bytes, _) ->
+                     (match Obj_encode.elf_sections bytes with
+                      | Some secs -> secs
+                      | None -> [])
+                 | _ -> []
+               in
+               store_back ?hot
+                 ~layout:
+                   (parts.sp_prefix, parts.sp_suffix, new_keys,
+                    new_digests, secs)
+                 (new_entries @ backfill);
+               mark "obj-store";
+               close_store ();
+               mark "obj-close";
+               ( out,
+                 if was_patch then
+                   { st with
+                     asm_reason = st.asm_reason ^ "+obj-patch" }
+                 else st )
+           | Error why ->
+               (* merge reject: same fallback as a collect error *)
+               let missing_keys =
+                 List.filter_map
+                   (fun (_, part) ->
+                      match part with
+                      | Cached_section a when a.a_section = "" ->
+                          Some a.a_key
+                      | _ -> None)
+                   parts.sp_parts
+               in
+               let fetched : (string, string) Hashtbl.t =
+                 Hashtbl.create 16
+               in
+               if missing_keys <> [] then
+                 (try
+                    List.iter
+                      (fun a ->
+                         Hashtbl.replace fetched a.a_key a.a_section)
+                      (S.fetch_asm store missing_keys)
+                  with _ -> ());
+               let filled =
+                 { parts with
+                   sp_parts =
+                     List.map
+                       (fun (n, part) ->
+                          match part with
+                          | Cached_section a when a.a_section = "" ->
+                              ( n,
+                                Cached_section
+                                  { a with
+                                    a_section =
+                                      (match
+                                         Hashtbl.find_opt fetched
+                                           a.a_key
+                                       with
+                                       | Some s -> s
+                                       | None -> "") } )
+                          | _ -> (n, part))
+                       parts.sp_parts }
+               in
+               let complete =
+                 List.for_all
+                   (fun (_, part) ->
+                      match part with
+                      | Cached_section a -> a.a_section <> ""
+                      | New_section _ -> true)
+                   filled.sp_parts
+               in
+               let text =
+                 if complete then render_text_parts filled
+                 else
+                   Emit_asm.emit_asm ~mode:Emit_asm.Object
+                     ~hash_text_labels:true (load_full ())
+               in
+               store_back ?hot new_entries;
+               close_store ();
+               ( Obj_fallback_out (why, text),
+                 { st with
+                   asm_reason = st.asm_reason ^ "+obj-fallback" } ))
       | (Error why, _backfill) ->
           (* Fallback .s must be complete: reused duck entries
              are fragment-only (a_section=""), so fetch their
@@ -2093,7 +2474,8 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
 
 let assemble_gen (type a) (module S : STORE with type t = a)
     ~shared_store ~dir ~source ~source_digest ~envtag ~unit_id
-    ~load_source ~verify ~obj ~seed_fragments ~store_hot =
+    ~load_source ~verify ~obj ~seed_fragments ~store_hot
+    ~prev_obj ~allow_patch =
   (* Cache keys cover only the root source text.  A unit that
      still carries @import / INCLUDE-family tokens depends on
      files outside the key, so it must bypass the cache
@@ -2138,10 +2520,16 @@ let assemble_gen (type a) (module S : STORE with type t = a)
   let source_digest =
     match source_digest with
     | Some d -> d
-    | None -> hash_of source
+    | None ->
+        (* batch callers pass None with allow_patch: the whole
+           -source MD5 (~6ms per MB-scale unit) buys only the
+           hot-record check, which batch stat-skip supersedes *)
+        if allow_patch then "" else hash_of source
   in
   let hot_meta_key = "asm_hot:" ^ unit_id in
   let hot_hit =
+    if allow_patch then None
+    else
     match S.get_meta store0 hot_meta_key with
     | None -> None
     | Some v ->
@@ -2159,6 +2547,7 @@ let assemble_gen (type a) (module S : STORE with type t = a)
       ~dir ~source
       ~envtag ~unit_id ~hot_meta_key ~source_digest
       ~load_source ~verify ~obj ~seed_fragments ~store_hot
+      ~prev_obj ~allow_patch
   in
   match hot_hit with
   | Some r ->
@@ -2209,7 +2598,7 @@ let assemble_asm ?(seed_fragments = false) (module S : STORE) ~dir
     assemble_gen (module S) ~shared_store:None ~dir ~source
       ~source_digest:None ~envtag
       ~unit_id ~load_source ~verify ~obj:false ~seed_fragments
-      ~store_hot:true
+      ~store_hot:true ~prev_obj:None ~allow_patch:false
   with
   | (Text_out text, st) -> (text, st)
   | _ -> failwith "def-cache: internal text/object mismatch"
@@ -2226,7 +2615,7 @@ let assemble_obj (module S : STORE) ~dir ~source ~envtag ~unit_id
     assemble_gen (module S) ~shared_store:None ~dir ~source
       ~source_digest:None ~envtag
       ~unit_id ~load_source ~verify ~obj:true ~seed_fragments:true
-      ~store_hot:true
+      ~store_hot:true ~prev_obj:None ~allow_patch:false
   with
   | (Obj_out bytes, st) -> (Ok bytes, st)
   | (Obj_fallback_out (why, asm), st) -> (Error (why, asm), st)
@@ -2414,6 +2803,16 @@ end
 let assemble_obj_batch (module S0 : STORE)
     ~dir ~envtag ~jobs ~parallel ~read_source ~load_source ~verify
     ~write_out ~fallback =
+  (* Batch allocates whole sources/.o per unit against a
+     store-sized major heap; the default minor heap makes
+     that a GC-bound loop.  Workers fork after this, so they
+     inherit the setting. *)
+  (try
+     let c = Gc.get () in
+     Gc.set
+       { c with Gc.minor_heap_size = 1048576;
+                Gc.space_overhead = 200 }
+   with _ -> ());
   let module S = S0 in
   let digest_check =
     Sys.getenv_opt "SA_DEFCACHE_BATCH_DIGEST" = Some "1"
@@ -2479,10 +2878,18 @@ let assemble_obj_batch (module S0 : STORE)
     let src_stat = stat_opt j.bj_src in
     let record = Hashtbl.find_opt state j.bj_unit_id in
     let source = read_source j.bj_src in
+    let t_read = Unix.gettimeofday () in
     (* one digest per processed unit, shared by the
        digest-skip proof, assemble's hot check and the
        batch record (was computed up to three times) *)
-    let source_digest = hash_of source in
+    (* Whole-source MD5 only when content-proof digest-skip
+       was explicitly requested; otherwise touch detection is
+       definition-hash based inside assemble (changed=0 ->
+       empty patch), saving ~6ms per MB-scale unit. *)
+    let source_digest =
+      if digest_check then hash_of source else ""
+    in
+    let t_digest = Unix.gettimeofday () in
     (* Stat moved but content did not (touch, checkout
        refresh): digest proof + live .o still skips, and the
        record stat is refreshed so the next batch is a pure
@@ -2496,6 +2903,7 @@ let assemble_obj_batch (module S0 : STORE)
              && r.rec_out_mtime = os.Unix.st_mtime
              && r.rec_out_ctime = os.Unix.st_ctime
              && r.rec_out_ino = os.Unix.st_ino
+             && digest_check
              && source_digest = r.rec_src_digest ->
           Some
             { r with rec_src_size = ss.Unix.st_size;
@@ -2514,7 +2922,10 @@ let assemble_obj_batch (module S0 : STORE)
         let assemble_with (type a)
             (module M : STORE with type t = a) (shared : a) =
           assemble_gen (module M) ~shared_store:(Some shared)
-            ~dir ~source ~source_digest:(Some source_digest) ~envtag
+            ~dir ~source
+            ~source_digest:
+              (if digest_check then Some source_digest else None)
+            ~envtag
             ~unit_id:j.bj_unit_id
             ~load_source:(load_source j.bj_src) ~verify ~obj:true
             ~seed_fragments:true
@@ -2526,6 +2937,20 @@ let assemble_obj_batch (module S0 : STORE)
                (digest-checked), and a deleted .o rebuilds via
                the splice path. *)
             ~store_hot:false
+            ~allow_patch:(Sys.file_exists j.bj_out)
+            ~prev_obj:
+              (* previous .o bytes only for patch verification;
+                 the patch itself needs just the layout section
+                 table, so the normal path never reads the .o *)
+              (if Sys.getenv_opt "SA_DEFCACHE_PATCH_VERIFY"
+                  = Some "1"
+               then
+                 match stat_opt j.bj_out with
+                 | Some os when os.Unix.st_size <= 67108864 ->
+                     (try Some (read_source j.bj_out)
+                      with _ -> None)
+                 | _ -> None
+               else None)
         in
         let (result, st) =
           match
@@ -2535,16 +2960,65 @@ let assemble_obj_batch (module S0 : STORE)
                 assemble_with (module R) (get_store (), rec_)
             | None -> assemble_with (module S) (get_store ())
           with
-          | (Obj_out bytes, st) -> (Ok bytes, st)
+          | (Obj_out bytes, st) -> (`Bytes bytes, st)
+          | (Patch_out (ranges, deltas), st) ->
+              (`Patch (ranges, deltas), st)
           | (Obj_fallback_out (why, asm), st) ->
-              (Error (why, asm), st)
+              (`Fallback (why, asm), st)
           | _ -> failwith "def-cache: internal text/object mismatch"
         in
+        let t_assemble = Unix.gettimeofday () in
         let code =
           match result with
-          | Ok bytes -> write_out j.bj_out bytes; 0
-          | Error (why, asm) -> fallback asm j.bj_out why
+          | `Bytes bytes -> write_out j.bj_out bytes; 0
+          | `Patch (ranges, deltas) ->
+              (* apply in place: only changed payload ranges
+                 and rela addend deltas touch the file *)
+              (try
+                 let fd =
+                   Unix.openfile j.bj_out [ Unix.O_RDWR ] 0
+                 in
+                 Fun.protect
+                   ~finally:(fun () -> Unix.close fd)
+                   (fun () ->
+                      List.iter
+                        (fun (off, bytes) ->
+                           ignore (Unix.lseek fd off Unix.SEEK_SET);
+                           let rec wr pos =
+                             if pos < String.length bytes then
+                               wr
+                                 (pos
+                                  + Unix.write_substring fd bytes
+                                      pos
+                                      (String.length bytes - pos))
+                           in
+                           wr 0)
+                        ranges;
+                      List.iter
+                        (fun (off, delta) ->
+                           ignore (Unix.lseek fd off Unix.SEEK_SET);
+                           let buf = Bytes.create 8 in
+                           let rec rd pos =
+                             if pos < 8 then
+                               rd (pos + Unix.read fd buf pos (8 - pos))
+                           in
+                           rd 0;
+                           Bytes.set_int64_le buf 0
+                             (Int64.add
+                                (Bytes.get_int64_le buf 0) delta);
+                           ignore (Unix.lseek fd off Unix.SEEK_SET);
+                           ignore (Unix.write fd buf 0 8))
+                        deltas);
+                 0
+               with Unix.Unix_error _ -> 1)
+          | `Fallback (why, asm) -> fallback asm j.bj_out why
         in
+        if Sys.getenv_opt "SA_DEFCACHE_PROFILE" <> None then
+          Printf.eprintf
+            "[defcache-prof] job-read %.3fs\n[defcache-prof] job-digest %.3fs\n[defcache-prof] job-assemble %.3fs\n[defcache-prof] job-write %.3fs\n%!"
+            (t_read -. t0) (t_digest -. t_read)
+            (t_assemble -. t_digest)
+            (Unix.gettimeofday () -. t_assemble);
         (* Record only a successful build whose source stat did
            not move under us; a moved stat redoes next batch. *)
         let new_record =
@@ -2677,6 +3151,22 @@ let assemble_obj_batch (module S0 : STORE)
                    | Mut_store (defs, edges, deleted) ->
                        S.store s ~defs ~edges ~deleted
                    | Mut_store_asm (entries, deleted) ->
+                       (* layout prefix/suffix fragments are
+                          content-addressed and ~MB each; both
+                          workers store the same keys on a seed
+                          round and replaying every copy journals
+                          each one.  Drop layout entries the
+                          parent store already holds. *)
+                       let entries =
+                         List.filter
+                           (fun a ->
+                              if a.a_name = "__dc_prefix__"
+                                 || a.a_name = "__dc_suffix__"
+                              then
+                                S.fetch_asm_obj s [ a.a_key ] = []
+                              else true)
+                           entries
+                       in
                        S.store_asm s entries ~deleted
                    | Mut_set_meta kvs -> S.set_meta s kvs)
                  mutations;
