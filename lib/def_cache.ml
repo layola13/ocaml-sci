@@ -999,7 +999,7 @@ type hot_record = {
   hot_keys : (string * string) list; (* func name, section key, emit order *)
 }
 
-let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~dir:_ ~source ~envtag
+let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~close_store ~dir:_ ~source ~envtag
     ~unit_id ~hot_meta_key ~source_digest ~load_source ~verify
     ~obj ~seed_fragments =
   let prof = Sys.getenv_opt "SA_DEFCACHE_PROFILE" <> None in
@@ -1519,7 +1519,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
   let finish_parts ?hot parts new_entries st =
     if not obj then begin
       store_back ?hot new_entries;
-      S.close store;
+      close_store ();
       (Text_out (render_text_parts parts), st)
     end else
       match render_obj_parts parts with
@@ -1527,7 +1527,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
           mark "obj-render";
           store_back ?hot (new_entries @ backfill);
           mark "obj-store";
-          S.close store;
+          close_store ();
           mark "obj-close";
           (Obj_out bytes, st)
       | (Error why, _backfill) ->
@@ -1590,7 +1590,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
                 ~hash_text_labels:true (load_full ())
           in
           store_back ?hot new_entries;
-          S.close store;
+          close_store ();
           ( Obj_fallback_out (why, text),
             { st with
               asm_reason = st.asm_reason ^ "+obj-fallback" } )
@@ -1630,7 +1630,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
              cap.Emit_asm.cap_sections)
           (stats true reason (List.length func_order) 0)
     | None ->
-        S.close store;
+        close_store ();
         if obj then
           ( Obj_fallback_out ("no capture", src),
             stats true (reason ^ "+obj-fallback")
@@ -1934,7 +1934,8 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
             | Some r -> r
             | None -> do_full "splice-failed"))
 
-let assemble_gen (module S : STORE) ~dir ~source ~envtag ~unit_id
+let assemble_gen (type a) (module S : STORE with type t = a)
+    ~shared_store ~dir ~source ~envtag ~unit_id
     ~load_source ~verify ~obj ~seed_fragments =
   (* Cache keys cover only the root source text.  A unit that
      still carries @import / INCLUDE-family tokens depends on
@@ -1974,7 +1975,16 @@ let assemble_gen (module S : STORE) ~dir ~source ~envtag ~unit_id
       | Ok bytes -> (Obj_out bytes, st)
       | Error why -> (Obj_fallback_out (why, text), st)
   end else
-  let store0 = S.open_store dir in
+  (* Batch callers share one open store across units and close
+     it once at the end (one duck load, one journal save);
+     single-unit callers own and close theirs here. *)
+  let (store0, close0) =
+    match shared_store with
+    | Some s -> (s, fun () -> ())
+    | None ->
+        let s = S.open_store dir in
+        (s, fun () -> S.close s)
+  in
   let source_digest = hash_of source in
   let hot_meta_key = "asm_hot:" ^ unit_id in
   let hot_hit =
@@ -1991,7 +2001,8 @@ let assemble_gen (module S : STORE) ~dir ~source ~envtag ~unit_id
          with _ -> None)
   in
   let slow () =
-    assemble_asm_slow (module S) ~store:store0 ~dir ~source
+    assemble_asm_slow (module S) ~store:store0 ~close_store:close0
+      ~dir ~source
       ~envtag ~unit_id ~hot_meta_key ~source_digest
       ~load_source ~verify ~obj ~seed_fragments
   in
@@ -2024,12 +2035,12 @@ let assemble_gen (module S : STORE) ~dir ~source ~envtag ~unit_id
         in
         if not obj then begin
           let text = render_text_parts parts in
-          S.close store0;
+          close0 ();
           (Text_out text, st)
         end else
           match render_obj_parts parts with
           | (Ok bytes, []) ->
-              S.close store0;
+              close0 ();
               (Obj_out bytes, st)
           | _ ->
               (* missing/stale fragments: slow path backfills *)
@@ -2041,8 +2052,8 @@ let assemble_gen (module S : STORE) ~dir ~source ~envtag ~unit_id
 let assemble_asm ?(seed_fragments = false) (module S : STORE) ~dir
     ~source ~envtag ~unit_id ~load_source ~verify =
   match
-    assemble_gen (module S) ~dir ~source ~envtag ~unit_id
-      ~load_source ~verify ~obj:false ~seed_fragments
+    assemble_gen (module S) ~shared_store:None ~dir ~source ~envtag
+      ~unit_id ~load_source ~verify ~obj:false ~seed_fragments
   with
   | (Text_out text, st) -> (text, st)
   | _ -> failwith "def-cache: internal text/object mismatch"
@@ -2056,9 +2067,298 @@ let assemble_asm ?(seed_fragments = false) (module S : STORE) ~dir
 let assemble_obj (module S : STORE) ~dir ~source ~envtag ~unit_id
     ~load_source ~verify =
   match
-    assemble_gen (module S) ~dir ~source ~envtag ~unit_id
-      ~load_source ~verify ~obj:true ~seed_fragments:true
+    assemble_gen (module S) ~shared_store:None ~dir ~source ~envtag
+      ~unit_id ~load_source ~verify ~obj:true ~seed_fragments:true
   with
   | (Obj_out bytes, st) -> (Ok bytes, st)
   | (Obj_fallback_out (why, asm), st) -> (Error (why, asm), st)
   | _ -> failwith "def-cache: internal text/object mismatch"
+
+(* ---------- batch: one process, stat/manifest hot skip -------
+
+   Gradient measurement (2026-12-24, 100-module simulated
+   project) showed the rebuild-all floor is not emit: every
+   unchanged unit paid a fresh process, a duck load, fragment
+   fetch/merge and a whole .o rewrite (~110ms/unit), so changing
+   1 of 100 definitions cost 11.18s rebuild-all -- slower than
+   the module cache.  Batch mode fixes the floor, not the emit:
+   one process, the store opens lazily on the first unit that
+   actually needs work and closes (one journal save) at the
+   end, and a unit whose source stat (size/mtime/ctime/inode)
+   and output stat still match the batch state record under the
+   same envtag is skipped without reading the source, opening
+   duck, fetching fragments or rewriting the .o.
+
+   Trust model is make/ninja stat trust: ctime cannot be forged
+   by ordinary tools, so a same-size edit still invalidates.
+   SA_DEFCACHE_BATCH_DIGEST=1 additionally reads and digests
+   every source before skipping, for callers who want content
+   proof over stat proof.  Units carrying @import/INCLUDE are
+   never recorded cacheable (their real inputs live outside
+   the root stat), and a record only skips when the .o still
+   exists with the recorded stat. *)
+
+type batch_job = {
+  bj_unit_id : string;
+  bj_src : string;
+  bj_out : string;
+}
+
+type batch_result = {
+  br_unit_id : string;
+  br_reason : string; (* stat-skip, or the asm_stats reason *)
+  br_stats : asm_stats option; (* None on stat-skip *)
+  br_code : int;
+  br_wall : float;
+}
+
+type batch_record = {
+  rec_unit_id : string;
+  rec_src : string;
+  rec_out : string;
+  rec_envtag : string;
+  rec_cacheable : bool;
+  rec_src_size : int;
+  rec_src_mtime : float;
+  rec_src_ctime : float;
+  rec_src_ino : int;
+  rec_src_digest : string;
+  rec_out_size : int;
+  rec_out_mtime : float;
+  rec_out_ctime : float;
+  rec_out_ino : int;
+}
+
+let batch_state_path dir = Filename.concat dir "batch_state.tsv"
+
+let batch_record_line r =
+  String.concat "\t"
+    [ hex_encode r.rec_unit_id; hex_encode r.rec_src;
+      hex_encode r.rec_out; r.rec_envtag;
+      (if r.rec_cacheable then "1" else "0");
+      string_of_int r.rec_src_size;
+      Printf.sprintf "%.17g" r.rec_src_mtime;
+      Printf.sprintf "%.17g" r.rec_src_ctime;
+      string_of_int r.rec_src_ino; r.rec_src_digest;
+      string_of_int r.rec_out_size;
+      Printf.sprintf "%.17g" r.rec_out_mtime;
+      Printf.sprintf "%.17g" r.rec_out_ctime;
+      string_of_int r.rec_out_ino ]
+
+let batch_record_of_line line =
+  match String.split_on_char '\t' line with
+  | [ u; s; o; env; cacheable; ssize; smtime; sctime; sino; digest;
+      osize; omtime; octime; oino ] ->
+      (try
+         Some
+           { rec_unit_id = hex_decode u; rec_src = hex_decode s;
+             rec_out = hex_decode o; rec_envtag = env;
+             rec_cacheable = cacheable = "1";
+             rec_src_size = int_of_string ssize;
+             rec_src_mtime = float_of_string smtime;
+             rec_src_ctime = float_of_string sctime;
+             rec_src_ino = int_of_string sino;
+             rec_src_digest = digest;
+             rec_out_size = int_of_string osize;
+             rec_out_mtime = float_of_string omtime;
+             rec_out_ctime = float_of_string octime;
+             rec_out_ino = int_of_string oino }
+       with _ -> None)
+  | _ -> None
+
+let batch_load_state dir =
+  let path = batch_state_path dir in
+  let tbl : (string, batch_record) Hashtbl.t = Hashtbl.create 128 in
+  (match
+     try
+       let ic = open_in_bin path in
+       let lines = ref [] in
+       (try
+          while true do
+            lines := input_line ic :: !lines
+          done
+        with End_of_file -> ());
+       close_in ic;
+       Some !lines
+     with Sys_error _ -> None
+   with
+   | None -> ()
+   | Some lines ->
+       List.iter
+         (fun line ->
+            match batch_record_of_line line with
+            | Some r -> Hashtbl.replace tbl r.rec_unit_id r
+            | None -> ())
+         lines);
+  tbl
+
+let batch_save_state dir tbl =
+  ensure_dir dir;
+  let path = batch_state_path dir in
+  let tmp = path ^ ".tmp" in
+  let oc = open_out_bin tmp in
+  Hashtbl.iter
+    (fun _ r -> output_string oc (batch_record_line r ^ "\n"))
+    tbl;
+  close_out oc;
+  Unix.rename tmp path
+
+let stat_opt path =
+  try Some (Unix.stat path) with Unix.Unix_error _ -> None
+
+let source_cacheable source =
+  let contains pat =
+    let n = String.length source and m = String.length pat in
+    let rec go i =
+      i + m <= n && (String.sub source i m = pat || go (i + 1))
+    in
+    go 0
+  in
+  not (contains "@import" || contains "INCLUDE")
+
+(* [jobs] run serially in this process.  [read_source] and
+   [write_out] are the caller's file IO (same contract as the
+   single-unit CLI); [fallback asm out why] must produce [out]
+   from the fallback .s text and return an exit code, exactly
+   like --emit-obj fallback.  Returns per-unit results in job
+   order; the caller reports and exits nonzero if any code is. *)
+let assemble_obj_batch (module S0 : STORE)
+    ~dir ~envtag ~jobs ~read_source ~load_source ~verify ~write_out
+    ~fallback =
+  let module S = S0 in
+  let digest_check =
+    Sys.getenv_opt "SA_DEFCACHE_BATCH_DIGEST" = Some "1"
+  in
+  let state = batch_load_state dir in
+  let store : S.t option ref = ref None in
+  let get_store () =
+    match !store with
+    | Some s -> s
+    | None ->
+        let s = S.open_store dir in
+        store := Some s;
+        s
+  in
+  let seen_units : (string, unit) Hashtbl.t = Hashtbl.create 128 in
+  let seen_outs : (string, unit) Hashtbl.t = Hashtbl.create 128 in
+  List.iter
+    (fun j ->
+       if Hashtbl.mem seen_units j.bj_unit_id then
+         failwith
+           ("def-cache batch: duplicate unit-id " ^ j.bj_unit_id);
+       if Hashtbl.mem seen_outs j.bj_out then
+         failwith ("def-cache batch: duplicate output " ^ j.bj_out);
+       Hashtbl.replace seen_units j.bj_unit_id ();
+       Hashtbl.replace seen_outs j.bj_out ())
+    jobs;
+  let run_job j =
+    let t0 = Unix.gettimeofday () in
+    let src_stat = stat_opt j.bj_src in
+    let record = Hashtbl.find_opt state j.bj_unit_id in
+    let skip =
+      match (record, src_stat) with
+      | (Some r, Some ss)
+        when r.rec_cacheable && r.rec_src = j.bj_src
+             && r.rec_out = j.bj_out && r.rec_envtag = envtag
+             && r.rec_src_size = ss.Unix.st_size
+             && r.rec_src_mtime = ss.Unix.st_mtime
+             && r.rec_src_ctime = ss.Unix.st_ctime
+             && r.rec_src_ino = ss.Unix.st_ino ->
+          (match stat_opt j.bj_out with
+           | Some os
+             when r.rec_out_size = os.Unix.st_size
+                  && r.rec_out_mtime = os.Unix.st_mtime
+                  && r.rec_out_ctime = os.Unix.st_ctime
+                  && r.rec_out_ino = os.Unix.st_ino ->
+               (not digest_check)
+               || hash_of (read_source j.bj_src) = r.rec_src_digest
+           | _ -> false)
+      | _ -> false
+    in
+    if skip then
+      { br_unit_id = j.bj_unit_id; br_reason = "stat-skip";
+        br_stats = None; br_code = 0;
+        br_wall = Unix.gettimeofday () -. t0 }
+    else begin
+      let source = read_source j.bj_src in
+      (* Stat moved but content did not (touch, checkout
+         refresh): digest proof + live .o still skips, and the
+         record stat is refreshed so the next batch is a pure
+         stat-skip. *)
+      let digest_skip =
+        match (record, src_stat, stat_opt j.bj_out) with
+        | (Some r, Some _, Some os)
+          when r.rec_cacheable && r.rec_src = j.bj_src
+               && r.rec_out = j.bj_out && r.rec_envtag = envtag
+               && r.rec_out_size = os.Unix.st_size
+               && r.rec_out_mtime = os.Unix.st_mtime
+               && r.rec_out_ctime = os.Unix.st_ctime
+               && r.rec_out_ino = os.Unix.st_ino
+               && hash_of source = r.rec_src_digest ->
+            let ss = Option.get src_stat in
+            Hashtbl.replace state j.bj_unit_id
+              { r with rec_src_size = ss.Unix.st_size;
+                       rec_src_mtime = ss.Unix.st_mtime;
+                       rec_src_ctime = ss.Unix.st_ctime;
+                       rec_src_ino = ss.Unix.st_ino };
+            true
+        | _ -> false
+      in
+      if digest_skip then
+        { br_unit_id = j.bj_unit_id; br_reason = "digest-skip";
+          br_stats = None; br_code = 0;
+          br_wall = Unix.gettimeofday () -. t0 }
+      else begin
+      let (result, st) =
+        match
+          assemble_gen (module S) ~shared_store:(Some (get_store ()))
+            ~dir ~source ~envtag ~unit_id:j.bj_unit_id
+            ~load_source:(load_source j.bj_src) ~verify ~obj:true
+            ~seed_fragments:true
+        with
+        | (Obj_out bytes, st) -> (Ok bytes, st)
+        | (Obj_fallback_out (why, asm), st) -> (Error (why, asm), st)
+        | _ -> failwith "def-cache: internal text/object mismatch"
+      in
+      let code =
+        match result with
+        | Ok bytes -> write_out j.bj_out bytes; 0
+        | Error (why, asm) -> fallback asm j.bj_out why
+      in
+      (* Record only a successful build whose source stat did
+         not move under us; a moved stat redoes next batch. *)
+      (match (code, src_stat, stat_opt j.bj_src, stat_opt j.bj_out)
+       with
+       | (0, Some before, Some after, Some os)
+         when before.Unix.st_size = after.Unix.st_size
+              && before.Unix.st_mtime = after.Unix.st_mtime
+              && before.Unix.st_ctime = after.Unix.st_ctime
+              && before.Unix.st_ino = after.Unix.st_ino ->
+           Hashtbl.replace state j.bj_unit_id
+             { rec_unit_id = j.bj_unit_id; rec_src = j.bj_src;
+               rec_out = j.bj_out; rec_envtag = envtag;
+               rec_cacheable = source_cacheable source;
+               rec_src_size = after.Unix.st_size;
+               rec_src_mtime = after.Unix.st_mtime;
+               rec_src_ctime = after.Unix.st_ctime;
+               rec_src_ino = after.Unix.st_ino;
+               rec_src_digest = hash_of source;
+               rec_out_size = os.Unix.st_size;
+               rec_out_mtime = os.Unix.st_mtime;
+               rec_out_ctime = os.Unix.st_ctime;
+               rec_out_ino = os.Unix.st_ino }
+       | _ -> Hashtbl.remove state j.bj_unit_id);
+      { br_unit_id = j.bj_unit_id; br_reason = st.asm_reason;
+        br_stats = Some st; br_code = code;
+        br_wall = Unix.gettimeofday () -. t0 }
+      end
+    end
+  in
+  let results =
+    Fun.protect
+      ~finally:(fun () ->
+        (match !store with Some s -> S.close s | None -> ());
+        batch_save_state dir state)
+      (fun () -> List.map run_job jobs)
+  in
+  results

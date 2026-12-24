@@ -257,3 +257,81 @@ fetching/writing 16MB of sections plus duck save.
 
 Probe: 87/0 (adds splice-skeleton reason checks on leaf-change
 and cross-unit package app, both byte-identical to full emit).
+
+## Unit 5: splice direct .o (fragment merge)
+
+`sa def-cache-obj <file.sa> --def-cache-dir DIR -o out.o
+[--unit-id ID]` -- reused definitions merge their stored
+encoded fragments, only the invalidation closure is re-emitted
+and fragment-encoded; no whole .s is written and no `as` runs
+on the hit path.  Encoder rejection falls back honestly to
+whole-encode/`as` with the reason reported.  Fallback .s
+completeness (fetch reused section text before rendering),
+fragment self-heal, stale-fragment clear, and @import/INCLUDE
+cache bypass are guarded.
+
+Real unit `tool_updates.sa`, loaded machine: hot 0.146-0.186s;
+one definition changed closure 2/135 reused 133,
+0.345-0.410s vs module-cache obj ~4.0s; seeded-package app
+first compile 0.766s vs 1.287s fresh; changed/revert/app .o
+byte-identical to fresh full.  The 100-module gradient then
+exposed the unchanged-unit floor that unit 6 cuts.
+
+## Unit 6: batch single process + stat/manifest hot skip
+
+User order 2026-12-24: 1-second target -- changing 1 definition
+in a 100-module project, rebuild-all posture, must land under
+1s.  The gradient curve (k = 1/10/20/50/100 cumulative changed
+definitions, rebuild all 100) exposed the floor: at k=1 the
+per-module def-cache-obj path cost 11.18s, slower than the
+module cache (5.08s), because every unchanged unit paid a fresh
+process, a duck load, fragment fetch/merge and a whole .o
+rewrite (~110ms/unit).  Emit was never the floor.
+
+`sa def-cache-obj-batch --def-cache-dir DIR manifest.tsv
+[--store duck|file]` -- manifest lines
+`unit-id<TAB>src.sa<TAB>out.o` (or `src.sa<TAB>out.o`).  One
+process for the whole project: the store opens lazily on the
+first unit that needs work and closes once at the end (one duck
+load, one journal save).  A unit whose source stat
+(size/mtime/ctime/inode) and .o stat still match its record in
+`DIR/batch_state.tsv` under the same envtag is stat-skipped:
+no source read, no duck open, no fragment fetch, no .o
+rewrite.  Stat moved but content identical (touch, checkout
+refresh) is digest-skipped after a source digest proof, and
+the record stat is refreshed.  A deleted/tampered .o, a changed
+source, or an envtag change always reprocesses; @import/INCLUDE
+units are never recorded cacheable.  Trust model is make/ninja
+stat trust (ctime is not forgeable by ordinary tools);
+`SA_DEFCACHE_BATCH_DIGEST=1` forces a content digest proof
+before every skip.  Duplicate unit-ids/outputs are rejected.
+
+Gradient retest, same 100-module simulated project (22 real SLA
+units rotated), load ~1.1-1.8, rebuild-all end-to-end to .o,
+def-batch vs module cache (per-module process, its only
+interface):
+
+| changed defs k | def-batch | module cache | ratio |
+|---|---|---|---|
+| hot unchanged | 0.104s (99 skip + 1 processed) | 4.35s | 0.024x |
+| 1 | **0.41s** (99 skip) | 5.32s | 0.076x |
+| 10 | 1.47s | 7.83s | 0.19x |
+| 20 | 1.98s | 8.60s | 0.23x |
+| 50 | 7.39s | 19.18s | 0.39x |
+| 100 | 10.30s | 26.44s | 0.39x |
+
+Each gradient round processes only the newly changed units
+(previously changed units stat-skip), which is the real
+edit-rebuild posture.  Seed: def batch 33.0s vs module 49.5s.
+After the gradient, a further unchanged batch stat-skips
+100/100 in 0.016s process wall.  Skipped units' .o hashes were
+verified byte-untouched every round.  Correctness sample
+(batch .o vs fresh-dir full .o) 7/10 byte-identical, same as
+the per-module path: the 3 differences are cross-module reused
+sections (local label numbering / stack slots / register
+choice), semantic equivalence not byte-proven -- unchanged
+caveat, not introduced by batch.
+
+Probe: def_cache_test 135/0 (adds batch cold / stat-skip /
+touch digest-skip / one-change closure=2 / deleted-.o rebuild /
+envtag rekey, both stores).

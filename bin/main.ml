@@ -51,6 +51,11 @@ let usage =
   \          re-emitted/fragment-encoded, reused definitions merge\n\
   \          stored encoded fragments (no whole .s, no as)\n\
   \  def-cache-pack <file.sa> --def-cache-dir DIR  seed hot package\n\
+  \  def-cache-obj-batch --def-cache-dir DIR <manifest.tsv> [--store duck|file]\n\
+  \          one process for many units (manifest lines:\n\
+  \          unit-id<TAB>src.sa<TAB>out.o, or src.sa<TAB>out.o);\n\
+  \          unchanged units with a live .o are stat-skipped\n\
+  \          (no source read, no duck open, no .o rewrite)\n\
   \          per-definition ASM section cache (opt-in, object mode;\n\
   \          only the invalidation closure is re-emitted, the rest is\n\
   \          spliced from duck-db; docs/DEF_CACHE.md)\n\
@@ -1333,6 +1338,33 @@ let do_def_cache opts _flags pos =
     st.Def_cache.reused (Unix.gettimeofday () -. t0);
   0
 
+(* Regime tag for def-cache sections: backend build fingerprint
+   plus every SA_* switch that can change emitted bytes.
+   Profile/digest-check switches are excluded: they change how
+   we measure or verify, never what we emit. *)
+let def_cache_envtag () =
+  let sa_env =
+    Unix.environment ()
+    |> Array.to_list
+    |> List.filter (fun kv ->
+           String.length kv > 3 && String.sub kv 0 3 = "SA_"
+           && not (String.length kv > 19
+                   && String.sub kv 0 19 = "SA_DEFCACHE_PROFILE")
+           && not (String.length kv > 24
+                   && String.sub kv 0 24 = "SA_DEFCACHE_BATCH_DIGEST")
+           && not (String.length kv > 11
+                   && String.sub kv 0 11 = "SA_PROFILE="))
+    |> List.sort compare
+  in
+  let fp =
+    match Lazy.force build_fingerprint with
+    | Some f -> f
+    | None -> version_string
+  in
+  Digest.to_hex
+    (Digest.string
+       (fp ^ "|object|hash-text-labels|" ^ String.concat ";" sa_env))
+
 (* def-cache-asm: per-definition ASM sections in duck-db.  The
    envtag digests the backend build fingerprint plus every SA_*
    environment switch, so any regime change rekeys to a full
@@ -1364,29 +1396,7 @@ let do_def_cache_asm ?(pack = false) ?(obj = false) opts _flags pos =
         exit 2
   in
   let source = read_file path in
-  let envtag =
-    let sa_env =
-      Unix.environment ()
-      |> Array.to_list
-      |> List.filter (fun kv ->
-             String.length kv > 3 && String.sub kv 0 3 = "SA_"
-             (* profile switches do not affect emitted bytes;
-                keying on them would make profiling a cache miss *)
-             && not (String.length kv > 19
-                     && String.sub kv 0 19 = "SA_DEFCACHE_PROFILE")
-             && not (String.length kv > 11
-                     && String.sub kv 0 11 = "SA_PROFILE="))
-      |> List.sort compare
-    in
-    let fp =
-      match Lazy.force build_fingerprint with
-      | Some f -> f
-      | None -> version_string
-    in
-    Digest.to_hex
-      (Digest.string
-         (fp ^ "|object|hash-text-labels|" ^ String.concat ";" sa_env))
-  in
+  let envtag = def_cache_envtag () in
   let t0 = Unix.gettimeofday () in
   let unit_id =
     match opt_value opts "unit-id" with
@@ -1426,6 +1436,87 @@ let do_def_cache_asm ?(pack = false) ?(obj = false) opts _flags pos =
     st.Def_cache.asm_closure st.Def_cache.asm_reused st.Def_cache.asm_full
     st.Def_cache.asm_reason (Unix.gettimeofday () -. t0);
   code
+
+(* def-cache-obj-batch: rebuild-all posture for a whole project
+   in one process.  Unchanged units are stat-skipped against
+   DIR/batch_state.tsv; changed units splice direct .o through
+   one shared store (one duck load, one journal save). *)
+let do_def_cache_obj_batch opts _flags pos =
+  let manifest_path = file_arg pos "def-cache-obj-batch" in
+  let dir =
+    match opt_value opts "def-cache-dir" with
+    | Some d -> d
+    | None ->
+        Printf.eprintf
+          "error: def-cache-obj-batch requires --def-cache-dir DIR\n%!";
+        exit 2
+  in
+  let store_mod : (module Def_cache.STORE) =
+    match opt_value opts "store" with
+    | None | Some "duck" -> (module Def_cache.Duck_store)
+    | Some "file" -> (module Def_cache.File_store)
+    | Some other ->
+        Printf.eprintf "error: unknown --store '%s' (duck|file)\n%!" other;
+        exit 2
+  in
+  let jobs =
+    read_file manifest_path
+    |> String.split_on_char '\n'
+    |> List.filter_map (fun line ->
+           let line = String.trim line in
+           if line = "" || line.[0] = '#' then None
+           else
+             match String.split_on_char '\t' line with
+             | [ unit_id; src; out ] ->
+                 Some
+                   { Def_cache.bj_unit_id = unit_id;
+                     bj_src = src; bj_out = out }
+             | [ src; out ] ->
+                 Some
+                   { Def_cache.bj_unit_id = src;
+                     bj_src = src; bj_out = out }
+             | _ ->
+                 Printf.eprintf
+                   "error: bad manifest line (want unit-id<TAB>src<TAB>out): %s\n%!"
+                   line;
+                 exit 2)
+  in
+  let t0 = Unix.gettimeofday () in
+  let results =
+    Def_cache.assemble_obj_batch store_mod ~dir
+      ~envtag:(def_cache_envtag ()) ~jobs
+      ~read_source:read_file
+      ~load_source:(fun path src ->
+        Compile.load_source ~filename:path src)
+      ~verify:Compile.verify ~write_out:write_file
+      ~fallback:assemble_fallback
+  in
+  let skipped = ref 0 and failed = ref 0 in
+  List.iter
+    (fun r ->
+       if r.Def_cache.br_code <> 0 then incr failed;
+       match r.Def_cache.br_stats with
+       | None ->
+           incr skipped;
+           Printf.eprintf
+             "[def-cache-obj] unit=%s reason=%s wall=%.3fs\n%!"
+             r.Def_cache.br_unit_id r.Def_cache.br_reason
+             r.Def_cache.br_wall
+       | Some st ->
+           Printf.eprintf
+             "[def-cache-obj] unit=%s store=%s defs=%d funcs=%d changed=%d closure=%d reused=%d full=%b reason=%s wall=%.3fs\n%!"
+             r.Def_cache.br_unit_id st.Def_cache.asm_store_name
+             st.Def_cache.asm_defs st.Def_cache.asm_funcs
+             st.Def_cache.asm_changed st.Def_cache.asm_closure
+             st.Def_cache.asm_reused st.Def_cache.asm_full
+             st.Def_cache.asm_reason r.Def_cache.br_wall)
+    results;
+  Printf.eprintf
+    "[def-cache-obj-batch] units=%d skipped=%d processed=%d failed=%d wall=%.3fs\n%!"
+    (List.length results) !skipped
+    (List.length results - !skipped) !failed
+    (Unix.gettimeofday () -. t0);
+  if !failed = 0 then 0 else 1
 
 let run argv =
   let argv =
@@ -1470,6 +1561,7 @@ let run argv =
        | "def-cache-asm" -> do_def_cache_asm opts flags pos
        | "def-cache-pack" -> do_def_cache_asm ~pack:true opts flags pos
        | "def-cache-obj" -> do_def_cache_asm ~obj:true opts flags pos
+       | "def-cache-obj-batch" -> do_def_cache_obj_batch opts flags pos
        | _ ->
            Printf.eprintf "error: unknown command '%s'\n%!" cmd;
            prerr_string usage;

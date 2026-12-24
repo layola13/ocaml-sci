@@ -294,6 +294,102 @@ let run_obj_backend label (module S : Def_cache.STORE) =
   Unix.putenv "SA_IMM32_MOV" "0";
   Unix.putenv "SA_PANIC_STUB" "0"
 
+(* ---- batch: one process, stat/manifest hot skip ---- *)
+
+let run_batch_backend label (module S : Def_cache.STORE) =
+  Unix.putenv "SA_IMM32_MOV" "1";
+  Unix.putenv "SA_PANIC_STUB" "1";
+  let dir = tmpdir ("batch-" ^ label) in
+  let write path content =
+    let oc = open_out_bin path in
+    output_string oc content;
+    close_out oc
+  in
+  let read path =
+    let ic = open_in_bin path in
+    let s = really_input_string ic (in_channel_length ic) in
+    close_in ic;
+    s
+  in
+  let src_a = Filename.concat dir "a.sa" in
+  let src_b = Filename.concat dir "b.sa" in
+  let out_a = Filename.concat dir "a.o" in
+  let out_b = Filename.concat dir "b.o" in
+  write src_a asm_src_v1;
+  write src_b asm_src_v1;
+  let jobs =
+    [ { Def_cache.bj_unit_id = "ba"; bj_src = src_a; bj_out = out_a };
+      { Def_cache.bj_unit_id = "bb"; bj_src = src_b; bj_out = out_b } ]
+  in
+  let batch envtag =
+    Def_cache.assemble_obj_batch (module S) ~dir ~envtag ~jobs
+      ~read_source:read
+      ~load_source:(fun _path src -> Compile.load_source src)
+      ~verify:Compile.verify ~write_out:write
+      ~fallback:(fun _asm _out _why -> 1)
+  in
+  let reasons rs =
+    List.map (fun r -> r.Def_cache.br_reason) rs
+  in
+  let cold = batch "probe1" in
+  check (label ^ " batch cold processed both")
+    (List.for_all
+       (fun r -> r.Def_cache.br_stats <> None
+                 && r.Def_cache.br_code = 0)
+       cold);
+  check (label ^ " batch cold .o written")
+    (Sys.file_exists out_a && Sys.file_exists out_b);
+  let out_a_mtime = (Unix.stat out_a).Unix.st_mtime in
+  let hot = batch "probe1" in
+  check (label ^ " batch hot stat-skip both")
+    (reasons hot = [ "stat-skip"; "stat-skip" ]);
+  check (label ^ " batch stat-skip leaves .o untouched")
+    ((Unix.stat out_a).Unix.st_mtime = out_a_mtime);
+  (* touch: stat moves, content does not *)
+  let st = Unix.stat src_b in
+  Unix.utimes src_b (st.Unix.st_atime +. 10.0)
+    (st.Unix.st_mtime +. 10.0);
+  let touched = batch "probe1" in
+  check (label ^ " batch touch digest-skip")
+    (reasons touched = [ "stat-skip"; "digest-skip" ]);
+  let hot2 = batch "probe1" in
+  check (label ^ " batch after touch stat-skip both")
+    (reasons hot2 = [ "stat-skip"; "stat-skip" ]);
+  (* one definition changes in a; b still skips *)
+  write src_a asm_src_v2;
+  let chg = batch "probe1" in
+  check (label ^ " batch one-change processed+skip")
+    (match chg with
+     | [ ra; rb ] ->
+         ra.Def_cache.br_stats <> None
+         && rb.Def_cache.br_reason = "stat-skip"
+     | _ -> false);
+  check (label ^ " batch one-change closure=2")
+    (match chg with
+     | ra :: _ ->
+         (match ra.Def_cache.br_stats with
+          | Some st -> st.Def_cache.asm_closure = 2
+          | None -> false)
+     | [] -> false);
+  (* deleted .o is rebuilt, not skipped *)
+  Sys.remove out_b;
+  let rebuilt = batch "probe1" in
+  check (label ^ " batch deleted .o rebuilt")
+    (match rebuilt with
+     | [ ra; rb ] ->
+         ra.Def_cache.br_reason = "stat-skip"
+         && rb.Def_cache.br_stats <> None
+         && Sys.file_exists out_b
+     | _ -> false);
+  (* envtag change rekeys: no skip *)
+  let rekeyed = batch "probe2" in
+  check (label ^ " batch envtag change no skip")
+    (List.for_all
+       (fun r -> r.Def_cache.br_stats <> None) rekeyed);
+  Unix.putenv "SA_IMM32_MOV" "0";
+  Unix.putenv "SA_PANIC_STUB" "0"
+
+
 let () =
   (* partition exactness on the synthetic source *)
   let defs = Def_cache.split_definitions src_v1 in
@@ -319,5 +415,7 @@ let () =
   run_asm_backend "file" (module Def_cache.File_store);
   run_obj_backend "duck" (module Def_cache.Duck_store);
   run_obj_backend "file" (module Def_cache.File_store);
+  run_batch_backend "duck" (module Def_cache.Duck_store);
+  run_batch_backend "file" (module Def_cache.File_store);
   Printf.printf "def_cache_test: %d passed; %d failed\n%!" !passed !failed;
   exit (if !failed = 0 then 0 else 1)
