@@ -6091,7 +6091,10 @@ static SA_UNUSED SA_INLINE void sa_cx_gunlock(void) {
                "sa_growvec_len"; "sa_growvec_reserved";
                "sa_growvec_capacity"; "sa_growvec_is_empty";
                "sa_growvec_data_ptr"; "sa_growvec_push";
-               "sa_growvec_extend_from_slice" ])
+               "sa_growvec_extend_from_slice";
+               (* ch1 (89183): chan null pointer loud *)
+               "sa_chan_make"; "sa_chan_send"; "sa_chan_recv";
+               "sa_chan_len"; "sa_chan_cap"; "sa_chan_select" ])
         externs
     then add "store_out";
     let rec close () =
@@ -30398,10 +30401,24 @@ static SA_UNUSED int32_t sa_cx_tk_chan_make_impl(int64_t cap, void *out) {
   uint64_t h = sa_nh_alloc();
   sa_cx_tk_chan *c = sa_cx_tk_chan_find((int64_t)h, 1);
   if (c) {
+    /* ch1 (89183): make replaces any queue an unknown
+       send/recv auto-created under the fresh handle
+       and clears closed, like the interpreter. */
+    sa_cx_tk_msg *m = c->head;
+    while (m) {
+      sa_cx_tk_msg *nx = m->next;
+      free(m);
+      m = nx;
+    }
+    c->head = 0;
+    c->tail = 0;
+    c->len = 0;
+    c->closed = 0;
     c->cap = sa_cx_tk_i63(cap);
     c->has_cap = 1;
   }
-  if (out) sa_cx_slot64(out, h);
+  if (!out) sa_cx_guard_loud("store to non-pointer");
+  sa_cx_slot64(out, h);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_tk_chan_send_impl(int64_t h, const void *value) {
@@ -30409,10 +30426,10 @@ static SA_UNUSED int32_t sa_cx_tk_chan_send_impl(int64_t h, const void *value) {
   sa_cx_tk_chan *c = sa_cx_tk_chan_find(hh, 0);
   uint64_t v = 0, second = 0;
   if (c && c->closed) sa_panic(109);
-  if (value) {
-    memcpy(&v, value, 8);
-    memcpy(&second, (const unsigned char *)value + 8, 8);
-  }
+  if (!value)
+    sa_cx_guard_loud("sa_chan_send: bad pointer argument");
+  memcpy(&v, value, 8);
+  memcpy(&second, (const unsigned char *)value + 8, 8);
   c = sa_cx_tk_chan_find(hh, 1);
   if (c) sa_cx_tk_chan_push(c, v, second);
   return 0;
@@ -30420,38 +30437,45 @@ static SA_UNUSED int32_t sa_cx_tk_chan_send_impl(int64_t h, const void *value) {
 static SA_UNUSED int32_t sa_cx_tk_chan_recv_impl(int64_t h, void *out_value,
                                             void *out_closed) {
   sa_cx_tk_chan *c = sa_cx_tk_chan_find(sa_cx_tk_i63(h), 1);
+  /* ch1 (89183): null out slots are the interpreter
+     store-to-non-pointer Runtime text (the pop
+     already happened, like the interpreter); was
+     silent skip. */
   if (!c || !c->head) {
-    if (out_value) {
-      sa_cx_slot64(out_value, 0);
-      *((uint64_t *)out_value + 1) = 0;
-    }
-    if (out_closed) sa_cx_slot64(out_closed, 1);
+    if (!out_value) sa_cx_guard_loud("store to non-pointer");
+    sa_cx_slot64(out_value, 0);
+    *((uint64_t *)out_value + 1) = 0;
+    if (!out_closed) sa_cx_guard_loud("store to non-pointer");
+    sa_cx_slot64(out_closed, 1);
     return 0;
   }
   {
     sa_cx_tk_msg *m = c->head;
+    uint64_t v = m->v, second = m->second;
     c->head = m->next;
     if (!c->head) c->tail = 0;
     c->len--;
-    if (out_value) {
-      sa_cx_slot64(out_value, m->v);
-      *((uint64_t *)out_value + 1) = m->second;
-    }
-    if (out_closed) sa_cx_slot64(out_closed, 0);
     free(m);
+    if (!out_value) sa_cx_guard_loud("store to non-pointer");
+    sa_cx_slot64(out_value, v);
+    *((uint64_t *)out_value + 1) = second;
+    if (!out_closed) sa_cx_guard_loud("store to non-pointer");
+    sa_cx_slot64(out_closed, 0);
   }
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_tk_chan_len_impl(int64_t h, void *out) {
   sa_cx_tk_chan *c = sa_cx_tk_chan_find(sa_cx_tk_i63(h), 0);
   if (!c) return 3;
-  if (out) sa_cx_slot64(out, (uint64_t)c->len);
+  if (!out) sa_cx_guard_loud("store to non-pointer");
+  sa_cx_slot64(out, (uint64_t)c->len);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_tk_chan_cap_impl(int64_t h, void *out) {
   sa_cx_tk_chan *c = sa_cx_tk_chan_find(sa_cx_tk_i63(h), 0);
   if (!c || !c->has_cap) return 3;
-  if (out) sa_cx_slot64(out, (uint64_t)c->cap);
+  if (!out) sa_cx_guard_loud("store to non-pointer");
+  sa_cx_slot64(out, (uint64_t)c->cap);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_tk_chan_destroy_impl(int64_t h) {
@@ -30499,8 +30523,15 @@ static SA_UNUSED int64_t sa_cx_tk_chan_select(const void *cases,
     uint64_t ch64 = 0;
     uint32_t op = 0;
     sa_cx_tk_chan *c;
-    if (cases) memcpy(&ch64, (const unsigned char *)cases + i * 8, 8);
-    if (ops) memcpy(&op, (const unsigned char *)ops + i * 4, 4);
+    /* ch1 (89183): null cases/ops/slots are the
+       interpreter bad-pointer Runtime text; was
+       silent zero entry / zero message. */
+    if (!cases)
+      sa_cx_guard_loud("sa_chan_select: bad pointer argument");
+    memcpy(&ch64, (const unsigned char *)cases + i * 8, 8);
+    if (!ops)
+      sa_cx_guard_loud("sa_chan_select: bad pointer argument");
+    memcpy(&op, (const unsigned char *)ops + i * 4, 4);
     c = sa_cx_tk_chan_find(sa_cx_tk_i63((int64_t)ch64), 1);
     if (!c) continue;
     if (op == 0) {
@@ -30509,30 +30540,37 @@ static SA_UNUSED int64_t sa_cx_tk_chan_select(const void *cases,
         c->head = m->next;
         if (!c->head) c->tail = 0;
         c->len--;
-        if (slots) {
-          memcpy((unsigned char *)slots + i * 16, &m->v, 8);
-          memcpy((unsigned char *)slots + i * 16 + 8, &m->second, 8);
+        {
+          uint64_t v = m->v, second = m->second;
+          free(m);
+          if (!slots)
+            sa_cx_guard_loud("sa_chan_select: "
+                             "bad pointer argument");
+          memcpy((unsigned char *)slots + i * 16, &v, 8);
+          memcpy((unsigned char *)slots + i * 16 + 8, &second, 8);
         }
-        free(m);
         chosen = i;
       }
     } else {
       uint64_t v = 0, second = 0;
-      if (slots) {
-        memcpy(&v, (const unsigned char *)slots + i * 16, 8);
-        memcpy(&second, (const unsigned char *)slots + i * 16 + 8, 8);
-      }
+      if (!slots)
+        sa_cx_guard_loud("sa_chan_select: bad pointer argument");
+      memcpy(&v, (const unsigned char *)slots + i * 16, 8);
+      memcpy(&second, (const unsigned char *)slots + i * 16 + 8, 8);
       sa_cx_tk_chan_push(c, v, second);
       chosen = i;
     }
   }
   if (chosen >= 0) {
-    if (out_index) sa_cx_slot64(out_index, chosen);
-    if (out_closed) sa_cx_slot64(out_closed, 0);
+    if (!out_index) sa_cx_guard_loud("store to non-pointer");
+    sa_cx_slot64(out_index, chosen);
+    if (!out_closed) sa_cx_guard_loud("store to non-pointer");
+    sa_cx_slot64(out_closed, 0);
     return 0;
   }
   if (has_default) {
-    if (out_index) sa_cx_slot64(out_index, -1);
+    if (!out_index) sa_cx_guard_loud("store to non-pointer");
+    sa_cx_slot64(out_index, -1);
     return 0;
   }
   return 1073741824LL;
