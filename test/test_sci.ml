@@ -155791,6 +155791,715 @@ L_D:
      && panb1_count t ".Lio_loud_store:" = 1
      && panb1_count t ".Lio_line_loop:" = 1
      && panb1_count t ".Lio_panic101:" = 1);
+  (* dn1 (89755): sa_deno atob/btoa guard.  ASM len
+     was unsigned (negative/huge62/bit63 alloc-wrap
+     SIGSEGV or 0 handle), null positive SIGSEGV vs
+     emit_c 0 vs interp Runtime expected pointer,
+     over-DATA_MAX 0 vs panic101, atob pad strict
+     vs interp/emit_c permissive.  Probe 52 shapes
+     match33/fork19/silent9 -> match50/fork2
+     (panic101 detail residual)/segment silent0. *)
+  try4_all "dn1 btoa len neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const FOOBAR = utf8:"foobar"
+@const B6 = utf8:"Zm9vYmFy"
+@const PAD1 = utf8:"AB=C"
+@const PAD4 = utf8:"AB==CD=="
+@const INV1 = utf8:"Zm9*"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_deno_btoa(p: ptr, len: u64) -> u64
+@extern sa_deno_atob(p: ptr, len: u64) -> u64
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> &ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 64
+    np = 0
+    n1 = sub 0, 1
+    n4 = sub 0, 4
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    h = call @sa_deno_btoa(&FOOBAR, n1)
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fmt_buffer_len(h)
+    v = call @sa_fmt_buffer_data(h)
+    call @sa_print_bytes(&v, st)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !buf
+    !np
+    !n1
+    !n4
+    !huge62
+    !h63
+    !over
+    return 42
+|}
+    (42, "\nok\n", "") (42, "\nok\n", "") (42, "\nok\n", "");
+  try4_all "dn1 btoa len huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const FOOBAR = utf8:"foobar"
+@const B6 = utf8:"Zm9vYmFy"
+@const PAD1 = utf8:"AB=C"
+@const PAD4 = utf8:"AB==CD=="
+@const INV1 = utf8:"Zm9*"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_deno_btoa(p: ptr, len: u64) -> u64
+@extern sa_deno_atob(p: ptr, len: u64) -> u64
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> &ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 64
+    np = 0
+    n1 = sub 0, 1
+    n4 = sub 0, 4
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    h = call @sa_deno_btoa(&FOOBAR, huge62)
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fmt_buffer_len(h)
+    v = call @sa_fmt_buffer_data(h)
+    call @sa_print_bytes(&v, st)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !buf
+    !np
+    !n1
+    !n4
+    !huge62
+    !h63
+    !over
+    return 42
+|}
+    (42, "\nok\n", "") (42, "\nok\n", "") (42, "\nok\n", "");
+  try4_all "dn1 atob pad1"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const FOOBAR = utf8:"foobar"
+@const B6 = utf8:"Zm9vYmFy"
+@const PAD1 = utf8:"AB=C"
+@const PAD4 = utf8:"AB==CD=="
+@const INV1 = utf8:"Zm9*"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_deno_btoa(p: ptr, len: u64) -> u64
+@extern sa_deno_atob(p: ptr, len: u64) -> u64
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> &ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 64
+    np = 0
+    n1 = sub 0, 1
+    n4 = sub 0, 4
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    h = call @sa_deno_atob(&PAD1, 4)
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fmt_buffer_len(h)
+    v = call @sa_fmt_buffer_data(h)
+    call @sa_print_bytes(&v, st)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !buf
+    !np
+    !n1
+    !n4
+    !huge62
+    !h63
+    !over
+    return 42
+|}
+    (42, "\000\002\nok\n", "") (42, "\000\002\nok\n", "") (42, "\000\002\nok\n", "");
+  try4_all "dn1 atob pad4"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const FOOBAR = utf8:"foobar"
+@const B6 = utf8:"Zm9vYmFy"
+@const PAD1 = utf8:"AB=C"
+@const PAD4 = utf8:"AB==CD=="
+@const INV1 = utf8:"Zm9*"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_deno_btoa(p: ptr, len: u64) -> u64
+@extern sa_deno_atob(p: ptr, len: u64) -> u64
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> &ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 64
+    np = 0
+    n1 = sub 0, 1
+    n4 = sub 0, 4
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    h = call @sa_deno_atob(&PAD4, 8)
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fmt_buffer_len(h)
+    v = call @sa_fmt_buffer_data(h)
+    call @sa_print_bytes(&v, st)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !buf
+    !np
+    !n1
+    !n4
+    !huge62
+    !h63
+    !over
+    return 42
+|}
+    (42, "\000\008\nok\n", "") (42, "\000\008\nok\n", "") (42, "\000\008\nok\n", "");
+  try4_all "dn1 atob len neg4"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const FOOBAR = utf8:"foobar"
+@const B6 = utf8:"Zm9vYmFy"
+@const PAD1 = utf8:"AB=C"
+@const PAD4 = utf8:"AB==CD=="
+@const INV1 = utf8:"Zm9*"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_deno_btoa(p: ptr, len: u64) -> u64
+@extern sa_deno_atob(p: ptr, len: u64) -> u64
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> &ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 64
+    np = 0
+    n1 = sub 0, 1
+    n4 = sub 0, 4
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    h = call @sa_deno_atob(&B6, n4)
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fmt_buffer_len(h)
+    v = call @sa_fmt_buffer_data(h)
+    call @sa_print_bytes(&v, st)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !buf
+    !np
+    !n1
+    !n4
+    !huge62
+    !h63
+    !over
+    return 42
+|}
+    (42, "\nok\n", "") (42, "\nok\n", "") (42, "\nok\n", "");
+  check "dn1 btoa null pos loud"
+    (try ignore (run_str {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const FOOBAR = utf8:"foobar"
+@const B6 = utf8:"Zm9vYmFy"
+@const PAD1 = utf8:"AB=C"
+@const PAD4 = utf8:"AB==CD=="
+@const INV1 = utf8:"Zm9*"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_deno_btoa(p: ptr, len: u64) -> u64
+@extern sa_deno_atob(p: ptr, len: u64) -> u64
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> &ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 64
+    np = 0
+    n1 = sub 0, 1
+    n4 = sub 0, 4
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    h = call @sa_deno_btoa(np, 3)
+    done = eq cnt, 0
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !buf
+    !np
+    !n1
+    !n4
+    !huge62
+    !h63
+    !over
+    return 42
+|}); false
+     with Interp.Runtime_error msg -> msg = "expected pointer");
+  check "dn1 atob null pos loud"
+    (try ignore (run_str {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const FOOBAR = utf8:"foobar"
+@const B6 = utf8:"Zm9vYmFy"
+@const PAD1 = utf8:"AB=C"
+@const PAD4 = utf8:"AB==CD=="
+@const INV1 = utf8:"Zm9*"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_deno_btoa(p: ptr, len: u64) -> u64
+@extern sa_deno_atob(p: ptr, len: u64) -> u64
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> &ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 64
+    np = 0
+    n1 = sub 0, 1
+    n4 = sub 0, 4
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    h = call @sa_deno_atob(np, 4)
+    done = eq cnt, 0
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !buf
+    !np
+    !n1
+    !n4
+    !huge62
+    !h63
+    !over
+    return 42
+|}); false
+     with Interp.Runtime_error msg -> msg = "expected pointer");
+  try4_all "dn1 roundtrip"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const FOOBAR = utf8:"foobar"
+@const B6 = utf8:"Zm9vYmFy"
+@const PAD1 = utf8:"AB=C"
+@const PAD4 = utf8:"AB==CD=="
+@const INV1 = utf8:"Zm9*"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_deno_btoa(p: ptr, len: u64) -> u64
+@extern sa_deno_atob(p: ptr, len: u64) -> u64
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> &ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 64
+    np = 0
+    n1 = sub 0, 1
+    n4 = sub 0, 4
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    h = call @sa_deno_btoa(&FOOBAR, 6)
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fmt_buffer_len(h)
+    v = call @sa_fmt_buffer_data(h)
+    call @sa_print_bytes(&v, st)
+    call @sa_print_bytes(&NL, 1)
+    h = call @sa_deno_atob(&B6, 8)
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fmt_buffer_len(h)
+    v = call @sa_fmt_buffer_data(h)
+    call @sa_print_bytes(&v, st)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !buf
+    !np
+    !n1
+    !n4
+    !huge62
+    !h63
+    !over
+    return 42
+|}
+    (42, "Zm9vYmFy\nfoobar\nok\n", "") (42, "Zm9vYmFy\nfoobar\nok\n", "") (42, "Zm9vYmFy\nfoobar\nok\n", "");
+  try4_all "dn1 atob invalid btoa null neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const FOOBAR = utf8:"foobar"
+@const B6 = utf8:"Zm9vYmFy"
+@const PAD1 = utf8:"AB=C"
+@const PAD4 = utf8:"AB==CD=="
+@const INV1 = utf8:"Zm9*"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_deno_btoa(p: ptr, len: u64) -> u64
+@extern sa_deno_atob(p: ptr, len: u64) -> u64
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> &ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 64
+    np = 0
+    n1 = sub 0, 1
+    n4 = sub 0, 4
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    h = call @sa_deno_atob(&INV1, 4)
+    c = call @chk(h, 0)
+    cnt = add cnt, c
+    !c
+    h = call @sa_deno_btoa(np, n1)
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fmt_buffer_len(h)
+    v = call @sa_fmt_buffer_data(h)
+    call @sa_print_bytes(&v, st)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !buf
+    !np
+    !n1
+    !n4
+    !huge62
+    !h63
+    !over
+    return 42
+|}
+    (42, "\nok\n", "") (42, "\nok\n", "") (42, "\nok\n", "");
+  check "dn1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const FOOBAR = utf8:"foobar"
+@const B6 = utf8:"Zm9vYmFy"
+@const PAD1 = utf8:"AB=C"
+@const PAD4 = utf8:"AB==CD=="
+@const INV1 = utf8:"Zm9*"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_deno_btoa(p: ptr, len: u64) -> u64
+@extern sa_deno_atob(p: ptr, len: u64) -> u64
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> &ptr
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 64
+    np = 0
+    n1 = sub 0, 1
+    n4 = sub 0, 4
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    h = call @sa_deno_btoa(&FOOBAR, 6)
+    h = call @sa_deno_atob(&B6, 8)
+    done = eq cnt, 0
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !buf
+    !np
+    !n1
+    !n4
+    !huge62
+    !h63
+    !over
+    return 42
+|} in
+     panb1_count t ".Ldn_loud_ptr:" = 1
+     && panb1_count t ".Ldn_panic101:" = 1
+     && panb1_count t ".Latob_pad2:" = 1
+     && panb1_count t ".Lbtoa_pos:" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
