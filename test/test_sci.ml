@@ -154109,6 +154109,958 @@ L_D:
      panb1_count t "sa_modstate_tab: .skip 65536" = 1
      && panb1_count t "cmp rcx, 4096" >= 1
      && panb1_count t "sa_modstate_tab: .skip 1024" = 0);
+  (* bf1 (89550): fmt/io/time buffer trios +
+     fmt_buffer_write_to share interp fmt_buffers.
+     ASM fmt/io trio had no validation (unknown len
+     SIGSEGV, data h+16, free no-op dead readable),
+     time trio magic-only (fmt/str handle rejected),
+     write_to read [h+8] (time handle len=magic huge
+     write).  Now one descriptor validator, free
+     poisons, write_to len from [h].  Probe 75 shapes
+     match38/fork37/silent20 -> match74/fork1
+     (p74 wh3 residual)/segment silent0. *)
+  try4_all "bf1 unk fmt len 999"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@const CD = utf8:"ef"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_bytes(m: ptr, len: i64) -> u64
+@extern sa_string_concat(a: ptr, alen: u64, b: ptr, blen: u64) -> u64
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_format_utc(ms: i64, fmt: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@extern sa_fmt_buffer_write_to(h: u64, wh: u64) -> i32
+@extern sa_io_buffer_data(h: u64) -> ptr
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_free(h: u64) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    dp = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    v = call @sa_fmt_buffer_len(999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !dp
+    !n1
+    !n5
+    !huge62
+    !h63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "bf1 unk time free 999"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@const CD = utf8:"ef"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_bytes(m: ptr, len: i64) -> u64
+@extern sa_string_concat(a: ptr, alen: u64, b: ptr, blen: u64) -> u64
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_format_utc(ms: i64, fmt: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@extern sa_fmt_buffer_write_to(h: u64, wh: u64) -> i32
+@extern sa_io_buffer_data(h: u64) -> ptr
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_free(h: u64) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    dp = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    h = 999
+    st = call @sa_time_buffer_free(h)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !dp
+    !n1
+    !n5
+    !huge62
+    !h63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "bf1 live fmt via time"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@const CD = utf8:"ef"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_bytes(m: ptr, len: i64) -> u64
+@extern sa_string_concat(a: ptr, alen: u64, b: ptr, blen: u64) -> u64
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_format_utc(ms: i64, fmt: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@extern sa_fmt_buffer_write_to(h: u64, wh: u64) -> i32
+@extern sa_io_buffer_data(h: u64) -> ptr
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_free(h: u64) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    dp = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    h = call @sa_fmt_i64(42, 10)
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    v = call @sa_time_buffer_len(h)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    dp = call @sa_time_buffer_data(h)
+    c = call @chknz(dp)
+    cnt = add cnt, c
+    !c
+    q = ptr_add dp, 0
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, 52)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !dp
+    !n1
+    !n5
+    !huge62
+    !h63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "bf1 live time via fmt"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@const CD = utf8:"ef"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_bytes(m: ptr, len: i64) -> u64
+@extern sa_string_concat(a: ptr, alen: u64, b: ptr, blen: u64) -> u64
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_format_utc(ms: i64, fmt: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@extern sa_fmt_buffer_write_to(h: u64, wh: u64) -> i32
+@extern sa_io_buffer_data(h: u64) -> ptr
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_free(h: u64) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    dp = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    h = call @sa_time_iso_from_unix_ms(0)
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fmt_buffer_len(h)
+    c = call @chk(v, 24)
+    cnt = add cnt, c
+    !c
+    dp = call @sa_fmt_buffer_data(h)
+    c = call @chknz(dp)
+    cnt = add cnt, c
+    !c
+    q = ptr_add dp, 0
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, 49)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !dp
+    !n1
+    !n5
+    !huge62
+    !h63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "bf1 free fmt via time dead"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@const CD = utf8:"ef"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_bytes(m: ptr, len: i64) -> u64
+@extern sa_string_concat(a: ptr, alen: u64, b: ptr, blen: u64) -> u64
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_format_utc(ms: i64, fmt: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@extern sa_fmt_buffer_write_to(h: u64, wh: u64) -> i32
+@extern sa_io_buffer_data(h: u64) -> ptr
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_free(h: u64) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    dp = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    h = call @sa_fmt_i64(42, 10)
+    st = call @sa_time_buffer_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fmt_buffer_len(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    dp = call @sa_fmt_buffer_data(h)
+    c = call @chk(dp, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_io_buffer_len(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    dp = call @sa_io_buffer_data(h)
+    c = call @chk(dp, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_time_buffer_len(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    dp = call @sa_time_buffer_data(h)
+    c = call @chk(dp, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fmt_buffer_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_io_buffer_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_time_buffer_free(h)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 10
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !dp
+    !n1
+    !n5
+    !huge62
+    !h63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "bf1 free time via fmt dead"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@const CD = utf8:"ef"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_bytes(m: ptr, len: i64) -> u64
+@extern sa_string_concat(a: ptr, alen: u64, b: ptr, blen: u64) -> u64
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_format_utc(ms: i64, fmt: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@extern sa_fmt_buffer_write_to(h: u64, wh: u64) -> i32
+@extern sa_io_buffer_data(h: u64) -> ptr
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_free(h: u64) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    dp = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    h = call @sa_time_iso_from_unix_ms(0)
+    st = call @sa_fmt_buffer_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fmt_buffer_len(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    dp = call @sa_fmt_buffer_data(h)
+    c = call @chk(dp, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_io_buffer_len(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    dp = call @sa_io_buffer_data(h)
+    c = call @chk(dp, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_time_buffer_len(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    dp = call @sa_time_buffer_data(h)
+    c = call @chk(dp, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fmt_buffer_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_io_buffer_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_time_buffer_free(h)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 10
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !dp
+    !n1
+    !n5
+    !huge62
+    !h63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "bf1 empty fmt bytes"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@const CD = utf8:"ef"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_bytes(m: ptr, len: i64) -> u64
+@extern sa_string_concat(a: ptr, alen: u64, b: ptr, blen: u64) -> u64
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_format_utc(ms: i64, fmt: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@extern sa_fmt_buffer_write_to(h: u64, wh: u64) -> i32
+@extern sa_io_buffer_data(h: u64) -> ptr
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_free(h: u64) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    dp = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    h = call @sa_fmt_bytes(&AB, 0)
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fmt_buffer_len(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    dp = call @sa_fmt_buffer_data(h)
+    c = call @chknz(dp)
+    cnt = add cnt, c
+    !c
+    st = call @sa_time_buffer_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    dp = call @sa_fmt_buffer_data(h)
+    c = call @chk(dp, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !dp
+    !n1
+    !n5
+    !huge62
+    !h63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "bf1 write time live"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@const CD = utf8:"ef"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_bytes(m: ptr, len: i64) -> u64
+@extern sa_string_concat(a: ptr, alen: u64, b: ptr, blen: u64) -> u64
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_format_utc(ms: i64, fmt: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@extern sa_fmt_buffer_write_to(h: u64, wh: u64) -> i32
+@extern sa_io_buffer_data(h: u64) -> ptr
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_free(h: u64) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    dp = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    h = call @sa_time_iso_from_unix_ms(0)
+    st = call @sa_fmt_buffer_write_to(h, 1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !dp
+    !n1
+    !n5
+    !huge62
+    !h63
+    return 42
+|}
+    (42, "1970-01-01T00:00:00.000Zok\n", "") (42, "1970-01-01T00:00:00.000Zok\n", "") (42, "1970-01-01T00:00:00.000Zok\n", "");
+  try4_all "bf1 write dead"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@const CD = utf8:"ef"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_bytes(m: ptr, len: i64) -> u64
+@extern sa_string_concat(a: ptr, alen: u64, b: ptr, blen: u64) -> u64
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_format_utc(ms: i64, fmt: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@extern sa_fmt_buffer_write_to(h: u64, wh: u64) -> i32
+@extern sa_io_buffer_data(h: u64) -> ptr
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_free(h: u64) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    dp = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    h = call @sa_fmt_i64(42, 10)
+    st = call @sa_fmt_buffer_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fmt_buffer_write_to(h, 1)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !dp
+    !n1
+    !n5
+    !huge62
+    !h63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "bf1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const AB = utf8:"abcd"
+@const CD = utf8:"ef"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fmt_i64(v: i64, base: i64) -> u64
+@extern sa_fmt_bytes(m: ptr, len: i64) -> u64
+@extern sa_string_concat(a: ptr, alen: u64, b: ptr, blen: u64) -> u64
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_format_utc(ms: i64, fmt: u64) -> u64
+@extern sa_fmt_buffer_data(h: u64) -> ptr
+@extern sa_fmt_buffer_len(h: u64) -> u64
+@extern sa_fmt_buffer_free(h: u64) -> i32
+@extern sa_fmt_buffer_write_to(h: u64, wh: u64) -> i32
+@extern sa_io_buffer_data(h: u64) -> ptr
+@extern sa_io_buffer_len(h: u64) -> u64
+@extern sa_io_buffer_free(h: u64) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    dp = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    h = call @sa_fmt_i64(42, 10)
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    v = call @sa_time_buffer_len(h)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    dp = call @sa_time_buffer_data(h)
+    c = call @chknz(dp)
+    cnt = add cnt, c
+    !c
+    q = ptr_add dp, 0
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, 52)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !dp
+    !n1
+    !n5
+    !huge62
+    !h63
+    return 42
+|} in
+     panb1_count t ".Ltime_buf_valid:" = 1
+     && panb1_count t "call .Ltime_buf_valid" >= 10
+     && panb1_count t "cmp rcx, 1179992660" = 1
+     && panb1_count t "mov qword ptr [rdi], -1" >= 3);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
