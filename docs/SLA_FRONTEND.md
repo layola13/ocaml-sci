@@ -2270,3 +2270,46 @@ aliasing (`let r = &x; *r = 9` does not write back to the
 register binding `x` until a call drain; field/index
 borrows write through), referee corpus defer/borrow
 sweep, async defer state machines.
+
+BI using/@overload/struct-update (2026-12-24, referee
+DEF-E0 static extensions + restricted `@overload` block):
+`mod name { ... }` parses (nested modules included; a
+module holds only functions, type aliases inside a module
+stay loud) and registers each function as `prefix__name`
+with its `pub` flag. `using a::b;` at top level registers
+program-wide, inside a block for the rest of that block
+(tail included, restored at the block boundary, reset per
+function). A method call `recv.m(args)` then resolves, in
+the referee order inherent impl method -> builtin
+collection/Option/Result method -> `using` extension, to
+the in-scope module's `pub` function `prefix__m` whose
+first parameter matches the receiver type and whose arity
+matches exactly (receiver included); the call rewrites in
+mono to a plain call with the receiver first, auto-
+borrowing an owned receiver against a borrow-typed first
+parameter (`v: &Vec<T>`), and an already-borrowed receiver
+matches too. Non-`pub` members never register; two
+in-scope modules offering a matching extension is
+`AmbiguousCall: Ambiguous static extension call`.
+Overload sets and generic templates inside a module
+resolve through the same member/instantiation machinery.
+Cross-file modules work through `@import` (the imported
+`mod` decls merge flat, as in the referee). `@overload`
+additionally accepts a concrete generic target
+(`@overload Box2<i32> { fn +(self: Box2<i32>, ...) }`),
+instantiated and keyed by the mangled name; the operator
+set stays the restricted `+ - * /`, bare `overload` stays
+rejected, and a missing operator keeps the numeric
+binary-operation reject. Struct update (`S { f: v, ..base }`)
+already carried the referee diagnostics (duplicate/unknown
+field, wrong base type, missing field); this unit pins
+chained Vec-field, String-field and generic-struct updates
+plus the wrong-base/duplicate rejects. Gates: test_sla
+987/0 (964 + 23 BI cases), native dump-sa -> build-asm ->
+as/ld probes for every using shape above (primitive chain,
+own struct, inherent priority, scoped, literal/enum/Vec
+receivers, borrow auto/explicit, nested module, cross-file)
+all exit with the referee values. Unproven: extension
+calls inside macro bodies (expanded in lowering, after mono
+resolution), `using` of a module whose extension is async,
+primitive `@overload` targets, referee corpus sweep.

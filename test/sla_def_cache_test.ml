@@ -4588,7 +4588,7 @@ let () =
       Sla_ast.Enum
         { Sla_ast.ename = "E"; etparams = []; evariants = []; espan = sp66 };
       Sla_ast.Impl
-        { Sla_ast.itype = "S"; imethods = []; ispan = sp66 };
+        { Sla_ast.itype = "S"; itype_args = []; imethods = []; ispan = sp66 };
       Sla_ast.Test { Sla_ast.tname = "t1"; tbody = { Sla_ast.stmts = []; tail = None }; tspan = sp66 } ]
   in
   let prev66 =
@@ -4732,12 +4732,13 @@ let () =
       decls67 "fn id<T>(x: T) -> T { return x; } fn a() -> i32 { return 1; }";
       (* generic impl method: parser rejects, build by hand *)
       [ Sla_ast.Impl
-          { Sla_ast.itype = "P";
+          { Sla_ast.itype = "P"; itype_args = [];
             imethods =
               [ ( { Sla_ast.fname = "m"; ftparams = [ "T" ];
                     params = []; ret_ty = Sla_ast.Prim Sa_types.I32;
                     ret_borrow_origin = None;
                     body = { Sla_ast.stmts = []; tail = None };
+                    fpub = false;
                     is_extern = false; is_proto = false;
                     is_variadic = false; va_name = None;
                     fcaps = None; ffails = None;

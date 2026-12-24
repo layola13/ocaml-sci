@@ -1135,6 +1135,192 @@ let test_unit5 () =
      fn pick(x: i32) -> i32 { return 2; } \
      fn main() -> i32 { return pick(7); }"
     "GenericOverloadConflict";
+  (* BI using/@overload/struct-update (referee DEF-E0
+     static extensions, restricted @overload block, struct
+     update ownership): [mod] functions register as
+     [prefix__name], [using] brings the [pub] ones into
+     method-call resolution after inherent/builtin methods. *)
+  expect_run "using ext primitive chain (BI)"
+    "mod score_math { \
+       pub fn add_bonus(value: i32, bonus: i32) -> i32 \
+       { return value + bonus; } \
+       pub fn double(value: i32) -> i32 { return value + value; } } \
+     using score_math; \
+     fn main() -> i32 { let base: i32 = 10; \
+       return base.add_bonus(5).double(); }"
+    30;
+  expect_run "using ext own struct (BI)"
+    "struct Meter { value: i32 } \
+     mod meter_ext { \
+       pub fn double(m: Meter) -> i32 { return m.value + m.value; } \
+       pub fn plus(m: Meter, d: i32) -> i32 { return m.value + d; } } \
+     using meter_ext; \
+     fn main() -> i32 { let m = Meter { value: 21 }; \
+       let m2 = Meter { value: 10 }; \
+       return m.double() + m2.plus(5); }"
+    57;
+  expect_run "using ext inherent wins (BI)"
+    "struct NumberBox { value: i32 } \
+     impl NumberBox { fn double(self) -> i32 { return 111; } } \
+     mod box_ext { pub fn double(b: NumberBox) -> i32 \
+       { return 222; } } \
+     using box_ext; \
+     fn main() -> i32 { let boxed = NumberBox { value: 1 }; \
+       return boxed.double(); }"
+    111;
+  expect_run "using ext scoped in fn (BI)"
+    "mod scoped_ext { pub fn triple(value: i32) -> i32 \
+       { return value * 3; } } \
+     fn main() -> i32 { using scoped_ext; \
+       let base: i32 = 14; return base.triple(); }"
+    42;
+  expect_run "using ext literal receiver (BI)"
+    "mod math { pub fn double(x: i32) -> i32 { return x * 2; } } \
+     fn main() -> i32 { using math; return 21.double(); }"
+    42;
+  expect_run "using ext enum receiver (BI)"
+    "enum Color { Red, Green, Blue } \
+     mod color_ext { pub fn code(c: Color) -> i32 { \
+       match c { Color::Red => { return 1; }, \
+         Color::Green => { return 2; }, \
+         Color::Blue => { return 3; }, } } } \
+     using color_ext; \
+     fn main() -> i32 { let c = Color::Green; return c.code(); }"
+    2;
+  expect_run "using ext borrow auto (BI)"
+    "mod borrow_ext { pub fn peek_len(v: &Vec<i32>) -> i32 \
+       { return v.len() + 50; } } \
+     using borrow_ext; \
+     fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+       v.push(1); v.push(2); v.push(3); \
+       return v.peek_len() + v.len(); }"
+    56;
+  expect_run "using ext borrow explicit (BI)"
+    "mod borrow_ext { pub fn peek_len(v: &Vec<i32>) -> i32 \
+       { return v.len() + 50; } } \
+     using borrow_ext; \
+     fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+       v.push(1); v.push(2); let r = &v; return r.peek_len(); }"
+    52;
+  expect_run "using ext std vec receiver (BI)"
+    "mod vec_ext { pub fn len_plus(v: Vec<i32>) -> i32 \
+       { return v.len() + 100; } } \
+     using vec_ext; \
+     fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+       v.push(10); v.push(20); v.push(30); \
+       return v.len_plus(); }"
+    103;
+  expect_run "using ext nested module (BI)"
+    "mod outer { mod inner { pub fn quad(value: i32) -> i32 \
+       { return value * 4; } } } \
+     using outer::inner; \
+     fn main() -> i32 { let x: i32 = 10; return x.quad(); }"
+    40;
+  expect_run "using ext field receiver (BI)"
+    "mod math { pub fn double(value: i32) -> i32 \
+       { return value + value; } } \
+     using math; \
+     struct NumberBox { value: i32 } \
+     impl NumberBox { fn double(self) -> i32 \
+       { return self.value.double(); } } \
+     fn main() -> i32 { let b = NumberBox { value: 12 }; \
+       return b.double(); }"
+    24;
+  expect_run "using ext overload set in module (BI)"
+    "mod pick_ext { \
+       pub fn pick(x: i32) -> i32 { return 1; } \
+       pub fn pick(x: i32, y: i32) -> i32 { return 2; } } \
+     using pick_ext; \
+     fn main() -> i32 { let a: i32 = 41; \
+       return a.pick() + a.pick(1); }"
+    3;
+  expect_sla_error "reject using ext non-pub (BI)"
+    "mod hidden_ext { \
+       fn secret(value: i32) -> i32 { return value * 10; } \
+       pub fn open(value: i32) -> i32 { return value + 1; } } \
+     using hidden_ext; \
+     fn main() -> i32 { let base: i32 = 4; \
+       return base.secret(); }"
+    "method call on a value of type i32";
+  expect_sla_error "reject using ext ambiguous (BI)"
+    "mod a_ext { pub fn double(value: i32) -> i32 \
+       { return value * 2; } } \
+     mod b_ext { pub fn double(value: i32) -> i32 \
+       { return value * 3; } } \
+     using a_ext; using b_ext; \
+     fn main() -> i32 { let x: i32 = 10; return x.double(); }"
+    "Ambiguous static extension call";
+  expect_sla_error "reject using ext scope leak (BI)"
+    "mod scoped_ext { pub fn triple(value: i32) -> i32 \
+       { return value * 3; } } \
+     fn helper(x: i32) -> i32 { return x.triple(); } \
+     fn main() -> i32 { using scoped_ext; \
+       return helper(14); }"
+    "method call on a value of type i32";
+  expect_run "overload four ops scalar (BI)"
+    "struct Vec2 { x: i32, y: i32 } \
+     @overload Vec2 { \
+       fn +(self: Vec2, other: Vec2) -> Vec2 \
+       { return Vec2 { x: self.x + other.x, \
+           y: self.y + other.y }; } \
+       fn -(self: Vec2, other: Vec2) -> Vec2 \
+       { return Vec2 { x: self.x - other.x, \
+           y: self.y - other.y }; } \
+       fn *(self: Vec2, s: i32) -> Vec2 \
+       { return Vec2 { x: self.x * s, y: self.y * s }; } \
+       fn /(self: Vec2, s: i32) -> Vec2 \
+       { return Vec2 { x: self.x / s, y: self.y / s }; } } \
+     fn main() -> i32 { let a = Vec2 { x: 10, y: 20 }; \
+       let b = Vec2 { x: 1, y: 2 }; \
+       let c = (a + b - b) * 2 / 2; return c.x + c.y; }"
+    30;
+  expect_run "overload generic target (BI)"
+    "struct Box2<T> { v: T } \
+     @overload Box2<i32> { \
+       fn +(self: Box2<i32>, other: Box2<i32>) -> Box2<i32> \
+       { return Box2<i32> { v: self.v + other.v }; } } \
+     fn main() -> i32 { let a = Box2<i32> { v: 2 }; \
+       let c = a + a; return c.v; }"
+    4;
+  expect_sla_error "reject overload no matching op (BI)"
+    "struct Vec2 { x: i32, y: i32 } \
+     @overload Vec2 { fn +(self: Vec2, other: Vec2) -> Vec2 \
+       { return Vec2 { x: 1, y: 1 }; } } \
+     fn main() -> i32 { let a = Vec2 { x: 2, y: 3 }; \
+       let c = a - a; return c.x; }"
+    "cannot be used in binary operations";
+  expect_run "struct update chained vec field (BI)"
+    "struct H { id: i32, items: Vec<i32> } \
+     fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+       v.push(10); v.push(20); \
+       let b = H { id: 7, items: v }; \
+       let m = H { id: 8, ..b }; \
+       let n = H { id: 9, ..m }; \
+       return n.id + n.items[0] + n.items[1]; }"
+    39;
+  expect_run "struct update string field (BI)"
+    "struct H { id: i32, name: String } \
+     fn bump(base: H) -> H { return H { id: 8, ..base }; } \
+     fn main() -> i32 { \
+       let b = H { id: 7, name: format(\"hello\") }; \
+       let n = bump(b); return n.id + len(n.name); }"
+    13;
+  expect_run "struct update generic struct (BI)"
+    "struct Pair<T> { a: T, b: T } \
+     fn main() -> i32 { let p = Pair<i32> { a: 1, b: 2 }; \
+       let q = Pair<i32> { a: 10, ..p }; \
+       return q.a + q.b; }"
+    12;
+  expect_sla_error "reject struct update wrong base (BI)"
+    "struct P { x: i32, y: i32 } struct Q { x: i32, y: i32 } \
+     fn main() -> i32 { let p = Q { x: 1, y: 2 }; \
+       let q = P { x: 9, ..p }; return q.x; }"
+    "struct update base has type Q, expected P";
+  expect_sla_error "reject struct update duplicate field (BI)"
+    "struct P { x: i32, y: i32 } \
+     fn main() -> i32 { let p = P { x: 1, y: 2 }; \
+       let q = P { x: 9, x: 10, ..p }; return q.x; }"
+    "duplicate field 'x'";
   (* FB-025 (unit 21 S1c2): stack_alloc constant sizes use a
      checked i64 fold; MIN / -1 and MIN % -1 abandon to the
      default size instead of trapping. *)

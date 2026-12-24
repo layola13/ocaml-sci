@@ -305,6 +305,16 @@ and stmt_desc =
          node; a user macro body containing it is rejected at
          expansion, so user macros cannot mint handle /
          assume / token / registration nodes. *)
+  | Using_stmt of string
+      (* [using math;] inside a function body (BI using
+         static extension, mirroring the referee
+         [using_decl] statement): registers the module's
+         [pub] functions as extension methods for the rest
+         of the enclosing block.  The payload is the
+         normalised module prefix ([a::b] becomes [a__b]);
+         monomorphization consumes the node (rewriting
+         extension calls to plain calls of [prefix__name])
+         and drops it, so lowering never sees it. *)
 
 and block = { stmts : stmt list; tail : expr option }
 
@@ -330,6 +340,12 @@ type func_decl = {
          unit 21 S4b-2): the parameter the returned view
          borrows from; [None] for unannotated returns *)
   body : block;
+  fpub : bool;
+      (* declared [pub] (BI using static extension): only
+         [pub] module functions register as [using]
+         extension methods, mirroring the referee visibility
+         rule; top-level [pub] is recorded but otherwise
+         inert in this subset *)
   is_extern : bool;
       (* extern linkage ([extern fn] / [extern "C" ...]) *)
   is_proto : bool;
@@ -396,6 +412,11 @@ type enum_decl = {
 
 type impl_decl = {
   itype : string;
+  itype_args : ty list;
+      (* concrete type arguments of an [@overload Box2<i32>]
+         target (BI); empty for plain impls.  Monomorphization
+         instantiates the target and rewrites [itype] to the
+         mangled instantiation name with [itype_args = []]. *)
   imethods : (func_decl * bool) list;
       (* method declaration and whether it takes a [self]
          receiver; the receiver is not in [params] *)
@@ -440,6 +461,12 @@ type decl =
   | Impl of impl_decl
   | Const of const_decl
   | Macro of macro_decl
+  | Using of string * Sla_error.span
+      (* top-level [using math;] (BI using static
+         extension): the normalised module prefix ([a::b]
+         becomes [a__b]) whose [pub] functions register as
+         extension methods program-wide; monomorphization
+         consumes and drops the declaration *)
 
 type program = { decls : decl list }
 
