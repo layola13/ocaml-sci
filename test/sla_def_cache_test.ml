@@ -2228,6 +2228,45 @@ let () =
          ~compile_textual:(fun _ -> failwith "boom")
      with Probe_error _ -> true | _ -> false);
 
+  (* layer 2b step 31: widen probed shapes + entry gate. *)
+  probe_shape "probe byte-equal dep const+enum, root uses both"
+    "@import \"a.sla\"; fn main() -> i32 { let e = E::A; return LIMIT; }"
+    [ ("a.sla", "const LIMIT: i32 = 40; enum E { A, B }") ];
+  probe_shape "probe byte-equal dep preamble comment"
+    audit_root
+    [ ("a.sla", "// dep note\n" ^ audit_dep) ];
+  probe_shape "probe byte-equal dep impl method, root calls it"
+    "@import \"a.sla\"; fn main() -> i32 { let p = P { n: 3 }; return p.get(); }"
+    [ ("a.sla",
+       "struct P { n: i32 } impl P { fn get(self) -> i32 { return self.n; } }") ];
+  let entry =
+    textual_cache_entry ~root:audit_root
+      ~deps:[ ("a.sla", audit_dep) ] ~expanded_sa:"sa"
+      ~compile_textual:(fun _ -> "sa")
+  in
+  check "entry minted only on byte-equal, reusable same graph"
+    (match entry with
+     | Some e ->
+         textual_entry_reusable e ~root:audit_root
+           ~deps:[ ("a.sla", audit_dep) ]
+     | None -> false);
+  check "entry not reusable after dep edit (fingerprint)"
+    (match entry with
+     | Some e ->
+         not
+           (textual_entry_reusable e ~root:audit_root
+              ~deps:[ ("a.sla", "fn a() -> i32 { return 9; }") ])
+     | None -> false);
+  check "entry not minted on diff/refused/error"
+    (textual_cache_entry ~root:audit_root
+       ~deps:[ ("a.sla", audit_dep) ] ~expanded_sa:"abc"
+       ~compile_textual:(fun _ -> "axc") = None
+     && textual_cache_entry ~root:audit_root ~deps:[]
+          ~expanded_sa:"" ~compile_textual:(fun _ -> "") = None
+     && textual_cache_entry ~root:audit_root
+          ~deps:[ ("a.sla", audit_dep) ] ~expanded_sa:""
+          ~compile_textual:(fun _ -> failwith "boom") = None);
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

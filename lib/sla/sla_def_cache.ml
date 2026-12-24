@@ -3136,6 +3136,36 @@ let textual_byte_probe ~root ~deps ~expanded_sa ~compile_textual =
             | Some i -> Probe_byte_diff i
           with exn -> Probe_error (Printexc.to_string exn)))
 
+(* Layer 2b step 31: cache-entry gate for textual expansion.
+   An entry may be minted only from a fresh [Probe_byte_equal]
+   on the exact root+deps presented, and it carries the
+   step-28 [expanded_fingerprint] of that same graph.  Reuse
+   requires the fingerprint to match the presented graph and
+   the audit to still be a candidate; any mismatch, refusal,
+   diff or compiler error mints/reuses nothing (whole
+   fallback).  The entry is still not wired into assemble:
+   minting proves this graph, not a shape class. *)
+type textual_cache_entry = {
+  entry_fingerprint : string;
+  entry_source : string;
+}
+
+let textual_cache_entry ~root ~deps ~expanded_sa ~compile_textual =
+  match textual_byte_probe ~root ~deps ~expanded_sa ~compile_textual with
+  | Probe_byte_equal -> (
+      match textual_expansion ~root ~deps with
+      | Some source ->
+          Some
+            { entry_fingerprint = expanded_fingerprint ~root ~deps;
+              entry_source = source }
+      | None -> None)
+  | Probe_byte_diff _ | Probe_refused _ | Probe_error _ -> None
+
+let textual_entry_reusable entry ~root ~deps =
+  entry.entry_fingerprint = expanded_fingerprint ~root ~deps
+  && textual_expansion_audit ~root ~deps = Textual_candidate
+  && textual_expansion ~root ~deps = Some entry.entry_source
+
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 
 module type STORE = sig
