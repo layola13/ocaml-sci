@@ -317,6 +317,30 @@ let () =
   check_eq "tail reqs str only" (fun s -> s) "S:10,S:3"
     (show_tail (tail_requirements "&SLA_STR_10 &SLA_STR_3 &SLA_STR_10\n"));
 
+  (* layer 2b step 2: tail helper classification *)
+  let show_flags = function
+    | None -> "NONE"
+    | Some fs -> String.concat "," fs
+  in
+  check_eq "tail flags order+dedup" (fun s -> s)
+    "need_str_eq_helper,need_str_build,need_print_i64"
+    (show_flags
+       (tail_head_flags
+          ("call @__sla_str_eq()\ncall @__sla_copy_bytes()\n"
+           ^ "call @__sla_write_u64()\ncall @__sla_print_i64_mag()\n"
+           ^ "call @__sla_deepcopy_Bag()\ncall @__sla_vgrow()\n"
+           ^ "&SLA_STR_1\n")));
+  check_eq "tail flags body only" (fun s -> s) ""
+    (show_flags
+       (tail_head_flags
+          "call @__sla_release_Bag()\ncall @__sla_move_48()\n"));
+  check_eq "tail flags unknown falls back" (fun s -> s) "NONE"
+    (show_flags (tail_head_flags "call @__sla_m_Bag_get()\n"));
+  check_eq "classify vcopy family" (fun s -> s) "vcopy"
+    (match classify_helper "__sla_vcopy_i64" with
+     | Body_fixpoint f -> f
+     | _ -> "other");
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

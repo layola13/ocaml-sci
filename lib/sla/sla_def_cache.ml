@@ -759,6 +759,72 @@ let tail_requirements section =
   scan 0;
   List.rev !acc
 
+(* Layer 2b step 2: classify a tail requirement by where
+   [Sla_lower.lower_program] emits its body.  Head helpers are
+   gated by one [need_*] flag each (str_build covers its whole
+   copy/len/write family; print_i64 also emits print_i64_mag);
+   body helpers come from the copy/move/release fixpoints after
+   the function bodies and are keyed by type/element/size.
+   Anything else (methods [__sla_m_*] are definitions, not tail)
+   is [Unknown_helper]: skeleton lowering must fall back to
+   whole-module lowering rather than guess.  Pure mapping only;
+   it emits nothing and the default path is untouched. *)
+
+type tail_class =
+  | Head_flag of string (* need_* flag name in sla_lower ctx *)
+  | Body_fixpoint of string (* family: deepcopy/vcopy/move/... *)
+  | Unknown_helper
+
+let classify_helper h =
+  match h with
+  | "__sla_str_eq" -> Head_flag "need_str_eq_helper"
+  | "__sla_cstr_len" -> Head_flag "need_cstr_len_helper"
+  | "__sla_str_cmp" -> Head_flag "need_str_cmp_helper"
+  | "__sla_print_u64" -> Head_flag "need_print_u64"
+  | "__sla_print_i64" | "__sla_print_i64_mag" ->
+      Head_flag "need_print_i64"
+  | "__sla_print_bool" -> Head_flag "need_print_bool"
+  | "__sla_copy_bytes" | "__sla_u64_len" | "__sla_i64_len"
+  | "__sla_write_u64" | "__sla_write_i64" | "__sla_write_bool" ->
+      Head_flag "need_str_build"
+  | "__sla_vgrow" -> Body_fixpoint "vgrow"
+  | _ ->
+      let families =
+        [ ("__sla_deepcopy_", "deepcopy"); ("__sla_vcopy_", "vcopy");
+          ("__sla_move_", "move"); ("__sla_release_", "release");
+          ("__sla_relelems_", "relelems"); ("__sla_reldup_", "reldup") ]
+      in
+      let rec go = function
+        | [] -> Unknown_helper
+        | (prefix, fam) :: rest ->
+            let m = String.length prefix in
+            if String.length h > m && String.sub h 0 m = prefix
+            then Body_fixpoint fam
+            else go rest
+      in
+      go families
+
+(* Flags a section needs, first-reference order, deduplicated;
+   [None] when any helper is unknown (caller falls back). *)
+let tail_head_flags section =
+  let seen : (string, unit) Hashtbl.t = Hashtbl.create 8 in
+  let acc = ref [] in
+  let unknown = ref false in
+  List.iter
+    (function
+      | Str_const _ -> ()
+      | Helper h -> (
+          match classify_helper h with
+          | Head_flag f ->
+              if not (Hashtbl.mem seen f) then begin
+                Hashtbl.add seen f ();
+                acc := f :: !acc
+              end
+          | Body_fixpoint _ -> ()
+          | Unknown_helper -> unknown := true))
+    (tail_requirements section);
+  if !unknown then None else Some (List.rev !acc)
+
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 
 module type STORE = sig
