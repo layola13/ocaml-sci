@@ -40945,8 +40945,16 @@ e ".Lmp_fin_fail1:";
   end;
   if declared "sa_fs_dir_entries_entry" && not (defined "sa_fs_dir_entries_entry") then begin
     e "sa_fs_dir_entries_entry:";
-    (* lookup preserves rsi/rdx/rcx/r8 *)
+    (* lookup clobbers rax/rcx/rdi; preserve idx+slots *)
+    e "    push rsi";
+    e "    push rdx";
+    e "    push rcx";
+    e "    push r8";
     e "    call .Lsa_dir_lookup";
+    e "    pop r8";
+    e "    pop rcx";
+    e "    pop rdx";
+    e "    pop rsi";
     e "    test rax, rax";
     e "    jz .Lfsee_bad2";
     e "    mov r10, rax";
