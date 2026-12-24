@@ -36289,13 +36289,14 @@ e ".Lmp_fin_fail1:";
     pop rbx
     ret|};
   end;
-  if declared "sa_std_multipart_buffer_data" && not (defined "sa_std_multipart_buffer_data") then begin e "sa_std_multipart_buffer_data:"; e "    lea rax, [rdi+16]"; e "    ret" end;
-  if declared "sa_std_multipart_buffer_len" && not (defined "sa_std_multipart_buffer_len") then begin e "sa_std_multipart_buffer_len:"; e "    test rdi, rdi"; e "    jz .Lmp_blen_zero"; e "    mov rax, [rdi]"; e "    ret"; e ".Lmp_blen_zero:"; e "    xor eax, eax"; e "    ret" end;
+  if declared "sa_std_multipart_buffer_data" && not (defined "sa_std_multipart_buffer_data") then begin e "sa_std_multipart_buffer_data:"; e "    test rdi, rdi"; e "    jz .Lmp_bdata_zero"; e "    cmp qword ptr [rdi+8], -1"; e "    je .Lmp_bdata_zero"; e "    lea rax, [rdi+16]"; e "    ret"; e ".Lmp_bdata_zero:"; e "    xor eax, eax"; e "    ret" end;
+  if declared "sa_std_multipart_buffer_len" && not (defined "sa_std_multipart_buffer_len") then begin e "sa_std_multipart_buffer_len:"; e "    test rdi, rdi"; e "    jz .Lmp_blen_zero"; e "    cmp qword ptr [rdi+8], -1"; e "    je .Lmp_blen_zero"; e "    mov rax, [rdi]"; e "    ret"; e ".Lmp_blen_zero:"; e "    xor eax, eax"; e "    ret" end;
   if declared "sa_std_multipart_buffer_free" && not (defined "sa_std_multipart_buffer_free") then begin
     (* finish descriptors are core-allocator blocks, really
-       released here; heap_free validates, so double/bogus handles
-       are a safe no-op keeping the historical 0 (0 itself -> 2) *)
-    e "sa_std_multipart_buffer_free:"; e "    test rdi, rdi"; e "    jz .Lmp_buf_free_bad"; e "    call .Lsa_heap_free"; e "    xor eax, eax"; e "    ret"; e ".Lmp_buf_free_bad:"; e "    mov eax, 2"; e "    ret"
+       released here; descriptor+8 (len copy) marked -1 on free so
+       post-free data/len read null/0 and double-free returns 2,
+       matching the interpreter (CQ, same marking as CP) *)
+    e "sa_std_multipart_buffer_free:"; e "    test rdi, rdi"; e "    jz .Lmp_buf_free_bad"; e "    cmp qword ptr [rdi+8], -1"; e "    je .Lmp_buf_free_bad"; e "    mov qword ptr [rdi+8], -1"; e "    call .Lsa_heap_free"; e "    xor eax, eax"; e "    ret"; e ".Lmp_buf_free_bad:"; e "    mov eax, 2"; e "    ret"
   end;
   (* ---- sa_std compress (stored-block deflate; gzip/zlib/raw) ---- *)
   if declared "sa_std_compress_supported" && not (defined "sa_std_compress_supported") then begin
@@ -40572,6 +40573,8 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     e {|sa_fs_read_buffer_data:
     test rdi, rdi
     jz .Lrbdata_zero
+    cmp qword ptr [rdi+8], -1
+    je .Lrbdata_zero
     lea rax, [rdi+16]
     ret
 .Lrbdata_zero:
@@ -40582,6 +40585,8 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     e {|sa_fs_read_buffer_len:
     test rdi, rdi
     jz .Lrblen_zero
+    cmp qword ptr [rdi+8], -1
+    je .Lrblen_zero
     mov rax, [rdi]
     ret
 .Lrblen_zero:
@@ -40589,9 +40594,13 @@ sa_fs_metadata_st_blocks sa_fs_metadata_free sa_fs_remove_dir_all|}
     ret|}
   end;
   if declared "sa_fs_read_buffer_free" && not (defined "sa_fs_read_buffer_free") then begin
-    e "sa_fs_read_buffer_free:";
-    e "    xor eax, eax";
-    e "    ret"
+    e {|sa_fs_read_buffer_free:
+    test rdi, rdi
+    jz .Lrbfree_done
+    mov qword ptr [rdi+8], -1
+.Lrbfree_done:
+    xor eax, eax
+    ret|}
   end;
   if declared "sa_std_net_interface_addresses_json" && not (defined "sa_std_net_interface_addresses_json") then begin
     (* getifaddrs snapshot: IPv4 via SIOCGIFCONF + per-interface
@@ -41187,6 +41196,8 @@ sa_std_net_interface_addresses_json:
     e {|sa_fs_dir_buffer_data:
     test rdi, rdi
     jz .Ldbdata_zero
+    cmp qword ptr [rdi+8], -1
+    je .Ldbdata_zero
     lea rax, [rdi+16]
     ret
 .Ldbdata_zero:
@@ -41197,6 +41208,8 @@ sa_std_net_interface_addresses_json:
     e {|sa_fs_dir_buffer_len:
     test rdi, rdi
     jz .Ldblen_zero
+    cmp qword ptr [rdi+8], -1
+    je .Ldblen_zero
     mov rax, [rdi]
     ret
 .Ldblen_zero:
@@ -41204,9 +41217,13 @@ sa_std_net_interface_addresses_json:
     ret|}
   end;
   if declared "sa_fs_dir_buffer_free" && not (defined "sa_fs_dir_buffer_free") then begin
-    e "sa_fs_dir_buffer_free:";
-    e "    xor eax, eax";
-    e "    ret"
+    e {|sa_fs_dir_buffer_free:
+    test rdi, rdi
+    jz .Ldbfree_done
+    mov qword ptr [rdi+8], -1
+.Ldbfree_done:
+    xor eax, eax
+    ret|}
   end;
   if exists_undef {|sa_std_fs_read_file_base64 sa_fs_read_file_base64
 sa_fs_write_file_base64|}
@@ -88416,6 +88433,7 @@ sa_regex_buffer_free:
     call .Lrx_valid_magic
     test eax, eax
     jnz .Lrbf_bad2
+    mov dword ptr [rdi], 0
     xor eax, eax
     ret
 .Lrbf_bad2:
