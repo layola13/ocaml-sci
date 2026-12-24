@@ -141983,8 +141983,22 @@ sa_memmove_rcx:
           e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii s));
           e "    .byte 0")
        texts);
+  let emitted_const_alias : (string, unit) Hashtbl.t =
+    Hashtbl.create 64
+  in
   List.iter
     (fun c ->
+       let dup_alias =
+         match Hashtbl.find_opt const_alias c.cname with
+         | Some k ->
+             if Hashtbl.mem emitted_const_alias k then true
+             else begin
+               Hashtbl.replace emitted_const_alias k ();
+               false
+             end
+         | None -> false
+       in
+       if not dup_alias then begin
        (* U0 hygiene: function-pointer tables need dynamic relocations
           in PIE mode; .rodata would force TEXTREL.  Static output
           keeps the historical .rodata placement byte-for-byte. *)
@@ -142017,7 +142031,8 @@ sa_memmove_rcx:
             e (Printf.sprintf "    .fill %d, 1, %d" n
                  (match c.crepeat_byte with Some b -> b | None -> 0))
         | None ->
-            e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes)))))
+            e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes))))
+       end)
     m.consts;
   end;
   (* GNU-stack note in every mode: whole-static used to omit it,

@@ -521,3 +521,31 @@ by normalized disassembly diff).  Duck index-checksum
 corruption reproduced twice at 248-282MB journal size;
 corruption degrade-to-full and concurrent same-dir locking
 remain unimplemented.  def_cache_test 142/0.
+
+## Expert review v2 fixes (2026-12-24, bear-defcache-expert2)
+
+Verified item by item; adopted and fixed: @export/@test/
+@ffi_wrapper/@gpu bodies were classified Other and hidden
+from fingerprint (stale reuse on body edit) -- now Func with
+real name, skeleton still excludes them; // comment lines no
+longer count as instructions in small_callee; bare `call g(x)`
+creates a call edge; identical consts emit one sa_k_ COMDAT
+definition; ENV!/OPTION_ENV! units bypass the cache like
+@import (environment value is outside every key/stat record);
+project lock is flock(2)+O_CLOEXEC on every entry (SLA/SA
+share one .defcache.lock; lockf would not exclude flock);
+batch patch only onto the exact .o stat the record describes
+-- tampered/replaced .o or worker-death redo falls back to
+full fragment merge + atomic replace (also makes addend
+deltas non-replayable); syncfs ctime refresh no longer
+touches the source record.  tools/defcache_gradient.py is
+the reproducible synthetic all100 gate (cache-on vs
+fresh-full byte compare); real-unit curve unchanged.
+
+Not yet closed, not claimed: def-cache emit inlines less
+than default build-asm (gate baseline is def-cache cold, not
+default); parent serial tail/fetch-all-fragments/journal
+growth/eviction; length-changing edits fall back to full
+merge; racy same-size rewrite within coarse fs timestamp
+granularity (SA_DEFCACHE_BATCH_DIGEST=1 is the strict mode).
+Opt-in only; k=100 3s target still not reached.

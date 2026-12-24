@@ -13,6 +13,7 @@
 #include <stdatomic.h>
 #include <sys/time.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <string.h>
 
 #include <caml/alloc.h>
@@ -371,5 +372,12 @@ CAMLprim value sa_copy_file_range_c(value fd_in, value fd_out,
 CAMLprim value sa_syncfs_c(value fd)
 {
   if (syncfs(Int_val(fd)) < 0) return Val_int(-errno);
+  return Val_int(0);
+}
+
+CAMLprim value sa_defcache_flock_try(value fd)
+{
+  if (flock(Int_val(fd), LOCK_EX | LOCK_NB) < 0)
+    return Val_int(-errno);
   return Val_int(0);
 }

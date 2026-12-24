@@ -131,6 +131,15 @@ let def_start line =
           (match ident_at (skip_ws !j) with
            | Some (name, _) -> Some (name, Extern)
            | None -> Some ("@extern", Other))
+      | "export" | "test" | "ffi_wrapper" | "gpu" ->
+          (* expert review 2026-12-24: these carry a real function
+             name/body; classifying them Other hid the body from
+             func_order/fingerprint, so editing an @export body
+             reused the stale section.  Skeleton eligibility
+             still excludes them (whole-module parse path). *)
+          (match ident_at (skip_ws !j) with
+           | Some (name, _) -> Some (name, Func)
+           | None -> Some ("@" ^ word, Other))
       | _ ->
           let k = skip_ws !j in
           if k < n && line.[k] = '(' then Some (word, Func)
@@ -243,6 +252,9 @@ let extract_edges_gen defs only =
         let before = if !i = 0 then ' ' else s.[!i - 1] in
         if before = '@' && Hashtbl.mem funcs tok then
           add tok (if !prev_word = "call" then Call else Inline)
+        else if !prev_word = "call" && Hashtbl.mem funcs tok then
+          (* hand-written SA may call without @: still an edge *)
+          add tok Call
         else if Hashtbl.mem consts tok then add tok Const_ref;
         prev_word := tok;
         i := !j
@@ -352,6 +364,12 @@ let ensure_dir dir =
 let held_locks : (string, Unix.file_descr * int ref) Hashtbl.t =
   Hashtbl.create 4
 
+(* flock(2), not lockf/fcntl: SLA and SA layers share one
+   .defcache.lock and the two kinds do not exclude each other
+   on Linux (expert review 2026-12-24).  Blocking try loop. *)
+external flock_try : Unix.file_descr -> int
+  = "sa_defcache_flock_try"
+
 let with_project_lock dir f =
   ensure_dir dir;
   match Hashtbl.find_opt held_locks dir with
@@ -361,15 +379,27 @@ let with_project_lock dir f =
   | None ->
       let path = Filename.concat dir ".defcache.lock" in
       let fd =
-        Unix.openfile path [ Unix.O_CREAT; Unix.O_RDWR ] 0o644
+        Unix.openfile path
+          [ Unix.O_CREAT; Unix.O_RDWR; Unix.O_CLOEXEC ] 0o644
       in
-      (try Unix.lockf fd Unix.F_LOCK 0
+      (try
+         let rec wait () =
+           match flock_try fd with
+           | 0 -> ()
+           | -4 -> wait ()
+           | -11 | -13 ->
+               ignore (Unix.select [] [] [] 0.05);
+               wait ()
+           | e ->
+               failwith
+                 (Printf.sprintf "def-cache: flock errno %d" (-e))
+         in
+         wait ()
        with e -> Unix.close fd; raise e);
       Hashtbl.replace held_locks dir (fd, ref 1);
       Fun.protect
         ~finally:(fun () ->
           Hashtbl.remove held_locks dir;
-          (try Unix.lockf fd Unix.F_ULOCK 0 with _ -> ());
           Unix.close fd)
         f
 
@@ -1849,7 +1879,15 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
     && List.for_all
          (fun d ->
             d.kind <> Other
-            && not (String.contains d.name '#'))
+            && not (String.contains d.name '#')
+            && not
+                 (let h = header_line d in
+                  List.exists
+                    (fun pre ->
+                       String.length h >= String.length pre
+                       && String.sub h 0 (String.length pre) = pre)
+                    [ "@export "; "@test "; "@ffi_wrapper ";
+                      "@gpu " ]))
          defs
   in
   (* Whole-module parse is lazy: on the skeleton splice path it
@@ -1951,7 +1989,9 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
             && (sec.[!a] = ' ' || sec.[!a] = '\t'
                 || sec.[!a] = '\r')
       do incr a done;
-      if !a < j && sec.[!a] <> '#' then begin
+      if !a < j && sec.[!a] <> '#'
+         && not (!a + 1 < j && sec.[!a] = '/' && sec.[!a + 1] = '/')
+      then begin
         let b = ref (j - 1) in
         while !b > !a
               && (sec.[!b] = ' ' || sec.[!b] = '\t'
@@ -2015,7 +2055,9 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
         let tok = String.sub sec !i (!j - !i) in
         let before = if !i = 0 then ' ' else sec.[!i - 1] in
         if tok = "call_indirect" then impure := true
-        else if before = '@' && !prev_word = "call"
+        else if !prev_word = "call"
+                && (before = '@' || candidate tok
+                    || Hashtbl.mem current tok)
                 && not (candidate tok)
         then impure := true;
         prev_word := tok;
@@ -3495,7 +3537,12 @@ let assemble_gen_inner (type a) (module S : STORE with type t = a)
      conservative: a mention in a comment/string also
      bypasses, which costs speed, never correctness. *)
   if contains_substring source "@import"
-     || contains_substring source "INCLUDE" then begin
+     || contains_substring source "INCLUDE"
+     || contains_substring source "ENV!" then begin
+    (* ENV!/OPTION_ENV! read the process environment at
+       flatten time: the value is outside every cache key and
+       batch stat record, so bypass like @import (expert
+       review 2026-12-24).  Conservative substring scan. *)
     let m = load_source source in
     ignore (verify m);
     let text =
@@ -3510,7 +3557,9 @@ let assemble_gen_inner (type a) (module S : STORE with type t = a)
         asm_closure = 0;
         asm_reused = 0;
         asm_full = true;
-        asm_reason = "import-bypass" }
+        asm_reason =
+          (if contains_substring source "ENV!"
+           then "env-bypass" else "import-bypass") }
     in
     if not obj then (Text_out text, st)
     else
@@ -3985,7 +4034,21 @@ let assemble_obj_batch_inner (module S0 : STORE)
                (digest-checked), and a deleted .o rebuilds via
                the splice path. *)
             ~store_hot:false
-            ~allow_patch:(Sys.file_exists j.bj_out)
+            ~allow_patch:
+              (* patch only onto the exact .o the record
+                 describes: a tampered/replaced .o (stat moved)
+                 or a worker-death redo (already-renamed .o,
+                 record not yet saved) falls back to full
+                 fragment merge + atomic replace, never patches
+                 unknown bytes / re-adds addend deltas *)
+              (match (record, stat_opt j.bj_out) with
+               | (Some r, Some os) ->
+                   r.rec_out = j.bj_out
+                   && r.rec_out_size = os.Unix.st_size
+                   && r.rec_out_mtime = os.Unix.st_mtime
+                   && r.rec_out_ctime = os.Unix.st_ctime
+                   && r.rec_out_ino = os.Unix.st_ino
+               | _ -> false)
             ~prev_obj:
               (* previous .o bytes only for patch verification;
                  the patch itself needs just the layout section
@@ -4052,7 +4115,9 @@ let assemble_obj_batch_inner (module S0 : STORE)
               Some
                 { rec_unit_id = j.bj_unit_id; rec_src = j.bj_src;
                   rec_out = j.bj_out; rec_envtag = envtag;
-                  rec_cacheable = st.asm_reason <> "import-bypass";
+                  rec_cacheable =
+                    st.asm_reason <> "import-bypass"
+                    && st.asm_reason <> "env-bypass";
                   rec_src_size = after.Unix.st_size;
                   rec_src_mtime = after.Unix.st_mtime;
                   rec_src_ctime = after.Unix.st_ctime;
@@ -4210,6 +4275,9 @@ let assemble_obj_batch_inner (module S0 : STORE)
                run_serial chunk)
         children
     end;
+    if Sys.getenv_opt "SA_DEFCACHE_PROFILE" <> None then
+      Printf.eprintf "[defcache-prof] batch-tail-done %.3f\n%!"
+        (Unix.gettimeofday ());
     Array.to_list results
     |> List.map (function
          | Some r -> r
@@ -4251,10 +4319,9 @@ let assemble_obj_batch_inner (module S0 : STORE)
                  refresh r.rec_out r.rec_out_size
                    r.rec_out_mtime r.rec_out_ino )
              with
-             | (Some sct, Some oct) ->
+             | (_, Some oct) ->
                  Some
-                   { r with rec_src_ctime = sct;
-                            rec_out_ctime = oct }
+                   { r with rec_out_ctime = oct }
              | _ -> Some r)
           state
       end;

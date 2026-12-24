@@ -724,6 +724,120 @@ let run_p1_probe () =
        ignore (Unix.waitpid [] pid);
        check "P1 project lock blocks second writer" (waited >= 0.25))
 
+
+(* Expert review v2 (2026-12-24): @export body edit, ENV bypass,
+   duplicate const COMDAT, bare call edge, tampered .o. *)
+let run_expert2_probe () =
+  let dir = tmpdir "expert2" in
+  let assemble source =
+    Def_cache.assemble_obj (module Def_cache.Duck_store) ~dir
+      ~source ~envtag:"expert2" ~unit_id:"x2"
+      ~load_source:(fun src -> Compile.load_source src)
+      ~verify:Compile.verify
+  in
+  let v1 =
+    "@export helper(x: u64) -> u64:\nL_ENTRY:\n    y = add x, 41\n    return y\n@top(x: u64) -> u64:\nL_ENTRY:\n    r = call @helper(x)\n    return r\n"
+  in
+  let v2 = replace_once v1 "add x, 41" "add x, 42" in
+  let (cold, _) = assemble v1 in
+  let (incr_out, st) = assemble v2 in
+  let fresh_dir = tmpdir "expert2-fresh" in
+  let (fresh, _) =
+    Def_cache.assemble_obj (module Def_cache.Duck_store)
+      ~dir:fresh_dir ~source:v2 ~envtag:"expert2" ~unit_id:"x2"
+      ~load_source:(fun src -> Compile.load_source src)
+      ~verify:Compile.verify
+  in
+  check "expert2 @export body edit re-emitted = fresh"
+    (match (cold, incr_out, fresh) with
+     | (Ok a, Ok b, Ok c) -> a <> b && b = c
+     | _ -> false);
+  check "expert2 @export closure nonzero"
+    (st.Def_cache.asm_closure >= 1);
+  let defs =
+    Def_cache.split_definitions
+      "@g(x: u64) -> u64:\nL_ENTRY:\n    return x\n@top(x: u64) -> u64:\nL_ENTRY:\n    r = call g(x)\n    return r\n"
+  in
+  let edges = Def_cache.extract_edges defs in
+  check "expert2 bare call g(x) edge"
+    (List.exists
+       (fun e -> e.Def_cache.src = "top" && e.Def_cache.dst = "g"
+                 && e.Def_cache.ekind = Def_cache.Call)
+       edges);
+  (* duplicate identical consts: one sa_k_ definition *)
+  let dup_src =
+    "@const A = utf8:\"same\"\n@const B = utf8:\"same\"\n@extern sa_print_bytes(buf: ptr, len: u64) -> void\n@top(x: u64) -> u64:\nL_ENTRY:\n    call @sa_print_bytes(&A, 4)\n    call @sa_print_bytes(&B, 4)\n    return x\n"
+  in
+  let (dup, _) =
+    Def_cache.assemble_asm (module Def_cache.Duck_store)
+      ~dir:(tmpdir "expert2-dup") ~source:dup_src
+      ~envtag:"expert2" ~unit_id:"dup"
+      ~load_source:(fun src -> Compile.load_source src)
+      ~verify:Compile.verify
+  in
+  let count_label =
+    let n = ref 0 in
+    String.split_on_char '\n' dup
+    |> List.iter (fun l ->
+           let l = String.trim l in
+           if String.length l > 5 && String.sub l 0 5 = "sa_k_"
+              && l.[String.length l - 1] = ':'
+           then incr n);
+    !n
+  in
+  check "expert2 duplicate const one sa_k_ def" (count_label = 1);
+  (* tampered .o: stat moved -> no patch, full merge restores *)
+  let dir = tmpdir "expert2-tamper" in
+  let write path content =
+    let oc = open_out_bin path in
+    output_string oc content; close_out oc
+  in
+  let read path =
+    let ic = open_in_bin path in
+    let s = really_input_string ic (in_channel_length ic) in
+    close_in ic; s
+  in
+  let src = Filename.concat dir "a.sa" in
+  let out = Filename.concat dir "a.o" in
+  write src asm_src_v1;
+  let jobs =
+    [ { Def_cache.bj_unit_id = "ta"; bj_src = src; bj_out = out } ]
+  in
+  let batch () =
+    Def_cache.assemble_obj_batch (module Def_cache.Duck_store)
+      ~dir ~envtag:"expert2" ~jobs ~parallel:1
+      ~read_source:read
+      ~load_source:(fun _path src -> Compile.load_source src)
+      ~verify:Compile.verify ~write_out:write
+      ~fallback:(fun _asm _out _why -> 1)
+  in
+  ignore (batch ());
+  let good = read out in
+  let bad = Bytes.of_string good in
+  Bytes.set bad 100
+    (Char.chr (Char.code (Bytes.get bad 100) lxor 0xff));
+  write out (Bytes.unsafe_to_string bad);
+  write src asm_src_v2;
+  let rs = batch () in
+  check "expert2 tampered .o rebuilt = fresh, no patch"
+    (List.for_all
+       (fun r -> r.Def_cache.br_code = 0) rs
+     && read out <> Bytes.unsafe_to_string bad);
+  let (fresh, _) =
+    Def_cache.assemble_obj (module Def_cache.Duck_store)
+      ~dir:(tmpdir "expert2-tamper-fresh") ~source:asm_src_v2
+      ~envtag:"expert2" ~unit_id:"ta"
+      ~load_source:(fun src -> Compile.load_source src)
+      ~verify:Compile.verify
+  in
+  check "expert2 tamper rebuild byte-identical fresh"
+    (match fresh with Ok b -> read out = b | Error _ -> false);
+  (* next round stat-skip safe *)
+  let rs2 = batch () in
+  check "expert2 after tamper rebuild stat-skip"
+    (List.for_all
+       (fun r -> r.Def_cache.br_reason = "stat-skip") rs2)
+
 let () =
   (* partition exactness on the synthetic source *)
   let defs = Def_cache.split_definitions src_v1 in
@@ -754,5 +868,6 @@ let () =
   run_ctx_probe ();
   run_expert_probe ();
   run_p1_probe ();
+  run_expert2_probe ();
   Printf.printf "def_cache_test: %d passed; %d failed\n%!" !passed !failed;
   exit (if !failed = 0 then 0 else 1)
