@@ -329,6 +329,118 @@ let ensure_dir dir =
   try Unix.mkdir dir 0o755
   with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
 
+(* ---- expert P1: project single-writer lock, atomic publish,
+   corruption quarantine (2026-12-24) ----
+   One lock per cache directory covers load -> build ->
+   publish: a second def-cache process on the same project
+   waits instead of interleaving store writes / .o patches.
+   Reentrant within a process (CLI wraps the whole command
+   incl. the final .o write; library entries re-enter).
+   Forked batch workers inherit the held lock and never
+   re-acquire: the parent holds it for the whole batch. *)
+let held_locks : (string, Unix.file_descr * int ref) Hashtbl.t =
+  Hashtbl.create 4
+
+let with_project_lock dir f =
+  ensure_dir dir;
+  match Hashtbl.find_opt held_locks dir with
+  | Some (_, depth) ->
+      incr depth;
+      Fun.protect ~finally:(fun () -> decr depth) f
+  | None ->
+      let path = Filename.concat dir ".defcache.lock" in
+      let fd =
+        Unix.openfile path [ Unix.O_CREAT; Unix.O_RDWR ] 0o644
+      in
+      (try Unix.lockf fd Unix.F_LOCK 0
+       with e -> Unix.close fd; raise e);
+      Hashtbl.replace held_locks dir (fd, ref 1);
+      Fun.protect
+        ~finally:(fun () ->
+          Hashtbl.remove held_locks dir;
+          (try Unix.lockf fd Unix.F_ULOCK 0 with _ -> ());
+          Unix.close fd)
+        f
+
+(* Publish [bytes] at [path] via a unique temp file in the
+   same directory + fsync + atomic rename: concurrent readers
+   see the complete old or complete new object, never a
+   half-written one, and no fixed .tmp name collides. *)
+let atomic_write_counter = ref 0
+let atomic_write_file path bytes =
+  let dir = Filename.dirname path in
+  let rec attempt n =
+    incr atomic_write_counter;
+    let tmp =
+      Printf.sprintf "%s/.%s.tmp-%d-%d" dir
+        (Filename.basename path) (Unix.getpid ())
+        !atomic_write_counter
+    in
+    match
+      try
+        Some
+          (Unix.openfile tmp
+             [ Unix.O_CREAT; Unix.O_EXCL; Unix.O_WRONLY ] 0o644)
+      with Unix.Unix_error (Unix.EEXIST, _, _) -> None
+    with
+    | None when n < 100 -> attempt (n + 1)
+    | None -> failwith ("def-cache: cannot create temp for " ^ path)
+    | Some fd -> (tmp, fd)
+  in
+  let (tmp, fd) = attempt 0 in
+  (try
+     let rec wr pos =
+       if pos < String.length bytes then
+         wr
+           (pos
+            + Unix.write_substring fd bytes pos
+                (String.length bytes - pos))
+     in
+     wr 0;
+     Unix.fsync fd;
+     Unix.close fd;
+     Unix.rename tmp path
+   with e ->
+     (try Unix.close fd with _ -> ());
+     (try Sys.remove tmp with _ -> ());
+     raise e)
+
+(* Cache corruption is a cold rebuild, never a fatal build
+   error and never silently trusted: quarantine the bad
+   cache files (kept for diagnosis, not deleted), say so on
+   stderr, and let the caller retry once with an empty store
+   (full emit).  Only cache-owned files are touched; source
+   and .o outputs are not.  batch_state goes too, so stat
+   records cannot skip the repopulating rebuild. *)
+let quarantine_cache dir why =
+  let stamp =
+    Printf.sprintf ".corrupt-%d-%d" (Unix.getpid ())
+      (int_of_float (Unix.gettimeofday ()))
+  in
+  List.iter
+    (fun name ->
+       let path = Filename.concat dir name in
+       if Sys.file_exists path then
+         try Unix.rename path (path ^ stamp) with _ -> ())
+    [ "defcache.duck"; "defcache.marshal"; "batch_state.tsv" ];
+  Printf.eprintf
+    "[def-cache] cache corruption (%s): quarantined cache in %s, degrading to no-cache full rebuild\n%!"
+    why dir
+
+let is_cache_corruption = function
+  | Failure msg ->
+      let has sub =
+        let n = String.length msg and m = String.length sub in
+        let rec go i =
+          i + m <= n && (String.sub msg i m = sub || go (i + 1))
+        in
+        go 0
+      in
+      has "duck-db:" || has "checksum" || has "corrupt"
+      || has "input_value" || has "Marshal"
+  | End_of_file -> true
+  | _ -> false
+
 let hex_digits = "0123456789abcdef"
 
 let hex_encode s =
@@ -400,7 +512,16 @@ let entry_payload_digest a =
    have a_section/a_hash = "", section-only have a_fragment = "". *)
 let entries_conflict old_e new_e =
   let field o n = o <> "" && n <> "" && o <> n in
-  field old_e.a_section new_e.a_section
+  (* Section-text-only difference with identical encoded
+     fragments is generated-label numbering (unit-global
+     counters the key deliberately normalizes): the .o
+     payload is byte-identical, verified all100 100/100.
+     Without fragments the section IS the payload and a
+     difference still conflicts. *)
+  (field old_e.a_section new_e.a_section
+   && not
+        (old_e.a_fragment <> "" && new_e.a_fragment <> ""
+         && old_e.a_fragment = new_e.a_fragment))
   || field old_e.a_fragment new_e.a_fragment
   || (old_e.a_texts <> [] && new_e.a_texts <> []
       && old_e.a_texts <> new_e.a_texts)
@@ -411,8 +532,22 @@ let report_conflict old_e new_e =
   incr conflict_count;
   let msg =
     Printf.sprintf
-      "def-cache CONFLICT key=%s name=%s old=%s new=%s (same key,        different payload: key misses an emit-context fact)"
+      "def-cache CONFLICT key=%s name=%s fields=%s old=%s new=%s (same key, different payload: key misses an emit-context fact)"
       new_e.a_key new_e.a_name
+      (String.concat ","
+         (List.filter_map
+            (fun (n, d) -> if d then Some n else None)
+            [ ("section",
+               old_e.a_section <> "" && new_e.a_section <> ""
+               && old_e.a_section <> new_e.a_section);
+              ("fragment",
+               old_e.a_fragment <> "" && new_e.a_fragment <> ""
+               && old_e.a_fragment <> new_e.a_fragment);
+              ("texts",
+               old_e.a_texts <> [] && new_e.a_texts <> []
+               && old_e.a_texts <> new_e.a_texts);
+              ("panics", old_e.a_panics <> new_e.a_panics);
+              ("impure", old_e.a_impure <> new_e.a_impure) ]))
       (entry_payload_digest old_e)
       (entry_payload_digest new_e)
   in
@@ -474,7 +609,12 @@ module Duck_store : STORE = struct
     ensure_dir dir;
     let path = Filename.concat dir "defcache.duck" in
     let db =
-      if Sys.file_exists path then die (Duck_db.load path)
+      if Sys.file_exists path then
+        match Duck_db.load path with
+        | Ok db -> db
+        | Error e ->
+            quarantine_cache dir ("duck load: " ^ e);
+            Duck_db.open_db ()
       else Duck_db.open_db ()
     in
     let have = Duck_db.table_names db in
@@ -809,12 +949,16 @@ module File_store : STORE = struct
     ensure_dir dir;
     let path = Filename.concat dir "defcache.marshal" in
     let state =
-      if Sys.file_exists path then begin
-        let ic = open_in_bin path in
-        let s : state = Marshal.from_channel ic in
-        close_in ic;
-        s
-      end
+      if Sys.file_exists path then
+        try
+          let ic = open_in_bin path in
+          let s : state = Marshal.from_channel ic in
+          close_in ic;
+          s
+        with e ->
+          quarantine_cache dir
+            ("marshal load: " ^ Printexc.to_string e);
+          { defs = []; edges = []; asm = []; meta = [] }
       else { defs = []; edges = []; asm = []; meta = [] }
     in
     { path; state; dirty = false }
@@ -888,11 +1032,7 @@ module File_store : STORE = struct
 
   let close t =
     if t.dirty then begin
-      let tmp = t.path ^ ".tmp" in
-      let oc = open_out_bin tmp in
-      Marshal.to_channel oc t.state [];
-      close_out oc;
-      Unix.rename tmp t.path;
+      atomic_write_file t.path (Marshal.to_string t.state []);
       t.dirty <- false
     end
 
@@ -917,7 +1057,7 @@ type stats = {
    edge removed in this edit still invalidates its old dependents
    once).  Returns the assembled source (byte-identical to
    [source]) and stats. *)
-let assemble (module S : STORE) ~dir ~source =
+let assemble_inner (module S : STORE) ~dir ~source =
   let defs = split_definitions source in
   let edges = extract_edges defs in
   let store = S.open_store dir in
@@ -1010,6 +1150,13 @@ let assemble (module S : STORE) ~dir ~source =
       reused = !reused } )
 
 (* ---------- per-definition ASM section assembly (unit 2) ---------- *)
+
+let assemble (module S : STORE) ~dir ~source =
+  with_project_lock dir (fun () ->
+      try assemble_inner (module S) ~dir ~source
+      with e when is_cache_corruption e ->
+        quarantine_cache dir (Printexc.to_string e);
+        assemble_inner (module S) ~dir ~source)
 
 type asm_stats = {
   asm_store_name : string;
@@ -2069,14 +2216,27 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
     Hashtbl.replace norm_cache d.name h;
     h
   in
-  (* est_cost per function from text facts, mirroring
+  (* est_cost per function from text facts ONLY, mirroring
      Inline_asm.est_cost (insts + params + 8 + stack/64);
      params counted from the header line.  Capped at 1025:
      site-budget verdicts only distinguish up to the 384
-     inner cap and the 1024 added cap. *)
+     inner cap and the 1024 added cap.
+     Expert P0 attribution (2026-12-24): the 29 B0 conflicts /
+     19 inconsistent .o were state-dependent emit inputs --
+     a captured exact est (manifest/est_by_hash, present only
+     after a previous emit of that unit) replaced the text
+     estimate in est_override, flipping inline site-budget
+     verdicts under an unchanged key (small-callee est was
+     not in the key at all; large-callee key recorded
+     exact-or-unk, not the value emit actually read).
+     Cache-on vs fresh-full can only byte-match if emit is a
+     pure function of source text + key, so exact capture no
+     longer feeds est_of, every def-cache emit path receives
+     the same text-derived est/pure/recursive overrides, and
+     ctx5 keys record the est/pure/stack facts emit reads. *)
   let est_of : (string, int) Hashtbl.t = Hashtbl.create 256 in
   List.iter
-    (fun (n, _, _, sb, ic, est_exact) ->
+    (fun (n, _, _, sb, ic, _est_exact_ignored) ->
        let params =
          match Hashtbl.find_opt current n with
          | Some d ->
@@ -2094,17 +2254,20 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
          | None -> 0
        in
        Hashtbl.replace est_of n
-         (min 1025
-            (if est_exact >= 0 then est_exact
-             else ic + params + 8 + sb / 64)))
+         (min 1025 (ic + params + 8 + sb / 64)))
     seed_entries;
-  let est_exact_known : (string, int) Hashtbl.t =
-    Hashtbl.create 64
-  in
+  let sb_of : (string, int) Hashtbl.t = Hashtbl.create 256 in
   List.iter
-    (fun (n, _, _, _, _, est) ->
-       if est >= 0 then Hashtbl.replace est_exact_known n est)
+    (fun (n, _, _, sb, _, _) -> Hashtbl.replace sb_of n sb)
     seed_entries;
+  let pure_of dst =
+    candidate dst && not (Hashtbl.mem impure_set dst)
+  in
+  (* text-derived pure set handed to every emit path *)
+  let pure_text : (string, unit) Hashtbl.t = Hashtbl.create 256 in
+  List.iter
+    (fun n -> if pure_of n then Hashtbl.replace pure_text n ())
+    func_order;
   let fp_memo : (string, string) Hashtbl.t = Hashtbl.create 256 in
   let fp_visiting : (string, unit) Hashtbl.t = Hashtbl.create 64 in
   let rec fingerprint name =
@@ -2156,28 +2319,36 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
                              (match Hashtbl.find_opt current dst with
                               | None -> "ext:" ^ dst
                               | Some dd ->
+                                  let est_s =
+                                    match
+                                      Hashtbl.find_opt est_of dst
+                                    with
+                                    | Some e -> string_of_int e
+                                    | None -> "unk"
+                                  in
+                                  let pure_s =
+                                    if pure_of dst then "1" else "0"
+                                  in
                                   if small_callee dst
                                      || Hashtbl.mem tainted_set dst
                                   then
                                     "inl:" ^ dst ^ "="
                                     ^ fingerprint dst
+                                    ^ ":pure=" ^ pure_s
+                                    ^ ":est=" ^ est_s
                                   else
                                     "call:" ^ dst ^ "="
                                     ^ hash_of (header_line dd)
-                                    ^ ":pure="
-                                    ^ (if candidate dst
-                                          && not
-                                               (Hashtbl.mem
-                                                  impure_set dst)
-                                       then "1" else "0")
-                                    ^ ":est="
+                                    ^ ":pure=" ^ pure_s
+                                    ^ ":est=" ^ est_s
+                                    ^ ":sb="
                                     ^ (match
-                                         Hashtbl.find_opt
-                                           est_exact_known dst
+                                         Hashtbl.find_opt sb_of dst
                                        with
-                                       | Some e ->
+                                       | Some sb ->
                                            string_of_int
-                                             (min 1025 e)
+                                             (max 16
+                                                (min 1048576 sb))
                                        | None -> "unk")))
                       deps)
           in
@@ -2185,7 +2356,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
           let fp =
             hash_of
               (String.concat "\n"
-                 (envtag :: "ctx4" :: name :: own :: dep_fps))
+                 (envtag :: "ctx5" :: name :: own :: dep_fps))
           in
           Hashtbl.replace fp_memo name fp;
           fp
@@ -2845,7 +3016,9 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
     let capture = ref None in
     let src =
       Emit_asm.emit_asm ~mode:Emit_asm.Object ~capture
-        ~hash_text_labels:true m
+        ~hash_text_labels:true
+        ~pure_callees_override:pure_text
+        ~recursive_override:recursive_set ~est_override:est_of m
     in
     match !capture with
     | Some cap ->
@@ -2884,10 +3057,14 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
   let do_splice m ?pure_callees_override ?recursive_override
       ?est_override ?parsed_names reason seeds =
     let capture = ref None in
+    ignore pure_callees_override;
+    ignore recursive_override;
+    ignore est_override;
     let _partial =
       Emit_asm.emit_asm ~mode:Emit_asm.Object ~only_funcs:emit_names
-        ~capture ~hash_text_labels:true ?pure_callees_override
-        ?recursive_override ?est_override m
+        ~capture ~hash_text_labels:true
+        ~pure_callees_override:pure_text
+        ~recursive_override:recursive_set ~est_override:est_of m
     in
     match !capture with
     | None -> None
@@ -3057,17 +3234,10 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
           (fun (n, _, _, _, _, est) ->
              Hashtbl.replace est_known n (est >= 0))
           seed_entries;
-        let est_unknown =
-          List.exists
-            (fun n ->
-               List.exists
-                 (fun c ->
-                    not (Hashtbl.mem include_bodies c)
-                    && Hashtbl.find_opt est_known c = Some false)
-                 (try Hashtbl.find call_fwd n with Not_found -> []))
-            !hop1
-        in
-        if est_unknown then raise Exit;
+        ignore est_known;
+        (* no exact-est gate: est_override is text-derived on
+           every path (ctx5), so a stripped inner callee reads
+           the same est in skeleton, splice and full emit *)
         let buf = Buffer.create (String.length source / 8 + 4096) in
         List.iter
           (fun d ->
@@ -3173,7 +3343,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
             | Some r -> r
             | None -> do_full "splice-failed"))
 
-let assemble_gen (type a) (module S : STORE with type t = a)
+let assemble_gen_inner (type a) (module S : STORE with type t = a)
     ~shared_store ~dir ~source ~source_digest ~envtag ~unit_id
     ~load_source ~verify ~obj ~seed_fragments ~store_hot
     ~prev_obj ~allow_patch =
@@ -3292,6 +3462,29 @@ let assemble_gen (type a) (module S : STORE with type t = a)
       end
       else slow ()
   | None -> slow ()
+
+(* Single-unit entry: project lock covers load->build (the
+   CLI holds the same reentrant lock across the .o publish);
+   batch units pass a shared store under the batch lock.
+   Mid-use cache corruption quarantines + retries once as a
+   no-cache full rebuild. *)
+let assemble_gen (type a) (module S : STORE with type t = a)
+    ~shared_store ~dir ~source ~source_digest ~envtag ~unit_id
+    ~load_source ~verify ~obj ~seed_fragments ~store_hot
+    ~prev_obj ~allow_patch =
+  let run () =
+    assemble_gen_inner (module S) ~shared_store ~dir ~source
+      ~source_digest ~envtag ~unit_id ~load_source ~verify ~obj
+      ~seed_fragments ~store_hot ~prev_obj ~allow_patch
+  in
+  match shared_store with
+  | Some _ -> run ()
+  | None ->
+      with_project_lock dir (fun () ->
+          try run ()
+          with e when is_cache_corruption e ->
+            quarantine_cache dir (Printexc.to_string e);
+            run ())
 
 let assemble_asm ?(seed_fragments = false) (module S : STORE) ~dir
     ~source ~envtag ~unit_id ~load_source ~verify =
@@ -3442,14 +3635,13 @@ let batch_load_state dir =
 
 let batch_save_state dir tbl =
   ensure_dir dir;
-  let path = batch_state_path dir in
-  let tmp = path ^ ".tmp" in
-  let oc = open_out_bin tmp in
+  let buf = Buffer.create 4096 in
   Hashtbl.iter
-    (fun _ r -> output_string oc (batch_record_line r ^ "\n"))
+    (fun _ r ->
+       Buffer.add_string buf (batch_record_line r);
+       Buffer.add_char buf '\n')
     tbl;
-  close_out oc;
-  Unix.rename tmp path
+  atomic_write_file (batch_state_path dir) (Buffer.contents buf)
 
 let stat_opt path =
   try Some (Unix.stat path) with Unix.Unix_error _ -> None
@@ -3502,7 +3694,7 @@ end
    from the fallback .s text and return an exit code, exactly
    like --emit-obj fallback.  Returns per-unit results in job
    order; the caller reports and exits nonzero if any code is. *)
-let assemble_obj_batch (module S0 : STORE)
+let assemble_obj_batch_inner (module S0 : STORE)
     ~dir ~envtag ~jobs ~parallel ~read_source ~load_source ~verify
     ~write_out ~fallback =
   (* Batch allocates whole sources/.o per unit against a
@@ -3674,45 +3866,27 @@ let assemble_obj_batch (module S0 : STORE)
           match result with
           | `Bytes bytes -> write_out j.bj_out bytes; 0
           | `Patch (ranges, deltas) ->
-              (* apply in place: only changed payload ranges
-                 and rela addend deltas touch the file *)
+              (* Expert P1: never patch the published .o in
+                 place.  Apply ranges/deltas to the previous
+                 bytes in memory and publish through write_out
+                 (unique temp + atomic rename in the CLI), so
+                 readers see old or new, never half-patched. *)
               (try
-                 let fd =
-                   Unix.openfile j.bj_out [ Unix.O_RDWR ] 0
-                 in
-                 Fun.protect
-                   ~finally:(fun () -> Unix.close fd)
-                   (fun () ->
-                      List.iter
-                        (fun (off, bytes) ->
-                           ignore (Unix.lseek fd off Unix.SEEK_SET);
-                           let rec wr pos =
-                             if pos < String.length bytes then
-                               wr
-                                 (pos
-                                  + Unix.write_substring fd bytes
-                                      pos
-                                      (String.length bytes - pos))
-                           in
-                           wr 0)
-                        ranges;
-                      List.iter
-                        (fun (off, delta) ->
-                           ignore (Unix.lseek fd off Unix.SEEK_SET);
-                           let buf = Bytes.create 8 in
-                           let rec rd pos =
-                             if pos < 8 then
-                               rd (pos + Unix.read fd buf pos (8 - pos))
-                           in
-                           rd 0;
-                           Bytes.set_int64_le buf 0
-                             (Int64.add
-                                (Bytes.get_int64_le buf 0) delta);
-                           ignore (Unix.lseek fd off Unix.SEEK_SET);
-                           ignore (Unix.write fd buf 0 8))
-                        deltas);
+                 let prev = Bytes.of_string (read_source j.bj_out) in
+                 List.iter
+                   (fun (off, bytes) ->
+                      Bytes.blit_string bytes 0 prev off
+                        (String.length bytes))
+                   ranges;
+                 List.iter
+                   (fun (off, delta) ->
+                      Bytes.set_int64_le prev off
+                        (Int64.add
+                           (Bytes.get_int64_le prev off) delta))
+                   deltas;
+                 write_out j.bj_out (Bytes.unsafe_to_string prev);
                  0
-               with Unix.Unix_error _ -> 1)
+               with _ -> 1)
           | `Fallback (why, asm) -> fallback asm j.bj_out why
         in
         if Sys.getenv_opt "SA_DEFCACHE_PROFILE" <> None then
@@ -3901,3 +4075,22 @@ let assemble_obj_batch (module S0 : STORE)
       print_patch_stats ();
       batch_save_state dir state)
     run
+
+(* Whole-batch single-writer lock (load -> build -> publish,
+   incl. forked workers and batch_state save); mid-use cache
+   corruption quarantines and reruns the batch once with an
+   empty store (stat records quarantined too, so every unit
+   rebuilds and repopulates). *)
+let assemble_obj_batch (module S0 : STORE)
+    ~dir ~envtag ~jobs ~parallel ~read_source ~load_source ~verify
+    ~write_out ~fallback =
+  with_project_lock dir (fun () ->
+      let run () =
+        assemble_obj_batch_inner (module S0) ~dir ~envtag ~jobs
+          ~parallel ~read_source ~load_source ~verify ~write_out
+          ~fallback
+      in
+      try run ()
+      with e when is_cache_corruption e ->
+        quarantine_cache dir (Printexc.to_string e);
+        run ())

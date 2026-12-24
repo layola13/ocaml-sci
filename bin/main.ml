@@ -287,19 +287,29 @@ let assemble_fallback src out why =
   let (tmp, oc) = Filename.open_temp_file "sa_obj_" ".s" in
   output_string oc src;
   close_out oc;
+  (* publish atomically: as writes a unique temp beside [out],
+     rename only on success *)
+  let tmp_o =
+    Printf.sprintf "%s/.%s.tmp-%d" (Filename.dirname out)
+      (Filename.basename out) (Unix.getpid ())
+  in
   let code =
     try
       match Unix.fork () with
       | 0 ->
-          (try Unix.execvp "as" [| "as"; "-o"; out; tmp |]
+          (try Unix.execvp "as" [| "as"; "-o"; tmp_o; tmp |]
            with _ -> Unix._exit 127)
       | pid ->
           (match Unix.waitpid [] pid with
+           | (_, Unix.WEXITED 0) ->
+               Unix.rename tmp_o out;
+               0
            | (_, Unix.WEXITED n) -> n
            | _ -> 1)
     with _ -> 1
   in
   (try Sys.remove tmp with _ -> ());
+  (try Sys.remove tmp_o with _ -> ());
   code
 
 let do_build_asm_one ?contents ?root_lines opts flags path =
@@ -1329,8 +1339,12 @@ let do_def_cache opts _flags pos =
   in
   let source = read_file path in
   let t0 = Unix.gettimeofday () in
-  let (assembled, st) = Def_cache.assemble store_mod ~dir ~source in
-  write_file out assembled;
+  let (_assembled, st) =
+    Def_cache.with_project_lock dir (fun () ->
+        let r = Def_cache.assemble store_mod ~dir ~source in
+        Def_cache.atomic_write_file out (fst r);
+        r)
+  in
   Printf.eprintf
     "[def-cache] store=%s defs=%d edges=%d changed=%d deleted=%d closure=%d reused=%d wall=%.3fs\n%!"
     st.Def_cache.store_name st.Def_cache.defs st.Def_cache.edges
@@ -1408,6 +1422,7 @@ let do_def_cache_asm ?(pack = false) ?(obj = false) opts _flags pos =
   in
   let load_source src = Compile.load_source ~filename:path src in
   let (code, st) =
+    Def_cache.with_project_lock dir (fun () ->
     if obj then begin
       let (result, st) =
         Def_cache.assemble_obj store_mod ~dir ~source ~envtag
@@ -1415,7 +1430,7 @@ let do_def_cache_asm ?(pack = false) ?(obj = false) opts _flags pos =
       in
       let code =
         match (result, out) with
-        | (Ok bytes, Some o) -> write_file o bytes; 0
+        | (Ok bytes, Some o) -> Def_cache.atomic_write_file o bytes; 0
         | (Error (why, asm), Some o) ->
             (* honest fallback, same contract as --emit-obj *)
             assemble_fallback asm o why
@@ -1428,9 +1443,11 @@ let do_def_cache_asm ?(pack = false) ?(obj = false) opts _flags pos =
           ~source ~envtag ~unit_id ~load_source
           ~verify:Compile.verify
       in
-      (match out with Some o -> write_file o asm | None -> ());
+      (match out with
+       | Some o -> Def_cache.atomic_write_file o asm
+       | None -> ());
       (0, st)
-    end
+    end)
   in
   Printf.eprintf
     "[def-cache-%s] store=%s defs=%d funcs=%d changed=%d closure=%d reused=%d full=%b reason=%s wall=%.3fs\n%!"
@@ -1502,7 +1519,7 @@ let do_def_cache_obj_batch opts _flags pos =
       ~read_source:read_file
       ~load_source:(fun path src ->
         Compile.load_source ~filename:path src)
-      ~verify:Compile.verify ~write_out:write_file
+      ~verify:Compile.verify ~write_out:Def_cache.atomic_write_file
       ~fallback:assemble_fallback
   in
   let skipped = ref 0 and failed = ref 0 in
