@@ -5703,6 +5703,154 @@ let test_bd_defer_borrow () =
        println(\"pb{}\", p.b[0]); return 0; }"
     0 "x1 1\npb2\n"
 
+
+(* BG CLI tool surface: sla build-js/build-wasm/build-c subset
+   backends, lint and init mirroring the referee plugin
+   (plugin_commands/plugin_cli/plugin_file_lint).  Generated
+   JS/C/WASM are executed against the native build in the BG
+   evidence probes; here the emitted shapes, subset rejections
+   and lint/init semantics are pinned. *)
+let bg_contains hay needle =
+  let n = String.length needle and m = String.length hay in
+  let rec go i =
+    i + n <= m && (String.sub hay i n = needle || go (i + 1))
+  in
+  go 0
+
+let bg_expect_unsupported name f needle =
+  match (try ignore (f ()); `Ok
+         with Sla_cli.Unsupported msg -> `Err msg) with
+  | `Err msg -> report name (bg_contains msg needle) ("error was: " ^ msg)
+  | `Ok -> report name false "emitted but Unsupported was expected"
+
+let test_bg_cli () =
+  let prog =
+    "fn fib(n: i64) -> i64 { if n < 2 { return n; }; \
+     return fib(n - 1) + fib(n - 2); } \
+     fn main() -> i32 { println(\"fib={}\", fib(10)); return 7; }"
+  in
+  let js = Sla_cli.emit_js ~filename:"<test>" ~format:`Esm prog in
+  check "bg js esm shape"
+    (bg_contains js "function sla_fib"
+     && bg_contains js "console.log"
+     && bg_contains js "process.exitCode = sla_main() | 0"
+     && bg_contains js "export {");
+  let cjs = Sla_cli.emit_js ~filename:"<test>" ~format:`Cjs prog in
+  check "bg js cjs shape" (bg_contains cjs "module.exports");
+  let c = Sla_cli.emit_c ~filename:"<test>" prog in
+  check "bg c shape"
+    (bg_contains c "#include <stdint.h>"
+     && bg_contains c "int64_t sla_fib"
+     && bg_contains c "printf("
+     && bg_contains c "int main(void)");
+  let wasm = Sla_cli.emit_wasm ~filename:"<test>" prog in
+  check "bg wasm magic and exports"
+    (String.length wasm > 8
+     && String.sub wasm 0 4 = "\x00asm"
+     && bg_contains wasm "sla_print_i64"
+     && bg_contains wasm "main"
+     && bg_contains wasm "memory");
+  let pure =
+    "fn add(a: i64, b: i64) -> i64 { return a + b; } \
+     fn main() -> i32 { return add(1, 2); }"
+  in
+  let wasm_pure = Sla_cli.emit_wasm ~filename:"<test>" pure in
+  check "bg wasm pure module imports nothing"
+    (not (bg_contains wasm_pure "sla_print"));
+  bg_expect_unsupported "bg js rejects Vec"
+    (fun () ->
+       Sla_cli.emit_js ~filename:"<test>" ~format:`Esm
+         "fn main() -> i32 { let v: Vec<i64> = Vec::new(); \
+          v.push(1); return 0; }")
+    "Vec<T> is outside the JS CLI subset";
+  bg_expect_unsupported "bg wasm rejects string variable"
+    (fun () ->
+       Sla_cli.emit_wasm ~filename:"<test>"
+         "fn main() -> i32 { let s = \"hi\"; println(s); return 0; }")
+    "WASM CLI subset";
+  bg_expect_unsupported "bg c rejects string concat"
+    (fun () ->
+       Sla_cli.emit_c ~filename:"<test>"
+         "fn main() -> i32 { let s = \"a\" + \"b\"; \
+          println(s); return 0; }")
+    "string concatenation is outside the C CLI subset";
+  check "bg lint count physical lines"
+    (Sla_cli.count_physical_lines "" = 0
+     && Sla_cli.count_physical_lines "fn main() {}" = 1
+     && Sla_cli.count_physical_lines "fn main() {}\n" = 1
+     && Sla_cli.count_physical_lines "a\nb\nc\n" = 3
+     && Sla_cli.count_physical_lines "a\nb\nc" = 3
+     && Sla_cli.count_physical_lines "a\r\nb\r\nc\r\nd\r\n" = 4);
+  check "bg lint import path from line"
+    (Sla_cli.import_path_from_line "@import \"sub/b.sla\""
+     = Some "sub/b.sla"
+     && Sla_cli.import_path_from_line "  @import sa_std/core/task.sa;"
+        = Some "sa_std/core/task.sa"
+     && Sla_cli.import_path_from_line "fn main() {}" = None);
+  (* init + lint over a real temp tree *)
+  let root =
+    let f = Filename.temp_file "bg_cli_test" "" in
+    Sys.remove f;
+    Unix.mkdir f 0o755;
+    f
+  in
+  let sink = open_out (Filename.concat root "sink.txt") in
+  let app = Filename.concat root "demo_app" in
+  let rc1 = Sla_cli.run_init ~out:sink ~err:sink [ app ] in
+  let read path =
+    let ic = open_in_bin path in
+    let buf = Buffer.create 256 in
+    (try while true do Buffer.add_channel buf ic 256 done
+     with End_of_file -> ());
+    close_in ic;
+    Buffer.contents buf
+  in
+  check "bg init scaffolds project"
+    (rc1 = 0
+     && bg_contains (read (Filename.concat app "sa.mod"))
+          "package \"demo_app\""
+     && bg_contains
+          (read (Filename.concat (Filename.concat app "src") "main.sla"))
+          "fn main() -> i32"
+     && bg_contains (read (Filename.concat app ".gitignore"))
+          ".sla-cache/");
+  check "bg init second run fails"
+    (Sla_cli.run_init ~out:sink ~err:sink [ app ] = 1);
+  check "bg init unknown option fails"
+    (Sla_cli.run_init ~out:sink ~err:sink [ "--bogus" ] = 1);
+  let write path text =
+    let oc = open_out_bin path in
+    output_string oc text;
+    close_out oc
+  in
+  let lintdir = Filename.concat root "lintdir" in
+  Unix.mkdir lintdir 0o755;
+  Unix.mkdir (Filename.concat lintdir "sub") 0o755;
+  write (Filename.concat lintdir "a.sla")
+    "@import \"sub/b.sla\"\nfn main() -> i32 { return 0; }\n";
+  write (Filename.concat (Filename.concat lintdir "sub") "b.sla")
+    "fn b() -> i64 { return 1; }\nfn c() -> i64 { return 2; }\n\
+     fn d() -> i64 { return 3; }\n";
+  check "bg lint warning mode succeeds over limit"
+    (Sla_cli.run_lint ~out:sink ~err:sink
+       [ lintdir; "--max-lines"; "2" ] = 0);
+  check "bg lint strict rejects over limit"
+    (Sla_cli.run_lint ~out:sink ~err:sink
+       [ lintdir; "--max-lines=2"; "--strict" ] = 1);
+  check "bg lint import closure from single file"
+    (Sla_cli.run_lint ~out:sink ~err:sink
+       [ Filename.concat lintdir "a.sla"; "--max-lines"; "2";
+         "--strict" ] = 1);
+  check "bg lint missing target fails"
+    (Sla_cli.run_lint ~out:sink ~err:sink
+       [ Filename.concat root "nope.sla" ] = 1);
+  check "bg lint bad max-lines fails"
+    (Sla_cli.run_lint ~out:sink ~err:sink
+       [ lintdir; "--max-lines"; "0" ] = 1);
+  check "bg lint help succeeds"
+    (Sla_cli.run_lint ~out:sink ~err:sink [ "--help" ] = 0);
+  close_out sink
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--run-file" :: path :: _ -> run_file path
@@ -5733,5 +5881,6 @@ let () =
       test_aw_lower_concat ();
       test_bb_macro ();
       test_bd_defer_borrow ();
+      test_bg_cli ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1
