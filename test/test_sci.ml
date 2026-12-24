@@ -161176,6 +161176,1405 @@ L_D:
      && panb1_count t "shl rdx, 1" = 5
      && panb1_count t "shl r12, 1" = 2
      && panb1_count t "lea rcx, [rip + sa_heap]" = 5);
+  (* jw1 (90250): sa_json writer/scanner/stream guard,
+     31 names (writer 21 + scanner 5 + stream 5; the
+     js1 residual subclusters).  ASM ws/klen/vlen/len
+     unsigned and unwrap/finish/free dereferenced wild
+     handles (negative/huge len and negative/bit63
+     handles SIGSEGV, negative len missed the empty
+     string), field appended before scalar validation
+     (unknown node/over vlen left "{"), stream/scanner
+     free did not poison magic (double free ok, use
+     after free live); emit_c ws/klen/dlen/len not
+     i63-normalised (huge62/bit63 fork).  Direction
+     interp: Int64.to_int i63 (bit63 ws is 0, huge62
+     len negative is the empty string), over DATA_MAX
+     or null with positive len is code 1 / stream 0,
+     unknown handle 2.  Probe 111 shapes match68/
+     fork43/silent16 -> match111/fork0/segment
+     silent0. *)
+  try4_all "jw1 writer new ws bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"a\":-7}"
+@const KNAME = utf8:"name"
+@const KN = utf8:"n"
+@const VAL = utf8:"hello"
+@const EMPTY = utf8:""
+@const VHI = utf8:"hi\x01\xc3\xa9"
+@const TOKDOC = utf8:"{\"a\": [1, true, null, \"x\", 2.5]}"
+@const PART1 = utf8:"\"ab"
+@const PART2 = utf8:"c\""
+@const BADDOC = utf8:"@"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@extern sa_json_writer_new(ws: u32, emit_null: u8, str_arr: u8, esc: u8, nonport: u8, out: ptr) -> i32
+@extern sa_json_writer_begin_object(w: u64) -> i32
+@extern sa_json_writer_begin_array(w: u64) -> i32
+@extern sa_json_writer_write_bool(w: u64, value: u8) -> i32
+@extern sa_json_writer_write_i64(w: u64, value: i64) -> i32
+@extern sa_json_writer_write_f64(w: u64, value: f64) -> i32
+@extern sa_json_writer_write_string(w: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_write_null(w: u64) -> i32
+@extern sa_json_writer_write_node(w: u64, node: u64) -> i32
+@extern sa_json_writer_end_object(w: u64) -> i32
+@extern sa_json_writer_end_array(w: u64) -> i32
+@extern sa_json_writer_object_field(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_string(w: u64, key: ptr, key_len: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_field_bool(w: u64, key: ptr, key_len: u64, value: u8) -> i32
+@extern sa_json_writer_field_i64(w: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_writer_field_f64(w: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_writer_field_null(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_node(w: u64, key: ptr, key_len: u64, node: u64) -> i32
+@extern sa_json_writer_finish(w: u64, out: ptr) -> i32
+@extern sa_json_writer_finish_buffer(w: u64) -> u64
+@extern sa_json_writer_free(w: u64) -> i32
+@extern sa_json_scanner_new(out: ptr) -> i32
+@extern sa_json_scanner_feed(sc: u64, b: ptr, len: u64) -> i32
+@extern sa_json_scanner_end_input(sc: u64) -> i32
+@extern sa_json_scanner_next(sc: u64, tok: ptr) -> i32
+@extern sa_json_scanner_free(sc: u64) -> i32
+@extern sa_json_stream_new(b: ptr, len: u64) -> u64
+@extern sa_json_stream_next(s: u64) -> u32
+@extern sa_json_stream_get_slice_ptr(s: u64) -> u64
+@extern sa_json_stream_get_slice_len(s: u64) -> u64
+@extern sa_json_stream_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    w = 0
+    sc = 0
+    doc = 0
+    buf = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    st = call @sa_json_writer_new(h63, 0, 0, 0, 0, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    w = load slot+0 as i64
+    st = call @sa_json_writer_write_i64(w, 42)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_finish(w, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    buf = load slot+0 as i64
+    v = call @sa_json_buffer_len(buf)
+    gp = call @sa_json_buffer_data(buf)
+    call @sa_print_bytes(&gp, v)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !w
+    !sc
+    !doc
+    !buf
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|}
+    (42, "42\nok\n", "") (42, "42\nok\n", "") (42, "42\nok\n", "");
+  try4_all "jw1 writer unknown begin"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"a\":-7}"
+@const KNAME = utf8:"name"
+@const KN = utf8:"n"
+@const VAL = utf8:"hello"
+@const EMPTY = utf8:""
+@const VHI = utf8:"hi\x01\xc3\xa9"
+@const TOKDOC = utf8:"{\"a\": [1, true, null, \"x\", 2.5]}"
+@const PART1 = utf8:"\"ab"
+@const PART2 = utf8:"c\""
+@const BADDOC = utf8:"@"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@extern sa_json_writer_new(ws: u32, emit_null: u8, str_arr: u8, esc: u8, nonport: u8, out: ptr) -> i32
+@extern sa_json_writer_begin_object(w: u64) -> i32
+@extern sa_json_writer_begin_array(w: u64) -> i32
+@extern sa_json_writer_write_bool(w: u64, value: u8) -> i32
+@extern sa_json_writer_write_i64(w: u64, value: i64) -> i32
+@extern sa_json_writer_write_f64(w: u64, value: f64) -> i32
+@extern sa_json_writer_write_string(w: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_write_null(w: u64) -> i32
+@extern sa_json_writer_write_node(w: u64, node: u64) -> i32
+@extern sa_json_writer_end_object(w: u64) -> i32
+@extern sa_json_writer_end_array(w: u64) -> i32
+@extern sa_json_writer_object_field(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_string(w: u64, key: ptr, key_len: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_field_bool(w: u64, key: ptr, key_len: u64, value: u8) -> i32
+@extern sa_json_writer_field_i64(w: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_writer_field_f64(w: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_writer_field_null(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_node(w: u64, key: ptr, key_len: u64, node: u64) -> i32
+@extern sa_json_writer_finish(w: u64, out: ptr) -> i32
+@extern sa_json_writer_finish_buffer(w: u64) -> u64
+@extern sa_json_writer_free(w: u64) -> i32
+@extern sa_json_scanner_new(out: ptr) -> i32
+@extern sa_json_scanner_feed(sc: u64, b: ptr, len: u64) -> i32
+@extern sa_json_scanner_end_input(sc: u64) -> i32
+@extern sa_json_scanner_next(sc: u64, tok: ptr) -> i32
+@extern sa_json_scanner_free(sc: u64) -> i32
+@extern sa_json_stream_new(b: ptr, len: u64) -> u64
+@extern sa_json_stream_next(s: u64) -> u32
+@extern sa_json_stream_get_slice_ptr(s: u64) -> u64
+@extern sa_json_stream_get_slice_len(s: u64) -> u64
+@extern sa_json_stream_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    w = 0
+    sc = 0
+    doc = 0
+    buf = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    st = call @sa_json_writer_begin_object(unk)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_begin_array(0)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_begin_object(n1)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_begin_object(h63)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !w
+    !sc
+    !doc
+    !buf
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "jw1 write string len huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"a\":-7}"
+@const KNAME = utf8:"name"
+@const KN = utf8:"n"
+@const VAL = utf8:"hello"
+@const EMPTY = utf8:""
+@const VHI = utf8:"hi\x01\xc3\xa9"
+@const TOKDOC = utf8:"{\"a\": [1, true, null, \"x\", 2.5]}"
+@const PART1 = utf8:"\"ab"
+@const PART2 = utf8:"c\""
+@const BADDOC = utf8:"@"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@extern sa_json_writer_new(ws: u32, emit_null: u8, str_arr: u8, esc: u8, nonport: u8, out: ptr) -> i32
+@extern sa_json_writer_begin_object(w: u64) -> i32
+@extern sa_json_writer_begin_array(w: u64) -> i32
+@extern sa_json_writer_write_bool(w: u64, value: u8) -> i32
+@extern sa_json_writer_write_i64(w: u64, value: i64) -> i32
+@extern sa_json_writer_write_f64(w: u64, value: f64) -> i32
+@extern sa_json_writer_write_string(w: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_write_null(w: u64) -> i32
+@extern sa_json_writer_write_node(w: u64, node: u64) -> i32
+@extern sa_json_writer_end_object(w: u64) -> i32
+@extern sa_json_writer_end_array(w: u64) -> i32
+@extern sa_json_writer_object_field(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_string(w: u64, key: ptr, key_len: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_field_bool(w: u64, key: ptr, key_len: u64, value: u8) -> i32
+@extern sa_json_writer_field_i64(w: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_writer_field_f64(w: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_writer_field_null(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_node(w: u64, key: ptr, key_len: u64, node: u64) -> i32
+@extern sa_json_writer_finish(w: u64, out: ptr) -> i32
+@extern sa_json_writer_finish_buffer(w: u64) -> u64
+@extern sa_json_writer_free(w: u64) -> i32
+@extern sa_json_scanner_new(out: ptr) -> i32
+@extern sa_json_scanner_feed(sc: u64, b: ptr, len: u64) -> i32
+@extern sa_json_scanner_end_input(sc: u64) -> i32
+@extern sa_json_scanner_next(sc: u64, tok: ptr) -> i32
+@extern sa_json_scanner_free(sc: u64) -> i32
+@extern sa_json_stream_new(b: ptr, len: u64) -> u64
+@extern sa_json_stream_next(s: u64) -> u32
+@extern sa_json_stream_get_slice_ptr(s: u64) -> u64
+@extern sa_json_stream_get_slice_len(s: u64) -> u64
+@extern sa_json_stream_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    w = 0
+    sc = 0
+    doc = 0
+    buf = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    st = call @sa_json_writer_new(0, 0, 0, 0, 0, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    w = load slot+0 as i64
+    st = call @sa_json_writer_write_string(w, &VAL, huge62)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_finish(w, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    buf = load slot+0 as i64
+    v = call @sa_json_buffer_len(buf)
+    gp = call @sa_json_buffer_data(buf)
+    call @sa_print_bytes(&gp, v)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !w
+    !sc
+    !doc
+    !buf
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|}
+    (42, "\"\"\nok\n", "") (42, "\"\"\nok\n", "") (42, "\"\"\nok\n", "");
+  try4_all "jw1 object field klen over"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"a\":-7}"
+@const KNAME = utf8:"name"
+@const KN = utf8:"n"
+@const VAL = utf8:"hello"
+@const EMPTY = utf8:""
+@const VHI = utf8:"hi\x01\xc3\xa9"
+@const TOKDOC = utf8:"{\"a\": [1, true, null, \"x\", 2.5]}"
+@const PART1 = utf8:"\"ab"
+@const PART2 = utf8:"c\""
+@const BADDOC = utf8:"@"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@extern sa_json_writer_new(ws: u32, emit_null: u8, str_arr: u8, esc: u8, nonport: u8, out: ptr) -> i32
+@extern sa_json_writer_begin_object(w: u64) -> i32
+@extern sa_json_writer_begin_array(w: u64) -> i32
+@extern sa_json_writer_write_bool(w: u64, value: u8) -> i32
+@extern sa_json_writer_write_i64(w: u64, value: i64) -> i32
+@extern sa_json_writer_write_f64(w: u64, value: f64) -> i32
+@extern sa_json_writer_write_string(w: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_write_null(w: u64) -> i32
+@extern sa_json_writer_write_node(w: u64, node: u64) -> i32
+@extern sa_json_writer_end_object(w: u64) -> i32
+@extern sa_json_writer_end_array(w: u64) -> i32
+@extern sa_json_writer_object_field(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_string(w: u64, key: ptr, key_len: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_field_bool(w: u64, key: ptr, key_len: u64, value: u8) -> i32
+@extern sa_json_writer_field_i64(w: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_writer_field_f64(w: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_writer_field_null(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_node(w: u64, key: ptr, key_len: u64, node: u64) -> i32
+@extern sa_json_writer_finish(w: u64, out: ptr) -> i32
+@extern sa_json_writer_finish_buffer(w: u64) -> u64
+@extern sa_json_writer_free(w: u64) -> i32
+@extern sa_json_scanner_new(out: ptr) -> i32
+@extern sa_json_scanner_feed(sc: u64, b: ptr, len: u64) -> i32
+@extern sa_json_scanner_end_input(sc: u64) -> i32
+@extern sa_json_scanner_next(sc: u64, tok: ptr) -> i32
+@extern sa_json_scanner_free(sc: u64) -> i32
+@extern sa_json_stream_new(b: ptr, len: u64) -> u64
+@extern sa_json_stream_next(s: u64) -> u32
+@extern sa_json_stream_get_slice_ptr(s: u64) -> u64
+@extern sa_json_stream_get_slice_len(s: u64) -> u64
+@extern sa_json_stream_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    w = 0
+    sc = 0
+    doc = 0
+    buf = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    st = call @sa_json_writer_new(0, 0, 0, 0, 0, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    w = load slot+0 as i64
+    st = call @sa_json_writer_begin_object(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_object_field(w, &KN, over)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_end_object(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_finish(w, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    buf = load slot+0 as i64
+    v = call @sa_json_buffer_len(buf)
+    gp = call @sa_json_buffer_data(buf)
+    call @sa_print_bytes(&gp, v)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !w
+    !sc
+    !doc
+    !buf
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|}
+    (42, "{}\nok\n", "") (42, "{}\nok\n", "") (42, "{}\nok\n", "");
+  try4_all "jw1 field string vlen over"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"a\":-7}"
+@const KNAME = utf8:"name"
+@const KN = utf8:"n"
+@const VAL = utf8:"hello"
+@const EMPTY = utf8:""
+@const VHI = utf8:"hi\x01\xc3\xa9"
+@const TOKDOC = utf8:"{\"a\": [1, true, null, \"x\", 2.5]}"
+@const PART1 = utf8:"\"ab"
+@const PART2 = utf8:"c\""
+@const BADDOC = utf8:"@"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@extern sa_json_writer_new(ws: u32, emit_null: u8, str_arr: u8, esc: u8, nonport: u8, out: ptr) -> i32
+@extern sa_json_writer_begin_object(w: u64) -> i32
+@extern sa_json_writer_begin_array(w: u64) -> i32
+@extern sa_json_writer_write_bool(w: u64, value: u8) -> i32
+@extern sa_json_writer_write_i64(w: u64, value: i64) -> i32
+@extern sa_json_writer_write_f64(w: u64, value: f64) -> i32
+@extern sa_json_writer_write_string(w: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_write_null(w: u64) -> i32
+@extern sa_json_writer_write_node(w: u64, node: u64) -> i32
+@extern sa_json_writer_end_object(w: u64) -> i32
+@extern sa_json_writer_end_array(w: u64) -> i32
+@extern sa_json_writer_object_field(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_string(w: u64, key: ptr, key_len: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_field_bool(w: u64, key: ptr, key_len: u64, value: u8) -> i32
+@extern sa_json_writer_field_i64(w: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_writer_field_f64(w: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_writer_field_null(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_node(w: u64, key: ptr, key_len: u64, node: u64) -> i32
+@extern sa_json_writer_finish(w: u64, out: ptr) -> i32
+@extern sa_json_writer_finish_buffer(w: u64) -> u64
+@extern sa_json_writer_free(w: u64) -> i32
+@extern sa_json_scanner_new(out: ptr) -> i32
+@extern sa_json_scanner_feed(sc: u64, b: ptr, len: u64) -> i32
+@extern sa_json_scanner_end_input(sc: u64) -> i32
+@extern sa_json_scanner_next(sc: u64, tok: ptr) -> i32
+@extern sa_json_scanner_free(sc: u64) -> i32
+@extern sa_json_stream_new(b: ptr, len: u64) -> u64
+@extern sa_json_stream_next(s: u64) -> u32
+@extern sa_json_stream_get_slice_ptr(s: u64) -> u64
+@extern sa_json_stream_get_slice_len(s: u64) -> u64
+@extern sa_json_stream_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    w = 0
+    sc = 0
+    doc = 0
+    buf = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    st = call @sa_json_writer_new(0, 0, 0, 0, 0, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    w = load slot+0 as i64
+    st = call @sa_json_writer_begin_object(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_field_string(w, &KN, 1, &VAL, over)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_end_object(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_finish(w, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    buf = load slot+0 as i64
+    v = call @sa_json_buffer_len(buf)
+    gp = call @sa_json_buffer_data(buf)
+    call @sa_print_bytes(&gp, v)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !w
+    !sc
+    !doc
+    !buf
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|}
+    (42, "{}\nok\n", "") (42, "{}\nok\n", "") (42, "{}\nok\n", "");
+  try4_all "jw1 field node unknown"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"a\":-7}"
+@const KNAME = utf8:"name"
+@const KN = utf8:"n"
+@const VAL = utf8:"hello"
+@const EMPTY = utf8:""
+@const VHI = utf8:"hi\x01\xc3\xa9"
+@const TOKDOC = utf8:"{\"a\": [1, true, null, \"x\", 2.5]}"
+@const PART1 = utf8:"\"ab"
+@const PART2 = utf8:"c\""
+@const BADDOC = utf8:"@"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@extern sa_json_writer_new(ws: u32, emit_null: u8, str_arr: u8, esc: u8, nonport: u8, out: ptr) -> i32
+@extern sa_json_writer_begin_object(w: u64) -> i32
+@extern sa_json_writer_begin_array(w: u64) -> i32
+@extern sa_json_writer_write_bool(w: u64, value: u8) -> i32
+@extern sa_json_writer_write_i64(w: u64, value: i64) -> i32
+@extern sa_json_writer_write_f64(w: u64, value: f64) -> i32
+@extern sa_json_writer_write_string(w: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_write_null(w: u64) -> i32
+@extern sa_json_writer_write_node(w: u64, node: u64) -> i32
+@extern sa_json_writer_end_object(w: u64) -> i32
+@extern sa_json_writer_end_array(w: u64) -> i32
+@extern sa_json_writer_object_field(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_string(w: u64, key: ptr, key_len: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_field_bool(w: u64, key: ptr, key_len: u64, value: u8) -> i32
+@extern sa_json_writer_field_i64(w: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_writer_field_f64(w: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_writer_field_null(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_node(w: u64, key: ptr, key_len: u64, node: u64) -> i32
+@extern sa_json_writer_finish(w: u64, out: ptr) -> i32
+@extern sa_json_writer_finish_buffer(w: u64) -> u64
+@extern sa_json_writer_free(w: u64) -> i32
+@extern sa_json_scanner_new(out: ptr) -> i32
+@extern sa_json_scanner_feed(sc: u64, b: ptr, len: u64) -> i32
+@extern sa_json_scanner_end_input(sc: u64) -> i32
+@extern sa_json_scanner_next(sc: u64, tok: ptr) -> i32
+@extern sa_json_scanner_free(sc: u64) -> i32
+@extern sa_json_stream_new(b: ptr, len: u64) -> u64
+@extern sa_json_stream_next(s: u64) -> u32
+@extern sa_json_stream_get_slice_ptr(s: u64) -> u64
+@extern sa_json_stream_get_slice_len(s: u64) -> u64
+@extern sa_json_stream_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    w = 0
+    sc = 0
+    doc = 0
+    buf = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    st = call @sa_json_writer_new(0, 0, 0, 0, 0, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    w = load slot+0 as i64
+    st = call @sa_json_writer_begin_object(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_field_node(w, &KN, 1, unk)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_end_object(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_finish(w, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    buf = load slot+0 as i64
+    v = call @sa_json_buffer_len(buf)
+    gp = call @sa_json_buffer_data(buf)
+    call @sa_print_bytes(&gp, v)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !w
+    !sc
+    !doc
+    !buf
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|}
+    (42, "{}\nok\n", "") (42, "{}\nok\n", "") (42, "{}\nok\n", "");
+  try4_all "jw1 scanner feed len neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"a\":-7}"
+@const KNAME = utf8:"name"
+@const KN = utf8:"n"
+@const VAL = utf8:"hello"
+@const EMPTY = utf8:""
+@const VHI = utf8:"hi\x01\xc3\xa9"
+@const TOKDOC = utf8:"{\"a\": [1, true, null, \"x\", 2.5]}"
+@const PART1 = utf8:"\"ab"
+@const PART2 = utf8:"c\""
+@const BADDOC = utf8:"@"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@extern sa_json_writer_new(ws: u32, emit_null: u8, str_arr: u8, esc: u8, nonport: u8, out: ptr) -> i32
+@extern sa_json_writer_begin_object(w: u64) -> i32
+@extern sa_json_writer_begin_array(w: u64) -> i32
+@extern sa_json_writer_write_bool(w: u64, value: u8) -> i32
+@extern sa_json_writer_write_i64(w: u64, value: i64) -> i32
+@extern sa_json_writer_write_f64(w: u64, value: f64) -> i32
+@extern sa_json_writer_write_string(w: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_write_null(w: u64) -> i32
+@extern sa_json_writer_write_node(w: u64, node: u64) -> i32
+@extern sa_json_writer_end_object(w: u64) -> i32
+@extern sa_json_writer_end_array(w: u64) -> i32
+@extern sa_json_writer_object_field(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_string(w: u64, key: ptr, key_len: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_field_bool(w: u64, key: ptr, key_len: u64, value: u8) -> i32
+@extern sa_json_writer_field_i64(w: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_writer_field_f64(w: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_writer_field_null(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_node(w: u64, key: ptr, key_len: u64, node: u64) -> i32
+@extern sa_json_writer_finish(w: u64, out: ptr) -> i32
+@extern sa_json_writer_finish_buffer(w: u64) -> u64
+@extern sa_json_writer_free(w: u64) -> i32
+@extern sa_json_scanner_new(out: ptr) -> i32
+@extern sa_json_scanner_feed(sc: u64, b: ptr, len: u64) -> i32
+@extern sa_json_scanner_end_input(sc: u64) -> i32
+@extern sa_json_scanner_next(sc: u64, tok: ptr) -> i32
+@extern sa_json_scanner_free(sc: u64) -> i32
+@extern sa_json_stream_new(b: ptr, len: u64) -> u64
+@extern sa_json_stream_next(s: u64) -> u32
+@extern sa_json_stream_get_slice_ptr(s: u64) -> u64
+@extern sa_json_stream_get_slice_len(s: u64) -> u64
+@extern sa_json_stream_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    w = 0
+    sc = 0
+    doc = 0
+    buf = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    st = call @sa_json_scanner_new(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    sc = load slot+0 as i64
+    st = call @sa_json_scanner_feed(sc, &TOKDOC, n1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_scanner_end_input(sc)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_scanner_next(sc, tok)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load tok+0 as u32
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !w
+    !sc
+    !doc
+    !buf
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "jw1 scanner free double"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"a\":-7}"
+@const KNAME = utf8:"name"
+@const KN = utf8:"n"
+@const VAL = utf8:"hello"
+@const EMPTY = utf8:""
+@const VHI = utf8:"hi\x01\xc3\xa9"
+@const TOKDOC = utf8:"{\"a\": [1, true, null, \"x\", 2.5]}"
+@const PART1 = utf8:"\"ab"
+@const PART2 = utf8:"c\""
+@const BADDOC = utf8:"@"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@extern sa_json_writer_new(ws: u32, emit_null: u8, str_arr: u8, esc: u8, nonport: u8, out: ptr) -> i32
+@extern sa_json_writer_begin_object(w: u64) -> i32
+@extern sa_json_writer_begin_array(w: u64) -> i32
+@extern sa_json_writer_write_bool(w: u64, value: u8) -> i32
+@extern sa_json_writer_write_i64(w: u64, value: i64) -> i32
+@extern sa_json_writer_write_f64(w: u64, value: f64) -> i32
+@extern sa_json_writer_write_string(w: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_write_null(w: u64) -> i32
+@extern sa_json_writer_write_node(w: u64, node: u64) -> i32
+@extern sa_json_writer_end_object(w: u64) -> i32
+@extern sa_json_writer_end_array(w: u64) -> i32
+@extern sa_json_writer_object_field(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_string(w: u64, key: ptr, key_len: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_field_bool(w: u64, key: ptr, key_len: u64, value: u8) -> i32
+@extern sa_json_writer_field_i64(w: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_writer_field_f64(w: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_writer_field_null(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_node(w: u64, key: ptr, key_len: u64, node: u64) -> i32
+@extern sa_json_writer_finish(w: u64, out: ptr) -> i32
+@extern sa_json_writer_finish_buffer(w: u64) -> u64
+@extern sa_json_writer_free(w: u64) -> i32
+@extern sa_json_scanner_new(out: ptr) -> i32
+@extern sa_json_scanner_feed(sc: u64, b: ptr, len: u64) -> i32
+@extern sa_json_scanner_end_input(sc: u64) -> i32
+@extern sa_json_scanner_next(sc: u64, tok: ptr) -> i32
+@extern sa_json_scanner_free(sc: u64) -> i32
+@extern sa_json_stream_new(b: ptr, len: u64) -> u64
+@extern sa_json_stream_next(s: u64) -> u32
+@extern sa_json_stream_get_slice_ptr(s: u64) -> u64
+@extern sa_json_stream_get_slice_len(s: u64) -> u64
+@extern sa_json_stream_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    w = 0
+    sc = 0
+    doc = 0
+    buf = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    st = call @sa_json_scanner_new(slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    sc = load slot+0 as i64
+    st = call @sa_json_scanner_free(sc)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_scanner_free(sc)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_scanner_next(sc, tok)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_scanner_feed(sc, &TOKDOC, 5)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !w
+    !sc
+    !doc
+    !buf
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "jw1 stream new len over"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"a\":-7}"
+@const KNAME = utf8:"name"
+@const KN = utf8:"n"
+@const VAL = utf8:"hello"
+@const EMPTY = utf8:""
+@const VHI = utf8:"hi\x01\xc3\xa9"
+@const TOKDOC = utf8:"{\"a\": [1, true, null, \"x\", 2.5]}"
+@const PART1 = utf8:"\"ab"
+@const PART2 = utf8:"c\""
+@const BADDOC = utf8:"@"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@extern sa_json_writer_new(ws: u32, emit_null: u8, str_arr: u8, esc: u8, nonport: u8, out: ptr) -> i32
+@extern sa_json_writer_begin_object(w: u64) -> i32
+@extern sa_json_writer_begin_array(w: u64) -> i32
+@extern sa_json_writer_write_bool(w: u64, value: u8) -> i32
+@extern sa_json_writer_write_i64(w: u64, value: i64) -> i32
+@extern sa_json_writer_write_f64(w: u64, value: f64) -> i32
+@extern sa_json_writer_write_string(w: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_write_null(w: u64) -> i32
+@extern sa_json_writer_write_node(w: u64, node: u64) -> i32
+@extern sa_json_writer_end_object(w: u64) -> i32
+@extern sa_json_writer_end_array(w: u64) -> i32
+@extern sa_json_writer_object_field(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_string(w: u64, key: ptr, key_len: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_field_bool(w: u64, key: ptr, key_len: u64, value: u8) -> i32
+@extern sa_json_writer_field_i64(w: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_writer_field_f64(w: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_writer_field_null(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_node(w: u64, key: ptr, key_len: u64, node: u64) -> i32
+@extern sa_json_writer_finish(w: u64, out: ptr) -> i32
+@extern sa_json_writer_finish_buffer(w: u64) -> u64
+@extern sa_json_writer_free(w: u64) -> i32
+@extern sa_json_scanner_new(out: ptr) -> i32
+@extern sa_json_scanner_feed(sc: u64, b: ptr, len: u64) -> i32
+@extern sa_json_scanner_end_input(sc: u64) -> i32
+@extern sa_json_scanner_next(sc: u64, tok: ptr) -> i32
+@extern sa_json_scanner_free(sc: u64) -> i32
+@extern sa_json_stream_new(b: ptr, len: u64) -> u64
+@extern sa_json_stream_next(s: u64) -> u32
+@extern sa_json_stream_get_slice_ptr(s: u64) -> u64
+@extern sa_json_stream_get_slice_len(s: u64) -> u64
+@extern sa_json_stream_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    w = 0
+    sc = 0
+    doc = 0
+    buf = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    sc = call @sa_json_stream_new(&TOKDOC, over)
+    c = call @chk(sc, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !w
+    !sc
+    !doc
+    !buf
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "jw1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"a\":-7}"
+@const KNAME = utf8:"name"
+@const KN = utf8:"n"
+@const VAL = utf8:"hello"
+@const EMPTY = utf8:""
+@const VHI = utf8:"hi\x01\xc3\xa9"
+@const TOKDOC = utf8:"{\"a\": [1, true, null, \"x\", 2.5]}"
+@const PART1 = utf8:"\"ab"
+@const PART2 = utf8:"c\""
+@const BADDOC = utf8:"@"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@extern sa_json_writer_new(ws: u32, emit_null: u8, str_arr: u8, esc: u8, nonport: u8, out: ptr) -> i32
+@extern sa_json_writer_begin_object(w: u64) -> i32
+@extern sa_json_writer_begin_array(w: u64) -> i32
+@extern sa_json_writer_write_bool(w: u64, value: u8) -> i32
+@extern sa_json_writer_write_i64(w: u64, value: i64) -> i32
+@extern sa_json_writer_write_f64(w: u64, value: f64) -> i32
+@extern sa_json_writer_write_string(w: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_write_null(w: u64) -> i32
+@extern sa_json_writer_write_node(w: u64, node: u64) -> i32
+@extern sa_json_writer_end_object(w: u64) -> i32
+@extern sa_json_writer_end_array(w: u64) -> i32
+@extern sa_json_writer_object_field(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_string(w: u64, key: ptr, key_len: u64, data: ptr, len: u64) -> i32
+@extern sa_json_writer_field_bool(w: u64, key: ptr, key_len: u64, value: u8) -> i32
+@extern sa_json_writer_field_i64(w: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_writer_field_f64(w: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_writer_field_null(w: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_writer_field_node(w: u64, key: ptr, key_len: u64, node: u64) -> i32
+@extern sa_json_writer_finish(w: u64, out: ptr) -> i32
+@extern sa_json_writer_finish_buffer(w: u64) -> u64
+@extern sa_json_writer_free(w: u64) -> i32
+@extern sa_json_scanner_new(out: ptr) -> i32
+@extern sa_json_scanner_feed(sc: u64, b: ptr, len: u64) -> i32
+@extern sa_json_scanner_end_input(sc: u64) -> i32
+@extern sa_json_scanner_next(sc: u64, tok: ptr) -> i32
+@extern sa_json_scanner_free(sc: u64) -> i32
+@extern sa_json_stream_new(b: ptr, len: u64) -> u64
+@extern sa_json_stream_next(s: u64) -> u32
+@extern sa_json_stream_get_slice_ptr(s: u64) -> u64
+@extern sa_json_stream_get_slice_len(s: u64) -> u64
+@extern sa_json_stream_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    w = 0
+    sc = 0
+    doc = 0
+    buf = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    tok = alloc 24
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store tok+0, 111 as i64
+    store tok+8, 222 as i64
+    store tok+16, 333 as i64
+    st = call @sa_json_writer_new(0, 0, 0, 0, 0, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    w = load slot+0 as i64
+    st = call @sa_json_writer_begin_object(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_field_string(w, &KNAME, 4, &VAL, 5)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_field_bool(w, &KN, 1, 1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_field_i64(w, &KN, 1, 42)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_field_f64(w, &KN, 1, 1.5)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_field_null(w, &KN, 1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    doc = call @sa_json_parse(&DOC, 8)
+    st = call @sa_json_writer_field_node(w, &KN, 1, doc)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_end_object(w)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_writer_finish(w, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    buf = load slot+0 as i64
+    v = call @sa_json_buffer_len(buf)
+    gp = call @sa_json_buffer_data(buf)
+    call @sa_print_bytes(&gp, v)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 10
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !w
+    !sc
+    !doc
+    !buf
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !tok
+    return 42|} in
+     panb1_count t ".Ljw_fc_klen_pos:" = 1
+     && panb1_count t ".Ljw_wc_len_pos:" = 1
+     && panb1_count t ".Ljw_fc_rb_done:" = 1
+     && panb1_count t "cmp r14, 1073741824" = 2
+     && panb1_count t "cmp rax, 1073741824" = 1
+     && panb1_count t "cmp rsi, 1073741824" = 2
+     && panb1_count t "shl r13, 1" = 2
+     && panb1_count t "shl rbx, 1" = 1
+     && panb1_count t "mov qword ptr [rdi + 64], 0" = 2
+     && panb1_count t "lea rcx, [rip + sa_heap]" = 8);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
