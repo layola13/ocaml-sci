@@ -36690,9 +36690,19 @@ static SA_UNUSED int32_t sa_cx_net_digest_hex(
   int64_t c = sa_cx_fs_i63(cap);
   int64_t len = sa_cx_fs_i63(plen);
   int i;
-  if (out_len) sa_cx_slot64(out_len, 0);
+  /* ne1 (91054): mirror interp -- olen store first
+     (null olen loud), cap i63 before the input read,
+     plen i63 with nonpositive as the empty input,
+     over DATA_MAX or null positive plen returns 6,
+     null out skips the copy but reports need. */
+  if (!out_len) {
+    fprintf(stderr, "error[Runtime]: store to non-pointer\n");
+    exit(1);
+  }
+  sa_cx_slot64(out_len, 0);
   if (c < need) return 9;
-  if (len < 0 || (len > 0 && !p)) return 6;
+  if (len > SA_CX_DATA_MAX || (len > 0 && !p)) return 6;
+  if (len < 0) len = 0;
   if (kind == 1)
     sa_cx_net_md5((const unsigned char *)p, (uint64_t)len, dig);
   else
@@ -36702,9 +36712,8 @@ static SA_UNUSED int32_t sa_cx_net_digest_hex(
     text[2 * i] = hexd[dig[i] >> 4];
     text[2 * i + 1] = hexd[dig[i] & 15];
   }
-  if (!buf) return 6;
-  memcpy(buf, text, (size_t)need);
-  if (out_len) sa_cx_slot64(out_len, (uint64_t)need);
+  if (buf) memcpy(buf, text, (size_t)need);
+  sa_cx_slot64(out_len, (uint64_t)need);
   return 0;
 }
 static SA_UNUSED int sa_cx_net_poll_fd(int64_t h) {

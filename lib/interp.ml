@@ -35862,6 +35862,7 @@ and call_builtin it name args =
         mem_store it (need 3) U64 (VInt (Int64.of_int nlen));
       if cap = 0 then VInt 0L
       else if to_int64 (need 1) = 0L then VInt 1L
+      else if cap < 0 then VInt 9L
       else begin
         let cl = min cap nlen in
         mem_copy_in it (need 1) (String.sub name 0 cl);
