@@ -2021,6 +2021,129 @@ derives are pinned by native execution differentials against
 hand-written equivalents (differential probes in the S4d
 evidence).
 
+## Unit 21 S4b-4 extern_final sai seeding (2026-12-24)
+
+Probes first: P2 (seeded fallible, unannotated vs annotated let)
+both passed pre-change, so no mono ret_ty resolve change was
+needed; P3 globals import was unresolved; P1 wrap file is not
+present locally, re-probed as a direct net.sai fallible
+bind/close let+match. Modelled in `modelled_sai`: net.sai
+(215 sa_net_*/sa_std_net_*; fallible core explicit -> T!,
+rest seeded from the lib/interp.ml runtime inventory),
+globals.sai (6, interp-verified), os/fd.sai (4), task.sai
+(13, signatures only, no Chan modelling), http_server.sai
+(57). Referee gen_report.json / wrap corpus are not present
+on this machine, so non-core call-site types are unverified
+against wrap bodies. Gates: test_sla 747/0 (743 + 4 new),
+native dump-sa -> build-asm -> as/ld run of the direct net
+probe exits 42. Evidence: s4b4-evidence-20261224.md.
+
+## str_view_coerce return/borrow/escape (2026-12-24)
+
+String -> Str {ptr,len} zero-copy view coercion (call/let/
+field sites) extends to: `-> Str` return and block tail
+from durable sources only (string literal, String
+parameter whose bytes belong to the caller), and `^Str`
+borrow parameters fed a String place (`greet(^m)`, source
+not consumed; the derived {ptr,len} home is a temporary,
+so callee field writes do not propagate to the String).
+Escape discipline: returning a view of a frame-local
+String (owned local, computed/concat/call result, or a
+`let v: Str` view of one) rejects BorrowEscape instead
+of returning a dangling {ptr,len}; `let v: Str = <String>`
+registers a view origin, so reading `v` after its source
+is moved/invalidated rejects BorrowUseAfterInvalidation,
+and moving a let-view into a `^` parameter rejects
+BorrowEscape (v1 non-escaping). Gates: test_sla 761/0
+(752 + 9 new), native dump-sa -> build-asm -> as/ld
+probe exits 42. Unproven: substring/slice-to-Str,
+assignment-site coercion (`v = m`, `h.s = m`), Str views
+stored in aggregates then returned, referee corpus
+equivalence for these shapes.
+
+## str_view substring/slice + aggregate escape (2026-12-24)
+
+Slice expressions `base[lo..hi]` (either bound omittable)
+parse for the first time, desugared to a `__str_slice`
+intrinsic: a zero-copy (ptr, len) view of a String/literal/
+computed string, a `Str` view, a slice, a Vec or a fixed
+array, bounds clamped into `[0, len]` with an inverted
+range yielding the empty view (the lenient fixed-array
+caliber). A byte-slice value (substring, `&[u8]` binding or
+parameter) coerces to `Str` at every existing coercion
+site (call/let/field/return/`^` parameter); against a
+String expectation a substring is an owned frame-buffer
+copy (substring-to-String, heap-copied again by the
+string-return path when it escapes). Assignment-site
+coercion lands: `v = m`, `v = m[lo..hi]`, `h.s = m`,
+`h.s = v` store the view into the existing home without
+consuming the source. Aggregate escape tracking: view
+origins register under destination places (`h.s`,
+`o.h.s`, enum payload places) at let/assignment sites —
+struct/enum literals carrying coerced views, nested
+literals, struct-update bases and whole-place copies
+remap — so returning an aggregate carrying a frame-local
+`Str` view rejects BorrowEscape (durable parameter/literal
+origins may return), reading it after the origin is
+moved/invalidated rejects BorrowUseAfterInvalidation, and
+moving it into a `^` parameter rejects BorrowEscape.
+Supporting referee-model fixes: slice lengths copy through
+`add` (a plain alias consumed the length register) and
+view bases slot-copy before `ptr_add` (an interior
+register is single-use). Gates: test_sla 774/0 (761 + 13
+new; the old array-slice rejection now rejects scalar
+bases), native dump-sa -> build-asm -> as/ld probe exits
+42. Unproven: referee corpus equivalence for these shapes
+(no corpus locally), `Str` views in Vec/array elements,
+inclusive `..=` slice bounds, by-value aggregate argument
+escape into a callee that returns it (parameter-origin
+caliber, as for plain `Str`).
+
+## str_view Vec element + aggregate argument escape (2026-12-24)
+
+`Vec<Str>` element views: `v.push(m)` / `v.push("hi")` /
+`v.push(m[lo..hi])` coerce a String/literal/substring to
+the zero-copy `{ptr,len}` element (source not consumed),
+and element view origins register collapsed under the
+container place (`v`, `bag.v`, nested `vv[0]` root) at
+push and index-store (`v[0] = m`, `v[0].s = m`) sites,
+merging across pushes.  Fixed-array `[Str; N]` elements
+coerce and register the same way.  Returning/tailing a
+Vec/array/aggregate carrying a frame-local element view
+rejects BorrowEscape (durable parameter/literal origins
+may return), reading an element after its origin is
+moved/invalidated rejects BorrowUseAfterInvalidation, and
+moving the container into a `^` parameter rejects
+BorrowEscape; `clone()`, `pop().unwrap()`, `remove(i)`
+and `iter().map(...)` results carry the element origins.
+By-value aggregate argument escape: a call/method/
+associated result of a view-carrying type inherits every
+origin its arguments/receiver carried (including a
+String argument viewed by the result), so
+`return id(h)`, `return wrap(Holder { s: m })`,
+`h.me()` and `return ok(m)` reject when the origin is
+frame-local and stay legal for durable origins, while
+local use of the result stays legal until the origin is
+moved.  `[&out]` writeback merges the other arguments'
+(and a method receiver's) origins under the `&` place.
+If/match value origins union their branch tails (and the
+match scrutinee).  Supporting fixes: invalidation is
+recorded per (place, origin) entry, so a view transferred
+back through the invalidating call's own result starts
+live while older views of the origin stay dead;
+`str_durable`/`str_lens` reset per function (const blobs
+re-marked), so a same-named local cannot inherit a String
+parameter's durability; the function-body block keeps its
+view registry for the tail escape check.  Gates:
+test_sla 791/0 (774 + 17 new), native dump-sa ->
+build-asm -> as/ld probe (Vec push coercion + aggregate
+argument + durable Vec return) exits 42.  Unproven:
+referee corpus equivalence for these shapes (no corpus
+locally), branch-local if/match tail bindings carrying
+views out of the branch, closure-captured aggregates
+(closure aggregate results already reject loudly),
+inclusive `..=` slice bounds.
+
 ## Next units (planned)
 
 The referee basic corpus is fully covered (925/925 at

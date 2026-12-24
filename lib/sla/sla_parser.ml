@@ -633,13 +633,44 @@ and parse_postfix st =
     | Sla_lexer.Symbol Sla_lexer.L_bracket ->
         let sp = span st in
         advance st;
-        let idx = parse_expr st in
+        (* Slice expressions [a[lo..hi]] (str_view substring):
+           either bound may be omitted ([a[..hi]], [a[lo..]],
+           [a[..]]).  Desugared to the [__str_slice] intrinsic;
+           the lowering resolves the base type (String/Str/
+           slice/Vec/array view, bounds clamped) and rejects
+           other bases loudly. *)
+        let lo =
+          match kind st with
+          | Sla_lexer.Symbol Sla_lexer.Range -> None
+          | _ -> Some (parse_expr st)
+        in
         (match kind st with
          | Sla_lexer.Symbol Sla_lexer.Range ->
-             unsupported st "slice expressions (a[lo..hi])"
-         | _ -> ());
-        expect_sym st Sla_lexer.R_bracket "']' after index";
-        loop { edesc = Index (e, idx); espan = sp }
+             advance st;
+             let hi =
+               match kind st with
+               | Sla_lexer.Symbol Sla_lexer.R_bracket -> None
+               | _ -> Some (parse_expr st)
+             in
+             expect_sym st Sla_lexer.R_bracket "']' after slice";
+             let lo =
+               match lo with
+               | Some lo -> lo
+               | None -> { edesc = Int_lit ("0", None); espan = sp }
+             in
+             let args =
+               match hi with
+               | Some hi -> [ e; lo; hi ]
+               | None -> [ e; lo ]
+             in
+             loop { edesc = Call ("__str_slice", args); espan = sp }
+         | _ -> (
+             match lo with
+             | Some idx ->
+                 expect_sym st Sla_lexer.R_bracket "']' after index";
+                 loop { edesc = Index (e, idx); espan = sp }
+             | None ->
+                 err st "expected an index or '..' after '['"))
     | Sla_lexer.Symbol Sla_lexer.L_paren ->
         (match e.edesc with
          | Ident name ->
