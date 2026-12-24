@@ -42,6 +42,10 @@ type ctx = {
   sig_tbl : (string, func_sig) Hashtbl.t;
   mutable consts_rev : const_decl list;
   mutable const_count : int;
+  (* (first-char, length) gate over @const names, maintained at
+     the single @const insert site: cf_operand probes it before
+     hashing every register name against consts (AU parse) *)
+  const_gate : bytes;
   (* growable inst buffer: append_inst writes in place, no cons
      cell per instruction and no rev/of_list at the end *)
   mutable inst_buf : instruction array;
@@ -472,6 +476,17 @@ let line_buf_push buf ln =
   buf.arr.(buf.len) <- ln;
   buf.len <- buf.len + 1
 
+(* Presize from content bytes (avg generated line ~37B): the
+   1024-start doubling blitted ~2x the final pointer array. *)
+let line_buf_reserve buf est =
+  if est > Array.length buf.arr then begin
+    let bigger =
+      Array.make est { text = ""; file = ""; lineno = 0 }
+    in
+    Array.blit buf.arr 0 bigger 0 buf.len;
+    buf.arr <- bigger
+  end
+
 let line_buf_to_list buf =
   (* cons from the tail: Array.sub copied the whole buffer first *)
   let acc = ref [] in
@@ -511,6 +526,7 @@ let rec collect_file_into_canon ctx buf ~sidecar ~orig canon =
           Hashtbl.replace ctx.contents canon c;
           c
     in
+    line_buf_reserve buf (buf.len + (String.length content / 32) + 16);
     iter_content_lines content
       (fun text lineno ->
          if is_import_line text then begin
@@ -1627,10 +1643,11 @@ let parse_header ctx ln ~entry =
 let is_label_line t =
   let n = String.length t in
   let is_ws c = c = ' ' || c = '\t' || c = '\n' || c = '\r' || c = '\012' in
-  let a = ref 0 and b = ref n in
-  while !a < !b && is_ws t.[!a] do incr a done;
-  while !b > !a && is_ws t.[!b - 1] do decr b done;
-  !b - !a >= 2 && t.[!b - 1] = ':' && Util.is_ident_range t !a (!b - 1)
+  let rec lo a = if a < n && is_ws t.[a] then lo (a + 1) else a in
+  let rec hi b a = if b > a && is_ws t.[b - 1] then hi (b - 1) a else b in
+  let a = lo 0 in
+  let b = hi n a in
+  b - a >= 2 && t.[b - 1] = ':' && Util.is_ident_range t a (b - 1)
 
 (* A store value may carry the ^ move prefix: store base+off, ^reg
    moves ownership into memory (sci design: store r+O, ^S).
@@ -2320,11 +2337,13 @@ let rec cf_skip_ws t n i =
   if i < n && cf_is_ws t.[i] then cf_skip_ws t n (i + 1) else i
 
 let rec cf_ident_end_go t n j =
-  if j < n && Util.is_ident_char t.[j] then cf_ident_end_go t n (j + 1)
+  if j < n
+     && String.unsafe_get ident_char_tbl (Char.code t.[j]) = '\001'
+  then cf_ident_end_go t n (j + 1)
   else j
 
 let cf_ident_end t n i =
-  if i < n && Util.is_ident_start t.[i] then
+  if i < n && is_ident_start_fast t.[i] then
     Some (cf_ident_end_go t n (i + 1))
   else None
 
@@ -2354,7 +2373,9 @@ let cf_operand ctx gate t n i =
       else
         let name = intern_slice ctx t i j in
         Some
-          ( (if Hashtbl.length ctx.consts > 0
+          ( (if Bytes.get ctx.const_gate
+                  (Char.code t.[i] * 128 + min (j - i) 127)
+                = '\001'
                 && Hashtbl.mem ctx.consts name
              then Const_ref name
              else Reg name),
@@ -2477,15 +2498,113 @@ let rec cf_word_eq t a b w j =
 let cf_word_is t a b w =
   b - a = String.length w && cf_word_eq t a b w 0
 
-(* op operands: v (, v)* *)
-let rec cf_operands ctx gate t n acc i =
+(* op operands: v (, v (, v)?)? -- arity is at most 3 for every
+   op_kind, so no operand list/rev/length is built (AU parse).
+   A 4th operand or a bad operand returns None: the slow path
+   re-parses and produces the original verdict/trap. *)
+let cf_operands3 ctx gate t n i =
   match cf_operand ctx gate t n i with
   | None -> None
-  | Some (v, j) ->
+  | Some (a, j) ->
       let j = cf_skip_ws t n j in
       if j < n && t.[j] = ',' then
-        cf_operands ctx gate t n (v :: acc) (cf_skip_ws t n (j + 1))
-      else Some (List.rev (v :: acc), j)
+        match cf_operand ctx gate t n (cf_skip_ws t n (j + 1)) with
+        | None -> None
+        | Some (b, j) ->
+            let j = cf_skip_ws t n j in
+            if j < n && t.[j] = ',' then
+              match cf_operand ctx gate t n (cf_skip_ws t n (j + 1)) with
+              | None -> None
+              | Some (c, j) ->
+                  let j = cf_skip_ws t n j in
+                  if j < n && t.[j] = ',' then None
+                  else Some (a, Some b, Some c, 3, j)
+            else Some (a, Some b, None, 2, j)
+      else Some (a, None, None, 1, j)
+
+(* Slice op dispatch (AU parse): length + literal chars, no
+   intern + Hashtbl hash of the op name on every assign line.
+   Name set is exactly Syntax.op_kind_list / parse_op_kind. *)
+let cf_op_kind t a b =
+  let w = cf_word_is t a b in
+  match b - a with
+  | 2 ->
+      if w "eq" then Some Op_eq
+      else if w "ne" then Some Op_ne
+      else if w "or" then Some Op_or
+      else if w "lt" then Some Op_lt
+      else if w "gt" then Some Op_gt
+      else None
+  | 3 ->
+      if w "add" then Some Op_add
+      else if w "mul" then Some Op_mul
+      else if w "sub" then Some Op_sub
+      else if w "and" then Some Op_and
+      else if w "xor" then Some Op_xor
+      else if w "shl" then Some Op_shl
+      else if w "shr" then Some Op_shr
+      else if w "neg" then Some Op_neg
+      else if w "not" then Some Op_not
+      else if w "div" then Some Op_div
+      else if w "rem" then Some Op_rem
+      else if w "slt" then Some Op_slt
+      else if w "sle" then Some Op_sle
+      else if w "sgt" then Some Op_sgt
+      else if w "sge" then Some Op_sge
+      else if w "ult" then Some Op_ult
+      else if w "ule" then Some Op_ule
+      else if w "ugt" then Some Op_ugt
+      else if w "uge" then Some Op_uge
+      else None
+  | 4 ->
+      if w "sdiv" then Some Op_sdiv
+      else if w "udiv" then Some Op_udiv
+      else if w "srem" then Some Op_srem
+      else if w "urem" then Some Op_urem
+      else if w "lshr" then Some Op_lshr
+      else if w "ashr" then Some Op_ashr
+      else if w "zext" then Some Op_zext
+      else if w "sext" then Some Op_sext
+      else if w "fadd" then Some Op_fadd
+      else if w "fsub" then Some Op_fsub
+      else if w "fmul" then Some Op_fmul
+      else if w "fdiv" then Some Op_fdiv
+      else if w "fneg" then Some Op_fneg
+      else None
+  | 5 ->
+      if w "trunc" then Some Op_trunc
+      else if w "fpext" then Some Op_fpext
+      else if w "ctsel" then Some Op_ctsel
+      else None
+  | 6 ->
+      if w "fptosi" then Some Op_fptosi
+      else if w "sitofp" then Some Op_sitofp
+      else if w "uitofp" then Some Op_uitofp
+      else None
+  | 7 ->
+      if w "bitcast" then Some Op_bitcast
+      else if w "fptrunc" then Some Op_fptrunc
+      else if w "fcmp_eq" then Some Op_fcmp_eq
+      else if w "fcmp_ne" then Some Op_fcmp_ne
+      else if w "fcmp_lt" then Some Op_fcmp_lt
+      else if w "fcmp_le" then Some Op_fcmp_le
+      else if w "fcmp_gt" then Some Op_fcmp_gt
+      else if w "fcmp_ge" then Some Op_fcmp_ge
+      else None
+  | 8 ->
+      if w "add_v128" then Some Op_add_v128
+      else if w "sub_v128" then Some Op_sub_v128
+      else if w "mul_v128" then Some Op_mul_v128
+      else None
+  | 10 ->
+      if w "ctsel_mask" then Some Op_ctsel_mask else None
+  | 11 ->
+      if w "extract_lane" then Some Op_extract_lane
+      else if w "insert_lane" then Some Op_insert_lane
+      else None
+  | 12 ->
+      if w "shuffle_v128" then Some Op_shuffle_v128 else None
+  | _ -> None
 
 let cf_borrow ctx gate ln t n dst mut j =
   match cf_ident_end t n j with
@@ -2495,46 +2614,48 @@ let cf_borrow ctx gate ln t n dst mut j =
       true
   | _ -> false
 
-let classify_fast ctx ln t =
-  let n = String.length t in
+(* Range form (AU parse): parse t[lo..hi) in place; cf_* helpers
+   already take (t, n=hi, i), so only the entry offsets move.
+   [raw] is the raw_text stored on the instruction. *)
+let classify_fast_range ctx ln t lo hi raw =
+  let n = hi in
   let gate =
     if Hashtbl.length ctx.defs = 0 then None else Some (def_gate ctx)
   in
-  if n = 0 then false
-  else if t.[0] = '!' || t.[0] = '^' || t.[0] = '?' then begin
-    let i = cf_skip_ws t n 1 in
+  if lo >= n then false
+  else if t.[lo] = '!' || t.[lo] = '^' || t.[lo] = '?' then begin
+    let i = cf_skip_ws t n (lo + 1) in
     match cf_ident_end t n i with
     | Some j when cf_at_end t n j && not (cf_gate_hit gate t i j) ->
         let reg = intern_slice ctx t i j in
         append_inst ctx ln
-          (if t.[0] = '!' then Release reg
-           else if t.[0] = '^' then Move_inst reg
+          (if t.[lo] = '!' then Release reg
+           else if t.[lo] = '^' then Move_inst reg
            else Try_bare reg)
-          t;
+          raw;
         true
     | _ -> false
   end
   else
-    match cf_ident_end t n 0 with
+    match cf_ident_end t n lo with
     | None -> false
     | Some w1_end ->
         let i = cf_skip_ws t n w1_end in
-        if i < n && t.[i] = '=' && not (cf_gate_hit gate t 0 w1_end) then begin
+        if i < n && t.[i] = '=' && not (cf_gate_hit gate t lo w1_end) then begin
           (* assignment: dst = ... *)
-          let dst = intern_slice ctx t 0 w1_end in
+          let dst = intern_slice ctx t lo w1_end in
           let rhs = cf_skip_ws t n (i + 1) in
           match cf_ident_end t n rhs with
           | Some op_end ->
               let after_op = cf_skip_ws t n op_end in
-              let op_name = intern_slice ctx t rhs op_end in
-              (match parse_op_kind op_name with
+              (match cf_op_kind t rhs op_end with
                | Some op
                  when after_op > op_end && after_op < n
                       && not (cf_gate_hit gate t rhs op_end) ->
                    (* operands: v (, v)* [as|to ty] *)
-                   (match cf_operands ctx gate t n [] after_op with
+                   (match cf_operands3 ctx gate t n after_op with
                     | None -> false
-                    | Some (args, j) ->
+                    | Some (oa, ob, oc, nargs, j) ->
                         let (ty_opt, ok) =
                           if cf_at_end t n j then (None, true)
                           else
@@ -2557,11 +2678,9 @@ let classify_fast ctx ln t =
                         if not ok then false
                         else
                           let arity_ok =
-                            if op_is_unary op then List.length args = 1
-                            else if op_is_ternary op then
-                              List.length args = 3
-                            else
-                              List.length args = 1 || List.length args = 2
+                            if op_is_unary op then nargs = 1
+                            else if op_is_ternary op then nargs = 3
+                            else nargs = 1 || nargs = 2
                           in
                           if not arity_ok then false
                           else begin
@@ -2577,17 +2696,13 @@ let classify_fast ctx ln t =
                               | None -> None
                             in
                             let (a, b, c) =
-                              match args with
-                              | [ a ] ->
-                                  if op_is_unary op then (a, None, None)
-                                  else (a, Some (Imm 0L), None)
-                              | [ a; b ] -> (a, Some b, None)
-                              | [ a; b; c ] -> (a, Some b, Some c)
-                              | _ -> assert false
+                              if nargs = 1 && not (op_is_unary op) then
+                                (oa, Some (Imm 0L), None)
+                              else (oa, ob, oc)
                             in
                             append_inst ctx ln
                               (Op { dst; op; a; b; c; target_ty })
-                              t;
+                              raw;
                             true
                           end)
                | Some _ -> false
@@ -2596,6 +2711,7 @@ let classify_fast ctx ln t =
                    (* strict special forms; any deviation is false
                       and the general path re-parses from scratch *)
                    let arg = cf_skip_ws t n op_end in
+                   let op_name = intern_slice ctx t rhs op_end in
                    (match op_name with
                     | "alloc" | "arena_alloc" | "stack_alloc" ->
                         (match cf_operand ctx gate t n arg with
@@ -2605,7 +2721,7 @@ let classify_fast ctx ln t =
                                   { dst; size;
                                     stack = op_name = "stack_alloc";
                                     arena = op_name = "arena_alloc" })
-                               t;
+                               raw;
                              true
                          | _ -> false)
                     | "load" | "take" ->
@@ -2625,7 +2741,7 @@ let classify_fast ctx ln t =
                                  (Load
                                     { dst; base; offset; ty;
                                       is_take = op_name = "take" })
-                                 t;
+                                 raw;
                                true
                              end
                          | None -> false)
@@ -2642,7 +2758,7 @@ let classify_fast ctx ln t =
                                            base =
                                              intern_slice ctx t arg j;
                                            off })
-                                      t;
+                                      raw;
                                     true
                                 | _ -> false)
                              else false
@@ -2651,12 +2767,12 @@ let classify_fast ctx ln t =
                         (match cf_callee_args ctx gate t n arg with
                          | Some (func, args) ->
                              append_inst ctx ln
-                               (Call { dst = Some dst; func; args }) t;
+                               (Call { dst = Some dst; func; args }) raw;
                              true
                          | None -> false)
                     | "rdtsc" ->
                         if cf_at_end t n arg then begin
-                          append_inst ctx ln (Rdtsc dst) t;
+                          append_inst ctx ln (Rdtsc dst) raw;
                           true
                         end
                         else false
@@ -2668,7 +2784,7 @@ let classify_fast ctx ln t =
                                (Assume_safe
                                   { dst;
                                     src = intern_slice ctx t arg j })
-                               t;
+                               raw;
                              true
                          | _ -> false)
                     | "call_indirect" | "atomic_load" | "cmpxchg"
@@ -2680,7 +2796,7 @@ let classify_fast ctx ln t =
                         (match cf_operand ctx gate t n rhs with
                          | Some (v, j) when cf_at_end t n j ->
                              append_inst ctx ln
-                               (Assign { dst; src = v }) t;
+                               (Assign { dst; src = v }) raw;
                              true
                          | _ -> false)))
           | None ->
@@ -2699,13 +2815,13 @@ let classify_fast ctx ln t =
                           { dst;
                             src =
                               intern_slice ctx t (cf_skip_ws t n (rhs + 1)) e })
-                       t;
+                       raw;
                      true
                  | _ -> false)
               else if rhs < n && t.[rhs] = '^' then
                 (match cf_operand ctx gate t n (cf_skip_ws t n (rhs + 1)) with
                  | Some (v, j) when cf_at_end t n j ->
-                     append_inst ctx ln (Assign { dst; src = v }) t;
+                     append_inst ctx ln (Assign { dst; src = v }) raw;
                      true
                  | _ -> false)
               else if rhs < n && t.[rhs] = '?' then
@@ -2718,17 +2834,17 @@ let classify_fast ctx ln t =
                           { dst;
                             src =
                               intern_slice ctx t (cf_skip_ws t n (rhs + 1)) e })
-                       t;
+                       raw;
                      true
                  | _ -> false)
               else
                 (match cf_operand ctx gate t n rhs with
                  | Some (v, j) when cf_at_end t n j ->
-                     append_inst ctx ln (Assign { dst; src = v }) t;
+                     append_inst ctx ln (Assign { dst; src = v }) raw;
                      true
                  | _ -> false)
         end
-        else if cf_word_is t 0 w1_end "store" && not (cf_gate_hit gate t 0 w1_end)
+        else if cf_word_is t lo w1_end "store" && not (cf_gate_hit gate t 0 w1_end)
         then begin
           match cf_base_offset ctx gate t n i with
           | Some (base, offset, j) ->
@@ -2761,7 +2877,7 @@ let classify_fast ctx ln t =
                         | None -> None
                       in
                       append_inst ctx ln
-                        (Store { base; offset; value; ty; move }) t;
+                        (Store { base; offset; value; ty; move }) raw;
                       true
                     end
                 | None -> false
@@ -2769,35 +2885,35 @@ let classify_fast ctx ln t =
               else false
           | None -> false
         end
-        else if cf_word_is t 0 w1_end "call" && not (cf_gate_hit gate t 0 w1_end)
+        else if cf_word_is t lo w1_end "call" && not (cf_gate_hit gate t 0 w1_end)
         then begin
           match cf_callee_args ctx gate t n i with
           | Some (func, args) ->
               append_inst ctx ln
-                (Call { dst = None; func; args }) t;
+                (Call { dst = None; func; args }) raw;
               true
           | None -> false
         end
-        else if cf_word_is t 0 w1_end "return" || cf_word_is t 0 w1_end "ret" then begin
+        else if cf_word_is t lo w1_end "return" || cf_word_is t lo w1_end "ret" then begin
           if i >= n then begin
-            append_inst ctx ln (Return None) t;
+            append_inst ctx ln (Return None) raw;
             true
           end
           else
             match cf_operand ctx gate t n i with
             | Some (v, j) when cf_at_end t n j ->
-                append_inst ctx ln (Return (Some v)) t;
+                append_inst ctx ln (Return (Some v)) raw;
                 true
             | _ -> false
         end
-        else if cf_word_is t 0 w1_end "jmp" then begin
+        else if cf_word_is t lo w1_end "jmp" then begin
           match cf_ident_end t n i with
           | Some j when cf_at_end t n j && not (cf_gate_hit gate t i j) ->
-              append_inst ctx ln (Jmp (intern_slice ctx t i j)) t;
+              append_inst ctx ln (Jmp (intern_slice ctx t i j)) raw;
               true
           | _ -> false
         end
-        else if cf_word_is t 0 w1_end "br" then begin
+        else if cf_word_is t lo w1_end "br" then begin
           match cf_ident_end t n i with
           | Some cond_end when not (cf_gate_hit gate t i cond_end) ->
               let j = cf_skip_ws t n cond_end in
@@ -2818,7 +2934,7 @@ let classify_fast ctx ln t =
                                    intern_slice ctx t a_start a_end;
                                  else_label =
                                    intern_slice ctx t b_start b_end })
-                            t;
+                            raw;
                           true
                       | _ -> false
                     end
@@ -2830,7 +2946,10 @@ let classify_fast ctx ln t =
         end
         else false
 
-let rec classify_line ctx ln =
+let classify_fast ctx ln t =
+  classify_fast_range ctx ln t 0 (String.length t) t
+
+let rec classify_line_general ctx ln =
   let t = Util.strip_comment_trim ln.text in
   if t = "" then ()
   else if t.[0] = '#' && Util.starts_with t "#loc" then begin
@@ -3080,6 +3199,10 @@ let rec classify_line ctx ln =
         end
         else begin
           Hashtbl.replace ctx.consts nm decl;
+          if String.length nm > 0 then
+            Bytes.set ctx.const_gate
+              (Char.code nm.[0] * 128 + min (String.length nm) 127)
+              '\001';
           ctx.consts_rev <- decl :: ctx.consts_rev;
           ctx.const_count <- ctx.const_count + 1
         end;
@@ -3184,6 +3307,27 @@ and find_assignment t =
       else go (i + 1)
   in
   go 0
+
+(* AU parse entry: ordinary lines (not #/@/$-headed, not
+   label-shaped) go straight to classify_fast over the
+   comment-stripped/trimmed window of the original text, so the
+   per-line trimmed-string copy (250k of 307k lines in the
+   runner_provider corpus carry indent) disappears.  A fast miss
+   falls into the general path, which re-derives the trimmed
+   text and produces the original verdict/trap; raw_text on a
+   fast hit is the original line (label/native already store
+   ln.text), so dump-ir/trace may show indent/comment. *)
+let classify_line ctx ln =
+  let (lo, hi) = Util.strip_comment_trim_bounds ln.text in
+  if lo >= hi then ()
+  else
+    let c = ln.text.[lo] in
+    if c = '#' || c = '@' || c = '$' || ln.text.[hi - 1] = ':' then
+      classify_line_general ctx ln
+    else if classify_fast_range ctx ln ln.text lo hi ln.text then begin
+      if ctx.expand_prof then ctx.fast_hit <- ctx.fast_hit + 1
+    end
+    else classify_line_general ctx ln
 
 (* ---------------- macro expansion emission ---------------- *)
 
@@ -4070,14 +4214,14 @@ let flatten_lines ?contents ~extra_paths root_lines =
       consts = Hashtbl.create 32;
       extra_paths;
       sigs_rev = []; sig_tbl = Hashtbl.create 64;
-      consts_rev = []; const_count = 0;
-      inst_buf = [||]; inst_count = 0;
+      consts_rev = []; const_count = 0; const_gate = Bytes.make (256 * 128) '\000';
+      inst_buf = Array.make (max 1024 (List.length root_lines)) dummy_inst; inst_count = 0;
       expanded_counter = 0;
       pending_upstream = None;
       macro_serial = 0;
       sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0; expand_count = 0; expand_builtin = 0; expand_body_lines = 0; expand_distinct = 0; expand_distinct_body_lines = 0; expand_seen = Hashtbl.create 8; rep_iters = 0; rep_body_lines = 0; tm_expand_subst = 0.0; tm_expand_hygiene = 0.0; expand_prof = profile_enabled ();
       contents = (match contents with Some c -> c | None -> Hashtbl.create 8);
-      sidecar_validated = Hashtbl.create 4; intern_buckets = Array.make 1024 []; intern_count = 0; fast_hit = 0; fast_miss = 0; fast_miss_shapes = Hashtbl.create 16 }
+      sidecar_validated = Hashtbl.create 4; intern_buckets = Array.make 8192 []; intern_count = 0; fast_hit = 0; fast_miss = 0; fast_miss_shapes = Hashtbl.create 16 }
   in
   (* Profile segments are split honestly: collect_macros used to
      include materialize + check_forbidden.  Now prescan/materialize/
@@ -4162,11 +4306,11 @@ let parse_file ?(extra_paths = []) ?contents ?root_lines path =
   let ctx0 =
     { seen = Hashtbl.create 8; visiting = Hashtbl.create 8;
       defs = Hashtbl.create 8; macros = Hashtbl.create 8;
-      consts = Hashtbl.create 8; extra_paths; sigs_rev = []; sig_tbl = Hashtbl.create 64; consts_rev = []; const_count = 0;
+      consts = Hashtbl.create 8; extra_paths; sigs_rev = []; sig_tbl = Hashtbl.create 64; consts_rev = []; const_count = 0; const_gate = Bytes.make (256 * 128) '\000';
       inst_buf = [||]; inst_count = 0; expanded_counter = 0; pending_upstream = None;
       macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0; expand_count = 0; expand_builtin = 0; expand_body_lines = 0; expand_distinct = 0; expand_distinct_body_lines = 0; expand_seen = Hashtbl.create 8; rep_iters = 0; rep_body_lines = 0; tm_expand_subst = 0.0; tm_expand_hygiene = 0.0; expand_prof = profile_enabled ();
       contents = (match contents with Some c -> c | None -> Hashtbl.create 8);
-      sidecar_validated = Hashtbl.create 4; intern_buckets = Array.make 1024 []; intern_count = 0; fast_hit = 0; fast_miss = 0; fast_miss_shapes = Hashtbl.create 16 }
+      sidecar_validated = Hashtbl.create 4; intern_buckets = Array.make 8192 []; intern_count = 0; fast_hit = 0; fast_miss = 0; fast_miss_shapes = Hashtbl.create 16 }
   in
   let tc0 = if profile_enabled () then Unix.gettimeofday () else 0.0 in
   (* [root_lines] is the collect traversal dependency_manifest
@@ -4209,9 +4353,9 @@ let dependency_manifest ?(extra_paths = []) path =
   let ctx0 =
     { seen = Hashtbl.create 8; visiting = Hashtbl.create 8;
       defs = Hashtbl.create 8; macros = Hashtbl.create 8;
-      consts = Hashtbl.create 8; extra_paths; sigs_rev = []; sig_tbl = Hashtbl.create 64; consts_rev = []; const_count = 0;
+      consts = Hashtbl.create 8; extra_paths; sigs_rev = []; sig_tbl = Hashtbl.create 64; consts_rev = []; const_count = 0; const_gate = Bytes.make (256 * 128) '\000';
       inst_buf = [||]; inst_count = 0; expanded_counter = 0; pending_upstream = None;
-      macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0; expand_count = 0; expand_builtin = 0; expand_body_lines = 0; expand_distinct = 0; expand_distinct_body_lines = 0; expand_seen = Hashtbl.create 8; rep_iters = 0; rep_body_lines = 0; tm_expand_subst = 0.0; tm_expand_hygiene = 0.0; expand_prof = profile_enabled (); contents = Hashtbl.create 8; sidecar_validated = Hashtbl.create 4; intern_buckets = Array.make 1024 []; intern_count = 0; fast_hit = 0; fast_miss = 0; fast_miss_shapes = Hashtbl.create 16 }
+      macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0; expand_count = 0; expand_builtin = 0; expand_body_lines = 0; expand_distinct = 0; expand_distinct_body_lines = 0; expand_seen = Hashtbl.create 8; rep_iters = 0; rep_body_lines = 0; tm_expand_subst = 0.0; tm_expand_hygiene = 0.0; expand_prof = profile_enabled (); contents = Hashtbl.create 8; sidecar_validated = Hashtbl.create 4; intern_buckets = Array.make 8192 []; intern_count = 0; fast_hit = 0; fast_miss = 0; fast_miss_shapes = Hashtbl.create 16 }
   in
   let root_lines = collect_file ctx0 ~sidecar:false path in
   (* INCLUDE targets: same ancestor search as macro expansion
@@ -4371,9 +4515,9 @@ let parse_string ?(filename = "<string>") ?(extra_paths = []) source =
   let ctx0 =
     { seen = Hashtbl.create 8; visiting = Hashtbl.create 8;
       defs = Hashtbl.create 8; macros = Hashtbl.create 8;
-      consts = Hashtbl.create 8; extra_paths; sigs_rev = []; sig_tbl = Hashtbl.create 64; consts_rev = []; const_count = 0;
+      consts = Hashtbl.create 8; extra_paths; sigs_rev = []; sig_tbl = Hashtbl.create 64; consts_rev = []; const_count = 0; const_gate = Bytes.make (256 * 128) '\000';
       inst_buf = [||]; inst_count = 0; expanded_counter = 0; pending_upstream = None;
-      macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0; expand_count = 0; expand_builtin = 0; expand_body_lines = 0; expand_distinct = 0; expand_distinct_body_lines = 0; expand_seen = Hashtbl.create 8; rep_iters = 0; rep_body_lines = 0; tm_expand_subst = 0.0; tm_expand_hygiene = 0.0; expand_prof = profile_enabled (); contents = Hashtbl.create 8; sidecar_validated = Hashtbl.create 4; intern_buckets = Array.make 1024 []; intern_count = 0; fast_hit = 0; fast_miss = 0; fast_miss_shapes = Hashtbl.create 16 }
+      macro_serial = 0; sig_counter = 0; include_stack = []; macro_depth = 0; expanded_lines = 0; expand_count = 0; expand_builtin = 0; expand_body_lines = 0; expand_distinct = 0; expand_distinct_body_lines = 0; expand_seen = Hashtbl.create 8; rep_iters = 0; rep_body_lines = 0; tm_expand_subst = 0.0; tm_expand_hygiene = 0.0; expand_prof = profile_enabled (); contents = Hashtbl.create 8; sidecar_validated = Hashtbl.create 4; intern_buckets = Array.make 8192 []; intern_count = 0; fast_hit = 0; fast_miss = 0; fast_miss_shapes = Hashtbl.create 16 }
   in
   let buf = line_buf_create () in
   List.iter
@@ -4396,8 +4540,8 @@ let parse_call_args_text args_text =
     { seen = Hashtbl.create 4; visiting = Hashtbl.create 4;
       defs = Hashtbl.create 4; macros = Hashtbl.create 4;
       consts = Hashtbl.create 4; extra_paths = []; sigs_rev = []; sig_tbl = Hashtbl.create 64;
-      consts_rev = []; const_count = 0; inst_buf = [||]; inst_count = 0; expanded_counter = 0;
+      consts_rev = []; const_count = 0; const_gate = Bytes.make (256 * 128) '\000'; inst_buf = [||]; inst_count = 0; expanded_counter = 0;
       pending_upstream = None; macro_serial = 0; sig_counter = 0;
-      include_stack = []; macro_depth = 0; expanded_lines = 0; expand_count = 0; expand_builtin = 0; expand_body_lines = 0; expand_distinct = 0; expand_distinct_body_lines = 0; expand_seen = Hashtbl.create 8; rep_iters = 0; rep_body_lines = 0; tm_expand_subst = 0.0; tm_expand_hygiene = 0.0; expand_prof = profile_enabled (); contents = Hashtbl.create 8; sidecar_validated = Hashtbl.create 4; intern_buckets = Array.make 1024 []; intern_count = 0; fast_hit = 0; fast_miss = 0; fast_miss_shapes = Hashtbl.create 16 }
+      include_stack = []; macro_depth = 0; expanded_lines = 0; expand_count = 0; expand_builtin = 0; expand_body_lines = 0; expand_distinct = 0; expand_distinct_body_lines = 0; expand_seen = Hashtbl.create 8; rep_iters = 0; rep_body_lines = 0; tm_expand_subst = 0.0; tm_expand_hygiene = 0.0; expand_prof = profile_enabled (); contents = Hashtbl.create 8; sidecar_validated = Hashtbl.create 4; intern_buckets = Array.make 8192 []; intern_count = 0; fast_hit = 0; fast_miss = 0; fast_miss_shapes = Hashtbl.create 16 }
   in
   parse_call_args ctx args_text ~file:"<sab>" ~lineno:0

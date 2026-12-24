@@ -221,7 +221,10 @@ let strip_comment line =
    is the cut; String.index_from_opt scans at C speed.  Anything
    else (quote before //, lone '/') falls back to the exact
    quote-aware scan, so semantics are unchanged. *)
-let strip_comment_trim line =
+(* Bounds form: (lo, hi) of strip_comment_trim line, no copy.
+   AU parse: classify_line parses ordinary lines in place over
+   this window instead of allocating a trimmed string per line. *)
+let strip_comment_trim_bounds line =
   let n = String.length line in
   let cut =
     match String.index_from_opt line 0 '/' with
@@ -236,8 +239,12 @@ let strip_comment_trim line =
   let rec lo a = if a < cut && util_is_ws line.[a] then lo (a + 1) else a in
   let rec hi b a = if b > a && util_is_ws line.[b - 1] then hi (b - 1) a else b in
   let a = lo 0 in
-  let b = hi cut a in
-  if a = 0 && b = n then line else String.sub line a (b - a)
+  (a, hi cut a)
+
+let strip_comment_trim line =
+  let (a, b) = strip_comment_trim_bounds line in
+  if a = 0 && b = String.length line then line
+  else String.sub line a (b - a)
 
 let trim = String.trim
 
