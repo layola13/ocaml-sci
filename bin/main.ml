@@ -32,10 +32,12 @@ let usage =
   \  build-asm <file.sa>... [-o out.s] [--link=static|dynamic] [--object|--runtime]\n\
   \        [--emit-obj]  with --object: write .o directly (fallback to as)\n\
   \        [--jobs N] [--cache-dir DIR] [--out-dir DIR]  batch parallel + cache\n\
+  \        [--no-sort]  batch units run largest-first unless --no-sort\n\
   \                                           x86-64 GNU assembler output\n\
-  \  build-sla <file.sla>... [--object] [--emit-obj] [--cold]\n\
+  \  build-sla <file.sla>... [--object] [--emit-obj] [--cold|--defcache]\n\
   \        [--jobs N] [--out-dir DIR] [-o out]  SLA -> SA -> asm/.o in-process\n\
-  \        (--cold: defcache off, no cache; batch needs --out-dir)\n\
+  \        (cold by default: defcache off unless SLA_DEFCACHE is set\n\
+  \         or --defcache; batch needs --out-dir, default jobs = cores<=4)\n\
   \  build-js <file.sa> [-o out.mjs] [--format esm|cjs]\n\
   \  build-ll <file.sa> [-o out.ll]           LLVM IR text\n\
   \  build-wasm <file.sa> [-o out.wasm]       WebAssembly binary\n\
@@ -157,6 +159,8 @@ let split_options args =
     | "--object" :: rest -> flags := "object" :: !flags; go rest
     | "--emit-obj" :: rest -> flags := "emit-obj" :: !flags; go rest
     | "--cold" :: rest -> flags := "cold" :: !flags; go rest
+    | "--defcache" :: rest -> flags := "defcache" :: !flags; go rest
+    | "--no-sort" :: rest -> flags := "no-sort" :: !flags; go rest
     | "--runtime" :: rest -> flags := "runtime" :: !flags; go rest
     | "--list" :: rest -> flags := "list" :: !flags; go rest
     | "--dump-ir" :: rest -> flags := "dump-ir" :: !flags; go rest
@@ -168,6 +172,63 @@ let split_options args =
 let opt_value opts key =
   let rec go = function [] -> None | (k, v) :: r -> if k = key then Some v else go r in
   go opts
+
+(* Cold-build batch levers (AH, 2026-12-24; pilot A/B in
+   compile-pilot-ab-20261224.md): the fork pools already refill
+   dynamically, but argv order lets the largest unit start last
+   and tail the whole batch (LPT scheduling fixes the tail), and
+   --jobs defaulting to 1 leaves the measured batch/emit-obj win
+   (-52% wall on the 15-crate subset) opt-in only.  Sorting is
+   by input bytes descending (entry size is a proxy for closure
+   cost), tie-broken by name so dispatch is deterministic;
+   output names and summary counts are unchanged.  --no-sort
+   restores argv order. *)
+let sort_largest_first flags files =
+  if List.mem "no-sort" flags || List.length files < 2 then files
+  else
+    let size_of f =
+      try (Unix.stat f).Unix.st_size with _ -> 0
+    in
+    files
+    |> List.map (fun f -> (size_of f, f))
+    |> List.sort (fun (sa, fa) (sb, fb) ->
+           if sa <> sb then compare sb sa else compare fa fb)
+    |> List.map snd
+
+(* Default batch width: online cores capped at 4.  The pilot
+   showed jobs=4 emit-obj best and jobs beyond the core count
+   pure contention (B4 slower than B2 under load, CPU 2.55x);
+   4 also bounds peak RSS (single-unit peak ~2.3GiB measured).
+   /proc/cpuinfo is the portable-enough source on the Linux
+   build hosts; undetectable means sequential, never a guess. *)
+let default_jobs nfiles =
+  let cores =
+    try
+      let ic = open_in "/proc/cpuinfo" in
+      let n = ref 0 in
+      (try
+         while true do
+           let line = input_line ic in
+           if String.length line >= 9
+              && String.sub line 0 9 = "processor"
+           then incr n
+         done
+       with End_of_file -> ());
+      close_in ic;
+      !n
+    with _ -> 0
+  in
+  if cores <= 0 then 1 else max 1 (min (min 4 cores) nfiles)
+
+let batch_jobs opts files =
+  match opt_value opts "jobs" with
+  | None -> default_jobs (List.length files)
+  | Some v ->
+      (match int_of_string_opt v with
+       | Some n when n >= 1 -> n
+       | _ ->
+           Printf.eprintf "error: --jobs expects positive int\n%!";
+           exit 2)
 
 let file_arg pos cmd =
   match pos with
@@ -633,13 +694,8 @@ let do_build_asm opts flags pos =
              "error: -o is single-file only; batch/cache mode writes <unit>.s or --out-dir\n%!";
            exit 2
        | None -> ());
-      let jobs =
-        match opt_value opts "jobs" with
-        | None -> 1
-        | Some v -> (match int_of_string_opt v with
-                     | Some n when n >= 1 -> n
-                     | _ -> Printf.eprintf "error: --jobs expects positive int\n%!"; exit 2)
-      in
+      let files = sort_largest_first flags files in
+      let jobs = batch_jobs opts files in
       (match opt_value opts "cache-dir" with
        | Some dir ->
            (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
@@ -997,10 +1053,13 @@ let do_build_asm opts flags pos =
    Compile.load_source, verify and Emit_asm run in-process,
    and --object --emit-obj writes the .o straight from
    Obj_encode (fallback to as, same contract as build-asm).
-   --cold forces the definition cache off (SLA_DEFCACHE=0):
-   on @import crates the cache mints nothing and measured
-   +75% frontend time in the pilot A/B, so a cold build must
-   not pay it; without --cold the environment decides.
+   Cold by default (AH): on @import crates the definition
+   cache mints nothing and measured +75% frontend time in the
+   pilot A/B, so with no SLA_DEFCACHE in the environment this
+   command turns it off; --cold/--defcache force either way,
+   an explicit environment value is honored.  Batch dispatch
+   is largest-first with default jobs = cores capped at 4
+   (sort_largest_first / batch_jobs above).
    No --cache-dir: content caching stays build-asm's job. *)
 let replace_sla_extension path ext =
   let n = String.length path in
@@ -1095,7 +1154,22 @@ let do_build_sla opts flags pos =
          "error: build-sla has no --cache-dir (content cache is build-asm's; --cold is the cold path)\n%!";
        exit 2
    | None -> ());
-  if List.mem "cold" flags then Unix.putenv "SLA_DEFCACHE" "0";
+  (* Cold by default (AH): on @import crates the definition
+     cache mints nothing and costs +75% frontend time (pilot
+     A/B, 15/15 fallback-whole), so a build-sla invocation with
+     no cache opinion must not pay it.  An explicit SLA_DEFCACHE
+     in the environment is the caller's opinion and is honored;
+     --defcache forces it on, --cold forces it off. *)
+  (match (List.mem "cold" flags, List.mem "defcache" flags) with
+   | (true, true) ->
+       Printf.eprintf "error: --cold and --defcache are exclusive\n%!";
+       exit 2
+   | (true, false) -> Unix.putenv "SLA_DEFCACHE" "0"
+   | (false, true) -> Unix.putenv "SLA_DEFCACHE" "1"
+   | (false, false) ->
+       (match Sys.getenv_opt "SLA_DEFCACHE" with
+        | Some _ -> ()
+        | None -> Unix.putenv "SLA_DEFCACHE" "0"));
   match pos with
   | [] -> ignore (file_arg pos "build-sla"); 2
   | [ single ] when opt_value opts "jobs" = None ->
@@ -1134,16 +1208,8 @@ let do_build_sla opts flags pos =
                exit 2
            | None -> Hashtbl.replace seen base f)
         files;
-      let jobs =
-        match opt_value opts "jobs" with
-        | None -> 1
-        | Some v ->
-            (match int_of_string_opt v with
-             | Some n when n >= 1 -> n
-             | _ ->
-                 Printf.eprintf "error: --jobs expects positive int\n%!";
-                 exit 2)
-      in
+      let files = sort_largest_first flags files in
+      let jobs = batch_jobs opts files in
       let t0 = Unix.gettimeofday () in
       let failures = ref 0 in
       let direct_units = ref 0 and fb_units = ref 0 in

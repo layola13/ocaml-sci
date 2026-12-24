@@ -158,10 +158,15 @@ sa build-sla --cold --object --emit-obj --jobs 4 --out-dir units/ crates/*/src/*
 tools/coldbuild_ococc.sh <ococ-sla-dir> <fresh-out-dir> [jobs]
 ```
 
-口径与守卫：`--cold` 强制关 definition cache
-（`SLA_DEFCACHE=0`；带 @import 的 crate 上 defcache 不
-mint 且 pilot A/B 实测前端 +75%，冷编不该付）；不带
-`--cold` 时环境决定。`--emit-obj` 仍须 `--object`、
+口径与守卫：**默认冷**（AH，2026-12-24）——环境未设
+`SLA_DEFCACHE` 时 build-sla 自动关 definition cache
+（带 @import 的 crate 上 defcache 不 mint 且 pilot A/B
+实测前端 +75%，冷编不该付）；环境显式设值则尊重，
+`--cold`/`--defcache` 强制关/开（二者同给报错）。
+批量调度默认**大单元优先**（输入字节降序，LPT 防尾巴；
+`--no-sort` 恢复 argv 序，build-asm 批量同），默认
+`--jobs` = 核数封顶 4（pilot：emit-obj jobs4 最优、
+超核数纯争抢；单单元峰值 RSS 约 2.3GiB 亦封顶理由）。`--emit-obj` 仍须 `--object`、
 静态限定、回退 `as` 且汇总 direct/fallback/拒绝桶，
 与 build-asm 同合同。无 `--runtime`（运行时单元是 .sa
 extern 声明，走 build-asm）、无 `--cache-dir`（内容缓存
