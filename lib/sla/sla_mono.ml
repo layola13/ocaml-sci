@@ -1214,7 +1214,8 @@ and infer_method_ty ctx subst env _e recv mname args =
             | Set_ty _ ->
                 (match mname with
                  | "clear" -> Some (Prim Sa_types.Void)
-                 | "insert" | "contains" -> Some (Prim Sa_types.I1)
+                 | "insert" | "contains" | "remove" ->
+                     Some (Prim Sa_types.I1)
                  | "len" -> Some (Prim Sa_types.I32)
                  | _ -> None)
             | _ -> None)))
@@ -1223,6 +1224,11 @@ and infer_method_ty ctx subst env _e recv mname args =
        | Method_call (vrecv, "pop", []), "unwrap" ->
            (match infer_ty ctx subst env vrecv with
             | Some (Vec_ty elem) -> Some elem
+            | _ -> None)
+       | Method_call (mrecv, "remove", [ _ ]),
+         ("unwrap_or_default" | "unwrap_or") ->
+           (match infer_ty ctx subst env mrecv with
+            | Some (Map_ty _) -> Some (Prim Sa_types.I32)
             | _ -> None)
        | Method_call (grecv, "copied", []), ("unwrap_or_default" | "unwrap_or") ->
            (match grecv.edesc with

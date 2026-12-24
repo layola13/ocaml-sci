@@ -2903,6 +2903,12 @@ and static_ty ctx env (e : expr) : ty option =
                       | Ref_ty elem -> Some elem
                       | payload -> Some payload)
                  | _ -> None))
+       | Method_call (mrecv, "remove", [ _ ]),
+         ("unwrap_or_default" | "unwrap_or")
+         when (match static_ty ctx env mrecv with
+               | Some (Map_ty _) -> true
+               | _ -> false) ->
+           Some (Prim Sa_types.I32)
        | Method_call (_, "iter", []), "collect<ptr>" ->
            (* [bytes.iter().collect<String>()] (S4c app bodies):
               fused in the lowering; a String value. *)
@@ -3003,7 +3009,8 @@ and static_ty ctx env (e : expr) : ty option =
            (match mname with
             | "clone" -> Some ty
             | "clear" -> Some (Prim Sa_types.Void)
-            | "insert" | "contains" -> Some (Prim Sa_types.I1)
+            | "insert" | "contains" | "remove" ->
+                Some (Prim Sa_types.I1)
             | "len" -> Some (Prim Sa_types.I32)
             | _ -> None)
        | _ ->
@@ -10064,6 +10071,88 @@ and coll_contains ctx env (e : expr) home is_map kind keyref key_e
     (fun () -> ());
   (Reg slot, Prim Sa_types.I1)
 
+(* Swap-remove the hit entry [ep]: copy the last entry over
+   it and shrink the length by one.  Entry order is not
+   observable (no iteration surface), so the moved entry
+   needs no fixup; a removed string key's heap copy leaks,
+   the same caliber as [clear].  Caller emits [!ep] and the
+   jump to the lookup end. *)
+and coll_swap_remove ctx home is_map key ep =
+  let stride = coll_stride is_map key in
+  let len = vec_load_len ctx home in
+  let buf = vec_load_buf ctx home in
+  let last_i = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = sub %s, 1" last_i len);
+  let off = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = mul %s, %d" off last_i stride);
+  let last = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" last buf off);
+  ctx.need_str_build <- true;
+  emit ctx
+    (Printf.sprintf "call @__sla_copy_bytes(%s, %s, %d)" ep
+       (borrow_text last) stride);
+  emit ctx (Printf.sprintf "store %s+8, %s as u64" home last_i)
+
+(* Fused [m.remove(k).unwrap_or_default()] / [.unwrap_or(v)]:
+   the removed value on a hit, the default on a miss (a
+   missing key is [None], never a trap).  Bare [remove] is
+   an [Option] value and stays loud, like bare [get]. *)
+and coll_remove_or ctx env (e : expr) home kind keyref key_e default_e
+    : operand * ty =
+  let keymat = coll_key_materialise ctx env true kind keyref key_e in
+  let key =
+    match !keyref with
+    | Some k -> k
+    | None -> err e.espan "internal: unresolved coll key"
+  in
+  let slot = fresh_reg ctx in
+  (match default_e with
+   | None -> emit ctx (Printf.sprintf "%s = 0 as i32" slot)
+   | Some d ->
+       let (opnd, ty) =
+         lower_expr ctx env ~expected:(Some (Prim Sa_types.I32)) d
+       in
+       let opnd = coerce ctx d.espan opnd ty (Prim Sa_types.I32) in
+       let v = copy_operand ctx d.espan opnd Sa_types.I32 in
+       (match v with
+        | Imm txt ->
+            emit ctx (Printf.sprintf "%s = %s as i32" slot txt)
+        | Reg r -> emit ctx (Printf.sprintf "%s = %s" slot r)));
+  coll_lookup ctx home true key keymat
+    (fun ep l_end ->
+       let voff = match key with Str_key -> 16 | I32_key -> 4 in
+       let v = fresh_reg ctx in
+       emit ctx (Printf.sprintf "%s = load %s+%d as i32" v ep voff);
+       emit ctx (Printf.sprintf "%s = %s" slot v);
+       coll_swap_remove ctx home true key ep;
+       emit ctx (Printf.sprintf "!%s" ep);
+       emit_terminator ctx (Printf.sprintf "jmp %s" l_end))
+    (fun () -> ());
+  (Reg slot, Prim Sa_types.I32)
+
+(* [s.remove(k)]: whether the element was present (Rust
+   semantics), removing it on a hit. *)
+and coll_remove_bool ctx env (e : expr) home kind keyref key_e
+    : operand * ty =
+  let keymat = coll_key_materialise ctx env false kind keyref key_e in
+  let key =
+    match !keyref with
+    | Some k -> k
+    | None -> err e.espan "internal: unresolved coll key"
+  in
+  let slot = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = 0 as i1" slot);
+  coll_lookup ctx home false key keymat
+    (fun ep l_end ->
+       coll_swap_remove ctx home false key ep;
+       emit ctx (Printf.sprintf "!%s" ep);
+       let one = fresh_reg ctx in
+       emit ctx (Printf.sprintf "%s = 1 as i1" one);
+       emit ctx (Printf.sprintf "%s = %s" slot one);
+       emit_terminator ctx (Printf.sprintf "jmp %s" l_end))
+    (fun () -> ());
+  (Reg slot, Prim Sa_types.I1)
+
 (* Deep-copy the collection at [src] home into [dst] (fresh
    buffer; string keys are re-copied so no aliasing escapes). *)
 and coll_copy_into ctx span dst src (ty : ty) =
@@ -13313,6 +13402,37 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
        | _ ->
            err e.espan
              "pop().unwrap() needs a Vec receiver in sla unit 8")
+  (* Fused [m.remove(k).unwrap_or_default()] /
+     [.unwrap_or(v)]: [remove] alone is an [Option] value,
+     which this subset does not model for maps.  Only
+     intercepted when the receiver is statically a map, so
+     a plain-Option [remove] method elsewhere is untouched. *)
+  | Method_call (mrecv, "remove", [ k ]), "unwrap_or_default", []
+    when (match static_ty ctx env mrecv with
+          | Some (Map_ty _) -> true
+          | _ -> false) ->
+      (match static_ty ctx env mrecv with
+       | Some (Map_ty (kind, keyref)) ->
+           let (home, _ty) = lower_coll_value ctx env mrecv in
+           coll_remove_or ctx env e home kind keyref k None
+       | _ -> err e.espan "internal: remove chain receiver")
+  | Method_call (mrecv, "remove", [ k ]), "unwrap_or", [ d ]
+    when (match static_ty ctx env mrecv with
+          | Some (Map_ty _) -> true
+          | _ -> false) ->
+      (match static_ty ctx env mrecv with
+       | Some (Map_ty (kind, keyref)) ->
+           let (home, _ty) = lower_coll_value ctx env mrecv in
+           coll_remove_or ctx env e home kind keyref k (Some d)
+       | _ -> err e.espan "internal: remove chain receiver")
+  | Method_call (mrecv, "remove", _), _, _
+    when (match static_ty ctx env mrecv with
+          | Some (Map_ty _) -> true
+          | _ -> false) ->
+      err e.espan
+        "remove(k) returns an Option, which is not in the \
+         sla subset as a value; use \
+         m.remove(k).unwrap_or_default() or .unwrap_or(v)"
   (* Fused [m.get(k).copied().unwrap_or_default()] /
      [.unwrap_or(v)] (unit 10): [get] alone is an [Option]
      value, which this subset does not model. *)
@@ -13426,6 +13546,12 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
               sla unit 10 subset as a value; use \
               m.get(k).copied().unwrap_or_default() or \
               .unwrap_or(v)"
+       | "remove", _ ->
+           err e.espan
+             "remove(k) returns an Option, which is not in \
+              the sla subset as a value; use \
+              m.remove(k).unwrap_or_default() or \
+              .unwrap_or(v)"
        | "contains_key", [ k ] ->
            coll_contains ctx env e home true kind keyref k
        | "contains_key", _ ->
@@ -13449,7 +13575,9 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
                 "%s has no method '%s' in sla unit 10 (the map \
                  method surface is insert, \
                  get(k).copied().unwrap_or_default()/\
-                 unwrap_or(v), contains_key, clear, len, and \
+                 unwrap_or(v), \
+                 remove(k).unwrap_or_default()/unwrap_or(v), \
+                 contains_key, clear, len, and \
                  clone)"
                 (coll_kind_name true kind) mname))
   | Some (Set_ty (kind, keyref)) ->
@@ -13463,6 +13591,10 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
                    ~record_loop_ident:true)
              args;
            r
+       | "remove", [ k ] ->
+           coll_remove_bool ctx env e home kind keyref k
+       | "remove", _ ->
+           err e.espan "remove takes exactly one argument"
        | "contains", [ k ] ->
            coll_contains ctx env e home false kind keyref k
        | "contains", _ ->
@@ -13484,8 +13616,8 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
            err e.espan
              (Printf.sprintf
                 "%s has no method '%s' in sla unit 10 (the set \
-                 method surface is insert, contains, clear, len, \
-                 and clone)"
+                 method surface is insert, contains, remove, \
+                 clear, len, and clone)"
                 (coll_kind_name false kind) mname))
   | Some (Vec_ty elem) ->
       let (home, _elem) = lower_vec_value ctx env recv in

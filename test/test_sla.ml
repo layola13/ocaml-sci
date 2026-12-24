@@ -2627,6 +2627,39 @@ let test_unit10 () =
      s.insert(\"a\"); s.insert(\"a\"); \
      println(\"{}\", s.len()); return 0; }"
     0 "1\n";
+  expect_run_stdout "map remove fused chains"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"a\", 7); m.insert(\"b\", 11); m.insert(\"c\", 13); \
+     println(\"{},{} {} {} {} {} {}\", \
+       m.remove(\"b\").unwrap_or_default(), m.len(), \
+       m.get(\"b\").copied().unwrap_or_default(), \
+       m.get(\"c\").copied().unwrap_or_default(), \
+       m.remove(\"zz\").unwrap_or(99), \
+       m.remove(\"a\").unwrap_or_default(), m.len()); \
+     m.insert(\"b\", 21); \
+     println(\"{},{}\", m.get(\"b\").copied().unwrap_or_default(), \
+       m.len()); return 0; }"
+    0 "11,2 0 13 99 7 1\n21,2\n";
+  expect_run_stdout "map remove int keys last and only"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(1, 10); m.insert(2, 20); \
+     println(\"{},{} {} {}\", m.remove(2).unwrap_or_default(), \
+       m.len(), m.remove(1).unwrap_or_default(), m.len()); \
+     println(\"{}\", m.remove(1).unwrap_or(5)); return 0; }"
+    0 "20,1 10 0\n5\n";
+  expect_run_stdout "set remove returns present"
+    "fn main() -> i32 { let s = HashSet::new(); \
+     s.insert(1); s.insert(2); s.insert(3); \
+     println(\"{},{},{},{} {}\", s.remove(2), s.remove(9), \
+       s.contains(3), s.len(), s.remove(3)); \
+     println(\"{},{}\", s.len(), s.contains(1)); return 0; }"
+    0 "true,false,true,2 true\n1,true\n";
+  expect_run_stdout "set remove string keys"
+    "fn main() -> i32 { let s = BTreeSet::new(); \
+     s.insert(\"a\"); s.insert(\"b\"); \
+     println(\"{},{},{} {}\", s.remove(\"a\"), s.remove(\"a\"), \
+       s.contains(\"b\"), s.len()); return 0; }"
+    0 "true,false,true 1\n";
   (* Negatives: outside the unit-10 subset, loudly. *)
   expect_sla_error "reject btreemap int key"
     "fn main() -> i32 { let m = BTreeMap::new(); m.insert(1, 2); \
@@ -2683,10 +2716,10 @@ let test_unit10 () =
     "fn main() -> i32 { let m = HashMap::new(); \
      m.insert(\"a\", 1); let x = m + 1; return 0; }"
     "binary operators on map/set";
-  expect_sla_error "reject map remove"
+  expect_sla_error "reject bare map remove"
     "fn main() -> i32 { let m = HashMap::new(); \
      m.insert(\"a\", 1); m.remove(\"a\"); return 0; }"
-    "no method 'remove'";
+    "remove(k) returns an Option";
   expect_sla_error "reject map contains"
     "fn main() -> i32 { let m = HashMap::new(); \
      m.insert(\"a\", 1); \

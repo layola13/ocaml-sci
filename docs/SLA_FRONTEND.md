@@ -492,11 +492,17 @@ constructs or unresolved imports, 0 test-fail.
   `test_unit_sets`), the fused
   `get(k).copied().unwrap_or_default()` / `.unwrap_or(v)`
   chains (a missing key is `None`, never a trap — referee
-  `MAP_TRY_GET`), `contains_key`, `contains`, `clear`,
+  `MAP_TRY_GET`), the fused
+  `remove(k).unwrap_or_default()` / `.unwrap_or(v)` chains
+  (swap-remove; entry order is unobservable, a removed
+  string key's heap copy leaks like `clear`), set
+  `remove(k)` returning whether the element was present,
+  `contains_key`, `contains`, `clear`,
   and both `len(m)` and `m.len()` (referee
   `test_unit_p0_hashmap_len`).  Bare `get`/`copied` values
   reject loudly (the generic `Option` surface is not
-  modelled), as do `remove`, `keys`/`values`, iteration,
+  modelled for maps), as do bare `remove`,
+  `keys`/`values`, iteration,
   indexing, equality, formatting, string values, and
   map/set parameters, returns, and fields (generic
   annotations are outside the subset).
@@ -518,7 +524,7 @@ constructs or unresolved imports, 0 test-fail.
   268, 269, 273) join Arm A stdout-asserted, referee
   `tests/` map/set cases run verbatim in Arm E (get
   chains, map clear, tailcall get-copied, sets smoke
-  pass; keys/remove/generic-Option cases stay loud);
+  pass; keys/bare-remove/generic-Option cases stay loud);
   full-corpus scan 890/925 pass (unit 9: 880, +10 exactly
   the collection targets), 0 test-failures, 0 regressions.
 - Still loudly rejected: move/borrow parameters
@@ -967,7 +973,7 @@ constructs or unresolved imports, 0 test-fail.
   `Vec<f64>`, `Vec` of arrays/maps, `Vec::with_capacity`,
   `clear()` and other unlisted methods, bare `pop()`
   Option values, enum-element `Vec` equality; map/set
-  `remove`, `keys`/`values`, iteration, indexing,
+  bare `remove`, `keys`/`values`, iteration, indexing,
   equality, formatting, B-tree `i32` keys, non-`i32`
   map values, map/set parameters, returns, fields and
   payloads, bare `get`/`copied` values; string `==`/
