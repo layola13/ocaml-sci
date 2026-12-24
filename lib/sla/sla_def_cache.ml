@@ -317,12 +317,21 @@ let definition_starts s =
              prev := Some '@';
              incr i
          | c when is_ident_start c ->
+             (* layer2b-69: scan the ident span without
+                allocating its text (was [read_ident] substring
+                per ident, then [decl_header] re-read it);
+                materialize the word only at a top-level
+                boundary, where [decl_after_prefix] is exactly
+                [decl_header]'s ident path. *)
              let start = !i in
-             (match read_ident s start with
-              | Some (_, j) -> i := j
-              | None -> incr i);
+             let j = ref (start + 1) in
+             while !j < n && is_ident_char s.[!j] do incr j done;
+             i := !j;
              if at_top () && boundary () then
-               (match decl_header s start with
+               (match
+                  decl_after_prefix s
+                    (String.sub s start (!j - start)) !j false
+                with
                 | Some (name, kind) ->
                     starts := (start, name, kind) :: !starts
                 | None -> ());
@@ -356,7 +365,10 @@ let split_definitions_uncached source =
          if count = 0 then name
          else Printf.sprintf "%s#%d" name (count + 1)
        in
-       { name; kind; hash = hash_of section; section; offset = off })
+       { name; kind;
+         hash =
+           Digest.to_hex (Digest.substring source off (upto - off));
+         section; offset = off })
     (build bounds)
 
 (* Layer 2b step 57: in-process memo for [split_definitions],

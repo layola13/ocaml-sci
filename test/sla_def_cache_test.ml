@@ -4832,6 +4832,66 @@ let () =
      = ("whole68", Whole_disabled)
      && not (Sys.file_exists lock68_off_dir));
 
+  (* layer2b-69 profile: split/hash/count text scans on
+     400-def source, printed never asserted. *)
+  let src69 =
+    let b = Buffer.create 16384 in
+    for i = 0 to 399 do
+      Printf.bprintf b "fn f%d() -> i32 { return %d; }\n" i i
+    done;
+    Buffer.add_string b "fn main() -> i32 { return f0(); }\n";
+    Buffer.contents b
+  in
+  bench43 "profile69_split_uncached" (fun () ->
+    List.length (split_definitions_uncached src69));
+  bench43 "profile69_split_memo_hit" (fun () ->
+    List.length (split_definitions src69));
+  bench43 "profile69_hash_sections" (fun () ->
+    List.fold_left (fun a (d : def) -> a + String.length (Sla_def_cache.hash_of d.section)) 0
+      (split_definitions src69));
+  bench43 "profile69_count_struct_enum_fn" (fun () ->
+    let a,b,c = count_struct_enum_fn src69 in a+b+c);
+  check "e2e69profile: counts sane"
+    (count_struct_enum_fn src69 = (0,0,401));
+
+
+  let tricky69 =
+    "pub async fn a() -> i32 { let s = \"fn fake() { }\"; return 1; }\n"
+    ^ "// fn commented() { }\n"
+    ^ "struct S { x: i32 } enum E { A }\n"
+    ^ "extern fn ext() -> i32;\n"
+    ^ "impl S { fn m(self) -> i32 { return self.x; } }\n"
+    ^ "fn b() -> i32 { let t = `x ${a()} fn nope`; return a(); }\n"
+  in
+  let defs69 = split_definitions_uncached tricky69 in
+  check "e2e69: split names/kinds unchanged on tricky source"
+    (List.map (fun (d : def) -> (d.name, d.kind)) defs69
+     = [ ("a", Func); ("S", Struct); ("E", Enum);
+         ("ext", Extern); ("impl:S", Impl); ("b", Func) ]
+     && reassemble defs69 = tricky69
+     && List.for_all
+          (fun (d : def) ->
+             d.hash = Sla_def_cache.hash_of d.section)
+          defs69);
+  let chain69_idx = ref 0 in
+  let chain69_ok = ref true in
+  bench43 "compile_prev69_chain400def" (fun () ->
+    let prev, prev_out, cur, cur_off =
+      List.nth chain53_pairs !chain69_idx
+    in
+    incr chain69_idx;
+    match
+      compile_prev_or_whole ~enabled:true ~prev_source:prev
+        ~prev_out ~source:cur ~whole:(fun () -> cur_off)
+    with
+    | out, Spliced ->
+        if out <> cur_off then chain69_ok := false;
+        String.length out
+    | _ -> chain69_ok := false; 0);
+  check "e2e69: 400-def successive chain x30 byte-equal off"
+    !chain69_ok;
+
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
