@@ -172545,6 +172545,1930 @@ L_D:
      && panb1_count t "shl r13, 1" = 1
      && panb1_count t "cmp r13, 1073741824" = 1
      && panb1_count t "jl .Ltime_pi_bad" = 1);
+  (* tu1 (91448): sa_std_tui surface, all 15 names
+     (supported/create/destroy/enter/leave/
+     resize/size/clear/invalidate/set_cell/
+     write_text/render/flush/feed/poll_event).
+     ASM lookup rejected bit63+h handles that
+     interp (Int64.to_int) and emit_c (i63) hit
+     live; ASM write_text stored surrogate
+     codepoints interp/emit_c skip via set_cell;
+     ASM CSI params skipped non-digits and
+     wrapped past OCaml max_int, emit_c param
+     overflowed int64 and truncated mouse x/y
+     to int; ASM poll_event truncated
+     timeout_ms to i32.  Direction interp:
+     handle i63, CSI piece strict digits with
+     int_of_string failure 0, timeout clamped
+     to i32 range with below-range blocking.
+     Probe 129 shapes match115/fork14/
+     silent14 -> match129/segment silent0. *)
+  try4_all "tu1 bit63 handle size clear"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"Hi"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tui_supported(&out: ptr) -> i32
+@extern sa_std_tui_create(cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_std_tui_destroy(h: u64) -> i32
+@extern sa_std_tui_enter(h: u64) -> i32
+@extern sa_std_tui_leave(h: u64) -> i32
+@extern sa_std_tui_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_std_tui_size(h: u64, &cols: ptr, &rows: ptr) -> i32
+@extern sa_std_tui_clear(h: u64) -> i32
+@extern sa_std_tui_invalidate(h: u64) -> i32
+@extern sa_std_tui_set_cell(h: u64, x: u64, y: u64, cp: u32, fg: u32, bg: u32, attrs: u32) -> i32
+@extern sa_std_tui_write_text(h: u64, x: u64, y: u64, &text: ptr, len: u64, fg: u32, bg: u32, attrs: u32, &out: ptr) -> i32
+@extern sa_std_tui_render(h: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_tui_flush(h: u64) -> i32
+@extern sa_std_tui_feed(h: u64, &bytes: ptr, len: u64) -> i32
+@extern sa_std_tui_poll_event(h: u64, timeout_ms: i32, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    out = alloc 8192
+    olen = alloc 8
+    slot = alloc 8
+    slot2 = alloc 8
+    ev = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store out+32, 4702111234474983745 as i64
+    store out+40, 4702111234474983745 as i64
+    store out+48, 4702111234474983745 as i64
+    store out+56, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store ev+0, 4702111234474983745 as i64
+    store ev+8, 4702111234474983745 as i64
+    store ev+16, 4702111234474983745 as i64
+    store ev+24, 4702111234474983745 as i64
+    store ev+32, 4702111234474983745 as i64
+    store ev+40, 4702111234474983745 as i64
+    store ev+48, 4702111234474983745 as i64
+    store ev+56, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tui_create(4, 2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    i = add h63, h
+    st = call @sa_std_tui_size(i, &slot, &slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load slot2+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_std_tui_clear(i)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tui_invalidate(i)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tui_leave(i)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tui_destroy(i)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tui_destroy(h)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 9
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !slot
+    !slot2
+    !ev
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "tu1 bit63 handle write render"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"Hi"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tui_supported(&out: ptr) -> i32
+@extern sa_std_tui_create(cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_std_tui_destroy(h: u64) -> i32
+@extern sa_std_tui_enter(h: u64) -> i32
+@extern sa_std_tui_leave(h: u64) -> i32
+@extern sa_std_tui_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_std_tui_size(h: u64, &cols: ptr, &rows: ptr) -> i32
+@extern sa_std_tui_clear(h: u64) -> i32
+@extern sa_std_tui_invalidate(h: u64) -> i32
+@extern sa_std_tui_set_cell(h: u64, x: u64, y: u64, cp: u32, fg: u32, bg: u32, attrs: u32) -> i32
+@extern sa_std_tui_write_text(h: u64, x: u64, y: u64, &text: ptr, len: u64, fg: u32, bg: u32, attrs: u32, &out: ptr) -> i32
+@extern sa_std_tui_render(h: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_tui_flush(h: u64) -> i32
+@extern sa_std_tui_feed(h: u64, &bytes: ptr, len: u64) -> i32
+@extern sa_std_tui_poll_event(h: u64, timeout_ms: i32, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    out = alloc 8192
+    olen = alloc 8
+    slot = alloc 8
+    slot2 = alloc 8
+    ev = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store out+32, 4702111234474983745 as i64
+    store out+40, 4702111234474983745 as i64
+    store out+48, 4702111234474983745 as i64
+    store out+56, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store ev+0, 4702111234474983745 as i64
+    store ev+8, 4702111234474983745 as i64
+    store ev+16, 4702111234474983745 as i64
+    store ev+24, 4702111234474983745 as i64
+    store ev+32, 4702111234474983745 as i64
+    store ev+40, 4702111234474983745 as i64
+    store ev+48, 4702111234474983745 as i64
+    store ev+56, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tui_create(4, 2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    i = add h63, h
+    st = call @sa_std_tui_write_text(i, 0, 0, &HI, 2, 16711680, 4294967295, 1, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_std_tui_render(i, &out, 4096, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    call @sa_print_bytes(&out, v)
+    call @sa_print_bytes(&NL, 1)
+    !v
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !slot
+    !slot2
+    !ev
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "\027[1;1H\027[0;1;38;2;255;0;0mH\027[1;2H\027[0;1;38;2;255;0;0mi\027[1;3H\027[0m \027[1;4H\027[0m \027[2;1H\027[0m \027[2;2H\027[0m \027[2;3H\027[0m \027[2;4H\027[0m \027[0m\nok\n", "") (42, "\027[1;1H\027[0;1;38;2;255;0;0mH\027[1;2H\027[0;1;38;2;255;0;0mi\027[1;3H\027[0m \027[1;4H\027[0m \027[2;1H\027[0m \027[2;2H\027[0m \027[2;3H\027[0m \027[2;4H\027[0m \027[0m\nok\n", "") (42, "\027[1;1H\027[0;1;38;2;255;0;0mH\027[1;2H\027[0;1;38;2;255;0;0mi\027[1;3H\027[0m \027[1;4H\027[0m \027[2;1H\027[0m \027[2;2H\027[0m \027[2;3H\027[0m \027[2;4H\027[0m \027[0m\nok\n", "");
+  try4_all "tu1 write utf8 invalid surrogate"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"Hi"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tui_supported(&out: ptr) -> i32
+@extern sa_std_tui_create(cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_std_tui_destroy(h: u64) -> i32
+@extern sa_std_tui_enter(h: u64) -> i32
+@extern sa_std_tui_leave(h: u64) -> i32
+@extern sa_std_tui_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_std_tui_size(h: u64, &cols: ptr, &rows: ptr) -> i32
+@extern sa_std_tui_clear(h: u64) -> i32
+@extern sa_std_tui_invalidate(h: u64) -> i32
+@extern sa_std_tui_set_cell(h: u64, x: u64, y: u64, cp: u32, fg: u32, bg: u32, attrs: u32) -> i32
+@extern sa_std_tui_write_text(h: u64, x: u64, y: u64, &text: ptr, len: u64, fg: u32, bg: u32, attrs: u32, &out: ptr) -> i32
+@extern sa_std_tui_render(h: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_tui_flush(h: u64) -> i32
+@extern sa_std_tui_feed(h: u64, &bytes: ptr, len: u64) -> i32
+@extern sa_std_tui_poll_event(h: u64, timeout_ms: i32, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    out = alloc 8192
+    olen = alloc 8
+    slot = alloc 8
+    slot2 = alloc 8
+    ev = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store out+32, 4702111234474983745 as i64
+    store out+40, 4702111234474983745 as i64
+    store out+48, 4702111234474983745 as i64
+    store out+56, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store ev+0, 4702111234474983745 as i64
+    store ev+8, 4702111234474983745 as i64
+    store ev+16, 4702111234474983745 as i64
+    store ev+24, 4702111234474983745 as i64
+    store ev+32, 4702111234474983745 as i64
+    store ev+40, 4702111234474983745 as i64
+    store ev+48, 4702111234474983745 as i64
+    store ev+56, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tui_create(8, 2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    v = call @setb(&buf, 0, 195)
+    !v
+    v = call @setb(&buf, 1, 169)
+    !v
+    v = call @setb(&buf, 2, 255)
+    !v
+    v = call @setb(&buf, 3, 237)
+    !v
+    v = call @setb(&buf, 4, 160)
+    !v
+    v = call @setb(&buf, 5, 128)
+    !v
+    v = call @setb(&buf, 6, 226)
+    !v
+    v = call @setb(&buf, 7, 130)
+    !v
+    st = call @sa_std_tui_write_text(h, 0, 0, &buf, 8, 0, 4294967295, 0, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_std_tui_render(h, &out, 4096, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    call @sa_print_bytes(&out, v)
+    call @sa_print_bytes(&NL, 1)
+    !v
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !slot
+    !slot2
+    !ev
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "\027[1;1H\027[0;38;2;0;0;0m\195\169\027[1;2H\027[0;38;2;0;0;0m\195\191\027[1;3H\027[0m \027[1;4H\027[0;38;2;0;0;0m\195\162\027[1;5H\027[0;38;2;0;0;0m\194\130\027[1;6H\027[0m \027[1;7H\027[0m \027[1;8H\027[0m \027[2;1H\027[0m \027[2;2H\027[0m \027[2;3H\027[0m \027[2;4H\027[0m \027[2;5H\027[0m \027[2;6H\027[0m \027[2;7H\027[0m \027[2;8H\027[0m \027[0m\nok\n", "") (42, "\027[1;1H\027[0;38;2;0;0;0m\195\169\027[1;2H\027[0;38;2;0;0;0m\195\191\027[1;3H\027[0m \027[1;4H\027[0;38;2;0;0;0m\195\162\027[1;5H\027[0;38;2;0;0;0m\194\130\027[1;6H\027[0m \027[1;7H\027[0m \027[1;8H\027[0m \027[2;1H\027[0m \027[2;2H\027[0m \027[2;3H\027[0m \027[2;4H\027[0m \027[2;5H\027[0m \027[2;6H\027[0m \027[2;7H\027[0m \027[2;8H\027[0m \027[0m\nok\n", "") (42, "\027[1;1H\027[0;38;2;0;0;0m\195\169\027[1;2H\027[0;38;2;0;0;0m\195\191\027[1;3H\027[0m \027[1;4H\027[0;38;2;0;0;0m\195\162\027[1;5H\027[0;38;2;0;0;0m\194\130\027[1;6H\027[0m \027[1;7H\027[0m \027[1;8H\027[0m \027[2;1H\027[0m \027[2;2H\027[0m \027[2;3H\027[0m \027[2;4H\027[0m \027[2;5H\027[0m \027[2;6H\027[0m \027[2;7H\027[0m \027[2;8H\027[0m \027[0m\nok\n", "");
+  try4_all "tu1 poll mouse big x"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"Hi"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tui_supported(&out: ptr) -> i32
+@extern sa_std_tui_create(cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_std_tui_destroy(h: u64) -> i32
+@extern sa_std_tui_enter(h: u64) -> i32
+@extern sa_std_tui_leave(h: u64) -> i32
+@extern sa_std_tui_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_std_tui_size(h: u64, &cols: ptr, &rows: ptr) -> i32
+@extern sa_std_tui_clear(h: u64) -> i32
+@extern sa_std_tui_invalidate(h: u64) -> i32
+@extern sa_std_tui_set_cell(h: u64, x: u64, y: u64, cp: u32, fg: u32, bg: u32, attrs: u32) -> i32
+@extern sa_std_tui_write_text(h: u64, x: u64, y: u64, &text: ptr, len: u64, fg: u32, bg: u32, attrs: u32, &out: ptr) -> i32
+@extern sa_std_tui_render(h: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_tui_flush(h: u64) -> i32
+@extern sa_std_tui_feed(h: u64, &bytes: ptr, len: u64) -> i32
+@extern sa_std_tui_poll_event(h: u64, timeout_ms: i32, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    out = alloc 8192
+    olen = alloc 8
+    slot = alloc 8
+    slot2 = alloc 8
+    ev = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store out+32, 4702111234474983745 as i64
+    store out+40, 4702111234474983745 as i64
+    store out+48, 4702111234474983745 as i64
+    store out+56, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store ev+0, 4702111234474983745 as i64
+    store ev+8, 4702111234474983745 as i64
+    store ev+16, 4702111234474983745 as i64
+    store ev+24, 4702111234474983745 as i64
+    store ev+32, 4702111234474983745 as i64
+    store ev+40, 4702111234474983745 as i64
+    store ev+48, 4702111234474983745 as i64
+    store ev+56, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tui_create(4, 2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    v = call @setb(&buf, 0, 27)
+    !v
+    v = call @setb(&buf, 1, 91)
+    !v
+    v = call @setb(&buf, 2, 60)
+    !v
+    v = call @setb(&buf, 3, 48)
+    !v
+    v = call @setb(&buf, 4, 59)
+    !v
+    v = call @setb(&buf, 5, 52)
+    !v
+    v = call @setb(&buf, 6, 50)
+    !v
+    v = call @setb(&buf, 7, 57)
+    !v
+    v = call @setb(&buf, 8, 52)
+    !v
+    v = call @setb(&buf, 9, 57)
+    !v
+    v = call @setb(&buf, 10, 54)
+    !v
+    v = call @setb(&buf, 11, 55)
+    !v
+    v = call @setb(&buf, 12, 50)
+    !v
+    v = call @setb(&buf, 13, 57)
+    !v
+    v = call @setb(&buf, 14, 54)
+    !v
+    v = call @setb(&buf, 15, 59)
+    !v
+    v = call @setb(&buf, 16, 53)
+    !v
+    v = call @setb(&buf, 17, 77)
+    !v
+    st = call @sa_std_tui_feed(h, &buf, 18)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+4 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+8 as u32
+    c = call @chk(v, 4294967295)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+12 as u32
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&ev, 32, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 12
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !slot
+    !slot2
+    !ev
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "tu1 poll mouse huge x"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"Hi"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tui_supported(&out: ptr) -> i32
+@extern sa_std_tui_create(cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_std_tui_destroy(h: u64) -> i32
+@extern sa_std_tui_enter(h: u64) -> i32
+@extern sa_std_tui_leave(h: u64) -> i32
+@extern sa_std_tui_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_std_tui_size(h: u64, &cols: ptr, &rows: ptr) -> i32
+@extern sa_std_tui_clear(h: u64) -> i32
+@extern sa_std_tui_invalidate(h: u64) -> i32
+@extern sa_std_tui_set_cell(h: u64, x: u64, y: u64, cp: u32, fg: u32, bg: u32, attrs: u32) -> i32
+@extern sa_std_tui_write_text(h: u64, x: u64, y: u64, &text: ptr, len: u64, fg: u32, bg: u32, attrs: u32, &out: ptr) -> i32
+@extern sa_std_tui_render(h: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_tui_flush(h: u64) -> i32
+@extern sa_std_tui_feed(h: u64, &bytes: ptr, len: u64) -> i32
+@extern sa_std_tui_poll_event(h: u64, timeout_ms: i32, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    out = alloc 8192
+    olen = alloc 8
+    slot = alloc 8
+    slot2 = alloc 8
+    ev = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store out+32, 4702111234474983745 as i64
+    store out+40, 4702111234474983745 as i64
+    store out+48, 4702111234474983745 as i64
+    store out+56, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store ev+0, 4702111234474983745 as i64
+    store ev+8, 4702111234474983745 as i64
+    store ev+16, 4702111234474983745 as i64
+    store ev+24, 4702111234474983745 as i64
+    store ev+32, 4702111234474983745 as i64
+    store ev+40, 4702111234474983745 as i64
+    store ev+48, 4702111234474983745 as i64
+    store ev+56, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tui_create(4, 2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    v = call @setb(&buf, 0, 27)
+    !v
+    v = call @setb(&buf, 1, 91)
+    !v
+    v = call @setb(&buf, 2, 60)
+    !v
+    v = call @setb(&buf, 3, 48)
+    !v
+    v = call @setb(&buf, 4, 59)
+    !v
+    v = call @setb(&buf, 5, 49)
+    !v
+    v = call @setb(&buf, 6, 56)
+    !v
+    v = call @setb(&buf, 7, 52)
+    !v
+    v = call @setb(&buf, 8, 52)
+    !v
+    v = call @setb(&buf, 9, 54)
+    !v
+    v = call @setb(&buf, 10, 55)
+    !v
+    v = call @setb(&buf, 11, 52)
+    !v
+    v = call @setb(&buf, 12, 52)
+    !v
+    v = call @setb(&buf, 13, 48)
+    !v
+    v = call @setb(&buf, 14, 55)
+    !v
+    v = call @setb(&buf, 15, 51)
+    !v
+    v = call @setb(&buf, 16, 55)
+    !v
+    v = call @setb(&buf, 17, 48)
+    !v
+    v = call @setb(&buf, 18, 57)
+    !v
+    v = call @setb(&buf, 19, 53)
+    !v
+    v = call @setb(&buf, 20, 53)
+    !v
+    v = call @setb(&buf, 21, 49)
+    !v
+    v = call @setb(&buf, 22, 54)
+    !v
+    v = call @setb(&buf, 23, 50)
+    !v
+    v = call @setb(&buf, 24, 55)
+    !v
+    v = call @setb(&buf, 25, 59)
+    !v
+    v = call @setb(&buf, 26, 53)
+    !v
+    v = call @setb(&buf, 27, 77)
+    !v
+    st = call @sa_std_tui_feed(h, &buf, 28)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+4 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+12 as u32
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&ev, 32, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 12
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !slot
+    !slot2
+    !ev
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "tu1 poll tilde colon param"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"Hi"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tui_supported(&out: ptr) -> i32
+@extern sa_std_tui_create(cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_std_tui_destroy(h: u64) -> i32
+@extern sa_std_tui_enter(h: u64) -> i32
+@extern sa_std_tui_leave(h: u64) -> i32
+@extern sa_std_tui_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_std_tui_size(h: u64, &cols: ptr, &rows: ptr) -> i32
+@extern sa_std_tui_clear(h: u64) -> i32
+@extern sa_std_tui_invalidate(h: u64) -> i32
+@extern sa_std_tui_set_cell(h: u64, x: u64, y: u64, cp: u32, fg: u32, bg: u32, attrs: u32) -> i32
+@extern sa_std_tui_write_text(h: u64, x: u64, y: u64, &text: ptr, len: u64, fg: u32, bg: u32, attrs: u32, &out: ptr) -> i32
+@extern sa_std_tui_render(h: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_tui_flush(h: u64) -> i32
+@extern sa_std_tui_feed(h: u64, &bytes: ptr, len: u64) -> i32
+@extern sa_std_tui_poll_event(h: u64, timeout_ms: i32, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    out = alloc 8192
+    olen = alloc 8
+    slot = alloc 8
+    slot2 = alloc 8
+    ev = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store out+32, 4702111234474983745 as i64
+    store out+40, 4702111234474983745 as i64
+    store out+48, 4702111234474983745 as i64
+    store out+56, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store ev+0, 4702111234474983745 as i64
+    store ev+8, 4702111234474983745 as i64
+    store ev+16, 4702111234474983745 as i64
+    store ev+24, 4702111234474983745 as i64
+    store ev+32, 4702111234474983745 as i64
+    store ev+40, 4702111234474983745 as i64
+    store ev+48, 4702111234474983745 as i64
+    store ev+56, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tui_create(4, 2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    v = call @setb(&buf, 0, 27)
+    !v
+    v = call @setb(&buf, 1, 91)
+    !v
+    v = call @setb(&buf, 2, 49)
+    !v
+    v = call @setb(&buf, 3, 58)
+    !v
+    v = call @setb(&buf, 4, 49)
+    !v
+    v = call @setb(&buf, 5, 126)
+    !v
+    st = call @sa_std_tui_feed(h, &buf, 6)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+4 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&ev, 32, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 12
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !slot
+    !slot2
+    !ev
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "tu1 poll tilde wrap param"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"Hi"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tui_supported(&out: ptr) -> i32
+@extern sa_std_tui_create(cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_std_tui_destroy(h: u64) -> i32
+@extern sa_std_tui_enter(h: u64) -> i32
+@extern sa_std_tui_leave(h: u64) -> i32
+@extern sa_std_tui_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_std_tui_size(h: u64, &cols: ptr, &rows: ptr) -> i32
+@extern sa_std_tui_clear(h: u64) -> i32
+@extern sa_std_tui_invalidate(h: u64) -> i32
+@extern sa_std_tui_set_cell(h: u64, x: u64, y: u64, cp: u32, fg: u32, bg: u32, attrs: u32) -> i32
+@extern sa_std_tui_write_text(h: u64, x: u64, y: u64, &text: ptr, len: u64, fg: u32, bg: u32, attrs: u32, &out: ptr) -> i32
+@extern sa_std_tui_render(h: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_tui_flush(h: u64) -> i32
+@extern sa_std_tui_feed(h: u64, &bytes: ptr, len: u64) -> i32
+@extern sa_std_tui_poll_event(h: u64, timeout_ms: i32, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    out = alloc 8192
+    olen = alloc 8
+    slot = alloc 8
+    slot2 = alloc 8
+    ev = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store out+32, 4702111234474983745 as i64
+    store out+40, 4702111234474983745 as i64
+    store out+48, 4702111234474983745 as i64
+    store out+56, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store ev+0, 4702111234474983745 as i64
+    store ev+8, 4702111234474983745 as i64
+    store ev+16, 4702111234474983745 as i64
+    store ev+24, 4702111234474983745 as i64
+    store ev+32, 4702111234474983745 as i64
+    store ev+40, 4702111234474983745 as i64
+    store ev+48, 4702111234474983745 as i64
+    store ev+56, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tui_create(4, 2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    v = call @setb(&buf, 0, 27)
+    !v
+    v = call @setb(&buf, 1, 91)
+    !v
+    v = call @setb(&buf, 2, 49)
+    !v
+    v = call @setb(&buf, 3, 56)
+    !v
+    v = call @setb(&buf, 4, 52)
+    !v
+    v = call @setb(&buf, 5, 52)
+    !v
+    v = call @setb(&buf, 6, 54)
+    !v
+    v = call @setb(&buf, 7, 55)
+    !v
+    v = call @setb(&buf, 8, 52)
+    !v
+    v = call @setb(&buf, 9, 52)
+    !v
+    v = call @setb(&buf, 10, 48)
+    !v
+    v = call @setb(&buf, 11, 55)
+    !v
+    v = call @setb(&buf, 12, 51)
+    !v
+    v = call @setb(&buf, 13, 55)
+    !v
+    v = call @setb(&buf, 14, 48)
+    !v
+    v = call @setb(&buf, 15, 57)
+    !v
+    v = call @setb(&buf, 16, 53)
+    !v
+    v = call @setb(&buf, 17, 53)
+    !v
+    v = call @setb(&buf, 18, 49)
+    !v
+    v = call @setb(&buf, 19, 54)
+    !v
+    v = call @setb(&buf, 20, 50)
+    !v
+    v = call @setb(&buf, 21, 55)
+    !v
+    v = call @setb(&buf, 22, 126)
+    !v
+    st = call @sa_std_tui_feed(h, &buf, 23)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+4 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&ev, 32, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 12
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !slot
+    !slot2
+    !ev
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "tu1 poll mods huge param"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"Hi"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tui_supported(&out: ptr) -> i32
+@extern sa_std_tui_create(cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_std_tui_destroy(h: u64) -> i32
+@extern sa_std_tui_enter(h: u64) -> i32
+@extern sa_std_tui_leave(h: u64) -> i32
+@extern sa_std_tui_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_std_tui_size(h: u64, &cols: ptr, &rows: ptr) -> i32
+@extern sa_std_tui_clear(h: u64) -> i32
+@extern sa_std_tui_invalidate(h: u64) -> i32
+@extern sa_std_tui_set_cell(h: u64, x: u64, y: u64, cp: u32, fg: u32, bg: u32, attrs: u32) -> i32
+@extern sa_std_tui_write_text(h: u64, x: u64, y: u64, &text: ptr, len: u64, fg: u32, bg: u32, attrs: u32, &out: ptr) -> i32
+@extern sa_std_tui_render(h: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_tui_flush(h: u64) -> i32
+@extern sa_std_tui_feed(h: u64, &bytes: ptr, len: u64) -> i32
+@extern sa_std_tui_poll_event(h: u64, timeout_ms: i32, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    out = alloc 8192
+    olen = alloc 8
+    slot = alloc 8
+    slot2 = alloc 8
+    ev = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store out+32, 4702111234474983745 as i64
+    store out+40, 4702111234474983745 as i64
+    store out+48, 4702111234474983745 as i64
+    store out+56, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store ev+0, 4702111234474983745 as i64
+    store ev+8, 4702111234474983745 as i64
+    store ev+16, 4702111234474983745 as i64
+    store ev+24, 4702111234474983745 as i64
+    store ev+32, 4702111234474983745 as i64
+    store ev+40, 4702111234474983745 as i64
+    store ev+48, 4702111234474983745 as i64
+    store ev+56, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tui_create(4, 2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    v = call @setb(&buf, 0, 27)
+    !v
+    v = call @setb(&buf, 1, 91)
+    !v
+    v = call @setb(&buf, 2, 49)
+    !v
+    v = call @setb(&buf, 3, 59)
+    !v
+    v = call @setb(&buf, 4, 49)
+    !v
+    v = call @setb(&buf, 5, 56)
+    !v
+    v = call @setb(&buf, 6, 52)
+    !v
+    v = call @setb(&buf, 7, 52)
+    !v
+    v = call @setb(&buf, 8, 54)
+    !v
+    v = call @setb(&buf, 9, 55)
+    !v
+    v = call @setb(&buf, 10, 52)
+    !v
+    v = call @setb(&buf, 11, 52)
+    !v
+    v = call @setb(&buf, 12, 48)
+    !v
+    v = call @setb(&buf, 13, 55)
+    !v
+    v = call @setb(&buf, 14, 51)
+    !v
+    v = call @setb(&buf, 15, 55)
+    !v
+    v = call @setb(&buf, 16, 48)
+    !v
+    v = call @setb(&buf, 17, 57)
+    !v
+    v = call @setb(&buf, 18, 53)
+    !v
+    v = call @setb(&buf, 19, 53)
+    !v
+    v = call @setb(&buf, 20, 49)
+    !v
+    v = call @setb(&buf, 21, 54)
+    !v
+    v = call @setb(&buf, 22, 50)
+    !v
+    v = call @setb(&buf, 23, 49)
+    !v
+    v = call @setb(&buf, 24, 65)
+    !v
+    st = call @sa_std_tui_feed(h, &buf, 25)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+4 as u32
+    c = call @chk(v, 1001)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&ev, 32, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 12
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !slot
+    !slot2
+    !ev
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "tu1 poll timeout huge62 eof"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"Hi"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tui_supported(&out: ptr) -> i32
+@extern sa_std_tui_create(cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_std_tui_destroy(h: u64) -> i32
+@extern sa_std_tui_enter(h: u64) -> i32
+@extern sa_std_tui_leave(h: u64) -> i32
+@extern sa_std_tui_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_std_tui_size(h: u64, &cols: ptr, &rows: ptr) -> i32
+@extern sa_std_tui_clear(h: u64) -> i32
+@extern sa_std_tui_invalidate(h: u64) -> i32
+@extern sa_std_tui_set_cell(h: u64, x: u64, y: u64, cp: u32, fg: u32, bg: u32, attrs: u32) -> i32
+@extern sa_std_tui_write_text(h: u64, x: u64, y: u64, &text: ptr, len: u64, fg: u32, bg: u32, attrs: u32, &out: ptr) -> i32
+@extern sa_std_tui_render(h: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_tui_flush(h: u64) -> i32
+@extern sa_std_tui_feed(h: u64, &bytes: ptr, len: u64) -> i32
+@extern sa_std_tui_poll_event(h: u64, timeout_ms: i32, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    out = alloc 8192
+    olen = alloc 8
+    slot = alloc 8
+    slot2 = alloc 8
+    ev = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store out+32, 4702111234474983745 as i64
+    store out+40, 4702111234474983745 as i64
+    store out+48, 4702111234474983745 as i64
+    store out+56, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store ev+0, 4702111234474983745 as i64
+    store ev+8, 4702111234474983745 as i64
+    store ev+16, 4702111234474983745 as i64
+    store ev+24, 4702111234474983745 as i64
+    store ev+32, 4702111234474983745 as i64
+    store ev+40, 4702111234474983745 as i64
+    store ev+48, 4702111234474983745 as i64
+    store ev+56, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tui_create(4, 2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    st = call @sa_std_tui_poll_event(h, huge62, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+4 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+8 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+12 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&ev, 32, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 11
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !slot
+    !slot2
+    !ev
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "tu1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"Hi"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_tui_supported(&out: ptr) -> i32
+@extern sa_std_tui_create(cols: u64, rows: u64, &out: ptr) -> i32
+@extern sa_std_tui_destroy(h: u64) -> i32
+@extern sa_std_tui_enter(h: u64) -> i32
+@extern sa_std_tui_leave(h: u64) -> i32
+@extern sa_std_tui_resize(h: u64, cols: u64, rows: u64) -> i32
+@extern sa_std_tui_size(h: u64, &cols: ptr, &rows: ptr) -> i32
+@extern sa_std_tui_clear(h: u64) -> i32
+@extern sa_std_tui_invalidate(h: u64) -> i32
+@extern sa_std_tui_set_cell(h: u64, x: u64, y: u64, cp: u32, fg: u32, bg: u32, attrs: u32) -> i32
+@extern sa_std_tui_write_text(h: u64, x: u64, y: u64, &text: ptr, len: u64, fg: u32, bg: u32, attrs: u32, &out: ptr) -> i32
+@extern sa_std_tui_render(h: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_tui_flush(h: u64) -> i32
+@extern sa_std_tui_feed(h: u64, &bytes: ptr, len: u64) -> i32
+@extern sa_std_tui_poll_event(h: u64, timeout_ms: i32, &out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    out = alloc 8192
+    olen = alloc 8
+    slot = alloc 8
+    slot2 = alloc 8
+    ev = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store out+32, 4702111234474983745 as i64
+    store out+40, 4702111234474983745 as i64
+    store out+48, 4702111234474983745 as i64
+    store out+56, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store ev+0, 4702111234474983745 as i64
+    store ev+8, 4702111234474983745 as i64
+    store ev+16, 4702111234474983745 as i64
+    store ev+24, 4702111234474983745 as i64
+    store ev+32, 4702111234474983745 as i64
+    store ev+40, 4702111234474983745 as i64
+    store ev+48, 4702111234474983745 as i64
+    store ev+56, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_tui_create(4, 2, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    v = call @setb(&buf, 0, 27)
+    !v
+    v = call @setb(&buf, 1, 91)
+    !v
+    v = call @setb(&buf, 2, 60)
+    !v
+    v = call @setb(&buf, 3, 48)
+    !v
+    v = call @setb(&buf, 4, 59)
+    !v
+    v = call @setb(&buf, 5, 49)
+    !v
+    v = call @setb(&buf, 6, 48)
+    !v
+    v = call @setb(&buf, 7, 59)
+    !v
+    v = call @setb(&buf, 8, 53)
+    !v
+    v = call @setb(&buf, 9, 77)
+    !v
+    st = call @sa_std_tui_feed(h, &buf, 10)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_tui_poll_event(h, 0, &ev)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load ev+0 as u32
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+4 as u32
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+8 as u32
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+12 as u32
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+16 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+20 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+24 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ev+28 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&ev, 32, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 12
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !slot
+    !slot2
+    !ev
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|} in
+     panb1_count t ".Ltui_lookup:" = 1
+     && panb1_count t "sar rax, 1" = 1
+     && panb1_count t "cmp r13, 2147483647" = 1
+     && panb1_count t "cmp r13, -2147483648" = 1
+     && panb1_count t ".Ltui_p_csi_num_bad:" = 1
+     && panb1_count t "mov r9, 461168601842738790" = 1
+     && panb1_count t ".Ltui_wt_skip:" = 1
+     && panb1_count t "cmp eax, 1114111" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
