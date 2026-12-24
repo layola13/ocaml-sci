@@ -257,6 +257,8 @@ let core_externs =
     "sa_base64url_decode"; "sa_b64dec"; "sa_b64dec_simd"; "sa_hexdec";
     "sa_hexdec_simd"; "sa_mfind_u8"; "sa_mfind_u32"; "sa_esc_html";
     "sa_std_ws_frame_parse"; "sa_std_ws_unmask"; "sa_std_url_parse";
+    "sa_std_ws_accept_key"; "sa_std_ws_frame_build";
+    "sa_std_ws_frame_build_unmasked";
     "sa_time_get_full_year"; "sa_time_get_month"; "sa_time_get_date";
     "sa_time_get_hours"; "sa_time_get_minutes"; "sa_time_get_seconds";
     "sa_time_get_milliseconds"; "sa_time_get_day"; "sa_time_set_field";
@@ -2620,6 +2622,8 @@ let core2_externs =
     "sa_base64url_decode"; "sa_b64dec"; "sa_b64dec_simd"; "sa_hexdec";
     "sa_hexdec_simd"; "sa_mfind_u8"; "sa_mfind_u32"; "sa_esc_html";
     "sa_std_ws_frame_parse"; "sa_std_ws_unmask"; "sa_std_url_parse";
+    "sa_std_ws_accept_key"; "sa_std_ws_frame_build";
+    "sa_std_ws_frame_build_unmasked";
     "sa_time_get_full_year"; "sa_time_get_month"; "sa_time_get_date";
     "sa_time_get_hours"; "sa_time_get_minutes"; "sa_time_get_seconds";
     "sa_time_get_milliseconds"; "sa_time_get_day"; "sa_time_set_field";
@@ -9129,6 +9133,7 @@ static SA_UNUSED int32_t sa_cx_ws_frame_parse(void *data, int64_t dlen,
                                               void *masked, void *pstart,
                                               void *plen, void *consumed,
                                               void *mask) {
+  dlen = (int64_t)((uint64_t)dlen << 1) >> 1;
   if (dlen > SA_CX_DATA_MAX || (dlen > 0 && !data)) return 9;
   data = sa_cx_stage(data, dlen);
   const unsigned char *s = (const unsigned char *)data;
@@ -9174,20 +9179,187 @@ static SA_UNUSED int32_t sa_cx_ws_frame_parse(void *data, int64_t dlen,
   sa_cx_slot64(plen, (uint64_t)payload_len);
   if (!consumed) return 9;
   sa_cx_slot64(consumed, (uint64_t)(start + payload_len));
-  if (!mask) return 9;
-  memcpy(mask, mask_bytes, 4);
+  if (mask) memcpy(mask, mask_bytes, 4);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_ws_unmask(void *payload, int64_t plen,
                                          void *mask) {
   if (!mask) return 1;
+  plen = (int64_t)((uint64_t)plen << 1) >> 1;
   if (plen < 0 || plen > SA_CX_DATA_MAX) return 1;
   if (plen > 0 && !payload) return 1;
   unsigned char *p = (unsigned char *)payload;
-  const unsigned char *mk = (const unsigned char *)mask;
-  for (int64_t i = 0; i < plen; i++) p[i] ^= mk[i % 4];
+  unsigned char mk[4];
+  memcpy(mk, sa_cx_stage(mask, 4), 4);
+  for (int64_t i = 0; i < plen; i++) p[i] ^= mk[i & 3];
   return 0;
 }
+/* ws1 (90878): accept_key/frame_build true implementations
+   (were weak stubs) plus i63 guards on parse/unmask,
+   mirroring interp: olen store first (null loud), cap/plen
+   i63-normalised, null out copy skipped (mem_copy_in
+   no-op), null mask in build means unmasked, payload/key
+   snapshot before out write so alias shapes read the
+   pre-write bytes. */
+static SA_UNUSED void sa_cx_ws_loud(const char *msg) {
+  fprintf(stderr, "error[Runtime]: %s\n", msg);
+  exit(1);
+}
+static SA_UNUSED int64_t sa_cx_ws_i63(int64_t v) {
+  int64_t r = (int64_t)((uint64_t)v << 1);
+  return r >> 1;
+}
+typedef struct {
+  uint32_t h[5];
+  uint64_t len;
+  unsigned char buf[64];
+  size_t n;
+} sa_cx_ws_sha1_ctx;
+static SA_UNUSED uint32_t sa_cx_ws_rol(uint32_t x, int b) {
+  return (x << b) | (x >> (32 - b));
+}
+static SA_UNUSED void sa_cx_ws_sha1_block(sa_cx_ws_sha1_ctx *c,
+                                          const unsigned char *p) {
+  uint32_t w[80];
+  for (int i = 0; i < 16; i++)
+    w[i] = ((uint32_t)p[4*i] << 24) | ((uint32_t)p[4*i+1] << 16) |
+           ((uint32_t)p[4*i+2] << 8) | (uint32_t)p[4*i+3];
+  for (int i = 16; i < 80; i++)
+    w[i] = sa_cx_ws_rol(w[i-3] ^ w[i-8] ^ w[i-14] ^ w[i-16], 1);
+  uint32_t a=c->h[0], b=c->h[1], d=c->h[2], e=c->h[3], f=c->h[4];
+  for (int i = 0; i < 80; i++) {
+    uint32_t fn, k;
+    if (i < 20) { fn = (b & d) | (~b & e); k = 0x5A827999u; }
+    else if (i < 40) { fn = b ^ d ^ e; k = 0x6ED9EBA1u; }
+    else if (i < 60) { fn = (b & d) | (b & e) | (d & e); k = 0x8F1BBCDCu; }
+    else { fn = b ^ d ^ e; k = 0xCA62C1D6u; }
+    uint32_t t = sa_cx_ws_rol(a,5) + fn + f + k + w[i];
+    f = e; e = d; d = sa_cx_ws_rol(b,30); b = a; a = t;
+  }
+  c->h[0]+=a; c->h[1]+=b; c->h[2]+=d; c->h[3]+=e; c->h[4]+=f;
+}
+static SA_UNUSED void sa_cx_ws_sha1_update(sa_cx_ws_sha1_ctx *c,
+                                           const unsigned char *p,
+                                           size_t len) {
+  c->len += len;
+  while (len) {
+    size_t take = 64 - c->n;
+    if (take > len) take = len;
+    memcpy(c->buf + c->n, p, take);
+    c->n += take; p += take; len -= take;
+    if (c->n == 64) { sa_cx_ws_sha1_block(c, c->buf); c->n = 0; }
+  }
+}
+static SA_UNUSED void sa_cx_ws_sha1_final(sa_cx_ws_sha1_ctx *c,
+                                          unsigned char out[20]) {
+  uint64_t bits = c->len * 8;
+  unsigned char pad = 0x80;
+  sa_cx_ws_sha1_update(c, &pad, 1);
+  pad = 0;
+  while (c->n != 56) sa_cx_ws_sha1_update(c, &pad, 1);
+  unsigned char lb[8];
+  for (int i = 0; i < 8; i++) lb[i] = (unsigned char)(bits >> (56 - 8*i));
+  /* feed length without counting it */
+  for (int i = 0; i < 8; i++) {
+    c->buf[c->n++] = lb[i];
+    if (c->n == 64) { sa_cx_ws_sha1_block(c, c->buf); c->n = 0; }
+  }
+  for (int i = 0; i < 5; i++) {
+    out[4*i] = (unsigned char)(c->h[i] >> 24);
+    out[4*i+1] = (unsigned char)(c->h[i] >> 16);
+    out[4*i+2] = (unsigned char)(c->h[i] >> 8);
+    out[4*i+3] = (unsigned char)c->h[i];
+  }
+}
+static SA_UNUSED int32_t sa_cx_ws_accept_key(void *key, int64_t klen,
+                                             void *out, int64_t cap,
+                                             void *olen) {
+  if (!olen) sa_cx_ws_loud("store to non-pointer");
+  sa_cx_slot64(olen, 0);
+  if (sa_cx_ws_i63(cap) < 28) return 9;
+  int64_t n = sa_cx_ws_i63(klen);
+  if (n > SA_CX_DATA_MAX) return 1;
+  if (n > 0 && !key) return 1;
+  const unsigned char *k = (const unsigned char *)sa_cx_stage(key, n > 0 ? n : 0);
+  sa_cx_ws_sha1_ctx c;
+  c.h[0]=0x67452301u; c.h[1]=0xEFCDAB89u; c.h[2]=0x98BADCFEu;
+  c.h[3]=0x10325476u; c.h[4]=0xC3D2E1F0u; c.len=0; c.n=0;
+  if (n > 0) sa_cx_ws_sha1_update(&c, k, (size_t)n);
+  static const char guid[] = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+  sa_cx_ws_sha1_update(&c, (const unsigned char *)guid, 36);
+  unsigned char dig[20];
+  sa_cx_ws_sha1_final(&c, dig);
+  static const char b64[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  char accept[28];
+  for (int i = 0; i < 6; i++) {
+    uint32_t v = ((uint32_t)dig[3*i] << 16) | ((uint32_t)dig[3*i+1] << 8) |
+                 dig[3*i+2];
+    accept[4*i] = b64[(v >> 18) & 63];
+    accept[4*i+1] = b64[(v >> 12) & 63];
+    accept[4*i+2] = b64[(v >> 6) & 63];
+    accept[4*i+3] = b64[v & 63];
+  }
+  uint32_t v = ((uint32_t)dig[18] << 16) | ((uint32_t)dig[19] << 8);
+  accept[24] = b64[(v >> 18) & 63];
+  accept[25] = b64[(v >> 12) & 63];
+  accept[26] = b64[(v >> 6) & 63];
+  accept[27] = '=';
+  if (out) sa_cx_out_copy(out, accept, 28);
+  sa_cx_slot64(olen, 28);
+  return 0;
+}
+static SA_UNUSED int32_t sa_cx_ws_frame_build(int64_t opcode, int64_t fin,
+                                              void *payload, int64_t plen,
+                                              void *mask, int masked_variant,
+                                              void *out, int64_t cap,
+                                              void *olen) {
+  if (!olen) sa_cx_ws_loud("store to non-pointer");
+  sa_cx_slot64(olen, 0);
+  int64_t n = sa_cx_ws_i63(plen);
+  if (n < 0 || n > SA_CX_DATA_MAX) return 1;
+  if (n > 0 && !payload) return 1;
+  unsigned char mask_bytes[4] = {0, 0, 0, 0};
+  int masked = masked_variant && mask != NULL;
+  if (masked) {
+    const unsigned char *mk =
+      (const unsigned char *)sa_cx_stage(mask, 4);
+    memcpy(mask_bytes, mk, 4);
+  }
+  int64_t hdr = 1 + (n < 126 ? 1 : n <= 65535 ? 3 : 9) + (masked ? 4 : 0);
+  int64_t total = hdr + n;
+  if (total > sa_cx_ws_i63(cap)) return 9;
+  const unsigned char *pay =
+    (const unsigned char *)sa_cx_stage(payload, n);
+  unsigned char *frame = (unsigned char *)malloc((size_t)total);
+  if (!frame) return 1;
+  int64_t o = 0;
+  frame[o++] = (unsigned char)((fin ? 0x80 : 0) | (opcode & 0x0F));
+  int mbit = masked ? 0x80 : 0;
+  if (n < 126) frame[o++] = (unsigned char)(mbit | n);
+  else if (n <= 65535) {
+    frame[o++] = (unsigned char)(mbit | 126);
+    frame[o++] = (unsigned char)(n >> 8);
+    frame[o++] = (unsigned char)n;
+  } else {
+    frame[o++] = (unsigned char)(mbit | 127);
+    for (int i = 7; i >= 0; i--)
+      frame[o++] = (unsigned char)((uint64_t)n >> (8 * i));
+  }
+  if (masked) {
+    memcpy(frame + o, mask_bytes, 4);
+    o += 4;
+    for (int64_t i = 0; i < n; i++)
+      frame[o + i] = (unsigned char)(pay[i] ^ mask_bytes[i & 3]);
+  } else if (n > 0) {
+    memcpy(frame + o, pay, (size_t)n);
+  }
+  if (out) sa_cx_out_copy(out, frame, total);
+  free(frame);
+  sa_cx_slot64(olen, (uint64_t)total);
+  return 0;
+}
+
 static SA_UNUSED int sa_cx_url_copy_out(const unsigned char *src,
                                         int64_t len, void *out,
                                         uint64_t cap_bits, void *out_len) {
@@ -43957,6 +44129,25 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
             ( [],
               Printf.sprintf "sa_cx_ws_unmask(%s, %s, %s)"
                 (ptr_p 0) (int_p 1) (ptr_p 2) )
+      | "sa_std_ws_accept_key" when n >= 5 ->
+          Some
+            ( [],
+              Printf.sprintf "sa_cx_ws_accept_key(%s, %s, %s, %s, %s)"
+                (ptr_p 0) (int_p 1) (ptr_p 2) (int_p 3) (ptr_p 4) )
+      | "sa_std_ws_frame_build" when n >= 8 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_ws_frame_build(%s, %s, %s, %s, %s, 1, %s, %s, %s)"
+                (int_p 0) (int_p 1) (ptr_p 2) (int_p 3) (ptr_p 4)
+                (ptr_p 5) (int_p 6) (ptr_p 7) )
+      | "sa_std_ws_frame_build_unmasked" when n >= 7 ->
+          Some
+            ( [],
+              Printf.sprintf
+                "sa_cx_ws_frame_build(%s, %s, %s, %s, (void *)0, 0, %s, %s, %s)"
+                (int_p 0) (int_p 1) (ptr_p 2) (int_p 3)
+                (ptr_p 4) (int_p 5) (ptr_p 6) )
       | "sa_std_url_parse" when n >= 12 ->
           Some
             ( [],
@@ -48313,6 +48504,10 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
            "sa_cx_hexdec"; "sa_cx_mfind_u8"; "sa_cx_mfind_u32";
            "sa_cx_esc_html"; "sa_cx_parse_float";
            "sa_cx_ws_frame_parse"; "sa_cx_ws_unmask";
+           "sa_cx_ws_loud"; "sa_cx_ws_i63"; "sa_cx_ws_rol";
+           "sa_cx_ws_sha1_block"; "sa_cx_ws_sha1_update";
+           "sa_cx_ws_sha1_final"; "sa_cx_ws_accept_key";
+           "sa_cx_ws_frame_build";
            "sa_cx_url_copy_out"; "sa_cx_url_parse_port";
            "sa_cx_url_parse"; "sa_cx_div_floor"; "sa_cx_mod_floor";
            "sa_cx_civil"; "sa_cx_civil_parts";

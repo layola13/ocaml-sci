@@ -41182,7 +41182,8 @@ e ".Lmp_fin_fail1:";
          "sa_net_addr_family"; "sa_net_addr_scope_id";
          "sa_std_net_addr_format"; "sa_net_addr_free";
          "sa_std_net_hostname"; "sa_std_last_error";
-         "sa_std_ws_accept_key"; "sa_bytes_buffer_new"; "sa_bytes_buffer_append"; "sa_bytes_buffer_append_byte"; "sa_regex_compile"; "sa_json_stream_new"; "sa_json_scanner_new"; "sa_std_tls_client_config_new"; "sa_std_quic_supported"; "sa_std_quic_endpoint_create"; "sa_std_tls_client_connect"; "sa_fs_dir_entries_bulk"; "sa_std_ssh_buffer_data"; "sa_ts_available" ] || List.exists (fun fs -> Util.starts_with fs.fname "sa_http_server" && (Util.ends_with fs.fname "_v2" || Util.starts_with fs.fname "sa_http_server_websocket")) m.sigs || List.exists (fun n -> declared n && not (defined n)) [ "sa_http_server_set_max_body_bytes"; "sa_http_server_stop_serving"; "sa_http_server_serve_threaded" ]
+         "sa_std_ws_accept_key"; "sa_std_ws_frame_build";
+         "sa_std_ws_frame_build_unmasked"; "sa_bytes_buffer_new"; "sa_bytes_buffer_append"; "sa_bytes_buffer_append_byte"; "sa_regex_compile"; "sa_json_stream_new"; "sa_json_scanner_new"; "sa_std_tls_client_config_new"; "sa_std_quic_supported"; "sa_std_quic_endpoint_create"; "sa_std_tls_client_connect"; "sa_fs_dir_entries_bulk"; "sa_std_ssh_buffer_data"; "sa_ts_available" ] || List.exists (fun fs -> Util.starts_with fs.fname "sa_http_server" && (Util.ends_with fs.fname "_v2" || Util.starts_with fs.fname "sa_http_server_websocket")) m.sigs || List.exists (fun n -> declared n && not (defined n)) [ "sa_http_server_set_max_body_bytes"; "sa_http_server_stop_serving"; "sa_http_server_serve_threaded" ]
   then begin
     e ".Lsa_net_alloc:";
     e "    mov r8, r11";
@@ -48060,13 +48061,36 @@ e ".Lmp_fin_fail1:";
     e "    add rsp, 16384";
     e "    ret"
   end;
+  (* ws1 (90878): shared loud store for ws accept/build
+     null olen (interp mem_store outside the try). *)
+  if List.exists (fun n -> declared n && not (defined n))
+       [ "sa_std_ws_accept_key"; "sa_std_ws_frame_build";
+         "sa_std_ws_frame_build_unmasked" ]
+  then begin
+    e ".Lws_msg_store: .ascii \"error[Runtime]: store to non-pointer\\n\"";
+    e ".Lws_loud_store:";
+    e "    lea rsi, [rip + .Lws_msg_store]";
+    e "    mov edx, 37";
+    e "    mov eax, 1";
+    e "    mov edi, 2";
+    e "    syscall";
+    e "    mov eax, 60";
+    e "    mov edi, 1";
+    e "    syscall";
+    e "    ud2"
+  end;
   if declared "sa_std_ws_frame_parse" && not (defined "sa_std_ws_frame_parse") then begin
+    (* ws1 (90878): fin/opcode slots were swapped (rcx/rdx);
+       dlen i63-normalised, nonpositive/over DATA_MAX and
+       null data return 9 with slots untouched, len127 raw
+       over 100000000 returns 9, null fin..consumed slots
+       return 9 after earlier stores, null mask skipped. *)
     e "sa_std_ws_frame_parse:";
     e "    sub rsp, 160";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
-    e "    mov [rsp+16], rcx";
-    e "    mov [rsp+24], rdx";
+    e "    mov [rsp+16], rdx";
+    e "    mov [rsp+24], rcx";
     e "    mov [rsp+32], r8";
     e "    mov [rsp+40], r9";
     e "    mov rax, [rsp+168]";
@@ -48076,9 +48100,14 @@ e ".Lmp_fin_fail1:";
     e "    mov rax, [rsp+184]";
     e "    mov [rsp+64], rax";
     e "    test rdi, rdi";
-    e "    jz .Lwsp_bad1";
+    e "    jz .Lwsp_trunc";
+    e "    shl rsi, 1";
+    e "    sar rsi, 1";
+    e "    mov [rsp+8], rsi";
     e "    cmp rsi, 2";
-    e "    jb .Lwsp_trunc";
+    e "    jl .Lwsp_trunc";
+    e "    cmp rsi, 1073741824";
+    e "    jg .Lwsp_trunc";
     e "    movzx eax, byte ptr [rdi]";
     e "    mov [rsp+72], rax";
     e "    movzx eax, byte ptr [rdi+1]";
@@ -48127,6 +48156,8 @@ e ".Lmp_fin_fail1:";
     e "    inc r8";
     e "    jmp .Lwsp_l127loop";
     e ".Lwsp_l127done:";
+    e "    cmp rax, 100000000";
+    e "    ja .Lwsp_trunc";
     e "    mov [rsp+96], rax";
     e "    mov qword ptr [rsp+104], 10";
     e ".Lwsp_afterlen:";
@@ -48152,37 +48183,37 @@ e ".Lmp_fin_fail1:";
     e "    ja .Lwsp_trunc";
     e "    mov rcx, [rsp+16]";
     e "    test rcx, rcx";
-    e "    jz .Lwsp_s1";
+    e "    jz .Lwsp_trunc";
     e "    mov rax, [rsp+120]";
     e "    mov [rcx], al";
     e ".Lwsp_s1:";
     e "    mov rcx, [rsp+24]";
     e "    test rcx, rcx";
-    e "    jz .Lwsp_s2";
+    e "    jz .Lwsp_trunc";
     e "    mov rax, [rsp+128]";
     e "    mov [rcx], al";
     e ".Lwsp_s2:";
     e "    mov rcx, [rsp+32]";
     e "    test rcx, rcx";
-    e "    jz .Lwsp_s3";
+    e "    jz .Lwsp_trunc";
     e "    mov rax, [rsp+136]";
     e "    mov [rcx], al";
     e ".Lwsp_s3:";
     e "    mov rcx, [rsp+40]";
     e "    test rcx, rcx";
-    e "    jz .Lwsp_s4";
+    e "    jz .Lwsp_trunc";
     e "    mov rax, [rsp+104]";
     e "    mov [rcx], rax";
     e ".Lwsp_s4:";
     e "    mov rcx, [rsp+48]";
     e "    test rcx, rcx";
-    e "    jz .Lwsp_s5";
+    e "    jz .Lwsp_trunc";
     e "    mov rax, [rsp+96]";
     e "    mov [rcx], rax";
     e ".Lwsp_s5:";
     e "    mov rcx, [rsp+56]";
     e "    test rcx, rcx";
-    e "    jz .Lwsp_s6";
+    e "    jz .Lwsp_trunc";
     e "    mov rax, [rsp+104]";
     e "    add rax, [rsp+96]";
     e "    mov [rcx], rax";
@@ -48206,12 +48237,28 @@ e ".Lmp_fin_fail1:";
     e "    ret"
   end;
   if declared "sa_std_ws_unmask" && not (defined "sa_std_ws_unmask") then begin
+    (* ws1 (90878): plen i63-normalised (neg/over DATA_MAX
+       return 1, bit63 is 0), null mask returns 1 even at
+       plen 0, null payload only fails at plen > 0, mask
+       snapshotted to the stack so mask aliasing the
+       payload reads pre-write bytes like interp. *)
     e "sa_std_ws_unmask:";
     e "    sub rsp, 32";
-    e "    test rdi, rdi";
-    e "    jz .Lwu_bad1";
     e "    test rdx, rdx";
     e "    jz .Lwu_bad1";
+    e "    shl rsi, 1";
+    e "    sar rsi, 1";
+    e "    test rsi, rsi";
+    e "    js .Lwu_bad1";
+    e "    cmp rsi, 1073741824";
+    e "    jg .Lwu_bad1";
+    e "    test rsi, rsi";
+    e "    jz .Lwu_done";
+    e "    test rdi, rdi";
+    e "    jz .Lwu_bad1";
+    e "    mov eax, [rdx]";
+    e "    mov [rsp], eax";
+    e "    lea rdx, [rsp]";
     e "    xor r8d, r8d";
     e ".Lwu_loop:";
     e "    cmp r8, rsi";
@@ -48257,17 +48304,37 @@ e ".Lmp_fin_fail1:";
            e "    mov rax, [rsp+120]";
            e "    mov [rsp+56], rax"
          end;
+         (* ws1 (90878): null olen loud, plen/cap
+            i63-normalised (plen neg/over DATA_MAX return 1,
+            cap neg/huge62/bit63 truncates 9), null out
+            skips the copy but still reports olen, mask
+            snapshotted to the stack, payload snapshotted
+            to the heap when out overlaps it. *)
          e "    mov rax, [rsp+56]";
          e "    test rax, rax";
-         e (Printf.sprintf "    jz %s" (lp ^ "bad1"));
+         e "    jz .Lws_loud_store";
          e "    mov qword ptr [rax], 0";
+         e "    shl qword ptr [rsp+24], 1";
+         e "    sar qword ptr [rsp+24], 1";
+         e "    cmp qword ptr [rsp+24], 0";
+         e (Printf.sprintf "    jl %s" (lp ^ "bad1"));
+         e "    cmp qword ptr [rsp+24], 1073741824";
+         e (Printf.sprintf "    jg %s" (lp ^ "bad1"));
          e "    cmp qword ptr [rsp+24], 0";
          e (Printf.sprintf "    je %s" (lp ^ "noplen"));
          e "    cmp qword ptr [rsp+16], 0";
          e (Printf.sprintf "    je %s" (lp ^ "bad1"));
          e (lp ^ "noplen:");
-         e "    cmp qword ptr [rsp+40], 0";
-         e (Printf.sprintf "    je %s" (lp ^ "bad1"));
+         e "    shl qword ptr [rsp+48], 1";
+         e "    sar qword ptr [rsp+48], 1";
+         e "    cmp qword ptr [rsp+32], 0";
+         e (Printf.sprintf "    je %s" (lp ^ "nomasksnap"));
+         e "    mov rax, [rsp+32]";
+         e "    mov eax, [rax]";
+         e "    mov [rsp+96], eax";
+         e "    lea rax, [rsp+96]";
+         e "    mov [rsp+32], rax";
+         e (lp ^ "nomasksnap:");
          e "    mov rax, [rsp]";
          e "    and rax, 15";
          e "    mov [rsp], rax";
@@ -48301,7 +48368,36 @@ e ".Lmp_fin_fail1:";
          e "    add rax, [rsp+24]";
          e "    mov [rsp+72], rax";
          e "    cmp rax, [rsp+48]";
-         e (Printf.sprintf "    ja %s" (lp ^ "trunc"));
+         e (Printf.sprintf "    jg %s" (lp ^ "trunc"));
+         e "    cmp qword ptr [rsp+40], 0";
+         e (Printf.sprintf "    je %s" (lp ^ "wdone"));
+         e "    cmp qword ptr [rsp+24], 0";
+         e (Printf.sprintf "    je %s" (lp ^ "nosnap"));
+         e "    mov rax, [rsp+40]";
+         e "    mov rcx, [rsp+16]";
+         e "    cmp rax, rcx";
+         e (Printf.sprintf "    jae %s" (lp ^ "ovchk"));
+         e "    add rax, [rsp+72]";
+         e "    cmp rax, rcx";
+         e (Printf.sprintf "    jbe %s" (lp ^ "nosnap"));
+         e (Printf.sprintf "    jmp %s" (lp ^ "snap"));
+         e (lp ^ "ovchk:");
+         e "    mov rax, rcx";
+         e "    add rax, [rsp+24]";
+         e "    cmp rax, [rsp+40]";
+         e (Printf.sprintf "    jbe %s" (lp ^ "nosnap"));
+         e (lp ^ "snap:");
+         e "    mov r11, [rsp+24]";
+         e "    call .Lsa_net_alloc";
+         e "    test rax, rax";
+         e (Printf.sprintf "    jz %s" (lp ^ "bad1"));
+         e "    mov rdi, rax";
+         e "    mov rsi, [rsp+16]";
+         e "    mov rcx, [rsp+24]";
+         e "    cld";
+         e "    rep movsb";
+         e "    mov [rsp+16], rax";
+         e (lp ^ "nosnap:");
          e "    mov rdi, [rsp+40]";
          e "    mov rax, [rsp]";
          e "    mov rcx, [rsp+8]";
@@ -57244,6 +57340,11 @@ end;
     e "    ret";
   end;
   if declared "sa_std_ws_accept_key" && not (defined "sa_std_ws_accept_key") then begin
+    (* ws1 (90878): null olen loud, cap i63-normalised
+       (neg/huge62/bit63 truncates 9 before the key read),
+       klen i63-normalised (nonpositive is the empty key,
+       over DATA_MAX returns 1), null key only fails at
+       klen > 0, null out skips the copy but reports 28. *)
     e "sa_std_ws_accept_key:";
     e "    sub rsp, 96";
     e "    mov [rsp], rdi";
@@ -57252,14 +57353,25 @@ end;
     e "    mov [rsp+24], rcx";
     e "    mov [rsp+32], r8";
     e "    test r8, r8";
-    e "    jz .Lwsak_bad1";
+    e "    jz .Lws_loud_store";
     e "    mov qword ptr [r8], 0";
+    e "    shl rcx, 1";
+    e "    sar rcx, 1";
+    e "    cmp rcx, 28";
+    e "    jl .Lwsak_trunc";
+    e "    shl qword ptr [rsp+8], 1";
+    e "    sar qword ptr [rsp+8], 1";
+    e "    cmp qword ptr [rsp+8], 0";
+    e "    jge .Lwsak_klenok";
+    e "    mov qword ptr [rsp+8], 0";
+    e ".Lwsak_klenok:";
+    e "    cmp qword ptr [rsp+8], 1073741824";
+    e "    jg .Lwsak_bad1";
+    e "    cmp qword ptr [rsp+8], 0";
+    e "    je .Lwsak_keyok";
     e "    cmp qword ptr [rsp], 0";
     e "    je .Lwsak_bad1";
-    e "    cmp qword ptr [rsp+16], 0";
-    e "    je .Lwsak_bad1";
-    e "    cmp rcx, 28";
-    e "    jb .Lwsak_trunc";
+    e ".Lwsak_keyok:";
     e "    mov rax, [rsp+8]";
     e "    add rax, 36";
     e "    mov r11, rax";
@@ -57285,9 +57397,12 @@ end;
     e "    add rsi, 36";
     e "    lea rdx, [rsp+48]";
     e "    call .Lsa_sha1_digest";
+    e "    cmp qword ptr [rsp+16], 0";
+    e "    je .Lwsak_noout";
     e "    lea rdi, [rsp+48]";
     e "    mov rsi, [rsp+16]";
     e "    call .Lsa_b64_20";
+    e ".Lwsak_noout:";
     e "    mov rcx, [rsp+32]";
     e "    mov qword ptr [rcx], 28";
     e "    xor eax, eax";
