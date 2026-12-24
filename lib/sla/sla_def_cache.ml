@@ -3440,6 +3440,24 @@ module Textual_entry_store (S : STORE) = struct
     match S.get_meta store meta_key with
     | None -> None
     | Some encoded -> textual_entry_decode encoded
+
+  (* Layer 2b step 36: per-root keying.  The step-32 slot holds
+     one entry total, so two import roots sharing a cache
+     directory would evict each other every compile.  Keyed
+     entries live under a digest of the canonical root path
+     (step 20 normalization, so [./a.sla] and [a.sla] share);
+     the unkeyed slot above stays for the step-33 witness. *)
+  let meta_key_for key =
+    meta_key ^ ":"
+    ^ Digest.to_hex (Digest.string (canonical_key key))
+
+  let save_keyed store key entry =
+    S.set_meta store [ (meta_key_for key, textual_entry_encode entry) ]
+
+  let load_keyed store key =
+    match S.get_meta store (meta_key_for key) with
+    | None -> None
+    | Some encoded -> textual_entry_decode encoded
 end
 
 (* Layer 2b step 33: the assemble wiring-point decision, as a
@@ -3586,3 +3604,82 @@ let gather_import_deps ~dir ~root =
                           ((path, content) :: acc) rest
       in
       go [] [] [] paths)
+
+module Duck_textual_entry_store = Textual_entry_store (Duck_store)
+
+(* Layer 2b step 36: wire gather + decision + mint into one
+   import-path entry the frontend can sit behind SLA_DEFCACHE
+   (default off: [whole] runs untouched and no cache directory
+   is created, read or written).  Enabled, the dep texts are
+   gathered from disk (step 35; any doubt is
+   [Import_gather_refused] and [whole] runs, where the
+   expander raises its own loud error), the persisted entry
+   for this root key is loaded from the Duck_store in
+   [cache_dir] and re-proved by the step-33/34 decision
+   before any textual compile.  A whole fallback then tries
+   to mint: [textual_cache_entry] re-probes byte equality of
+   the textual compile against the [whole] output just
+   produced, and only a fresh [Probe_byte_equal] is persisted
+   (keyed by root); a diff/refusal/error mints nothing, so
+   the next compile takes [whole] again.  Minting costs one
+   extra textual compile on the first run of a graph; a
+   textual hit skips [whole] (the expander) entirely.
+   Store-open failure is [Import_store_unavailable] and
+   [whole] still runs; load/mint/save failures are swallowed
+   the same way (the output is already correct, the next run
+   just falls back).  If [whole] raises, nothing is minted
+   and the raise propagates: it is the real compile. *)
+type import_assemble_outcome =
+  | Import_disabled
+  | Import_gather_refused
+  | Import_store_unavailable
+  | Import_assembled of textual_assemble_outcome * bool
+(* second component: an entry was minted+persisted this run *)
+
+let compile_import_or_whole ~enabled ~cache_dir ~source_dir ~key
+    ~root ~compile_textual ~whole : string * import_assemble_outcome =
+  if not enabled then (whole (), Import_disabled)
+  else
+    match gather_import_deps ~dir:source_dir ~root with
+    | None -> (whole (), Import_gather_refused)
+    | Some deps -> (
+        match
+          (try
+             ensure_dir_p cache_dir;
+             Some (Duck_store.open_store cache_dir)
+           with _ -> None)
+        with
+        | None -> (whole (), Import_store_unavailable)
+        | Some store ->
+            Fun.protect
+              ~finally:(fun () ->
+                try Duck_store.close store with _ -> ())
+              (fun () ->
+                let loaded =
+                  try
+                    Duck_textual_entry_store.load_keyed store key
+                  with _ -> None
+                in
+                let out, outcome =
+                  compile_textual_or_whole loaded ~root ~deps
+                    ~compile_textual ~whole
+                in
+                let minted =
+                  match outcome with
+                  | Assembled_whole _ -> (
+                      match
+                        textual_cache_entry ~root ~deps
+                          ~expanded_sa:out ~compile_textual
+                      with
+                      | Some entry -> (
+                          try
+                            Duck_textual_entry_store.save_keyed
+                              store key entry;
+                            true
+                          with _ -> false)
+                      | None -> false)
+                  | Assembled_textual
+                  | Assembled_whole_after_textual_failure ->
+                      false
+                in
+                (out, Import_assembled (outcome, minted))))

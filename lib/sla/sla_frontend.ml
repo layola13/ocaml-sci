@@ -13,21 +13,35 @@ let compile_to_sa ?filename src =
   in
   (* Layer 2b step 16 wiring, behind SLA_DEFCACHE (default
      off: the path above is byte-for-byte the old one and no
-     cache is read or written).  Enabled, only a real file
-     without [@import] goes through the persisted prev pair:
-     its raw source is the expanded text a splice needs, and
-     the filename is the cache key.  Imports, anonymous and
+     cache is read or written).  Enabled, a real file without
+     [@import] goes through the persisted prev pair: its raw
+     source is the expanded text a splice needs, and the
+     filename is the cache key.  Layer 2b step 36: an enabled
+     real file WITH [@import] goes through
+     compile_import_or_whole (gather dep texts, re-prove the
+     persisted textual entry for this root, mint only on a
+     fresh byte-equal probe); the textual compile is a plain
+     parse+lower of the concatenated text.  Anonymous and
      test sources keep the whole path; any cache doubt falls
-     back to [whole] inside compile_cached_or_whole. *)
+     back to [whole] inside either entry. *)
   match filename with
   | Some f
     when f <> "<sla>" && f <> "<test>"
-         && Sla_def_cache.enabled_of_env ()
-         && not (Sla_def_cache.has_import src) ->
-      fst
-        (Sla_def_cache.compile_cached_or_whole ~enabled:true
-           ~dir:(Sla_def_cache.cache_dir_of_env ()) ~key:f
-           ~source:src ~whole)
+         && Sla_def_cache.enabled_of_env () ->
+      if Sla_def_cache.has_import src then
+        fst
+          (Sla_def_cache.compile_import_or_whole ~enabled:true
+             ~cache_dir:(Sla_def_cache.cache_dir_of_env ())
+             ~source_dir:(Filename.dirname f) ~key:f ~root:src
+             ~compile_textual:(fun text ->
+               Sla_lower.lower_program
+                 (Sla_parser.parse_source text))
+             ~whole)
+      else
+        fst
+          (Sla_def_cache.compile_cached_or_whole ~enabled:true
+             ~dir:(Sla_def_cache.cache_dir_of_env ()) ~key:f
+             ~source:src ~whole)
   | _ -> whole ()
 
 let compile_and_verify ?(filename = "<sla>") src =

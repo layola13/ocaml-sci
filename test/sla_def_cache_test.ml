@@ -2487,6 +2487,96 @@ let () =
          = Textual_candidate
      | None -> false);
 
+  (* layer 2b step 36: frontend import-path wiring
+     (gather + decision + mint, keyed per root).  audit_dep
+     is on disk as gather_dir/a.sla from step 35. *)
+  let import_cache =
+    Filename.concat gather_dir "cache36" in
+  let import_key = Filename.concat gather_dir "root.sla" in
+  let run_import ?(enabled = true) ?(cache_dir = import_cache)
+      ?(key = import_key) ?(root = audit_root)
+      ?(compile_textual = fun _ -> "SA") whole_calls =
+    compile_import_or_whole ~enabled ~cache_dir
+      ~source_dir:gather_dir ~key ~root ~compile_textual
+      ~whole:(fun () -> incr whole_calls; "SA")
+  in
+  check "import: disabled runs whole, creates no cache dir"
+    (let wc = ref 0 in
+     let out, oc = run_import ~enabled:false wc in
+     out = "SA" && oc = Import_disabled && !wc = 1
+     && not (Sys.file_exists import_cache));
+  check "import: first enabled run whole + mints entry"
+    (let wc = ref 0 in
+     let out, oc = run_import wc in
+     out = "SA" && !wc = 1
+     && oc
+        = Import_assembled
+            (Assembled_whole No_persisted_entry, true));
+  check "import: second run textual hit, whole untouched"
+    (let wc = ref 0 in
+     let seen = ref "" in
+     let out, oc =
+       run_import
+         ~compile_textual:(fun text -> seen := text; "SA") wc
+     in
+     out = "SA" && !wc = 0
+     && oc = Import_assembled (Assembled_textual, false)
+     && String.length !seen > String.length audit_root);
+  check "import: other root key does not hit this entry"
+    (let wc = ref 0 in
+     let _, oc =
+       run_import
+         ~key:(Filename.concat gather_dir "other.sla") wc
+     in
+     !wc = 1
+     && oc
+        = Import_assembled
+            (Assembled_whole No_persisted_entry, true));
+  check "import: dep edit on disk refuses entry, re-mints"
+    (write_file (Filename.concat gather_dir "a.sla")
+       "fn a() -> i32 { return 9; }";
+     let wc = ref 0 in
+     let _, oc = run_import wc in
+     write_file (Filename.concat gather_dir "a.sla") audit_dep;
+     !wc = 1
+     && oc
+        = Import_assembled
+            (Assembled_whole Entry_not_reusable, true));
+  check "import: gather refusal runs whole, mints nothing"
+    (let wc = ref 0 in
+     let out, oc =
+       run_import
+         ~root:"@import \"nope.sla\"; fn m() -> i32 { return 0; }"
+         wc
+     in
+     out = "SA" && !wc = 1 && oc = Import_gather_refused);
+  check "import: byte-diff probe mints nothing, stays whole"
+    (let cache2 = Filename.concat gather_dir "cache36diff" in
+     let wc = ref 0 in
+     let _, oc1 =
+       run_import ~cache_dir:cache2
+         ~compile_textual:(fun _ -> "XX") wc
+     in
+     let _, oc2 =
+       run_import ~cache_dir:cache2
+         ~compile_textual:(fun _ -> "XX") wc
+     in
+     !wc = 2
+     && oc1
+        = Import_assembled
+            (Assembled_whole No_persisted_entry, false)
+     && oc2
+        = Import_assembled
+            (Assembled_whole No_persisted_entry, false));
+  check "import: store unavailable still runs whole"
+    (let blocker = Filename.concat gather_dir "blocker36" in
+     write_file blocker "x";
+     let wc = ref 0 in
+     let out, oc =
+       run_import ~cache_dir:(Filename.concat blocker "sub") wc
+     in
+     out = "SA" && !wc = 1 && oc = Import_store_unavailable);
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
