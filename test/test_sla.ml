@@ -996,8 +996,8 @@ let test_unit5 () =
   expect_sla_error "reject array elem mismatch"
     "fn main() -> i32 { let a = [1, true]; return 0; }"
     "array element has type";
-  expect_sla_error "reject slice expr"
-    "fn main() -> i32 { let a = [1, 2, 3]; let b = a[0..2]; return 0; }"
+  expect_sla_error "reject slice expr on scalar"
+    "fn main() -> i32 { let a = 3; let b = a[0..2]; return 0; }"
     "slice expressions";
   expect_sla_error "reject index assign literal"
     "fn main() -> i32 { [1, 2][0] = 9; return 0; }"
@@ -4139,6 +4139,102 @@ let test_unit21_s4b4 () =
      fn greet(^s: Str) -> i32 { return s.len as i32; } \
      fn main() -> i32 { let m: String = format(\"abcd\"); \
        let v: Str = m; return greet(^v); }"
+    "BorrowEscape";
+  (* str_view substring/slice + assignment coercion +
+     aggregate escape tracking. *)
+  expect_run "str_view substring to Str clamped"
+    "struct Str { ptr: u64, len: u64 } \
+     fn greet(s: Str) -> i32 { return s.len as i32; } \
+     fn main() -> i32 { let m: String = format(\"abcdef\"); \
+       let v: Str = m[1..4]; if v.len != 3 { return 1; }; \
+       if greet(m[2..]) != 4 { return 2; }; \
+       if greet(m[..2]) != 2 { return 3; }; \
+       if greet(m[..]) != 6 { return 4; }; \
+       let w: Str = m[0 - 5..100]; if w.len != 6 { return 5; }; \
+       let u: Str = m[4..2]; if u.len != 0 { return 6; }; \
+       if len(m) != 6 { return 7; }; return 0; }"
+    0;
+  expect_run "str_view substring to owned String"
+    "struct Str { ptr: u64, len: u64 } \
+     fn main() -> i32 { let m: String = format(\"abcdef\"); \
+       let s: String = m[1..4]; \
+       if !str_eq(s, \"bcd\") { return 1; }; \
+       let t: String = m[10..20]; if len(t) != 0 { return 2; }; \
+       if len(m) != 6 { return 3; }; return 0; }"
+    0;
+  expect_run "str_view slice param to Str"
+    "struct Str { ptr: u64, len: u64 } \
+     fn f(b: &[u8]) -> i32 { let v: Str = b; return v.len as i32; } \
+     fn main() -> i32 { let m: String = format(\"abcd\"); \
+       if f(m) != 4 { return 1; }; if f(m[1..3]) != 2 { return 2; }; \
+       return 0; }"
+    0;
+  expect_run "str_view array slice view"
+    "fn main() -> i32 { let a = [10, 20, 30, 40]; \
+       let b = a[1..3]; return b[0] + b[1]; }"
+    50;
+  expect_run "str_view assignment coercion"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn main() -> i32 { let m: String = format(\"abcd\"); \
+       let v: Str = \"hi\"; v = m; if v.len != 4 { return 1; }; \
+       v = m[1..3]; if v.len != 2 { return 2; }; \
+       let h = Holder { s: \"hi\" }; h.s = m; \
+       if h.s.len != 4 { return 3; }; h.s = v; \
+       if h.s.len != 2 { return 4; }; \
+       if len(m) != 4 { return 5; }; return 0; }"
+    0;
+  expect_run "str_view aggregate of param returns"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn ok(m: String) -> Holder { let h = Holder { s: m[1..3] }; \
+       return h; } \
+     fn main() -> i32 { let m: String = format(\"abcd\"); \
+       if ok(m).s.len != 2 { return 1; }; return 0; }"
+    0;
+  expect_run "str_view aggregate local use"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn main() -> i32 { let m: String = format(\"abcd\"); \
+       let v: Str = m; let h = Holder { s: v }; \
+       let h2 = h; if h2.s.len != 4 { return 1; }; \
+       let w: Str = h.s; if w.len != 4 { return 2; }; return 0; }"
+    0;
+  expect_sla_error "str_view aggregate return local escapes"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn bad() -> Holder { let m: String = format(\"abcd\"); \
+       let h = Holder { s: m }; return h; } \
+     fn main() -> i32 { return bad().s.len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str_view aggregate literal return escapes"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     struct Outer { h: Holder } \
+     fn bad() -> Outer { let m: String = format(\"abcd\"); \
+       return Outer { h: Holder { s: m } }; } \
+     fn main() -> i32 { return bad().h.s.len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str_view substring return local escapes"
+    "struct Str { ptr: u64, len: u64 } \
+     fn bad() -> Str { let m: String = format(\"abcdef\"); \
+       return m[1..3]; } \
+     fn main() -> i32 { return bad().len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str_view aggregate read after origin moved"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn take(s: String) -> i32 { return len(s) as i32; } \
+     fn main() -> i32 { let m: String = format(\"abcd\"); \
+       let h = Holder { s: m }; let n = take(m); \
+       if n != 4 { return 1; }; return h.s.len as i32; }"
+    "BorrowUseAfterInvalidation";
+  expect_sla_error "str_view assignment read after origin moved"
+    "struct Str { ptr: u64, len: u64 } \
+     fn take(s: String) -> i32 { return len(s) as i32; } \
+     fn main() -> i32 { let m: String = format(\"abcd\"); \
+       let v: Str = \"hi\"; v = m; let n = take(m); \
+       if n != 4 { return 1; }; return v.len as i32; }"
+    "BorrowUseAfterInvalidation";
+  expect_sla_error "str_view borrow of aggregate view escapes"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn greet(^h: Holder) -> i32 { return h.s.len as i32; } \
+     fn main() -> i32 { let m: String = format(\"abcd\"); \
+       let h = Holder { s: m }; return greet(^h); }"
     "BorrowEscape"
 
 let () =

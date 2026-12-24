@@ -1968,6 +1968,44 @@ assignment-site coercion (`v = m`, `h.s = m`), Str views
 stored in aggregates then returned, referee corpus
 equivalence for these shapes.
 
+## str_view substring/slice + aggregate escape (2026-12-24)
+
+Slice expressions `base[lo..hi]` (either bound omittable)
+parse for the first time, desugared to a `__str_slice`
+intrinsic: a zero-copy (ptr, len) view of a String/literal/
+computed string, a `Str` view, a slice, a Vec or a fixed
+array, bounds clamped into `[0, len]` with an inverted
+range yielding the empty view (the lenient fixed-array
+caliber). A byte-slice value (substring, `&[u8]` binding or
+parameter) coerces to `Str` at every existing coercion
+site (call/let/field/return/`^` parameter); against a
+String expectation a substring is an owned frame-buffer
+copy (substring-to-String, heap-copied again by the
+string-return path when it escapes). Assignment-site
+coercion lands: `v = m`, `v = m[lo..hi]`, `h.s = m`,
+`h.s = v` store the view into the existing home without
+consuming the source. Aggregate escape tracking: view
+origins register under destination places (`h.s`,
+`o.h.s`, enum payload places) at let/assignment sites —
+struct/enum literals carrying coerced views, nested
+literals, struct-update bases and whole-place copies
+remap — so returning an aggregate carrying a frame-local
+`Str` view rejects BorrowEscape (durable parameter/literal
+origins may return), reading it after the origin is
+moved/invalidated rejects BorrowUseAfterInvalidation, and
+moving it into a `^` parameter rejects BorrowEscape.
+Supporting referee-model fixes: slice lengths copy through
+`add` (a plain alias consumed the length register) and
+view bases slot-copy before `ptr_add` (an interior
+register is single-use). Gates: test_sla 774/0 (761 + 13
+new; the old array-slice rejection now rejects scalar
+bases), native dump-sa -> build-asm -> as/ld probe exits
+42. Unproven: referee corpus equivalence for these shapes
+(no corpus locally), `Str` views in Vec/array elements,
+inclusive `..=` slice bounds, by-value aggregate argument
+escape into a callee that returns it (parameter-origin
+caliber, as for plain `Str`).
+
 ## Next units (planned)
 
 The referee basic corpus is fully covered (925/925 at
