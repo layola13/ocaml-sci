@@ -10975,7 +10975,7 @@ and ensure_ret_view ctx : unit =
             ignore (expr_origins env hi);
             let _ = scan_block (bind env vname []) b in
             env
-        | Break | Continue -> env
+        | Break | Continue | Handle_fails _ -> env
       (* A method call on a place receiver may store its
          arguments into the receiver (push/insert/...), so the
          root binding accumulates their origins. *)
