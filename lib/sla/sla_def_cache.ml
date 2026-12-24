@@ -2705,6 +2705,9 @@ type fallback_reason =
   | Prev_missing
   | Prev_corrupt of string
   | Prev_version of string
+  | Prev_envtag of string
+  | Lock_timeout
+  | Lock_unavailable of string
 
 let fallback_reason_name = function
   | Parse_failed msg -> "parse_failed: " ^ msg
@@ -2723,6 +2726,9 @@ let fallback_reason_name = function
   | Prev_missing -> "prev_missing"
   | Prev_corrupt msg -> "prev_corrupt: " ^ msg
   | Prev_version v -> "prev_version: " ^ v
+  | Prev_envtag v -> "prev_envtag: " ^ v
+  | Lock_timeout -> "lock_timeout"
+  | Lock_unavailable msg -> "lock_unavailable: " ^ msg
 
 (* Layer 2b step 51: a caller that already parsed [source]
    for the start-gap proof (compile_prev_or_whole) threads
@@ -3735,7 +3741,7 @@ let compile_prev_or_whole ~enabled ~prev_source ~prev_out
    sla-defcache subdirectory of the system temp directory. *)
 type prev_pair = { prev_source : string; prev_out : string }
 
-let prev_format_version = 1
+let prev_format_version = 2
 
 let cache_dir_of_env () =
   match Sys.getenv_opt "SLA_DEFCACHE_DIR" with
@@ -3786,6 +3792,119 @@ let rec ensure_dir_p dir =
     with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
   end
 
+(* Layer 2b step 68 (BEAR alignment): envtag + transaction
+   lock.  [envtag_sla] digests the build fingerprint (OCaml
+   version, prev format, executable size/mtime when stat-able)
+   plus every environment switch that can change emitted SA.
+   A persisted prev pair minted under a different envtag is
+   refused ([Prev_envtag]) and the compile falls back to
+   whole, then re-mints under the current tag (rekey by
+   rewrite); textual entries are keyed with the tag, so a
+   switch change orphans them instead of reusing them.
+   Excluded by design: SLA_DEFCACHE / SLA_DEFCACHE_DIR /
+   SLA_DEFCACHE_LOCK_TIMEOUT_MS (cache plumbing, not codegen)
+   and stats/debug switches that do not change output. *)
+let envtag_switches =
+  [ "SLA_COPY_MARK"; "SLA_COPY_OUTLINE_MIN"; "SLA_MOVE";
+    "SLA_MOVE_OUTLINE_BYTES"; "SLA_REL_OUTLINE"; "SLA_MEMCPY";
+    "SLA_VGROW"; "SLA_DC_HELPER"; "SLA_DC_HELPER_MIN_COST";
+    "SA_STD_PATH"; "SA_PATH" ]
+
+let envtag_excluded =
+  [ "SLA_DEFCACHE"; "SLA_DEFCACHE_DIR";
+    "SLA_DEFCACHE_LOCK_TIMEOUT_MS"; "SLA_MOVE_STATS" ]
+
+let envtag_of_pairs ~build pairs =
+  let body =
+    String.concat "\n"
+      (build
+       :: List.map
+            (fun (k, v) -> k ^ "=" ^ Option.value v ~default:"<unset>")
+            pairs)
+  in
+  Digest.to_hex (Digest.string body)
+
+let build_fingerprint () =
+  let exe =
+    try
+      let st = Unix.stat Sys.executable_name in
+      Printf.sprintf "%s:%d:%.3f" Sys.executable_name
+        st.Unix.st_size st.Unix.st_mtime
+    with _ -> Sys.executable_name
+  in
+  Printf.sprintf "ocaml=%s prevfmt=%d exe=%s" Sys.ocaml_version
+    prev_format_version exe
+
+let envtag_sla () =
+  envtag_of_pairs ~build:(build_fingerprint ())
+    (List.map (fun k -> (k, Sys.getenv_opt k)) envtag_switches)
+
+let lock_timeout_ms_of_value = function
+  | Some txt -> (
+      match int_of_string_opt (String.trim txt) with
+      | Some n when n >= 0 -> n
+      | _ -> 5000)
+  | None -> 5000
+
+let lock_timeout_ms_of_env () =
+  lock_timeout_ms_of_value
+    (Sys.getenv_opt "SLA_DEFCACHE_LOCK_TIMEOUT_MS")
+
+(* [.defcache.lock] in the cache dir, flock (lockf) held for
+   the whole cache transaction (load -> splice/whole ->
+   refresh), 50ms poll, [timeout_ms] budget (default 5000,
+   BEAR same value).  Timeout or lock failure: caller runs
+   whole and neither reads nor writes the cache.  Reentrant
+   per process+dir so the import path (which calls the
+   prev-pair entry inside its own transaction) cannot
+   self-deadlock; lockf locks are per-process, so the depth
+   counter is the correct same-process guard. *)
+let lock_held : (string * int) option ref = ref None
+
+let with_defcache_lock ~dir ~timeout_ms f :
+    ('a, fallback_reason) result =
+  match !lock_held with
+  | Some (held_dir, depth) when held_dir = dir ->
+      lock_held := Some (dir, depth + 1);
+      Fun.protect
+        ~finally:(fun () -> lock_held := Some (dir, depth))
+        (fun () -> Ok (f ()))
+  | _ -> (
+      try
+        ensure_dir_p dir;
+        let path = Filename.concat dir ".defcache.lock" in
+        let fd =
+          Unix.openfile path [ Unix.O_CREAT; Unix.O_RDWR ] 0o644
+        in
+        let deadline =
+          Unix.gettimeofday () +. (float_of_int timeout_ms /. 1000.)
+        in
+        let rec acquire () =
+          try
+            Unix.lockf fd Unix.F_TLOCK 0;
+            true
+          with Unix.Unix_error ((Unix.EACCES | Unix.EAGAIN), _, _) ->
+            if Unix.gettimeofday () >= deadline then false
+            else begin
+              Unix.sleepf 0.05;
+              acquire ()
+            end
+        in
+        if not (acquire ()) then begin
+          Unix.close fd;
+          Error Lock_timeout
+        end
+        else begin
+          lock_held := Some (dir, 1);
+          Fun.protect
+            ~finally:(fun () ->
+              lock_held := None;
+              (try Unix.lockf fd Unix.F_ULOCK 0 with _ -> ());
+              Unix.close fd)
+            (fun () -> Ok (f ()))
+        end
+      with exn -> Error (Lock_unavailable (Printexc.to_string exn)))
+
 (* Layer 2b step 19: the temp file is per-process.  A shared
    [path ^ ".tmp"] let two concurrent compiles of the same
    file interleave writes into one temp and rename a torn
@@ -3802,8 +3921,8 @@ let save_prev_pair ~dir ~key ~source ~out =
   in
   let oc = open_out_bin tmp in
   (try
-     Printf.fprintf oc "sla-defcache-prev %d %s\n%d %d %s\n"
-       prev_format_version Sys.ocaml_version
+     Printf.fprintf oc "sla-defcache-prev %d %s %s\n%d %d %s\n"
+       prev_format_version Sys.ocaml_version (envtag_sla ())
        (String.length source) (String.length out)
        (Digest.to_hex (Digest.string (source ^ out)));
      output_string oc source;
@@ -3831,11 +3950,23 @@ let load_prev_pair ~dir ~key : (prev_pair, fallback_reason) result =
       | None -> corrupt "no header"
       | Some nl1 -> (
           let header = String.sub data 0 nl1 in
-          let want_header =
-            Printf.sprintf "sla-defcache-prev %d %s"
+          let want_prefix =
+            Printf.sprintf "sla-defcache-prev %d %s "
               prev_format_version Sys.ocaml_version
           in
-          if header <> want_header then Error (Prev_version header)
+          let plen = String.length want_prefix in
+          if
+            String.length header <= plen
+            || String.sub header 0 plen <> want_prefix
+          then Error (Prev_version header)
+          else if
+            String.sub header plen (String.length header - plen)
+            <> envtag_sla ()
+          then
+            Error
+              (Prev_envtag
+                 (String.sub header plen
+                    (String.length header - plen)))
           else
             match
               String.index_from_opt data (nl1 + 1) '\n'
@@ -3899,18 +4030,26 @@ let compile_cached_or_whole ~enabled ~dir ~key ~source ~whole :
     string * compile_outcome =
   if not enabled then (whole (), Whole_disabled)
   else
-    let out, outcome =
-      match load_prev_pair ~dir ~key with
-      | Error reason -> (whole (), Whole_fallback reason)
-      | Ok { prev_source; prev_out } ->
-          compile_prev_or_whole ~enabled:true ~prev_source
-            ~prev_out ~source ~whole
-    in
-    (match outcome with
-     | Cached_no_change -> ()
-     | Spliced | Whole_disabled | Whole_fallback _ ->
-         (try save_prev_pair ~dir ~key ~source ~out with _ -> ()));
-    (out, outcome)
+    match
+      with_defcache_lock ~dir
+        ~timeout_ms:(lock_timeout_ms_of_env ())
+        (fun () ->
+          let out, outcome =
+            match load_prev_pair ~dir ~key with
+            | Error reason -> (whole (), Whole_fallback reason)
+            | Ok { prev_source; prev_out } ->
+                compile_prev_or_whole ~enabled:true ~prev_source
+                  ~prev_out ~source ~whole
+          in
+          (match outcome with
+           | Cached_no_change -> ()
+           | Spliced | Whole_disabled | Whole_fallback _ ->
+               (try save_prev_pair ~dir ~key ~source ~out
+                with _ -> ()));
+          (out, outcome))
+    with
+    | Ok result -> result
+    | Error reason -> (whole (), Whole_fallback reason)
 
 (* True when the source carries an [@import] definition:
    such a source is not the expanded text a splice needs, so
@@ -4545,7 +4684,8 @@ module Textual_entry_store (S : STORE) = struct
      the unkeyed slot above stays for the step-33 witness. *)
   let meta_key_for key =
     meta_key ^ ":"
-    ^ Digest.to_hex (Digest.string (canonical_key key))
+    ^ Digest.to_hex
+        (Digest.string (canonical_key key ^ "\n" ^ envtag_sla ()))
 
   let save_keyed store key entry =
     S.set_meta store [ (meta_key_for key, textual_entry_encode entry) ]
@@ -4739,10 +4879,8 @@ type import_assemble_outcome =
    no textual hit happened.  Third: an entry was
    minted+persisted this run. *)
 
-let compile_import_or_whole ~enabled ~cache_dir ~source_dir ~key
+let compile_import_or_whole_locked ~cache_dir ~source_dir ~key
     ~root ~compile_textual ~whole : string * import_assemble_outcome =
-  if not enabled then (whole (), Import_disabled)
-  else
     match gather_import_deps ~dir:source_dir ~root with
     | None -> (whole (), Import_gather_refused)
     | Some deps -> (
@@ -4821,3 +4959,22 @@ let compile_import_or_whole ~enabled ~cache_dir ~source_dir ~key
                 ( out,
                   Import_assembled
                     (outcome, !splice_outcome, minted) )))
+
+(* Layer 2b step 68: import transaction under the same
+   [.defcache.lock]; timeout/unavailable runs [whole] and
+   neither reads nor writes any cache (reported as
+   [Import_store_unavailable], the existing no-cache outcome).
+   The nested prev-pair entry re-enters via the depth guard. *)
+let compile_import_or_whole ~enabled ~cache_dir ~source_dir ~key
+    ~root ~compile_textual ~whole : string * import_assemble_outcome =
+  if not enabled then (whole (), Import_disabled)
+  else
+    match
+      with_defcache_lock ~dir:cache_dir
+        ~timeout_ms:(lock_timeout_ms_of_env ())
+        (fun () ->
+          compile_import_or_whole_locked ~cache_dir ~source_dir
+            ~key ~root ~compile_textual ~whole)
+    with
+    | Ok result -> result
+    | Error _ -> (whole (), Import_store_unavailable)

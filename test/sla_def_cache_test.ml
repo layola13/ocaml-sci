@@ -4719,6 +4719,119 @@ let () =
   check "e2e67: 400-def successive chain x30 byte-equal off"
     !chain67_bench_ok;
 
+
+  (* layer2b-68: envtag + .defcache.lock (BEAR alignment).
+     Switch/build change changes tag; lock-timeout switch is
+     excluded from the tag; forged-tag pair refused whole and
+     healed; foreign-held lock times out to whole with no
+     cache read/write; nested lock re-enters; disabled path
+     creates no lock file. *)
+  check "e2e68env: switch or build change changes envtag"
+    (envtag_of_pairs ~build:"b1" [ ("SLA_MOVE", Some "0") ]
+     <> envtag_of_pairs ~build:"b1" [ ("SLA_MOVE", Some "1") ]
+     && envtag_of_pairs ~build:"b1" [ ("SLA_MOVE", None) ]
+        <> envtag_of_pairs ~build:"b2" [ ("SLA_MOVE", None) ]
+     && envtag_of_pairs ~build:"b1" [ ("SLA_MOVE", None) ]
+        = envtag_of_pairs ~build:"b1" [ ("SLA_MOVE", None) ]);
+  check "e2e68env: lock timeout excluded, codegen switches in"
+    (List.mem "SLA_DEFCACHE_LOCK_TIMEOUT_MS" envtag_excluded
+     && not (List.mem "SLA_DEFCACHE_LOCK_TIMEOUT_MS" envtag_switches)
+     && List.mem "SLA_MOVE" envtag_switches
+     && List.mem "SLA_DC_HELPER" envtag_switches);
+  check "e2e68env: lock timeout parsing default 5000"
+    (lock_timeout_ms_of_value None = 5000
+     && lock_timeout_ms_of_value (Some "250") = 250
+     && lock_timeout_ms_of_value (Some "0") = 0
+     && lock_timeout_ms_of_value (Some "junk") = 5000
+     && lock_timeout_ms_of_value (Some "-5") = 5000);
+  let env68_dir = cache_dir ^ "-env68" in
+  save_prev_pair ~dir:env68_dir ~key:"/probe/env68.sla"
+    ~source:mid2_v1 ~out:(Sla_frontend.compile_to_sa mid2_v1);
+  let env68_path =
+    prev_pair_path ~dir:env68_dir ~key:"/probe/env68.sla"
+  in
+  let env68_saved =
+    let ic = open_in_bin env68_path in
+    let d = really_input_string ic (in_channel_length ic) in
+    close_in ic; d
+  in
+  let env68_nl = String.index env68_saved '\n' in
+  write_file env68_path
+    (Printf.sprintf "sla-defcache-prev %d %s %s%s"
+       prev_format_version Sys.ocaml_version
+       (String.make 32 '0')
+       (String.sub env68_saved env68_nl
+          (String.length env68_saved - env68_nl)));
+  check "e2e68env: forged envtag pair refused"
+    (match load_prev_pair ~dir:env68_dir ~key:"/probe/env68.sla" with
+     | Error (Prev_envtag _) -> true
+     | _ -> false);
+  check "e2e68env: envtag mismatch whole fallback then healed"
+    (match
+       compile_cached_or_whole ~enabled:true ~dir:env68_dir
+         ~key:"/probe/env68.sla" ~source:mid2_v1
+         ~whole:(fun () -> Sla_frontend.compile_to_sa mid2_v1)
+     with
+     | out, Whole_fallback (Prev_envtag _) ->
+         out = Sla_frontend.compile_to_sa mid2_v1
+         && (match
+               load_prev_pair ~dir:env68_dir
+                 ~key:"/probe/env68.sla"
+             with
+             | Ok pair -> pair.prev_source = mid2_v1
+             | Error _ -> false)
+     | _ -> false);
+  check "e2e68lock: nested lock re-enters same dir"
+    (with_defcache_lock ~dir:env68_dir ~timeout_ms:1000 (fun () ->
+       with_defcache_lock ~dir:env68_dir ~timeout_ms:1000
+         (fun () -> 42))
+     = Ok (Ok 42));
+  let lock68_dir = cache_dir ^ "-lock68" in
+  ensure_dir_p lock68_dir;
+  (match Unix.fork () with
+   | 0 ->
+       let fd =
+         Unix.openfile
+           (Filename.concat lock68_dir ".defcache.lock")
+           [ Unix.O_CREAT; Unix.O_RDWR ] 0o644
+       in
+       Unix.lockf fd Unix.F_LOCK 0;
+       Unix.sleepf 2.0;
+       Unix._exit 0
+   | pid ->
+       Unix.sleepf 0.2;
+       let t0 = Unix.gettimeofday () in
+       let timed_out =
+         with_defcache_lock ~dir:lock68_dir ~timeout_ms:200
+           (fun () -> 1)
+         = Error Lock_timeout
+       in
+       let elapsed = Unix.gettimeofday () -. t0 in
+       Unix.putenv "SLA_DEFCACHE_LOCK_TIMEOUT_MS" "200";
+       let lock68_whole =
+         compile_cached_or_whole ~enabled:true ~dir:lock68_dir
+           ~key:"/probe/lock68.sla" ~source:mid2_v1
+           ~whole:(fun () -> Sla_frontend.compile_to_sa mid2_v1)
+       in
+       Unix.putenv "SLA_DEFCACHE_LOCK_TIMEOUT_MS" "5000";
+       ignore (Unix.waitpid [] pid);
+       check "e2e68lock: foreign lock times out, whole, no write"
+         (timed_out && elapsed < 1.5
+          && lock68_whole
+             = ( Sla_frontend.compile_to_sa mid2_v1,
+                 Whole_fallback Lock_timeout )
+          && not
+               (Sys.file_exists
+                  (prev_pair_path ~dir:lock68_dir
+                     ~key:"/probe/lock68.sla"))));
+  let lock68_off_dir = cache_dir ^ "-lock68off" in
+  check "e2e68lock: disabled creates no lock file"
+    (compile_cached_or_whole ~enabled:false ~dir:lock68_off_dir
+       ~key:"/probe/off.sla" ~source:mid2_v1
+       ~whole:(fun () -> "whole68")
+     = ("whole68", Whole_disabled)
+     && not (Sys.file_exists lock68_off_dir));
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
