@@ -1116,6 +1116,71 @@ let () =
      && not (enabled_of_flag_value (Some "yes"))
      && not (enabled_of_flag_value (Some "")));
 
+  (* layer 2b step 15: single-change detection from the
+     previous source, plus the prev-pair caller entry *)
+  check "detect single changed func"
+    (single_changed_def ~prev_source:mid2_v1 ~source:mid2_v2
+     = Ok "b");
+  check "detect no change falls back"
+    (single_changed_def ~prev_source:mid2_v1 ~source:mid2_v1
+     = Error No_change);
+  check "detect multiple changed falls back with names"
+    (single_changed_def ~prev_source:mid2_v1
+       ~source:
+         "const K: i32 = 10; fn a() -> i32 { return 2; } \
+          fn b() -> i32 { return a() + K + 41; } \
+          fn main() -> i32 { return b(); }"
+     = Error (Multiple_changed [ "a"; "b" ]));
+  check "detect lone const change falls back"
+    (single_changed_def ~prev_source:mid2_v1
+       ~source:
+         "const K: i32 = 11; fn a() -> i32 { return 1; } \
+          fn b() -> i32 { return a() + K + 40; } \
+          fn main() -> i32 { return b(); }"
+     = Error (Non_func_changed "K"));
+  check "detect added def is structure change"
+    (single_changed_def ~prev_source:mid2_v1
+       ~source:(mid2_v2 ^ " fn extra() -> i32 { return 0; }")
+     = Error Structure_changed);
+  let prev_calls = ref 0 in
+  let whole_mid2 () =
+    incr prev_calls;
+    Sla_frontend.compile_to_sa mid2_v2
+  in
+  check "prev-pair enabled splices detected def, no whole"
+    (compile_prev_or_whole ~enabled:true ~prev_source:mid2_v1
+       ~prev_out:(Sla_frontend.compile_to_sa mid2_v1)
+       ~source:mid2_v2 ~whole:whole_mid2
+     = (Sla_frontend.compile_to_sa mid2_v2, Spliced)
+     && !prev_calls = 0);
+  check "prev-pair enabled multiple runs whole once"
+    (match
+       compile_prev_or_whole ~enabled:true ~prev_source:mid2_v1
+         ~prev_out:(Sla_frontend.compile_to_sa mid2_v1)
+         ~source:
+           "const K: i32 = 10; fn a() -> i32 { return 2; } \
+            fn b() -> i32 { return a() + K + 41; } \
+            fn main() -> i32 { return b(); }"
+         ~whole:whole_mid2
+     with
+     | _, Whole_fallback (Multiple_changed [ "a"; "b" ]) ->
+         !prev_calls = 1
+     | _ -> false);
+  check "prev-pair disabled runs whole once"
+    (compile_prev_or_whole ~enabled:false ~prev_source:mid2_v1
+       ~prev_out:(Sla_frontend.compile_to_sa mid2_v1)
+       ~source:mid2_v2 ~whole:whole_mid2
+     = (Sla_frontend.compile_to_sa mid2_v2, Whole_disabled)
+     && !prev_calls = 2);
+  check "detection reason names are stable"
+    (fallback_reason_name No_change = "no_change"
+     && fallback_reason_name (Multiple_changed [ "a"; "b" ])
+        = "multiple_changed: a,b"
+     && fallback_reason_name (Non_func_changed "K")
+        = "non_func_changed: K"
+     && fallback_reason_name Structure_changed
+        = "structure_changed");
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

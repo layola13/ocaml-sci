@@ -1912,6 +1912,10 @@ type fallback_reason =
   | Generic_sibling of string
   | Lower_failed of string
   | Splice_rejected
+  | No_change
+  | Multiple_changed of string list
+  | Non_func_changed of string
+  | Structure_changed
 
 let fallback_reason_name = function
   | Parse_failed msg -> "parse_failed: " ^ msg
@@ -1922,6 +1926,11 @@ let fallback_reason_name = function
   | Generic_sibling name -> "generic_sibling: " ^ name
   | Lower_failed msg -> "lower_failed: " ^ msg
   | Splice_rejected -> "splice_rejected"
+  | No_change -> "no_change"
+  | Multiple_changed names ->
+      "multiple_changed: " ^ String.concat "," names
+  | Non_func_changed name -> "non_func_changed: " ^ name
+  | Structure_changed -> "structure_changed"
 
 let splice_source_changed ~prev_out ~name ~source :
     (string, fallback_reason) result =
@@ -2033,6 +2042,52 @@ let enabled_of_flag_value = function
 
 let enabled_of_env () =
   enabled_of_flag_value (Sys.getenv_opt "SLA_DEFCACHE")
+
+(* Layer 2b step 15: detect the one changed definition from
+   [prev_source] vs [source] so a real caller holding only the
+   previous source/output pair need not know [name] itself.
+   Conservative, [Error _] (whole fallback) unless the two
+   splits have identical (name, kind) sequences and exactly
+   one section hash differs, and that section is a [Func]:
+   added / removed / renamed / reordered definitions are
+   [Structure_changed], zero diffs [No_change], several diffs
+   [Multiple_changed], and a lone const/struct/impl/preamble
+   diff [Non_func_changed] (its dependents may all shift).
+   A comment-only edit inside the one function still counts
+   as changed; splicing its identical lowering is harmless. *)
+let single_changed_def ~prev_source ~source :
+    (string, fallback_reason) result =
+  let prev = split_definitions prev_source in
+  let cur = split_definitions source in
+  let shape defs = List.map (fun d -> (d.name, d.kind)) defs in
+  if shape prev <> shape cur then Error Structure_changed
+  else
+    let changed =
+      List.filter_map
+        (fun (a, b) ->
+           if a.hash = b.hash then None else Some b)
+        (List.combine prev cur)
+    in
+    match changed with
+    | [] -> Error No_change
+    | [ d ] when d.kind = Func -> Ok d.name
+    | [ d ] -> Error (Non_func_changed d.name)
+    | ds -> Error (Multiple_changed (List.map (fun d -> d.name) ds))
+
+(* Caller entry holding the previous source/output pair:
+   disabled runs [whole] untouched; enabled detects the one
+   changed function and splices, else runs [whole] once with
+   the detection/splice reason.  Persistence of the pair and
+   wiring into dump-sa stay with the caller (next step). *)
+let compile_prev_or_whole ~enabled ~prev_source ~prev_out
+    ~source ~whole : string * compile_outcome =
+  if not enabled then (whole (), Whole_disabled)
+  else
+    match single_changed_def ~prev_source ~source with
+    | Error reason -> (whole (), Whole_fallback reason)
+    | Ok name ->
+        compile_changed_or_whole ~enabled:true ~prev_out ~name
+          ~source ~whole
 
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 
