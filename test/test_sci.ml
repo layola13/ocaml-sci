@@ -182597,7 +182597,7 @@ L_D:
      && panb1_count t "sa_task_state" = 5
      && panb1_count t "and ecx, 4095" = 4
      && panb1_count t "mov eax, 231" = 1);
-  (* md1 (91936): sa_fs_metadata surface, all 33
+  (* md1 (91936): sa_fs_metadata surface, all 40
      names (metadata, metadata_json, 37 field
      getters counting st_ aliases, free) plus
      std metadata observational.  ASM handles
