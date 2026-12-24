@@ -3624,6 +3624,8 @@ let decl_signature = function
   | Sla_ast.Impl im -> ("impl", im.Sla_ast.itype)
   | Sla_ast.Const c -> ("const", c.Sla_ast.cname)
   | Sla_ast.Macro m -> ("macro", m.Sla_ast.mname)
+  | Sla_ast.Sublanguage_reg (kind, _) -> ("sublanguage", kind)
+  | Sla_ast.Shader sh -> ("shader", sh.Sla_ast.shname)
 
 let split_signature d =
   let strip prefix =

@@ -3199,7 +3199,8 @@ let monomorphize (prog : program) : program =
                                  (resolve_ty ctx [] p.mpspan)
                                  p.mpty })
                         m.mparams })
-         | Import _ -> Some d)
+         | Import _ -> Some d
+         | Sublanguage_reg _ | Shader _ -> Some d)
       prog.decls
   in
   process_fn_queue ctx;

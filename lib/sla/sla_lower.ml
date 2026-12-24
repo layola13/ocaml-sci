@@ -1592,6 +1592,17 @@ let const_lookup ctx span name =
 
 let rec eval_const_int ctx ty (e : expr) : int64 =
   let w v = wrap_bits v ty in
+  (* Comptime fold (BH): at i64 width the referee's checked
+     fold abandons on overflow (add/sub/mul, MIN / -1,
+     MIN % -1) and the text backend rejects the const decl
+     loudly; wrapping silently would diverge.  Narrower
+     widths keep the wrap-to-width semantics. *)
+  let checked64 = Sa_types.prim_type_bits ty >= 64 && is_signed_ty ty in
+  let overflow () =
+    err e.espan
+      "Overflow: comptime const expression overflows i64 (the \
+       referee fold abandons and rejects the const declaration)"
+  in
   match e.edesc with
   | Int_lit (lexeme, suf) -> w (const_bits_of_lexeme e.espan lexeme suf)
   | Ident name ->
@@ -1600,7 +1611,10 @@ let rec eval_const_int ctx ty (e : expr) : int64 =
        | _ ->
            err e.espan
              ("const '" ^ (name) ^ "' is not an integer const"))
-  | Unary (Neg, inner) -> w (Int64.neg (eval_const_int ctx ty inner))
+  | Unary (Neg, inner) ->
+      let x = eval_const_int ctx ty inner in
+      if checked64 && x = Int64.min_int then overflow ();
+      w (Int64.neg x)
   | Unary (Bit_not, inner) -> w (Int64.lognot (eval_const_int ctx ty inner))
   | Cast (inner, Prim pt) when is_integer_ty pt ->
       if const_expr_is_float ctx inner then
@@ -1614,15 +1628,35 @@ let rec eval_const_int ctx ty (e : expr) : int64 =
       let x = eval_const_int ctx ty a in
       let y = eval_const_int ctx ty b in
       (match op with
-       | Add -> w (Int64.add x y)
-       | Sub -> w (Int64.sub x y)
-       | Mul -> w (Int64.mul x y)
+       | Add ->
+           let r = Int64.add x y in
+           if checked64
+              && ((x > 0L && y > 0L && r < 0L)
+                  || (x < 0L && y < 0L && r > 0L))
+           then overflow ();
+           w r
+       | Sub ->
+           let r = Int64.sub x y in
+           if checked64
+              && ((x > 0L && y < 0L && r < 0L)
+                  || (x < 0L && y > 0L && r > 0L))
+           then overflow ();
+           w r
+       | Mul ->
+           let r = Int64.mul x y in
+           if checked64 && x <> 0L && Int64.div r x <> y then
+             overflow ();
+           w r
        | Div ->
            if y = 0L then err e.espan "const division by zero";
+           if checked64 && x = Int64.min_int && y = -1L then
+             overflow ();
            w (if is_signed_ty ty then Int64.div x y
               else Int64.unsigned_div x y)
        | Rem ->
            if y = 0L then err e.espan "const division by zero";
+           if checked64 && x = Int64.min_int && y = -1L then
+             overflow ();
            w (if is_signed_ty ty then Int64.rem x y
               else Int64.unsigned_rem x y)
        | Bit_and -> w (Int64.logand x y)
@@ -21418,6 +21452,44 @@ let lower_program (prog : program) : string =
                im.imethods
          | _ -> [])
       prog.decls;
+  (* Declaration sublanguage (BH, referee J-1): registrations
+     validate against the bound kinds, shader declarations
+     enter the shared top-level name table (a shader may not
+     reuse a function/struct/enum/const/macro name, nor
+     another shader's) and are checked by Sla_sublanguage;
+     they lower to no SA (target emission is library code). *)
+  let shader_names = Hashtbl.create 4 in
+  List.iter
+    (fun d ->
+       match d with
+       | Sublanguage_reg (kind, span) ->
+           if not (Sla_sublanguage.is_bound_kind kind) then
+             err span
+               (Printf.sprintf
+                  "SublanguageNotBound: no sub-parser is registered \
+                   for declaration kind `%s`"
+                  kind)
+       | Shader sh ->
+           if Hashtbl.mem shader_names sh.shname
+              || Hashtbl.mem sigs sh.shname
+              || Hashtbl.mem structs sh.shname
+              || Hashtbl.mem enums sh.shname
+              || Hashtbl.mem macros sh.shname
+              || List.exists
+                   (function
+                     | Const cd -> cd.cname = sh.shname
+                     | _ -> false)
+                   prog.decls
+           then
+             err sh.shspan
+               (Printf.sprintf
+                  "Redeclaration: shader `%s` redeclares a top-level \
+                   name in sla (the top-level namespace is shared)"
+                  sh.shname);
+           Hashtbl.add shader_names sh.shname ();
+           Sla_sublanguage.check_shader sh
+       | _ -> ())
+    prog.decls;
   build_consts ctx prog;
   List.iter
     (fun d ->
@@ -21432,7 +21504,8 @@ let lower_program (prog : program) : string =
                 lower_func ctx full)
              im.imethods
        | Test t -> lower_test ctx t
-       | Import _ | Struct _ | Enum _ | Const _ | Macro _ -> ())
+       | Import _ | Struct _ | Enum _ | Const _ | Macro _
+       | Sublanguage_reg _ | Shader _ -> ())
     prog.decls;
   (* Unit 19 fix4: emit the generated deep-copy helpers for
      recursive aggregate types.  Each body is the same byte copy

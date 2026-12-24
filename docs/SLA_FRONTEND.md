@@ -2270,3 +2270,28 @@ aliasing (`let r = &x; *r = 9` does not write back to the
 register binding `x` until a call drain; field/index
 borrows write through), referee corpus defer/borrow
 sweep, async defer state machines.
+
+## BH sublanguage/shader/comptime (2026-12-24)
+
+Declaration sublanguage registration lands with the referee
+J-1 semantics: `@sublanguage shader;` registers the kind for
+the rest of the file (registration is load-bearing — without
+it a `shader` declaration is not recognised; an unbound kind
+is `SublanguageNotBound`). The shader sub-parser produces a
+typed SLASL declaration (`priority`, `@global struct`,
+`@input`/`@param`, `@const` comptime literals, `var`,
+`init`/`vertex`/`fragment` stage blocks) checked by
+`Sla_sublanguage` (declaration/dimension/stage rules, named
+diagnostics `ShaderStageViolation`,
+`ShaderDimensionMismatch`, `ShaderDuplicateName`,
+`ShaderConstTypeMismatch`, ...). A shader name enters the
+shared top-level namespace; target emission is library code
+(referee J-7), so a shader declaration lowers to no SA.
+Comptime: i64 const folds now reject overflow loudly
+(add/sub/mul, `MIN / -1`, `MIN % -1`, `-MIN`) matching the
+referee abandoned-fold caliber instead of wrapping; narrower
+widths keep wrap-to-width. Gates: test_sla 988/0 (964 + 24),
+sla_def_cache_test 748/0, native dump-sa -> build-asm ->
+as/ld probe rc0. Unproven: shader target emission/linker
+(J-7 library code, not compiler), `@check_hook` (J-5),
+referee corpus sweep.
