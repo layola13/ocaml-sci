@@ -12766,7 +12766,13 @@ let emit_builtins m buf =
     e "    ret"
   end;
   if (declared "pthread_spawn" || declared "pthread_spawn_detached") && not (defined "pthread_spawn") then begin
+    (* th1 guard (91743): child stores its result for
+       sa_thread_raw_pthread_join; parent records the
+       joinable handle (detached spawns record none,
+       mirroring interp thread_results). *)
     e "pthread_spawn:";
+    e "    mov qword ptr [rip + sa_thread_detached], 0";
+    e ".Lpthread_spawn_go:";
     e "    mov [rip + sa_thread_entry], rdi";
     e "    mov [rip + sa_thread_arg], rsi";
     e "    xor edi, edi";
@@ -12788,13 +12794,19 @@ let emit_builtins m buf =
     e "    mov eax, 56";
     e "    syscall";
     e "    test rax, rax";
+    e "    js .Lpthread_spawn_fail";
     e "    jnz .Lpthread_spawn_parent";
     e "    mov rdi, [rip + sa_thread_arg]";
     e "    call qword ptr [rip + sa_thread_entry]";
+    e "    mov [rip + sa_thread_result], rax";
     e "    mov eax, 60";
     e "    syscall";
     e "    ud2";
     e ".Lpthread_spawn_parent:";
+    e "    cmp qword ptr [rip + sa_thread_detached], 0";
+    e "    jne .Lpthread_spawn_ret";
+    e "    mov [rip + sa_thread_raw_handle], rax";
+    e ".Lpthread_spawn_ret:";
     e "    ret";
     e ".Lpthread_spawn_fail:";
     e "    xor eax, eax";
@@ -12823,7 +12835,27 @@ let emit_builtins m buf =
   end;
   if declared "pthread_spawn_detached" && not (defined "pthread_spawn_detached") then begin
     e "pthread_spawn_detached:";
-    e "    jmp pthread_spawn"
+    e "    mov qword ptr [rip + sa_thread_detached], 1";
+    e "    jmp .Lpthread_spawn_go"
+  end;
+  (* th1 guard (91743): null out slot loud with the
+     interp store-to-non-pointer text (as/into/raw_join). *)
+  if List.exists
+       (fun n -> declared n && not (defined n))
+       [ "sa_thread_as_pthread_t"; "sa_thread_into_pthread_t";
+         "sa_thread_raw_pthread_join" ]
+  then begin
+    e ".Lth_msg_store: .ascii \"error[Runtime]: store to non-pointer\\n\"";
+    e ".Lth_loud_store:";
+    e "    lea rsi, [rip + .Lth_msg_store]";
+    e "    mov edx, 37";
+    e "    mov eax, 1";
+    e "    mov edi, 2";
+    e "    syscall";
+    e "    mov eax, 231";
+    e "    mov edi, 1";
+    e "    syscall";
+    e "    ud2"
   end;
   if declared "sa_thread_current_id" && not (defined "sa_thread_current_id") then begin
     e "sa_thread_current_id:";
@@ -12839,6 +12871,8 @@ let emit_builtins m buf =
   end;
   if declared "sa_thread_as_pthread_t" && not (defined "sa_thread_as_pthread_t") then begin
     e "sa_thread_as_pthread_t:";
+    e "    test rsi, rsi";
+    e "    jz .Lth_loud_store";
     e "    test rdi, rdi";
     e "    jnz .Lthread_at_valid";
     e "    mov qword ptr [rsi], 0";
@@ -12852,6 +12886,8 @@ let emit_builtins m buf =
   end;
   if declared "sa_thread_into_pthread_t" && not (defined "sa_thread_into_pthread_t") then begin
     e "sa_thread_into_pthread_t:";
+    e "    test rsi, rsi";
+    e "    jz .Lth_loud_store";
     e "    test rdi, rdi";
     e "    jnz .Lthread_it_valid";
     e "    mov qword ptr [rsi], 0";
@@ -12866,17 +12902,37 @@ let emit_builtins m buf =
   if declared "sa_thread_raw_pthread_join" && not (defined "sa_thread_raw_pthread_join") then begin
     e "sa_thread_raw_pthread_join:";
     e "    test rsi, rsi";
-    e "    jz .Lthread_rpj_null";
+    e "    jz .Lth_loud_store";
     e "    mov dword ptr [rsi], 0";
-    e "    test rdi, rdi";
+    e "    mov rax, rdi";
+    e "    shl rax, 1";
+    e "    sar rax, 1";
+    e "    test rax, rax";
     e "    jz .Lthread_rpj_bad";
+    e "    cmp rax, [rip + sa_thread_raw_handle]";
+    e "    jne .Lthread_rpj_bad";
+    e "    push rbx";
+    e "    mov rbx, rsi";
+    e ".Lthread_rpj_wait:";
+    e "    mov rax, [rip + sa_thread_tid]";
+    e "    test rax, rax";
+    e "    jz .Lthread_rpj_done";
+    e "    lea rdi, [rip + sa_thread_tid]";
+    e "    xor esi, esi";
+    e "    mov rdx, rax";
+    e "    xor r10d, r10d";
+    e "    mov eax, 202";
+    e "    syscall";
+    e "    jmp .Lthread_rpj_wait";
+    e ".Lthread_rpj_done:";
+    e "    mov rax, [rip + sa_thread_result]";
+    e "    mov dword ptr [rbx], eax";
+    e "    mov qword ptr [rip + sa_thread_raw_handle], 0";
+    e "    pop rbx";
     e "    xor eax, eax";
     e "    ret";
     e ".Lthread_rpj_bad:";
     e "    mov eax, 2";
-    e "    ret";
-    e ".Lthread_rpj_null:";
-    e "    mov eax, 1";
     e "    ret"
   end;
   (* ---- task / chan / sync / coop / global externs ----
@@ -13120,16 +13176,31 @@ let emit_builtins m buf =
       e "    xor eax, eax";
       e "    ret"
     end;
+    (* th1 guard (91743): null mutex/cond use static
+       stand-in words, mirroring interp key (-1,0) /
+       broadcast no-op instead of SIGSEGV. *)
     if thr_declared "sa_thr_mutex_lock" then begin
       e "sa_thr_mutex_lock:";
+      e "    test rdi, rdi";
+      e "    jnz .Lthr_ml_go";
+      e "    lea rdi, [rip + sa_thr_null_mutex]";
+      e ".Lthr_ml_go:";
       e "    jmp .Lthr_mutex_lock"
     end;
     if thr_declared "sa_thr_mutex_unlock" then begin
       e "sa_thr_mutex_unlock:";
+      e "    test rdi, rdi";
+      e "    jnz .Lthr_mu_go";
+      e "    lea rdi, [rip + sa_thr_null_mutex]";
+      e ".Lthr_mu_go:";
       e "    jmp .Lthr_mutex_unlock"
     end;
     if thr_declared "sa_thr_cond_broadcast" then begin
       e "sa_thr_cond_broadcast:";
+      e "    test rdi, rdi";
+      e "    jnz .Lthr_cb_go";
+      e "    lea rdi, [rip + sa_thr_null_cond]";
+      e ".Lthr_cb_go:";
       e "    lock add dword ptr [rdi], 1";
       e "    mov esi, 1";
       e "    mov edx, 0x7fffffff";
@@ -13143,6 +13214,14 @@ let emit_builtins m buf =
     end;
     if thr_declared "sa_thr_cond_wait" then begin
       e "sa_thr_cond_wait:";
+      e "    test rdi, rdi";
+      e "    jnz .Lthr_cw_cok";
+      e "    lea rdi, [rip + sa_thr_null_cond]";
+      e ".Lthr_cw_cok:";
+      e "    test rsi, rsi";
+      e "    jnz .Lthr_cw_mok";
+      e "    lea rsi, [rip + sa_thr_null_mutex]";
+      e ".Lthr_cw_mok:";
       e "    push rbx";
       e "    push r12";
       e "    push r13";
@@ -57679,7 +57758,7 @@ end;
     e "    xor eax, eax";
     e "    ret";
     e ".Ltls_bad:";
-    e "    mov eax, -22";
+    e "    mov rax, -22";
     e "    ret";
 end;
   if declared "sa_thread_local_slot" && not (defined "sa_thread_local_slot") then begin
@@ -57690,7 +57769,7 @@ end;
     e "    mov rcx, rax";
     e "    shr rcx, 32";
     e "    xor rax, rcx";
-    e "    and rax, 63";
+    e "    and rax, 4095";
     e "    mov [rsp+8], rax";
     e "    mov qword ptr [rsp+16], 0";
     e ".Lts_loop:";
@@ -57714,10 +57793,10 @@ end;
     e "    je .Lts_found";
     e "    mov rax, [rsp+8]";
     e "    inc rax";
-    e "    and rax, 63";
+    e "    and rax, 4095";
     e "    mov [rsp+8], rax";
     e "    inc qword ptr [rsp+16]";
-    e "    cmp qword ptr [rsp+16], 64";
+    e "    cmp qword ptr [rsp+16], 4096";
     e "    jb .Lts_loop";
     e "    lea rax, [rip + sa_tl_table + 8]";
     e "    add rsp, 40";
@@ -131690,6 +131769,9 @@ let emit_asm m =
   e "sa_thread_entry: .quad 0";
   e "sa_thread_arg: .quad 0";
   e "sa_thread_tid: .quad 0";
+  e "sa_thread_result: .quad 0";
+  e "sa_thread_raw_handle: .quad 0";
+  e "sa_thread_detached: .quad 0";
   e "sa_cb_tail: .quad 0";
   e "sa_rand_state: .quad 88172645463325252";
   e "sa_task_next: .quad 0";
@@ -131742,7 +131824,7 @@ let emit_asm m =
   e "sa_my_msg: .skip 262144";
   e "sa_my_scratch: .skip 65536";
   e "sa_wait_status_buf: .skip 16";
-  e "sa_tl_table: .skip 1536";
+  e "sa_tl_table: .skip 98304";
   e "sa_wait_rusage_buf: .skip 16";
   e "sa_compat_page: .skip 4096";
   e "sa_dlopen_cookie: .skip 8";
@@ -131756,6 +131838,8 @@ let emit_asm m =
   e "sa_modstate_tab: .skip 65536";
   e "sa_modstate_count: .skip 8";
   e "sa_thr_tls_slot: .skip 8";
+  e "sa_thr_null_mutex: .skip 8";
+  e "sa_thr_null_cond: .skip 8";
   e "sa_thr_errno_slot: .skip 8";
   e "sa_thr_sig_mask: .skip 8";
   e "sa_thr_sig_installed: .skip 8";

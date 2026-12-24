@@ -8375,8 +8375,10 @@ static SA_UNUSED int sa_cx_futex(uint32_t *u, int op, uint32_t v,
   return -1;
 #endif
 }
+static uint32_t sa_cx_thr_null_mutex SA_UNUSED;
+static uint32_t sa_cx_thr_null_cond SA_UNUSED;
 static SA_UNUSED int32_t sa_cx_thr_mutex_lock(void *m) {
-  uint32_t *w = (uint32_t *)m;
+  uint32_t *w = (uint32_t *)(m ? m : (void *)&sa_cx_thr_null_mutex);
   uint32_t exp = 0;
   if (__atomic_compare_exchange_n(w, &exp, 1u, 0,
                                   __ATOMIC_ACQUIRE,
@@ -8389,14 +8391,14 @@ static SA_UNUSED int32_t sa_cx_thr_mutex_lock(void *m) {
   }
 }
 static SA_UNUSED int32_t sa_cx_thr_mutex_unlock(void *m) {
-  uint32_t *w = (uint32_t *)m;
+  uint32_t *w = (uint32_t *)(m ? m : (void *)&sa_cx_thr_null_mutex);
   if (__atomic_exchange_n(w, 0u, __ATOMIC_RELEASE) == 2u)
     sa_cx_futex(w, 1, 1u, -1);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_thr_cond_wait(void *c, void *m,
                                              int64_t timeout_ms) {
-  uint32_t *seq = (uint32_t *)c;
+  uint32_t *seq = (uint32_t *)(c ? c : (void *)&sa_cx_thr_null_cond);
   uint32_t s0 = __atomic_load_n(seq, __ATOMIC_RELAXED);
   int32_t rc = 0;
   sa_cx_thr_mutex_unlock(m);
@@ -8431,7 +8433,7 @@ static SA_UNUSED int32_t sa_cx_thr_cond_wait(void *c, void *m,
   return rc;
 }
 static SA_UNUSED int32_t sa_cx_thr_cond_broadcast(void *c) {
-  uint32_t *seq = (uint32_t *)c;
+  uint32_t *seq = (uint32_t *)(c ? c : (void *)&sa_cx_thr_null_cond);
   __atomic_add_fetch(seq, 1u, __ATOMIC_RELEASE);
   sa_cx_futex(seq, 1, 0x7fffffffu, -1);
   return 0;
@@ -31081,8 +31083,13 @@ static SA_UNUSED void *sa_cx_tk_local_slot_impl(int64_t key) {
   sa_cx_tk_tls = t;
   return t->cell;
 }
+static SA_UNUSED void sa_cx_tk_loud_store(void) {
+  fprintf(stderr, "error[Runtime]: store to non-pointer\n");
+  exit(1);
+}
 static SA_UNUSED int32_t sa_cx_tk_pthread_t(uint64_t h, void *out) {
-  if (out) sa_cx_slot64(out, h);
+  if (!out) sa_cx_tk_loud_store();
+  sa_cx_slot64(out, h);
   return h == 0 ? 2 : 0;
 }
 #if !defined(_WIN32)
@@ -31266,7 +31273,8 @@ static SA_UNUSED int32_t sa_cx_tk_raw_join(int64_t raw, void *out) {
   int claim, rc;
   sa_cx_tk_thread *t;
   int64_t result;
-  if (out) sa_cx_slot32(out, 0);
+  if (!out) sa_cx_tk_loud_store();
+  sa_cx_slot32(out, 0);
   if (raw == 0) return 2;
   claim = sa_cx_tk_join_claim(raw, &tid);
   if (claim == -2) return 2;
