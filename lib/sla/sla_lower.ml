@@ -14382,9 +14382,19 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
            (Imm "0", Prim Sa_types.Void)
        | ("rotate_left" | "rotate_right"), _ ->
            err e.espan "rotate takes exactly one argument"
-       | ("iter" | "into_iter"), [] ->
+       | "iter", [] ->
            (match place_of_expr recv with
             | Some place -> check_place_read ctx e.espan place
+            | None -> ());
+           (Reg (vec_iter_make ctx home), Iter_ty elem)
+       | "into_iter", [] ->
+           (* BV: into_iter consumes the Vec (referee move
+              semantics); a later read of the same place is
+              UseAfterMove.  iter above only borrows. *)
+           (match place_of_expr recv with
+            | Some place ->
+                mark_place_moved ctx env e.espan place
+                  "by Vec into_iter"
             | None -> ());
            (Reg (vec_iter_make ctx home), Iter_ty elem)
        | ("iter" | "into_iter"), _ ->

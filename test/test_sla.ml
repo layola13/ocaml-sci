@@ -5794,7 +5794,24 @@ let test_bq_demos () =
     "fn main() -> i32 { let data: [i32; 4] = [1, 2, 3, 4]; \
        let third = unsafe { *data.as_ptr().add(2) }; \
        return third; }"
-    3
+    3;
+  (* BV: Vec into_iter consumes its place; iter only borrows. *)
+  expect_run "bv vec into_iter sum once"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+       v.push(1); v.push(2); v.push(3); \
+       return v.into_iter().sum(); }"
+    6;
+  expect_run "bv vec iter sum then reuse"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+       v.push(1); v.push(2); v.push(3); \
+       let a: i32 = v.iter().sum(); \
+       return a + v.into_iter().sum(); }"
+    12;
+  expect_sla_error "bv reject vec into_iter reuse"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+       v.push(1); let a: i32 = v.into_iter().sum(); \
+       return a + v.into_iter().sum(); }"
+    "UseAfterMove"
 
 
 let () =
