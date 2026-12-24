@@ -2425,6 +2425,10 @@ let collect_ref_names prog changed_body changed_sig_tys =
         walk_expr lo;
         walk_expr hi;
         walk_block b
+    | Sla_ast.For_keys (n, recv, b) ->
+        add n;
+        walk_expr recv;
+        walk_block b
   in
   (match changed_body with
    | Some body -> walk_block body

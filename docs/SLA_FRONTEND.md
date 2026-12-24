@@ -499,18 +499,32 @@ constructs or unresolved imports, 0 test-fail.
   `remove(k)` returning whether the element was present,
   `contains_key`, `contains`, `clear`,
   and both `len(m)` and `m.len()` (referee
-  `test_unit_p0_hashmap_len`).  Bare `get`/`copied` values
+  `test_unit_p0_hashmap_len`), plus key iteration
+  `for k in m.keys() { ... }` / `for k in keys(m) { ... }`
+  for maps and sets (an optional `&` borrow marker on
+  either spelling is accepted): the collection is
+  deep-copied into a snapshot at loop entry, so the body
+  may insert/remove/clear the original without affecting
+  the keys visited; hash collections iterate in insertion
+  order, B-tree collections in sorted key order; a string
+  key binding borrows the snapshot bytes (by-value uses
+  copy it), an `i32` key is a per-iteration copy, and
+  `break`/`continue` target the keys loop like any other.
+  Bare `get`/`copied` values
   reject loudly (the generic `Option` surface is not
   modelled for maps), as do bare `remove`,
-  `keys`/`values`, iteration,
+  `keys()`/`keys(m)` as a value, `values` iteration,
+  direct `for k in m` iteration,
   indexing, equality, formatting, string values, and
   map/set parameters, returns, and fields (generic
   annotations are outside the subset).
 - Representation: the Vec home shape (24-byte
   `stack_alloc` home over a heap entry buffer, growth
   max(4, 2*cap)) with entries in insertion order found by
-  linear scan — no iteration surface is exposed, so hash
-  vs B-tree ordering is unobservable.  String keys are
+  linear scan — key iteration snapshots the entries (and
+  sorts the snapshot for B-tree collections), so hash
+  insertion order is the hash iteration order and B-tree
+  iteration is sorted.  String keys are
   copied into fresh heap allocations on insert (a stored
   key never aliases the caller's buffer) and compared
   through `__sla_str_eq`.  Value semantics at every
@@ -524,7 +538,7 @@ constructs or unresolved imports, 0 test-fail.
   268, 269, 273) join Arm A stdout-asserted, referee
   `tests/` map/set cases run verbatim in Arm E (get
   chains, map clear, tailcall get-copied, sets smoke
-  pass; keys/bare-remove/generic-Option cases stay loud);
+  pass; bare-remove/generic-Option cases stay loud);
   full-corpus scan 890/925 pass (unit 9: 880, +10 exactly
   the collection targets), 0 test-failures, 0 regressions.
 - Still loudly rejected: move/borrow parameters
@@ -2017,8 +2031,7 @@ derived `debug` prints insertion order as
 `{"k": v, ...}` / `{"a", ...}` (string keys quoted, `i32`
 keys bare) through a recursive assoc helper over the lowering
 intrinsics `__derive_coll_key_str`/`key_i32`/`val`/
-`contains`/`get` (there is no source-level collection
-iteration).  `Default` is the empty collection; `Copy` over a
+`contains`/`get`.  `Default` is the empty collection; `Copy` over a
 map/set field is loud.  Slice fields `&[T]` derive
 elementwise like `Vec<T>` (debug `[a, b]`), are always
 `Copy` (a non-owning pair), and default to the empty slice;
@@ -2161,8 +2174,9 @@ The referee basic corpus is fully covered (925/925 at
 unit 17), so further units widen the loudly-rejected
 surface above rather than chasing corpus demos.
 Candidates already pinned by referee `tests/` cases
-that still expect loud rejection in Arm E: map
-`remove` and B-tree `keys`, and optional chaining.
+that still expect loud rejection in Arm E: optional
+chaining.  (Map/set `remove` and `for k in m.keys()` /
+`for k in keys(m)` key iteration landed 2026-12-24.)
 (Plain-`Option` `copied`/`unwrap_or_default` landed
 2026-12-24: test_sla 880/0, native probe
 7,0,0/hi/len=0/11,0.)

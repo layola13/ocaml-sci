@@ -2720,6 +2720,23 @@ and rewrite_stmt ctx subst env (s : stmt) : stmt * env =
                rewrite_block ctx subst ((name, varty) :: env)
                  ~expected:None body )),
         env )
+  | For_keys (name, recv, body) ->
+      let recv' = rewrite_expr ctx subst env ~expected:None recv in
+      let varty =
+        match infer_ty ctx subst env recv' with
+        | Some (Map_ty (_, key)) | Some (Set_ty (_, key)) -> (
+            match !key with
+            | Some Str_key -> Prim Sa_types.Ptr
+            | Some I32_key -> Prim Sa_types.I32
+            | None -> Prim Sa_types.Ptr)
+        | _ -> Prim Sa_types.Ptr
+      in
+      ( mk
+          (For_keys
+             ( name, recv',
+               rewrite_block ctx subst ((name, varty) :: env)
+                 ~expected:None body )),
+        env )
   | Break -> (s, env)
   | Continue -> (s, env)
 

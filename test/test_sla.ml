@@ -2660,6 +2660,116 @@ let test_unit10 () =
      println(\"{},{},{} {}\", s.remove(\"a\"), s.remove(\"a\"), \
        s.contains(\"b\"), s.len()); return 0; }"
     0 "true,false,true 1\n";
+  expect_run_stdout "hashmap keys iteration insertion order"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"b\", 2); m.insert(\"a\", 1); m.insert(\"c\", 3); \
+     let out = \"\"; let t: i32 = 0; \
+     for k in m.keys() { out = format(\"{}{}\", out, k); \
+       t = t + m.get(k).copied().unwrap_or_default(); }; \
+     println(\"{},{},{}\", out, t, len(m)); return 0; }"
+    0 "bac,6,3\n";
+  expect_run_stdout "keys free function int map and set"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(3, 30); m.insert(1, 10); m.insert(2, 20); \
+     let t: i32 = 0; let n: i32 = 0; \
+     for k in keys(m) { t = t + k; n = n + 1; }; \
+     let s = HashSet::new(); s.insert(5); s.insert(7); s.insert(5); \
+     let u: i32 = 0; for k in keys(s) { u = u + k; }; \
+     println(\"{},{},{}\", t, n, u); return 0; }"
+    0 "6,3,12\n";
+  expect_run_stdout "btree keys iteration sorted"
+    "fn main() -> i32 { let m = BTreeMap::new(); \
+     m.insert(\"pear\", 3); m.insert(\"apple\", 1); \
+     m.insert(\"fig\", 2); m.insert(\"apple\", 9); \
+     let out = \"\"; \
+     for k in m.keys() { out = format(\"{}{},\", out, k); }; \
+     let s = BTreeSet::new(); s.insert(\"z\"); s.insert(\"m\"); \
+     s.insert(\"a\"); let out2 = \"\"; \
+     for k in keys(s) { out2 = format(\"{}{}\", out2, k); }; \
+     println(\"{}{}\", out, out2); return 0; }"
+    0 "apple,fig,pear,amz\n";
+  expect_run_stdout "keys iteration snapshot mutation"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"a\", 1); m.insert(\"b\", 2); m.insert(\"c\", 3); \
+     let out = \"\"; \
+     for k in m.keys() { out = format(\"{}{}\", out, k); \
+       m.remove(k).unwrap_or_default(); m.insert(\"z\", 26); }; \
+     println(\"{},{},{}\", out, len(m), \
+       m.get(\"z\").copied().unwrap_or_default()); return 0; }"
+    0 "abc,1,26\n";
+  expect_run_stdout "keys iteration break continue empty"
+    "fn main() -> i32 { let s = HashSet::new(); \
+     s.insert(1); s.insert(2); s.insert(3); s.insert(4); \
+     let t: i32 = 0; \
+     for k in s.keys() { if k == 2 { continue; }; \
+       if k == 4 { break; }; t = t + k; }; \
+     let e = HashMap::new(); e.insert(\"x\", 1); e.clear(); \
+     let n: i32 = 0; for k in e.keys() { n = n + len(k) as i32; }; \
+     println(\"{},{}\", t, n); return 0; }"
+    0 "4,0\n";
+  expect_run_stdout "keys iteration nested return shadow"
+    "fn find() -> i32 { let m = HashMap::new(); \
+     m.insert(\"a\", 1); m.insert(\"b\", 2); \
+     for k in m.keys() { \
+       if str_eq(k, \"b\") { return m.get(k).copied().unwrap_or_default(); }; }; \
+     return 0; } \
+     fn main() -> i32 { let k = 100; let s = HashSet::new(); \
+     s.insert(1); s.insert(2); let t: i32 = 0; \
+     for k in s.keys() { for j in keys(s) { t = t + k * j; }; }; \
+     println(\"{},{},{}\", find(), t, k); return 0; }"
+    0 "2,9,100\n";
+  expect_run_stdout "keys iteration borrow spelling and field"
+    "@derive(Default) struct M { a: HashMap<string, i32> } \
+     fn main() -> i32 { let x = M::default(); \
+     x.a.insert(\"b\", 2); x.a.insert(\"a\", 1); \
+     let out = \"\"; \
+     for k in &x.a.keys() { out = format(\"{}{}\", out, k); }; \
+     let out2 = \"\"; \
+     for k in &keys(x.a) { out2 = format(\"{}{}\", out2, k); }; \
+     println(\"{},{}\", out, out2); return 0; }"
+    0 "ba,ba\n";
+  expect_run_stdout "keys iteration key reuse and assign"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"aa\", 1); m.insert(\"b\", 2); \
+     let t: i32 = 0; \
+     for k in m.keys() { let c = k; t = t + len(c) as i32 + len(k) as i32; \
+       k = \"zz\"; t = t + len(k) as i32; }; \
+     println(\"{}\", t); return 0; }"
+    0 "10\n";
+  expect_run_stdout "keys break continue keeps outer collections"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"b\", 2); m.insert(\"a\", 1); m.insert(\"c\", 3); \
+     let s = HashSet::new(); \
+     s.insert(3); s.insert(1); s.insert(2); s.insert(4); \
+     let u: i32 = 0; \
+     for k in s.keys() { if k == 1 { continue; }; \
+       if k == 4 { break; }; u = u + k; }; \
+     let snap = \"\"; \
+     for k in m.keys() { snap = format(\"{}{}\", snap, k); \
+       m.remove(k).unwrap_or_default(); m.insert(\"z\", 26); }; \
+     println(\"{},{},{},{}\", u, snap, len(m), len(s)); return 0; }"
+    0 "5,bac,1,4\n";
+  expect_sla_error "reject keys bare value"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"a\", 1); let ks = m.keys(); return 0; }"
+    "keys() is not a value";
+  expect_sla_error "reject keys free bare value"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"a\", 1); let ks = keys(m); return 0; }"
+    "keys(m) is not a value";
+  expect_sla_error "reject values iteration"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     m.insert(\"a\", 1); let t: i32 = 0; \
+     for v in m.values() { t = t + v; }; return t; }"
+    "for over values";
+  expect_sla_error "reject keys uninferred"
+    "fn main() -> i32 { let m = HashMap::new(); \
+     for k in m.keys() { println(\"{}\", k); }; return 0; }"
+    "not yet inferred";
+  expect_sla_error "reject keys non collection"
+    "fn main() -> i32 { let xs = 3; \
+     for k in xs.keys() { println(\"{}\", k); }; return 0; }"
+    "needs a map or set receiver";
   (* Negatives: outside the unit-10 subset, loudly. *)
   expect_sla_error "reject btreemap int key"
     "fn main() -> i32 { let m = BTreeMap::new(); m.insert(1, 2); \

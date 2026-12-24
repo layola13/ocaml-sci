@@ -281,6 +281,10 @@ and stmt_desc =
   | While of expr * block
   | For of string * expr * expr * block
       (* loop variable, range start, range end (exclusive), body *)
+  | For_keys of string * expr * block
+      (* loop variable, map/set receiver, body: [for k in
+         m.keys()] / [for k in keys(m)] key iteration over a
+         snapshot of the collection taken at loop entry *)
   | Break
   | Continue
 

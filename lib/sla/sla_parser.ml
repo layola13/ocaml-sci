@@ -1698,19 +1698,49 @@ and parse_for st =
   let name = expect_ident st "a loop variable name" in
   expect_kw st "in";
   let lo = parse_expr st in
-  (match kind st with
-   | Sla_lexer.Symbol Sla_lexer.Range -> advance st
-   | _ ->
-       unsupported st
-         "for over collections (only integer ranges 'for i in lo..hi')");
-  (match kind st with
-   | Sla_lexer.Symbol Sla_lexer.Equal ->
-       unsupported st "inclusive ranges (..=)"
-   | _ -> ());
-  let hi = parse_expr st in
-  let body = parse_block st in
-  ignore (accept_sym st Sla_lexer.Semicolon);
-  { sdesc = For (name, lo, hi, body); sspan = sp }
+  match kind st with
+  | Sla_lexer.Symbol Sla_lexer.Range ->
+      advance st;
+      (match kind st with
+       | Sla_lexer.Symbol Sla_lexer.Equal ->
+           unsupported st "inclusive ranges (..=)"
+       | _ -> ());
+      let hi = parse_expr st in
+      let body = parse_block st in
+      ignore (accept_sym st Sla_lexer.Semicolon);
+      { sdesc = For (name, lo, hi, body); sspan = sp }
+  | _ ->
+      (* Key iteration over a map/set: [for k in m.keys()] and
+         [for k in keys(m)] (an optional [&] borrow marker on
+         either spelling is accepted and dropped; the loop
+         snapshots the collection at entry, so no borrow is
+         held across the body).  Any other collection form
+         stays loud. *)
+      let rec keys_receiver (e : expr) =
+        match e.edesc with
+        | Method_call (recv, "keys", []) -> Some recv
+        | Method_call (_, "keys", _) ->
+            err st "keys() takes no arguments in a for-keys loop"
+        | Call ("keys", [ recv ]) -> Some recv
+        | Call ("keys", _) ->
+            err st "keys(...) takes exactly one map/set argument"
+        | Borrow inner | Ref inner -> keys_receiver inner
+        | Method_call (_, "values", _) | Call ("values", _) ->
+            unsupported st
+              "for over values (only key iteration 'for k in \
+               m.keys()' / 'for k in keys(m)')"
+        | _ -> None
+      in
+      (match keys_receiver lo with
+       | Some recv ->
+           let body = parse_block st in
+           ignore (accept_sym st Sla_lexer.Semicolon);
+           { sdesc = For_keys (name, recv, body); sspan = sp }
+       | None ->
+           unsupported st
+             "for over collections (only integer ranges 'for i \
+              in lo..hi' and map/set key iteration 'for k in \
+              m.keys()' / 'for k in keys(m)')")
 
 let parse_param_list st =
   (* Parses [name: type, ...] up to (not consuming) [')'].
