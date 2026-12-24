@@ -540,9 +540,10 @@ let test_unit4 () =
   expect_sla_error "reject format placeholder no args"
     "fn main() -> i32 { println(\"{}\"); return 0; }"
     "placeholder";
-  expect_sla_error "reject debug placeholder"
-    "fn main() -> i32 { println(\"{:?}\", 1); return 0; }"
-    "placeholder";
+  expect_sla_error "reject debug placeholder without debug method"
+    "struct P { x: i32 } fn main() -> i32 { let p = P { x: 1 }; \
+     println(\"{:?}\", p); return 0; }"
+    "needs a debug method";
   expect_sla_error "reject positional placeholder"
     "fn main() -> i32 { println(\"{0}\", 1); return 0; }"
     "placeholder";
@@ -4081,9 +4082,35 @@ let test_s4d () =
      if !a.eq(b) { return 1; }; \
      if !str_eq(a.debug(), \"Unit {}\") { return 2; }; return 3; }"
     3;
-  expect_sla_error "s4d derive Hash rejected loudly"
-    "@derive(Hash) struct C { n: i32 } fn main() -> i32 { return 0; }"
-    "@derive(Hash) is not in the sla unit 21 S4d subset";
+  expect_run "s4d derive Eq Hash Default Copy struct"
+    "@derive(Eq, Hash, Default, Copy) struct C { n: i32, ok: bool } \
+     fn main() -> i32 { let a = C::default(); \
+     if a.n != 0 { return 1; }; if a.ok { return 2; }; \
+     let b = C { n: 0, ok: false }; \
+     if !a.eq(b) { return 3; }; \
+     if a.hash() != b.hash() { return 4; }; \
+     let c = C { n: 1, ok: false }; \
+     if a.eq(c) { return 5; }; \
+     if a.hash() == c.hash() { return 6; }; return 7; }"
+    7;
+  expect_sla_error "s4d derive Ord rejected loudly"
+    "@derive(Ord) struct C { n: i32 } fn main() -> i32 { return 0; }"
+    "@derive(Ord) is not in the sla unit 21 S4d subset";
+  expect_sla_error "s4d derive Copy Vec field rejected loudly"
+    "@derive(Copy) struct C { xs: Vec<i32> } \
+     fn main() -> i32 { return 0; }"
+    "field 'xs' has a type outside the sla unit 21 S4d derive subset";
+  expect_sla_error "s4d derive Copy string field rejected loudly"
+    "@derive(Copy) struct C { name: string } \
+     fn main() -> i32 { return 0; }"
+    "field 'name' has a type outside the sla unit 21 S4d derive subset";
+  expect_sla_error "s4d derive Hash float field rejected loudly"
+    "@derive(Hash) struct C { o: Option<f64> } \
+     fn main() -> i32 { return 0; }"
+    "field 'o' has a type outside the sla unit 21 S4d derive subset";
+  expect_sla_error "s4d derive Default empty enum rejected loudly"
+    "@derive(Default) enum E { } fn main() -> i32 { return 0; }"
+    "empty enum has no default variant";
   expect_run "s4d derive Debug PartialEq enum variants"
     "@derive(Debug, PartialEq) struct Inner { n: i32 } \
      @derive(Clone, Debug, PartialEq) \
@@ -4139,26 +4166,106 @@ let test_s4d () =
      if !str_eq(w.debug(), \"Wrap { inner: Box { v: 9 } }\") \
        { return 4; }; return 5; }"
     5;
-  expect_sla_error "s4d derive PartialEq enum Vec payload rejected"
-    "@derive(PartialEq) enum E { A(Vec<i32>), B } \
-     fn main() -> i32 { return 0; }"
-    "field '0' of variant 'A' has a type outside the sla unit 21 \
-     S4d derive subset";
-  expect_sla_error "s4d derive PartialEq generic Vec field rejected"
-    "@derive(PartialEq) struct C<T> { xs: Vec<i32>, v: T } \
-     fn main() -> i32 { return 0; }"
-    "field 'xs' has a type outside the sla unit 21 S4d derive subset";
-  expect_sla_error "s4d derive generic container instantiation rejected"
-    "@derive(PartialEq) struct Box<T> { v: T } \
+  expect_run "s4d derive container enum payloads"
+    "@derive(Debug, PartialEq, Hash, Default) \
+     enum E { A, B(Vec<string>, Option<i32>), C { xs: Vec<i32> } } \
+     fn main() -> i32 { \
+     let vs: Vec<string> = Vec::new(); vs.push(\"hi\"); \
+     let a = E::B(vs, Some(3)); \
+     if !str_eq(a.debug(), \"B([hi], Some(3))\") { return 1; }; \
+     let b = E::C { xs: Vec::new() }; \
+     if !str_eq(b.debug(), \"C { xs: [] }\") { return 2; }; \
+     if !str_eq(E::default().debug(), \"A\") { return 3; }; \
+     if a.eq(b) { return 4; }; \
+     let a2 = E::B(vs, Some(3)); \
+     if !a.eq(a2) { return 5; }; \
+     if a.hash() != a2.hash() { return 6; }; \
+     if a.hash() == b.hash() { return 7; }; return 8; }"
+    8;
+  expect_run "s4d derive generic struct container field"
+    "@derive(Debug, PartialEq, Hash, Default) \
+     struct C<T> { xs: Vec<T>, v: T } \
+     fn main() -> i32 { let a = C<int>::default(); \
+     if !str_eq(a.debug(), \"C { xs: [], v: 0 }\") { return 1; }; \
+     let b = C<string> { xs: Vec::new(), v: \"hi\" }; \
+     b.xs.push(\"yo\"); \
+     if !str_eq(b.debug(), \"C { xs: [yo], v: hi }\") { return 2; }; \
+     let b2 = C<string> { xs: Vec::new(), v: \"hi\" }; \
+     b2.xs.push(\"yo\"); \
+     if !b.eq(b2) { return 3; }; \
+     if b.hash() != b2.hash() { return 4; }; return 5; }"
+    5;
+  expect_run "s4d derive generic container instantiation"
+    "@derive(Debug, PartialEq) struct Box<T> { v: T } \
      fn main() -> i32 { let a = Box<Vec<i32>> { v: Vec::new() }; \
-     let b = Box<Vec<i32>> { v: Vec::new() }; \
-     if a.eq(b) { return 1; }; return 0; }"
-    "field 'v' of instantiation 'Box__vec_i32' has a type outside \
+     a.v.push(7); \
+     let b = Box<Vec<i32>> { v: Vec::new() }; b.v.push(7); \
+     if !a.eq(b) { return 1; }; \
+     if !str_eq(a.debug(), \"Box { v: [7] }\") { return 2; }; \
+     return 3; }"
+    3;
+  expect_sla_error "s4d derive generic Hash float instantiation rejected"
+    "@derive(Hash) struct Box<T> { v: T } \
+     fn main() -> i32 { let a = Box<Option<f64>> { v: None }; \
+     return a.hash() as i32; }"
+    "field 'v' of instantiation 'Box____sla_opt_f64' has a type outside \
      the sla unit 21 S4d derive subset";
-  expect_sla_error "s4d derive PartialEq Vec field rejected loudly"
-    "@derive(PartialEq) struct C { xs: Vec<i32> } \
-     fn main() -> i32 { return 0; }"
-    "field 'xs' has a type outside the sla unit 21 S4d derive subset";
+  expect_run "s4d derive container struct fields"
+    "@derive(Clone, Debug, PartialEq, Eq, Hash, Default) \
+     struct Bag { xs: Vec<i32>, name: string, o: Option<i32>, \
+       a: [i32; 2], b: Box<i32>, r: Result<i32, string>, \
+       c: RefCell<i32> } \
+     fn main() -> i32 { let x = Bag::default(); \
+     if !str_eq(x.debug(), \
+       \"Bag { xs: [], name: , o: None, a: [0, 0], b: 0, \
+         r: Ok(0), c: 0 }\") { return 1; }; \
+     let y = Bag { xs: Vec::new(), name: \"hi\", o: Some(5), \
+       a: [1, 2], b: Box::new(3), r: Ok(4), c: RefCell::new(6) }; \
+     y.xs.push(7); y.xs.push(8); \
+     if !str_eq(y.debug(), \
+       \"Bag { xs: [7, 8], name: hi, o: Some(5), a: [1, 2], \
+         b: 3, r: Ok(4), c: 6 }\") { return 2; }; \
+     let z = y.clone(); \
+     if y != z { return 3; }; \
+     if y.hash() != z.hash() { return 4; }; \
+     z.xs.push(9); if y == z { return 5; }; \
+     if x == y { return 6; }; \
+     if !str_eq(format(\"{:?}\", y), y.debug()) { return 7; }; \
+     return 8; }"
+    8;
+  expect_run "s4d derive nested vec and vec of struct"
+    "@derive(Debug, PartialEq, Hash) struct Inner { n: i32 } \
+     @derive(Debug, PartialEq, Hash) \
+     struct Outer { grid: Vec<Vec<i32>>, items: Vec<Inner> } \
+     fn main() -> i32 { \
+     let a = Outer { grid: Vec::new(), items: Vec::new() }; \
+     let row: Vec<i32> = Vec::new(); row.push(1); row.push(2); \
+     a.grid.push(row); a.items.push(Inner { n: 7 }); \
+     if !str_eq(a.debug(), \
+       \"Outer { grid: [[1, 2]], items: [Inner { n: 7 }] }\") \
+       { return 1; }; \
+     let b = Outer { grid: Vec::new(), items: Vec::new() }; \
+     let row2: Vec<i32> = Vec::new(); row2.push(1); row2.push(2); \
+     b.grid.push(row2); b.items.push(Inner { n: 7 }); \
+     if a != b { return 2; }; \
+     if a.hash() != b.hash() { return 3; }; \
+     b.items[0].n = 8; if a == b { return 4; }; return 5; }"
+    5;
+  expect_run "s4d derive Default nested generic field"
+    "@derive(Debug, Default) struct Box<T> { v: T } \
+     @derive(Debug, Default) struct Wrap { inner: Box<int>, n: i32 } \
+     fn main() -> i32 { let w = Wrap::default(); \
+     if !str_eq(w.debug(), \"Wrap { inner: Box { v: 0 }, n: 0 }\") \
+       { return 1; }; return 2; }"
+    2;
+  expect_sla_error "s4d eq sugar without eq method rejected"
+    "struct P { x: i32 } fn main() -> i32 { let a = P { x: 1 }; \
+     let b = P { x: 1 }; if a == b { return 1; }; return 0; }"
+    "cannot be used in binary operations";
+  expect_sla_error "s4d debug placeholder Vec rejected"
+    "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+     println(\"{:?}\", v); return 0; }"
+    "is not in the sla unit 21 S4d subset";
   expect_sla_error "s4d derive duplicate rejected"
     "@derive(Clone, Clone) struct C { n: i32 } \
      fn main() -> i32 { return 0; }"

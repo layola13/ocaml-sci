@@ -12351,6 +12351,14 @@ and parse_format span (fmt : string) =
             flush ();
             pieces := `Hole :: !pieces;
             go (i + 2)
+          end else if
+            i + 3 < n && fmt.[i + 1] = ':' && fmt.[i + 2] = '?'
+            && fmt.[i + 3] = '}'
+          then begin
+            (* [{:?}] debug placeholder (unit 21 S4d) *)
+            flush ();
+            pieces := `DebugHole :: !pieces;
+            go (i + 4)
           end else begin
             let j = ref (i + 1) in
             while !j < n && fmt.[!j] <> '}' do incr j done;
@@ -12358,7 +12366,7 @@ and parse_format span (fmt : string) =
               err span
                 (Printf.sprintf
                    "format placeholder '%s' is not in the sla unit 7 \
-                    subset (only {} placeholders)"
+                    subset (only {} and {:?} placeholders)"
                    (String.sub fmt i (!j - i + 1)))
             else
               err span
@@ -12415,6 +12423,49 @@ and lower_fmt_arg ctx env (a : expr) =
                  sla unit 9"
                 (ty_name ty)))
 
+(* [{:?}] argument (unit 21 S4d): a struct/enum with a
+   [debug] method (derived [Debug] or hand-written) renders
+   through it; primitives/strings render as with [{}]; any
+   other aggregate is a loud error naming the type. *)
+and lower_fmt_arg_debug ctx env (a : expr) =
+  match static_ty ctx env a with
+  | Some (Struct_ty n) | Some (Enum_ty n) -> (
+      match Hashtbl.find_opt ctx.methods (n, "debug") with
+      | Some (_, true) ->
+          let call =
+            { edesc = Method_call (a, "debug", []); espan = a.espan }
+          in
+          let (t, l) = string_operand ctx env call in
+          `Str (t, l)
+      | _ ->
+          err a.espan
+            (Printf.sprintf
+               "{:?} on type '%s' needs a debug method in sla \
+                unit 21 S4d (add @derive(Debug) or an impl debug \
+                method)"
+               n))
+  | Some (Vec_ty _ | Array_ty _ | Map_ty _ | Set_ty _ | Box_ty _
+         | Refcell_ty _) as ty ->
+      err a.espan
+        (Printf.sprintf
+           "{:?} on a value of type %s is not in the sla unit 21 \
+            S4d subset (derive Debug on a struct/enum wrapping \
+            it)"
+           (ty_name (Option.get ty)))
+  | _ -> lower_fmt_arg ctx env a
+
+and format_hole_kinds pieces =
+  List.filter_map
+    (function `Hole -> Some false | `DebugHole -> Some true | `Text _ -> None)
+    pieces
+
+and lower_fmt_args ctx env pieces args =
+  List.map2
+    (fun debug a ->
+       if debug then lower_fmt_arg_debug ctx env a
+       else lower_fmt_arg ctx env a)
+    (format_hole_kinds pieces) args
+
 (* Static maximum byte length of one format argument, for
    sizing [if]/[match] copy buffers around computed strings.
    Integer literals and arithmetic over them carry no static
@@ -12441,6 +12492,16 @@ and fmt_arg_maxlen ctx env (a : expr) : int option =
      ([-1.7976931348623157e+308]); 32 leaves margin. *)
   | Some (Prim t) when is_float_ty t -> Some 32
   | _ -> if int_expr a then Some 20 else None
+
+and fmt_arg_maxima ctx env pieces args =
+  List.map2
+    (fun debug a ->
+       if debug then
+         match static_ty ctx env a with
+         | Some (Struct_ty _ | Enum_ty _) -> None
+         | _ -> fmt_arg_maxlen ctx env a
+       else fmt_arg_maxlen ctx env a)
+    (format_hole_kinds pieces) args
 
 (* Build a computed string from text/argument pieces into a
    fresh [stack_alloc] buffer: the total length is computed at
@@ -12605,26 +12666,22 @@ and lower_computed_pieces ctx span pieces maxlen =
    lower the arguments first, then build the computed string. *)
 and lower_format_value ctx env (e : expr) (fmt : string) (args : expr list) =
   let pieces = parse_format e.espan fmt in
-  let holes =
-    List.fold_left
-      (fun acc p -> match p with `Hole -> acc + 1 | `Text _ -> acc)
-      0 pieces
-  in
+  let holes = List.length (format_hole_kinds pieces) in
   if holes <> List.length args then
     err e.espan
       (Printf.sprintf
          "format string has %d {} placeholder(s) but %d argument(s) \
           were given"
          holes (List.length args));
-  let lowered = List.map (lower_fmt_arg ctx env) args in
+  let lowered = lower_fmt_args ctx env pieces args in
   let maxlen =
     let text_total =
       List.fold_left
         (fun n p ->
-           match p with `Text s -> n + String.length s | `Hole -> n)
+           match p with `Text s -> n + String.length s | `Hole | `DebugHole -> n)
         0 pieces
     in
-    let arg_maxima = List.map (fmt_arg_maxlen ctx env) args in
+    let arg_maxima = fmt_arg_maxima ctx env pieces args in
     if List.exists (fun m -> m = None) arg_maxima then None
     else
       Some
@@ -12638,7 +12695,7 @@ and lower_format_value ctx env (e : expr) (fmt : string) (args : expr list) =
       (fun p ->
          match p with
          | `Text s -> `Text s
-         | `Hole ->
+         | `Hole | `DebugHole ->
              (match !queue with
               | a :: rest ->
                   queue := rest;
@@ -12655,11 +12712,7 @@ and lower_format_value ctx env (e : expr) (fmt : string) (args : expr list) =
    arguments print their bytes. *)
 and lower_format_print ctx env span (fmt : string) (args : expr list) =
   let pieces = parse_format span fmt in
-  let holes =
-    List.fold_left
-      (fun acc p -> match p with `Hole -> acc + 1 | `Text _ -> acc)
-      0 pieces
-  in
+  let holes = List.length (format_hole_kinds pieces) in
   if holes <> List.length args then
     err span
       (Printf.sprintf
@@ -12669,8 +12722,7 @@ and lower_format_print ctx env span (fmt : string) (args : expr list) =
   ctx.need_print_extern <- true;
   let lowered =
     List.map
-      (fun a ->
-         let r = lower_fmt_arg ctx env a in
+      (fun r ->
          (match r with
           | `Bool _ -> ctx.need_print_bool <- true
           | `I64 _ -> ctx.need_print_i64 <- true
@@ -12679,7 +12731,7 @@ and lower_format_print ctx env span (fmt : string) (args : expr list) =
           | `F64buf _ -> ()
           | `Str _ -> ());
          r)
-      args
+      (lower_fmt_args ctx env pieces args)
   in
   let queue = ref lowered in
   let next_arg () =
@@ -12695,7 +12747,7 @@ and lower_format_print ctx env span (fmt : string) (args : expr list) =
            emit ctx
              (Printf.sprintf "call @sa_print_bytes(%s, %d)" t
                 (String.length s))
-       | `Hole ->
+       | `Hole | `DebugHole ->
            (match next_arg () with
             | `Str (t, l) ->
                 emit ctx
@@ -13595,6 +13647,32 @@ and lower_binary ctx env ~expected (e : expr) op a b =
           sla unit 10 subset (compare len(...) or membership \
           instead)"
    | _ -> ());
+  (* Struct/enum [==]/[!=] sugar (unit 21 S4d): when the
+     type has an [eq] method (derived [PartialEq]/[Eq] or
+     hand-written), [a == b] is [a.eq(b)] and [a != b] its
+     negation.  Without an [eq] method the aggregate binary
+     error below still fires loudly. *)
+  (match op with
+   | Eq | Ne -> (
+       match (static_ty ctx env a, static_ty ctx env b) with
+       | Some (Struct_ty n), Some (Struct_ty m)
+       | Some (Enum_ty n), Some (Enum_ty m)
+         when n = m
+              && (match Hashtbl.find_opt ctx.methods (n, "eq") with
+                  | Some (_, true) -> true
+                  | _ -> false) ->
+           let call =
+             { edesc = Method_call (a, "eq", [ b ]); espan = e.espan }
+           in
+           let call =
+             if op = Eq then call
+             else { edesc = Unary (Not, call); espan = e.espan }
+           in
+           lower_expr ctx env ~expected call
+       | _ -> lower_binary_vec ctx env ~expected e op a b)
+   | _ -> lower_binary_vec ctx env ~expected e op a b)
+
+and lower_binary_vec ctx env ~expected (e : expr) op a b =
   (* Vec [==]/[!=] is content equality (referee
      RESULT-VEC-EQ: length first, then elementwise). *)
   (match op with
@@ -14073,20 +14151,16 @@ and string_static_maxlen ctx env (e : expr) : int option =
              0 maxima)
   | Call ("format", { edesc = String_lit fmt; _ } :: args) ->
       let pieces = parse_format e.espan fmt in
-      let holes =
-        List.fold_left
-          (fun acc p -> match p with `Hole -> acc + 1 | `Text _ -> acc)
-          0 pieces
-      in
+      let holes = List.length (format_hole_kinds pieces) in
       if holes <> List.length args then None
       else begin
         let text_total =
           List.fold_left
             (fun n p ->
-               match p with `Text s -> n + String.length s | `Hole -> n)
+               match p with `Text s -> n + String.length s | `Hole | `DebugHole -> n)
             0 pieces
         in
-        let arg_maxima = List.map (fmt_arg_maxlen ctx env) args in
+        let arg_maxima = fmt_arg_maxima ctx env pieces args in
         if List.exists (fun m -> m = None) arg_maxima then None
         else
           Some

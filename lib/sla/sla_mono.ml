@@ -155,25 +155,25 @@ let register_res ctx ok_ty err_ty =
   end;
   m
 
-(* ---- @derive(Debug/PartialEq) on generic structs (unit 21
-   S4d) ----
+(* ---- @derive on generic structs (unit 21 S4d) ----
 
    The parser emits a marker [impl] whose methods are named
-   [__derive_eq]/[__derive_debug]; [make_ctx] registers the
-   template in [derive_templates] before any instantiation
-   can happen, and [instantiate_struct] expands it here over
-   the concrete field types (a [T] field compares/formats
-   differently per instantiation, so parse-time synthesis
-   cannot).  Field rules mirror the parser's struct/enum
-   synthesis; a concrete field outside the subset (a
-   container, [Option]/[Result], ...) is a loud error naming
-   the instantiation and field.  An instantiation still
-   mentioning a type variable (only reachable from the
-   validation pass over templates) registers method
-   signatures only and emits no impl. *)
+   [__derive_eq]/[__derive_debug]/[__derive_hash]/
+   [__derive_default]; [make_ctx] registers the template in
+   [derive_templates] before any instantiation can happen,
+   and [instantiate_struct] expands it here over the concrete
+   field types through [Sla_derive] (a [T] field compares/
+   formats differently per instantiation, so parse-time
+   synthesis cannot).  A concrete field outside the subset
+   is a loud error naming the instantiation and field.  An
+   instantiation still mentioning a type variable (only
+   reachable from the validation pass over templates)
+   registers method signatures only and emits no impl. *)
 let derive_marker_method = function
   | "__derive_eq" -> Some "eq"
   | "__derive_debug" -> Some "debug"
+  | "__derive_hash" -> Some "hash"
+  | "__derive_default" -> Some "default"
   | _ -> None
 
 let rec ty_mentions_ty_var = function
@@ -186,133 +186,100 @@ let rec ty_mentions_ty_var = function
   | Prim _ | Raw_ptr | Struct_ty _ | Enum_ty _ | Map_ty _ | Set_ty _ ->
       false
 
+let derive_ctx ctx : Sla_derive.ctx =
+  { opt_payload =
+      (function
+       | Enum_ty m -> (
+           match Hashtbl.find_opt ctx.inst_info m with
+           | Some ("Option", [ p ]) -> Some p
+           | _ -> None)
+       | _ -> None);
+    res_payloads =
+      (function
+       | Enum_ty m -> (
+           match Hashtbl.find_opt ctx.inst_info m with
+           | Some ("Result", [ t; e ]) -> Some (t, e)
+           | _ -> None)
+       | _ -> None);
+    opt_ty = (fun t -> Enum_ty (opt_enum_name t));
+    res_ty = (fun t e -> Enum_ty (res_enum_name t e));
+    some_pat =
+      (fun t b -> PEnum (opt_enum_name t, "Some", [ b ]));
+    none_pat = (fun t -> PEnum (opt_enum_name t, "None", []));
+    ok_pat =
+      (fun t e b -> PEnum (res_enum_name t e, "Ok", [ b ]));
+    err_pat =
+      (fun t e b -> PEnum (res_enum_name t e, "Err", [ b ]));
+    some_ctor =
+      (fun t e -> Enum_lit (opt_enum_name t, "Some", [ ("0", e) ]));
+    none_ctor = (fun t -> Enum_lit (opt_enum_name t, "None", []));
+    ok_ctor =
+      (fun t e v -> Enum_lit (res_enum_name t e, "Ok", [ ("0", v) ]));
+    err_ctor =
+      (fun t e v -> Enum_lit (res_enum_name t e, "Err", [ ("0", v) ])) }
+
 let derive_instantiation ctx span name mangled fields =
   match Hashtbl.find_opt ctx.derive_templates name with
   | None -> ()
   | Some derives ->
-      let expr edesc = { edesc; espan = span } in
-      let field_of who fname =
-        expr (Field (expr (Ident who), fname))
-      in
       let concrete =
         not
           (List.exists
              (fun (_, fty) -> ty_mentions_ty_var fty)
              fields)
       in
+      let names =
+        List.map
+          (function
+           | "eq" -> "PartialEq"
+           | "debug" -> "Debug"
+           | "hash" -> "Hash"
+           | "default" -> "Default"
+           | other -> other)
+          derives
+      in
       if concrete then
         List.iter
           (fun derive ->
              List.iter
                (fun (fname, fty) ->
-                  let supported =
-                    match fty with
-                    | Prim
-                        (Sa_types.Void | Sa_types.Blob_handle
-                        | Sa_types.V128) -> false
-                    | Prim _ | Raw_ptr | Struct_ty _ -> true
-                    | Enum_ty ename ->
-                        not (is_opt_enum_name ename)
-                        && not (is_res_enum_name ename)
-                    | _ -> false
-                  in
-                  if not supported then
+                  if
+                    not
+                      (Sla_derive.supported (derive_ctx ctx) derive
+                         fty)
+                  then
                     err span
                       (Printf.sprintf
                          "@derive(%s) on generic struct '%s': \
                           field '%s' of instantiation '%s' has a \
                           type outside the sla unit 21 S4d \
-                          derive subset (primitive, string, raw \
-                          ptr, struct or enum fields only)"
-                         (if derive = "eq" then "PartialEq"
-                          else "Debug")
-                         name fname mangled))
+                          derive subset %s"
+                         derive name fname mangled
+                         Sla_derive.subset_note))
                fields)
-          derives;
-      let mk_method fname params ret_ty tail =
-        { fname; ftparams = []; params; ret_ty;
-          ret_borrow_origin = None;
-          body = { stmts = []; tail = Some tail };
-          is_extern = false; is_proto = false; is_variadic = false;
-          va_name = None; fspan = span }
+          names;
+      let methods =
+        Sla_derive.synthesize_struct (derive_ctx ctx) span
+          ~validate:false ~display:name ~self_name:mangled
+          ~self_ty:(Struct_ty mangled) ~fields names
       in
-      let methods = ref [] in
-      if List.mem "eq" derives then begin
-        let field_eq (fname, fty) =
-          match fty with
-          | Prim Sa_types.Ptr ->
-              expr
-                (Call
-                   ( "str_eq",
-                     [ field_of "self" fname;
-                       field_of "other" fname ] ))
-          | Struct_ty _ | Enum_ty _ ->
-              expr
-                (Method_call
-                   ( field_of "self" fname, "eq",
-                     [ field_of "other" fname ] ))
-          | _ ->
-              expr
-                (Binary
-                   (Eq, field_of "self" fname,
-                    field_of "other" fname))
-        in
-        let tail =
-          match List.map field_eq fields with
-          | [] -> expr (Bool_lit true)
-          | first :: rest ->
-              List.fold_left
-                (fun acc e -> expr (Binary (And, acc, e)))
-                first rest
-        in
-        methods :=
-          mk_method "eq"
-            [ { pname = "other"; pty = Struct_ty mangled;
-                pborrow = false; pref = false } ]
-            (Prim Sa_types.I1) tail
-          :: !methods
-      end;
-      if List.mem "debug" derives then begin
-        let fmt =
-          match fields with
-          | [] -> name ^ " {{}}"
-          | _ ->
-              name ^ " {{ "
-              ^ String.concat ", "
-                  (List.map (fun (fname, _) -> fname ^ ": {}") fields)
-              ^ " }}"
-        in
-        let arg (fname, fty) =
-          match fty with
-          | Struct_ty _ | Enum_ty _ ->
-              expr (Method_call (field_of "self" fname, "debug", []))
-          | _ -> field_of "self" fname
-        in
-        let tail =
-          expr
-            (Call
-               ("format", expr (String_lit fmt) :: List.map arg fields))
-        in
-        methods :=
-          mk_method "debug" [] (Prim Sa_types.Ptr) tail :: !methods
-      end;
-      let methods = List.rev !methods in
       List.iter
-        (fun (m : func_decl) ->
+        (fun ((m : func_decl), has_self) ->
            let full =
-             { m with
-               params =
-                 { pname = "self"; pty = Struct_ty mangled;
-                   pborrow = false; pref = false }
-                 :: m.params }
+             if has_self then
+               { m with
+                 params =
+                   { pname = "self"; pty = Struct_ty mangled;
+                     pborrow = false; pref = false }
+                   :: m.params }
+             else m
            in
-           Hashtbl.replace ctx.methods (mangled, m.fname) (full, true))
+           Hashtbl.replace ctx.methods (mangled, m.fname)
+             (full, has_self))
         methods;
       if concrete && methods <> [] then
         ctx.inst_impls :=
-          { itype = mangled;
-            imethods = List.map (fun m -> (m, true)) methods;
-            ispan = span }
+          { itype = mangled; imethods = methods; ispan = span }
           :: !(ctx.inst_impls)
 
 let rec resolve_ty ctx subst span ty =
@@ -436,6 +403,41 @@ and instantiate_struct ctx span name args =
     derive_instantiation ctx template.sspan name mangled fields;
     mangled
   end
+
+(* Generic associated call [Box<int>::default()] (unit 21
+   S4d): the parser carries the type arguments encoded in the
+   [Assoc_call] type name ([Name<enc;enc>], see
+   [Sla_ast.ty_encode]); decode, instantiate, and return the
+   mangled instantiation name.  [None] for a plain type name. *)
+let assoc_mangled ctx subst span tname =
+  match String.index_opt tname '<' with
+  | None -> None
+  | Some i ->
+      let name = String.sub tname 0 i in
+      let rest =
+        String.sub tname (i + 1) (String.length tname - i - 1)
+      in
+      if rest = "" || rest.[String.length rest - 1] <> '>' then
+        err span
+          (Printf.sprintf
+             "malformed generic associated call on '%s' in sla \
+              unit 21 S4d"
+             tname);
+      let inner = String.sub rest 0 (String.length rest - 1) in
+      let args =
+        List.map
+          (fun enc ->
+             match ty_decode enc with
+             | Some ty -> resolve_ty ctx subst span ty
+             | None ->
+                 err span
+                   (Printf.sprintf
+                      "malformed type argument in generic \
+                       associated call on '%s' in sla unit 21 S4d"
+                      tname))
+          (String.split_on_char ';' inner)
+      in
+      Some (instantiate_struct ctx span name args)
 
 let struct_fields_of ctx name =
   match Hashtbl.find_opt ctx.plain_structs name with
@@ -727,6 +729,11 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
   | Method_call (recv, mname, args) ->
       infer_method_ty ctx subst env e recv mname args
   | Assoc_call (tname, mname, args) ->
+      let tname =
+        match assoc_mangled ctx subst e.espan tname with
+        | Some mangled -> mangled
+        | None -> tname
+      in
       (match Hashtbl.find_opt ctx.methods (tname, mname) with
        | Some (f, _) -> Some f.ret_ty
        | None ->
@@ -1712,6 +1719,11 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
   | Method_call (recv, mname, args) ->
       rewrite_method_call ctx subst env e recv mname args
   | Assoc_call (tname, mname, args) ->
+      let tname =
+        match assoc_mangled ctx subst e.espan tname with
+        | Some mangled -> mangled
+        | None -> tname
+      in
       let args' =
         match Hashtbl.find_opt ctx.methods (tname, mname) with
         | Some (f, false) when List.length f.params = List.length args ->

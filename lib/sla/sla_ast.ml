@@ -415,6 +415,157 @@ let rec ty_mangle = function
   | Generic_ty (name, args) ->
       name ^ "__" ^ String.concat "_" (List.map ty_mangle args)
 
+(* Reversible type encoding for generic associated calls
+   ([Box<int>::default()], unit 21 S4d): the parser cannot
+   mangle the instantiation itself (monomorphization owns
+   instantiation), so it carries the type arguments encoded
+   in the [Assoc_call] type name as [Name<enc;enc>] and
+   monomorphization decodes, instantiates, and rewrites to
+   the mangled name.  [None] for types with no encoding
+   (map/set/iter/ref/closure type arguments). *)
+let rec ty_encode = function
+  | Prim t -> Some (Printf.sprintf "p%d" (Sa_types.prim_type_tag t))
+  | Raw_ptr -> Some "r"
+  | Array_ty (elem, n) ->
+      (match ty_encode elem with
+       | Some e -> Some (Printf.sprintf "a<%s,%d>" e n)
+       | None -> None)
+  | Struct_ty name -> Some ("s<" ^ name ^ ">")
+  | Enum_ty name -> Some ("e<" ^ name ^ ">")
+  | Vec_ty elem ->
+      (match ty_encode elem with
+       | Some e -> Some ("v<" ^ e ^ ">")
+       | None -> None)
+  | Box_ty elem ->
+      (match ty_encode elem with
+       | Some e -> Some ("b<" ^ e ^ ">")
+       | None -> None)
+  | Refcell_ty elem ->
+      (match ty_encode elem with
+       | Some e -> Some ("c<" ^ e ^ ">")
+       | None -> None)
+  | Slice_ty elem ->
+      (match ty_encode elem with
+       | Some e -> Some ("l<" ^ e ^ ">")
+       | None -> None)
+  | Ty_var name -> Some ("t<" ^ name ^ ">")
+  | Generic_ty (name, args) ->
+      let rec all = function
+        | [] -> Some []
+        | a :: rest -> (
+            match (ty_encode a, all rest) with
+            | Some e, Some es -> Some (e :: es)
+            | _ -> None)
+      in
+      (match all args with
+       | Some es ->
+           Some ("g<" ^ name ^ ";" ^ String.concat ";" es ^ ">")
+       | None -> None)
+  | Map_ty _ | Set_ty _ | Iter_ty _ | Ref_ty _ | Closure_ty _ -> None
+
+let ty_decode (s : string) : ty option =
+  let n = String.length s in
+  let pos = ref 0 in
+  let peek () = if !pos < n then Some s.[!pos] else None in
+  let expect c =
+    if peek () = Some c then begin
+      incr pos;
+      true
+    end else false
+  in
+  let ident () =
+    let start = !pos in
+    while
+      !pos < n
+      && (let c = s.[!pos] in
+          (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+          || (c >= '0' && c <= '9') || c = '_')
+    do
+      incr pos
+    done;
+    if !pos = start then None
+    else Some (String.sub s start (!pos - start))
+  in
+  let rec go () =
+    match peek () with
+    | Some 'p' ->
+        incr pos;
+        (match ident () with
+         | Some digits -> (
+             match int_of_string_opt digits with
+             | Some tag ->
+                 Option.map (fun t -> Prim t)
+                   (Sa_types.prim_type_of_tag tag)
+             | None -> None)
+         | None -> None)
+    | Some 'r' ->
+        incr pos;
+        Some Raw_ptr
+    | Some ('s' | 'e' | 't') ->
+        let kind = s.[!pos] in
+        incr pos;
+        if not (expect '<') then None
+        else
+          (match ident () with
+           | Some name when expect '>' ->
+               Some
+                 (match kind with
+                  | 's' -> Struct_ty name
+                  | 'e' -> Enum_ty name
+                  | _ -> Ty_var name)
+           | _ -> None)
+    | Some ('v' | 'b' | 'c' | 'l') ->
+        let kind = s.[!pos] in
+        incr pos;
+        if not (expect '<') then None
+        else
+          (match go () with
+           | Some elem when expect '>' ->
+               Some
+                 (match kind with
+                  | 'v' -> Vec_ty elem
+                  | 'b' -> Box_ty elem
+                  | 'c' -> Refcell_ty elem
+                  | _ -> Slice_ty elem)
+           | _ -> None)
+    | Some 'a' ->
+        incr pos;
+        if not (expect '<') then None
+        else
+          (match go () with
+           | Some elem when expect ',' -> (
+               match ident () with
+               | Some digits when expect '>' -> (
+                   match int_of_string_opt digits with
+                   | Some len -> Some (Array_ty (elem, len))
+                   | None -> None)
+               | _ -> None)
+           | _ -> None)
+    | Some 'g' ->
+        incr pos;
+        if not (expect '<') then None
+        else
+          (match ident () with
+           | Some name ->
+               let rec args acc =
+                 if expect '>' then Some (List.rev acc)
+                 else if expect ';' then
+                   match go () with
+                   | Some a -> args (a :: acc)
+                   | None -> None
+                 else None
+               in
+               (match args [] with
+                | Some [] -> None
+                | Some list -> Some (Generic_ty (name, list))
+                | None -> None)
+           | None -> None)
+    | _ -> None
+  in
+  match go () with
+  | Some ty when !pos = n -> Some ty
+  | _ -> None
+
 let opt_enum_name payload = "__sla_opt_" ^ ty_mangle payload
 
 let is_opt_enum_name name =

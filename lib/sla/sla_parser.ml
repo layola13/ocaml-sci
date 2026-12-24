@@ -753,12 +753,20 @@ and parse_primary st =
                | None -> `Unknown
              in
              match (vkind, kind st) with
+             | `Unknown, Sla_lexer.Symbol Sla_lexer.L_paren ->
+                (* [E::default()]: an associated function on an
+                   enum type (unit 21 S4d @derive(Default)); a
+                   member that is not a declared variant cannot
+                   be a tuple-variant literal. *)
+                advance st;
+                let args = parse_args st in
+                expect_sym st Sla_lexer.R_paren "')'";
+                { edesc = Assoc_call (name, member, args); espan = sp }
              | (`Struct | `Tuple | `Unknown),
                Sla_lexer.Symbol Sla_lexer.L_brace ->
                  let (fields, _) = parse_field_inits st ~allow_update:false in
                  { edesc = Enum_lit (name, member, fields); espan = sp }
-             | (`Struct | `Tuple | `Unknown),
-               Sla_lexer.Symbol Sla_lexer.L_paren ->
+             | (`Struct | `Tuple), Sla_lexer.Symbol Sla_lexer.L_paren ->
                  advance st;
                  let args = parse_args st in
                  expect_sym st Sla_lexer.R_paren "')'";
@@ -780,14 +788,48 @@ and parse_primary st =
            { edesc = Struct_lit (name, fields, update); espan = sp }
        | Sla_lexer.Symbol Sla_lexer.Less_than
          when List.mem name st.struct_names ->
-           (* [Box<int> { v: 5 }] generic struct literal (unit 13) *)
+           (* [Box<int> { v: 5 }] generic struct literal (unit 13),
+              or [Box<int>::default()] generic associated call
+              (unit 21 S4d): the type arguments ride encoded in
+              the [Assoc_call] type name for monomorphization
+              (see [Sla_ast.ty_encode]). *)
            advance st;
            advance st;
            let targs = parse_ty_args st in
            expect_gt st (Printf.sprintf "%s type arguments" name);
-           let (fields, update) = parse_field_inits st ~allow_update:true in
-           { edesc = Generic_struct_lit (name, targs, fields, update);
-             espan = sp }
+           if accept_sym st Sla_lexer.Double_colon then begin
+             let member =
+               expect_ident st "an associated function name"
+             in
+             expect_sym st Sla_lexer.L_paren
+               "'(' after Type<T>::name (associated function call)";
+             let args = parse_args st in
+             expect_sym st Sla_lexer.R_paren "')'";
+             let encoded =
+               List.map
+                 (fun t ->
+                    match ty_encode t with
+                    | Some e -> e
+                    | None ->
+                        err st
+                          "this type argument is not in the sla \
+                           unit 21 S4d generic associated-call \
+                           subset (map/set/iter/ref/closure type \
+                           arguments)")
+                 targs
+             in
+             { edesc =
+                 Assoc_call
+                   ( name ^ "<" ^ String.concat ";" encoded ^ ">",
+                     member, args );
+               espan = sp }
+           end else begin
+             let (fields, update) =
+               parse_field_inits st ~allow_update:true
+             in
+             { edesc = Generic_struct_lit (name, targs, fields, update);
+               espan = sp }
+           end
        | Sla_lexer.Symbol Sla_lexer.Less_than
          when List.mem name st.generic_fn_names ->
            (* [id<int>(5)] explicit generic call (unit 13) *)
@@ -1961,377 +2003,106 @@ let parse_macro_decl st =
   ignore (accept_sym st Sla_lexer.Semicolon);
   Macro { mname; mparams = List.rev !params; mbody; mspan = sp }
 
-(* [@derive(...)] on a struct/enum (unit 21 S4d).
-   [Clone] semantics are the existing builtin deep-copy
-   [.clone()] lowering for structs/enums (unit 19), so no
-   code is generated for it.  [Debug]/[PartialEq] synthesize
-   an [impl] with [debug(self) -> string] / [eq(self, other)
-   -> bool] methods over the fields/payloads: primitive
-   fields compare/format directly, string fields compare
-   with [str_eq], struct/enum/generic-instantiation fields
-   recurse through their own derived [eq]/[debug] (a missing
-   derive there is a loud unknown-method error at lowering),
-   and any other field type (Vec/array/map/set/box/...,
-   [Option]/[Result]) is a loud parse error naming the
-   field.  Enums synthesize nested-[match] bodies (unit
-   variants debug as [A], tuple variants as [B(v, ...)],
-   struct variants as [C { f: v }]).  A generic struct
-   cannot synthesize at parse time (a [T] field compares
-   differently per instantiation), so it emits a marker
-   [impl] ([__derive_eq]/[__derive_debug] methods) that
+(* [@derive(...)] on a struct/enum (unit 21 S4d); synthesis
+   lives in [Sla_derive] (shared with monomorphization).
+   [Clone]/[Copy] generate no code; [Debug]/[PartialEq]/[Eq]/
+   [Hash]/[Default] synthesize [debug]/[eq]/[hash]/[default]
+   methods over the fields/payloads, recursing into container
+   fields ([Vec]/array/[Box]/[RefCell]/[Option]/[Result]).
+   A generic struct cannot synthesize at parse time (a [T]
+   field compares differently per instantiation), so it emits
+   a marker [impl] ([__derive_eq]/[__derive_debug]/
+   [__derive_hash]/[__derive_default] methods) that
    monomorphization expands per instantiation over the
    concrete field types, loudly rejecting instantiations
-   whose fields fall outside the subset.  Other derive
-   names, duplicates, and empty lists are loud errors, never
-   silent no-ops.  A user-written [eq]/[debug] method on the
-   same type collides as a duplicate method at lowering. *)
-let derive_field_supported = function
-  | Prim (Sa_types.Void | Sa_types.Blob_handle | Sa_types.V128) -> false
-  | Prim _ | Raw_ptr | Struct_ty _ | Enum_ty _ -> true
-  | Generic_ty (name, _) -> name <> "Option" && name <> "Result"
-  | _ -> false
+   whose fields fall outside the subset.  Other derive names,
+   duplicates, and empty lists are loud errors, never silent
+   no-ops. *)
+let derive_ctx : Sla_derive.ctx =
+  { opt_payload =
+      (function
+       | Generic_ty ("Option", [ t ]) -> Some t
+       | _ -> None);
+    res_payloads =
+      (function
+       | Generic_ty ("Result", [ t; e ]) -> Some (t, e)
+       | _ -> None);
+    opt_ty = (fun t -> Generic_ty ("Option", [ t ]));
+    res_ty = (fun t e -> Generic_ty ("Result", [ t; e ]));
+    some_pat = (fun _ b -> PSome [ b ]);
+    none_pat = (fun _ -> PNone);
+    ok_pat = (fun _ _ b -> POk [ b ]);
+    err_pat = (fun _ _ b -> PErr [ b ]);
+    some_ctor = (fun _ e -> Some_ctor e);
+    none_ctor = (fun _ -> None_ctor);
+    ok_ctor = (fun _ _ e -> Ok_ctor e);
+    err_ctor = (fun _ _ e -> Err_ctor e) }
 
-(* Generic-struct fields may also mention the type
-   parameters themselves; the concrete check happens per
-   instantiation in monomorphization. *)
-let derive_generic_field_supported = function
-  | Ty_var _ -> true
-  | ty -> derive_field_supported ty
-
-let synthesize_derive_impl st (sd : struct_decl) names =
+let synthesize_derive_impl _st (sd : struct_decl) names =
   let sp = sd.sspan in
-  let expr edesc = { edesc; espan = sp } in
-  let field_of who fname = expr (Field (expr (Ident who), fname)) in
-  List.iter
-    (fun derive ->
-      if derive = "Debug" || derive = "PartialEq" then
-        List.iter
-          (fun (fname, fty) ->
-            let supported =
-              if sd.stparams = [] then derive_field_supported fty
-              else derive_generic_field_supported fty
-            in
-            if not supported then
-              err st
-                (Printf.sprintf
-                   "@derive(%s) on struct '%s': field '%s' has a \
-                    type outside the sla unit 21 S4d derive subset \
-                    (primitive, string, raw ptr, struct or enum \
-                    fields only)"
-                   derive sd.sname fname))
-          sd.sfields)
-    names;
   if sd.stparams <> [] then begin
+    Sla_derive.validate_fields derive_ctx sp ~kind:"struct"
+      ~type_name:sd.sname ~variant:None sd.sfields names;
     (* Marker impl for monomorphization (see above); the
        placeholder bodies never reach lowering. *)
-    let marker fname params ret_ty tail =
+    let expr edesc = { edesc; espan = sp } in
+    let marker fname params ret_ty tail has_self =
       ( { fname; ftparams = sd.stparams; params; ret_ty;
           ret_borrow_origin = None;
           body = { stmts = []; tail = Some tail };
           is_extern = false; is_proto = false; is_variadic = false;
           va_name = None; fspan = sp },
-        true )
+        has_self )
     in
     let self_ty =
       Generic_ty (sd.sname, List.map (fun tp -> Ty_var tp) sd.stparams)
     in
     let methods = ref [] in
-    if List.mem "PartialEq" names then
+    if Sla_derive.wants_eq names then
       methods :=
         marker "__derive_eq"
           [ { pname = "other"; pty = self_ty;
               pborrow = false; pref = false } ]
-          (Prim Sa_types.I1) (expr (Bool_lit true))
+          (Prim Sa_types.I1) (expr (Bool_lit true)) true
         :: !methods;
     if List.mem "Debug" names then
       methods :=
         marker "__derive_debug" [] (Prim Sa_types.Ptr)
-          (expr (String_lit ""))
+          (expr (String_lit "")) true
+        :: !methods;
+    if List.mem "Hash" names then
+      methods :=
+        marker "__derive_hash" [] (Prim Sa_types.I64)
+          (expr (Int_lit ("0", None))) true
+        :: !methods;
+    if List.mem "Default" names then
+      methods :=
+        marker "__derive_default" [] self_ty
+          (expr
+             (Struct_lit
+                ( sd.sname,
+                  List.map
+                    (fun (fname, _) -> (fname, expr (Int_lit ("0", None))))
+                    sd.sfields,
+                  None )))
+          false
         :: !methods;
     match !methods with
     | [] -> []
     | ms -> [ Impl { itype = sd.sname; imethods = List.rev ms; ispan = sp } ]
-  end else begin
-  let mk_method fname params ret_ty tail =
-    ( { fname; ftparams = []; params; ret_ty;
-        ret_borrow_origin = None;
-        body = { stmts = []; tail = Some tail };
-        is_extern = false; is_proto = false; is_variadic = false;
-        va_name = None; fspan = sp },
-      true )
-  in
-  let methods = ref [] in
-  if List.mem "PartialEq" names then begin
-    let field_eq (fname, fty) =
-      match fty with
-      | Prim Sa_types.Ptr ->
-          expr
-            (Call
-               ( "str_eq",
-                 [ field_of "self" fname; field_of "other" fname ] ))
-      | Struct_ty _ | Enum_ty _ | Generic_ty _ ->
-          expr
-            (Method_call
-               ( field_of "self" fname, "eq",
-                 [ field_of "other" fname ] ))
-      | _ ->
-          expr
-            (Binary
-               (Eq, field_of "self" fname, field_of "other" fname))
-    in
-    let tail =
-      match List.map field_eq sd.sfields with
-      | [] -> expr (Bool_lit true)
-      | first :: rest ->
-          List.fold_left
-            (fun acc e -> expr (Binary (And, acc, e)))
-            first rest
-    in
-    methods :=
-      mk_method "eq"
-        [ { pname = "other"; pty = Struct_ty sd.sname;
-            pborrow = false; pref = false } ]
-        (Prim Sa_types.I1) tail
-      :: !methods
-  end;
-  if List.mem "Debug" names then begin
-    let fmt =
-      match sd.sfields with
-      | [] -> sd.sname ^ " {{}}"
-      | fields ->
-          sd.sname ^ " {{ "
-          ^ String.concat ", "
-              (List.map (fun (fname, _) -> fname ^ ": {}") fields)
-          ^ " }}"
-    in
-    let arg (fname, fty) =
-      match fty with
-      | Struct_ty _ | Enum_ty _ | Generic_ty _ ->
-          expr (Method_call (field_of "self" fname, "debug", []))
-      | _ -> field_of "self" fname
-    in
-    let tail =
-      expr
-        (Call
-           ("format", expr (String_lit fmt) :: List.map arg sd.sfields))
-    in
-    methods :=
-      mk_method "debug" [] (Prim Sa_types.Ptr) tail :: !methods
-  end;
-  match !methods with
-  | [] -> []
-  | ms -> [ Impl { itype = sd.sname; imethods = List.rev ms; ispan = sp } ]
-  end
+  end else
+    match
+      Sla_derive.synthesize_struct derive_ctx sp ~validate:true
+        ~display:sd.sname ~self_name:sd.sname
+        ~self_ty:(Struct_ty sd.sname) ~fields:sd.sfields names
+    with
+    | [] -> []
+    | ms -> [ Impl { itype = sd.sname; imethods = ms; ispan = sp } ]
 
-(* Enum [Debug]/[PartialEq] synthesis: nested [match] bodies
-   exactly as a hand-written impl would spell them.
-   Struct-variant pattern bindings must be the payload field
-   names, so [eq] first copies the outer bindings (and
-   [other], which a payload field may shadow) into fresh
-   [__derive_*] locals before the inner [match].  [debug]
-   returns from each arm because string-valued [match] arms
-   may not end in a [format] call (and assigning a computed
-   string to an outer local inside an arm does not survive
-   native lowering). *)
-let synthesize_derive_enum_impl st (ed : enum_decl) names =
-  let sp = ed.espan in
-  let expr edesc = { edesc; espan = sp } in
-  let stmt sdesc = { sdesc; sspan = sp } in
-  List.iter
-    (fun derive ->
-      if derive = "Debug" || derive = "PartialEq" then
-        List.iter
-          (fun (v : enum_variant) ->
-            List.iter
-              (fun (fname, fty) ->
-                if fname = "__derive_other"
-                then
-                  err st
-                    (Printf.sprintf
-                       "@derive(%s) on enum '%s': payload field \
-                        '%s' of variant '%s' collides with the \
-                        sla unit 21 S4d derive synthesis"
-                       derive ed.ename fname v.vname);
-                if not (derive_field_supported fty) then
-                  err st
-                    (Printf.sprintf
-                       "@derive(%s) on enum '%s': field '%s' of \
-                        variant '%s' has a type outside the sla \
-                        unit 21 S4d derive subset (primitive, \
-                        string, raw ptr, struct or enum fields \
-                        only)"
-                       derive ed.ename fname v.vname))
-              v.vfields)
-          ed.evariants)
-    names;
-  let mk_method fname params ret_ty body =
-    ( { fname; ftparams = []; params; ret_ty;
-        ret_borrow_origin = None; body;
-        is_extern = false; is_proto = false; is_variadic = false;
-        va_name = None; fspan = sp },
-      true )
-  in
-  (* Pattern bindings: tuple payloads take fresh names,
-     struct payloads must bind the field names. *)
-  let bindings prefix (v : enum_variant) =
-    if v.vtuple then
-      List.mapi
-        (fun i _ -> Printf.sprintf "__derive_%s%d" prefix i)
-        v.vfields
-    else List.map fst v.vfields
-  in
-  let pat v binds =
-    { pdesc = PEnum (ed.ename, v.vname, binds); pspan = sp }
-  in
-  let wildcard_arm tail =
-    { pat = { pdesc = PWildcard; pspan = sp }; guard = None;
-      body = { stmts = []; tail = Some tail } }
-  in
-  let payload_eq fty a b =
-    match fty with
-    | Prim Sa_types.Ptr -> expr (Call ("str_eq", [ a; b ]))
-    | Struct_ty _ | Enum_ty _ | Generic_ty _ ->
-        expr (Method_call (a, "eq", [ b ]))
-    | _ -> expr (Binary (Eq, a, b))
-  in
-  let payload_debug fty a =
-    match fty with
-    | Struct_ty _ | Enum_ty _ | Generic_ty _ ->
-        expr (Method_call (a, "debug", []))
-    | _ -> a
-  in
-  let methods = ref [] in
-  if List.mem "PartialEq" names then begin
-    let arm (v : enum_variant) =
-      (* Tuple payloads bind fresh [__derive_a]/[__derive_b]
-         names directly; struct payloads must bind the field
-         names on both sides, so the outer bindings are
-         copied first (a string payload copies through
-         [format], a plain [let] would move it). *)
-      let a_binds = bindings "a" v in
-      let b_binds = bindings "b" v in
-      let copies =
-        if v.vtuple then []
-        else
-          List.mapi
-            (fun i bind ->
-               let (_, fty) = List.nth v.vfields i in
-               let init =
-                 match fty with
-                 | Prim Sa_types.Ptr ->
-                     expr
-                       (Call
-                          ( "format",
-                            [ expr (String_lit "{}");
-                              expr (Ident bind) ] ))
-                 | _ -> expr (Ident bind)
-               in
-               stmt
-                 (Let
-                    ( Printf.sprintf "__derive_a%d" i, None, init )))
-            a_binds
-      in
-      let cmps =
-        List.mapi
-          (fun i (_, fty) ->
-             payload_eq fty
-               (expr (Ident (Printf.sprintf "__derive_a%d" i)))
-               (expr (Ident (List.nth b_binds i))))
-          v.vfields
-      in
-      let inner_tail =
-        match cmps with
-        | [] -> expr (Bool_lit true)
-        | first :: rest ->
-            List.fold_left
-              (fun acc e -> expr (Binary (And, acc, e)))
-              first rest
-      in
-      let inner =
-        expr
-          (Match_expr
-             ( expr (Ident "__derive_other"),
-               [ { pat = pat v b_binds; guard = None;
-                   body = { stmts = []; tail = Some inner_tail } };
-                 wildcard_arm (expr (Bool_lit false)) ] ))
-      in
-      { pat = pat v a_binds; guard = None;
-        body = { stmts = copies; tail = Some inner } }
-    in
-    let body =
-      match ed.evariants with
-      | [] -> { stmts = []; tail = Some (expr (Bool_lit false)) }
-      | variants ->
-          { stmts =
-              [ stmt
-                  (Let
-                     ( "__derive_other", None,
-                       expr (Ident "other") )) ];
-            tail =
-              Some
-                (expr
-                   (Match_expr
-                      (expr (Ident "self"), List.map arm variants))) }
-    in
-    methods :=
-      mk_method "eq"
-        [ { pname = "other"; pty = Enum_ty ed.ename;
-            pborrow = false; pref = false } ]
-        (Prim Sa_types.I1) body
-      :: !methods
-  end;
-  if List.mem "Debug" names then begin
-    let arm (v : enum_variant) =
-      let binds = bindings "a" v in
-      let fmt =
-        if v.vfields = [] then v.vname
-        else if v.vtuple then
-          v.vname ^ "("
-          ^ String.concat ", " (List.map (fun _ -> "{}") v.vfields)
-          ^ ")"
-        else
-          v.vname ^ " {{ "
-          ^ String.concat ", "
-              (List.map (fun (fname, _) -> fname ^ ": {}") v.vfields)
-          ^ " }}"
-      in
-      let args =
-        List.map2
-          (fun (_, fty) bind ->
-             payload_debug fty (expr (Ident bind)))
-          v.vfields binds
-      in
-      { pat = pat v binds; guard = None;
-        body =
-          { stmts =
-              [ stmt
-                  (Return
-                     (Some
-                        (expr
-                           (Call
-                              ( "format",
-                                expr (String_lit fmt) :: args ))))) ];
-            tail = None } }
-    in
-    let body =
-      match ed.evariants with
-      | [] -> { stmts = []; tail = Some (expr (String_lit "")) }
-      | variants ->
-          { stmts =
-              [ stmt
-                  (Expr_stmt
-                     (expr
-                        (Match_expr
-                           ( expr (Ident "self"),
-                             List.map arm variants )))) ];
-            tail = Some (expr (String_lit "")) }
-    in
-    methods :=
-      mk_method "debug" [] (Prim Sa_types.Ptr) body :: !methods
-  end;
-  match !methods with
+let synthesize_derive_enum_impl _st (ed : enum_decl) names =
+  match Sla_derive.synthesize_enum derive_ctx ed names with
   | [] -> []
-  | ms -> [ Impl { itype = ed.ename; imethods = List.rev ms; ispan = sp } ]
+  | ms -> [ Impl { itype = ed.ename; imethods = ms; ispan = ed.espan } ]
 
 let parse_derive_decl st =
   expect_sym st Sla_lexer.L_paren "'(' after @derive";
@@ -2341,12 +2112,18 @@ let parse_derive_decl st =
     | Sla_lexer.Symbol Sla_lexer.R_paren -> advance st
     | Sla_lexer.Ident name ->
         advance st;
-        if not (List.mem name [ "Clone"; "Debug"; "PartialEq" ]) then
+        if
+          not
+            (List.mem name
+               [ "Clone"; "Debug"; "PartialEq"; "Eq"; "Hash";
+                 "Default"; "Copy" ])
+        then
           err st
             (Printf.sprintf
                "@derive(%s) is not in the sla unit 21 S4d subset \
-                (only @derive(Clone), @derive(Debug) and \
-                @derive(PartialEq) are supported)"
+                (only @derive(Clone), @derive(Debug), \
+                @derive(PartialEq), @derive(Eq), @derive(Hash), \
+                @derive(Default) and @derive(Copy) are supported)"
                name);
         if List.mem name !names then
           err st

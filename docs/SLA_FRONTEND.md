@@ -1928,7 +1928,7 @@ baseline `unit21-s4b3base-gates-*`,
 `unit21-s4b3-dropplan-recon-20261219.md`, verdict
 report sent 67234.
 
-## Unit 21 S4d — async/@derive minimal subset (this commit)
+## Unit 21 S4d — async/@derive subset (this commit)
 
 `async fn` / `pub async fn` / `async` impl methods parse and
 lower eagerly: the body runs to completion at the call and
@@ -1936,23 +1936,46 @@ lower eagerly: the body runs to completion at the call and
 is identity.  No suspension, future state machine, executor
 or interleaving semantics are modelled.  `@derive(Clone)` on
 a struct/enum (optionally `pub`) has the existing builtin
-deep-copy `.clone()` semantics.  `@derive(Debug)` /
-`@derive(PartialEq)` on a struct or enum synthesize
-`debug(self) -> string` / `eq(self, other) -> bool` impl
-methods over the fields/payloads (primitive fields
-directly, string fields via `str_eq`, struct/enum/
-generic-instantiation fields recursing through their own
-derived methods; enum debug prints `A`, `B(v, ...)`,
-`C { f: v }`).  On a generic struct the synthesis is
-deferred to monomorphization, which expands it per
-instantiation over the concrete field types and loudly
-rejects instantiations whose fields fall outside the
-subset.  Container/`Option`/`Result` field types, other
-derive names, duplicates, empty lists and `@derive` on
-non-struct/enum declarations are loud errors.
-Async/@derive sources dump
-SA byte-identical to their plain/hand-written equivalents
-(differential probes in the S4d evidence).
+deep-copy `.clone()` semantics; `@derive(Copy)` is a validated
+marker (primitive/raw-ptr/array/`Option`/`Result`-of-Copy
+fields only; owning fields are loud errors) since every SLA
+value already copies at binding boundaries.
+`@derive(Debug)` / `@derive(PartialEq)` / `@derive(Eq)`
+synthesize `debug(self) -> string` / `eq(self, other) -> bool`
+impl methods (`Eq` is the `PartialEq` synthesis; both together
+emit one `eq`), `@derive(Hash)` synthesizes
+`hash(self) -> i64` (31-combining fields, djb2 byte loop for
+strings, variant-index seed for enums), and
+`@derive(Default)` synthesizes the associated function
+`default() -> Self` over field/payload defaults (an enum
+defaults to its first variant, `Result` to `Ok`, an empty
+enum is a loud error).  Field/payload types recurse:
+primitives, string (via `str_eq`), raw ptr, struct/enum/
+generic-instantiation fields through their own derived
+methods (a missing derive there is a loud unknown-method
+error at lowering), and container fields — `Vec<T>`
+(elementwise loop eq/hash, recursive assoc-helper debug),
+`[T; N]` (unrolled), `Box<T>`/`RefCell<T>` (through the
+deref), `Option<T>`/`Result<T, E>` (nested `match`; debug
+prints `Some(v)`/`None`/`Ok(v)`/`Err(v)`).  Enum debug prints
+`A`, `B(v, ...)`, `C { f: v }`.  `Eq`/`Hash` exclude float
+fields (loud).  On a generic struct the synthesis is deferred
+to monomorphization, which expands it per instantiation over
+the concrete field types (container instantiations such as
+`Box<Vec<i32>>` included) and loudly rejects instantiations
+whose fields fall outside the subset; `Box<int>::default()`
+generic associated calls parse and instantiate the same way,
+as do enum associated calls (`E::default()`).  Struct/enum
+`==`/`!=` is sugar for the type's `eq` method when one exists
+(derived or hand-written) and stays a loud aggregate error
+otherwise; the `{:?}` format placeholder renders a
+struct/enum through its `debug` method (primitives/strings as
+with `{}`, other aggregates loud).  Map/set/slice/iter/
+closure/ref field types, other derive names, duplicates,
+empty lists and `@derive` on non-struct/enum declarations are
+loud errors.  Async/@derive sources dump SA byte-identical to
+their plain/hand-written equivalents (differential probes in
+the S4d evidence).
 
 ## Next units (planned)
 
