@@ -5191,7 +5191,96 @@ let test_cap_contract () =
      macro fetch_it() { let x = a(); }\n\
      fn b() -> i32 { fetch_it(); return 0; }\n\
      fn main() -> i32 { return b(); }"
-    "does not hold it"
+    "does not hold it";
+  (* cap unit2b: @overload method annotation + generic
+     annotated fn instantiation. *)
+  sa_contains "overload method annotated + charged at operator"
+    "struct Vec2 { x: i32, y: i32 }\n\
+     @overload Vec2 { @capability(fs) @fails(io) \
+       fn +(self: Vec2, other: Vec2) -> Vec2 { @handle(io); \
+       return Vec2 { x: self.x + other.x, \
+       y: self.y + other.y }; } }\n\
+     @capability(fs) fn main() -> i32 { \
+       let a = Vec2 { x: 2, y: 3 }; \
+       let b = Vec2 { x: 5, y: 7 }; let c = a + b; \
+       return c.x; }"
+    [ "contract sla___sla_m_Vec2_op_add_cap_fs cap_fs line 2";
+      "contract sla___sla_m_Vec2_op_add_fails fails line 2";
+      "@__sla_m_Vec2_op_add(__sla_out: ptr, self: ptr, \
+       other: ptr, __sla_cap_fs: cap_fs(i64), \
+       __sla_cap_net_none: cap_net_none(i64)) -> void fails io:";
+      "handle fails=io from \
+       contract:sla___sla_m_Vec2_op_add_fails:2";
+      "call @__sla_m_Vec2_op_add(" ];
+  sa_contains "overload token pass-through annotated caller"
+    "struct Vec2 { x: i32, y: i32 }\n\
+     @overload Vec2 { @capability(net) \
+       fn +(self: Vec2, other: Vec2) -> Vec2 { \
+       return Vec2 { x: self.x + other.x, \
+       y: self.y + other.y }; } }\n\
+     @capability(net) fn mid(a: Vec2, b: Vec2) -> Vec2 { \
+       return a + b; }\n\
+     @capability(net) fn main() -> i32 { \
+       let a = Vec2 { x: 2, y: 3 }; \
+       let b = Vec2 { x: 5, y: 7 }; let c = mid(a, b); \
+       return c.x; }"
+    [ "call @__sla_m_Vec2_op_add(sla_t";
+      ", 0, __sla_cap_net)" ];
+  expect_sla_error "reject unannotated caller of annotated overload"
+    "struct Vec2 { x: i32, y: i32 }\n\
+     @overload Vec2 { @capability(fs) \
+       fn +(self: Vec2, other: Vec2) -> Vec2 { \
+       return Vec2 { x: self.x + other.x, \
+       y: self.y + other.y }; } }\n\
+     fn b(a: Vec2, c: Vec2) -> Vec2 { return a + c; }\n\
+     fn main() -> i32 { return 0; }"
+    "does not hold it";
+  expect_sla_error "reject overload token used twice (linear)"
+    "struct Vec2 { x: i32, y: i32 }\n\
+     @overload Vec2 { @capability(fs) \
+       fn +(self: Vec2, other: Vec2) -> Vec2 { \
+       return Vec2 { x: self.x + other.x, \
+       y: self.y + other.y }; } }\n\
+     @capability(fs) fn b(a: Vec2, c: Vec2) -> Vec2 { \
+       let d = a + c; let e = a + c; return d; }\n\
+     fn main() -> i32 { return 0; }"
+    "used more than once";
+  sa_contains "generic annotated fn two instantiations"
+    "@capability(net) @fails(net) fn id<T>(x: T) -> T { \
+       @handle(net); return x; }\n\
+     @capability(net) fn main() -> i32 { \
+       let a: i32 = id<i32>(7); let b: i64 = id<i64>(9); \
+       return a; }"
+    [ "contract sla_id__i32_cap_net cap_net line 1";
+      "contract sla_id__i32_fails fails line 1";
+      "contract sla_id__i64_cap_net cap_net line 1";
+      "contract sla_id__i64_fails fails line 1";
+      "@id__i32(x: i32, __sla_cap_fs_none: cap_fs_none(i64), \
+       __sla_cap_net: cap_net(i64)) -> i32 fails net:";
+      "@id__i64(x: i64, __sla_cap_fs_none: cap_fs_none(i64), \
+       __sla_cap_net: cap_net(i64)) -> i64 fails net:";
+      "handle fails=net from contract:sla_id__i32_fails:1";
+      "handle fails=net from contract:sla_id__i64_fails:1";
+      "call @id__i32(7, 0, 0)";
+      "call @id__i64(9, 0, 0)" ];
+  sa_contains "generic annotated token pass-through"
+    "@capability(fs) fn id<T>(x: T) -> T { return x; }\n\
+     @capability(fs) fn mid() -> i32 { return id<i32>(7); }\n\
+     @capability(fs) fn main() -> i32 { return mid(); }"
+    [ "call @id__i32(7, __sla_cap_fs, 0)" ];
+  expect_sla_error "reject unannotated caller of annotated generic"
+    "@capability(fs) fn id<T>(x: T) -> T { return x; }\n\
+     fn b() -> i32 { return id<i32>(7); }\n\
+     fn main() -> i32 { return b(); }"
+    "does not hold it";
+  expect_sla_error "reject generic token twice across instances"
+    "@capability(fs) fn id<T>(x: T) -> T { return x; }\n\
+     @capability(fs) fn b() -> i32 { \
+       let a: i32 = id<i32>(7); let c: i64 = id<i64>(9); \
+       return a; }\n\
+     fn main() -> i32 { return 0; }"
+    "used more than once"
+
 
 
 let () =
