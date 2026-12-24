@@ -166720,6 +166720,1807 @@ L_D:
      && panb1_count t "shl r14, 1" = 2
      && panb1_count t "cmp r14, 18" = 1
      && panb1_count t "cmp r12, 4" = 2);
+  (* ur1 (90790): sa_std_url_parse guard, single
+     name 12 params.  ASM ulen unsigned (negative/
+     huge62/bit63/over-cap len scanned past the
+     buffer and parsed with a huge length, silent
+     wrong components/slots), and component
+     sources pointed into the input so a
+     destination aliasing the input (scheme/host
+     out or len slot inside the url buffer) was
+     overwritten by an earlier copyout before
+     later components were read.  Direction
+     interp: Int64.to_int i63 ulen (huge62
+     negative, bit63 zero), nonpositive or over
+     DATA_MAX ulen returns 1 (empty slice /
+     caught bounds panic; emit_c same), null
+     out/len/port independently skipped (null out
+     cap0 still reports length), cap negative
+     bits huge, len slot cleared before the
+     truncation check, port U32 store last;
+     destinations overlapping the input read
+     from a snapshot (interp substrings, emit_c
+     alias snapshot, ASM heap snapshot).
+     Probe 99 shapes match90/fork9/silent9
+     -> match99/fork0/segment silent0. *)
+  try4_all "ur1 len neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const U1 = utf8:"https://user:pass@example.com:8443/p?q=1"
+@const U2 = utf8:"http://h/x"
+@const U3 = utf8:"wss://h"
+@const U4 = utf8:"ftp://h:21/a/b"
+@const U5 = utf8:"HTTPS://h/"
+@const U6 = utf8:"a+b-c.d://h/"
+@const U7 = utf8:"://h/"
+@const U8 = utf8:"http:/h/"
+@const U9 = utf8:"http://"
+@const U10 = utf8:"http:///x"
+@const U11 = utf8:"http://u@h/"
+@const U12 = utf8:"http://a@b@h/"
+@const U13 = utf8:"http://@h/"
+@const U14 = utf8:"http://u@/"
+@const U15 = utf8:"http://[::1]/x"
+@const U16 = utf8:"http://[::1]:8080/x"
+@const U17 = utf8:"http://[::1]junk/x"
+@const U18 = utf8:"http://[::1]:/x"
+@const U19 = utf8:"http://[::1/x"
+@const U20 = utf8:"http://[]/x"
+@const U21 = utf8:"http://h:0/"
+@const U22 = utf8:"http://h:65535/"
+@const U23 = utf8:"http://h:65536/"
+@const U24 = utf8:"http://h:+80/"
+@const U25 = utf8:"http://h:8_0/"
+@const U26 = utf8:"http://h:_80/"
+@const U27 = utf8:"http://h:80_/"
+@const U28 = utf8:"http://h:+/"
+@const U29 = utf8:"http://h:/"
+@const U30 = utf8:"http://h:8a/"
+@const U31 = utf8:"http://h:00080/"
+@const U32 = utf8:"http://h:99999999999999999999/"
+@const U33 = utf8:"http://h/p?q=1#frag"
+@const U34 = utf8:"http://h//double"
+@const U35 = utf8:"http://h:80:90/"
+@const U36 = utf8:"x://h"
+@const U37 = utf8:"http://h?query"
+@const U38 = utf8:"http://user:pass@h"
+@const U39 = utf8:"https://h:443"
+@const U40 = utf8:"ws://h/chat"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_url_parse(&url: ptr, ulen: u64, &scheme: ptr, scap: u64, &slen: ptr, &host: ptr, hcap: u64, &hlen: ptr, &path: ptr, pcap: u64, &plen: ptr, &port: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    sb = alloc 64
+    hb = alloc 64
+    pb = alloc 64
+    sl = alloc 8
+    hl = alloc 8
+    pl = alloc 8
+    po = alloc 8
+    buf = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    off = 0
+    store sb+0, 4702111234474983745 as i64
+    store sb+8, 4702111234474983745 as i64
+    store hb+0, 4702111234474983745 as i64
+    store hb+8, 4702111234474983745 as i64
+    store pb+0, 4702111234474983745 as i64
+    store pb+8, 4702111234474983745 as i64
+    store sl+0, 777 as i64
+    store hl+0, 888 as i64
+    store pl+0, 999 as i64
+    store po+0, n1 as i64
+    st = call @sa_std_url_parse(&U1, n1, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load sl+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = load hl+0 as i64
+    c = call @chk(v, 888)
+    cnt = add cnt, c
+    !c
+    v = load pl+0 as i64
+    c = call @chk(v, 999)
+    cnt = add cnt, c
+    !c
+    v = load po+0 as i64
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&sb, 0, 65)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&hb, 0, 65)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&pb, 0, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 8
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !sb
+    !hb
+    !pb
+    !sl
+    !hl
+    !pl
+    !po
+    !buf
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !i
+    !sp
+    !dp
+    !byte
+    !off
+    return 42|}
+    (42, "\n\n\nok\n", "") (42, "\n\n\nok\n", "") (42, "\n\n\nok\n", "");
+  try4_all "ur1 len huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const U1 = utf8:"https://user:pass@example.com:8443/p?q=1"
+@const U2 = utf8:"http://h/x"
+@const U3 = utf8:"wss://h"
+@const U4 = utf8:"ftp://h:21/a/b"
+@const U5 = utf8:"HTTPS://h/"
+@const U6 = utf8:"a+b-c.d://h/"
+@const U7 = utf8:"://h/"
+@const U8 = utf8:"http:/h/"
+@const U9 = utf8:"http://"
+@const U10 = utf8:"http:///x"
+@const U11 = utf8:"http://u@h/"
+@const U12 = utf8:"http://a@b@h/"
+@const U13 = utf8:"http://@h/"
+@const U14 = utf8:"http://u@/"
+@const U15 = utf8:"http://[::1]/x"
+@const U16 = utf8:"http://[::1]:8080/x"
+@const U17 = utf8:"http://[::1]junk/x"
+@const U18 = utf8:"http://[::1]:/x"
+@const U19 = utf8:"http://[::1/x"
+@const U20 = utf8:"http://[]/x"
+@const U21 = utf8:"http://h:0/"
+@const U22 = utf8:"http://h:65535/"
+@const U23 = utf8:"http://h:65536/"
+@const U24 = utf8:"http://h:+80/"
+@const U25 = utf8:"http://h:8_0/"
+@const U26 = utf8:"http://h:_80/"
+@const U27 = utf8:"http://h:80_/"
+@const U28 = utf8:"http://h:+/"
+@const U29 = utf8:"http://h:/"
+@const U30 = utf8:"http://h:8a/"
+@const U31 = utf8:"http://h:00080/"
+@const U32 = utf8:"http://h:99999999999999999999/"
+@const U33 = utf8:"http://h/p?q=1#frag"
+@const U34 = utf8:"http://h//double"
+@const U35 = utf8:"http://h:80:90/"
+@const U36 = utf8:"x://h"
+@const U37 = utf8:"http://h?query"
+@const U38 = utf8:"http://user:pass@h"
+@const U39 = utf8:"https://h:443"
+@const U40 = utf8:"ws://h/chat"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_url_parse(&url: ptr, ulen: u64, &scheme: ptr, scap: u64, &slen: ptr, &host: ptr, hcap: u64, &hlen: ptr, &path: ptr, pcap: u64, &plen: ptr, &port: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    sb = alloc 64
+    hb = alloc 64
+    pb = alloc 64
+    sl = alloc 8
+    hl = alloc 8
+    pl = alloc 8
+    po = alloc 8
+    buf = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    off = 0
+    store sb+0, 4702111234474983745 as i64
+    store sb+8, 4702111234474983745 as i64
+    store hb+0, 4702111234474983745 as i64
+    store hb+8, 4702111234474983745 as i64
+    store pb+0, 4702111234474983745 as i64
+    store pb+8, 4702111234474983745 as i64
+    store sl+0, 777 as i64
+    store hl+0, 888 as i64
+    store pl+0, 999 as i64
+    store po+0, n1 as i64
+    st = call @sa_std_url_parse(&U1, huge62, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load sl+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = load hl+0 as i64
+    c = call @chk(v, 888)
+    cnt = add cnt, c
+    !c
+    v = load pl+0 as i64
+    c = call @chk(v, 999)
+    cnt = add cnt, c
+    !c
+    v = load po+0 as i64
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&sb, 0, 65)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&hb, 0, 65)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&pb, 0, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 8
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !sb
+    !hb
+    !pb
+    !sl
+    !hl
+    !pl
+    !po
+    !buf
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !i
+    !sp
+    !dp
+    !byte
+    !off
+    return 42|}
+    (42, "\n\n\nok\n", "") (42, "\n\n\nok\n", "") (42, "\n\n\nok\n", "");
+  try4_all "ur1 len bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const U1 = utf8:"https://user:pass@example.com:8443/p?q=1"
+@const U2 = utf8:"http://h/x"
+@const U3 = utf8:"wss://h"
+@const U4 = utf8:"ftp://h:21/a/b"
+@const U5 = utf8:"HTTPS://h/"
+@const U6 = utf8:"a+b-c.d://h/"
+@const U7 = utf8:"://h/"
+@const U8 = utf8:"http:/h/"
+@const U9 = utf8:"http://"
+@const U10 = utf8:"http:///x"
+@const U11 = utf8:"http://u@h/"
+@const U12 = utf8:"http://a@b@h/"
+@const U13 = utf8:"http://@h/"
+@const U14 = utf8:"http://u@/"
+@const U15 = utf8:"http://[::1]/x"
+@const U16 = utf8:"http://[::1]:8080/x"
+@const U17 = utf8:"http://[::1]junk/x"
+@const U18 = utf8:"http://[::1]:/x"
+@const U19 = utf8:"http://[::1/x"
+@const U20 = utf8:"http://[]/x"
+@const U21 = utf8:"http://h:0/"
+@const U22 = utf8:"http://h:65535/"
+@const U23 = utf8:"http://h:65536/"
+@const U24 = utf8:"http://h:+80/"
+@const U25 = utf8:"http://h:8_0/"
+@const U26 = utf8:"http://h:_80/"
+@const U27 = utf8:"http://h:80_/"
+@const U28 = utf8:"http://h:+/"
+@const U29 = utf8:"http://h:/"
+@const U30 = utf8:"http://h:8a/"
+@const U31 = utf8:"http://h:00080/"
+@const U32 = utf8:"http://h:99999999999999999999/"
+@const U33 = utf8:"http://h/p?q=1#frag"
+@const U34 = utf8:"http://h//double"
+@const U35 = utf8:"http://h:80:90/"
+@const U36 = utf8:"x://h"
+@const U37 = utf8:"http://h?query"
+@const U38 = utf8:"http://user:pass@h"
+@const U39 = utf8:"https://h:443"
+@const U40 = utf8:"ws://h/chat"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_url_parse(&url: ptr, ulen: u64, &scheme: ptr, scap: u64, &slen: ptr, &host: ptr, hcap: u64, &hlen: ptr, &path: ptr, pcap: u64, &plen: ptr, &port: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    sb = alloc 64
+    hb = alloc 64
+    pb = alloc 64
+    sl = alloc 8
+    hl = alloc 8
+    pl = alloc 8
+    po = alloc 8
+    buf = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    off = 0
+    store sb+0, 4702111234474983745 as i64
+    store sb+8, 4702111234474983745 as i64
+    store hb+0, 4702111234474983745 as i64
+    store hb+8, 4702111234474983745 as i64
+    store pb+0, 4702111234474983745 as i64
+    store pb+8, 4702111234474983745 as i64
+    store sl+0, 777 as i64
+    store hl+0, 888 as i64
+    store pl+0, 999 as i64
+    store po+0, n1 as i64
+    st = call @sa_std_url_parse(&U1, h63, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load sl+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = load hl+0 as i64
+    c = call @chk(v, 888)
+    cnt = add cnt, c
+    !c
+    v = load pl+0 as i64
+    c = call @chk(v, 999)
+    cnt = add cnt, c
+    !c
+    v = load po+0 as i64
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&sb, 0, 65)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&hb, 0, 65)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&pb, 0, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 8
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !sb
+    !hb
+    !pb
+    !sl
+    !hl
+    !pl
+    !po
+    !buf
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !i
+    !sp
+    !dp
+    !byte
+    !off
+    return 42|}
+    (42, "\n\n\nok\n", "") (42, "\n\n\nok\n", "") (42, "\n\n\nok\n", "");
+  try4_all "ur1 len over"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const U1 = utf8:"https://user:pass@example.com:8443/p?q=1"
+@const U2 = utf8:"http://h/x"
+@const U3 = utf8:"wss://h"
+@const U4 = utf8:"ftp://h:21/a/b"
+@const U5 = utf8:"HTTPS://h/"
+@const U6 = utf8:"a+b-c.d://h/"
+@const U7 = utf8:"://h/"
+@const U8 = utf8:"http:/h/"
+@const U9 = utf8:"http://"
+@const U10 = utf8:"http:///x"
+@const U11 = utf8:"http://u@h/"
+@const U12 = utf8:"http://a@b@h/"
+@const U13 = utf8:"http://@h/"
+@const U14 = utf8:"http://u@/"
+@const U15 = utf8:"http://[::1]/x"
+@const U16 = utf8:"http://[::1]:8080/x"
+@const U17 = utf8:"http://[::1]junk/x"
+@const U18 = utf8:"http://[::1]:/x"
+@const U19 = utf8:"http://[::1/x"
+@const U20 = utf8:"http://[]/x"
+@const U21 = utf8:"http://h:0/"
+@const U22 = utf8:"http://h:65535/"
+@const U23 = utf8:"http://h:65536/"
+@const U24 = utf8:"http://h:+80/"
+@const U25 = utf8:"http://h:8_0/"
+@const U26 = utf8:"http://h:_80/"
+@const U27 = utf8:"http://h:80_/"
+@const U28 = utf8:"http://h:+/"
+@const U29 = utf8:"http://h:/"
+@const U30 = utf8:"http://h:8a/"
+@const U31 = utf8:"http://h:00080/"
+@const U32 = utf8:"http://h:99999999999999999999/"
+@const U33 = utf8:"http://h/p?q=1#frag"
+@const U34 = utf8:"http://h//double"
+@const U35 = utf8:"http://h:80:90/"
+@const U36 = utf8:"x://h"
+@const U37 = utf8:"http://h?query"
+@const U38 = utf8:"http://user:pass@h"
+@const U39 = utf8:"https://h:443"
+@const U40 = utf8:"ws://h/chat"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_url_parse(&url: ptr, ulen: u64, &scheme: ptr, scap: u64, &slen: ptr, &host: ptr, hcap: u64, &hlen: ptr, &path: ptr, pcap: u64, &plen: ptr, &port: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    sb = alloc 64
+    hb = alloc 64
+    pb = alloc 64
+    sl = alloc 8
+    hl = alloc 8
+    pl = alloc 8
+    po = alloc 8
+    buf = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    off = 0
+    store sb+0, 4702111234474983745 as i64
+    store sb+8, 4702111234474983745 as i64
+    store hb+0, 4702111234474983745 as i64
+    store hb+8, 4702111234474983745 as i64
+    store pb+0, 4702111234474983745 as i64
+    store pb+8, 4702111234474983745 as i64
+    store sl+0, 777 as i64
+    store hl+0, 888 as i64
+    store pl+0, 999 as i64
+    store po+0, n1 as i64
+    st = call @sa_std_url_parse(&U1, over, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load sl+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    v = load hl+0 as i64
+    c = call @chk(v, 888)
+    cnt = add cnt, c
+    !c
+    v = load pl+0 as i64
+    c = call @chk(v, 999)
+    cnt = add cnt, c
+    !c
+    v = load po+0 as i64
+    c = call @chk(v, -1)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&sb, 0, 65)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&hb, 0, 65)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&pb, 0, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 8
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !sb
+    !hb
+    !pb
+    !sl
+    !hl
+    !pl
+    !po
+    !buf
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !i
+    !sp
+    !dp
+    !byte
+    !off
+    return 42|}
+    (42, "\n\n\nok\n", "") (42, "\n\n\nok\n", "") (42, "\n\n\nok\n", "");
+  try4_all "ur1 alias sout buf2"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const U1 = utf8:"https://user:pass@example.com:8443/p?q=1"
+@const U2 = utf8:"http://h/x"
+@const U3 = utf8:"wss://h"
+@const U4 = utf8:"ftp://h:21/a/b"
+@const U5 = utf8:"HTTPS://h/"
+@const U6 = utf8:"a+b-c.d://h/"
+@const U7 = utf8:"://h/"
+@const U8 = utf8:"http:/h/"
+@const U9 = utf8:"http://"
+@const U10 = utf8:"http:///x"
+@const U11 = utf8:"http://u@h/"
+@const U12 = utf8:"http://a@b@h/"
+@const U13 = utf8:"http://@h/"
+@const U14 = utf8:"http://u@/"
+@const U15 = utf8:"http://[::1]/x"
+@const U16 = utf8:"http://[::1]:8080/x"
+@const U17 = utf8:"http://[::1]junk/x"
+@const U18 = utf8:"http://[::1]:/x"
+@const U19 = utf8:"http://[::1/x"
+@const U20 = utf8:"http://[]/x"
+@const U21 = utf8:"http://h:0/"
+@const U22 = utf8:"http://h:65535/"
+@const U23 = utf8:"http://h:65536/"
+@const U24 = utf8:"http://h:+80/"
+@const U25 = utf8:"http://h:8_0/"
+@const U26 = utf8:"http://h:_80/"
+@const U27 = utf8:"http://h:80_/"
+@const U28 = utf8:"http://h:+/"
+@const U29 = utf8:"http://h:/"
+@const U30 = utf8:"http://h:8a/"
+@const U31 = utf8:"http://h:00080/"
+@const U32 = utf8:"http://h:99999999999999999999/"
+@const U33 = utf8:"http://h/p?q=1#frag"
+@const U34 = utf8:"http://h//double"
+@const U35 = utf8:"http://h:80:90/"
+@const U36 = utf8:"x://h"
+@const U37 = utf8:"http://h?query"
+@const U38 = utf8:"http://user:pass@h"
+@const U39 = utf8:"https://h:443"
+@const U40 = utf8:"ws://h/chat"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_url_parse(&url: ptr, ulen: u64, &scheme: ptr, scap: u64, &slen: ptr, &host: ptr, hcap: u64, &hlen: ptr, &path: ptr, pcap: u64, &plen: ptr, &port: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    sb = alloc 64
+    hb = alloc 64
+    pb = alloc 64
+    sl = alloc 8
+    hl = alloc 8
+    pl = alloc 8
+    po = alloc 8
+    buf = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    off = 0
+    store sb+0, 4702111234474983745 as i64
+    store sb+8, 4702111234474983745 as i64
+    store hb+0, 4702111234474983745 as i64
+    store hb+8, 4702111234474983745 as i64
+    store pb+0, 4702111234474983745 as i64
+    store pb+8, 4702111234474983745 as i64
+    store sl+0, 777 as i64
+    store hl+0, 888 as i64
+    store pl+0, 999 as i64
+    store po+0, n1 as i64
+    i = 0
+L_CPY:
+    v = eq i, 40
+    br v -> L_CPYD, L_CPYB
+L_CPYB:
+    !v
+    byte = call @getb(&U1, i)
+    dp = ptr_add buf, i
+    store dp+0, byte as u8
+    !dp
+    !byte
+    i = add i, 1
+    jmp L_CPY
+L_CPYD:
+    !v
+    sp = 0
+    dp = 0
+    byte = 0
+    off = ptr_add buf, 2
+    st = call @sa_std_url_parse(&buf, 40, &off, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load sl+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = load hl+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    v = load pl+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load po+0 as i64
+    c = call @chk(v, -4294958853)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&NL, 1)
+    call @sa_print_bytes(&hb, 11)
+    call @sa_print_bytes(&NL, 1)
+    call @sa_print_bytes(&pb, 6)
+    call @sa_print_bytes(&NL, 1)
+    call @sa_print_bytes(&buf, 12)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !sb
+    !hb
+    !pb
+    !sl
+    !hl
+    !pl
+    !po
+    !buf
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !i
+    !sp
+    !dp
+    !byte
+    !off
+    return 42|}
+    (42, "\nexample.com\n/p?q=1\nhthttps/user\nok\n", "") (42, "\nexample.com\n/p?q=1\nhthttps/user\nok\n", "") (42, "\nexample.com\n/p?q=1\nhthttps/user\nok\n", "");
+  try4_all "ur1 alias hout buf20"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const U1 = utf8:"https://user:pass@example.com:8443/p?q=1"
+@const U2 = utf8:"http://h/x"
+@const U3 = utf8:"wss://h"
+@const U4 = utf8:"ftp://h:21/a/b"
+@const U5 = utf8:"HTTPS://h/"
+@const U6 = utf8:"a+b-c.d://h/"
+@const U7 = utf8:"://h/"
+@const U8 = utf8:"http:/h/"
+@const U9 = utf8:"http://"
+@const U10 = utf8:"http:///x"
+@const U11 = utf8:"http://u@h/"
+@const U12 = utf8:"http://a@b@h/"
+@const U13 = utf8:"http://@h/"
+@const U14 = utf8:"http://u@/"
+@const U15 = utf8:"http://[::1]/x"
+@const U16 = utf8:"http://[::1]:8080/x"
+@const U17 = utf8:"http://[::1]junk/x"
+@const U18 = utf8:"http://[::1]:/x"
+@const U19 = utf8:"http://[::1/x"
+@const U20 = utf8:"http://[]/x"
+@const U21 = utf8:"http://h:0/"
+@const U22 = utf8:"http://h:65535/"
+@const U23 = utf8:"http://h:65536/"
+@const U24 = utf8:"http://h:+80/"
+@const U25 = utf8:"http://h:8_0/"
+@const U26 = utf8:"http://h:_80/"
+@const U27 = utf8:"http://h:80_/"
+@const U28 = utf8:"http://h:+/"
+@const U29 = utf8:"http://h:/"
+@const U30 = utf8:"http://h:8a/"
+@const U31 = utf8:"http://h:00080/"
+@const U32 = utf8:"http://h:99999999999999999999/"
+@const U33 = utf8:"http://h/p?q=1#frag"
+@const U34 = utf8:"http://h//double"
+@const U35 = utf8:"http://h:80:90/"
+@const U36 = utf8:"x://h"
+@const U37 = utf8:"http://h?query"
+@const U38 = utf8:"http://user:pass@h"
+@const U39 = utf8:"https://h:443"
+@const U40 = utf8:"ws://h/chat"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_url_parse(&url: ptr, ulen: u64, &scheme: ptr, scap: u64, &slen: ptr, &host: ptr, hcap: u64, &hlen: ptr, &path: ptr, pcap: u64, &plen: ptr, &port: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    sb = alloc 64
+    hb = alloc 64
+    pb = alloc 64
+    sl = alloc 8
+    hl = alloc 8
+    pl = alloc 8
+    po = alloc 8
+    buf = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    off = 0
+    store sb+0, 4702111234474983745 as i64
+    store sb+8, 4702111234474983745 as i64
+    store hb+0, 4702111234474983745 as i64
+    store hb+8, 4702111234474983745 as i64
+    store pb+0, 4702111234474983745 as i64
+    store pb+8, 4702111234474983745 as i64
+    store sl+0, 777 as i64
+    store hl+0, 888 as i64
+    store pl+0, 999 as i64
+    store po+0, n1 as i64
+    i = 0
+L_CPY:
+    v = eq i, 40
+    br v -> L_CPYD, L_CPYB
+L_CPYB:
+    !v
+    byte = call @getb(&U1, i)
+    dp = ptr_add buf, i
+    store dp+0, byte as u8
+    !dp
+    !byte
+    i = add i, 1
+    jmp L_CPY
+L_CPYD:
+    !v
+    sp = 0
+    dp = 0
+    byte = 0
+    off = ptr_add buf, 20
+    st = call @sa_std_url_parse(&buf, 40, &sb, 64, &sl, &off, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load sl+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = load hl+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    v = load pl+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load po+0 as i64
+    c = call @chk(v, -4294958853)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&sb, 5)
+    call @sa_print_bytes(&NL, 1)
+    call @sa_print_bytes(&NL, 1)
+    call @sa_print_bytes(&pb, 6)
+    call @sa_print_bytes(&NL, 1)
+    call @sa_print_bytes(&buf, 40)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !sb
+    !hb
+    !pb
+    !sl
+    !hl
+    !pl
+    !po
+    !buf
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !i
+    !sp
+    !dp
+    !byte
+    !off
+    return 42|}
+    (42, "https\n\n/p?q=1\nhttps://user:pass@exexample.com443/p?q=1\nok\n", "") (42, "https\n\n/p?q=1\nhttps://user:pass@exexample.com443/p?q=1\nok\n", "") (42, "https\n\n/p?q=1\nhttps://user:pass@exexample.com443/p?q=1\nok\n", "");
+  try4_all "ur1 alias slen buf"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const U1 = utf8:"https://user:pass@example.com:8443/p?q=1"
+@const U2 = utf8:"http://h/x"
+@const U3 = utf8:"wss://h"
+@const U4 = utf8:"ftp://h:21/a/b"
+@const U5 = utf8:"HTTPS://h/"
+@const U6 = utf8:"a+b-c.d://h/"
+@const U7 = utf8:"://h/"
+@const U8 = utf8:"http:/h/"
+@const U9 = utf8:"http://"
+@const U10 = utf8:"http:///x"
+@const U11 = utf8:"http://u@h/"
+@const U12 = utf8:"http://a@b@h/"
+@const U13 = utf8:"http://@h/"
+@const U14 = utf8:"http://u@/"
+@const U15 = utf8:"http://[::1]/x"
+@const U16 = utf8:"http://[::1]:8080/x"
+@const U17 = utf8:"http://[::1]junk/x"
+@const U18 = utf8:"http://[::1]:/x"
+@const U19 = utf8:"http://[::1/x"
+@const U20 = utf8:"http://[]/x"
+@const U21 = utf8:"http://h:0/"
+@const U22 = utf8:"http://h:65535/"
+@const U23 = utf8:"http://h:65536/"
+@const U24 = utf8:"http://h:+80/"
+@const U25 = utf8:"http://h:8_0/"
+@const U26 = utf8:"http://h:_80/"
+@const U27 = utf8:"http://h:80_/"
+@const U28 = utf8:"http://h:+/"
+@const U29 = utf8:"http://h:/"
+@const U30 = utf8:"http://h:8a/"
+@const U31 = utf8:"http://h:00080/"
+@const U32 = utf8:"http://h:99999999999999999999/"
+@const U33 = utf8:"http://h/p?q=1#frag"
+@const U34 = utf8:"http://h//double"
+@const U35 = utf8:"http://h:80:90/"
+@const U36 = utf8:"x://h"
+@const U37 = utf8:"http://h?query"
+@const U38 = utf8:"http://user:pass@h"
+@const U39 = utf8:"https://h:443"
+@const U40 = utf8:"ws://h/chat"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_url_parse(&url: ptr, ulen: u64, &scheme: ptr, scap: u64, &slen: ptr, &host: ptr, hcap: u64, &hlen: ptr, &path: ptr, pcap: u64, &plen: ptr, &port: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    sb = alloc 64
+    hb = alloc 64
+    pb = alloc 64
+    sl = alloc 8
+    hl = alloc 8
+    pl = alloc 8
+    po = alloc 8
+    buf = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    off = 0
+    store sb+0, 4702111234474983745 as i64
+    store sb+8, 4702111234474983745 as i64
+    store hb+0, 4702111234474983745 as i64
+    store hb+8, 4702111234474983745 as i64
+    store pb+0, 4702111234474983745 as i64
+    store pb+8, 4702111234474983745 as i64
+    store sl+0, 777 as i64
+    store hl+0, 888 as i64
+    store pl+0, 999 as i64
+    store po+0, n1 as i64
+    i = 0
+L_CPY:
+    v = eq i, 40
+    br v -> L_CPYD, L_CPYB
+L_CPYB:
+    !v
+    byte = call @getb(&U1, i)
+    dp = ptr_add buf, i
+    store dp+0, byte as u8
+    !dp
+    !byte
+    i = add i, 1
+    jmp L_CPY
+L_CPYD:
+    !v
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_url_parse(&buf, 40, &sb, 64, &buf, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load hl+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    v = load pl+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load po+0 as i64
+    c = call @chk(v, -4294958853)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&sb, 5)
+    call @sa_print_bytes(&NL, 1)
+    call @sa_print_bytes(&hb, 11)
+    call @sa_print_bytes(&NL, 1)
+    call @sa_print_bytes(&pb, 6)
+    call @sa_print_bytes(&NL, 1)
+    call @sa_print_bytes(&buf, 16)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !sb
+    !hb
+    !pb
+    !sl
+    !hl
+    !pl
+    !po
+    !buf
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !i
+    !sp
+    !dp
+    !byte
+    !off
+    return 42|}
+    (42, "https\nexample.com\n/p?q=1\n\005\000\000\000\000\000\000\000user:pas\nok\n", "") (42, "https\nexample.com\n/p?q=1\n\005\000\000\000\000\000\000\000user:pas\nok\n", "") (42, "https\nexample.com\n/p?q=1\n\005\000\000\000\000\000\000\000user:pas\nok\n", "");
+  try4_all "ur1 alias hlen buf16"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const U1 = utf8:"https://user:pass@example.com:8443/p?q=1"
+@const U2 = utf8:"http://h/x"
+@const U3 = utf8:"wss://h"
+@const U4 = utf8:"ftp://h:21/a/b"
+@const U5 = utf8:"HTTPS://h/"
+@const U6 = utf8:"a+b-c.d://h/"
+@const U7 = utf8:"://h/"
+@const U8 = utf8:"http:/h/"
+@const U9 = utf8:"http://"
+@const U10 = utf8:"http:///x"
+@const U11 = utf8:"http://u@h/"
+@const U12 = utf8:"http://a@b@h/"
+@const U13 = utf8:"http://@h/"
+@const U14 = utf8:"http://u@/"
+@const U15 = utf8:"http://[::1]/x"
+@const U16 = utf8:"http://[::1]:8080/x"
+@const U17 = utf8:"http://[::1]junk/x"
+@const U18 = utf8:"http://[::1]:/x"
+@const U19 = utf8:"http://[::1/x"
+@const U20 = utf8:"http://[]/x"
+@const U21 = utf8:"http://h:0/"
+@const U22 = utf8:"http://h:65535/"
+@const U23 = utf8:"http://h:65536/"
+@const U24 = utf8:"http://h:+80/"
+@const U25 = utf8:"http://h:8_0/"
+@const U26 = utf8:"http://h:_80/"
+@const U27 = utf8:"http://h:80_/"
+@const U28 = utf8:"http://h:+/"
+@const U29 = utf8:"http://h:/"
+@const U30 = utf8:"http://h:8a/"
+@const U31 = utf8:"http://h:00080/"
+@const U32 = utf8:"http://h:99999999999999999999/"
+@const U33 = utf8:"http://h/p?q=1#frag"
+@const U34 = utf8:"http://h//double"
+@const U35 = utf8:"http://h:80:90/"
+@const U36 = utf8:"x://h"
+@const U37 = utf8:"http://h?query"
+@const U38 = utf8:"http://user:pass@h"
+@const U39 = utf8:"https://h:443"
+@const U40 = utf8:"ws://h/chat"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_url_parse(&url: ptr, ulen: u64, &scheme: ptr, scap: u64, &slen: ptr, &host: ptr, hcap: u64, &hlen: ptr, &path: ptr, pcap: u64, &plen: ptr, &port: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    sb = alloc 64
+    hb = alloc 64
+    pb = alloc 64
+    sl = alloc 8
+    hl = alloc 8
+    pl = alloc 8
+    po = alloc 8
+    buf = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    off = 0
+    store sb+0, 4702111234474983745 as i64
+    store sb+8, 4702111234474983745 as i64
+    store hb+0, 4702111234474983745 as i64
+    store hb+8, 4702111234474983745 as i64
+    store pb+0, 4702111234474983745 as i64
+    store pb+8, 4702111234474983745 as i64
+    store sl+0, 777 as i64
+    store hl+0, 888 as i64
+    store pl+0, 999 as i64
+    store po+0, n1 as i64
+    i = 0
+L_CPY:
+    v = eq i, 40
+    br v -> L_CPYD, L_CPYB
+L_CPYB:
+    !v
+    byte = call @getb(&U1, i)
+    dp = ptr_add buf, i
+    store dp+0, byte as u8
+    !dp
+    !byte
+    i = add i, 1
+    jmp L_CPY
+L_CPYD:
+    !v
+    sp = 0
+    dp = 0
+    byte = 0
+    off = ptr_add buf, 16
+    st = call @sa_std_url_parse(&buf, 40, &sb, 64, &sl, &hb, 64, &off, &pb, 64, &pl, &po)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load sl+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = load pl+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load po+0 as i64
+    c = call @chk(v, -4294958853)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&sb, 5)
+    call @sa_print_bytes(&NL, 1)
+    call @sa_print_bytes(&hb, 11)
+    call @sa_print_bytes(&NL, 1)
+    call @sa_print_bytes(&pb, 6)
+    call @sa_print_bytes(&NL, 1)
+    call @sa_print_bytes(&buf, 40)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !sb
+    !hb
+    !pb
+    !sl
+    !hl
+    !pl
+    !po
+    !buf
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !i
+    !sp
+    !dp
+    !byte
+    !off
+    return 42|}
+    (42, "https\nexample.com\n/p?q=1\nhttps://user:pas\011\000\000\000\000\000\000\000e.com:8443/p?q=1\nok\n", "") (42, "https\nexample.com\n/p?q=1\nhttps://user:pas\011\000\000\000\000\000\000\000e.com:8443/p?q=1\nok\n", "") (42, "https\nexample.com\n/p?q=1\nhttps://user:pas\011\000\000\000\000\000\000\000e.com:8443/p?q=1\nok\n", "");
+  try4_all "ur1 null sout cap0"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const U1 = utf8:"https://user:pass@example.com:8443/p?q=1"
+@const U2 = utf8:"http://h/x"
+@const U3 = utf8:"wss://h"
+@const U4 = utf8:"ftp://h:21/a/b"
+@const U5 = utf8:"HTTPS://h/"
+@const U6 = utf8:"a+b-c.d://h/"
+@const U7 = utf8:"://h/"
+@const U8 = utf8:"http:/h/"
+@const U9 = utf8:"http://"
+@const U10 = utf8:"http:///x"
+@const U11 = utf8:"http://u@h/"
+@const U12 = utf8:"http://a@b@h/"
+@const U13 = utf8:"http://@h/"
+@const U14 = utf8:"http://u@/"
+@const U15 = utf8:"http://[::1]/x"
+@const U16 = utf8:"http://[::1]:8080/x"
+@const U17 = utf8:"http://[::1]junk/x"
+@const U18 = utf8:"http://[::1]:/x"
+@const U19 = utf8:"http://[::1/x"
+@const U20 = utf8:"http://[]/x"
+@const U21 = utf8:"http://h:0/"
+@const U22 = utf8:"http://h:65535/"
+@const U23 = utf8:"http://h:65536/"
+@const U24 = utf8:"http://h:+80/"
+@const U25 = utf8:"http://h:8_0/"
+@const U26 = utf8:"http://h:_80/"
+@const U27 = utf8:"http://h:80_/"
+@const U28 = utf8:"http://h:+/"
+@const U29 = utf8:"http://h:/"
+@const U30 = utf8:"http://h:8a/"
+@const U31 = utf8:"http://h:00080/"
+@const U32 = utf8:"http://h:99999999999999999999/"
+@const U33 = utf8:"http://h/p?q=1#frag"
+@const U34 = utf8:"http://h//double"
+@const U35 = utf8:"http://h:80:90/"
+@const U36 = utf8:"x://h"
+@const U37 = utf8:"http://h?query"
+@const U38 = utf8:"http://user:pass@h"
+@const U39 = utf8:"https://h:443"
+@const U40 = utf8:"ws://h/chat"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_url_parse(&url: ptr, ulen: u64, &scheme: ptr, scap: u64, &slen: ptr, &host: ptr, hcap: u64, &hlen: ptr, &path: ptr, pcap: u64, &plen: ptr, &port: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    sb = alloc 64
+    hb = alloc 64
+    pb = alloc 64
+    sl = alloc 8
+    hl = alloc 8
+    pl = alloc 8
+    po = alloc 8
+    buf = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    off = 0
+    store sb+0, 4702111234474983745 as i64
+    store sb+8, 4702111234474983745 as i64
+    store hb+0, 4702111234474983745 as i64
+    store hb+8, 4702111234474983745 as i64
+    store pb+0, 4702111234474983745 as i64
+    store pb+8, 4702111234474983745 as i64
+    store sl+0, 777 as i64
+    store hl+0, 888 as i64
+    store pl+0, 999 as i64
+    store po+0, n1 as i64
+    st = call @sa_std_url_parse(&U1, 40, &np, 0, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load sl+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = load hl+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    v = load pl+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load po+0 as i64
+    c = call @chk(v, -4294958853)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&sb, 0, 65)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&hb, 11)
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&hb, 11, 65)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&pb, 6)
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&pb, 6, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 8
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !sb
+    !hb
+    !pb
+    !sl
+    !hl
+    !pl
+    !po
+    !buf
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !i
+    !sp
+    !dp
+    !byte
+    !off
+    return 42|}
+    (42, "\nexample.com\n/p?q=1\nok\n", "") (42, "\nexample.com\n/p?q=1\nok\n", "") (42, "\nexample.com\n/p?q=1\nok\n", "");
+  check "ur1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const U1 = utf8:"https://user:pass@example.com:8443/p?q=1"
+@const U2 = utf8:"http://h/x"
+@const U3 = utf8:"wss://h"
+@const U4 = utf8:"ftp://h:21/a/b"
+@const U5 = utf8:"HTTPS://h/"
+@const U6 = utf8:"a+b-c.d://h/"
+@const U7 = utf8:"://h/"
+@const U8 = utf8:"http:/h/"
+@const U9 = utf8:"http://"
+@const U10 = utf8:"http:///x"
+@const U11 = utf8:"http://u@h/"
+@const U12 = utf8:"http://a@b@h/"
+@const U13 = utf8:"http://@h/"
+@const U14 = utf8:"http://u@/"
+@const U15 = utf8:"http://[::1]/x"
+@const U16 = utf8:"http://[::1]:8080/x"
+@const U17 = utf8:"http://[::1]junk/x"
+@const U18 = utf8:"http://[::1]:/x"
+@const U19 = utf8:"http://[::1/x"
+@const U20 = utf8:"http://[]/x"
+@const U21 = utf8:"http://h:0/"
+@const U22 = utf8:"http://h:65535/"
+@const U23 = utf8:"http://h:65536/"
+@const U24 = utf8:"http://h:+80/"
+@const U25 = utf8:"http://h:8_0/"
+@const U26 = utf8:"http://h:_80/"
+@const U27 = utf8:"http://h:80_/"
+@const U28 = utf8:"http://h:+/"
+@const U29 = utf8:"http://h:/"
+@const U30 = utf8:"http://h:8a/"
+@const U31 = utf8:"http://h:00080/"
+@const U32 = utf8:"http://h:99999999999999999999/"
+@const U33 = utf8:"http://h/p?q=1#frag"
+@const U34 = utf8:"http://h//double"
+@const U35 = utf8:"http://h:80:90/"
+@const U36 = utf8:"x://h"
+@const U37 = utf8:"http://h?query"
+@const U38 = utf8:"http://user:pass@h"
+@const U39 = utf8:"https://h:443"
+@const U40 = utf8:"ws://h/chat"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_url_parse(&url: ptr, ulen: u64, &scheme: ptr, scap: u64, &slen: ptr, &host: ptr, hcap: u64, &hlen: ptr, &path: ptr, pcap: u64, &plen: ptr, &port: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    sb = alloc 64
+    hb = alloc 64
+    pb = alloc 64
+    sl = alloc 8
+    hl = alloc 8
+    pl = alloc 8
+    po = alloc 8
+    buf = alloc 256
+    np = 0 as ptr
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    off = 0
+    store sb+0, 4702111234474983745 as i64
+    store sb+8, 4702111234474983745 as i64
+    store hb+0, 4702111234474983745 as i64
+    store hb+8, 4702111234474983745 as i64
+    store pb+0, 4702111234474983745 as i64
+    store pb+8, 4702111234474983745 as i64
+    store sl+0, 777 as i64
+    store hl+0, 888 as i64
+    store pl+0, 999 as i64
+    store po+0, n1 as i64
+    st = call @sa_std_url_parse(&U1, 40, &sb, 64, &sl, &hb, 64, &hl, &pb, 64, &pl, &po)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load sl+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    v = load hl+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    v = load pl+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    v = load po+0 as i64
+    c = call @chk(v, -4294958853)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&sb, 5)
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&sb, 5, 65)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&hb, 11)
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&hb, 11, 65)
+    cnt = add cnt, c
+    !c
+    call @sa_print_bytes(&pb, 6)
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&pb, 6, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 8
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !sb
+    !hb
+    !pb
+    !sl
+    !hl
+    !pl
+    !po
+    !buf
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !i
+    !sp
+    !dp
+    !byte
+    !off
+    return 42|} in
+     panb1_count t ".Lurl_snap:" = 1
+     && panb1_count t ".Lurl_nosnap:" = 1
+     && panb1_count t "jmp .Lurl_snap" = 7
+     && panb1_count t "shl qword ptr [rsp+8], 1" = 1
+     && panb1_count t "cmp qword ptr [rsp+8], 1073741824" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
