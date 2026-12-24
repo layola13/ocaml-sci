@@ -36983,6 +36983,21 @@ and call_builtin it name args =
       let h = Int64.to_int (to_int64 (need 0)) in
       let cap = Int64.to_int (to_int64 (need 2)) in
       if h <> 1 then VInt 2L
+      else if cap > 1073741824 then begin
+        (* io1 (89639): over-DATA_MAX cap mirrors emit_c
+           sa_cx_io_read (slot 0, return 6) instead of a
+           huge Bytes.create; cap <= 0 reads nothing. *)
+        (match arg 3 with
+         | Some ptr -> mem_store it ptr U64 (VInt 0L)
+         | None -> ());
+        VInt 6L
+      end
+      else if cap <= 0 then begin
+        (match arg 3 with
+         | Some ptr -> mem_store it ptr U64 (VInt 0L)
+         | None -> ());
+        VInt 0L
+      end
       else begin
         let buf = Bytes.create cap in
         let n = try Unix.read Unix.stdin buf 0 cap with _ -> 0 in
@@ -36996,8 +37011,9 @@ and call_builtin it name args =
       let h = Int64.to_int (to_int64 (need 0)) in
       let len = Int64.to_int (to_int64 (need 2)) in
       if h <> 1 then VInt 2L
+      else if len > 1073741824 then VInt 6L
       else begin
-        let buf = Buffer.create len in
+        let buf = Buffer.create (max 0 len) in
         let got = ref 0 in
         let failed = ref false in
         while !got < len && not !failed do

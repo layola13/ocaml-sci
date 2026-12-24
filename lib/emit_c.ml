@@ -29510,6 +29510,13 @@ int nanosleep(const struct sa_cx_timespec *,
 #define SA_CX_HAVE_CLOCK 0
 #define SA_CX_CLOCK_CPU 0
 #endif
+/* io1 (89639): interpreter Runtime loud shape for
+   null data / null out slot (guard chunk not in
+   this block's dependency set). */
+static SA_UNUSED void sa_cx_io_loud(const char *msg) {
+  fprintf(stderr, "error[Runtime]: %s\n", msg);
+  exit(1);
+}
 static int64_t sa_cx_std_last_error SA_UNUSED;
 static SA_UNUSED int32_t sa_cx_finish_std(int32_t code) {
   sa_cx_std_last_error = code;
@@ -29535,34 +29542,50 @@ static SA_UNUSED void sa_cx_io_write_fd(int fd, const void *p,
 static SA_UNUSED int32_t sa_cx_io_write(int64_t h, void *p,
                                         int64_t len, void *out_len,
                                         int all) {
+  /* io1 (89639): handle i63-normalised like the
+     interpreter Int64.to_int; null data with positive
+     len is the interpreter bytes_of_ptr loud shape
+     (before the bad-handle return); a null out_len
+     slot on the success path is the mem_store loud
+     shape, after the write lands. */
   int64_t blen = sa_cx_io_i63(len);
+  h = sa_cx_io_i63(h);
+  if (blen > 0 && !p)
+    sa_cx_io_loud("expected pointer");
   if (blen > SA_CX_DATA_MAX) sa_panic(101);
   if (h < 1 || h > 3) return 2;
-  if (blen > 0 && p) p = sa_cx_stage(p, blen);
-  if (blen > 0 && p) sa_cx_io_write_fd(h == 3 ? 2 : 1, p, blen);
-  if (!all && out_len) sa_cx_slot64(out_len, (uint64_t)blen);
+  if (blen > 0) p = sa_cx_stage(p, blen);
+  if (blen > 0) sa_cx_io_write_fd(h == 3 ? 2 : 1, p, blen);
+  if (!all) {
+    if (!out_len) sa_cx_io_loud("store to non-pointer");
+    sa_cx_slot64(out_len, (uint64_t)blen);
+  }
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_io_read(int64_t h, void *buf,
                                        int64_t cap, void *out_len) {
   int64_t c = sa_cx_io_i63(cap);
   long n = 0;
+  h = sa_cx_io_i63(h);
   if (h != 1) return 2;
   if (c > SA_CX_DATA_MAX || !sa_cx_out_ok(buf, c)) {
-    if (out_len) sa_cx_slot64(out_len, 0);
+    if (!out_len) sa_cx_io_loud("store to non-pointer");
+    sa_cx_slot64(out_len, 0);
     return 6;
   }
   if (c > 0 && buf) {
     n = (long)SA_CX_IO_READ(0, buf, c);
     if (n < 0) n = 0;
   }
-  if (out_len) sa_cx_slot64(out_len, (uint64_t)n);
+  if (!out_len) sa_cx_io_loud("store to non-pointer");
+  sa_cx_slot64(out_len, (uint64_t)n);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_io_read_exact(int64_t h, void *buf,
                                              int64_t len) {
   int64_t want = sa_cx_io_i63(len);
   int64_t got = 0;
+  h = sa_cx_io_i63(h);
   if (h != 1) return 2;
   if (want <= 0) return 0;
   if (want > SA_CX_DATA_MAX || !sa_cx_out_ok(buf, want)) return 6;
@@ -29583,6 +29606,7 @@ static SA_UNUSED int32_t sa_cx_io_read_line(int64_t h, int64_t maxb,
   uint64_t len = 0, alloc = 256;
   char *buf;
   uint64_t handle;
+  h = sa_cx_io_i63(h);
   if (h != 1) return 2;
   buf = malloc((size_t)alloc);
   while ((int64_t)len < cap) {
@@ -29598,7 +29622,8 @@ static SA_UNUSED int32_t sa_cx_io_read_line(int64_t h, int64_t maxb,
   }
   handle = sa_fmt_new(buf, len);
   free(buf);
-  if (out_handle) sa_cx_slot64(out_handle, handle);
+  if (!out_handle) sa_cx_io_loud("store to non-pointer");
+  sa_cx_slot64(out_handle, handle);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_io_writev_all(int64_t h, void *iov,
@@ -45557,7 +45582,8 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
       | "sa_io_close" when n >= 1 ->
           Some
             ( [],
-              Printf.sprintf "((%s) >= 1 && (%s) <= 3 ? 0 : 2)"
+              Printf.sprintf
+                "(sa_cx_io_i63(%s) >= 1 && sa_cx_io_i63(%s) <= 3 ? 0 : 2)"
                 (int_p 0) (int_p 0) )
       | "sa_io_flush" when n >= 0 -> Some ([], "0")
       | "sa_io_writev_all" when n >= 4 ->
@@ -48778,6 +48804,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
          [ "SA_CX_IO_READ";
            "SA_CX_IO_WRITE";
            "SA_CX_HAVE_CLOCK";
+           "sa_cx_io_loud";
            "sa_cx_std_last_error";
            "sa_cx_finish_std";
            "sa_cx_io_i63";
