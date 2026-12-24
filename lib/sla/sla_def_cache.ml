@@ -2135,12 +2135,25 @@ let fresh_section_of_single ~out ~name =
       | _ -> None)
   | _ -> None
 
+(* Layer 2b step 63: locate the named body section through
+   the step-59 memoized [body_item_of_section] instead of
+   re-splitting every section up to the match (split scan +
+   substring copies + header classification per section,
+   ~0.00007 s/rep on the 400-def chain).  Equivalence:
+   [split_sa_output section] is a singleton [Sa_func n]
+   exactly when [section] is non-empty, starts with [@],
+   has no interior line-start [@], and classifies as
+   [Sa_func n] -- precisely the [Some { sa_kind = Sa_func n }]
+   case of [body_item_of_section] (its other [Some] is a
+   non-generated extern, never a func).  First match wins,
+   as before; a changed section misses the memo and
+   classifies exactly as step 62. *)
 let body_index_of_func ~body ~name =
   let rec go i = function
     | [] -> None
     | section :: rest -> (
-        match split_sa_output section with
-        | [ { sa_kind = Sa_func n; _ } ] when n = name -> Some i
+        match body_item_of_section section with
+        | Some { sa_kind = Sa_func n; _ } when n = name -> Some i
         | _ -> go (i + 1) rest)
   in
   go 0 body

@@ -4326,6 +4326,68 @@ let () =
   check "e2e62: 400-def successive chain x30 byte-equal off"
     !chain62_bench_ok;
 
+  (* layer2b-63: body_index_of_func via the memoized
+     body_item_of_section; verdicts pinned against the
+     step-62 split-based definition over a section corpus
+     (func/extern/const/preamble/empty/multi-item/helper),
+     first duplicate wins, chain stays byte-equal. *)
+  let body63 =
+    [ "@alpha() -> i64:\n    return 1\n";
+      "@extern user_ext(i64) -> i64\n";
+      "@const SLA_STR_1 = \"x\"\n";
+      "// preamble\n";
+      "";
+      "@beta() -> i64:\n    return 2\n@gamma() -> i64:\n    return 3\n";
+      "@__sla_print_i64(x: i64) -> void:\n    return\n";
+      "pre\n@delta() -> i64:\n    return 4\n";
+      "@alpha() -> i64:\n    return 9\n";
+      "@omega() -> i64:\n    x = \"a@b\"\n    return 5\n" ]
+  in
+  let body_index63_old ~body ~name =
+    let rec go i = function
+      | [] -> None
+      | section :: rest -> (
+          match split_sa_output section with
+          | [ { sa_kind = Sa_func n; _ } ] when n = name -> Some i
+          | _ -> go (i + 1) rest)
+    in
+    go 0 body
+  in
+  check "e2e63: body index matches split definition on corpus"
+    (List.for_all
+       (fun name ->
+          body_index_of_func ~body:body63 ~name
+          = body_index63_old ~body:body63 ~name)
+       [ "alpha"; "beta"; "gamma"; "delta"; "omega"; "user_ext";
+         "__sla_print_i64"; "missing"; "" ]);
+  check "e2e63: body index first duplicate and positions pinned"
+    (body_index_of_func ~body:body63 ~name:"alpha" = Some 0
+     && body_index_of_func ~body:body63 ~name:"omega" = Some 9
+     && body_index_of_func ~body:body63 ~name:"beta" = None
+     && body_index_of_func ~body:[] ~name:"alpha" = None);
+  check "e2e63: body index memo hit stable on repeat"
+    (body_index_of_func ~body:body63 ~name:"omega" = Some 9
+     && body_index_of_func ~body:body63 ~name:"alpha" = Some 0);
+  let chain63_idx = ref 0 in
+  let chain63_bench_ok = ref true in
+  bench43 "compile_prev63_chain400def" (fun () ->
+    let prev, prev_out, cur, cur_off =
+      List.nth chain53_pairs !chain63_idx
+    in
+    incr chain63_idx;
+    match
+      compile_prev_or_whole ~enabled:true ~prev_source:prev
+        ~prev_out ~source:cur ~whole:(fun () -> cur_off)
+    with
+    | out, Spliced ->
+        if out <> cur_off then chain63_bench_ok := false;
+        String.length out
+    | _ ->
+        chain63_bench_ok := false;
+        0);
+  check "e2e63: 400-def successive chain x30 byte-equal off"
+    !chain63_bench_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
