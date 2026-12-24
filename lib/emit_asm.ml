@@ -66904,15 +66904,29 @@ end;
     .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
     .byte 255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255|};
   if declared "sa_bytes_buffer_new" && not (defined "sa_bytes_buffer_new") then begin
-    e {|sa_bytes_buffer_new:
+    e {|# bytes_buffer handle: [len][cap][data_ptr], data grows by doubling
+sa_bytes_buffer_new:
+    sub rsp, 24
+    mov r11, 32
+    call .Lsa_net_alloc
+    test rax, rax
+    jz .Lbb_new_zero
+    mov [rsp], rax
     mov r11, 65536
     call .Lsa_net_alloc
     test rax, rax
     jz .Lbb_new_zero
-    mov qword ptr [rax], 0
+    mov rcx, [rsp]
+    mov qword ptr [rcx], 0
+    mov qword ptr [rcx+8], 65536
+    mov [rcx+16], rax
+    mov byte ptr [rax], 0
+    mov rax, rcx
+    add rsp, 24
     ret
 .Lbb_new_zero:
     xor eax, eax
+    add rsp, 24
     ret|};
 end;
   if declared "sa_bytes_buffer_append" && not (defined "sa_bytes_buffer_append") then begin
@@ -66928,21 +66942,45 @@ end;
     mov [rsp], rdi
     mov [rsp+8], rsi
     mov [rsp+16], rdx
-    mov rax, [rdi]
-    add rax, rdx
-    cmp rax, 65528
-    ja .Lbb_nomem
-    lea rdi, [rdi+rax]
-    sub rdi, rdx
-    add rdi, 8
+    mov rsi, [rdi]
+    add rsi, rdx
+    jc .Lbb_nomem
+    inc rsi
+    jc .Lbb_nomem
+    call .Lbb_grow
+    test eax, eax
+    jnz .Lbb_growfail
+    mov rax, [rsp]
+    mov rdi, [rax+16]
+    add rdi, [rax]
     mov rsi, [rsp+8]
     mov rcx, [rsp+16]
+    cmp rsi, rdi
+    jae .Lbb_fwd
+    mov rax, rsi
+    add rax, rcx
+    cmp rax, rdi
+    jbe .Lbb_fwd
+    lea rsi, [rsi+rcx-1]
+    lea rdi, [rdi+rcx-1]
+    std
+    rep movsb
+    cld
+    jmp .Lbb_copied
+.Lbb_fwd:
     cld
     rep movsb
+.Lbb_copied:
     mov rax, [rsp]
     mov rcx, [rsp+16]
     add [rax], rcx
+    mov rdi, [rax+16]
+    add rdi, [rax]
+    mov byte ptr [rdi], 0
     xor eax, eax
+    add rsp, 40
+    ret
+.Lbb_growfail:
     add rsp, 40
     ret
 .Lbb_nomem:
@@ -66954,25 +66992,139 @@ end;
     ret
 .Lbb_bad2:
     mov eax, 2
-    ret|};
+    ret
+# .Lbb_grow: rdi=handle rsi=need(incl tail NUL) -> eax 0 ok / 5 nomem
+.Lbb_grow:
+    cmp rsi, [rdi+8]
+    jbe .Lbbg_ok
+    push rbx
+    push r12
+    push r13
+    sub rsp, 8
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, [rbx+8]
+    test r13, r13
+    jnz .Lbbg_loop
+    mov r13, 65536
+.Lbbg_loop:
+    cmp r13, r12
+    jae .Lbbg_alloc
+    mov rax, 4611686018427387904
+    cmp r13, rax
+    jae .Lbbg_fail
+    shl r13, 1
+    jmp .Lbbg_loop
+.Lbbg_alloc:
+    mov r11, r13
+    call .Lsa_net_alloc
+    test rax, rax
+    jz .Lbbg_fail
+    mov [rsp], rax
+    mov rdi, rax
+    mov rsi, [rbx+16]
+    mov rcx, [rbx]
+    cld
+    rep movsb
+    mov rax, [rsp]
+    mov [rbx+16], rax
+    mov [rbx+8], r13
+    xor eax, eax
+    jmp .Lbbg_done
+.Lbbg_fail:
+    mov eax, 5
+.Lbbg_done:
+    add rsp, 8
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lbbg_ok:
+    xor eax, eax
+    ret
+|};
 end;
   if declared "sa_bytes_buffer_append_byte" && not (defined "sa_bytes_buffer_append_byte") then begin
     e {|sa_bytes_buffer_append_byte:
     test rdi, rdi
     jz .Lbbab_bad2
-    mov rax, [rdi]
-    cmp rax, 65528
-    jae .Lbbab_nomem
-    mov [rdi+rax+8], sil
-    inc qword ptr [rdi]
+    sub rsp, 24
+    mov [rsp], rdi
+    mov [rsp+8], rsi
+    mov rsi, [rdi]
+    add rsi, 2
+    jc .Lbbab_nomem
+    call .Lbb_grow
+    test eax, eax
+    jnz .Lbbab_done
+    mov rax, [rsp]
+    mov rcx, [rax]
+    mov rdi, [rax+16]
+    mov rdx, [rsp+8]
+    mov [rdi+rcx], dl
+    inc qword ptr [rax]
+    mov byte ptr [rdi+rcx+1], 0
     xor eax, eax
-    ret
-.Lbbab_bad2:
-    mov eax, 2
+.Lbbab_done:
+    add rsp, 24
     ret
 .Lbbab_nomem:
     mov eax, 5
+    add rsp, 24
+    ret
+.Lbbab_bad2:
+    mov eax, 2
     ret|};
+    if not (declared "sa_bytes_buffer_append") then e {|# .Lbb_grow: rdi=handle rsi=need(incl tail NUL) -> eax 0 ok / 5 nomem
+.Lbb_grow:
+    cmp rsi, [rdi+8]
+    jbe .Lbbg_ok
+    push rbx
+    push r12
+    push r13
+    sub rsp, 8
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, [rbx+8]
+    test r13, r13
+    jnz .Lbbg_loop
+    mov r13, 65536
+.Lbbg_loop:
+    cmp r13, r12
+    jae .Lbbg_alloc
+    mov rax, 4611686018427387904
+    cmp r13, rax
+    jae .Lbbg_fail
+    shl r13, 1
+    jmp .Lbbg_loop
+.Lbbg_alloc:
+    mov r11, r13
+    call .Lsa_net_alloc
+    test rax, rax
+    jz .Lbbg_fail
+    mov [rsp], rax
+    mov rdi, rax
+    mov rsi, [rbx+16]
+    mov rcx, [rbx]
+    cld
+    rep movsb
+    mov rax, [rsp]
+    mov [rbx+16], rax
+    mov [rbx+8], r13
+    xor eax, eax
+    jmp .Lbbg_done
+.Lbbg_fail:
+    mov eax, 5
+.Lbbg_done:
+    add rsp, 8
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lbbg_ok:
+    xor eax, eax
+    ret
+|};
 end;
   if declared "sa_bytes_buffer_data" && not (defined "sa_bytes_buffer_data") then begin
     e {|sa_bytes_buffer_data:
@@ -66980,7 +67132,7 @@ end;
     jz .Lbb_data_null
     cmp qword ptr [rdi], 0
     je .Lbb_data_null
-    lea rax, [rdi+8]
+    mov rax, [rdi+16]
     ret
 .Lbb_data_null:
     xor eax, eax
@@ -67001,6 +67153,11 @@ end;
     test rdi, rdi
     jz .Lbbc_bad2
     mov qword ptr [rdi], 0
+    mov rax, [rdi+16]
+    test rax, rax
+    jz .Lbbc_ok
+    mov byte ptr [rax], 0
+.Lbbc_ok:
     xor eax, eax
     ret
 .Lbbc_bad2:
