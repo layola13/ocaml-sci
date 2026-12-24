@@ -174469,6 +174469,1240 @@ L_D:
      && panb1_count t "mov r9, 461168601842738790" = 1
      && panb1_count t ".Ltui_wt_skip:" = 1
      && panb1_count t "cmp eax, 1114111" = 1);
+  (* te1 (91544): sa_term surface, all 7 names
+     (raw_enter/raw_leave/winsize/epoll_create/
+     epoll_ctl/epoll_wait/epoll_close).  ASM used
+     a kernel epoll fd with i32-truncated flags/
+     op/events/timeout and unsigned max, rejected
+     bit63 handles interp (Int64.to_int) and
+     emit_c (i63) hit live, accepted epoll
+     handles as fds and stdin targets failed
+     EPERM, close/leave(0) matched empty slots,
+     16-slot caps; emit_c wait returned 6 for
+     max past its out_ok need.  Direction interp:
+     ASM epoll is a pure table over poll like
+     interp/emit_c select, i63 everywhere, ctl
+     identity is the raw target value, wait got
+     bits only 1/4, timeout i32-clamped with
+     negative blocking, emit_c need capped at
+     min(max, entries) records.  Probe 133
+     shapes match99/fork34/silent34 ->
+     match133/segment silent0. *)
+  try4_all "te1 create big32 flags"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_term_raw_enter(h: u64, &out: ptr) -> i32
+@extern sa_term_raw_leave(h: u64) -> i32
+@extern sa_term_winsize(h: u64, &out: ptr) -> i32
+@extern sa_term_epoll_create(flags: u64, &out: ptr) -> i32
+@extern sa_term_epoll_ctl(ep: u64, op: u64, target: u64, events: u64, data: u64) -> i32
+@extern sa_term_epoll_wait(ep: u64, &buf: ptr, max: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_term_epoll_close(ep: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    slot = alloc 8
+    slot2 = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_term_epoll_create(big32, &slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "te1 create cap17"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_term_raw_enter(h: u64, &out: ptr) -> i32
+@extern sa_term_raw_leave(h: u64) -> i32
+@extern sa_term_winsize(h: u64, &out: ptr) -> i32
+@extern sa_term_epoll_create(flags: u64, &out: ptr) -> i32
+@extern sa_term_epoll_ctl(ep: u64, op: u64, target: u64, events: u64, data: u64) -> i32
+@extern sa_term_epoll_wait(ep: u64, &buf: ptr, max: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_term_epoll_close(ep: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    slot = alloc 8
+    slot2 = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 17
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "te1 close bit63 live"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_term_raw_enter(h: u64, &out: ptr) -> i32
+@extern sa_term_raw_leave(h: u64) -> i32
+@extern sa_term_winsize(h: u64, &out: ptr) -> i32
+@extern sa_term_epoll_create(flags: u64, &out: ptr) -> i32
+@extern sa_term_epoll_ctl(ep: u64, op: u64, target: u64, events: u64, data: u64) -> i32
+@extern sa_term_epoll_wait(ep: u64, &buf: ptr, max: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_term_epoll_close(ep: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    slot = alloc 8
+    slot2 = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    i = add h63, h
+    st = call @sa_term_epoll_close(i)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_close(h)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "te1 ctl op big32 add"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_term_raw_enter(h: u64, &out: ptr) -> i32
+@extern sa_term_raw_leave(h: u64) -> i32
+@extern sa_term_winsize(h: u64, &out: ptr) -> i32
+@extern sa_term_epoll_create(flags: u64, &out: ptr) -> i32
+@extern sa_term_epoll_ctl(ep: u64, op: u64, target: u64, events: u64, data: u64) -> i32
+@extern sa_term_epoll_wait(ep: u64, &buf: ptr, max: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_term_epoll_close(ep: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    slot = alloc 8
+    slot2 = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    i = add big32, 1
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(h, i, 2, 4, 777)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "te1 ctl events huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_term_raw_enter(h: u64, &out: ptr) -> i32
+@extern sa_term_raw_leave(h: u64) -> i32
+@extern sa_term_winsize(h: u64, &out: ptr) -> i32
+@extern sa_term_epoll_create(flags: u64, &out: ptr) -> i32
+@extern sa_term_epoll_ctl(ep: u64, op: u64, target: u64, events: u64, data: u64) -> i32
+@extern sa_term_epoll_wait(ep: u64, &buf: ptr, max: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_term_epoll_close(ep: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    slot = alloc 8
+    slot2 = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(h, 1, 2, huge62, 777)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "te1 ctl target self"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_term_raw_enter(h: u64, &out: ptr) -> i32
+@extern sa_term_raw_leave(h: u64) -> i32
+@extern sa_term_winsize(h: u64, &out: ptr) -> i32
+@extern sa_term_epoll_create(flags: u64, &out: ptr) -> i32
+@extern sa_term_epoll_ctl(ep: u64, op: u64, target: u64, events: u64, data: u64) -> i32
+@extern sa_term_epoll_wait(ep: u64, &buf: ptr, max: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_term_epoll_close(ep: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    slot = alloc 8
+    slot2 = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(h, 1, h, 4, 777)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "te1 ctl dup alias bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_term_raw_enter(h: u64, &out: ptr) -> i32
+@extern sa_term_raw_leave(h: u64) -> i32
+@extern sa_term_winsize(h: u64, &out: ptr) -> i32
+@extern sa_term_epoll_create(flags: u64, &out: ptr) -> i32
+@extern sa_term_epoll_ctl(ep: u64, op: u64, target: u64, events: u64, data: u64) -> i32
+@extern sa_term_epoll_wait(ep: u64, &buf: ptr, max: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_term_epoll_close(ep: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    slot = alloc 8
+    slot2 = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    i = 0
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(h, 1, 2, 4, 777)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    i = add h63, 2
+    st = call @sa_term_epoll_ctl(h, 1, i, 4, 888)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(h, 2, i, 0, 0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_wait(h, &buf, 4, 0, &slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+0 as u32
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+4 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+8 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_term_epoll_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 11
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "te1 wait max neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_term_raw_enter(h: u64, &out: ptr) -> i32
+@extern sa_term_raw_leave(h: u64) -> i32
+@extern sa_term_winsize(h: u64, &out: ptr) -> i32
+@extern sa_term_epoll_create(flags: u64, &out: ptr) -> i32
+@extern sa_term_epoll_ctl(ep: u64, op: u64, target: u64, events: u64, data: u64) -> i32
+@extern sa_term_epoll_wait(ep: u64, &buf: ptr, max: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_term_epoll_close(ep: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    slot = alloc 8
+    slot2 = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(h, 1, 2, 4, 777)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_wait(h, &buf, n1, 0, &slot2)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_term_epoll_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 6
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "te1 wait max big32"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_term_raw_enter(h: u64, &out: ptr) -> i32
+@extern sa_term_raw_leave(h: u64) -> i32
+@extern sa_term_winsize(h: u64, &out: ptr) -> i32
+@extern sa_term_epoll_create(flags: u64, &out: ptr) -> i32
+@extern sa_term_epoll_ctl(ep: u64, op: u64, target: u64, events: u64, data: u64) -> i32
+@extern sa_term_epoll_wait(ep: u64, &buf: ptr, max: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_term_epoll_close(ep: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    slot = alloc 8
+    slot2 = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(h, 1, 2, 4, 777)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_wait(h, &buf, big32, 0, &slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+0 as u32
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+4 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+8 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_term_epoll_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 9
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "te1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_term_raw_enter(h: u64, &out: ptr) -> i32
+@extern sa_term_raw_leave(h: u64) -> i32
+@extern sa_term_winsize(h: u64, &out: ptr) -> i32
+@extern sa_term_epoll_create(flags: u64, &out: ptr) -> i32
+@extern sa_term_epoll_ctl(ep: u64, op: u64, target: u64, events: u64, data: u64) -> i32
+@extern sa_term_epoll_wait(ep: u64, &buf: ptr, max: u64, timeout: i64, &out: ptr) -> i32
+@extern sa_term_epoll_close(ep: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    buf = alloc 8192
+    slot = alloc 8
+    slot2 = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store buf+32, 4702111234474983745 as i64
+    store buf+40, 4702111234474983745 as i64
+    store buf+48, 4702111234474983745 as i64
+    store buf+56, 4702111234474983745 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    i = 0
+    st = call @sa_term_epoll_create(0, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(h, 1, 2, 4, 777)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    i = add h63, 2
+    st = call @sa_term_epoll_ctl(h, 1, i, 4, 888)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_ctl(h, 2, i, 0, 0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_term_epoll_wait(h, &buf, 4, 0, &slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+0 as u32
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+4 as u32
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+8 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_term_epoll_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 11
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    return 42|} in
+     panb1_count t ".Lsa_term_ep_find:" = 1
+     && panb1_count t ".Lsa_term_fd:" = 1
+     && panb1_count t "sa_term_ep_ents" = 3
+     && panb1_count t "cmp r14, 2147483647" = 1
+     && panb1_count t "and rax, -524289" = 1
+     && panb1_count t "mov eax, 291" = 0
+     && panb1_count t "mov eax, 233" = 0
+     && panb1_count t "mov eax, 232" = 0);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
