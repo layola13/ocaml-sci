@@ -2511,7 +2511,7 @@ let () =
      out = "SA" && !wc = 1
      && oc
         = Import_assembled
-            (Assembled_whole No_persisted_entry, true));
+            (Assembled_whole No_persisted_entry, None, true));
   check "import: second run textual hit, whole untouched"
     (let wc = ref 0 in
      let seen = ref "" in
@@ -2520,7 +2520,11 @@ let () =
          ~compile_textual:(fun text -> seen := text; "SA") wc
      in
      out = "SA" && !wc = 0
-     && oc = Import_assembled (Assembled_textual, false)
+     && oc
+        = Import_assembled
+            ( Assembled_textual,
+              Some (Whole_fallback Prev_missing),
+              false )
      && String.length !seen > String.length audit_root);
   check "import: other root key does not hit this entry"
     (let wc = ref 0 in
@@ -2531,7 +2535,7 @@ let () =
      !wc = 1
      && oc
         = Import_assembled
-            (Assembled_whole No_persisted_entry, true));
+            (Assembled_whole No_persisted_entry, None, true));
   check "import: dep edit on disk refuses entry, re-mints"
     (write_file (Filename.concat gather_dir "a.sla")
        "fn a() -> i32 { return 9; }";
@@ -2541,7 +2545,7 @@ let () =
      !wc = 1
      && oc
         = Import_assembled
-            (Assembled_whole Entry_not_reusable, true));
+            (Assembled_whole Entry_not_reusable, None, true));
   check "import: gather refusal runs whole, mints nothing"
     (let wc = ref 0 in
      let out, oc =
@@ -2564,10 +2568,10 @@ let () =
      !wc = 2
      && oc1
         = Import_assembled
-            (Assembled_whole No_persisted_entry, false)
+            (Assembled_whole No_persisted_entry, None, false)
      && oc2
         = Import_assembled
-            (Assembled_whole No_persisted_entry, false));
+            (Assembled_whole No_persisted_entry, None, false));
   check "import: store unavailable still runs whole"
     (let blocker = Filename.concat gather_dir "blocker36" in
      write_file blocker "x";
@@ -2576,6 +2580,70 @@ let () =
        run_import ~cache_dir:(Filename.concat blocker "sub") wc
      in
      out = "SA" && !wc = 1 && oc = Import_store_unavailable);
+
+  (* layer 2b step 37: textual hit through prev-pair splice *)
+  let cache37 = Filename.concat gather_dir "cache37" in
+  let textual_calls = ref 0 in
+  let counting_textual _ = incr textual_calls; "SA" in
+  check "import37: mint run has no splice outcome"
+    (let wc = ref 0 in
+     let _, oc =
+       run_import ~cache_dir:cache37
+         ~compile_textual:counting_textual wc
+     in
+     !wc = 1
+     && oc
+        = Import_assembled
+            (Assembled_whole No_persisted_entry, None, true));
+  check "import37: first hit full textual, pair saved"
+    (let wc = ref 0 in
+     textual_calls := 0;
+     let out, oc =
+       run_import ~cache_dir:cache37
+         ~compile_textual:counting_textual wc
+     in
+     out = "SA" && !wc = 0 && !textual_calls = 1
+     && oc
+        = Import_assembled
+            ( Assembled_textual,
+              Some (Whole_fallback Prev_missing),
+              false ));
+  check "import37: unchanged hit cached, textual untouched"
+    (let wc = ref 0 in
+     textual_calls := 0;
+     let out, oc =
+       run_import ~cache_dir:cache37
+         ~compile_textual:counting_textual wc
+     in
+     out = "SA" && !wc = 0 && !textual_calls = 0
+     && oc
+        = Import_assembled
+            (Assembled_textual, Some Cached_no_change, false));
+  check "import37: dep edit whole+remint, next hit not cached"
+    (write_file (Filename.concat gather_dir "a.sla")
+       "fn a() -> i32 { return 9; }";
+     let wc = ref 0 in
+     let _, oc1 =
+       run_import ~cache_dir:cache37
+         ~compile_textual:counting_textual wc
+     in
+     textual_calls := 0;
+     let out, oc2 =
+       run_import ~cache_dir:cache37
+         ~compile_textual:counting_textual wc
+     in
+     write_file (Filename.concat gather_dir "a.sla") audit_dep;
+     out = "SA" && !wc = 1
+     && oc1
+        = Import_assembled
+            (Assembled_whole Entry_not_reusable, None, true)
+     && (match oc2 with
+         | Import_assembled
+             (Assembled_textual, Some (Whole_fallback _), false)
+         | Import_assembled (Assembled_textual, Some Spliced, false)
+           ->
+             true
+         | _ -> false));
 
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;

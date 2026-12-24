@@ -3633,8 +3633,15 @@ type import_assemble_outcome =
   | Import_disabled
   | Import_gather_refused
   | Import_store_unavailable
-  | Import_assembled of textual_assemble_outcome * bool
-(* second component: an entry was minted+persisted this run *)
+  | Import_assembled of
+      textual_assemble_outcome * compile_outcome option * bool
+(* second component (layer 2b step 37): on a textual hit, how
+   the prev-pair splice cache served the entry source
+   ([Cached_no_change] = compile_textual not called at all,
+   [Spliced] = one changed definition re-lowered, any
+   [Whole_fallback _] = full textual compile); [None] when
+   no textual hit happened.  Third: an entry was
+   minted+persisted this run. *)
 
 let compile_import_or_whole ~enabled ~cache_dir ~source_dir ~key
     ~root ~compile_textual ~whole : string * import_assemble_outcome =
@@ -3660,9 +3667,42 @@ let compile_import_or_whole ~enabled ~cache_dir ~source_dir ~key
                     Duck_textual_entry_store.load_keyed store key
                   with _ -> None
                 in
+                (* Layer 2b step 37: a textual hit no longer
+                   pays a full parse+lower of the concatenated
+                   text every run.  The re-proved entry source
+                   goes through the same persisted prev-pair
+                   splice cache as the no-import path
+                   ([compile_cached_or_whole]), keyed by this
+                   root plus a [#textual] suffix so the two
+                   pairs for one file never collide: an
+                   unchanged graph is [Cached_no_change]
+                   (compile_textual untouched), a re-minted
+                   graph whose expansion differs in one
+                   function may [Spliced], and every doubt is
+                   a [Whole_fallback _] full textual compile
+                   -- never [whole] (the expander), which the
+                   step-33 re-proof already discharged.  The
+                   mint probe below still uses the raw
+                   [compile_textual]: byte equality must be
+                   proved against a fresh full textual
+                   compile, not a spliced/cached output.  A
+                   raise anywhere in the splice route is
+                   caught by [compile_textual_or_whole] and
+                   falls back to [whole] as before. *)
+                let splice_outcome = ref None in
+                let compile_textual_spliced source =
+                  let out, oc =
+                    compile_cached_or_whole ~enabled:true
+                      ~dir:cache_dir ~key:(key ^ "#textual")
+                      ~source
+                      ~whole:(fun () -> compile_textual source)
+                  in
+                  splice_outcome := Some oc;
+                  out
+                in
                 let out, outcome =
                   compile_textual_or_whole loaded ~root ~deps
-                    ~compile_textual ~whole
+                    ~compile_textual:compile_textual_spliced ~whole
                 in
                 let minted =
                   match outcome with
@@ -3682,4 +3722,6 @@ let compile_import_or_whole ~enabled ~cache_dir ~source_dir ~key
                   | Assembled_whole_after_textual_failure ->
                       false
                 in
-                (out, Import_assembled (outcome, minted))))
+                ( out,
+                  Import_assembled
+                    (outcome, !splice_outcome, minted) )))
