@@ -10104,10 +10104,19 @@ sa_json_writer_finish_buffer sa_json_writer_free|} then begin
     pop rbx
     ret|};
     end;
+    (* CS: json/bytes buffer handles validate sa_heap arena range
+       before dereferencing magic/freed field; bogus handles read
+       null/0 and free/clear/append return interp code 2 instead
+       of segfaulting (time/regex already arena+magic validate). *)
     if declared "sa_json_buffer_data" && not (defined "sa_json_buffer_data") then begin
     e {|sa_json_buffer_data:
     test rdi, rdi
     jz .Lj_bdata_bad
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lj_bdata_bad
     mov rax, 0x4a534f4e42554646
     cmp [rdi+8], rax
     jne .Lj_bdata_bad
@@ -10121,6 +10130,11 @@ sa_json_writer_finish_buffer sa_json_writer_free|} then begin
     e {|sa_json_buffer_len:
     test rdi, rdi
     jz .Lj_blen_bad
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lj_blen_bad
     mov rax, 0x4a534f4e42554646
     cmp [rdi+8], rax
     jne .Lj_blen_bad
@@ -10134,6 +10148,11 @@ sa_json_writer_finish_buffer sa_json_writer_free|} then begin
     e {|sa_json_buffer_free:
     test rdi, rdi
     jz .Lj_bfree_2
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lj_bfree_2
     mov rax, 0x4a534f4e42554646
     cmp [rdi+8], rax
     jne .Lj_bfree_2
@@ -67106,6 +67125,11 @@ end;
     e {|sa_bytes_buffer_append:
     test rdi, rdi
     jz .Lbb_bad2
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-32
+    ja .Lbb_bad2
     cmp qword ptr [rdi+24], 0
     jne .Lbb_bad2
     test rdx, rdx
@@ -67223,6 +67247,11 @@ end;
     e {|sa_bytes_buffer_append_byte:
     test rdi, rdi
     jz .Lbbab_bad2
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-32
+    ja .Lbbab_bad2
     cmp qword ptr [rdi+24], 0
     jne .Lbbab_bad2
     sub rsp, 24
@@ -67307,6 +67336,11 @@ end;
     e {|sa_bytes_buffer_data:
     test rdi, rdi
     jz .Lbb_data_null
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-32
+    ja .Lbb_data_null
     cmp qword ptr [rdi+24], 0
     jne .Lbb_data_null
     cmp qword ptr [rdi], 0
@@ -67321,6 +67355,11 @@ end;
     e {|sa_bytes_buffer_len:
     test rdi, rdi
     jz .Lbb_len_zero
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-32
+    ja .Lbb_len_zero
     cmp qword ptr [rdi+24], 0
     jne .Lbb_len_zero
     mov rax, [rdi]
@@ -67333,6 +67372,11 @@ end;
     e {|sa_bytes_buffer_clear:
     test rdi, rdi
     jz .Lbbc_bad2
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-32
+    ja .Lbbc_bad2
     cmp qword ptr [rdi+24], 0
     jne .Lbbc_bad2
     mov qword ptr [rdi], 0
@@ -67351,6 +67395,11 @@ end;
     e {|sa_bytes_buffer_free:
     test rdi, rdi
     jz .Lbbf_bad2
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-32
+    ja .Lbbf_bad2
     cmp qword ptr [rdi+24], 0
     jne .Lbbf_bad2
     mov qword ptr [rdi+24], 1
