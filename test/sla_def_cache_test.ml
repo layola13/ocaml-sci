@@ -2858,6 +2858,77 @@ let () =
     (try_compile () = err_off && try_compile () = err_off);
   Unix.putenv "SLA_DEFCACHE" "0";
 
+  (* layer 2b step 41: cache corruption fallback parity
+     end-to-end.  A garbage/truncated/empty duck store, a
+     corrupted prev pair, or a cache dir path that is a
+     regular file must never change the compile result:
+     every doubt falls back to whole lowering, byte-equal
+     to cache-off, and a later run recovers. *)
+  let e2e41_dir = Filename.concat gather_dir "e2e41" in
+  (try Unix.mkdir e2e41_dir 0o755 with _ -> ());
+  let cor_root_path = Filename.concat e2e41_dir "root.sla" in
+  let cor_dep_path = Filename.concat e2e41_dir "a41only.sla" in
+  let cor_cache = Filename.concat e2e41_dir "cache41" in
+  let cor_src =
+    "@import \"a41only.sla\"; fn main() -> i32 { return a(); }"
+  in
+  write_file cor_root_path cor_src;
+  write_file cor_dep_path audit_dep;
+  Unix.putenv "SLA_DEFCACHE_DIR" cor_cache;
+  Unix.putenv "SLA_DEFCACHE" "0";
+  let cor_off =
+    Sla_frontend.compile_to_sa ~filename:cor_root_path cor_src
+  in
+  Unix.putenv "SLA_DEFCACHE" "1";
+  let cor_run () =
+    Sla_frontend.compile_to_sa ~filename:cor_root_path cor_src
+  in
+  check "e2e41: warm mint/hit byte-equal off"
+    (cor_run () = cor_off && cor_run () = cor_off);
+  let duck_path = Filename.concat cor_cache "sla_defcache.duck" in
+  check "e2e41: duck store persisted"
+    (Sys.file_exists duck_path);
+  write_file duck_path "garbage-not-a-duck-store\x00\x01\x02";
+  check "e2e41: garbage duck falls back byte-equal off"
+    (cor_run () = cor_off && cor_run () = cor_off);
+  (try Unix.unlink duck_path with _ -> ());
+  check "e2e41: duck removed re-mints byte-equal off"
+    (cor_run () = cor_off && cor_run () = cor_off
+     && Sys.file_exists duck_path);
+  let duck_bytes =
+    let ic = open_in_bin duck_path in
+    let d = really_input_string ic (in_channel_length ic) in
+    close_in ic; d
+  in
+  write_file duck_path
+    (String.sub duck_bytes 0 (String.length duck_bytes / 2));
+  check "e2e41: truncated duck falls back byte-equal off"
+    (cor_run () = cor_off && cor_run () = cor_off);
+  write_file duck_path "";
+  check "e2e41: empty duck falls back byte-equal off"
+    (cor_run () = cor_off && cor_run () = cor_off);
+  (try Unix.unlink duck_path with _ -> ());
+  ignore (cor_run ());
+  let prev_files =
+    Sys.readdir cor_cache |> Array.to_list
+    |> List.filter (fun f -> Filename.check_suffix f ".prev")
+  in
+  check "e2e41: prev pair persisted" (prev_files <> []);
+  List.iter
+    (fun f ->
+      write_file (Filename.concat cor_cache f) "torn-prev-pair")
+    prev_files;
+  check "e2e41: corrupt prev falls back and recovers"
+    (cor_run () = cor_off && cor_run () = cor_off
+     && cor_run () = cor_off);
+  let file_cache = Filename.concat e2e41_dir "cache-as-file" in
+  write_file file_cache "not a directory";
+  Unix.putenv "SLA_DEFCACHE_DIR" file_cache;
+  check "e2e41: cache dir is a file falls back byte-equal off"
+    (cor_run () = cor_off && cor_run () = cor_off);
+  Unix.putenv "SLA_DEFCACHE_DIR" cor_cache;
+  Unix.putenv "SLA_DEFCACHE" "0";
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
