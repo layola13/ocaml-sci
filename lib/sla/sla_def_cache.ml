@@ -560,7 +560,19 @@ let plan ~stored ~stored_edges source =
    The name counters are program-global and never reset per
    function: [fresh_reg] -> [sla_t<N>], [fresh_label] ->
    [L_SLA_<TAG>_<N>], [string_const] -> [SLA_STR_<N>] (numbered
-   by first-use order), macro expansion -> [__sla_macro<N>_<name>].
+   by first-use order), macro expansion ->
+   [__sla_macro<N>_<name>] ([N] 1-based, one per renamed
+   binding).  Local/parameter homes share the register
+   counter as [<name>_<N>] (so a macro local is
+   [__sla_macro<N>_<name>_<reg>]); step 23 audit found the
+   suffix was neither shifted nor spanned, which both
+   false-rejected macro bodies (audit assumed [N] 0-based)
+   and silently mis-spliced plain locals.  Bare tokens
+   ending [_\d+] therefore shift/span as registers, except
+   [@]-prefixed names (functions/helpers), [L_*] labels and
+   the [SLA_STR_] family; including the suffix in the span
+   makes a stray bare [<type>_<N>] name break exact
+   continuation and refuse instead of shifting wrongly.
    So a cached per-definition SA section is byte-reusable only
    after shifting those four families by the delta between the
    counter values at its original start and at its splice point.
@@ -595,23 +607,74 @@ let shift_sa_section ~from ~into section =
       is_digit c || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
       || c = '_'
     in
-    (* match [prefix] at [i] on a token boundary, then digits;
-       returns (digits_end, value) *)
-    let match_num prefix i =
+    (* trailing [_<digits>] of a token: (split, value) *)
+    let trailing_num tok =
+      let m = String.length tok in
+      let k = ref m in
+      while !k > 0 && is_digit tok.[!k - 1] do decr k done;
+      if !k < m && !k > 1 && tok.[!k - 1] = '_' then
+        Some (!k, int_of_string (String.sub tok !k (m - !k)))
+      else None
+    in
+    let starts tok prefix =
+      String.length tok >= String.length prefix
+      && String.sub tok 0 (String.length prefix) = prefix
+    in
+    (* digits right after [prefix] in [tok]: (digits_end, value) *)
+    let num_after tok prefix =
       let m = String.length prefix in
-      if i + m >= n || String.sub section i m <> prefix then None
-      else if i > 0 && is_ident section.[i - 1] then None
-      else if not (is_digit section.[i + m]) then None
+      if not (starts tok prefix) || String.length tok <= m
+         || not (is_digit tok.[m])
+      then None
       else begin
-        let j = ref (i + m) in
-        while !j < n && is_digit section.[!j] do incr j done;
-        Some (!j, int_of_string (String.sub section (i + m) (!j - i - m)))
+        let j = ref m in
+        while !j < String.length tok && is_digit tok.[!j] do incr j done;
+        Some (!j, int_of_string (String.sub tok m (!j - m)))
       end
     in
-    let emit_shifted prefix delta i j v =
-      Buffer.add_string buf prefix;
-      Buffer.add_string buf (string_of_int (v + delta));
-      ignore i; j
+    let emit_token tok ~bare =
+      let m = String.length tok in
+      match num_after tok "__sla_macro" with
+      | Some (j, v) when j < m && tok.[j] = '_' ->
+          Buffer.add_string buf "__sla_macro";
+          Buffer.add_string buf (string_of_int (v + d_macro));
+          (match (bare, trailing_num tok) with
+           | true, Some (k, suffix) when k > j + 1 ->
+               Buffer.add_substring buf tok j (k - j);
+               Buffer.add_string buf
+                 (string_of_int (suffix + d_reg))
+           | _ -> Buffer.add_substring buf tok j (m - j))
+      | _ -> (
+          match num_after tok "sla_t" with
+          | Some (j, v) when j = m ->
+              Buffer.add_string buf "sla_t";
+              Buffer.add_string buf (string_of_int (v + d_reg))
+          | _ -> (
+              match num_after tok "SLA_STR_" with
+              | Some (j, v) when j = m ->
+                  Buffer.add_string buf "SLA_STR_";
+                  Buffer.add_string buf
+                    (string_of_int (v + d_str))
+              | _ -> (
+                  match starts tok "L_SLA_" with
+                  | true -> (
+                      match trailing_num tok with
+                      | Some (k, v) when k > 7 ->
+                          Buffer.add_substring buf tok 0 k;
+                          Buffer.add_string buf
+                            (string_of_int (v + d_label))
+                      | _ -> Buffer.add_string buf tok)
+                  | false -> (
+                      match (bare, trailing_num tok) with
+                      | true, Some (k, v)
+                        when not (starts tok "L_") ->
+                          Buffer.add_substring buf tok 0 k;
+                          Buffer.add_string buf
+                            (string_of_int (v + d_reg))
+                      | _ -> Buffer.add_string buf tok))))
+    in
+    let is_alpha c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
     in
     let rec scan i =
       if i < n then begin
@@ -627,57 +690,18 @@ let shift_sa_section ~from ~into section =
           Buffer.add_substring buf section i (j - i);
           scan j
         end
+        else if is_alpha c
+                && not (i > 0 && is_ident section.[i - 1])
+        then begin
+          let j = ref i in
+          while !j < n && is_ident section.[!j] do incr j done;
+          emit_token (String.sub section i (!j - i))
+            ~bare:(not (i > 0 && section.[i - 1] = '@'));
+          scan !j
+        end
         else begin
-          (* L_SLA_<TAG>_<N>: tag is [A-Z0-9_]+ ending in _<digits> *)
-          let label_hit =
-            if d_label <> 0 && i + 6 < n
-               && String.sub section i 6 = "L_SLA_"
-               && not (i > 0 && is_ident section.[i - 1])
-            then begin
-              let j = ref (i + 6) in
-              while !j < n && (is_ident section.[!j]) do incr j done;
-              (* walk back over trailing digits *)
-              let k = ref !j in
-              while !k > i + 6 && is_digit section.[!k - 1] do decr k done;
-              if !k > i + 7 && !k < !j && section.[!k - 1] = '_' then
-                Some (!j, !k,
-                      int_of_string (String.sub section !k (!j - !k)))
-              else None
-            end else None
-          in
-          match label_hit with
-          | Some (j, k, v) ->
-              Buffer.add_substring buf section i (k - i);
-              Buffer.add_string buf (string_of_int (v + d_label));
-              scan j
-          | None ->
-              let hit =
-                if d_reg <> 0 then
-                  Option.map (fun (j, v) -> ("sla_t", d_reg, j, v))
-                    (match_num "sla_t" i)
-                else None
-              in
-              let hit = match hit with
-                | Some _ -> hit
-                | None ->
-                    if d_str <> 0 then
-                      Option.map (fun (j, v) -> ("SLA_STR_", d_str, j, v))
-                        (match_num "SLA_STR_" i)
-                    else None
-              in
-              let hit = match hit with
-                | Some _ -> hit
-                | None ->
-                    if d_macro <> 0 then
-                      Option.map
-                        (fun (j, v) -> ("__sla_macro", d_macro, j, v))
-                        (match_num "__sla_macro" i)
-                    else None
-              in
-              (match hit with
-               | Some (prefix, delta, j, v) ->
-                   scan (emit_shifted prefix delta i j v)
-               | None -> Buffer.add_char buf c; scan (i + 1))
+          Buffer.add_char buf c;
+          scan (i + 1)
         end
       end
     in
@@ -1508,7 +1532,10 @@ let splice_cached ~body ~tail =
    are introduced contiguously from [SLA_STR_1] in section
    order with later sections free to reference earlier ones.
    [sla_t]/[L_SLA_]/[SLA_STR_] are 1-based and
-   [__sla_macro<N>_] 0-based in sla_lower.ml.  A spliced body
+   [__sla_macro<N>_] 1-based in sla_lower.ml (step 23:
+   [macro_counter] pre-increments, one [N] per renamed
+   binding; the register span also counts bare
+   [<name>_<reg>] local-home suffixes).  A spliced body
    must pass this audit on both sides of the changed section:
    a wrong register/macro delta breaks exact continuation
    against a neighbour, and a changed section whose span
@@ -1548,11 +1575,21 @@ let section_counter_span section =
     if !j = i then None
     else Some (!j, int_of_string (String.sub tok i (!j - i)))
   in
-  let classify tok =
+  let classify tok ~bare =
     let m = String.length tok in
+    (* digit-led tokens are numeric literals, never homes *)
+    if m = 0 || is_digit tok.[0] then ()
+    else begin
     let starts prefix =
       m >= String.length prefix
       && String.sub tok 0 (String.length prefix) = prefix
+    in
+    let trailing_num () =
+      let k = ref m in
+      while !k > 0 && is_digit tok.[!k - 1] do decr k done;
+      if !k < m && !k > 1 && tok.[!k - 1] = '_' then
+        Some (!k, int_of_string (String.sub tok !k (m - !k)))
+      else None
     in
     if starts "sla_t" then
       (match digits_from tok 5 with
@@ -1565,7 +1602,12 @@ let section_counter_span section =
     else if starts "__sla_macro" then
       (match digits_from tok 11 with
        | Some (j, v) when j < m && tok.[j] = '_' ->
-           macros := v :: !macros
+           macros := v :: !macros;
+           (* macro local home [<name>_<reg>] suffix *)
+           (match (bare, trailing_num ()) with
+            | true, Some (k, suffix) when k > j + 1 ->
+                regs := suffix :: !regs
+            | _ -> ())
        | _ -> ())
     else if starts "L_SLA_" && m > 6 then begin
       let k = ref m in
@@ -1573,6 +1615,12 @@ let section_counter_span section =
       if !k < m && !k > 7 && tok.[!k - 1] = '_' then
         labels :=
           int_of_string (String.sub tok !k (m - !k)) :: !labels
+    end
+    else if bare && not (starts "L_") then
+      (* plain local/parameter home [<name>_<reg>] *)
+      match trailing_num () with
+      | Some (_, v) -> regs := v :: !regs
+      | None -> ()
     end
   in
   let rec scan i =
@@ -1590,7 +1638,8 @@ let section_counter_span section =
       then begin
         let j = ref i in
         while !j < n && is_ident section.[!j] do incr j done;
-        classify (String.sub section i (!j - i));
+        classify (String.sub section i (!j - i))
+          ~bare:(not (i > 0 && section.[i - 1] = '@'));
         scan !j
       end
       else scan (i + 1)
@@ -1618,10 +1667,10 @@ let audit_counter_order body =
          | None -> ()
          | Some (lo, hi) ->
              (match !prev with
-              | None when name = "macro" && lo <> 0 ->
+              | None when name = "macro" && lo <> 1 ->
                   problems :=
                     Printf.sprintf
-                      "body %d: macro starts at %d, not 0" i lo
+                      "body %d: macro starts at %d, not 1" i lo
                     :: !problems
               | Some p when lo <> p + 1 ->
                   problems :=
@@ -2214,7 +2263,25 @@ let enabled_of_env () =
    duplicate impls, so detection widening alone never
    splices an unproven shape.
    A comment-only edit inside the one function still counts
-   as changed; splicing its identical lowering is harmless. *)
+   as changed; splicing its identical lowering is harmless.
+   Step 23 audit: a lone [macro]/[trait] section diff is
+   [Non_func_changed] like const/struct (every expansion /
+   dependent may shift), and naming a macro directly at
+   [splice_source_changed] is [Unknown_changed] -- macros
+   never splice.  A changed function that calls a macro
+   does splice: the skeleton keeps the macro declaration
+   verbatim and the macro counter audit aligns the fresh
+   [__sla_macro<N>_] span onto its cached slot; growing
+   the expansion count before a later macro user breaks
+   far-side exact continuation and refuses.  [trait]
+   declarations are textual only in the current parser
+   subset (whole lowering rejects them, so no persisted
+   prev pair can exist for such a source): detection may
+   name the one changed function, but the splice entry
+   then refuses [Parse_failed] and whole runs, preserving
+   whole behaviour exactly.  When the parser grows trait
+   declarations, that probe must flip to a splice
+   differential. *)
 (* Step 22 detection: a lone changed impl section is
    pinpointed to its one changed method by comparing each
    method's source slice (fspan) between the two parses.

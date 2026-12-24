@@ -294,6 +294,13 @@ let () =
        ~into:{ zero_counters with reg = 6 }
        "sla_t3 L_SLA_IF_2 &SLA_STR_1 @__sla_macro2_bar\n");
 
+  check_eq "shift local and macro suffixes by reg delta"
+    (fun s -> s)
+    "    x_15 = __sla_macro6_out_19\n    sla_t21 = call @foo_1(x_15)\n"
+    (shift_sa_section ~from:zero_counters
+       ~into:{ zero_counters with reg = 10; macro_ = 2 }
+       "    x_5 = __sla_macro4_out_9\n    sla_t11 = call @foo_1(x_5)\n");
+
   (* layer 2b step 1: tail requirements scan *)
   let show_tail rs =
     String.concat ","
@@ -800,10 +807,13 @@ let () =
          "@b() -> i64:\n    sla_t2 = &SLA_STR_1\n\
           sla_t3 = &SLA_STR_2\n    return sla_t2\n" ]
      = []);
-  check "counter order rejects macro not zero based"
+  check "counter order rejects macro not one based"
     (audit_counter_order
-       [ "@a() -> i64:\n    __sla_macro1_twice = 1\n    return 0\n" ]
-     <> []);
+       [ "@a() -> i64:\n    __sla_macro2_twice = 1\n    return 0\n" ]
+     <> []
+     && audit_counter_order
+          [ "@a() -> i64:\n    __sla_macro1_twice = 1\n    return 0\n" ]
+        = []);
   check "align delta by minima"
     (counter_align_delta
        ~cached:"@b() -> i64:\n    sla_t10 = 1\nL_SLA_IF_20:\n\
@@ -1529,6 +1539,171 @@ let () =
     (Sla_frontend.compile_to_sa ~filename:wire_file mid2_v1
      = Sla_frontend.compile_to_sa mid2_v1
      && not (Sys.file_exists off_dir));
+
+  (* layer 2b step 23: trait/macro section splice audit.
+     Lone macro/trait section change -> Non_func_changed
+     whole fallback; macro-calling function change splices
+     byte-exact (skeleton keeps the macro decl, macro
+     counter audit aligns the fresh span even when an
+     earlier sibling expanded the same macro); expansion
+     growth before a later macro user refuses.  Trait
+     decls are textual only in the current parser subset:
+     whole lowering rejects them, so no persisted prev
+     pair can exist for a trait source (the "prev" below
+     is hand-fed to prove the entry still never splices);
+     detection names the changed function, the entry
+     refuses Parse_failed, whole runs exactly as whole. *)
+  let macro_v1 =
+    "macro twice(out: i32, v) { out = v + v; } \
+     fn a() -> i32 { return twice(3); } \
+     fn main() -> i32 { return a() + twice(4); }"
+  in
+  let macro_def_v2 =
+    "macro twice(out: i32, v) { out = v + v + 1; } \
+     fn a() -> i32 { return twice(3); } \
+     fn main() -> i32 { return a() + twice(4); }"
+  in
+  check "detect lone macro change falls back"
+    (single_changed_def ~prev_source:macro_v1 ~source:macro_def_v2
+     = Error (Non_func_changed "twice"));
+  let macro_calls = ref 0 in
+  check "prev-pair macro change runs whole once, byte-exact"
+    (compile_prev_or_whole ~enabled:true ~prev_source:macro_v1
+       ~prev_out:(Sla_frontend.compile_to_sa macro_v1)
+       ~source:macro_def_v2
+       ~whole:(fun () ->
+          incr macro_calls;
+          Sla_frontend.compile_to_sa macro_def_v2)
+     = ( Sla_frontend.compile_to_sa macro_def_v2,
+         Whole_fallback (Non_func_changed "twice") )
+     && !macro_calls = 1
+     && Sla_frontend.compile_to_sa macro_v1
+        <> Sla_frontend.compile_to_sa macro_def_v2);
+  check "macro name itself never splices"
+    (splice_source_changed
+       ~prev_out:(Sla_frontend.compile_to_sa macro_v1)
+       ~name:"twice" ~source:macro_def_v2
+     = Error (Unknown_changed "twice"));
+  let macro_fn_v2 =
+    "macro twice(out: i32, v) { out = v + v; } \
+     fn a() -> i32 { return twice(3); } \
+     fn main() -> i32 { return a() + twice(5); }"
+  in
+  check "detect macro-calling func change"
+    (single_changed_def ~prev_source:macro_v1 ~source:macro_fn_v2
+     = Ok "main");
+  check "macro-calling func splice byte-exact vs whole"
+    (splice_source_changed
+       ~prev_out:(Sla_frontend.compile_to_sa macro_v1)
+       ~name:"main" ~source:macro_fn_v2
+     = Ok (Sla_frontend.compile_to_sa macro_fn_v2));
+  let macro_fn_calls = ref 0 in
+  check "prev-pair macro-calling func splices, no whole"
+    (compile_prev_or_whole ~enabled:true ~prev_source:macro_v1
+       ~prev_out:(Sla_frontend.compile_to_sa macro_v1)
+       ~source:macro_fn_v2
+       ~whole:(fun () ->
+          incr macro_fn_calls;
+          Sla_frontend.compile_to_sa macro_fn_v2)
+     = (Sla_frontend.compile_to_sa macro_fn_v2, Spliced)
+     && !macro_fn_calls = 0);
+  let macro_grow_v1 =
+    "macro twice(out: i32, v) { out = v + v; } \
+     fn a() -> i32 { return twice(3); } \
+     fn main() -> i32 { return a() + twice(4); } \
+     fn z() -> i32 { return twice(9); }"
+  in
+  let macro_grow_v2 =
+    "macro twice(out: i32, v) { out = v + v; } \
+     fn a() -> i32 { return twice(3); } \
+     fn main() -> i32 { return a() + twice(4) + twice(5); } \
+     fn z() -> i32 { return twice(9); }"
+  in
+  check "macro expansion growth refuses splice, whole exact"
+    (match
+       compile_prev_or_whole ~enabled:true
+         ~prev_source:macro_grow_v1
+         ~prev_out:(Sla_frontend.compile_to_sa macro_grow_v1)
+         ~source:macro_grow_v2
+         ~whole:(fun () -> Sla_frontend.compile_to_sa macro_grow_v2)
+     with
+     | out, Whole_fallback Splice_rejected ->
+         out = Sla_frontend.compile_to_sa macro_grow_v2
+     | _ -> false);
+  (* same reg-suffix family, plain local: step 23 audit
+     found this silently mis-spliced (x_4 for x_5) *)
+  check "local-home suffix splice byte-exact vs whole"
+    (splice_source_changed
+       ~prev_out:(Sla_frontend.compile_to_sa
+                    "fn a() -> i32 { return 1; } \
+                     fn main() -> i32 { let x = a() + 1; \
+                     return x * 2; }")
+       ~name:"main"
+       ~source:"fn a() -> i32 { return 1; } \
+                fn main() -> i32 { let x = a() + 2; \
+                return x * 2; }"
+     = Ok (Sla_frontend.compile_to_sa
+             "fn a() -> i32 { return 1; } \
+              fn main() -> i32 { let x = a() + 2; \
+              return x * 2; }"));
+  let trait_v1 =
+    "struct Point { x: i32, y: i32 } \
+     trait Drawable { fn draw(self: Point) -> i32; } \
+     fn main() -> i32 { return 1; }"
+  in
+  let trait_def_v2 =
+    "struct Point { x: i32, y: i32 } \
+     trait Drawable { fn draw(self: Point) -> i32; \
+     fn area(self: Point) -> i32; } \
+     fn main() -> i32 { return 1; }"
+  in
+  check "detect lone trait change falls back"
+    (single_changed_def ~prev_source:trait_v1 ~source:trait_def_v2
+     = Error (Non_func_changed "Drawable"));
+  let trait_calls = ref 0 in
+  check "prev-pair trait change runs whole once"
+    (compile_prev_or_whole ~enabled:true ~prev_source:trait_v1
+       ~prev_out:"prev" ~source:trait_def_v2
+       ~whole:(fun () -> incr trait_calls; "whole")
+     = ("whole", Whole_fallback (Non_func_changed "Drawable"))
+     && !trait_calls = 1);
+  let trait_fn_v2 =
+    "struct Point { x: i32, y: i32 } \
+     trait Drawable { fn draw(self: Point) -> i32; } \
+     fn main() -> i32 { return 2; }"
+  in
+  check "detect func change in trait source"
+    (single_changed_def ~prev_source:trait_v1 ~source:trait_fn_v2
+     = Ok "main");
+  check "trait source func change refuses splice"
+    (match
+       splice_source_changed ~prev_out:"prev" ~name:"main"
+         ~source:trait_fn_v2
+     with
+     | Error (Parse_failed _) -> true
+     | _ -> false);
+  let trait_fn_calls = ref 0 in
+  check "prev-pair trait source runs whole once with reason"
+    (match
+       compile_prev_or_whole ~enabled:true ~prev_source:trait_v1
+         ~prev_out:"prev" ~source:trait_fn_v2
+         ~whole:(fun () -> incr trait_fn_calls; "whole")
+     with
+     | "whole", Whole_fallback (Parse_failed _) ->
+         !trait_fn_calls = 1
+     | _ -> false);
+  let whole_trait_error src =
+    try
+      ignore (Sla_frontend.compile_to_sa src);
+      None
+    with Sla_error.Error (_, msg) -> Some msg
+  in
+  check "whole lowering rejects trait source identically"
+    (match
+       (whole_trait_error trait_v1, whole_trait_error trait_fn_v2)
+     with
+     | Some a, Some b -> a = b
+     | _ -> false);
 
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
