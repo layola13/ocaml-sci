@@ -1916,6 +1916,9 @@ type fallback_reason =
   | Multiple_changed of string list
   | Non_func_changed of string
   | Structure_changed
+  | Prev_missing
+  | Prev_corrupt of string
+  | Prev_version of string
 
 let fallback_reason_name = function
   | Parse_failed msg -> "parse_failed: " ^ msg
@@ -1931,6 +1934,9 @@ let fallback_reason_name = function
       "multiple_changed: " ^ String.concat "," names
   | Non_func_changed name -> "non_func_changed: " ^ name
   | Structure_changed -> "structure_changed"
+  | Prev_missing -> "prev_missing"
+  | Prev_corrupt msg -> "prev_corrupt: " ^ msg
+  | Prev_version v -> "prev_version: " ^ v
 
 let splice_source_changed ~prev_out ~name ~source :
     (string, fallback_reason) result =
@@ -2077,8 +2083,8 @@ let single_changed_def ~prev_source ~source :
 (* Caller entry holding the previous source/output pair:
    disabled runs [whole] untouched; enabled detects the one
    changed function and splices, else runs [whole] once with
-   the detection/splice reason.  Persistence of the pair and
-   wiring into dump-sa stay with the caller (next step). *)
+   the detection/splice reason.  Persistence of the pair is
+   step 16 below. *)
 let compile_prev_or_whole ~enabled ~prev_source ~prev_out
     ~source ~whole : string * compile_outcome =
   if not enabled then (whole (), Whole_disabled)
@@ -2088,6 +2094,154 @@ let compile_prev_or_whole ~enabled ~prev_source ~prev_out
     | Ok name ->
         compile_changed_or_whole ~enabled:true ~prev_out ~name
           ~source ~whole
+
+(* Layer 2b step 16: persist the prev pair keyed by file, and
+   a gated entry a real caller (compile_to_sa) can sit behind
+   SLA_DEFCACHE.  On-disk format, strict:
+     "sla-defcache-prev 1 <ocaml_version>\n"
+     "<src_len> <out_len> <digest_hex(src ^ out)>\n"
+     <src bytes><out bytes>            (exact EOF)
+   Missing file is [Prev_missing]; a foreign format/compiler
+   version is [Prev_version]; any truncation, length or
+   digest mismatch is [Prev_corrupt].  Every doubt falls back
+   to whole lowering with the reason, never a guess.  Writes
+   are atomic (temp file in the same directory + rename).
+   Bump the format version whenever lowering output shape
+   changes: a stale prev_out from an older compiler must
+   never splice.  Cache directory: SLA_DEFCACHE_DIR, else a
+   sla-defcache subdirectory of the system temp directory. *)
+type prev_pair = { prev_source : string; prev_out : string }
+
+let prev_format_version = 1
+
+let cache_dir_of_env () =
+  match Sys.getenv_opt "SLA_DEFCACHE_DIR" with
+  | Some dir when dir <> "" -> dir
+  | _ -> Filename.concat (Filename.get_temp_dir_name ()) "sla-defcache"
+
+let prev_pair_path ~dir ~key =
+  Filename.concat dir
+    (Digest.to_hex (Digest.string key) ^ ".prev")
+
+let rec ensure_dir_p dir =
+  if dir = "" || dir = "." || Sys.file_exists dir then ()
+  else begin
+    ensure_dir_p (Filename.dirname dir);
+    try Unix.mkdir dir 0o755
+    with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+  end
+
+let save_prev_pair ~dir ~key ~source ~out =
+  ensure_dir_p dir;
+  let path = prev_pair_path ~dir ~key in
+  let tmp = path ^ ".tmp" in
+  let oc = open_out_bin tmp in
+  (try
+     Printf.fprintf oc "sla-defcache-prev %d %s\n%d %d %s\n"
+       prev_format_version Sys.ocaml_version
+       (String.length source) (String.length out)
+       (Digest.to_hex (Digest.string (source ^ out)));
+     output_string oc source;
+     output_string oc out;
+     close_out oc
+   with exn ->
+     close_out_noerr oc;
+     raise exn);
+  Unix.rename tmp path
+
+let load_prev_pair ~dir ~key : (prev_pair, fallback_reason) result =
+  let path = prev_pair_path ~dir ~key in
+  if not (Sys.file_exists path) then Error Prev_missing
+  else
+    try
+      let ic = open_in_bin path in
+      let data =
+        Fun.protect
+          ~finally:(fun () -> close_in_noerr ic)
+          (fun () -> really_input_string ic (in_channel_length ic))
+      in
+      let corrupt msg = Error (Prev_corrupt msg) in
+      match String.index_opt data '\n' with
+      | None -> corrupt "no header"
+      | Some nl1 -> (
+          let header = String.sub data 0 nl1 in
+          let want_header =
+            Printf.sprintf "sla-defcache-prev %d %s"
+              prev_format_version Sys.ocaml_version
+          in
+          if header <> want_header then Error (Prev_version header)
+          else
+            match
+              String.index_from_opt data (nl1 + 1) '\n'
+            with
+            | None -> corrupt "no lengths"
+            | Some nl2 -> (
+                let meta =
+                  String.sub data (nl1 + 1) (nl2 - nl1 - 1)
+                in
+                match String.split_on_char ' ' meta with
+                | [ src_len_s; out_len_s; digest ] -> (
+                    match
+                      ( int_of_string_opt src_len_s,
+                        int_of_string_opt out_len_s )
+                    with
+                    | Some src_len, Some out_len
+                      when src_len >= 0 && out_len >= 0 ->
+                        let body_start = nl2 + 1 in
+                        if
+                          String.length data - body_start
+                          <> src_len + out_len
+                        then corrupt "length mismatch"
+                        else
+                          let prev_source =
+                            String.sub data body_start src_len
+                          in
+                          let prev_out =
+                            String.sub data
+                              (body_start + src_len) out_len
+                          in
+                          if
+                            Digest.to_hex
+                              (Digest.string
+                                 (prev_source ^ prev_out))
+                            <> digest
+                          then corrupt "digest mismatch"
+                          else Ok { prev_source; prev_out }
+                    | _ -> corrupt "bad lengths")
+                | _ -> corrupt "bad meta"))
+    with exn -> Error (Prev_corrupt (Printexc.to_string exn))
+
+(* Gated cached entry: disabled runs [whole] untouched and
+   reads/writes no cache at all (default path byte-for-byte
+   the old one).  Enabled loads the persisted pair for [key]:
+   missing/corrupt/version falls back to [whole] once with
+   that reason; a loaded pair goes through step 15 detection
+   + splice.  After any successful enabled compile (splice
+   or whole fallback) the pair is refreshed to the current
+   source/output; a failed refresh is swallowed (the output
+   is already correct, the next run just falls back again).
+   If [whole] raises, nothing is written. *)
+let compile_cached_or_whole ~enabled ~dir ~key ~source ~whole :
+    string * compile_outcome =
+  if not enabled then (whole (), Whole_disabled)
+  else
+    let out, outcome =
+      match load_prev_pair ~dir ~key with
+      | Error reason -> (whole (), Whole_fallback reason)
+      | Ok { prev_source; prev_out } ->
+          compile_prev_or_whole ~enabled:true ~prev_source
+            ~prev_out ~source ~whole
+    in
+    (try save_prev_pair ~dir ~key ~source ~out with _ -> ());
+    (out, outcome)
+
+(* True when the source carries an [@import] definition:
+   such a source is not the expanded text a splice needs, so
+   the wired caller keeps it on the whole path. *)
+let has_import source =
+  List.exists
+    (fun d -> d.kind = Import)
+    (split_definitions source)
 
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 

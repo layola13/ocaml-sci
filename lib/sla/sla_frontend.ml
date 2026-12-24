@@ -2,13 +2,33 @@
    verified SA module through the existing ocaml-sci pipeline. *)
 
 let compile_to_sa ?filename src =
-  let prog =
-    match filename with
-    | Some f when f <> "<sla>" && f <> "<test>" ->
-        Sla_import.expand_source ~dir:(Filename.dirname f) src
-    | _ -> Sla_parser.parse_source src
+  let whole () =
+    let prog =
+      match filename with
+      | Some f when f <> "<sla>" && f <> "<test>" ->
+          Sla_import.expand_source ~dir:(Filename.dirname f) src
+      | _ -> Sla_parser.parse_source src
+    in
+    Sla_lower.lower_program prog
   in
-  Sla_lower.lower_program prog
+  (* Layer 2b step 16 wiring, behind SLA_DEFCACHE (default
+     off: the path above is byte-for-byte the old one and no
+     cache is read or written).  Enabled, only a real file
+     without [@import] goes through the persisted prev pair:
+     its raw source is the expanded text a splice needs, and
+     the filename is the cache key.  Imports, anonymous and
+     test sources keep the whole path; any cache doubt falls
+     back to [whole] inside compile_cached_or_whole. *)
+  match filename with
+  | Some f
+    when f <> "<sla>" && f <> "<test>"
+         && Sla_def_cache.enabled_of_env ()
+         && not (Sla_def_cache.has_import src) ->
+      fst
+        (Sla_def_cache.compile_cached_or_whole ~enabled:true
+           ~dir:(Sla_def_cache.cache_dir_of_env ()) ~key:f
+           ~source:src ~whole)
+  | _ -> whole ()
 
 let compile_and_verify ?(filename = "<sla>") src =
   let sa = compile_to_sa ~filename src in

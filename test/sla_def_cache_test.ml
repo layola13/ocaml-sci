@@ -1181,6 +1181,146 @@ let () =
      && fallback_reason_name Structure_changed
         = "structure_changed");
 
+  (* layer 2b step 16: prev-pair persistence + gated entry +
+     compile_to_sa wiring behind SLA_DEFCACHE *)
+  Unix.putenv "SLA_DEFCACHE" "";
+  let cache_dir =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "sla-defcache-probe-%d" (Unix.getpid ()))
+  in
+  let write_file path data =
+    let oc = open_out_bin path in
+    output_string oc data;
+    close_out oc
+  in
+  save_prev_pair ~dir:cache_dir ~key:"/probe/a.sla"
+    ~source:"fn a() {}\n\000tail" ~out:"out\nbytes\000";
+  check "prev pair persistence roundtrip byte-exact"
+    (load_prev_pair ~dir:cache_dir ~key:"/probe/a.sla"
+     = Ok
+         { prev_source = "fn a() {}\n\000tail";
+           prev_out = "out\nbytes\000" });
+  check "prev pair missing falls back with reason"
+    (load_prev_pair ~dir:cache_dir ~key:"/probe/absent.sla"
+     = Error Prev_missing);
+  let pair_path = prev_pair_path ~dir:cache_dir ~key:"/probe/a.sla" in
+  write_file pair_path "garbage without header";
+  check "prev pair garbage is corrupt"
+    (match load_prev_pair ~dir:cache_dir ~key:"/probe/a.sla" with
+     | Error (Prev_corrupt _) -> true
+     | _ -> false);
+  save_prev_pair ~dir:cache_dir ~key:"/probe/a.sla" ~source:"src"
+    ~out:"out";
+  let ic = open_in_bin pair_path in
+  let saved = really_input_string ic (in_channel_length ic) in
+  close_in ic;
+  write_file pair_path
+    (String.sub saved 0 (String.length saved - 1) ^ "X");
+  check "prev pair flipped payload byte is corrupt"
+    (match load_prev_pair ~dir:cache_dir ~key:"/probe/a.sla" with
+     | Error (Prev_corrupt _) -> true
+     | _ -> false);
+  write_file pair_path
+    (String.sub saved 0 (String.length saved - 2));
+  check "prev pair truncated is corrupt"
+    (match load_prev_pair ~dir:cache_dir ~key:"/probe/a.sla" with
+     | Error (Prev_corrupt _) -> true
+     | _ -> false);
+  write_file pair_path
+    ("sla-defcache-prev 999 0.0\n3 3 "
+    ^ Digest.to_hex (Digest.string "srcout") ^ "\nsrcout");
+  check "prev pair foreign version falls back with reason"
+    (match load_prev_pair ~dir:cache_dir ~key:"/probe/a.sla" with
+     | Error (Prev_version _) -> true
+     | _ -> false);
+  let cached_calls = ref 0 in
+  let whole_of src () =
+    incr cached_calls;
+    Sla_frontend.compile_to_sa src
+  in
+  check "cached disabled runs whole once, writes no cache"
+    (compile_cached_or_whole ~enabled:false ~dir:cache_dir
+       ~key:"/probe/b.sla" ~source:mid2_v1
+       ~whole:(whole_of mid2_v1)
+     = (Sla_frontend.compile_to_sa mid2_v1, Whole_disabled)
+     && !cached_calls = 1
+     && not
+          (Sys.file_exists
+             (prev_pair_path ~dir:cache_dir ~key:"/probe/b.sla")));
+  check "cached enabled first run whole fallback prev_missing"
+    (compile_cached_or_whole ~enabled:true ~dir:cache_dir
+       ~key:"/probe/b.sla" ~source:mid2_v1
+       ~whole:(whole_of mid2_v1)
+     = ( Sla_frontend.compile_to_sa mid2_v1,
+         Whole_fallback Prev_missing )
+     && !cached_calls = 2);
+  check "cached enabled same source no_change byte-exact"
+    (compile_cached_or_whole ~enabled:true ~dir:cache_dir
+       ~key:"/probe/b.sla" ~source:mid2_v1
+       ~whole:(whole_of mid2_v1)
+     = ( Sla_frontend.compile_to_sa mid2_v1,
+         Whole_fallback No_change )
+     && !cached_calls = 3);
+  check "cached enabled single change splices, no whole"
+    (compile_cached_or_whole ~enabled:true ~dir:cache_dir
+       ~key:"/probe/b.sla" ~source:mid2_v2
+       ~whole:(whole_of mid2_v2)
+     = (Sla_frontend.compile_to_sa mid2_v2, Spliced)
+     && !cached_calls = 3);
+  check "cached pair refreshed after splice"
+    (match load_prev_pair ~dir:cache_dir ~key:"/probe/b.sla" with
+     | Ok pair ->
+         pair.prev_source = mid2_v2
+         && pair.prev_out = Sla_frontend.compile_to_sa mid2_v2
+     | Error _ -> false);
+  write_file
+    (prev_pair_path ~dir:cache_dir ~key:"/probe/b.sla")
+    "corrupt";
+  check "cached enabled corrupt cache whole once, then healed"
+    (match
+       compile_cached_or_whole ~enabled:true ~dir:cache_dir
+         ~key:"/probe/b.sla" ~source:mid2_v2
+         ~whole:(whole_of mid2_v2)
+     with
+     | out, Whole_fallback (Prev_corrupt _) ->
+         out = Sla_frontend.compile_to_sa mid2_v2
+         && !cached_calls = 4
+         && (match
+               load_prev_pair ~dir:cache_dir ~key:"/probe/b.sla"
+             with
+             | Ok pair -> pair.prev_source = mid2_v2
+             | Error _ -> false)
+     | _ -> false);
+  check "has_import detects import definitions only"
+    (has_import "@import \"x.sla\";\nfn main() -> i32 { return 0; }"
+     && not (has_import mid2_v1));
+  check "persistence reason names are stable"
+    (fallback_reason_name Prev_missing = "prev_missing"
+     && fallback_reason_name (Prev_corrupt "x") = "prev_corrupt: x"
+     && fallback_reason_name (Prev_version "v") = "prev_version: v");
+  (* real call site: compile_to_sa with a filename, gated *)
+  let wire_dir = cache_dir ^ "-wire" in
+  Unix.putenv "SLA_DEFCACHE_DIR" wire_dir;
+  Unix.putenv "SLA_DEFCACHE" "1";
+  let wire_file = "/probe/wired.sla" in
+  check "wired compile_to_sa first run byte-exact, pair saved"
+    (Sla_frontend.compile_to_sa ~filename:wire_file mid2_v1
+     = Sla_frontend.compile_to_sa mid2_v1
+     && Sys.file_exists (prev_pair_path ~dir:wire_dir ~key:wire_file));
+  check "wired compile_to_sa single change byte-exact vs whole"
+    (Sla_frontend.compile_to_sa ~filename:wire_file mid2_v2
+     = Sla_frontend.compile_to_sa mid2_v2
+     && (match load_prev_pair ~dir:wire_dir ~key:wire_file with
+         | Ok pair -> pair.prev_source = mid2_v2
+         | Error _ -> false));
+  Unix.putenv "SLA_DEFCACHE" "";
+  let off_dir = cache_dir ^ "-off" in
+  Unix.putenv "SLA_DEFCACHE_DIR" off_dir;
+  check "wired compile_to_sa disabled byte-exact, no cache written"
+    (Sla_frontend.compile_to_sa ~filename:wire_file mid2_v1
+     = Sla_frontend.compile_to_sa mid2_v1
+     && not (Sys.file_exists off_dir));
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
