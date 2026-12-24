@@ -32481,6 +32481,90 @@ let test_inline_single_call () =
      Unix.putenv "SA_INLINE_SINGLE_CALL" "1";
      report "inline single-call asm" false (Printexc.to_string e))
 
+(* AV inline budget: with depth-2 off, no inner call can splice,
+   so charging inner bodies in full to the per-site cap is pure
+   phantom cost.  [wrap] calls the non-inlineable [big] (body
+   over max_body) four times; the old model charged 4x est(big)
+   and rejected the site at the 384 cap even though the real
+   added cost is just the wrapper body.  AV charges non-spliced
+   inners at half rate when depth-2 is off (full rate with
+   depth-2 on, where the cap bounds total expansion growth --
+   half rate there measured cli .o +2.6%).  Also: est_cost
+   tracks the actual splice charge (leaf = 4 body + 1 param +
+   end label + return surcharge = 7, old flat model said 13),
+   and the three budget caps are env-tunable with historical
+   defaults. *)
+let test_inline_budget_av () =
+  let b = Buffer.create 8192 in
+  Buffer.add_string b prelude;
+  Buffer.add_string b
+    "@leaf(a: i64) -> i64:\nL_E:\n    t = add a, 1\n    !a\n\
+     \    return t\n";
+  Buffer.add_string b "@big(a: i64) -> i64:\nL_E:\n    x0 = add a, 1\n";
+  for i = 1 to 140 do
+    Printf.bprintf b "    x%d = add x%d, 1\n" i (i - 1)
+  done;
+  Buffer.add_string b "    !a\n    return x140\n";
+  Buffer.add_string b
+    "@wrap(a: i64) -> i64:\n\
+     L_E:\n    r1 = call @big(a)\n    r2 = call @big(r1)\n\
+     \    r3 = call @big(r2)\n    r4 = call @big(r3)\n\
+     \    !r1\n    !r2\n    !r3\n    !a\n    return r4\n\
+     @main() -> i32:\n\
+     L_E:\n    r = call @wrap(0)\n    ok = eq r, 564\n    !r\n\
+     \    br ok -> L_Y, L_N\n\
+     L_Y:\n    !ok\n    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n\
+     L_N:\n    !ok\n    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n";
+  let src = Buffer.contents b in
+  expect_run "inline budget av interp" src 0 "ok\n";
+  (try
+     let m = Compile.load_source ~filename:"<test>" src in
+     ignore (Compile.verify m);
+     let plan = Inline_asm.prepare m in
+     report "inline budget av big rejected"
+       (not (Inline_asm.is_inlineable plan "big")) "big inlineable";
+     report "inline budget av wrap whitelist"
+       (Inline_asm.is_inlineable plan "wrap") "wrap not inlineable";
+     report "inline budget av est_cost leaf"
+       (Inline_asm.est_cost_of plan "leaf" = Some 7)
+       (Printf.sprintf "leaf est=%s"
+          (match Inline_asm.est_cost_of plan "leaf" with
+           | Some n -> string_of_int n | None -> "none"));
+     let asm = Emit_asm.emit_asm m in
+     report "inline budget av depth2-on full inner charge"
+       (Util.contains asm "call sa_f_wrap")
+       "wrap expanded under depth2-on full inner charge";
+     Unix.putenv "SA_INLINE_DEPTH2" "0";
+     let asm_d2off = Emit_asm.emit_asm m in
+     report "inline budget av phantom inner cost"
+       (not (Util.contains asm_d2off "call sa_f_wrap")
+        && Util.contains asm_d2off "call sa_f_big")
+       "wrap site rejected by phantom inner cost or big spliced";
+     let gated env value =
+       Unix.putenv env value;
+       let a = Emit_asm.emit_asm m in
+       Unix.putenv env
+         (match env with
+          | "SA_INLINE_MAX_ADDED" -> "896"
+          | "SA_INLINE_MAX_SITES" -> "64"
+          | _ -> "384");
+       Util.contains a "call sa_f_wrap"
+     in
+     report "inline budget av max-added env"
+       (gated "SA_INLINE_MAX_ADDED" "0") "max-added=0 still expands";
+     report "inline budget av max-sites env"
+       (gated "SA_INLINE_MAX_SITES" "0") "max-sites=0 still expands";
+     report "inline budget av max-site-cost env"
+       (gated "SA_INLINE_MAX_SITE_COST" "1")
+       "max-site-cost=1 still expands";
+     Unix.putenv "SA_INLINE_DEPTH2" "1"
+   with e ->
+     Unix.putenv "SA_INLINE_DEPTH2" "1";
+     Unix.putenv "SA_INLINE_MAX_ADDED" "896";
+     Unix.putenv "SA_INLINE_MAX_SITES" "64";
+     Unix.putenv "SA_INLINE_MAX_SITE_COST" "384";
+     report "inline budget av" false (Printexc.to_string e))
+
 (* depth-2 in a recursive caller multiplied frame size (each
    inlined register its own slot, no reuse): deep frame was
    1216B vs 80B depth2-off and overflowed the stack (komodo
@@ -34629,6 +34713,7 @@ let () =
   test_inline_asm ();
   test_inline_stack_alloc ();
   test_inline_single_call ();
+  test_inline_budget_av ();
   test_inline_depth2_recursive_frame ();
   test_inline_pure_rename ();
   test_inline_fallible ();

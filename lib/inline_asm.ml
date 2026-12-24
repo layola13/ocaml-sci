@@ -42,13 +42,35 @@ type plan = {
      get no depth-2 and a small added budget. *)
   recursive : (string, unit) Hashtbl.t;
   stack_bytes : (string, int) Hashtbl.t;
+  (* AV inline budget: per-caller added-instruction cap, per-caller
+     site cap and per-site spliced-cost cap.  Defaults are
+     896 / 64 / 384 (added recalibrated, see below); env-tunable
+     like max_body / max_inner so budget experiments do not need a
+     rebuild.  [costs] caches est_cost per callee: the budget checks
+     ask for the same callee (and its inners) at every call site. *)
+  max_added : int;
+  max_sites : int;
+  max_site_cost : int;
+  costs : (string, int) Hashtbl.t;
 }
 
 type stats = { sites : int; expanded_insts : int }
 
 let max_body_insts = 128
 let max_sites_per_caller = 64
-let max_added_per_caller = 1024
+(* AV: 1024 -> 896.  The old est_cost overcharged plain leaves by
+   ~6-8 per site, so the effective added budget at the 1024 cap
+   was well under 1024 actual instructions.  With the accurate
+   cost model below, 1024 fills the cap for real and measured
+   cli .o +1.7% (expanded +27, d2 +681); 896 holds cli .o at the
+   old size (-0.2%) and x25519 -0.5%, i.e. size-neutral
+   recalibration, not a budget cut.  SA_INLINE_MAX_ADDED=1024
+   restores the nominal old cap. *)
+let max_added_per_caller = 896
+let max_site_cost_default = 384
+(* recursive callers keep the small added budget (frame slots are
+   not reused, see [recursive] above); env may only lower it *)
+let max_added_recursive = 128
 let max_params = 24
 let max_inner_args = 12
 let max_inner_calls = 8
@@ -143,7 +165,12 @@ let prepare m =
                   | Some "0" -> false | _ -> true);
     fallible = (match Sys.getenv_opt "SA_INLINE_FALLIBLE" with
                 | Some "0" -> false | _ -> true);
-    recursive = recursive_funcs m; stack_bytes = Hashtbl.create 64 }
+    recursive = recursive_funcs m; stack_bytes = Hashtbl.create 64;
+    max_added = env_int "SA_INLINE_MAX_ADDED" max_added_per_caller 0 16384;
+    max_sites = env_int "SA_INLINE_MAX_SITES" max_sites_per_caller 0 1024;
+    max_site_cost =
+      env_int "SA_INLINE_MAX_SITE_COST" max_site_cost_default 0 8192;
+    costs = Hashtbl.create 64 }
 
 let count_reject plan reason =
   if plan.counting then
@@ -243,6 +270,41 @@ let stack_bytes_of plan (s : func_sig) =
   let total = Hashtbl.fold (fun _ sz acc -> acc + sz) areas 0 in
   Hashtbl.replace plan.stack_bytes s.fname total;
   total
+
+(* AV cost model: estimate what splice actually charges to the
+   per-caller [added] budget, not range+8.  Splice pushes one
+   instruction per body instruction (labels included), one Assign
+   per parameter and the end label, plus expansion surcharges the
+   old model missed: each Return becomes Assign+Jmp (+1, +1 more
+   when fallible for the status Assign, plus the ret copy pair)
+   and each Try_op/Try_bare becomes a load/br/labels/jmp sequence
+   (+5).  The old flat +8 overcharged plain leaves (budget left
+   unused at the 1024 cap) and undercharged return/try-heavy
+   bodies (cap not actually enforced).  Cached per callee. *)
+let est_cost plan (g : func_sig) =
+  match Hashtbl.find_opt plan.costs g.fname with
+  | Some c -> c
+  | None ->
+      let (glo, ghi) = func_range plan.m g in
+      let extra = ref 0 in
+      for i = glo to ghi - 1 do
+        match plan.m.insts.(i).body with
+        | Return _ ->
+            extra := !extra + 1 + (if g.return_fallible then 1 else 0)
+        | Try_op _ | Try_bare _ -> extra := !extra + 5
+        | _ -> ()
+      done;
+      let c =
+        (ghi - glo) + List.length g.params + 1 + !extra
+        + (if g.return_fallible then 2 else 0)
+        + stack_bytes_of plan g / 64 in
+      Hashtbl.replace plan.costs g.fname c;
+      c
+
+let est_cost_of plan name =
+  match find_sig plan.m name with
+  | Some g -> Some (est_cost plan g)
+  | None -> None
 
 let rec check_inlineable plan (s : func_sig) =
   let reject r = (None, Some r) in
@@ -477,14 +539,41 @@ let expand_function plan (caller : func_sig) =
   let sites = ref 0 and added = ref 0 in
   let caller_recursive = Hashtbl.mem plan.recursive caller.fname in
   let added_cap =
-    if caller_recursive then 128 else max_added_per_caller in
+    if caller_recursive then min max_added_recursive plan.max_added
+    else plan.max_added in
   let depth2_ok = plan.depth2 && not caller_recursive in
   let site_id = ref 0 in
   let push inst = out := inst :: !out in
-  let est_cost (g : func_sig) =
-    let (glo, ghi) = func_range m g in
-    (ghi - glo) + List.length g.params + 8
-    + stack_bytes_of plan g / 64
+  (* Inner-call cost charged to the per-site cap.  The old model
+     charged every inner body in full even when depth-2 was off,
+     the caller was recursive, or the inner was not inlineable
+     and stays a real Call -- phantom cost that rejected wrappers
+     whose real added cost was just the wrapper body (the Call
+     instructions themselves are already counted in the wrapper
+     range).  Charging zero for non-spliced inners overshoots the
+     other way, measured on the AQ cli/x25519 corpus: expanded
+     sites +225/+9 but .o +4.0%/+26% -- inlining a wrapper around
+     big calls saves one call layer while duplicating the wrapper
+     and its depth-2 inners at every site, a poor size trade when
+     the big calls dominate.  So: inners that will actually
+     splice at depth 2 charge full est_cost; inners that stay
+     Calls charge est_cost/2 as a low-benefit proxy -- but only
+     when depth-2 is off for this caller (env or recursive),
+     where no inner can splice and the full charge is pure
+     phantom.  With depth-2 on, the half rate still measured
+     cli .o +2.6% (x25519 neutral), so non-spliced inners keep
+     the full charge there: the cap then bounds total expansion
+     growth per site as before.  Chain/arity guards inside splice
+     may still keep an inner counted at full rate; that direction
+     only overestimates. *)
+  let inner_spliced_cost inners =
+    List.fold_left
+      (fun acc n ->
+         match find_sig m n with
+         | Some g when depth2_ok -> acc + est_cost plan g
+         | Some g -> acc + est_cost plan g / 2
+         | None -> acc)
+      0 inners
   in
   let rec splice ~depth ~chain inst dst callee args has_try =
            incr sites;
@@ -721,8 +810,8 @@ let expand_function plan (caller : func_sig) =
                                      && dst <> None
                                      && (g.return_ty = F32
                                          || g.return_ty = F64))
-                             && !sites < max_sites_per_caller
-                             && !added + est_cost g
+                             && !sites < plan.max_sites
+                             && !added + est_cost plan g
                                 <= added_cap ->
                           if plan.counting then incr plan.d2_expanded;
                           splice ~depth:2
@@ -793,7 +882,7 @@ let expand_function plan (caller : func_sig) =
          match inst.body with
          | Call { dst; func; args } ->
              if plan.counting then incr plan.total_sites;
-             if !sites >= max_sites_per_caller
+             if !sites >= plan.max_sites
                 || !added >= added_cap
              then begin
                count_reject plan "site_budget"; None
@@ -827,15 +916,11 @@ let expand_function plan (caller : func_sig) =
                          the caller reads xmm0 residue: undefined,
                          cannot replicate with a status write *)
                       count_reject plan "site_try_float"; None
-                    end else if !added + est_cost callee
+                    end else if !added + est_cost plan callee
                                   > added_cap
-                                || est_cost callee
-                                   + List.fold_left
-                                       (fun acc n ->
-                                          match find_sig m n with
-                                          | Some g -> acc + est_cost g
-                                          | None -> acc)
-                                       0 inners > 384
+                                || est_cost plan callee
+                                   + inner_spliced_cost inners
+                                   > plan.max_site_cost
                     then begin
                       count_reject plan "site_budget"; None
                     end else if depth2_ok
@@ -847,15 +932,9 @@ let expand_function plan (caller : func_sig) =
                                         | _ -> false)
                                      inners
                                 && (!sites + 1 + List.length inners
-                                    > max_sites_per_caller
-                                    || !added + est_cost callee
-                                       + List.fold_left
-                                           (fun acc n ->
-                                              match find_sig m n with
-                                              | Some g ->
-                                                  acc + est_cost g
-                                              | None -> acc)
-                                           0 inners
+                                    > plan.max_sites
+                                    || !added + est_cost plan callee
+                                       + inner_spliced_cost inners
                                        > added_cap)
                     then begin
                       count_reject plan "site_budget"; None
