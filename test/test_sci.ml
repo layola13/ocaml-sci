@@ -151032,6 +151032,1304 @@ L_D:
      && panb1_count t "cmp qword ptr [rdi+24], -1" >= 5
      && panb1_count t "sa_growvec_len: bad pointer argument" = 1
      && panb1_count t "sa_growvec_extend_from_slice: bad pointer argument" = 1);
+  (* ch1 (89183): sa_chan eight names.  ASM was a
+     64-slot alias table ((h-1)&63, 64-message ring
+     overwrite, handles from 1) against the interp/
+     emit_c true table (handles from 100000, unknown
+     send/recv/select auto-create, cap recorded never
+     enforced); emit_c silently skipped null out
+     slots / value / select arrays where interp is
+     loud (ASM segfaulted), and emit_c make kept an
+     auto-created queue + closed flag under the fresh
+     handle.  Now ASM is a 4096-entry true table +
+     65536-message pool, null pointers loud with the
+     interp Runtime texts on emit_c/ASM.  Probe 67
+     shapes match33/fork33/silent20 -> match67/
+     fork0/segment silent0.  Panic/Runtime shapes
+     are probe-covered; try4_all takes neither Trap
+     nor Runtime. *)
+  try4_all "ch1 handle cap len"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_chan_make(capacity: u64, out_handle: ptr) -> i32
+@extern sa_chan_send(handle: u64, value: ptr) -> i32
+@extern sa_chan_recv(handle: u64, out_value: ptr, out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@extern sa_chan_close(handle: u64) -> i32
+@extern sa_chan_select(cases: ptr, ops: ptr, slots: ptr, count: i64, has_default: i64, timeout_ns: i64, out_index: ptr, out_closed: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    val = alloc 16
+    out = alloc 16
+    closed = alloc 8
+    cases = alloc 64
+    ops = alloc 64
+    slots = alloc 128
+    idx = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store closed+0, 77 as i64
+    store idx+0, 77 as i64
+    store val+0, 111 as i64
+    store val+8, 222 as i64
+    store out+0, 170 as i64
+    store out+8, 171 as i64
+    store cases+0, 0 as i64
+    store ops+0, 0 as i32
+    store slots+0, 0 as i64
+    store slots+8, 0 as i64
+    store cases+8, 0 as i64
+    store ops+4, 0 as i32
+    store slots+16, 0 as i64
+    store slots+24, 0 as i64
+    store cases+16, 0 as i64
+    store ops+8, 0 as i32
+    store slots+32, 0 as i64
+    store slots+40, 0 as i64
+    store cases+24, 0 as i64
+    store ops+12, 0 as i32
+    store slots+48, 0 as i64
+    store slots+56, 0 as i64
+    store cases+32, 0 as i64
+    store ops+16, 0 as i32
+    store slots+64, 0 as i64
+    store slots+72, 0 as i64
+    store cases+40, 0 as i64
+    store ops+20, 0 as i32
+    store slots+80, 0 as i64
+    store slots+88, 0 as i64
+    store cases+48, 0 as i64
+    store ops+24, 0 as i32
+    store slots+96, 0 as i64
+    store slots+104, 0 as i64
+    store cases+56, 0 as i64
+    store ops+28, 0 as i32
+    store slots+112, 0 as i64
+    store slots+120, 0 as i64
+    st = call @sa_chan_make(4, &slot)
+    ch = load slot+0 as i64
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chk(ch, 100000)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    st = call @sa_chan_cap(ch, &slot)
+    v = load slot+0 as i64
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    st = call @sa_chan_len(ch, &slot)
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !val
+    !out
+    !closed
+    !cases
+    !ops
+    !slots
+    !idx
+    !neg
+    !np
+    !huge62
+    !h63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ch1 send70 fifo"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_chan_make(capacity: u64, out_handle: ptr) -> i32
+@extern sa_chan_send(handle: u64, value: ptr) -> i32
+@extern sa_chan_recv(handle: u64, out_value: ptr, out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@extern sa_chan_close(handle: u64) -> i32
+@extern sa_chan_select(cases: ptr, ops: ptr, slots: ptr, count: i64, has_default: i64, timeout_ns: i64, out_index: ptr, out_closed: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    val = alloc 16
+    out = alloc 16
+    closed = alloc 8
+    cases = alloc 64
+    ops = alloc 64
+    slots = alloc 128
+    idx = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store closed+0, 77 as i64
+    store idx+0, 77 as i64
+    store val+0, 111 as i64
+    store val+8, 222 as i64
+    store out+0, 170 as i64
+    store out+8, 171 as i64
+    store cases+0, 0 as i64
+    store ops+0, 0 as i32
+    store slots+0, 0 as i64
+    store slots+8, 0 as i64
+    store cases+8, 0 as i64
+    store ops+4, 0 as i32
+    store slots+16, 0 as i64
+    store slots+24, 0 as i64
+    store cases+16, 0 as i64
+    store ops+8, 0 as i32
+    store slots+32, 0 as i64
+    store slots+40, 0 as i64
+    store cases+24, 0 as i64
+    store ops+12, 0 as i32
+    store slots+48, 0 as i64
+    store slots+56, 0 as i64
+    store cases+32, 0 as i64
+    store ops+16, 0 as i32
+    store slots+64, 0 as i64
+    store slots+72, 0 as i64
+    store cases+40, 0 as i64
+    store ops+20, 0 as i32
+    store slots+80, 0 as i64
+    store slots+88, 0 as i64
+    store cases+48, 0 as i64
+    store ops+24, 0 as i32
+    store slots+96, 0 as i64
+    store slots+104, 0 as i64
+    store cases+56, 0 as i64
+    store ops+28, 0 as i32
+    store slots+112, 0 as i64
+    store slots+120, 0 as i64
+    st = call @sa_chan_make(0, &slot)
+    ch = load slot+0 as i64
+    i = 0
+L_LOOP:
+    cc = slt i, 70
+    br cc -> L_BODY, L_DONE
+L_BODY:
+    !cc
+    store val+0, i as i64
+    store val+8, i as i64
+    st = call @sa_chan_send(ch, &val)
+    i = add i, 1
+    jmp L_LOOP
+L_DONE:
+    !cc
+    !i
+    store slot+0, 77 as i64
+    st = call @sa_chan_len(ch, &slot)
+    v = load slot+0 as i64
+    c = call @chk(v, 70)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_recv(ch, &out, &closed)
+    v = load out+0 as i64
+    v2 = load out+8 as i64
+    v3 = load closed+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chk(v2, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !val
+    !out
+    !closed
+    !cases
+    !ops
+    !slots
+    !idx
+    !neg
+    !np
+    !huge62
+    !h63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ch1 many chans65"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_chan_make(capacity: u64, out_handle: ptr) -> i32
+@extern sa_chan_send(handle: u64, value: ptr) -> i32
+@extern sa_chan_recv(handle: u64, out_value: ptr, out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@extern sa_chan_close(handle: u64) -> i32
+@extern sa_chan_select(cases: ptr, ops: ptr, slots: ptr, count: i64, has_default: i64, timeout_ns: i64, out_index: ptr, out_closed: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    val = alloc 16
+    out = alloc 16
+    closed = alloc 8
+    cases = alloc 64
+    ops = alloc 64
+    slots = alloc 128
+    idx = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store closed+0, 77 as i64
+    store idx+0, 77 as i64
+    store val+0, 111 as i64
+    store val+8, 222 as i64
+    store out+0, 170 as i64
+    store out+8, 171 as i64
+    store cases+0, 0 as i64
+    store ops+0, 0 as i32
+    store slots+0, 0 as i64
+    store slots+8, 0 as i64
+    store cases+8, 0 as i64
+    store ops+4, 0 as i32
+    store slots+16, 0 as i64
+    store slots+24, 0 as i64
+    store cases+16, 0 as i64
+    store ops+8, 0 as i32
+    store slots+32, 0 as i64
+    store slots+40, 0 as i64
+    store cases+24, 0 as i64
+    store ops+12, 0 as i32
+    store slots+48, 0 as i64
+    store slots+56, 0 as i64
+    store cases+32, 0 as i64
+    store ops+16, 0 as i32
+    store slots+64, 0 as i64
+    store slots+72, 0 as i64
+    store cases+40, 0 as i64
+    store ops+20, 0 as i32
+    store slots+80, 0 as i64
+    store slots+88, 0 as i64
+    store cases+48, 0 as i64
+    store ops+24, 0 as i32
+    store slots+96, 0 as i64
+    store slots+104, 0 as i64
+    store cases+56, 0 as i64
+    store ops+28, 0 as i32
+    store slots+112, 0 as i64
+    store slots+120, 0 as i64
+    st = call @sa_chan_make(7, &slot)
+    ch = load slot+0 as i64
+    i = 0
+L_LOOP:
+    cc = slt i, 64
+    br cc -> L_BODY, L_DONE
+L_BODY:
+    !cc
+    st = call @sa_chan_make(4, &slot)
+    i = add i, 1
+    jmp L_LOOP
+L_DONE:
+    !cc
+    !i
+    ch = 100000
+    store slot+0, 77 as i64
+    st = call @sa_chan_cap(ch, &slot)
+    v = load slot+0 as i64
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    store val+0, 111 as i64
+    store val+8, 222 as i64
+    st = call @sa_chan_send(ch, &val)
+    store slot+0, 77 as i64
+    st = call @sa_chan_len(ch, &slot)
+    v = load slot+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_recv(ch, &out, &closed)
+    v = load out+0 as i64
+    v2 = load out+8 as i64
+    v3 = load closed+0 as i64
+    c = call @chk(v, 111)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !val
+    !out
+    !closed
+    !cases
+    !ops
+    !slots
+    !idx
+    !neg
+    !np
+    !huge62
+    !h63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ch1 unknown send len cap"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_chan_make(capacity: u64, out_handle: ptr) -> i32
+@extern sa_chan_send(handle: u64, value: ptr) -> i32
+@extern sa_chan_recv(handle: u64, out_value: ptr, out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@extern sa_chan_close(handle: u64) -> i32
+@extern sa_chan_select(cases: ptr, ops: ptr, slots: ptr, count: i64, has_default: i64, timeout_ns: i64, out_index: ptr, out_closed: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    val = alloc 16
+    out = alloc 16
+    closed = alloc 8
+    cases = alloc 64
+    ops = alloc 64
+    slots = alloc 128
+    idx = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store closed+0, 77 as i64
+    store idx+0, 77 as i64
+    store val+0, 111 as i64
+    store val+8, 222 as i64
+    store out+0, 170 as i64
+    store out+8, 171 as i64
+    store cases+0, 0 as i64
+    store ops+0, 0 as i32
+    store slots+0, 0 as i64
+    store slots+8, 0 as i64
+    store cases+8, 0 as i64
+    store ops+4, 0 as i32
+    store slots+16, 0 as i64
+    store slots+24, 0 as i64
+    store cases+16, 0 as i64
+    store ops+8, 0 as i32
+    store slots+32, 0 as i64
+    store slots+40, 0 as i64
+    store cases+24, 0 as i64
+    store ops+12, 0 as i32
+    store slots+48, 0 as i64
+    store slots+56, 0 as i64
+    store cases+32, 0 as i64
+    store ops+16, 0 as i32
+    store slots+64, 0 as i64
+    store slots+72, 0 as i64
+    store cases+40, 0 as i64
+    store ops+20, 0 as i32
+    store slots+80, 0 as i64
+    store slots+88, 0 as i64
+    store cases+48, 0 as i64
+    store ops+24, 0 as i32
+    store slots+96, 0 as i64
+    store slots+104, 0 as i64
+    store cases+56, 0 as i64
+    store ops+28, 0 as i32
+    store slots+112, 0 as i64
+    store slots+120, 0 as i64
+    store val+0, 9 as i64
+    store val+8, 10 as i64
+    st = call @sa_chan_send(999, &val)
+    store slot+0, 77 as i64
+    st = call @sa_chan_len(999, &slot)
+    v = load slot+0 as i64
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    st = call @sa_chan_cap(999, &slot)
+    v = load slot+0 as i64
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    c = call @chk(v, 77)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_recv(999, &out, &closed)
+    v = load out+0 as i64
+    v2 = load out+8 as i64
+    v3 = load closed+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    c = call @chk(v2, 10)
+    cnt = add cnt, c
+    !c
+    c = call @chk(v3, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 7
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !val
+    !out
+    !closed
+    !cases
+    !ops
+    !slots
+    !idx
+    !neg
+    !np
+    !huge62
+    !h63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ch1 handle0 send"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_chan_make(capacity: u64, out_handle: ptr) -> i32
+@extern sa_chan_send(handle: u64, value: ptr) -> i32
+@extern sa_chan_recv(handle: u64, out_value: ptr, out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@extern sa_chan_close(handle: u64) -> i32
+@extern sa_chan_select(cases: ptr, ops: ptr, slots: ptr, count: i64, has_default: i64, timeout_ns: i64, out_index: ptr, out_closed: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    val = alloc 16
+    out = alloc 16
+    closed = alloc 8
+    cases = alloc 64
+    ops = alloc 64
+    slots = alloc 128
+    idx = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store closed+0, 77 as i64
+    store idx+0, 77 as i64
+    store val+0, 111 as i64
+    store val+8, 222 as i64
+    store out+0, 170 as i64
+    store out+8, 171 as i64
+    store cases+0, 0 as i64
+    store ops+0, 0 as i32
+    store slots+0, 0 as i64
+    store slots+8, 0 as i64
+    store cases+8, 0 as i64
+    store ops+4, 0 as i32
+    store slots+16, 0 as i64
+    store slots+24, 0 as i64
+    store cases+16, 0 as i64
+    store ops+8, 0 as i32
+    store slots+32, 0 as i64
+    store slots+40, 0 as i64
+    store cases+24, 0 as i64
+    store ops+12, 0 as i32
+    store slots+48, 0 as i64
+    store slots+56, 0 as i64
+    store cases+32, 0 as i64
+    store ops+16, 0 as i32
+    store slots+64, 0 as i64
+    store slots+72, 0 as i64
+    store cases+40, 0 as i64
+    store ops+20, 0 as i32
+    store slots+80, 0 as i64
+    store slots+88, 0 as i64
+    store cases+48, 0 as i64
+    store ops+24, 0 as i32
+    store slots+96, 0 as i64
+    store slots+104, 0 as i64
+    store cases+56, 0 as i64
+    store ops+28, 0 as i32
+    store slots+112, 0 as i64
+    store slots+120, 0 as i64
+    store val+0, 9 as i64
+    store val+8, 10 as i64
+    st = call @sa_chan_send(0, &val)
+    store slot+0, 77 as i64
+    st = call @sa_chan_len(0, &slot)
+    v = load slot+0 as i64
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_recv(0, &out, &closed)
+    v = load out+0 as i64
+    v2 = load out+8 as i64
+    v3 = load closed+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !val
+    !out
+    !closed
+    !cases
+    !ops
+    !slots
+    !idx
+    !neg
+    !np
+    !huge62
+    !h63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ch1 bit63 handle zero"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_chan_make(capacity: u64, out_handle: ptr) -> i32
+@extern sa_chan_send(handle: u64, value: ptr) -> i32
+@extern sa_chan_recv(handle: u64, out_value: ptr, out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@extern sa_chan_close(handle: u64) -> i32
+@extern sa_chan_select(cases: ptr, ops: ptr, slots: ptr, count: i64, has_default: i64, timeout_ns: i64, out_index: ptr, out_closed: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    val = alloc 16
+    out = alloc 16
+    closed = alloc 8
+    cases = alloc 64
+    ops = alloc 64
+    slots = alloc 128
+    idx = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store closed+0, 77 as i64
+    store idx+0, 77 as i64
+    store val+0, 111 as i64
+    store val+8, 222 as i64
+    store out+0, 170 as i64
+    store out+8, 171 as i64
+    store cases+0, 0 as i64
+    store ops+0, 0 as i32
+    store slots+0, 0 as i64
+    store slots+8, 0 as i64
+    store cases+8, 0 as i64
+    store ops+4, 0 as i32
+    store slots+16, 0 as i64
+    store slots+24, 0 as i64
+    store cases+16, 0 as i64
+    store ops+8, 0 as i32
+    store slots+32, 0 as i64
+    store slots+40, 0 as i64
+    store cases+24, 0 as i64
+    store ops+12, 0 as i32
+    store slots+48, 0 as i64
+    store slots+56, 0 as i64
+    store cases+32, 0 as i64
+    store ops+16, 0 as i32
+    store slots+64, 0 as i64
+    store slots+72, 0 as i64
+    store cases+40, 0 as i64
+    store ops+20, 0 as i32
+    store slots+80, 0 as i64
+    store slots+88, 0 as i64
+    store cases+48, 0 as i64
+    store ops+24, 0 as i32
+    store slots+96, 0 as i64
+    store slots+104, 0 as i64
+    store cases+56, 0 as i64
+    store ops+28, 0 as i32
+    store slots+112, 0 as i64
+    store slots+120, 0 as i64
+    store val+0, 9 as i64
+    store val+8, 10 as i64
+    st = call @sa_chan_send(h63, &val)
+    store slot+0, 77 as i64
+    st = call @sa_chan_len(0, &slot)
+    v = load slot+0 as i64
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_recv(0, &out, &closed)
+    v = load out+0 as i64
+    v2 = load out+8 as i64
+    v3 = load closed+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !val
+    !out
+    !closed
+    !cases
+    !ops
+    !slots
+    !idx
+    !neg
+    !np
+    !huge62
+    !h63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ch1 destroy then send"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_chan_make(capacity: u64, out_handle: ptr) -> i32
+@extern sa_chan_send(handle: u64, value: ptr) -> i32
+@extern sa_chan_recv(handle: u64, out_value: ptr, out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@extern sa_chan_close(handle: u64) -> i32
+@extern sa_chan_select(cases: ptr, ops: ptr, slots: ptr, count: i64, has_default: i64, timeout_ns: i64, out_index: ptr, out_closed: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    val = alloc 16
+    out = alloc 16
+    closed = alloc 8
+    cases = alloc 64
+    ops = alloc 64
+    slots = alloc 128
+    idx = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store closed+0, 77 as i64
+    store idx+0, 77 as i64
+    store val+0, 111 as i64
+    store val+8, 222 as i64
+    store out+0, 170 as i64
+    store out+8, 171 as i64
+    store cases+0, 0 as i64
+    store ops+0, 0 as i32
+    store slots+0, 0 as i64
+    store slots+8, 0 as i64
+    store cases+8, 0 as i64
+    store ops+4, 0 as i32
+    store slots+16, 0 as i64
+    store slots+24, 0 as i64
+    store cases+16, 0 as i64
+    store ops+8, 0 as i32
+    store slots+32, 0 as i64
+    store slots+40, 0 as i64
+    store cases+24, 0 as i64
+    store ops+12, 0 as i32
+    store slots+48, 0 as i64
+    store slots+56, 0 as i64
+    store cases+32, 0 as i64
+    store ops+16, 0 as i32
+    store slots+64, 0 as i64
+    store slots+72, 0 as i64
+    store cases+40, 0 as i64
+    store ops+20, 0 as i32
+    store slots+80, 0 as i64
+    store slots+88, 0 as i64
+    store cases+48, 0 as i64
+    store ops+24, 0 as i32
+    store slots+96, 0 as i64
+    store slots+104, 0 as i64
+    store cases+56, 0 as i64
+    store ops+28, 0 as i32
+    store slots+112, 0 as i64
+    store slots+120, 0 as i64
+    st = call @sa_chan_make(4, &slot)
+    ch = load slot+0 as i64
+    store val+0, 111 as i64
+    store val+8, 222 as i64
+    st = call @sa_chan_send(ch, &val)
+    st = call @sa_chan_destroy(ch)
+    store val+0, 55 as i64
+    store val+8, 66 as i64
+    st = call @sa_chan_send(ch, &val)
+    store slot+0, 77 as i64
+    st = call @sa_chan_len(ch, &slot)
+    v = load slot+0 as i64
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_recv(ch, &out, &closed)
+    v = load out+0 as i64
+    v2 = load out+8 as i64
+    v3 = load closed+0 as i64
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !val
+    !out
+    !closed
+    !cases
+    !ops
+    !slots
+    !idx
+    !neg
+    !np
+    !huge62
+    !h63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ch1 select count huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_chan_make(capacity: u64, out_handle: ptr) -> i32
+@extern sa_chan_send(handle: u64, value: ptr) -> i32
+@extern sa_chan_recv(handle: u64, out_value: ptr, out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@extern sa_chan_close(handle: u64) -> i32
+@extern sa_chan_select(cases: ptr, ops: ptr, slots: ptr, count: i64, has_default: i64, timeout_ns: i64, out_index: ptr, out_closed: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    val = alloc 16
+    out = alloc 16
+    closed = alloc 8
+    cases = alloc 64
+    ops = alloc 64
+    slots = alloc 128
+    idx = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store closed+0, 77 as i64
+    store idx+0, 77 as i64
+    store val+0, 111 as i64
+    store val+8, 222 as i64
+    store out+0, 170 as i64
+    store out+8, 171 as i64
+    store cases+0, 0 as i64
+    store ops+0, 0 as i32
+    store slots+0, 0 as i64
+    store slots+8, 0 as i64
+    store cases+8, 0 as i64
+    store ops+4, 0 as i32
+    store slots+16, 0 as i64
+    store slots+24, 0 as i64
+    store cases+16, 0 as i64
+    store ops+8, 0 as i32
+    store slots+32, 0 as i64
+    store slots+40, 0 as i64
+    store cases+24, 0 as i64
+    store ops+12, 0 as i32
+    store slots+48, 0 as i64
+    store slots+56, 0 as i64
+    store cases+32, 0 as i64
+    store ops+16, 0 as i32
+    store slots+64, 0 as i64
+    store slots+72, 0 as i64
+    store cases+40, 0 as i64
+    store ops+20, 0 as i32
+    store slots+80, 0 as i64
+    store slots+88, 0 as i64
+    store cases+48, 0 as i64
+    store ops+24, 0 as i32
+    store slots+96, 0 as i64
+    store slots+104, 0 as i64
+    store cases+56, 0 as i64
+    store ops+28, 0 as i32
+    store slots+112, 0 as i64
+    store slots+120, 0 as i64
+    st = call @sa_chan_select(&cases, &ops, &slots, huge62, 1, 0, &idx, &closed)
+    v = load idx+0 as i64
+    v2 = load closed+0 as i64
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chk(v, neg)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !val
+    !out
+    !closed
+    !cases
+    !ops
+    !slots
+    !idx
+    !neg
+    !np
+    !huge62
+    !h63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ch1 make replaces unknown"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_chan_make(capacity: u64, out_handle: ptr) -> i32
+@extern sa_chan_send(handle: u64, value: ptr) -> i32
+@extern sa_chan_recv(handle: u64, out_value: ptr, out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@extern sa_chan_close(handle: u64) -> i32
+@extern sa_chan_select(cases: ptr, ops: ptr, slots: ptr, count: i64, has_default: i64, timeout_ns: i64, out_index: ptr, out_closed: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    val = alloc 16
+    out = alloc 16
+    closed = alloc 8
+    cases = alloc 64
+    ops = alloc 64
+    slots = alloc 128
+    idx = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store closed+0, 77 as i64
+    store idx+0, 77 as i64
+    store val+0, 111 as i64
+    store val+8, 222 as i64
+    store out+0, 170 as i64
+    store out+8, 171 as i64
+    store cases+0, 0 as i64
+    store ops+0, 0 as i32
+    store slots+0, 0 as i64
+    store slots+8, 0 as i64
+    store cases+8, 0 as i64
+    store ops+4, 0 as i32
+    store slots+16, 0 as i64
+    store slots+24, 0 as i64
+    store cases+16, 0 as i64
+    store ops+8, 0 as i32
+    store slots+32, 0 as i64
+    store slots+40, 0 as i64
+    store cases+24, 0 as i64
+    store ops+12, 0 as i32
+    store slots+48, 0 as i64
+    store slots+56, 0 as i64
+    store cases+32, 0 as i64
+    store ops+16, 0 as i32
+    store slots+64, 0 as i64
+    store slots+72, 0 as i64
+    store cases+40, 0 as i64
+    store ops+20, 0 as i32
+    store slots+80, 0 as i64
+    store slots+88, 0 as i64
+    store cases+48, 0 as i64
+    store ops+24, 0 as i32
+    store slots+96, 0 as i64
+    store slots+104, 0 as i64
+    store cases+56, 0 as i64
+    store ops+28, 0 as i32
+    store slots+112, 0 as i64
+    store slots+120, 0 as i64
+    store val+0, 9 as i64
+    store val+8, 10 as i64
+    st = call @sa_chan_send(100000, &val)
+    st = call @sa_chan_close(100000)
+    st = call @sa_chan_make(4, &slot)
+    ch = load slot+0 as i64
+    c = call @chk(ch, 100000)
+    cnt = add cnt, c
+    !c
+    store slot+0, 77 as i64
+    st = call @sa_chan_len(ch, &slot)
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store val+0, 11 as i64
+    store val+8, 22 as i64
+    st = call @sa_chan_send(ch, &val)
+    st = call @sa_chan_recv(ch, &out, &closed)
+    v = load out+0 as i64
+    v2 = load out+8 as i64
+    v3 = load closed+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !val
+    !out
+    !closed
+    !cases
+    !ops
+    !slots
+    !idx
+    !neg
+    !np
+    !huge62
+    !h63
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "ch1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_chan_make(capacity: u64, out_handle: ptr) -> i32
+@extern sa_chan_send(handle: u64, value: ptr) -> i32
+@extern sa_chan_recv(handle: u64, out_value: ptr, out_closed: ptr) -> i32
+@extern sa_chan_len(handle: u64, out_len: ptr) -> i32
+@extern sa_chan_cap(handle: u64, out_cap: ptr) -> i32
+@extern sa_chan_destroy(handle: u64) -> i32
+@extern sa_chan_close(handle: u64) -> i32
+@extern sa_chan_select(cases: ptr, ops: ptr, slots: ptr, count: i64, has_default: i64, timeout_ns: i64, out_index: ptr, out_closed: ptr) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    slot = alloc 8
+    val = alloc 16
+    out = alloc 16
+    closed = alloc 8
+    cases = alloc 64
+    ops = alloc 64
+    slots = alloc 128
+    idx = alloc 8
+    neg = sub 0, 1
+    np = 0 as ptr
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 77 as i64
+    store closed+0, 77 as i64
+    store idx+0, 77 as i64
+    store val+0, 111 as i64
+    store val+8, 222 as i64
+    store out+0, 170 as i64
+    store out+8, 171 as i64
+    store cases+0, 0 as i64
+    store ops+0, 0 as i32
+    store slots+0, 0 as i64
+    store slots+8, 0 as i64
+    store cases+8, 0 as i64
+    store ops+4, 0 as i32
+    store slots+16, 0 as i64
+    store slots+24, 0 as i64
+    store cases+16, 0 as i64
+    store ops+8, 0 as i32
+    store slots+32, 0 as i64
+    store slots+40, 0 as i64
+    store cases+24, 0 as i64
+    store ops+12, 0 as i32
+    store slots+48, 0 as i64
+    store slots+56, 0 as i64
+    store cases+32, 0 as i64
+    store ops+16, 0 as i32
+    store slots+64, 0 as i64
+    store slots+72, 0 as i64
+    store cases+40, 0 as i64
+    store ops+20, 0 as i32
+    store slots+80, 0 as i64
+    store slots+88, 0 as i64
+    store cases+48, 0 as i64
+    store ops+24, 0 as i32
+    store slots+96, 0 as i64
+    store slots+104, 0 as i64
+    store cases+56, 0 as i64
+    store ops+28, 0 as i32
+    store slots+112, 0 as i64
+    store slots+120, 0 as i64
+    st = call @sa_chan_make(4, &slot)
+    ch = load slot+0 as i64
+    store val+0, 11 as i64
+    store val+8, 22 as i64
+    st = call @sa_chan_send(ch, &val)
+    store val+0, 33 as i64
+    store val+8, 44 as i64
+    st = call @sa_chan_send(ch, &val)
+    st = call @sa_chan_recv(ch, &out, &closed)
+    v = load out+0 as i64
+    v2 = load out+8 as i64
+    v3 = load closed+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    c = call @chk(v2, 22)
+    cnt = add cnt, c
+    !c
+    c = call @chk(v3, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_chan_recv(ch, &out, &closed)
+    v = load out+0 as i64
+    v2 = load out+8 as i64
+    v3 = load closed+0 as i64
+    c = call @chk(v, 33)
+    cnt = add cnt, c
+    !c
+    c = call @chk(v2, 44)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !slot
+    !val
+    !out
+    !closed
+    !cases
+    !ops
+    !slots
+    !idx
+    !neg
+    !np
+    !huge62
+    !h63
+    return 42
+|} in
+     panb1_count t ".Lch_find:" = 1
+     && panb1_count t ".Lch_create:" = 1
+     && panb1_count t ".Lch_loud_store:" = 1
+     && panb1_count t "sa_chan_tab: .skip 262144" = 1
+     && panb1_count t "sa_chan_next: .quad 100000" = 1
+     && panb1_count t "sa_chan_send: bad pointer argument" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
