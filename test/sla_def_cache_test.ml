@@ -3857,6 +3857,85 @@ let () =
   check "e2e55: 400-def successive chain x30 byte-equal off"
     !chain55_bench_ok;
 
+  (* layer2b-56: the proof-lowered changed section threaded
+     to the splice must be byte-identical to the section a
+     skeleton-only lowering yields, across plain, string,
+     macro, label, extern and impl shapes; the successive
+     chain (which now splices from the threaded section)
+     stays byte-equal. *)
+  let fresh56_eq name source sa_name =
+    let _, pp = allocation_spans_of_source ~name source in
+    let threaded =
+      match pp with
+      | Some { pp_fresh_section = Some s; _ } -> Some s
+      | _ -> None
+    in
+    let skeleton_only =
+      try
+        match
+          skeleton_program (Sla_parser.parse_source source) ~name
+        with
+        | Some skeleton ->
+            fresh_section_of_skeleton
+              ~out:(Sla_lower.lower_program skeleton) ~name:sa_name
+        | None -> None
+      with _ -> None
+    in
+    threaded <> None && threaded = skeleton_only
+  in
+  check "e2e56: proof section = skeleton section, plain"
+    (fresh56_eq "f"
+       "fn f() -> i32 { return 1; }\n\
+        fn g() -> i32 { return f(); }\n"
+       "f");
+  check "e2e56: proof section = skeleton section, string"
+    (fresh56_eq "f"
+       "fn f() -> i32 { println(\"hi there\"); return 1; }\n\
+        fn g() -> i32 { return f(); }\n"
+       "f");
+  check "e2e56: proof section = skeleton section, macro"
+    (fresh56_eq "f"
+       "macro twice(out: i32, v) { out = v + v; }\n\
+        fn f() -> i32 { let s = twice(21); return s; }\n"
+       "f");
+  check "e2e56: proof section = skeleton section, labels"
+    (fresh56_eq "f"
+       "fn f(n: i32) -> i32 { if n > 0 { return n; } \
+        return 0 - n; }\nfn g() -> i32 { return f(3); }\n"
+       "f");
+  check "e2e56: proof section = skeleton section, extern"
+    (fresh56_eq "f"
+       "extern fn sa_abs(n: i64) -> i64;\n\
+        fn f() -> i64 { return sa_abs(0 - 3); }\n"
+       "f");
+  check "e2e56: proof section = skeleton section, impl"
+    (fresh56_eq "impl:C.bump"
+       "struct C { n: i32 } \
+        impl C { fn bump(self) -> i32 { return self.n + 1; } \
+        fn get(self) -> i32 { return self.n; } } \
+        fn main() -> i32 { let a = C { n: 1 }; \
+        return a.bump(); }"
+       "__sla_m_C_bump");
+  let chain56_idx = ref 0 in
+  let chain56_bench_ok = ref true in
+  bench43 "compile_prev56_chain400def" (fun () ->
+    let prev, prev_out, cur, cur_off =
+      List.nth chain53_pairs !chain56_idx
+    in
+    incr chain56_idx;
+    match
+      compile_prev_or_whole ~enabled:true ~prev_source:prev
+        ~prev_out ~source:cur ~whole:(fun () -> cur_off)
+    with
+    | out, Spliced ->
+        if out <> cur_off then chain56_bench_ok := false;
+        String.length out
+    | _ ->
+        chain56_bench_ok := false;
+        0);
+  check "e2e56: 400-def successive chain x30 byte-equal off"
+    !chain56_bench_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

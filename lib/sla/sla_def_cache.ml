@@ -2584,10 +2584,27 @@ let fallback_reason_name = function
    yet; [Some s] is exactly [skeleton_program pp_prog ~name]
    for the same [name].  The AST has no mutable fields and
    lowering never mutates its input decls, so reuse is
-   byte-identical to a fresh parse. *)
+   byte-identical to a fresh parse.
+
+   Layer 2b step 56: [pp_fresh_section] carries the changed
+   section the allocation proof already lowered (skeleton +
+   sentinel, step 26) so the splice need not lower the
+   skeleton a second time.  The sentinel decls sit after
+   every skeleton decl and lowering emits in decl order, so
+   the changed section -- emitted before the sentinel
+   function lowers, its counters allocated before any
+   sentinel allocation -- is the section a skeleton-only
+   lowering produces; the probe differentials that claim
+   across string/macro/closure/helper/extern/impl shapes
+   and the successive chain.  [Some] only when the proof
+   shape was exactly [changed; sentinel]; the splice still
+   verifies the section is the named user function and
+   [splice_changed]/[splice_cached] audit the result, and
+   any other shape takes the step-51 lowering path. *)
 type preparsed = {
   pp_prog : Sla_ast.program;
   pp_skeleton : Sla_ast.program option option;
+  pp_fresh_section : string option;
 }
 
 let splice_source_changed_pp ~preparsed ~prev_out ~name ~source :
@@ -2713,6 +2730,36 @@ let splice_source_changed_pp ~preparsed ~prev_out ~name ~source :
               with
               | None -> Error Splice_rejected
               | Some skeleton -> (
+                  (* step 56: proof-lowered fresh section, when
+                     threaded and naming this definition,
+                     splices directly; anything else lowers
+                     the skeleton as step 51 did *)
+                  match
+                    (match preparsed with
+                     | Some { pp_fresh_section = Some fresh; _ } -> (
+                         match body_item_of_section fresh with
+                         | Some { sa_kind = Sa_func n; _ }
+                           when n = sa_name ->
+                             Some fresh
+                         | _ -> None)
+                     | _ -> None)
+                  with
+                  | Some fresh -> (
+                      match partition_sa_output prev_out with
+                      | Some (body, tail) -> (
+                          match
+                            body_index_of_func ~body ~name:sa_name
+                          with
+                          | Some index -> (
+                              match
+                                splice_changed ~body ~index
+                                  ~fresh ~tail
+                              with
+                              | Some out -> Ok out
+                              | None -> Error Splice_rejected)
+                          | None -> Error Splice_rejected)
+                      | None -> Error Splice_rejected)
+                  | None -> (
                   match
                     (try Ok (Sla_lower.lower_program skeleton)
                      with
@@ -2729,7 +2776,7 @@ let splice_source_changed_pp ~preparsed ~prev_out ~name ~source :
                           ~name:sa_name ~fresh_out
                       with
                       | Some out -> Ok out
-                      | None -> Error Splice_rejected)))))
+                      | None -> Error Splice_rejected))))))
 
 (* Layer 2b step 14: caller entry behind a flag.  A caller
    that already holds [prev_out] for the previous source and
@@ -3058,8 +3105,12 @@ let plain_skeleton_ok skeleton =
 let allocation_spans_of_source_uncached ~name source =
   try
     let prog = Sla_parser.parse_source source in
-    let pp skeleton =
-      Some { pp_prog = prog; pp_skeleton = skeleton }
+    let pp ?(fresh = None) skeleton =
+      Some
+        { pp_prog = prog;
+          pp_skeleton = skeleton;
+          pp_fresh_section = fresh
+        }
     in
     let collides =
       List.exists
@@ -3086,28 +3137,51 @@ let allocation_spans_of_source_uncached ~name source =
              skeletons. *)
           let spans =
             try
+              let items =
+                split_sa_output (Sla_lower.lower_program prog')
+              in
               let funcs =
                 List.filter_map
                   (fun it ->
                      match it.sa_kind with
                      | Sa_func n -> Some (n, it.sa_text)
                      | _ -> None)
-                  (split_sa_output
-                     (Sla_lower.lower_program prog'))
+                  items
               in
               match funcs with
               | [ (_, changed); (n, sentinel_section) ]
                 when n = sentinel_fn_name ->
+                  (* step 56: thread the changed section only
+                     when the proof output passes both audits
+                     [partition_sa_output] runs on a whole
+                     lowering.  That audit is load-bearing:
+                     an unused string const in the changed
+                     body is invisible in its section yet
+                     present in the fresh tail, and only the
+                     plan audit refusing the fresh output
+                     kept such shapes from splicing
+                     byte-different from whole.  A proof
+                     output failing either audit threads
+                     nothing and the splice lowers the
+                     skeleton and refuses there as before. *)
+                  let fresh =
+                    if
+                      audit_sa_order_items items = []
+                      && audit_skeleton_plan_items items = []
+                    then Some changed
+                    else None
+                  in
                   Some
                     ( section_counter_span changed,
-                      section_counter_span sentinel_section )
+                      section_counter_span sentinel_section,
+                      fresh )
               | _ -> None
             with _ -> None
           in
           match spans with
-          | Some (changed, sentinel_span) ->
+          | Some (changed, sentinel_span, fresh) ->
               ( Proof_spans (changed, sentinel_span),
-                pp (Some (Some skeleton)) )
+                pp ~fresh (Some (Some skeleton)) )
           | None ->
               if plain_skeleton_ok skeleton then
                 (Proof_refuse, pp (Some (Some skeleton)))
