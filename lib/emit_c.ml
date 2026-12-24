@@ -6094,7 +6094,11 @@ static SA_UNUSED SA_INLINE void sa_cx_gunlock(void) {
                "sa_growvec_extend_from_slice";
                (* ch1 (89183): chan null pointer loud *)
                "sa_chan_make"; "sa_chan_send"; "sa_chan_recv";
-               "sa_chan_len"; "sa_chan_cap"; "sa_chan_select" ])
+               "sa_chan_len"; "sa_chan_cap"; "sa_chan_select";
+               (* sy1 (89311): sync null out loud *)
+               "sa_sync_mutex_new"; "sa_sync_waitgroup_new";
+               "sa_sync_rwlock_new"; "sa_sync_once_new";
+               "sa_sync_mutex_try_lock" ])
         externs
     then add "store_out";
     let rec close () =
@@ -30578,8 +30582,15 @@ static SA_UNUSED int64_t sa_cx_tk_chan_select(const void *cases,
 static SA_UNUSED int32_t sa_cx_tk_sync_new_impl(sa_cx_tk_sync **tab,
                                            void *out) {
   uint64_t h = sa_nh_alloc();
-  sa_cx_tk_sync_find(tab, (int64_t)h, 1);
-  if (out) sa_cx_slot64(out, h);
+  sa_cx_tk_sync *s = sa_cx_tk_sync_find(tab, (int64_t)h, 1);
+  /* sy1 (89311): new replaces any same-kind state an
+     unknown lock/add auto-created under the fresh
+     handle, and null out is the interpreter
+     store-to-non-pointer Runtime text; was state
+     kept and null silently skipped. */
+  if (s) s->state = 0;
+  if (!out) sa_cx_guard_loud("store to non-pointer");
+  sa_cx_slot64(out, h);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_tk_mutex_lock_impl(int64_t h, int locked) {
@@ -30592,12 +30603,14 @@ static SA_UNUSED int32_t sa_cx_tk_mutex_try_lock_impl(int64_t h, void *out) {
   sa_cx_tk_sync *s =
       sa_cx_tk_sync_find(&sa_cx_tk_mutexes, sa_cx_tk_i63(h), 0);
   if (s && s->state) {
-    if (out) sa_cx_slot32(out, 0);
+    if (!out) sa_cx_guard_loud("store to non-pointer");
+    sa_cx_slot32(out, 0);
     return 0;
   }
   s = sa_cx_tk_sync_find(&sa_cx_tk_mutexes, sa_cx_tk_i63(h), 1);
   if (s) s->state = 1;
-  if (out) sa_cx_slot32(out, 1);
+  if (!out) sa_cx_guard_loud("store to non-pointer");
+  sa_cx_slot32(out, 1);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_tk_wg_add_impl(int64_t h, int64_t delta) {
