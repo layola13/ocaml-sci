@@ -5088,6 +5088,140 @@ let () =
     (Option.value prev_std71 ~default:"");
   Unix.putenv "SLA_DEFCACHE_WHOLE_SA_KEEP" "0";
 
+  (* layer 2b step 72: Duck/textual eviction (same caps/LRU
+     as step 71): stamp on save, throttled touch on hit,
+     coldest-first entries/bytes caps, keep protection,
+     legacy unstamped coldest, non-textual meta untouched,
+     orphan companion cleanup, env-gated maybe_evict,
+     persistence across close/reopen. *)
+  let dir72 =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "sla-defcache72-%d" (Unix.getpid ()))
+  in
+  (try Unix.mkdir dir72 0o755 with _ -> ());
+  Unix.putenv "SLA_DEFCACHE_EVICT_INTERVAL_S" "60";
+  let module ES72 = Textual_entry_store (Duck_store) in
+  let entry72 src =
+    { entry_fingerprint = "fp72"; entry_source = src }
+  in
+  let st72 = Duck_store.open_store dir72 in
+  ES72.save_keyed st72 "rootA" (entry72 "srcA");
+  ES72.save_keyed st72 "rootB" (entry72 "srcB");
+  ES72.save_keyed st72 "rootC" (entry72 "srcC");
+  Duck_store.set_meta st72 [ ("envtag", "keepme") ];
+  check "duck72: save stamps lru companion"
+    (Duck_store.get_meta st72
+       (ES72.lru_key_of (ES72.meta_key_for "rootA"))
+     <> None);
+  let age72 root ts =
+    Duck_store.set_meta st72
+      [ (ES72.lru_key_of (ES72.meta_key_for root), ts) ]
+  in
+  age72 "rootA" "1000.000";
+  age72 "rootB" "2000.000";
+  age72 "rootC" "3000.000";
+  check "duck72: entries cap evicts coldest, meta kept"
+    (let evicted, freed =
+       ES72.evict st72 ~max_bytes:0 ~max_entries:2 ~keep:None
+     in
+     evicted = 1 && freed > 0
+     && ES72.load_keyed st72 "rootA" = None
+     && Duck_store.get_meta st72
+          (ES72.lru_key_of (ES72.meta_key_for "rootA"))
+        = None
+     && Duck_store.get_meta st72 "envtag" = Some "keepme");
+  check "duck72: under cap is a no-op"
+    (ES72.evict st72 ~max_bytes:0 ~max_entries:2 ~keep:None
+     = (0, 0));
+  check "duck72: keep survives, next coldest evicted"
+    (let evicted, _ =
+       ES72.evict st72 ~max_bytes:0 ~max_entries:1
+         ~keep:(Some (ES72.meta_key_for "rootB"))
+     in
+     evicted = 1
+     && Duck_store.get_meta st72 (ES72.meta_key_for "rootB")
+        <> None
+     && Duck_store.get_meta st72 (ES72.meta_key_for "rootC")
+        = None);
+  (* legacy entry without companion = coldest *)
+  Duck_store.set_meta st72
+    [ (ES72.meta_key_for "rootLegacy",
+       textual_entry_encode (entry72 "srcL")) ];
+  check "duck72: legacy unstamped evicted before stamped"
+    (let evicted, _ =
+       ES72.evict st72 ~max_bytes:0 ~max_entries:1 ~keep:None
+     in
+     evicted = 1
+     && Duck_store.get_meta st72
+          (ES72.meta_key_for "rootLegacy")
+        = None
+     && Duck_store.get_meta st72 (ES72.meta_key_for "rootB")
+        <> None);
+  (* hit touch: stale stamp refreshed, fresh stamp left *)
+  age72 "rootB" "1000.000";
+  check "duck72: hit refreshes stale stamp"
+    (ES72.load_keyed st72 "rootB" <> None
+     && (match
+           Duck_store.get_meta st72
+             (ES72.lru_key_of (ES72.meta_key_for "rootB"))
+         with
+         | Some txt ->
+             (match float_of_string_opt txt with
+              | Some ts -> ts > 1000.
+              | None -> false)
+         | None -> false));
+  let fresh72 =
+    Printf.sprintf "%.3f" (Unix.gettimeofday () -. 10.)
+  in
+  age72 "rootB" fresh72;
+  check "duck72: hit inside interval does not rewrite stamp"
+    (ES72.load_keyed st72 "rootB" <> None
+     && Duck_store.get_meta st72
+          (ES72.lru_key_of (ES72.meta_key_for "rootB"))
+        = Some fresh72);
+  (* bytes cap + orphan companion cleanup *)
+  ES72.save_keyed st72 "rootD"
+    (entry72 (String.make 500 'd'));
+  age72 "rootD" "4000.000";
+  Duck_store.set_meta st72
+    [ (ES72.meta_key_for "rootGone" ^ "#lru", "500.000") ];
+  check "duck72: bytes cap evicts coldest, orphan cleaned"
+    (let evicted, _ =
+       ES72.evict st72 ~max_bytes:400 ~max_entries:0
+         ~keep:(Some (ES72.meta_key_for "rootD"))
+     in
+     evicted = 1
+     && Duck_store.get_meta st72 (ES72.meta_key_for "rootB")
+        = None
+     && Duck_store.get_meta st72
+          (ES72.meta_key_for "rootGone" ^ "#lru")
+        = None
+     && Duck_store.get_meta st72 (ES72.meta_key_for "rootD")
+        <> None);
+  (* env-gated maybe_evict + persistence *)
+  Unix.putenv "SLA_DEFCACHE_MAX_MB" "0";
+  Unix.putenv "SLA_DEFCACHE_MAX_ENTRIES" "1";
+  Unix.putenv "SLA_DEFCACHE_EVICT_INTERVAL_S" "0";
+  ES72.save_keyed st72 "rootE" (entry72 "srcE");
+  age72 "rootE" "5000.000";
+  ES72.maybe_evict st72 ~dir:dir72
+    ~keep:(Some (ES72.meta_key_for "rootE"));
+  check "duck72: env-gated maybe_evict enforces cap"
+    (Duck_store.get_meta st72 (ES72.meta_key_for "rootD")
+     = None
+     && Duck_store.get_meta st72 (ES72.meta_key_for "rootE")
+        <> None);
+  Duck_store.close st72;
+  let st72b = Duck_store.open_store dir72 in
+  check "duck72: eviction persists across reopen"
+    (ES72.load_keyed st72b "rootD" = None
+     && ES72.load_keyed st72b "rootE" <> None
+     && Duck_store.get_meta st72b "envtag" = Some "keepme");
+  Duck_store.close st72b;
+  Unix.putenv "SLA_DEFCACHE_MAX_MB" "1024";
+  Unix.putenv "SLA_DEFCACHE_MAX_ENTRIES" "10000";
+  Unix.putenv "SLA_DEFCACHE_EVICT_INTERVAL_S" "60";
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

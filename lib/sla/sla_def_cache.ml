@@ -3927,8 +3927,9 @@ let with_defcache_lock ~dir ~timeout_ms f :
    bound.  Eviction is capacity-based LRU over the files
    this module owns outright ([*.prev] pairs and
    [whole_sa/*.sa], plus stale temp files, evicted first);
-   the Duck store and the lock file are never touched (the
-   store is a live database, not a set of entries).
+   the Duck store file and the lock file are never touched
+   by this layer (textual entries inside the store get
+   their own sweep, step 72).
    Recency is mtime: minting/save refreshes it and a hit
    touches it, so the oldest-mtime entry is the coldest.
    Caps are env-gated plumbing (excluded from envtag):
@@ -4085,28 +4086,39 @@ let evict_cache_dir ~dir ~max_bytes ~max_entries ~keep =
     in
     go total count 0 0 coldest_first
 
+let evict_interval_of_env () =
+  evict_limit_of_value ~default:60
+    (Sys.getenv_opt "SLA_DEFCACHE_EVICT_INTERVAL_S")
+
+(* Throttle gate shared by the file eviction (step 71) and
+   the Duck/textual eviction (step 72): true at most once
+   per interval per marker (interval 0 = every time); a due
+   check refreshes/creates the marker.  Separate markers so
+   one layer's sweep never consumes the other's slot. *)
+let evict_due ~dir ~marker_name =
+  let interval = evict_interval_of_env () in
+  let marker = Filename.concat dir marker_name in
+  let due =
+    interval = 0
+    ||
+    match (try Some (Unix.stat marker) with _ -> None) with
+    | None -> true
+    | Some st ->
+        Unix.gettimeofday () -. st.Unix.st_mtime
+        >= float_of_int interval
+  in
+  if due then begin
+    touch_file marker;
+    (* a missing marker file is created by the touch
+       attempt only if it exists; create it explicitly *)
+    if not (Sys.file_exists marker) then
+      try close_out (open_out_bin marker) with _ -> ()
+  end;
+  due
+
 let maybe_evict_cache ~dir ~keep =
   try
-    let interval =
-      evict_limit_of_value ~default:60
-        (Sys.getenv_opt "SLA_DEFCACHE_EVICT_INTERVAL_S")
-    in
-    let marker = Filename.concat dir ".defcache.evict" in
-    let due =
-      interval = 0
-      ||
-      match (try Some (Unix.stat marker) with _ -> None) with
-      | None -> true
-      | Some st ->
-          Unix.gettimeofday () -. st.Unix.st_mtime
-          >= float_of_int interval
-    in
-    if due then begin
-      touch_file marker;
-      (* a missing marker file is created by the touch
-         attempt only if it exists; create it explicitly *)
-      (if not (Sys.file_exists marker) then
-         try close_out (open_out_bin marker) with _ -> ());
+    if evict_due ~dir ~marker_name:".defcache.evict" then begin
       let max_bytes, max_entries = evict_limits_of_env () in
       ignore
         (evict_cache_dir ~dir ~max_bytes ~max_entries ~keep)
@@ -4680,6 +4692,10 @@ module type STORE = sig
     t -> defs:def list -> edges:edge list -> deleted:string list -> unit
   val get_meta : t -> string -> string option
   val set_meta : t -> (string * string) list -> unit
+  (* every (key, value) meta row; step-72 textual eviction
+     enumerates through this, never a backend table name *)
+  val meta_entries : t -> (string * string) list
+  val delete_meta : t -> string list -> unit
   val close : t -> unit
 end
 
@@ -4783,6 +4799,21 @@ module Duck_store : STORE = struct
       t.dirty <- true
     end
 
+  let meta_entries t =
+    List.map
+      (fun row -> (text (List.nth row 0), text (List.nth row 1)))
+      (die (Duck_db.select_all t.db "sla_meta"))
+
+  let delete_meta t keys =
+    if keys <> [] then begin
+      let del_set : (string, unit) Hashtbl.t = Hashtbl.create 16 in
+      List.iter (fun k -> Hashtbl.replace del_set k ()) keys;
+      ignore
+        (die (Duck_db.delete_where t.db "sla_meta" (fun row ->
+                 Hashtbl.mem del_set (text (List.nth row 0)))));
+      t.dirty <- true
+    end
+
   (* batched persistence: one save per assemble, at close *)
   let close t =
     if t.dirty then begin
@@ -4865,6 +4896,19 @@ module File_store : STORE = struct
           @ kvs };
     t.dirty <- true
 
+  let meta_entries t = t.state.meta
+
+  let delete_meta t keys =
+    if keys <> [] then begin
+      t.state <-
+        { t.state with
+          meta =
+            List.filter
+              (fun (k, _) -> not (List.mem k keys))
+              t.state.meta };
+      t.dirty <- true
+    end
+
   let close t =
     if t.dirty then begin
       let tmp = t.path ^ ".tmp" in
@@ -4929,11 +4973,84 @@ let textual_entry_decode s =
 
 module Textual_entry_store (S : STORE) = struct
   let meta_key = "textual_entry_v1"
-  let save store entry = S.set_meta store [ (meta_key, textual_entry_encode entry) ]
+
+  (* Layer 2b step 72: Duck/textual eviction, same LRU
+     discipline as the step-71 file eviction.  Until now
+     textual entries in the store never left: every envtag
+     change orphaned a generation under new digests and the
+     store grew without bound (the file caps never saw it).
+     Each entry now carries a companion [<key>#lru] meta row
+     holding its last mint/hit time; save stamps it, a
+     successful load re-stamps it at most once per evict
+     interval (a hit inside the interval writes nothing, so
+     the warm path does not dirty the store every compile;
+     interval 0 = stamp every hit).  Entries minted before
+     step 72 have no companion and read as time 0: coldest,
+     evicted first, which is exactly the orphaned-generation
+     cleanup wanted -- unless hit first, which stamps them
+     current.  Eviction reuses the step-71 caps
+     (SLA_DEFCACHE_MAX_MB / SLA_DEFCACHE_MAX_ENTRIES, same
+     parsing, 0 = unlimited per dimension) applied to the
+     textual entries as their own dimension (bytes = key +
+     value + companion key + value), coldest first, the
+     [keep] entry (the root being compiled) never evicted,
+     non-textual meta rows never touched.  A missing entry
+     is an ordinary miss (re-mint), so eviction can only
+     cost a recompile, never correctness.  [sla_defs] /
+     [sla_edges] rows are not evicted: no production path
+     writes them today. *)
+  let lru_key_of k = k ^ "#lru"
+
+  let is_lru_key k =
+    let suffix = "#lru" in
+    String.length k > String.length suffix
+    && String.sub k
+         (String.length k - String.length suffix)
+         (String.length suffix)
+       = suffix
+
+  let is_textual_key k =
+    (k = meta_key
+     || (String.length k > String.length meta_key + 1
+         && String.sub k 0 (String.length meta_key + 1)
+            = meta_key ^ ":"))
+    && not (is_lru_key k)
+
+  let stamp store k =
+    S.set_meta store
+      [ (lru_key_of k,
+         Printf.sprintf "%.3f" (Unix.gettimeofday ())) ]
+
+  let save store entry =
+    S.set_meta store
+      [ (meta_key, textual_entry_encode entry) ];
+    stamp store meta_key
+
+  let maybe_touch store k =
+    try
+      let now = Unix.gettimeofday () in
+      let stale =
+        match S.get_meta store (lru_key_of k) with
+        | None -> true
+        | Some txt -> (
+            match float_of_string_opt (String.trim txt) with
+            | Some ts ->
+                now -. ts
+                >= float_of_int (evict_interval_of_env ())
+            | None -> true)
+      in
+      if stale then stamp store k
+    with _ -> ()
+
   let load store =
     match S.get_meta store meta_key with
     | None -> None
-    | Some encoded -> textual_entry_decode encoded
+    | Some encoded -> (
+        match textual_entry_decode encoded with
+        | Some _ as hit ->
+            maybe_touch store meta_key;
+            hit
+        | None -> None)
 
   (* Layer 2b step 36: per-root keying.  The step-32 slot holds
      one entry total, so two import roots sharing a cache
@@ -4947,12 +5064,122 @@ module Textual_entry_store (S : STORE) = struct
         (Digest.string (canonical_key key ^ "\n" ^ envtag_sla ()))
 
   let save_keyed store key entry =
-    S.set_meta store [ (meta_key_for key, textual_entry_encode entry) ]
+    let k = meta_key_for key in
+    S.set_meta store [ (k, textual_entry_encode entry) ];
+    stamp store k
 
   let load_keyed store key =
-    match S.get_meta store (meta_key_for key) with
+    let k = meta_key_for key in
+    match S.get_meta store k with
     | None -> None
-    | Some encoded -> textual_entry_decode encoded
+    | Some encoded -> (
+        match textual_entry_decode encoded with
+        | Some _ as hit ->
+            maybe_touch store k;
+            hit
+        | None -> None)
+
+  (* Evict coldest textual entries until both caps hold;
+     returns (evicted, bytes_freed).  Companion rows of
+     evicted entries go with them; a companion whose entry
+     is already gone is orphan litter and is deleted (not
+     counted as an entry) whenever a sweep runs. *)
+  let evict store ~max_bytes ~max_entries ~keep =
+    let rows = S.meta_entries store in
+    let lru_of k =
+      match List.assoc_opt (lru_key_of k) rows with
+      | Some txt -> (
+          match float_of_string_opt (String.trim txt) with
+          | Some ts -> ts
+          | None -> 0.)
+      | None -> 0.
+    in
+    let entries =
+      List.filter_map
+        (fun (k, v) ->
+           if not (is_textual_key k) then None
+           else
+             let companion =
+               match List.assoc_opt (lru_key_of k) rows with
+               | Some cv ->
+                   String.length (lru_key_of k)
+                   + String.length cv
+               | None -> 0
+             in
+             Some
+               ( k,
+                 String.length k + String.length v + companion,
+                 lru_of k ))
+        rows
+    in
+    let orphans =
+      List.filter_map
+        (fun (k, _) ->
+           if
+             is_lru_key k
+             && is_textual_key
+                  (String.sub k 0 (String.length k - 4))
+             && not
+                  (List.mem_assoc
+                     (String.sub k 0 (String.length k - 4))
+                     rows)
+           then Some k
+           else None)
+        rows
+    in
+    let total =
+      List.fold_left (fun a (_, size, _) -> a + size) 0 entries
+    in
+    let count = List.length entries in
+    let over total count =
+      (max_bytes > 0 && total > max_bytes)
+      || (max_entries > 0 && count > max_entries)
+    in
+    if not (over total count) then begin
+      if orphans <> [] then S.delete_meta store orphans;
+      (0, 0)
+    end
+    else
+      let coldest_first =
+        List.sort
+          (fun (ka, _, ta) (kb, _, tb) ->
+             match compare ta tb with
+             | 0 -> String.compare ka kb
+             | c -> c)
+          entries
+      in
+      let rec go total count victims freed = function
+        | [] -> (victims, freed)
+        | (k, size, _) :: rest ->
+            if not (over total count) then (victims, freed)
+            else if Some k = keep then
+              go total count victims freed rest
+            else
+              go (total - size) (count - 1) (k :: victims)
+                (freed + size) rest
+      in
+      let victims, freed = go total count [] 0 coldest_first in
+      if victims <> [] || orphans <> [] then
+        S.delete_meta store
+          (orphans
+           @ List.concat_map
+               (fun k -> [ k; lru_key_of k ])
+               victims);
+      (List.length victims, freed)
+
+  (* Throttled sweep, best-effort like the file layer: a
+     failed sweep only leaves the store larger.  Runs when
+     the import path has the store open (whole-SA warm hits
+     never open it and never pay); [keep] is the current
+     root's entry key. *)
+  let maybe_evict store ~dir ~keep =
+    try
+      if evict_due ~dir ~marker_name:".defcache.evict-duck"
+      then begin
+        let max_bytes, max_entries = evict_limits_of_env () in
+        ignore (evict store ~max_bytes ~max_entries ~keep)
+      end
+    with _ -> ()
 end
 
 (* Layer 2b step 33: the assemble wiring-point decision, as a
@@ -5360,6 +5587,15 @@ let compile_import_or_whole_locked ~cache_dir ~source_dir ~key
               ~finally:(fun () ->
                 try Duck_store.close store with _ -> ())
               (fun () ->
+                (* Step 72: throttled Duck/textual sweep
+                   while the store is open, whichever branch
+                   follows; the current root's entry is kept. *)
+                Duck_textual_entry_store.maybe_evict store
+                  ~dir:cache_dir
+                  ~keep:
+                    (Some
+                       (Duck_textual_entry_store.meta_key_for
+                          key));
                 if
                   String.length root
                   + List.fold_left
