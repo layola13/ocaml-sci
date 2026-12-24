@@ -9584,6 +9584,36 @@ and aggregate_alloc ctx size =
   note_fresh_home home;
   home
 
+(* str_view_coerce (unit 21 S4b-4 follow-up, referee seg74):
+   a [String] value coerces to the [Str] view struct
+   [{ptr, len}] zero-copy at call-argument, [Str]-annotated
+   [let], and [Str] field-store sites.  The view aliases the
+   source bytes; the source binding is NOT consumed and keeps
+   its own drop at scope exit.  Only the exact 16-byte
+   [{ptr: u64|ptr, len: u64}] layout named [Str] coerces;
+   [&String] and raw pointers do not. *)
+and is_str_view_ty ctx span = function
+  | Struct_ty "Str" -> (
+      match (struct_layout ctx span "Str").sl_fields with
+      | [ ("ptr", (Prim Sa_types.U64 | Prim Sa_types.Ptr | Raw_ptr), 0);
+          ("len", Prim Sa_types.U64, 8) ] ->
+          true
+      | _ -> false)
+  | _ -> false
+
+and is_string_like ctx env (e : expr) =
+  match e.edesc with
+  | String_lit _ -> true
+  | Ref _ | Borrow _ -> false
+  | _ -> static_ty ctx env e = Some (Prim Sa_types.Ptr)
+
+and str_view_home ctx env (e : expr) =
+  let (ptr, len) = string_operand ctx env e in
+  let home = aggregate_alloc ctx 16 in
+  emit ctx (Printf.sprintf "store %s+0, %s as ptr" home ptr);
+  emit ctx (Printf.sprintf "store %s+8, %s as u64" home len);
+  home
+
 (* hark sla-size phase 2: syntactic forms whose value is a
    fresh owned home (the same set [let] binds directly). *)
 and fresh_value_kind (e : expr) =
@@ -10143,12 +10173,17 @@ and store_value_at ctx env span home off fty (value : expr) =
       array_copy ctx span (addr_of ctx home off) (operand_text opnd)
         elem n
   | Struct_ty _ | Enum_ty _ ->
-      let (src, sty, fresh) = aggregate_home_mv ctx env value in
-      if sty <> fty then
-        err span
-          (Printf.sprintf "value has type %s, expected %s"
-             (ty_name sty) (ty_name fty));
-      copy_or_move_aggregate ctx span "fill" (addr_of ctx home off) src fty fresh
+      if is_str_view_ty ctx span fty && is_string_like ctx env value then
+        copy_aggregate ctx span (addr_of ctx home off)
+          (str_view_home ctx env value) fty
+      else begin
+        let (src, sty, fresh) = aggregate_home_mv ctx env value in
+        if sty <> fty then
+          err span
+            (Printf.sprintf "value has type %s, expected %s"
+               (ty_name sty) (ty_name fty));
+        copy_or_move_aggregate ctx span "fill" (addr_of ctx home off) src fty fresh
+      end
   | Vec_ty elem ->
       let (src, selem, fresh) = lower_vec_value_mv ctx env ~expected:elem value in
       if Vec_ty selem <> fty then
@@ -10208,9 +10243,12 @@ and store_value_at ctx env span home off fty (value : expr) =
         "iterator fields are not in the sla unit 20 subset \
          (iterators cannot be stored)"
   | Ty_var _ | Generic_ty _ -> err span "internal: generic type was not monomorphized");
-  (* unit 19: storing an owned place into a field consumes it. *)
-  consume_place_expr ctx env value "by the field fill"
-    ~record_loop_ident:true
+  (* unit 19: storing an owned place into a field consumes it;
+     a coerced Str view does not consume its String source. *)
+  if not (is_str_view_ty ctx span fty && is_string_like ctx env value)
+  then
+    consume_place_expr ctx env value "by the field fill"
+      ~record_loop_ident:true
 
 and lower_struct_lit ctx env (e : expr) name fields update : operand * ty =
   let sl = struct_layout ctx e.espan name in
@@ -10483,6 +10521,7 @@ and lower_arg ctx env (p : param) arg : string list =
      unchanged, via [ref_place_addr]); a [&] argument against
      a plain parameter is a loud error, mirroring the borrow
      rule above. *)
+  let str_coerced = ref false in
   let texts =
   if p.pref then begin
     let inner =
@@ -10524,13 +10563,22 @@ and lower_arg ctx env (p : param) arg : string list =
              (ty_name (Array_ty (aelem, an))) (ty_name p.pty));
       [ home ]
   | Struct_ty _ | Enum_ty _ ->
-      let (home, ty) = aggregate_home ctx env arg in
-      if ty <> p.pty then
-        err arg.espan
-          (Printf.sprintf
-             "argument for '%s' has type %s, expected %s" p.pname
-             (ty_name ty) (ty_name p.pty));
-      [ home ]
+      if
+        (not p.pborrow)
+        && is_str_view_ty ctx arg.espan p.pty
+        && is_string_like ctx env arg
+      then begin
+        str_coerced := true;
+        [ str_view_home ctx env arg ]
+      end else begin
+        let (home, ty) = aggregate_home ctx env arg in
+        if ty <> p.pty then
+          err arg.espan
+            (Printf.sprintf
+               "argument for '%s' has type %s, expected %s" p.pname
+               (ty_name ty) (ty_name p.pty));
+        [ home ]
+      end
   | Vec_ty _ ->
       let (home, selem) = lower_vec_value ctx env ~expected:(match p.pty with Vec_ty e -> e | _ -> p.pty) arg in
       if Vec_ty selem <> p.pty then
@@ -10654,7 +10702,8 @@ and lower_arg ctx env (p : param) arg : string list =
     | Prim _ | Raw_ptr -> p.pborrow
     | _ -> false
   in
-  if (not p.pborrow || scalar_consume) && not p.pref then
+  if (not p.pborrow || scalar_consume) && not p.pref && not !str_coerced
+  then
     consume_place_expr ctx env arg
       (Printf.sprintf "by the by-value argument for parameter '%s'"
          p.pname)
@@ -15853,7 +15902,16 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            ((name, (reg, ty, false)) :: denv, false)
        | _ -> err s.sspan "internal: closure binding shape")
   | Let (name, ann, value) ->
-      let (opnd, ty) = lower_expr ctx env ~expected:ann value in
+      let (opnd, ty) =
+        match ann with
+        | Some t
+          when is_str_view_ty ctx s.sspan t
+               && is_string_like ctx env value ->
+            (* str_view_coerce: [let v: Str = <String>] binds a
+               zero-copy view home; source not consumed. *)
+            (Reg (str_view_home ctx env value), t)
+        | _ -> lower_expr ctx env ~expected:ann value
+      in
       (* unit 21 S3a (muse 65086): register a local borrow
          ([&place] binding, a RefCell borrow handle, or a
          plain alias of a borrow) and reject it when it

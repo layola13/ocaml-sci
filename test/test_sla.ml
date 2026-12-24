@@ -4044,7 +4044,40 @@ let test_unit21_s4b4 () =
   expect_compile_import "s4b4 seeded fallible unannotated let match (P2a)"
     "@import \"sa_std/testing/assert.sai\"\n\
      fn main() -> i32 { let r = sa_test_fallible_i32_value(41); \
-     match r { Ok(v) => { return v; }, Err(e) => { return 1; }, }; }"
+     match r { Ok(v) => { return v; }, Err(e) => { return 1; }, }; }";
+  (* str_view_coerce: String -> Str view at call/let/field sites,
+     source not consumed (referee seg74 shapes). *)
+  expect_run "str_view_coerce call bound string"
+    "struct Str { ptr: u64, len: u64 } \
+     fn greet(s: Str) -> i32 { return s.len as i32; } \
+     fn main() -> i32 { let m: String = format(\"hi{}\", 7); \
+       let a = greet(m); if a != 3 { return 1; }; \
+       if len(m) != 3 { return 2; }; return 0; }"
+    0;
+  expect_run "str_view_coerce call literal and computed"
+    "struct Str { ptr: u64, len: u64 } \
+     fn greet(s: Str) -> i32 { return s.len as i32; } \
+     fn main() -> i32 { if greet(\"hi\") != 2 { return 1; }; \
+       if greet(format(\"abcd\")) != 4 { return 2; }; return 0; }"
+    0;
+  expect_run "str_view_coerce let annotated"
+    "struct Str { ptr: u64, len: u64 } \
+     fn main() -> i32 { let v: Str = \"hello\"; \
+       let m: String = format(\"xy{}\", 1); let w: Str = m; \
+       if v.len != 5 { return 1; }; if w.len != 3 { return 2; }; \
+       if len(m) != 3 { return 3; }; return 0; }"
+    0;
+  expect_run "str_view_coerce field store"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn main() -> i32 { let m: String = format(\"abcd\"); \
+       let h = Holder { s: m }; if h.s.len != 4 { return 1; }; \
+       if len(m) != 4 { return 2; }; return 0; }"
+    0;
+  expect_sla_error "str_view_coerce ref string rejected"
+    "struct Str { ptr: u64, len: u64 } \
+     fn greet(s: Str) -> i32 { return s.len as i32; } \
+     fn main() -> i32 { let m: String = \"hi\"; return greet(&m); }"
+    "ref argument"
 
 let () =
   match Array.to_list Sys.argv with
