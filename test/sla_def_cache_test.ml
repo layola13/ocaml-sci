@@ -4895,6 +4895,120 @@ let () =
   check "ag-envtag: old-version graph manifest refused"
     (load_graph_manifest ~cache_dir:ag_dir ~key:"/probe/ag.sla"
      = None);
+  (* Epoch (bear 90994 / muse 91008): same [sla_version],
+     only the cache epoch differing, must change the envtag;
+     persisted headers carry the plaintext [sla=<v>+epoch<n>]
+     stamp and a pair/manifest minted under an older epoch
+     (exact old tag, old stamp, or stamp missing) is refused
+     and re-minted, never false-hit. *)
+  check "epoch: fingerprint+tag carry version+epoch"
+    (contains (build_fingerprint ())
+       ("sla_version=" ^ sla_version ^ " sla_epoch="
+        ^ string_of_int sla_cache_epoch)
+     && sla_cache_tag
+        = sla_version ^ "+epoch"
+          ^ string_of_int sla_cache_epoch
+     && envtag_sla ()
+        = envtag_sla_with_version_epoch sla_version
+            sla_cache_epoch);
+  check "epoch: epoch change alone changes envtag"
+    (envtag_sla_with_version_epoch sla_version
+       (sla_cache_epoch - 1)
+     <> envtag_sla ()
+     && envtag_sla_with_version_epoch sla_version
+          (sla_cache_epoch + 998)
+        <> envtag_sla ()
+     && envtag_sla_with_version_epoch sla_version
+          sla_cache_epoch
+        = envtag_sla ());
+  let ep_dir = cache_dir ^ "-epoch91008" in
+  save_prev_pair ~dir:ep_dir ~key:"/probe/epoch.sla"
+    ~source:mid2_v1 ~out:"STALE-OLD-EPOCH-OUT";
+  let ep_path = prev_pair_path ~dir:ep_dir ~key:"/probe/epoch.sla" in
+  let ep_saved =
+    let ic = open_in_bin ep_path in
+    let d = really_input_string ic (in_channel_length ic) in
+    close_in ic; d
+  in
+  check "epoch: prev header carries plaintext stamp"
+    (contains ep_saved (" sla=" ^ sla_cache_tag ^ "\n"));
+  let ep_nl = String.index ep_saved '\n' in
+  let ep_old_tag =
+    envtag_sla_with_version_epoch sla_version
+      (sla_cache_epoch - 1)
+  in
+  let ep_tail =
+    String.sub ep_saved ep_nl
+      (String.length ep_saved - ep_nl)
+  in
+  write_file ep_path
+    (Printf.sprintf "sla-defcache-prev %d %s %s sla=%s%s"
+       prev_format_version Sys.ocaml_version ep_old_tag
+       (sla_cache_tag_of sla_version (sla_cache_epoch - 1))
+       ep_tail);
+  check "epoch: old-epoch pair refused, not false-hit"
+    (match load_prev_pair ~dir:ep_dir ~key:"/probe/epoch.sla" with
+     | Error (Prev_envtag _) -> true
+     | _ -> false);
+  check "epoch: mismatch whole fallback + remint stamped"
+    (match
+       compile_cached_or_whole ~enabled:true ~dir:ep_dir
+         ~key:"/probe/epoch.sla" ~source:mid2_v1
+         ~whole:(fun () -> Sla_frontend.compile_to_sa mid2_v1)
+     with
+     | out, Whole_fallback (Prev_envtag _) ->
+         out = Sla_frontend.compile_to_sa mid2_v1
+         && out <> "STALE-OLD-EPOCH-OUT"
+         && (match load_prev_pair ~dir:ep_dir
+                   ~key:"/probe/epoch.sla" with
+             | Ok pair ->
+                 pair.prev_source = mid2_v1
+                 && pair.prev_out = out
+             | Error _ -> false)
+     | _ -> false);
+  (* Stamp missing (pre-epoch header shape, current tag):
+     refused too, so an interrupted upgrade cannot slip a
+     stamp-less pair past the gate. *)
+  save_prev_pair ~dir:ep_dir ~key:"/probe/epoch.sla"
+    ~source:mid2_v1 ~out:"STALE-NO-STAMP-OUT";
+  let ep_saved2 =
+    let ic = open_in_bin ep_path in
+    let d = really_input_string ic (in_channel_length ic) in
+    close_in ic; d
+  in
+  let ep_nl2 = String.index ep_saved2 '\n' in
+  write_file ep_path
+    (Printf.sprintf "sla-defcache-prev %d %s %s%s"
+       prev_format_version Sys.ocaml_version (envtag_sla ())
+       (String.sub ep_saved2 ep_nl2
+          (String.length ep_saved2 - ep_nl2)));
+  check "epoch: stamp-less pair refused"
+    (match load_prev_pair ~dir:ep_dir ~key:"/probe/epoch.sla" with
+     | Error (Prev_envtag _) -> true
+     | _ -> false);
+  save_graph_manifest ~cache_dir:ep_dir ~key:"/probe/epoch.sla"
+    ~root:mid2_v1 ~deps:[];
+  let ep_gm_path =
+    graph_manifest_path ~cache_dir:ep_dir ~key:"/probe/epoch.sla"
+  in
+  let ep_gm_saved =
+    let ic = open_in_bin ep_gm_path in
+    let d = really_input_string ic (in_channel_length ic) in
+    close_in ic; d
+  in
+  check "epoch: graph header carries plaintext stamp"
+    (contains ep_gm_saved (" sla=" ^ sla_cache_tag ^ "\n"));
+  let ep_gm_nl = String.index ep_gm_saved '\n' in
+  write_file ep_gm_path
+    (Printf.sprintf "sla-defcache-graphprev 1 %s %s sla=%s%s"
+       Sys.ocaml_version ep_old_tag
+       (sla_cache_tag_of sla_version (sla_cache_epoch - 1))
+       (String.sub ep_gm_saved ep_gm_nl
+          (String.length ep_gm_saved - ep_gm_nl)));
+  check "epoch: old-epoch graph manifest refused"
+    (load_graph_manifest ~cache_dir:ep_dir
+       ~key:"/probe/epoch.sla"
+     = None);
   check "e2e68lock: nested lock re-enters same dir"
     (with_defcache_lock ~dir:env68_dir ~timeout_ms:1000 (fun () ->
        with_defcache_lock ~dir:env68_dir ~timeout_ms:1000

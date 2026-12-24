@@ -4140,6 +4140,24 @@ let rec ensure_dir_p dir =
    Keep in sync with the [ocaml-sci <v>] string in bin/main. *)
 let sla_version = "0.1.0"
 
+(* Cache epoch (bear 90994 alignment, muse 91006/91008):
+   [sla_version] alone is a static string that may not move
+   across a semantics / codegen / storage-format change, and
+   an up/down-grade that preserves executable size/mtime
+   would then false-hit entries minted by the other build.
+   Bump [sla_cache_epoch] on every such change even when
+   [sla_version] stays put.  The epoch rides the envtag
+   preimage as [sla_epoch=<n>] and the persisted prev-pair /
+   graph-manifest headers carry the plaintext stamp
+   [sla=<version>+epoch<n>]; a missing or mismatched stamp
+   is refused and re-minted, never reused. *)
+let sla_cache_epoch = 1
+
+let sla_cache_tag_of version epoch =
+  Printf.sprintf "%s+epoch%d" version epoch
+
+let sla_cache_tag = sla_cache_tag_of sla_version sla_cache_epoch
+
 (* Layer 2b step 68 (BEAR alignment): envtag + transaction
    lock.  [envtag_sla] digests the build fingerprint (SLA
    version, OCaml version, prev format, executable size/mtime
@@ -4176,7 +4194,7 @@ let envtag_of_pairs ~build pairs =
   in
   Digest.to_hex (Digest.string body)
 
-let build_fingerprint_with_version version =
+let build_fingerprint_with_version_epoch version epoch =
   let exe =
     try
       let st = Unix.stat Sys.executable_name in
@@ -4184,8 +4202,12 @@ let build_fingerprint_with_version version =
         st.Unix.st_size st.Unix.st_mtime
     with _ -> Sys.executable_name
   in
-  Printf.sprintf "sla_version=%s ocaml=%s prevfmt=%d exe=%s"
-    version Sys.ocaml_version prev_format_version exe
+  Printf.sprintf
+    "sla_version=%s sla_epoch=%d ocaml=%s prevfmt=%d exe=%s"
+    version epoch Sys.ocaml_version prev_format_version exe
+
+let build_fingerprint_with_version version =
+  build_fingerprint_with_version_epoch version sla_cache_epoch
 
 let build_fingerprint () =
   build_fingerprint_with_version sla_version
@@ -4194,10 +4216,13 @@ let build_fingerprint () =
    an older/newer compiler would have written (same exe and
    switches, only [sla_version=] differing) and prove the
    current compiler refuses it instead of false-hitting. *)
-let envtag_sla_with_version version =
+let envtag_sla_with_version_epoch version epoch =
   envtag_of_pairs
-    ~build:(build_fingerprint_with_version version)
+    ~build:(build_fingerprint_with_version_epoch version epoch)
     (List.map (fun k -> (k, Sys.getenv_opt k)) envtag_switches)
+
+let envtag_sla_with_version version =
+  envtag_sla_with_version_epoch version sla_cache_epoch
 
 let envtag_sla () = envtag_sla_with_version sla_version
 
@@ -4566,8 +4591,9 @@ let save_prev_pair ~dir ~key ~source ~out =
   in
   let oc = open_out_bin tmp in
   (try
-     Printf.fprintf oc "sla-defcache-prev %d %s %s\n%d %d %s\n"
+     Printf.fprintf oc "sla-defcache-prev %d %s %s sla=%s\n%d %d %s\n"
        prev_format_version Sys.ocaml_version (envtag_sla ())
+       sla_cache_tag
        (String.length source) (String.length out)
        (Digest.to_hex (Digest.string (source ^ out)));
      output_string oc source;
@@ -4607,7 +4633,7 @@ let load_prev_pair ~dir ~key : (prev_pair, fallback_reason) result =
           then Error (Prev_version header)
           else if
             String.sub header plen (String.length header - plen)
-            <> envtag_sla ()
+            <> envtag_sla () ^ " sla=" ^ sla_cache_tag
           then
             Error
               (Prev_envtag
@@ -6126,8 +6152,9 @@ let save_graph_manifest ~cache_dir ~key ~root ~deps =
   in
   let oc = open_out_bin tmp in
   (try
-     Printf.fprintf oc "sla-defcache-graphprev 1 %s %s\n%d %s\n"
-       Sys.ocaml_version (envtag_sla ()) (String.length body)
+     Printf.fprintf oc "sla-defcache-graphprev 1 %s %s sla=%s\n%d %s\n"
+       Sys.ocaml_version (envtag_sla ()) sla_cache_tag
+       (String.length body)
        (Digest.to_hex (Digest.string body));
      output_string oc body;
      close_out oc
@@ -6153,8 +6180,8 @@ let load_graph_manifest ~cache_dir ~key : graph_manifest option =
       | Some nl1 -> (
           let header = String.sub data 0 nl1 in
           let want =
-            Printf.sprintf "sla-defcache-graphprev 1 %s %s"
-              Sys.ocaml_version (envtag_sla ())
+            Printf.sprintf "sla-defcache-graphprev 1 %s %s sla=%s"
+              Sys.ocaml_version (envtag_sla ()) sla_cache_tag
           in
           if header <> want then None
           else
