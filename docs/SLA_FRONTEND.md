@@ -2155,3 +2155,33 @@ that still expect loud rejection in Arm E: map
 `copied`/`unwrap_or_default`, and optional chaining.
 Reconcile with CB's `cb-ocaml-merge` emit work once it
 lands.
+
+## extern_final completion (2026-12-24)
+
+Audit of `modelled_sai` against `canonical_modelled_sai_path`
+found the S4b-4 seed entries unreachable: the entries keyed
+`sa_std/net.sai`, `sa_std/globals.sai` and
+`sa_std/http_server.sai` are shadowed by the canonical aliases
+onto the S4c entries (`net/socket/net.sai`,
+`core/runtime/globals.sai`, `http/server/http_server.sai`),
+and the S4b-4 `os/fd.sai`/`task.sai` entries duplicated live
+keys, so `List.assoc_opt` never reached any of the five
+(295 extern lines, 274 signatures conflicting with the richer
+live ones). The only symbols unique to the dead entries were
+`sa_fd_read/write/close`, `sa_last_errno`,
+`sa_http_server_resp_stream_abort{,_v2}` and
+`sa_std_net_udp_send_to_addr`; they are now modelled in the
+live entries with lib/interp.ml-verified signatures
+(`sa_http_server_websocket` had no runtime handler and was
+dropped as a phantom), and the dead entries are removed, so
+the modelled surface has exactly one entry per canonical path
+(44 entries, 1211 symbols). The extern_final families
+(net/std_net/globals/fd/errno/task/http_server) now cover the
+lib/interp.ml runtime inventory exactly: no missing, no
+phantom. Gates: test_sla 881/0 (877 + 4 new), native
+dump-sa -> build-asm -> as/ld probe (fd_write to stdout,
+bad-fd close + errno, udp_send_to_addr and stream_abort error
+paths) exits 42. Unproven: referee gen_report.json / wrap
+corpus call-site types (not present locally); test_sci ssh
+strict-kex FAIL is outside this change (test_sci links only
+sci, not sla).

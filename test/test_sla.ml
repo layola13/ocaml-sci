@@ -4699,6 +4699,42 @@ let test_unit21_s4b4 () =
     "@import \"sa_std/testing/assert.sai\"\n\
      fn main() -> i32 { let r = sa_test_fallible_i32_value(41); \
      match r { Ok(v) => { return v; }, Err(e) => { return 1; }, }; }";
+  (* extern_final completion: symbols that lived only in the
+     shadowed S4b-4 entries are reachable through the canonical
+     entries (alias and canonical import spellings alike). *)
+  expect_compile_import "extern_final fd io + errno reachable"
+    "@import \"sa_std/os/fd.sai\"\n@import \"sa_std/string.sa\"\n\
+     fn main() -> i32 { \
+     let n = sa_fd_write(1, STR_PTR(\"hi\"), 2); \
+     if n != 2 { return 1; }; \
+     let buf: u64 = 0; \
+     let m = sa_fd_read(0, &buf, 8); \
+     if m < 0 { let e = sa_last_errno(); if e == 0 { return 2; }; }; \
+     let rc = sa_fd_close(9); \
+     if rc != 0 { return 3; }; \
+     return 42; }";
+  expect_compile_import "extern_final udp_send_to_addr reachable (alias)"
+    "@import \"sa_std/net.sai\"\n@import \"sa_std/string.sa\"\n\
+     fn main() -> i32 { \
+     let sent: u64 = 0; \
+     let rc = sa_std_net_udp_send_to_addr(0, STR_PTR(\"hi\"), 2, 0, &sent); \
+     if rc != 0 { return 1; }; \
+     return 42; }";
+  expect_compile_import "extern_final resp_stream_abort reachable (alias)"
+    "@import \"sa_std/http_server.sai\"\n@import \"sa_std/string.sa\"\n\
+     fn main() -> i32 { \
+     let a = sa_http_server_resp_stream_abort(STR_PTR(\"x\")); \
+     let b = sa_http_server_resp_stream_abort_v2(STR_PTR(\"x\")); \
+     if a != 0 { return 1; }; \
+     if b != 0 { return 2; }; \
+     return 42; }";
+  expect_compile_import "extern_final globals alias resolves live entry"
+    "@import \"sa_std/globals.sai\"\n@import \"sa_std/string.sa\"\n\
+     fn main() -> i32 { \
+     let out: u64 = 0; \
+     let rc = sa_global_u64_get(STR_PTR(\"k\"), 1, &out); \
+     if rc != 0 { return 1; }; \
+     return 42; }";
   (* str_view_coerce: String -> Str view at call/let/field sites,
      source not consumed (referee seg74 shapes). *)
   expect_run "str_view_coerce call bound string"
