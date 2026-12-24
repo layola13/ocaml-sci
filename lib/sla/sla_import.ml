@@ -681,7 +681,71 @@ let modelled_sai : (string * string list) list =
         "@extern sa_pty_pid(handle: u64, out_pid: &u64) -> i32";
         "@extern sa_pty_kill(handle: u64, sig: u32) -> i32";
         "@extern sa_pty_try_wait(handle: u64, out_done: &u64, out_status: &u64) -> i32";
-        "@extern sa_pty_close(^handle: u64) -> i32" ] ) ]
+        "@extern sa_pty_close(^handle: u64) -> i32" ] );
+    (* SSH wrap surface (S4c app/wrap): canonical crypto/ssh.sai signatures verbatim; shim sa_std/ssh.sai aliases here. *)
+    ( "sa_std/crypto/ssh.sai",
+      [ "@extern sa_std_ssh_supported(&out_flags: ptr) -> i32";
+        "@extern sa_std_ssh_buffer_data(buffer: u64) -> &ptr";
+        "@extern sa_std_ssh_buffer_len(buffer: u64) -> u64";
+        "@extern sa_std_ssh_buffer_free(^buffer: u64) -> i32";
+        "@extern sa_std_ssh_client_connect(&host: ptr, host_len: u64, port: u32, &out_session: ptr) -> i32";
+        "@extern sa_std_ssh_hostkey_fingerprint(session: ptr, &out: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_std_ssh_auth_password(session: ptr, &user: ptr, user_len: u64, &password: ptr, password_len: u64) -> i32";
+        "@extern sa_std_ssh_auth_keyfile(session: ptr, &user: ptr, user_len: u64, &pub_path: ptr, pub_path_len: u64, &priv_path: ptr, priv_path_len: u64, &passphrase: ptr, passphrase_len: u64) -> i32";
+        "@extern sa_std_ssh_exec(session: ptr, &command: ptr, command_len: u64, &out_stdout: ptr, &out_stderr: ptr, &out_exit: ptr) -> i32";
+        "@extern sa_std_ssh_sftp_read(session: ptr, &path: ptr, path_len: u64, &out_handle: ptr) -> i32";
+        "@extern sa_std_ssh_sftp_write(session: ptr, &path: ptr, path_len: u64, &data: ptr, data_len: u64) -> i32";
+        "@extern sa_std_ssh_sftp_stat(session: ptr, &path: ptr, path_len: u64, &out_size: ptr, &out_is_dir: ptr) -> i32";
+        "@extern sa_std_ssh_session_close(^session: ptr) -> i32";
+        "@extern sa_std_ssh_server_listen(&bind_addr: ptr, bind_addr_len: u64, port: u32, &hostkey_path: ptr, hostkey_path_len: u64, &out_bind: ptr) -> i32";
+        "@extern sa_std_ssh_server_bind_close(^bind: ptr) -> i32";
+        "@extern sa_std_ssh_server_accept(bind: ptr, &out_session: ptr) -> i32";
+        "@extern sa_std_ssh_server_auth_next(session: ptr, &out_kind: ptr, &out_user: ptr, &out_secret: ptr, &out_state: ptr) -> i32";
+        "@extern sa_std_ssh_server_auth_accept(session: ptr) -> i32";
+        "@extern sa_std_ssh_server_auth_deny(session: ptr) -> i32";
+        "@extern sa_std_ssh_server_channel_accept(session: ptr, &out_channel: ptr) -> i32";
+        "@extern sa_std_ssh_server_channel_exec(session: ptr, &out_kind: ptr, &out_command: ptr) -> i32";
+        "@extern sa_std_ssh_channel_write(channel: ptr, stream: u32, &data: ptr, data_len: u64, &out_written: ptr) -> i32";
+        "@extern sa_std_ssh_channel_read(channel: ptr, stream: u32, &out: ptr, cap: u64, &out_read: ptr) -> i32";
+        "@extern sa_std_ssh_channel_send_exit(channel: ptr, exit_code: i32) -> i32";
+        "@extern sa_std_ssh_channel_close(^channel: ptr) -> i32";
+        "@extern sa_std_ssh_server_session_close(^session: ptr) -> i32" ] );
+    (* Tree-sitter wrap surface (S4c app/wrap): canonical tree_sitter/tree_sitter.sai signatures verbatim; shim sa_std/tree_sitter.sai aliases here. *)
+    ( "sa_std/tree_sitter/tree_sitter.sai",
+      [ "@extern sa_ts_available() -> u32";
+        "@extern sa_ts_parser_new(&out_handle: ptr) -> i32";
+        "@extern sa_ts_parser_free(^handle: u64) -> i32";
+        "@extern sa_ts_parser_set_language(handle: u64, &name: ptr, name_len: u64) -> i32";
+        "@extern sa_ts_parse(handle: u64, &src: ptr, src_len: u64, &out_tree: ptr) -> i32";
+        "@extern sa_ts_tree_free(^handle: u64) -> i32";
+        "@extern sa_ts_tree_root(handle: u64, &out_node: ptr) -> i32";
+        "@extern sa_ts_tree_sexp(handle: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_ts_node_free(^handle: u64) -> i32";
+        "@extern sa_ts_node_type(handle: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_ts_node_text(handle: u64, &buf: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_ts_node_byte_range(handle: u64, &out_start: ptr, &out_end: ptr) -> i32";
+        "@extern sa_ts_node_child_count(handle: u64, &out_count: ptr) -> i32";
+        "@extern sa_ts_node_named_child_count(handle: u64, &out_count: ptr) -> i32";
+        "@extern sa_ts_node_child(handle: u64, index: u32, named: u32, &out_node: ptr) -> i32";
+        "@extern sa_ts_node_child_by_field(handle: u64, &field: ptr, field_len: u64, &out_node: ptr) -> i32";
+        "@extern sa_ts_node_parent(handle: u64, &out_node: ptr) -> i32";
+        "@extern sa_ts_node_is_named(handle: u64, &out_flag: ptr) -> i32";
+        "@extern sa_ts_node_is_missing(handle: u64, &out_flag: ptr) -> i32";
+        "@extern sa_ts_node_has_error(handle: u64, &out_flag: ptr) -> i32";
+        "@extern sa_ts_node_start_point(handle: u64, &out_row: ptr, &out_col: ptr) -> i32";
+        "@extern sa_ts_node_end_point(handle: u64, &out_row: ptr, &out_col: ptr) -> i32";
+        "@extern sa_ts_query_new(&lang: ptr, lang_len: u64, &src: ptr, src_len: u64, &out_query: ptr, &out_err_offset: ptr, &out_err_kind: ptr) -> i32";
+        "@extern sa_ts_query_free(^handle: u64) -> i32";
+        "@extern sa_ts_query_pattern_count(handle: u64, &out_count: ptr) -> i32";
+        "@extern sa_ts_query_capture_count(handle: u64, &out_count: ptr) -> i32";
+        "@extern sa_ts_query_capture_name(handle: u64, index: u32, &buf: ptr, cap: u64, &out_len: ptr) -> i32";
+        "@extern sa_ts_query_cursor_new(&out_cursor: ptr) -> i32";
+        "@extern sa_ts_query_cursor_free(^handle: u64) -> i32";
+        "@extern sa_ts_query_exec(cursor: u64, query: u64, node: u64) -> i32";
+        "@extern sa_ts_query_next_match(cursor: u64, &out_has: ptr, &out_pattern: ptr, &out_captures: ptr) -> i32";
+        "@extern sa_ts_query_match_capture(cursor: u64, index: u32, &out_node: ptr, &out_capture: ptr) -> i32";
+        "@extern sa_ts_tree_edit(handle: u64, start_byte: u32, old_end_byte: u32, new_end_byte: u32, start_row: u32, start_col: u32, old_end_row: u32, old_end_col: u32, new_end_row: u32, new_end_col: u32) -> i32";
+        "@extern sa_ts_parse_incremental(handle: u64, old_tree: u64, &src: ptr, src_len: u64, &out_tree: ptr) -> i32" ] ) ]
 
 (* Import-path aliases onto modelled [.sai] surfaces (unit 21
    slice S4a): the corpus reaches the string extern surface
@@ -697,6 +761,8 @@ let canonical_modelled_sai_path path =
   | "sa_std/string/string/string.sai" -> "sa_std/string.sai"
   | "sa_std/io/io.sai" -> "sa_std/io.sai"
   | "sa_std/fmt/fmt.sai" -> "sa_std/fmt.sai"
+  | "sa_std/ssh.sai" -> "sa_std/crypto/ssh.sai"
+  | "sa_std/tree_sitter.sai" -> "sa_std/tree_sitter/tree_sitter.sai"
   | _ -> path
 
 let expand_modelled_sai span path =

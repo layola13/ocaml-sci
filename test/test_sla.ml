@@ -522,6 +522,15 @@ let test_unit4 () =
     \    println(\"{}\", a);\n\
      }\n"
     1;
+  expect_run_stdout "import ssh wrap resolved (S4c)"
+    "@import \"sa_std/crypto/ssh.sai\"\n@import \"sa_std/ssh.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 11); return 0; }"
+    0 "11\n";
+  expect_run_stdout "import tree_sitter wrap resolved (S4c)"
+    "@import \"sa_std/tree_sitter/tree_sitter.sai\"\n\
+     @import \"sa_std/tree_sitter.sai\"\n\
+     fn main() -> i32 { println(\"{}\", 22); return 0; }"
+    0 "22\n";
   expect_sla_error "reject unresolved hashmap import"
     "@import \"sa_std/deque.sa\"\nfn main() -> i32 { return 0; }"
     "not resolved";

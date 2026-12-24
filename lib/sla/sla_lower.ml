@@ -18417,7 +18417,10 @@ let resolved_imports =
     "sa_std/hashset.sa"; "sa_std/btree_set.sa";
     "sa_std/core/option.sa"; "sa_std/core/result.sa";
     "sa_std/ptr.sa"; "sa_std/core/box.sa";
-    "sa_std/core/refcell.sa" ]
+    "sa_std/core/refcell.sa";
+    (* S4c app/wrap: ssh + tree_sitter modelled in sla_import *)
+    "sa_std/crypto/ssh.sai"; "sa_std/ssh.sai";
+    "sa_std/tree_sitter/tree_sitter.sai"; "sa_std/tree_sitter.sai" ]
 
 let lower_program (prog : program) : string =
   (* xiaomao adopt fix: hark helper registries are module globals;
