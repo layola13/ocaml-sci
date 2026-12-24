@@ -168521,6 +168521,1655 @@ L_D:
      && panb1_count t "jmp .Lurl_snap" = 7
      && panb1_count t "shl qword ptr [rsp+8], 1" = 1
      && panb1_count t "cmp qword ptr [rsp+8], 1073741824" = 1);
+  (* ws1 (90878): sa_std_ws pure frame surface,
+     five names (accept_key/frame_parse/unmask/
+     frame_build/build_unmasked).  emit_c had
+     accept_key and both frame_build names as
+     weak stubs returning -1 with a stderr note;
+     ASM frame_parse stored fin/opcode into each
+     other's slots (rcx/rdx swapped) and took
+     dlen unsigned (negative/huge62/bit63/over
+     parsed past the buffer), null data returned
+     1 and null out slots were silently skipped;
+     ASM unmask/build/accept took len/cap
+     unsigned (negative len segfaulted, negative
+     cap wrote through), null olen returned 1
+     instead of the loud store, and mask/payload
+     aliasing the destination read overwritten
+     bytes.  Direction interp: len/cap
+     Int64.to_int i63 (huge62 negative, bit63
+     zero), olen cleared first with null olen
+     loud, cap check before the key/payload
+     read, null out copy skipped but olen still
+     reported, null mask in build is unmasked,
+     parse null slots return 9 after earlier
+     stores with null mask skipped, snapshots
+     for alias shapes.  Probe 108 shapes
+     match25/fork83/silent75 -> match108/
+     fork0/segment silent0. *)
+  try4_all "ws1 acc klen neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const KEY = utf8:"dGhlIHNhbXBsZSBub25jZQ=="
+@const PAY = utf8:"Hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_accept_key(&key: ptr, klen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_parse(&data: ptr, dlen: u64, &fin: ptr, &op: ptr, &mk: ptr, &ps: ptr, &pl: ptr, &cs: ptr, &mask: ptr) -> i32
+@extern sa_std_ws_unmask(&payload: ptr, plen: u64, &mask: ptr) -> i32
+@extern sa_std_ws_frame_build(opcode: i64, fin: i64, &payload: ptr, plen: u64, &mask: ptr, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_build_unmasked(opcode: i64, fin: i64, &payload: ptr, plen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@fill(&p: ptr, n: i64, val: i64) -> i64:
+L_ENTRY:
+    i = 0
+L_L:
+    c = lt i, n
+    br c -> L_B, L_D
+L_B:
+    !c
+    q = add p, i
+    store q+0, val as u8
+    !q
+    i = add i, 1
+    jmp L_L
+L_D:
+    !c
+    !i
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 70000
+    out = alloc 70000
+    olen = alloc 8
+    fin = alloc 8
+    op = alloc 8
+    mk = alloc 8
+    ps = alloc 8
+    pl = alloc 8
+    cs = alloc 8
+    mask = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    i = 0
+    off = 0
+    byte = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store mask+0, 4702111234474983745 as i64
+    store mask+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store fin+0, 65 as i64
+    store op+0, 66 as i64
+    store mk+0, 67 as i64
+    store ps+0, 777 as i64
+    store pl+0, 888 as i64
+    store cs+0, 999 as i64
+    st = call @sa_std_ws_accept_key(&KEY, n1, &out, 64, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    call @sa_print_bytes(&out, 28)
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&out, 28, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !fin
+    !op
+    !mk
+    !ps
+    !pl
+    !cs
+    !mask
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !i
+    !off
+    !byte
+    return 42|}
+    (42, "Kfh9QIsMVZcl6xEPYxPHzW8SZ8w=\nok\n", "") (42, "Kfh9QIsMVZcl6xEPYxPHzW8SZ8w=\nok\n", "") (42, "Kfh9QIsMVZcl6xEPYxPHzW8SZ8w=\nok\n", "");
+  try4_all "ws1 acc cap neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const KEY = utf8:"dGhlIHNhbXBsZSBub25jZQ=="
+@const PAY = utf8:"Hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_accept_key(&key: ptr, klen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_parse(&data: ptr, dlen: u64, &fin: ptr, &op: ptr, &mk: ptr, &ps: ptr, &pl: ptr, &cs: ptr, &mask: ptr) -> i32
+@extern sa_std_ws_unmask(&payload: ptr, plen: u64, &mask: ptr) -> i32
+@extern sa_std_ws_frame_build(opcode: i64, fin: i64, &payload: ptr, plen: u64, &mask: ptr, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_build_unmasked(opcode: i64, fin: i64, &payload: ptr, plen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@fill(&p: ptr, n: i64, val: i64) -> i64:
+L_ENTRY:
+    i = 0
+L_L:
+    c = lt i, n
+    br c -> L_B, L_D
+L_B:
+    !c
+    q = add p, i
+    store q+0, val as u8
+    !q
+    i = add i, 1
+    jmp L_L
+L_D:
+    !c
+    !i
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 70000
+    out = alloc 70000
+    olen = alloc 8
+    fin = alloc 8
+    op = alloc 8
+    mk = alloc 8
+    ps = alloc 8
+    pl = alloc 8
+    cs = alloc 8
+    mask = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    i = 0
+    off = 0
+    byte = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store mask+0, 4702111234474983745 as i64
+    store mask+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store fin+0, 65 as i64
+    store op+0, 66 as i64
+    store mk+0, 67 as i64
+    store ps+0, 777 as i64
+    store pl+0, 888 as i64
+    store cs+0, 999 as i64
+    st = call @sa_std_ws_accept_key(&KEY, 24, &out, n1, &olen)
+    c = call @chk(st, 9)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    call @sa_print_bytes(&out, 0)
+    call @sa_print_bytes(&NL, 1)
+    c = call @chkb(&out, 0, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !fin
+    !op
+    !mk
+    !ps
+    !pl
+    !cs
+    !mask
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !i
+    !off
+    !byte
+    return 42|}
+    (42, "\nok\n", "") (42, "\nok\n", "") (42, "\nok\n", "");
+  try4_all "ws1 parse fin0 op swap"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const KEY = utf8:"dGhlIHNhbXBsZSBub25jZQ=="
+@const PAY = utf8:"Hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_accept_key(&key: ptr, klen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_parse(&data: ptr, dlen: u64, &fin: ptr, &op: ptr, &mk: ptr, &ps: ptr, &pl: ptr, &cs: ptr, &mask: ptr) -> i32
+@extern sa_std_ws_unmask(&payload: ptr, plen: u64, &mask: ptr) -> i32
+@extern sa_std_ws_frame_build(opcode: i64, fin: i64, &payload: ptr, plen: u64, &mask: ptr, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_build_unmasked(opcode: i64, fin: i64, &payload: ptr, plen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@fill(&p: ptr, n: i64, val: i64) -> i64:
+L_ENTRY:
+    i = 0
+L_L:
+    c = lt i, n
+    br c -> L_B, L_D
+L_B:
+    !c
+    q = add p, i
+    store q+0, val as u8
+    !q
+    i = add i, 1
+    jmp L_L
+L_D:
+    !c
+    !i
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 70000
+    out = alloc 70000
+    olen = alloc 8
+    fin = alloc 8
+    op = alloc 8
+    mk = alloc 8
+    ps = alloc 8
+    pl = alloc 8
+    cs = alloc 8
+    mask = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    i = 0
+    off = 0
+    byte = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store mask+0, 4702111234474983745 as i64
+    store mask+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store fin+0, 65 as i64
+    store op+0, 66 as i64
+    store mk+0, 67 as i64
+    store ps+0, 777 as i64
+    store pl+0, 888 as i64
+    store cs+0, 999 as i64
+    v = call @setb(&buf, 0, 1)
+    !v
+    v = call @setb(&buf, 1, 2)
+    !v
+    v = call @setb(&buf, 2, 97)
+    !v
+    v = call @setb(&buf, 3, 98)
+    !v
+    st = call @sa_std_ws_frame_parse(&buf, 4, &fin, &op, &mk, &ps, &pl, &cs, &mask)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load fin+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load op+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load mk+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ps+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load pl+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load cs+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&mask, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&mask, 1, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&mask, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&mask, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&mask, 4, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 12
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !fin
+    !op
+    !mk
+    !ps
+    !pl
+    !cs
+    !mask
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !i
+    !off
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ws1 parse dlen neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const KEY = utf8:"dGhlIHNhbXBsZSBub25jZQ=="
+@const PAY = utf8:"Hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_accept_key(&key: ptr, klen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_parse(&data: ptr, dlen: u64, &fin: ptr, &op: ptr, &mk: ptr, &ps: ptr, &pl: ptr, &cs: ptr, &mask: ptr) -> i32
+@extern sa_std_ws_unmask(&payload: ptr, plen: u64, &mask: ptr) -> i32
+@extern sa_std_ws_frame_build(opcode: i64, fin: i64, &payload: ptr, plen: u64, &mask: ptr, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_build_unmasked(opcode: i64, fin: i64, &payload: ptr, plen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@fill(&p: ptr, n: i64, val: i64) -> i64:
+L_ENTRY:
+    i = 0
+L_L:
+    c = lt i, n
+    br c -> L_B, L_D
+L_B:
+    !c
+    q = add p, i
+    store q+0, val as u8
+    !q
+    i = add i, 1
+    jmp L_L
+L_D:
+    !c
+    !i
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 70000
+    out = alloc 70000
+    olen = alloc 8
+    fin = alloc 8
+    op = alloc 8
+    mk = alloc 8
+    ps = alloc 8
+    pl = alloc 8
+    cs = alloc 8
+    mask = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    i = 0
+    off = 0
+    byte = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store mask+0, 4702111234474983745 as i64
+    store mask+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store fin+0, 65 as i64
+    store op+0, 66 as i64
+    store mk+0, 67 as i64
+    store ps+0, 777 as i64
+    store pl+0, 888 as i64
+    store cs+0, 999 as i64
+    v = call @setb(&buf, 0, 129)
+    !v
+    v = call @setb(&buf, 1, 2)
+    !v
+    v = call @setb(&buf, 2, 72)
+    !v
+    v = call @setb(&buf, 3, 105)
+    !v
+    st = call @sa_std_ws_frame_parse(&buf, n1, &fin, &op, &mk, &ps, &pl, &cs, &mask)
+    c = call @chk(st, 9)
+    cnt = add cnt, c
+    !c
+    v = load ps+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load pl+0 as i64
+    c = call @chk(v, 888)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !fin
+    !op
+    !mk
+    !ps
+    !pl
+    !cs
+    !mask
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !i
+    !off
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ws1 parse null fin"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const KEY = utf8:"dGhlIHNhbXBsZSBub25jZQ=="
+@const PAY = utf8:"Hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_accept_key(&key: ptr, klen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_parse(&data: ptr, dlen: u64, &fin: ptr, &op: ptr, &mk: ptr, &ps: ptr, &pl: ptr, &cs: ptr, &mask: ptr) -> i32
+@extern sa_std_ws_unmask(&payload: ptr, plen: u64, &mask: ptr) -> i32
+@extern sa_std_ws_frame_build(opcode: i64, fin: i64, &payload: ptr, plen: u64, &mask: ptr, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_build_unmasked(opcode: i64, fin: i64, &payload: ptr, plen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@fill(&p: ptr, n: i64, val: i64) -> i64:
+L_ENTRY:
+    i = 0
+L_L:
+    c = lt i, n
+    br c -> L_B, L_D
+L_B:
+    !c
+    q = add p, i
+    store q+0, val as u8
+    !q
+    i = add i, 1
+    jmp L_L
+L_D:
+    !c
+    !i
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 70000
+    out = alloc 70000
+    olen = alloc 8
+    fin = alloc 8
+    op = alloc 8
+    mk = alloc 8
+    ps = alloc 8
+    pl = alloc 8
+    cs = alloc 8
+    mask = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    i = 0
+    off = 0
+    byte = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store mask+0, 4702111234474983745 as i64
+    store mask+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store fin+0, 65 as i64
+    store op+0, 66 as i64
+    store mk+0, 67 as i64
+    store ps+0, 777 as i64
+    store pl+0, 888 as i64
+    store cs+0, 999 as i64
+    v = call @setb(&buf, 0, 129)
+    !v
+    v = call @setb(&buf, 1, 133)
+    !v
+    v = call @setb(&buf, 2, 55)
+    !v
+    v = call @setb(&buf, 3, 250)
+    !v
+    v = call @setb(&buf, 4, 33)
+    !v
+    v = call @setb(&buf, 5, 61)
+    !v
+    v = call @setb(&buf, 6, 127)
+    !v
+    v = call @setb(&buf, 7, 159)
+    !v
+    v = call @setb(&buf, 8, 77)
+    !v
+    v = call @setb(&buf, 9, 81)
+    !v
+    v = call @setb(&buf, 10, 88)
+    !v
+    st = call @sa_std_ws_frame_parse(&buf, 11, &np, &op, &mk, &ps, &pl, &cs, &mask)
+    c = call @chk(st, 9)
+    cnt = add cnt, c
+    !c
+    v = load op+0 as i64
+    c = call @chk(v, 66)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load ps+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !fin
+    !op
+    !mk
+    !ps
+    !pl
+    !cs
+    !mask
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !i
+    !off
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ws1 unmask len bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const KEY = utf8:"dGhlIHNhbXBsZSBub25jZQ=="
+@const PAY = utf8:"Hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_accept_key(&key: ptr, klen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_parse(&data: ptr, dlen: u64, &fin: ptr, &op: ptr, &mk: ptr, &ps: ptr, &pl: ptr, &cs: ptr, &mask: ptr) -> i32
+@extern sa_std_ws_unmask(&payload: ptr, plen: u64, &mask: ptr) -> i32
+@extern sa_std_ws_frame_build(opcode: i64, fin: i64, &payload: ptr, plen: u64, &mask: ptr, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_build_unmasked(opcode: i64, fin: i64, &payload: ptr, plen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@fill(&p: ptr, n: i64, val: i64) -> i64:
+L_ENTRY:
+    i = 0
+L_L:
+    c = lt i, n
+    br c -> L_B, L_D
+L_B:
+    !c
+    q = add p, i
+    store q+0, val as u8
+    !q
+    i = add i, 1
+    jmp L_L
+L_D:
+    !c
+    !i
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 70000
+    out = alloc 70000
+    olen = alloc 8
+    fin = alloc 8
+    op = alloc 8
+    mk = alloc 8
+    ps = alloc 8
+    pl = alloc 8
+    cs = alloc 8
+    mask = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    i = 0
+    off = 0
+    byte = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store mask+0, 4702111234474983745 as i64
+    store mask+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store fin+0, 65 as i64
+    store op+0, 66 as i64
+    store mk+0, 67 as i64
+    store ps+0, 777 as i64
+    store pl+0, 888 as i64
+    store cs+0, 999 as i64
+    v = call @setb(&mask, 0, 55)
+    !v
+    v = call @setb(&mask, 1, 250)
+    !v
+    v = call @setb(&mask, 2, 33)
+    !v
+    v = call @setb(&mask, 3, 61)
+    !v
+    v = call @setb(&buf, 0, 72)
+    !v
+    v = call @setb(&buf, 1, 101)
+    !v
+    v = call @setb(&buf, 2, 108)
+    !v
+    v = call @setb(&buf, 3, 108)
+    !v
+    v = call @setb(&buf, 4, 111)
+    !v
+    st = call @sa_std_ws_unmask(&buf, h63, &mask)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 72)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 101)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 108)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 111)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 6
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !fin
+    !op
+    !mk
+    !ps
+    !pl
+    !cs
+    !mask
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !i
+    !off
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ws1 unmask alias mask"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const KEY = utf8:"dGhlIHNhbXBsZSBub25jZQ=="
+@const PAY = utf8:"Hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_accept_key(&key: ptr, klen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_parse(&data: ptr, dlen: u64, &fin: ptr, &op: ptr, &mk: ptr, &ps: ptr, &pl: ptr, &cs: ptr, &mask: ptr) -> i32
+@extern sa_std_ws_unmask(&payload: ptr, plen: u64, &mask: ptr) -> i32
+@extern sa_std_ws_frame_build(opcode: i64, fin: i64, &payload: ptr, plen: u64, &mask: ptr, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_build_unmasked(opcode: i64, fin: i64, &payload: ptr, plen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@fill(&p: ptr, n: i64, val: i64) -> i64:
+L_ENTRY:
+    i = 0
+L_L:
+    c = lt i, n
+    br c -> L_B, L_D
+L_B:
+    !c
+    q = add p, i
+    store q+0, val as u8
+    !q
+    i = add i, 1
+    jmp L_L
+L_D:
+    !c
+    !i
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 70000
+    out = alloc 70000
+    olen = alloc 8
+    fin = alloc 8
+    op = alloc 8
+    mk = alloc 8
+    ps = alloc 8
+    pl = alloc 8
+    cs = alloc 8
+    mask = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    i = 0
+    off = 0
+    byte = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store mask+0, 4702111234474983745 as i64
+    store mask+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store fin+0, 65 as i64
+    store op+0, 66 as i64
+    store mk+0, 67 as i64
+    store ps+0, 777 as i64
+    store pl+0, 888 as i64
+    store cs+0, 999 as i64
+    v = call @setb(&buf, 0, 10)
+    !v
+    v = call @setb(&buf, 1, 20)
+    !v
+    v = call @setb(&buf, 2, 30)
+    !v
+    v = call @setb(&buf, 3, 40)
+    !v
+    v = call @setb(&buf, 4, 50)
+    !v
+    v = call @setb(&buf, 5, 60)
+    !v
+    st = call @sa_std_ws_unmask(&buf, 6, &buf)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 56)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 40)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 7
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !fin
+    !op
+    !mk
+    !ps
+    !pl
+    !cs
+    !mask
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !i
+    !off
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ws1 build cap neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const KEY = utf8:"dGhlIHNhbXBsZSBub25jZQ=="
+@const PAY = utf8:"Hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_accept_key(&key: ptr, klen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_parse(&data: ptr, dlen: u64, &fin: ptr, &op: ptr, &mk: ptr, &ps: ptr, &pl: ptr, &cs: ptr, &mask: ptr) -> i32
+@extern sa_std_ws_unmask(&payload: ptr, plen: u64, &mask: ptr) -> i32
+@extern sa_std_ws_frame_build(opcode: i64, fin: i64, &payload: ptr, plen: u64, &mask: ptr, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_build_unmasked(opcode: i64, fin: i64, &payload: ptr, plen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@fill(&p: ptr, n: i64, val: i64) -> i64:
+L_ENTRY:
+    i = 0
+L_L:
+    c = lt i, n
+    br c -> L_B, L_D
+L_B:
+    !c
+    q = add p, i
+    store q+0, val as u8
+    !q
+    i = add i, 1
+    jmp L_L
+L_D:
+    !c
+    !i
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 70000
+    out = alloc 70000
+    olen = alloc 8
+    fin = alloc 8
+    op = alloc 8
+    mk = alloc 8
+    ps = alloc 8
+    pl = alloc 8
+    cs = alloc 8
+    mask = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    i = 0
+    off = 0
+    byte = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store mask+0, 4702111234474983745 as i64
+    store mask+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store fin+0, 65 as i64
+    store op+0, 66 as i64
+    store mk+0, 67 as i64
+    store ps+0, 777 as i64
+    store pl+0, 888 as i64
+    store cs+0, 999 as i64
+    v = call @setb(&mask, 0, 55)
+    !v
+    v = call @setb(&mask, 1, 250)
+    !v
+    v = call @setb(&mask, 2, 33)
+    !v
+    v = call @setb(&mask, 3, 61)
+    !v
+    st = call @sa_std_ws_frame_build(1, 1, &PAY, 5, &mask, &out, n1, &olen)
+    c = call @chk(st, 9)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !fin
+    !op
+    !mk
+    !ps
+    !pl
+    !cs
+    !mask
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !i
+    !off
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ws1 build alias out payload"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const KEY = utf8:"dGhlIHNhbXBsZSBub25jZQ=="
+@const PAY = utf8:"Hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_accept_key(&key: ptr, klen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_parse(&data: ptr, dlen: u64, &fin: ptr, &op: ptr, &mk: ptr, &ps: ptr, &pl: ptr, &cs: ptr, &mask: ptr) -> i32
+@extern sa_std_ws_unmask(&payload: ptr, plen: u64, &mask: ptr) -> i32
+@extern sa_std_ws_frame_build(opcode: i64, fin: i64, &payload: ptr, plen: u64, &mask: ptr, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_build_unmasked(opcode: i64, fin: i64, &payload: ptr, plen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@fill(&p: ptr, n: i64, val: i64) -> i64:
+L_ENTRY:
+    i = 0
+L_L:
+    c = lt i, n
+    br c -> L_B, L_D
+L_B:
+    !c
+    q = add p, i
+    store q+0, val as u8
+    !q
+    i = add i, 1
+    jmp L_L
+L_D:
+    !c
+    !i
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 70000
+    out = alloc 70000
+    olen = alloc 8
+    fin = alloc 8
+    op = alloc 8
+    mk = alloc 8
+    ps = alloc 8
+    pl = alloc 8
+    cs = alloc 8
+    mask = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    i = 0
+    off = 0
+    byte = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store mask+0, 4702111234474983745 as i64
+    store mask+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store fin+0, 65 as i64
+    store op+0, 66 as i64
+    store mk+0, 67 as i64
+    store ps+0, 777 as i64
+    store pl+0, 888 as i64
+    store cs+0, 999 as i64
+    v = call @setb(&mask, 0, 55)
+    !v
+    v = call @setb(&mask, 1, 250)
+    !v
+    v = call @setb(&mask, 2, 33)
+    !v
+    v = call @setb(&mask, 3, 61)
+    !v
+    v = call @setb(&buf, 0, 72)
+    !v
+    v = call @setb(&buf, 1, 101)
+    !v
+    v = call @setb(&buf, 2, 108)
+    !v
+    v = call @setb(&buf, 3, 108)
+    !v
+    v = call @setb(&buf, 4, 111)
+    !v
+    st = call @sa_std_ws_frame_build(1, 1, &buf, 5, &mask, &buf, 64, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&buf, 0, 129)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 1, 133)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 2, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 3, 250)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 4, 33)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 5, 61)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 6, 127)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 7, 159)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 77)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 9, 81)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 10, 88)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 13
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !fin
+    !op
+    !mk
+    !ps
+    !pl
+    !cs
+    !mask
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !i
+    !off
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "ws1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const KEY = utf8:"dGhlIHNhbXBsZSBub25jZQ=="
+@const PAY = utf8:"Hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_ws_accept_key(&key: ptr, klen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_parse(&data: ptr, dlen: u64, &fin: ptr, &op: ptr, &mk: ptr, &ps: ptr, &pl: ptr, &cs: ptr, &mask: ptr) -> i32
+@extern sa_std_ws_unmask(&payload: ptr, plen: u64, &mask: ptr) -> i32
+@extern sa_std_ws_frame_build(opcode: i64, fin: i64, &payload: ptr, plen: u64, &mask: ptr, &out: ptr, cap: u64, &olen: ptr) -> i32
+@extern sa_std_ws_frame_build_unmasked(opcode: i64, fin: i64, &payload: ptr, plen: u64, &out: ptr, cap: u64, &olen: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@getb(&p: ptr, idx: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    return v
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@fill(&p: ptr, n: i64, val: i64) -> i64:
+L_ENTRY:
+    i = 0
+L_L:
+    c = lt i, n
+    br c -> L_B, L_D
+L_B:
+    !c
+    q = add p, i
+    store q+0, val as u8
+    !q
+    i = add i, 1
+    jmp L_L
+L_D:
+    !c
+    !i
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    buf = alloc 70000
+    out = alloc 70000
+    olen = alloc 8
+    fin = alloc 8
+    op = alloc 8
+    mk = alloc 8
+    ps = alloc 8
+    pl = alloc 8
+    cs = alloc 8
+    mask = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    i = 0
+    off = 0
+    byte = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store mask+0, 4702111234474983745 as i64
+    store mask+8, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    store fin+0, 65 as i64
+    store op+0, 66 as i64
+    store mk+0, 67 as i64
+    store ps+0, 777 as i64
+    store pl+0, 888 as i64
+    store cs+0, 999 as i64
+    v = call @setb(&mask, 0, 55)
+    !v
+    v = call @setb(&mask, 1, 250)
+    !v
+    v = call @setb(&mask, 2, 33)
+    !v
+    v = call @setb(&mask, 3, 61)
+    !v
+    st = call @sa_std_ws_frame_build(1, 1, &PAY, 5, &mask, &out, 64, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&out, 0, 129)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 1, 133)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 2, 55)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 3, 250)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 4, 33)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 5, 61)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 6, 127)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 7, 159)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 8, 77)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 9, 81)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 10, 88)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&out, 11, 65)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 14
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !fin
+    !op
+    !mk
+    !ps
+    !pl
+    !cs
+    !mask
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !i
+    !off
+    !byte
+    return 42|} in
+     panb1_count t ".Lws_loud_store:" = 1
+     && panb1_count t "jz .Lws_loud_store" = 3
+     && panb1_count t "shl rsi, 1" = 2
+     && panb1_count t "cmp rax, 100000000" = 1
+     && panb1_count t ".Lwsb_sa_std_ws_frame_build_snap:" = 1
+     && panb1_count t ".Lwsb_sa_std_ws_frame_build_unmasked_snap:" = 1
+     && panb1_count t "cmp rcx, 28" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
