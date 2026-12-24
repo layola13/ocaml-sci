@@ -221,3 +221,38 @@ GPU kernel——仍导出 `sa_f_<name>` + 裸名别名。跨 crate
 定义方的普通函数，链接期 undefined symbol 响亮失败，
 不再静默错绑。两个 crate 显式导出同名 `@export` 仍是
 multiple definition 响亮冲突（用户 ABI 冲突，非静默）。
+## 整机链接（AZ，2026-12-24）
+
+274 crate 冷编出 .o 后整机链接此前未证，两个缺口：
+
+1. **闭包重复定义**：SLA 单元文本 @import 依赖闭包，每个
+   crate .o 都带一份共享函数（如 str_util 的函数出现在
+   每个导入它的 crate 里），强符号下 `ld` 全是 multiple
+   definition。修法：`--object` 模式函数符号（`sa_f_*` 与
+   裸名别名）改 **weak**（`.weak`，直出 .o 编码器同步
+   STB_WEAK 且对 weak 定义的引用走符号重定位而非节符号，
+   否则链接器无法换入胜出副本）。链接器保留第一份 weak
+   副本，强定义（runtime 对象/专职单元）仍胜出；真缺单元
+   时引用仍是强未定义，照旧响亮失败。代价：同名不同体
+   不再链接报错、静默取第一份——crate 函数名必须保持
+   语料内唯一（前缀约定）。整程序/runtime 模式符号不变。
+2. **runtime 单元靠手写**：runtime.sa 要逐个声明全程序
+   用到的 builtin，274 crate 无人维护得起，漏一个到 ld
+   才爆 undefined。新增 `sa emit-runtime <unit.o>...
+   [-o runtime.s] [--link=static|dynamic]`：读各单元 ELF
+   符号表，未定义并集减去任一单元已定义（含 weak 闭包
+   副本）与 `sa_f_main`，按 builtin 名集分流——builtin
+   生成 @extern 声明并以 Runtime 模式发射，非 builtin
+   逐个报 stderr 并留给 ld 响亮失败。声明签名是哑签名
+   （实现选择只按名门控），两个例外已处理：`mmap` 用真
+   6 参声明（≤2 参会选 demo compat-page 形）、不声明
+   main（`_start` 调 `sa_f_main` 并以其 eax 退出）。
+
+整机驱动 `tools/wholink_ococc.sh <ococ-sla-dir> <work-dir>
+[jobs] [sa-exe]`：冷编 274 单元 → emit-runtime → as
+runtime → 编冒烟入口（str_util+json 的 fn main）→ 普通
+`ld`（无 --allow-multiple-definition）链全部 crate .o +
+冒烟 + runtime → 运行冒烟须打印 `az-wholink-ok` 且退出
+0。注意弱副本不做 COMDAT 去重：每份闭包副本的 .text
+都进二进制，整机体积远大于单闭包程序；去重（函数级
+group section）是后续体积工作，不在本线。

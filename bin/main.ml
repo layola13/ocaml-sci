@@ -59,6 +59,9 @@ let usage =
   \        SA file only on explicit --dump-sa (alias --keep-sa)\n\
   \        (alias: sa sla build ...; symlink sla -> sa for sla build)\n\
   \  build-js <file.sla|file.sa> [-o out.mjs] [--format esm|cjs]\n\
+  \  emit-runtime <unit.o>... [-o runtime.s] [--link=static|dynamic]\n\
+  \        synthesize the runtime unit covering the unit objects\x27\n\
+  \        undefined builtins (whole-link; docs/OBJECT_MODE.md)\n\
   \  build-ll <file.sa> [-o out.ll]           LLVM IR text\n\
   \  build-wasm <file.sla> [-o out.wasm]      WebAssembly binary\n\
   \  build-c <file.sla> [-o out.c]            portable C\n\
@@ -1104,6 +1107,166 @@ let do_build_asm opts flags pos =
           buckets
       end;
       if !failures > 0 then 1 else 0
+
+(* emit-runtime: synthesize the runtime unit for a set of
+   --object unit .o files (AZ whole-link, 2026-12-24).  The
+   runtime .sa used to be hand-written (one @extern line per
+   builtin the whole program uses); at 274 crates nobody can
+   maintain that list, and a missing line only surfaces as an
+   undefined symbol at ld.  Here the union of undefined symbols
+   across the unit objects, minus everything some unit defines
+   (weak closure copies included) and minus sa_f_main (the
+   entry unit's job), is partitioned by the builtin name set:
+   builtins become @extern declarations in a generated runtime
+   module emitted in Runtime mode; anything else is reported
+   on stderr and left undefined so a missing unit still fails
+   loudly at link time.  Declaration signatures are dummies --
+   builtin implementation selection gates on names only, with
+   two exceptions handled here: mmap is declared with its real
+   6 parameters (a <=2-parameter declaration selects the demo
+   compat-page form) and no main is declared (the runtime
+   _start then calls sa_f_main and exits with its eax). *)
+let elf_undef_defined path =
+  let data = read_file path in
+  let n = String.length data in
+  let bad why =
+    Printf.eprintf "error: emit-runtime: %s: %s\n%!" path why;
+    exit 2
+  in
+  if n < 64 || String.sub data 0 4 <> "\x7fELF" then bad "not an ELF file";
+  if data.[4] <> '\x02' then bad "not ELF64";
+  if data.[5] <> '\x01' then bad "not little-endian";
+  let u16 off =
+    if off + 2 > n then bad "truncated ELF";
+    Char.code data.[off] lor (Char.code data.[off + 1] lsl 8)
+  in
+  let u32 off =
+    if off + 4 > n then bad "truncated ELF";
+    Int32.to_int
+      (Int32.logor (Int32.of_int (Char.code data.[off]))
+         (Int32.shift_left
+            (Int32.logor (Int32.of_int (Char.code data.[off + 1]))
+               (Int32.shift_left
+                  (Int32.logor (Int32.of_int (Char.code data.[off + 2]))
+                     (Int32.shift_left
+                        (Int32.of_int (Char.code data.[off + 3])) 8))
+                  8))
+            8))
+  in
+  let u64 off =
+    if off + 8 > n then bad "truncated ELF";
+    let lo = Int64.of_int32 (Int32.of_int (u32 off)) in
+    let hi = Int64.of_int32 (Int32.of_int (u32 (off + 4))) in
+    Int64.to_int (Int64.logor lo (Int64.shift_left hi 32))
+  in
+  let shoff = u64 0x28 in
+  let shentsize = u16 0x3a in
+  let shnum = u16 0x3c in
+  if shoff = 0 || shentsize < 64 then bad "no section headers";
+  let section i =
+    let off = shoff + i * shentsize in
+    (u32 (off + 4), u64 (off + 24), u64 (off + 32), u32 (off + 40),
+     u64 (off + 56))
+  in
+  let undef = Hashtbl.create 64 and defined = Hashtbl.create 64 in
+  for i = 0 to shnum - 1 do
+    let (shtype, sh_offset, sh_size, sh_link, sh_entsize) = section i in
+    if shtype = 2 (* SHT_SYMTAB *) then begin
+      if sh_entsize < 24 then bad "bad symtab entry size";
+      let (_, str_off, str_size, _, _) = section sh_link in
+      let name_of noff =
+        if noff = 0 then ""
+        else begin
+          let start = str_off + noff in
+          if start >= str_off + str_size || start >= n then
+            bad "symbol name out of range";
+          let stop =
+            match String.index_from_opt data start '\x00' with
+            | Some j -> j
+            | None -> bad "unterminated symbol name"
+          in
+          String.sub data start (stop - start)
+        end
+      in
+      let count = sh_size / sh_entsize in
+      for j = 0 to count - 1 do
+        let off = sh_offset + j * sh_entsize in
+        if off + 24 > n then bad "truncated symtab";
+        let name = name_of (u32 off) in
+        let bind = Char.code data.[off + 4] lsr 4 in
+        let shndx = u16 (off + 6) in
+        if name <> "" && (bind = 1 || bind = 2) then
+          if shndx = 0 then Hashtbl.replace undef name ()
+          else Hashtbl.replace defined name ()
+      done
+    end
+  done;
+  (undef, defined)
+
+let do_emit_runtime opts _flags pos =
+  match pos with
+  | [] ->
+      Printf.eprintf
+        "error: emit-runtime needs at least one unit .o\n%!";
+      2
+  | _ ->
+      let undef = Hashtbl.create 256 and defined = Hashtbl.create 1024 in
+      List.iter
+        (fun path ->
+           let (u, d) = elf_undef_defined path in
+           Hashtbl.iter (fun k () -> Hashtbl.replace undef k ()) u;
+           Hashtbl.iter (fun k () -> Hashtbl.replace defined k ()) d)
+        pos;
+      let builtins = Lazy.force Emit_asm.builtin_extern_set in
+      let is_builtin name =
+        Hashtbl.mem builtins name
+        || name = "sa_heap_alloc" || name = "sa_heap_free"
+        || name = "sa_oom_die"
+      in
+      let wanted = ref [] and other = ref [] in
+      Hashtbl.iter
+        (fun name () ->
+           if name <> "sa_f_main" && not (Hashtbl.mem defined name) then
+             if is_builtin name then wanted := name :: !wanted
+             else other := name :: !other)
+        undef;
+      let wanted = List.sort compare !wanted in
+      let other = List.sort compare !other in
+      let src =
+        String.concat ""
+          (List.map
+             (fun name ->
+                if name = "mmap" then
+                  "@extern mmap(a: i64, b: i64, c: i64, d: i64, \
+                   e: i64, f: i64) -> i64\n"
+                else Printf.sprintf "@extern %s(x: i64) -> i64\n" name)
+             wanted)
+      in
+      let link =
+        match opt_value opts "link" with
+        | None | Some "static" -> Emit_asm.Static
+        | Some "dynamic" -> Emit_asm.Dynamic
+        | Some other_link ->
+            Printf.eprintf "error: unknown --link '%s' (static|dynamic)\n%!"
+              other_link;
+            exit 2
+      in
+      let m = Compile.load_source ~filename:"<emit-runtime>" src in
+      ignore (Compile.verify m);
+      let asm = Emit_asm.emit_asm ~link ~mode:Emit_asm.Runtime m in
+      (match opt_value opts "o" with
+       | Some out -> write_file out asm
+       | None -> print_string asm);
+      Printf.eprintf
+        "[emit-runtime] units=%d builtins=%d unresolved_nonbuiltin=%d\n%!"
+        (List.length pos) (List.length wanted) (List.length other);
+      List.iter
+        (fun name ->
+           Printf.eprintf
+             "[emit-runtime] unresolved (not a builtin, left for ld): %s\n%!"
+             name)
+        other;
+      0
 
 (* build-sla: SLA -> SA -> asm/.o in one process.  The cold
    whole-program path (274-crate ococ corpus): previously the
@@ -2803,6 +2966,7 @@ let run argv =
        | "build-asm" -> do_build_asm opts flags pos
        | "build-sla" -> do_build_sla opts flags pos
        | "build" -> do_build opts flags pos
+       | "emit-runtime" -> do_emit_runtime opts flags pos
        | "build-js" -> do_build_js opts pos
        | "build-wasm" -> do_build_wasm opts pos
        | "build-c" -> do_build_c opts pos

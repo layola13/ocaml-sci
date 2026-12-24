@@ -39,6 +39,7 @@ type directive =
   | D_text
   | D_section of string
   | D_globl of string
+  | D_weak of string
   | D_type of string * string
   | D_set of string * string
   | D_p2align of int
@@ -400,6 +401,8 @@ let parse_directive ~line ~text s =
       else fallback line text "bad .section"
   | ".globl" ->
       if is_label arg then D_globl arg else fallback line text "bad .globl"
+  | ".weak" ->
+      if is_label arg then D_weak arg else fallback line text "bad .weak"
   | ".type" ->
       (match split_ops arg with
        | [ a; b ] when is_label a -> D_type (a, b)

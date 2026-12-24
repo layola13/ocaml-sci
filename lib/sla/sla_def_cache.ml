@@ -4418,7 +4418,7 @@ let sla_version = "0.1.0"
    graph-manifest headers carry the plaintext stamp
    [sla=<version>+epoch<n>]; a missing or mismatched stamp
    is refused and re-minted, never reused. *)
-let sla_cache_epoch = 12 (* BH shader decl nodes + comptime overflow reject *)
+let sla_cache_epoch = 13 (* AZ wholink: object-mode weak symbols + emit-runtime *)
 
 let sla_cache_tag_of version epoch =
   Printf.sprintf "%s+epoch%d" version epoch
