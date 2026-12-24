@@ -40243,21 +40243,27 @@ e ".Lmp_fin_fail1:";
               e (nm ^ ":");
               e "    xor eax, eax";
               e "    ret"
-          | 5 -> (* ms from sec a1 / nsec a2 *)
+          | 5 -> (* ms from sec a1 / nsec a2; mv1 (92142)
+                    float form mirrors interp Int64.of_float
+                    ((sec + nsec/1e9) *. 1000), incl. far-time
+                    rounding/overflow, as set_times observer *)
               e (nm ^ ":");
               e "    call .Lsa_meta_lookup";
               e "    test rax, rax";
               e (Printf.sprintf "    jz %szero" lp);
               e "    mov rdi, rax";
               e (Printf.sprintf "    mov rax, [rdi+%d]" (16 + a1));
-              e "    imul rax, rax, 1000";
+              e "    cvtsi2sd xmm0, rax";
               e (Printf.sprintf "    mov rcx, [rdi+%d]" (16 + a2));
-              e "    mov r8, rax";
-              e "    mov rax, rcx";
-              e "    xor edx, edx";
-              e "    mov rcx, 1000000";
-              e "    div rcx";
-              e "    add rax, r8";
+              e "    cvtsi2sd xmm1, rcx";
+              e "    mov rax, 0x41cdcd6500000000";
+              e "    movq xmm2, rax";
+              e "    divsd xmm1, xmm2";
+              e "    addsd xmm0, xmm1";
+              e "    mov rax, 0x408f400000000000";
+              e "    movq xmm1, rax";
+              e "    mulsd xmm0, xmm1";
+              e "    cvttsd2si rax, xmm0";
               e "    ret";
               e (lp ^ "zero:");
               e "    xor eax, eax";
