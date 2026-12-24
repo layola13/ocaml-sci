@@ -188626,6 +188626,1227 @@ L_D:
      && panb1_count t ".Lfstm_conv:" = 1
      && panb1_count t "sa_fs_mkfifo:" = 1
      && panb1_count t "sa_fs_copy_file:" = 1);
+  (* ff1 (92248): sa_fs_file surface, all 12 names
+     (open/create/close/read/read_exact/write/
+     write_all/flush/sync/sync_data/truncate/seek).
+     ASM plen was unsigned >4095 err6 (bit63+len
+     rejected, neg/huge62 err6 vs empty-path 3),
+     null path SIGSEGV, embedded NUL truncated
+     silently, handles were bare fd+1000000 (close/
+     sync of 0/1000000 hit stdio, bit63+live miss,
+     truncate ftruncate vs interp path truncate:
+     read-only handle err1 vs 0, unlinked 0 vs 3,
+     dir err1 vs 6), cap/len/size/whence raw
+     (neg/huge62/bit63 read and write consumed or
+     faulted, huge40 read consumed vs sentinel 6,
+     read_exact short read wrote the partial buf,
+     write to read-only err2 vs 6, sync devnull
+     err1 vs 6, seek whence esi-truncated and
+     offset huge62 accepted).  emit_c null-buffer
+     read/read_exact returned 6 vs interp
+     mem_copy_in null no-op (consume, return 0).
+     Direction interp: path guard on open/create,
+     1024-entry handle table keyed by the encoded
+     handle storing the path for truncate, encoded
+     fcntl-live fallback for std_fs_open_* handles,
+     unknown handles miss 2 (flush 0), i63
+     cap/len/size/whence/offset, over-1GiB cap/len
+     err6, read_exact scratch so short reads leave
+     buf untouched, write/sync errors err6.
+     Probe 124 shapes match76/fork48/silent46 ->
+     match124/segment silent0.  Pin shapes are
+     dot/miss/devnull forms (cwd-independent, no
+     file created). *)
+  try4_all "ff1 plen neg miss"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNOSUB = utf8:"no/sub"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNULMISS = hex:\x6e\x6f\x2d\x73\x75\x63\x68\x2d\x78\x79\x7a\x00\x78
+@const XY = utf8:"XY"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_file_open(p: ptr, plen: u64, flags: u64) -> i64
+@extern sa_fs_file_create(p: ptr, plen: u64) -> i64
+@extern sa_fs_file_close(h: u64) -> i64
+@extern sa_fs_file_read(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_read_exact(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write_all(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_flush(h: u64) -> i64
+@extern sa_fs_file_sync(h: u64) -> i64
+@extern sa_fs_file_sync_data(h: u64) -> i64
+@extern sa_fs_file_truncate(h: u64, n: u64) -> i64
+@extern sa_fs_file_seek(h: u64, whence: u64, off: i64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    h = 0
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    huge40 = 1099511627776
+    i = 0
+    store buf+0, 88 as u8
+    store buf+1, 88 as u8
+    store buf+2, 88 as u8
+    store buf+3, 88 as u8
+    store buf+4, 88 as u8
+    store buf+5, 88 as u8
+    store buf+6, 88 as u8
+    store buf+7, 88 as u8
+    st = call @sa_fs_file_open(&PMISS, n1, 1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_open(&PMISS, huge62, 1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_create(&PMISS, n1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_create(&PMISS, huge62)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_open(&PMISS, 0, 1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_create(&PMISS, 0)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 6
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !buf
+    !huge40
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ff1 plen bit63 miss"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNOSUB = utf8:"no/sub"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNULMISS = hex:\x6e\x6f\x2d\x73\x75\x63\x68\x2d\x78\x79\x7a\x00\x78
+@const XY = utf8:"XY"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_file_open(p: ptr, plen: u64, flags: u64) -> i64
+@extern sa_fs_file_create(p: ptr, plen: u64) -> i64
+@extern sa_fs_file_close(h: u64) -> i64
+@extern sa_fs_file_read(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_read_exact(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write_all(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_flush(h: u64) -> i64
+@extern sa_fs_file_sync(h: u64) -> i64
+@extern sa_fs_file_sync_data(h: u64) -> i64
+@extern sa_fs_file_truncate(h: u64, n: u64) -> i64
+@extern sa_fs_file_seek(h: u64, whence: u64, off: i64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    h = 0
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    huge40 = 1099511627776
+    i = 0
+    store buf+0, 88 as u8
+    store buf+1, 88 as u8
+    store buf+2, 88 as u8
+    store buf+3, 88 as u8
+    store buf+4, 88 as u8
+    store buf+5, 88 as u8
+    store buf+6, 88 as u8
+    store buf+7, 88 as u8
+    i = add h63, 11
+    st = call @sa_fs_file_open(&PMISS, i, 1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    i = add h63, 6
+    st = call @sa_fs_file_create(&PNOSUB, i)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    i = add big32, 11
+    st = call @sa_fs_file_open(&PMISS, i, 1)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_create(&PNOSUB, i)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !buf
+    !huge40
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ff1 embedded nul"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNOSUB = utf8:"no/sub"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNULMISS = hex:\x6e\x6f\x2d\x73\x75\x63\x68\x2d\x78\x79\x7a\x00\x78
+@const XY = utf8:"XY"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_file_open(p: ptr, plen: u64, flags: u64) -> i64
+@extern sa_fs_file_create(p: ptr, plen: u64) -> i64
+@extern sa_fs_file_close(h: u64) -> i64
+@extern sa_fs_file_read(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_read_exact(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write_all(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_flush(h: u64) -> i64
+@extern sa_fs_file_sync(h: u64) -> i64
+@extern sa_fs_file_sync_data(h: u64) -> i64
+@extern sa_fs_file_truncate(h: u64, n: u64) -> i64
+@extern sa_fs_file_seek(h: u64, whence: u64, off: i64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    h = 0
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    huge40 = 1099511627776
+    i = 0
+    store buf+0, 88 as u8
+    store buf+1, 88 as u8
+    store buf+2, 88 as u8
+    store buf+3, 88 as u8
+    store buf+4, 88 as u8
+    store buf+5, 88 as u8
+    store buf+6, 88 as u8
+    store buf+7, 88 as u8
+    st = call @sa_fs_file_open(&PNULMISS, 13, 1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_create(&PNULMISS, 13)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_open(&PNULMISS, 11, 1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !buf
+    !huge40
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ff1 null path"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNOSUB = utf8:"no/sub"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNULMISS = hex:\x6e\x6f\x2d\x73\x75\x63\x68\x2d\x78\x79\x7a\x00\x78
+@const XY = utf8:"XY"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_file_open(p: ptr, plen: u64, flags: u64) -> i64
+@extern sa_fs_file_create(p: ptr, plen: u64) -> i64
+@extern sa_fs_file_close(h: u64) -> i64
+@extern sa_fs_file_read(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_read_exact(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write_all(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_flush(h: u64) -> i64
+@extern sa_fs_file_sync(h: u64) -> i64
+@extern sa_fs_file_sync_data(h: u64) -> i64
+@extern sa_fs_file_truncate(h: u64, n: u64) -> i64
+@extern sa_fs_file_seek(h: u64, whence: u64, off: i64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    h = 0
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    huge40 = 1099511627776
+    i = 0
+    store buf+0, 88 as u8
+    store buf+1, 88 as u8
+    store buf+2, 88 as u8
+    store buf+3, 88 as u8
+    store buf+4, 88 as u8
+    store buf+5, 88 as u8
+    store buf+6, 88 as u8
+    store buf+7, 88 as u8
+    st = call @sa_fs_file_open(np, 11, 1)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_create(np, 11)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_open(np, 0, 1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_create(np, 0)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_open(np, n1, 1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !buf
+    !huge40
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ff1 handle miss"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNOSUB = utf8:"no/sub"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNULMISS = hex:\x6e\x6f\x2d\x73\x75\x63\x68\x2d\x78\x79\x7a\x00\x78
+@const XY = utf8:"XY"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_file_open(p: ptr, plen: u64, flags: u64) -> i64
+@extern sa_fs_file_create(p: ptr, plen: u64) -> i64
+@extern sa_fs_file_close(h: u64) -> i64
+@extern sa_fs_file_read(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_read_exact(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write_all(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_flush(h: u64) -> i64
+@extern sa_fs_file_sync(h: u64) -> i64
+@extern sa_fs_file_sync_data(h: u64) -> i64
+@extern sa_fs_file_truncate(h: u64, n: u64) -> i64
+@extern sa_fs_file_seek(h: u64, whence: u64, off: i64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    h = 0
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    huge40 = 1099511627776
+    i = 0
+    store buf+0, 88 as u8
+    store buf+1, 88 as u8
+    store buf+2, 88 as u8
+    store buf+3, 88 as u8
+    store buf+4, 88 as u8
+    store buf+5, 88 as u8
+    store buf+6, 88 as u8
+    store buf+7, 88 as u8
+    st = call @sa_fs_file_close(999999)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_close(0)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_close(1000000)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_close(1000999)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_sync(999999)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_sync_data(0)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_read(999999, buf, 5)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_read_exact(999999, buf, 5)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_write(999999, &XY, 2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_write_all(1000999, &XY, 2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_seek(999999, 0, 0)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_truncate(999999, 2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_flush(999999)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_close(n1)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_sync(huge62)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 15
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !buf
+    !huge40
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ff1 dot dir"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNOSUB = utf8:"no/sub"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNULMISS = hex:\x6e\x6f\x2d\x73\x75\x63\x68\x2d\x78\x79\x7a\x00\x78
+@const XY = utf8:"XY"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_file_open(p: ptr, plen: u64, flags: u64) -> i64
+@extern sa_fs_file_create(p: ptr, plen: u64) -> i64
+@extern sa_fs_file_close(h: u64) -> i64
+@extern sa_fs_file_read(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_read_exact(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write_all(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_flush(h: u64) -> i64
+@extern sa_fs_file_sync(h: u64) -> i64
+@extern sa_fs_file_sync_data(h: u64) -> i64
+@extern sa_fs_file_truncate(h: u64, n: u64) -> i64
+@extern sa_fs_file_seek(h: u64, whence: u64, off: i64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    h = 0
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    huge40 = 1099511627776
+    i = 0
+    store buf+0, 88 as u8
+    store buf+1, 88 as u8
+    store buf+2, 88 as u8
+    store buf+3, 88 as u8
+    store buf+4, 88 as u8
+    store buf+5, 88 as u8
+    store buf+6, 88 as u8
+    store buf+7, 88 as u8
+    h = call @sa_fs_file_open(&PDOT, 1, 1)
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_read(h, buf, 5)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_read_exact(h, buf, 5)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_write(h, &XY, 2)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_seek(h, 0, 0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_sync(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_truncate(h, 2)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_close(h)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 9
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !buf
+    !huge40
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ff1 devnull"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNOSUB = utf8:"no/sub"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNULMISS = hex:\x6e\x6f\x2d\x73\x75\x63\x68\x2d\x78\x79\x7a\x00\x78
+@const XY = utf8:"XY"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_file_open(p: ptr, plen: u64, flags: u64) -> i64
+@extern sa_fs_file_create(p: ptr, plen: u64) -> i64
+@extern sa_fs_file_close(h: u64) -> i64
+@extern sa_fs_file_read(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_read_exact(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write_all(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_flush(h: u64) -> i64
+@extern sa_fs_file_sync(h: u64) -> i64
+@extern sa_fs_file_sync_data(h: u64) -> i64
+@extern sa_fs_file_truncate(h: u64, n: u64) -> i64
+@extern sa_fs_file_seek(h: u64, whence: u64, off: i64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    h = 0
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    huge40 = 1099511627776
+    i = 0
+    store buf+0, 88 as u8
+    store buf+1, 88 as u8
+    store buf+2, 88 as u8
+    store buf+3, 88 as u8
+    store buf+4, 88 as u8
+    store buf+5, 88 as u8
+    store buf+6, 88 as u8
+    store buf+7, 88 as u8
+    h = call @sa_fs_file_open(&PDEVNULL, 9, 3)
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_read(h, buf, 5)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_read(h, np, 5)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_write(h, &XY, 2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_seek(h, 0, 0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_sync(h)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_sync_data(h)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_truncate(h, 2)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_flush(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 10
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !buf
+    !huge40
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ff1 len guards miss"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNOSUB = utf8:"no/sub"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNULMISS = hex:\x6e\x6f\x2d\x73\x75\x63\x68\x2d\x78\x79\x7a\x00\x78
+@const XY = utf8:"XY"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_file_open(p: ptr, plen: u64, flags: u64) -> i64
+@extern sa_fs_file_create(p: ptr, plen: u64) -> i64
+@extern sa_fs_file_close(h: u64) -> i64
+@extern sa_fs_file_read(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_read_exact(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write_all(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_flush(h: u64) -> i64
+@extern sa_fs_file_sync(h: u64) -> i64
+@extern sa_fs_file_sync_data(h: u64) -> i64
+@extern sa_fs_file_truncate(h: u64, n: u64) -> i64
+@extern sa_fs_file_seek(h: u64, whence: u64, off: i64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    h = 0
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    huge40 = 1099511627776
+    i = 0
+    store buf+0, 88 as u8
+    store buf+1, 88 as u8
+    store buf+2, 88 as u8
+    store buf+3, 88 as u8
+    store buf+4, 88 as u8
+    store buf+5, 88 as u8
+    store buf+6, 88 as u8
+    store buf+7, 88 as u8
+    st = call @sa_fs_file_read(999999, buf, n1)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_read_exact(999999, buf, huge40)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_write(999999, np, 2)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_seek(999999, 9, 0)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_truncate(999999, n1)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_read(0, np, 5)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 6
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !buf
+    !huge40
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ff1 cap whence guards"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNOSUB = utf8:"no/sub"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNULMISS = hex:\x6e\x6f\x2d\x73\x75\x63\x68\x2d\x78\x79\x7a\x00\x78
+@const XY = utf8:"XY"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_file_open(p: ptr, plen: u64, flags: u64) -> i64
+@extern sa_fs_file_create(p: ptr, plen: u64) -> i64
+@extern sa_fs_file_close(h: u64) -> i64
+@extern sa_fs_file_read(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_read_exact(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write_all(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_flush(h: u64) -> i64
+@extern sa_fs_file_sync(h: u64) -> i64
+@extern sa_fs_file_sync_data(h: u64) -> i64
+@extern sa_fs_file_truncate(h: u64, n: u64) -> i64
+@extern sa_fs_file_seek(h: u64, whence: u64, off: i64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    h = 0
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    huge40 = 1099511627776
+    i = 0
+    store buf+0, 88 as u8
+    store buf+1, 88 as u8
+    store buf+2, 88 as u8
+    store buf+3, 88 as u8
+    store buf+4, 88 as u8
+    store buf+5, 88 as u8
+    store buf+6, 88 as u8
+    store buf+7, 88 as u8
+    h = call @sa_fs_file_open(&PDEVNULL, 9, 3)
+    c = call @chkge(h, 1000000)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_read(h, buf, n1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_read(h, buf, huge62)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    i = add h63, 2
+    st = call @sa_fs_file_read(h, buf, i)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_read(h, buf, huge40)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_read_exact(h, buf, n1)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_read_exact(h, buf, huge40)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_read_exact(h, np, 0)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_write(h, &XY, n1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_write(h, np, 2)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    i = add big32, 1
+    st = call @sa_fs_file_seek(h, i, 0)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_seek(h, huge62, 0)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_seek(h, 0, huge62)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_truncate(h, n1)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_truncate(h, huge62)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 16
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !buf
+    !huge40
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "ff1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PMISS = utf8:"no-such-xyz"
+@const PNOSUB = utf8:"no/sub"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNULMISS = hex:\x6e\x6f\x2d\x73\x75\x63\x68\x2d\x78\x79\x7a\x00\x78
+@const XY = utf8:"XY"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_file_open(p: ptr, plen: u64, flags: u64) -> i64
+@extern sa_fs_file_create(p: ptr, plen: u64) -> i64
+@extern sa_fs_file_close(h: u64) -> i64
+@extern sa_fs_file_read(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_read_exact(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_write_all(h: u64, d: ptr, len: u64) -> i64
+@extern sa_fs_file_flush(h: u64) -> i64
+@extern sa_fs_file_sync(h: u64) -> i64
+@extern sa_fs_file_sync_data(h: u64) -> i64
+@extern sa_fs_file_truncate(h: u64, n: u64) -> i64
+@extern sa_fs_file_seek(h: u64, whence: u64, off: i64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    h = 0
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    huge40 = 1099511627776
+    i = 0
+    store buf+0, 88 as u8
+    store buf+1, 88 as u8
+    store buf+2, 88 as u8
+    store buf+3, 88 as u8
+    store buf+4, 88 as u8
+    store buf+5, 88 as u8
+    store buf+6, 88 as u8
+    store buf+7, 88 as u8
+    st = call @sa_fs_file_open(&PMISS, n1, 1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_open(&PMISS, huge62, 1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_create(&PMISS, n1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_create(&PMISS, huge62)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_open(&PMISS, 0, 1)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_file_create(&PMISS, 0)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 6
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !buf
+    !huge40
+    return 42|} in
+     panb1_count t "call .Lsa_file_lookup" = 9
+     && panb1_count t "call .Lsa_meta_path_guard" = 2
+     && panb1_count t "call .Lsa_file_register" = 1
+     && panb1_count t "sa_file_tab: .skip 4227072" = 1
+     && panb1_count t "sa_fs_file_open:" = 1
+     && panb1_count t "sa_fs_file_seek:" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
