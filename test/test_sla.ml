@@ -4077,7 +4077,69 @@ let test_unit21_s4b4 () =
     "struct Str { ptr: u64, len: u64 } \
      fn greet(s: Str) -> i32 { return s.len as i32; } \
      fn main() -> i32 { let m: String = \"hi\"; return greet(&m); }"
-    "ref argument"
+    "ref argument";
+  (* str_view return/borrow/escape: durable sources escape
+     as views, frame-local sources reject BorrowEscape. *)
+  expect_run "str_view return param string"
+    "struct Str { ptr: u64, len: u64 } \
+     fn view(s: String) -> Str { return s; } \
+     fn main() -> i32 { let m: String = format(\"hello\"); \
+       let v = view(m); if v.len != 5 { return 1; }; return 0; }"
+    0;
+  expect_run "str_view return literal and tails"
+    "struct Str { ptr: u64, len: u64 } \
+     fn lit() -> Str { return \"hi\"; } \
+     fn view(s: String) -> Str { s } \
+     fn main() -> i32 { if lit().len != 2 { return 1; }; \
+       let m: String = format(\"abcd\"); \
+       if view(m).len != 4 { return 2; }; return 0; }"
+    0;
+  expect_run "str_view return let view of param"
+    "struct Str { ptr: u64, len: u64 } \
+     fn view(s: String) -> Str { let v: Str = s; return v; } \
+     fn main() -> i32 { let m: String = format(\"xyz\"); \
+       if view(m).len != 3 { return 1; }; return 0; }"
+    0;
+  expect_run "str_view borrow param from string"
+    "struct Str { ptr: u64, len: u64 } \
+     fn greet(^s: Str) -> i32 { return s.len as i32; } \
+     fn relay(^s: Str) -> i32 { return greet(s); } \
+     fn main() -> i32 { let m: String = format(\"abcd\"); \
+       if greet(^m) != 4 { return 1; }; \
+       if relay(^m) != 4 { return 2; }; \
+       let w = Str { ptr: 0, len: 7 }; \
+       if greet(^w) != 7 { return 3; }; \
+       if len(m) != 4 { return 4; }; return 0; }"
+    0;
+  expect_sla_error "str_view return local string escapes"
+    "struct Str { ptr: u64, len: u64 } \
+     fn bad() -> Str { let m: String = format(\"abcd\"); return m; } \
+     fn main() -> i32 { return bad().len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str_view return computed escapes"
+    "struct Str { ptr: u64, len: u64 } \
+     fn bad() -> Str { return format(\"abcd\"); } \
+     fn main() -> i32 { return bad().len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str_view return let view of local escapes"
+    "struct Str { ptr: u64, len: u64 } \
+     fn bad() -> Str { let m: String = format(\"abcd\"); \
+       let v: Str = m; return v; } \
+     fn main() -> i32 { return bad().len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str_view read after origin moved"
+    "struct Str { ptr: u64, len: u64 } \
+     fn take(s: String) -> i32 { return len(s) as i32; } \
+     fn main() -> i32 { let m: String = format(\"abcd\"); \
+       let v: Str = m; let n = take(m); \
+       if n != 4 { return 1; }; return v.len as i32; }"
+    "BorrowUseAfterInvalidation";
+  expect_sla_error "str_view borrow of let view escapes"
+    "struct Str { ptr: u64, len: u64 } \
+     fn greet(^s: Str) -> i32 { return s.len as i32; } \
+     fn main() -> i32 { let m: String = format(\"abcd\"); \
+       let v: Str = m; return greet(^v); }"
+    "BorrowEscape"
 
 let () =
   match Array.to_list Sys.argv with

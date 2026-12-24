@@ -1945,6 +1945,29 @@ against wrap bodies. Gates: test_sla 747/0 (743 + 4 new),
 native dump-sa -> build-asm -> as/ld run of the direct net
 probe exits 42. Evidence: s4b4-evidence-20261224.md.
 
+## str_view_coerce return/borrow/escape (2026-12-24)
+
+String -> Str {ptr,len} zero-copy view coercion (call/let/
+field sites) extends to: `-> Str` return and block tail
+from durable sources only (string literal, String
+parameter whose bytes belong to the caller), and `^Str`
+borrow parameters fed a String place (`greet(^m)`, source
+not consumed; the derived {ptr,len} home is a temporary,
+so callee field writes do not propagate to the String).
+Escape discipline: returning a view of a frame-local
+String (owned local, computed/concat/call result, or a
+`let v: Str` view of one) rejects BorrowEscape instead
+of returning a dangling {ptr,len}; `let v: Str = <String>`
+registers a view origin, so reading `v` after its source
+is moved/invalidated rejects BorrowUseAfterInvalidation,
+and moving a let-view into a `^` parameter rejects
+BorrowEscape (v1 non-escaping). Gates: test_sla 761/0
+(752 + 9 new), native dump-sa -> build-asm -> as/ld
+probe exits 42. Unproven: substring/slice-to-Str,
+assignment-site coercion (`v = m`, `h.s = m`), Str views
+stored in aggregates then returned, referee corpus
+equivalence for these shapes.
+
 ## Next units (planned)
 
 The referee basic corpus is fully covered (925/925 at

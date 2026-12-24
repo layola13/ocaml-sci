@@ -4296,6 +4296,16 @@ let invalidate_view_origin ctx (root : string) : unit =
 let check_return_view_escape ctx (e : expr) : unit =
   match view_origin_of_expr ctx e with
   | None -> ()
+  | Some origin
+    when (match ctx.cur_ret with Struct_ty "Str" -> true | _ -> false)
+         && Hashtbl.find_opt ctx.str_durable origin = Some true ->
+      (* str_view return: a [Str] view of a durable origin
+         (a String parameter, whose bytes belong to the
+         caller) may leave through a [-> Str] return; the
+         {ptr,len} copy still views caller bytes.  A view
+         of a frame-local String falls through to the
+         BorrowEscape rejection below. *)
+      ()
   | Some origin -> (
       match ctx.cur_ret_origin with
       | None ->
@@ -9614,6 +9624,34 @@ and str_view_home ctx env (e : expr) =
   emit ctx (Printf.sprintf "store %s+8, %s as u64" home len);
   home
 
+(* str_view return coercion: [-> Str] from a String value.
+   Only durable sources may escape as a view: a string
+   literal (static bytes) or a String binding whose bytes
+   outlive this frame ([str_durable]: String parameters).
+   A frame-local String (owned local, computed/concat/call
+   result, field load) would dangle once [release_for_return]
+   frees it, so it rejects as BorrowEscape instead of
+   silently returning a dangling {ptr,len}.  [None] when
+   the return is not a Str view of a String at all. *)
+and str_view_return_home ctx env span ret (e : expr) : string option =
+  if is_str_view_ty ctx span ret && is_string_like ctx env e then
+    match e.edesc with
+    | String_lit _ -> Some (str_view_home ctx env e)
+    | Ident name
+      when (match List.assoc_opt name env with
+            | Some (reg, _, _) ->
+                Hashtbl.find_opt ctx.str_durable reg = Some true
+            | None -> false) ->
+        Some (str_view_home ctx env e)
+    | _ ->
+        err e.espan
+          "borrow view escapes in sla unit 21 \
+           (error.BorrowEscape: returning a Str view of a \
+           frame-local String; the viewed bytes die with \
+           this frame — return a String, or view a String \
+           parameter / literal whose bytes outlive the call)"
+  else None
+
 (* hark sla-size phase 2: syntactic forms whose value is a
    fresh owned home (the same set [let] binds directly). *)
 and fresh_value_kind (e : expr) =
@@ -10023,6 +10061,10 @@ and deep_fixup ctx span dst src ty =
 and aggregate_home ctx env (e : expr) : string * ty =
   match e.edesc with
   | Ident name ->
+      (* A Str/slice view binding read through its home
+         (field access, by-value argument, return) is a
+         view read: reject after origin invalidation. *)
+      check_view_read ctx e.espan name;
       (* unit 20: navigating from a binding moved whole (a
          deep literal fill) is a use after move; a moved
          descendant field does not block sibling navigation. *)
@@ -10564,10 +10606,15 @@ and lower_arg ctx env (p : param) arg : string list =
       [ home ]
   | Struct_ty _ | Enum_ty _ ->
       if
-        (not p.pborrow)
-        && is_str_view_ty ctx arg.espan p.pty
+        is_str_view_ty ctx arg.espan p.pty
         && is_string_like ctx env arg
       then begin
+        (* Also under [^]: [greet(^m)] for [^s: Str] views
+           the String zero-copy through a fresh {ptr,len}
+           home; the source is not consumed.  The home is
+           a derived temporary, so callee field writes do
+           not propagate back to the String (it has no Str
+           place in the caller). *)
         str_coerced := true;
         [ str_view_home ctx env arg ]
       end else begin
@@ -15949,6 +15996,27 @@ and lower_stmt ctx env (s : stmt) : env * bool =
       (match view_origin_of_expr ctx value with
        | Some origin -> ctx.view_origins <- (name, origin) :: ctx.view_origins
        | None -> ());
+      (* str_view escape tracking: [let v: Str = <String>]
+         registers [v] as a view of its source root (a
+         computed source views frame-local bytes), so a
+         later return of [v] is BorrowEscape-checked and
+         a read after the source is moved/invalidated is
+         BorrowUseAfterInvalidation.  A literal source is
+         static and registers nothing. *)
+      (match ann with
+       | Some t
+         when is_str_view_ty ctx s.sspan t
+              && is_string_like ctx env value -> (
+           match value.edesc with
+           | String_lit _ -> ()
+           | _ ->
+               let origin =
+                 match place_root_of_expr value with
+                 | Some root -> root
+                 | None -> "a frame-local String"
+               in
+               ctx.view_origins <- (name, origin) :: ctx.view_origins)
+       | _ -> ());
       (match value.edesc with
        | Ident src when is_handle_newtype_ty ctx s.sspan ty ->
            mark_place_moved ctx env s.sspan src
@@ -17015,7 +17083,11 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                     out-parameter home"
            in
            let local = owned_local_home ctx env e <> None in
-           let (src, sty, fresh) = aggregate_home_mv ctx env e in
+           let (src, sty, fresh) =
+             match str_view_return_home ctx env s.sspan ret e with
+             | Some home -> (home, ret, false)
+             | None -> aggregate_home_mv ctx env e
+           in
            if sty <> ret then
              err s.sspan
                (Printf.sprintf
@@ -18291,7 +18363,11 @@ let lower_func ctx (f : func_decl) =
                    out-parameter home"
           in
           let local = owned_local_home ctx env' t <> None in
-          let (src, sty, fresh) = aggregate_home_mv ctx env' t in
+          let (src, sty, fresh) =
+            match str_view_return_home ctx env' t.espan ret t with
+            | Some home -> (home, ret, false)
+            | None -> aggregate_home_mv ctx env' t
+          in
           if sty <> ret then
             err t.espan
               (Printf.sprintf
