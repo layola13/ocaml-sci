@@ -3070,6 +3070,72 @@ let textual_expansion_audit ~root ~deps =
   | [] -> Textual_candidate
   | bs -> Textual_refused bs
 
+(* Layer 2b step 30: candidate-shape byte-equivalence probe.
+   Step 29's audit only says "no textual divergence found";
+   this step builds the candidate concatenation (each root
+   [@import] section replaced in place by its dependency
+   source, everything else verbatim) and compares, byte for
+   byte, the SA lowered from that text against the SA the
+   caller lowered through [Sla_import.expand_source].
+   Callback-shaped so this module keeps no dependency on the
+   frontend/importer (the frontend depends on this module).
+   Verdicts: refused shapes never reach the compiler; a
+   compiler exception is [Probe_error], never equality; a
+   mismatch names the first differing byte offset.  Even
+   [Probe_byte_equal] enables nothing by itself: it is
+   evidence for the shapes probed, and a later step must
+   still decide which shape class may enter the cache, whole
+   fallback on any doubt. *)
+let textual_expansion ~root ~deps =
+  match textual_expansion_audit ~root ~deps with
+  | Textual_refused _ -> None
+  | Textual_candidate ->
+      let paths = import_paths root in
+      let buf = Buffer.create (String.length root + 1024) in
+      let pending = ref paths in
+      List.iter
+        (fun d ->
+           if d.kind = Import then begin
+             match !pending with
+             | path :: rest ->
+                 pending := rest;
+                 Buffer.add_string buf (List.assoc path deps);
+                 Buffer.add_char buf '\n'
+             | [] -> Buffer.add_string buf d.section
+           end
+           else Buffer.add_string buf d.section)
+        (split_definitions root);
+      Some (Buffer.contents buf)
+
+type textual_probe =
+  | Probe_byte_equal
+  | Probe_byte_diff of int (* first differing byte offset *)
+  | Probe_refused of textual_blocker list
+  | Probe_error of string
+
+let first_diff_offset a b =
+  let n = min (String.length a) (String.length b) in
+  let rec go i =
+    if i >= n then if String.length a = String.length b then None else Some n
+    else if a.[i] <> b.[i] then Some i
+    else go (i + 1)
+  in
+  go 0
+
+let textual_byte_probe ~root ~deps ~expanded_sa ~compile_textual =
+  match textual_expansion_audit ~root ~deps with
+  | Textual_refused bs -> Probe_refused bs
+  | Textual_candidate -> (
+      match textual_expansion ~root ~deps with
+      | None -> Probe_error "candidate audit but no expansion"
+      | Some text -> (
+          try
+            let textual_sa = compile_textual text in
+            match first_diff_offset expanded_sa textual_sa with
+            | None -> Probe_byte_equal
+            | Some i -> Probe_byte_diff i
+          with exn -> Probe_error (Printexc.to_string exn)))
+
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 
 module type STORE = sig

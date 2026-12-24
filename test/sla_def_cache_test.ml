@@ -2128,7 +2128,7 @@ let () =
      = Textual_refused [ Nested_import "a.sla" ]);
   check "audit imported test refused, root test kept apart"
     (textual_expansion_audit
-       ~root:(audit_root ^ " @test fn t() { }")
+       ~root:(audit_root ^ " @test \"t\"() { }")
        ~deps:[ ("a.sla", audit_dep ^ " @test fn u() { }") ]
      = Textual_refused [ Imported_test "a.sla" ]);
   check "audit import after decls refused (surface union)"
@@ -2163,6 +2163,70 @@ let () =
      = Textual_refused
          [ Duplicate_import "a.sla"; Missing_dep "a.sla";
            Import_after_decls ]);
+
+  (* layer 2b step 30: candidate-shape byte-equivalence probe
+     against expand_source lowering on a temp .sla graph. *)
+  check_eq "expansion replaces import in place, root verbatim"
+    (function Some x -> x | None -> "<none>")
+    (Some (audit_dep ^ "\nfn main() -> i32 { return a(); }"))
+    (textual_expansion ~root:audit_root
+       ~deps:[ ("a.sla", audit_dep) ]);
+  check "expansion refused shape is None"
+    (textual_expansion ~root:audit_root ~deps:[] = None);
+  check "first diff offset none/equal-prefix/mid"
+    (first_diff_offset "abc" "abc" = None
+     && first_diff_offset "abc" "abcd" = Some 3
+     && first_diff_offset "abc" "axc" = Some 1);
+  let probe_dir =
+    Filename.concat (Filename.get_temp_dir_name ())
+      ("sla_defcache_probe_" ^ string_of_int (Unix.getpid ()))
+  in
+  (try Unix.mkdir probe_dir 0o755 with Unix.Unix_error _ -> ());
+  let write_file name content =
+    let oc = open_out_bin (Filename.concat probe_dir name) in
+    output_string oc content;
+    close_out oc
+  in
+  let probe_shape name root deps =
+    List.iter (fun (path, content) -> write_file path content) deps;
+    write_file "root.sla" root;
+    let expanded_sa =
+      Sla_frontend.compile_to_sa
+        ~filename:(Filename.concat probe_dir "root.sla") root
+    in
+    check name
+      (textual_byte_probe ~root ~deps ~expanded_sa
+         ~compile_textual:(fun text -> Sla_frontend.compile_to_sa text)
+       = Probe_byte_equal)
+  in
+  probe_shape "probe byte-equal single dep fn" audit_root
+    [ ("a.sla", audit_dep) ];
+  probe_shape "probe byte-equal dep struct+fn, root uses both"
+    "@import \"a.sla\"; fn main() -> i32 { let p = P { n: 1 }; return a(p); }"
+    [ ("a.sla", "struct P { n: i32 } fn a(p: P) -> i32 { return p.n; }") ];
+  probe_shape "probe byte-equal two deps in import order"
+    "@import \"a.sla\"; @import \"b.sla\"; fn main() -> i32 { return a() + b(); }"
+    [ ("a.sla", audit_dep); ("b.sla", "fn b() -> i32 { return 2; }") ];
+  probe_shape "probe byte-equal root test kept"
+    (audit_root ^ " @test \"t\"() { }")
+    [ ("a.sla", audit_dep) ];
+  let refused_compiled = ref false in
+  check "probe refused shape never compiles"
+    (textual_byte_probe ~root:audit_root ~deps:[] ~expanded_sa:""
+       ~compile_textual:(fun _ -> refused_compiled := true; "")
+     = Probe_refused [ Missing_dep "a.sla" ]
+     && not !refused_compiled);
+  check "probe byte diff names first offset"
+    (textual_byte_probe ~root:audit_root
+       ~deps:[ ("a.sla", audit_dep) ] ~expanded_sa:"abc"
+       ~compile_textual:(fun _ -> "axc")
+     = Probe_byte_diff 1);
+  check "probe compiler exception is error, never equal"
+    (match
+       textual_byte_probe ~root:audit_root
+         ~deps:[ ("a.sla", audit_dep) ] ~expanded_sa:""
+         ~compile_textual:(fun _ -> failwith "boom")
+     with Probe_error _ -> true | _ -> false);
 
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
