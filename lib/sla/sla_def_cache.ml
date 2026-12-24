@@ -294,8 +294,12 @@ type frame = Tmpl | Interp of int (* brace depth before [${] *)
    template-literal text and line comments are skipped for
    structure (braces inside them do not count); template
    interpolations are code.  [prev] is the previous significant
-   character (identifiers collapse to ['a'], strings to ['"']). *)
-let definition_starts s =
+   character (identifiers collapse to ['a'], strings to ['"']).
+   AX: [definition_scan] also returns the end state (depths,
+   template stack, [prev]) so the seed path can prove a
+   one-section edit leaves the scan state at the section
+   boundary unchanged and skip re-splitting the whole source. *)
+let definition_scan s =
   let n = String.length s in
   let starts = ref [] in
   let brace = ref 0 and paren = ref 0 and bracket = ref 0 in
@@ -366,7 +370,9 @@ let definition_starts s =
              prev := Some 'a'
          | c -> prev := Some c; incr i)
   done;
-  List.rev !starts
+  (List.rev !starts, (!brace, !paren, !bracket, !stack, !prev))
+
+let definition_starts s = fst (definition_scan s)
 
 let split_definitions_uncached source =
   let n = String.length source in
@@ -440,6 +446,128 @@ let base_name name =
   match String.index_opt name '#' with
   | Some k -> String.sub name 0 k
   | None -> name
+
+(* AX seed-path split skip: when the whole prev->cur diff
+   lies strictly inside one [Func] definition section, the
+   current split is the previous split with that one
+   section replaced -- no whole-source [definition_starts]
+   scan, no per-section copies or hashes for the unchanged
+   definitions.  Proof obligations, any doubt returning
+   [None] for the full split:
+   - common prefix/suffix (chunked [String.sub] equality,
+     refined per byte) confines the diff to the interior
+     of one prev [Func] section, touching neither its
+     start nor its end;
+   - scanning the new section alone yields exactly its
+     own [(0, base, Func)] start, as scanning the prev
+     section does, and both scans end in the same state
+     (depths, template stack, previous significant char).
+     A recorded definition start is top-level with a
+     boundary predecessor, which the section-alone scan's
+     initial state matches for every decision the scan
+     makes, so identical end state plus identical suffix
+     text gives identical starts for the whole suffix;
+   - the new section hash differs, so the verdict matches
+     the hash-based detection below exactly.
+   The constructed split is primed into the step-57 memo,
+   so [reuse_prev_prog]'s split of the current source is
+   a hit; unchanged sections are shared, never copied. *)
+let common_prefix_len a b =
+  let n = min (String.length a) (String.length b) in
+  let rec refine i stop =
+    if i < stop && a.[i] = b.[i] then refine (i + 1) stop
+    else i
+  in
+  let rec chunk i =
+    if i >= n then n
+    else
+      let m = min 4096 (n - i) in
+      if String.sub a i m = String.sub b i m then chunk (i + m)
+      else refine i (i + m)
+  in
+  chunk 0
+
+let common_suffix_len a b limit =
+  let la = String.length a and lb = String.length b in
+  let rec refine k =
+    if k < limit && a.[la - 1 - k] = b.[lb - 1 - k] then
+      refine (k + 1)
+    else k
+  in
+  let rec chunk k =
+    if k >= limit then limit
+    else
+      let m = min 4096 (limit - k) in
+      if
+        String.sub a (la - k - m) m
+        = String.sub b (lb - k - m) m
+      then chunk (k + m)
+      else refine k
+  in
+  chunk 0
+
+let split_definitions_of_edit ~prev_source ~source =
+  try
+    if prev_source = source then None
+    else
+      let plen = String.length prev_source in
+      let clen = String.length source in
+      let p = common_prefix_len prev_source source in
+      let sfx =
+        common_suffix_len prev_source source
+          (min plen clen - p)
+      in
+      let prev_diff_end = plen - sfx in
+      let prev_defs = split_definitions prev_source in
+      match
+        List.find_opt
+          (fun d ->
+             d.kind = Func && d.offset < p
+             && prev_diff_end
+                < d.offset + String.length d.section)
+          prev_defs
+      with
+      | None -> None
+      | Some d ->
+          let delta = clen - plen in
+          let section =
+            String.sub source d.offset
+              (String.length d.section + delta)
+          in
+          let hash = hash_of section in
+          if hash = d.hash || section = d.section then None
+          else
+            let base = base_name d.name in
+            let prev_starts, prev_end =
+              definition_scan d.section
+            in
+            let cur_starts, cur_end = definition_scan section in
+            if
+              prev_starts <> [ (0, base, Func) ]
+              || cur_starts <> [ (0, base, Func) ]
+              || prev_end <> cur_end
+            then None
+            else
+              let cur_defs =
+                List.map
+                  (fun e ->
+                     if e.offset < d.offset then e
+                     else if e.offset = d.offset then
+                       { d with section; hash }
+                     else { e with offset = e.offset + delta })
+                  prev_defs
+              in
+              split_definitions_memo :=
+                (source, cur_defs)
+                :: (match
+                      List.filter
+                        (fun (src, _) -> src <> source)
+                        !split_definitions_memo
+                    with
+                    | first :: _ -> [ first ]
+                    | [] -> []);
+              Some d.name
+  with _ -> None
 
 (* Identifier tokens of a section, code only (comments, string
    and template text skipped, interpolations scanned), each with
@@ -1810,7 +1938,29 @@ let body_item_of_section section =
       Hashtbl.replace body_item_memo section item;
       item
 
-let splice_cached ~body ~tail =
+(* AX verify skip: outputs whose partition body already
+   passed [audit_counter_order] (primed by [splice_changed]
+   below, whose two audits establish exactly that for the
+   body it supplies).  Successive compiles present last
+   round's spliced output as [prev_out] and re-audited its
+   400 sections; keyed by exact output text, two entries,
+   same shape as the step-53 partition memo.  A miss is
+   just the old audit. *)
+let counter_clean_memo : string list ref = ref []
+
+let counter_clean_primed out =
+  List.exists (fun o -> o = out) !counter_clean_memo
+
+let counter_clean_prime out =
+  counter_clean_memo :=
+    out
+    :: (match
+          List.filter (fun o -> o <> out) !counter_clean_memo
+        with
+        | first :: _ -> [ first ]
+        | [] -> [])
+
+let splice_cached_gen ~counter_clean ~body ~tail =
   let body_items = List.map body_item_of_section body in
   let tail_ok =
     List.for_all
@@ -1836,10 +1986,20 @@ let splice_cached ~body ~tail =
            and both audits are clean, so this partition is
            exactly what [partition_sa_output out] returns;
            prime the step-53 memo for the next round *)
-        partition_memo_store out (classify_partition sorted);
+        let partition = classify_partition sorted in
+        partition_memo_store out partition;
+        (* AX: prime the counter verdict only when the
+           partition body is exactly the audited [body]
+           list, so the next round's audit of that body
+           is the verdict already established here *)
+        if counter_clean && fst partition = body then
+          counter_clean_prime out;
         Some out
     | Some (out, None) when audit_skeleton_plan out = [] -> Some out
     | _ -> None
+
+let splice_cached ~body ~tail =
+  splice_cached_gen ~counter_clean:false ~body ~tail
 
 (* Layer 2b step 9: counter order of cached body sections.
    To splice a freshly lowered changed definition between
@@ -2109,9 +2269,12 @@ let counter_align_delta ~cached ~fresh =
    fresh section equals the whole lowering's section for the
    changed definition; that byte-diff is the caller's
    differential until the skeleton lowering lands. *)
-let splice_changed ~body ~index ~fresh ~tail =
-  if index < 0 || index >= List.length body
-     || audit_counter_order body <> []
+let splice_changed_gen ~counter_preverified ~body ~index
+    ~fresh ~tail =
+  if
+    index < 0 || index >= List.length body
+    || ((not counter_preverified)
+        && audit_counter_order body <> [])
   then None
   else
     let cached = List.nth body index in
@@ -2142,7 +2305,17 @@ let splice_changed ~body ~index ~fresh ~tail =
            <> section_counter_span cached
            && audit_counter_order body' <> []
         then None
-        else splice_cached ~body:body' ~tail
+        else
+          (* AX: reaching here, [body'] counter-audits
+             clean (preverified/audited [body] plus the
+             step-58 span argument or the audit above);
+             let [splice_cached] prime that verdict for
+             the next round *)
+          splice_cached_gen ~counter_clean:true ~body:body' ~tail
+
+let splice_changed ~body ~index ~fresh ~tail =
+  splice_changed_gen ~counter_preverified:false ~body ~index
+    ~fresh ~tail
 
 (* Layer 2b step 11: skeleton-lower one changed definition.
    The caller lowers just the changed definition as a
@@ -3108,24 +3281,37 @@ let splice_source_changed_pp ~preparsed ~prev_out ~name ~source :
         | _ -> None
       in
       let generic_sibling =
-        List.find_map
-          (function
-            | Sla_ast.Func f
-              when f.Sla_ast.fname <> name
-                   && f.Sla_ast.ftparams <> [] ->
-                Some f.Sla_ast.fname
-            | Sla_ast.Impl im ->
-                List.find_map
-                  (fun (m, _) ->
-                     if m.Sla_ast.ftparams <> []
-                        && not
-                             (impl_ty = Some im.Sla_ast.itype
-                             && keep_method = Some m.Sla_ast.fname)
-                     then Some m.Sla_ast.fname
-                     else None)
-                  im.Sla_ast.imethods
-            | _ -> None)
-          prog.Sla_ast.decls
+        (* AX verify skip: a threaded skeleton proves
+           [skeleton_program] already scanned this exact
+           program and found no generic function/method
+           (its scan is the stricter one: it does not
+           exempt the changed name), so this scan's
+           verdict is [None] without re-walking the
+           decls.  No skeleton, the scan runs as before
+           and the fallback reason is unchanged. *)
+        match preparsed with
+        | Some { pp_skeleton = Some (Some _); _ } -> None
+        | _ ->
+            List.find_map
+              (function
+                | Sla_ast.Func f
+                  when f.Sla_ast.fname <> name
+                       && f.Sla_ast.ftparams <> [] ->
+                    Some f.Sla_ast.fname
+                | Sla_ast.Impl im ->
+                    List.find_map
+                      (fun (m, _) ->
+                         if m.Sla_ast.ftparams <> []
+                            && not
+                                 (impl_ty
+                                  = Some im.Sla_ast.itype
+                                  && keep_method
+                                     = Some m.Sla_ast.fname)
+                         then Some m.Sla_ast.fname
+                         else None)
+                      im.Sla_ast.imethods
+                | _ -> None)
+              prog.Sla_ast.decls
       in
       (* Resolve the changed definition to its SA section
          name, or the exact fallback reason (step 21: an
@@ -3213,8 +3399,11 @@ let splice_source_changed_pp ~preparsed ~prev_out ~name ~source :
                           with
                           | Some index -> (
                               match
-                                splice_changed ~body ~index
-                                  ~fresh ~tail
+                                splice_changed_gen
+                                  ~counter_preverified:
+                                    (counter_clean_primed
+                                       prev_out)
+                                  ~body ~index ~fresh ~tail
                               with
                               | Some out -> Ok out
                               | None -> Error Splice_rejected)
@@ -3434,6 +3623,12 @@ let pinpoint_impl_method ~prev_source ~source ~prev_def ~cur_def :
 
 let single_changed_def ~prev_source ~source :
     (string, fallback_reason) result =
+  (* AX: diff-localized seed split first; [None] is every
+     shape the construction cannot prove, and the full
+     detection below decides those exactly as before. *)
+  match split_definitions_of_edit ~prev_source ~source with
+  | Some name -> Ok name
+  | None ->
   let prev = split_definitions prev_source in
   let cur = split_definitions source in
   let shape defs = List.map (fun d -> (d.name, d.kind)) defs in
@@ -3836,8 +4031,18 @@ let reuse_prev_prog ~prev_source ~prev_prog ~source ~name :
                 || cd_struct <> 0 || cd_enum <> 0 || cd_fn <> 1
               then None
               else
+                (* AX seed-complete: the guards above prove
+                   the section's own type surface empty --
+                   no bounded [struct]/[enum] word anywhere
+                   in it (strings/comments counted), and its
+                   one [fn] word seeds a generic name only
+                   for a generic header, whose parse then
+                   bails on [ftparams] or raises into the
+                   [None] below either way -- so the parser
+                   skips its own-surface pre-scan. *)
                 match
-                  (Sla_parser.parse_source ~seed cd.section)
+                  (Sla_parser.parse_source ~seed
+                     ~seed_complete:true cd.section)
                     .Sla_ast.decls
                 with
                 | [ Sla_ast.Func f ]
@@ -6478,8 +6683,17 @@ let try_dep_splice ~cache_dir ~key ~root ~tdeps ~expand_prog :
                           match graph_surface gm with
                           | None -> refuse "surface_duplicate"
                           | Some seed -> (
+                              (* AX seed-complete: counts
+                                 (0,0,1) on [pd.section] plus
+                                 header equality with the
+                                 non-generic current fn prove
+                                 its own type surface empty
+                                 (generic-header shapes bail
+                                 on [ftparams] below either
+                                 way); skip the pre-scan. *)
                               match
                                 (Sla_parser.parse_source ~seed
+                                   ~seed_complete:true
                                    pd.section)
                                   .Sla_ast.decls
                               with

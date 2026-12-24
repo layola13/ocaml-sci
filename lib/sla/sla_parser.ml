@@ -2847,10 +2847,19 @@ let scan_type_surface toks =
     toks;
   (!struct_names, !enum_names, !generic_fn_names, !variant_kinds)
 
-let parse_program ?seed toks =
+(* AX: [seed_complete] is the caller's proof that the
+   text's own type surface is empty (no [struct]/[enum]
+   declaration and no generic [fn] header anywhere in it,
+   strings and comments included), so [scan_type_surface]
+   over its tokens would return four empty lists and the
+   seeded parse is byte-identical without it.  Only the
+   defcache seed path passes it, under its keyword-count
+   guards; every other caller keeps the full scan. *)
+let parse_program ?seed ?(seed_complete = false) toks =
   let toks = Array.of_list toks in
   let (own_structs, own_enums, own_generic_fns, own_variants) =
-    scan_type_surface (Array.to_list toks)
+    if seed_complete then ([], [], [], [])
+    else scan_type_surface (Array.to_list toks)
   in
   let (seed_structs, seed_enums, seed_generic_fns, seed_variants) =
     match seed with
@@ -2874,5 +2883,5 @@ let parse_program ?seed toks =
   done;
   { decls = List.rev !decls }
 
-let parse_source ?seed src =
-  parse_program ?seed (Sla_lexer.tokenize src)
+let parse_source ?seed ?seed_complete src =
+  parse_program ?seed ?seed_complete (Sla_lexer.tokenize src)
