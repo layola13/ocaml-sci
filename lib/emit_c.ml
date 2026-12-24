@@ -24922,9 +24922,15 @@ static SA_UNUSED sa_cx_jar *sa_cx_jar_find(uint64_t h) {
 }
 /* interpreter bytes_of_ptr: len <= 0 (as int64) is empty; the
    null-with-nonzero-length check is the caller's, on the same
-   truncated length.  Returns 1 when the argument is usable. */
+   truncated length.  Returns 1 when the argument is usable.
+   ck1 (90380): interp Int64.to_int i63-normalises the length
+   first (huge62 negative, bit63 zero), so a huge62 length is
+   the empty string, not an over-cap failure. */
 static SA_UNUSED int sa_cx_ck_bytes(void *ptr, int64_t len, const char **out,
                                     uint64_t *out_len) {
+  int64_t r = (int64_t)(((uint64_t)len << 1) >> 1);
+  if (len & (int64_t)0x4000000000000000LL) r |= INT64_MIN;
+  len = r;
   if (len > SA_CX_DATA_MAX || (len > 0 && !ptr)) return 0;
   *out = len > 0 ? (const char *)sa_cx_stage(ptr, len) : "";
   *out_len = len > 0 ? (uint64_t)len : 0;
@@ -25930,7 +25936,15 @@ static SA_UNUSED uint64_t sa_cx_cookie_parse_set_cookie(void *ptr, int64_t len) 
   const char *raw;
   uint64_t n;
   if (!sa_cx_ck_bytes(ptr, len, &raw, &n)) {
-    sa_cx_ck_set_err("cookie: null bytes with nonzero length");
+    /* ck1 (90380): only a null pointer with positive (i63)
+       length takes the null-bytes text; an over-DATA_MAX
+       length is the interpreter's caught bounds failure,
+       which reports the invalid-value text. */
+    int64_t r = (int64_t)(((uint64_t)len << 1) >> 1);
+    if (len & (int64_t)0x4000000000000000LL) r |= INT64_MIN;
+    sa_cx_ck_set_err(r > 0 && !ptr
+                         ? "cookie: null bytes with nonzero length"
+                         : "cookie: invalid Set-Cookie value");
     return 0;
   }
   sa_cx_cookie *c = sa_cx_ck_parse_set_cookie(raw, n);
