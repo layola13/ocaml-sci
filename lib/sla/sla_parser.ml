@@ -46,6 +46,11 @@ type state = {
      is no suspension/state-machine lowering in this subset,
      so interleaving semantics are not modelled. *)
   mutable in_async : bool;
+  (* declaration sublanguage kinds registered so far in this
+     file by [@sublanguage <kind>;] (BH, referee J-1); a
+     [shader] declaration is only recognised after its kind
+     registers, exactly as in the referee parser *)
+  mutable sublanguages : string list;
 }
 
 let cur st = st.toks.(st.pos)
@@ -3140,6 +3145,317 @@ let rec parse_mod_decl st prefix : decl list =
   loop ();
   ignore (accept_sym st Sla_lexer.Semicolon);
   List.rev !decls
+(* Shader sub-parser (BH, referee J-1): consumes
+   [shader Name { ... }] after [@sublanguage shader;]
+   registered the kind.  Grammar mirrors the referee
+   sublanguage_shader schema: [priority N;], [@global struct
+   G { f: ty; ... }], [@input]/[@param] fields, [@const]
+   comptime literals, [var] fields, and [init]/[vertex]/
+   [fragment] stage blocks of assignments and [if]s. *)
+let shader_ty_of_name = function
+  | "f32" | "float" -> Some Sh_float
+  | "i32" | "int" -> Some Sh_int
+  | "u32" | "uint" -> Some Sh_uint
+  | "bool" -> Some Sh_bool
+  | "vec2" -> Some Sh_vec2
+  | "vec3" -> Some Sh_vec3
+  | "vec4" -> Some Sh_vec4
+  | "mat3" -> Some Sh_mat3
+  | "mat4" -> Some Sh_mat4
+  | "sampler2D" -> Some Sh_sampler2d
+  | _ -> None
+
+let parse_shader_ty st =
+  match kind st with
+  | Sla_lexer.Ident name ->
+      (match shader_ty_of_name name with
+       | Some ty -> advance st; ty
+       | None ->
+           err st
+             (Printf.sprintf
+                "SyntaxError: `%s` is not a shader type" name))
+  | _ ->
+      err st
+        (Printf.sprintf "expected a shader type, found %s"
+           (Sla_lexer.describe (cur st)))
+
+let parse_shader_field st =
+  let shfname = expect_ident st "a shader field name" in
+  expect_sym st Sla_lexer.Colon "':' after shader field name";
+  let shfty = parse_shader_ty st in
+  { shfname; shfty }
+
+let shader_int_of_lexeme st lexeme =
+  let clean =
+    let b = Buffer.create (String.length lexeme) in
+    String.iter (fun c -> if c <> '_' then Buffer.add_char b c) lexeme;
+    Buffer.contents b
+  in
+  match Int64.of_string_opt clean with
+  | Some v -> v
+  | None ->
+      err st
+        (Printf.sprintf
+           "Overflow: shader integer literal `%s` is outside the \
+            i64 range"
+           lexeme)
+
+let rec parse_shader_literal st =
+  match kind st with
+  | Sla_lexer.Int_lit lexeme ->
+      advance st;
+      Sh_lit_int (shader_int_of_lexeme st lexeme)
+  | Sla_lexer.Float_lit lexeme ->
+      advance st;
+      (match float_of_string_opt lexeme with
+       | Some v -> Sh_lit_float v
+       | None ->
+           err st
+             (Printf.sprintf
+                "SyntaxError: bad shader float literal `%s`" lexeme))
+  | Sla_lexer.Ident "true" -> advance st; Sh_lit_bool true
+  | Sla_lexer.Ident "false" -> advance st; Sh_lit_bool false
+  | Sla_lexer.Symbol Sla_lexer.Minus ->
+      advance st;
+      (match parse_shader_literal st with
+       | Sh_lit_int v -> Sh_lit_int (Int64.neg v)
+       | Sh_lit_float v -> Sh_lit_float (-.v)
+       | Sh_lit_bool _ ->
+           err st "SyntaxError: cannot negate a shader bool literal")
+  | _ ->
+      err st
+        (Printf.sprintf
+           "expected a shader literal, found %s"
+           (Sla_lexer.describe (cur st)))
+
+let shader_infix = function
+  | Sla_lexer.Symbol Sla_lexer.Pipe_pipe -> Some (Sh_or, 1)
+  | Sla_lexer.Symbol Sla_lexer.Amp_amp -> Some (Sh_and, 2)
+  | Sla_lexer.Symbol Sla_lexer.Equal_equal -> Some (Sh_eq, 3)
+  | Sla_lexer.Symbol Sla_lexer.Bang_equal -> Some (Sh_ne, 3)
+  | Sla_lexer.Symbol Sla_lexer.Less_than -> Some (Sh_lt, 4)
+  | Sla_lexer.Symbol Sla_lexer.Less_equal -> Some (Sh_le, 4)
+  | Sla_lexer.Symbol Sla_lexer.Greater_than -> Some (Sh_gt, 4)
+  | Sla_lexer.Symbol Sla_lexer.Greater_equal -> Some (Sh_ge, 4)
+  | Sla_lexer.Symbol Sla_lexer.Plus -> Some (Sh_add, 5)
+  | Sla_lexer.Symbol Sla_lexer.Minus -> Some (Sh_sub, 5)
+  | Sla_lexer.Symbol Sla_lexer.Asterisk -> Some (Sh_mul, 6)
+  | Sla_lexer.Symbol Sla_lexer.Slash -> Some (Sh_div, 6)
+  | Sla_lexer.Symbol Sla_lexer.Percent -> Some (Sh_mod, 6)
+  | _ -> None
+
+let rec parse_shader_expr st = parse_shader_binary st 0
+
+and parse_shader_binary st min_prec =
+  let lhs = ref (parse_shader_unary st) in
+  let rec loop () =
+    match shader_infix (kind st) with
+    | Some (op, prec) when prec >= min_prec ->
+        advance st;
+        let rhs = parse_shader_binary st (prec + 1) in
+        lhs := Sh_binary (op, !lhs, rhs);
+        loop ()
+    | _ -> ()
+  in
+  loop ();
+  !lhs
+
+and parse_shader_unary st =
+  match kind st with
+  | Sla_lexer.Symbol Sla_lexer.Minus ->
+      advance st; Sh_neg (parse_shader_unary st)
+  | Sla_lexer.Symbol Sla_lexer.Bang ->
+      advance st; Sh_not (parse_shader_unary st)
+  | _ -> parse_shader_postfix st
+
+and parse_shader_postfix st =
+  let expr = ref (parse_shader_primary st) in
+  while accept_sym st Sla_lexer.Dot do
+    let field = expect_ident st "a shader member name after '.'" in
+    if field = "get"
+       && kind st = Sla_lexer.Symbol Sla_lexer.L_paren
+    then begin
+      advance st;
+      let uv = parse_shader_expr st in
+      expect_sym st Sla_lexer.R_paren "')' after sampler coordinates";
+      expr := Sh_sample (!expr, uv)
+    end else
+      expr := Sh_member (!expr, field)
+  done;
+  !expr
+
+and parse_shader_primary st =
+  match kind st with
+  | Sla_lexer.Int_lit lexeme ->
+      advance st;
+      Sh_int_lit (shader_int_of_lexeme st lexeme)
+  | Sla_lexer.Float_lit lexeme ->
+      advance st;
+      (match float_of_string_opt lexeme with
+       | Some v -> Sh_float_lit v
+       | None ->
+           err st
+             (Printf.sprintf
+                "SyntaxError: bad shader float literal `%s`" lexeme))
+  | Sla_lexer.Symbol Sla_lexer.L_paren ->
+      advance st;
+      let inner = parse_shader_expr st in
+      expect_sym st Sla_lexer.R_paren "')' after shader expression";
+      inner
+  | Sla_lexer.Ident "true" -> advance st; Sh_bool_lit true
+  | Sla_lexer.Ident "false" -> advance st; Sh_bool_lit false
+  | Sla_lexer.Ident name ->
+      advance st;
+      if accept_sym st Sla_lexer.L_paren then begin
+        let args = ref [] in
+        if kind st <> Sla_lexer.Symbol Sla_lexer.R_paren then begin
+          let rec collect () =
+            args := parse_shader_expr st :: !args;
+            if accept_sym st Sla_lexer.Comma then collect ()
+          in
+          collect ()
+        end;
+        expect_sym st Sla_lexer.R_paren "')' after shader arguments";
+        let args = List.rev !args in
+        match shader_ty_of_name name with
+        | Some ty -> Sh_construct (ty, args)
+        | None -> Sh_call (name, args)
+      end else
+        Sh_ident name
+  | _ ->
+      err st
+        (Printf.sprintf
+           "SyntaxError: expected a shader expression, found %s"
+           (Sla_lexer.describe (cur st)))
+
+let rec parse_shader_stmt st =
+  if accept_kw st "if" then begin
+    let cond = parse_shader_expr st in
+    Sh_if (cond, parse_shader_block st)
+  end else begin
+    let target = parse_shader_expr st in
+    expect_sym st Sla_lexer.Equal "'=' in shader assignment";
+    let value = parse_shader_expr st in
+    expect_sym st Sla_lexer.Semicolon "';' after shader assignment";
+    Sh_assign (target, value)
+  end
+
+and parse_shader_block st =
+  expect_sym st Sla_lexer.L_brace "'{' to open a shader stage block";
+  let stmts = ref [] in
+  while kind st <> Sla_lexer.Symbol Sla_lexer.R_brace
+        && kind st <> Sla_lexer.Eof
+  do
+    stmts := parse_shader_stmt st :: !stmts
+  done;
+  expect_sym st Sla_lexer.R_brace "'}' to close a shader stage block";
+  List.rev !stmts
+
+let parse_shader_decl st =
+  let shspan = span st in
+  ignore (expect_ident st "the shader kind name");
+  let shname = expect_ident st "a shader name" in
+  expect_sym st Sla_lexer.L_brace "'{' after shader name";
+  let priority = ref None in
+  let globals = ref [] in
+  let inputs = ref [] in
+  let params = ref [] in
+  let consts = ref [] in
+  let vars = ref [] in
+  let init = ref [] in
+  let vertex = ref [] in
+  let fragment = ref [] in
+  while kind st <> Sla_lexer.Symbol Sla_lexer.R_brace
+        && kind st <> Sla_lexer.Eof
+  do
+    match kind st with
+    | Sla_lexer.Symbol Sla_lexer.At ->
+        advance st;
+        if accept_kw st "const" then begin
+          let field = parse_shader_field st in
+          expect_sym st Sla_lexer.Equal "'=' in shader @const";
+          let shcvalue = parse_shader_literal st in
+          expect_sym st Sla_lexer.Semicolon "';' after shader @const";
+          consts :=
+            { shcname = field.shfname; shcty = field.shfty; shcvalue }
+            :: !consts
+        end else begin
+          let qual = expect_ident st "a shader qualifier after '@'" in
+          match qual with
+          | "global" ->
+              expect_kw st "struct";
+              let shgname =
+                expect_ident st "a shader @global struct name"
+              in
+              expect_sym st Sla_lexer.L_brace
+                "'{' after shader @global struct name";
+              let fields = ref [] in
+              while kind st <> Sla_lexer.Symbol Sla_lexer.R_brace
+                    && kind st <> Sla_lexer.Eof
+              do
+                fields := parse_shader_field st :: !fields;
+                expect_sym st Sla_lexer.Semicolon
+                  "';' after shader @global field"
+              done;
+              expect_sym st Sla_lexer.R_brace
+                "'}' after shader @global struct";
+              globals :=
+                { shgname; shgfields = List.rev !fields } :: !globals
+          | "input" ->
+              inputs := parse_shader_field st :: !inputs;
+              expect_sym st Sla_lexer.Semicolon
+                "';' after shader @input"
+          | "param" ->
+              params := parse_shader_field st :: !params;
+              expect_sym st Sla_lexer.Semicolon
+                "';' after shader @param"
+          | other ->
+              err st
+                (Printf.sprintf
+                   "SyntaxError: `@%s` is not a shader qualifier"
+                   other)
+        end
+    | Sla_lexer.Keyword "var" ->
+        advance st;
+        vars := parse_shader_field st :: !vars;
+        expect_sym st Sla_lexer.Semicolon "';' after shader var"
+    | Sla_lexer.Ident "priority" ->
+        advance st;
+        (match kind st with
+         | Sla_lexer.Int_lit lexeme ->
+             advance st;
+             priority := Some (shader_int_of_lexeme st lexeme)
+         | _ ->
+             err st "expected an integer shader priority");
+        expect_sym st Sla_lexer.Semicolon "';' after shader priority"
+    | Sla_lexer.Ident "init" ->
+        advance st;
+        init := !init @ parse_shader_block st
+    | Sla_lexer.Ident "vertex" ->
+        advance st;
+        vertex := !vertex @ parse_shader_block st
+    | Sla_lexer.Ident "fragment" ->
+        advance st;
+        fragment := !fragment @ parse_shader_block st
+    | _ ->
+        err st
+          (Printf.sprintf
+             "SyntaxError: expected a shader member, found %s"
+             (Sla_lexer.describe (cur st)))
+  done;
+  expect_sym st Sla_lexer.R_brace "'}' after shader declaration";
+  Shader
+    { shname;
+      shpriority = !priority;
+      shglobals = List.rev !globals;
+      shinputs = List.rev !inputs;
+      shparams = List.rev !params;
+      shconsts = List.rev !consts;
+      shvars = List.rev !vars;
+      shinit = !init;
+      shvertex = !vertex;
+      shfragment = !fragment;
+      shspan }
 
 let parse_decl st : decl list =
   let sp = span st in
@@ -3201,6 +3517,21 @@ let parse_decl st : decl list =
                   (Printf.sprintf
                      "expected 'fn' after @arena, found %s"
                      (Sla_lexer.describe (cur st))))
+       | Sla_lexer.Ident "sublanguage" ->
+           advance st;
+           let kind_name =
+             expect_ident st "a sublanguage kind after @sublanguage"
+           in
+           if not (Sla_sublanguage.is_bound_kind kind_name) then
+             err st
+               (Printf.sprintf
+                  "SublanguageNotBound: no sub-parser is registered                    for declaration kind `%s` (this frontend binds:                    shader)"
+                  kind_name);
+           expect_sym st Sla_lexer.Semicolon
+             "';' after @sublanguage registration";
+           if not (List.mem kind_name st.sublanguages) then
+             st.sublanguages <- kind_name :: st.sublanguages;
+           [Sublanguage_reg (kind_name, sp)]
        | Sla_lexer.Ident "derive" ->
            advance st;
            parse_derive_decl st
@@ -3316,6 +3647,8 @@ let parse_decl st : decl list =
         "InlineMacroNotAllowed: 'inline' declarations are not \
          allowed in sla unit 21 (a macro declaration takes no \
          'inline' prefix; write plain 'macro')"
+  | Sla_lexer.Ident name when List.mem name st.sublanguages ->
+      [parse_shader_decl st]
   | Sla_lexer.Keyword "union" -> unsupported st "union declarations"
   | Sla_lexer.Keyword kw ->
       err st
@@ -3724,7 +4057,7 @@ let desugar_defers (prog : program) : program =
                 i.imethods }
     | Macro m -> Macro { m with mbody = process_block [] m.mbody }
     | Const c -> Const { c with cvalue = process_expr [] c.cvalue }
-    | (Import _ | Struct _ | Enum _ | Using _) as d -> d
+    | (Import _ | Struct _ | Enum _ | Using _ | Sublanguage_reg _ | Shader _) as d -> d
   in
   { decls = List.map process_decl prog.decls }
 
@@ -3757,7 +4090,8 @@ let parse_program ?seed ?(seed_complete = false) toks =
       slice_origin = None;
       variant_kinds = seed_variants @ own_variants;
       macro_names = [];
-      in_async = false }
+      in_async = false;
+      sublanguages = [] }
   in
   let decls = ref [] in
   while kind st <> Sla_lexer.Eof do

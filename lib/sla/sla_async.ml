@@ -3555,7 +3555,7 @@ let uses_async_surface (prog : program) =
             e.evariants
       | Const c -> ty_uses c.cty || expr_uses c.cvalue
       | Macro m -> block_uses m.mbody
-      | Import _ | Using _ -> false)
+      | Import _ | Using _ | Sublanguage_reg _ | Shader _ -> false)
     prog.decls
 
 (* BT generic async: monomorphize [async fn f<T>(...)] per
@@ -4146,7 +4146,9 @@ let transform_program (prog : program) : program =
                   "await inside a macro is not in the async subset";
               Some (Macro m)
           | Import _ as d -> Some d
-          | Using _ as d -> Some d)
+          | Using _ as d -> Some d
+          | Sublanguage_reg _ as d -> Some d
+          | Shader _ as d -> Some d)
         prog.decls
     in
     (* BE: time externs for the delay_ms timer and blocking

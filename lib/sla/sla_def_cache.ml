@@ -3849,6 +3849,8 @@ let decl_signature = function
   | Sla_ast.Const c -> ("const", c.Sla_ast.cname)
   | Sla_ast.Macro m -> ("macro", m.Sla_ast.mname)
   | Sla_ast.Using (prefix, _) -> ("using", prefix)
+  | Sla_ast.Sublanguage_reg (kind, _) -> ("sublanguage", kind)
+  | Sla_ast.Shader sh -> ("shader", sh.Sla_ast.shname)
 
 let split_signature d =
   let strip prefix =
@@ -4416,7 +4418,7 @@ let sla_version = "0.1.0"
    graph-manifest headers carry the plaintext stamp
    [sla=<version>+epoch<n>]; a missing or mismatched stamp
    is refused and re-minted, never reused. *)
-let sla_cache_epoch = 11 (* AK/AN AST nodes + AY SA volume shape *)
+let sla_cache_epoch = 12 (* BH shader decl nodes + comptime overflow reject *)
 
 let sla_cache_tag_of version epoch =
   Printf.sprintf "%s+epoch%d" version epoch

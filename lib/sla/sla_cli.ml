@@ -172,7 +172,8 @@ let build_ctx target (prog : program) =
                    (m, has_self))
             im.imethods
       | Const c -> Hashtbl.replace ctx.consts c.cname c
-      | Test _ | Import _ | Enum _ | Macro _ | Using _ -> ())
+      | Test _ | Import _ | Enum _ | Macro _ | Using _
+      | Sublanguage_reg _ | Shader _ -> ())
     prog.decls;
   ctx
 

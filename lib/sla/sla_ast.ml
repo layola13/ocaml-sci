@@ -552,6 +552,74 @@ type macro_decl = {
   mspan : Sla_error.span;
 }
 
+(* Declaration sublanguage registration (BH, referee J-1):
+   [@sublanguage <kind>;] opts the file into a registered
+   declaration kind; only [shader] is bound.  Registration is
+   load-bearing: without it a [shader] declaration is not
+   recognised at all, and registering an unbound kind is
+   SublanguageNotBound.  A shader declaration is a typed
+   SLASL declaration checked by the shared checker
+   (Sla_sublanguage); target emission is library code, so it
+   lowers to no SA. *)
+type shader_ty =
+  | Sh_float | Sh_int | Sh_uint | Sh_bool
+  | Sh_vec2 | Sh_vec3 | Sh_vec4
+  | Sh_mat3 | Sh_mat4 | Sh_sampler2d
+
+type shader_literal =
+  | Sh_lit_float of float
+  | Sh_lit_int of int64
+  | Sh_lit_bool of bool
+
+type shader_field = { shfname : string; shfty : shader_ty }
+
+type shader_const = {
+  shcname : string;
+  shcty : shader_ty;
+  shcvalue : shader_literal;
+}
+
+type shader_global = {
+  shgname : string;
+  shgfields : shader_field list;
+}
+
+type shader_binop =
+  | Sh_add | Sh_sub | Sh_mul | Sh_div | Sh_mod
+  | Sh_eq | Sh_ne | Sh_lt | Sh_le | Sh_gt | Sh_ge
+  | Sh_and | Sh_or
+
+type shader_expr =
+  | Sh_int_lit of int64
+  | Sh_float_lit of float
+  | Sh_bool_lit of bool
+  | Sh_ident of string
+  | Sh_member of shader_expr * string
+  | Sh_sample of shader_expr * shader_expr
+  | Sh_construct of shader_ty * shader_expr list
+  | Sh_call of string * shader_expr list
+  | Sh_neg of shader_expr
+  | Sh_not of shader_expr
+  | Sh_binary of shader_binop * shader_expr * shader_expr
+
+type shader_stmt =
+  | Sh_assign of shader_expr * shader_expr
+  | Sh_if of shader_expr * shader_stmt list
+
+type shader_decl = {
+  shname : string;
+  shpriority : int64 option;
+  shglobals : shader_global list;
+  shinputs : shader_field list;
+  shparams : shader_field list;
+  shconsts : shader_const list;
+  shvars : shader_field list;
+  shinit : shader_stmt list;
+  shvertex : shader_stmt list;
+  shfragment : shader_stmt list;
+  shspan : Sla_error.span;
+}
+
 type decl =
   | Func of func_decl
   | Test of test_decl
@@ -567,6 +635,8 @@ type decl =
          becomes [a__b]) whose [pub] functions register as
          extension methods program-wide; monomorphization
          consumes and drops the declaration *)
+  | Sublanguage_reg of string * Sla_error.span
+  | Shader of shader_decl
 
 type program = { decls : decl list }
 

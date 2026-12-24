@@ -7873,6 +7873,170 @@ let test_bg_cli () =
   check "bg lint help succeeds"
     (Sla_cli.run_lint ~out:sink ~err:sink [ "--help" ] = 0);
   close_out sink
+(* BH sublanguage/shader/comptime (referee J-1): registration
+   is load-bearing, shader declarations check alongside SLA
+   code and lower to no SA, named diagnostics match the
+   referee, and i64 comptime const folds reject overflow
+   loudly instead of wrapping. *)
+let test_bh_sublang () =
+  expect_tests_pass "shader declarations check alongside SLA code"
+    "@sublanguage shader; \
+     shader Base { \
+       priority 0; \
+       @global struct Camera { view_proj: mat4; } \
+       @input position: vec3; \
+       @input uv: vec2; \
+       @param base_color: vec4; \
+       @param tex: sampler2D; \
+       var v_uv: vec2; \
+       vertex { \
+         v_uv = uv; \
+         clip_position = Camera.view_proj * vec4(position, 1.0); \
+       } \
+       fragment { \
+         frag_color = tex.get(v_uv) * base_color; \
+       } \
+     } \
+     shader Tint { \
+       priority 10; \
+       @param tint: vec4; \
+       @const USE_TINT: bool = true; \
+       var tint_boost: vec4; \
+       var tint_pre: vec4; \
+       init { \
+         tint_pre = tint_boost + tint; \
+         tint_boost = tint * 0.5; \
+       } \
+       fragment { \
+         if USE_TINT { \
+           frag_color = frag_color * tint_pre; \
+         } \
+       } \
+     } \
+     fn meaning() -> i64 { return 42; } \
+     @test \"shader declarations check alongside SLA code\"() { \
+       if meaning() != 42 { panic(51101); }; \
+     }"
+    1;
+  expect_run_stdout "shader swizzle/mat/construct checks, no SA emitted"
+    "@sublanguage shader; \
+     shader Swz { \
+       @param tint: vec4; \
+       @const SCALE: f32 = 0.5; \
+       @const COUNT: u32 = 3; \
+       var acc: vec3; \
+       var m: mat3; \
+       init { \
+         acc = tint.rgb * SCALE; \
+         acc.xy = vec2(1.0); \
+         m = mat3(1.0); \
+         acc = m * acc + vec3(float(COUNT)); \
+       } \
+       fragment { frag_color = vec4(acc, 1.0); } \
+     } \
+     fn main() -> i32 { println(\"ok\"); return 0; }"
+    0 "ok\n";
+  expect_sla_error "reject unregistered shader declaration"
+    "shader Base { priority 0; } fn f() -> i64 { return 0; }"
+    "expected a declaration";
+  expect_sla_error "reject unbound sublanguage kind"
+    "@sublanguage capsule; fn f() -> i64 { return 0; }"
+    "SublanguageNotBound";
+  expect_sla_error "reject shader stage violation"
+    "@sublanguage shader; \
+     shader Bad { @input position: vec3; \
+       fragment { frag_color = vec4(position, 1.0); } }"
+    "ShaderStageViolation";
+  expect_sla_error "reject shader dimension mismatch"
+    "@sublanguage shader; \
+     shader Bad { @param a: vec2; @param b: vec3; var v: vec3; \
+       init { v = a + b; } }"
+    "ShaderDimensionMismatch";
+  expect_sla_error "reject shader duplicate name"
+    "@sublanguage shader; \
+     shader Bad { @param tint: vec4; @param tint: vec4; }"
+    "ShaderDuplicateName";
+  expect_sla_error "reject shader reserved output name"
+    "@sublanguage shader; \
+     shader Bad { var frag_color: vec4; }"
+    "ShaderDuplicateName";
+  expect_sla_error "reject shader @const type mismatch"
+    "@sublanguage shader; \
+     shader Bad { @const FLAG: bool = 1; }"
+    "ShaderConstTypeMismatch";
+  expect_sla_error "reject shader @const negative u32"
+    "@sublanguage shader; \
+     shader Bad { @const N: u32 = -1; }"
+    "ShaderConstTypeMismatch";
+  expect_sla_error "reject shader readonly assign"
+    "@sublanguage shader; \
+     shader Bad { @param tint: vec4; \
+       fragment { tint = vec4(1.0); } }"
+    "ShaderReadOnlyAssign";
+  expect_sla_error "reject shader unknown name"
+    "@sublanguage shader; \
+     shader Bad { fragment { frag_color = missing; } }"
+    "ShaderUnknownName";
+  expect_sla_error "reject shader sample of non-sampler"
+    "@sublanguage shader; \
+     shader Bad { @param tint: vec4; var v: vec2; \
+       fragment { frag_color = tint.get(v); } }"
+    "ShaderSampleTarget";
+  expect_sla_error "reject shader construct arity"
+    "@sublanguage shader; \
+     shader Bad { var v: vec3; init { v = vec3(1.0, 2.0); } }"
+    "ShaderConstructArity";
+  expect_sla_error "reject shader invalid swizzle"
+    "@sublanguage shader; \
+     shader Bad { @param tint: vec4; var v: vec2; \
+       init { v = tint.xg; } }"
+    "ShaderInvalidSwizzle";
+  expect_sla_error "reject shader redeclaring a function"
+    "@sublanguage shader; \
+     shader thing { priority 0; } \
+     fn thing() -> i64 { return 0; }"
+    "Redeclaration";
+  expect_sla_error "reject shader int literal overflow"
+    "@sublanguage shader; \
+     shader Bad { var n: i32; \
+       init { n = 99999999999999999999999999; } }"
+    "Overflow";
+  expect_run_stdout "comptime const chain folds"
+    "const BASE: int = 42; \
+     const NEG: int = 0 - BASE; \
+     const COMBINED: int = NEG + (0 - 1); \
+     const MINV: i64 = -9223372036854775807 - 1; \
+     fn main() -> i32 { println(\"{} {}\", COMBINED, MINV + 1); \
+       return 0; }"
+    0 "-43 -9223372036854775807\n";
+  expect_sla_error "reject comptime const add overflow"
+    "const BIG: i64 = 9223372036854775807 + 1; \
+     fn main() -> i32 { return 0; }"
+    "Overflow";
+  expect_sla_error "reject comptime const mul overflow"
+    "const BIG: int = 3037000500 * 3037000500; \
+     fn main() -> i32 { return 0; }"
+    "Overflow";
+  expect_sla_error "reject comptime const MIN / -1"
+    "const MINV: i64 = -9223372036854775807 - 1; \
+     const BAD: i64 = MINV / (0 - 1); \
+     fn main() -> i32 { return 0; }"
+    "Overflow";
+  expect_sla_error "reject comptime const MIN % -1"
+    "const MINV: i64 = -9223372036854775807 - 1; \
+     const BAD: i64 = MINV % (0 - 1); \
+     fn main() -> i32 { return 0; }"
+    "Overflow";
+  expect_sla_error "reject comptime const neg MIN"
+    "const MINV: i64 = -9223372036854775807 - 1; \
+     const BAD: i64 = -MINV; \
+     fn main() -> i32 { return 0; }"
+    "Overflow";
+  expect_run_stdout "comptime narrow const still wraps to width"
+    "const WRAP: i32 = 2147483647 + 1; \
+     fn main() -> i32 { println(\"{}\", WRAP); return 0; }"
+    0 "-2147483648\n"
+
 
 let () =
   match Array.to_list Sys.argv with
@@ -7916,5 +8080,6 @@ let () =
       test_bk_mono_grouping ();
       test_ay_sa_volume ();
       test_bg_cli ();
+      test_bh_sublang ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1
