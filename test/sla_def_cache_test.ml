@@ -2090,6 +2090,80 @@ let () =
     (expanded_fingerprint ~root:fp_root ~deps:[]
      = expanded_fingerprint ~root:fp_root ~deps:[]);
 
+  (* layer 2b step 29: textual-expansion equivalence audit. *)
+  let audit_root =
+    "@import \"a.sla\"; fn main() -> i32 { return a(); }" in
+  let audit_dep = "fn a() -> i32 { return 1; }" in
+  check "audit clean sla-only candidate"
+    (textual_expansion_audit ~root:audit_root
+       ~deps:[ ("a.sla", audit_dep) ] = Textual_candidate);
+  check "audit no import no deps candidate"
+    (textual_expansion_audit
+       ~root:"fn main() -> i32 { return 0; }" ~deps:[]
+     = Textual_candidate);
+  check "audit non-sla refused by name"
+    (textual_expansion_audit
+       ~root:"@import \"b.sai\"; fn main() -> i32 { return 0; }"
+       ~deps:[ ("b.sai", audit_dep) ]
+     = Textual_refused [ Non_sla_import "b.sai" ]);
+  check "audit duplicate import refused (diamond dedup)"
+    (textual_expansion_audit
+       ~root:"@import \"a.sla\"; @import \"a.sla\"; fn main() -> i32 { return a(); }"
+       ~deps:[ ("a.sla", audit_dep) ]
+     = Textual_refused [ Duplicate_import "a.sla" ]);
+  check "audit missing dep refused"
+    (textual_expansion_audit ~root:audit_root ~deps:[]
+     = Textual_refused [ Missing_dep "a.sla" ]);
+  check "audit extra dep refused"
+    (textual_expansion_audit ~root:audit_root
+       ~deps:[ ("a.sla", audit_dep); ("c.sla", "fn c() -> i32 { return 3; }") ]
+     = Textual_refused [ Extra_dep "c.sla" ]);
+  check "audit duplicate dep refused"
+    (textual_expansion_audit ~root:audit_root
+       ~deps:[ ("a.sla", audit_dep); ("a.sla", audit_dep) ]
+     = Textual_refused [ Duplicate_dep "a.sla"; Name_collision "a" ]);
+  check "audit nested import refused"
+    (textual_expansion_audit ~root:audit_root
+       ~deps:[ ("a.sla", "@import \"d.sla\"; " ^ audit_dep) ]
+     = Textual_refused [ Nested_import "a.sla" ]);
+  check "audit imported test refused, root test kept apart"
+    (textual_expansion_audit
+       ~root:(audit_root ^ " @test fn t() { }")
+       ~deps:[ ("a.sla", audit_dep ^ " @test fn u() { }") ]
+     = Textual_refused [ Imported_test "a.sla" ]);
+  check "audit import after decls refused (surface union)"
+    (textual_expansion_audit
+       ~root:"fn main() -> i32 { return a(); } @import \"a.sla\";"
+       ~deps:[ ("a.sla", audit_dep) ]
+     = Textual_refused [ Import_after_decls ]);
+  check "audit name collision root vs dep refused"
+    (textual_expansion_audit ~root:audit_root
+       ~deps:[ ("a.sla", "fn main() -> i32 { return 1; }") ]
+     = Textual_refused [ Name_collision "main" ]);
+  check "audit dep naming root type refused (surface union)"
+    (textual_expansion_audit
+       ~root:"@import \"a.sla\"; struct P { n: i32 } fn main() -> i32 { return a(); }"
+       ~deps:[ ("a.sla", "fn a(p: P) -> i32 { return p.n; }") ]
+     = Textual_refused [ Surface_union_use "P" ]);
+  check "audit dep naming sibling type refused (surface union)"
+    (textual_expansion_audit
+       ~root:"@import \"a.sla\"; @import \"b.sla\"; fn main() -> i32 { return a(); }"
+       ~deps:[ ("a.sla", "fn a(p: Q) -> i32 { return p.n; }");
+               ("b.sla", "struct Q { n: i32 }") ]
+     = Textual_refused [ Surface_union_use "Q" ]);
+  check "audit dep own type and root use after import candidate"
+    (textual_expansion_audit
+       ~root:"@import \"a.sla\"; fn main() -> i32 { let p = P { n: 1 }; return a(p); }"
+       ~deps:[ ("a.sla", "struct P { n: i32 } fn a(p: P) -> i32 { return p.n; }") ]
+     = Textual_candidate);
+  check "audit multiple blockers accumulate in order"
+    (textual_expansion_audit
+       ~root:"fn main() -> i32 { return 0; } @import \"a.sla\"; @import \"a.sla\";"
+       ~deps:[]
+     = Textual_refused
+         [ Duplicate_import "a.sla"; Missing_dep "a.sla";
+           Import_after_decls ]);
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

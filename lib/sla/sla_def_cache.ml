@@ -2913,6 +2913,163 @@ let expanded_fingerprint ~root ~deps =
   hash_of
     (hash_of root ^ "\n" ^ String.concat "\n" dep_lines)
 
+(* Layer 2b step 29: textual-expansion equivalence audit.
+   [Sla_import.expand_source] is not concatenation, even for
+   the [.sla]-only subset step 28 let through:
+
+   - each canonical path is merged once, so a diamond or a
+     repeated import contributes its declarations once;
+     concatenation would duplicate them;
+   - imported [@test] declarations are stripped, root ones
+     kept; concatenation keeps both;
+   - every file is parsed seeded with the union type surface
+     of the whole graph, so a dependency may name a type the
+     root (or a sibling dependency) defines, and root
+     declarations before an import may name dependency types;
+     concatenation in import order has neither in scope yet;
+   - nested imports resolve relative to the importing file
+     and dedup across the graph, which flat concatenation of
+     the root's direct dependencies does not reproduce.
+
+   [textual_expansion_audit] names each of those divergences
+   it can see textually, plus manifest mismatches (an import
+   with no supplied dependency, a supplied dependency nothing
+   imports, a dependency supplied twice) and top-level name
+   collisions across the graph (span/monomorphization keys
+   differ between seeded splice and concatenation, so a
+   shared name is refused rather than reasoned about; this
+   also refuses same-file overloads, conservatively).
+   [Textual_candidate] means only "no divergence found": it
+   never enables the cache by itself.  A later step must
+   still probe candidate shapes byte-for-byte against
+   [expand_source] lowering before any import source may
+   enter the cache, whole fallback on any doubt. *)
+type textual_blocker =
+  | Non_sla_import of string
+  | Duplicate_import of string
+  | Missing_dep of string
+  | Extra_dep of string
+  | Duplicate_dep of string
+  | Nested_import of string
+  | Imported_test of string
+  | Import_after_decls
+  | Name_collision of string
+  | Surface_union_use of string
+
+type textual_audit =
+  | Textual_candidate
+  | Textual_refused of textual_blocker list
+
+let textual_expansion_audit ~root ~deps =
+  let blockers = ref [] in
+  let add b = blockers := b :: !blockers in
+  let uniq xs =
+    List.fold_left
+      (fun acc x -> if List.mem x acc then acc else acc @ [ x ])
+      [] xs
+  in
+  let root_paths = import_paths root in
+  let dep_paths = List.map fst deps in
+  (match import_eligibility root with
+   | Refused_imports refused ->
+       List.iter (fun p -> add (Non_sla_import p)) refused
+   | No_import | Sla_only -> ());
+  List.iter
+    (fun p ->
+       if List.length (List.filter (( = ) p) root_paths) > 1 then
+         add (Duplicate_import p))
+    (uniq root_paths);
+  List.iter
+    (fun p ->
+       if not (List.mem p dep_paths) then add (Missing_dep p))
+    (uniq root_paths);
+  List.iter
+    (fun p ->
+       if not (List.mem p root_paths) then add (Extra_dep p);
+       if List.length (List.filter (( = ) p) dep_paths) > 1 then
+         add (Duplicate_dep p))
+    (uniq dep_paths);
+  let root_defs = split_definitions root in
+  let seen_decl = ref false in
+  let import_late = ref false in
+  List.iter
+    (fun d ->
+       match d.kind with
+       | Preamble -> ()
+       | Import -> if !seen_decl then import_late := true
+       | _ -> seen_decl := true)
+    root_defs;
+  if !import_late then add Import_after_decls;
+  let base_name name =
+    match String.index_opt name '#' with
+    | Some i -> String.sub name 0 i
+    | None -> name
+  in
+  let named_defs defs =
+    List.filter_map
+      (fun d ->
+         match d.kind with
+         | Preamble | Import | Test -> None
+         | _ -> Some (base_name d.name, d.kind))
+      defs
+  in
+  let dep_defs =
+    List.map (fun (p, src) -> (p, split_definitions src)) deps
+  in
+  let all_names =
+    List.map fst (named_defs root_defs)
+    @ List.concat_map (fun (_, defs) -> List.map fst (named_defs defs))
+        dep_defs
+  in
+  List.iter
+    (fun n ->
+       if List.length (List.filter (( = ) n) all_names) > 1 then
+         add (Name_collision n))
+    (uniq all_names);
+  let type_names defs =
+    List.filter_map
+      (fun (n, k) ->
+         match k with
+         | Struct | Enum | Type_alias | Trait -> Some n
+         | _ -> None)
+      (named_defs defs)
+  in
+  let mentions src name =
+    let n = String.length src and m = String.length name in
+    let rec go i =
+      if i + m > n then false
+      else if
+        String.sub src i m = name
+        && (i = 0 || not (is_ident_char src.[i - 1]))
+        && (i + m = n || not (is_ident_char src.[i + m]))
+      then true
+      else go (i + 1)
+    in
+    m > 0 && go 0
+  in
+  List.iter
+    (fun (path, src) ->
+       let defs = List.assoc path dep_defs in
+       if has_import src then add (Nested_import path);
+       if List.exists (fun d -> d.kind = Test) defs then
+         add (Imported_test path);
+       let own_types = type_names defs in
+       let foreign_types =
+         type_names root_defs
+         @ List.concat_map
+             (fun (p, ds) -> if p = path then [] else type_names ds)
+             dep_defs
+       in
+       List.iter
+         (fun t ->
+            if (not (List.mem t own_types)) && mentions src t then
+              add (Surface_union_use t))
+         (uniq foreign_types))
+    deps;
+  match List.rev !blockers with
+  | [] -> Textual_candidate
+  | bs -> Textual_refused bs
+
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 
 module type STORE = sig
