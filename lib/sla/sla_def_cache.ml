@@ -1569,24 +1569,57 @@ let generated_extern = function
   | "sa_print_bytes" | "sa_fmt_f64_shortest_into" -> true
   | _ -> false
 
+(* Layer 2b step 53: in-process partition memo, same shape
+   as the step-52 proof memo.  Successive compiles present
+   last round's spliced output as this round's [prev_out],
+   and [partition_sa_output] re-split and re-audited all of
+   it.  Keep the two most recent partitions keyed by exact
+   output text; a splice whose reassembly was split-stable
+   already holds items that are exactly [split_sa_output]
+   of its result with both audits clean, so it primes the
+   memo for the next round at no extra scan.  A miss, a
+   non-split-stable splice, or a one-shot process behaves
+   exactly as step 52.  Stored body/tail are immutable. *)
+let classify_partition items =
+  let body = ref [] and tail = ref [] in
+  List.iter
+    (fun it ->
+       match it.sa_kind with
+       | Sa_func _ -> body := it.sa_text :: !body
+       | Sa_extern name when not (generated_extern name) ->
+           body := it.sa_text :: !body
+       | _ -> tail := it :: !tail)
+    items;
+  (List.rev !body, List.rev !tail)
+
+let partition_memo : (string * (string list * sa_item list)) list ref =
+  ref []
+
+let partition_memo_store out partition =
+  partition_memo :=
+    (out, partition)
+    :: (match
+          List.filter (fun (o, _) -> o <> out) !partition_memo
+        with
+        | first :: _ -> [ first ]
+        | [] -> [])
+
 let partition_sa_output out =
-  (* layer2b-45: one split feeds both audits and the
-     body/tail partition (was three whole-output splits) *)
-  let items = split_sa_output out in
-  if audit_sa_order_items items <> []
-     || audit_skeleton_plan_items items <> []
-  then None
-  else
-    let body = ref [] and tail = ref [] in
-    List.iter
-      (fun it ->
-         match it.sa_kind with
-         | Sa_func _ -> body := it.sa_text :: !body
-         | Sa_extern name when not (generated_extern name) ->
-             body := it.sa_text :: !body
-         | _ -> tail := it :: !tail)
-      items;
-    Some (List.rev !body, List.rev !tail)
+  match
+    List.find_opt (fun (o, _) -> o = out) !partition_memo
+  with
+  | Some (_, partition) -> Some partition
+  | None ->
+      (* layer2b-45: one split feeds both audits and the
+         body/tail partition (was three whole-output splits) *)
+      let items = split_sa_output out in
+      if audit_sa_order_items items <> []
+         || audit_skeleton_plan_items items <> []
+      then None
+      else
+        let partition = classify_partition items in
+        partition_memo_store out partition;
+        Some partition
 
 let splice_cached ~body ~tail =
   let body_items =
@@ -1619,6 +1652,11 @@ let splice_cached ~body ~tail =
     with
     | Some (out, Some sorted)
       when audit_skeleton_plan_items sorted = [] ->
+        (* split-stable: [sorted] is [split_sa_output out]
+           and both audits are clean, so this partition is
+           exactly what [partition_sa_output out] returns;
+           prime the step-53 memo for the next round *)
+        partition_memo_store out (classify_partition sorted);
         Some out
     | Some (out, None) when audit_skeleton_plan out = [] -> Some out
     | _ -> None

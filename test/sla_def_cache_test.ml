@@ -3698,6 +3698,87 @@ let () =
   check "e2e52: 400-def successive chain x30 byte-equal off"
     !chain52_bench_ok;
 
+  (* layer 2b step 53: partition memo primed by splice.
+     Successive chain stays byte-equal, the partition of a
+     spliced output equals the partition computed from its
+     split items, and a corrupt prev_out still refuses
+     after other outputs were primed. *)
+  let chain53_ok = ref true in
+  let rec run_chain53 = function
+    | prev :: (next :: _ as rest) ->
+        if not (prev_eq51 prev next) then chain53_ok := false;
+        run_chain53 rest
+    | _ -> ()
+  in
+  run_chain53 chain52;
+  check "e2e53: successive chain byte-equal with partition memo"
+    !chain53_ok;
+  check "e2e53: primed partition equals split classification"
+    (match partition_sa_output big_edit_off with
+     | Some (body, tail) ->
+         List.length body
+         = List.length
+             (List.filter
+                (fun it ->
+                   match it.sa_kind with
+                   | Sa_func _ -> true
+                   | Sa_extern n -> not (generated_extern n)
+                   | _ -> false)
+                (split_sa_output big_edit_off))
+         && String.concat ""
+              (List.map (fun it -> it.sa_text)
+                 (split_sa_output big_edit_off))
+            = big_edit_off
+         && List.for_all
+              (fun it ->
+                 match it.sa_kind with Sa_func _ -> false | _ -> true)
+              tail
+     | None -> false);
+  check "e2e53: corrupt prev_out still refuses after priming"
+    (match
+       splice_source_changed
+         ~prev_out:
+           "@f() -> i64:\n    return 1\n@f() -> i64:\n    return 2\n"
+         ~name:"f200" ~source:src42e
+     with
+     | Error _ ->
+         partition_sa_output
+           "@f() -> i64:\n    return 1\n@f() -> i64:\n    return 2\n"
+         = None
+     | Ok _ -> false);
+  let chain53_srcs = List.init 31 (fun i -> big_src (2000 + i)) in
+  let chain53_offs =
+    List.map Sla_frontend.compile_to_sa chain53_srcs
+  in
+  let chain53_pairs =
+    let rec go srcs offs acc =
+      match (srcs, offs) with
+      | p :: (c :: _ as srcs'), po :: (co :: _ as offs') ->
+          go srcs' offs' ((p, po, c, co) :: acc)
+      | _ -> List.rev acc
+    in
+    go chain53_srcs chain53_offs []
+  in
+  let chain53_idx = ref 0 in
+  let chain53_bench_ok = ref true in
+  bench43 "compile_prev53_chain400def" (fun () ->
+    let prev, prev_out, cur, cur_off =
+      List.nth chain53_pairs !chain53_idx
+    in
+    incr chain53_idx;
+    match
+      compile_prev_or_whole ~enabled:true ~prev_source:prev
+        ~prev_out ~source:cur ~whole:(fun () -> cur_off)
+    with
+    | out, Spliced ->
+        if out <> cur_off then chain53_bench_ok := false;
+        String.length out
+    | _ ->
+        chain53_bench_ok := false;
+        0);
+  check "e2e53: 400-def successive chain x30 byte-equal off"
+    !chain53_bench_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
