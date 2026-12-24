@@ -1244,6 +1244,7 @@ let () =
      | Error (Prev_version _) -> true
      | _ -> false);
   let cached_calls = ref 0 in
+  let b_pair_ino = ref 0 in
   let whole_of src () =
     incr cached_calls;
     Sla_frontend.compile_to_sa src
@@ -1264,14 +1265,27 @@ let () =
      = ( Sla_frontend.compile_to_sa mid2_v1,
          Whole_fallback Prev_missing )
      && !cached_calls = 2);
+  b_pair_ino :=
+    (Unix.stat
+       (prev_pair_path ~dir:cache_dir ~key:"/probe/b.sla"))
+      .Unix.st_ino;
   check "cached enabled same source cached_no_change, no whole"
     (compile_cached_or_whole ~enabled:true ~dir:cache_dir
        ~key:"/probe/b.sla" ~source:mid2_v1
        ~whole:(whole_of mid2_v1)
      = (Sla_frontend.compile_to_sa mid2_v1, Cached_no_change)
      && !cached_calls = 2);
-  check "cached pair unchanged after cached_no_change refresh"
-    (match load_prev_pair ~dir:cache_dir ~key:"/probe/b.sla" with
+  (* layer 2b step 18: cached_no_change skips the pair
+     rewrite, so the file identity (inode) is untouched;
+     the splice below still refreshes via tmp+rename, whose
+     inode coexisted with the old file and so must differ *)
+  check "cached pair unchanged after cached_no_change, no rewrite"
+    ((Unix.stat
+        (prev_pair_path ~dir:cache_dir ~key:"/probe/b.sla"))
+       .Unix.st_ino
+     = !b_pair_ino
+     &&
+     match load_prev_pair ~dir:cache_dir ~key:"/probe/b.sla" with
      | Ok pair ->
          pair.prev_source = mid2_v1
          && pair.prev_out = Sla_frontend.compile_to_sa mid2_v1
@@ -1283,7 +1297,12 @@ let () =
      = (Sla_frontend.compile_to_sa mid2_v2, Spliced)
      && !cached_calls = 2);
   check "cached pair refreshed after splice"
-    (match load_prev_pair ~dir:cache_dir ~key:"/probe/b.sla" with
+    ((Unix.stat
+        (prev_pair_path ~dir:cache_dir ~key:"/probe/b.sla"))
+       .Unix.st_ino
+     <> !b_pair_ino
+     &&
+     match load_prev_pair ~dir:cache_dir ~key:"/probe/b.sla" with
      | Ok pair ->
          pair.prev_source = mid2_v2
          && pair.prev_out = Sla_frontend.compile_to_sa mid2_v2

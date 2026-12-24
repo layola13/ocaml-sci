@@ -2230,11 +2230,17 @@ let load_prev_pair ~dir ~key : (prev_pair, fallback_reason) result =
    missing/corrupt/version falls back to [whole] once with
    that reason; a loaded pair goes through step 15 detection
    + splice (exact no-change returns the persisted output,
-   step 17).  After any successful enabled compile (splice,
-   cached no-change or whole fallback) the pair is refreshed
-   to the current source/output; a failed refresh is
-   swallowed (the output is already correct, the next run
+   step 17).  After a splice or whole fallback the pair is
+   refreshed to the current source/output; a failed refresh
+   is swallowed (the output is already correct, the next run
    just falls back again).
+   Layer 2b step 18: a cached no-change skips the refresh.
+   The pair on disk already holds exactly this source/output
+   (it was just loaded and digest-checked), so rewriting it
+   only churns mtime/inode and risks clobbering a newer pair
+   a concurrent compile may have stored since the load; if
+   the file vanished meanwhile, the next run falls back to
+   whole and heals, same as a failed refresh.
    If [whole] raises, nothing is written. *)
 let compile_cached_or_whole ~enabled ~dir ~key ~source ~whole :
     string * compile_outcome =
@@ -2247,7 +2253,10 @@ let compile_cached_or_whole ~enabled ~dir ~key ~source ~whole :
           compile_prev_or_whole ~enabled:true ~prev_source
             ~prev_out ~source ~whole
     in
-    (try save_prev_pair ~dir ~key ~source ~out with _ -> ());
+    (match outcome with
+     | Cached_no_change -> ()
+     | Spliced | Whole_disabled | Whole_fallback _ ->
+         (try save_prev_pair ~dir ~key ~source ~out with _ -> ()));
     (out, outcome)
 
 (* True when the source carries an [@import] definition:
