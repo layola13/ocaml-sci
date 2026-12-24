@@ -3291,6 +3291,33 @@ let macro_pattern_bindings (pat : pattern) : string list =
   | PSome bs | POk bs | PErr bs -> bs
   | PWildcard | PNone -> []
 
+(* Hygienic pattern bindings (BB macro hygiene): macro
+   expansion alpha-renames every match payload binder fresh
+   per expansion, exactly like [let]/[for]/closure binders,
+   so a binder can never capture a caller place substituted
+   into the arm (a place argument rooted at a caller local
+   that happens to share the binder's written name), and a
+   caller local can never capture the binder.  A struct
+   payload binder's written name is also its field selector,
+   so the expansion encodes it as [field ^ "\x00" ^ binder]
+   in the pattern; the field half selects the payload slot
+   and the binder half is the environment name.  Written
+   source never contains the separator (it is not an
+   identifier character), and only macro expansion mints
+   the encoded form. *)
+let pattern_binding_field (b : string) : string =
+  match String.index_opt b '\x00' with
+  | Some i -> String.sub b 0 i
+  | None -> b
+
+let pattern_binding_name (b : string) : string =
+  match String.index_opt b '\x00' with
+  | Some i -> String.sub b (i + 1) (String.length b - i - 1)
+  | None -> b
+
+let pattern_binder_names (pat : pattern) : string list =
+  List.map pattern_binding_name (macro_pattern_bindings pat)
+
 let macro_classify_params (macros : (string, macro_decl) Hashtbl.t)
     (nested_is_place : string -> string -> bool) (m : macro_decl)
     : (string * macro_param_class) list =
@@ -4016,22 +4043,63 @@ let macro_expand_body (fresh : string -> string) (m : macro_decl)
     | Ok_ctor v -> mk (Ok_ctor (subst_expr env v))
     | Err_ctor v -> mk (Err_ctor (subst_expr env v))
   and subst_arm env (arm : match_arm) : match_arm =
-    (* Pattern bindings keep their names: a struct-payload
-       binding name is also the field selector the lowering
-       looks up, so renaming it would break the bind.  Hygiene
-       does not need the rename here: the identity entries
-       below shadow any parameter substitution inside the
-       arm, and the lowering binds the payload names in the
-       arm environment, shadowing caller locals of the same
-       name. *)
+    (* Alpha-rename payload binders fresh per expansion (see
+       [pattern_binding_field]): the written binder shadows
+       parameter substitution inside the arm, the fresh name
+       is what the arm body resolves to, and a substituted
+       caller place keeps resolving to the caller's local
+       even when it shares the binder's written name.  Enum
+       patterns keep the written name as the field selector
+       half of the encoded binding; Option/Result patterns
+       are positional, so the fresh name alone suffices. *)
+    let rename bs =
+      List.map
+        (fun b -> if b = "_" then (b, b) else (b, fresh b))
+        bs
+    in
+    let (pat', pairs) =
+      match arm.pat.pdesc with
+      | PEnum (en, vn, bs) ->
+          let pairs = rename bs in
+          ( { arm.pat with
+              pdesc =
+                PEnum
+                  ( en, vn,
+                    List.map
+                      (fun (b, b') ->
+                         if b = "_" then b else b ^ "\x00" ^ b')
+                      pairs ) },
+            pairs )
+      | PGenericEnum (en, targs, vn, bs) ->
+          let pairs = rename bs in
+          ( { arm.pat with
+              pdesc =
+                PGenericEnum
+                  ( en, targs, vn,
+                    List.map
+                      (fun (b, b') ->
+                         if b = "_" then b else b ^ "\x00" ^ b')
+                      pairs ) },
+            pairs )
+      | PSome bs ->
+          let pairs = rename bs in
+          ({ arm.pat with pdesc = PSome (List.map snd pairs) }, pairs)
+      | POk bs ->
+          let pairs = rename bs in
+          ({ arm.pat with pdesc = POk (List.map snd pairs) }, pairs)
+      | PErr bs ->
+          let pairs = rename bs in
+          ({ arm.pat with pdesc = PErr (List.map snd pairs) }, pairs)
+      | PWildcard | PNone -> (arm.pat, [])
+    in
     let env' =
       List.fold_left
-        (fun env b ->
+        (fun env (b, b') ->
            if b = "_" then env
-           else (b, Macro_subst_ident b) :: env)
-        env (macro_pattern_bindings arm.pat)
+           else (b, Macro_subst_ident b') :: env)
+        env pairs
     in
-    { arm with
+    { pat = pat';
       guard = Option.map (subst_expr env') arm.guard;
       body = subst_block env' arm.body }
   in
@@ -10906,12 +10974,7 @@ and ensure_ret_view ctx : unit =
             let scrut_o = expr_origins env scrut in
             List.concat_map
               (fun (arm : match_arm) ->
-                 let names =
-                   match arm.pat.pdesc with
-                   | PEnum (_, _, ns) | PSome ns | POk ns | PErr ns
-                   | PGenericEnum (_, _, _, ns) -> ns
-                   | PWildcard | PNone -> []
-                 in
+                 let names = pattern_binder_names arm.pat in
                  let env =
                    List.fold_left
                      (fun env n ->
@@ -15958,6 +16021,35 @@ and lower_macro_call ctx env ~expected (e : expr) (m : macro_decl) args =
               | None -> ());
              (p.mpname, Macro_subst_place place)
          | Macro_value ->
+             (* J-3 call-site check for value parameters, with
+                the same TypeMismatch diagnostic as the place
+                branch (the temp let's annotation error would
+                name the hygienic temp, not the macro).
+                Same-family numeric arguments keep the temp
+                let's conversion (an [i32] value into an
+                [i64] parameter widens, as a plain annotated
+                let does); cross-family rejects here. *)
+             (match p.mpty with
+              | Some declared -> (
+                  match static_ty ctx env arg with
+                  | Some actual when actual <> declared ->
+                      let same_numeric_family =
+                        match (declared, actual) with
+                        | Prim d, Prim a ->
+                            (is_integer_ty d && is_integer_ty a)
+                            || (is_float_ty d && is_float_ty a)
+                        | _ -> false
+                      in
+                      if not same_numeric_family then
+                        err arg.espan
+                          (Printf.sprintf
+                             "TypeMismatch: macro '%s' \
+                              parameter '%s' declared %s but \
+                              the argument has type %s"
+                             m.mname p.mpname (ty_name declared)
+                             (ty_name actual))
+                  | _ -> ())
+              | None -> ());
              let tmp = fresh p.mpname in
              (* A [&] argument over an integer pointee (a
                 [&] parameter passed onward, or a [&place]
@@ -17166,7 +17258,9 @@ and match_arm_static_env ctx env scrut_ty (arm : match_arm) =
                   List.fold_left2
                     (fun env bname (_, fty, _) ->
                        if bname = "_" then env
-                       else (bname, ("", fty, true)) :: env)
+                       else
+                         (pattern_binding_name bname, ("", fty, true))
+                         :: env)
                     env
                     (bindings
                      @ List.init
@@ -17177,9 +17271,14 @@ and match_arm_static_env ctx env scrut_ty (arm : match_arm) =
                   List.fold_left
                     (fun env bname ->
                        match
-                         List.find_opt (fun (n, _, _) -> n = bname) vfields
+                         List.find_opt
+                           (fun (n, _, _) ->
+                              n = pattern_binding_field bname)
+                           vfields
                        with
-                       | Some (_, fty, _) -> (bname, ("", fty, true)) :: env
+                       | Some (_, fty, _) ->
+                           (pattern_binding_name bname, ("", fty, true))
+                           :: env
                        | None -> env)
                     env bindings
             | None -> env)
@@ -17325,13 +17424,17 @@ and bind_match_arm ctx env home el (arm : match_arm) =
       let bind env bname fty off =
         if bname = "_" then env
         else begin
-          if List.mem bname !seen then
+          (* [bname] may carry the macro-expansion field/binder
+             encoding; the binder half is the environment name
+             and the written half names the duplicate. *)
+          let binder = pattern_binding_name bname in
+          if List.mem binder !seen then
             err arm.pat.pspan
               (Printf.sprintf
                  "duplicate payload binding '%s' in match pattern"
-                 bname);
-          seen := bname :: !seen;
-          bind_payload_field ctx env arm.pat.pspan home fty off bname
+                 (pattern_binding_field bname));
+          seen := binder :: !seen;
+          bind_payload_field ctx env arm.pat.pspan home fty off binder
         end
       in
       if vtuple then begin
@@ -17350,14 +17453,16 @@ and bind_match_arm ctx env home el (arm : match_arm) =
              if bname = "_" then env
              else
                match
-                 List.find_opt (fun (n, _, _) -> n = bname) vfields
+                 List.find_opt
+                   (fun (n, _, _) -> n = pattern_binding_field bname)
+                   vfields
                with
                | None ->
                    err arm.pat.pspan
                      (Printf.sprintf
                         "variant '%s' has no payload field '%s' to \
                          bind"
-                        pv bname)
+                        pv (pattern_binding_field bname))
                | Some (_, fty, off) -> bind env bname fty off)
           env bindings
 
@@ -17984,13 +18089,7 @@ and free_scalar_captures (env : env) (params : closure_param list)
         walk_expr bound scrut;
         List.iter
           (fun (arm : match_arm) ->
-             let bindings =
-               match arm.pat.pdesc with
-               | PEnum (_, _, bs) | PGenericEnum (_, _, _, bs) -> bs
-               | PWildcard -> []
-               | PSome bs | POk bs | PErr bs -> bs
-               | PNone -> []
-             in
+             let bindings = pattern_binder_names arm.pat in
              let bound' = bindings @ bound in
              (match arm.guard with
               | Some g -> walk_expr bound' g
@@ -18061,13 +18160,7 @@ and collect_carried env (b : block) : string list =
         walk_expr locals scrut;
         List.iter
           (fun (arm : match_arm) ->
-             let bindings =
-               match arm.pat.pdesc with
-               | PEnum (_, _, bs) | PGenericEnum (_, _, _, bs) -> bs
-               | PWildcard -> []
-               | PSome bs | POk bs | PErr bs -> bs
-               | PNone -> []
-             in
+             let bindings = pattern_binder_names arm.pat in
              let locals' = bindings @ locals in
              (match arm.guard with
               | Some g -> walk_expr locals' g
