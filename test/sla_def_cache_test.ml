@@ -4158,6 +4158,101 @@ let () =
   check "e2e60: 400-def successive chain x30 byte-equal off"
     !chain60_bench_ok;
 
+  (* layer2b-61: prev-decl reuse.  The current program is
+     stood up from the prev decls plus a seeded re-parse of
+     the changed [fn] section only; lowering it must be
+     byte-identical to lowering the full parse, across
+     struct-literal / enum-variant / macro shapes whose
+     parsing depends on the type-surface seed.  Doubtful
+     shapes (trait present, generic sibling, duplicate
+     name, keyword word in a comment, impl change, changed
+     fn turning generic) must bail to the full parse. *)
+  let reuse61 prev next name =
+    try
+      reuse_prev_prog ~prev_source:prev
+        ~prev_prog:(Sla_parser.parse_source prev) ~source:next
+        ~name
+    with _ -> None
+  in
+  let reuse61_eq prev next name =
+    match reuse61 prev next name with
+    | Some prog ->
+        Sla_lower.lower_program prog
+        = Sla_lower.lower_program (Sla_parser.parse_source next)
+    | None -> false
+  in
+  check "e2e61: struct/const/helper reuse lowering byte-equal"
+    (reuse61_eq skel_src_v1 skel_src_v2 "main");
+  check "e2e61: enum variant reuse lowering byte-equal"
+    (reuse61_eq
+       "enum Color { R, G } fn main() -> i32 { \
+        let c = Color::G; return 1; }"
+       "enum Color { R, G } fn main() -> i32 { \
+        let c = Color::G; return 2; }"
+       "main");
+  check "e2e61: macro reuse lowering byte-equal"
+    (reuse61_eq
+       "macro twice(out: i32, v) { out = v + v; } \
+        fn main() -> i32 { let s = twice(21); return s + 1; }"
+       "macro twice(out: i32, v) { out = v + v; } \
+        fn main() -> i32 { let s = twice(21); return s + 2; }"
+       "main");
+  check "e2e61: trait present bails (prev unparseable)"
+    (reuse61 trait_v1 trait_fn_v2 "main" = None);
+  check "e2e61: generic sibling bails"
+    (reuse61
+       "fn id<T>(x: T) -> T { return x; } \
+        fn main() -> i32 { return 1; }"
+       "fn id<T>(x: T) -> T { return x; } \
+        fn main() -> i32 { return 2; }"
+       "main"
+     = None);
+  check "e2e61: duplicate name bails"
+    (reuse61
+       "fn a() -> i32 { return 1; } fn a() -> i32 { return 2; } \
+        fn main() -> i32 { return 1; }"
+       "fn a() -> i32 { return 1; } fn a() -> i32 { return 2; } \
+        fn main() -> i32 { return 2; }"
+       "main"
+     = None);
+  check "e2e61: keyword word in comment bails"
+    (reuse61 "// struct fake\nfn main() -> i32 { return 1; }"
+       "// struct fake\nfn main() -> i32 { return 2; }" "main"
+     = None);
+  check "e2e61: impl change bails"
+    (reuse61
+       "struct Point { x: i32, y: i32 } \
+        impl Point { fn get(self) -> i32 { return self.x; } } \
+        fn main() -> i32 { return 1; }"
+       "struct Point { x: i32, y: i32 } \
+        impl Point { fn get(self) -> i32 { return self.x + 1; } } \
+        fn main() -> i32 { return 1; }"
+       "Point.get"
+     = None);
+  check "e2e61: changed fn turning generic bails"
+    (reuse61 "fn main() -> i32 { return 1; }"
+       "fn main<T>(x: T) -> i32 { return 2; }" "main"
+     = None);
+  let chain61_idx = ref 0 in
+  let chain61_bench_ok = ref true in
+  bench43 "compile_prev61_chain400def" (fun () ->
+    let prev, prev_out, cur, cur_off =
+      List.nth chain53_pairs !chain61_idx
+    in
+    incr chain61_idx;
+    match
+      compile_prev_or_whole ~enabled:true ~prev_source:prev
+        ~prev_out ~source:cur ~whole:(fun () -> cur_off)
+    with
+    | out, Spliced ->
+        if out <> cur_off then chain61_bench_ok := false;
+        String.length out
+    | _ ->
+        chain61_bench_ok := false;
+        0);
+  check "e2e61: 400-def successive chain x30 byte-equal off"
+    !chain61_bench_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

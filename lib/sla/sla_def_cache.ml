@@ -3202,13 +3202,238 @@ let plain_skeleton_ok skeleton =
     | None -> false
   with _ -> false
 
+(* Layer 2b step 61: reuse the previous program's decls
+   for the current source, re-parsing only the one changed
+   [fn] section.  Profiling (step 60) put the cur-source
+   full parse at ~61% of a successive-compile rep; the prev
+   parse already sits in the step-52 memo.  Reuse is
+   attempted only under strict correspondence, any doubt
+   returning [None] for the old full parse:
+   - split shape identical, exactly one changed definition,
+     a plain [Func] carrying [name] (impl-method changes
+     keep the full parse for now);
+   - every split definition maps to exactly one AST decl
+     (preamble maps to none; [type]/[trait]/[other] bail)
+     and the (kind, name) signature sequence equals the
+     prev program's decl sequence, so the changed decl's
+     index is known, not guessed (duplicate [#n] names
+     mismatch and bail);
+   - no generic function/method anywhere in prev, and the
+     re-parsed changed fn is not generic/proto/extern: the
+     parser's textual type-surface pre-scan seeds generic
+     names, which a decl-derived seed cannot reproduce
+     exactly once generics exist;
+   - raw keyword counts in prev source ([struct]/[enum]/
+     [fn] as whole words, strings/comments included, so
+     overcounting only bails) equal the decl counts, and
+     the changed section holds no [struct]/[enum] and
+     exactly its own [fn]: the pre-scan is textual, so a
+     keyword in a non-decl position would seed a name the
+     decl-derived seed lacks.
+   The seed handed to the section parse is then exactly
+   the cur full parse's type surface (struct/enum names
+   and variant payload kinds from the unchanged decls,
+   no generic names), the only cross-decl parser state
+   besides macro redeclaration, which a changed [fn]
+   cannot trigger.  Changed-decl spans are section-local;
+   lowering output does not embed spans, and a lowering
+   failure still falls back to [whole], which re-parses
+   the real source for its diagnostics. *)
+let decl_signature = function
+  | Sla_ast.Func f -> ("func", f.Sla_ast.fname)
+  | Sla_ast.Test t -> ("test", t.Sla_ast.tname)
+  | Sla_ast.Import (path, _) -> ("import", path)
+  | Sla_ast.Struct s -> ("struct", s.Sla_ast.sname)
+  | Sla_ast.Enum e -> ("enum", e.Sla_ast.ename)
+  | Sla_ast.Impl im -> ("impl", im.Sla_ast.itype)
+  | Sla_ast.Const c -> ("const", c.Sla_ast.cname)
+  | Sla_ast.Macro m -> ("macro", m.Sla_ast.mname)
+
+let split_signature d =
+  let strip prefix =
+    let m = String.length prefix in
+    if
+      String.length d.name > m
+      && String.sub d.name 0 m = prefix
+    then Some (String.sub d.name m (String.length d.name - m))
+    else None
+  in
+  match d.kind with
+  | Preamble -> Some None
+  | Import -> (
+      match strip "@import:" with
+      | Some path -> Some (Some ("import", path))
+      | None -> None)
+  | Test -> (
+      match strip "@test:" with
+      | Some tname -> Some (Some ("test", tname))
+      | None -> None)
+  | Impl -> (
+      match strip "impl:" with
+      | Some ty -> Some (Some ("impl", ty))
+      | None -> None)
+  | Func | Extern -> Some (Some ("func", d.name))
+  | Struct -> Some (Some ("struct", d.name))
+  | Enum -> Some (Some ("enum", d.name))
+  | Const -> Some (Some ("const", d.name))
+  | Macro -> Some (Some ("macro", d.name))
+  | Type_alias | Trait | Other -> None
+
+let count_word s word =
+  let n = String.length s and m = String.length word in
+  let rec matches i j =
+    j >= m || (s.[i + j] = word.[j] && matches i (j + 1))
+  in
+  let rec go i acc =
+    if i + m > n then acc
+    else if
+      s.[i] = word.[0] && matches i 1
+      && (i = 0 || not (is_ident_char s.[i - 1]))
+      && (i + m = n || not (is_ident_char s.[i + m]))
+    then go (i + m) (acc + 1)
+    else go (i + 1) acc
+  in
+  go 0 0
+
+let reuse_prev_prog ~prev_source ~prev_prog ~source ~name :
+    Sla_ast.program option =
+  try
+    let prev = split_definitions prev_source in
+    let cur = split_definitions source in
+    let shape defs = List.map (fun d -> (d.name, d.kind)) defs in
+    if shape prev <> shape cur then None
+    else
+      let changed =
+        List.combine prev cur
+        |> List.mapi (fun i (a, b) ->
+               if a.hash = b.hash then None else Some (i, a, b))
+        |> List.filter_map Fun.id
+      in
+      match changed with
+      | [ (def_idx, _pd, cd) ]
+        when cd.kind = Func && cd.name = name -> (
+          let signatures = List.map split_signature prev in
+          if List.exists (fun s -> s = None) signatures then None
+          else
+            let expected =
+              List.filter_map
+                (function Some sig_ -> sig_ | None -> None)
+                signatures
+            in
+            let decls = prev_prog.Sla_ast.decls in
+            if List.map decl_signature decls <> expected then None
+            else
+              let generic =
+                List.exists
+                  (function
+                    | Sla_ast.Func f -> f.Sla_ast.ftparams <> []
+                    | Sla_ast.Impl im ->
+                        List.exists
+                          (fun (m, _) -> m.Sla_ast.ftparams <> [])
+                          im.Sla_ast.imethods
+                    | _ -> false)
+                  decls
+              in
+              let count_decl pred =
+                List.fold_left
+                  (fun acc d -> if pred d then acc + 1 else acc)
+                  0 decls
+              in
+              let fn_expected =
+                count_decl (function
+                  | Sla_ast.Func _ -> true
+                  | _ -> false)
+                + List.fold_left
+                    (fun acc -> function
+                      | Sla_ast.Impl im ->
+                          acc + List.length im.Sla_ast.imethods
+                      | _ -> acc)
+                    0 decls
+              in
+              if
+                generic
+                || count_word prev_source "struct"
+                   <> count_decl (function
+                        | Sla_ast.Struct _ -> true
+                        | _ -> false)
+                || count_word prev_source "enum"
+                   <> count_decl (function
+                        | Sla_ast.Enum _ -> true
+                        | _ -> false)
+                || count_word prev_source "fn" <> fn_expected
+                || count_word cd.section "struct" <> 0
+                || count_word cd.section "enum" <> 0
+                || count_word cd.section "fn" <> 1
+              then None
+              else
+                let seed =
+                  ( List.filter_map
+                      (function
+                        | Sla_ast.Struct s -> Some s.Sla_ast.sname
+                        | _ -> None)
+                      decls,
+                    List.filter_map
+                      (function
+                        | Sla_ast.Enum e -> Some e.Sla_ast.ename
+                        | _ -> None)
+                      decls,
+                    [],
+                    List.concat_map
+                      (function
+                        | Sla_ast.Enum e ->
+                            List.map
+                              (fun v ->
+                                 ( e.Sla_ast.ename,
+                                   v.Sla_ast.vname,
+                                   if v.Sla_ast.vtuple then `Tuple
+                                   else if v.Sla_ast.vfields <> []
+                                   then `Struct
+                                   else `Unit ))
+                              e.Sla_ast.evariants
+                        | _ -> [])
+                      decls )
+                in
+                match
+                  (Sla_parser.parse_source ~seed cd.section)
+                    .Sla_ast.decls
+                with
+                | [ Sla_ast.Func f ]
+                  when f.Sla_ast.fname = name
+                       && f.Sla_ast.ftparams = []
+                       && (not f.Sla_ast.is_proto)
+                       && not f.Sla_ast.is_extern ->
+                    let decl_idx =
+                      signatures
+                      |> List.mapi (fun i s -> (i, s))
+                      |> List.filter (fun (i, s) ->
+                             i < def_idx && s <> Some None)
+                      |> List.length
+                    in
+                    Some
+                      { Sla_ast.decls =
+                          List.mapi
+                            (fun i d ->
+                               if i = decl_idx then Sla_ast.Func f
+                               else d)
+                            decls }
+                | _ -> None)
+      | _ -> None
+  with _ -> None
+
 (* Returns the proof plus, when [source] parsed, the
    preparsed program/skeleton for the splice to reuse
    (step 51); a parse failure yields [None] and the splice
-   re-parses to report its own [Parse_failed]. *)
-let allocation_spans_of_source_uncached ~name source =
+   re-parses to report its own [Parse_failed].  Step 61:
+   [prog_override] is a step-61 reused-decl program for
+   exactly this [source], standing in for its full parse. *)
+let allocation_spans_of_source_uncached ?prog_override ~name
+    source =
   try
-    let prog = Sla_parser.parse_source source in
+    let prog =
+      match prog_override with
+      | Some prog -> prog
+      | None -> Sla_parser.parse_source source
+    in
     let pp ?(fresh = None) skeleton =
       Some
         { pp_prog = prog;
@@ -3310,7 +3535,7 @@ let allocation_spans_memo :
     ref =
   ref []
 
-let allocation_spans_of_source ~name source =
+let allocation_spans_of_source ?prog_override ~name source =
   match
     List.find_opt
       (fun (n, src, _) -> n = name && src = source)
@@ -3319,7 +3544,8 @@ let allocation_spans_of_source ~name source =
   | Some (_, _, hit) -> hit
   | None ->
       let result =
-        allocation_spans_of_source_uncached ~name source
+        allocation_spans_of_source_uncached ?prog_override ~name
+          source
       in
       allocation_spans_memo :=
         (name, source, result)
@@ -3331,8 +3557,22 @@ let allocation_spans_of_source ~name source =
 (* Also returns the current source's preparsed program so
    the splice need not parse it again (step 51). *)
 let start_gap_unchanged ~prev_source ~source ~name =
-  let prev_proof, _ = allocation_spans_of_source ~name prev_source in
-  let cur_proof, cur_pp = allocation_spans_of_source ~name source in
+  let prev_proof, prev_pp =
+    allocation_spans_of_source ~name prev_source
+  in
+  (* Step 61: when the prev proof preparsed prev, try to
+     stand the current program up from its decls plus a
+     re-parse of the changed section only. *)
+  let prog_override =
+    match prev_pp with
+    | Some pp ->
+        reuse_prev_prog ~prev_source ~prev_prog:pp.pp_prog
+          ~source ~name
+    | None -> None
+  in
+  let cur_proof, cur_pp =
+    allocation_spans_of_source ?prog_override ~name source
+  in
   let unchanged =
     match (prev_proof, cur_proof) with
     | Proof_spans (a_changed, a_sentinel),
