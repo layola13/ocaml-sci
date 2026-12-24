@@ -5166,6 +5166,99 @@ let test_unit21_s4b4 () =
      fn ok(s: string) -> Str { return view(s); } \
      fn main() -> i32 { return ok(\"hi\").len as i32; }"
     2;
+  (* BorrowEscape branch regression: a viewing callee whose
+     [return s;] / store sits in an if/match/for branch must
+     still transfer the frame-local origin (return-view
+     summary branch scan), and a direct push/assign into an
+     outer place inside a branch must still register
+     (block-exit may-merge).  Owned constructors with the
+     same branch shapes stay clean. *)
+  expect_sla_error "str viewing callee if-branch return escapes"
+    "struct Str { ptr: u64, len: u64 } \
+     fn view(s: string) -> Str { \
+       if len(s) > 0 { return s; }; return \"hi\"; } \
+     fn bad() -> Str { return view(format(\"abcd\")); } \
+     fn main() -> i32 { return bad().len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str viewing callee else-branch return escapes"
+    "struct Str { ptr: u64, len: u64 } \
+     fn view(s: string) -> Str { \
+       if len(s) == 0 { return \"hi\"; } else { return s; }; } \
+     fn bad() -> Str { return view(format(\"abcd\")); } \
+     fn main() -> i32 { return bad().len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str viewing callee match-branch return escapes"
+    "struct Str { ptr: u64, len: u64 } enum W { A, B } \
+     fn view(s: string, w: W) -> Str { \
+       match w { W::A => { return s; }, W::B => { } }; \
+       return \"hi\"; } \
+     fn bad() -> Str { return view(format(\"abcd\"), W::A); } \
+     fn main() -> i32 { return bad().len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str viewing callee if-branch store escapes"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn view(s: string) -> Holder { \
+       let h = Holder { s: \"hi\" }; \
+       if len(s) > 0 { h.s = s; }; return h; } \
+     fn bad() -> Holder { return view(format(\"abcd\")); } \
+     fn main() -> i32 { return bad().s.len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str viewing callee for-push escapes"
+    "struct Str { ptr: u64, len: u64 } \
+     fn view(s: string) -> Vec<Str> { \
+       let v: Vec<Str> = Vec::new(); \
+       for i in 0..1 { v.push(s); } return v; } \
+     fn bad() -> Vec<Str> { return view(format(\"abcd\")); } \
+     fn main() -> i32 { return bad()[0].len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str direct if-push return escapes"
+    "struct Str { ptr: u64, len: u64 } \
+     fn bad() -> Vec<Str> { let m: String = format(\"abcd\"); \
+       let v: Vec<Str> = Vec::new(); \
+       if len(m) > 0 { v.push(m); }; return v; } \
+     fn main() -> i32 { return bad()[0].len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str direct for-push return escapes"
+    "struct Str { ptr: u64, len: u64 } \
+     fn bad() -> Vec<Str> { let m: String = format(\"abcd\"); \
+       let v: Vec<Str> = Vec::new(); \
+       for i in 0..1 { v.push(m); } return v; } \
+     fn main() -> i32 { return bad()[0].len as i32; }"
+    "BorrowEscape";
+  expect_sla_error "str direct if-assign return escapes"
+    "struct Str { ptr: u64, len: u64 } struct Holder { s: Str } \
+     fn bad() -> Holder { let m: String = format(\"abcd\"); \
+       let h = Holder { s: \"hi\" }; \
+       if len(m) > 0 { h.s = m; }; return h; } \
+     fn main() -> i32 { return bad().s.len as i32; }"
+    "BorrowEscape";
+  expect_run "str owned constructor branch shapes return"
+    "struct Str { ptr: u64, len: u64 } \
+     fn mk(s: string) -> Str { \
+       if len(s) == 0 { return Str { ptr: 0, len: 0 }; }; \
+       return Str { ptr: 0, len: 3 }; } \
+     fn relay() -> Str { return mk(format(\"abcd\")); } \
+     fn main() -> i32 { return relay().len as i32; }"
+    3;
+  expect_run "str owned vec branch push return"
+    "struct Str { ptr: u64, len: u64 } \
+     fn mk(s: string) -> Vec<Str> { \
+       let v: Vec<Str> = Vec::new(); \
+       if len(s) == 0 { return v; }; \
+       v.push(Str { ptr: 0, len: 3 }); return v; } \
+     fn relay() -> Vec<Str> { return mk(format(\"abcd\")); } \
+     fn main() -> i32 { return relay()[0].len as i32; }"
+    3;
+  expect_run "str inner shadow push does not taint outer"
+    "struct Str { ptr: u64, len: u64 } \
+     fn mk() -> Vec<Str> { let m: String = format(\"abcd\"); \
+       let v: Vec<Str> = Vec::new(); \
+       v.push(Str { ptr: 0, len: 3 }); \
+       if len(m) > 0 { let v: Vec<Str> = Vec::new(); \
+         v.push(m); }; \
+       return v; } \
+     fn main() -> i32 { return mk()[0].len as i32; }"
+    3;
   (* A literal-bound String is a shared const: by-value uses
      do not move it.  A computed String still moves. *)
   expect_run "literal string binding passed by value twice"

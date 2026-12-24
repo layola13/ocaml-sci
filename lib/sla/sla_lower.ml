@@ -10940,16 +10940,116 @@ and ensure_ret_view ctx : unit =
         | Some t -> expr_origins env t
         | None -> []
       and scan_block env (b : block) =
-        List.fold_left scan_stmt env b.stmts
+        let env = List.fold_left scan_stmt env b.stmts in
+        match b.tail with
+        | Some t -> scan_expr_effects env t
+        | None -> env
+      (* May-merge of branch environments: a binding keeps
+         every origin any branch may have stored into it. *)
+      and merge_env env other =
+        List.fold_left
+          (fun env (name, idxs) ->
+             bind env name (union (lookup env name) idxs))
+          env other
+      (* Effects hidden inside an expression: [return]s and
+         receiver/place mutations in [if]/[match]/[switch]
+         branch blocks (statement-position branches are
+         [Expr_stmt]s of these forms, so a scan that only
+         looks at the top node misses a viewing callee whose
+         [return s;] sits in a branch -- the str_util
+         BorrowEscape regression), plus method-call receiver
+         mutation anywhere in the tree.  Branch mutations
+         merge back may-wise. *)
+      and scan_expr_effects env (e : expr) =
+        match e.edesc with
+        | If_expr (cond, then_b, else_b) ->
+            let env = scan_expr_effects env cond in
+            let env_t = scan_block env then_b in
+            let env_e =
+              match else_b with
+              | Some b -> scan_block env b
+              | None -> env
+            in
+            merge_env env_t env_e
+        | Match_expr (scrut, arms) ->
+            let env = scan_expr_effects env scrut in
+            let scrut_o = expr_origins env scrut in
+            List.fold_left
+              (fun acc (arm : match_arm) ->
+                 let names =
+                   match arm.pat.pdesc with
+                   | PEnum (_, _, ns) | PSome ns | POk ns | PErr ns
+                   | PGenericEnum (_, _, _, ns) -> ns
+                   | PWildcard | PNone -> []
+                 in
+                 let arm_env =
+                   List.fold_left
+                     (fun env n ->
+                        if n = "_" then env else bind env n scrut_o)
+                     env names
+                 in
+                 let arm_env =
+                   match arm.guard with
+                   | Some g -> scan_expr_effects arm_env g
+                   | None -> arm_env
+                 in
+                 merge_env acc (scan_block arm_env arm.body))
+              env arms
+        | Switch_expr (scrut, cases) ->
+            let env = scan_expr_effects env scrut in
+            List.fold_left
+              (fun acc (c : switch_case) ->
+                 merge_env acc (scan_block env c.sbody))
+              env cases
+        | Method_call (recv, _, args) ->
+            let env = scan_expr_effects env recv in
+            let env =
+              List.fold_left scan_expr_effects env args
+            in
+            mutate_receiver env e
+        | Call (_, args) | Assoc_call (_, _, args)
+        | Generic_call (_, _, args) | Array_lit args ->
+            List.fold_left scan_expr_effects env args
+        | Apply (callee, args) ->
+            List.fold_left scan_expr_effects
+              (scan_expr_effects env callee) args
+        | Binary (_, a, b) | Index (a, b) ->
+            scan_expr_effects (scan_expr_effects env a) b
+        | Unary (_, a) | Field (a, _) | Cast (a, _) | Ref a
+        | Borrow a | Deref a | Try a | Some_ctor a | Ok_ctor a
+        | Err_ctor a | Array_repeat (a, _) ->
+            scan_expr_effects env a
+        | Struct_lit (_, fields, update)
+        | Generic_struct_lit (_, _, fields, update) ->
+            let env =
+              List.fold_left
+                (fun env (_, v) -> scan_expr_effects env v)
+                env fields
+            in
+            (match update with
+             | Some base -> scan_expr_effects env base
+             | None -> env)
+        | Enum_lit (_, _, fields)
+        | Generic_enum_lit (_, _, _, fields) ->
+            List.fold_left
+              (fun env (_, v) -> scan_expr_effects env v)
+              env fields
+        | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _
+        | Ident _ | None_ctor | Closure _ -> env
       and scan_stmt env (st : stmt) =
         match st.sdesc with
         | Let (name, _, value) ->
-            let env = mutate_receiver env value in
+            let env = scan_expr_effects env value in
             bind env name (expr_origins env value)
         | Place_assign (target, op, value) -> (
-            let env = mutate_receiver env value in
+            let env = scan_expr_effects env value in
+            let env = scan_expr_effects env target in
             match (op, target.edesc) with
-            | None, Ident n -> bind env n (expr_origins env value)
+            | None, Ident n ->
+                (* Replace within this block; branch/block
+                   merges union with the pre-branch env, so a
+                   conditional assign keeps prior origins. *)
+                bind env n (expr_origins env value)
             | _ -> (
                 match root_of target with
                 | Some n ->
@@ -10957,24 +11057,23 @@ and ensure_ret_view ctx : unit =
                       (union (lookup env n) (expr_origins env value))
                 | None -> env))
         | Return (Some value) ->
-            let env = mutate_receiver env value in
+            let env = scan_expr_effects env value in
             returns := union !returns (expr_origins env value);
             env
         | Return None -> env
-        | Expr_stmt e -> mutate_receiver env e
-        | Block_stmt b ->
-            let _ = scan_block env b in
-            env
+        | Expr_stmt e -> scan_expr_effects env e
+        | Block_stmt b -> merge_env env (scan_block env b)
         | While (cond, b) ->
-            ignore (expr_origins env cond);
+            let env = scan_expr_effects env cond in
             let env1 = scan_block env b in
-            let _ = scan_block env1 b in
-            env1
+            let env2 = scan_block env1 b in
+            merge_env (merge_env env env1) env2
         | For (vname, lo, hi, b) ->
-            ignore (expr_origins env lo);
-            ignore (expr_origins env hi);
-            let _ = scan_block (bind env vname []) b in
-            env
+            let env = scan_expr_effects env lo in
+            let env = scan_expr_effects env hi in
+            let env1 = scan_block (bind env vname []) b in
+            let env2 = scan_block env1 b in
+            merge_env (merge_env env env1) env2
         | Break | Continue | Handle_fails _ -> env
       (* A method call on a place receiver may store its
          arguments into the receiver (push/insert/...), so the
@@ -18357,20 +18456,47 @@ and lower_stmts ctx env stmts = lower_stmts_gen ctx env stmts false
 (* [keep_views]: the function-body block keeps its view
    registry live for the tail-value escape check that runs
    after the statements (a tail [v] / [id(h)] must still
-   see the origins its pushes/arguments registered);
-   nested blocks restore, so inner bindings do not leak
-   origins onto same-named outer places. *)
+   see the origins its pushes/arguments registered).
+   Nested blocks merge may-wise instead of restoring: a
+   branch/loop/block body may store a view into an outer
+   place ([if c { v.push(m); }; return v;]), and dropping
+   that registration at block exit let the escape gate
+   accept a dangling view (the str_util BorrowEscape
+   regression).  Entries rooted at a name [let]-bound in
+   this block stay scoped, so inner bindings do not leak
+   origins onto same-named outer places; pre-block entries
+   survive alongside branch registrations, since the
+   branch may not have run. *)
 and lower_stmts_gen ctx env stmts keep_views =
   (* unit 21 S3a: local borrows are scoped to this block and
      the block's written-through map is live while it lowers *)
   let saved_borrows = ctx.active_borrows in
   let saved_views = ctx.view_origins in
+  let inner_lets =
+    List.filter_map
+      (fun s ->
+         match s.sdesc with Let (name, _, _) -> Some name | _ -> None)
+      stmts
+  in
   ctx.borrow_write_stack <-
     compute_borrow_writes ctx stmts None :: ctx.borrow_write_stack;
   let finish result =
     ctx.borrow_write_stack <- List.tl ctx.borrow_write_stack;
     ctx.active_borrows <- saved_borrows;
-    if not keep_views then ctx.view_origins <- saved_views;
+    if not keep_views then begin
+      let root_of_key key =
+        match String.index_opt key '.' with
+        | Some i -> String.sub key 0 i
+        | None -> key
+      in
+      let carried =
+        List.filter
+          (fun (key, _) ->
+             not (List.mem (root_of_key key) inner_lets))
+          ctx.view_origins
+      in
+      ctx.view_origins <- dedupe_view_origins (carried @ saved_views)
+    end;
     result
   in
   finish
