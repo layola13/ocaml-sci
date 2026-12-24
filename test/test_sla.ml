@@ -4012,6 +4012,40 @@ let test_unit20 () =
      return v.iter().product(); }"
     "has no method 'product'"
 
+(* Unit 21 S4b-4: extern_final sai seeding (net/globals/os-fd/task/http_server).
+   Probe P2 showed seeded fallible unannotated lets already match, so this
+   slice is modelling-only (no mono ret_ty change). *)
+let expect_compile_import name src =
+  try
+    ignore
+      (Sla_frontend.compile_to_sa ~filename:"/tmp/s4b4_probe.sla" src);
+    report name true ""
+  with Sla_error.Error (span, msg) ->
+    report name false (Sla_error.format ~filename:"<test>" (span, msg))
+
+let test_unit21_s4b4 () =
+  expect_compile_import "s4b4 net fallible unannotated let match (P1 direct)"
+    "@import \"sa_std/net.sai\"\n@import \"sa_std/string.sa\"\n\
+     fn main() -> i32 { \
+     let rl = sa_net_tcp_listener_bind(STR_PTR(\"127.0.0.1\"), \
+     STR_LEN(\"127.0.0.1\"), 0); \
+     let lh: u64 = 0; \
+     match rl { Ok(h) => { lh = h; }, Err(e) => { return 1; }, }; \
+     let rc = sa_net_tcp_listener_close(lh); \
+     match rc { Ok(x) => {}, Err(e) => { return 2; }, }; \
+     return 42; }";
+  expect_compile_import "s4b4 globals import resolves (P3)"
+    "@import \"sa_std/globals.sai\"\n\
+     fn main() -> i32 { let x: i32 = 1; return x; }";
+  expect_compile_import "s4b4 os/fd task http_server imports resolve"
+    "@import \"sa_std/os/fd.sai\"\n@import \"sa_std/task.sai\"\n\
+     @import \"sa_std/http_server.sai\"\n\
+     fn main() -> i32 { return 42; }";
+  expect_compile_import "s4b4 seeded fallible unannotated let match (P2a)"
+    "@import \"sa_std/testing/assert.sai\"\n\
+     fn main() -> i32 { let r = sa_test_fallible_i32_value(41); \
+     match r { Ok(v) => { return v; }, Err(e) => { return 1; }, }; }"
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--run-file" :: path :: _ -> run_file path
@@ -4036,5 +4070,6 @@ let () =
       test_unit18 ();
       test_unit19 ();
       test_unit20 ();
+      test_unit21_s4b4 ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1

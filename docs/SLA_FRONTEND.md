@@ -1928,6 +1928,23 @@ baseline `unit21-s4b3base-gates-*`,
 `unit21-s4b3-dropplan-recon-20261219.md`, verdict
 report sent 67234.
 
+## Unit 21 S4b-4 extern_final sai seeding (2026-12-24)
+
+Probes first: P2 (seeded fallible, unannotated vs annotated let)
+both passed pre-change, so no mono ret_ty resolve change was
+needed; P3 globals import was unresolved; P1 wrap file is not
+present locally, re-probed as a direct net.sai fallible
+bind/close let+match. Modelled in `modelled_sai`: net.sai
+(215 sa_net_*/sa_std_net_*; fallible core explicit -> T!,
+rest seeded from the lib/interp.ml runtime inventory),
+globals.sai (6, interp-verified), os/fd.sai (4), task.sai
+(13, signatures only, no Chan modelling), http_server.sai
+(57). Referee gen_report.json / wrap corpus are not present
+on this machine, so non-core call-site types are unverified
+against wrap bodies. Gates: test_sla 747/0 (743 + 4 new),
+native dump-sa -> build-asm -> as/ld run of the direct net
+probe exits 42. Evidence: s4b4-evidence-20261224.md.
+
 ## Next units (planned)
 
 The referee basic corpus is fully covered (925/925 at
