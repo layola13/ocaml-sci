@@ -165386,6 +165386,1340 @@ L_D:
      && panb1_count t "cmp rax, 1073741824" = 4
      && panb1_count t "shl r12, 1" = 5
      && panb1_count t "call .Lmp_buf_valid" = 3);
+  (* cp1 (90667): sa_std_compress guard, all 6
+     names (supported/encode/decode/buffer_data/
+     buffer_len/buffer_free).  ASM fmt read as
+     edi i32 (2^32+1 fmt aliased gzip, 1-2^32
+     aliased too) and len unsigned (negative/
+     huge62/bit63 len SIGSEGV), fmt dispatch
+     before the data slice (bad fmt with null
+     positive data or over-cap len silently
+     returned 1/8), null out SIGSEGV, decode
+     block payload unchecked (truncated deflate
+     silently accepted), gzip n<18 accepted,
+     buffer trio unchecked descriptor (unknown
+     data non-null, negative handle SIGSEGV,
+     free no-op dead still live); emit_c fmt/len
+     not i63-normalised (huge62 len panic101,
+     bit63+1 fmt rejected), fmt before data,
+     null data/out silently returned 1.
+     Direction interp: Int64.to_int i63 fmt/len
+     (huge62 negative, bit63 zero, bit63+1 fmt
+     1), data slice read before fmt dispatch
+     (negative len empty, null positive loud
+     expected pointer, over DATA_MAX panic101),
+     fmt 4 returns 8, other bad fmt 1, null out
+     loud store to non-pointer on the success
+     path only, unknown/dead buffer null/0/2.
+     Probe 101 shapes match56/fork45/silent11
+     -> match96/fork5/segment silent0 (fork5
+     only panic101 detail text). *)
+  try4_all "cp1 enc len neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"hi"
+@const EMPTY = utf8:""
+@const BIN = hex:\x00\x01\x02\xff\x00\x41
+@const DEFL = hex:\x01\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRAIL = hex:\x01\x02\x00\xfd\xff\x68\x69\x99\x88
+@const DEFL_NLEN = hex:\x01\x02\x00\x00\x00\x68\x69
+@const DEFL_HUFF = hex:\x03\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRUNC = hex:\x01\x02\x00\xfd\xff\x68
+@const DEFL_HDRBITS = hex:\xf1\x02\x00\xfd\xff\x68\x69
+@const GZIPHI = hex:\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const GZIP_BADMAGIC = hex:\x1f\x8c\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const ZLIBHI = hex:\x78\x01\x01\x02\x00\xfd\xff\x68\x69\x01\x3b\x00\xd2
+@const GZIP_FNAME_TRUNC = hex:\x1f\x8b\x08\x08\x00\x00\x00\x00\x00\xff\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6a
+@const GZIP_FEXTRA_BIG = hex:\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x64\x00\x61\x62\x63\x64\x65\x66\x67\x68
+@const DEFL2 = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff\x21
+@const DEFL2_TRUNC = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_compress_supported(out: ptr) -> i32
+@extern sa_std_compress_encode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_decode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_buffer_data(h: u64) -> ptr
+@extern sa_std_compress_buffer_len(h: u64) -> u64
+@extern sa_std_compress_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    f32p1 = shl 1, 32
+    f32p1 = add f32p1, 1
+    f32p4 = shl 1, 32
+    f32p4 = add f32p4, 4
+    f63p1 = add h63, 1
+    fneg32 = shl 1, 32
+    fneg32 = sub 1, fneg32
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_compress_encode(1, &HI, n1, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    c = call @chk(v, 23)
+    cnt = add cnt, c
+    !c
+    gp = call @sa_std_compress_buffer_data(h)
+    v = eq gp, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !f32p1
+    !f32p4
+    !f63p1
+    !fneg32
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "cp1 enc len huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"hi"
+@const EMPTY = utf8:""
+@const BIN = hex:\x00\x01\x02\xff\x00\x41
+@const DEFL = hex:\x01\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRAIL = hex:\x01\x02\x00\xfd\xff\x68\x69\x99\x88
+@const DEFL_NLEN = hex:\x01\x02\x00\x00\x00\x68\x69
+@const DEFL_HUFF = hex:\x03\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRUNC = hex:\x01\x02\x00\xfd\xff\x68
+@const DEFL_HDRBITS = hex:\xf1\x02\x00\xfd\xff\x68\x69
+@const GZIPHI = hex:\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const GZIP_BADMAGIC = hex:\x1f\x8c\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const ZLIBHI = hex:\x78\x01\x01\x02\x00\xfd\xff\x68\x69\x01\x3b\x00\xd2
+@const GZIP_FNAME_TRUNC = hex:\x1f\x8b\x08\x08\x00\x00\x00\x00\x00\xff\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6a
+@const GZIP_FEXTRA_BIG = hex:\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x64\x00\x61\x62\x63\x64\x65\x66\x67\x68
+@const DEFL2 = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff\x21
+@const DEFL2_TRUNC = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_compress_supported(out: ptr) -> i32
+@extern sa_std_compress_encode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_decode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_buffer_data(h: u64) -> ptr
+@extern sa_std_compress_buffer_len(h: u64) -> u64
+@extern sa_std_compress_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    f32p1 = shl 1, 32
+    f32p1 = add f32p1, 1
+    f32p4 = shl 1, 32
+    f32p4 = add f32p4, 4
+    f63p1 = add h63, 1
+    fneg32 = shl 1, 32
+    fneg32 = sub 1, fneg32
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_compress_encode(1, &HI, huge62, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    c = call @chk(v, 23)
+    cnt = add cnt, c
+    !c
+    gp = call @sa_std_compress_buffer_data(h)
+    v = eq gp, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !f32p1
+    !f32p4
+    !f63p1
+    !fneg32
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "cp1 enc fmt f32p1"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"hi"
+@const EMPTY = utf8:""
+@const BIN = hex:\x00\x01\x02\xff\x00\x41
+@const DEFL = hex:\x01\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRAIL = hex:\x01\x02\x00\xfd\xff\x68\x69\x99\x88
+@const DEFL_NLEN = hex:\x01\x02\x00\x00\x00\x68\x69
+@const DEFL_HUFF = hex:\x03\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRUNC = hex:\x01\x02\x00\xfd\xff\x68
+@const DEFL_HDRBITS = hex:\xf1\x02\x00\xfd\xff\x68\x69
+@const GZIPHI = hex:\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const GZIP_BADMAGIC = hex:\x1f\x8c\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const ZLIBHI = hex:\x78\x01\x01\x02\x00\xfd\xff\x68\x69\x01\x3b\x00\xd2
+@const GZIP_FNAME_TRUNC = hex:\x1f\x8b\x08\x08\x00\x00\x00\x00\x00\xff\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6a
+@const GZIP_FEXTRA_BIG = hex:\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x64\x00\x61\x62\x63\x64\x65\x66\x67\x68
+@const DEFL2 = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff\x21
+@const DEFL2_TRUNC = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_compress_supported(out: ptr) -> i32
+@extern sa_std_compress_encode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_decode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_buffer_data(h: u64) -> ptr
+@extern sa_std_compress_buffer_len(h: u64) -> u64
+@extern sa_std_compress_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    f32p1 = shl 1, 32
+    f32p1 = add f32p1, 1
+    f32p4 = shl 1, 32
+    f32p4 = add f32p4, 4
+    f63p1 = add h63, 1
+    fneg32 = shl 1, 32
+    fneg32 = sub 1, fneg32
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_compress_encode(f32p1, &HI, 2, slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !f32p1
+    !f32p4
+    !f63p1
+    !fneg32
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "cp1 enc fmt f63p1"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"hi"
+@const EMPTY = utf8:""
+@const BIN = hex:\x00\x01\x02\xff\x00\x41
+@const DEFL = hex:\x01\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRAIL = hex:\x01\x02\x00\xfd\xff\x68\x69\x99\x88
+@const DEFL_NLEN = hex:\x01\x02\x00\x00\x00\x68\x69
+@const DEFL_HUFF = hex:\x03\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRUNC = hex:\x01\x02\x00\xfd\xff\x68
+@const DEFL_HDRBITS = hex:\xf1\x02\x00\xfd\xff\x68\x69
+@const GZIPHI = hex:\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const GZIP_BADMAGIC = hex:\x1f\x8c\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const ZLIBHI = hex:\x78\x01\x01\x02\x00\xfd\xff\x68\x69\x01\x3b\x00\xd2
+@const GZIP_FNAME_TRUNC = hex:\x1f\x8b\x08\x08\x00\x00\x00\x00\x00\xff\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6a
+@const GZIP_FEXTRA_BIG = hex:\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x64\x00\x61\x62\x63\x64\x65\x66\x67\x68
+@const DEFL2 = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff\x21
+@const DEFL2_TRUNC = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_compress_supported(out: ptr) -> i32
+@extern sa_std_compress_encode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_decode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_buffer_data(h: u64) -> ptr
+@extern sa_std_compress_buffer_len(h: u64) -> u64
+@extern sa_std_compress_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    f32p1 = shl 1, 32
+    f32p1 = add f32p1, 1
+    f32p4 = shl 1, 32
+    f32p4 = add f32p4, 4
+    f63p1 = add h63, 1
+    fneg32 = shl 1, 32
+    fneg32 = sub 1, fneg32
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_compress_encode(f63p1, &HI, 2, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    c = call @chk(v, 25)
+    cnt = add cnt, c
+    !c
+    gp = call @sa_std_compress_buffer_data(h)
+    v = eq gp, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&gp, 0, 31)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !f32p1
+    !f32p4
+    !f63p1
+    !fneg32
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "cp1 dec deflate trunc"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"hi"
+@const EMPTY = utf8:""
+@const BIN = hex:\x00\x01\x02\xff\x00\x41
+@const DEFL = hex:\x01\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRAIL = hex:\x01\x02\x00\xfd\xff\x68\x69\x99\x88
+@const DEFL_NLEN = hex:\x01\x02\x00\x00\x00\x68\x69
+@const DEFL_HUFF = hex:\x03\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRUNC = hex:\x01\x02\x00\xfd\xff\x68
+@const DEFL_HDRBITS = hex:\xf1\x02\x00\xfd\xff\x68\x69
+@const GZIPHI = hex:\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const GZIP_BADMAGIC = hex:\x1f\x8c\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const ZLIBHI = hex:\x78\x01\x01\x02\x00\xfd\xff\x68\x69\x01\x3b\x00\xd2
+@const GZIP_FNAME_TRUNC = hex:\x1f\x8b\x08\x08\x00\x00\x00\x00\x00\xff\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6a
+@const GZIP_FEXTRA_BIG = hex:\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x64\x00\x61\x62\x63\x64\x65\x66\x67\x68
+@const DEFL2 = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff\x21
+@const DEFL2_TRUNC = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_compress_supported(out: ptr) -> i32
+@extern sa_std_compress_encode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_decode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_buffer_data(h: u64) -> ptr
+@extern sa_std_compress_buffer_len(h: u64) -> u64
+@extern sa_std_compress_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    f32p1 = shl 1, 32
+    f32p1 = add f32p1, 1
+    f32p4 = shl 1, 32
+    f32p4 = add f32p4, 4
+    f63p1 = add h63, 1
+    fneg32 = shl 1, 32
+    fneg32 = sub 1, fneg32
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_compress_decode(3, &DEFL_TRUNC, 6, slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !f32p1
+    !f32p4
+    !f63p1
+    !fneg32
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "cp1 dec gzip len17"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"hi"
+@const EMPTY = utf8:""
+@const BIN = hex:\x00\x01\x02\xff\x00\x41
+@const DEFL = hex:\x01\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRAIL = hex:\x01\x02\x00\xfd\xff\x68\x69\x99\x88
+@const DEFL_NLEN = hex:\x01\x02\x00\x00\x00\x68\x69
+@const DEFL_HUFF = hex:\x03\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRUNC = hex:\x01\x02\x00\xfd\xff\x68
+@const DEFL_HDRBITS = hex:\xf1\x02\x00\xfd\xff\x68\x69
+@const GZIPHI = hex:\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const GZIP_BADMAGIC = hex:\x1f\x8c\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const ZLIBHI = hex:\x78\x01\x01\x02\x00\xfd\xff\x68\x69\x01\x3b\x00\xd2
+@const GZIP_FNAME_TRUNC = hex:\x1f\x8b\x08\x08\x00\x00\x00\x00\x00\xff\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6a
+@const GZIP_FEXTRA_BIG = hex:\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x64\x00\x61\x62\x63\x64\x65\x66\x67\x68
+@const DEFL2 = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff\x21
+@const DEFL2_TRUNC = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_compress_supported(out: ptr) -> i32
+@extern sa_std_compress_encode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_decode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_buffer_data(h: u64) -> ptr
+@extern sa_std_compress_buffer_len(h: u64) -> u64
+@extern sa_std_compress_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    f32p1 = shl 1, 32
+    f32p1 = add f32p1, 1
+    f32p4 = shl 1, 32
+    f32p4 = add f32p4, 4
+    f63p1 = add h63, 1
+    fneg32 = shl 1, 32
+    fneg32 = sub 1, fneg32
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_compress_decode(1, &GZIPHI, 17, slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !f32p1
+    !f32p4
+    !f63p1
+    !fneg32
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "cp1 dec len bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"hi"
+@const EMPTY = utf8:""
+@const BIN = hex:\x00\x01\x02\xff\x00\x41
+@const DEFL = hex:\x01\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRAIL = hex:\x01\x02\x00\xfd\xff\x68\x69\x99\x88
+@const DEFL_NLEN = hex:\x01\x02\x00\x00\x00\x68\x69
+@const DEFL_HUFF = hex:\x03\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRUNC = hex:\x01\x02\x00\xfd\xff\x68
+@const DEFL_HDRBITS = hex:\xf1\x02\x00\xfd\xff\x68\x69
+@const GZIPHI = hex:\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const GZIP_BADMAGIC = hex:\x1f\x8c\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const ZLIBHI = hex:\x78\x01\x01\x02\x00\xfd\xff\x68\x69\x01\x3b\x00\xd2
+@const GZIP_FNAME_TRUNC = hex:\x1f\x8b\x08\x08\x00\x00\x00\x00\x00\xff\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6a
+@const GZIP_FEXTRA_BIG = hex:\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x64\x00\x61\x62\x63\x64\x65\x66\x67\x68
+@const DEFL2 = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff\x21
+@const DEFL2_TRUNC = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_compress_supported(out: ptr) -> i32
+@extern sa_std_compress_encode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_decode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_buffer_data(h: u64) -> ptr
+@extern sa_std_compress_buffer_len(h: u64) -> u64
+@extern sa_std_compress_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    f32p1 = shl 1, 32
+    f32p1 = add f32p1, 1
+    f32p4 = shl 1, 32
+    f32p4 = add f32p4, 4
+    f63p1 = add h63, 1
+    fneg32 = shl 1, 32
+    fneg32 = sub 1, fneg32
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_compress_decode(3, &DEFL, h63, slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !f32p1
+    !f32p4
+    !f63p1
+    !fneg32
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "cp1 buffer unknown unk"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"hi"
+@const EMPTY = utf8:""
+@const BIN = hex:\x00\x01\x02\xff\x00\x41
+@const DEFL = hex:\x01\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRAIL = hex:\x01\x02\x00\xfd\xff\x68\x69\x99\x88
+@const DEFL_NLEN = hex:\x01\x02\x00\x00\x00\x68\x69
+@const DEFL_HUFF = hex:\x03\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRUNC = hex:\x01\x02\x00\xfd\xff\x68
+@const DEFL_HDRBITS = hex:\xf1\x02\x00\xfd\xff\x68\x69
+@const GZIPHI = hex:\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const GZIP_BADMAGIC = hex:\x1f\x8c\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const ZLIBHI = hex:\x78\x01\x01\x02\x00\xfd\xff\x68\x69\x01\x3b\x00\xd2
+@const GZIP_FNAME_TRUNC = hex:\x1f\x8b\x08\x08\x00\x00\x00\x00\x00\xff\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6a
+@const GZIP_FEXTRA_BIG = hex:\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x64\x00\x61\x62\x63\x64\x65\x66\x67\x68
+@const DEFL2 = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff\x21
+@const DEFL2_TRUNC = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_compress_supported(out: ptr) -> i32
+@extern sa_std_compress_encode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_decode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_buffer_data(h: u64) -> ptr
+@extern sa_std_compress_buffer_len(h: u64) -> u64
+@extern sa_std_compress_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    f32p1 = shl 1, 32
+    f32p1 = add f32p1, 1
+    f32p4 = shl 1, 32
+    f32p4 = add f32p4, 4
+    f63p1 = add h63, 1
+    fneg32 = shl 1, 32
+    fneg32 = sub 1, fneg32
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    gp = call @sa_std_compress_buffer_data(unk)
+    c = call @chk(gp, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(unk)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_compress_buffer_free(unk)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !f32p1
+    !f32p4
+    !f63p1
+    !fneg32
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "cp1 buffer free dead"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"hi"
+@const EMPTY = utf8:""
+@const BIN = hex:\x00\x01\x02\xff\x00\x41
+@const DEFL = hex:\x01\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRAIL = hex:\x01\x02\x00\xfd\xff\x68\x69\x99\x88
+@const DEFL_NLEN = hex:\x01\x02\x00\x00\x00\x68\x69
+@const DEFL_HUFF = hex:\x03\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRUNC = hex:\x01\x02\x00\xfd\xff\x68
+@const DEFL_HDRBITS = hex:\xf1\x02\x00\xfd\xff\x68\x69
+@const GZIPHI = hex:\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const GZIP_BADMAGIC = hex:\x1f\x8c\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const ZLIBHI = hex:\x78\x01\x01\x02\x00\xfd\xff\x68\x69\x01\x3b\x00\xd2
+@const GZIP_FNAME_TRUNC = hex:\x1f\x8b\x08\x08\x00\x00\x00\x00\x00\xff\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6a
+@const GZIP_FEXTRA_BIG = hex:\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x64\x00\x61\x62\x63\x64\x65\x66\x67\x68
+@const DEFL2 = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff\x21
+@const DEFL2_TRUNC = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_compress_supported(out: ptr) -> i32
+@extern sa_std_compress_encode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_decode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_buffer_data(h: u64) -> ptr
+@extern sa_std_compress_buffer_len(h: u64) -> u64
+@extern sa_std_compress_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    f32p1 = shl 1, 32
+    f32p1 = add f32p1, 1
+    f32p4 = shl 1, 32
+    f32p4 = add f32p4, 4
+    f63p1 = add h63, 1
+    fneg32 = shl 1, 32
+    fneg32 = sub 1, fneg32
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_compress_encode(3, &HI, 2, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    gp = call @sa_std_compress_buffer_data(h)
+    v = eq gp, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_compress_buffer_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_compress_buffer_free(h)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    gp = call @sa_std_compress_buffer_data(h)
+    c = call @chk(gp, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 8
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !f32p1
+    !f32p4
+    !f63p1
+    !fneg32
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "cp1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const HI = utf8:"hi"
+@const EMPTY = utf8:""
+@const BIN = hex:\x00\x01\x02\xff\x00\x41
+@const DEFL = hex:\x01\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRAIL = hex:\x01\x02\x00\xfd\xff\x68\x69\x99\x88
+@const DEFL_NLEN = hex:\x01\x02\x00\x00\x00\x68\x69
+@const DEFL_HUFF = hex:\x03\x02\x00\xfd\xff\x68\x69
+@const DEFL_TRUNC = hex:\x01\x02\x00\xfd\xff\x68
+@const DEFL_HDRBITS = hex:\xf1\x02\x00\xfd\xff\x68\x69
+@const GZIPHI = hex:\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const GZIP_BADMAGIC = hex:\x1f\x8c\x08\x00\x00\x00\x00\x00\x00\xff\x01\x02\x00\xfd\xff\x68\x69\xac\x2a\x93\xd8\x02\x00\x00\x00
+@const ZLIBHI = hex:\x78\x01\x01\x02\x00\xfd\xff\x68\x69\x01\x3b\x00\xd2
+@const GZIP_FNAME_TRUNC = hex:\x1f\x8b\x08\x08\x00\x00\x00\x00\x00\xff\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6a
+@const GZIP_FEXTRA_BIG = hex:\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x64\x00\x61\x62\x63\x64\x65\x66\x67\x68
+@const DEFL2 = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff\x21
+@const DEFL2_TRUNC = hex:\x00\x02\x00\xfd\xff\x68\x69\x01\x01\x00\xfe\xff
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_compress_supported(out: ptr) -> i32
+@extern sa_std_compress_encode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_decode(fmt: i32, data: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_compress_buffer_data(h: u64) -> ptr
+@extern sa_std_compress_buffer_len(h: u64) -> u64
+@extern sa_std_compress_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    buf = alloc 256
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    f32p1 = shl 1, 32
+    f32p1 = add f32p1, 1
+    f32p4 = shl 1, 32
+    f32p4 = add f32p4, 4
+    f63p1 = add h63, 1
+    fneg32 = shl 1, 32
+    fneg32 = sub 1, fneg32
+    i = 0
+    sp = 0
+    dp = 0
+    byte = 0
+    st = call @sa_std_compress_encode(1, &HI, 2, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    v = eq h, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_compress_buffer_len(h)
+    c = call @chk(v, 25)
+    cnt = add cnt, c
+    !c
+    gp = call @sa_std_compress_buffer_data(h)
+    v = eq gp, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&gp, 0, 31)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&gp, 1, 139)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&gp, 10, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&gp, 15, 104)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&gp, 24, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 9
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !h2
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !buf
+    !f32p1
+    !f32p4
+    !f63p1
+    !fneg32
+    !i
+    !sp
+    !dp
+    !byte
+    return 42|} in
+     panb1_count t ".Lcomp_loud_ptr:" = 1
+     && panb1_count t ".Lcomp_loud_store:" = 1
+     && panb1_count t ".Lcomp_panic101:" = 1
+     && panb1_count t ".Lcomp_buf_valid:" = 1
+     && panb1_count t "call .Lcomp_buf_valid" = 3
+     && panb1_count t "cmp r14, 1073741824" = 2
+     && panb1_count t "shl r14, 1" = 2
+     && panb1_count t "cmp r14, 18" = 1
+     && panb1_count t "cmp r12, 4" = 2);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
