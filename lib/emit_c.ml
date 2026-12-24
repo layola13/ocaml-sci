@@ -15785,6 +15785,11 @@ typedef struct {
 } sa_cx_rx_buf;
 static sa_cx_rx_buf *sa_cx_rx_bufs SA_UNUSED;
 static uint64_t sa_cx_rx_bufs_n SA_UNUSED;
+static SA_UNUSED int64_t sa_cx_rx_i63(int64_t v) {
+  int64_t r = (int64_t)(((uint64_t)v << 1) >> 1);
+  if (v & (int64_t)0x4000000000000000LL) r |= INT64_MIN;
+  return r;
+}
 static SA_UNUSED sa_cx_rx_prog *sa_cx_rx_find_prog(uint64_t h) {
   if ((int64_t)h < 0) return 0;
   for (uint64_t i = 0; i < sa_cx_rx_progs_n; i++)
@@ -15827,6 +15832,7 @@ static SA_UNUSED sa_cx_rx_buf *sa_cx_rx_find_buf(uint64_t h) {
 static SA_UNUSED int sa_cx_rx_input(void *ptr, int64_t len,
                                     int truncate_nul, int reject_nul,
                                     char **out, uint64_t *out_len) {
+  len = sa_cx_rx_i63(len);
   *out = 0;
   *out_len = 0;
   if (len <= 0) {
@@ -16769,6 +16775,7 @@ static SA_UNUSED uint64_t sa_cx_rx_do_match(uint64_t re, void *text,
 }
 static SA_UNUSED void *sa_cx_rx_group_ptr(uint64_t m, int64_t idx) {
   sa_cx_rx_match *e = sa_cx_rx_find_match(m);
+  idx = sa_cx_rx_i63(idx);
   if (!e || idx < 0 || idx > e->ngroups || e->gs[idx] < 0) return 0;
   if (!e->gptr[idx]) {
     uint64_t len = (uint64_t)(e->ge[idx] - e->gs[idx]);
@@ -16781,11 +16788,13 @@ static SA_UNUSED void *sa_cx_rx_group_ptr(uint64_t m, int64_t idx) {
 }
 static SA_UNUSED uint64_t sa_cx_rx_group_len(uint64_t m, int64_t idx) {
   sa_cx_rx_match *e = sa_cx_rx_find_match(m);
+  idx = sa_cx_rx_i63(idx);
   if (!e || idx < 0 || idx > e->ngroups || e->gs[idx] < 0) return 0;
   return (uint64_t)(e->ge[idx] - e->gs[idx]);
 }
 static SA_UNUSED uint64_t sa_cx_rx_group_start(uint64_t m, int64_t idx) {
   sa_cx_rx_match *e = sa_cx_rx_find_match(m);
+  idx = sa_cx_rx_i63(idx);
   if (!e || idx < 0 || idx > e->ngroups || e->gs[idx] < 0) return 0;
   return (uint64_t)e->gs[idx];
 }
@@ -16835,6 +16844,7 @@ static SA_UNUSED uint64_t sa_cx_rx_list_count(uint64_t l) {
 }
 static SA_UNUSED uint64_t sa_cx_rx_list_at(uint64_t l, int64_t idx) {
   sa_cx_rx_list *e = sa_cx_rx_find_list(l);
+  idx = sa_cx_rx_i63(idx);
   if (!e || idx < 0 || (uint64_t)idx >= e->n) return 0;
   char *copy = malloc((size_t)e->tlen + 1);
   if (e->tlen) memcpy(copy, e->text, (size_t)e->tlen);
@@ -16855,6 +16865,8 @@ static SA_UNUSED uint64_t sa_cx_rx_replace(uint64_t re, void *text,
                                            int64_t rlen, int global) {
   sa_cx_rx_prog *prog = sa_cx_rx_find_prog(re);
   if (!prog) return 0;
+  tlen = sa_cx_rx_i63(tlen);
+  rlen = sa_cx_rx_i63(rlen);
   if ((tlen > 0 && !text) || (rlen > 0 && !repl)) return 0;
   char *tcopy, *rcopy;
   uint64_t n, rn;
@@ -17022,6 +17034,7 @@ static SA_UNUSED uint64_t sa_cx_rx_split_count(uint64_t s) {
 }
 static SA_UNUSED void *sa_cx_rx_split_ptr(uint64_t s, int64_t idx) {
   sa_cx_rx_split *e = sa_cx_rx_find_split(s);
+  idx = sa_cx_rx_i63(idx);
   if (!e || idx < 0 || (uint64_t)idx >= e->n || e->ps[idx] < 0)
     return 0;
   if (!e->pptr[idx]) {
@@ -17035,6 +17048,7 @@ static SA_UNUSED void *sa_cx_rx_split_ptr(uint64_t s, int64_t idx) {
 }
 static SA_UNUSED uint64_t sa_cx_rx_split_len(uint64_t s, int64_t idx) {
   sa_cx_rx_split *e = sa_cx_rx_find_split(s);
+  idx = sa_cx_rx_i63(idx);
   if (!e || idx < 0 || (uint64_t)idx >= e->n || e->ps[idx] < 0)
     return 0;
   return (uint64_t)(e->pe[idx] - e->ps[idx]);
