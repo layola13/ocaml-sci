@@ -1,0 +1,2745 @@
+(* BA async: true-suspension async/await, modelled on the
+   original Zig SLA semantics (sa_plugin_sla 0679f0f, read as
+   text only):
+
+   - [async fn f(...) -> T] does not run its body at the call;
+     the call constructs a future state machine.  Polling runs
+     the body until it awaits a pending future (suspend,
+     poll = false) or completes (poll = true).  Awaiting a
+     ready future does not suspend.
+   - [future::ready(v)] is ready on the first poll,
+     [future::pending::<T>()] never becomes ready, and
+     [future::defer_ready(v)] is pending on its first poll and
+     ready on the second (so N sequential defer_ready awaits
+     complete on poll N+1).
+   - [future::join2] completes when both children are ready
+     (polling both each time); [future::select2] completes
+     with the first ready side (left polled first).
+   - [task::new/poll/is_ready/state/result]: [task::poll]
+     returns true only on the poll that transitions the task
+     to ready; later polls return false and keep the result.
+   - [executor::new/poll_one/poll_ready_count] over an array
+     or [Vec<Task<T>>] of tasks.
+   - [poll::ready/pending/is_ready/is_pending/value].
+   - [.await] (or prefix [await]) inside an [async fn]
+     suspends; in a sync function it block-on polls to
+     completion (the original's sync await).
+   - BE: [delay_ms(ms)] is a timer future (element [i32],
+     value 0): construction stamps the deadline
+     (monotonic [sa_time_instant_ns] + ms), polls before the
+     deadline are pending, the first poll at/after it is
+     ready -- so [select2] over two delays picks the earlier
+     deadline and a task-driven delay completes only after
+     real time passes (original
+     test_unit_async_await_loop_future).
+   - BE: [thread_sleep(Duration::from_millis(n))] and
+     [thread::sleep(Duration::from_millis(n))] block the
+     calling thread ([sa_time_sleep_ms]); inside an async fn
+     the sleep runs in the poll segment that reaches it
+     (original block_on_direct / rosetta 09 shape).
+   - BE: [vec(f1, f2, ...)] builds a [Vec<future<T>>] queue
+     and [queue.pop()] yields [Option<future<T>>], so the
+     original [while let Some(task) = queue.pop()] drain
+     (parser-desugared to a match loop) block-on awaits each
+     future in LIFO order.
+
+   Implementation: a whole-program AST transform run before
+   monomorphization.  Every future is the runtime struct
+   [__SlaFut] (kind/stage/value, 16 scalar state slots, two
+   child-future vectors).  Each async function becomes a
+   constructor (capturing parameters into slots/child slots)
+   plus one poll segment function per suspension point; the
+   segment graph is the state machine, [stage] is the resume
+   segment id, and locals live in slots across suspension.
+   Two interleaved tasks of one async fn hold independent
+   [__SlaFut] values, so their state cannot interfere.
+
+   Subset (loud errors outside it): future element types are
+   integer/bool/void (plus the join2 pair / select2 either
+   results); async parameters and locals that live across an
+   await are scalar or future-typed (at most 16 scalar slots
+   and 2 child futures); awaits appear in statement position
+   after hoisting out of plain expressions (not in loop/if
+   conditions, short-circuit operands, closures or macros). *)
+
+open Sla_ast
+
+let err span msg = Sla_error.error span ("async: " ^ msg)
+
+let dummy = Sla_error.dummy_span
+let expr ?(span = dummy) edesc = { edesc; espan = span }
+let stmt ?(span = dummy) sdesc = { sdesc; sspan = span }
+let ident ?span name = expr ?span (Ident name)
+let int_lit ?span n = expr ?span (Int_lit (string_of_int n, None))
+let bool_lit ?span b = expr ?span (Bool_lit b)
+let i64_ty = Prim Sa_types.I64
+let bool_ty = Prim Sa_types.I1
+let fut_struct_ty = Struct_ty "__SlaFut"
+let task_struct_ty = Struct_ty "__SlaTask"
+
+let is_int_prim = function
+  | Sa_types.I8 | Sa_types.I16 | Sa_types.I32 | Sa_types.I64
+  | Sa_types.U8 | Sa_types.U16 | Sa_types.U32 | Sa_types.U64 -> true
+  | _ -> false
+
+(* Element type of a future: scalar prim, void, or the
+   join2/select2 result structs. *)
+let check_elem span = function
+  | Prim p when is_int_prim p || p = Sa_types.I1 || p = Sa_types.Void -> ()
+  | Struct_ty ("__SlaPair" | "__SlaEither") -> ()
+  | _ ->
+      err span
+        "future element type is not in the async subset \
+         (integer/bool/void futures only)"
+
+let rec rewrite_ty = function
+  | Future_ty elem -> check_elem dummy elem; fut_struct_ty
+  | Task_ty elem -> check_elem dummy elem; task_struct_ty
+  | Vec_ty elem -> Vec_ty (rewrite_ty elem)
+  | Array_ty (elem, n) -> Array_ty (rewrite_ty elem, n)
+  | Box_ty elem -> Box_ty (rewrite_ty elem)
+  | Refcell_ty elem -> Refcell_ty (rewrite_ty elem)
+  | Slice_ty elem -> Slice_ty (rewrite_ty elem)
+  | Ref_ty elem -> Ref_ty (rewrite_ty elem)
+  | Iter_ty elem -> Iter_ty (rewrite_ty elem)
+  | Generic_ty (name, args) -> Generic_ty (name, List.map rewrite_ty args)
+  | Closure_ty (params, ret) ->
+      Closure_ty (List.map rewrite_ty params, rewrite_ty ret)
+  | ty -> ty
+
+(* Value classification for the transform's light typing. *)
+type vty =
+  | VScalar of ty
+  | VFut of ty (* element type *)
+  | VTask of ty
+  | VPair
+  | VEither
+  | VPoll of ty
+  | VExec
+  | VVecFut of ty (* Vec<future<elem>> queue (BE) *)
+  | VOptFut of ty (* Option<future<elem>> (BE) *)
+  | VOther of ty
+
+let vty_of_ty = function
+  | Future_ty elem -> VFut elem
+  | Task_ty elem -> VTask elem
+  | Vec_ty (Future_ty elem) -> VVecFut elem
+  | Vec_ty (Struct_ty "__SlaFut") -> VVecFut i64_ty
+  | Generic_ty ("Option", [ Future_ty elem ]) -> VOptFut elem
+  | Generic_ty ("Option", [ Struct_ty "__SlaFut" ]) -> VOptFut i64_ty
+  | Struct_ty "__SlaPair" -> VPair
+  | Struct_ty "__SlaEither" -> VEither
+  | Struct_ty "__SlaFut" -> VFut i64_ty
+  | Struct_ty "__SlaTask" -> VTask i64_ty
+  | Struct_ty "__SlaExec" -> VExec
+  | Struct_ty "__SlaPoll" -> VPoll i64_ty
+  | Prim _ as ty -> VScalar ty
+  | ty -> VOther ty
+
+let ty_of_vty = function
+  | VScalar ty -> ty
+  | VFut _ -> fut_struct_ty
+  | VTask _ -> task_struct_ty
+  | VPair -> Struct_ty "__SlaPair"
+  | VEither -> Struct_ty "__SlaEither"
+  | VPoll _ -> Struct_ty "__SlaPoll"
+  | VExec -> Struct_ty "__SlaExec"
+  | VVecFut _ -> Vec_ty fut_struct_ty
+  | VOptFut _ -> Generic_ty ("Option", [ fut_struct_ty ])
+  | VOther ty -> ty
+
+(* Cast an i64 slot/value to [ty] (bool is 0/1 in slots). *)
+let of_i64 span ty e =
+  match ty with
+  | Prim Sa_types.I1 -> expr ~span (Binary (Ne, e, int_lit ~span 0))
+  | Prim Sa_types.Void -> int_lit ~span 0
+  | Prim Sa_types.I64 -> e
+  | Prim _ -> expr ~span (Cast (e, ty))
+  | _ -> e
+
+let to_i64 span ty e =
+  match ty with
+  | Prim Sa_types.I1 ->
+      expr ~span
+        (If_expr
+           ( e,
+             { stmts = []; tail = Some (int_lit ~span 1) },
+             Some { stmts = []; tail = Some (int_lit ~span 0) } ))
+  | Prim Sa_types.Void -> int_lit ~span 0
+  | Prim Sa_types.I64 -> e
+  | Prim _ -> expr ~span (Cast (e, i64_ty))
+  | _ -> e
+
+let slot_name i = Printf.sprintf "s%d" i
+let n_slots = 16
+
+(* A future struct literal with the given kind/stage/value and
+   child expressions (already rewritten). *)
+let fut_lit span ~kind ~stage ~value ~slots ~child ~child2 =
+  let slot_fields =
+    List.init n_slots (fun i ->
+        ( slot_name i,
+          match List.assoc_opt i slots with
+          | Some e -> e
+          | None -> int_lit ~span 0 ))
+  in
+  let child_field = function
+    | Some e -> expr ~span (Call ("__sla_fut_vec1", [ e ]))
+    | None ->
+        expr ~span
+          (Assoc_call ("Vec", "new", []))
+  in
+  expr ~span
+    (Struct_lit
+       ( "__SlaFut",
+         [ ("kind", int_lit ~span kind); ("stage", int_lit ~span stage);
+           ("value", value) ]
+         @ slot_fields
+         @ [ ("child", child_field child);
+             ("child2", child_field child2) ],
+         None ))
+
+type fn_info = {
+  async_ret : ty option; (* Some elem = async fn *)
+  sync_ret : vty;
+  kind_id : int;
+}
+
+type ctx = {
+  fns : (string, fn_info) Hashtbl.t;
+  methods : (string * string, fn_info) Hashtbl.t;
+  structs : (string, (string * ty) list) Hashtbl.t;
+  mutable fresh : int;
+}
+
+let fresh ctx prefix =
+  let n = ctx.fresh in
+  ctx.fresh <- n + 1;
+  Printf.sprintf "__ba_%s%d" prefix n
+
+(* Binding location inside an async state machine. *)
+type loc =
+  | LSlot of int (* scalar slot *)
+  | LChild of int (* 0 = child, 1 = child2 *)
+  | LPair of int * int (* two scalar slots *)
+  | LStruct of (string * int * ty) list
+      (* struct local with scalar fields in slots *)
+  | LPlain (* sync context: a plain local *)
+
+type binding = { bname : string; bvty : vty; bloc : loc }
+
+let lookup env name = List.find_opt (fun b -> b.bname = name) env
+
+let child_field_name = function 0 -> "child" | _ -> "child2"
+
+(* Read a binding as an expression.  [in_async] reads go
+   through the state struct [st]. *)
+let read_binding span b =
+  match b.bloc with
+  | LPlain -> ident ~span b.bname
+  | LSlot i ->
+      let ty = match b.bvty with VScalar ty -> ty | _ -> i64_ty in
+      of_i64 span ty (expr ~span (Field (ident ~span "st", slot_name i)))
+  | LChild c ->
+      expr ~span
+        (Index
+           ( expr ~span (Field (ident ~span "st", child_field_name c)),
+             int_lit ~span 0 ))
+  | LStruct fields ->
+      let sname =
+        match b.bvty with VOther (Struct_ty n) -> n | _ -> "__SlaPair"
+      in
+      expr ~span
+        (Struct_lit
+           ( sname,
+             List.map
+               (fun (fname, i, fty) ->
+                  ( fname,
+                    of_i64 span fty
+                      (expr ~span
+                         (Field (ident ~span "st", slot_name i))) ))
+               fields,
+             None ))
+  | LPair (i, j) ->
+      let f1, f2 =
+        match b.bvty with
+        | VEither -> ("side", "value")
+        | _ -> ("left", "right")
+      in
+      let sname =
+        match b.bvty with VEither -> "__SlaEither" | _ -> "__SlaPair"
+      in
+      expr ~span
+        (Struct_lit
+           ( sname,
+             [ (f1, expr ~span (Field (ident ~span "st", slot_name i)));
+               (f2, expr ~span (Field (ident ~span "st", slot_name j))) ],
+             None ))
+
+(* Extract a completed future's result.  [fut] is an expression
+   denoting the future value (a place or a plain local). *)
+let extract span elem fut =
+  match elem with
+  | Struct_ty "__SlaPair" ->
+      expr ~span
+        (Struct_lit
+           ( "__SlaPair",
+             [ ("left", expr ~span (Field (fut, "value")));
+               ( "right",
+                 expr ~span (Field (fut, slot_name 0)) ) ],
+             None ))
+  | Struct_ty "__SlaEither" ->
+      expr ~span
+        (Struct_lit
+           ( "__SlaEither",
+             [ ("side", expr ~span (Field (fut, slot_name 0)));
+               ("value", expr ~span (Field (fut, "value"))) ],
+             None ))
+  | ty -> of_i64 span ty (expr ~span (Field (fut, "value")))
+
+let elem_of_vty span = function
+  | VFut elem -> elem
+  | _ -> err span "await of a non-future value"
+
+(* Async state-machine builder state (one per async fn). *)
+type terminator =
+  | TJump of int
+  | TReturn of expr
+  | TAwait of int * stmt list * int
+      (* child slot, bind statements reading [__ba_c], cont *)
+  | TBranch of expr * int * int
+
+type segment = {
+  sid : int;
+  mutable sstmts : stmt list;
+  mutable term : terminator;
+}
+
+type astate = {
+  actx : ctx;
+  afname : string;
+  aret : ty;
+  mutable next_slot : int;
+  child_used : bool array;
+  mutable segments : segment list;
+  mutable seg_counter : int;
+}
+
+type mode = Sync | Async of astate
+
+let alloc_slot ast span =
+  if ast.next_slot >= n_slots then
+    err span
+      "async function needs more than 16 scalar state slots \
+       (too many parameters/locals live across await)";
+  let i = ast.next_slot in
+  ast.next_slot <- i + 1;
+  i
+
+let alloc_child ast span =
+  if not ast.child_used.(0) then begin
+    ast.child_used.(0) <- true; 0
+  end else if not ast.child_used.(1) then begin
+    ast.child_used.(1) <- true; 1
+  end else
+    err span
+      "async function holds more than 2 child futures at once \
+       (not in the async subset)"
+
+let is_place e =
+  match e.edesc with
+  | Ident _ | Field _ | Index _ -> true
+  | _ -> false
+
+(* BE: blocking sleep statement for [thread_sleep] /
+   [thread::sleep]; [ms] is the rewritten millisecond value
+   ([Duration::from_millis] rewrites to a plain u64 count). *)
+let sleep_stmt span ms =
+  stmt ~span
+    (Expr_stmt
+       (expr ~span
+          (Call
+             ( "sa_time_sleep_ms",
+               [ expr ~span (Cast (ms, Prim Sa_types.U64)) ] ))))
+
+let rec rw_expr ctx mode env ~allow_await (e : expr) :
+    stmt list * expr * vty =
+  let span = e.espan in
+  let rw = rw_expr ctx mode env ~allow_await in
+  let rw_noawait = rw_expr ctx mode env ~allow_await:false in
+  let rw_list es =
+    let (pre, es', vtys) =
+      List.fold_left
+        (fun (pre, es', vtys) e ->
+           let (p, e', v) = rw e in
+           (pre @ p, es' @ [ e' ], vtys @ [ v ]))
+        ([], [], []) es
+    in
+    (pre, es', vtys)
+  in
+  match e.edesc with
+  | Int_lit (_, Some p) -> ([], e, VScalar (Prim p))
+  | Int_lit _ -> ([], e, VScalar i64_ty)
+  | Float_lit _ -> ([], e, VScalar (Prim Sa_types.F64))
+  | String_lit _ -> ([], e, VScalar (Prim Sa_types.Ptr))
+  | Bool_lit _ -> ([], e, VScalar bool_ty)
+  | Ident name -> (
+      match lookup env name with
+      | Some b -> ([], read_binding span b, b.bvty)
+      | None -> ([], e, VOther i64_ty))
+  | Await inner ->
+      if not allow_await then
+        err span
+          "await in this position is not in the async subset \
+           (await a future in statement position)";
+      let (pre, inner', v) = rw_noawait inner in
+      let elem = elem_of_vty span v in
+      (* Sync block-on: poll until ready, then extract. *)
+      let fname = fresh ctx "f" in
+      let poll_call =
+        expr ~span
+          (Call ("__sla_fut_poll", [ expr ~span (Borrow (ident ~span fname)) ]))
+      in
+      let pre =
+        pre
+        @ [ stmt ~span (Let (fname, Some fut_struct_ty, inner'));
+            stmt ~span
+              (While
+                 ( expr ~span (Unary (Not, poll_call)),
+                   { stmts = []; tail = None } )) ]
+      in
+      (pre, extract span elem (ident ~span fname),
+       (match elem with
+        | Struct_ty "__SlaPair" -> VPair
+        | Struct_ty "__SlaEither" -> VEither
+        | ty -> VScalar ty))
+  | Call (name, args) -> (
+      let user_defined = Hashtbl.mem ctx.fns name in
+      match (name, args) with
+      | ("delay_ms", [ ms ]) when not user_defined ->
+          (* BE timer future: deadline stamped at
+             construction into slot 0 (monotonic ns). *)
+          let (pre, ms', _) = rw ms in
+          let deadline =
+            expr ~span
+              (Binary
+                 ( Add,
+                   expr ~span
+                     (Cast
+                        ( expr ~span
+                            (Call ("sa_time_instant_ns", [])),
+                          i64_ty )),
+                   expr ~span
+                     (Binary
+                        ( Mul,
+                          expr ~span (Cast (ms', i64_ty)),
+                          int_lit ~span 1000000 )) ))
+          in
+          ( pre,
+            fut_lit span ~kind:5 ~stage:0 ~value:(int_lit ~span 0)
+              ~slots:[ (0, deadline) ] ~child:None ~child2:None,
+            VFut (Prim Sa_types.I32) )
+      | ("delay_ms", _) when not user_defined ->
+          err span "delay_ms takes one argument (milliseconds)"
+      | ("thread_sleep", [ ms ]) when not user_defined ->
+          let (pre, ms', _) = rw ms in
+          ( pre @ [ sleep_stmt span ms' ],
+            int_lit ~span 0,
+            VScalar (Prim Sa_types.Void) )
+      | ("thread_sleep", _) when not user_defined ->
+          err span "thread_sleep takes one argument (a Duration)"
+      | ("vec", _ :: _) when not user_defined -> (
+          let (pre, args', vtys) = rw_list args in
+          match vtys with
+          | VFut elem :: _
+            when List.for_all
+                   (function VFut _ -> true | _ -> false)
+                   vtys ->
+              (* BE future queue: [vec(f1, f2, ...)] is a
+                 [Vec<future<T>>] pushed in written order
+                 (pop therefore drains LIFO, as the
+                 original while-let queue test observes
+                 only the sum). *)
+              let vname = fresh ctx "queue" in
+              let pushes =
+                List.map
+                  (fun a' ->
+                     stmt ~span
+                       (Expr_stmt
+                          (expr ~span
+                             (Method_call
+                                (ident ~span vname, "push", [ a' ])))))
+                  args'
+              in
+              ( pre
+                @ [ stmt ~span
+                      (Let
+                         ( vname, Some (Vec_ty fut_struct_ty),
+                           expr ~span
+                             (Assoc_call ("Vec", "new", [])) )) ]
+                @ pushes,
+                ident ~span vname,
+                VVecFut elem )
+          | _ ->
+              (pre, expr ~span (Call (name, args')), VOther i64_ty))
+      | _ ->
+          let (pre, args', _) = rw_list args in
+          let v =
+            match Hashtbl.find_opt ctx.fns name with
+            | Some { async_ret = Some elem; _ } -> VFut elem
+            | Some info -> info.sync_ret
+            | None -> VOther i64_ty
+          in
+          (pre, expr ~span (Call (name, args')), v))
+  | Method_call (recv, mname, args) ->
+      let (pre, recv', rv) = rw recv in
+      let (pre2, args', _) = rw_list args in
+      let v =
+        match (rv, mname) with
+        | (VVecFut elem, "pop") -> VOptFut elem
+        | (VOptFut elem, "unwrap") -> VFut elem
+        | (VVecFut _, "len") -> VScalar (Prim Sa_types.U64)
+        | (VVecFut _, "push") -> VScalar (Prim Sa_types.Void)
+        | (VOther (Vec_ty elem), "pop") ->
+            VOther (Generic_ty ("Option", [ elem ]))
+        | (VOther (Generic_ty ("Option", [ elem ])), "unwrap") ->
+            vty_of_ty elem
+        | (VOther (Struct_ty tname), _)
+        | (VOther (Enum_ty tname), _) -> (
+            match Hashtbl.find_opt ctx.methods (tname, mname) with
+            | Some { async_ret = Some elem; _ } -> VFut elem
+            | Some info -> info.sync_ret
+            | None -> VOther i64_ty)
+        | _ -> VOther i64_ty
+      in
+      (pre @ pre2, expr ~span (Method_call (recv', mname, args')), v)
+  | Assoc_call (tname, member, args) ->
+      rw_assoc ctx mode env ~allow_await span tname member args
+  | Binary ((And | Or) as op, a, b) ->
+      let (pre, a', _) = rw a in
+      let (pre2, b', _) = rw_noawait b in
+      if pre2 <> [] then
+        err span "await in a short-circuit operand is not in the async subset";
+      (pre, expr ~span (Binary (op, a', b')), VScalar bool_ty)
+  | Binary (op, a, b) ->
+      let (pre, a', av) = rw a in
+      let (pre2, b', _) = rw b in
+      let v =
+        match op with
+        | Eq | Ne | Lt | Le | Gt | Ge | And | Or -> VScalar bool_ty
+        | _ -> av
+      in
+      (pre @ pre2, expr ~span (Binary (op, a', b')), v)
+  | Unary (op, a) ->
+      let (pre, a', av) = rw a in
+      (pre, expr ~span (Unary (op, a')),
+       if op = Not then VScalar bool_ty else av)
+  | If_expr (cond, then_b, else_b) ->
+      (* Sync: an await in the condition block-on polls once,
+         hoisted before the enclosing statement.  Async mode
+         passes [allow_await=false] here (the segment compiler
+         owns branch awaits). *)
+      let (pre, cond', _) = rw cond in
+      let then_b' = rw_block ctx mode env then_b in
+      let else_b' = Option.map (rw_block ctx mode env) else_b in
+      (pre, expr ~span (If_expr (cond', then_b', else_b')), VOther i64_ty)
+  | Array_lit elems ->
+      let (pre, elems', vtys) = rw_list elems in
+      let elem_ty =
+        match vtys with v :: _ -> ty_of_vty v | [] -> i64_ty
+      in
+      (pre, expr ~span (Array_lit elems'),
+       VOther (Array_ty (elem_ty, List.length elems)))
+  | Array_repeat (v, n) ->
+      let (pre, v', vv) = rw v in
+      (pre, expr ~span (Array_repeat (v', n)),
+       VOther (Array_ty (ty_of_vty vv, n)))
+  | Index (a, i) ->
+      let (pre, a', av) = rw a in
+      let (pre2, i', _) = rw i in
+      let v =
+        match av with
+        | VVecFut elem -> VFut elem
+        | VOther (Vec_ty (Struct_ty "__SlaTask")) -> VTask i64_ty
+        | VOther (Vec_ty elem) -> vty_of_ty elem
+        | VOther (Array_ty (elem, _)) -> vty_of_ty elem
+        | _ -> VOther i64_ty
+      in
+      (pre @ pre2, expr ~span (Index (a', i')), v)
+  | Struct_lit (name, fields, update) ->
+      let (pre, fields') =
+        List.fold_left
+          (fun (pre, fields') (fname, fe) ->
+             let (p, fe', _) = rw fe in
+             (pre @ p, fields' @ [ (fname, fe') ]))
+          ([], []) fields
+      in
+      let (pre2, update') =
+        match update with
+        | Some u ->
+            let (p, u', _) = rw u in
+            (p, Some u')
+        | None -> ([], None)
+      in
+      (pre @ pre2, expr ~span (Struct_lit (name, fields', update')),
+       VOther (Struct_ty name))
+  | Enum_lit (name, variant, fields) ->
+      let (pre, fields') =
+        List.fold_left
+          (fun (pre, fields') (fname, fe) ->
+             let (p, fe', _) = rw fe in
+             (pre @ p, fields' @ [ (fname, fe') ]))
+          ([], []) fields
+      in
+      (pre, expr ~span (Enum_lit (name, variant, fields')),
+       VOther (Enum_ty name))
+  | Field (a, fname) -> (
+      match a.edesc with
+      | Ident base -> (
+          match lookup env (base ^ "." ^ fname) with
+          | Some b -> ([], read_binding span b, b.bvty)
+          | None -> rw_field ctx mode env ~allow_await span a fname)
+      | _ -> rw_field ctx mode env ~allow_await span a fname)
+  | Match_expr (scrut, arms) ->
+      let (pre, scrut', sv) = rw_noawait scrut in
+      (* BE: a [Some(name)] binder over an
+         [Option<future<T>>] (the while-let queue drain) is
+         future-typed in the arm, so [name.await] resolves;
+         scalar Option binders keep their element type. *)
+      let binder_vty =
+        match sv with
+        | VOptFut elem -> VFut elem
+        | VOther (Generic_ty ("Option", [ elem ])) -> vty_of_ty elem
+        | _ -> VOther i64_ty
+      in
+      let arms' =
+        List.map
+          (fun (arm : match_arm) ->
+             let env' =
+               match arm.pat.pdesc with
+               | PSome [ name ] when name <> "_" ->
+                   { bname = name; bvty = binder_vty; bloc = LPlain }
+                   :: env
+               | _ -> env
+             in
+             { arm with
+               guard =
+                 Option.map
+                   (fun g ->
+                      let (_, g', _) =
+                        rw_expr ctx mode env' ~allow_await:false g
+                      in
+                      g')
+                   arm.guard;
+               body = rw_block ctx mode env' arm.body })
+          arms
+      in
+      (pre, expr ~span (Match_expr (scrut', arms')), VOther i64_ty)
+  | Switch_expr (scrut, cases) ->
+      let (pre, scrut', _) = rw_noawait scrut in
+      let cases' =
+        List.map
+          (fun c -> { c with sbody = rw_block ctx mode env c.sbody })
+          cases
+      in
+      (pre, expr ~span (Switch_expr (scrut', cases')), VOther i64_ty)
+  | Cast (a, ty) ->
+      let (pre, a', _) = rw a in
+      (pre, expr ~span (Cast (a', rewrite_ty ty)), vty_of_ty ty)
+  | Ref a ->
+      let (pre, a', av) = rw a in
+      (pre, expr ~span (Ref a'), av)
+  | Borrow a ->
+      let (pre, a', av) = rw a in
+      (pre, expr ~span (Borrow a'), av)
+  | Deref a ->
+      let (pre, a', av) = rw a in
+      let v =
+        match av with
+        | VOther (Box_ty elem) -> vty_of_ty elem
+        | VOther (Refcell_ty elem) -> vty_of_ty elem
+        | _ -> av
+      in
+      (pre, expr ~span (Deref a'), v)
+  | Try a ->
+      let (pre, a', av) = rw a in
+      (pre, expr ~span (Try a'), av)
+  | Closure (params, body) ->
+      let env' =
+        List.map
+          (fun p ->
+             { bname = p.cpname;
+               bvty = (match p.cpty with Some ty -> vty_of_ty ty | None -> VOther i64_ty);
+               bloc = LPlain })
+          params
+        @ env
+      in
+      let (_, body', bv) =
+        rw_expr ctx mode env' ~allow_await:false body
+      in
+      ( [],
+        expr ~span
+          (Closure
+             ( List.map
+                 (fun p ->
+                    { p with cpty = Option.map rewrite_ty p.cpty })
+                 params,
+               body' )),
+        bv )
+  | Apply (f, args) ->
+      let (pre, f', _) = rw f in
+      let (pre2, args', _) = rw_list args in
+      (pre @ pre2, expr ~span (Apply (f', args')), VOther i64_ty)
+  | Generic_call (name, targs, args) ->
+      let (pre, args', _) = rw_list args in
+      ( pre,
+        expr ~span
+          (Generic_call (name, List.map rewrite_ty targs, args')),
+        VOther i64_ty )
+  | Generic_struct_lit (name, targs, fields, update) ->
+      let (pre, fields') =
+        List.fold_left
+          (fun (pre, fields') (fname, fe) ->
+             let (p, fe', _) = rw fe in
+             (pre @ p, fields' @ [ (fname, fe') ]))
+          ([], []) fields
+      in
+      let (pre2, update') =
+        match update with
+        | Some u -> let (p, u', _) = rw u in (p, Some u')
+        | None -> ([], None)
+      in
+      ( pre @ pre2,
+        expr ~span
+          (Generic_struct_lit
+             (name, List.map rewrite_ty targs, fields', update')),
+        VOther (Struct_ty name) )
+  | Generic_enum_lit (name, targs, variant, fields) ->
+      let (pre, fields') =
+        List.fold_left
+          (fun (pre, fields') (fname, fe) ->
+             let (p, fe', _) = rw fe in
+             (pre @ p, fields' @ [ (fname, fe') ]))
+          ([], []) fields
+      in
+      ( pre,
+        expr ~span
+          (Generic_enum_lit
+             (name, List.map rewrite_ty targs, variant, fields')),
+        VOther (Enum_ty name) )
+  | Some_ctor a ->
+      let (pre, a', _) = rw a in
+      (pre, expr ~span (Some_ctor a'), VOther i64_ty)
+  | None_ctor -> ([], e, VOther i64_ty)
+  | Ok_ctor a ->
+      let (pre, a', _) = rw a in
+      (pre, expr ~span (Ok_ctor a'), VOther i64_ty)
+  | Err_ctor a ->
+      let (pre, a', _) = rw a in
+      (pre, expr ~span (Err_ctor a'), VOther i64_ty)
+
+and rw_assoc ctx mode env ~allow_await span tname member args =
+  let rw = rw_expr ctx mode env ~allow_await in
+  let rw_args () =
+    List.fold_left
+      (fun (pre, args', vtys) a ->
+         let (p, a', v) = rw a in
+         (pre @ p, args' @ [ a' ], vtys @ [ v ]))
+      ([], [], []) args
+  in
+  let split_turbo member =
+    match String.index_opt member '@' with
+    | Some i ->
+        ( String.sub member 0 i,
+          Some (String.sub member (i + 1) (String.length member - i - 1)) )
+    | None -> (member, None)
+  in
+  let (member, turbo) = split_turbo member in
+  let turbo_elem () =
+    match turbo with
+    | Some "i32" -> Prim Sa_types.I32
+    | Some "i64" -> i64_ty
+    | Some "u64" -> Prim Sa_types.U64
+    | Some "u32" -> Prim Sa_types.U32
+    | Some "i1" -> bool_ty
+    | Some other ->
+        err span
+          (Printf.sprintf
+             "future::pending::<%s> is not in the async subset" other)
+    | None -> i64_ty
+  in
+  match (tname, member) with
+  | ("future", ("ready" | "defer_ready")) -> (
+      match args with
+      | [ a ] ->
+          let (pre, a', av) = rw a in
+          let elem =
+            match av with VScalar ty -> ty | _ -> i64_ty
+          in
+          check_elem span elem;
+          let kind = if member = "ready" then 0 else 2 in
+          let stage = if member = "ready" then 2 else 0 in
+          ( pre,
+            fut_lit span ~kind ~stage
+              ~value:(to_i64 span elem a') ~slots:[] ~child:None
+              ~child2:None,
+            VFut elem )
+      | _ -> err span ("future::" ^ member ^ " takes one argument"))
+  | ("future", "pending") ->
+      let elem = turbo_elem () in
+      ( [],
+        fut_lit span ~kind:1 ~stage:0 ~value:(int_lit ~span 0)
+          ~slots:[] ~child:None ~child2:None,
+        VFut elem )
+  | ("future", ("join2" | "select2")) -> (
+      match args with
+      | [ a; b ] ->
+          let (pre, a', av) = rw a in
+          let (pre2, b', _) = rw b in
+          ignore (elem_of_vty span av);
+          let kind = if member = "join2" then 3 else 4 in
+          let elem =
+            if member = "join2" then Struct_ty "__SlaPair"
+            else Struct_ty "__SlaEither"
+          in
+          ( pre @ pre2,
+            fut_lit span ~kind ~stage:0 ~value:(int_lit ~span 0)
+              ~slots:[] ~child:(Some a') ~child2:(Some b'),
+            VFut elem )
+      | _ -> err span ("future::" ^ member ^ " takes two arguments"))
+  | ("future", ("pair_left" | "pair_right" | "either_side"
+                | "either_left" | "either_right")) -> (
+      match args with
+      | [ a ] ->
+          let (pre, a', _) = rw a in
+          let field =
+            match member with
+            | "pair_left" | "either_left" -> "left"
+            | "pair_right" -> "right"
+            | "either_side" -> "side"
+            | _ -> "value"
+          in
+          (* either_left/right read the either value field *)
+          let a'' =
+            if member = "either_left" || member = "either_right" then
+              expr ~span (Field (a', "value"))
+            else expr ~span (Field (a', field))
+          in
+          (pre, a'', VScalar i64_ty)
+      | _ -> err span ("future::" ^ member ^ " takes one argument"))
+  | ("poll", "ready") -> (
+      match args with
+      | [ a ] ->
+          let (pre, a', av) = rw a in
+          let elem = match av with VScalar ty -> ty | _ -> i64_ty in
+          ( pre,
+            expr ~span
+              (Struct_lit
+                 ( "__SlaPoll",
+                   [ ("ready", int_lit ~span 1);
+                     ("value", to_i64 span elem a') ],
+                   None )),
+            VPoll elem )
+      | _ -> err span "poll::ready takes one argument")
+  | ("poll", "pending") ->
+      ( [],
+        expr ~span
+          (Struct_lit
+             ( "__SlaPoll",
+               [ ("ready", int_lit ~span 0);
+                 ("value", int_lit ~span 0) ],
+               None )),
+        VPoll (turbo_elem ()) )
+  | ("poll", ("is_ready" | "is_pending" | "value")) -> (
+      match args with
+      | [ a ] ->
+          let (pre, a', av) = rw a in
+          let elem = match av with VPoll t -> t | _ -> i64_ty in
+          (match member with
+           | "value" ->
+               (pre, of_i64 span elem (expr ~span (Field (a', "value"))),
+                VScalar elem)
+           | "is_ready" ->
+               ( pre,
+                 expr ~span
+                   (Binary
+                      (Eq, expr ~span (Field (a', "ready")),
+                       int_lit ~span 1)),
+                 VScalar bool_ty )
+           | _ ->
+               ( pre,
+                 expr ~span
+                   (Binary
+                      (Ne, expr ~span (Field (a', "ready")),
+                       int_lit ~span 1)),
+                 VScalar bool_ty ))
+      | _ -> err span ("poll::" ^ member ^ " takes one argument"))
+  | ("task", "new") -> (
+      match args with
+      | [ a ] ->
+          let (pre, a', av) = rw a in
+          let elem = elem_of_vty span av in
+          ( pre,
+            expr ~span
+              (Struct_lit
+                 ( "__SlaTask",
+                   [ ("fut", a'); ("ready", int_lit ~span 0);
+                     ("result", int_lit ~span 0) ],
+                   None )),
+            VTask elem )
+      | _ -> err span "task::new takes one argument")
+  | ("task", ("poll" | "is_ready" | "state" | "result")) -> (
+      match args with
+      | [ a ] ->
+          let (pre, a', av) = rw a in
+          let elem = match av with VTask t -> t | _ -> i64_ty in
+          (match member with
+           | "poll" ->
+               if not (is_place a') then
+                 err span "task::poll needs a task place (a variable)";
+               ( pre,
+                 expr ~span
+                   (Call
+                      ( "__sla_task_poll",
+                        [ expr ~span (Borrow a') ] )),
+                 VScalar bool_ty )
+           | "is_ready" ->
+               ( pre,
+                 expr ~span
+                   (Binary
+                      (Eq, expr ~span (Field (a', "ready")),
+                       int_lit ~span 1)),
+                 VScalar bool_ty )
+           | "state" ->
+               (pre, expr ~span (Field (a', "ready")), VScalar i64_ty)
+           | _ ->
+               ( pre,
+                 extract span elem (expr ~span (Field (a', "fut"))),
+                 (match elem with
+                  | Struct_ty "__SlaPair" -> VPair
+                  | Struct_ty "__SlaEither" -> VEither
+                  | ty -> VScalar ty) ))
+      | _ -> err span ("task::" ^ member ^ " takes one argument"))
+  | ("executor", "new") -> (
+      match args with
+      | [ a ] -> (
+          match a.edesc with
+          | Array_lit elems ->
+              let vname = fresh ctx "tasks" in
+              let pre =
+                [ stmt ~span
+                    (Let
+                       ( vname,
+                         Some (Vec_ty task_struct_ty),
+                         expr ~span (Assoc_call ("Vec", "new", [])) )) ]
+              in
+              let (pre2, pushes) =
+                List.fold_left
+                  (fun (pre, pushes) el ->
+                     let (p, el', _) = rw el in
+                     ( pre @ p,
+                       pushes
+                       @ [ stmt ~span
+                             (Expr_stmt
+                                (expr ~span
+                                   (Method_call
+                                      (ident ~span vname, "push",
+                                       [ el' ])))) ] ))
+                  ([], []) elems
+              in
+              ( pre @ pre2 @ pushes,
+                expr ~span
+                  (Struct_lit
+                     ("__SlaExec", [ ("tasks", ident ~span vname) ],
+                      None)),
+                VExec )
+          | Ident name -> (
+              match lookup env name with
+              | Some { bvty = VOther (Array_ty (_, n)); _ } ->
+                  (* [let tasks = [t1, t2]; executor::new(tasks)] *)
+                  let vname = fresh ctx "tasks" in
+                  let pre =
+                    [ stmt ~span
+                        (Let
+                           ( vname, Some (Vec_ty task_struct_ty),
+                             expr ~span
+                               (Assoc_call ("Vec", "new", [])) )) ]
+                    @ List.init n (fun i ->
+                          stmt ~span
+                            (Expr_stmt
+                               (expr ~span
+                                  (Method_call
+                                     ( ident ~span vname, "push",
+                                       [ expr ~span
+                                           (Index
+                                              ( ident ~span name,
+                                                int_lit ~span i )) ] )))))
+                  in
+                  ( pre,
+                    expr ~span
+                      (Struct_lit
+                         ("__SlaExec", [ ("tasks", ident ~span vname) ],
+                          None)),
+                    VExec )
+              | _ ->
+                  let (pre, a', _) = rw a in
+                  ( pre,
+                    expr ~span
+                      (Struct_lit
+                         ("__SlaExec", [ ("tasks", a') ], None)),
+                    VExec ))
+          | _ ->
+              let (pre, a', _) = rw a in
+              ( pre,
+                expr ~span
+                  (Struct_lit
+                     ("__SlaExec", [ ("tasks", a') ], None)),
+                VExec ))
+      | _ -> err span "executor::new takes one argument")
+  | ("executor", "poll_one") -> (
+      match args with
+      | [ a; i ] ->
+          let (pre, a', _) = rw a in
+          let (pre2, i', _) = rw i in
+          if not (is_place a') then
+            err span "executor::poll_one needs an executor place";
+          ( pre @ pre2,
+            expr ~span
+              (Call
+                 ( "__sla_exec_poll_one",
+                   [ expr ~span (Borrow a');
+                     expr ~span (Cast (i', i64_ty)) ] )),
+            VScalar bool_ty )
+      | _ -> err span "executor::poll_one takes two arguments")
+  | ("executor", "poll_ready_count") -> (
+      match args with
+      | [ a ] ->
+          let (pre, a', _) = rw a in
+          if not (is_place a') then
+            err span "executor::poll_ready_count needs an executor place";
+          ( pre,
+            expr ~span
+              (Call
+                 ( "__sla_exec_poll_ready_count",
+                   [ expr ~span (Borrow a') ] )),
+            VScalar (Prim Sa_types.U64) )
+      | _ -> err span "executor::poll_ready_count takes one argument")
+  | ("Duration", "from_millis") -> (
+      match args with
+      | [ a ] ->
+          let (pre, a', _) = rw a in
+          ( pre,
+            expr ~span (Cast (a', Prim Sa_types.U64)),
+            VScalar (Prim Sa_types.U64) )
+      | _ -> err span "Duration::from_millis takes one argument")
+  | ("thread", "sleep") -> (
+      match args with
+      | [ a ] ->
+          let (pre, a', _) = rw a in
+          ( pre @ [ sleep_stmt span a' ],
+            int_lit ~span 0,
+            VScalar (Prim Sa_types.Void) )
+      | _ -> err span "thread::sleep takes one argument (a Duration)")
+  | _ ->
+      let (pre, args', _) = rw_args () in
+      (pre, expr ~span (Assoc_call (tname, member, args')), VOther i64_ty)
+
+and rw_block ctx mode env (b : block) : block =
+  match mode with
+  | Async _ ->
+      (* Plain (await-free) block inside a segment: rewrite
+         statements with slot locations. *)
+      let (stmts, env') = rw_stmts_plain ctx mode env b.stmts in
+      let tail =
+        match b.tail with
+        | Some t ->
+            let (pre, t', _) =
+              rw_expr ctx mode env' ~allow_await:false t
+            in
+            Some (pre, t')
+        | None -> None
+      in
+      (match tail with
+       | Some (pre, t') -> { stmts = stmts @ pre; tail = Some t' }
+       | None -> { stmts; tail = None })
+  | Sync ->
+      let (stmts, env') = rw_stmts_plain ctx mode env b.stmts in
+      (match b.tail with
+       | Some t ->
+           let (pre, t', _) = rw_expr ctx mode env' ~allow_await:true t in
+           { stmts = stmts @ pre; tail = Some t' }
+       | None -> { stmts; tail = None })
+
+(* Rewrite a statement list in a plain context: sync code, or
+   an await-free region of an async segment.  Returns the
+   rewritten statements and the extended environment. *)
+and rw_stmts_plain ctx mode env stmts : stmt list * binding list =
+  let allow_await = match mode with Sync -> true | Async _ -> false in
+  let rec go env acc = function
+    | [] -> (List.rev acc, env)
+    | (s : stmt) :: rest ->
+        let span = s.sspan in
+        (match s.sdesc with
+         | Let (name, ann, init) ->
+             let (pre, init', iv) =
+               rw_expr ctx mode env ~allow_await init
+             in
+             let bvty =
+               match ann with
+               | Some (Future_ty elem) -> VFut elem
+               | Some (Task_ty elem) -> VTask elem
+               | Some ty -> vty_of_ty ty
+               | None -> iv
+             in
+             (match mode with
+              | Async ast -> (
+                  match bvty with
+                  | VScalar ty ->
+                      let i = alloc_slot ast span in
+                      let assign =
+                        stmt ~span
+                          (Place_assign
+                             ( expr ~span
+                                 (Field (ident ~span "st", slot_name i)),
+                               None, to_i64 span ty init' ))
+                      in
+                      let b = { bname = name; bvty; bloc = LSlot i } in
+                      go (b :: env) (assign :: List.rev_append pre acc) rest
+                  | VPair | VEither ->
+                      let i = alloc_slot ast span in
+                      let j = alloc_slot ast span in
+                      let tname = fresh ctx "p" in
+                      let (f1, f2) =
+                        match bvty with
+                        | VEither -> ("side", "value")
+                        | _ -> ("left", "right")
+                      in
+                      let stmts =
+                        [ stmt ~span
+                            (Let (tname, Some (ty_of_vty bvty), init'));
+                          stmt ~span
+                            (Place_assign
+                               ( expr ~span
+                                   (Field (ident ~span "st", slot_name i)),
+                                 None,
+                                 expr ~span
+                                   (Field (ident ~span tname, f1)) ));
+                          stmt ~span
+                            (Place_assign
+                               ( expr ~span
+                                   (Field (ident ~span "st", slot_name j)),
+                                 None,
+                                 expr ~span
+                                   (Field (ident ~span tname, f2)) )) ]
+                      in
+                      let b =
+                        { bname = name; bvty; bloc = LPair (i, j) }
+                      in
+                      go (b :: env)
+                        (List.rev_append stmts (List.rev_append pre acc))
+                        rest
+                  | VOther (Struct_ty sname) -> (
+                      match init'.edesc with
+                      | Struct_lit (_, fields, None)
+                        when List.for_all
+                               (fun (_, fe) ->
+                                  match fe.edesc with
+                                  | Int_lit _ | Bool_lit _ | Ident _
+                                  | Field _ | Binary _ | Unary _
+                                  | Cast _ -> true
+                                  | _ -> false)
+                               fields -> (
+                          match Hashtbl.find_opt ctx.structs sname with
+                          | Some decl_fields
+                            when List.for_all
+                                   (fun (_, fty) ->
+                                      match fty with
+                                      | Prim prim ->
+                                          is_int_prim prim
+                                          || prim = Sa_types.I1
+                                      | _ -> false)
+                                   decl_fields ->
+                              let field_slots =
+                                List.map
+                                  (fun (fname, fty) ->
+                                     (fname, alloc_slot ast span, fty))
+                                  decl_fields
+                              in
+                              let assigns =
+                                List.map
+                                  (fun (fname, i, fty) ->
+                                     let fe =
+                                       List.assoc fname fields
+                                     in
+                                     stmt ~span
+                                       (Place_assign
+                                          ( expr ~span
+                                              (Field
+                                                 (ident ~span "st",
+                                                  slot_name i)),
+                                            None,
+                                            to_i64 span fty fe )))
+                                  field_slots
+                              in
+                              let b =
+                                { bname = name; bvty;
+                                  bloc = LStruct field_slots }
+                              in
+                              let field_bindings =
+                                List.map
+                                  (fun (fname, i, fty) ->
+                                     { bname = name ^ "." ^ fname;
+                                       bvty = VScalar fty;
+                                       bloc = LSlot i })
+                                  field_slots
+                              in
+                              go (field_bindings @ (b :: env))
+                                (List.rev_append assigns
+                                   (List.rev_append pre acc))
+                                rest
+                          | _ ->
+                              let ann' = Option.map rewrite_ty ann in
+                              let b =
+                                { bname = name; bvty; bloc = LPlain }
+                              in
+                              go (b :: env)
+                                (stmt ~span (Let (name, ann', init'))
+                                 :: List.rev_append pre acc)
+                                rest)
+                      | _ ->
+                          let ann' = Option.map rewrite_ty ann in
+                          let b =
+                            { bname = name; bvty; bloc = LPlain }
+                          in
+                          go (b :: env)
+                            (stmt ~span (Let (name, ann', init'))
+                             :: List.rev_append pre acc)
+                            rest)
+                  | VFut _ ->
+                      let c = alloc_child ast span in
+                      let set =
+                        stmt ~span
+                          (Expr_stmt
+                             (expr ~span
+                                (Call
+                                   ( "__sla_fut_set_child",
+                                     [ ident ~span "st";
+                                       int_lit ~span c; init' ] ))))
+                      in
+                      let b = { bname = name; bvty; bloc = LChild c } in
+                      go (b :: env) (set :: List.rev_append pre acc) rest
+                  | _ ->
+                      (* Other locals (task/executor/struct) stay
+                         plain segment locals; they may not live
+                         across an await (checked by the segment
+                         compiler, which only reaches here for
+                         await-free regions). *)
+                      let ann' = Option.map rewrite_ty ann in
+                      let b = { bname = name; bvty; bloc = LPlain } in
+                      go (b :: env)
+                        (stmt ~span (Let (name, ann', init'))
+                         :: List.rev_append pre acc)
+                        rest)
+              | Sync ->
+                  let ann' = Option.map rewrite_ty ann in
+                  let b = { bname = name; bvty; bloc = LPlain } in
+                  go (b :: env)
+                    (stmt ~span (Let (name, ann', init'))
+                     :: List.rev_append pre acc)
+                    rest)
+         | Place_assign (place, op, value) ->
+             let (pre, value', vv) =
+               rw_expr ctx mode env ~allow_await value
+             in
+             (match (mode, place.edesc) with
+              | (Async _, Ident name) -> (
+                  match lookup env name with
+                  | Some ({ bloc = LSlot i; bvty = VScalar ty; _ } ) ->
+                      let value'' =
+                        match op with
+                        | None -> to_i64 span ty value'
+                        | Some binop ->
+                            to_i64 span ty
+                              (expr ~span
+                                 (Binary
+                                    ( binop,
+                                      of_i64 span ty
+                                        (expr ~span
+                                           (Field
+                                              (ident ~span "st",
+                                               slot_name i))),
+                                      value' )))
+                      in
+                      let assign =
+                        stmt ~span
+                          (Place_assign
+                             ( expr ~span
+                                 (Field (ident ~span "st", slot_name i)),
+                               None, value'' ))
+                      in
+                      go env (assign :: List.rev_append pre acc) rest
+                  | Some ({ bloc = LChild c; bvty = VFut _; _ }) ->
+                      if op <> None then
+                        err span "compound assignment to a future";
+                      let set =
+                        stmt ~span
+                          (Expr_stmt
+                             (expr ~span
+                                (Call
+                                   ( "__sla_fut_set_child",
+                                     [ ident ~span "st";
+                                       int_lit ~span c; value' ] ))))
+                      in
+                      go env (set :: List.rev_append pre acc) rest
+                  | _ ->
+                      let (pre2, place', _) =
+                        rw_expr ctx mode env ~allow_await:false place
+                      in
+                      go env
+                        (stmt ~span (Place_assign (place', op, value'))
+                         :: List.rev_append (pre2 @ pre) acc)
+                        rest)
+              | _ ->
+                  let (pre2, place', _) =
+                    rw_expr ctx mode env ~allow_await:false place
+                  in
+                  ignore vv;
+                  go env
+                    (stmt ~span (Place_assign (place', op, value'))
+                     :: List.rev_append (pre2 @ pre) acc)
+                    rest)
+         | Return value ->
+             let (pre, value') =
+               match value with
+               | Some v ->
+                   let (p, v', _) =
+                     rw_expr ctx mode env ~allow_await v
+                   in
+                   (p, Some v')
+               | None -> ([], None)
+             in
+             go env
+               (stmt ~span (Return value')
+                :: List.rev_append pre acc)
+               rest
+         | Expr_stmt e ->
+             let (pre, e', _) = rw_expr ctx mode env ~allow_await e in
+             go env
+               (stmt ~span (Expr_stmt e') :: List.rev_append pre acc)
+               rest
+         | Block_stmt b ->
+             let b' = rw_block ctx mode env b in
+             go env (stmt ~span (Block_stmt b') :: acc) rest
+         | While (cond, body) ->
+             let (_, cond', _) =
+               rw_expr ctx mode env ~allow_await:false cond
+             in
+             let body' = rw_block ctx mode env body in
+             go env (stmt ~span (While (cond', body')) :: acc) rest
+         | For (name, lo, hi, body) ->
+             let (_, lo', _) =
+               rw_expr ctx mode env ~allow_await:false lo
+             in
+             let (_, hi', _) =
+               rw_expr ctx mode env ~allow_await:false hi
+             in
+             let env' =
+               { bname = name; bvty = VScalar i64_ty; bloc = LPlain }
+               :: env
+             in
+             let body' = rw_block ctx mode env' body in
+             go env (stmt ~span (For (name, lo', hi', body')) :: acc) rest
+         | Break -> go env (stmt ~span Break :: acc) rest
+         | Continue -> go env (stmt ~span Continue :: acc) rest
+         | Handle_fails kinds ->
+             go env (stmt ~span (Handle_fails kinds) :: acc) rest
+         | Defer _ ->
+             err span
+               "internal: defer was not desugared before the \
+                async transform")
+  in
+  go env [] stmts
+
+and rw_field ctx mode env ~allow_await span a fname =
+  let (pre, a', av) = rw_expr ctx mode env ~allow_await a in
+  let v =
+    match (av, fname) with
+    | (VPair, ("left" | "right")) -> VScalar i64_ty
+    | (VEither, ("side" | "value")) -> VScalar i64_ty
+    | (VOther (Struct_ty tname), _) -> (
+        match Hashtbl.find_opt ctx.structs tname with
+        | Some fields -> (
+            match List.assoc_opt fname fields with
+            | Some ty -> vty_of_ty ty
+            | None -> VOther i64_ty)
+        | None -> VOther i64_ty)
+    | _ -> VOther i64_ty
+  in
+  (pre, expr ~span (Field (a', fname)), v)
+
+(* ---- await hoisting (ANF) for async statement position ---- *)
+
+let rec contains_await (e : expr) =
+  match e.edesc with
+  | Await _ -> true
+  | Call (_, args) | Apply (_, args) -> List.exists contains_await args
+  | Method_call (r, _, args) ->
+      contains_await r || List.exists contains_await args
+  | Assoc_call (_, _, args) -> List.exists contains_await args
+  | Binary (_, a, b) -> contains_await a || contains_await b
+  | Unary (_, a) | Cast (a, _) | Ref a | Borrow a | Deref a | Try a
+  | Some_ctor a | Ok_ctor a | Err_ctor a -> contains_await a
+  | If_expr (c, t, el) ->
+      contains_await c || contains_await_block t
+      || (match el with Some b -> contains_await_block b | None -> false)
+  | Array_lit es -> List.exists contains_await es
+  | Array_repeat (a, _) -> contains_await a
+  | Index (a, i) -> contains_await a || contains_await i
+  | Struct_lit (_, fields, update) ->
+      List.exists (fun (_, fe) -> contains_await fe) fields
+      || (match update with Some u -> contains_await u | None -> false)
+  | Enum_lit (_, _, fields) ->
+      List.exists (fun (_, fe) -> contains_await fe) fields
+  | Field (a, _) -> contains_await a
+  | Match_expr (s, arms) ->
+      contains_await s
+      || List.exists (fun (arm : match_arm) -> contains_await_block arm.body) arms
+  | Switch_expr (s, cases) ->
+      contains_await s
+      || List.exists (fun c -> contains_await_block c.sbody) cases
+  | Generic_call (_, _, args) -> List.exists contains_await args
+  | Generic_struct_lit (_, _, fields, update) ->
+      List.exists (fun (_, fe) -> contains_await fe) fields
+      || (match update with Some u -> contains_await u | None -> false)
+  | Generic_enum_lit (_, _, _, fields) ->
+      List.exists (fun (_, fe) -> contains_await fe) fields
+  | Closure _ -> false
+  | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
+  | None_ctor -> false
+
+and contains_await_block (b : block) =
+  List.exists contains_await_stmt b.stmts
+  || (match b.tail with Some t -> contains_await t | None -> false)
+
+and contains_await_stmt (s : stmt) =
+  match s.sdesc with
+  | Let (_, _, e) | Expr_stmt e | Defer e -> contains_await e
+  | Place_assign (p, _, v) -> contains_await p || contains_await v
+  | Return (Some e) -> contains_await e
+  | Return None | Break | Continue | Handle_fails _ -> false
+  | Block_stmt b -> contains_await_block b
+  | While (c, b) -> contains_await c || contains_await_block b
+  | For (_, lo, hi, b) ->
+      contains_await lo || contains_await hi || contains_await_block b
+
+let rec contains_control_stmt (s : stmt) =
+  match s.sdesc with
+  | Break | Continue | Return _ -> true
+  | Block_stmt b -> contains_control_block b
+  | Expr_stmt { edesc = If_expr (_, then_b, else_b); _ } ->
+      contains_control_block then_b
+      || (match else_b with
+          | Some b -> contains_control_block b
+          | None -> false)
+  | _ -> false
+
+and contains_control_block (b : block) =
+  List.exists contains_control_stmt b.stmts
+
+(* Extract awaits from a plain expression into preceding
+   [let __ba_aN = e.await] statements. *)
+let hoist_awaits ctx (e : expr) : stmt list * expr =
+  let pre = ref [] in
+  let rec go (e : expr) : expr =
+    let span = e.espan in
+    match e.edesc with
+    | Await inner ->
+        let inner' = go inner in
+        let name = fresh ctx "a" in
+        pre :=
+          stmt ~span (Let (name, None, expr ~span (Await inner')))
+          :: !pre;
+        ident ~span name
+    | If_expr _ | Match_expr _ | Switch_expr _ | Closure _ ->
+        if contains_await e then
+          err span
+            "await inside an if/match/closure expression is not \
+             in the async subset (bind it in a statement first)"
+        else e
+    | Binary ((And | Or) as op, a, b) ->
+        if contains_await b then
+          err span
+            "await in a short-circuit operand is not in the \
+             async subset";
+        expr ~span (Binary (op, go a, b))
+    | Call (name, args) -> expr ~span (Call (name, List.map go args))
+    | Method_call (r, m, args) ->
+        expr ~span (Method_call (go r, m, List.map go args))
+    | Assoc_call (t, m, args) ->
+        expr ~span (Assoc_call (t, m, List.map go args))
+    | Binary (op, a, b) -> expr ~span (Binary (op, go a, go b))
+    | Unary (op, a) -> expr ~span (Unary (op, go a))
+    | Array_lit es -> expr ~span (Array_lit (List.map go es))
+    | Array_repeat (a, n) -> expr ~span (Array_repeat (go a, n))
+    | Index (a, i) -> expr ~span (Index (go a, go i))
+    | Struct_lit (name, fields, update) ->
+        expr ~span
+          (Struct_lit
+             ( name,
+               List.map (fun (f, fe) -> (f, go fe)) fields,
+               Option.map go update ))
+    | Enum_lit (name, v, fields) ->
+        expr ~span
+          (Enum_lit (name, v, List.map (fun (f, fe) -> (f, go fe)) fields))
+    | Field (a, f) -> expr ~span (Field (go a, f))
+    | Cast (a, ty) -> expr ~span (Cast (go a, ty))
+    | Ref a -> expr ~span (Ref (go a))
+    | Borrow a -> expr ~span (Borrow (go a))
+    | Deref a -> expr ~span (Deref (go a))
+    | Try a -> expr ~span (Try (go a))
+    | Some_ctor a -> expr ~span (Some_ctor (go a))
+    | Ok_ctor a -> expr ~span (Ok_ctor (go a))
+    | Err_ctor a -> expr ~span (Err_ctor (go a))
+    | Apply (f, args) -> expr ~span (Apply (go f, List.map go args))
+    | Generic_call (name, targs, args) ->
+        expr ~span (Generic_call (name, targs, List.map go args))
+    | Generic_struct_lit (name, targs, fields, update) ->
+        expr ~span
+          (Generic_struct_lit
+             ( name, targs,
+               List.map (fun (f, fe) -> (f, go fe)) fields,
+               Option.map go update ))
+    | Generic_enum_lit (name, targs, v, fields) ->
+        expr ~span
+          (Generic_enum_lit
+             (name, targs, v, List.map (fun (f, fe) -> (f, go fe)) fields))
+    | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
+    | None_ctor -> e
+  in
+  let e' = go e in
+  (List.rev !pre, e')
+
+let rec hoist_block_awaits ctx (b : block) : block =
+  { stmts = List.concat_map (hoist_stmt_awaits ctx) b.stmts;
+    tail = b.tail }
+
+and hoist_stmt_awaits ctx (s : stmt) : stmt list =
+  match s.sdesc with
+  | Let (name, ann, init) ->
+      let (pre, init') = hoist_awaits ctx init in
+      pre @ [ { s with sdesc = Let (name, ann, init') } ]
+  | Place_assign (place, op, value) ->
+      let (pre, value') = hoist_awaits ctx value in
+      pre @ [ { s with sdesc = Place_assign (place, op, value') } ]
+  | Return (Some e) ->
+      let (pre, e') = hoist_awaits ctx e in
+      pre @ [ { s with sdesc = Return (Some e') } ]
+  | Expr_stmt ({ edesc = If_expr (cond, then_b, else_b); _ } as e) ->
+      [ { s with
+          sdesc =
+            Expr_stmt
+              { e with
+                edesc =
+                  If_expr
+                    ( cond, hoist_block_awaits ctx then_b,
+                      Option.map (hoist_block_awaits ctx) else_b ) } } ]
+  | Expr_stmt e ->
+      let (pre, e') = hoist_awaits ctx e in
+      pre @ [ { s with sdesc = Expr_stmt e' } ]
+  | While (cond, body) ->
+      [ { s with sdesc = While (cond, hoist_block_awaits ctx body) } ]
+  | Block_stmt b ->
+      [ { s with sdesc = Block_stmt (hoist_block_awaits ctx b) } ]
+  | For (name, lo, hi, body) ->
+      [ { s with
+          sdesc = For (name, lo, hi, hoist_block_awaits ctx body) } ]
+  | _ -> [ s ]
+
+(* Identifiers referenced by a statement list (for the
+   plain-local-across-await check). *)
+let idents_of_stmts stmts =
+  let acc = ref [] in
+  let rec go_e (e : expr) =
+    match e.edesc with
+    | Ident name -> acc := name :: !acc
+    | Call (_, args) | Apply (_, args) -> List.iter go_e args
+    | Method_call (r, _, args) -> go_e r; List.iter go_e args
+    | Assoc_call (_, _, args) -> List.iter go_e args
+    | Binary (_, a, b) -> go_e a; go_e b
+    | Unary (_, a) | Cast (a, _) | Ref a | Borrow a | Deref a | Try a
+    | Some_ctor a | Ok_ctor a | Err_ctor a | Await a -> go_e a
+    | If_expr (c, t, el) ->
+        go_e c; go_b t;
+        (match el with Some b -> go_b b | None -> ())
+    | Array_lit es -> List.iter go_e es
+    | Array_repeat (a, _) -> go_e a
+    | Index (a, i) -> go_e a; go_e i
+    | Struct_lit (_, fields, update) ->
+        List.iter (fun (_, fe) -> go_e fe) fields;
+        (match update with Some u -> go_e u | None -> ())
+    | Enum_lit (_, _, fields) ->
+        List.iter (fun (_, fe) -> go_e fe) fields
+    | Field (a, _) -> go_e a
+    | Match_expr (s, arms) ->
+        go_e s; List.iter (fun (arm : match_arm) -> go_b arm.body) arms
+    | Switch_expr (s, cases) ->
+        go_e s; List.iter (fun c -> go_b c.sbody) cases
+    | Generic_call (_, _, args) -> List.iter go_e args
+    | Generic_struct_lit (_, _, fields, update) ->
+        List.iter (fun (_, fe) -> go_e fe) fields;
+        (match update with Some u -> go_e u | None -> ())
+    | Generic_enum_lit (_, _, _, fields) ->
+        List.iter (fun (_, fe) -> go_e fe) fields
+    | Closure (_, body) -> go_e body
+    | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _
+    | None_ctor -> ()
+  and go_b (b : block) =
+    List.iter go_s b.stmts;
+    (match b.tail with Some t -> go_e t | None -> ())
+  and go_s (s : stmt) =
+    match s.sdesc with
+    | Let (_, _, e) | Expr_stmt e | Defer e -> go_e e
+    | Place_assign (p, _, v) -> go_e p; go_e v
+    | Return (Some e) -> go_e e
+    | Block_stmt b -> go_b b
+    | While (c, b) -> go_e c; go_b b
+    | For (_, lo, hi, b) -> go_e lo; go_e hi; go_b b
+    | Return None | Break | Continue | Handle_fails _ -> ()
+  in
+  List.iter go_s stmts;
+  !acc
+
+(* ---- segment compiler ---- *)
+
+let new_segment ast =
+  let sid = ast.seg_counter in
+  ast.seg_counter <- sid + 1;
+  let seg = { sid; sstmts = []; term = TReturn (bool_lit false) } in
+  ast.segments <- seg :: ast.segments;
+  seg
+
+let seg_name ast sid = Printf.sprintf "__sla_seg_%s_%d" ast.afname sid
+
+let check_plain_across span env rest =
+  let plain =
+    List.filter_map
+      (fun b -> match b.bloc with LPlain -> Some b.bname | _ -> None)
+      env
+  in
+  let used = idents_of_stmts rest in
+  List.iter
+    (fun name ->
+       if List.mem name used then
+         err span
+           (Printf.sprintf
+              "local '%s' does not live across an await in the \
+               async subset (only scalar/future locals are \
+               carried in the future state)" name))
+    plain
+
+(* Bind statements assigning the completed child [__ba_c]
+   result (element type [elem]) to a target described by
+   [target]: [Some binding] for a fresh let, [None] to
+   discard.  Returns statements and the binding. *)
+let bind_stmts span elem target =
+  let c = ident ~span "__ba_c" in
+  match target with
+  | None -> ([], None)
+  | Some b -> (
+      match (b.bloc, b.bvty) with
+      | (LSlot i, _) ->
+          ( [ stmt ~span
+                (Place_assign
+                   ( expr ~span (Field (ident ~span "st", slot_name i)),
+                     None, expr ~span (Field (c, "value")) )) ],
+            Some b )
+      | (LPair (i, j), VEither) ->
+          ( [ stmt ~span
+                (Place_assign
+                   ( expr ~span (Field (ident ~span "st", slot_name i)),
+                     None, expr ~span (Field (c, slot_name 0)) ));
+              stmt ~span
+                (Place_assign
+                   ( expr ~span (Field (ident ~span "st", slot_name j)),
+                     None, expr ~span (Field (c, "value")) )) ],
+            Some b )
+      | (LPair (i, j), _) ->
+          ( [ stmt ~span
+                (Place_assign
+                   ( expr ~span (Field (ident ~span "st", slot_name i)),
+                     None, expr ~span (Field (c, "value")) ));
+              stmt ~span
+                (Place_assign
+                   ( expr ~span (Field (ident ~span "st", slot_name j)),
+                     None, expr ~span (Field (c, slot_name 0)) )) ],
+            Some b )
+      | _ ->
+          ignore elem;
+          err span "await result bound to a non-scalar local")
+
+let vty_of_elem = function
+  | Struct_ty "__SlaPair" -> VPair
+  | Struct_ty "__SlaEither" -> VEither
+  | ty -> VScalar ty
+
+let alloc_binding ast span name bvty =
+  match bvty with
+  | VScalar _ ->
+      { bname = name; bvty; bloc = LSlot (alloc_slot ast span) }
+  | VPair | VEither ->
+      let i = alloc_slot ast span in
+      let j = alloc_slot ast span in
+      { bname = name; bvty; bloc = LPair (i, j) }
+  | VFut _ ->
+      { bname = name; bvty; bloc = LChild (alloc_child ast span) }
+  | _ -> { bname = name; bvty; bloc = LPlain }
+
+let rec compile_seq ast env loop_ctx stmts cont_id : int =
+  match stmts with
+  | [] -> cont_id
+  | (s : stmt) :: rest ->
+      let span = s.sspan in
+      let entry = new_segment ast in
+      (match s.sdesc with
+       | Break -> (
+           match loop_ctx with
+           | Some (break_id, _) ->
+               entry.term <- TJump break_id;
+               entry.sid
+           | None -> err span "break outside a loop in an async fn")
+       | Continue -> (
+           match loop_ctx with
+           | Some (_, cont_loop_id) ->
+               entry.term <- TJump cont_loop_id;
+               entry.sid
+           | None -> err span "continue outside a loop in an async fn")
+       | Return value ->
+           let (pre, value') =
+             match value with
+             | Some v ->
+                 let (p, v', _) =
+                   rw_expr ast.actx (Async ast) env
+                     ~allow_await:false v
+                 in
+                 (p, Some v')
+             | None -> ([], None)
+           in
+           let value_i64 =
+             match value' with
+             | Some v -> to_i64 span ast.aret v
+             | None -> int_lit ~span 0
+           in
+           entry.sstmts <-
+             pre
+             @ [ stmt ~span
+                   (Place_assign
+                      ( expr ~span (Field (ident ~span "st", "value")),
+                        None, value_i64 ));
+                 stmt ~span
+                   (Place_assign
+                      ( expr ~span (Field (ident ~span "st", "stage")),
+                        None, int_lit ~span 2 )) ];
+           entry.term <- TReturn (bool_lit ~span true);
+           entry.sid
+       | While (cond, body)
+         when contains_await_block body || contains_await cond ->
+           if contains_await cond then
+             err span "await in a while condition is not in the async subset";
+           let rest_id = compile_seq ast env loop_ctx rest cont_id in
+           let cond_seg = new_segment ast in
+           let body_stmts =
+             body.stmts
+             @ (match body.tail with
+                | Some t -> [ stmt ~span (Expr_stmt t) ]
+                | None -> [])
+           in
+           let body_id =
+             compile_seq ast env (Some (rest_id, cond_seg.sid))
+               body_stmts cond_seg.sid
+           in
+           let (_, cond', _) =
+             rw_expr ast.actx (Async ast) env ~allow_await:false cond
+           in
+           cond_seg.term <- TBranch (cond', body_id, rest_id);
+           entry.term <- TJump cond_seg.sid;
+           entry.sid
+       | Expr_stmt { edesc = If_expr (cond, then_b, else_b); _ }
+         when contains_await_block then_b
+              || contains_control_block then_b
+              || (match else_b with
+                  | Some b ->
+                      contains_await_block b
+                      || contains_control_block b
+                  | None -> false) ->
+           if contains_await cond then
+             err span "await in an if condition is not in the async subset";
+           let rest_id = compile_seq ast env loop_ctx rest cont_id in
+           let block_stmts b =
+             b.stmts
+             @ (match b.tail with
+                | Some t -> [ stmt ~span (Expr_stmt t) ]
+                | None -> [])
+           in
+           let then_id =
+             compile_seq ast env loop_ctx (block_stmts then_b) rest_id
+           in
+           let else_id =
+             match else_b with
+             | Some b ->
+                 compile_seq ast env loop_ctx (block_stmts b) rest_id
+             | None -> rest_id
+           in
+           let (_, cond', _) =
+             rw_expr ast.actx (Async ast) env ~allow_await:false cond
+           in
+           entry.term <- TBranch (cond', then_id, else_id);
+           entry.sid
+       | Block_stmt b
+         when contains_await_block b || contains_control_block b ->
+           let rest_id = compile_seq ast env loop_ctx rest cont_id in
+           let inner =
+             b.stmts
+             @ (match b.tail with
+                | Some t -> [ stmt ~span (Expr_stmt t) ]
+                | None -> [])
+           in
+           let inner_id = compile_seq ast env loop_ctx inner rest_id in
+           entry.term <- TJump inner_id;
+           entry.sid
+       | For _ when contains_await_stmt s ->
+           err span
+             "await inside a for loop is not in the async subset \
+              (use a while loop)"
+       | _ -> (
+           (* Await statement or plain run. *)
+           let await_target =
+             match s.sdesc with
+             | Let (name, ann, { edesc = Await inner; _ }) ->
+                 Some (inner, `Let (name, ann))
+             | Place_assign (place, None, { edesc = Await inner; _ }) ->
+                 Some (inner, `Assign place)
+             | Expr_stmt { edesc = Await inner; _ } ->
+                 Some (inner, `Discard)
+             | _ -> None
+           in
+           match await_target with
+           | Some (inner, target) ->
+               check_plain_across span env rest;
+               (* Resolve the child slot and element type. *)
+               let (pre, child, elem, env_after_consume) =
+                 match inner.edesc with
+                 | Ident name -> (
+                     match lookup env name with
+                     | Some ({ bloc = LChild c; bvty = VFut elem; _ }) ->
+                         ast.child_used.(c) <- false;
+                         let env' =
+                           List.filter (fun b -> b.bname <> name) env
+                         in
+                         ([], c, elem, env')
+                     | _ ->
+                         err span
+                           "await of a non-future local in an async fn")
+                 | _ ->
+                     let (pre, inner', iv) =
+                       rw_expr ast.actx (Async ast) env
+                         ~allow_await:false inner
+                     in
+                     let elem = elem_of_vty span iv in
+                     let c = alloc_child ast span in
+                     let set =
+                       stmt ~span
+                         (Expr_stmt
+                            (expr ~span
+                               (Call
+                                  ( "__sla_fut_set_child",
+                                    [ ident ~span "st";
+                                      int_lit ~span c; inner' ] ))))
+                     in
+                     (pre @ [ set ], c, elem, env)
+               in
+               let (binding, env') =
+                 match target with
+                 | `Let (name, ann) ->
+                     let bvty =
+                       match ann with
+                       | Some (Future_ty _) ->
+                           err span "await result is not a future"
+                       | Some ty -> vty_of_ty ty
+                       | None -> vty_of_elem elem
+                     in
+                     let b = alloc_binding ast span name bvty in
+                     (Some b, b :: env_after_consume)
+                 | `Assign place -> (
+                     match place.edesc with
+                     | Ident name -> (
+                         match lookup env name with
+                         | Some b -> (Some b, env_after_consume)
+                         | None ->
+                             err span
+                               "assignment to an unknown local in \
+                                an async fn")
+                     | _ ->
+                         err span
+                           "await assigned to a non-local place is \
+                            not in the async subset (bind a local \
+                            first)")
+                 | `Discard -> (None, env_after_consume)
+               in
+               (* The child slot is free again once this await
+                  completes, so [rest] may reuse it. *)
+               ast.child_used.(child) <- false;
+               let rest_id =
+                 compile_seq ast env' loop_ctx rest cont_id
+               in
+               let (bind, _) = bind_stmts span elem binding in
+               let await_seg = new_segment ast in
+               await_seg.term <- TAwait (child, bind, rest_id);
+               entry.sstmts <- pre;
+               entry.term <- TJump await_seg.sid;
+               entry.sid
+           | None ->
+               (* Plain run: consume consecutive plain statements. *)
+               let rec take_plain acc = function
+                 | [] -> (List.rev acc, [])
+                 | (s' :: rest') as all ->
+                     if contains_await_stmt s'
+                        || contains_control_stmt s'
+                     then (List.rev acc, all)
+                     else
+                       (match s'.sdesc with
+                        | Return _ | Break | Continue ->
+                            (List.rev acc, all)
+                        | _ -> take_plain (s' :: acc) rest')
+               in
+               let (plain, rest') = take_plain [] (s :: rest) in
+               let (plain', env') =
+                 rw_stmts_plain ast.actx (Async ast) env plain
+               in
+               let rest_id =
+                 compile_seq ast env' loop_ctx rest' cont_id
+               in
+               entry.sstmts <- plain';
+               entry.term <- TJump rest_id;
+               entry.sid))
+
+let segment_decl ast seg =
+  let span = dummy in
+  let call_seg sid =
+    expr ~span (Call (seg_name ast sid, [ ident ~span "st" ]))
+  in
+  let (stmts, tail) =
+    match seg.term with
+    | TJump sid -> (seg.sstmts, Some (call_seg sid))
+    | TReturn e -> (seg.sstmts, Some e)
+    | TBranch (cond, then_id, else_id) ->
+        ( seg.sstmts,
+          Some
+            (expr ~span
+               (If_expr
+                  ( cond,
+                    { stmts = []; tail = Some (call_seg then_id) },
+                    Some { stmts = []; tail = Some (call_seg else_id) } ))) )
+    | TAwait (child, bind, cont_id) ->
+        let field = child_field_name child in
+        let poll_stmts =
+          [ stmt ~span
+              (Let
+                 ( "__ba_c", Some fut_struct_ty,
+                   expr ~span
+                     (Index
+                        ( expr ~span
+                            (Field (ident ~span "st", field)),
+                          int_lit ~span 0 )) ));
+            stmt ~span
+              (Let
+                 ( "__ba_r", Some bool_ty,
+                   expr ~span
+                     (Call
+                        ( "__sla_fut_poll",
+                          [ expr ~span (Borrow (ident ~span "__ba_c")) ] )) ));
+            stmt ~span
+              (Place_assign
+                 ( expr ~span
+                     (Index
+                        ( expr ~span
+                            (Field (ident ~span "st", field)),
+                          int_lit ~span 0 )),
+                   None, ident ~span "__ba_c" )) ]
+        in
+        let branch =
+          stmt ~span
+            (Expr_stmt
+               (expr ~span
+                  (If_expr
+                     ( ident ~span "__ba_r",
+                       { stmts =
+                           bind
+                           @ [ stmt ~span
+                                 (Return (Some (call_seg cont_id))) ];
+                         tail = None },
+                       Some
+                         { stmts =
+                             [ stmt ~span
+                                 (Place_assign
+                                    ( expr ~span
+                                        (Field
+                                           (ident ~span "st", "stage")),
+                                      None, int_lit ~span seg.sid ));
+                               stmt ~span
+                                 (Return
+                                    (Some (bool_lit ~span false))) ];
+                           tail = None } ))))
+        in
+        (seg.sstmts @ poll_stmts @ [ branch ], None)
+  in
+  { fname = seg_name ast seg.sid;
+    ftparams = [];
+    params =
+      [ { pname = "st"; pty = fut_struct_ty; pborrow = true;
+          pref = false } ];
+    ret_ty = bool_ty;
+    ret_borrow_origin = None;
+    body = { stmts; tail };
+    is_extern = false; is_proto = false; is_variadic = false;
+    va_name = None; fcaps = None; ffails = None; is_async = false;
+    fspan = span }
+
+(* ---- async function / method transform ---- *)
+
+let sanitize name =
+  String.map
+    (fun c ->
+       if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+          || (c >= '0' && c <= '9') || c = '_'
+       then c else '_')
+    name
+
+(* Returns (constructor decl body parts, segment decls,
+   entry segment id).  [self_fields] is [Some fields] for an
+   async method. *)
+let transform_async_body ctx ~kind_id ~seg_prefix ~params ~ret_ty
+    ~body ~self_fields span =
+  check_elem span ret_ty;
+  let ast =
+    { actx = ctx; afname = seg_prefix; aret = ret_ty;
+      next_slot = 0; child_used = [| false; false |];
+      segments = []; seg_counter = 0 }
+  in
+  let slot_inits = ref [] in
+  let child_inits = [| None; None |] in
+  let env = ref [] in
+  (match self_fields with
+   | Some fields ->
+       List.iter
+         (fun (fname, fty) ->
+            match fty with
+            | Prim p when is_int_prim p || p = Sa_types.I1 ->
+                let i = alloc_slot ast span in
+                slot_inits :=
+                  ( i,
+                    to_i64 span fty
+                      (expr ~span (Field (ident ~span "self", fname))) )
+                  :: !slot_inits;
+                env :=
+                  { bname = "self." ^ fname; bvty = VScalar fty;
+                    bloc = LSlot i }
+                  :: !env
+            | _ ->
+                if List.mem "self" (idents_of_stmts body.stmts) then
+                  err span
+                    "async method self field is not scalar (not \
+                     in the async subset)")
+         fields
+   | None -> ());
+  List.iter
+    (fun (p : param) ->
+       if p.pborrow || p.pref then
+         err span "borrow parameters on an async fn are not in the async subset";
+       match p.pty with
+       | Future_ty elem ->
+           check_elem span elem;
+           let c = alloc_child ast span in
+           child_inits.(c) <- Some (ident ~span p.pname);
+           env :=
+             { bname = p.pname; bvty = VFut elem; bloc = LChild c }
+             :: !env
+       | Prim prim when is_int_prim prim || prim = Sa_types.I1 ->
+           let i = alloc_slot ast span in
+           slot_inits :=
+             (i, to_i64 span p.pty (ident ~span p.pname)) :: !slot_inits;
+           env :=
+             { bname = p.pname; bvty = VScalar p.pty; bloc = LSlot i }
+             :: !env
+       | _ ->
+           if List.mem p.pname (idents_of_stmts body.stmts) then
+             err span
+               (Printf.sprintf
+                  "async fn parameter '%s' is not scalar/future \
+                   (not in the async subset)" p.pname)
+           else
+             env :=
+               { bname = p.pname; bvty = vty_of_ty p.pty;
+                 bloc = LPlain }
+               :: !env)
+    params;
+  let stmts =
+    List.concat_map (hoist_stmt_awaits ctx) body.stmts
+    @ (match body.tail with
+       | Some t ->
+           let (pre, t') = hoist_awaits ctx t in
+           pre
+           @ [ stmt ~span
+                 (if ret_ty = Prim Sa_types.Void then Expr_stmt t'
+                  else Return (Some t')) ]
+       | None -> [])
+  in
+  let fallthrough = new_segment ast in
+  fallthrough.sstmts <-
+    [ stmt ~span
+        (Place_assign
+           (expr ~span (Field (ident ~span "st", "stage")), None,
+            int_lit ~span 2)) ];
+  fallthrough.term <- TReturn (bool_lit ~span true);
+  let entry_id = compile_seq ast !env None stmts fallthrough.sid in
+  let fut =
+    fut_lit span ~kind:kind_id ~stage:0 ~value:(int_lit ~span 0)
+      ~slots:!slot_inits ~child:child_inits.(0) ~child2:child_inits.(1)
+  in
+  let seg_decls = List.map (segment_decl ast) (List.rev ast.segments) in
+  let await_seg_ids =
+    List.filter_map
+      (fun seg ->
+         match seg.term with TAwait _ -> Some seg.sid | _ -> None)
+      ast.segments
+  in
+  (fut, seg_decls, entry_id, await_seg_ids, seg_prefix)
+
+(* ---- runtime declarations ---- *)
+
+let mk_param pname pty = { pname; pty; pborrow = false; pref = false }
+let mk_borrow_param pname pty =
+  { pname; pty; pborrow = true; pref = false }
+
+let mk_fn fname params ret_ty stmts tail =
+  { fname; ftparams = []; params; ret_ty; ret_borrow_origin = None;
+    body = { stmts; tail }; is_extern = false; is_proto = false;
+    is_variadic = false; va_name = None; fcaps = None;
+    ffails = None; is_async = false; fspan = dummy }
+
+let runtime_structs =
+  let slot_fields =
+    List.init n_slots (fun i -> (slot_name i, i64_ty))
+  in
+  [ Struct
+      { sname = "__SlaFut"; stparams = [];
+        sfields =
+          [ ("kind", i64_ty); ("stage", i64_ty); ("value", i64_ty) ]
+          @ slot_fields
+          @ [ ("child", Vec_ty fut_struct_ty);
+              ("child2", Vec_ty fut_struct_ty) ];
+        sspan = dummy };
+    Struct
+      { sname = "__SlaTask"; stparams = [];
+        sfields =
+          [ ("fut", fut_struct_ty); ("ready", i64_ty);
+            ("result", i64_ty) ];
+        sspan = dummy };
+    Struct
+      { sname = "__SlaExec"; stparams = [];
+        sfields = [ ("tasks", Vec_ty task_struct_ty) ];
+        sspan = dummy };
+    Struct
+      { sname = "__SlaPair"; stparams = [];
+        sfields = [ ("left", i64_ty); ("right", i64_ty) ];
+        sspan = dummy };
+    Struct
+      { sname = "__SlaEither"; stparams = [];
+        sfields = [ ("side", i64_ty); ("value", i64_ty) ];
+        sspan = dummy };
+    Struct
+      { sname = "__SlaPoll"; stparams = [];
+        sfields = [ ("ready", i64_ty); ("value", i64_ty) ];
+        sspan = dummy } ]
+
+let if_stmt cond then_stmts else_stmts =
+  stmt
+    (Expr_stmt
+       (expr
+          (If_expr
+             ( cond,
+               { stmts = then_stmts; tail = None },
+               (match else_stmts with
+                | [] -> None
+                | _ -> Some { stmts = else_stmts; tail = None }) ))))
+
+let assign_field base field value =
+  stmt
+    (Place_assign (expr (Field (ident base, field)), None, value))
+
+let runtime_helpers async_kinds =
+  (* async_kinds: (kind_id, seg_prefix, entry_id, await_seg_ids) *)
+  let vec1 =
+    mk_fn "__sla_fut_vec1" [ mk_param "f" fut_struct_ty ]
+      (Vec_ty fut_struct_ty)
+      [ stmt
+          (Let
+             ( "v", Some (Vec_ty fut_struct_ty),
+               expr (Assoc_call ("Vec", "new", [])) ));
+        stmt
+          (Expr_stmt
+             (expr (Method_call (ident "v", "push", [ ident "f" ])))) ]
+      (Some (ident "v"))
+  in
+  let set_child =
+    let set field =
+      if_stmt
+        (expr
+           (Binary
+              ( Eq,
+                expr (Method_call (expr (Field (ident "st", field)),
+                                   "len", [])),
+                int_lit 0 )))
+        [ stmt
+            (Expr_stmt
+               (expr
+                  (Method_call
+                     (expr (Field (ident "st", field)), "push",
+                      [ ident "f" ])))) ]
+        [ stmt
+            (Place_assign
+               ( expr
+                   (Index (expr (Field (ident "st", field)),
+                           int_lit 0)),
+                 None, ident "f" )) ]
+    in
+    mk_fn "__sla_fut_set_child"
+      [ mk_borrow_param "st" fut_struct_ty; mk_param "idx" i64_ty;
+        mk_param "f" fut_struct_ty ]
+      i64_ty
+      [ if_stmt
+          (expr (Binary (Eq, ident "idx", int_lit 0)))
+          [ set "child" ] [ set "child2" ] ]
+      (Some (int_lit 0))
+  in
+  let poll_child_stmts field cname rname =
+    [ stmt
+        (Let
+           ( cname, Some fut_struct_ty,
+             expr
+               (Index (expr (Field (ident "f", field)), int_lit 0)) ));
+      stmt
+        (Let
+           ( rname, Some bool_ty,
+             expr
+               (Call ("__sla_fut_poll",
+                      [ expr (Borrow (ident cname)) ])) ));
+      stmt
+        (Place_assign
+           ( expr (Index (expr (Field (ident "f", field)), int_lit 0)),
+             None, ident cname )) ]
+  in
+  let kind_is k = expr (Binary (Eq, expr (Field (ident "f", "kind")), int_lit k)) in
+  let dispatch =
+    List.map
+      (fun (kind_id, seg_prefix, entry_id, await_ids) ->
+         let seg_call sid =
+           expr
+             (Call
+                ( Printf.sprintf "__sla_seg_%s_%d" seg_prefix sid,
+                  [ ident "f" ] ))
+         in
+         let stage_is n =
+           expr
+             (Binary (Eq, expr (Field (ident "f", "stage")), int_lit n))
+         in
+         let resume =
+           List.fold_left
+             (fun acc sid ->
+                expr
+                  (If_expr
+                     ( stage_is sid,
+                       { stmts = []; tail = Some (seg_call sid) },
+                       Some { stmts = []; tail = Some acc } )))
+             (seg_call entry_id) await_ids
+         in
+         if_stmt (kind_is kind_id)
+           [ stmt (Return (Some resume)) ] [])
+      async_kinds
+  in
+  let fut_poll =
+    mk_fn "__sla_fut_poll" [ mk_borrow_param "f" fut_struct_ty ]
+      bool_ty
+      ([ if_stmt
+           (expr
+              (Binary
+                 (Eq, expr (Field (ident "f", "stage")), int_lit 2)))
+           [ stmt (Return (Some (bool_lit true))) ] [];
+         if_stmt (kind_is 0)
+           [ assign_field "f" "stage" (int_lit 2);
+             stmt (Return (Some (bool_lit true))) ] [];
+         if_stmt (kind_is 1)
+           [ stmt (Return (Some (bool_lit false))) ] [];
+         if_stmt (kind_is 2)
+           [ if_stmt
+               (expr
+                  (Binary
+                     (Eq, expr (Field (ident "f", "stage")),
+                      int_lit 0)))
+               [ assign_field "f" "stage" (int_lit 1);
+                 stmt (Return (Some (bool_lit false))) ]
+               [ assign_field "f" "stage" (int_lit 2);
+                 stmt (Return (Some (bool_lit true))) ] ]
+           [];
+         if_stmt (kind_is 3)
+           (poll_child_stmts "child" "lc" "lr"
+            @ poll_child_stmts "child2" "rc" "rr"
+            @ [ if_stmt
+                  (expr (Binary (And, ident "lr", ident "rr")))
+                  [ assign_field "f" "value"
+                      (expr (Field (ident "lc", "value")));
+                    assign_field "f" (slot_name 0)
+                      (expr (Field (ident "rc", "value")));
+                    assign_field "f" "stage" (int_lit 2);
+                    stmt (Return (Some (bool_lit true))) ]
+                  [ stmt (Return (Some (bool_lit false))) ] ])
+           [];
+         if_stmt (kind_is 4)
+           (poll_child_stmts "child" "lc" "lr"
+            @ [ if_stmt (ident "lr")
+                  [ assign_field "f" "value"
+                      (expr (Field (ident "lc", "value")));
+                    assign_field "f" (slot_name 0) (int_lit 1);
+                    assign_field "f" "stage" (int_lit 2);
+                    stmt (Return (Some (bool_lit true))) ]
+                  [] ]
+            @ poll_child_stmts "child2" "rc" "rr"
+            @ [ if_stmt (ident "rr")
+                  [ assign_field "f" "value"
+                      (expr (Field (ident "rc", "value")));
+                    assign_field "f" (slot_name 0) (int_lit 2);
+                    assign_field "f" "stage" (int_lit 2);
+                    stmt (Return (Some (bool_lit true))) ]
+                  [ stmt (Return (Some (bool_lit false))) ] ])
+           [];
+         (* BE kind 5: delay_ms timer.  Slot 0 is the
+            monotonic deadline in ns stamped at construction;
+            pending before it, ready (value 0) at/after it. *)
+         if_stmt (kind_is 5)
+           [ if_stmt
+               (expr
+                  (Binary
+                     ( Ge,
+                       expr
+                         (Cast
+                            ( expr
+                                (Call ("sa_time_instant_ns", [])),
+                              i64_ty )),
+                       expr (Field (ident "f", slot_name 0)) )))
+               [ assign_field "f" "value" (int_lit 0);
+                 assign_field "f" "stage" (int_lit 2);
+                 stmt (Return (Some (bool_lit true))) ]
+               [ stmt (Return (Some (bool_lit false))) ] ]
+           [] ]
+       @ dispatch)
+      (Some (bool_lit false))
+  in
+  let task_poll =
+    mk_fn "__sla_task_poll" [ mk_borrow_param "t" task_struct_ty ]
+      bool_ty
+      [ if_stmt
+          (expr
+             (Binary (Eq, expr (Field (ident "t", "ready")), int_lit 1)))
+          [ stmt (Return (Some (bool_lit false))) ] [];
+        stmt (Let ("f", Some fut_struct_ty, expr (Field (ident "t", "fut"))));
+        stmt
+          (Let
+             ( "r", Some bool_ty,
+               expr
+                 (Call ("__sla_fut_poll",
+                        [ expr (Borrow (ident "f")) ])) ));
+        assign_field "t" "fut" (ident "f");
+        if_stmt (ident "r")
+          [ assign_field "t" "ready" (int_lit 1);
+            assign_field "t" "result"
+              (expr (Field (ident "f", "value")));
+            stmt (Return (Some (bool_lit true))) ]
+          [ stmt (Return (Some (bool_lit false))) ] ]
+      None
+  in
+  let exec_poll_one =
+    mk_fn "__sla_exec_poll_one"
+      [ mk_borrow_param "e" (Struct_ty "__SlaExec");
+        mk_param "idx" i64_ty ]
+      bool_ty
+      [ stmt
+          (Let
+             ( "t", Some task_struct_ty,
+               expr
+                 (Index
+                    (expr (Field (ident "e", "tasks")), ident "idx")) ));
+        stmt
+          (Let
+             ( "r", Some bool_ty,
+               expr
+                 (Call ("__sla_task_poll",
+                        [ expr (Borrow (ident "t")) ])) ));
+        stmt
+          (Place_assign
+             ( expr
+                 (Index (expr (Field (ident "e", "tasks")), ident "idx")),
+               None, ident "t" )) ]
+      (Some (ident "r"))
+  in
+  let exec_poll_ready_count =
+    mk_fn "__sla_exec_poll_ready_count"
+      [ mk_borrow_param "e" (Struct_ty "__SlaExec") ]
+      (Prim Sa_types.U64)
+      [ stmt (Let ("i", Some i64_ty, int_lit 0));
+        stmt (Let ("c", Some (Prim Sa_types.U64), int_lit 0));
+        stmt
+          (While
+             ( expr
+                 (Binary
+                    ( Lt, ident "i",
+                      expr
+                        (Cast
+                           ( expr
+                               (Method_call
+                                  ( expr
+                                      (Field (ident "e", "tasks")),
+                                    "len", [] )),
+                             i64_ty )) )),
+               { stmts =
+                   [ stmt
+                       (Let
+                          ( "t", Some task_struct_ty,
+                            expr
+                              (Index
+                                 ( expr
+                                     (Field (ident "e", "tasks")),
+                                   ident "i" )) ));
+                     stmt
+                       (Expr_stmt
+                          (expr
+                             (Call
+                                ( "__sla_task_poll",
+                                  [ expr (Borrow (ident "t")) ] ))));
+                     stmt
+                       (Place_assign
+                          ( expr
+                              (Index
+                                 ( expr
+                                     (Field (ident "e", "tasks")),
+                                   ident "i" )),
+                            None, ident "t" ));
+                     if_stmt
+                       (expr
+                          (Binary
+                             ( Eq,
+                               expr (Field (ident "t", "ready")),
+                               int_lit 1 )))
+                       [ stmt
+                           (Place_assign
+                              ( ident "c", None,
+                                expr
+                                  (Binary (Add, ident "c", int_lit 1)) )) ]
+                       [];
+                     stmt
+                       (Place_assign
+                          ( ident "i", None,
+                            expr (Binary (Add, ident "i", int_lit 1)) )) ];
+                 tail = None } )) ]
+      (Some (ident "c"))
+  in
+  List.map
+    (fun f -> Func f)
+    [ vec1; set_child; fut_poll; task_poll; exec_poll_one;
+      exec_poll_ready_count ]
+
+(* ---- program transform ---- *)
+
+let uses_async_surface (prog : program) =
+  let rec ty_uses = function
+    | Future_ty _ | Task_ty _ -> true
+    | Vec_ty t | Array_ty (t, _) | Box_ty t | Refcell_ty t
+    | Slice_ty t | Ref_ty t | Iter_ty t -> ty_uses t
+    | Generic_ty (_, args) -> List.exists ty_uses args
+    | Closure_ty (ps, r) -> List.exists ty_uses ps || ty_uses r
+    | _ -> false
+  in
+  let rec expr_uses (e : expr) =
+    match e.edesc with
+    | Await _ -> true
+    | Assoc_call (("future" | "task" | "executor" | "poll"), _, _) ->
+        true
+    | Assoc_call (("thread" | "Duration"), _, args) ->
+        ignore args; true
+    | Call (("delay_ms" | "thread_sleep"), _) -> true
+    | Call (_, args) | Apply (_, args) -> List.exists expr_uses args
+    | Method_call (r, _, args) ->
+        expr_uses r || List.exists expr_uses args
+    | Assoc_call (_, _, args) -> List.exists expr_uses args
+    | Binary (_, a, b) -> expr_uses a || expr_uses b
+    | Unary (_, a) | Cast (a, _) | Ref a | Borrow a | Deref a
+    | Try a | Some_ctor a | Ok_ctor a | Err_ctor a -> expr_uses a
+    | If_expr (c, t, el) ->
+        expr_uses c || block_uses t
+        || (match el with Some b -> block_uses b | None -> false)
+    | Array_lit es -> List.exists expr_uses es
+    | Array_repeat (a, _) -> expr_uses a
+    | Index (a, i) -> expr_uses a || expr_uses i
+    | Struct_lit (_, fields, update) ->
+        List.exists (fun (_, fe) -> expr_uses fe) fields
+        || (match update with Some u -> expr_uses u | None -> false)
+    | Enum_lit (_, _, fields) ->
+        List.exists (fun (_, fe) -> expr_uses fe) fields
+    | Field (a, _) -> expr_uses a
+    | Match_expr (s, arms) ->
+        expr_uses s || List.exists (fun (arm : match_arm) -> block_uses arm.body) arms
+    | Switch_expr (s, cases) ->
+        expr_uses s
+        || List.exists (fun c -> block_uses c.sbody) cases
+    | Generic_call (_, _, args) -> List.exists expr_uses args
+    | Generic_struct_lit (_, _, fields, update) ->
+        List.exists (fun (_, fe) -> expr_uses fe) fields
+        || (match update with Some u -> expr_uses u | None -> false)
+    | Generic_enum_lit (_, _, _, fields) ->
+        List.exists (fun (_, fe) -> expr_uses fe) fields
+    | Closure (_, body) -> expr_uses body
+    | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
+    | None_ctor -> false
+  and block_uses (b : block) =
+    List.exists stmt_uses b.stmts
+    || (match b.tail with Some t -> expr_uses t | None -> false)
+  and stmt_uses (s : stmt) =
+    match s.sdesc with
+    | Let (_, ann, e) ->
+        (match ann with Some ty -> ty_uses ty | None -> false)
+        || expr_uses e
+    | Place_assign (p, _, v) -> expr_uses p || expr_uses v
+    | Return (Some e) -> expr_uses e
+    | Expr_stmt e -> expr_uses e
+    | Defer e -> expr_uses e
+    | Block_stmt b -> block_uses b
+    | While (c, b) -> expr_uses c || block_uses b
+    | For (_, lo, hi, b) ->
+        expr_uses lo || expr_uses hi || block_uses b
+    | Return None | Break | Continue | Handle_fails _ -> false
+  in
+  List.exists
+    (function
+      | Func f ->
+          f.is_async || ty_uses f.ret_ty
+          || List.exists (fun p -> ty_uses p.pty) f.params
+          || block_uses f.body
+      | Impl im ->
+          List.exists
+            (fun (m, _) -> m.is_async || block_uses m.body)
+            im.imethods
+      | Test t -> block_uses t.tbody
+      | Struct s -> List.exists (fun (_, ty) -> ty_uses ty) s.sfields
+      | Enum e ->
+          List.exists
+            (fun v -> List.exists (fun (_, ty) -> ty_uses ty) v.vfields)
+            e.evariants
+      | Const c -> ty_uses c.cty || expr_uses c.cvalue
+      | Macro m -> block_uses m.mbody
+      | Import _ -> false)
+    prog.decls
+
+let transform_program (prog : program) : program =
+  if not (uses_async_surface prog) then prog
+  else begin
+    let ctx =
+      { fns = Hashtbl.create 16; methods = Hashtbl.create 16;
+        structs = Hashtbl.create 16; fresh = 0 }
+    in
+    let kind_counter = ref 100 in
+    let next_kind () =
+      let k = !kind_counter in
+      kind_counter := k + 1;
+      k
+    in
+    List.iter
+      (function
+        | Struct s -> Hashtbl.replace ctx.structs s.sname s.sfields
+        | Func f ->
+            let kind_id = if f.is_async then next_kind () else 0 in
+            Hashtbl.replace ctx.fns f.fname
+              { async_ret =
+                  (if f.is_async then Some f.ret_ty else None);
+                sync_ret = vty_of_ty f.ret_ty; kind_id }
+        | Impl im ->
+            List.iter
+              (fun (m, _) ->
+                 let kind_id = if m.is_async then next_kind () else 0 in
+                 Hashtbl.replace ctx.methods (im.itype, m.fname)
+                   { async_ret =
+                       (if m.is_async then Some m.ret_ty else None);
+                     sync_ret = vty_of_ty m.ret_ty; kind_id })
+              im.imethods
+        | _ -> ())
+      prog.decls;
+    let async_kinds = ref [] in
+    let seg_decls = ref [] in
+    let sync_env_of_params params =
+      List.map
+        (fun (p : param) ->
+           { bname = p.pname; bvty = vty_of_ty p.pty; bloc = LPlain })
+        params
+    in
+    let rewrite_params params =
+      List.map (fun p -> { p with pty = rewrite_ty p.pty }) params
+    in
+    let transform_func (f : func_decl) =
+      if f.is_extern then begin
+        if f.is_async then
+          err f.fspan "extern async fn is not in the async subset";
+        { f with params = rewrite_params f.params;
+                 ret_ty = rewrite_ty f.ret_ty }
+      end else if f.is_async then begin
+        if f.ftparams <> [] then
+          err f.fspan "generic async fn is not in the async subset";
+        let info = Hashtbl.find ctx.fns f.fname in
+        let seg_prefix = sanitize f.fname in
+        let (fut, segs, entry_id, await_ids, _) =
+          transform_async_body ctx ~kind_id:info.kind_id ~seg_prefix
+            ~params:f.params ~ret_ty:f.ret_ty ~body:f.body
+            ~self_fields:None f.fspan
+        in
+        async_kinds :=
+          (info.kind_id, seg_prefix, entry_id, await_ids)
+          :: !async_kinds;
+        seg_decls := segs @ !seg_decls;
+        { f with
+          params = rewrite_params f.params;
+          ret_ty = fut_struct_ty;
+          body = { stmts = []; tail = Some fut };
+          is_async = false }
+      end else
+        { f with
+          params = rewrite_params f.params;
+          ret_ty = rewrite_ty f.ret_ty;
+          body = rw_block ctx Sync (sync_env_of_params f.params) f.body }
+    in
+    let transform_method itype ((m : func_decl), has_self) =
+      if m.is_async then begin
+        let info = Hashtbl.find ctx.methods (itype, m.fname) in
+        let seg_prefix = sanitize (itype ^ "_" ^ m.fname) in
+        let self_fields =
+          if has_self then
+            match Hashtbl.find_opt ctx.structs itype with
+            | Some fields -> Some fields
+            | None ->
+                err m.fspan
+                  "async method on a non-struct type is not in \
+                   the async subset"
+          else None
+        in
+        let (fut, segs, entry_id, await_ids, _) =
+          transform_async_body ctx ~kind_id:info.kind_id ~seg_prefix
+            ~params:m.params ~ret_ty:m.ret_ty ~body:m.body
+            ~self_fields m.fspan
+        in
+        async_kinds :=
+          (info.kind_id, seg_prefix, entry_id, await_ids)
+          :: !async_kinds;
+        seg_decls := segs @ !seg_decls;
+        ( { m with
+            params = rewrite_params m.params;
+            ret_ty = fut_struct_ty;
+            body = { stmts = []; tail = Some fut };
+            is_async = false },
+          has_self )
+      end else
+        let env =
+          (if has_self then
+             [ { bname = "self"; bvty = VOther (Struct_ty itype);
+                 bloc = LPlain } ]
+           else [])
+          @ sync_env_of_params m.params
+        in
+        ( { m with
+            params = rewrite_params m.params;
+            ret_ty = rewrite_ty m.ret_ty;
+            body = rw_block ctx Sync env m.body },
+          has_self )
+    in
+    let decls =
+      List.map
+        (function
+          | Func f -> Func (transform_func f)
+          | Impl im ->
+              Impl
+                { im with
+                  imethods =
+                    List.map (transform_method im.itype) im.imethods }
+          | Test t ->
+              Test { t with tbody = rw_block ctx Sync [] t.tbody }
+          | Struct s ->
+              Struct
+                { s with
+                  sfields =
+                    List.map
+                      (fun (n, ty) -> (n, rewrite_ty ty))
+                      s.sfields }
+          | Enum e ->
+              Enum
+                { e with
+                  evariants =
+                    List.map
+                      (fun v ->
+                         { v with
+                           vfields =
+                             List.map
+                               (fun (n, ty) -> (n, rewrite_ty ty))
+                               v.vfields })
+                      e.evariants }
+          | Const c ->
+              let (_, value', _) =
+                rw_expr ctx Sync [] ~allow_await:false c.cvalue
+              in
+              Const { c with cty = rewrite_ty c.cty; cvalue = value' }
+          | Macro m ->
+              if contains_await_block m.mbody then
+                err m.mspan
+                  "await inside a macro is not in the async subset";
+              Macro m
+          | Import _ as d -> d)
+        prog.decls
+    in
+    (* BE: time externs for the delay_ms timer and blocking
+       sleep.  Skipped when the program already declares the
+       name (e.g. via the modelled sa_std/time.sai surface),
+       so no duplicate extern reaches monomorphization. *)
+    let existing =
+      List.filter_map
+        (function Func f -> Some f.fname | _ -> None)
+        prog.decls
+    in
+    let mk_extern fname params ret_ty =
+      Func
+        { fname; ftparams = []; params; ret_ty;
+          ret_borrow_origin = None;
+          body = { stmts = []; tail = None };
+          is_extern = true; is_proto = true; is_variadic = false;
+          va_name = None; fcaps = None; ffails = None;
+          is_async = false; fspan = dummy }
+    in
+    let time_externs =
+      List.filter
+        (fun d ->
+           match d with
+           | Func f -> not (List.mem f.fname existing)
+           | _ -> true)
+        [ mk_extern "sa_time_instant_ns" [] (Prim Sa_types.U64);
+          mk_extern "sa_time_sleep_ms"
+            [ mk_param "ms" (Prim Sa_types.U64) ]
+            (Prim Sa_types.I32) ]
+    in
+    { decls =
+        runtime_structs @ time_externs
+        @ runtime_helpers (List.rev !async_kinds)
+        @ List.map (fun f -> Func f) (List.rev !seg_decls)
+        @ decls }
+  end

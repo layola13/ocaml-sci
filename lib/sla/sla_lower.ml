@@ -737,6 +737,8 @@ let rec ty_name = function
   | Ty_var name -> name
   | Generic_ty (name, args) ->
       name ^ "<" ^ String.concat ", " (List.map ty_name args) ^ ">"
+  | Future_ty elem -> "future<" ^ ty_name elem ^ ">"
+  | Task_ty elem -> "Task<" ^ ty_name elem ^ ">"
 
 let is_aggregate_ty = function
   | Struct_ty _ | Enum_ty _ -> true
@@ -839,7 +841,7 @@ let check_slice_elem_with span ~declared elem =
       err span
         "slices of iterators are not in the sla unit 21 subset \
          (iterators cannot be stored)"
-  | Ty_var _ | Generic_ty _ ->
+  | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ ->
       err span "internal: generic type was not monomorphized"
 
 let is_array_ty = function Array_ty _ -> true | _ -> false
@@ -946,7 +948,7 @@ let check_array_elem_ty span elem =
       err span
         "arrays of references are not in the sla unit 21 subset \
          (references cannot be stored)"
-  | Ty_var _ | Generic_ty _ ->
+  | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ ->
       err span "internal: generic type was not monomorphized"
 
 (* ---- aggregate layouts (unit 7) ----
@@ -1026,7 +1028,7 @@ let scalar_size_align span ty : int * int =
               unit 21 S4d (write HashMap<string, i32> / \
               HashSet<i32> in the field type)");
       (32, 8)
-  | Ty_var _ | Generic_ty _ ->
+  | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ ->
       err span "internal: generic type was not monomorphized"
   | _ -> err span "internal: scalar_size_align on an aggregate type"
 
@@ -1121,7 +1123,7 @@ let build_layouts (prog : program) :
         err span
           "Vec of references is not in the sla unit 21 subset \
            (references cannot be stored)"
-    | Ty_var _ | Generic_ty _ ->
+    | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ ->
         err span "internal: generic type was not monomorphized"
   in
   let rec size_align visiting span ty =
@@ -1175,7 +1177,7 @@ let build_layouts (prog : program) :
         err span
           "reference values have no storage layout in sla unit \
            21 (references cannot be struct/enum fields)"
-    | Ty_var _ | Generic_ty _ ->
+    | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ ->
         err span "internal: generic type was not monomorphized"
   and compute_struct visiting span name =
     match Hashtbl.find_opt structs name with
@@ -3187,7 +3189,7 @@ and static_ty ctx env (e : expr) : ty option =
   | Switch_expr _ -> Some (Prim Sa_types.Void)
   | Cast (_, ty) -> Some ty
   | Generic_call _ | Generic_struct_lit _ | Generic_enum_lit _
-  | Some_ctor _ | None_ctor | Ok_ctor _ | Err_ctor _ ->
+  | Some_ctor _ | None_ctor | Ok_ctor _ | Err_ctor _ | Await _ ->
       None
 
 (* The primitive type an integer literal should take (unit 16,
@@ -3432,7 +3434,7 @@ let macro_classify_params (macros : (string, macro_decl) Hashtbl.t)
     | Generic_struct_lit (_, _, fields, update) ->
         List.iter (fun (_, v) -> walk_expr shadowed v) fields;
         (match update with Some b -> walk_expr shadowed b | None -> ())
-    | Some_ctor v | Ok_ctor v | Err_ctor v -> walk_expr shadowed v
+    | Some_ctor v | Ok_ctor v | Err_ctor v | Await v -> walk_expr shadowed v
     | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
     | None_ctor -> ()
   in
@@ -3861,7 +3863,7 @@ let macro_consume_classes (macros : (string, macro_decl) Hashtbl.t) =
             params;
           (st, true)
       | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
-      | None_ctor -> (st, true)
+      | None_ctor | Await _ -> (st, true)
     in
     let (st, falls) = walk_block None [] (fresh_state ()) m.mbody in
     ( falls,
@@ -4002,6 +4004,7 @@ let macro_expand_body (fresh : string -> string) (m : macro_decl)
     | Borrow e' -> mk (Borrow (subst_expr env e'))
     | Deref e' -> mk (Deref (subst_expr env e'))
     | Try e' -> mk (Try (subst_expr env e'))
+    | Await e' -> mk (Await (subst_expr env e'))
     | Closure (ps, body) ->
         let (env', ps') =
           List.fold_left
@@ -4255,7 +4258,7 @@ let mw_scan_func ctx (target : string) (body : block) : bool =
           List.iter (fun (_, fe) -> scan_expr shadow fe) fields;
           (match base with Some b -> scan_expr shadow b | None -> ())
       | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
-      | None_ctor ->
+      | None_ctor | Await _ ->
           ()
   and scan_block shadow (b : block) : unit =
     let saved_aliases = !aliases in
@@ -4459,7 +4462,7 @@ let compute_borrow_writes ctx (stmts : stmt list) (tail : expr option) :
         List.iter (fun (_, fe) -> scan_expr shadow fe) fields;
         (match base with Some b -> scan_expr shadow b | None -> ())
     | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
-    | None_ctor ->
+    | None_ctor | Await _ ->
         ()
   and scan_block shadow (b : block) : unit =
     List.iter (scan_stmt shadow) b.stmts;
@@ -5976,6 +5979,8 @@ and lower_expr ctx env ~expected (e : expr) : operand * ty =
       let (addr, pointee) = ref_value_addr ctx env place in
       (Reg addr, Ref_ty pointee)
   | Generic_call _ | Generic_struct_lit _ | Generic_enum_lit _
+  | Await _ ->
+      err e.espan "internal: await was not rewritten by the async transform"
   | Some_ctor _ | None_ctor | Ok_ctor _ | Err_ctor _ ->
       err e.espan "internal: generic construct was not monomorphized"
   | Cast (inner, ty) ->
@@ -7946,7 +7951,7 @@ and vec_check_elem ctx span elem =
       err span
         "Vec of references is not in the sla unit 21 subset \
          (references cannot be stored)"
-  | Ty_var _ | Generic_ty _ -> err span "internal: generic type was not monomorphized"
+  | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err span "internal: generic type was not monomorphized"
 
 and vec_elem_stride ctx span elem =
   vec_check_elem ctx span elem;
@@ -7970,7 +7975,7 @@ and vec_elem_stride ctx span elem =
   | Slice_ty _ -> 16 (* unit 21 slice S2: ptr+len pair slot *)
   | Box_ty _ | Refcell_ty _ -> err span "internal: vec stride of a Box/RefCell element"
   | Ref_ty _ -> err span "internal: vec stride of a reference element"
-  | Ty_var _ | Generic_ty _ -> err span "internal: generic type was not monomorphized"
+  | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err span "internal: generic type was not monomorphized"
 
 and vec_home_alloc ctx =
   let home = fresh_reg ctx in
@@ -8044,7 +8049,7 @@ and vec_copy_elem ctx span dst src elem =
       emit ctx ("store " ^ (dst) ^ "+8, " ^ (lv) ^ " as u64")
   | Box_ty _ | Refcell_ty _ -> err span "internal: vec copy of a Box/RefCell element"
   | Ref_ty _ -> err span "internal: vec copy of a reference element"
-  | Ty_var _ | Generic_ty _ -> err span "internal: generic type was not monomorphized"
+  | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err span "internal: generic type was not monomorphized"
 
 (* Runtime element-copy loop: copy [n] elements of [elem] from
    [src_buf] to [dst_buf]. *)
@@ -9043,7 +9048,7 @@ and lower_vec_index_read ctx env (e : expr) target idx elem
       err e.espan
         "Vec of Box/RefCell is not in the sla unit 21 subset \
          (Box/RefCell elements are a later slice)"
-  | Ty_var _ | Generic_ty _ -> err e.espan "internal: generic type was not monomorphized"
+  | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err e.espan "internal: generic type was not monomorphized"
 
 (* [v.push(x)]: the argument is materialised first (it may
    read [v] itself), then the buffer grows if full, then the
@@ -9197,7 +9202,7 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
         err arg.espan
           "Vec of Box/RefCell is not in the sla unit 21 subset \
            (Box/RefCell elements are a later slice)"
-    | Ty_var _ | Generic_ty _ -> err arg.espan "internal: generic type was not monomorphized"
+    | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err arg.espan "internal: generic type was not monomorphized"
   in
   (* Grow if full: new capacity is max(4, 2*cap). *)
   let len = vec_load_len ctx home in
@@ -9436,7 +9441,7 @@ and vec_pop_unwrap ctx _env (e : expr) home elem : operand * ty =
         err e.espan
           "Vec of Box/RefCell is not in the sla unit 21 subset \
            (Box/RefCell elements are a later slice)"
-    | Ty_var _ | Generic_ty _ -> err e.espan "internal: generic type was not monomorphized"
+    | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err e.espan "internal: generic type was not monomorphized"
   in
   let result_slot =
     match elem with
@@ -9633,7 +9638,7 @@ and vec_remove ctx env (e : expr) home elem idx : operand * ty =
         err e.espan
           "Vec of Box/RefCell is not in the sla unit 21 subset \
            (Box/RefCell elements are a later slice)"
-    | Ty_var _ | Generic_ty _ -> err e.espan "internal: generic type was not monomorphized"
+    | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err e.espan "internal: generic type was not monomorphized"
   in
   let result_slot =
     match elem with
@@ -10447,7 +10452,7 @@ and vec_elem_eq ctx span a_addr b_addr elem : string =
       err span
         "Vec of references is not in the sla unit 21 subset \
          (references cannot be stored)"
-  | Ty_var _ | Generic_ty _ -> err span "internal: generic type was not monomorphized"
+  | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err span "internal: generic type was not monomorphized"
 
 and vec_content_eq ctx span a_home b_home elem : string =
   let stride = vec_elem_stride ctx span elem in
@@ -10869,7 +10874,7 @@ and ensure_ret_view ctx : unit =
         | Apply (callee, args) ->
             union (expr_origins env callee)
               (List.concat_map (expr_origins env) args)
-        | Binary _ | Unary _ | Cast _ -> []
+        | Binary _ | Unary _ | Cast _ | Await _ -> []
       and block_tail_origins env (b : block) : int list =
         let env = scan_block env b in
         match b.tail with
@@ -12054,7 +12059,7 @@ and store_value_at ctx env span home off fty (value : expr) =
       err span
         "iterator fields are not in the sla unit 20 subset \
          (iterators cannot be stored)"
-  | Ty_var _ | Generic_ty _ -> err span "internal: generic type was not monomorphized");
+  | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err span "internal: generic type was not monomorphized");
   (* unit 19: storing an owned place into a field consumes it;
      a coerced Str view does not consume its String source. *)
   if not (is_str_view_ty ctx span fty && is_string_like ctx env value)
@@ -12250,7 +12255,7 @@ and lower_field_read ctx env (e : expr) base fname : operand * ty =
                 err e.espan
                   "iterator fields are not in the sla unit 20 \
                    subset (iterators cannot be stored)"
-            | Ty_var _ | Generic_ty _ -> err e.espan "internal: generic type was not monomorphized"))
+            | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err e.espan "internal: generic type was not monomorphized"))
   | Some (Enum_ty ename) ->
       err e.espan
         (Printf.sprintf
@@ -12375,7 +12380,7 @@ and lower_arg ctx env (p : param) arg : string list =
                in sla unit 21" p.pname)
      | _ -> ());
   match p.pty with
-  | Ty_var _ | Generic_ty _ -> err arg.espan "internal: generic type was not monomorphized"
+  | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err arg.espan "internal: generic type was not monomorphized"
   | Ref_ty _ -> err arg.espan "internal: ref type was not normalised"
   | Slice_ty elem ->
       let (ptr, len, eelem) = slice_pair ctx env arg in
@@ -16582,7 +16587,7 @@ and make_result_slot ctx span result_ty string_buf_size =
         "a branch producing an iterator is not in the sla \
          unit 20 subset (iterators cannot be stored or \
          returned)"
-  | Ty_var _ | Generic_ty _ -> err span "internal: generic type was not monomorphized"
+  | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err span "internal: generic type was not monomorphized"
 
 and result_operand = function
   | `Scalar (r, t) -> (Reg r, Prim t)
@@ -17111,7 +17116,7 @@ and bind_payload_field ctx env span home fty off bname =
       err span
         "iterator payload fields are not in the sla unit 20 \
          subset (iterators cannot be stored)"
-  | Ty_var _ | Generic_ty _ -> err span "internal: generic type was not monomorphized"
+  | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err span "internal: generic type was not monomorphized"
 
 and bind_match_arm ctx env home el (arm : match_arm) =
   match arm.pat.pdesc with
@@ -18429,7 +18434,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
         | _ -> (opnd, ty)
       in
       (match ty with
-       | Ty_var _ | Generic_ty _ -> err s.sspan "internal: generic type was not monomorphized"
+       | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err s.sspan "internal: generic type was not monomorphized"
        | Closure_ty _ ->
            err s.sspan
              "a closure value in sla unit 12 may only be \
@@ -19457,7 +19462,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                           "cannot assign to closure binding \
                            '%s' in sla unit 12"
                           name)
-                 | Ty_var _ | Generic_ty _ -> err s.sspan "internal: generic type was not monomorphized")))
+                 | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err s.sspan "internal: generic type was not monomorphized")))
            in
            (* unit 19: the right-hand side consumes an owned
               place; the assignment then reinitialises the
@@ -19737,7 +19742,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            release_for_return ctx env (Some e);
            emit_terminator ctx
              ("return " ^ ((operand_text opnd)))
-       | Some _, (Ty_var _ | Generic_ty _) -> err s.sspan "internal: generic type was not monomorphized");
+       | Some _, (Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _) -> err s.sspan "internal: generic type was not monomorphized");
       (match value with
        | Some e ->
            consume_place_expr ctx env e "by the return"
@@ -19963,7 +19968,7 @@ let vec_arg_is_bare_int_lit (arg : expr) =
   | _ -> false
 
 let rec vec_ty_has_var = function
-  | Ty_var _ | Generic_ty _ -> true
+  | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> true
   | Vec_ty t | Slice_ty t | Iter_ty t | Box_ty t | Refcell_ty t
   | Ref_ty t | Array_ty (t, _) -> vec_ty_has_var t
   | Closure_ty (ps, r) ->
@@ -20254,6 +20259,7 @@ let vec_infer_scan ctx fname ret_ty (params : param list) (body : block) =
       | Borrow e' -> walk_expr e'
       | Deref e' -> walk_expr e'
       | Try e' -> walk_expr e'
+      | Await e' -> walk_expr e'
       | Apply (callee, args) ->
           walk_expr callee;
           List.iter walk_expr args
@@ -20474,7 +20480,7 @@ let lower_func ctx (f : func_decl) =
        err f.fspan
          "reference return values are not in the sla unit 21 \
           subset (references cannot be returned)"
-   | Ty_var _ | Generic_ty _ -> err f.fspan "internal: generic type was not monomorphized");
+   | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err f.fspan "internal: generic type was not monomorphized");
   List.iter
     (fun (p0 : param) ->
        let p = norm_param p0 in
@@ -20498,7 +20504,7 @@ let lower_func ctx (f : func_decl) =
             err f.fspan
               "iterator parameters are not in the sla unit 20 \
                subset (iterators cannot be passed)"
-        | Ty_var _ | Generic_ty _ -> err f.fspan "internal: generic type was not monomorphized");
+        | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err f.fspan "internal: generic type was not monomorphized");
        if p.pborrow then
          match p.pty with
          | Prim _ | Raw_ptr | Array_ty _ | Struct_ty _ | Enum_ty _
@@ -20639,7 +20645,7 @@ let lower_func ctx (f : func_decl) =
                     "iterator parameters are not in the sla \
                      unit 20 subset (iterators cannot be \
                      passed)"
-              | Ty_var _ | Generic_ty _ -> err f.fspan "internal: generic type was not monomorphized")
+              | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err f.fspan "internal: generic type was not monomorphized")
            f.params
        @ (if f.is_variadic then [ "__sla_va: ptr" ] else [])
        @ cap_param_texts f)
@@ -20748,7 +20754,7 @@ let lower_func ctx (f : func_decl) =
              err f.fspan
                "extern fn RefCell parameters are not in the sla \
                 unit 21 subset"
-         | Ty_var _ | Generic_ty _ -> err f.fspan "internal: generic type was not monomorphized")
+         | Ty_var _ | Generic_ty _ | Future_ty _ | Task_ty _ -> err f.fspan "internal: generic type was not monomorphized")
       f.params;
   end;
   if f.is_proto then begin
@@ -21192,7 +21198,13 @@ let resolved_imports =
     "sa_std/ts_unicode.sai";
     "sa_std/net/ws_client.sai";
     "sa_std/ws_client.sai";
-    "sa_std/status.sla" ]
+    "sa_std/status.sla";
+    (* BA async: future/task runtime surfaces are modelled
+       by Sla_async, so these imports resolve to nothing. *)
+    "sa_std/future.sa"; "sa_std/core/task.sa";
+    (* BE async: delay_ms/thread_sleep/Duration modelled by
+       Sla_async. *)
+    "sa_std/timer.sla"; "sa_std/time.sla" ]
 
 let lower_program (prog : program) : string =
   (* xiaomao adopt fix: hark helper registries are module globals;
@@ -21203,7 +21215,7 @@ let lower_program (prog : program) : string =
   Hashtbl.clear vcopy_helpers; vcopy_helper_order := [];
   Hashtbl.clear owned_homes; Hashtbl.clear fresh_home_seq;
   fresh_home_ctr := 0; vgrow_used := false;
-  let prog = Sla_mono.monomorphize prog in
+  let prog = Sla_mono.monomorphize (Sla_async.transform_program prog) in
   let (structs, enums) = build_layouts prog in
   (* AW lower: presize the program-scale tables and the SA
      output buffer from the declaration count.  A large crate

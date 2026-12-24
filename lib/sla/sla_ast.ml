@@ -99,6 +99,12 @@ type ty =
          payload home; this subset models no runtime borrow
          flag (the referee's REFCELL_U64 borrow state and its
          double-borrow panic are a later slice). *)
+  | Future_ty of ty
+      (* [future<T>] (BA async): a suspendable computation
+         producing [T]; [Sla_async] rewrites it to the runtime
+         future state struct before monomorphization. *)
+  | Task_ty of ty
+      (* [Task<T>] (BA async): a spawned future handle. *)
   | Generic_ty of string * ty list
       (* generic type application [Name<args>] (unit 13):
          a declared generic struct, or the builtin
@@ -212,6 +218,10 @@ and expr_desc =
       (* [Ok(v)] / [Result::Ok(v)] (unit 14);
          monomorphization resolves it to an [Enum_lit] of
          the expected type's [Result] instantiation *)
+  | Await of expr
+      (* [e.await] / [await e] (BA async): inside an [async fn]
+         this suspends until the future is ready; in a sync
+         function it block-on polls to completion. *)
   | Err_ctor of expr
       (* [Err(v)] / [Result::Err(v)] (unit 14);
          monomorphization resolves it to an [Enum_lit] of
@@ -359,6 +369,11 @@ type func_decl = {
       (* the [args: ...] binding name of a variadic
          definition; [None] for a bare [...] prototype and
          for non-variadic functions *)
+  is_async : bool;
+      (* [async fn] (BA async): the call constructs a future
+         state machine instead of running the body; cleared by
+         [Sla_async] when it emits the constructor + poll
+         segments. *)
   fspan : Sla_error.span;
 }
 
@@ -478,6 +493,8 @@ let rec ty_mangle = function
          | None -> "infer")
   | Closure_ty _ -> "closure"
   | Ty_var name -> name
+  | Future_ty elem -> "future_" ^ ty_mangle elem
+  | Task_ty elem -> "task_" ^ ty_mangle elem
   | Generic_ty (name, args) ->
       name ^ "__" ^ String.concat "_" (List.map ty_mangle args)
 
@@ -543,7 +560,7 @@ let rec ty_encode = function
                (match kind with Hash -> "h" | Btree -> "b")
                (match k with Str_key -> "s" | I32_key -> "i"))
       | None -> None)
-  | Iter_ty _ | Ref_ty _ | Closure_ty _ -> None
+  | Iter_ty _ | Ref_ty _ | Closure_ty _ | Future_ty _ | Task_ty _ -> None
 
 let ty_decode (s : string) : ty option =
   let n = String.length s in

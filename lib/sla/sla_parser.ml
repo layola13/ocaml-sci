@@ -306,6 +306,22 @@ and parse_ty_primary ?(sugar_ok = true) st =
                 name
                 (if is_map then name ^ "<string, i32>"
                  else name ^ "<string>")))
+  | Sla_lexer.Ident (("future" | "Task") as name)
+    when not (List.mem name st.struct_names)
+         && not (List.mem name st.enum_names) ->
+      (* [future<T>] / [Task<T>] (BA async) *)
+      advance st;
+      (match kind st with
+       | Sla_lexer.Symbol Sla_lexer.Less_than ->
+           advance st;
+           let elem = parse_ty ~sugar_ok st in
+           expect_gt st (name ^ " element type");
+           if name = "future" then Future_ty elem else Task_ty elem
+       | _ ->
+           err st
+             (Printf.sprintf
+                "bare '%s' without an element type is not in the \
+                 sla async subset (write %s<T>)" name name))
   | Sla_lexer.Ident "Vec" ->
       advance st;
       (match kind st with
@@ -557,15 +573,11 @@ and parse_unary st =
   let sp = span st in
   match kind st with
   | Sla_lexer.Keyword "await" ->
-      (* [await e] (unit 21 S4d): eager async subset, the
-         operand is already computed, so this is identity.
-         Outside an [async fn] body it is a loud error. *)
-      if not st.in_async then
-        err st
-          "'await' outside an 'async fn' body is not in the \
-           sla unit 21 S4d subset";
+      (* [await e] (BA async): prefix spelling of [e.await];
+         suspends inside an [async fn], block-on polls in a
+         sync function.  The operand must be a future. *)
       advance st;
-      parse_unary st
+      { edesc = Await (parse_unary st); espan = sp }
   | Sla_lexer.Symbol Sla_lexer.Minus ->
       advance st;
       { edesc = Unary (Neg, parse_unary st); espan = sp }
@@ -599,6 +611,16 @@ and parse_unary st =
 and parse_postfix st =
   let rec loop e =
     match kind st with
+    | Sla_lexer.Symbol Sla_lexer.Dot
+      when (match st.toks.(min (st.pos + 1)
+                            (Array.length st.toks - 1)).Sla_lexer.kind with
+            | Sla_lexer.Keyword "await" -> true
+            | _ -> false) ->
+        (* [e.await] (BA async) *)
+        let sp = span st in
+        advance st;
+        advance st;
+        loop { edesc = Await e; espan = sp }
     | Sla_lexer.Symbol Sla_lexer.Dot ->
         let sp = span st in
         advance st;
@@ -962,6 +984,20 @@ and parse_primary st =
                  { edesc = Enum_lit (name, member, fields); espan = sp }
              | _ -> { edesc = Enum_lit (name, member, []); espan = sp }
            end else begin
+             let member =
+               match kind st with
+               | Sla_lexer.Symbol Sla_lexer.Double_colon ->
+                   (* [future::pending::<i32>()] turbofish (BA
+                      async): the type argument rides in the
+                      member name for [Sla_async]. *)
+                   advance st;
+                   expect_sym st Sla_lexer.Less_than
+                     "'<' after '::' in a turbofish call";
+                   let ty = parse_ty st in
+                   expect_gt st "turbofish type argument";
+                   member ^ "@" ^ ty_mangle ty
+               | _ -> member
+             in
              expect_sym st Sla_lexer.L_paren
                "'(' after Type::name (associated function call)";
              let args = parse_args st in
@@ -1737,13 +1773,63 @@ and parse_return st =
 and parse_while st =
   let sp = span st in
   expect_kw st "while";
-  (match kind st with
-   | Sla_lexer.Keyword "let" -> unsupported st "while-let patterns"
-   | _ -> ());
-  let cond = parse_expr st in
-  let body = parse_block st in
-  ignore (accept_sym st Sla_lexer.Semicolon);
-  { sdesc = While (cond, body); sspan = sp }
+  match kind st with
+  | Sla_lexer.Keyword "let" ->
+      (* BE async: [while let Some(x) = expr { body }] (the
+         original future-queue shape) desugars at parse time
+         to a match loop, so lowering/defcache/the async
+         transform see only While/Match/Break:
+           while true {
+             match expr {
+               Some(x) => { body },
+               None => { break }
+             };
+           }
+         [continue]/[return]/defer inside [body] keep their
+         loop meaning (the match is not a loop; defer chains
+         reset at the loop body as for a plain while).  Only
+         the [Some(name)] pattern is in the subset. *)
+      advance st;
+      (match kind st with
+       | Sla_lexer.Ident "Some" -> ()
+       | _ ->
+           err st
+             "while-let pattern is not in the sla subset \
+              (only while let Some(name) = expr)");
+      let pat = parse_pattern st in
+      (match pat.pdesc with
+       | PSome [ _ ] -> ()
+       | _ ->
+           err st
+             "while-let pattern is not in the sla subset \
+              (only while let Some(name) = expr)");
+      expect_sym st Sla_lexer.Equal "'='";
+      let scrut = parse_expr st in
+      let body = parse_block st in
+      ignore (accept_sym st Sla_lexer.Semicolon);
+      let break_block =
+        { stmts = [ { sdesc = Break; sspan = sp } ]; tail = None }
+      in
+      let match_expr =
+        { edesc =
+            Match_expr
+              ( scrut,
+                [ { pat; guard = None; body };
+                  { pat = { pdesc = PNone; pspan = sp };
+                    guard = None; body = break_block } ] );
+          espan = sp }
+      in
+      { sdesc =
+          While
+            ( { edesc = Bool_lit true; espan = sp },
+              { stmts = [ { sdesc = Expr_stmt match_expr; sspan = sp } ];
+                tail = None } );
+        sspan = sp }
+  | _ ->
+      let cond = parse_expr st in
+      let body = parse_block st in
+      ignore (accept_sym st Sla_lexer.Semicolon);
+      { sdesc = While (cond, body); sspan = sp }
 
 and parse_for st =
   let sp = span st in
@@ -1885,7 +1971,7 @@ let parse_func ?(fcaps = None) ?(ffails = None) st ~is_extern ?(is_async = false
         st.in_async <- saved_async;
         { fname; ftparams; params; ret_ty; ret_borrow_origin; body;
           is_extern; is_proto = false; is_variadic; va_name; fcaps; ffails;
-          fspan = sp }
+          is_async; fspan = sp }
     | _ ->
         if not is_extern then
           err st
@@ -1897,7 +1983,7 @@ let parse_func ?(fcaps = None) ?(ffails = None) st ~is_extern ?(is_async = false
         { fname; ftparams; params; ret_ty; ret_borrow_origin;
           body = { stmts = []; tail = None };
           is_extern = true; is_proto = true; is_variadic; va_name; fcaps; ffails;
-          fspan = sp }
+          is_async = false; fspan = sp }
   in
   st.tparams <- saved_tparams;
   result
@@ -2137,7 +2223,7 @@ let parse_method st =
   st.in_async <- saved_async;
   ({ fname; ftparams = []; params; ret_ty; ret_borrow_origin; body;
      is_extern = false; is_proto = false; is_variadic = false;
-     va_name = None; fcaps; ffails;
+     va_name = None; fcaps; ffails; is_async;
        fspan = sp }, has_self)
 
 let parse_impl_decl st =
@@ -2324,7 +2410,7 @@ let parse_overload_decl st sp =
              body;
              is_extern = false; is_proto = false;
              is_variadic = false; va_name = None;
-             fcaps; ffails; fspan = msp },
+             fcaps; ffails; is_async = false; fspan = msp },
            has_self)
           :: !methods;
         ignore (accept_sym st Sla_lexer.Semicolon);
@@ -2431,7 +2517,7 @@ let derive_marker_impl sp tparams type_name default_tail names =
         ret_borrow_origin = None;
         body = { stmts = []; tail = Some tail };
         is_extern = false; is_proto = false; is_variadic = false;
-        va_name = None; fcaps = None; ffails = None;
+        va_name = None; fcaps = None; ffails = None; is_async = false;
         fspan = sp },
       has_self )
   in
@@ -2928,6 +3014,10 @@ let desugar_defers (prog : program) : program =
       | Some_ctor a -> Some_ctor (c a)
       | Ok_ctor a -> Ok_ctor (c a)
       | Err_ctor a -> Err_ctor (c a)
+      | Await _ ->
+          Sla_error.error e.espan
+            "defer: await in a deferred call is not in the \
+             async subset (await into a local first)"
       | If_expr _ | Match_expr _ | Switch_expr _ | Closure _
       | Apply _ ->
           Sla_error.error e.espan
@@ -3101,6 +3191,7 @@ let desugar_defers (prog : program) : program =
       | Borrow a -> Borrow (pe a)
       | Deref a -> Deref (pe a)
       | Try a -> Try (pe a)
+      | Await a -> Await (pe a)
       | Some_ctor a -> Some_ctor (pe a)
       | Ok_ctor a -> Ok_ctor (pe a)
       | Err_ctor a -> Err_ctor (pe a)

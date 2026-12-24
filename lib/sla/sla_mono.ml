@@ -194,7 +194,8 @@ let derive_marker_method = function
 let rec ty_mentions_ty_var = function
   | Ty_var _ -> true
   | Array_ty (t, _) | Vec_ty t | Iter_ty t | Slice_ty t | Ref_ty t
-  | Box_ty t | Refcell_ty t -> ty_mentions_ty_var t
+  | Box_ty t | Refcell_ty t | Future_ty t | Task_ty t ->
+      ty_mentions_ty_var t
   | Closure_ty (ps, r) ->
       List.exists ty_mentions_ty_var ps || ty_mentions_ty_var r
   | Generic_ty (_, args) -> List.exists ty_mentions_ty_var args
@@ -450,6 +451,8 @@ let rec resolve_ty ctx subst span ty =
              name name)
       else ty
   | Vec_ty t -> Vec_ty (resolve_ty ctx subst span t)
+  | Future_ty t -> Future_ty (resolve_ty ctx subst span t)
+  | Task_ty t -> Task_ty (resolve_ty ctx subst span t)
   | Box_ty t -> Box_ty (resolve_ty ctx subst span t)
   | Refcell_ty t -> Refcell_ty (resolve_ty ctx subst span t)
   | Slice_ty t -> Slice_ty (resolve_ty ctx subst span t)
@@ -664,6 +667,8 @@ let rec ov_ty_tag = function
   | Struct_ty name | Enum_ty name ->
       Printf.sprintf "u%d%s" (String.length name) name
   | Vec_ty elem -> "u3Vec_" ^ ov_ty_tag elem
+  | Future_ty elem -> "u6future_" ^ ov_ty_tag elem
+  | Task_ty elem -> "u4Task_" ^ ov_ty_tag elem
   | Box_ty elem -> "u3Box_" ^ ov_ty_tag elem
   | Refcell_ty elem -> "u7RefCell_" ^ ov_ty_tag elem
   | Slice_ty elem -> "s_" ^ ov_ty_tag elem
@@ -722,6 +727,8 @@ let rec ov_ty_name = function
   | Struct_ty n -> n
   | Enum_ty n -> n
   | Vec_ty t -> Printf.sprintf "Vec<%s>" (ov_ty_name t)
+  | Future_ty t -> Printf.sprintf "future<%s>" (ov_ty_name t)
+  | Task_ty t -> Printf.sprintf "Task<%s>" (ov_ty_name t)
   | Box_ty t -> Printf.sprintf "Box<%s>" (ov_ty_name t)
   | Refcell_ty t -> Printf.sprintf "RefCell<%s>" (ov_ty_name t)
   | Iter_ty t -> Printf.sprintf "Iter<%s>" (ov_ty_name t)
@@ -950,6 +957,10 @@ let rec infer_ty ctx subst env (e : expr) : ty option =
   | Unary (Not, _) -> Some (Prim Sa_types.I1)
   | Unary (_, e') -> infer_ty ctx subst env e'
   | Borrow e' -> infer_ty ctx subst env e'
+  | Await e' ->
+      (match infer_ty ctx subst env e' with
+       | Some (Future_ty elem) -> Some elem
+       | _ -> None)
   | Deref e' ->
       (match infer_ty ctx subst env e' with
        | Some (Box_ty elem) | Some (Refcell_ty elem)
@@ -1546,6 +1557,8 @@ and ty_name_of = function
   | Struct_ty n -> n
   | Enum_ty n -> n
   | Vec_ty t -> Printf.sprintf "Vec<%s>" (ty_name_of t)
+  | Future_ty t -> Printf.sprintf "future<%s>" (ty_name_of t)
+  | Task_ty t -> Printf.sprintf "Task<%s>" (ty_name_of t)
   | Box_ty t -> Printf.sprintf "Box<%s>" (ty_name_of t)
   | Refcell_ty t -> Printf.sprintf "RefCell<%s>" (ty_name_of t)
   | Slice_ty t -> Printf.sprintf "&[%s]" (ty_name_of t)
@@ -2041,6 +2054,8 @@ let rec rewrite_expr ctx subst env ~expected (e : expr) : expr =
       mk (Unary (op, rewrite_expr ctx subst env ~expected:None e'))
   | Borrow e' ->
       mk (Borrow (rewrite_expr ctx subst env ~expected:None e'))
+  | Await e' ->
+      mk (Await (rewrite_expr ctx subst env ~expected:None e'))
   | Deref e' ->
       mk (Deref (rewrite_expr ctx subst env ~expected:None e'))
   | Try e' ->
