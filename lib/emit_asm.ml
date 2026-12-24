@@ -13068,14 +13068,24 @@ sa_json_scanner_free:
   end;
   (* ---- sa_fmt_* buffer trio (descriptor: [len][cap][bytes]) ---- *)
   if declared "sa_fmt_buffer_data" && not (defined "sa_fmt_buffer_data") then begin
-    e "sa_fmt_buffer_data:";
-    e "    lea rax, [rdi+16]";
-    e "    ret"
+    e {|sa_fmt_buffer_data:
+    test rdi, rdi
+    jz .Lfmt_bdata_zero
+    lea rax, [rdi+16]
+    ret
+.Lfmt_bdata_zero:
+    xor eax, eax
+    ret|}
   end;
   if declared "sa_fmt_buffer_len" && not (defined "sa_fmt_buffer_len") then begin
-    e "sa_fmt_buffer_len:";
-    e "    mov rax, [rdi]";
-    e "    ret"
+    e {|sa_fmt_buffer_len:
+    test rdi, rdi
+    jz .Lfmt_blen_zero
+    mov rax, [rdi]
+    ret
+.Lfmt_blen_zero:
+    xor eax, eax
+    ret|}
   end;
   if declared "sa_fmt_buffer_free" && not (defined "sa_fmt_buffer_free") then begin
     (* core-allocator descriptors (fmt_finish/btoa/atob) are really
@@ -22654,7 +22664,12 @@ sa_env_xdg_config_dirs:
   end;
   if (declared "sa_env_buffer_data" || declared "sa_env_buffer_len" || declared "sa_env_buffer_free") && not (defined "sa_env_buffer_data") && not (defined "sa_env_buffer_len") && not (defined "sa_env_buffer_free") then begin
       e {|sa_env_buffer_data:
+    test rdi, rdi
+    jz .Lenv_bdata_zero
     lea rax, [rdi+16]
+    ret
+.Lenv_bdata_zero:
+    xor eax, eax
     ret
 sa_env_buffer_len:
     test rdi, rdi
@@ -22781,7 +22796,12 @@ sa_io_close:
     mov eax, 2
     ret
 sa_io_buffer_data:
+    test rdi, rdi
+    jz .Lio_bdata_zero
     lea rax, [rdi+16]
+    ret
+.Lio_bdata_zero:
+    xor eax, eax
     ret
 sa_io_buffer_len:
     test rdi, rdi
@@ -36580,17 +36600,27 @@ e ".Lmp_fin_fail1:";
     pop rbx
     ret|}
   end;
-  if declared "sa_std_compress_buffer_data" && not (defined "sa_std_compress_buffer_data") then begin e "sa_std_compress_buffer_data:"; e "    lea rax, [rdi+16]"; e "    ret" end;
+  if declared "sa_std_compress_buffer_data" && not (defined "sa_std_compress_buffer_data") then begin e {|sa_std_compress_buffer_data:
+    test rdi, rdi
+    jz .Lcomp_bdata_zero
+    lea rax, [rdi+16]
+    ret
+.Lcomp_bdata_zero:
+    xor eax, eax
+    ret|} end;
   if declared "sa_std_compress_buffer_len" && not (defined "sa_std_compress_buffer_len") then begin e "sa_std_compress_buffer_len:"; e "    test rdi, rdi"; e "    jz .Lcomp_blen_zero"; e "    mov rax, [rdi]"; e "    ret"; e ".Lcomp_blen_zero:"; e "    xor eax, eax"; e "    ret" end;
   if declared "sa_std_compress_buffer_free" && not (defined "sa_std_compress_buffer_free") then begin
     (* core-allocator descriptors (encode/decode) are really
        released; heap_free validates, so double/bogus/legacy bump
-       handles are a safe no-op.  Return stays 0 as before. *)
+       handles are a safe no-op returning 0; a null handle returns 2,
+       matching the interpreter's unknown-handle code. *)
     e {|sa_std_compress_buffer_free:
     test rdi, rdi
-    jz .Lcomp_buf_free_done
+    jnz .Lcomp_buf_free_go
+    mov eax, 2
+    ret
+.Lcomp_buf_free_go:
     call .Lsa_heap_free
-.Lcomp_buf_free_done:
     xor eax, eax|};
     e "    ret"
   end;
