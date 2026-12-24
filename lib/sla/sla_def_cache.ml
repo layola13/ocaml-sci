@@ -2004,6 +2004,197 @@ let impl_method_of_name name =
           in
           if m = "" then None else Some m)
 
+(* Layer 2b step 49: referenced-only sibling prototypes.
+   Step 47 profiled the 400-def splice: parse+skeleton-lower
+   is 84% of splice cost, and lowering the skeleton (401
+   decls, 399 of them empty protos) is nearly all of it --
+   monomorphization walks every proto.  The changed body can
+   only resolve against siblings it names, so keep a proto
+   only for top-level functions named (over-approximately:
+   every string in the changed body/signature and in const
+   initialisers, which stay verbatim) and drop the rest;
+   structs/enums/consts/imports and impls (proto-ised) stay
+   verbatim as before.  Guards fall back to the full
+   skeleton, never guess: any macro declaration (expansion
+   can introduce references the AST walk cannot see, and
+   macro/function name collisions must keep erroring),
+   duplicate function/method names or a method mangling
+   colliding with a function (dropping must not mask the
+   duplicate error), a sibling signature carrying an exotic
+   type (map/set/closure/iterator/type-variable/generic
+   application: validation, key inference or instantiation
+   side effects stay on the old path), or a function named
+   like the allocation-proof sentinel macro (step 25/26
+   appends that macro to the skeleton). *)
+let collect_ref_names prog changed_body changed_sig_tys =
+  let refs = Hashtbl.create 64 in
+  let add n = Hashtbl.replace refs n () in
+  let rec walk_ty = function
+    | Sla_ast.Prim _ | Sla_ast.Raw_ptr -> ()
+    | Sla_ast.Array_ty (t, _) | Sla_ast.Vec_ty t
+    | Sla_ast.Iter_ty t | Sla_ast.Slice_ty t | Sla_ast.Ref_ty t
+    | Sla_ast.Box_ty t | Sla_ast.Refcell_ty t -> walk_ty t
+    | Sla_ast.Struct_ty n | Sla_ast.Enum_ty n | Sla_ast.Ty_var n ->
+        add n
+    | Sla_ast.Map_ty _ | Sla_ast.Set_ty _ -> ()
+    | Sla_ast.Closure_ty (ps, r) ->
+        List.iter walk_ty ps;
+        walk_ty r
+    | Sla_ast.Generic_ty (n, args) ->
+        add n;
+        List.iter walk_ty args
+  in
+  let rec walk_expr (e : Sla_ast.expr) =
+    match e.Sla_ast.edesc with
+    | Sla_ast.Int_lit _ | Sla_ast.Float_lit _
+    | Sla_ast.String_lit _ | Sla_ast.Bool_lit _
+    | Sla_ast.None_ctor -> ()
+    | Sla_ast.Ident n -> add n
+    | Sla_ast.Call (n, args) ->
+        add n;
+        List.iter walk_expr args
+    | Sla_ast.Generic_call (n, tys, args) ->
+        add n;
+        List.iter walk_ty tys;
+        List.iter walk_expr args
+    | Sla_ast.Binary (_, a, b) ->
+        walk_expr a;
+        walk_expr b
+    | Sla_ast.Unary (_, a) | Sla_ast.Ref a | Sla_ast.Borrow a
+    | Sla_ast.Deref a | Sla_ast.Try a | Sla_ast.Some_ctor a
+    | Sla_ast.Ok_ctor a | Sla_ast.Err_ctor a -> walk_expr a
+    | Sla_ast.If_expr (c, t, f) ->
+        walk_expr c;
+        walk_block t;
+        (match f with Some b -> walk_block b | None -> ())
+    | Sla_ast.Array_lit es -> List.iter walk_expr es
+    | Sla_ast.Apply (callee, es) ->
+        walk_expr callee;
+        List.iter walk_expr es
+    | Sla_ast.Array_repeat (a, _) -> walk_expr a
+    | Sla_ast.Index (a, b) ->
+        walk_expr a;
+        walk_expr b
+    | Sla_ast.Struct_lit (n, fields, base) ->
+        add n;
+        List.iter
+          (fun (fname, fe) -> add fname; walk_expr fe)
+          fields;
+        (match base with Some b -> walk_expr b | None -> ())
+    | Sla_ast.Generic_struct_lit (n, tys, fields, base) ->
+        add n;
+        List.iter walk_ty tys;
+        List.iter
+          (fun (fname, fe) -> add fname; walk_expr fe)
+          fields;
+        (match base with Some b -> walk_expr b | None -> ())
+    | Sla_ast.Enum_lit (n, v, fields) ->
+        add n;
+        add v;
+        List.iter
+          (fun (fname, fe) -> add fname; walk_expr fe)
+          fields
+    | Sla_ast.Field (a, fname) ->
+        add fname;
+        walk_expr a
+    | Sla_ast.Method_call (recv, mname, args) ->
+        add mname;
+        walk_expr recv;
+        List.iter walk_expr args
+    | Sla_ast.Assoc_call (tname, mname, args) ->
+        add tname;
+        add mname;
+        List.iter walk_expr args
+    | Sla_ast.Match_expr (scrut, arms) ->
+        walk_expr scrut;
+        List.iter
+          (fun (arm : Sla_ast.match_arm) ->
+             (match arm.Sla_ast.pat.Sla_ast.pdesc with
+              | Sla_ast.PEnum (n, v, names) ->
+                  add n;
+                  add v;
+                  List.iter add names
+              | Sla_ast.PSome names | Sla_ast.POk names
+              | Sla_ast.PErr names -> List.iter add names
+              | Sla_ast.PWildcard | Sla_ast.PNone -> ());
+             (match arm.Sla_ast.guard with
+              | Some g -> walk_expr g
+              | None -> ());
+             walk_block arm.Sla_ast.body)
+          arms
+    | Sla_ast.Switch_expr (scrut, cases) ->
+        walk_expr scrut;
+        List.iter
+          (fun (case : Sla_ast.switch_case) ->
+             (match case.Sla_ast.spat with
+              | Sla_ast.SEnum (n, v) ->
+                  add n;
+                  add v
+              | Sla_ast.SConst (n, _) -> add n
+              | Sla_ast.SInt _ | Sla_ast.SBool _ | Sla_ast.SStr _
+              | Sla_ast.SDefault -> ());
+             walk_block case.Sla_ast.sbody)
+          cases
+    | Sla_ast.Cast (a, ty) ->
+        walk_expr a;
+        walk_ty ty
+    | Sla_ast.Closure (params, body) ->
+        List.iter
+          (fun (p : Sla_ast.closure_param) ->
+             add p.Sla_ast.cpname;
+             match p.Sla_ast.cpty with
+             | Some ty -> walk_ty ty
+             | None -> ())
+          params;
+        walk_expr body
+  and walk_block (b : Sla_ast.block) =
+    List.iter walk_stmt b.Sla_ast.stmts;
+    match b.Sla_ast.tail with
+    | Some e -> walk_expr e
+    | None -> ()
+  and walk_stmt (s : Sla_ast.stmt) =
+    match s.Sla_ast.sdesc with
+    | Sla_ast.Let (n, ty, e) ->
+        add n;
+        (match ty with Some t -> walk_ty t | None -> ());
+        walk_expr e
+    | Sla_ast.Place_assign (place, _, e) ->
+        walk_expr place;
+        walk_expr e
+    | Sla_ast.Return (Some e) | Sla_ast.Expr_stmt e -> walk_expr e
+    | Sla_ast.Return None | Sla_ast.Break | Sla_ast.Continue -> ()
+    | Sla_ast.Block_stmt b -> walk_block b
+    | Sla_ast.While (cond, b) ->
+        walk_expr cond;
+        walk_block b
+    | Sla_ast.For (n, lo, hi, b) ->
+        add n;
+        walk_expr lo;
+        walk_expr hi;
+        walk_block b
+  in
+  (match changed_body with
+   | Some body -> walk_block body
+   | None -> ());
+  List.iter walk_ty changed_sig_tys;
+  List.iter
+    (function
+      | Sla_ast.Const c ->
+          walk_ty c.Sla_ast.cty;
+          walk_expr c.Sla_ast.cvalue
+      | _ -> ())
+    prog.Sla_ast.decls;
+  refs
+
+let rec ty_is_exotic = function
+  | Sla_ast.Map_ty _ | Sla_ast.Set_ty _ | Sla_ast.Closure_ty _
+  | Sla_ast.Iter_ty _ | Sla_ast.Ty_var _ | Sla_ast.Generic_ty _
+  | Sla_ast.Ref_ty _ -> true
+  | Sla_ast.Array_ty (t, _) | Sla_ast.Vec_ty t | Sla_ast.Slice_ty t
+  | Sla_ast.Box_ty t | Sla_ast.Refcell_ty t -> ty_is_exotic t
+  | Sla_ast.Prim _ | Sla_ast.Raw_ptr | Sla_ast.Struct_ty _
+  | Sla_ast.Enum_ty _ -> false
+
 let skeleton_program (prog : Sla_ast.program) ~name :
     Sla_ast.program option =
   let impl_ty = impl_target_of_name name in
@@ -2070,13 +2261,98 @@ let skeleton_program (prog : Sla_ast.program) ~name :
         Sla_ast.is_extern = false;
         Sla_ast.body = { Sla_ast.stmts = []; Sla_ast.tail = None } }
     in
+    (* Step 49 referenced-only eligibility (see
+       [collect_ref_names]): [Some refs] drops unreferenced
+       top-level sibling protos, [None] keeps the full
+       skeleton. *)
+    let ref_only =
+      let seen = Hashtbl.create 64 in
+      let dup = ref false in
+      let exotic_sig (f : Sla_ast.func_decl) =
+        ty_is_exotic f.Sla_ast.ret_ty
+        || List.exists
+             (fun (p : Sla_ast.param) -> ty_is_exotic p.Sla_ast.pty)
+             f.Sla_ast.params
+      in
+      let blocked =
+        List.exists
+          (function
+            | Sla_ast.Macro _ -> true
+            | Sla_ast.Func f ->
+                if Hashtbl.mem seen f.Sla_ast.fname then dup := true;
+                Hashtbl.replace seen f.Sla_ast.fname ();
+                f.Sla_ast.fname = "sla_defcache_sentinel_macro"
+                || exotic_sig f
+            | Sla_ast.Impl im ->
+                List.exists
+                  (fun (m, _) ->
+                     let mangled =
+                       Printf.sprintf "__sla_m_%s_%s"
+                         im.Sla_ast.itype m.Sla_ast.fname
+                     in
+                     if Hashtbl.mem seen mangled then dup := true;
+                     Hashtbl.replace seen mangled ();
+                     exotic_sig m)
+                  im.Sla_ast.imethods
+            | _ -> false)
+          prog.Sla_ast.decls
+      in
+      (* A method mangling may collide with a function
+         declared after the impl; recheck func names against
+         the full seen set size. *)
+      let func_count =
+        List.fold_left
+          (fun acc -> function Sla_ast.Func _ -> acc + 1 | _ -> acc)
+          0 prog.Sla_ast.decls
+      in
+      let method_count =
+        List.fold_left
+          (fun acc -> function
+            | Sla_ast.Impl im ->
+                acc + List.length im.Sla_ast.imethods
+            | _ -> acc)
+          0 prog.Sla_ast.decls
+      in
+      if
+        blocked || !dup
+        || Hashtbl.length seen <> func_count + method_count
+      then None
+      else
+        let changed_decl =
+          match (impl_ty, changed, changed_impls) with
+          | None, [ f ], _ -> Some f
+          | Some _, _, [ im ] -> (
+              match
+                List.filter
+                  (fun (m, _) -> Some m.Sla_ast.fname = keep_method)
+                  im.Sla_ast.imethods
+              with
+              | [ (m, _) ] -> Some m
+              | _ -> None)
+          | _ -> None
+        in
+        match changed_decl with
+        | None -> None
+        | Some f ->
+            Some
+              (collect_ref_names prog (Some f.Sla_ast.body)
+                 (f.Sla_ast.ret_ty
+                 :: List.map
+                      (fun (p : Sla_ast.param) -> p.Sla_ast.pty)
+                      f.Sla_ast.params))
+    in
     let decls =
       List.filter_map
         (function
           | Sla_ast.Func g
             when impl_ty = None && g.Sla_ast.fname = name ->
               Some (Sla_ast.Func g)
-          | Sla_ast.Func g -> Some (Sla_ast.Func (proto g))
+          | Sla_ast.Func g -> (
+              match ref_only with
+              | Some refs
+                when not (Hashtbl.mem refs g.Sla_ast.fname) ->
+                  None
+              | _ -> Some (Sla_ast.Func (proto g)))
           | Sla_ast.Impl im ->
               Some
                 (Sla_ast.Impl

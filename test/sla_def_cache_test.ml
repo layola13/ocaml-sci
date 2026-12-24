@@ -3280,6 +3280,159 @@ let () =
             in
             not (has_tmp 0)));
 
+  (* layer 2b step 49: referenced-only sibling protos.
+     Skeleton lowering was 84% of splice cost at step 47
+     (monomorphization walks every empty proto); now only
+     siblings named by the changed body/signature or const
+     initialisers keep a proto, with macro/duplicate/exotic-
+     signature guards falling back to the full skeleton.
+     Differential: every splice byte-equal cache-off whole,
+     guard shapes keep the full skeleton or the old error. *)
+  let skel_len49 src name =
+    match skeleton_program (Sla_parser.parse_source src) ~name with
+    | Some prog -> List.length prog.Sla_ast.decls
+    | None -> -1
+  in
+  let splice_eq49 prev name next =
+    splice_source_changed
+      ~prev_out:(Sla_frontend.compile_to_sa prev) ~name ~source:next
+    = Ok (Sla_frontend.compile_to_sa next)
+  in
+  let unused49 =
+    "fn u1() -> i32 { return 1; } fn u2() -> i32 { return 2; } \
+     fn helper() -> i32 { return 40; } "
+  in
+  check "e2e49: referenced sibling kept, unused dropped"
+    (skel_len49 (unused49 ^ "fn main() -> i32 { return helper() + 2; }")
+       "main"
+     = 2);
+  check "e2e49: referenced splice byte-equal whole"
+    (splice_eq49
+       (unused49 ^ "fn main() -> i32 { return helper() + 1; }")
+       "main"
+       (unused49 ^ "fn main() -> i32 { return helper() + 2; }"));
+  check "e2e49: no-reference splice byte-equal whole"
+    (splice_eq49
+       (unused49 ^ "fn main() -> i32 { return 1; }") "main"
+       (unused49 ^ "fn main() -> i32 { return 2; }"));
+  check "e2e49: closure ref splice byte-equal whole"
+    (splice_eq49
+       (unused49
+       ^ "fn main() -> i32 { let y = 1; \
+          let f = |x: int| x + helper(); return f(y); }")
+       "main"
+       (unused49
+       ^ "fn main() -> i32 { let y = 2; \
+          let f = |x: int| x + helper(); return f(y); }"));
+  check "e2e49: while-cond ref splice byte-equal whole"
+    (splice_eq49
+       (unused49
+       ^ "fn main() -> i32 { let s = 0; \
+          while s < helper() { s = s + 41; } return s; }")
+       "main"
+       (unused49
+       ^ "fn main() -> i32 { let s = 0; \
+          while s < helper() { s = s + 42; } return s; }"));
+  check "e2e49: shadowed sibling name splice byte-equal whole"
+    (splice_eq49
+       (unused49
+       ^ "fn main() -> i32 { let helper = 1; return helper + 1; }")
+       "main"
+       (unused49
+       ^ "fn main() -> i32 { let helper = 1; return helper + 2; }"));
+  check "e2e49: string const splice byte-equal whole"
+    (splice_eq49
+       (unused49
+       ^ "fn main() -> i32 { println(\"hi49\"); return 1; }")
+       "main"
+       (unused49
+       ^ "fn main() -> i32 { println(\"hi49\"); return 2; }"));
+  let macro49 =
+    "macro twice(out: i32, v) { out = v + v; } " ^ unused49
+    ^ "fn main() -> i32 { return twice(1); }"
+  in
+  check "e2e49: macro present keeps full skeleton"
+    (skel_len49 macro49 "main" = 5);
+  check "e2e49: macro splice byte-equal whole"
+    (splice_eq49 macro49 "main"
+       ("macro twice(out: i32, v) { out = v + v; } " ^ unused49
+       ^ "fn main() -> i32 { return twice(2); }"));
+  check "e2e49: duplicate sibling still errors, not spliced"
+    (match
+       splice_source_changed
+         ~prev_out:(Sla_frontend.compile_to_sa
+                      (unused49
+                      ^ "fn main() -> i32 { return 1; }"))
+         ~name:"main"
+         ~source:(unused49
+                 ^ "fn u1() -> i32 { return 9; } \
+                    fn main() -> i32 { return 2; }")
+     with
+     | Error (Lower_failed _) -> true
+     | _ -> false);
+  let exotic49 =
+    "fn m(x: Option<i32>) -> i32 { return 0; } "
+    ^ unused49 ^ "fn main() -> i32 { return 2; }"
+  in
+  check "e2e49: exotic sibling signature keeps full skeleton"
+    (skel_len49 exotic49 "main" = 5);
+  check "e2e49: exotic sibling splice byte-equal whole"
+    (splice_eq49
+       ("fn m(x: Option<i32>) -> i32 { return 0; } " ^ unused49
+       ^ "fn main() -> i32 { return 1; }")
+       "main" exotic49);
+  check "e2e49: impl-method change drops unused, byte-equal"
+    (splice_eq49
+       (unused49
+       ^ "struct C { n: i32 } \
+          impl C { fn bump(self) -> i32 { self.n = self.n + 1; \
+          return self.n; } } \
+          fn main() -> i32 { let c = C { n: 1 }; return c.bump(); }")
+       "impl:C.bump"
+       (unused49
+       ^ "struct C { n: i32 } \
+          impl C { fn bump(self) -> i32 { self.n = self.n + 2; \
+          return self.n; } } \
+          fn main() -> i32 { let c = C { n: 1 }; return c.bump(); }"));
+  let adds49_prev = unused49 ^ "fn main() -> i32 { return 1; }" in
+  let adds49_next =
+    unused49 ^ "fn main() -> i32 { return helper() + 2; }"
+  in
+  check "e2e49: edit adding sibling call splices byte-equal"
+    (compile_changed_or_whole ~enabled:true
+       ~prev_out:(Sla_frontend.compile_to_sa adds49_prev)
+       ~name:"main" ~source:adds49_next
+       ~whole:(fun () -> Sla_frontend.compile_to_sa adds49_next)
+     = (Sla_frontend.compile_to_sa adds49_next, Spliced));
+  check "e2e49: edit removing sibling call splices byte-equal"
+    (compile_changed_or_whole ~enabled:true
+       ~prev_out:(Sla_frontend.compile_to_sa adds49_next)
+       ~name:"main" ~source:adds49_prev
+       ~whole:(fun () -> Sla_frontend.compile_to_sa adds49_prev)
+     = (Sla_frontend.compile_to_sa adds49_prev, Spliced));
+  check "e2e49: 400-def skeleton is changed def only"
+    (skel_len49 src42e "f200" = 1);
+  bench43 "parse_skeleton_lower49" (fun () ->
+    let prog = Sla_parser.parse_source src42e in
+    match skeleton_program prog ~name:"f200" with
+    | Some skeleton ->
+        String.length (Sla_lower.lower_program skeleton)
+    | None -> -1);
+  let splice49_ok = ref true in
+  bench43 "splice49_source_changed" (fun () ->
+    match
+      splice_source_changed ~prev_out:big_off ~name:"f200"
+        ~source:src42e
+    with
+    | Ok out ->
+        if out <> big_edit_off then splice49_ok := false;
+        String.length out
+    | Error _ ->
+        splice49_ok := false;
+        0);
+  check "e2e49: direct splice x30 byte-equal edited-off"
+    !splice49_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
