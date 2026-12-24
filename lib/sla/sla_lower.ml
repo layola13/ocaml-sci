@@ -15580,7 +15580,14 @@ and lower_computed_pieces ctx span pieces maxlen =
        | `Arg (`F64 _) -> err span "internal: unrendered float piece")
     pieces;
   let buf = fresh_reg ctx in
-  emit ctx ((buf) ^ " = stack_alloc " ^ (acc));
+  (* CE: allocate one byte past the computed length and write
+     an explicit NUL terminator there (below, after the pieces),
+     so a computed string passed to a [ptr] parameter (length
+     by NUL scan) does not read through into the adjacent
+     allocation.  The recorded length stays [acc]. *)
+  let cap = fresh_reg ctx in
+  emit ctx ((cap) ^ " = add " ^ (acc) ^ ", 1");
+  emit ctx ((buf) ^ " = stack_alloc " ^ (cap));
   let off = fresh_reg ctx in
   emit ctx ((off) ^ " = 0 as u64");
   let advance len_text =
@@ -15632,6 +15639,9 @@ and lower_computed_pieces ctx span pieces maxlen =
            advance lenr
        | `Arg (`F64 _) -> err span "internal: unrendered float piece")
     pieces;
+  let term = fresh_reg ctx in
+  emit ctx ((term) ^ " = ptr_add " ^ (buf) ^ ", " ^ (acc));
+  emit ctx ("store " ^ (term) ^ "+0, 0 as u8");
   ignore span;
   Hashtbl.replace ctx.str_lens buf acc;
   (match maxlen with

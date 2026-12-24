@@ -6059,7 +6059,38 @@ let test_bq_demos () =
     "fn v(tok: ptr) -> i32 { \
        if str_eq(tok, \"let\") { return 10; }; return 1; } \
      fn main() -> i32 { return v(\"let\") + v(\"x\"); }"
-    11
+    11;
+  (* CE: computed strings (format / concat) carry an explicit
+     NUL terminator past their length, so a [ptr] parameter
+     length scan does not read into the adjacent allocation.
+     Native probe before the fix: format("{}","Z"*16) scanned
+     19, the next such string 35, the next 51. *)
+  expect_run "ce format ptr param len adjacent"
+    "fn v(tok: ptr) -> i32 { return STR_LEN(tok) as i32; } \
+     fn main() -> i32 { \
+       let s: String = format(\"{}{}\", \"le\", \"t\"); \
+       let a: String = format(\"{}\", \"ZZZZZZZZZZZZZZZZ\"); \
+       let b: String = format(\"{}\", \"YYYYYYYYYYYYYYYY\"); \
+       let c: String = format(\"{}\", \"XXXXXXXXXXXXXXXX\"); \
+       return v(s) * 100 + v(a) + v(b) + v(c); }"
+    348;
+  expect_run "ce concat ptr param len adjacent"
+    "fn v(tok: ptr) -> i32 { return STR_LEN(tok) as i32; } \
+     fn main() -> i32 { \
+       let s: String = \"le\" + \"t\"; \
+       let a: String = \"ZZZZZZZZ\" + \"ZZZZZZZZ\"; \
+       let b: String = \"YYYYYYYY\" + \"YYYYYYYY\"; \
+       return v(s) * 100 + v(a) + v(b); }"
+    332;
+  expect_run "ce format ptr param str_eq"
+    "fn v(tok: ptr) -> i32 { \
+       if str_eq(tok, \"let\") { return 10; }; \
+       return STR_LEN(tok) as i32; } \
+     fn main() -> i32 { \
+       let s: String = format(\"{}{}\", \"le\", \"t\"); \
+       let a: String = format(\"{}\", \"ZZZZZZZZZZZZZZZZ\"); \
+       return v(s) + v(a); }"
+    26
 
 
 let () =
