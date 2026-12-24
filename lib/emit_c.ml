@@ -34357,6 +34357,13 @@ static SA_UNUSED int32_t sa_cx_fs_read_whole(void *p, int64_t plen,
   free(buf);
   return 0;
 }
+/* sf1 (92301): std_fs null out slots are the interp
+   loud store where mem_store runs before/outside the
+   catch-all (open/from_raw/try/canonicalize/read_link);
+   file-arm out stores sit inside the try, so a null out
+   on success returns 6, and the absent-arg form passes
+   the (void *)1 sentinel from the dispatch */
+static SA_UNUSED void sa_cx_fs_loud_store(void);
 static SA_UNUSED int64_t sa_cx_fs_file_open(void *p, int64_t plen,
                                             int64_t flags) {
   int32_t perr;
@@ -34503,7 +34510,8 @@ static SA_UNUSED int32_t sa_cx_fs_open_read(void *p, int64_t plen,
   char *path;
   int fd;
   int32_t perr;
-  if (out) sa_cx_slot64(out, 0);
+  if (!out) sa_cx_fs_loud_store();
+  sa_cx_slot64(out, 0);
   path = sa_cx_fs_path(p, plen, &perr);
   if (!path) return perr;
   fd = SA_CX_FS_OPEN(path, O_RDONLY, 0);
@@ -34523,7 +34531,8 @@ static SA_UNUSED int32_t sa_cx_fs_open_write(void *p, int64_t plen,
   char *path;
   int fd, fl = O_RDWR | O_CREAT;
   int32_t perr;
-  if (out) sa_cx_slot64(out, 0);
+  if (!out) sa_cx_fs_loud_store();
+  sa_cx_slot64(out, 0);
   if (trunc) fl |= O_TRUNC;
   path = sa_cx_fs_path(p, plen, &perr);
   if (!path) return perr;
@@ -34546,7 +34555,8 @@ static SA_UNUSED int32_t sa_cx_fs_open_options(void *p, int64_t plen,
   char *path;
   uint64_t h;
   int32_t rc, perr;
-  if (out) sa_cx_slot64(out, 0);
+  if (!out) sa_cx_fs_loud_store();
+  sa_cx_slot64(out, 0);
   path = sa_cx_fs_path(p, plen, &perr);
   if (!path) return perr;
   rc = sa_cx_fs_do_open(path, sa_cx_fs_i63(flags), cmode,
@@ -34561,7 +34571,8 @@ static SA_UNUSED int32_t sa_cx_fs_open_create_excl(void *p,
   char *path;
   uint64_t h;
   int32_t rc, perr;
-  if (out) sa_cx_slot64(out, 0);
+  if (!out) sa_cx_fs_loud_store();
+  sa_cx_slot64(out, 0);
   path = sa_cx_fs_path(p, plen, &perr);
   if (!path) return perr;
   rc = sa_cx_fs_do_open(path, 7, 0666, 128, &h);
@@ -34572,9 +34583,13 @@ static SA_UNUSED int32_t sa_cx_fs_open_create_excl(void *p,
 static SA_UNUSED int32_t sa_cx_fs_from_raw_fd(int64_t fdnum,
                                               void *out) {
   int64_t fd = sa_cx_fs_i63(fdnum);
-  if (out) sa_cx_slot64(out, 0);
+  if (!out) sa_cx_fs_loud_store();
+  sa_cx_slot64(out, 0);
   if (fd < 0) return 1;
-  if (out) sa_cx_slot64(out, sa_cx_fs_add((int)fd, ""));
+  /* sf1: fd past INT_MAX is EBADF-shaped in interp;
+     store -1 instead of truncating onto a live fd */
+  sa_cx_slot64(out, sa_cx_fs_add(
+      fd > 2147483647LL ? -1 : (int)fd, ""));
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_fs_std_file_read(int64_t h, void *buf,
@@ -34584,7 +34599,9 @@ static SA_UNUSED int32_t sa_cx_fs_std_file_read(int64_t h, void *buf,
   int64_t n;
   if (!e) return 2;
   if (sa_cx_fs_read_into(e->fd, buf, cap, &n) != 0) return 6;
-  if (out) sa_cx_slot64(out, (uint64_t)n);
+  if (out == (void *)1) return 0;
+  if (!out) return 6;
+  sa_cx_slot64(out, (uint64_t)n);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_fs_std_file_read_at(int64_t h,
@@ -34601,7 +34618,9 @@ static SA_UNUSED int32_t sa_cx_fs_std_file_read_at(int64_t h,
     return 6;
   if (sa_cx_fs_read_into(e->fd, buf, cap, &n) != 0) return 6;
   if (SA_CX_FS_LSEEK(e->fd, cur, SEEK_SET) < 0) return 6;
-  if (out) sa_cx_slot64(out, (uint64_t)n);
+  if (out == (void *)1) return 0;
+  if (!out) return 6;
+  sa_cx_slot64(out, (uint64_t)n);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_fs_std_file_read_exact_at(int64_t h,
@@ -34622,7 +34641,8 @@ static SA_UNUSED int32_t sa_cx_fs_std_file_read_exact_at(int64_t h,
     int64_t want = sa_cx_fs_i63(len);
     int64_t got = 0;
     char *tmp = 0;
-    if (want < 0 || want > SA_CX_DATA_MAX || !sa_cx_out_ok(buf, want))
+    if (want < 0 || want > SA_CX_DATA_MAX
+        || (buf && !sa_cx_out_ok(buf, want)))
       return 6;
     if (want > 0) {
       tmp = malloc((size_t)want);
@@ -34641,10 +34661,8 @@ static SA_UNUSED int32_t sa_cx_fs_std_file_read_exact_at(int64_t h,
       return 6;
     }
     rc = 0;
-    if (want > 0) {
-      if (!buf) rc = 6;
-      else memcpy(buf, tmp, (size_t)want);
-    }
+    /* sf1: null buf consumes, mem_copy_in no-op in interp */
+    if (want > 0 && buf) memcpy(buf, tmp, (size_t)want);
     free(tmp);
     return rc;
   }
@@ -34657,12 +34675,13 @@ static SA_UNUSED int32_t sa_cx_fs_std_file_write(int64_t h, void *d,
   long w;
   if (!e) return 2;
   if (sa_cx_fs_data_bad(d, len)) return 6;
-  if (n < 0) return 6;
+  if (n < 0 || n > SA_CX_DATA_MAX) return 6;
   if (n > 0) d = sa_cx_stage(d, n);
-  w = (long)SA_CX_FS_WRITE(e->fd, d,
-                           n > 1073741824LL ? 1073741824LL : n);
+  w = (long)SA_CX_FS_WRITE(e->fd, d, n);
   if (w < 0) return 6;
-  if (out) sa_cx_slot64(out, (uint64_t)w);
+  if (out == (void *)1) return 0;
+  if (!out) return 6;
+  sa_cx_slot64(out, (uint64_t)w);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_fs_std_file_write_at(int64_t h,
@@ -34676,17 +34695,19 @@ static SA_UNUSED int32_t sa_cx_fs_std_file_write_at(int64_t h,
   long w;
   if (!e) return 2;
   if (sa_cx_fs_data_bad(d, len)) return 6;
+  if (n > SA_CX_DATA_MAX) return 6;
   cur = SA_CX_FS_LSEEK(e->fd, 0, SEEK_CUR);
   if (cur < 0) return 6;
   if (SA_CX_FS_LSEEK(e->fd, sa_cx_fs_i63(off), SEEK_SET) < 0)
     return 6;
   if (n < 0) return 6;
   if (n > 0) d = sa_cx_stage(d, n);
-  w = (long)SA_CX_FS_WRITE(e->fd, d,
-                           n > 1073741824LL ? 1073741824LL : n);
+  w = (long)SA_CX_FS_WRITE(e->fd, d, n);
   if (w < 0) return 6;
   if (SA_CX_FS_LSEEK(e->fd, cur, SEEK_SET) < 0) return 6;
-  if (out) sa_cx_slot64(out, (uint64_t)w);
+  if (out == (void *)1) return 0;
+  if (!out) return 6;
+  sa_cx_slot64(out, (uint64_t)w);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_fs_std_file_write_all_at(int64_t h,
@@ -34697,6 +34718,7 @@ static SA_UNUSED int32_t sa_cx_fs_std_file_write_all_at(int64_t h,
   int64_t cur;
   if (!e) return 2;
   if (sa_cx_fs_data_bad(d, len)) return 6;
+  if (sa_cx_fs_i63(len) > SA_CX_DATA_MAX) return 6;
   cur = SA_CX_FS_LSEEK(e->fd, 0, SEEK_CUR);
   if (cur < 0) return 6;
   if (SA_CX_FS_LSEEK(e->fd, sa_cx_fs_i63(off), SEEK_SET) < 0)
@@ -34717,7 +34739,9 @@ static SA_UNUSED int32_t sa_cx_fs_std_file_seek(int64_t h,
   if (w < 0) return 1;
   pos = SA_CX_FS_LSEEK(e->fd, sa_cx_fs_i63(off), w);
   if (pos < 0) return sa_cx_fs_err();
-  if (out) sa_cx_slot64(out, (uint64_t)pos);
+  if (out == (void *)1) return 0;
+  if (!out) return 6;
+  sa_cx_slot64(out, (uint64_t)pos);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_fs_std_len(void *p, int64_t plen,
@@ -34732,7 +34756,8 @@ static SA_UNUSED int32_t sa_cx_fs_std_len(void *p, int64_t plen,
     return rc;
   }
   free(path);
-  if (out) sa_cx_slot64(out, (uint64_t)(int64_t)st.st_size);
+  if (!out) return 6;
+  sa_cx_slot64(out, (uint64_t)(int64_t)st.st_size);
   return 0;
 }
 static SA_UNUSED struct sa_fallible sa_cx_fs_read_fallible(
@@ -35797,7 +35822,8 @@ static SA_UNUSED int32_t sa_cx_fs_exists(void *p, int64_t plen,
     free(path);
   }
   if (try_arm) {
-    if (out) sa_cx_slot64(out, ok ? 1 : 0);
+    if (!out) sa_cx_fs_loud_store();
+    sa_cx_slot64(out, ok ? 1 : 0);
     return 0;
   }
   return ok ? 0 : 3;
@@ -35809,7 +35835,8 @@ static SA_UNUSED int32_t sa_cx_fs_canonicalize(void *p,
   const char *roots;
   char *path;
   int nul;
-  if (out) sa_cx_slot64(out, 0);
+  if (!out) sa_cx_fs_loud_store();
+  sa_cx_slot64(out, 0);
   if (len > 0 && !p) return 6;
   if (len < 0) len = 0;
   /* huge len: interpreter bytes_of_ptr bounds-catch returns
@@ -35831,10 +35858,9 @@ static SA_UNUSED int32_t sa_cx_fs_canonicalize(void *p,
 #if !defined(_WIN32)
     if (!nul) canon = realpath(path, 0);
 #endif
-    if (out)
-      sa_cx_slot64(out, canon
-          ? sa_fmt_new(canon, strlen(canon))
-          : sa_fmt_new(path, (uint64_t)len));
+    sa_cx_slot64(out, canon
+        ? sa_fmt_new(canon, strlen(canon))
+        : sa_fmt_new(path, (uint64_t)len));
     free(canon);
     free(path);
     return 0;
@@ -35870,8 +35896,7 @@ static SA_UNUSED int32_t sa_cx_fs_canonicalize(void *p,
                   && canon[klen] == '/');
           free(rcanon);
           if (allowed) {
-            if (out)
-              sa_cx_slot64(out, sa_fmt_new(canon, clen));
+            sa_cx_slot64(out, sa_fmt_new(canon, clen));
             free(canon);
             return 0;
           }
@@ -35888,8 +35913,10 @@ static SA_UNUSED int32_t sa_cx_fs_canonicalize(void *p,
 static SA_UNUSED int32_t sa_cx_fs_read_link(void *p, int64_t plen,
                                             void *out) {
   int32_t perr;
-  char *path = sa_cx_fs_path(p, plen, &perr);
-  if (out) sa_cx_slot64(out, 0);
+  char *path;
+  if (!out) sa_cx_fs_loud_store();
+  sa_cx_slot64(out, 0);
+  path = sa_cx_fs_path(p, plen, &perr);
   if (!path) return perr;
 #if defined(_WIN32)
   free(path);
@@ -35907,7 +35934,7 @@ static SA_UNUSED int32_t sa_cx_fs_read_link(void *p, int64_t plen,
         return rc;
       }
       if ((uint64_t)n < cap) {
-        if (out) sa_cx_slot64(out, sa_fmt_new(buf, (uint64_t)n));
+        sa_cx_slot64(out, sa_fmt_new(buf, (uint64_t)n));
         free(buf);
         free(path);
         return 0;
@@ -46472,13 +46499,13 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
               Printf.sprintf "sa_cx_fs_from_raw_fd(%s, %s)"
                 (int_p 0) (ptr_p 1) )
       | "sa_std_fs_file_read" when n >= 3 ->
-          let out = if n >= 4 then ptr_p 3 else "(void *)0" in
+          let out = if n >= 4 then ptr_p 3 else "(void *)1" in
           Some
             ( [],
               Printf.sprintf "sa_cx_fs_std_file_read(%s, %s, %s, %s)"
                 (int_p 0) (ptr_p 1) (int_p 2) out )
       | "sa_std_fs_file_read_at" when n >= 4 ->
-          let out = if n >= 5 then ptr_p 4 else "(void *)0" in
+          let out = if n >= 5 then ptr_p 4 else "(void *)1" in
           Some
             ( [],
               Printf.sprintf
@@ -46491,13 +46518,13 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                 "sa_cx_fs_std_file_read_exact_at(%s, %s, %s, %s)"
                 (int_p 0) (ptr_p 1) (int_p 2) (int_p 3) )
       | "sa_std_fs_file_write" when n >= 3 ->
-          let out = if n >= 4 then ptr_p 3 else "(void *)0" in
+          let out = if n >= 4 then ptr_p 3 else "(void *)1" in
           Some
             ( [],
               Printf.sprintf "sa_cx_fs_std_file_write(%s, %s, %s, %s)"
                 (int_p 0) (ptr_p 1) (int_p 2) out )
       | "sa_std_fs_file_write_at" when n >= 4 ->
-          let out = if n >= 5 then ptr_p 4 else "(void *)0" in
+          let out = if n >= 5 then ptr_p 4 else "(void *)1" in
           Some
             ( [],
               Printf.sprintf
@@ -46510,7 +46537,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
                 "sa_cx_fs_std_file_write_all_at(%s, %s, %s, %s)"
                 (int_p 0) (ptr_p 1) (int_p 2) (int_p 3) )
       | "sa_std_fs_file_seek" when n >= 3 ->
-          let out = if n >= 4 then ptr_p 3 else "(void *)0" in
+          let out = if n >= 4 then ptr_p 3 else "(void *)1" in
           Some
             ( [],
               Printf.sprintf "sa_cx_fs_std_file_seek(%s, %s, %s, %s)"
