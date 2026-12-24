@@ -1937,14 +1937,20 @@ is identity.  No suspension, future state machine, executor
 or interleaving semantics are modelled.  `@derive(Clone)` on
 a struct/enum (optionally `pub`) has the existing builtin
 deep-copy `.clone()` semantics.  `@derive(Debug)` /
-`@derive(PartialEq)` on a non-generic struct synthesize
+`@derive(PartialEq)` on a struct or enum synthesize
 `debug(self) -> string` / `eq(self, other) -> bool` impl
-methods over the fields (primitive fields directly, string
-fields via `str_eq`, struct/enum fields recursing through
-their own derived methods); other field types, Debug/
-PartialEq on enums or generic structs, other derive names,
-duplicates, empty lists and `@derive` on non-struct/enum
-declarations are loud errors.  Async/@derive sources dump
+methods over the fields/payloads (primitive fields
+directly, string fields via `str_eq`, struct/enum/
+generic-instantiation fields recursing through their own
+derived methods; enum debug prints `A`, `B(v, ...)`,
+`C { f: v }`).  On a generic struct the synthesis is
+deferred to monomorphization, which expands it per
+instantiation over the concrete field types and loudly
+rejects instantiations whose fields fall outside the
+subset.  Container/`Option`/`Result` field types, other
+derive names, duplicates, empty lists and `@derive` on
+non-struct/enum declarations are loud errors.
+Async/@derive sources dump
 SA byte-identical to their plain/hand-written equivalents
 (differential probes in the S4d evidence).
 

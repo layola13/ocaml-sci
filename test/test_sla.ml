@@ -4084,9 +4084,77 @@ let test_s4d () =
   expect_sla_error "s4d derive Hash rejected loudly"
     "@derive(Hash) struct C { n: i32 } fn main() -> i32 { return 0; }"
     "@derive(Hash) is not in the sla unit 21 S4d subset";
-  expect_sla_error "s4d derive Debug enum rejected loudly"
-    "@derive(Debug) enum E { A, B } fn main() -> i32 { return 0; }"
-    "@derive(Debug) on an enum is not in the sla unit 21 S4d subset";
+  expect_run "s4d derive Debug PartialEq enum variants"
+    "@derive(Debug, PartialEq) struct Inner { n: i32 } \
+     @derive(Clone, Debug, PartialEq) \
+     enum E { A, B(i32, string), C { x: Inner, ok: bool } } \
+     fn main() -> i32 { \
+     let a = E::B(3, \"hi\"); let b = E::B(3, \"hi\"); \
+     let c = E::B(3, \"yo\"); \
+     let d = E::C { x: Inner { n: 7 }, ok: true }; \
+     let e = E::C { x: Inner { n: 7 }, ok: true }; \
+     if !a.eq(b) { return 1; }; if a.eq(c) { return 2; }; \
+     if a.eq(E::A) { return 3; }; if !d.eq(e) { return 4; }; \
+     if !str_eq(a.debug(), \"B(3, hi)\") { return 5; }; \
+     if !str_eq(d.debug(), \"C { x: Inner { n: 7 }, ok: true }\") \
+       { return 6; }; \
+     if !str_eq(E::A.debug(), \"A\") { return 7; }; return 8; }"
+    8;
+  expect_run "s4d derive PartialEq enum struct string payload"
+    "@derive(PartialEq) enum E { C { label: string, n: i32 }, D } \
+     fn main() -> i32 { \
+     let a = E::C { label: \"hi\", n: 1 }; \
+     let b = E::C { label: \"hi\", n: 1 }; \
+     let c = E::C { label: \"yo\", n: 1 }; \
+     if !a.eq(b) { return 1; }; if a.eq(c) { return 2; }; \
+     if a.eq(E::D) { return 3; }; return 4; }"
+    4;
+  expect_run "s4d derive Debug PartialEq generic struct"
+    "@derive(Debug, PartialEq) struct Inner { n: i32 } \
+     @derive(Clone, Debug, PartialEq) struct Box<T> { v: T, tag: i32 } \
+     fn main() -> i32 { \
+     let a = Box<int> { v: 5, tag: 1 }; \
+     let b = Box<int> { v: 5, tag: 1 }; \
+     let c = Box<string> { v: \"hi\", tag: 2 }; \
+     let d = Box<string> { v: \"yo\", tag: 2 }; \
+     let e = Box<Inner> { v: Inner { n: 7 }, tag: 3 }; \
+     if !a.eq(b) { return 1; }; if c.eq(d) { return 2; }; \
+     if !str_eq(a.debug(), \"Box { v: 5, tag: 1 }\") { return 3; }; \
+     if !str_eq(c.debug(), \"Box { v: hi, tag: 2 }\") { return 4; }; \
+     if !str_eq(e.debug(), \"Box { v: Inner { n: 7 }, tag: 3 }\") \
+       { return 5; }; return 6; }"
+    6;
+  expect_run "s4d derive generic struct two params nested field"
+    "@derive(Debug, PartialEq) struct Box<T> { v: T } \
+     @derive(Debug, PartialEq) struct Pair<T, U> { a: T, b: U } \
+     @derive(Debug, PartialEq) struct Wrap { inner: Box<int> } \
+     fn main() -> i32 { \
+     let p = Pair<int, bool> { a: 3, b: true }; \
+     let q = Pair<int, bool> { a: 3, b: false }; \
+     if p.eq(q) { return 1; }; \
+     if !str_eq(p.debug(), \"Pair { a: 3, b: true }\") { return 2; }; \
+     let w = Wrap { inner: Box<int> { v: 9 } }; \
+     let w2 = Wrap { inner: Box<int> { v: 9 } }; \
+     if !w.eq(w2) { return 3; }; \
+     if !str_eq(w.debug(), \"Wrap { inner: Box { v: 9 } }\") \
+       { return 4; }; return 5; }"
+    5;
+  expect_sla_error "s4d derive PartialEq enum Vec payload rejected"
+    "@derive(PartialEq) enum E { A(Vec<i32>), B } \
+     fn main() -> i32 { return 0; }"
+    "field '0' of variant 'A' has a type outside the sla unit 21 \
+     S4d derive subset";
+  expect_sla_error "s4d derive PartialEq generic Vec field rejected"
+    "@derive(PartialEq) struct C<T> { xs: Vec<i32>, v: T } \
+     fn main() -> i32 { return 0; }"
+    "field 'xs' has a type outside the sla unit 21 S4d derive subset";
+  expect_sla_error "s4d derive generic container instantiation rejected"
+    "@derive(PartialEq) struct Box<T> { v: T } \
+     fn main() -> i32 { let a = Box<Vec<i32>> { v: Vec::new() }; \
+     let b = Box<Vec<i32>> { v: Vec::new() }; \
+     if a.eq(b) { return 1; }; return 0; }"
+    "field 'v' of instantiation 'Box__vec_i32' has a type outside \
+     the sla unit 21 S4d derive subset";
   expect_sla_error "s4d derive PartialEq Vec field rejected loudly"
     "@derive(PartialEq) struct C { xs: Vec<i32> } \
      fn main() -> i32 { return 0; }"

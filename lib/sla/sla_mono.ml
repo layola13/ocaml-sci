@@ -78,6 +78,14 @@ type ctx = {
   methods : (string * string, func_decl * bool) Hashtbl.t;
   const_tys : (string, ty) Hashtbl.t;
   inst_structs : (string, struct_decl) Hashtbl.t;
+  derive_templates : (string, string list) Hashtbl.t;
+      (* generic struct name -> derived method names
+         (["eq"]/["debug"], unit 21 S4d @derive marker impls);
+         expanded per instantiation by
+         [derive_instantiation] *)
+  inst_impls : impl_decl list ref;
+      (* synthesized derive impls for generic-struct
+         instantiations, newest first *)
   inst_info : (string, string * ty list) Hashtbl.t;
   opt_enums : (string, enum_decl) Hashtbl.t;
   res_enums : (string, enum_decl) Hashtbl.t;
@@ -146,6 +154,166 @@ let register_res ctx ok_ty err_ty =
     Hashtbl.replace ctx.inst_info m ("Result", [ ok_ty; err_ty ])
   end;
   m
+
+(* ---- @derive(Debug/PartialEq) on generic structs (unit 21
+   S4d) ----
+
+   The parser emits a marker [impl] whose methods are named
+   [__derive_eq]/[__derive_debug]; [make_ctx] registers the
+   template in [derive_templates] before any instantiation
+   can happen, and [instantiate_struct] expands it here over
+   the concrete field types (a [T] field compares/formats
+   differently per instantiation, so parse-time synthesis
+   cannot).  Field rules mirror the parser's struct/enum
+   synthesis; a concrete field outside the subset (a
+   container, [Option]/[Result], ...) is a loud error naming
+   the instantiation and field.  An instantiation still
+   mentioning a type variable (only reachable from the
+   validation pass over templates) registers method
+   signatures only and emits no impl. *)
+let derive_marker_method = function
+  | "__derive_eq" -> Some "eq"
+  | "__derive_debug" -> Some "debug"
+  | _ -> None
+
+let rec ty_mentions_ty_var = function
+  | Ty_var _ -> true
+  | Array_ty (t, _) | Vec_ty t | Iter_ty t | Slice_ty t | Ref_ty t
+  | Box_ty t | Refcell_ty t -> ty_mentions_ty_var t
+  | Closure_ty (ps, r) ->
+      List.exists ty_mentions_ty_var ps || ty_mentions_ty_var r
+  | Generic_ty (_, args) -> List.exists ty_mentions_ty_var args
+  | Prim _ | Raw_ptr | Struct_ty _ | Enum_ty _ | Map_ty _ | Set_ty _ ->
+      false
+
+let derive_instantiation ctx span name mangled fields =
+  match Hashtbl.find_opt ctx.derive_templates name with
+  | None -> ()
+  | Some derives ->
+      let expr edesc = { edesc; espan = span } in
+      let field_of who fname =
+        expr (Field (expr (Ident who), fname))
+      in
+      let concrete =
+        not
+          (List.exists
+             (fun (_, fty) -> ty_mentions_ty_var fty)
+             fields)
+      in
+      if concrete then
+        List.iter
+          (fun derive ->
+             List.iter
+               (fun (fname, fty) ->
+                  let supported =
+                    match fty with
+                    | Prim
+                        (Sa_types.Void | Sa_types.Blob_handle
+                        | Sa_types.V128) -> false
+                    | Prim _ | Raw_ptr | Struct_ty _ -> true
+                    | Enum_ty ename ->
+                        not (is_opt_enum_name ename)
+                        && not (is_res_enum_name ename)
+                    | _ -> false
+                  in
+                  if not supported then
+                    err span
+                      (Printf.sprintf
+                         "@derive(%s) on generic struct '%s': \
+                          field '%s' of instantiation '%s' has a \
+                          type outside the sla unit 21 S4d \
+                          derive subset (primitive, string, raw \
+                          ptr, struct or enum fields only)"
+                         (if derive = "eq" then "PartialEq"
+                          else "Debug")
+                         name fname mangled))
+               fields)
+          derives;
+      let mk_method fname params ret_ty tail =
+        { fname; ftparams = []; params; ret_ty;
+          ret_borrow_origin = None;
+          body = { stmts = []; tail = Some tail };
+          is_extern = false; is_proto = false; is_variadic = false;
+          va_name = None; fspan = span }
+      in
+      let methods = ref [] in
+      if List.mem "eq" derives then begin
+        let field_eq (fname, fty) =
+          match fty with
+          | Prim Sa_types.Ptr ->
+              expr
+                (Call
+                   ( "str_eq",
+                     [ field_of "self" fname;
+                       field_of "other" fname ] ))
+          | Struct_ty _ | Enum_ty _ ->
+              expr
+                (Method_call
+                   ( field_of "self" fname, "eq",
+                     [ field_of "other" fname ] ))
+          | _ ->
+              expr
+                (Binary
+                   (Eq, field_of "self" fname,
+                    field_of "other" fname))
+        in
+        let tail =
+          match List.map field_eq fields with
+          | [] -> expr (Bool_lit true)
+          | first :: rest ->
+              List.fold_left
+                (fun acc e -> expr (Binary (And, acc, e)))
+                first rest
+        in
+        methods :=
+          mk_method "eq"
+            [ { pname = "other"; pty = Struct_ty mangled;
+                pborrow = false; pref = false } ]
+            (Prim Sa_types.I1) tail
+          :: !methods
+      end;
+      if List.mem "debug" derives then begin
+        let fmt =
+          match fields with
+          | [] -> name ^ " {{}}"
+          | _ ->
+              name ^ " {{ "
+              ^ String.concat ", "
+                  (List.map (fun (fname, _) -> fname ^ ": {}") fields)
+              ^ " }}"
+        in
+        let arg (fname, fty) =
+          match fty with
+          | Struct_ty _ | Enum_ty _ ->
+              expr (Method_call (field_of "self" fname, "debug", []))
+          | _ -> field_of "self" fname
+        in
+        let tail =
+          expr
+            (Call
+               ("format", expr (String_lit fmt) :: List.map arg fields))
+        in
+        methods :=
+          mk_method "debug" [] (Prim Sa_types.Ptr) tail :: !methods
+      end;
+      let methods = List.rev !methods in
+      List.iter
+        (fun (m : func_decl) ->
+           let full =
+             { m with
+               params =
+                 { pname = "self"; pty = Struct_ty mangled;
+                   pborrow = false; pref = false }
+                 :: m.params }
+           in
+           Hashtbl.replace ctx.methods (mangled, m.fname) (full, true))
+        methods;
+      if concrete && methods <> [] then
+        ctx.inst_impls :=
+          { itype = mangled;
+            imethods = List.map (fun m -> (m, true)) methods;
+            ispan = span }
+          :: !(ctx.inst_impls)
 
 let rec resolve_ty ctx subst span ty =
   match ty with
@@ -265,6 +433,7 @@ and instantiate_struct ctx span name args =
     in
     Hashtbl.add ctx.inst_structs mangled decl;
     Hashtbl.replace ctx.inst_info mangled (name, args);
+    derive_instantiation ctx template.sspan name mangled fields;
     mangled
   end
 
@@ -2347,6 +2516,8 @@ let make_ctx (prog : program) ~validate =
       methods = Hashtbl.create 16;
       const_tys = Hashtbl.create 8;
       inst_structs = Hashtbl.create 8;
+      derive_templates = Hashtbl.create 4;
+      inst_impls = ref [];
       inst_info = Hashtbl.create 8; opt_enums = Hashtbl.create 8;
       res_enums = Hashtbl.create 8;
       inst_fns = Hashtbl.create 8; fn_queue = Queue.create ();
@@ -2376,6 +2547,25 @@ let make_ctx (prog : program) ~validate =
              err f.fspan
                (Printf.sprintf "duplicate function '%s'" f.fname);
            Hashtbl.add ctx.gfns f.fname f
+       | _ -> ())
+    prog.decls;
+  (* Register @derive marker impls on generic structs before
+     any field/signature resolution can instantiate them
+     (unit 21 S4d; see [derive_instantiation]). *)
+  List.iter
+    (fun d ->
+       match d with
+       | Impl im when Hashtbl.mem ctx.gstructs im.itype ->
+           let derives =
+             List.filter_map
+               (fun ((m : func_decl), _) ->
+                  derive_marker_method m.fname)
+               im.imethods
+           in
+           if derives <> []
+              && List.length derives = List.length im.imethods
+           then
+             Hashtbl.replace ctx.derive_templates im.itype derives
        | _ -> ())
     prog.decls;
   (* Resolve plain struct/enum field types. *)
@@ -2539,12 +2729,17 @@ let make_ctx (prog : program) ~validate =
     (fun d ->
        match d with
        | Impl im ->
-           if Hashtbl.mem ctx.gstructs im.itype then
+           if Hashtbl.mem ctx.derive_templates im.itype then
+             (* @derive marker impl: expanded per instantiation
+                by [derive_instantiation], no methods here. *)
+             ()
+           else if Hashtbl.mem ctx.gstructs im.itype then
              err im.ispan
                (Printf.sprintf
                   "impl for generic struct '%s' is not in the sla \
                    unit 13 subset (generic impls are a later unit)"
-                  im.itype);
+                  im.itype)
+           else begin
            let self_ty =
              if Hashtbl.mem ctx.plain_structs im.itype then
                Struct_ty im.itype
@@ -2579,6 +2774,7 @@ let make_ctx (prog : program) ~validate =
                 Hashtbl.add ctx.methods (im.itype, m.fname)
                   (full, has_self))
              im.imethods
+           end
        | Const c ->
            Hashtbl.add ctx.const_tys c.cname
              (resolve_ty ctx [] c.cspan c.cty)
@@ -2627,6 +2823,10 @@ let monomorphize (prog : program) : program =
          | Struct sd ->
              Some (Struct (Hashtbl.find ctx.plain_structs sd.sname))
          | Enum ed -> Some (Enum (Hashtbl.find ctx.plain_enums ed.ename))
+         | Impl im when Hashtbl.mem ctx.derive_templates im.itype ->
+             (* @derive marker impl: the per-instantiation
+                impls in [ctx.inst_impls] replace it. *)
+             None
          | Impl im ->
              let self_ty =
                if Hashtbl.mem ctx.plain_structs im.itype then
@@ -2694,5 +2894,9 @@ let monomorphize (prog : program) : program =
   let inst_fn_decls =
     Hashtbl.fold (fun _ f acc -> Func f :: acc) ctx.inst_fns []
   in
+  let inst_impl_decls =
+    List.map (fun im -> Impl im) (List.rev !(ctx.inst_impls))
+  in
   { decls =
-      opt_decls @ res_decls @ inst_struct_decls @ decls' @ inst_fn_decls }
+      opt_decls @ res_decls @ inst_struct_decls @ inst_impl_decls
+      @ decls' @ inst_fn_decls }
