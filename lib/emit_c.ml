@@ -29782,8 +29782,14 @@ static SA_UNUSED uint64_t sa_cx_js_btoa(const void *p, int64_t len) {
   uint64_t h;
   int64_t i, o;
   if (n <= 0) return sa_fmt_new("", 0);
+  if (!s) {
+    /* dn1 (89755): interpreter bytes_of_ptr raises Runtime
+       "expected pointer" for null with positive len, before
+       the bounds/panic101 check; align loud rc1. */
+    fprintf(stderr, "error[Runtime]: expected pointer\n");
+    exit(1);
+  }
   if (n > SA_CX_DATA_MAX) sa_panic(101);
-  if (!s) return 0;
   out = malloc((size_t)(((n + 2) / 3) * 4));
   if (!out) return 0;
   o = 0;
@@ -29815,8 +29821,12 @@ static SA_UNUSED uint64_t sa_cx_js_atob(const void *p, int64_t len) {
   uint64_t h;
   int64_t i, o;
   if (n <= 0) return sa_fmt_new("", 0);
+  if (!s) {
+    /* dn1 (89755): same null-positive loud shape as btoa. */
+    fprintf(stderr, "error[Runtime]: expected pointer\n");
+    exit(1);
+  }
   if (n > SA_CX_DATA_MAX) sa_panic(101);
-  if (!s) return 0;
   out = malloc((size_t)n);
   if (!out) return 0;
   o = 0;

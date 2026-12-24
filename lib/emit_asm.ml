@@ -4944,7 +4944,10 @@ let emit_builtins m buf =
         "malloc"; "realloc"; "sa_mem_realloc";
         (* io1 (89639): io_write/write_all over-DATA_MAX
            len jumps to .Lsa_panic_dyn code 101 *)
-        "sa_io_write"; "sa_io_write_all" ]
+        "sa_io_write"; "sa_io_write_all";
+        (* dn1 (89755): deno atob/btoa over-DATA_MAX len
+           jumps to .Lsa_panic_dyn code 101 *)
+        "sa_deno_btoa"; "sa_deno_atob" ]
   in
   if has_panic_inst || has_assert_stub then begin
     e ".Lsa_panic_prefix: .ascii \"PANIC: code=\"";
@@ -13009,7 +13012,28 @@ let emit_builtins m buf =
     e "    mov eax, 63";
     e "    ret";
     e ".Lb64stdtab:";
-    e "    .ascii \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/\""
+    e "    .ascii \"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/\"";
+    if declared "sa_deno_btoa" || declared "sa_deno_atob" then begin
+      (* dn1 (89755): null ptr with positive len is the
+         interpreter Runtime "expected pointer" loud shape
+         (rc1); len past DATA_MAX is panic101 canonical. *)
+      e ".Ldn_msg_ptr: .ascii \"error[Runtime]: expected pointer\\n\"";
+      e ".Ldn_loud_ptr:";
+      e "    lea rsi, [rip + .Ldn_msg_ptr]";
+      e "    mov edx, 33";
+      e "    mov eax, 1";
+      e "    mov edi, 2";
+      e "    syscall";
+      e "    mov eax, 60";
+      e "    mov edi, 1";
+      e "    syscall";
+      e "    ud2";
+      e ".Ldn_panic101:";
+      e "    mov edi, 101";
+      e "    lea rsi, [rip + .Lsa_panic_msg_oob]";
+      e "    mov edx, 27";
+      e "    jmp .Lsa_panic_dyn"
+    end
   end;
   if declared "sa_deno_btoa" && not (defined "sa_deno_btoa") then begin
     e "sa_deno_btoa:";
@@ -13021,6 +13045,21 @@ let emit_builtins m buf =
     e "    sub rsp, 32";
     e "    mov rbx, rdi";
     e "    mov r12, rsi";
+    (* dn1 (89755): len i63-normalised like the interpreter
+       Int64.to_int; len<=0 empty handle, null positive loud,
+       len past DATA_MAX panic101 (null checked first). *)
+    e "    shl r12, 1";
+    e "    sar r12, 1";
+    e "    cmp r12, 0";
+    e "    jg .Lbtoa_pos";
+    e "    xor r12d, r12d";
+    e "    jmp .Lbtoa_calc";
+    e ".Lbtoa_pos:";
+    e "    test rbx, rbx";
+    e "    jz .Ldn_loud_ptr";
+    e "    cmp r12, 1073741824";
+    e "    jg .Ldn_panic101";
+    e ".Lbtoa_calc:";
     e "    mov rax, r12";
     e "    add rax, 2";
     e "    xor edx, edx";
@@ -13134,6 +13173,19 @@ let emit_builtins m buf =
     e "    sub rsp, 48";
     e "    mov rbx, rdi";
     e "    mov r12, rsi";
+    (* dn1 (89755): same len guard as btoa. *)
+    e "    shl r12, 1";
+    e "    sar r12, 1";
+    e "    cmp r12, 0";
+    e "    jg .Latob_pos";
+    e "    xor r12d, r12d";
+    e "    jmp .Latob_calc";
+    e ".Latob_pos:";
+    e "    test rbx, rbx";
+    e "    jz .Ldn_loud_ptr";
+    e "    cmp r12, 1073741824";
+    e "    jg .Ldn_panic101";
+    e ".Latob_calc:";
     e "    mov rax, r12";
     e "    and rax, 3";
     e "    jnz .Latob_bad";
@@ -13168,31 +13220,28 @@ let emit_builtins m buf =
     e "    call .Lb64_val";
     e "    cmp eax, 0";
     e "    jl .Latob_bad";
+    (* dn1 (89755): pad permissive like the interpreter
+       base64_decode_exn / emit_c: '=' in slot 2 or 3 of any
+       group reads as value 0 and suppresses only its own
+       output byte; other invalid chars still reject. *)
     e "    mov rcx, [rsp]";
     e "    mov al, [rbx+rcx+2]";
     e "    cmp al, 61";
-    e "    je .Latob_vpad2";
+    e "    je .Latob_vc3";
     e "    call .Lb64_val";
     e "    cmp eax, 0";
     e "    jl .Latob_bad";
+    e ".Latob_vc3:";
     e "    mov rcx, [rsp]";
     e "    mov al, [rbx+rcx+3]";
     e "    cmp al, 61";
-    e "    je .Latob_vlast";
+    e "    je .Latob_vnext";
     e "    call .Lb64_val";
     e "    cmp eax, 0";
     e "    jl .Latob_bad";
+    e ".Latob_vnext:";
     e "    add qword ptr [rsp], 4";
     e "    jmp .Latob_vloop";
-    e ".Latob_vpad2:";
-    e "    mov rcx, [rsp]";
-    e "    cmp byte ptr [rbx+rcx+3], 61";
-    e "    jne .Latob_bad";
-    e ".Latob_vlast:";
-    e "    mov rax, [rsp]";
-    e "    add rax, 4";
-    e "    cmp rax, r12";
-    e "    jne .Latob_bad";
     e ".Latob_alloc:";
     e "";
     e "    mov rcx, [rip + sa_heap_cursor]";
@@ -13236,7 +13285,7 @@ let emit_builtins m buf =
     e "    inc qword ptr [rsp+8]";
     e "    mov rcx, [rsp]";
     e "    cmp byte ptr [rbx+rcx+2], 61";
-    e "    je .Latob_next";
+    e "    je .Latob_pad2";
     e "    mov al, [rbx+rcx+2]";
     e "    call .Lb64_val";
     e "    mov [rsp+32], rax";
@@ -13249,6 +13298,10 @@ let emit_builtins m buf =
     e "    mov rcx, [rsp+8]";
     e "    mov [r14+rcx], al";
     e "    inc qword ptr [rsp+8]";
+    e "    jmp .Latob_c3";
+    e ".Latob_pad2:";
+    e "    mov qword ptr [rsp+32], 0";
+    e ".Latob_c3:";
     e "    mov rcx, [rsp]";
     e "    cmp byte ptr [rbx+rcx+3], 61";
     e "    je .Latob_next";
@@ -13265,7 +13318,13 @@ let emit_builtins m buf =
     e "    add qword ptr [rsp], 4";
     e "    jmp .Latob_loop";
     e ".Latob_done:";
+    (* dn1 (89755): descriptor len/cap = actual bytes
+       written (permissive pad groups write fewer than the
+       trailing-pad estimate in r13). *)
     e "    mov rax, [rsp+24]";
+    e "    mov rcx, [rsp+8]";
+    e "    mov [rax], rcx";
+    e "    mov [rax+8], rcx";
     e "    jmp .Latob_ret";
     e ".Latob_bad:";
     e "    xor eax, eax";
