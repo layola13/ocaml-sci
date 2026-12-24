@@ -12638,7 +12638,11 @@ let emit_builtins m buf =
     e "    xor eax, eax";
     e "    ret";
     e ".Lmod_set_new:";
-    e "    cmp rcx, 64";
+    (* KF-NBR-01 ms1 (89426): 4096-entry table like
+       env/idmap; the old 64-entry cap made the 65th
+       distinct key set return 5 and silently drop
+       the value against interp/emit_c unbounded. *)
+    e "    cmp rcx, 4096";
     e "    jae .Lmod_set_full";
     e "    mov rax, rcx";
     e "    shl rax, 4";
@@ -129779,7 +129783,7 @@ let emit_asm m =
   e "sa_chan_msgs: .skip 2097152";
   e "sa_chan_msg_next: .skip 8";
   e "sa_sync_tab: .skip 262144";
-  e "sa_modstate_tab: .skip 1024";
+  e "sa_modstate_tab: .skip 65536";
   e "sa_modstate_count: .skip 8";
   e "sa_thr_tls_slot: .skip 8";
   e "sa_thr_errno_slot: .skip 8";
