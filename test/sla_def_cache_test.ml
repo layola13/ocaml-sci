@@ -3813,6 +3813,50 @@ let () =
   check "e2e54: 400-def successive chain x30 byte-equal off"
     !chain54_bench_ok;
 
+  (* layer2b-55: single-item fast path must agree with the
+     split-based acceptance on every shape: user func and
+     user extern accepted with text unchanged; empty,
+     preamble-only, preamble+func, two funcs, generated
+     extern, const and helper sections rejected. *)
+  let item55 section =
+    match body_item_of_section section with
+    | Some it -> Some it.sa_text
+    | None -> None
+  in
+  check "e2e55: func section accepted verbatim"
+    (item55 "@f() -> i64:\n    return 1\n"
+     = Some "@f() -> i64:\n    return 1\n");
+  check "e2e55: user extern accepted, generated rejected"
+    (item55 "@extern my_ext(i64) -> i64\n" <> None
+     && item55 "@extern sa_print_bytes(i64, i64) -> i64\n" = None);
+  check "e2e55: empty/preamble/multi-item rejected"
+    (item55 "" = None && item55 "; preamble\n" = None
+     && item55 "; preamble\n@f() -> i64:\n    return 1\n" = None
+     && item55 "@f() -> i64:\n    return 1\n@g() -> i64:\n    return 2\n"
+        = None);
+  check "e2e55: const/helper sections rejected, indented @ kept"
+    (item55 "@const SLA_STR_1 = \"x\"\n" = None
+     && item55 "@f() -> i64:\n    @not_a_section\n" <> None);
+  let chain55_idx = ref 0 in
+  let chain55_bench_ok = ref true in
+  bench43 "compile_prev55_chain400def" (fun () ->
+    let prev, prev_out, cur, cur_off =
+      List.nth chain53_pairs !chain55_idx
+    in
+    incr chain55_idx;
+    match
+      compile_prev_or_whole ~enabled:true ~prev_source:prev
+        ~prev_out ~source:cur ~whole:(fun () -> cur_off)
+    with
+    | out, Spliced ->
+        if out <> cur_off then chain55_bench_ok := false;
+        String.length out
+    | _ ->
+        chain55_bench_ok := false;
+        0);
+  check "e2e55: 400-def successive chain x30 byte-equal off"
+    !chain55_bench_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

@@ -1621,17 +1621,37 @@ let partition_sa_output out =
         partition_memo_store out partition;
         Some partition
 
+(* Layer 2b step 55: single-item fast path for the
+   per-section split in [splice_cached] (400 splits per
+   splice on the 400-def chain).  [split_sa_output section]
+   is a singleton exactly when [section] is non-empty,
+   starts with [@] and contains no further column-0 [@]:
+   a leading non-[@] yields a preamble item (rejected, or
+   a second item follows), an interior column-0 [@] yields
+   a second item, and the empty section splits to [].
+   The singleton's text is [section] itself, so classify
+   the header directly -- no starts list, bounds, or
+   [String.sub] copy of the section.  Acceptance (user
+   func, or non-generated extern) is unchanged. *)
+let body_item_of_section section =
+  let n = String.length section in
+  if n = 0 || section.[0] <> '@' then None
+  else
+    let rec scan i =
+      i >= n
+      || (not (section.[i] = '@' && section.[i - 1] = '\n')
+          && scan (i + 1))
+    in
+    if not (scan 1) then None
+    else
+      match classify_sa_item_text section with
+      | Sa_func _ as kind -> Some { sa_kind = kind; sa_text = section }
+      | Sa_extern name as kind when not (generated_extern name) ->
+          Some { sa_kind = kind; sa_text = section }
+      | _ -> None
+
 let splice_cached ~body ~tail =
-  let body_items =
-    List.map
-      (fun section ->
-         match split_sa_output section with
-         | [ ({ sa_kind = Sa_func _; _ } as it) ] -> Some it
-         | [ ({ sa_kind = Sa_extern name; _ } as it) ]
-           when not (generated_extern name) -> Some it
-         | _ -> None)
-      body
-  in
+  let body_items = List.map body_item_of_section body in
   let tail_ok =
     List.for_all
       (fun it ->
