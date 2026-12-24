@@ -2378,6 +2378,63 @@ let () =
          && corrupt_decision = Fallback_whole No_persisted_entry
      | None -> false);
 
+  (* layer 2b step 34: assemble entry wiring. *)
+  check "assemble: reusable entry compiles textual, whole untouched"
+    (match entry with
+     | Some e ->
+         let whole_calls = ref 0 in
+         let out, outcome =
+           compile_textual_or_whole (Some e) ~root:audit_root
+             ~deps:[ ("a.sla", audit_dep) ]
+             ~compile_textual:(fun src -> "T:" ^ src)
+             ~whole:(fun () -> incr whole_calls; "W")
+         in
+         out = "T:" ^ e.entry_source
+         && outcome = Assembled_textual && !whole_calls = 0
+     | None -> false);
+  check "assemble: no/stale entry runs whole, textual untouched"
+    (match entry with
+     | Some e ->
+         let textual_calls = ref 0 in
+         let compile_textual _ = incr textual_calls; "T" in
+         let out1, oc1 =
+           compile_textual_or_whole None ~root:audit_root
+             ~deps:[ ("a.sla", audit_dep) ] ~compile_textual
+             ~whole:(fun () -> "W1")
+         in
+         let out2, oc2 =
+           compile_textual_or_whole (Some e) ~root:audit_root
+             ~deps:[ ("a.sla", "fn a() -> i32 { return 9; }") ]
+             ~compile_textual ~whole:(fun () -> "W2")
+         in
+         out1 = "W1" && oc1 = Assembled_whole No_persisted_entry
+         && out2 = "W2" && oc2 = Assembled_whole Entry_not_reusable
+         && !textual_calls = 0
+     | None -> false);
+  check "assemble: textual raise falls back whole exactly once"
+    (match entry with
+     | Some e ->
+         let whole_calls = ref 0 in
+         let out, outcome =
+           compile_textual_or_whole (Some e) ~root:audit_root
+             ~deps:[ ("a.sla", audit_dep) ]
+             ~compile_textual:(fun _ -> failwith "moved")
+             ~whole:(fun () -> incr whole_calls; "W")
+         in
+         out = "W"
+         && outcome = Assembled_whole_after_textual_failure
+         && !whole_calls = 1
+     | None -> false);
+  check "assemble: whole raise propagates (real compile error)"
+    (try
+       ignore
+         (compile_textual_or_whole None ~root:audit_root
+            ~deps:[ ("a.sla", audit_dep) ]
+            ~compile_textual:(fun _ -> "T")
+            ~whole:(fun () -> failwith "real"));
+       false
+     with Failure msg -> msg = "real");
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

@@ -3471,3 +3471,31 @@ let textual_entry_decision loaded ~root ~deps =
       if textual_entry_reusable entry ~root ~deps then
         Use_textual entry.entry_source
       else Fallback_whole Entry_not_reusable
+
+(* Layer 2b step 34: wire the step-33 decision into an
+   assemble entry point.  [compile_textual_or_whole] is the
+   only route a persisted textual entry may take into a
+   compile: [Use_textual] compiles the re-proved entry source
+   and [whole] is not called; any fallback reason runs
+   [whole] unchanged and [compile_textual] is not called.
+   A textual compile that raises also falls back to [whole]
+   (reported as [Textual_compile_failed]): the entry was
+   minted byte-equal for this graph, so a raise means the
+   compiler state moved, and the whole path -- never a
+   partial or guessed output -- is the answer.  If [whole]
+   itself raises, that propagates: it is the real compile.
+   The frontend import path does not call this yet (gathering
+   the transitive dep texts from disk is the next step), so
+   default behaviour is unchanged. *)
+type textual_assemble_outcome =
+  | Assembled_textual
+  | Assembled_whole of textual_fallback_reason
+  | Assembled_whole_after_textual_failure
+
+let compile_textual_or_whole loaded ~root ~deps ~compile_textual
+    ~whole : string * textual_assemble_outcome =
+  match textual_entry_decision loaded ~root ~deps with
+  | Fallback_whole reason -> (whole (), Assembled_whole reason)
+  | Use_textual source -> (
+      try (compile_textual source, Assembled_textual)
+      with _ -> (whole (), Assembled_whole_after_textual_failure))
