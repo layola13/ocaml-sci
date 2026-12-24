@@ -6824,6 +6824,21 @@ let find_index db table column =
     (fun ki -> ki.ki_table = table && ki.ki_column = column)
     db.indexes
 
+(* Fork safety (def-cache batch workers, 2026-12-24): the
+   cached snapshot fd is read with lseek+read, and fork shares
+   the open file description, so two workers racing on the
+   inherited fd read each other's offsets and report phantom
+   "segment chunk checksum mismatch" corruption (file itself
+   intact; serial redo succeeds).  A forked child must drop
+   the inherited fd so its first lazy read opens its own;
+   closing the child's copy does not affect the parent. *)
+let drop_snap_fd db =
+  match db.snap_fd with
+  | Some (_, fd) ->
+      db.snap_fd <- None;
+      (try Unix.close fd with Unix.Unix_error _ -> ())
+  | None -> ()
+
 let base_fd db path =
   match db.snap_fd with
   | Some (p, fd) when p = path -> fd

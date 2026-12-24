@@ -494,6 +494,81 @@ let run_ctx_probe () =
     (chg = full_obj (rec_src 3))
 
 
+
+(* B0 conflict detector + E5 verify-transitivity (expert review
+   2026-12-24).  B0: same key, different payload must hard-error
+   in strict mode and count in log mode, on both stores.  E5:
+   callee signature (capability prefix) changes, caller text
+   unchanged: incremental path must report the same verify
+   error as full compile, not reuse the caller's stale verdict. *)
+let run_expert_probe () =
+  let entry payload =
+    { Def_cache.a_key = "b0-probe-key"; a_name = "probe";
+      a_hash = "h"; a_section = payload; a_texts = [];
+      a_panics = []; a_impure = false; a_fragment = "" }
+  in
+  List.iter
+    (fun (label, (module S : Def_cache.STORE)) ->
+       let dir = tmpdir ("b0-" ^ label) in
+       let store = S.open_store dir in
+       Unix.putenv "SA_DEFCACHE_CONFLICT" "strict";
+       S.store_asm store [ entry "section-A" ] ~deleted:[];
+       let raised =
+         try
+           S.store_asm store [ entry "section-B" ] ~deleted:[];
+           false
+         with Failure _ -> true
+       in
+       check (label ^ " B0 strict same-key diff payload raises")
+         raised;
+       let same_ok =
+         try
+           S.store_asm store [ entry "section-A" ] ~deleted:[];
+           true
+         with Failure _ -> false
+       in
+       check (label ^ " B0 strict same payload ok") same_ok;
+       Unix.putenv "SA_DEFCACHE_CONFLICT" "log";
+       let before = !Def_cache.conflict_count in
+       S.store_asm store [ entry "section-C" ] ~deleted:[];
+       check (label ^ " B0 log mode counts conflict")
+         (!Def_cache.conflict_count = before + 1);
+       S.close store)
+    [ ("duck", (module Def_cache.Duck_store : Def_cache.STORE));
+      ("file", (module Def_cache.File_store : Def_cache.STORE)) ];
+  Unix.putenv "SA_DEFCACHE_CONFLICT" "strict";
+  (* E5: @leaf param gains a borrow prefix; @mid call site
+     unchanged, so full verify traps capability mismatch *)
+  let dir = tmpdir "e5" in
+  let assemble source =
+    Def_cache.assemble_obj (module Def_cache.Duck_store) ~dir
+      ~source ~envtag:"e5probe" ~unit_id:"e5"
+      ~load_source:(fun src -> Compile.load_source src)
+      ~verify:Compile.verify
+  in
+  let v1 =
+    "@leaf(p: ptr) -> u64:\nL_ENTRY:\n    y = load p+0 as u64\n    return y\n     @mid(p: ptr) -> u64:\nL_ENTRY:\n    a = call @leaf(p)\n    return a\n"
+  in
+  let v2 =
+    "@leaf(&p: ptr) -> u64:\nL_ENTRY:\n    y = load p+0 as u64\n    return y\n     @mid(p: ptr) -> u64:\nL_ENTRY:\n    a = call @leaf(p)\n    return a\n"
+  in
+  let full_raises src =
+    try
+      let m = Compile.load_source src in
+      ignore (Compile.verify m);
+      false
+    with _ -> true
+  in
+  check "E5 full verify v1 ok" (not (full_raises v1));
+  check "E5 full verify v2 traps" (full_raises v2);
+  let (_cold, _) = assemble v1 in
+  let incr_raises =
+    try ignore (assemble v2); false with _ -> true
+  in
+  check "E5 incremental callee-cap change traps like full"
+    incr_raises;
+  Unix.putenv "SA_DEFCACHE_CONFLICT" "log"
+
 let () =
   (* partition exactness on the synthetic source *)
   let defs = Def_cache.split_definitions src_v1 in
@@ -522,5 +597,6 @@ let () =
   run_batch_backend "duck" (module Def_cache.Duck_store);
   run_batch_backend "file" (module Def_cache.File_store);
   run_ctx_probe ();
+  run_expert_probe ();
   Printf.printf "def_cache_test: %d passed; %d failed\n%!" !passed !failed;
   exit (if !failed = 0 then 0 else 1)

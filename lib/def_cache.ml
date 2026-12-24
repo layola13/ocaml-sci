@@ -320,6 +320,9 @@ module type STORE = sig
   val get_meta : t -> string -> string option
   val set_meta : t -> (string * string) list -> unit
   val close : t -> unit
+  (* called in a forked batch worker before any store use:
+     drop inherited file descriptors whose offsets fork shares *)
+  val after_fork : t -> unit
 end
 
 let ensure_dir dir =
@@ -364,6 +367,91 @@ let unmarshal_cell s =
   if String.length s > 5 && String.sub s 0 5 = "RAW1\n" then
     Marshal.from_string (String.sub s 5 (String.length s - 5)) 0
   else Marshal.from_string (hex_decode s) 0
+
+
+(* B0 same-key/different-payload conflict detector (expert
+   review 2026-12-24): a content-addressed key must determine
+   its payload bytes; a second payload under one key is proof
+   the key misses an emit-context fact (the 81/100 byte-identity
+   gap), never a legitimate overwrite.  Mode from
+   SA_DEFCACHE_CONFLICT: strict = hard error (test/gate mode,
+   also checks the persisted store, not just in-process
+   caches), log = stderr + counter (default; cache/intra-batch
+   checks only, ~zero cost), off = disabled. *)
+let conflict_count = ref 0
+let conflict_mode () =
+  match Sys.getenv_opt "SA_DEFCACHE_CONFLICT" with
+  | Some "strict" -> `Strict
+  | Some "off" -> `Off
+  | _ -> `Log
+
+let entry_payload_digest a =
+  Digest.to_hex
+    (Digest.string
+       (a.a_name ^ "\n" ^ a.a_hash ^ "\n" ^ a.a_section ^ "\n"
+        ^ String.concat "\n"
+            (List.map (fun (l, t) -> l ^ "=" ^ t) a.a_texts)
+        ^ "\n"
+        ^ String.concat "," (List.map string_of_int a.a_panics)
+        ^ "\n" ^ (if a.a_impure then "1" else "0") ^ "\n"
+        ^ a.a_fragment))
+
+(* Compare only fields both sides carry: fragment-only entries
+   have a_section/a_hash = "", section-only have a_fragment = "". *)
+let entries_conflict old_e new_e =
+  let field o n = o <> "" && n <> "" && o <> n in
+  field old_e.a_section new_e.a_section
+  || field old_e.a_fragment new_e.a_fragment
+  || (old_e.a_texts <> [] && new_e.a_texts <> []
+      && old_e.a_texts <> new_e.a_texts)
+  || old_e.a_panics <> new_e.a_panics
+  || old_e.a_impure <> new_e.a_impure
+
+let report_conflict old_e new_e =
+  incr conflict_count;
+  let msg =
+    Printf.sprintf
+      "def-cache CONFLICT key=%s name=%s old=%s new=%s (same key,        different payload: key misses an emit-context fact)"
+      new_e.a_key new_e.a_name
+      (entry_payload_digest old_e)
+      (entry_payload_digest new_e)
+  in
+  match conflict_mode () with
+  | `Strict -> failwith msg
+  | `Log -> Printf.eprintf "[def-cache] %s\n%!" msg
+  | `Off -> ()
+
+(* Check [entries] against [existing] (same-key entries already
+   known) and against each other. *)
+let check_conflicts existing entries =
+  if conflict_mode () <> `Off then begin
+    let known : (string, asm_entry) Hashtbl.t = Hashtbl.create 64 in
+    List.iter (fun a -> Hashtbl.replace known a.a_key a) existing;
+    List.iter
+      (fun a ->
+         (match Hashtbl.find_opt known a.a_key with
+          | Some old_e when entries_conflict old_e a ->
+              report_conflict old_e a
+          | _ -> ());
+         Hashtbl.replace known a.a_key a)
+      entries
+  end
+
+
+(* A2 patch-fallback reason statistics (expert review
+   2026-12-24): obj-render+job-write only shrink with patch
+   hit rate, so count why patch declines instead of guessing.
+   SA_DEFCACHE_STATS=1 prints the table at batch close. *)
+let patch_stats : (string, int) Hashtbl.t = Hashtbl.create 16
+let patch_stat reason =
+  let n = try Hashtbl.find patch_stats reason with Not_found -> 0 in
+  Hashtbl.replace patch_stats reason (n + 1)
+let print_patch_stats () =
+  if Sys.getenv_opt "SA_DEFCACHE_STATS" = Some "1" then
+    Hashtbl.iter
+      (fun r n ->
+         Printf.eprintf "[def-cache] patch-stat %s=%d\n%!" r n)
+      patch_stats
 
 module Duck_store : STORE = struct
   type t = {
@@ -578,6 +666,25 @@ module Duck_store : STORE = struct
      incremental-compile correctness one. *)
   let store_asm t entries ~deleted:_ =
     if entries <> [] then begin
+      (* B0: known = in-process caches; strict also reads the
+         persisted rows so a fresh process still catches a
+         payload flip under an existing key *)
+      let known =
+        List.filter_map
+          (fun a ->
+             match Hashtbl.find_opt t.section_cache a.a_key with
+             | Some _ as v -> v
+             | None -> Hashtbl.find_opt t.frag_cache a.a_key)
+          entries
+      in
+      let known =
+        if conflict_mode () = `Strict then
+          let keys = List.map (fun a -> a.a_key) entries in
+          fetch_asm_uncached t keys @ fetch_asm_obj_uncached t keys
+          @ known
+        else known
+      in
+      check_conflicts known entries;
       (* fragment-only entries (obj fetch, a_section="") must
          never overwrite stored section text *)
       let section_entries =
@@ -680,6 +787,8 @@ module Duck_store : STORE = struct
       die (Duck_db.save t.db t.path);
       t.dirty <- false
     end
+
+  let after_fork t = Duck_db.drop_snap_fd t.db
 end
 
 (* Non-duck backend proving the interface is replaceable:
@@ -756,6 +865,7 @@ module File_store : STORE = struct
   let fetch_asm_obj t keys = fetch_asm t keys
 
   let store_asm t entries ~deleted:_ =
+    check_conflicts t.state.asm entries;
     let drop : (string, unit) Hashtbl.t = Hashtbl.create 64 in
     List.iter (fun a -> Hashtbl.replace drop a.a_key ()) entries;
     t.state <-
@@ -785,6 +895,8 @@ module File_store : STORE = struct
       Unix.rename tmp t.path;
       t.dirty <- false
     end
+
+  let after_fork _ = ()
 end
 
 (* ---------- incremental assemble ---------- *)
@@ -2450,7 +2562,10 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
                               not kc || os = ns)
                            key_changed
                            (List.combine old_digests new_digests))
-                   then None
+                   then begin
+                     patch_stat "structure-mismatch";
+                     None
+                   end
                    else
                    let changed =
                      List.map2
@@ -2494,16 +2609,30 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
                        key_changed
                        (List.combine old_keys frags)
                    in
-                   Obj_encode.try_patch_fragments
-                     ~secs_list:old_secs
-                     ~old_frs:old_frags ~new_frs:frags ~changed
+                   (match
+                      Obj_encode.try_patch_fragments
+                        ~secs_list:old_secs
+                        ~old_frs:old_frags ~new_frs:frags ~changed
+                    with
+                    | Some _ as v ->
+                        patch_stat "patch-ok";
+                        v
+                    | None ->
+                        patch_stat "patch-declined";
+                        None)
                  with e ->
+                   patch_stat "fetch-decode-exn";
                    if Sys.getenv_opt "SA_DEFCACHE_PATCH_DEBUG" <> None
                    then
                      Printf.eprintf "[patch-debug] fetch exn %s\n%!"
                        (Printexc.to_string e);
                    None)
-            | _ -> None
+            | (None, _) ->
+                patch_stat "no-layout";
+                None
+            | (Some _, None) ->
+                patch_stat "layout-mismatch";
+                None
           in
           let merged =
             match patched with
@@ -3358,6 +3487,7 @@ module Recording_store (S : STORE) :
     rec_ := Mut_set_meta kvs :: !rec_;
     S.set_meta s kvs
   let close _ = ()
+  let after_fork (s, _) = S.after_fork s
 end
 
 (* [jobs] stat-skip in this process; the rest run serially
@@ -3664,6 +3794,11 @@ let assemble_obj_batch (module S0 : STORE)
              match Unix.fork () with
              | 0 ->
                  (try
+                    (* inherited duck snap fd shares its offset
+                       with sibling workers: drop before use *)
+                    (match !store with
+                     | Some s -> S.after_fork s
+                     | None -> ());
                     let recording = ref [] in
                     let out =
                       List.map
@@ -3683,6 +3818,7 @@ let assemble_obj_batch (module S0 : STORE)
                     Marshal.to_channel oc
                       (out, List.rev !recording) [];
                     close_out oc;
+                    print_patch_stats ();
                     Unix._exit 0
                   with e ->
                     Printf.eprintf
@@ -3762,5 +3898,6 @@ let assemble_obj_batch (module S0 : STORE)
   Fun.protect
     ~finally:(fun () ->
       (match !store with Some s -> S.close s | None -> ());
+      print_patch_stats ();
       batch_save_state dir state)
     run
