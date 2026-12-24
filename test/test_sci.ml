@@ -7012,7 +7012,7 @@ let test_object_mode () =
        (asm, spath)
      in
      let (a_asm, a_s) = emit "a" Emit_asm.Object unit_a in
-     let (_b_asm, b_s) = emit "b" Emit_asm.Object unit_b in
+     let (b_asm, b_s) = emit "b" Emit_asm.Object unit_b in
      let (rt_asm, rt_s) = emit "rt" Emit_asm.Runtime runtime_src in
      report "object mode unit has no prelude"
        (not (contains a_asm "_start:")
@@ -7102,6 +7102,40 @@ let test_object_mode () =
      in
      report "object mode alias collision rejected" dup_rejected
        "foo + sa_f_foo emitted without error";
+     (* AZ whole-link: object-mode function symbols are weak so
+        @import-closure copies of one function across crate
+        objects link under plain ld (no --allow-multiple-
+        definition); the same unit linked twice stands in for
+        two crates carrying the same closure function *)
+     report "object mode function symbols are weak"
+       (contains b_asm ".weak sa_f_helper"
+        && contains b_asm ".weak helper"
+        && not (contains b_asm ".globl sa_f_helper"))
+       "object unit symbols not weak";
+     let prog_dup = Filename.concat dir "prog_dup" in
+     let code =
+       Sys.command
+         (Printf.sprintf
+            "ld -o %s %s/a.o %s/b.o %s/b.o %s/rt.o 2>/dev/null"
+            prog_dup dir dir dir dir)
+     in
+     let out_dup = Filename.concat dir "out_dup" in
+     let run_code =
+       if code = 0 then
+         Sys.command (Printf.sprintf "%s > %s" prog_dup out_dup)
+       else -1
+     in
+     let got_dup =
+       if run_code = 0 then begin
+         let ic = open_in out_dup in
+         let g = really_input_string ic (in_channel_length ic) in
+         close_in ic;
+         g
+       end else ""
+     in
+     report "object mode duplicate closure copies link and run"
+       (code = 0 && run_code = 0 && got_dup = "ok\n")
+       (Printf.sprintf "ld %d run %d out %S" code run_code got_dup);
      let dyn_rejected =
        try
          let m = Compile.load_source ~filename:"<test>" unit_b in

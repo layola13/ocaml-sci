@@ -167,6 +167,7 @@ type state = {
   labels : (string, string * int) Hashtbl.t;
   mutable label_order : string list;
   globals : (string, unit) Hashtbl.t;
+  weaks : (string, unit) Hashtbl.t;
   types : (string, string) Hashtbl.t;
   aliases : (string, string) Hashtbl.t;
   mutable alias_order : string list;
@@ -1351,6 +1352,7 @@ let encode_directive st = function
       st.cur <- name;
       st.cur_sec <- Some s
   | D_globl name -> Hashtbl.replace st.globals name ()
+  | D_weak name -> Hashtbl.replace st.weaks name ()
   | D_type (name, ty) -> Hashtbl.replace st.types name ty
   | D_set (name, target) ->
       (match Hashtbl.find_opt st.aliases name with
@@ -1584,6 +1586,7 @@ let build_elf st =
             match resolve_alias [] r.rlabel with
             | Some (tsec, toff)
               when not (Hashtbl.mem st.globals r.rlabel)
+                   && not (Hashtbl.mem st.weaks r.rlabel)
                    && not (Hashtbl.mem st.aliases r.rlabel) ->
                 (* first scan of this label is the first scan that
                    can register tsec via it, so registering here
@@ -1674,6 +1677,7 @@ let build_elf st =
   (* symbol table: locals first, then globals/undefined *)
   let is_global name =
     Hashtbl.mem st.globals name
+    || Hashtbl.mem st.weaks name
     || (not (Hashtbl.mem st.labels name)
         && not (Hashtbl.mem st.aliases name)
         && Hashtbl.mem st.referenced name)
@@ -1709,6 +1713,7 @@ let build_elf st =
          then add n)
       (List.rev st.ref_order);
     List.iter add (Hashtbl.fold (fun n () acc -> n :: acc) st.globals []);
+    List.iter add (Hashtbl.fold (fun n () acc -> n :: acc) st.weaks []);
     (List.rev !locals, List.rev !globals, !n_local, !n_global)
   in
   let mk_symbol bind name =
@@ -1741,7 +1746,9 @@ let build_elf st =
     { sym_name = ""; sym_name_off = 0; sym_info = 0; sym_shndx = 0; sym_value = 0L }
     :: List.map (mk_symbol 0) local_names
     @ section_syms
-    @ List.map (mk_symbol 1) global_names
+    @ List.map
+        (fun n -> mk_symbol (if Hashtbl.mem st.weaks n then 2 else 1) n)
+        global_names
   in
   let first_global = 1 + n_local + n_section_syms in
   (* backfill the shared index cells carried by reloc entries:
@@ -2034,7 +2041,8 @@ let new_state () =
   { sections = Hashtbl.create 8; sec_order = []; cur = ".text";
     cur_sec = None;
     labels = Hashtbl.create 256; label_order = [];
-    globals = Hashtbl.create 64; types = Hashtbl.create 64;
+    globals = Hashtbl.create 64; weaks = Hashtbl.create 64;
+    types = Hashtbl.create 64;
     aliases = Hashtbl.create 64; alias_order = [];
     relocs = []; fixups = [];
     referenced = Hashtbl.create 64; ref_order = [];

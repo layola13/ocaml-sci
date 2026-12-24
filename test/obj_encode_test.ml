@@ -180,6 +180,23 @@ let () =
     (not (encodes (hdr ^ "    jxx f\n    ret\n"))
      && not (encodes (hdr ^ "    setxx al\n    ret\n"))
      && not (encodes (hdr ^ "    cmovxx rax, rcx\n    ret\n")));
+  (* .weak (AZ whole-link): object-mode function symbols and
+     their bare aliases encode with STB_WEAK binding so closure
+     copies across crate objects link without multiple-
+     definition errors; a call to a weak-defined label must
+     relocate against the symbol, not the section, or the
+     linker could not interpose the winning copy *)
+  let weak_src =
+    ".intel_syntax noprefix\n.text\n"
+    ^ "    .weak sa_f_f\n    .type sa_f_f, @function\n"
+    ^ "sa_f_f:\n    call sa_f_f\n    ret\n"
+    ^ "    .weak f\n    .type f, @function\n    .set f, sa_f_f\n"
+    ^ "    .section .note.GNU-stack,\"\",@progbits\n"
+  in
+  check "weak symbols direct-encode"
+    (encodes weak_src);
+  check "weak binding byte in symtab (STB_WEAK|STT_FUNC = 0x22)"
+    (contains (encoded_bytes weak_src) "\x22");
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1

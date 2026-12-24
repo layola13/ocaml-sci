@@ -49,7 +49,20 @@ type link_mode = Static | Dynamic
    module's own functions (plus a bare-name alias per function) and
    read-only constants: no prelude, no _start, no exit-99 stubs, no
    data/bss; declared externs and the heap helpers stay undefined
-   symbols for the linker.  [Runtime] emits only the builtin
+   symbols for the linker.  Object-mode function symbols (sa_f_*
+   and the bare alias) are WEAK, not global (AZ whole-link,
+   2026-12-24): SLA units textually @import their dependency
+   closure, so every crate object carries its own copy of each
+   shared function and strong symbols make the 274-crate whole
+   link fail with multiple definitions.  Weak copies let the
+   linker keep one definition (the first) while a strong
+   definition -- the runtime object, or a dedicated unit --
+   still wins; a genuinely missing unit stays a loud undefined
+   symbol because references remain strong.  The price is that
+   two different bodies under one name no longer fail the link:
+   same-name collisions across crates resolve to the first copy,
+   so crate function names must stay corpus-unique (the SLA
+   prefix convention).  [Runtime] emits only the builtin
    implementations for the externs the module declares, as global
    symbols, plus _start (calling the undefined sa_f_main) and the
    runtime data/bss; user functions and constants are suppressed
@@ -1382,7 +1395,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop m fsig texts buf =
     else "sa_f_" ^ String.sub ctx.label_prefix 2
            (String.length ctx.label_prefix - 3)
   in
-  emit2 ctx "    .globl " (label);
+  emit2 ctx (if ctx.object_mode then "    .weak " else "    .globl ") (label);
   emit3 ctx "    .type " label ", @function";
   emit2 ctx label ":";
   emit ctx "    push rbp";
@@ -137482,7 +137495,7 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
                 definitions are sa_f_<name> (komodo 63146 point 3);
                 the defining unit exports both *)
              let bare = sanitize fsig.fname in
-             e (Printf.sprintf "    .globl %s" bare);
+             e (Printf.sprintf "    .weak %s" bare);
              e (Printf.sprintf "    .type %s, @function" bare);
              e (Printf.sprintf "    .set %s, %s" bare (fn_label fsig))
            end
