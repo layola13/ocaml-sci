@@ -5514,21 +5514,38 @@ let emit_builtins m buf =
     e "    movq xmm0, rax";
     e "    ret"
   end;
-  if ((declared "sa_time_buffer_data" && not (defined "sa_time_buffer_data")) ||
-      (declared "sa_time_buffer_len" && not (defined "sa_time_buffer_len")) ||
-      (declared "sa_time_buffer_free" && not (defined "sa_time_buffer_free")))
+  (* bf1 (89550): shared fmt_buffers descriptor validator for the
+     fmt/io/time buffer trios + fmt_buffer_write_to.  Live forms:
+     [h]=len,[h+8]=len (fmt/string/io) or [h]=len,[h+8]=magic
+     (time); data at h+16, h heap offset =8 mod 16.  Free poisons
+     [h]=-1,[h+8]=0 so dead handles fail here on every trio. *)
+  if List.exists (fun n -> declared n && not (defined n))
+       [ "sa_time_buffer_data"; "sa_time_buffer_len";
+         "sa_time_buffer_free"; "sa_fmt_buffer_data";
+         "sa_fmt_buffer_len"; "sa_fmt_buffer_free";
+         "sa_fmt_buffer_write_to"; "sa_io_buffer_data";
+         "sa_io_buffer_len"; "sa_io_buffer_free" ]
   then begin
     e ".Ltime_buf_valid:";
     e "    mov rax, rdi";
     e "    lea rcx, [rip + sa_heap]";
     e "    sub rax, rcx";
-    e "    cmp rax, 16777192";
+    e ("    cmp rax, " ^ string_of_int (heap_cap - 24));
     e "    ja .Ltbv_bad";
     e "    and eax, 15";
     e "    cmp eax, 8";
     e "    jne .Ltbv_bad";
-    e "    cmp dword ptr [rdi+8], 1179992660";
+    e "    mov rax, [rdi]";
+    e "    test rax, rax";
+    e "    js .Ltbv_bad";
+    e ("    cmp rax, " ^ heap_cap_s);
+    e "    ja .Ltbv_bad";
+    e "    mov rcx, [rdi+8]";
+    e "    cmp rcx, rax";
+    e "    je .Ltbv_ok";
+    e "    cmp rcx, 1179992660";
     e "    jne .Ltbv_bad";
+    e ".Ltbv_ok:";
     e "    xor eax, eax";
     e "    ret";
     e ".Ltbv_bad:";
@@ -5566,6 +5583,7 @@ let emit_builtins m buf =
     e "    mov eax, 2";
     e "    ret";
     e ".Ltime_bfree_ok:";
+    e "    mov qword ptr [rdi], -1";
     e "    mov qword ptr [rdi+8], 0";
     e "    mov qword ptr [rip + sa_std_last_error_state], 0";
     e "    xor eax, eax";
@@ -11796,16 +11814,34 @@ let emit_builtins m buf =
   (* ---- sa_fmt_* buffer trio (descriptor: [len][cap][bytes]) ---- *)
   if declared "sa_fmt_buffer_data" && not (defined "sa_fmt_buffer_data") then begin
     e "sa_fmt_buffer_data:";
+    e "    call .Ltime_buf_valid";
+    e "    test eax, eax";
+    e "    jnz .Lfmt_bdata_null";
     e "    lea rax, [rdi+16]";
+    e "    ret";
+    e ".Lfmt_bdata_null:";
+    e "    xor eax, eax";
     e "    ret"
   end;
   if declared "sa_fmt_buffer_len" && not (defined "sa_fmt_buffer_len") then begin
     e "sa_fmt_buffer_len:";
+    e "    call .Ltime_buf_valid";
+    e "    test eax, eax";
+    e "    jnz .Lfmt_blen_zero";
     e "    mov rax, [rdi]";
+    e "    ret";
+    e ".Lfmt_blen_zero:";
+    e "    xor eax, eax";
     e "    ret"
   end;
   if declared "sa_fmt_buffer_free" && not (defined "sa_fmt_buffer_free") then begin
     e "sa_fmt_buffer_free:";
+    e "    call .Ltime_buf_valid";
+    e "    test eax, eax";
+    e "    jnz .Lfmt_bfree_done";
+    e "    mov qword ptr [rdi], -1";
+    e "    mov qword ptr [rdi+8], 0";
+    e ".Lfmt_bfree_done:";
     e "    xor eax, eax";
     e "    ret"
   end;
@@ -20262,16 +20298,30 @@ let emit_builtins m buf =
       e "    mov eax, 2";
       e "    ret";
       e "sa_io_buffer_data:";
+      e "    call .Ltime_buf_valid";
+      e "    test eax, eax";
+      e "    jnz .Lio_bdata_null";
       e "    lea rax, [rdi+16]";
       e "    ret";
+      e ".Lio_bdata_null:";
+      e "    xor eax, eax";
+      e "    ret";
       e "sa_io_buffer_len:";
-      e "    test rdi, rdi";
-      e "    jz .Lio_blen_zero";
+      e "    call .Ltime_buf_valid";
+      e "    test eax, eax";
+      e "    jnz .Lio_blen_zero";
       e "    mov rax, [rdi]";
       e "    ret";
       e ".Lio_blen_zero:";
       e "    xor eax, eax";
+      e "    ret";
       e "sa_io_buffer_free:";
+      e "    call .Ltime_buf_valid";
+      e "    test eax, eax";
+      e "    jnz .Lio_bfree_done";
+      e "    mov qword ptr [rdi], -1";
+      e "    mov qword ptr [rdi+8], 0";
+      e ".Lio_bfree_done:";
       e "    xor eax, eax";
       e "    ret";
   end;
@@ -20451,6 +20501,7 @@ let emit_builtins m buf =
       e ".Lio_line_done:";
       e "    lea rax, [rbx+8]";
       e "    mov [rax], r13";
+      e "    mov [rax+8], r13";
       e "    mov [r14], rax";
       e "    xor eax, eax";
       e "    add rsp, 32";
@@ -62860,9 +62911,10 @@ end;
     e "    sub rsp, 48";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
-    e "    test rdi, rdi";
-    e "    jz .Lfbw_bad2";
-    e "    mov rax, [rdi+8]";
+    e "    call .Ltime_buf_valid";
+    e "    test eax, eax";
+    e "    jnz .Lfbw_bad2";
+    e "    mov rax, [rdi]";
     e "    mov [rsp+16], rax";
     e "    lea rax, [rdi+16]";
     e "    mov [rsp+24], rax";
