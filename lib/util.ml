@@ -221,6 +221,12 @@ let strip_comment line =
    is the cut; String.index_from_opt scans at C speed.  Anything
    else (quote before //, lone '/') falls back to the exact
    quote-aware scan, so semantics are unchanged. *)
+let rec strip_lo line cut a =
+  if a < cut && util_is_ws line.[a] then strip_lo line cut (a + 1) else a
+
+let rec strip_hi line a b =
+  if b > a && util_is_ws line.[b - 1] then strip_hi line a (b - 1) else b
+
 let strip_comment_trim line =
   let n = String.length line in
   let cut =
@@ -233,10 +239,8 @@ let strip_comment_trim line =
            | _ -> p)
         else strip_cut line n 0 false false
   in
-  let rec lo a = if a < cut && util_is_ws line.[a] then lo (a + 1) else a in
-  let rec hi b a = if b > a && util_is_ws line.[b - 1] then hi (b - 1) a else b in
-  let a = lo 0 in
-  let b = hi cut a in
+  let a = strip_lo line cut 0 in
+  let b = strip_hi line a cut in
   if a = 0 && b = n then line else String.sub line a (b - a)
 
 let trim = String.trim
@@ -245,8 +249,7 @@ let trim = String.trim
    trimmed; hot parse paths pass already-trimmed tokens. *)
 let trim_fast s =
   let n = String.length s in
-  let is_ws c = c = ' ' || c = '\t' || c = '\n' || c = '\r' || c = '\012' in
-  if n = 0 || (not (is_ws s.[0]) && not (is_ws s.[n - 1])) then s
+  if n = 0 || (not (util_is_ws s.[0]) && not (util_is_ws s.[n - 1])) then s
   else String.trim s
 
 let rec drop n xs =

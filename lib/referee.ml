@@ -83,8 +83,13 @@ type row = {
   fty : int;
 }
 
-let zero_row () =
+(* rows are immutable (updates build a fresh record), so one
+   shared zero row serves every absent-id read; the old per-call
+   record was allocated on nearly every bind of a fresh register *)
+let zero_row_val =
   { mask = 0; flags = 0; okind = o_none; oid = 0; iparent = -1; fty = -1 }
+
+let zero_row () = zero_row_val
 
 type state = {
   mutable rows : row IntMap.t;
@@ -215,12 +220,15 @@ let update_row st id f =
   let r = row_or_zero st id in
   st.rows <- IntMap.add id (f r) st.rows
 
+(* closure-free forms of the update_row calls above *)
 let set_mask_flag st id v bit =
-  update_row st id (fun r -> { r with mask = v; flags = r.flags lor bit })
+  let r = row_or_zero st id in
+  st.rows <- IntMap.add id { r with mask = v; flags = r.flags lor bit } st.rows
 
 let set_mask_clear_flag st id v bit =
-  update_row st id
-    (fun r -> { r with mask = v; flags = r.flags land lnot bit })
+  let r = row_or_zero st id in
+  st.rows <-
+    IntMap.add id { r with mask = v; flags = r.flags land lnot bit } st.rows
 
 type fctx = {
   module_ : module_;
@@ -316,10 +324,12 @@ let bind st fctx inst id mask ?(okind = o_none) ?(oid = 0) ?(stack = false)
     st.rows;
   (* early_leak_check exempts registers released anywhere in the
      function, so they never need to enter the candidate set *)
-  st.roots <-
-    (if alloc_root && not fctx.released_anywhere.(id)
-     then IntSet.add id st.roots
-     else IntSet.remove id st.roots);
+  (* IntSet.remove rebuilds the search path even when the id is
+     absent (the overwhelmingly common bind); probe first *)
+  (if alloc_root && not fctx.released_anywhere.(id) then
+     st.roots <- IntSet.add id st.roots
+   else if IntSet.mem id st.roots then
+     st.roots <- IntSet.remove id st.roots);
   (if iparent >= 0 then begin
      let cur =
        match Hashtbl.find_opt st.children iparent with Some l -> l | None -> []

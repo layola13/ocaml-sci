@@ -5444,6 +5444,52 @@ let test_cap_contract () =
 
 
 
+(* AP parse_verify: classify_fast shapes for generated SA
+   (typed-literal assign, panic(code), float operands) must parse
+   and verify exactly like the slow path, including its traps. *)
+let test_parse_verify_fast () =
+  let ok name src =
+    let detail = ref "" in
+    report name
+      (try
+         let m = Compile.load_source src in
+         ignore (Compile.verify m);
+         true
+       with Trap.Trap_exn r -> detail := Trap.name r.Trap.trap ^ ": " ^ r.Trap.message; false
+       | e -> detail := Printexc.to_string e; false)
+      !detail
+  in
+  let traps name src =
+    report name
+      (try
+         let m = Compile.load_source src in
+         ignore (Compile.verify m);
+         false
+       with _ -> true)
+      "expected a trap"
+  in
+  ok "pv assign typed literal"
+    "@main() -> i64:\n    x = 0 as i64\n    y = x as i32\n    return x\n";
+  ok "pv panic code"
+    "@main() -> i64:\n    panic(32)\n";
+  ok "pv panic_msg three args"
+    "@const M = utf8:\"hi\"\n@main() -> i64:\n    p = M\n    panic_msg(9, p, 2)\n";
+  ok "pv float operands"
+    "@main() -> i64:\n    a = fmul 1.0, 2.5e3\n    b = fdiv a, 0.5\n    return 0\n";
+  ok "pv return typed literal"
+    "@main() -> i64:\n    return 0 as i64\n";
+  ok "pv forbidden text in const/comment"
+    "@const M = utf8:\"if { a.b.c }\"\n@main() -> i64:\n    x = 0 as i64 // while {\n    return x\n";
+  traps "pv panic float code traps"
+    "@main() -> i64:\n    panic(1.0)\n";
+  traps "pv panic two codes traps"
+    "@main() -> i64:\n    panic(1, 2)\n";
+  traps "pv forbidden keyword traps"
+    "@main() -> i64:\n    if x\n    return 0\n";
+  traps "pv forbidden chain traps"
+    "@main() -> i64:\n    x = a.b.c\n    return 0\n"
+
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--run-file" :: path :: _ -> run_file path
@@ -5471,5 +5517,6 @@ let () =
       test_s4d ();
       test_unit21_s4b4 ();
       test_cap_contract ();
+      test_parse_verify_fast ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1
