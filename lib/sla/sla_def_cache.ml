@@ -685,6 +685,80 @@ let shift_sa_section ~from ~into section =
     Buffer.contents buf
   end
 
+(* Layer 2b, first step: tail requirements of a cached SA section.
+
+   [lower_program] emits, after all function bodies, tail state a
+   spliced section silently depends on: generated helpers
+   ([__sla_deepcopy_<T>]/[__sla_release_<T>]/[__sla_reldup_<T>]/
+   [__sla_relelems_<e>]/[__sla_vcopy_<e>]/[__sla_move_<n>] and the
+   fixed [__sla_str_eq]/[__sla_str_cmp]/[__sla_cstr_len]/
+   [__sla_copy_bytes]/print helpers gated by [need_*] flags) and
+   the [SLA_STR_<N>] string-const table.  Before a cached section
+   can be spliced, the assembler must know exactly which tail
+   symbols it references, in first-reference order (helper
+   emission order in whole-module lowering is registration order,
+   so order is part of byte identity, not a set).
+   [tail_requirements] is that pure scan: token-boundary
+   identifiers starting [__sla_] (macro expansions
+   [__sla_macro<N>_<name>] excluded: they are per-expansion body
+   symbols, renumbered by [shift_sa_section], not tail helpers)
+   plus [SLA_STR_<N>] consts, deduplicated keeping first
+   occurrence, quoted strings untouched.  It proves nothing about
+   helper bodies or flag-to-extern mapping; skeleton lowering
+   (next step) must still reproduce those, any doubt falling back
+   to whole-module lowering. *)
+
+type tail_req = Helper of string | Str_const of int
+
+let tail_requirements section =
+  let n = String.length section in
+  let is_digit c = c >= '0' && c <= '9' in
+  let is_ident c =
+    is_digit c || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    || c = '_'
+  in
+  let seen : (string, unit) Hashtbl.t = Hashtbl.create 16 in
+  let acc = ref [] in
+  let push key req =
+    if not (Hashtbl.mem seen key) then begin
+      Hashtbl.add seen key ();
+      acc := req :: !acc
+    end
+  in
+  let starts prefix i =
+    let m = String.length prefix in
+    i + m <= n && String.sub section i m = prefix
+  in
+  let rec scan i =
+    if i < n then begin
+      let c = section.[i] in
+      if c = '"' then begin
+        let j = ref (i + 1) in
+        while !j < n && section.[!j] <> '"' do
+          if section.[!j] = '\\' then incr j;
+          if !j < n then incr j
+        done;
+        scan (if !j < n then !j + 1 else !j)
+      end
+      else if is_ident c && not (i > 0 && is_ident section.[i - 1]) then begin
+        let j = ref i in
+        while !j < n && is_ident section.[!j] do incr j done;
+        let tok = String.sub section i (!j - i) in
+        if starts "SLA_STR_" i && !j > i + 8
+           && String.for_all is_digit (String.sub tok 8 (!j - i - 8))
+        then
+          push tok (Str_const (int_of_string (String.sub tok 8 (!j - i - 8))))
+        else if starts "__sla_" i && not (starts "__sla_macro" i)
+                && !j > i + 6
+        then push tok (Helper tok);
+        scan !j
+      end
+      else scan (i + 1)
+    end
+  in
+  scan 0;
+  List.rev !acc
+
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 
 module type STORE = sig

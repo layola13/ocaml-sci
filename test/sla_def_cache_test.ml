@@ -294,6 +294,29 @@ let () =
        ~into:{ zero_counters with reg = 6 }
        "sla_t3 L_SLA_IF_2 &SLA_STR_1 @__sla_macro2_bar\n");
 
+  (* layer 2b step 1: tail requirements scan *)
+  let show_tail rs =
+    String.concat ","
+      (List.map
+         (function Helper h -> "H:" ^ h | Str_const k -> "S:" ^ string_of_int k)
+         rs)
+  in
+  check_eq "tail reqs order+dedup" (fun s -> s)
+    "H:__sla_deepcopy_Bag,S:2,H:__sla_str_eq,H:__sla_move_48"
+    (show_tail
+       (tail_requirements
+          ("    sla_t1 = call @__sla_deepcopy_Bag(&SLA_STR_2)\n"
+           ^ "    sla_t2 = call @__sla_str_eq(&SLA_STR_2, &SLA_STR_2)\n"
+           ^ "    call @__sla_macro3_bar()\n"
+           ^ "    sla_t3 = const \"__sla_release_X SLA_STR_9\"\n"
+           ^ "    x__sla_str_cmp = const 0\n"
+           ^ "    call @__sla_move_48()\n"
+           ^ "    call @__sla_deepcopy_Bag()\n")));
+  check_eq "tail reqs empty" (fun s -> s) ""
+    (show_tail (tail_requirements "@foo():\n    sla_t1 = const 1\n"));
+  check_eq "tail reqs str only" (fun s -> s) "S:10,S:3"
+    (show_tail (tail_requirements "&SLA_STR_10 &SLA_STR_3 &SLA_STR_10\n"));
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
