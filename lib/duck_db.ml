@@ -624,6 +624,13 @@ type db = {
   mutable journal_base_frames : int;
   mutable compact_max_frames : int;
   mutable compact_max_bytes : int;
+  (* true once the caller set thresholds explicitly: the
+     journal-outgrows-snapshot compaction rule in [save] is
+     then disabled, because an explicit bound is the caller
+     opting into amortized compaction (def-cache raises it
+     to 64MiB, but the outgrows rule fired far below that on
+     a small snapshot and rewrote the whole file anyway) *)
+  mutable compact_explicit : bool;
   mutable base_path : string option;
   mutable base_len : int;
   mutable snapshot_len : int;
@@ -708,6 +715,7 @@ let open_db () =
     journal_overflow = false; journal_base_frames = 0;
     compact_max_frames = default_compact_max_frames;
     compact_max_bytes = default_compact_max_bytes;
+    compact_explicit = false;
     base_path = None; base_len = 0;
     snapshot_len = 0; base_torn = false; sm_index = None;
     change_seq = 0; changes = []; change_count = 0;
@@ -8720,6 +8728,46 @@ let index_cache_built db table column =
   | Some ki -> ki.ki_cache <> None
   | None -> false
 
+(* Every distinct key in a declared index with its row's
+   serialized length (overlay/live rows: cell-byte estimate).
+   Builds the index cache (persisted index segment only, row
+   payloads are not read) so a caller can enumerate a large
+   table's keys for eviction accounting without materializing
+   the table.  Duplicate keys collapse to the first entry. *)
+let index_keys_with_len db table column =
+  match find_index db table column with
+  | None ->
+      Error
+        ("no declared index on " ^ table ^ "." ^ column
+         ^ " (create_index first)")
+  | Some ki -> (
+      match find_table db table with
+      | None -> Error ("no such table: " ^ table)
+      | Some t -> (
+          match column_index t.columns column with
+          | None -> Error ("no such column: " ^ table ^ "." ^ column)
+          | Some col ->
+              Result.map
+                (fun cache ->
+                   let seen : (cell, unit) Hashtbl.t =
+                     Hashtbl.create 1024
+                   in
+                   Hashtbl.fold
+                     (fun key entry acc ->
+                        if Hashtbl.mem seen key then acc
+                        else begin
+                          Hashtbl.replace seen key ();
+                          let len =
+                            match entry with
+                            | Snap_row (_, len, _) -> len
+                            | Overlay_row (_, row)
+                            | Live_row row -> cells_bytes row
+                          in
+                          (key, len) :: acc
+                        end)
+                     cache [])
+                (index_cache db ki t col)))
+
 (* Phase 37 introspection: index blocks currently cached
    in the descriptor arena (0 when no descriptor has been
    parsed yet; asking never reads the file). *)
@@ -11307,8 +11355,15 @@ let set_journal_compaction db ~max_frames ~max_bytes =
   else begin
     db.compact_max_frames <- max_frames;
     db.compact_max_bytes <- max_bytes;
+    db.compact_explicit <- true;
     Ok ()
   end
+
+(* Estimated on-disk bytes after the next [save]: base file
+   length plus the pending journal accounting estimate.
+   A fresh db has no base file, so this is just the pending
+   journal (capped, overflow switches to a snapshot). *)
+let file_bytes_estimate db = db.base_len + db.journal_bytes
 
 let journal_compaction_thresholds db =
   (db.compact_max_frames, db.compact_max_bytes)
@@ -11372,7 +11427,8 @@ let save db path =
     then Ok ()
     else if
       over_threshold
-      || (total_bytes > db.snapshot_len
+      || ((not db.compact_explicit)
+          && total_bytes > db.snapshot_len
           && total_bytes > compact_min_bytes)
     then save_snapshot db path
     else save_append db path

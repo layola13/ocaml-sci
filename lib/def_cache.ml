@@ -752,6 +752,104 @@ let print_patch_stats () =
          Printf.eprintf "[def-cache] patch-stat %s=%d\n%!" r n)
       patch_stats
 
+(* ---- storage bounds (expert review remainder 2026-12-24) ----
+   Measured on 10 real SLA units, seed + 25 rounds changing
+   1 definition in every unit per round: duck file grew a
+   constant 178,769 journal bytes per unit-round and the live
+   snapshot ~107KB per unit-round, because content-addressed
+   section/fragment rows were never evicted and both manifest
+   versions were journaled whole per unit per round.  At
+   100 units that is ~18MB journal per round; compaction
+   rewrites the whole snapshot with every table materialized
+   plus all segment payloads resident (~2-3x file size RSS),
+   so an unbounded 1GB cache compacts into OOM, and per-round
+   journal replay + index builds grow with total history.
+   Bounds below: in-process caches are byte-budgeted (a count
+   bound of 16384 entries at ~100KB per section is not a
+   bound), manifest v2 is no longer written (see store_back),
+   and close prunes unreachable rows once the file passes a
+   cap.  Deleting a content-addressed row is always
+   correctness-safe: worst case is a fingerprint miss and a
+   re-emit, never stale reuse. *)
+let entry_bytes a =
+  String.length a.a_key + String.length a.a_name
+  + String.length a.a_section + String.length a.a_fragment
+  + List.fold_left
+      (fun acc (l, t) -> acc + String.length l + String.length t)
+      0 a.a_texts
+
+let cache_budget_bytes = 96 * 1024 * 1024
+
+(* Wholesale clear past the budget, the existing pattern;
+   accounting is approximate (replaces double-count), which
+   only clears earlier. *)
+let cache_put cache bytes a =
+  if !bytes > cache_budget_bytes then begin
+    Hashtbl.clear cache;
+    bytes := 0
+  end;
+  bytes := !bytes + entry_bytes a;
+  Hashtbl.replace cache a.a_key a
+
+(* Store size cap for eviction.  SA_DEFCACHE_MAX_BYTES=0
+   disables pruning.  The default sits above the measured
+   100-module seed working set (~294MB) and well below the
+   ~1GB size whose compaction OOMs; a reachable working set
+   larger than the cap is kept whole (pruning only ever
+   removes unreachable rows). *)
+let store_cap_bytes () =
+  match Sys.getenv_opt "SA_DEFCACHE_MAX_BYTES" with
+  | Some s -> (try int_of_string s with _ -> 384 * 1024 * 1024)
+  | None -> 384 * 1024 * 1024
+
+let has_prefix s p =
+  String.length s >= String.length p
+  && String.sub s 0 (String.length p) = p
+
+(* Section/fragment keys still referenced by stored per-unit
+   records: obj layout keys (prefix, functions, suffix) and
+   hot-record keys.  Meta pairs are (key, value) for layout /
+   hot keys only.  The hot record is parsed as its field
+   tuple (hot_record is declared later in this file; Marshal
+   representation is identical). *)
+let reachable_keys_of_meta pairs =
+  let tbl : (string, unit) Hashtbl.t = Hashtbl.create 1024 in
+  List.iter
+    (fun (k, v) ->
+       if has_prefix k "asm_layout:" then
+         (try
+            let (_, keys, _, _) =
+              (unmarshal_cell v
+               : string * string list
+                 * (string * string) list
+                 * (string * int * int * int) list)
+            in
+            List.iter (fun key -> Hashtbl.replace tbl key ()) keys
+          with _ -> ())
+       else if has_prefix k "asm_hot:" then
+         (try
+            let (_, _, _, _, _, _, hot_keys) =
+              (unmarshal_cell v
+               : string * string * int * int * string * string
+                 * (string * string) list)
+            in
+            List.iter
+              (fun (_, key) -> Hashtbl.replace tbl key ())
+              hot_keys
+          with _ -> ()))
+    pairs;
+  tbl
+
+(* Stale manifest versions: only v5 is read when present and
+   only v5 is written now; v1-v4 rows are dead weight (a
+   downgraded binary ignores them anyway once its envtag
+   differs, which forces a full emit). *)
+let stale_manifest_key k =
+  has_prefix k "asm_manifest:"
+  || has_prefix k "asm_manifest2:"
+  || has_prefix k "asm_manifest3:"
+  || has_prefix k "asm_manifest4:"
+
 module Duck_store : STORE = struct
   type t = {
     db : Duck_db.db;
@@ -762,8 +860,11 @@ module Duck_store : STORE = struct
        write-through cached; a batch over a project re-fetches
        the same shared sections for every changed unit *)
     frag_cache : (string, asm_entry) Hashtbl.t;
+    frag_cache_bytes : int ref;
     section_cache : (string, asm_entry) Hashtbl.t;
+    section_cache_bytes : int ref;
     meta_cache : (string, string option) Hashtbl.t;
+    meta_cache_bytes : int ref;
   }
   let name = "duck"
 
@@ -810,8 +911,11 @@ module Duck_store : STORE = struct
          ~max_bytes:(64 * 1024 * 1024));
     { db; path; dirty = false;
       frag_cache = Hashtbl.create 1024;
+      frag_cache_bytes = ref 0;
       section_cache = Hashtbl.create 256;
-      meta_cache = Hashtbl.create 256 }
+      section_cache_bytes = ref 0;
+      meta_cache = Hashtbl.create 256;
+      meta_cache_bytes = ref 0 }
 
   let text = function Duck_db.Text s -> s | _ -> ""
 
@@ -906,7 +1010,7 @@ module Duck_store : STORE = struct
         rows
     end
 
-  let fetch_cached cache uncached t keys =
+  let fetch_cached cache bytes uncached t keys =
     let hits = ref [] and missing = ref [] in
     List.iter
       (fun k ->
@@ -916,14 +1020,14 @@ module Duck_store : STORE = struct
       keys;
     if !missing = [] then !hits
     else begin
-      if Hashtbl.length cache > 16384 then Hashtbl.clear cache;
       let fetched = uncached t (List.rev !missing) in
-      List.iter (fun a -> Hashtbl.replace cache a.a_key a) fetched;
+      List.iter (cache_put cache bytes) fetched;
       !hits @ fetched
     end
 
   let fetch_asm t keys =
-    fetch_cached t.section_cache fetch_asm_uncached t keys
+    fetch_cached t.section_cache t.section_cache_bytes
+      fetch_asm_uncached t keys
 
   let fetch_asm_obj_uncached t keys =
     if keys = [] then []
@@ -962,12 +1066,15 @@ module Duck_store : STORE = struct
     end
 
   let fetch_asm_obj t keys =
-    fetch_cached t.frag_cache fetch_asm_obj_uncached t keys
+    fetch_cached t.frag_cache t.frag_cache_bytes
+      fetch_asm_obj_uncached t keys
 
   (* Content-addressed sections are a shared hot package:
      [deleted] definitions do not evict sections other units
-     may still hit.  Eviction is a packaging decision, not an
-     incremental-compile correctness one. *)
+     may still hit on the store path.  Eviction happens only
+     at close, only past the size cap, and only for keys no
+     stored layout/hot record references (see prune below);
+     a pruned key is a future miss, never stale reuse. *)
   let store_asm t entries ~deleted:_ =
     if entries <> [] then begin
       (* B0: known = in-process caches; strict also reads the
@@ -1031,7 +1138,7 @@ module Duck_store : STORE = struct
              Hashtbl.remove t.frag_cache a.a_key)
         section_entries;
       List.iter
-        (fun a -> Hashtbl.replace t.section_cache a.a_key a)
+        (cache_put t.section_cache t.section_cache_bytes)
         section_entries;
       let frag_entries =
         List.filter (fun a -> a.a_fragment <> "") entries
@@ -1052,10 +1159,23 @@ module Duck_store : STORE = struct
                           Duck_db.Text a.a_fragment ])
                      frag_entries)));
       List.iter
-        (fun a -> Hashtbl.replace t.frag_cache a.a_key a)
+        (cache_put t.frag_cache t.frag_cache_bytes)
         frag_entries;
       t.dirty <- true
     end
+
+  let meta_cache_put t k v =
+    if !(t.meta_cache_bytes) > cache_budget_bytes then begin
+      Hashtbl.clear t.meta_cache;
+      t.meta_cache_bytes := 0
+    end;
+    (match v with
+     | Some s ->
+         t.meta_cache_bytes :=
+           !(t.meta_cache_bytes) + String.length k
+           + String.length s
+     | None -> ());
+    Hashtbl.replace t.meta_cache k v
 
   let get_meta t k =
     match Hashtbl.find_opt t.meta_cache k with
@@ -1070,7 +1190,7 @@ module Duck_store : STORE = struct
           | [ row :: _ ] -> Some (text (List.nth row 1))
           | _ -> None
         in
-        Hashtbl.replace t.meta_cache k v;
+        meta_cache_put t k v;
         v
 
   let set_meta t kvs =
@@ -1079,16 +1199,159 @@ module Duck_store : STORE = struct
         (die (Duck_db.upsert_changed_rows t.db "asm_meta" "k"
                 (List.map
                    (fun (k, v) -> [ Duck_db.Text k; Duck_db.Text v ]) kvs)));
-      List.iter
-        (fun (k, v) -> Hashtbl.replace t.meta_cache k (Some v))
-        kvs;
+      List.iter (fun (k, v) -> meta_cache_put t k (Some v)) kvs;
       t.dirty <- true
     end
+
+  (* Eviction past the size cap: delete section/fragment rows
+     no stored layout/hot record (and no in-process cache,
+     i.e. this session's working set) references, plus stale
+     manifest-version meta.  Key enumeration reads only the
+     persisted index segments; deletes are chunked keyed
+     batches (journal carries keys only, and the prepared
+     old rows stay bounded).  Returns dead bytes found.
+     Failure to prune is not fatal: the cache stays correct,
+     just large, so errors are reported and swallowed. *)
+  let prune_unreachable t =
+    try
+      let meta_keys =
+        die (Duck_db.index_keys_with_len t.db "asm_meta" "k")
+      in
+      let record_keys =
+        List.filter_map
+          (fun (k, _) ->
+             match k with
+             | Duck_db.Text s
+               when has_prefix s "asm_layout:"
+                    || has_prefix s "asm_hot:" -> Some s
+             | _ -> None)
+          meta_keys
+      in
+      let pairs =
+        if record_keys = [] then []
+        else
+          List.concat_map
+            (List.map (fun row ->
+                 (text (List.nth row 0), text (List.nth row 1))))
+            (die
+               (Duck_db.lookup_many_by t.db "asm_meta" "k"
+                  (List.map (fun k -> Duck_db.Text k)
+                     record_keys)))
+      in
+      let reachable = reachable_keys_of_meta pairs in
+      Hashtbl.iter
+        (fun k _ -> Hashtbl.replace reachable k ())
+        t.section_cache;
+      Hashtbl.iter
+        (fun k _ -> Hashtbl.replace reachable k ())
+        t.frag_cache;
+      let dead_bytes = ref 0 in
+      let delete_chunked table column keys =
+        let rec go = function
+          | [] -> ()
+          | keys ->
+              let rec take n acc = function
+                | [] -> (List.rev acc, [])
+                | _ :: _ as l when n = 0 -> (List.rev acc, l)
+                | x :: rest -> take (n - 1) (x :: acc) rest
+              in
+              let chunk, rest = take 64 [] keys in
+              ignore
+                (die
+                   (Duck_db.delete_many_by_key t.db table column
+                      chunk));
+              go rest
+        in
+        go keys
+      in
+      List.iter
+        (fun table ->
+           let keys =
+             die (Duck_db.index_keys_with_len t.db table "key")
+           in
+           let dead =
+             List.filter_map
+               (fun (k, len) ->
+                  match k with
+                  | Duck_db.Text s
+                    when not (Hashtbl.mem reachable s) ->
+                      dead_bytes := !dead_bytes + len;
+                      Some k
+                  | _ -> None)
+               keys
+           in
+           delete_chunked table "key" dead)
+        [ "asm_sections"; "asm_fragments" ];
+      let stale_meta =
+        List.filter_map
+          (fun (k, len) ->
+             match k with
+             | Duck_db.Text s when stale_manifest_key s ->
+                 dead_bytes := !dead_bytes + len;
+                 Some k
+             | _ -> None)
+          meta_keys
+      in
+      delete_chunked "asm_meta" "k" stale_meta;
+      List.iter
+        (fun k ->
+           match k with
+           | Duck_db.Text s -> Hashtbl.remove t.meta_cache s
+           | _ -> ())
+        stale_meta;
+      if !dead_bytes > 0 then t.dirty <- true;
+      !dead_bytes
+    with e ->
+      Printf.eprintf
+        "[def-cache] eviction prune failed (%s); cache kept \
+         whole\n%!"
+        (Printexc.to_string e);
+      0
 
   (* batched persistence: one save per assemble, at close *)
   let close t =
     if t.dirty then begin
+      let cap = store_cap_bytes () in
+      let estimate = Duck_db.file_bytes_estimate t.db in
+      if cap > 0 && estimate > cap then begin
+        let dead = prune_unreachable t in
+        (* Reclaim now only when the dead share is worth a
+           snapshot rewrite; otherwise the keyed-delete
+           journal frames ride to the next natural
+           compaction.  The overshoot arm matters: per-round
+           dead is small, so without it the file would sit
+           over cap forever with deletes only journaled.
+           Forcing is a one-save threshold drop. *)
+        if
+          dead > 0
+          && (dead > 16 * 1024 * 1024
+              || dead * 10 > estimate
+              || estimate > cap + 16 * 1024 * 1024)
+        then
+          ignore
+            (Duck_db.set_journal_compaction t.db ~max_frames:1
+               ~max_bytes:1)
+      end;
+      (* A compaction rewrite materializes every table plus
+         all segment payloads; drop this session's caches
+         first so they do not stack on that peak.  Close is
+         end-of-batch / end-of-process, and a reused store
+         simply refetches. *)
+      if estimate > 64 * 1024 * 1024 then begin
+        Hashtbl.clear t.frag_cache;
+        Hashtbl.clear t.section_cache;
+        Hashtbl.clear t.meta_cache;
+        t.frag_cache_bytes := 0;
+        t.section_cache_bytes := 0;
+        t.meta_cache_bytes := 0;
+        Gc.full_major ()
+      end;
       die (Duck_db.save t.db t.path);
+      (* restore the amortized thresholds a forced compaction
+         may have dropped, in case this store is reused *)
+      ignore
+        (Duck_db.set_journal_compaction t.db ~max_frames:100000
+           ~max_bytes:(64 * 1024 * 1024));
       t.dirty <- false
     end
 
@@ -1196,6 +1459,39 @@ module File_store : STORE = struct
 
   let close t =
     if t.dirty then begin
+      (* same eviction contract as Duck_store: past the cap,
+         drop unreachable asm entries + stale manifest meta;
+         a pruned key is a future miss, never stale reuse *)
+      let cap = store_cap_bytes () in
+      let estimate =
+        List.fold_left
+          (fun acc a -> acc + entry_bytes a)
+          0 t.state.asm
+        + List.fold_left
+            (fun acc (k, v) ->
+               acc + String.length k + String.length v)
+            0 t.state.meta
+      in
+      if cap > 0 && estimate > cap then begin
+        let reachable =
+          reachable_keys_of_meta
+            (List.filter
+               (fun (k, _) ->
+                  has_prefix k "asm_layout:"
+                  || has_prefix k "asm_hot:")
+               t.state.meta)
+        in
+        t.state <-
+          { t.state with
+            asm =
+              List.filter
+                (fun a -> Hashtbl.mem reachable a.a_key)
+                t.state.asm;
+            meta =
+              List.filter
+                (fun (k, _) -> not (stale_manifest_key k))
+                t.state.meta }
+      end;
       atomic_write_file t.path (Marshal.to_string t.state []);
       t.dirty <- false
     end
@@ -1451,18 +1747,43 @@ type asm_out =
 let fragment_string_of_fragment fr =
   "FRAG2\n" ^ Marshal.to_string (2, fr) []
 
+(* Resident-size estimate of a decoded fragment: section
+   payloads dominate; label/reloc/fixup lists are charged a
+   flat per-entry cost.  Used for byte budgets below -- the
+   old count bounds (4096/16384 entries) let a seed batch
+   hold the whole corpus several times over. *)
+let fragment_bytes fr =
+  List.fold_left
+    (fun acc (name, _, _, _, _, _, payload) ->
+       acc + String.length name + String.length payload + 64)
+    0 fr.Obj_encode.fr_sections
+  + 64
+    * (List.length fr.Obj_encode.fr_labels
+       + List.length fr.Obj_encode.fr_relocs
+       + List.length fr.Obj_encode.fr_fixups
+       + List.length fr.Obj_encode.fr_aligns)
+
 let encoded_text_memo :
     (string, (Obj_encode.fragment, Obj_encode.reject) result) Hashtbl.t =
   Hashtbl.create 256
+
+let encoded_text_memo_bytes = ref 0
 
 let encode_text_memo text =
   let k = hash_of text in
   match Hashtbl.find_opt encoded_text_memo k with
   | Some r -> r
   | None ->
-      if Hashtbl.length encoded_text_memo > 4096 then
+      if !encoded_text_memo_bytes > cache_budget_bytes then begin
         Hashtbl.clear encoded_text_memo;
+        encoded_text_memo_bytes := 0
+      end;
       let r = Obj_encode.encode_fragment_string text in
+      (match r with
+       | Ok fr ->
+           encoded_text_memo_bytes :=
+             !encoded_text_memo_bytes + fragment_bytes fr
+       | Error _ -> ());
       Hashtbl.replace encoded_text_memo k r;
       r
 
@@ -1536,6 +1857,17 @@ let render_text_parts parts =
 let decoded_frag_cache : (string, Obj_encode.fragment) Hashtbl.t =
   Hashtbl.create 1024
 
+let decoded_frag_cache_bytes = ref 0
+
+let decoded_frag_put key fr =
+  if !decoded_frag_cache_bytes > cache_budget_bytes then begin
+    Hashtbl.clear decoded_frag_cache;
+    decoded_frag_cache_bytes := 0
+  end;
+  decoded_frag_cache_bytes :=
+    !decoded_frag_cache_bytes + fragment_bytes fr;
+  Hashtbl.replace decoded_frag_cache key fr
+
 (* (payload, structure) digests by fragment content key: the
    same key recurs across units in a batch, and digesting
    ~1MB of payload + marshaling structure per unit was most
@@ -1547,6 +1879,8 @@ let decoded_frag_cache : (string, Obj_encode.fragment) Hashtbl.t =
 let frag_digest_cache :
     (string, Obj_encode.fragment * (string * string)) Hashtbl.t =
   Hashtbl.create 1024
+
+let frag_digest_cache_bytes = ref 0
 
 (* Collect the encoded fragments for [parts] in order
    (prefix, functions, suffix) without merging.  Returns
@@ -1566,9 +1900,7 @@ let collect_obj_fragments parts =
          | None ->
              (match fragment_of_entry a with
               | Ok (fr, back) ->
-                  if Hashtbl.length decoded_frag_cache > 16384 then
-                    Hashtbl.clear decoded_frag_cache;
-                  Hashtbl.replace decoded_frag_cache a.a_key fr;
+                  decoded_frag_put a.a_key fr;
                   (match back with
                    | Some e -> backfill := e :: !backfill
                    | None -> ());
@@ -2678,21 +3010,24 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
           (fun e -> (e.src, e.dst, edge_kind_name e.ekind)) edges,
         Hashtbl.fold (fun n h acc -> (n, h) :: acc) norm_cache [] )
     in
-    (* manifest v1 is no longer written: v2 is a superset and
-       the reader prefers it; a stale/absent v1 only costs a
-       downgraded binary its changed-set precision, never
-       correctness (fingerprint keys guard reuse).  v3 adds
-       seed scan results; v2 is still written for downgrade. *)
+    (* Manifest v1-v4 are no longer written; v5 is a superset
+       and the reader prefers it.  v2 used to be written for
+       downgrade, but the whole manifest was journaled per
+       unit per round (measured 27.6KB of the 179KB/unit-round
+       journal growth), and a downgraded binary's envtag
+       differs anyway, forcing a full emit where a stale or
+       absent v2 costs only changed-set precision, never
+       correctness (fingerprint keys guard reuse).
+       SA_DEFCACHE_MANIFEST2=1 restores the downgrade write.
+       Stale v1-v4 rows are pruned at eviction time. *)
     let (mh, me, mn) = manifest2 in
-    (* only v2 (downgrade) + v5 are written: writing every
-       intermediate manifest quadruples journal bytes per unit
-       per round and drives the duck file into compaction
-       territory (248MB and index checksum corruption after
-       ~10 gradient rounds) *)
     let kvs =
       [ (sa_version_meta_key, Sa_version.cache_tag);
-        (sa_version_unit_key unit_id, Sa_version.cache_tag);
-        (manifest2_key, marshal_cell manifest2);
+        (sa_version_unit_key unit_id, Sa_version.cache_tag) ]
+      @ (if Sys.getenv_opt "SA_DEFCACHE_MANIFEST2" = Some "1"
+         then [ (manifest2_key, marshal_cell manifest2) ]
+         else [])
+      @ [
         ( manifest5_key,
           marshal_cell
             ( mh, me, mn,
@@ -2858,9 +3193,14 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
             match Hashtbl.find_opt frag_digest_cache key with
             | Some (cached_fr, d) when cached_fr == fr -> d
             | _ ->
-                if Hashtbl.length frag_digest_cache > 16384
-                then Hashtbl.clear frag_digest_cache;
+                if !frag_digest_cache_bytes > cache_budget_bytes
+                then begin
+                  Hashtbl.clear frag_digest_cache;
+                  frag_digest_cache_bytes := 0
+                end;
                 let d = frag_digest fr in
+                frag_digest_cache_bytes :=
+                  !frag_digest_cache_bytes + fragment_bytes fr;
                 Hashtbl.replace frag_digest_cache key (fr, d);
                 d
           in
@@ -2955,8 +3295,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
                                  | None ->
                                      (match fragment_of_entry a with
                                       | Ok (ofr, _) ->
-                                          Hashtbl.replace
-                                            decoded_frag_cache k ofr;
+                                          decoded_frag_put k ofr;
                                           ofr
                                       | Error _ -> raise Not_found)))
                        key_changed
@@ -3903,12 +4242,17 @@ let assemble_obj_batch_inner (module S0 : STORE)
   (* Batch allocates whole sources/.o per unit against a
      store-sized major heap; the default minor heap makes
      that a GC-bound loop.  Workers fork after this, so they
-     inherit the setting. *)
+     inherit the setting.  space_overhead was 200 (heap
+     target 3x live data): on a seed batch whose live set is
+     the whole corpus in duck rows + caches, that alone
+     tripled RSS (expert-measured 3.69GB seed).  80 keeps
+     the heap at 1.8x live; the minor-heap raise carries
+     most of the GC relief. *)
   (try
      let c = Gc.get () in
      Gc.set
        { c with Gc.minor_heap_size = 1048576;
-                Gc.space_overhead = 200 }
+                Gc.space_overhead = 80 }
    with _ -> ());
   let module S = S0 in
   let digest_check =
