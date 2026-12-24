@@ -287,6 +287,16 @@ and stmt_desc =
       (* loop variable, range start, range end (exclusive), body *)
   | Break
   | Continue
+  | Defer of expr
+      (* [defer call(...);] (BD borrow/drop/defer unit,
+         mirroring the referee defer_desugar.zig): registers
+         the call for the enclosing block.  The parser keeps
+         this node; [Sla_parser.parse_program] desugars it
+         away before monomorphization (arguments snapshotted
+         into synthetic lets at the defer statement, copies
+         run LIFO at block fallthrough / [return] /
+         [break] / [continue] exits, never on [?]
+         propagation or panic), so no later pass sees it. *)
   | Handle_fails of string list
       (* [@handle(io, net);] (capability contract, muse
          84677/84954, bear 85048 spelling): discharge the

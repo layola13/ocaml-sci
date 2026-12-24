@@ -1566,6 +1566,15 @@ and parse_block st =
     | Sla_lexer.Keyword "let" -> stmts := parse_let st :: !stmts; loop ()
     | Sla_lexer.Keyword "return" ->
         stmts := parse_return st :: !stmts; loop ()
+    | Sla_lexer.Keyword "defer" ->
+        let sp = span st in
+        advance st;
+        let call = parse_expr st in
+        (match call.edesc with
+         | Call _ | Method_call _ | Assoc_call _ | Generic_call _ -> ()
+         | _ -> err st "defer operand is not a call expression");
+        expect_sym st Sla_lexer.Semicolon "';' after defer call";
+        stmts := { sdesc = Defer call; sspan = sp } :: !stmts; loop ()
     | Sla_lexer.Keyword "while" -> stmts := parse_while st :: !stmts; loop ()
     | Sla_lexer.Keyword "for" -> stmts := parse_for st :: !stmts; loop ()
     | Sla_lexer.Keyword "break" ->
@@ -2847,6 +2856,278 @@ let scan_type_surface toks =
     toks;
   (!struct_names, !enum_names, !generic_fn_names, !variant_kinds)
 
+(* Defer desugar (BD borrow/drop/defer unit), mirroring the
+   referee src/defer_desugar.zig shape for shape.  Runs at the
+   end of [parse_program] -- after parsing (the referee runs it
+   after import expansion; here import expansion splices source
+   text and re-parses, so parse exit is the same point) and
+   before monomorphization, so the checker/lowering/defcache
+   never see a [Defer] node.
+
+   Semantics (referee DESIGN section 5): a defer registers its
+   call for the enclosing BLOCK.  Arguments are snapshotted
+   into synthetic lets at the defer statement (Go's
+   evaluate-at-defer rule; the method receiver is cloned into
+   the template and re-read at exit, as in the referee code),
+   and copies of the call run, last-in first-out, at every
+   block exit the desugar can see: block fallthrough,
+   [return], and [break]/[continue] crossing the block.
+   Defers do NOT run on [?]-propagation exits or on
+   panic/trap.  The return value (and a block tail value) is
+   evaluated before deferred calls run: a non-identifier,
+   non-literal value is snapshotted into a synthetic let
+   first.  Loop bodies reset the defer chain (a break crosses
+   only blocks within the loop body); if/match/switch arm
+   blocks pass the chain through; closure and macro bodies
+   are independent root scopes. *)
+
+let desugar_defers (prog : program) : program =
+  let counter = ref 0 in
+  let fresh prefix =
+    incr counter;
+    Printf.sprintf "%s%d" prefix !counter
+  in
+  let ident span name = { edesc = Ident name; espan = span } in
+  (* Deep-copy a defer template (emitted once per exit path).
+     Shapes the referee cloneExpr rejects (if/match/switch/
+     closure bodies in receiver position) fail loudly here
+     too. *)
+  let rec clone_expr (e : expr) : expr =
+    let c = clone_expr in
+    let desc =
+      match e.edesc with
+      | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _
+      | Ident _ | None_ctor ->
+          e.edesc
+      | Call (f, args) -> Call (f, List.map c args)
+      | Generic_call (f, tys, args) -> Generic_call (f, tys, List.map c args)
+      | Assoc_call (t, m, args) -> Assoc_call (t, m, List.map c args)
+      | Method_call (recv, m, args) -> Method_call (c recv, m, List.map c args)
+      | Binary (op, a, b) -> Binary (op, c a, c b)
+      | Unary (op, a) -> Unary (op, c a)
+      | Array_lit elems -> Array_lit (List.map c elems)
+      | Array_repeat (v, n) -> Array_repeat (c v, n)
+      | Index (t, i) -> Index (c t, c i)
+      | Struct_lit (n, fields, base) ->
+          Struct_lit
+            (n, List.map (fun (f, v) -> (f, c v)) fields, Option.map c base)
+      | Generic_struct_lit (n, tys, fields, base) ->
+          Generic_struct_lit
+            ( n, tys, List.map (fun (f, v) -> (f, c v)) fields,
+              Option.map c base )
+      | Enum_lit (n, v, fields) ->
+          Enum_lit (n, v, List.map (fun (f, x) -> (f, c x)) fields)
+      | Generic_enum_lit (n, tys, v, fields) ->
+          Generic_enum_lit (n, tys, v, List.map (fun (f, x) -> (f, c x)) fields)
+      | Field (t, f) -> Field (c t, f)
+      | Cast (a, ty) -> Cast (c a, ty)
+      | Ref a -> Ref (c a)
+      | Borrow a -> Borrow (c a)
+      | Deref a -> Deref (c a)
+      | Try a -> Try (c a)
+      | Some_ctor a -> Some_ctor (c a)
+      | Ok_ctor a -> Ok_ctor (c a)
+      | Err_ctor a -> Err_ctor (c a)
+      | If_expr _ | Match_expr _ | Switch_expr _ | Closure _
+      | Apply _ ->
+          Sla_error.error e.espan
+            "defer: argument expression of this shape cannot be \
+             deferred in this batch"
+    in
+    { e with edesc = desc }
+  in
+  (* One block's registered defer templates, registration
+     order.  A chain is the enclosing blocks' lists within the
+     current loop body (or the whole function outside loops),
+     innermost last. *)
+  let emit_defers (chain : expr list list) : stmt list =
+    List.concat_map
+      (fun defers ->
+        List.rev_map
+          (fun template ->
+            { sdesc = Expr_stmt (clone_expr template);
+              sspan = template.espan })
+          defers)
+      (List.rev chain)
+  in
+  let is_simple_value (e : expr) =
+    match e.edesc with
+    | Ident _ | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ ->
+        true
+    | _ -> false
+  in
+  let rec process_block (chain : expr list list) (b : block) : block =
+    let own : expr list ref = ref [] in
+    let chain () = chain @ [ !own ] in
+    let out : stmt list ref = ref [] in
+    let push s = out := s :: !out in
+    let push_all ss = List.iter push ss in
+    let last_was_exit = ref false in
+    List.iter
+      (fun stmt ->
+        last_was_exit := false;
+        match stmt.sdesc with
+        | Defer call ->
+            let template = snapshot_call push (chain ()) call in
+            own := !own @ [ template ]
+        | Return value ->
+            let value = Option.map (process_expr (chain ())) value in
+            let ch = chain () in
+            let has_defers = List.exists (fun l -> l <> []) ch in
+            (match value with
+             | Some v when has_defers && not (is_simple_value v) ->
+                 let name = fresh "__dfret_" in
+                 push { sdesc = Let (name, None, v); sspan = stmt.sspan };
+                 push_all (emit_defers ch);
+                 push
+                   { sdesc = Return (Some (ident v.espan name));
+                     sspan = stmt.sspan }
+             | _ ->
+                 push_all (emit_defers ch);
+                 push { stmt with sdesc = Return value });
+            last_was_exit := true
+        | Break | Continue ->
+            push_all (emit_defers (chain ()));
+            push stmt;
+            last_was_exit := true
+        | _ -> push (process_stmt (chain ()) stmt))
+      b.stmts;
+    let tail = Option.map (process_expr (chain ())) b.tail in
+    let tail =
+      if !last_was_exit then tail
+      else
+        match tail with
+        | Some v when !own <> [] && not (is_simple_value v) ->
+            let name = fresh "__dfret_" in
+            push { sdesc = Let (name, None, v); sspan = v.espan };
+            push_all (emit_defers [ !own ]);
+            Some (ident v.espan name)
+        | _ ->
+            push_all (emit_defers [ !own ]);
+            tail
+    in
+    { stmts = List.rev !out; tail }
+  and snapshot_call push chain (call : expr) : expr =
+    let snapshot_args args =
+      List.map
+        (fun arg ->
+          let arg = process_expr chain arg in
+          let name = fresh "__dfa_" in
+          push { sdesc = Let (name, None, arg); sspan = arg.espan };
+          ident arg.espan name)
+        args
+    in
+    let desc =
+      match call.edesc with
+      | Call (f, args) -> Call (f, snapshot_args args)
+      | Generic_call (f, tys, args) ->
+          Generic_call (f, tys, snapshot_args args)
+      | Assoc_call (t, m, args) -> Assoc_call (t, m, snapshot_args args)
+      | Method_call (recv, m, args) ->
+          (* Receiver cloned, not snapshotted (referee code);
+             nested defers inside it still desugar. *)
+          let recv = process_expr chain recv in
+          Method_call (clone_expr recv, m, snapshot_args args)
+      | _ ->
+          Sla_error.error call.espan
+            "defer operand is not a call expression"
+    in
+    { call with edesc = desc }
+  and process_stmt chain (stmt : stmt) : stmt =
+    let pe = process_expr chain in
+    let desc =
+      match stmt.sdesc with
+      | Let (n, ty, v) -> Let (n, ty, pe v)
+      | Place_assign (t, op, v) -> Place_assign (pe t, op, pe v)
+      | Expr_stmt e -> Expr_stmt (pe e)
+      | Block_stmt b -> Block_stmt (process_block chain b)
+      | While (cond, body) -> While (pe cond, process_block [] body)
+      | For (n, lo, hi, body) ->
+          For (n, pe lo, pe hi, process_block [] body)
+      | Return _ | Break | Continue | Defer _ | Handle_fails _ ->
+          stmt.sdesc
+    in
+    { stmt with sdesc = desc }
+  and process_expr chain (e : expr) : expr =
+    let pe = process_expr chain in
+    let desc =
+      match e.edesc with
+      | If_expr (cond, then_b, else_b) ->
+          If_expr
+            ( pe cond, process_block chain then_b,
+              Option.map (process_block chain) else_b )
+      | Match_expr (scrut, arms) ->
+          Match_expr
+            ( pe scrut,
+              List.map
+                (fun arm ->
+                  { arm with
+                    guard = Option.map pe arm.guard;
+                    body = process_block chain arm.body })
+                arms )
+      | Switch_expr (scrut, cases) ->
+          Switch_expr
+            ( pe scrut,
+              List.map
+                (fun (case : switch_case) ->
+                  { case with sbody = process_block chain case.sbody })
+                cases )
+      | Closure (params, body) ->
+          Closure (params, process_expr [] body)
+      | Call (f, args) -> Call (f, List.map pe args)
+      | Generic_call (f, tys, args) -> Generic_call (f, tys, List.map pe args)
+      | Assoc_call (t, m, args) -> Assoc_call (t, m, List.map pe args)
+      | Method_call (recv, m, args) -> Method_call (pe recv, m, List.map pe args)
+      | Apply (f, args) -> Apply (pe f, List.map pe args)
+      | Binary (op, a, b) -> Binary (op, pe a, pe b)
+      | Unary (op, a) -> Unary (op, pe a)
+      | Array_lit elems -> Array_lit (List.map pe elems)
+      | Array_repeat (v, n) -> Array_repeat (pe v, n)
+      | Index (t, i) -> Index (pe t, pe i)
+      | Struct_lit (n, fields, base) ->
+          Struct_lit
+            (n, List.map (fun (f, v) -> (f, pe v)) fields, Option.map pe base)
+      | Generic_struct_lit (n, tys, fields, base) ->
+          Generic_struct_lit
+            ( n, tys, List.map (fun (f, v) -> (f, pe v)) fields,
+              Option.map pe base )
+      | Enum_lit (n, v, fields) ->
+          Enum_lit (n, v, List.map (fun (f, x) -> (f, pe x)) fields)
+      | Generic_enum_lit (n, tys, v, fields) ->
+          Generic_enum_lit (n, tys, v, List.map (fun (f, x) -> (f, pe x)) fields)
+      | Field (t, f) -> Field (pe t, f)
+      | Cast (a, ty) -> Cast (pe a, ty)
+      | Ref a -> Ref (pe a)
+      | Borrow a -> Borrow (pe a)
+      | Deref a -> Deref (pe a)
+      | Try a -> Try (pe a)
+      | Some_ctor a -> Some_ctor (pe a)
+      | Ok_ctor a -> Ok_ctor (pe a)
+      | Err_ctor a -> Err_ctor (pe a)
+      | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _
+      | Ident _ | None_ctor ->
+          e.edesc
+    in
+    { e with edesc = desc }
+  in
+  let process_decl = function
+    | Func f -> Func { f with body = process_block [] f.body }
+    | Test t -> Test { t with tbody = process_block [] t.tbody }
+    | Impl i ->
+        Impl
+          { i with
+            imethods =
+              List.map
+                (fun (m, has_self) ->
+                  ({ m with body = process_block [] m.body }, has_self))
+                i.imethods }
+    | Macro m -> Macro { m with mbody = process_block [] m.mbody }
+    | Const c -> Const { c with cvalue = process_expr [] c.cvalue }
+    | (Import _ | Struct _ | Enum _) as d -> d
+  in
+  { decls = List.map process_decl prog.decls }
+
+
 let parse_program ?seed toks =
   let toks = Array.of_list toks in
   let (own_structs, own_enums, own_generic_fns, own_variants) =
@@ -2872,7 +3153,7 @@ let parse_program ?seed toks =
   while kind st <> Sla_lexer.Eof do
     decls := List.rev_append (parse_decl st) !decls
   done;
-  { decls = List.rev !decls }
+  desugar_defers { decls = List.rev !decls }
 
 let parse_source ?seed src =
   parse_program ?seed (Sla_lexer.tokenize src)
