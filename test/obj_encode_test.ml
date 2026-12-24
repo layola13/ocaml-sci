@@ -764,6 +764,178 @@ let () =
              (hdr ^ "    ret\n    .section .rodata\nt:\n"
               ^ "    .fill 1, 8, -9223372036854775808\n"))
           "\x00\x00\x00\x00\x00\x00\x00\x00");
+  (* operand-width mismatch guards: shapes GNU as rejects must
+     fall back whole-unit, never collapse to the 32-bit encoding
+     (xmm/st register, reg-reg width mismatch, 8-bit dest where
+     the form has none, wrong qualified SSE mem width, GP source
+     for an SSE source).  Positive controls are the stock shapes
+     that must keep direct-encoding: unqualified mem paired with
+     a register, 8/16-bit forms where they exist.  Verified
+     shape-by-shape against GNU as 2.42 (encoder-regwidth
+     evidence RESULT.md). *)
+  let rejects shapes =
+    List.for_all
+      (fun s -> not (encodes (hdr ^ "    " ^ s ^ "\n    ret\n")))
+      shapes
+  in
+  let accepts shapes =
+    List.for_all
+      (fun s -> encodes (hdr ^ "    " ^ s ^ "\n    ret\n"))
+      shapes
+  in
+  check "width guard inc/dec xmm/st fall back"
+    (rejects [ "inc xmm0"; "dec xmm0"; "inc st(0)"; "dec st(0)" ]
+     && accepts
+          [ "inc al"; "dec ax"; "inc eax"; "dec rax";
+            "inc byte ptr [rax]" ]);
+  check "width guard single-op xmm/st fall back"
+    (rejects
+       [ "neg xmm0"; "mul xmm0"; "div xmm0"; "idiv xmm0"; "not xmm0";
+         "imul xmm0"; "neg st(0)"; "mul st(0)"; "div st(0)";
+         "idiv st(0)"; "not st(0)"; "imul st(0)" ]
+     && accepts
+          [ "neg al"; "mul ax"; "div eax"; "idiv rax"; "not byte ptr [rax]";
+            "imul qword ptr [rax]" ]);
+  check "width guard lea dest fall back"
+    (rejects [ "lea al, [rax]"; "lea xmm0, [rax]"; "lea st(0), [rax]" ]
+     && accepts
+          [ "lea ax, [rax]"; "lea eax, [rax]"; "lea rax, [rax]";
+            "lea rax, qword ptr [rbx]" ]);
+  check "width guard test reg,reg fall back"
+    (rejects
+       [ "test eax, al"; "test al, eax"; "test xmm0, eax";
+         "test eax, xmm0"; "test st(0), eax"; "test eax, st(0)";
+         "test byte ptr [rax], eax"; "test xmm0, 1"; "test st(0), 1" ]
+     && accepts
+          [ "test al, bl"; "test ax, bx"; "test eax, ebx";
+            "test rax, rbx"; "test [rax], eax";
+            "test dword ptr [rax], eax" ]);
+  check "width guard imul 2/3-operand fall back"
+    (rejects
+       [ "imul eax, al"; "imul al, bl"; "imul rax, xmm0";
+         "imul st(0), rax"; "imul rax, st(0)";
+         "imul eax, byte ptr [rax]"; "imul al, bl, 3";
+         "imul eax, al, 3"; "imul rax, xmm0, 3";
+         "imul eax, byte ptr [rax], 3" ]
+     && accepts
+          [ "imul ax, bx"; "imul eax, ebx"; "imul rax, rbx";
+            "imul eax, [rax]"; "imul eax, dword ptr [rax]";
+            "imul ax, bx, 3"; "imul rax, rbx, 3"; "imul eax, [rax], 3" ]);
+  check "width guard SSE mov source fall back"
+    (rejects
+       [ "movsd xmm0, eax"; "movsd xmm0, rax"; "movsd xmm0, st(0)";
+         "movsd xmm0, dword ptr [rax]"; "movsd xmm0, byte ptr [rax]";
+         "movsd dword ptr [rax], xmm0"; "movss xmm0, qword ptr [rax]";
+         "movss xmm0, eax"; "movaps xmm0, qword ptr [rax]";
+         "movaps xmm0, rax"; "movups xmm0, dword ptr [rax]";
+         "movdqa xmm0, qword ptr [rax]";
+         "movupd qword ptr [rax], xmm0" ]
+     && accepts
+          [ "movsd xmm0, xmm1"; "movsd xmm0, [rax]";
+            "movsd xmm0, qword ptr [rax]"; "movsd [rax], xmm0";
+            "movss xmm0, dword ptr [rax]"; "movaps xmm0, [rax]";
+            "movdqu xmm0, [rax]"; "movapd xmm0, xmm1" ]);
+  check "width guard SSE binary source fall back"
+    (rejects
+       [ "addsd xmm0, eax"; "addsd xmm0, dword ptr [rax]";
+         "addss xmm0, qword ptr [rax]"; "xorps xmm0, qword ptr [rax]";
+         "xorpd xmm0, rax"; "ucomisd xmm0, dword ptr [rax]";
+         "comiss xmm0, qword ptr [rax]" ]
+     && accepts
+          [ "addsd xmm0, qword ptr [rax]"; "addsd xmm0, [rax]";
+            "addss xmm0, dword ptr [rax]"; "xorps xmm0, [rax]";
+            "ucomisd xmm0, qword ptr [rax]";
+            "comiss xmm0, dword ptr [rax]" ]);
+  check "width guard cmpxchg/xadd reg,reg fall back"
+    (rejects
+       [ "cmpxchg eax, al"; "cmpxchg al, eax";
+         "cmpxchg byte ptr [rax], eax"; "cmpxchg st(0), rax";
+         "cmpxchg rax, st(0)"; "xadd eax, al"; "xadd st(0), st(1)" ]
+     && accepts
+          [ "cmpxchg al, bl"; "cmpxchg ax, bx"; "cmpxchg [rax], eax";
+            "cmpxchg dword ptr [rax], eax"; "xadd al, bl";
+            "xadd [rax], rax" ]);
+  check "width guard bt group fall back"
+    (rejects
+       [ "bt al, bl"; "bt xmm0, rax"; "bt rax, xmm0"; "bt st(0), rax";
+         "bt al, 1"; "bt byte ptr [rax], al"; "bts al, 1";
+         "btr xmm0, 1" ]
+     && accepts
+          [ "bt ax, bx"; "bt eax, ebx"; "bt rax, rbx"; "bt ax, 1";
+            "bt [rax], rax"; "bt dword ptr [rax], eax";
+            "bt qword ptr [rax], 1"; "btc ax, bx" ]);
+  check "width guard bsf/bsr/popcnt/tzcnt/lzcnt fall back"
+    (rejects
+       [ "bsf eax, al"; "bsf al, bl"; "bsf rax, xmm0"; "bsf st(0), rax";
+         "bsf eax, byte ptr [rax]"; "bsr al, bl"; "popcnt eax, al";
+         "popcnt al, bl"; "tzcnt eax, al"; "tzcnt al, bl";
+         "lzcnt eax, al"; "lzcnt al, bl" ]
+     && accepts
+          [ "bsf ax, bx"; "bsf eax, ebx"; "bsf rax, rbx";
+            "bsf eax, [rax]"; "popcnt ax, bx"; "tzcnt ax, bx";
+            "lzcnt ax, bx"; "lzcnt rax, [rax]" ]);
+  check "width guard alu xmm/st fall back"
+    (rejects
+       [ "add xmm0, [rax]"; "add [rax], xmm0"; "add xmm0, xmm1";
+         "add st(0), [rax]"; "add [rax], st(0)"; "add st(0), st(1)";
+         "add st(0), 1"; "xor xmm0, xmm0"; "sub [rax], xmm0" ]
+     && accepts
+          [ "add eax, [rax]"; "add [rax], eax"; "cmp rax, [rax]" ]);
+  check "width guard shift xmm/st fall back"
+    (rejects
+       [ "shl xmm0, 1"; "shl xmm0, cl"; "shr st(0), 1"; "rol xmm0, 2" ]
+     && accepts
+          [ "sar al, 1"; "shl ax, cl"; "shl byte ptr [rax], 1" ]);
+  check "width guard cmov fall back"
+    (rejects
+       [ "cmove eax, al"; "cmove al, bl"; "cmove rax, xmm0";
+         "cmove st(0), rax"; "cmove eax, byte ptr [rax]" ]
+     && accepts
+          [ "cmove ax, bx"; "cmove eax, ebx"; "cmove eax, [rax]" ]);
+  check "width guard movzx/movsx dest st fall back"
+    (rejects
+       [ "movzx st(0), al"; "movsx st(0), al"; "movzx al, bl";
+         "movzx eax, xmm0"; "movsx eax, st(0)" ]
+     && accepts
+          [ "movzx eax, al"; "movzx rax, ax"; "movsx rax, eax" ]);
+  check "width guard nop operand fall back"
+    (rejects
+       [ "nop xmm0"; "nop st(0)"; "nop al"; "nop byte ptr [rax]" ]
+     && accepts
+          [ "nop ax"; "nop eax"; "nop rax"; "nop word ptr [rax]";
+            "nop dword ptr [rax]"; "nop qword ptr [rax]" ]);
+  check "width guard SSE conversion source fall back"
+    (rejects
+       [ "cvttsd2si eax, rax"; "cvttsd2si eax, st(0)";
+         "cvttsd2si eax, dword ptr [rax]";
+         "cvtsd2si rax, dword ptr [rax]";
+         "cvttss2si eax, qword ptr [rax]"; "cvtss2si eax, rax";
+         "cvtss2sd xmm0, eax"; "cvtss2sd xmm0, qword ptr [rax]";
+         "cvtsd2ss xmm0, dword ptr [rax]"; "cvtsd2ss xmm0, rax";
+         "sqrtsd xmm0, dword ptr [rax]"; "sqrtsd xmm0, rax";
+         "sqrtss xmm0, qword ptr [rax]"; "sqrtss xmm0, eax";
+         "roundsd xmm0, dword ptr [rax], 1"; "roundsd xmm0, rax, 1";
+         "roundss xmm0, qword ptr [rax], 1" ]
+     && accepts
+          [ "cvttsd2si eax, xmm0"; "cvttsd2si eax, [rax]";
+            "cvttsd2si eax, qword ptr [rax]";
+            "cvttss2si eax, dword ptr [rax]"; "cvtss2sd xmm0, xmm1";
+            "cvtss2sd xmm0, [rax]"; "cvtss2sd xmm0, dword ptr [rax]";
+            "cvtsd2ss xmm0, qword ptr [rax]";
+            "sqrtsd xmm0, qword ptr [rax]";
+            "sqrtss xmm0, dword ptr [rax]";
+            "roundsd xmm0, qword ptr [rax], 1";
+            "roundss xmm0, dword ptr [rax], 1"; "roundss xmm0, xmm1, 1" ]);
+  check "width guard mov/xchg/movq st and narrow fall back"
+    (rejects
+       [ "mov st(0), st(1)"; "mov st(0), [rax]"; "mov [rax], st(0)";
+         "xchg st(0), st(1)"; "movq eax, ebx"; "movq al, bl";
+         "movq eax, [rbx]"; "movq dword ptr [rax], eax"; "movq eax, 5" ]
+     && accepts
+          [ "mov eax, ebx"; "xchg al, bl"; "movq rax, rbx";
+            "movq rax, [rbx]"; "movq [rax], rbx"; "movq rax, 5";
+            "movq qword ptr [rax], 5"; "movq xmm0, rax";
+            "movq rax, xmm0" ]);
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1

@@ -544,6 +544,41 @@ let check_mem_width m width =
   if m.mwidth <> 0 && m.mwidth <> width then
     fail "mem operand width %d, expected %d" m.mwidth width
 
+(* operand-width guards: a reg width outside the GP whitelist
+   (xmm 128 / st 80) or a reg-reg width mismatch would collapse
+   to the 32-bit encoding (width_packed/width_w default), a
+   silent misencode of a shape GNU as rejects; fall back
+   instead.  Unqualified mem (mwidth 0) stays accepted wherever
+   the paired register fixes the width, as with as. *)
+let is_gp_width w = w = 8 || w = 16 || w = 32 || w = 64
+let is_gp16_width w = w = 16 || w = 32 || w = 64
+
+let check_gp mnem (r : reg) =
+  if not (is_gp_width r.rwidth) then
+    fail "%s register %s width %d" mnem r.rname r.rwidth
+
+let check_gp16 mnem (r : reg) =
+  if not (is_gp16_width r.rwidth) then
+    fail "%s register %s width %d" mnem r.rname r.rwidth
+
+(* reg-reg pair must be equal width; mem source is checked by
+   check_mem_width at the call site *)
+let check_src_reg mnem width = function
+  | Reg s ->
+      if s.rwidth <> width then
+        fail "%s reg,reg width mismatch %d,%d" mnem width s.rwidth
+  | _ -> ()
+
+(* SSE source: register must be xmm (a GP/st source would
+   collapse to the xmm index), qualified mem must carry the
+   instruction's operand width (sd 64 / ss 32 / packed 128) *)
+let check_sse_src mnem expect = function
+  | Reg r ->
+      if not (is_xmm r) then
+        fail "%s source register %s is not xmm" mnem r.rname
+  | Mem m -> check_mem_width m expect
+  | _ -> fail "unsupported %s shape" mnem
+
 let operand_width = function
   | Reg r -> r.rwidth
   | Mem m -> m.mwidth
@@ -608,26 +643,29 @@ let encode_alu st mnem legacy ops =
   let base = ext * 8 in
   match ops with
   | [ (Reg d as rm); Reg s ] ->
-      if d.rwidth <> s.rwidth || is_xmm d then
+      check_gp mnem d;
+      if d.rwidth <> s.rwidth then
         fail "%s reg,reg width mismatch" mnem;
       emit_rm st ~legacy:(append_packed legacy (width_packed d.rwidth))
         ~w:(width_w d.rwidth) ~reg_idx:(reg_index s)
         ~opcode:(pack1 (base + (if d.rwidth = 8 then 0 else 1)))
         ~rm ~imm_n:0 ~imm_v:0L ~force_rex:(reg_needs_rex s)
   | [ Reg d; (Mem m as rm) ] ->
+      check_gp mnem d;
       check_mem_width m d.rwidth;
       emit_rm st ~legacy:(append_packed legacy (width_packed d.rwidth))
         ~w:(width_w d.rwidth) ~reg_idx:(reg_index d)
         ~opcode:(pack1 (base + (if d.rwidth = 8 then 2 else 3)))
         ~rm ~imm_n:0 ~imm_v:0L ~force_rex:(reg_needs_rex d)
   | [ (Mem m as rm); Reg s ] ->
+      check_gp mnem s;
       check_mem_width m s.rwidth;
       emit_rm st ~legacy:(append_packed legacy (width_packed s.rwidth))
         ~w:(width_w s.rwidth) ~reg_idx:(reg_index s)
         ~opcode:(pack1 (base + (if s.rwidth = 8 then 0 else 1)))
         ~rm ~imm_n:0 ~imm_v:0L ~force_rex:(reg_needs_rex s)
   | [ (Reg d as rm); Imm v ] ->
-      if is_xmm d then fail "%s xmm,imm" mnem;
+      check_gp mnem d;
       emit_rm_imm st ~ext ~width:d.rwidth ~rm ~v
         ~legacy_extra:legacy
   | [ (Mem m as rm); Imm v ] ->
@@ -639,25 +677,26 @@ let encode_alu st mnem legacy ops =
 let encode_mov st mnem legacy ops =
   ignore mnem;
   match ops with
-  | [ (Reg d as rm); Reg s ] when not (is_xmm d) && not (is_xmm s) ->
+  | [ (Reg d as rm); Reg s ]
+    when is_gp_width d.rwidth && is_gp_width s.rwidth ->
       if d.rwidth <> s.rwidth then fail "mov reg,reg width mismatch";
       emit_rm st ~legacy:(append_packed legacy (width_packed d.rwidth))
         ~w:(width_w d.rwidth) ~reg_idx:(reg_index s)
         ~opcode:(pack1 (if d.rwidth = 8 then 0x88 else 0x89))
         ~rm ~imm_n:0 ~imm_v:0L ~force_rex:(reg_needs_rex s)
-  | [ Reg d; (Mem m as rm) ] when not (is_xmm d) ->
+  | [ Reg d; (Mem m as rm) ] when is_gp_width d.rwidth ->
       check_mem_width m d.rwidth;
       emit_rm st ~legacy:(append_packed legacy (width_packed d.rwidth))
         ~w:(width_w d.rwidth) ~reg_idx:(reg_index d)
         ~opcode:(pack1 (if d.rwidth = 8 then 0x8a else 0x8b))
         ~rm ~imm_n:0 ~imm_v:0L ~force_rex:(reg_needs_rex d)
-  | [ (Mem m as rm); Reg s ] when not (is_xmm s) ->
+  | [ (Mem m as rm); Reg s ] when is_gp_width s.rwidth ->
       check_mem_width m s.rwidth;
       emit_rm st ~legacy:(append_packed legacy (width_packed s.rwidth))
         ~w:(width_w s.rwidth) ~reg_idx:(reg_index s)
         ~opcode:(pack1 (if s.rwidth = 8 then 0x88 else 0x89))
         ~rm ~imm_n:0 ~imm_v:0L ~force_rex:(reg_needs_rex s)
-  | [ (Reg d as rm); Imm v ] when not (is_xmm d) ->
+  | [ (Reg d as rm); Imm v ] when is_gp_width d.rwidth ->
       let idx = reg_index d in
       (match d.rwidth with
        | 8 ->
@@ -705,7 +744,7 @@ let encode_mov st mnem legacy ops =
         ~opcode:(pack1 (if m.mwidth = 8 then 0xc6 else 0xc7))
         ~rm
         ~imm_n:(min 4 (m.mwidth / 8)) ~imm_v:v ~force_rex:false
-  | [ Reg d; Label label ] when not (is_xmm d) ->
+  | [ Reg d; Label label ] when is_gp_width d.rwidth ->
       (* mov reg, symbol: imm64/imm32 with absolute relocation *)
       reference st label;
       let sec = cur_section st in
@@ -840,7 +879,8 @@ let encode_inst st mnem prefix ops =
       (match ops with
        | [ (Reg _ | Mem _) as rm; Reg s ] ->
            let width = s.rwidth in
-           if is_xmm s then fail "test xmm";
+           check_gp mnem s;
+           check_src_reg mnem width rm;
            (match rm with Mem m -> check_mem_width m width | _ -> ());
            emit_rm st ~legacy:(append_packed legacy (width_packed width))
              ~w:(width_w width) ~reg_idx:(reg_index s)
@@ -849,6 +889,7 @@ let encode_inst st mnem prefix ops =
        | [ (Reg _ | Mem _) as rm; Imm v ] ->
            let width = operand_width rm in
            if width = 0 then fail "test mem,imm without size qualifier";
+           if not (is_gp_width width) then fail "test width %d" width;
            check_imm_width width v;
            check_imm_sign_extended width v;
            emit_rm st ~legacy:(append_packed legacy (width_packed width))
@@ -862,7 +903,7 @@ let encode_inst st mnem prefix ops =
        | [ (Reg _ | Mem _) as rm; Reg s ]
        | [ Reg s; Mem _ as rm ] ->
            let width = s.rwidth in
-           if is_xmm s then fail "xchg xmm";
+           check_gp mnem s;
            (match rm with
             | Mem m -> check_mem_width m width
             | Reg d -> if d.rwidth <> width then fail "xchg width mismatch"
@@ -874,7 +915,7 @@ let encode_inst st mnem prefix ops =
        | _ -> fail "unsupported xchg shape")
   | "lea" ->
       (match ops with
-       | [ Reg d; (Mem _ as rm) ] when not (is_xmm d) ->
+       | [ Reg d; (Mem _ as rm) ] when is_gp16_width d.rwidth ->
            emit_rm st ~legacy:(append_packed legacy (width_packed d.rwidth))
              ~w:(width_w d.rwidth) ~reg_idx:(reg_index d)
              ~opcode:(pack1 (0x8d)) ~rm ~imm_n:0 ~imm_v:0L
@@ -882,7 +923,7 @@ let encode_inst st mnem prefix ops =
        | _ -> fail "unsupported lea shape")
   | "movzx" | "movsx" ->
       (match ops with
-       | [ Reg d; (Reg _ | Mem _) as src ] when not (is_xmm d) ->
+       | [ Reg d; (Reg _ | Mem _) as src ] when is_gp16_width d.rwidth ->
            let sw = operand_width src in
            (* movsx with a 32-bit source is the movsxd encoding
               (63 /r, REX.W iff dest is 64-bit); GNU as accepts
@@ -968,6 +1009,9 @@ let encode_inst st mnem prefix ops =
       (match ops with
        | [] -> emit_packed st (append_packed legacy (pack1 (0x90)))
        | [ (Reg _ | Mem _) as rm ] ->
+           let width = operand_width rm in
+           if width <> 0 && not (is_gp16_width width) then
+             fail "nop operand width %d" width;
            emit_rm st ~legacy ~w:false ~reg_idx:0
              ~opcode:(pack2 (0x0f) (0x1f)) ~rm ~imm_n:0 ~imm_v:0L ~force_rex:false
        | _ -> fail "unsupported nop shape")
@@ -1034,6 +1078,7 @@ let encode_inst st mnem prefix ops =
        | [ (Reg _ | Mem _) as rm; Imm v ] ->
            let width = operand_width rm in
            if width = 0 then fail "%s mem,imm without size qualifier" mnem;
+           if not (is_gp_width width) then fail "%s width %d" mnem width;
            if v = 1L then
              emit_rm st ~legacy:(append_packed legacy (width_packed width))
                ~w:(width_w width) ~reg_idx:ext
@@ -1050,6 +1095,7 @@ let encode_inst st mnem prefix ops =
            if c.rname <> "cl" then fail "%s count register is not cl" mnem;
            let width = operand_width rm in
            if width = 0 then fail "%s mem,cl without size qualifier" mnem;
+           if not (is_gp_width width) then fail "%s width %d" mnem width;
            emit_rm st ~legacy:(append_packed legacy (width_packed width))
              ~w:(width_w width) ~reg_idx:ext
              ~opcode:(pack1 (if width = 8 then 0xd2 else 0xd3))
@@ -1060,17 +1106,20 @@ let encode_inst st mnem prefix ops =
        | [ (Reg _ | Mem _) as rm ] ->
            let width = operand_width rm in
            if width = 0 then fail "imul mem without size qualifier";
+           if not (is_gp_width width) then fail "imul width %d" width;
            emit_rm st ~legacy:(append_packed legacy (width_packed width))
              ~w:(width_w width) ~reg_idx:5
              ~opcode:(pack1 (if width = 8 then 0xf6 else 0xf7))
              ~rm ~imm_n:0 ~imm_v:0L ~force_rex:false
-       | [ Reg d; (Reg _ | Mem _) as src ] when not (is_xmm d) ->
+       | [ Reg d; (Reg _ | Mem _) as src ] when is_gp16_width d.rwidth ->
+           check_src_reg mnem d.rwidth src;
            (match src with Mem m -> check_mem_width m d.rwidth | _ -> ());
            emit_rm st ~legacy:(append_packed legacy (width_packed d.rwidth))
              ~w:(width_w d.rwidth) ~reg_idx:(reg_index d)
              ~opcode:(pack2 (0x0f) (0xaf)) ~rm:src ~imm_n:0 ~imm_v:0L
              ~force_rex:(reg_needs_rex d)
-       | [ Reg d; (Reg _ | Mem _) as src; Imm v ] when not (is_xmm d) ->
+       | [ Reg d; (Reg _ | Mem _) as src; Imm v ] when is_gp16_width d.rwidth ->
+           check_src_reg mnem d.rwidth src;
            (match src with Mem m -> check_mem_width m d.rwidth | _ -> ());
            if fits_i8 v then
              emit_rm st ~legacy:(append_packed legacy (width_packed d.rwidth))
@@ -1096,6 +1145,7 @@ let encode_inst st mnem prefix ops =
        | [ (Reg _ | Mem _) as rm ] ->
            let width = operand_width rm in
            if width = 0 then fail "%s mem without size qualifier" mnem;
+           if not (is_gp_width width) then fail "%s width %d" mnem width;
            emit_rm st ~legacy:(append_packed legacy (width_packed width))
              ~w:(width_w width) ~reg_idx:ext
              ~opcode:(pack1 (if width = 8 then 0xf6 else 0xf7))
@@ -1107,6 +1157,7 @@ let encode_inst st mnem prefix ops =
        | [ (Reg _ | Mem _) as rm ] ->
            let width = operand_width rm in
            if width = 0 then fail "%s mem without size qualifier" mnem;
+           if not (is_gp_width width) then fail "%s width %d" mnem width;
            emit_rm st ~legacy:(append_packed legacy (width_packed width))
              ~w:(width_w width) ~reg_idx:ext
              ~opcode:(pack1 (if width = 8 then 0xfe else 0xff))
@@ -1122,6 +1173,8 @@ let encode_inst st mnem prefix ops =
       in
       (match ops with
        | [ (Reg _ | Mem _) as rm; Reg s ] ->
+           check_gp16 mnem s;
+           check_src_reg mnem s.rwidth rm;
            (match rm with Mem m -> check_mem_width m s.rwidth | _ -> ());
            emit_rm st ~legacy:(append_packed legacy (width_packed s.rwidth))
              ~w:(width_w s.rwidth) ~reg_idx:(reg_index s)
@@ -1130,6 +1183,7 @@ let encode_inst st mnem prefix ops =
        | [ (Reg _ | Mem _) as rm; Imm v ] ->
            let width = operand_width rm in
            if width = 0 then fail "%s mem,imm without size qualifier" mnem;
+           if not (is_gp16_width width) then fail "%s width %d" mnem width;
            check_imm_width 8 v;
            emit_rm st ~legacy:(append_packed legacy (width_packed width))
              ~w:(width_w width) ~reg_idx:ext
@@ -1138,7 +1192,8 @@ let encode_inst st mnem prefix ops =
        | _ -> fail "unsupported %s shape" mnem)
   | "cmpxchg" | "xadd" ->
       (match ops with
-       | [ (Reg _ | Mem _) as rm; Reg s ] when not (is_xmm s) ->
+       | [ (Reg _ | Mem _) as rm; Reg s ] when is_gp_width s.rwidth ->
+           check_src_reg mnem s.rwidth rm;
            (match rm with Mem m -> check_mem_width m s.rwidth | _ -> ());
            let opcode =
              if mnem = "cmpxchg"
@@ -1163,7 +1218,8 @@ let encode_inst st mnem prefix ops =
   | _ when String.length mnem > 4 && mnem.[0] = 'c' && mnem.[1] = 'm'
            && mnem.[2] = 'o' && mnem.[3] = 'v' && cc_code_at mnem 4 >= 0 ->
       (match ops with
-       | [ Reg d; (Reg _ | Mem _) as src ] when not (is_xmm d) ->
+       | [ Reg d; (Reg _ | Mem _) as src ] when is_gp16_width d.rwidth ->
+           check_src_reg mnem d.rwidth src;
            (match src with Mem m -> check_mem_width m d.rwidth | _ -> ());
            emit_rm st ~legacy:(append_packed legacy (width_packed d.rwidth))
              ~w:(width_w d.rwidth) ~reg_idx:(reg_index d)
@@ -1176,23 +1232,25 @@ let encode_inst st mnem prefix ops =
       emit_packed st (append_packed legacy (string_op mnem))
   | "movsd" | "movss" | "movaps" | "movapd" | "movups" | "movupd"
   | "movdqa" | "movdqu" ->
-      let (pfx, load_op, store_op) =
+      let (pfx, load_op, store_op, expect) =
         match mnem with
-        | "movsd" -> (pack1 0xf2, 0x10, 0x11)
-        | "movss" -> (pack1 0xf3, 0x10, 0x11)
-        | "movaps" -> (0, 0x28, 0x29)
-        | "movups" -> (0, 0x10, 0x11)
-        | "movapd" -> (pack1 0x66, 0x28, 0x29)
-        | "movupd" -> (pack1 0x66, 0x10, 0x11)
-        | "movdqa" -> (pack1 0x66, 0x6f, 0x7f)
-        | _ -> (pack1 0xf3, 0x6f, 0x7f)
+        | "movsd" -> (pack1 0xf2, 0x10, 0x11, 64)
+        | "movss" -> (pack1 0xf3, 0x10, 0x11, 32)
+        | "movaps" -> (0, 0x28, 0x29, 128)
+        | "movups" -> (0, 0x10, 0x11, 128)
+        | "movapd" -> (pack1 0x66, 0x28, 0x29, 128)
+        | "movupd" -> (pack1 0x66, 0x10, 0x11, 128)
+        | "movdqa" -> (pack1 0x66, 0x6f, 0x7f, 128)
+        | _ -> (pack1 0xf3, 0x6f, 0x7f, 128)
       in
       (match ops with
        | [ Reg d; (Reg _ | Mem _) as src ] when is_xmm d ->
+           check_sse_src mnem expect src;
            emit_rm st ~legacy:(append_packed legacy pfx) ~w:false
              ~reg_idx:(reg_index d) ~opcode:(pack2 (0x0f) (load_op))
              ~rm:src ~imm_n:0 ~imm_v:0L ~force_rex:false
-       | [ (Mem _ as rm); Reg s ] when is_xmm s ->
+       | [ (Mem m as rm); Reg s ] when is_xmm s ->
+           check_mem_width m expect;
            emit_rm st ~legacy:(append_packed legacy pfx) ~w:false
              ~reg_idx:(reg_index s) ~opcode:(pack2 (0x0f) (store_op))
              ~rm ~imm_n:0 ~imm_v:0L ~force_rex:false
@@ -1224,15 +1282,28 @@ let encode_inst st mnem prefix ops =
            emit_rm st ~legacy:(append_packed legacy (pack1 (0x66)))
              ~w:(mnem = "movq") ~reg_idx:(reg_index s)
              ~opcode:(pack2 (0x0f) (0x7e)) ~rm:dst ~imm_n:0 ~imm_v:0L ~force_rex:false
-       | _ when mnem = "movq" ->
-           (* GAS intel movq between GP reg/mem is plain mov *)
+       | _ when mnem = "movq"
+                && List.for_all
+                     (function
+                       | Reg r -> r.rwidth = 64
+                       | Mem m -> m.mwidth = 0 || m.mwidth = 64
+                       | _ -> true)
+                     ops ->
+           (* GAS intel movq between GP reg/mem is plain mov,
+              64-bit only: movq eax, ebx is rejected by as *)
            encode_mov st mnem legacy ops
        | _ -> fail "unsupported %s shape" mnem)
   | _ when sse_binary mnem <> 0 ->
       let v = sse_binary mnem in
       let opcode = v land 0xff and pfx = v lsr 8 in
+      let expect =
+        if String.ends_with ~suffix:"sd" mnem then 64
+        else if String.ends_with ~suffix:"ss" mnem then 32
+        else 128
+      in
       (match ops with
        | [ Reg d; (Reg _ | Mem _) as src ] when is_xmm d ->
+           check_sse_src mnem expect src;
            emit_rm st ~legacy:(append_packed legacy pfx) ~w:false
              ~reg_idx:(reg_index d) ~opcode:(pack2 (0x0f) (opcode))
              ~rm:src ~imm_n:0 ~imm_v:0L ~force_rex:false
@@ -1256,23 +1327,28 @@ let encode_inst st mnem prefix ops =
         | "cvttss2si" -> (pack1 0xf3, 0x2c)
         | _ -> (pack1 0xf3, 0x2d)
       in
+      let expect =
+        match mnem with "cvttsd2si" | "cvtsd2si" -> 64 | _ -> 32
+      in
       (match ops with
        | [ Reg d; (Reg _ | Mem _) as src ]
          when d.rwidth = 32 || d.rwidth = 64 ->
+           check_sse_src mnem expect src;
            emit_rm st ~legacy:(append_packed legacy pfx) ~w:(d.rwidth = 64)
              ~reg_idx:(reg_index d) ~opcode:(pack2 (0x0f) (opcode))
              ~rm:src ~imm_n:0 ~imm_v:0L ~force_rex:false
        | _ -> fail "unsupported %s shape" mnem)
   | "cvtss2sd" | "cvtsd2ss" | "sqrtsd" | "sqrtss" ->
-      let (pfx, opcode) =
+      let (pfx, opcode, expect) =
         match mnem with
-        | "cvtss2sd" -> (pack1 0xf3, 0x5a)
-        | "cvtsd2ss" -> (pack1 0xf2, 0x5a)
-        | "sqrtsd" -> (pack1 0xf2, 0x51)
-        | _ -> (pack1 0xf3, 0x51)
+        | "cvtss2sd" -> (pack1 0xf3, 0x5a, 32)
+        | "cvtsd2ss" -> (pack1 0xf2, 0x5a, 64)
+        | "sqrtsd" -> (pack1 0xf2, 0x51, 64)
+        | _ -> (pack1 0xf3, 0x51, 32)
       in
       (match ops with
        | [ Reg d; (Reg _ | Mem _) as src ] when is_xmm d ->
+           check_sse_src mnem expect src;
            emit_rm st ~legacy:(append_packed legacy pfx) ~w:false
              ~reg_idx:(reg_index d) ~opcode:(pack2 (0x0f) (opcode))
              ~rm:src ~imm_n:0 ~imm_v:0L ~force_rex:false
@@ -1281,6 +1357,7 @@ let encode_inst st mnem prefix ops =
       let opcode = if mnem = "roundsd" then 0x0b else 0x0a in
       (match ops with
        | [ Reg d; (Reg _ | Mem _) as src; Imm v ] when is_xmm d ->
+           check_sse_src mnem (if mnem = "roundsd" then 64 else 32) src;
            check_imm_width 8 v;
            emit_rm st ~legacy:(append_packed legacy (pack1 (0x66))) ~w:false
              ~reg_idx:(reg_index d) ~opcode:(pack3 0x0f 0x3a (opcode))
@@ -1294,7 +1371,8 @@ let encode_inst st mnem prefix ops =
         | "lzcnt" -> (pack1 0xf3, 0xbd) | _ -> (pack1 0xf3, 0xbc)
       in
       (match ops with
-       | [ Reg d; (Reg _ | Mem _) as src ] when not (is_xmm d) ->
+       | [ Reg d; (Reg _ | Mem _) as src ] when is_gp16_width d.rwidth ->
+           check_src_reg mnem d.rwidth src;
            (match src with Mem m -> check_mem_width m d.rwidth | _ -> ());
            emit_rm st ~legacy:(append_packed (append_packed legacy pfx) (width_packed d.rwidth))
              ~w:(width_w d.rwidth) ~reg_idx:(reg_index d)
