@@ -170,7 +170,8 @@ let register_res ctx ok_ty err_ty =
 
    The parser emits a marker [impl] whose methods are named
    [__derive_eq]/[__derive_debug]/[__derive_hash]/
-   [__derive_default]/[__derive_copy]; [make_ctx] registers
+   [__derive_default]/[__derive_copy]/[__derive_cmp];
+   [make_ctx] registers
    the template in [derive_templates] before any
    instantiation can happen, and [instantiate_struct] /
    [instantiate_enum] expand it here over the concrete
@@ -189,6 +190,7 @@ let derive_marker_method = function
   | "__derive_hash" -> Some "hash"
   | "__derive_default" -> Some "default"
   | "__derive_copy" -> Some "Copy"
+  | "__derive_cmp" -> Some "cmp"
   | _ -> None
 
 let rec ty_mentions_ty_var = function
@@ -250,6 +252,7 @@ let derive_instantiation ctx span name mangled fields =
            | "debug" -> "Debug"
            | "hash" -> "Hash"
            | "default" -> "Default"
+           | "cmp" -> "Ord"
            | other -> other)
           derives
       in
@@ -317,6 +320,7 @@ let derive_enum_instantiation ctx span name mangled variants =
            | "debug" -> "Debug"
            | "hash" -> "Hash"
            | "default" -> "Default"
+           | "cmp" -> "Ord"
            | other -> other)
           derives
       in

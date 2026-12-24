@@ -4095,9 +4095,6 @@ let test_s4d () =
      if a.eq(c) { return 5; }; \
      if a.hash() == c.hash() { return 6; }; return 7; }"
     7;
-  expect_sla_error "s4d derive Ord rejected loudly"
-    "@derive(Ord) struct C { n: i32 } fn main() -> i32 { return 0; }"
-    "@derive(Ord) is not in the sla unit 21 S4d subset";
   expect_sla_error "s4d derive Copy Vec field rejected loudly"
     "@derive(Copy) struct C { xs: Vec<i32> } \
      fn main() -> i32 { return 0; }"
@@ -4481,7 +4478,176 @@ let test_s4d () =
   expect_sla_error "s4d slice eq float elem rejected"
     "@derive(PartialEq, Eq) struct S { xs: &[f64] } \
      fn main() -> i32 { return 0; }"
-    "@derive(Eq) on struct 'S': field 'xs'"
+    "@derive(Eq) on struct 'S': field 'xs'";
+  (* unit 21 S4d batch: Ord/PartialOrd derive + Vec of
+     map/set element derive. *)
+  expect_run_stdout "s4d derive Ord struct fields operators"
+    "@derive(Debug, PartialEq, Ord) \
+     struct P { x: i32, name: string, xs: Vec<i32>, o: Option<i32> } \
+     fn main() -> i32 { \
+       let a = P { x: 1, name: \"hi\", xs: Vec::new(), o: None }; \
+       a.xs.push(1); a.xs.push(2); \
+       let b = P { x: 1, name: \"hi\", xs: Vec::new(), o: Some(0) }; \
+       b.xs.push(1); b.xs.push(2); \
+       let c = P { x: 1, name: \"hi\", xs: Vec::new(), o: None }; \
+       c.xs.push(1); c.xs.push(3); \
+       let d = P { x: 2, name: \"a\", xs: Vec::new(), o: None }; \
+       println(\"{} {} {} {}\", a.cmp(b), a.cmp(c), a.cmp(d), a.cmp(a)); \
+       if !(a < b) { return 1; }; \
+       if !(a <= a) { return 2; }; \
+       if !(d > a) { return 3; }; \
+       if !(d >= d) { return 4; }; \
+       return 5; }"
+    5 "-1 -1 -1 0\n";
+  expect_run_stdout "s4d derive PartialOrd enum variants"
+    "@derive(Debug, PartialEq, PartialOrd) \
+     enum E { A, B(i32, string), C { n: i32 } } \
+     fn main() -> i32 { \
+       println(\"{} {} {} {}\", E::A.cmp(E::B(0, \"z\")), \
+         E::B(1, \"a\").cmp(E::B(1, \"b\")), \
+         E::C { n: 5 }.cmp(E::B(99, \"z\")), \
+         E::B(1, \"a\").cmp(E::B(1, \"a\"))); \
+       if !(E::A < E::C { n: 0 }) { return 1; }; \
+       return 2; }"
+    2 "-1 -1 1 0\n";
+  expect_run_stdout "s4d derive Ord generic struct and enum"
+    "@derive(Debug, PartialEq, Ord) struct Box2<T> { v: T, tag: i32 } \
+     @derive(Debug, PartialEq, Ord) enum G<T> { A, B(T), C { x: T } } \
+     fn main() -> i32 { \
+       let g1 = Box2<string> { v: \"a\", tag: 9 }; \
+       let g2 = Box2<string> { v: \"b\", tag: 0 }; \
+       let g3 = Box2<Vec<i32>> { v: Vec::new(), tag: 0 }; \
+       g3.v.push(7); \
+       let g4 = Box2<Vec<i32>> { v: Vec::new(), tag: 0 }; \
+       g4.v.push(7); g4.v.push(8); \
+       println(\"{} {} {} {}\", g1.cmp(g2), g3.cmp(g4), \
+         G<int>::A.cmp(G<int>::B(0)), \
+         G<int>::C { x: 2 }.cmp(G<int>::C { x: 3 })); \
+       return 3; }"
+    3 "-1 -1 -1 -1\n";
+  expect_run_stdout "s4d derive Ord container fields"
+    "@derive(Debug, PartialEq, Ord) struct Inner { n: i32 } \
+     @derive(Debug, PartialEq, Ord) \
+     struct S { a: [i32; 2], r: Result<i32, string>, ok: bool, \
+                inner: Inner } \
+     fn main() -> i32 { \
+       let a = S { a: [1, 2], r: Ok(3), ok: false, \
+                   inner: Inner { n: 7 } }; \
+       let b = S { a: [1, 3], r: Ok(0), ok: true, \
+                   inner: Inner { n: 0 } }; \
+       let c = S { a: [1, 2], r: Err(\"z\"), ok: false, \
+                   inner: Inner { n: 0 } }; \
+       let d = S { a: [1, 2], r: Ok(3), ok: false, \
+                   inner: Inner { n: 8 } }; \
+       println(\"{} {} {} {}\", a.cmp(b), a.cmp(c), a.cmp(d), a.cmp(a)); \
+       return 4; }"
+    4 "-1 -1 -1 0\n";
+  expect_sla_error "s4d derive Ord float field rejected loudly"
+    "@derive(Ord) struct C { x: f64 } fn main() -> i32 { return 0; }"
+    "@derive(Ord) on struct 'C': field 'x'";
+  expect_sla_error "s4d derive Ord map field rejected loudly"
+    "@derive(PartialOrd) struct C { m: HashMap<string, i32> } \
+     fn main() -> i32 { return 0; }"
+    "@derive(PartialOrd) on struct 'C': field 'm'";
+  expect_sla_error "s4d derive generic Ord float instantiation rejected"
+    "@derive(Ord) struct B<T> { v: T } \
+     fn main() -> i32 { let a = B<f64> { v: 1.5 }; return a.cmp(a); }"
+    "field 'v' of instantiation 'B__f64'";
+  expect_sla_error "s4d cmp sugar without cmp method rejected"
+    "struct C { n: i32 } fn main() -> i32 { let a = C { n: 1 }; \
+     if a < a { return 1; }; return 0; }"
+    "cannot be used in binary operations";
+  expect_run_stdout "s4d vec of hashmap field derive"
+    "@derive(Clone, Debug, PartialEq, Eq, Hash, Default) \
+     struct Bag { ms: Vec<HashMap<string, i32>>, n: i32 } \
+     fn main() -> i32 { \
+       let a = Bag::default(); \
+       println(\"{}\", a.debug()); \
+       let m = HashMap::new(); m.insert(\"a\", 1); \
+       a.ms.push(m); \
+       let m2 = HashMap::new(); m2.insert(\"b\", 2); m2.insert(\"a\", 9); \
+       a.ms.push(m2); \
+       println(\"{}\", a.debug()); \
+       println(\"{} {}\", len(a.ms), \
+         a.ms[0].get(\"a\").copied().unwrap_or_default()); \
+       let b = a.clone(); \
+       if a != b { return 1; }; \
+       if a.hash() != b.hash() { return 2; }; \
+       b.ms[0].insert(\"a\", 99); \
+       if a == b { return 3; }; \
+       println(\"{} {}\", a.debug(), b.debug()); \
+       return 4; }"
+    4
+    "Bag { ms: [], n: 0 }\nBag { ms: [{\"a\": 1}, {\"b\": 2, \"a\": 9}], n: 0 }\n2 1\nBag { ms: [{\"a\": 1}, {\"b\": 2, \"a\": 9}], n: 0 } Bag { ms: [{\"a\": 99}, {\"b\": 2, \"a\": 9}], n: 0 }\n";
+  expect_run_stdout "s4d vec of set btree generic enum payload"
+    "@derive(Clone, Debug, PartialEq, Eq, Hash, Default) \
+     struct Bag { ss: Vec<HashSet<i32>>, bs: Vec<BTreeMap<string, i32>> } \
+     @derive(Debug, PartialEq, Hash, Default) struct Wrap<T> { v: T } \
+     @derive(Debug, PartialEq, Default) \
+     enum E { Has(Vec<HashMap<string, i32>>), Empty } \
+     fn main() -> i32 { \
+       let a = Bag::default(); \
+       let s = HashSet::new(); s.insert(7); s.insert(8); \
+       a.ss.push(s); \
+       let bm = BTreeMap::new(); bm.insert(\"b\", 2); \
+       a.bs.push(bm); \
+       println(\"{}\", a.debug()); \
+       let b = a.clone(); \
+       if a != b { return 1; }; \
+       if a.hash() != b.hash() { return 2; }; \
+       b.ss[0].insert(9); \
+       if a == b { return 3; }; \
+       let w = Wrap<Vec<HashMap<string, i32>>>::default(); \
+       let m = HashMap::new(); m.insert(\"k\", 1); \
+       w.v.push(m); \
+       println(\"{} {}\", w.debug(), w.hash() != 0); \
+       let e = E::Has(w.v.clone()); \
+       println(\"{}\", e.debug()); \
+       if e == E::Empty { return 4; }; \
+       let grid: Vec<Vec<HashMap<string, i32>>> = Vec::new(); \
+       grid.push(w.v.clone()); \
+       println(\"{} {}\", len(grid), \
+         grid[0][0].get(\"k\").copied().unwrap_or_default()); \
+       return 5; }"
+    5
+    "Bag { ss: [{7, 8}], bs: [{\"b\": 2}] }\nWrap { v: [{\"k\": 1}] } true\nHas([{\"k\": 1}])\n1 1\n";
+  expect_run_stdout "s4d vec of hashmap param return pop remove grow"
+    "fn take(ms: Vec<HashMap<string, i32>>) \
+       -> Vec<HashMap<string, i32>> { \
+       ms[0].insert(\"z\", 26); return ms; } \
+     fn main() -> i32 { \
+       let ms: Vec<HashMap<string, i32>> = Vec::new(); \
+       let i = 0; \
+       while i < 10 { \
+         let m = HashMap::new(); m.insert(\"k\", i); \
+         ms.push(m); i = i + 1; \
+       }; \
+       println(\"{} {}\", len(ms), \
+         ms[9].get(\"k\").copied().unwrap_or_default()); \
+       let ms2 = take(ms.clone()); \
+       println(\"{} {}\", ms2[0].get(\"z\").copied().unwrap_or_default(), \
+         ms[0].contains_key(\"z\")); \
+       if ms == ms2 { return 1; }; \
+       let ms3 = ms.clone(); \
+       if ms != ms3 { return 2; }; \
+       let popped = ms3.pop().unwrap(); \
+       println(\"{} {}\", popped.get(\"k\").copied().unwrap_or_default(), \
+         len(ms3)); \
+       let removed = ms3.remove(0); \
+       println(\"{} {}\", removed.get(\"k\").copied().unwrap_or_default(), \
+         len(ms3)); \
+       let one = ms[2]; one.insert(\"k\", 222); \
+       println(\"{} {}\", one.get(\"k\").copied().unwrap_or_default(), \
+         ms[2].get(\"k\").copied().unwrap_or_default()); \
+       let repl = HashMap::new(); repl.insert(\"r\", 5); \
+       ms[0] = repl; \
+       println(\"{}\", ms[0].get(\"r\").copied().unwrap_or_default()); \
+       return 3; }"
+    3 "10 9\n26 false\n9 9\n0 8\n222 2\n5\n";
+  expect_sla_error "s4d derive Ord vec of hashmap rejected loudly"
+    "@derive(Ord) struct C { ms: Vec<HashMap<string, i32>> } \
+     fn main() -> i32 { return 0; }"
+    "@derive(Ord) on struct 'C': field 'ms'"
 
 let () =
   match Array.to_list Sys.argv with

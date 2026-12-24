@@ -16,13 +16,25 @@
    and [Default] synthesizes the associated function
    [default() -> Self] over field/payload defaults (an enum
    defaults to its first variant; [Result] defaults to [Ok]).
+   [Ord]/[PartialOrd] synthesize [cmp(self, other) -> i64]
+   returning [-1]/[0]/[1] (both together emit one [cmp]):
+   lexicographic over fields in declaration order, enum
+   variant index first then payloads, [None] before [Some],
+   [Ok] before [Err], strings lexicographic, [Vec]/slice
+   elementwise then length, arrays unrolled.  Float and
+   map/set fields are loud for [Ord]/[PartialOrd] (no total
+   order), as float fields are for [Eq]/[Hash].  The
+   [<]/[<=]/[>]/[>=] operators are sugar for [cmp] against
+   zero when the type has a [cmp] method (lowering).
 
    Field/payload types recurse: primitives, string, raw ptr,
    struct/enum/generic-instantiation (through their own
    derived methods; a missing derive there is a loud
    unknown-method error at lowering), [Vec<T>] (elementwise
-   loop eq/hash, recursive assoc-helper debug because string
-   assignment inside a loop is outside the subset),
+   loop eq/hash/cmp, recursive assoc-helper debug because
+   string assignment inside a loop is outside the subset;
+   collection elements such as [Vec<HashMap<string, i32>>]
+   derive like any other element type),
    [[T; N]] (unrolled), [Box<T>]/[RefCell<T>] (through the
    deref), [Option<T>]/[Result<T, E>] (nested [match]),
    [&[T]] slices (elementwise like [Vec]; [Copy] always,
@@ -33,7 +45,9 @@
    over the entries through the [__derive_coll_*] entry
    intrinsics the lowering provides, insertion-order
    [debug] [{k: v, ...}] / [{k, ...}], [Default] is the
-   empty collection, [Copy] is loud).  Anything else
+   empty collection, [Copy] is loud, and [Ord]/[PartialOrd]
+   are loud: a hash collection has no total order consistent
+   with its order-insensitive [eq], as in Rust).  Anything else
    (iter/closure/ref fields) is a loud error naming the
    field.  A user-written method with
    a synthesized name collides as a duplicate method at
@@ -66,7 +80,10 @@ let is_float_prim = function Sa_types.F32 | Sa_types.F64 -> true | _ -> false
 let rec supported ctx derive ty =
   match ty with
   | Prim (Sa_types.Void | Sa_types.Blob_handle | Sa_types.V128) -> false
-  | Prim t when (derive = "Eq" || derive = "Hash") && is_float_prim t ->
+  | Prim t
+    when (derive = "Eq" || derive = "Hash" || derive = "Ord"
+          || derive = "PartialOrd")
+         && is_float_prim t ->
       false
   | Prim Sa_types.Ptr -> derive <> "Copy"
   | Prim _ | Raw_ptr -> true
@@ -90,7 +107,7 @@ let rec supported ctx derive ty =
       derive = "Copy" || derive = "Default"
       || supported ctx derive elem
   | Map_ty (kind, key) | Set_ty (kind, key) ->
-      derive <> "Copy"
+      derive <> "Copy" && derive <> "Ord" && derive <> "PartialOrd"
       &&
       (match !key with
        | Some I32_key -> kind = Hash
@@ -356,6 +373,183 @@ and gen_eq_res g t e a b =
              arm
                (pat (g.ctx.err_pat t e y))
                { stmts = err_stmts; tail = Some err_eq } ] ))
+  in
+  ( [],
+    expr g
+      (Match_expr
+         ( a,
+           [ arm
+               (pat (g.ctx.ok_pat t e x))
+               { stmts = []; tail = Some inner_ok };
+             arm
+               (pat (g.ctx.err_pat t e x))
+               { stmts = []; tail = Some inner_err } ] )) )
+
+(* ---- cmp (Ord/PartialOrd) ---- *)
+
+let neg_one g = expr g (Unary (Neg, int_lit g 1))
+
+let if_expr g cond then_e else_e =
+  expr g
+    (If_expr
+       ( cond, { stmts = []; tail = Some then_e },
+         Some { stmts = []; tail = Some else_e } ))
+
+(* [-1]/[0]/[1] from the [<]/[>] operators, which the
+   lowering already gives primitives and strings
+   (lexicographic byte order). *)
+let cmp3 g a b =
+  if_expr g
+    (expr g (Binary (Lt, a, b)))
+    (neg_one g)
+    (if_expr g (expr g (Binary (Gt, a, b))) (int_lit g 1) (int_lit g 0))
+
+let rec gen_cmp g ty a b : stmt list * expr =
+  match ty with
+  | Prim Sa_types.Ptr -> ([], cmp3 g a b)
+  | Prim _ | Ty_var _ -> ([], cmp3 g a b)
+  | Raw_ptr ->
+      (* Address order, unsigned. *)
+      ( [],
+        cmp3 g
+          (expr g (Cast (a, Prim Sa_types.U64)))
+          (expr g (Cast (b, Prim Sa_types.U64))) )
+  | Struct_ty _ | Enum_ty _ | Generic_ty _ -> (
+      match g.ctx.opt_payload ty with
+      | Some payload -> gen_cmp_opt g payload a b
+      | None -> (
+          match g.ctx.res_payloads ty with
+          | Some (t, e) -> gen_cmp_res g t e a b
+          | None -> ([], expr g (Method_call (a, "cmp", [ b ])))))
+  | Vec_ty elem | Slice_ty elem ->
+      (* Lexicographic: first differing element decides,
+         then the shorter sequence is smaller. *)
+      let result = fresh g "c" in
+      let i = fresh g "c" in
+      let idx v = expr g (Index (v, ident g i)) in
+      let (elem_stmts, elem_cmp) = gen_cmp g elem (idx a) (idx b) in
+      let cond =
+        expr g
+          (Binary
+             ( And,
+               expr g (Binary (And, lt_len g i a, lt_len g i b)),
+               expr g (Binary (Eq, ident g result, int_lit g 0)) ))
+      in
+      let body =
+        { stmts =
+            elem_stmts @ [ assign g result elem_cmp; incr g i ];
+          tail = None }
+      in
+      let stmts =
+        [ stmt g
+            (Let (result, Some (Prim Sa_types.I64), int_lit g 0));
+          stmt g (Let (i, None, int_lit g 0));
+          stmt g (While (cond, body)) ]
+      in
+      let tail =
+        if_expr g
+          (expr g (Binary (Ne, ident g result, int_lit g 0)))
+          (ident g result)
+          (cmp3 g (len_call g a) (len_call g b))
+      in
+      (stmts, tail)
+  | Array_ty (elem, n) ->
+      let result = fresh g "c" in
+      let stmts =
+        ref
+          [ stmt g
+              (Let (result, Some (Prim Sa_types.I64), int_lit g 0)) ]
+      in
+      for i = 0 to n - 1 do
+        let (elem_stmts, elem_cmp) =
+          gen_cmp g elem
+            (expr g (Index (a, int_lit g i)))
+            (expr g (Index (b, int_lit g i)))
+        in
+        stmts :=
+          !stmts
+          @ [ if_stmt g
+                (expr g (Binary (Eq, ident g result, int_lit g 0)))
+                (elem_stmts @ [ assign g result elem_cmp ]) ]
+      done;
+      (!stmts, ident g result)
+  | Box_ty elem -> gen_cmp g elem (expr g (Deref a)) (expr g (Deref b))
+  | Refcell_ty elem ->
+      let borrow v =
+        expr g (Deref (expr g (Method_call (v, "borrow", []))))
+      in
+      gen_cmp g elem (borrow a) (borrow b)
+  | Map_ty _ | Set_ty _ | Iter_ty _ | Ref_ty _ | Closure_ty _ ->
+      (* rejected by [supported] before synthesis *)
+      ([], int_lit g 0)
+
+and gen_cmp_opt g payload a b =
+  let x = fresh g "c" in
+  let y = fresh g "c" in
+  let (stmts, inner_cmp) = gen_cmp g payload (ident g x) (ident g y) in
+  let arm pat body = { pat; guard = None; body } in
+  let pat desc = { pdesc = desc; pspan = g.span } in
+  let inner_some =
+    expr g
+      (Match_expr
+         ( b,
+           [ arm
+               (pat (g.ctx.some_pat payload y))
+               { stmts; tail = Some inner_cmp };
+             arm
+               (pat (g.ctx.none_pat payload))
+               { stmts = []; tail = Some (int_lit g 1) } ] ))
+  in
+  let inner_none =
+    expr g
+      (Match_expr
+         ( b,
+           [ arm
+               (pat (g.ctx.some_pat payload y))
+               { stmts = []; tail = Some (neg_one g) };
+             arm
+               (pat (g.ctx.none_pat payload))
+               { stmts = []; tail = Some (int_lit g 0) } ] ))
+  in
+  ( [],
+    expr g
+      (Match_expr
+         ( a,
+           [ arm
+               (pat (g.ctx.some_pat payload x))
+               { stmts = []; tail = Some inner_some };
+             arm
+               (pat (g.ctx.none_pat payload))
+               { stmts = []; tail = Some inner_none } ] )) )
+
+and gen_cmp_res g t e a b =
+  let x = fresh g "c" in
+  let y = fresh g "c" in
+  let (ok_stmts, ok_cmp) = gen_cmp g t (ident g x) (ident g y) in
+  let (err_stmts, err_cmp) = gen_cmp g e (ident g x) (ident g y) in
+  let arm pat body = { pat; guard = None; body } in
+  let pat desc = { pdesc = desc; pspan = g.span } in
+  let inner_ok =
+    expr g
+      (Match_expr
+         ( b,
+           [ arm
+               (pat (g.ctx.ok_pat t e y))
+               { stmts = ok_stmts; tail = Some ok_cmp };
+             arm
+               (pat (g.ctx.err_pat t e y))
+               { stmts = []; tail = Some (neg_one g) } ] ))
+  in
+  let inner_err =
+    expr g
+      (Match_expr
+         ( b,
+           [ arm
+               (pat (g.ctx.ok_pat t e y))
+               { stmts = []; tail = Some (int_lit g 1) };
+             arm
+               (pat (g.ctx.err_pat t e y))
+               { stmts = err_stmts; tail = Some err_cmp } ] ))
   in
   ( [],
     expr g
@@ -787,7 +981,8 @@ let rec gen_default g ty : expr =
 let subset_note =
   "(primitive, string, raw ptr, struct, enum, Vec, array, \
    Box, RefCell, Option, Result, slice, map or set fields \
-   only; Eq/Hash exclude float fields, Copy excludes \
+   only; Eq/Hash/Ord/PartialOrd exclude float fields, \
+   Ord/PartialOrd exclude map/set fields, Copy excludes \
    owning fields)"
 
 let validate_fields ctx span ~kind ~type_name ~variant fields names =
@@ -811,6 +1006,8 @@ let validate_fields ctx span ~kind ~type_name ~variant fields names =
     names
 
 let wants_eq names = List.mem "PartialEq" names || List.mem "Eq" names
+
+let wants_cmp names = List.mem "Ord" names || List.mem "PartialOrd" names
 
 let synthesize_struct ctx span ~validate ~display ~self_name ~self_ty
     ~fields names =
@@ -840,6 +1037,34 @@ let synthesize_struct ctx span ~validate ~display ~self_name ~self_ty
         [ param "other" self_ty ]
         (Prim Sa_types.I1)
         { stmts = !stmts; tail = Some (ident g "__derive_ok") }
+        true
+      :: !methods
+  end;
+  if wants_cmp names then begin
+    let stmts =
+      ref
+        [ stmt g
+            (Let
+               ("__derive_cmp", Some (Prim Sa_types.I64), int_lit g 0)) ]
+    in
+    List.iter
+      (fun (fname, fty) ->
+         let (field_stmts, field_cmp) =
+           gen_cmp g fty (field_of "self" fname) (field_of "other" fname)
+         in
+         stmts :=
+           !stmts
+           @ [ if_stmt g
+                 (expr g
+                    (Binary (Eq, ident g "__derive_cmp", int_lit g 0)))
+                 (field_stmts
+                  @ [ assign g "__derive_cmp" field_cmp ]) ])
+      fields;
+    methods :=
+      mk_method g "cmp"
+        [ param "other" self_ty ]
+        (Prim Sa_types.I64)
+        { stmts = !stmts; tail = Some (ident g "__derive_cmp") }
         true
       :: !methods
   end;
@@ -934,10 +1159,10 @@ let synthesize_enum ctx ?(validate = true) ?display ?self_name
     (fun (v : enum_variant) ->
        List.iter
          (fun (fname, _) ->
-            if fname = "__derive_other" && wants_eq names then
+            if fname = "__derive_other" && (wants_eq names || wants_cmp names) then
               Sla_error.error span
                 (Printf.sprintf
-                   "@derive(PartialEq) on enum '%s': payload field \
+                   "@derive(PartialEq/Ord) on enum '%s': payload field \
                     '%s' of variant '%s' collides with the sla \
                     unit 21 S4d derive synthesis"
                    display fname v.vname))
@@ -1032,6 +1257,92 @@ let synthesize_enum ctx ?(validate = true) ?display ?self_name
     methods :=
       mk_method g "eq" [ param "other" self_ty ]
         (Prim Sa_types.I1) body true
+      :: !methods
+  end;
+  if wants_cmp names then begin
+    (* Variant index decides first: the inner [match] has an
+       arm per variant, returning the index comparison for a
+       different variant and the lexicographic payload [cmp]
+       for the same one. *)
+    let arm idx (v : enum_variant) =
+      let a_binds = bindings "a" v in
+      let copies =
+        if v.vtuple then []
+        else
+          List.mapi
+            (fun i bind ->
+               let (_, fty) = List.nth v.vfields i in
+               let init =
+                 match fty with
+                 | Prim Sa_types.Ptr -> format_call g "{}" [ ident g bind ]
+                 | _ -> ident g bind
+               in
+               stmt g
+                 (Let (Printf.sprintf "__derive_a%d" i, None, init)))
+            a_binds
+      in
+      let inner_arm jdx (w : enum_variant) =
+        let b_binds = bindings "b" w in
+        if jdx <> idx then
+          { pat = pat w b_binds; guard = None;
+            body =
+              { stmts = [];
+                tail =
+                  Some (if idx < jdx then neg_one g else int_lit g 1) } }
+        else begin
+          let stmts =
+            ref
+              [ stmt g
+                  (Let
+                     ( "__derive_cmp", Some (Prim Sa_types.I64),
+                       int_lit g 0 )) ]
+          in
+          List.iteri
+            (fun i (_, fty) ->
+               let (field_stmts, field_cmp) =
+                 gen_cmp g fty
+                   (ident g (Printf.sprintf "__derive_a%d" i))
+                   (ident g (List.nth b_binds i))
+               in
+               stmts :=
+                 !stmts
+                 @ [ if_stmt g
+                       (expr g
+                          (Binary
+                             (Eq, ident g "__derive_cmp", int_lit g 0)))
+                       (field_stmts
+                        @ [ assign g "__derive_cmp" field_cmp ]) ])
+            v.vfields;
+          { pat = pat w b_binds; guard = None;
+            body =
+              { stmts = !stmts; tail = Some (ident g "__derive_cmp") } }
+        end
+      in
+      let inner =
+        expr g
+          (Match_expr
+             ( ident g "__derive_other",
+               List.mapi inner_arm ed.evariants ))
+      in
+      { pat = pat v a_binds; guard = None;
+        body = { stmts = copies; tail = Some inner } }
+    in
+    let body =
+      match ed.evariants with
+      | [] -> { stmts = []; tail = Some (int_lit g 0) }
+      | variants ->
+          { stmts =
+              [ stmt g
+                  (Let ("__derive_other", None, ident g "other")) ];
+            tail =
+              Some
+                (expr g
+                   (Match_expr
+                      (ident g "self", List.mapi arm variants))) }
+    in
+    methods :=
+      mk_method g "cmp" [ param "other" self_ty ]
+        (Prim Sa_types.I64) body true
       :: !methods
   end;
   if List.mem "Debug" names then begin

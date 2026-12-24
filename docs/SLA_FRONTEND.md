@@ -1949,8 +1949,23 @@ strings, variant-index seed for enums), and
 `@derive(Default)` synthesizes the associated function
 `default() -> Self` over field/payload defaults (an enum
 defaults to its first variant, `Result` to `Ok`, an empty
-enum is a loud error).  Field/payload types recurse:
-primitives, string (via `str_eq`), raw ptr, struct/enum/
+enum is a loud error).  `@derive(Ord)` / `@derive(PartialOrd)`
+synthesize `cmp(self, other) -> i64` returning `-1`/`0`/`1`
+(both together emit one `cmp`): lexicographic over fields in
+declaration order, enum variant index first then payloads,
+`None` before `Some`, `Ok` before `Err`, strings
+lexicographic, `Vec`/slice elementwise then length, arrays
+unrolled, `Box`/`RefCell` through the deref.  Float fields
+and map/set fields (including `Vec<HashMap<...>>`) are loud
+for `Ord`/`PartialOrd` — no total order, as in Rust — and a
+nested struct/enum field recurses through its own `cmp`
+(a missing derive is a loud unknown-method error).  The
+`<`/`<=`/`>`/`>=` operators on a struct/enum with a `cmp`
+method (derived or hand-written) are sugar for `cmp`
+against zero, like `==`/`!=` for `eq`; without one they stay
+loud aggregate errors.  `Ord` alone does not synthesize
+`eq`: the derives stay independent in this subset.
+Field/payload types recurse: primitives, string (via `str_eq`), raw ptr, struct/enum/
 generic-instantiation fields through their own derived
 methods (a missing derive there is a loud unknown-method
 error at lowering), and container fields — `Vec<T>`
@@ -2011,8 +2026,19 @@ iteration).  `Default` is the empty collection; `Copy` over a
 map/set field is loud.  Slice fields `&[T]` derive
 elementwise like `Vec<T>` (debug `[a, b]`), are always
 `Copy` (a non-owning pair), and default to the empty slice;
-`Eq`/`Hash` over float elements stay loud.  Iter/closure/ref
-field types, other derive names, duplicates, empty lists and
+`Eq`/`Hash` over float elements stay loud.  A `Vec` of
+collections (`Vec<HashMap<string, i32>>`, `Vec<HashSet<i32>>`,
+`Vec<BTreeMap<string, i32>>`, nested `Vec<Vec<HashMap<...>>>`)
+is a first-class element type: each element slot is the
+32-byte collection home, pushes/index reads and writes/
+`pop().unwrap()`/`remove`/parameters/returns deep-copy like
+a nested `Vec` element, `a.ms[0].insert(...)` / `.get(...)`
+mutate the element in place, `Vec` `==` compares map/set
+elements order-insensitively, and the derives recurse into
+the elements (`Debug` prints `[{"a": 1}, ...]`, `eq`/`hash`
+order-insensitive per element, `Default` the empty `Vec`,
+`Clone` deep).  Slices/arrays/`Box` of maps/sets stay loud.
+Iter/closure/ref field types, other derive names, duplicates, empty lists and
 `@derive` on non-struct/enum declarations are loud errors.
 Async/@derive sources dump SA byte-identical to their
 plain/hand-written equivalents where the hand-written form

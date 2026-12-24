@@ -2158,15 +2158,16 @@ let parse_macro_decl st =
 (* [@derive(...)] on a struct/enum (unit 21 S4d); synthesis
    lives in [Sla_derive] (shared with monomorphization).
    [Clone]/[Copy] generate no code; [Debug]/[PartialEq]/[Eq]/
-   [Hash]/[Default] synthesize [debug]/[eq]/[hash]/[default]
+   [Hash]/[Default]/[Ord]/[PartialOrd] synthesize
+   [debug]/[eq]/[hash]/[default]/[cmp]
    methods over the fields/payloads, recursing into container
    fields ([Vec]/array/[Box]/[RefCell]/[Option]/[Result]/
    slice/map/set).
    A generic struct/enum cannot synthesize at parse time (a
    [T] field compares differently per instantiation), so it
    emits a marker [impl] ([__derive_eq]/[__derive_debug]/
-   [__derive_hash]/[__derive_default]/[__derive_copy]
-   methods) that
+   [__derive_hash]/[__derive_default]/[__derive_copy]/
+   [__derive_cmp] methods) that
    monomorphization expands per instantiation over the
    concrete field types, loudly rejecting instantiations
    whose fields fall outside the subset.  Other derive names,
@@ -2235,6 +2236,13 @@ let derive_marker_impl sp tparams type_name default_tail names =
     methods :=
       marker "__derive_copy" [] (Prim Sa_types.Void)
         (expr (Int_lit ("0", None))) true
+      :: !methods;
+  if Sla_derive.wants_cmp names then
+    methods :=
+      marker "__derive_cmp"
+        [ { pname = "other"; pty = self_ty;
+            pborrow = false; pref = false } ]
+        (Prim Sa_types.I64) (expr (Int_lit ("0", None))) true
       :: !methods;
   match !methods with
   | [] -> []
@@ -2310,14 +2318,15 @@ let parse_derive_decl st =
           not
             (List.mem name
                [ "Clone"; "Debug"; "PartialEq"; "Eq"; "Hash";
-                 "Default"; "Copy" ])
+                 "Default"; "Copy"; "Ord"; "PartialOrd" ])
         then
           err st
             (Printf.sprintf
                "@derive(%s) is not in the sla unit 21 S4d subset \
                 (only @derive(Clone), @derive(Debug), \
                 @derive(PartialEq), @derive(Eq), @derive(Hash), \
-                @derive(Default) and @derive(Copy) are supported)"
+                @derive(Default), @derive(Copy), @derive(Ord) \
+                and @derive(PartialOrd) are supported)"
                name);
         if List.mem name !names then
           err st

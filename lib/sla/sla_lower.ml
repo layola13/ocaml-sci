@@ -964,8 +964,24 @@ let build_layouts (prog : program) :
            (Box/RefCell elements are a later slice)"
     | Array_ty _ ->
         err span "Vec of fixed arrays is not in the sla unit 8 subset"
-    | Map_ty _ | Set_ty _ ->
-        err span "Vec of maps/sets is not in the sla unit 10 subset"
+    | Map_ty (kind, key) | Set_ty (kind, key) ->
+        (* Unit 21 S4d: a map/set element slot is its 32-byte
+           collection home, like a nested Vec element; the
+           key type is written in the element type, so it is
+           already resolved (B-tree [i32] keys stay loud). *)
+        (match !key with
+         | Some Str_key -> ()
+         | Some I32_key ->
+             if kind = Btree then
+               err span
+                 "B-tree collections with i32 keys are not in \
+                  the sla unit 10 subset (the referee gates \
+                  B-tree integer keys loudly, gaps #30/#16)"
+         | None ->
+             err span
+               "map/set element key type is not resolved in sla \
+                unit 21 S4d (write Vec<HashMap<string, i32>> / \
+                Vec<HashSet<i32>> in the element type)")
     | Closure_ty _ ->
         err span
           "Vec of closures is not in the sla unit 12 subset \
@@ -7241,9 +7257,23 @@ and vec_check_elem ctx span elem =
   | Array_ty _ ->
       err span
         "Vec of fixed arrays is not in the sla unit 8 subset"
-  | Map_ty _ | Set_ty _ ->
-      err span
-        "Vec of maps/sets is not in the sla unit 10 subset"
+  | Map_ty (kind, key) | Set_ty (kind, key) ->
+      (* Unit 21 S4d: map/set elements (32-byte collection
+         home slots); key validation as in
+         [check_vec_field_elem]. *)
+      (match !key with
+       | Some Str_key -> ()
+       | Some I32_key ->
+           if kind = Btree then
+             err span
+               "B-tree collections with i32 keys are not in \
+                the sla unit 10 subset (the referee gates \
+                B-tree integer keys loudly, gaps #30/#16)"
+       | None ->
+           err span
+             "map/set element key type is not resolved in sla \
+              unit 21 S4d (write Vec<HashMap<string, i32>> / \
+              Vec<HashSet<i32>> in the element type)")
   | Closure_ty _ ->
       err span
         "Vec of closures is not in the sla unit 12 subset \
@@ -7279,7 +7309,7 @@ and vec_elem_stride ctx span elem =
   | Vec_ty _ -> 32
   | Raw_ptr -> err span "internal: vec stride of a raw ptr element"
   | Array_ty _ -> err span "internal: vec stride of an array element"
-  | Map_ty _ | Set_ty _ -> err span "internal: vec stride of a map/set element"
+  | Map_ty _ | Set_ty _ -> 32 (* unit 21 S4d: collection home slot *)
   | Closure_ty _ -> err span "internal: vec stride of a closure element"
   | Iter_ty _ -> err span "internal: vec stride of an iterator element"
   | Slice_ty _ -> 16 (* unit 21 slice S2: ptr+len pair slot *)
@@ -7345,7 +7375,7 @@ and vec_copy_elem ctx span dst src elem =
   | Vec_ty inner -> vec_copy_into ctx span dst src inner
   | Raw_ptr -> err span "internal: vec copy of a raw ptr element"
   | Array_ty _ -> err span "internal: vec copy of an array element"
-  | Map_ty _ | Set_ty _ -> err span "internal: vec copy of a map/set element"
+  | Map_ty _ | Set_ty _ -> coll_copy_into ctx span dst src elem
   | Closure_ty _ -> err span "internal: vec copy of a closure element"
   | Iter_ty _ -> err span "internal: vec copy of an iterator element"
   | Slice_ty _ ->
@@ -7748,7 +7778,7 @@ and iter_bind_elem ctx (e : expr) addr elem pname denv =
            (prim_name wide));
       let w = wrap ctx e.espan (Reg ev) t in
       (pname, (operand_text w, elem, false)) :: denv
-  | Struct_ty _ | Enum_ty _ | Vec_ty _ ->
+  | Struct_ty _ | Enum_ty _ | Vec_ty _ | Map_ty _ | Set_ty _ ->
       (pname, (addr, elem, true)) :: denv
   | _ ->
       err e.espan
@@ -8323,7 +8353,7 @@ and lower_vec_index_read ctx env (e : expr) target idx elem
       emit_terminator ctx "panic(32)";
       emit_label ctx l_end;
       (Reg result, Prim t)
-  | Struct_ty _ | Enum_ty _ | Vec_ty _ ->
+  | Struct_ty _ | Enum_ty _ | Vec_ty _ | Map_ty _ | Set_ty _ ->
       let (ptr, _elem) = vec_elem_home ctx env e in
       (Reg ptr, elem)
   | Slice_ty _ ->
@@ -8359,8 +8389,6 @@ and lower_vec_index_read ctx env (e : expr) target idx elem
          elements are a later slice)"
   | Array_ty _ ->
       err e.espan "Vec of fixed arrays is not in the sla unit 8 subset"
-  | Map_ty _ | Set_ty _ ->
-      err e.espan "Vec of maps/sets is not in the sla unit 10 subset"
   | Closure_ty _ ->
       err e.espan
         "Vec of closures is not in the sla unit 12 subset \
@@ -8498,6 +8526,22 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
             (Printf.sprintf "store %s+0, %s as ptr" addr ptr);
           emit ctx
             (Printf.sprintf "store %s+8, %s as u64" addr len)
+    | Map_ty _ | Set_ty _ ->
+        (* Map/set element (unit 21 S4d): materialise into a
+           staging home first (it guards against [src]
+           aliasing the pushed Vec's own buffer across a
+           grow), then move/copy into the slot like a nested
+           Vec element. *)
+        let (src, sty) = lower_coll_value ctx env arg in
+        if not (coll_compat elem sty) then
+          err arg.espan
+            (Printf.sprintf
+               "push argument has type %s, expected %s"
+               (ty_name sty) (ty_name elem));
+        let tmp = vec_home_alloc ctx in
+        coll_copy_into ctx arg.espan tmp src elem;
+        if move_on then (fun addr -> move_home ctx "push_coll" addr tmp 32)
+        else (fun addr -> coll_copy_into ctx arg.espan addr tmp elem)
     | Ref_ty _ ->
         err arg.espan
           "Vec of references is not in the sla unit 21 subset \
@@ -8508,8 +8552,6 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
            elements are a later slice)"
     | Array_ty _ ->
         err arg.espan "Vec of fixed arrays is not in the sla unit 8 subset"
-    | Map_ty _ | Set_ty _ ->
-        err arg.espan "Vec of maps/sets is not in the sla unit 10 subset"
     | Closure_ty _ ->
         err arg.espan
           "Vec of closures is not in the sla unit 12 subset \
@@ -8539,7 +8581,8 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
     && (memcpy_elem_ok elem
         || (move_on
             && (match elem with
-                | Struct_ty _ | Enum_ty _ | Vec_ty _ -> stride mod 8 = 0
+                | Struct_ty _ | Enum_ty _ | Vec_ty _ | Map_ty _
+                | Set_ty _ -> stride mod 8 = 0
                 | _ -> false)))
   in
   if vgrow_on && word_grow then begin
@@ -8594,7 +8637,8 @@ and vec_push ctx env (e : expr) home elem arg : operand * ty =
   let grow_move =
     move_on
     && (match elem with
-        | Struct_ty _ | Enum_ty _ | Vec_ty _ -> stride mod 8 = 0
+        | Struct_ty _ | Enum_ty _ | Vec_ty _ | Map_ty _ | Set_ty _ ->
+            stride mod 8 = 0
         | _ -> false)
   in
   let grow_into root idx =
@@ -8735,7 +8779,7 @@ and vec_pop_unwrap ctx _env (e : expr) home elem : operand * ty =
     | Prim _ -> None
     | Struct_ty _ | Enum_ty _ ->
         Some (aggregate_alloc ctx (aggregate_size ctx e.espan elem))
-    | Vec_ty _ -> Some (vec_home_alloc ctx)
+    | Vec_ty _ | Map_ty _ | Set_ty _ -> Some (vec_home_alloc ctx)
     | Slice_ty _ -> None (* pair result slots below *)
     | Ref_ty _ ->
         err e.espan
@@ -8747,8 +8791,6 @@ and vec_pop_unwrap ctx _env (e : expr) home elem : operand * ty =
            elements are a later slice)"
     | Array_ty _ ->
         err e.espan "Vec of fixed arrays is not in the sla unit 8 subset"
-    | Map_ty _ | Set_ty _ ->
-        err e.espan "Vec of maps/sets is not in the sla unit 10 subset"
     | Closure_ty _ ->
         err e.espan
           "Vec of closures is not in the sla unit 12 subset \
@@ -8825,6 +8867,8 @@ and vec_pop_unwrap ctx _env (e : expr) home elem : operand * ty =
    | (Struct_ty _ | Enum_ty _), _, Some dst ->
        copy_aggregate ctx e.espan dst addr elem
    | Vec_ty inner, _, Some dst -> vec_copy_into ctx e.espan dst addr inner
+   | (Map_ty _ | Set_ty _), _, Some dst ->
+       coll_copy_into ctx e.espan dst addr elem
    | _ -> err e.espan "internal: vec pop result shape");
   emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
   emit_label ctx l_none;
@@ -8866,7 +8910,7 @@ and vec_remove ctx env (e : expr) home elem idx : operand * ty =
     | Prim _ -> None
     | Struct_ty _ | Enum_ty _ ->
         Some (aggregate_alloc ctx (aggregate_size ctx e.espan elem))
-    | Vec_ty _ -> Some (vec_home_alloc ctx)
+    | Vec_ty _ | Map_ty _ | Set_ty _ -> Some (vec_home_alloc ctx)
     | Slice_ty _ -> None (* pair result slots below *)
     | Ref_ty _ ->
         err e.espan
@@ -8878,8 +8922,6 @@ and vec_remove ctx env (e : expr) home elem idx : operand * ty =
            elements are a later slice)"
     | Array_ty _ ->
         err e.espan "Vec of fixed arrays is not in the sla unit 8 subset"
-    | Map_ty _ | Set_ty _ ->
-        err e.espan "Vec of maps/sets is not in the sla unit 10 subset"
     | Closure_ty _ ->
         err e.espan
           "Vec of closures is not in the sla unit 12 subset \
@@ -8958,6 +9000,8 @@ and vec_remove ctx env (e : expr) home elem idx : operand * ty =
    | (Struct_ty _ | Enum_ty _), _, Some dst ->
        copy_aggregate ctx e.espan dst addr elem
    | Vec_ty inner, _, Some dst -> vec_copy_into ctx e.espan dst addr inner
+   | (Map_ty _ | Set_ty _), _, Some dst ->
+       coll_copy_into ctx e.espan dst addr elem
    | _ -> err e.espan "internal: vec remove result shape");
   emit ctx (Printf.sprintf "!%s" addr);
   (* Shift the tail forward: for i in ix..len-1, elem[i] = elem[i+1]. *)
@@ -9478,7 +9522,12 @@ and coll_copy_into ctx span dst src (ty : ty) =
   emit_label ctx l_end;
   emit ctx (Printf.sprintf "store %s+0, %s as ptr" dst dst_buf);
   emit ctx (Printf.sprintf "store %s+8, %s as u64" dst n);
-  emit ctx (Printf.sprintf "store %s+16, %s as u64" dst n)
+  emit ctx (Printf.sprintf "store %s+16, %s as u64" dst n);
+  (* The home's +24 root index names this buffer generation,
+     like a Vec home copy (a fresh Vec element slot otherwise
+     keeps whatever word the buffer allocation left there). *)
+  let idx = vec_root_add ctx dst dst_buf in
+  vec_store_root_idx ctx dst idx
 
 (* Lower a map/set-valued expression to its home register
    and type. *)
@@ -9521,6 +9570,16 @@ and lower_coll_value ctx env (e : expr) : string * ty =
   | Assoc_call (("HashMap" | "BTreeMap" | "HashSet" | "BTreeSet"), _, _) ->
       let (opnd, ty) = lower_expr ctx env ~expected:None e in
       (operand_text opnd, ty)
+  | Index _ -> (
+      (* A map/set Vec element (unit 21 S4d): its home is the
+         element slot inside the Vec buffer. *)
+      match static_ty ctx env e with
+      | Some (Map_ty _ | Set_ty _ as ty) ->
+          let (ptr, _elem) = vec_elem_home ctx env e in
+          (ptr, ty)
+      | _ ->
+          err e.espan
+            "expected a map or set value in sla unit 10")
   | Call _ | Method_call _ | If_expr _ | Match_expr _ ->
       let (opnd, ty) = lower_expr ctx env ~expected:None e in
       (match ty with
@@ -9531,9 +9590,92 @@ and lower_coll_value ctx env (e : expr) : string * ty =
                 "expected a map or set value, got %s" (ty_name ty)))
   | _ ->
       err e.espan
-        "expected a map or set value (a map/set variable or \
-         field, a HashMap::new() constructor, a call, or a \
-         value branch) in sla unit 10"
+        "expected a map or set value (a map/set variable, \
+         field or Vec element, a HashMap::new() constructor, \
+         a call, or a value branch) in sla unit 10"
+
+(* Map/set content equality (unit 21 S4d, for [Vec] element
+   equality): order-insensitive, like the derived [eq] —
+   equal lengths and every entry of [a] present in [b] with
+   the same value. *)
+and coll_content_eq ctx span a_home b_home ty : string =
+  let (is_map, key) =
+    match ty with
+    | Map_ty (_, keyref) | Set_ty (_, keyref) -> (
+        match !keyref with
+        | Some k -> (match ty with Map_ty _ -> (true, k) | _ -> (false, k))
+        | None ->
+            err span
+              "cannot compare a map/set whose key type is not \
+               yet inferred in sla unit 21 S4d")
+    | _ -> err span "internal: coll equality of a non-collection"
+  in
+  let stride = coll_stride is_map key in
+  let la = vec_load_len ctx a_home in
+  let lb = vec_load_len ctx b_home in
+  let result = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = 0 as i1" result);
+  let leneq = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = eq %s, %s" leneq la lb);
+  let l_loop = fresh_label ctx "CEQ_LOOP" in
+  let l_end = fresh_label ctx "CEQ_END" in
+  emit_terminator ctx
+    (Printf.sprintf "br %s -> %s, %s" leneq l_loop l_end);
+  emit_label ctx l_loop;
+  let ba = vec_load_buf ctx a_home in
+  let i = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = 0 as u64" i);
+  let ok = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = 1 as i1" ok);
+  let l_cond = fresh_label ctx "CEQ_COND" in
+  let l_body = fresh_label ctx "CEQ_BODY" in
+  let l_done = fresh_label ctx "CEQ_DONE" in
+  emit_label ctx l_cond;
+  let more = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = ult %s, %s" more i la);
+  emit_terminator ctx
+    (Printf.sprintf "br %s -> %s, %s" more l_body l_done);
+  emit_label ctx l_body;
+  let off = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = mul %s, %d" off i stride);
+  let pa = fresh_reg ctx in
+  emit ctx (Printf.sprintf "%s = ptr_add %s, %s" pa ba off);
+  Hashtbl.replace ctx.addr_canon pa (vec_canon ctx ba ^ "+dyn");
+  let keymat =
+    match key with
+    | Str_key ->
+        let kp = fresh_reg ctx in
+        emit ctx (Printf.sprintf "%s = load %s+0 as ptr" kp pa);
+        let kl = fresh_reg ctx in
+        emit ctx (Printf.sprintf "%s = load %s+8 as u64" kl pa);
+        `Str (kp, kl)
+    | I32_key ->
+        let kv = fresh_reg ctx in
+        emit ctx (Printf.sprintf "%s = load %s+0 as i32" kv pa);
+        `I32 kv
+  in
+  coll_lookup ctx b_home is_map key keymat
+    (fun ep l_lookup_end ->
+       if is_map then begin
+         let voff = match key with Str_key -> 16 | I32_key -> 4 in
+         let va = fresh_reg ctx in
+         emit ctx (Printf.sprintf "%s = load %s+%d as i32" va pa voff);
+         let vb = fresh_reg ctx in
+         emit ctx (Printf.sprintf "%s = load %s+%d as i32" vb ep voff);
+         let veq = fresh_reg ctx in
+         emit ctx (Printf.sprintf "%s = eq %s, %s" veq va vb);
+         emit ctx (Printf.sprintf "%s = and %s, %s" ok ok veq)
+       end;
+       emit ctx (Printf.sprintf "!%s" ep);
+       emit_terminator ctx (Printf.sprintf "jmp %s" l_lookup_end))
+    (fun () -> emit ctx (Printf.sprintf "%s = 0 as i1" ok));
+  emit ctx (Printf.sprintf "^%s" pa);
+  emit ctx (Printf.sprintf "%s = add %s, 1" i i);
+  emit_terminator ctx (Printf.sprintf "jmp %s" l_cond);
+  emit_label ctx l_done;
+  emit ctx (Printf.sprintf "%s = %s" result ok);
+  emit_label ctx l_end;
+  result
 
 (* Vec content equality: lengths equal and every element
    equal (scalar [eq], nested Vecs recurse, struct elements
@@ -9607,8 +9749,7 @@ and vec_elem_eq ctx span a_addr b_addr elem : string =
            ename)
   | Array_ty _ ->
       err span "Vec of fixed arrays is not in the sla unit 8 subset"
-  | Map_ty _ | Set_ty _ ->
-      err span "Vec of maps/sets is not in the sla unit 10 subset"
+  | Map_ty _ | Set_ty _ -> coll_content_eq ctx span a_addr b_addr elem
   | Closure_ty _ ->
       err span
         "Vec of closures is not in the sla unit 12 subset \
@@ -9887,6 +10028,7 @@ and dc_fixup_cost ctx span visiting ty =
 and dc_elem_copy_cost ctx span visiting = function
   | Struct_ty _ | Enum_ty _ as ty -> dc_copy_cost ctx span visiting ty
   | Vec_ty elem -> 55 + dc_elem_copy_cost ctx span visiting elem
+  | Map_ty _ | Set_ty _ -> 55
   | _ -> 2
 
 and dc_copy_cost ctx span visiting ty =
@@ -13949,23 +14091,35 @@ and lower_binary ctx env ~expected (e : expr) op a b =
   (* Struct/enum [==]/[!=] sugar (unit 21 S4d): when the
      type has an [eq] method (derived [PartialEq]/[Eq] or
      hand-written), [a == b] is [a.eq(b)] and [a != b] its
-     negation.  Without an [eq] method the aggregate binary
-     error below still fires loudly. *)
+     negation.  Likewise [<]/[<=]/[>]/[>=] are [a.cmp(b)]
+     against zero when the type has a [cmp] method (derived
+     [Ord]/[PartialOrd] or hand-written).  Without the
+     method the aggregate binary error below still fires
+     loudly. *)
   (match op with
-   | Eq | Ne -> (
+   | Eq | Ne | Lt | Le | Gt | Ge -> (
+       let mname = match op with Eq | Ne -> "eq" | _ -> "cmp" in
        match (static_ty ctx env a, static_ty ctx env b) with
        | Some (Struct_ty n), Some (Struct_ty m)
        | Some (Enum_ty n), Some (Enum_ty m)
          when n = m
-              && (match Hashtbl.find_opt ctx.methods (n, "eq") with
+              && (match Hashtbl.find_opt ctx.methods (n, mname) with
                   | Some (_, true) -> true
                   | _ -> false) ->
            let call =
-             { edesc = Method_call (a, "eq", [ b ]); espan = e.espan }
+             { edesc = Method_call (a, mname, [ b ]); espan = e.espan }
            in
            let call =
-             if op = Eq then call
-             else { edesc = Unary (Not, call); espan = e.espan }
+             match op with
+             | Eq -> call
+             | Ne -> { edesc = Unary (Not, call); espan = e.espan }
+             | _ ->
+                 { edesc =
+                     Binary
+                       (op, call,
+                        { edesc = Int_lit ("0", None);
+                          espan = e.espan });
+                   espan = e.espan }
            in
            lower_expr ctx env ~expected call
        | _ -> lower_binary_vec ctx env ~expected e op a b)
