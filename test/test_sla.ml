@@ -6031,7 +6031,35 @@ let test_bq_demos () =
        for x in mk() { s = s + x; } \
        let w: Vec<i32> = Vec::new(); w.push(1); w.push(2); \
        for y in w.iter() { s = s + y; } return s; }"
-    18
+    18;
+  (* CD: SLA string consts carry an explicit NUL terminator,
+     so a [ptr] array element passed to a [ptr] parameter
+     (length by NUL scan) does not read through into the
+     adjacent const.  Demo rosetta 68 shape. *)
+  expect_run "cd ptr array elem to ptr param str_eq"
+    "fn token_value(token: ptr) -> i32 { \
+       if str_eq(token, \"let\") { return 10; }; \
+       if str_eq(token, \"=\") { return 3; }; \
+       if str_eq(token, \"x\") { return 1; }; return 1; } \
+     fn token_score(tokens: [ptr; 4]) -> i32 { \
+       let score: i32 = 0; \
+       for token in tokens { \
+         score = score + token_value(token); } \
+       return score; } \
+     fn main() -> i32 { \
+       let tokens = [\"let\", \"x\", \"=\", \"1\"]; \
+       return token_score(tokens); }"
+    15;
+  expect_run "cd ptr param adjacent const len"
+    "fn v(tok: ptr) -> i32 { return STR_LEN(tok) as i32; } \
+     fn main() -> i32 { let t = [\"let\", \"x\"]; \
+       return v(t[0]) * 10 + v(t[1]); }"
+    31;
+  expect_run "cd ptr param literal still"
+    "fn v(tok: ptr) -> i32 { \
+       if str_eq(tok, \"let\") { return 10; }; return 1; } \
+     fn main() -> i32 { return v(\"let\") + v(\"x\"); }"
+    11
 
 
 let () =

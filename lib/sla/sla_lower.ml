@@ -22579,8 +22579,16 @@ let lower_program (prog : program) : string =
            (fun c n acc -> if n = name then c else acc)
            ctx.consts ""
        in
+       (* CD: terminate the blob with an explicit NUL.  A raw
+          [ptr] parameter reads its string length by NUL scan
+          (unit 20), and adjacent unterminated consts read
+          through into each other (demo 68: ["let", "x"] gave
+          "let" length 4 once the element travelled through a
+          [ptr] parameter).  The length metadata in [str_lens]
+          stays the content length; only the blob grows. *)
        Buffer.add_string head
-         ("@const " ^ (name) ^ " = utf8:\"" ^ ((escape_utf8 content)) ^ "\"\n"))
+         ("@const " ^ (name) ^ " = utf8:\""
+          ^ ((escape_utf8 (content ^ "\000"))) ^ "\"\n"))
     (List.rev ctx.const_order);
   if ctx.const_order <> [] then Buffer.add_char head '\n';
   if ctx.need_str_eq_helper then
