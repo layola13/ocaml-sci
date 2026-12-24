@@ -335,7 +335,13 @@ let () =
        (tail_head_flags
           "call @__sla_release_Bag()\ncall @__sla_move_48()\n"));
   check_eq "tail flags unknown falls back" (fun s -> s) "NONE"
+    (show_flags (tail_head_flags "call @__sla_wat_thing()\n"));
+  check_eq "tail flags method def is not tail" (fun s -> s) ""
     (show_flags (tail_head_flags "call @__sla_m_Bag_get()\n"));
+  check_eq "tail reqs bare generated local ignored" (fun s -> s) ""
+    (show_tail
+       (tail_requirements
+          "    __sla_place_old = const 0\n    __sla_opt_payload = __sla_place_old\n"));
   check_eq "classify vcopy family" (fun s -> s) "vcopy"
     (match classify_helper "__sla_vcopy_i64" with
      | Body_fixpoint f -> f
@@ -372,6 +378,8 @@ let () =
     "need_print_extern|need_print_bool|||true,false"
     (show_plan (skeleton_plan [ "call @__sla_print_bool()\n" ]));
   check_eq "plan unknown falls back" (fun s -> s) "NONE"
+    (show_plan (skeleton_plan [ "call @__sla_wat_thing()\n" ]));
+  check_eq "plan method def ignored, not unknown" (fun s -> s) "||||"
     (show_plan (skeleton_plan [ "call @__sla_m_Bag_get()\n" ]));
   check_eq "plan empty" (fun s -> s) "||||"
     (show_plan (skeleton_plan [ "@foo():\n    sla_t1 = const 1\n" ]));
@@ -411,10 +419,150 @@ let () =
        (audit_skeleton_plan
           ("@const SLA_STR_1 = utf8:\"zzz\"\n"
            ^ "@main() -> i64:\n    return 0\n")));
+  check "audit flags body helper outside closure"
+    (audit_skeleton_plan
+       (whole ^ "@__sla_release_Zzz(dst: ptr) -> void:\n    return\n")
+     <> []);
+  check "audit flags unknown inside helper body"
+    (audit_skeleton_plan
+       ("@main() -> i64:\n    call @__sla_deepcopy_Bag()\n    return 0\n\n"
+        ^ "@__sla_deepcopy_Bag(dst: ptr, src: ptr) -> void:\n"
+        ^ "    call @__sla_wat_thing()\n    return\n")
+     <> []);
   check_eq "audit empty program" (fun s -> s) ""
     (String.concat ";"
        (audit_skeleton_plan
           "// generated\n@main() -> i64:\nL_ENTRY:\n    return 0\n"));
+
+  (* layer 2b step 5: audit against real [lower_program] output.
+     Sources are known positives lifted from test_sla.ml; each
+     entry also names output tokens that must be present, so a
+     corpus entry cannot silently stop triggering the tail
+     family it is there to cover. *)
+  let contains hay needle =
+    let n = String.length hay and m = String.length needle in
+    let rec go i =
+      i + m <= n && (String.sub hay i m = needle || go (i + 1))
+    in
+    go 0
+  in
+  let corpus =
+    [ ("plain", "fn main() -> i32 { return 0; }", [ "@main" ]);
+      ("println string",
+       "fn main() -> i32 { println(\"hello world\"); return 0; }",
+       [ "sa_print_bytes"; "\"hello world\"" ]);
+      ("print i64 negative",
+       "fn main() -> i32 { println(\"{}\", -(2 + 3)); return 0; }",
+       [ "__sla_print_i64"; "\"0123456789\""; "\"-\"" ]);
+      ("print u64 max",
+       "fn main() -> i32 { let x: u64 = 18446744073709551615; \
+        println(\"{}\", x); return 0; }",
+       [ "__sla_print_u64"; "\"0123456789\"" ]);
+      ("print bool",
+       "fn main() -> i32 { println(\"{}\", 5 > 3); \
+        println(\"{}\", 5 == 3); return 0; }",
+       [ "__sla_print_bool"; "\"true\""; "\"false\"" ]);
+      ("float format",
+       "fn main() -> i32 { println(\"{}\", 1.5); return 0; }",
+       [ "sa_fmt_f64_shortest_into" ]);
+      ("format value bool+negative",
+       "fn main() -> i32 { println(format(\"b={} {}\", true, false)); \
+        if !str_eq(format(\"{}\", 0 - 42), \"-42\") { return 1; }; \
+        return 0; }",
+       [ "__sla_copy_bytes"; "__sla_write_bool"; "__sla_write_i64";
+         "\"true\""; "\"false\"" ]);
+      ("str_eq",
+       "fn main() -> i32 { let a = \"same\"; let b = \"same\"; \
+        if str_eq(a, b) { return 7; }; return 0; }",
+       [ "__sla_str_eq" ]);
+      ("string relational",
+       "fn main() -> i32 { let s = \"mid\"; let r = 0; \
+        if s > \"abc\" { r = r + 1; }; if s < \"zzz\" { r = r + 2; }; \
+        return r; }",
+       [ "__sla_str_cmp" ]);
+      ("vec push+print",
+       "fn main() -> i32 { let v: Vec<i32> = Vec::new(); \
+        let i = 0; while i < 40 { v.push(i); i += 1; } \
+        println(\"{}\", len(v)); return 0; }",
+       [ "__sla_vgrow"; "__sla_print_i64" ]);
+      ("vec copy isolation",
+       "fn main() -> i32 { let a: Vec<i32> = Vec::new(); a.push(1); \
+        let b = a; b.push(2); \
+        if len(a) != 1 { return 1; }; if len(b) != 2 { return 2; }; \
+        return 0; }",
+       [ "__sla_vcopy_" ]);
+      ("nested vec",
+       "fn main() -> i32 { let outer: Vec<Vec<i32>> = Vec::new(); \
+        let inner: Vec<i32> = Vec::new(); \
+        inner.push(1); inner.push(2); outer.push(inner); \
+        println(\"{},{}\", len(outer), len(outer[0])); return 0; }",
+       [ "__sla_vcopy_"; "__sla_relelems_" ]);
+      ("owned agg array deepcopy",
+       "struct W { vs: Vec<i32>, n: i32 } \
+        fn make() -> W { let vs: Vec<i32> = Vec::new(); vs.push(7); \
+        return W { vs: vs, n: 1 }; } \
+        fn main() -> i32 { let a = [make(); 2]; \
+        a[0] = W { vs: Vec::new(), n: 5 }; \
+        return a[0].n + a[1].vs[0]; }",
+       [ "__sla_deepcopy_"; "__sla_move_" ]);
+      ("struct vec field release",
+       "struct W { n: i32, vs: Vec<i32> } \
+        fn make() -> W { let vs: Vec<i32> = Vec::new(); vs.push(7); \
+        return W { n: 1, vs: vs }; } \
+        fn main() -> i32 { let a = make(); let b = a; \
+        a = make(); return b.n + b.vs[0] + a.vs[0]; }",
+       [ "__sla_release_" ]);
+      ("vec of owned struct",
+       "struct W { n: i32, vs: Vec<i32> } \
+        fn main() -> i32 { let v: Vec<W> = Vec::new(); \
+        let vs: Vec<i32> = Vec::new(); vs.push(3); \
+        v.push(W { n: 1, vs: vs }); let u = v; \
+        return u[0].n + u[0].vs[0]; }",
+       [ "__sla_deepcopy_"; "__sla_release_"; "__sla_relelems_" ]);
+      ("recursive struct vec",
+       "struct Node { n: i32, kids: Vec<Node> } \
+        fn main() -> i32 { let v: Vec<Node> = Vec::new(); \
+        v.push(Node { n: 1, kids: Vec::new() }); let u = v; \
+        return u[0].n; }",
+       [ "__sla_deepcopy_Node" ]);
+      ("impl method",
+       "struct C { n: i32 } \
+        impl C { fn bump(self) -> i32 { self.n = self.n + 1; \
+        return self.n; } } \
+        fn main() -> i32 { let a = [C { n: 1 }; 2]; \
+        return a[1].bump() * 10 + a[1].n; }",
+       [ "__sla_m_C_bump" ]);
+      ("struct string field",
+       "struct O { s: string, n: i32 } \
+        fn main() -> i32 { let o = O { s: \"hi\", n: 1 }; \
+        println(\"{}\", o.s); \
+        if str_eq(o.s, \"hi\") { return 1; }; return 0; }",
+       [ "__sla_str_eq"; "\"hi\"" ]);
+      ("at-test decl",
+       "fn main() -> i32 { println(\"hello world\"); return 0; } \
+        @test \"main works\" () { if !str_eq(\"hello world\", \
+        \"hello world\") { panic(101); }; }",
+       [ "__sla_str_eq"; "sa_print_bytes" ]);
+      ("extern decl",
+       "extern fn sa_abs(n: i64) -> i64; \
+        fn main() -> i32 { println(\"{}\", sa_abs(0 - 3)); return 0; }",
+       [ "@extern sa_abs"; "__sla_print_i64" ]) ]
+  in
+  List.iter
+    (fun (name, src, must) ->
+       let out = Sla_frontend.compile_to_sa src in
+       check_eq ("real audit " ^ name) (fun s -> s) ""
+         (String.concat ";" (audit_skeleton_plan out));
+       check ("real split partition " ^ name)
+         (String.concat ""
+            (List.map (fun it -> it.sa_text) (split_sa_output out))
+          = out);
+       List.iter
+         (fun tok ->
+            check ("real corpus trigger " ^ name ^ " " ^ tok)
+              (contains out tok))
+         must)
+    corpus;
 
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;

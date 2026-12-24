@@ -699,7 +699,11 @@ let shift_sa_section ~from ~into section =
    emission order in whole-module lowering is registration order,
    so order is part of byte identity, not a set).
    [tail_requirements] is that pure scan: token-boundary
-   identifiers starting [__sla_] (macro expansions
+   identifiers starting [__sla_] in call-target position
+   (immediately preceded by [@]; bare [__sla_*] names are
+   generated locals such as [__sla_place_old]/[__sla_opt_payload],
+   verified on real output in layer 2b step 5, not helpers)
+   (macro expansions
    [__sla_macro<N>_<name>] excluded: they are per-expansion body
    symbols, renumbered by [shift_sa_section], not tail helpers)
    plus [SLA_STR_<N>] consts, deduplicated keeping first
@@ -749,7 +753,7 @@ let tail_requirements section =
         then
           push tok (Str_const (int_of_string (String.sub tok 8 (!j - i - 8))))
         else if starts "__sla_" i && not (starts "__sla_macro" i)
-                && !j > i + 6
+                && !j > i + 6 && i > 0 && section.[i - 1] = '@'
         then push tok (Helper tok);
         scan !j
       end
@@ -765,14 +769,19 @@ let tail_requirements section =
    copy/len/write family; print_i64 also emits print_i64_mag);
    body helpers come from the copy/move/release fixpoints after
    the function bodies and are keyed by type/element/size.
-   Anything else (methods [__sla_m_*] are definitions, not tail)
-   is [Unknown_helper]: skeleton lowering must fall back to
+   Methods ([__sla_m_<Type>_<name>], layer 2b step 5 on real
+   output) are [Method_def]: user definition sections spliced
+   with the closure (the layer-1 [Method] graph edge is what
+   pulls the impl in), not tail state, so the plan neither
+   emits nor falls back on them.  Anything else is
+   [Unknown_helper]: skeleton lowering must fall back to
    whole-module lowering rather than guess.  Pure mapping only;
    it emits nothing and the default path is untouched. *)
 
 type tail_class =
   | Head_flag of string (* need_* flag name in sla_lower ctx *)
   | Body_fixpoint of string (* family: deepcopy/vcopy/move/... *)
+  | Method_def
   | Unknown_helper
 
 let classify_helper h =
@@ -788,6 +797,8 @@ let classify_helper h =
   | "__sla_write_u64" | "__sla_write_i64" | "__sla_write_bool" ->
       Head_flag "need_str_build"
   | "__sla_vgrow" -> Body_fixpoint "vgrow"
+  | h when String.length h > 8 && String.sub h 0 8 = "__sla_m_" ->
+      Method_def
   | _ ->
       let families =
         [ ("__sla_deepcopy_", "deepcopy"); ("__sla_vcopy_", "vcopy");
@@ -820,7 +831,7 @@ let tail_head_flags section =
                 Hashtbl.add seen f ();
                 acc := f :: !acc
               end
-          | Body_fixpoint _ -> ()
+          | Body_fixpoint _ | Method_def -> ()
           | Unknown_helper -> unknown := true))
     (tail_requirements section);
   if !unknown then None else Some (List.rev !acc)
@@ -909,6 +920,7 @@ let skeleton_plan sections =
                  Hashtbl.add seen_helper h ();
                  match classify_helper h with
                  | Head_flag f -> Hashtbl.replace flags f ()
+                 | Method_def -> ()
                  | Body_fixpoint fam ->
                      let cell =
                        match Hashtbl.find_opt families fam with
@@ -982,10 +994,25 @@ let skeleton_plan sections =
    Const audit: numbers contiguous from 1, every planned const
    present, and any const beyond the planned set must carry an
    implied content (digits/minus/true/false, possibly already
-   registered by a body, hence possibly absent).  A user
-   declaration of [sa_print_bytes] suppresses the head extern
-   in [lower_program] while the plan still flags it: that
-   surfaces here as an extern mismatch and falls back. *)
+   registered by a body, hence possibly absent).  Externs
+   (layer 2b step 5, real output): user [extern fn] declarations
+   are emitted in the body stream in declaration order and are
+   user sections, not tail; only the two generated names in
+   head position (before any const/helper/function item) count
+   against the plan.  A user declaration of [sa_print_bytes]
+   suppresses the generated head extern in [lower_program]
+   while the plan still flags it: that surfaces here as an
+   extern mismatch and falls back.  Body helpers (step 5):
+   helper bodies reference further helpers ([__sla_vcopy_W]
+   calls [__sla_deepcopy_W], [__sla_relelems_W] calls
+   [__sla_release_W]) that no user section mentions, so the
+   audit closes the plan's seed helpers over the actual helper
+   bodies present in the output before comparing; an actual
+   helper outside that closure, a planned helper absent, or an
+   unknown helper inside a helper body is a mismatch.  Body
+   comparison is per-family set equality in fixed family
+   order: within-family registration order is replay's job to
+   reproduce, not something the seed plan predicts. *)
 
 type sa_item_kind =
   | Sa_preamble
@@ -1066,7 +1093,7 @@ let split_sa_output out =
                   match classify_helper name with
                   | Head_flag _ -> Sa_head_helper name
                   | Body_fixpoint fam -> Sa_body_helper (fam, name)
-                  | Unknown_helper -> Sa_func name
+                  | Method_def | Unknown_helper -> Sa_func name
                 else Sa_func name
             | None -> Sa_preamble))
   in
@@ -1093,21 +1120,111 @@ let audit_skeleton_plan out =
   | Some plan ->
       let mismatches = ref [] in
       let note s = mismatches := s :: !mismatches in
-      let actual_externs =
-        List.filter_map
-          (fun it ->
-             match it.sa_kind with
-             | Sa_extern "sa_print_bytes" -> Some "need_print_extern"
-             | Sa_extern "sa_fmt_f64_shortest_into" ->
-                 Some "need_fmt_f64"
-             | Sa_extern other -> Some ("extern:" ^ other)
-             | _ -> None)
-          items
+      (* transitive closure of seed body helpers over the
+         actual helper bodies in this output *)
+      let helper_text : (string, string) Hashtbl.t = Hashtbl.create 16 in
+      List.iter
+        (fun it ->
+           match it.sa_kind with
+           | Sa_body_helper (_, h) ->
+               Hashtbl.replace helper_text h it.sa_text
+           | _ -> ())
+        items;
+      let closure_body : (string, string) Hashtbl.t = Hashtbl.create 16 in
+      let closure_head = Hashtbl.create 8 in
+      List.iter (fun f -> Hashtbl.replace closure_head f ()) plan.head_flags;
+      let closure_consts = Hashtbl.create 16 in
+      List.iter (fun k -> Hashtbl.replace closure_consts k ()) plan.str_consts;
+      let work = Queue.create () in
+      List.iter
+        (fun (fam, hs) ->
+           List.iter
+             (fun h ->
+                if not (Hashtbl.mem closure_body h) then begin
+                  Hashtbl.add closure_body h fam;
+                  Queue.add h work
+                end)
+             hs)
+        plan.body_helpers;
+      while not (Queue.is_empty work) do
+        let h = Queue.pop work in
+        match Hashtbl.find_opt helper_text h with
+        | None -> () (* planned-but-absent: body compare reports it *)
+        | Some text ->
+            List.iter
+              (function
+                | Str_const k -> Hashtbl.replace closure_consts k ()
+                | Helper h2 -> (
+                    match classify_helper h2 with
+                    | Head_flag f -> Hashtbl.replace closure_head f ()
+                    | Method_def -> ()
+                    | Body_fixpoint fam ->
+                        if not (Hashtbl.mem closure_body h2) then begin
+                          Hashtbl.add closure_body h2 fam;
+                          Queue.add h2 work
+                        end
+                    | Unknown_helper ->
+                        note ("body:unknown-in-helper " ^ h2)))
+              (tail_requirements text)
+      done;
+      let head_order =
+        [ "need_str_eq_helper"; "need_cstr_len_helper";
+          "need_str_cmp_helper"; "need_print_u64"; "need_print_i64";
+          "need_print_bool"; "need_str_build" ]
       in
-      if actual_externs <> plan.extern_flags then
+      let expected_head =
+        List.filter (fun f -> Hashtbl.mem closure_head f) head_order
+      in
+      let expected_externs =
+        let print_helper =
+          List.exists
+            (fun f -> Hashtbl.mem closure_head f)
+            [ "need_print_u64"; "need_print_i64"; "need_print_bool" ]
+        in
+        if print_helper
+           && not (List.mem "need_print_extern" plan.extern_flags)
+        then "need_print_extern" :: plan.extern_flags
+        else plan.extern_flags
+      in
+      let family_order =
+        [ "deepcopy"; "vcopy"; "move"; "vgrow"; "release";
+          "relelems"; "reldup" ]
+      in
+      let group_body pairs =
+        List.filter_map
+          (fun fam ->
+             let hs =
+               List.filter_map
+                 (fun (f, h) -> if f = fam then Some h else None)
+                 pairs
+               |> List.sort compare
+             in
+             if hs = [] then None else Some (fam, hs))
+          family_order
+      in
+      let expected_body =
+        group_body
+          (Hashtbl.fold (fun h fam acc -> (fam, h) :: acc) closure_body [])
+      in
+      let actual_externs =
+        let rec go = function
+          | [] -> []
+          | it :: rest -> (
+              match it.sa_kind with
+              | Sa_preamble -> go rest
+              | Sa_extern "sa_print_bytes" ->
+                  "need_print_extern" :: go rest
+              | Sa_extern "sa_fmt_f64_shortest_into" ->
+                  "need_fmt_f64" :: go rest
+              | Sa_extern _ -> go rest
+              | _ -> [])
+        in
+        go items
+      in
+      if actual_externs <> expected_externs then
         note
           (Printf.sprintf "externs:plan=[%s] actual=[%s]"
-             (String.concat "," plan.extern_flags)
+             (String.concat "," expected_externs)
              (String.concat "," actual_externs));
       let actual_head =
         let seen = Hashtbl.create 8 in
@@ -1122,43 +1239,28 @@ let audit_skeleton_plan out =
              | _ -> None)
           items
       in
-      if actual_head <> plan.head_flags then
+      if actual_head <> expected_head then
         note
           (Printf.sprintf "head:plan=[%s] actual=[%s]"
-             (String.concat "," plan.head_flags)
+             (String.concat "," expected_head)
              (String.concat "," actual_head));
       let actual_body =
-        let families : (string, string list ref) Hashtbl.t =
-          Hashtbl.create 8
-        in
-        let order = ref [] in
-        List.iter
-          (fun it ->
-             match it.sa_kind with
-             | Sa_body_helper (fam, h) ->
-                 let cell =
-                   match Hashtbl.find_opt families fam with
-                   | Some c -> c
-                   | None ->
-                       let c = ref [] in
-                       Hashtbl.add families fam c;
-                       order := fam :: !order; c
-                 in
-                 cell := !cell @ [ h ]
-             | _ -> ())
-          items;
-        List.map
-          (fun fam -> (fam, !(Hashtbl.find families fam)))
-          (List.rev !order)
+        group_body
+          (List.filter_map
+             (fun it ->
+                match it.sa_kind with
+                | Sa_body_helper (fam, h) -> Some (fam, h)
+                | _ -> None)
+             items)
       in
       let show_body bs =
         String.concat ","
           (List.map (fun (f, hs) -> f ^ ":" ^ String.concat "+" hs) bs)
       in
-      if actual_body <> plan.body_helpers then
+      if actual_body <> expected_body then
         note
           (Printf.sprintf "body:plan=[%s] actual=[%s]"
-             (show_body plan.body_helpers) (show_body actual_body));
+             (show_body expected_body) (show_body actual_body));
       let actual_consts =
         List.filter_map
           (fun it ->
@@ -1174,14 +1276,14 @@ let audit_skeleton_plan out =
         note
           (Printf.sprintf "consts:noncontiguous=[%s]"
              (String.concat "," (List.map string_of_int numbers)));
-      List.iter
-        (fun k ->
+      Hashtbl.iter
+        (fun k () ->
            if not (List.mem k numbers) then
              note (Printf.sprintf "consts:planned-%d-missing" k))
-        plan.str_consts;
+        closure_consts;
       List.iter
         (fun (k, c) ->
-           if not (List.mem k plan.str_consts)
+           if not (Hashtbl.mem closure_consts k)
               && not (List.mem c plan.implied_consts)
            then
              note (Printf.sprintf "consts:extra-%d=%S" k c))
