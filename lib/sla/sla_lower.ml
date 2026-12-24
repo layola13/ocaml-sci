@@ -20755,8 +20755,15 @@ let lower_func ctx (f : func_decl) =
     Buffer.add_string ctx.out
       ("@extern " ^ (f.fname) ^ "(" ^ (param_text) ^ ") -> " ^ (sa_ret_name) ^ ((fails_suffix f)) ^ "\n\n")
   end else begin
+    (* BL crate mangling: an extern-linkage or [@no_mangle]
+       definition is the bare-name ABI surface, carried in SA
+       as [@export] so the object emitter exempts it from the
+       per-crate symbol namespace; ordinary definitions stay
+       [@name] and are mangled per crate in object mode. *)
     Buffer.add_string ctx.out
-      ("@" ^ (f.fname) ^ "(" ^ (param_text) ^ ") -> " ^ (sa_ret_name) ^ ((fails_suffix f)) ^ ":\n");
+      ((if f.is_extern || f.fno_mangle then "@export " else "@")
+       ^ (f.fname) ^ "(" ^ (param_text) ^ ") -> " ^ (sa_ret_name)
+       ^ ((fails_suffix f)) ^ ":\n");
     emit_label ctx "L_ENTRY";
     (match f.fcaps with
      | Some caps when f.fname = "main" ->

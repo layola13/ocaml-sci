@@ -2764,7 +2764,7 @@ let process_fn_queue ctx =
     let template = Hashtbl.find ctx.gfns name in
     let subst = List.combine template.ftparams args in
     let decl = rewrite_func ctx subst template in
-    let decl = { decl with fname = mangled } in
+    let decl = { decl with fname = mangled; fno_mangle = false } in
     ignore span;
     Hashtbl.replace ctx.inst_fns mangled decl;
     Hashtbl.replace ctx.fn_sigs mangled decl

@@ -31,10 +31,14 @@ let usage =
   \  run <file.sa> [args...] [--gas N]        interpret the program\n\
   \  build-asm <file.sa>... [-o out.s] [--link=static|dynamic] [--object|--runtime]\n\
   \        [--emit-obj]  with --object: write .o directly (fallback to as)\n\
+  \        [--crate NAME]  with --object (single unit): crate-mangle\n\
+  \                        ordinary symbols as sa_f_<len><crate>_<name>\n\
   \        [--jobs N] [--cache-dir DIR] [--out-dir DIR]  batch parallel + cache\n\
   \        [--no-sort]  batch units run largest-first unless --no-sort\n\
   \                                           x86-64 GNU assembler output\n\
   \  build-sla <file.sla>... [--object] [--emit-obj] [--cold|--defcache]\n\
+  \        [--crate NAME]  single unit: override the crate namespace\n\
+  \                        derived from the path in --object mode\n\
   \        [--jobs N] [--out-dir DIR] [-o out]  SLA -> SA -> asm/.o in-process\n\
   \        (cold by default: defcache off unless SLA_DEFCACHE is set\n\
   \         or --defcache; batch needs --out-dir, default jobs = cores<=4)\n\
@@ -153,6 +157,11 @@ let split_options args =
         go rest
     | "--out-dir" :: v :: rest ->
         value_opts := ("out-dir", v) :: !value_opts; go rest
+    | "--crate" :: v :: rest ->
+        value_opts := ("crate", v) :: !value_opts; go rest
+    | x :: rest when String.length x > 8 && String.sub x 0 8 = "--crate=" ->
+        value_opts := ("crate", String.sub x 8 (String.length x - 8)) :: !value_opts;
+        go rest
     | x :: rest when String.length x > 7 && String.sub x 0 7 = "--link=" ->
         value_opts := ("link", String.sub x 7 (String.length x - 7)) :: !value_opts;
         go rest
@@ -342,7 +351,23 @@ let do_build_asm_one ?contents ?root_lines opts flags path =
     | (false, true) -> Emit_asm.Runtime
     | (false, false) -> Emit_asm.Whole
   in
-  let src = Emit_asm.emit_asm ~link ~mode m in
+  let crate_namespace =
+    match opt_value opts "crate" with
+    | None -> None
+    | Some ns ->
+        if mode <> Emit_asm.Object then begin
+          Printf.eprintf "error: --crate requires --object\n%!";
+          exit 2
+        end;
+        if not (Emit_asm.valid_crate_namespace ns) then begin
+          Printf.eprintf
+            "error: invalid --crate '%s' (expected [A-Za-z_][A-Za-z0-9_]*)\n%!"
+            ns;
+          exit 2
+        end;
+        Some ns
+  in
+  let src = Emit_asm.emit_asm ~link ~mode ?crate_namespace m in
   (* Direct .o U1 (docs/OBJECT_MODE.md): SA_OBJ_STATS=1 parses the
      object-mode .s into the Obj_parse ADT and reports shape
      coverage / whole-unit fallback on stderr.  Observation only:
@@ -529,6 +554,8 @@ let cache_key opts flags path =
                 Printf.sprintf "fnsize=%d/%d" (Compile.fn_size_warn ())
                   (Compile.fn_size_limit ());
                 "root=" ^ path;
+                "crate=" ^ (match opt_value opts "crate" with
+                            | Some v -> v | None -> "");
                 "noinline=" ^ env "SA_NO_INLINE";
                 "inlsingle=" ^ env "SA_INLINE_SINGLE_CALL";
                 "inlmulti=" ^ env "SA_INLINE_MULTI_CALL";
@@ -660,6 +687,12 @@ let cache_key opts flags path =
        with _ -> (None, None, None))
 
 let do_build_asm opts flags pos =
+  (match opt_value opts "crate" with
+   | Some _ when List.length pos > 1 ->
+       Printf.eprintf
+         "error: --crate names one unit's namespace; batch units each need their own\n%!";
+       exit 2
+   | _ -> ());
   (if emit_obj flags then begin
      if List.mem "runtime" flags then begin
        Printf.eprintf
@@ -1083,7 +1116,32 @@ let do_build_sla_one opts flags path =
       if List.mem "object" flags then Emit_asm.Object
       else Emit_asm.Whole
     in
-    let asm = Emit_asm.emit_asm ~link:Emit_asm.Static ~mode m in
+    (* BL crate mangling: an SLA crate unit is self-contained
+       (its @import closure is spliced in), so ordinary
+       definitions are crate-internal and get the crate
+       namespace in object mode; @export (extern/@no_mangle)
+       and main keep the bare ABI.  --crate overrides the
+       namespace derived from the entry path. *)
+    let crate_namespace =
+      match (mode, opt_value opts "crate") with
+      | (Emit_asm.Object, Some ns) ->
+          if not (Emit_asm.valid_crate_namespace ns) then begin
+            Printf.eprintf
+              "error: invalid --crate '%s' (expected [A-Za-z_][A-Za-z0-9_]*)\n%!"
+              ns;
+            exit 2
+          end;
+          Some ns
+      | (Emit_asm.Object, None) ->
+          Some (Emit_asm.crate_namespace_of_path path)
+      | (_, Some _) ->
+          Printf.eprintf "error: --crate requires --object\n%!";
+          exit 2
+      | (_, None) -> None
+    in
+    let asm =
+      Emit_asm.emit_asm ~link:Emit_asm.Static ~mode ?crate_namespace m
+    in
     let tt3 = Unix.gettimeofday () in
     let out =
       match (opt_value opts "o", opt_value opts "out-dir") with
@@ -1133,6 +1191,12 @@ let do_build_sla_one opts flags path =
       (1, None, 0, 0, 0)
 
 let do_build_sla opts flags pos =
+  (match opt_value opts "crate" with
+   | Some _ when List.length pos > 1 ->
+       Printf.eprintf
+         "error: --crate names one unit's namespace; batch units derive theirs from their paths\n%!";
+       exit 2
+   | _ -> ());
   if List.mem "runtime" flags then begin
     Printf.eprintf
       "error: build-sla has no --runtime (runtime units are .sa extern decls; use build-asm)\n%!";

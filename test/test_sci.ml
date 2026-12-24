@@ -7128,6 +7128,127 @@ let test_object_mode () =
      report "object mode cross-unit link and run" false
        (Printexc.to_string e))
 
+(* BL crate mangling: same-named ordinary definitions in
+   different crate units get distinct length-prefixed
+   namespace symbols, references (call + vtable slot) use
+   the defining unit's label, @export/main keep the bare
+   ABI, and the three units link with plain ld and each
+   call binds its own crate's helper. *)
+let test_crate_mangling () =
+  let contains hay needle =
+    let n = String.length hay and m = String.length needle in
+    let rec go i =
+      i + m <= n && (String.sub hay i m = needle || go (i + 1))
+    in
+    go 0
+  in
+  let unit value export =
+    "@helper() -> i64:\nL_E:\n    return " ^ string_of_int value
+    ^ "\n@const VT = vtable { call = @helper }\n"
+    ^ "@export " ^ export ^ "() -> i64:\nL_E:\n"
+    ^ "    r = call @helper()\n    return r\n"
+  in
+  let app_src =
+    "@extern alpha_value() -> i64\n@extern beta_value() -> i64\n"
+    ^ "@helper() -> i64:\nL_E:\n    return 33\n"
+    ^ "@main() -> i32:\nL_E:\n"
+    ^ "    a = call @alpha_value()\n    b = call @beta_value()\n"
+    ^ "    c = call @helper()\n    s = add a, b\n    t = add s, c\n"
+    ^ "    ok = eq t, 66\n    br ok -> L_Y, L_N\n"
+    ^ "L_Y:\n    return 0\nL_N:\n    return 7\n"
+  in
+  let runtime_src =
+    "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n"
+    ^ "@extern sys_exit(code: i32) -> void\n"
+  in
+  (try
+     let dir =
+       let b = Filename.temp_file "mangling" "" in
+       (try Sys.remove b with _ -> ());
+       Unix.mkdir b 0o755;
+       b
+     in
+     (* helper would otherwise inline into its caller and the
+        call-reference assertion would see no call at all *)
+     Unix.putenv "SA_NO_INLINE" "1";
+     let emit name mode crate_namespace src =
+       let m = Compile.load_source ~filename:"<test>" src in
+       ignore (Compile.verify m);
+       let asm = Emit_asm.emit_asm ~mode ?crate_namespace m in
+       let spath = Filename.concat dir (name ^ ".s") in
+       let oc = open_out spath in
+       output_string oc asm;
+       close_out oc;
+       (asm, spath)
+     in
+     let (alpha_asm, alpha_s) =
+       emit "alpha" Emit_asm.Object (Some "alpha") (unit 11 "alpha_value")
+     in
+     let (_beta_asm, beta_s) =
+       emit "beta" Emit_asm.Object (Some "beta") (unit 22 "beta_value")
+     in
+     let (app_asm, app_s) =
+       emit "app" Emit_asm.Object (Some "app") app_src
+     in
+     let (_rt_asm, rt_s) = emit "rt" Emit_asm.Runtime None runtime_src in
+     Unix.putenv "SA_NO_INLINE" "0";
+     report "crate mangling symbols and references"
+       (contains alpha_asm "sa_f_5alpha_helper:"
+        && contains alpha_asm "call sa_f_5alpha_helper"
+        && contains alpha_asm ".quad sa_f_5alpha_helper"
+        && contains alpha_asm ".globl alpha_value"
+        && contains alpha_asm "sa_f_alpha_value:"
+        && not (contains alpha_asm ".globl helper")
+        && not (contains alpha_asm "sa_f_helper:")
+        && contains app_asm "sa_f_3app_helper:"
+        && contains app_asm "call sa_f_3app_helper"
+        && contains app_asm "call alpha_value"
+        && contains app_asm "sa_f_main:")
+       "mangled label/reference or export alias mismatch";
+     let prog = Filename.concat dir "prog" in
+     let code =
+       Sys.command
+         (Printf.sprintf
+            "as -o %s/alpha.o %s && as -o %s/beta.o %s \
+             && as -o %s/app.o %s && as -o %s/rt.o %s \
+             && ld -o %s %s/app.o %s/alpha.o %s/beta.o %s/rt.o"
+            dir alpha_s dir beta_s dir app_s dir rt_s prog dir dir dir dir)
+     in
+     if code <> 0 then failwith "as/ld failed for crate-mangled units";
+     let code = Sys.command prog in
+     report "crate mangling same-name link and run" (code = 0)
+       (Printf.sprintf "exit %d (11+22+33 must bind per-crate)" code);
+     let rejected mode ns =
+       try
+         let m = Compile.load_source ~filename:"<test>" (unit 1 "x_value") in
+         ignore (Compile.verify m);
+         ignore (Emit_asm.emit_asm ~mode ~crate_namespace:ns m);
+         false
+       with Emit_asm.Emit_error _ -> true
+     in
+     report "crate mangling whole mode rejected"
+       (rejected Emit_asm.Whole "alpha") "whole mode accepted --crate";
+     report "crate mangling invalid namespace rejected"
+       (rejected Emit_asm.Object "a-b") "invalid namespace accepted";
+     let ns1 =
+       Emit_asm.crate_namespace_of_path "/w/crates/alpha/src/alpha.sla"
+     in
+     let ns2 =
+       Emit_asm.crate_namespace_of_path "/w/crates/alpha/src/alpha.sla"
+     in
+     let ns3 =
+       Emit_asm.crate_namespace_of_path "/x/crates/alpha/src/alpha.sla"
+     in
+     let ns4 = Emit_asm.crate_namespace_of_path "/w/other/alpha.sla" in
+     report "crate namespace derivation"
+       (ns1 = ns2 && ns1 <> ns3 && ns1 <> ns4
+        && contains ns1 "alpha_"
+        && Emit_asm.valid_crate_namespace ns1)
+       (Printf.sprintf "%s %s %s" ns1 ns3 ns4)
+   with e ->
+     report "crate mangling same-name link and run" false
+       (Printexc.to_string e))
+
 (* Direct .o U1: Obj_parse ADT + shape classification over the
    object-mode subset.  Every directive/operand form the object
    emitter produces parses; anything outside is a whole-unit
@@ -34647,6 +34768,7 @@ let () =
   test_thr_s2 ();
   test_sigpipe_asm ();
   test_object_mode ();
+  test_crate_mangling ();
   test_obj_parse ();
   test_pg ();
   test_mysql ();

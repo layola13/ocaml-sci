@@ -2270,3 +2270,23 @@ aliasing (`let r = &x; *r = 9` does not write back to the
 register binding `x` until a call drain; field/index
 borrows write through), referee corpus defer/borrow
 sweep, async defer state machines.
+
+BL crate mangling (2026-12-24): `@no_mangle` is now recorded
+in the AST (`fno_mangle`) instead of being a no-op marker,
+and an `extern`-linkage or `@no_mangle` definition lowers to
+SA `@export name:` (the bare-name ABI surface), while
+ordinary definitions stay `@name:` and are crate-mangled by
+the object emitter (`build-sla --object`, docs/OBJECT_MODE.md
+crate mangling section). Monomorphized instantiations clear
+the flag (their names are already mangled); `@no_mangle` on
+an extern block (prototypes only) is a loud parse error.
+Defcache prev format 3 / epoch 2 (lowering header shape
+changed). Gates: test_sla 970/0 (964 + 6 BL cases),
+sla_def_cache_test 748/0, native three-crate probe
+(alpha/beta/app same-named `helper` + `Box::get`, distinct
+bodies) links with plain ld and runs `alpha=111 beta=222
+app=33` rc0 where the baseline failed multiple definition.
+Unproven: 274-crate whole-link rerun with mangling (each
+unit still carries its import closure; volume unchanged),
+cross-crate calls without `@import`/`@export` now fail at
+link by design.

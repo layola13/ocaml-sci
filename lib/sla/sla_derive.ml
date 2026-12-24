@@ -139,7 +139,8 @@ let fresh g prefix =
 let mk_method _g fname params ret_ty body has_self =
   ( { fname; ftparams = []; params; ret_ty;
       ret_borrow_origin = None; body;
-      is_extern = false; is_proto = false; is_variadic = false;
+      is_extern = false; is_proto = false; fno_mangle = false;
+      is_variadic = false;
       va_name = None; fcaps = None; ffails = None;
       fspan = _g.span },
     has_self )

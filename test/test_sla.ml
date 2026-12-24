@@ -5703,6 +5703,45 @@ let test_bd_defer_borrow () =
        println(\"pb{}\", p.b[0]); return 0; }"
     0 "x1 1\npb2\n"
 
+(* BL crate mangling: the SA header carries the export
+   surface.  Ordinary definitions stay [@name] (the object
+   emitter crate-mangles them); [extern] definitions and
+   [@no_mangle] definitions lower to [@export name] so they
+   keep the bare ABI symbol. *)
+let test_bl_mangling () =
+  let contains hay needle =
+    let n = String.length hay and m = String.length needle in
+    let rec go i =
+      i + m <= n && (String.sub hay i m = needle || go (i + 1))
+    in
+    go 0
+  in
+  let sa =
+    Sla_frontend.compile_to_sa
+      "fn helper() -> i64 { return 1; } \
+       @no_mangle fn exported_one() -> i64 { return helper(); } \
+       extern \"C\" fn exported_two() -> i64 { return 2; } \
+       fn main() -> i32 { return 0; }"
+  in
+  check "bl ordinary definition stays @name"
+    (contains sa "@helper(" && not (contains sa "@export helper"));
+  check "bl no_mangle definition lowers to @export"
+    (contains sa "@export exported_one(");
+  check "bl extern definition lowers to @export"
+    (contains sa "@export exported_two(");
+  check "bl main stays @main" (contains sa "@main(");
+  let sa =
+    Sla_frontend.compile_to_sa
+      "@no_mangle fn id<T>(x: T) -> T { return x; } \
+       fn main() -> i32 { return id(3) as i32; }"
+  in
+  check "bl generic instantiation is not exported"
+    (contains sa "@id__" && not (contains sa "@export id__"));
+  expect_sla_error "bl reject no_mangle extern block"
+    "@no_mangle extern \"C\" { fn f() -> i64; } \
+     fn main() -> i32 { return 0; }"
+    "@no_mangle on an extern block"
+
 let () =
   match Array.to_list Sys.argv with
   | _ :: "--run-file" :: path :: _ -> run_file path
@@ -5733,5 +5772,6 @@ let () =
       test_aw_lower_concat ();
       test_bb_macro ();
       test_bd_defer_borrow ();
+      test_bl_mangling ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1

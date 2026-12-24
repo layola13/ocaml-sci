@@ -336,6 +336,15 @@ type func_decl = {
       (* declaration only (no body): an [extern] prototype.
          A definition with extern linkage has [is_extern]
          true and [is_proto] false (unit 21 S1c2) *)
+  fno_mangle : bool;
+      (* [@no_mangle] (BL crate mangling): the definition is
+         exported under its bare source name (SA [@export]),
+         exempt from the per-crate symbol namespace that
+         [build-sla --object] applies to ordinary definitions.
+         An [is_extern] definition is exported the same way
+         even without the attribute: extern linkage is the
+         C ABI surface.  Monomorphized instantiations clear
+         it (their names are already mangled). *)
   is_variadic : bool;
       (* trailing variadic marker (unit 21 S1c2): [params]
          holds only the fixed parameters *)

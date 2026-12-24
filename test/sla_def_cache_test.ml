@@ -4738,7 +4738,7 @@ let () =
                     params = []; ret_ty = Sla_ast.Prim Sa_types.I32;
                     ret_borrow_origin = None;
                     body = { Sla_ast.stmts = []; tail = None };
-                    is_extern = false; is_proto = false;
+                    is_extern = false; is_proto = false; fno_mangle = false;
                     is_variadic = false; va_name = None;
                     fcaps = None; ffails = None;
                     fspan = Sla_error.dummy_span },

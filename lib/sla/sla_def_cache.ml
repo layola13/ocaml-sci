@@ -2542,6 +2542,7 @@ let skeleton_program (prog : Sla_ast.program) ~name :
       { g with
         Sla_ast.is_proto = true;
         Sla_ast.is_extern = false;
+        Sla_ast.fno_mangle = false;
         Sla_ast.body = { Sla_ast.stmts = []; Sla_ast.tail = None } }
     in
     (* Step 49 referenced-only eligibility (see
@@ -4109,7 +4110,7 @@ let compile_prev_or_whole ~enabled ~prev_source ~prev_out
    sla-defcache subdirectory of the system temp directory. *)
 type prev_pair = { prev_source : string; prev_out : string }
 
-let prev_format_version = 2
+let prev_format_version = 3 (* BL: @export header shape *)
 
 let cache_dir_of_env () =
   match Sys.getenv_opt "SLA_DEFCACHE_DIR" with
@@ -4181,7 +4182,7 @@ let sla_version = "0.1.0"
    graph-manifest headers carry the plaintext stamp
    [sla=<version>+epoch<n>]; a missing or mismatched stamp
    is refused and re-minted, never reused. *)
-let sla_cache_epoch = 1
+let sla_cache_epoch = 2 (* BL crate mangling codegen change *)
 
 let sla_cache_tag_of version epoch =
   Printf.sprintf "%s+epoch%d" version epoch

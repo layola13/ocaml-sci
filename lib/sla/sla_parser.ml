@@ -1855,7 +1855,7 @@ let parse_tparams st =
       tps
   | _ -> []
 
-let parse_func ?(fcaps = None) ?(ffails = None) st ~is_extern ?(is_async = false) () =
+let parse_func ?(fcaps = None) ?(ffails = None) ?(fno_mangle = false) st ~is_extern ?(is_async = false) () =
   let sp = span st in
   expect_kw st "fn";
   let fname = expect_ident st "a function name" in
@@ -1884,7 +1884,7 @@ let parse_func ?(fcaps = None) ?(ffails = None) st ~is_extern ?(is_async = false
         let body = parse_block st in
         st.in_async <- saved_async;
         { fname; ftparams; params; ret_ty; ret_borrow_origin; body;
-          is_extern; is_proto = false; is_variadic; va_name; fcaps; ffails;
+          is_extern; is_proto = false; fno_mangle; is_variadic; va_name; fcaps; ffails;
           fspan = sp }
     | _ ->
         if not is_extern then
@@ -1896,7 +1896,8 @@ let parse_func ?(fcaps = None) ?(ffails = None) st ~is_extern ?(is_async = false
         expect_sym st Sla_lexer.Semicolon "';' after extern fn declaration";
         { fname; ftparams; params; ret_ty; ret_borrow_origin;
           body = { stmts = []; tail = None };
-          is_extern = true; is_proto = true; is_variadic; va_name; fcaps; ffails;
+          is_extern = true; is_proto = true; fno_mangle = false;
+          is_variadic; va_name; fcaps; ffails;
           fspan = sp }
   in
   st.tparams <- saved_tparams;
@@ -2136,7 +2137,7 @@ let parse_method st =
   let body = parse_block st in
   st.in_async <- saved_async;
   ({ fname; ftparams = []; params; ret_ty; ret_borrow_origin; body;
-     is_extern = false; is_proto = false; is_variadic = false;
+     is_extern = false; is_proto = false; fno_mangle = false; is_variadic = false;
      va_name = None; fcaps; ffails;
        fspan = sp }, has_self)
 
@@ -2179,7 +2180,7 @@ let parse_const_decl st =
    this subset), then either a block of prototypes
    ([extern "C" { fn f(...); ... }]) or a single function
    (prototype or definition).  Returns the declarations. *)
-let parse_extern_rest st =
+let parse_extern_rest ?(fno_mangle = false) st =
   (match kind st with
    | Sla_lexer.String_lit raw ->
        advance st;
@@ -2190,6 +2191,9 @@ let parse_extern_rest st =
    | _ -> ());
   match kind st with
   | Sla_lexer.Symbol Sla_lexer.L_brace ->
+      if fno_mangle then
+        err st
+          "@no_mangle on an extern block (prototypes only; annotate the definition instead)";
       advance st;
       let decls = ref [] in
       let rec loop () =
@@ -2242,7 +2246,7 @@ let parse_extern_rest st =
       ignore (accept_sym st Sla_lexer.Semicolon);
       List.rev !decls
   | _ ->
-      let f = parse_func st ~is_extern:true () in
+      let f = parse_func ~fno_mangle st ~is_extern:true () in
       ignore (accept_sym st Sla_lexer.Semicolon);
       [ Func f ]
 
@@ -2322,7 +2326,7 @@ let parse_overload_decl st sp =
         methods :=
           ({ fname; ftparams = []; params; ret_ty; ret_borrow_origin;
              body;
-             is_extern = false; is_proto = false;
+             is_extern = false; is_proto = false; fno_mangle = false;
              is_variadic = false; va_name = None;
              fcaps; ffails; fspan = msp },
            has_self)
@@ -2430,7 +2434,7 @@ let derive_marker_impl sp tparams type_name default_tail names =
     ( { fname; ftparams = tparams; params; ret_ty;
         ret_borrow_origin = None;
         body = { stmts = []; tail = Some tail };
-        is_extern = false; is_proto = false; is_variadic = false;
+        is_extern = false; is_proto = false; fno_mangle = false; is_variadic = false;
         va_name = None; fcaps = None; ffails = None;
         fspan = sp },
       has_self )
@@ -2614,9 +2618,11 @@ let parse_decl st : decl list =
            (match kind st with
             | Sla_lexer.Keyword "extern" ->
                 advance st;
-                parse_extern_rest st
+                parse_extern_rest ~fno_mangle:true st
             | Sla_lexer.Keyword "fn" ->
-                let f = parse_func st ~is_extern:false () in
+                let f =
+                  parse_func ~fno_mangle:true st ~is_extern:false ()
+                in
                 ignore (accept_sym st Sla_lexer.Semicolon);
                 [ Func f ]
             | _ ->
