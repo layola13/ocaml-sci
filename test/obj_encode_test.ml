@@ -619,7 +619,7 @@ let () =
            ^ "    ret\n    .section .rodata\nt:\n"
            ^ "    .fill 2, 2, 0x1234\n    .fill 1, 4, 0x11223344\n"
            ^ "    .fill 1, 8, -1\n"))
-       "\x34\x12\x34\x12\x44\x33\x22\x11\xff\xff\xff\xff\xff\xff\xff\xff");
+       "\x34\x12\x34\x12\x44\x33\x22\x11\xff\xff\xff\xff\x00\x00\x00\x00");
   check "intel_syntax non-noprefix falls back"
     (not (encodes ".intel_syntax att\n.text\nf:\n    ret\n")
      && not (encodes ".intel_syntax\n.text\nf:\n    ret\n"));
@@ -748,6 +748,22 @@ let () =
                (hdr ^ "    cmp qword ptr [rax], 4294967295\n    ret\n"))
      && not (encodes (hdr ^ "    test rax, 4294967296\n    ret\n"))
      && not (encodes (hdr ^ "    imul rax, rax, 4294967296\n    ret\n")));
+  check "fill value is 32-bit as semantics"
+    (contains
+       (encoded_bytes
+          (hdr ^ "    ret\n    .section .rodata\nt:\n"
+           ^ "    .fill 1, 8, 0x8000000000000001\n"))
+       "\x01\x00\x00\x00\x00\x00\x00\x00"
+     && contains
+          (encoded_bytes
+             (hdr ^ "    ret\n    .section .rodata\nt:\n"
+              ^ "    .fill 40, 8, 0x8000000000000001\n"))
+          "\x01\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00"
+     && contains
+          (encoded_bytes
+             (hdr ^ "    ret\n    .section .rodata\nt:\n"
+              ^ "    .fill 1, 8, -9223372036854775808\n"))
+          "\x00\x00\x00\x00\x00\x00\x00\x00");
   if !failures > 0 then begin
     Printf.printf "%d failures\n%!" !failures;
     exit 1

@@ -102,12 +102,17 @@ let add_fill_char buf fill n =
   loop n
 
 let add_fill_pattern buf count size value =
+  (* GNU as .fill value is 32-bit: truncated to 32 bits and
+     zero-extended into each size-byte element (size 8, -1 gives
+     ff ff ff ff 00 00 00 00, verified against as).  Masking here
+     keeps direct .o byte-identical to the as fallback. *)
+  let value = Int64.logand value 0xffffffffL in
   if count <= 32 then
     for _ = 1 to count do
-      add_imm buf size (Int64.of_int value)
+      add_imm buf size value
     done
   else begin
-    let v = Int64.of_int value in
+    let v = value in
     let repeats = max 1 (256 / size) in
     let chunk = Bytes.create (repeats * size) in
     for r = 0 to repeats - 1 do

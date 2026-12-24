@@ -52,7 +52,7 @@ type directive =
   | D_byte of int
   | D_quad_imm of int64
   | D_quad_label of string
-  | D_fill of int * int * int (* count, size, value *)
+  | D_fill of int * int * int64 (* count, size, value *)
   | D_data of int * int64 list (* element size bytes, values (.long/.word) *)
   | D_zero of int
   | D_align of int (* byte alignment (.align) *)
@@ -519,7 +519,7 @@ let parse_directive ~line ~text s =
            (match (parse_imm a, parse_imm b, parse_imm c) with
             | Some x, Some y, Some z
               when x >= 0L && x <= 16777216L && y >= 1L && y <= 8L ->
-                D_fill (Int64.to_int x, Int64.to_int y, Int64.to_int z)
+                D_fill (Int64.to_int x, Int64.to_int y, z)
             | _ -> fallback line text "bad .fill")
        | _ -> fallback line text "bad .fill")
   | _ -> fallback line text ("unknown directive " ^ name)
