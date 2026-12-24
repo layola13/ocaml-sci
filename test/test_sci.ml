@@ -177368,6 +177368,1615 @@ L_D:
      && panb1_count t "test word ptr [rsp], 32768" = 1
      && panb1_count t "cmp ebx, -28" = 1
      && panb1_count t "sa_pty_tab" = 3);
+  (* th1 (91743): sa_thread/sa_thr surface, all 13
+     names (tls_get/set, mutex_lock/unlock,
+     cond_wait/broadcast, local_supported,
+     local_slot, current_id, yield_now,
+     as/into_pthread_t, raw_pthread_join).  ASM
+     raw_join returned 0 for any nonzero raw with
+     slot 0 (unknown silent, live result lost, no
+     wait), as/into null out SIGSEGV, supported
+     null -22 zero-extended, local_slot 64-entry
+     table aliased cell 0 past 64 keys; ASM and
+     emit_c thr null mutex/cond SIGSEGV where
+     interp keys (-1,0)/no-ops; emit_c as/into
+     and raw_join null out silently skipped where
+     interp is loud store-to-non-pointer rc1.
+     Direction interp: null thr stand-in words,
+     loud null out (ASM exit_group), supported
+     -22 sign-extended, local_slot 4096 entries,
+     raw_join i63 handle, unknown 2 slot 0, live
+     waits and reports result U32.  Probe 77
+     shapes match48/fork29/silent10 ->
+     match77/segment silent0. *)
+  try4_all "th1 mutex null"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W2_VT = vtable { call = @worker2 }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_thr_mutex_lock(&m: ptr) -> i32
+@extern sa_thr_mutex_unlock(&m: ptr) -> i32
+@extern sa_thr_cond_wait(&c: ptr, &m: ptr, timeout_ms: i64) -> i32
+@extern sa_thr_cond_broadcast(&c: ptr) -> i32
+@extern sa_thread_local_supported(out: ptr) -> i32
+@extern sa_thread_local_slot(key: i64) -> ptr
+@extern sa_thread_current_id() -> i64
+@extern sa_thread_yield_now() -> i32
+@extern sa_thread_as_pthread_t(handle: u64, &out: ptr) -> i32
+@extern sa_thread_into_pthread_t(handle: u64, &out: ptr) -> i32
+@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
+@extern sa_thread_raw_pthread_join(raw: u64, &out: ptr) -> i32
+@worker2(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    p1 = 0 as ptr
+    p2 = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_thr_mutex_lock(&np)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_thr_mutex_unlock(&np)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !p1
+    !p2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "th1 cond broadcast null"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W2_VT = vtable { call = @worker2 }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_thr_mutex_lock(&m: ptr) -> i32
+@extern sa_thr_mutex_unlock(&m: ptr) -> i32
+@extern sa_thr_cond_wait(&c: ptr, &m: ptr, timeout_ms: i64) -> i32
+@extern sa_thr_cond_broadcast(&c: ptr) -> i32
+@extern sa_thread_local_supported(out: ptr) -> i32
+@extern sa_thread_local_slot(key: i64) -> ptr
+@extern sa_thread_current_id() -> i64
+@extern sa_thread_yield_now() -> i32
+@extern sa_thread_as_pthread_t(handle: u64, &out: ptr) -> i32
+@extern sa_thread_into_pthread_t(handle: u64, &out: ptr) -> i32
+@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
+@extern sa_thread_raw_pthread_join(raw: u64, &out: ptr) -> i32
+@worker2(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    p1 = 0 as ptr
+    p2 = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_thr_cond_broadcast(&np)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !p1
+    !p2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "th1 cond wait both null"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W2_VT = vtable { call = @worker2 }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_thr_mutex_lock(&m: ptr) -> i32
+@extern sa_thr_mutex_unlock(&m: ptr) -> i32
+@extern sa_thr_cond_wait(&c: ptr, &m: ptr, timeout_ms: i64) -> i32
+@extern sa_thr_cond_broadcast(&c: ptr) -> i32
+@extern sa_thread_local_supported(out: ptr) -> i32
+@extern sa_thread_local_slot(key: i64) -> ptr
+@extern sa_thread_current_id() -> i64
+@extern sa_thread_yield_now() -> i32
+@extern sa_thread_as_pthread_t(handle: u64, &out: ptr) -> i32
+@extern sa_thread_into_pthread_t(handle: u64, &out: ptr) -> i32
+@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
+@extern sa_thread_raw_pthread_join(raw: u64, &out: ptr) -> i32
+@worker2(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    p1 = 0 as ptr
+    p2 = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_thr_mutex_lock(&np)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_thr_cond_wait(&np, &np, 0)
+    c = call @chk(st, 110)
+    cnt = add cnt, c
+    !c
+    st = call @sa_thr_mutex_unlock(&np)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !p1
+    !p2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "th1 supported null"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W2_VT = vtable { call = @worker2 }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_thr_mutex_lock(&m: ptr) -> i32
+@extern sa_thr_mutex_unlock(&m: ptr) -> i32
+@extern sa_thr_cond_wait(&c: ptr, &m: ptr, timeout_ms: i64) -> i32
+@extern sa_thr_cond_broadcast(&c: ptr) -> i32
+@extern sa_thread_local_supported(out: ptr) -> i32
+@extern sa_thread_local_slot(key: i64) -> ptr
+@extern sa_thread_current_id() -> i64
+@extern sa_thread_yield_now() -> i32
+@extern sa_thread_as_pthread_t(handle: u64, &out: ptr) -> i32
+@extern sa_thread_into_pthread_t(handle: u64, &out: ptr) -> i32
+@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
+@extern sa_thread_raw_pthread_join(raw: u64, &out: ptr) -> i32
+@worker2(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    p1 = 0 as ptr
+    p2 = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_thread_local_supported(np)
+    c = call @chk(st, -22)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !p1
+    !p2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "th1 localslot 65 keys"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W2_VT = vtable { call = @worker2 }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_thr_mutex_lock(&m: ptr) -> i32
+@extern sa_thr_mutex_unlock(&m: ptr) -> i32
+@extern sa_thr_cond_wait(&c: ptr, &m: ptr, timeout_ms: i64) -> i32
+@extern sa_thr_cond_broadcast(&c: ptr) -> i32
+@extern sa_thread_local_supported(out: ptr) -> i32
+@extern sa_thread_local_slot(key: i64) -> ptr
+@extern sa_thread_current_id() -> i64
+@extern sa_thread_yield_now() -> i32
+@extern sa_thread_as_pthread_t(handle: u64, &out: ptr) -> i32
+@extern sa_thread_into_pthread_t(handle: u64, &out: ptr) -> i32
+@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
+@extern sa_thread_raw_pthread_join(raw: u64, &out: ptr) -> i32
+@worker2(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    p1 = 0 as ptr
+    p2 = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    p1 = call @sa_thread_local_slot(1000)
+    store p1+0, 1 as i64
+    p1 = call @sa_thread_local_slot(1001)
+    store p1+0, 2 as i64
+    p1 = call @sa_thread_local_slot(1002)
+    store p1+0, 3 as i64
+    p1 = call @sa_thread_local_slot(1003)
+    store p1+0, 4 as i64
+    p1 = call @sa_thread_local_slot(1004)
+    store p1+0, 5 as i64
+    p1 = call @sa_thread_local_slot(1005)
+    store p1+0, 6 as i64
+    p1 = call @sa_thread_local_slot(1006)
+    store p1+0, 7 as i64
+    p1 = call @sa_thread_local_slot(1007)
+    store p1+0, 8 as i64
+    p1 = call @sa_thread_local_slot(1008)
+    store p1+0, 9 as i64
+    p1 = call @sa_thread_local_slot(1009)
+    store p1+0, 10 as i64
+    p1 = call @sa_thread_local_slot(1010)
+    store p1+0, 11 as i64
+    p1 = call @sa_thread_local_slot(1011)
+    store p1+0, 12 as i64
+    p1 = call @sa_thread_local_slot(1012)
+    store p1+0, 13 as i64
+    p1 = call @sa_thread_local_slot(1013)
+    store p1+0, 14 as i64
+    p1 = call @sa_thread_local_slot(1014)
+    store p1+0, 15 as i64
+    p1 = call @sa_thread_local_slot(1015)
+    store p1+0, 16 as i64
+    p1 = call @sa_thread_local_slot(1016)
+    store p1+0, 17 as i64
+    p1 = call @sa_thread_local_slot(1017)
+    store p1+0, 18 as i64
+    p1 = call @sa_thread_local_slot(1018)
+    store p1+0, 19 as i64
+    p1 = call @sa_thread_local_slot(1019)
+    store p1+0, 20 as i64
+    p1 = call @sa_thread_local_slot(1020)
+    store p1+0, 21 as i64
+    p1 = call @sa_thread_local_slot(1021)
+    store p1+0, 22 as i64
+    p1 = call @sa_thread_local_slot(1022)
+    store p1+0, 23 as i64
+    p1 = call @sa_thread_local_slot(1023)
+    store p1+0, 24 as i64
+    p1 = call @sa_thread_local_slot(1024)
+    store p1+0, 25 as i64
+    p1 = call @sa_thread_local_slot(1025)
+    store p1+0, 26 as i64
+    p1 = call @sa_thread_local_slot(1026)
+    store p1+0, 27 as i64
+    p1 = call @sa_thread_local_slot(1027)
+    store p1+0, 28 as i64
+    p1 = call @sa_thread_local_slot(1028)
+    store p1+0, 29 as i64
+    p1 = call @sa_thread_local_slot(1029)
+    store p1+0, 30 as i64
+    p1 = call @sa_thread_local_slot(1030)
+    store p1+0, 31 as i64
+    p1 = call @sa_thread_local_slot(1031)
+    store p1+0, 32 as i64
+    p1 = call @sa_thread_local_slot(1032)
+    store p1+0, 33 as i64
+    p1 = call @sa_thread_local_slot(1033)
+    store p1+0, 34 as i64
+    p1 = call @sa_thread_local_slot(1034)
+    store p1+0, 35 as i64
+    p1 = call @sa_thread_local_slot(1035)
+    store p1+0, 36 as i64
+    p1 = call @sa_thread_local_slot(1036)
+    store p1+0, 37 as i64
+    p1 = call @sa_thread_local_slot(1037)
+    store p1+0, 38 as i64
+    p1 = call @sa_thread_local_slot(1038)
+    store p1+0, 39 as i64
+    p1 = call @sa_thread_local_slot(1039)
+    store p1+0, 40 as i64
+    p1 = call @sa_thread_local_slot(1040)
+    store p1+0, 41 as i64
+    p1 = call @sa_thread_local_slot(1041)
+    store p1+0, 42 as i64
+    p1 = call @sa_thread_local_slot(1042)
+    store p1+0, 43 as i64
+    p1 = call @sa_thread_local_slot(1043)
+    store p1+0, 44 as i64
+    p1 = call @sa_thread_local_slot(1044)
+    store p1+0, 45 as i64
+    p1 = call @sa_thread_local_slot(1045)
+    store p1+0, 46 as i64
+    p1 = call @sa_thread_local_slot(1046)
+    store p1+0, 47 as i64
+    p1 = call @sa_thread_local_slot(1047)
+    store p1+0, 48 as i64
+    p1 = call @sa_thread_local_slot(1048)
+    store p1+0, 49 as i64
+    p1 = call @sa_thread_local_slot(1049)
+    store p1+0, 50 as i64
+    p1 = call @sa_thread_local_slot(1050)
+    store p1+0, 51 as i64
+    p1 = call @sa_thread_local_slot(1051)
+    store p1+0, 52 as i64
+    p1 = call @sa_thread_local_slot(1052)
+    store p1+0, 53 as i64
+    p1 = call @sa_thread_local_slot(1053)
+    store p1+0, 54 as i64
+    p1 = call @sa_thread_local_slot(1054)
+    store p1+0, 55 as i64
+    p1 = call @sa_thread_local_slot(1055)
+    store p1+0, 56 as i64
+    p1 = call @sa_thread_local_slot(1056)
+    store p1+0, 57 as i64
+    p1 = call @sa_thread_local_slot(1057)
+    store p1+0, 58 as i64
+    p1 = call @sa_thread_local_slot(1058)
+    store p1+0, 59 as i64
+    p1 = call @sa_thread_local_slot(1059)
+    store p1+0, 60 as i64
+    p1 = call @sa_thread_local_slot(1060)
+    store p1+0, 61 as i64
+    p1 = call @sa_thread_local_slot(1061)
+    store p1+0, 62 as i64
+    p1 = call @sa_thread_local_slot(1062)
+    store p1+0, 63 as i64
+    p1 = call @sa_thread_local_slot(1063)
+    store p1+0, 64 as i64
+    p1 = call @sa_thread_local_slot(1064)
+    store p1+0, 65 as i64
+    p1 = call @sa_thread_local_slot(1000)
+    v = load p1+0 as i64
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1001)
+    v = load p1+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1002)
+    v = load p1+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1003)
+    v = load p1+0 as i64
+    c = call @chk(v, 4)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1004)
+    v = load p1+0 as i64
+    c = call @chk(v, 5)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1005)
+    v = load p1+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1006)
+    v = load p1+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1007)
+    v = load p1+0 as i64
+    c = call @chk(v, 8)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1008)
+    v = load p1+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1009)
+    v = load p1+0 as i64
+    c = call @chk(v, 10)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1010)
+    v = load p1+0 as i64
+    c = call @chk(v, 11)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1011)
+    v = load p1+0 as i64
+    c = call @chk(v, 12)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1012)
+    v = load p1+0 as i64
+    c = call @chk(v, 13)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1013)
+    v = load p1+0 as i64
+    c = call @chk(v, 14)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1014)
+    v = load p1+0 as i64
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1015)
+    v = load p1+0 as i64
+    c = call @chk(v, 16)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1016)
+    v = load p1+0 as i64
+    c = call @chk(v, 17)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1017)
+    v = load p1+0 as i64
+    c = call @chk(v, 18)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1018)
+    v = load p1+0 as i64
+    c = call @chk(v, 19)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1019)
+    v = load p1+0 as i64
+    c = call @chk(v, 20)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1020)
+    v = load p1+0 as i64
+    c = call @chk(v, 21)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1021)
+    v = load p1+0 as i64
+    c = call @chk(v, 22)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1022)
+    v = load p1+0 as i64
+    c = call @chk(v, 23)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1023)
+    v = load p1+0 as i64
+    c = call @chk(v, 24)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1024)
+    v = load p1+0 as i64
+    c = call @chk(v, 25)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1025)
+    v = load p1+0 as i64
+    c = call @chk(v, 26)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1026)
+    v = load p1+0 as i64
+    c = call @chk(v, 27)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1027)
+    v = load p1+0 as i64
+    c = call @chk(v, 28)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1028)
+    v = load p1+0 as i64
+    c = call @chk(v, 29)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1029)
+    v = load p1+0 as i64
+    c = call @chk(v, 30)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1030)
+    v = load p1+0 as i64
+    c = call @chk(v, 31)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1031)
+    v = load p1+0 as i64
+    c = call @chk(v, 32)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1032)
+    v = load p1+0 as i64
+    c = call @chk(v, 33)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1033)
+    v = load p1+0 as i64
+    c = call @chk(v, 34)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1034)
+    v = load p1+0 as i64
+    c = call @chk(v, 35)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1035)
+    v = load p1+0 as i64
+    c = call @chk(v, 36)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1036)
+    v = load p1+0 as i64
+    c = call @chk(v, 37)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1037)
+    v = load p1+0 as i64
+    c = call @chk(v, 38)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1038)
+    v = load p1+0 as i64
+    c = call @chk(v, 39)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1039)
+    v = load p1+0 as i64
+    c = call @chk(v, 40)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1040)
+    v = load p1+0 as i64
+    c = call @chk(v, 41)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1041)
+    v = load p1+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1042)
+    v = load p1+0 as i64
+    c = call @chk(v, 43)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1043)
+    v = load p1+0 as i64
+    c = call @chk(v, 44)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1044)
+    v = load p1+0 as i64
+    c = call @chk(v, 45)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1045)
+    v = load p1+0 as i64
+    c = call @chk(v, 46)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1046)
+    v = load p1+0 as i64
+    c = call @chk(v, 47)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1047)
+    v = load p1+0 as i64
+    c = call @chk(v, 48)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1048)
+    v = load p1+0 as i64
+    c = call @chk(v, 49)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1049)
+    v = load p1+0 as i64
+    c = call @chk(v, 50)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1050)
+    v = load p1+0 as i64
+    c = call @chk(v, 51)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1051)
+    v = load p1+0 as i64
+    c = call @chk(v, 52)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1052)
+    v = load p1+0 as i64
+    c = call @chk(v, 53)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1053)
+    v = load p1+0 as i64
+    c = call @chk(v, 54)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1054)
+    v = load p1+0 as i64
+    c = call @chk(v, 55)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1055)
+    v = load p1+0 as i64
+    c = call @chk(v, 56)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1056)
+    v = load p1+0 as i64
+    c = call @chk(v, 57)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1057)
+    v = load p1+0 as i64
+    c = call @chk(v, 58)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1058)
+    v = load p1+0 as i64
+    c = call @chk(v, 59)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1059)
+    v = load p1+0 as i64
+    c = call @chk(v, 60)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1060)
+    v = load p1+0 as i64
+    c = call @chk(v, 61)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1061)
+    v = load p1+0 as i64
+    c = call @chk(v, 62)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1062)
+    v = load p1+0 as i64
+    c = call @chk(v, 63)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1063)
+    v = load p1+0 as i64
+    c = call @chk(v, 64)
+    cnt = add cnt, c
+    !c
+    !v
+    p1 = call @sa_thread_local_slot(1064)
+    v = load p1+0 as i64
+    c = call @chk(v, 65)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 65
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !p1
+    !p2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "th1 rawjoin live twice"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W2_VT = vtable { call = @worker2 }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_thr_mutex_lock(&m: ptr) -> i32
+@extern sa_thr_mutex_unlock(&m: ptr) -> i32
+@extern sa_thr_cond_wait(&c: ptr, &m: ptr, timeout_ms: i64) -> i32
+@extern sa_thr_cond_broadcast(&c: ptr) -> i32
+@extern sa_thread_local_supported(out: ptr) -> i32
+@extern sa_thread_local_slot(key: i64) -> ptr
+@extern sa_thread_current_id() -> i64
+@extern sa_thread_yield_now() -> i32
+@extern sa_thread_as_pthread_t(handle: u64, &out: ptr) -> i32
+@extern sa_thread_into_pthread_t(handle: u64, &out: ptr) -> i32
+@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
+@extern sa_thread_raw_pthread_join(raw: u64, &out: ptr) -> i32
+@worker2(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    p1 = 0 as ptr
+    p2 = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 10 as i64
+    vt = &W2_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    h = call @pthread_spawn(*safe, *buf)
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    st = call @sa_thread_raw_pthread_join(h, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, -1 as i64
+    st = call @sa_thread_raw_pthread_join(h, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967296)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !p1
+    !p2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "th1 rawjoin unknown"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W2_VT = vtable { call = @worker2 }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_thr_mutex_lock(&m: ptr) -> i32
+@extern sa_thr_mutex_unlock(&m: ptr) -> i32
+@extern sa_thr_cond_wait(&c: ptr, &m: ptr, timeout_ms: i64) -> i32
+@extern sa_thr_cond_broadcast(&c: ptr) -> i32
+@extern sa_thread_local_supported(out: ptr) -> i32
+@extern sa_thread_local_slot(key: i64) -> ptr
+@extern sa_thread_current_id() -> i64
+@extern sa_thread_yield_now() -> i32
+@extern sa_thread_as_pthread_t(handle: u64, &out: ptr) -> i32
+@extern sa_thread_into_pthread_t(handle: u64, &out: ptr) -> i32
+@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
+@extern sa_thread_raw_pthread_join(raw: u64, &out: ptr) -> i32
+@worker2(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    p1 = 0 as ptr
+    p2 = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store slot+0, -1 as i64
+    st = call @sa_thread_raw_pthread_join(999999, &slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967296)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !p1
+    !p2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "th1 rawjoin live"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W2_VT = vtable { call = @worker2 }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_thr_mutex_lock(&m: ptr) -> i32
+@extern sa_thr_mutex_unlock(&m: ptr) -> i32
+@extern sa_thr_cond_wait(&c: ptr, &m: ptr, timeout_ms: i64) -> i32
+@extern sa_thr_cond_broadcast(&c: ptr) -> i32
+@extern sa_thread_local_supported(out: ptr) -> i32
+@extern sa_thread_local_slot(key: i64) -> ptr
+@extern sa_thread_current_id() -> i64
+@extern sa_thread_yield_now() -> i32
+@extern sa_thread_as_pthread_t(handle: u64, &out: ptr) -> i32
+@extern sa_thread_into_pthread_t(handle: u64, &out: ptr) -> i32
+@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
+@extern sa_thread_raw_pthread_join(raw: u64, &out: ptr) -> i32
+@worker2(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    p1 = 0 as ptr
+    p2 = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 10 as i64
+    vt = &W2_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    h = call @pthread_spawn(*safe, *buf)
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    store slot+0, -1 as i64
+    st = call @sa_thread_raw_pthread_join(h, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967281)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+0 as i64
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !p1
+    !p2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "th1 rawjoin live bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W2_VT = vtable { call = @worker2 }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_thr_mutex_lock(&m: ptr) -> i32
+@extern sa_thr_mutex_unlock(&m: ptr) -> i32
+@extern sa_thr_cond_wait(&c: ptr, &m: ptr, timeout_ms: i64) -> i32
+@extern sa_thr_cond_broadcast(&c: ptr) -> i32
+@extern sa_thread_local_supported(out: ptr) -> i32
+@extern sa_thread_local_slot(key: i64) -> ptr
+@extern sa_thread_current_id() -> i64
+@extern sa_thread_yield_now() -> i32
+@extern sa_thread_as_pthread_t(handle: u64, &out: ptr) -> i32
+@extern sa_thread_into_pthread_t(handle: u64, &out: ptr) -> i32
+@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
+@extern sa_thread_raw_pthread_join(raw: u64, &out: ptr) -> i32
+@worker2(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    p1 = 0 as ptr
+    p2 = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 10 as i64
+    vt = &W2_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    h = call @pthread_spawn(*safe, *buf)
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    i = add h63, h
+    store slot+0, -1 as i64
+    st = call @sa_thread_raw_pthread_join(i, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967281)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !p1
+    !p2
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "th1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const W2_VT = vtable { call = @worker2 }
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_thr_tls_get() -> u64
+@extern sa_thr_tls_set(v: u64) -> i32
+@extern sa_thr_mutex_lock(&m: ptr) -> i32
+@extern sa_thr_mutex_unlock(&m: ptr) -> i32
+@extern sa_thr_cond_wait(&c: ptr, &m: ptr, timeout_ms: i64) -> i32
+@extern sa_thr_cond_broadcast(&c: ptr) -> i32
+@extern sa_thread_local_supported(out: ptr) -> i32
+@extern sa_thread_local_slot(key: i64) -> ptr
+@extern sa_thread_current_id() -> i64
+@extern sa_thread_yield_now() -> i32
+@extern sa_thread_as_pthread_t(handle: u64, &out: ptr) -> i32
+@extern sa_thread_into_pthread_t(handle: u64, &out: ptr) -> i32
+@extern pthread_spawn(*entry: ptr, *arg: ptr) -> i64
+@extern sa_thread_raw_pthread_join(raw: u64, &out: ptr) -> i32
+@worker2(arg: ptr) -> i64:
+L_E:
+    v = load arg+0 as i64
+    v2 = add v, 5
+    store arg+0, v2 as i64
+    !v
+    !arg
+    return v2
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    buf = alloc 256
+    slot = alloc 64
+    slot2 = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    p1 = 0 as ptr
+    p2 = 0 as ptr
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 10 as i64
+    vt = &W2_VT
+    fnc = load vt+0 as ptr
+    raw = *fnc
+    safe = assume_safe raw
+    h = call @pthread_spawn(*safe, *buf)
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    !safe
+    !raw
+    !fnc
+    !vt
+    store slot+0, -1 as i64
+    st = call @sa_thread_raw_pthread_join(h, &slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, -4294967281)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+0 as i64
+    c = call @chk(v, 15)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !p1
+    !p2
+    return 42|} in
+     panb1_count t ".Lth_loud_store:" = 1
+     && panb1_count t "sa_thread_raw_handle" = 4
+     && panb1_count t "sa_thr_null_mutex" = 4
+     && panb1_count t "mov eax, 231" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
