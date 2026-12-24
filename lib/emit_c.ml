@@ -35627,13 +35627,24 @@ static SA_UNUSED int32_t sa_cx_fs_path_op(void *p, int64_t plen,
 static SA_UNUSED int32_t sa_cx_fs_two_path(void *p1, int64_t l1,
                                            void *p2, int64_t l2,
                                            int op) {
-  /* op 0 rename, 1 hard link, 2 symlink, 3 copy_file */
-  int32_t perr, rc;
-  char *a = sa_cx_fs_path(p1, l1, &perr);
-  char *b;
-  if (!a) return perr;
-  b = sa_cx_fs_path(p2, l2, &perr);
-  if (!b) { free(a); return perr; }
+  /* op 0 rename, 1 hard link, 2 symlink, 3 copy_file.
+     mv1 (92142) precedence mirrors the interpreter: both
+     paths are materialized first (null/huge len fails 6 on
+     either side), only then does the Unix stub reject an
+     embedded NUL with 3; copy reads the source before the
+     destination NUL check, so a directory source fails 6
+     ahead of a NUL destination. */
+  int32_t perr, rc, aerr, berr;
+  char *a = sa_cx_fs_path(p1, l1, &aerr);
+  char *b = sa_cx_fs_path(p2, l2, &berr);
+  (void)perr;
+  if ((!a && aerr == 6) || (!b && berr == 6)) {
+    free(a); free(b); return 6;
+  }
+  if (op != 3 && ((!a && aerr == 3) || (!b && berr == 3))) {
+    free(a); free(b); return 3;
+  }
+  if (!a) { free(b); return aerr; }
   if (op == 0) {
     rc = rename(a, b) != 0 ? sa_cx_fs_err() : 0;
 #if defined(_WIN32)
@@ -35674,6 +35685,7 @@ static SA_UNUSED int32_t sa_cx_fs_two_path(void *p1, int64_t l1,
       len += (uint64_t)n;
     }
     SA_CX_FS_CLOSE(ifd);
+    if (!b) { free(buf); free(a); return berr; }
     ofd = SA_CX_FS_OPEN(b, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (ofd < 0) {
       rc = sa_cx_fs_err();
@@ -35703,10 +35715,18 @@ static SA_UNUSED int32_t sa_cx_fs_set_times(void *p, int64_t plen,
   struct { long tv_sec; long tv_usec; } tv[2];
   double as, ms;
   if (!path) return perr;
-  /* interpreter: Unix.utimes with float seconds; the
-     timeval conversion truncates toward zero */
-  as = (double)sa_cx_fs_i63(a_ms) / 1000.0;
-  ms = (double)sa_cx_fs_i63(m_ms) / 1000.0;
+  /* interpreter: Unix.utimes with float seconds from the
+     full int64 ms (no i63 truncation; bit63/huge62 ms set
+     the float-rounded far time); the timeval conversion
+     truncates toward zero, so negative fractional ms fail
+     EINVAL.  Both ms zero is the OCaml utimes now form. */
+  if (a_ms == 0 && m_ms == 0) {
+    rc = utimes(path, 0) != 0 ? sa_cx_fs_err() : 0;
+    free(path);
+    return rc;
+  }
+  as = (double)a_ms / 1000.0;
+  ms = (double)m_ms / 1000.0;
   tv[0].tv_sec = (long)as;
   tv[0].tv_usec = (long)((as - (double)tv[0].tv_sec) * 1000000.0);
   tv[1].tv_sec = (long)ms;

@@ -10518,6 +10518,13 @@ let fs_do_open it path flags create_mode custom =
   h
 
 let fs_mkdir_p path mode =
+  (* mv1 (92142): an embedded NUL fails ENOENT before any
+     component is created, like the single-path Unix stubs
+     and the emit_c/ASM path guards; previously earlier
+     components were created before the NUL component
+     raised, a partial mutation on an invalid path *)
+  if String.contains path '\000' then
+    raise (Unix.Unix_error (Unix.ENOENT, "mkdir", path));
   let parts = String.split_on_char '/' path in
   let cur = ref (if String.length path > 0 && path.[0] = '/' then "/" else "") in
   List.iter
