@@ -569,6 +569,186 @@ let run_expert_probe () =
     incr_raises;
   Unix.putenv "SA_DEFCACHE_CONFLICT" "log"
 
+
+(* Batch lock + corruption degrade (xiaomao layer2b-68
+   alignment): .defcache.lock flock exclusive over the whole
+   batch transaction, 5s default timeout / invalid value ->
+   whole compile with no cache/state read or write; duck /
+   file store corruption -> whole, quarantine, re-seed;
+   meta corruption -> recompute with +meta-corrupt reason;
+   batch_state corruption -> records ignored, reprocess. *)
+external flock_try_probe : Unix.file_descr -> int
+  = "sa_defcache_flock_try"
+
+let run_lock_corrupt_probe () =
+  Unix.putenv "SA_IMM32_MOV" "1";
+  Unix.putenv "SA_PANIC_STUB" "1";
+  Unix.putenv "SA_DEFCACHE_LOCK_TIMEOUT_MS" "5000";
+  let write path content =
+    let oc = open_out_bin path in
+    output_string oc content;
+    close_out oc
+  in
+  let read path =
+    let ic = open_in_bin path in
+    let s = really_input_string ic (in_channel_length ic) in
+    close_in ic;
+    s
+  in
+  let full_obj source =
+    let m = Compile.load_source source in
+    ignore (Compile.verify m);
+    let asm =
+      Emit_asm.emit_asm ~mode:Emit_asm.Object
+        ~hash_text_labels:true m
+    in
+    match Obj_encode.encode_string asm with
+    | Ok b -> b
+    | Error _ -> ""
+  in
+  let contains hay needle =
+    let n = String.length hay and m = String.length needle in
+    let rec go i =
+      i + m <= n && (String.sub hay i m = needle || go (i + 1))
+    in
+    go 0
+  in
+  let setup label (module S : Def_cache.STORE) =
+    let dir = tmpdir ("lock-" ^ label) in
+    let src = Filename.concat dir "a.sa" in
+    let out = Filename.concat dir "a.o" in
+    write src asm_src_v1;
+    let jobs =
+      [ { Def_cache.bj_unit_id = "ba"; bj_src = src; bj_out = out } ]
+    in
+    let batch () =
+      Def_cache.assemble_obj_batch (module S) ~dir
+        ~envtag:"probe1" ~jobs ~parallel:1 ~read_source:read
+        ~load_source:(fun _path s -> Compile.load_source s)
+        ~verify:Compile.verify ~write_out:write
+        ~fallback:(fun _asm _out _why -> 1)
+    in
+    (dir, src, out, batch)
+  in
+  let reason1 rs =
+    match rs with
+    | [ r ] -> r.Def_cache.br_reason
+    | _ -> "<n>"
+  in
+  (* ---- lock: timeout / invalid / zero / release ---- *)
+  let (dir, _src, out, batch) =
+    setup "duck" (module Def_cache.Duck_store)
+  in
+  let _seed = batch () in
+  check "lock seed = whole" (read out = full_obj asm_src_v1);
+  check "lock hot stat-skip" (reason1 (batch ()) = "stat-skip");
+  let state_path = Filename.concat dir "batch_state.tsv" in
+  let state_before = read state_path in
+  let duck_path = Filename.concat dir "defcache.duck" in
+  let duck_before = read duck_path in
+  let lock_fd =
+    Unix.openfile (Filename.concat dir ".defcache.lock")
+      [ Unix.O_CREAT; Unix.O_RDWR ] 0o644
+  in
+  check "lock probe holds flock" (flock_try_probe lock_fd = 0);
+  Unix.putenv "SA_DEFCACHE_LOCK_TIMEOUT_MS" "0";
+  let r0 = batch () in
+  check "lock timeout=0 immediate whole"
+    (reason1 r0 = "lock-timeout-whole");
+  check "lock timeout whole = cache-off bytes"
+    (read out = full_obj asm_src_v1);
+  check "lock timeout state untouched"
+    (read state_path = state_before);
+  check "lock timeout store untouched"
+    (read duck_path = duck_before);
+  Unix.putenv "SA_DEFCACHE_LOCK_TIMEOUT_MS" "200";
+  let t0 = Unix.gettimeofday () in
+  let r200 = batch () in
+  let waited = Unix.gettimeofday () -. t0 in
+  check "lock timeout=200 whole after poll"
+    (reason1 r200 = "lock-timeout-whole"
+     && waited >= 0.15 && waited < 2.0);
+  Unix.putenv "SA_DEFCACHE_LOCK_TIMEOUT_MS" "abc";
+  check "lock invalid timeout whole"
+    (reason1 (batch ()) = "lock-timeout-invalid-whole");
+  Unix.putenv "SA_DEFCACHE_LOCK_TIMEOUT_MS" "-5";
+  check "lock negative timeout whole"
+    (reason1 (batch ()) = "lock-timeout-invalid-whole");
+  check "lock invalid state untouched"
+    (read state_path = state_before);
+  Unix.close lock_fd;
+  Unix.putenv "SA_DEFCACHE_LOCK_TIMEOUT_MS" "5000";
+  (* whole rewrote the .o, so its stat no longer matches the
+     record: first released batch reprocesses (digest-skip),
+     the next stat-skips *)
+  let _released = batch () in
+  check "lock released stat-skip again"
+    (reason1 (batch ()) = "stat-skip");
+  (* ---- batch_state corruption: records ignored ---- *)
+  write state_path "garbage\tline\n\x00\x01 not a record\n";
+  let r_state = batch () in
+  check "state corrupt reprocesses"
+    (match r_state with
+     | [ r ] -> r.Def_cache.br_stats <> None
+     | _ -> false);
+  check "state corrupt = whole bytes"
+    (read out = full_obj asm_src_v1);
+  check "state corrupt recovers stat-skip"
+    (reason1 (batch ()) = "stat-skip");
+  (* ---- meta corruption: recompute, reason marked ---- *)
+  let store = Def_cache.Duck_store.open_store dir in
+  Def_cache.Duck_store.set_meta store
+    [ ("asm_manifest5:ba", "garbage!!");
+      ("asm_layout:ba", "garbage!!") ];
+  Def_cache.Duck_store.close store;
+  write (Filename.concat dir "a.sa") asm_src_v2;
+  let r_meta = batch () in
+  check "meta corrupt reason marked"
+    (contains (reason1 r_meta) "meta-corrupt");
+  check "meta corrupt = whole bytes"
+    (read out = full_obj asm_src_v2);
+  check "meta corrupt recovers stat-skip"
+    (reason1 (batch ()) = "stat-skip");
+  (* ---- duck store corruption: whole + quarantine + reseed ---- *)
+  write duck_path "not a duck database at all, truncated";
+  write (Filename.concat dir "a.sa") asm_src_v1;
+  let r_duck = batch () in
+  check "duck corrupt whole reason"
+    (reason1 r_duck = "store-corrupt-whole");
+  check "duck corrupt = whole bytes"
+    (read out = full_obj asm_src_v1);
+  check "duck corrupt quarantined"
+    (Array.exists
+       (fun n -> contains n "defcache.duck.corrupt-")
+       (Sys.readdir dir));
+  let r_reseed = batch () in
+  check "duck corrupt next batch re-seeds"
+    (match r_reseed with
+     | [ r ] ->
+         r.Def_cache.br_stats <> None
+         && r.Def_cache.br_reason <> "store-corrupt-whole"
+     | _ -> false);
+  check "duck corrupt then stat-skip"
+    (reason1 (batch ()) = "stat-skip");
+  (* ---- file store corruption: same degrade ---- *)
+  let (fdir, fsrc, fout, fbatch) =
+    setup "file" (module Def_cache.File_store)
+  in
+  let _seed = fbatch () in
+  check "file seed stat-skip" (reason1 (fbatch ()) = "stat-skip");
+  write (Filename.concat fdir "defcache.marshal") "garbage marshal";
+  write fsrc asm_src_v2;
+  let r_file = fbatch () in
+  check "file corrupt whole reason"
+    (reason1 r_file = "store-corrupt-whole");
+  check "file corrupt = whole bytes"
+    (read fout = full_obj asm_src_v2);
+  let _reseed = fbatch () in
+  check "file corrupt then stat-skip"
+    (reason1 (fbatch ()) = "stat-skip");
+  Unix.putenv "SA_IMM32_MOV" "0";
+  Unix.putenv "SA_PANIC_STUB" "0"
+
 let () =
   (* partition exactness on the synthetic source *)
   let defs = Def_cache.split_definitions src_v1 in
@@ -598,5 +778,6 @@ let () =
   run_batch_backend "file" (module Def_cache.File_store);
   run_ctx_probe ();
   run_expert_probe ();
+  run_lock_corrupt_probe ();
   Printf.printf "def_cache_test: %d passed; %d failed\n%!" !passed !failed;
   exit (if !failed = 0 then 0 else 1)

@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <stdatomic.h>
 #include <sys/time.h>
+#include <sys/file.h>
 #include <fcntl.h>
 #include <string.h>
 
@@ -340,5 +341,18 @@ CAMLprim value sa_fstat_c(value fd, value out)
   if (fstat(Int_val(fd), &st) < 0) return Val_int(-errno);
   memset(Bytes_val(out), 0, 144);
   memcpy(Bytes_val(out), &st, sizeof st < 144 ? sizeof st : 144);
+  return Val_int(0);
+}
+
+/* def-cache batch lock: real flock(2), not fcntl/lockf -- the
+ * SLA layer locks the same .defcache.lock file with flock(2)
+ * when the cache directory is shared, and the two lock kinds
+ * do not exclude each other on Linux.  Non-blocking try only;
+ * the caller polls.  0 = locked, negative = -errno
+ * (EWOULDBLOCK when held).  Released by close/process death. */
+CAMLprim value sa_defcache_flock_try(value fd)
+{
+  if (flock(Int_val(fd), LOCK_EX | LOCK_NB) < 0)
+    return Val_int(-errno);
   return Val_int(0);
 }

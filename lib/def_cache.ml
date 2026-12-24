@@ -379,6 +379,13 @@ let unmarshal_cell s =
    caches), log = stderr + counter (default; cache/intra-batch
    checks only, ~zero cost), off = disabled. *)
 let conflict_count = ref 0
+
+(* Meta cells (manifest/layout/hot) that fail to decode are
+   treated as absent and recomputed -- never trusted -- but
+   the degrade must be visible, not silent: count them and
+   suffix the asm reason with +meta-corrupt. *)
+let meta_corrupt_count = ref 0
+let note_meta_corrupt () = incr meta_corrupt_count
 let conflict_mode () =
   match Sys.getenv_opt "SA_DEFCACHE_CONFLICT" with
   | Some "strict" -> `Strict
@@ -1311,6 +1318,7 @@ type hot_record = {
 let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~close_store ~dir:_ ~source ~envtag
     ~unit_id ~hot_meta_key ~source_digest ~load_source ~verify
     ~obj ~seed_fragments ~store_hot ~prev_obj ~allow_patch =
+  let meta_corrupt_at_entry = !meta_corrupt_count in
   let prof = Sys.getenv_opt "SA_DEFCACHE_PROFILE" <> None in
   let t_prof = ref (Unix.gettimeofday ()) in
   let mark label =
@@ -1361,7 +1369,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
                (unmarshal_cell v
                 : string * string list * (string * string) list
                   * (string * int * int * int) list)
-           with _ -> None)
+           with _ -> note_meta_corrupt (); None)
   in
   let (old_hash_list, old_edge_list, old_norm_list, old_edges_v2,
        old_seed_list) :
@@ -1391,7 +1399,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
            in
            (h, List.map (fun (a, b, _) -> (a, b)) e, n,
             Some (decode_edges e), seeds)
-         with _ -> ([], [], [], None, []))
+         with _ -> note_meta_corrupt (); ([], [], [], None, []))
     | None ->
         (match S.get_meta store manifest4_key with
          | Some v ->
@@ -1408,7 +1416,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
                  List.map
                    (fun (a, i, u, sb, ic) -> (a, i, u, sb, ic, -1))
                    seeds)
-              with _ -> ([], [], [], None, []))
+              with _ -> note_meta_corrupt (); ([], [], [], None, []))
          | None ->
         (match S.get_meta store manifest3_key with
          | Some v ->
@@ -1427,7 +1435,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
                  List.map
                    (fun (a, i, u) -> (a, i, u, -1, -1, -1))
                    seeds)
-              with _ -> ([], [], [], None, []))
+              with _ -> note_meta_corrupt (); ([], [], [], None, []))
          | None ->
         (match S.get_meta store manifest2_key with
          | Some v ->
@@ -1442,7 +1450,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
                    force a full edge rescan *)
                 (h, List.map (fun (a, b, _) -> (a, b)) e, n,
                  None, [])
-              with _ -> ([], [], [], None, []))
+              with _ -> note_meta_corrupt (); ([], [], [], None, []))
          | None ->
              (match S.get_meta store manifest_key with
               | None -> ([], [], [], None, [])
@@ -1454,7 +1462,7 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
                        unmarshal_cell v
                      in
                      (h, e, [], None, [])
-                   with _ -> ([], [], [], None, []))))))
+                   with _ -> note_meta_corrupt (); ([], [], [], None, []))))))
   in
   let old_hashes : (string, string) Hashtbl.t = Hashtbl.create 256 in
   List.iter (fun (n, h) -> Hashtbl.replace old_hashes n h) old_hash_list;
@@ -2838,7 +2846,9 @@ let assemble_asm_slow (type a) (module S : STORE with type t = a) ~(store : a) ~
       asm_closure = closure;
       asm_reused = reused;
       asm_full = full;
-      asm_reason = reason }
+      asm_reason =
+        (if !meta_corrupt_count > meta_corrupt_at_entry
+         then reason ^ "+meta-corrupt" else reason) }
   in
   let do_full reason =
     let m = load_full () in
@@ -3241,7 +3251,7 @@ let assemble_gen (type a) (module S : STORE with type t = a)
            if r.hot_source_digest = source_digest
               && r.hot_envtag = envtag
            then Some r else None
-         with _ -> None)
+         with _ -> note_meta_corrupt (); None)
   in
   let slow () =
     assemble_asm_slow (module S) ~store:store0 ~close_store:close0
@@ -3502,6 +3512,114 @@ end
    from the fallback .s text and return an exit code, exactly
    like --emit-obj fallback.  Returns per-unit results in job
    order; the caller reports and exits nonzero if any code is. *)
+(* ---------- batch lock + corruption degrade ----------
+
+   One .defcache.lock per cache directory, flock(2) exclusive,
+   held for the whole batch transaction (read batch_state ->
+   process -> save state + close store).  The SLA layer locks
+   the same file with the same semantics when the directory
+   is shared, so this must be flock(2), not fcntl/lockf: the
+   two kinds do not exclude each other on Linux.  Poll 50ms,
+   total timeout SA_DEFCACHE_LOCK_TIMEOUT_MS (default 5000,
+   excluded from envtag: it cannot change emitted bytes).
+   Timeout or an invalid value degrades to whole compile and
+   neither reads nor writes cache/state -- never stale.
+   0 = one immediate try.  Released by close/process death;
+   no pid file, no manual lock deletion. *)
+external flock_try : Unix.file_descr -> int = "sa_defcache_flock_try"
+
+let lock_timeout_ms () =
+  match Sys.getenv_opt "SA_DEFCACHE_LOCK_TIMEOUT_MS" with
+  | None -> Some 5000
+  | Some s ->
+      let digits =
+        s <> ""
+        && (let ok = ref true in
+            String.iter
+              (fun c -> if c < '0' || c > '9' then ok := false)
+              s;
+            !ok)
+      in
+      if digits then int_of_string_opt s else None
+
+let acquire_batch_lock dir timeout_ms =
+  try
+    ensure_dir dir;
+    let fd =
+      Unix.openfile
+        (Filename.concat dir ".defcache.lock")
+        [ Unix.O_CREAT; Unix.O_RDWR ] 0o644
+    in
+    let deadline =
+      Unix.gettimeofday () +. (float_of_int timeout_ms /. 1000.0)
+    in
+    let rec poll () =
+      match flock_try fd with
+      | 0 -> Ok fd
+      | -4 -> poll () (* EINTR *)
+      | (-11 | -13) ->
+          let now = Unix.gettimeofday () in
+          if now >= deadline then begin
+            Unix.close fd;
+            Error "lock-timeout-whole"
+          end else begin
+            ignore
+              (Unix.select [] [] []
+                 (min 0.05 (deadline -. now)));
+            poll ()
+          end
+      | _ ->
+          Unix.close fd;
+          Error "lock-error-whole"
+    in
+    poll ()
+  with Unix.Unix_error _ | Sys_error _ -> Error "lock-error-whole"
+
+(* Cache-store corruption (duck load/lookup, Marshal state,
+   hex/marshal cells) degrades to whole compile; genuine
+   source errors (Trap_exn, parse failures) are not in this
+   class and keep propagating. *)
+let is_cache_corrupt = function
+  | Failure msg ->
+      let starts pre =
+        String.length msg >= String.length pre
+        && String.sub msg 0 (String.length pre) = pre
+      in
+      starts "duck-db:" || starts "input_value"
+      || starts "Marshal"
+  | End_of_file -> true
+  | Invalid_argument msg -> msg = "hex_decode"
+  | _ -> false
+
+(* Move corrupt store files aside (still under the batch
+   lock) so the next batch re-seeds a fresh store instead of
+   hitting the same corruption forever.  batch_state is left
+   unsaved on the degrade path: the whole-compiled .o stat
+   no longer matches its record, so the next batch processes
+   (and seeds), and the one after stat-skips. *)
+let quarantine_store dir =
+  let entries =
+    try Array.to_list (Sys.readdir dir) with Sys_error _ -> []
+  in
+  List.iter
+    (fun name ->
+       let is_store =
+         let starts pre =
+           String.length name >= String.length pre
+           && String.sub name 0 (String.length pre) = pre
+         in
+         starts "defcache.duck" || starts "defcache.marshal"
+       in
+       if is_store then
+         try
+           Unix.rename
+             (Filename.concat dir name)
+             (Filename.concat dir
+                (Printf.sprintf "%s.corrupt-%d" name
+                   (Unix.getpid ())))
+         with Unix.Unix_error _ -> ())
+    entries
+
 let assemble_obj_batch (module S0 : STORE)
     ~dir ~envtag ~jobs ~parallel ~read_source ~load_source ~verify
     ~write_out ~fallback =
@@ -3519,16 +3637,8 @@ let assemble_obj_batch (module S0 : STORE)
   let digest_check =
     Sys.getenv_opt "SA_DEFCACHE_BATCH_DIGEST" = Some "1"
   in
-  let state = batch_load_state dir in
-  let store : S.t option ref = ref None in
-  let get_store () =
-    match !store with
-    | Some s -> s
-    | None ->
-        let s = S.open_store dir in
-        store := Some s;
-        s
-  in
+  (* duplicate unit/output is a caller error: reject before
+     touching lock, cache or state *)
   let seen_units : (string, unit) Hashtbl.t = Hashtbl.create 128 in
   let seen_outs : (string, unit) Hashtbl.t = Hashtbl.create 128 in
   List.iter
@@ -3541,6 +3651,44 @@ let assemble_obj_batch (module S0 : STORE)
        Hashtbl.replace seen_units j.bj_unit_id ();
        Hashtbl.replace seen_outs j.bj_out ())
     jobs;
+  (* Whole compile with no cache/state read or write: the
+     lock-timeout, invalid-timeout and store-corruption
+     degrade path.  Same whole emit as import-bypass
+     (object mode, hash text labels, direct encode, honest
+     as fallback), so output is byte-equal to cache-off. *)
+  let whole_all reason =
+    List.map
+      (fun j ->
+         let t0 = Unix.gettimeofday () in
+         let source = read_source j.bj_src in
+         let m = load_source j.bj_src source in
+         ignore (verify m);
+         let text =
+           Emit_asm.emit_asm ~mode:Emit_asm.Object
+             ~hash_text_labels:true m
+         in
+         let code =
+           match Obj_encode.encode_string text with
+           | Ok bytes -> write_out j.bj_out bytes; 0
+           | Error why -> fallback text j.bj_out why
+         in
+         { br_unit_id = j.bj_unit_id; br_reason = reason;
+           br_stats = None; br_code = code;
+           br_wall = Unix.gettimeofday () -. t0 })
+      jobs
+  in
+  let degraded = ref false in
+  let run_locked () =
+  let state = batch_load_state dir in
+  let store : S.t option ref = ref None in
+  let get_store () =
+    match !store with
+    | Some s -> s
+    | None ->
+        let s = S.open_store dir in
+        store := Some s;
+        s
+  in
   (* Parent-side stat-skip classification (no source read, no
      store open).  With digest proof requested the unit goes
      to a worker, whose digest-skip check reads the source. *)
@@ -3897,7 +4045,32 @@ let assemble_obj_batch (module S0 : STORE)
   in
   Fun.protect
     ~finally:(fun () ->
-      (match !store with Some s -> S.close s | None -> ());
-      print_patch_stats ();
-      batch_save_state dir state)
-    run
+      if not !degraded then begin
+        (match !store with Some s -> S.close s | None -> ());
+        print_patch_stats ();
+        batch_save_state dir state
+      end)
+    (fun () ->
+       try run ()
+       with e when is_cache_corrupt e ->
+         degraded := true;
+         raise e)
+
+  in
+  match lock_timeout_ms () with
+  | None -> whole_all "lock-timeout-invalid-whole"
+  | Some timeout_ms ->
+      (match acquire_batch_lock dir timeout_ms with
+       | Error reason -> whole_all reason
+       | Ok lock_fd ->
+           Fun.protect
+             ~finally:(fun () -> Unix.close lock_fd)
+             (fun () ->
+                try run_locked ()
+                with e when is_cache_corrupt e ->
+                  degraded := true;
+                  Printf.eprintf
+                    "[def-cache-obj-batch] store corrupt (%s); whole compile, quarantining store\n%!"
+                    (Printexc.to_string e);
+                  quarantine_store dir;
+                  whole_all "store-corrupt-whole"))

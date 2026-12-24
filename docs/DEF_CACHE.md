@@ -504,3 +504,56 @@ by normalized disassembly diff).  Duck index-checksum
 corruption reproduced twice at 248-282MB journal size;
 corruption degrade-to-full and concurrent same-dir locking
 remain unimplemented.  def_cache_test 142/0.
+
+## Batch lock + corruption degrade (2026-12-24, xiaomao alignment)
+
+Same-dir concurrency and corruption degrade, aligned with the
+SLA layer (xiaomao layer2b-68): one `.defcache.lock` per cache
+directory, flock(2) exclusive (C stub `sa_defcache_flock_try`;
+fcntl/lockf would not exclude the SLA layer's flock on a
+shared directory), held for the whole batch transaction
+(read batch_state -> process -> save state + close store).
+Poll 50ms, timeout `SA_DEFCACHE_LOCK_TIMEOUT_MS` default
+5000 (in the envtag exclusion list: it cannot change emitted
+bytes); timeout or invalid value (non-digit/negative)
+degrades to whole compile (`lock-timeout-whole` /
+`lock-timeout-invalid-whole`) reading and writing neither
+cache nor state; 0 is one immediate try. Released by
+close/process death, no pid file.
+
+Store corruption (duck load/lookup failure, Marshal state,
+hex/marshal cells) degrades the same way
+(`store-corrupt-whole`, byte-equal to cache-off whole emit),
+quarantines `defcache.duck*`/`defcache.marshal*` to
+`*.corrupt-<pid>` under the lock, and leaves batch_state
+unsaved so the next batch re-seeds and the one after
+stat-skips. Meta cells (manifest/layout/hot) that fail to
+decode are treated as absent and recomputed, with
+`+meta-corrupt` suffixed to the reason and a counter --
+visible, never trusted. batch_state bad lines were already
+ignored (record absent, reprocess). Genuine source errors
+(Trap_exn/parse) are not in the corruption class and still
+propagate.
+
+test_sci 804/8, all 8 quic/http3 missing-libngtcp2
+in this environment. Probe: def_cache_test 178/0 (151 base + 27 lock/corruption:
+held-lock timeout=0/200ms whole with state+store bytes
+untouched, invalid/negative timeout whole, release recovers
+to stat-skip; batch_state/meta/duck/file corruption each
+byte-equal to whole, reason distinguishable, next batch
+re-seeds, then stat-skip).
+
+100-module recheck with this build (load ~1.5): seed 21.9s,
+hot 0.239s (96 skip + 4 processed, known E2), k=1 0.092s
+(99 skip + 1 processed) -- 1s target holds, lock adds no
+visible floor. all100 vs fresh-dir full still 81/100
+byte-identical; the 19 bad are 4 distinct units (indices
+2/8/9/13 mod 22, the 22-unit cycle). Classification of the
+4: symbol tables identical, section counts identical, only
+`.text`/`.rela.text` sizes differ, batch text larger with
+more instructions and call relocations the fresh build
+inlines away (e.g. batch calls `sa_f_lit`/`sa_f_fetch_idempotent`
+where fresh calls `sa_f_idem_case`) -- inline-verdict flips
+from cross-module reused sections, the B0 conflict class
+(29 counted in log mode). Semantic equivalence is still
+NOT proven; not reported as passing.

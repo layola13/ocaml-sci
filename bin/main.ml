@@ -1356,6 +1356,9 @@ let def_cache_envtag () =
                    && String.sub kv 0 23 = "SA_DEFCACHE_PATCH_DEBUG")
            && not (String.length kv > 24
                    && String.sub kv 0 24 = "SA_DEFCACHE_PATCH_VERIFY")
+           && not (String.length kv > 27
+                   && String.sub kv 0 27
+                      = "SA_DEFCACHE_LOCK_TIMEOUT_MS")
            && not (String.length kv > 11
                    && String.sub kv 0 11 = "SA_PROFILE="))
     |> List.sort compare
