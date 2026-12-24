@@ -2995,6 +2995,53 @@ let () =
      && big_splice_hit = big_edit_off);
   Unix.putenv "SLA_DEFCACHE" "0";
 
+  (* layer 2b step 43: profile the splice fixed overhead
+     found at step 42 (one-def splice slower than whole at
+     400 trivial defs).  Repeated component timings on the
+     same 400-def sources, printed never asserted: split /
+     detect, parse, whole parse+lower, and direct splice.
+     Correctness asserted: detect names f200 and every
+     direct splice is byte-equal to the edited whole-off. *)
+  let reps43 = 30 in
+  let bench43 label f =
+    let t0 = Unix.gettimeofday () in
+    let acc = ref 0 in
+    for _ = 1 to reps43 do
+      acc := !acc + f ()
+    done;
+    Printf.printf "e2e43 timing %s: %.4fs total, %.5fs/rep (acc %d)\n%!"
+      label (Unix.gettimeofday () -. t0)
+      ((Unix.gettimeofday () -. t0) /. float_of_int reps43) !acc
+  in
+  bench43 "split_definitions" (fun () ->
+    List.length (split_definitions src42e));
+  bench43 "single_changed_def" (fun () ->
+    match single_changed_def ~prev_source:src42 ~source:src42e with
+    | Ok n -> String.length n
+    | Error _ -> 0);
+  bench43 "parse_source" (fun () ->
+    List.length (Sla_parser.parse_source src42e).Sla_ast.decls);
+  bench43 "whole_parse_lower" (fun () ->
+    String.length
+      (Sla_lower.lower_program (Sla_parser.parse_source src42e)));
+  let splice43_ok = ref true in
+  bench43 "splice_source_changed" (fun () ->
+    match
+      splice_source_changed ~prev_out:big_off ~name:"f200"
+        ~source:src42e
+    with
+    | Ok out ->
+        if out <> big_edit_off then splice43_ok := false;
+        String.length out
+    | Error _ ->
+        splice43_ok := false;
+        0);
+  check "e2e43: detect names f200"
+    (single_changed_def ~prev_source:src42 ~source:src42e
+     = Ok "f200");
+  check "e2e43: direct splice x30 byte-equal edited-off"
+    !splice43_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
