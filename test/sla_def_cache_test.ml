@@ -1210,7 +1210,7 @@ let () =
   in
   check "detect single changed impl"
     (single_changed_def ~prev_source:impl_v1 ~source:impl_v2
-     = Ok "impl:C");
+     = Ok "impl:C.bump");
   check "source e2e changed impl method byte-exact vs whole"
     (splice_source_changed
        ~prev_out:(Sla_frontend.compile_to_sa impl_v1)
@@ -1246,6 +1246,43 @@ let () =
        ~prev_out:(Sla_frontend.compile_to_sa multi_v1)
        ~name:"impl:C" ~source:multi_v2
      = Error Splice_rejected);
+  (* layer 2b step 22: detection pinpoints the one changed
+     method of a multi-method impl; named splice byte-exact,
+     two changed methods refuse as multiple *)
+  check "detect changed method in multi-method impl"
+    (single_changed_def ~prev_source:multi_v1 ~source:multi_v2
+     = Ok "impl:C.bump");
+  check "named method splice byte-exact vs whole"
+    (splice_source_changed
+       ~prev_out:(Sla_frontend.compile_to_sa multi_v1)
+       ~name:"impl:C.bump" ~source:multi_v2
+     = Ok (Sla_frontend.compile_to_sa multi_v2));
+  let multi_calls = ref 0 in
+  let whole_multi () =
+    incr multi_calls;
+    Sla_frontend.compile_to_sa multi_v2
+  in
+  check "prev-pair multi-method impl splices, no whole"
+    (compile_prev_or_whole ~enabled:true ~prev_source:multi_v1
+       ~prev_out:(Sla_frontend.compile_to_sa multi_v1)
+       ~source:multi_v2 ~whole:whole_multi
+     = (Sla_frontend.compile_to_sa multi_v2, Spliced)
+     && !multi_calls = 0);
+  let multi_v3 =
+    "struct C { n: i32 } \
+     impl C { fn bump(self) -> i32 { return self.n + 2; } \
+     fn get(self) -> i32 { return self.n + 3; } } \
+     fn main() -> i32 { let a = C { n: 1 }; \
+     return a.bump() + a.get(); }"
+  in
+  check "two changed methods refuse as multiple"
+    (single_changed_def ~prev_source:multi_v1 ~source:multi_v3
+     = Error (Multiple_changed [ "impl:C.bump"; "impl:C.get" ]));
+  check "unknown named method refuses with reason"
+    (splice_source_changed
+       ~prev_out:(Sla_frontend.compile_to_sa multi_v1)
+       ~name:"impl:C.nope" ~source:multi_v2
+     = Error (Unknown_changed "impl:C.nope"));
   let dup_v1 =
     "struct C { n: i32 } \
      impl C { fn bump(self) -> i32 { return self.n + 1; } } \

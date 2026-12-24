@@ -1805,8 +1805,31 @@ let impl_target_of_name name =
       | Some i -> String.sub rest 0 i
       | None -> rest
     in
+    let base =
+      match String.index_opt base '.' with
+      | Some i -> String.sub base 0 i
+      | None -> base
+    in
     if base = "" then None else Some base
   else None
+
+(* Layer 2b step 22: [impl:T.method] names the one changed
+   method inside a multi-method impl, so detection (which
+   holds both sources) can pinpoint it and the skeleton
+   keeps only that method body.  Bare [impl:T] keeps the
+   step-21 single-method rule. *)
+let impl_method_of_name name =
+  match impl_target_of_name name with
+  | None -> None
+  | Some _ -> (
+      let rest = String.sub name 5 (String.length name - 5) in
+      match String.index_opt rest '.' with
+      | None -> None
+      | Some i ->
+          let m =
+            String.sub rest (i + 1) (String.length rest - i - 1)
+          in
+          if m = "" then None else Some m)
 
 let skeleton_program (prog : Sla_ast.program) ~name :
     Sla_ast.program option =
@@ -1837,7 +1860,15 @@ let skeleton_program (prog : Sla_ast.program) ~name :
             (true, None)
         | _ -> (false, None))
     | Some _, [ im ] -> (
-        match im.Sla_ast.imethods with
+        let named =
+          match impl_method_of_name name with
+          | Some meth ->
+              List.filter
+                (fun (m, _) -> m.Sla_ast.fname = meth)
+                im.Sla_ast.imethods
+          | None -> im.Sla_ast.imethods
+        in
+        match named with
         | [ (m, _) ]
           when (not m.Sla_ast.is_proto) && m.Sla_ast.ftparams = [] ->
             (true, Some m.Sla_ast.fname)
@@ -2020,8 +2051,9 @@ let splice_source_changed ~prev_out ~name ~source :
               prog.Sla_ast.decls
       in
       let keep_method =
-        match target_impls with
-        | [ im ] -> (
+        match (impl_method_of_name name, target_impls) with
+        | Some meth, [ _ ] -> Some meth
+        | None, [ im ] -> (
             match im.Sla_ast.imethods with
             | [ (m, _) ] -> Some m.Sla_ast.fname
             | _ -> None)
@@ -2057,7 +2089,20 @@ let splice_source_changed ~prev_out ~name ~source :
             | [] -> Error (Unknown_changed name)
             | _ :: _ :: _ -> Error (Duplicate_changed name)
             | [ im ] -> (
-                match im.Sla_ast.imethods with
+                let named =
+                  match impl_method_of_name name with
+                  | Some meth ->
+                      List.filter
+                        (fun (m, _) -> m.Sla_ast.fname = meth)
+                        im.Sla_ast.imethods
+                  | None -> im.Sla_ast.imethods
+                in
+                match named with
+                | [] -> Error (Unknown_changed name)
+                | _ :: _ :: _
+                  when impl_method_of_name name = None ->
+                    Error Splice_rejected
+                | _ :: _ :: _ -> Error (Duplicate_changed name)
                 | [ (m, _) ] when m.Sla_ast.is_proto ->
                     Error (Proto_changed name)
                 | [ (m, _) ] when m.Sla_ast.ftparams <> [] ->
@@ -2065,8 +2110,7 @@ let splice_source_changed ~prev_out ~name ~source :
                 | [ (m, _) ] ->
                     Ok
                       (Printf.sprintf "__sla_m_%s_%s" ty
-                         m.Sla_ast.fname)
-                | _ -> Error Splice_rejected))
+                         m.Sla_ast.fname)))
         | None -> (
             let changed =
               List.filter_map
@@ -2171,6 +2215,105 @@ let enabled_of_env () =
    splices an unproven shape.
    A comment-only edit inside the one function still counts
    as changed; splicing its identical lowering is harmless. *)
+(* Step 22 detection: a lone changed impl section is
+   pinpointed to its one changed method by comparing each
+   method's source slice (fspan) between the two parses.
+   Exactly one differing method -> [impl:T.method]; several
+   -> [Multiple_changed]; none (header/comment outside the
+   methods) -> [Non_func_changed], whole fallback.  Any
+   doubt (parse failure, duplicate impls, method shape
+   shift) keeps the bare section name, whose splice then
+   refuses exactly as step 21 did. *)
+let pinpoint_impl_method ~prev_source ~source ~prev_def ~cur_def :
+    (string, fallback_reason) result =
+  let name = cur_def.name in
+  match impl_target_of_name name with
+  | None -> Ok name
+  | Some ty -> (
+      let impls_of src =
+        try
+          let prog = Sla_parser.parse_source src in
+          Some
+            (List.filter_map
+               (function
+                 | Sla_ast.Impl im when im.Sla_ast.itype = ty ->
+                     Some im
+                 | _ -> None)
+               prog.Sla_ast.decls)
+        with _ -> None
+      in
+      (* [fspan] is the [fn] token only, so a method slice
+         runs from its start to the next method start (the
+         last to the section end); the header slice before
+         the first method must match exactly. *)
+      let slices src (d : def) (im : Sla_ast.impl_decl) =
+        let starts =
+          List.map
+            (fun (m, _) -> m.Sla_ast.fspan.Sla_error.start)
+            im.Sla_ast.imethods
+        in
+        let sec_end = d.offset + String.length d.section in
+        let bounds = starts @ [ sec_end ] in
+        let ok =
+          List.for_all
+            (fun a -> d.offset <= a && a <= sec_end)
+            starts
+        in
+        if not ok then None
+        else
+          let rec go = function
+            | a :: (b :: _ as rest) ->
+                if a > b then None
+                else
+                  Option.map
+                    (fun tl -> String.sub src a (b - a) :: tl)
+                    (go rest)
+            | [ _ ] -> Some []
+            | [] -> Some []
+          in
+          match (starts, go bounds) with
+          | first :: _, Some ms ->
+              Some
+                ( String.sub src d.offset (first - d.offset),
+                  ms )
+          | _ -> None
+      in
+      match (impls_of prev_source, impls_of source) with
+      | Some [ pim ], Some [ cim ] -> (
+          let pnames =
+            List.map (fun (m, _) -> m.Sla_ast.fname) pim.Sla_ast.imethods
+          in
+          let cnames =
+            List.map (fun (m, _) -> m.Sla_ast.fname) cim.Sla_ast.imethods
+          in
+          if pnames <> cnames then Ok name
+          else
+            match
+              ( slices prev_source prev_def pim,
+                slices source cur_def cim )
+            with
+            | Some (ph, pms), Some (ch, cms) ->
+                if ph <> ch then Error (Non_func_changed name)
+                else
+                  let diffs =
+                    List.filter_map
+                      (fun (meth, (a, b)) ->
+                         if a <> b then Some meth else None)
+                      (List.combine cnames (List.combine pms cms))
+                  in
+                  (match diffs with
+                   | [ meth ] ->
+                       Ok (Printf.sprintf "impl:%s.%s" ty meth)
+                   | [] -> Error (Non_func_changed name)
+                   | ms ->
+                       Error
+                         (Multiple_changed
+                            (List.map
+                               (Printf.sprintf "impl:%s.%s" ty)
+                               ms)))
+            | _ -> Ok name)
+      | _ -> Ok name)
+
 let single_changed_def ~prev_source ~source :
     (string, fallback_reason) result =
   let prev = split_definitions prev_source in
@@ -2181,14 +2324,19 @@ let single_changed_def ~prev_source ~source :
     let changed =
       List.filter_map
         (fun (a, b) ->
-           if a.hash = b.hash then None else Some b)
+           if a.hash = b.hash then None else Some (a, b))
         (List.combine prev cur)
     in
     match changed with
     | [] -> Error No_change
-    | [ d ] when d.kind = Func || d.kind = Impl -> Ok d.name
-    | [ d ] -> Error (Non_func_changed d.name)
-    | ds -> Error (Multiple_changed (List.map (fun d -> d.name) ds))
+    | [ (_, d) ] when d.kind = Func -> Ok d.name
+    | [ (pd, d) ] when d.kind = Impl ->
+        pinpoint_impl_method ~prev_source ~source ~prev_def:pd
+          ~cur_def:d
+    | [ (_, d) ] -> Error (Non_func_changed d.name)
+    | ds ->
+        Error
+          (Multiple_changed (List.map (fun (_, d) -> d.name) ds))
 
 (* Caller entry holding the previous source/output pair:
    disabled runs [whole] untouched; enabled detects the one
