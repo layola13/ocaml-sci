@@ -171145,6 +171145,1406 @@ L_D:
      && panb1_count t "cmp rdi, 111" = 1
      && panb1_count t "cmp qword ptr [rsp+8], 1073741824" = 3
      && panb1_count t "jl .Lnecname_trunc" = 1);
+  (* ti1 (91272): sa_time surface, all 23 names
+     (instant/cpu/unix clocks, sleep_ns/ms,
+     iso_from_unix_ms, parse_iso, get_* eight,
+     set_field, format_utc, utc_now, buffer
+     trio).  ASM/emit_c parse_iso took len
+     unnormalised: bit63+24 failed instead of
+     parsing 24 (interp Int64.to_int i63),
+     emit_c huge62 len panicked 101 instead of
+     failing 1, ASM over-DATA_MAX len failed 1
+     instead of panic101; emit_c utc_now zeroed
+     byte 23 where interp/ASM leave it alone.
+     Direction interp: len i63 (bit63+valid
+     parses, huge62 negative fails 1, past
+     DATA_MAX panic101 after the slot clear),
+     utc_now writes only its fields.  Probe
+     108 shapes match100/fork8/silent4 ->
+     match106/fork2 (panic101 detail text)/
+     segment silent0. *)
+  try4_all "ti1 parse len bit63+24"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ISO = utf8:"2023-11-14T22:13:20.123Z"
+@const ISOD = utf8:"2020-01-01"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_last_error() -> i64
+@extern sa_time_instant_ns() -> i64
+@extern sa_time_cpu_ns() -> i64
+@extern sa_time_unix_s() -> i64
+@extern sa_time_unix_ms() -> i64
+@extern sa_time_unix_ns() -> i64
+@extern sa_time_sleep_ns(v: u64) -> i32
+@extern sa_time_sleep_ms(v: u64) -> i32
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_parse_iso(&p: ptr, len: u64, &out: ptr) -> i32
+@extern sa_time_get_full_year(ms: i64) -> i64
+@extern sa_time_get_month(ms: i64) -> i64
+@extern sa_time_get_date(ms: i64) -> i64
+@extern sa_time_get_hours(ms: i64) -> i64
+@extern sa_time_get_minutes(ms: i64) -> i64
+@extern sa_time_get_seconds(ms: i64) -> i64
+@extern sa_time_get_milliseconds(ms: i64) -> i64
+@extern sa_time_get_day(ms: i64) -> i64
+@extern sa_time_set_field(ms: i64, field: i64, value: i64) -> i64
+@extern sa_time_format_utc(ms: i64, fmt: i64) -> u64
+@extern sa_time_utc_now(&out: ptr) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, bound: i64) -> i64:
+L_ENTRY:
+    c = slt v, bound
+    return c
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    gp = 0 as ptr
+    dp = 0 as ptr
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    i = add h63, 24
+    st = call @sa_time_parse_iso(&ISO, i, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 1700000000123)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    !h
+    !gp
+    !dp
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ti1 parse len bit63+10"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ISO = utf8:"2023-11-14T22:13:20.123Z"
+@const ISOD = utf8:"2020-01-01"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_last_error() -> i64
+@extern sa_time_instant_ns() -> i64
+@extern sa_time_cpu_ns() -> i64
+@extern sa_time_unix_s() -> i64
+@extern sa_time_unix_ms() -> i64
+@extern sa_time_unix_ns() -> i64
+@extern sa_time_sleep_ns(v: u64) -> i32
+@extern sa_time_sleep_ms(v: u64) -> i32
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_parse_iso(&p: ptr, len: u64, &out: ptr) -> i32
+@extern sa_time_get_full_year(ms: i64) -> i64
+@extern sa_time_get_month(ms: i64) -> i64
+@extern sa_time_get_date(ms: i64) -> i64
+@extern sa_time_get_hours(ms: i64) -> i64
+@extern sa_time_get_minutes(ms: i64) -> i64
+@extern sa_time_get_seconds(ms: i64) -> i64
+@extern sa_time_get_milliseconds(ms: i64) -> i64
+@extern sa_time_get_day(ms: i64) -> i64
+@extern sa_time_set_field(ms: i64, field: i64, value: i64) -> i64
+@extern sa_time_format_utc(ms: i64, fmt: i64) -> u64
+@extern sa_time_utc_now(&out: ptr) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, bound: i64) -> i64:
+L_ENTRY:
+    c = slt v, bound
+    return c
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    gp = 0 as ptr
+    dp = 0 as ptr
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    i = add h63, 10
+    st = call @sa_time_parse_iso(&ISO, i, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 1699920000000)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    !h
+    !gp
+    !dp
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ti1 parse len huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ISO = utf8:"2023-11-14T22:13:20.123Z"
+@const ISOD = utf8:"2020-01-01"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_last_error() -> i64
+@extern sa_time_instant_ns() -> i64
+@extern sa_time_cpu_ns() -> i64
+@extern sa_time_unix_s() -> i64
+@extern sa_time_unix_ms() -> i64
+@extern sa_time_unix_ns() -> i64
+@extern sa_time_sleep_ns(v: u64) -> i32
+@extern sa_time_sleep_ms(v: u64) -> i32
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_parse_iso(&p: ptr, len: u64, &out: ptr) -> i32
+@extern sa_time_get_full_year(ms: i64) -> i64
+@extern sa_time_get_month(ms: i64) -> i64
+@extern sa_time_get_date(ms: i64) -> i64
+@extern sa_time_get_hours(ms: i64) -> i64
+@extern sa_time_get_minutes(ms: i64) -> i64
+@extern sa_time_get_seconds(ms: i64) -> i64
+@extern sa_time_get_milliseconds(ms: i64) -> i64
+@extern sa_time_get_day(ms: i64) -> i64
+@extern sa_time_set_field(ms: i64, field: i64, value: i64) -> i64
+@extern sa_time_format_utc(ms: i64, fmt: i64) -> u64
+@extern sa_time_utc_now(&out: ptr) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, bound: i64) -> i64:
+L_ENTRY:
+    c = slt v, bound
+    return c
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    gp = 0 as ptr
+    dp = 0 as ptr
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    st = call @sa_time_parse_iso(&ISO, huge62, &olen)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    !h
+    !gp
+    !dp
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ti1 parse len huge62+24"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ISO = utf8:"2023-11-14T22:13:20.123Z"
+@const ISOD = utf8:"2020-01-01"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_last_error() -> i64
+@extern sa_time_instant_ns() -> i64
+@extern sa_time_cpu_ns() -> i64
+@extern sa_time_unix_s() -> i64
+@extern sa_time_unix_ms() -> i64
+@extern sa_time_unix_ns() -> i64
+@extern sa_time_sleep_ns(v: u64) -> i32
+@extern sa_time_sleep_ms(v: u64) -> i32
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_parse_iso(&p: ptr, len: u64, &out: ptr) -> i32
+@extern sa_time_get_full_year(ms: i64) -> i64
+@extern sa_time_get_month(ms: i64) -> i64
+@extern sa_time_get_date(ms: i64) -> i64
+@extern sa_time_get_hours(ms: i64) -> i64
+@extern sa_time_get_minutes(ms: i64) -> i64
+@extern sa_time_get_seconds(ms: i64) -> i64
+@extern sa_time_get_milliseconds(ms: i64) -> i64
+@extern sa_time_get_day(ms: i64) -> i64
+@extern sa_time_set_field(ms: i64, field: i64, value: i64) -> i64
+@extern sa_time_format_utc(ms: i64, fmt: i64) -> u64
+@extern sa_time_utc_now(&out: ptr) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, bound: i64) -> i64:
+L_ENTRY:
+    c = slt v, bound
+    return c
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    gp = 0 as ptr
+    dp = 0 as ptr
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    i = add huge62, 24
+    st = call @sa_time_parse_iso(&ISO, i, &olen)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    !h
+    !gp
+    !dp
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ti1 parse len neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ISO = utf8:"2023-11-14T22:13:20.123Z"
+@const ISOD = utf8:"2020-01-01"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_last_error() -> i64
+@extern sa_time_instant_ns() -> i64
+@extern sa_time_cpu_ns() -> i64
+@extern sa_time_unix_s() -> i64
+@extern sa_time_unix_ms() -> i64
+@extern sa_time_unix_ns() -> i64
+@extern sa_time_sleep_ns(v: u64) -> i32
+@extern sa_time_sleep_ms(v: u64) -> i32
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_parse_iso(&p: ptr, len: u64, &out: ptr) -> i32
+@extern sa_time_get_full_year(ms: i64) -> i64
+@extern sa_time_get_month(ms: i64) -> i64
+@extern sa_time_get_date(ms: i64) -> i64
+@extern sa_time_get_hours(ms: i64) -> i64
+@extern sa_time_get_minutes(ms: i64) -> i64
+@extern sa_time_get_seconds(ms: i64) -> i64
+@extern sa_time_get_milliseconds(ms: i64) -> i64
+@extern sa_time_get_day(ms: i64) -> i64
+@extern sa_time_set_field(ms: i64, field: i64, value: i64) -> i64
+@extern sa_time_format_utc(ms: i64, fmt: i64) -> u64
+@extern sa_time_utc_now(&out: ptr) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, bound: i64) -> i64:
+L_ENTRY:
+    c = slt v, bound
+    return c
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    gp = 0 as ptr
+    dp = 0 as ptr
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    st = call @sa_time_parse_iso(&ISO, n1, &olen)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    !h
+    !gp
+    !dp
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ti1 parse nullin pos"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ISO = utf8:"2023-11-14T22:13:20.123Z"
+@const ISOD = utf8:"2020-01-01"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_last_error() -> i64
+@extern sa_time_instant_ns() -> i64
+@extern sa_time_cpu_ns() -> i64
+@extern sa_time_unix_s() -> i64
+@extern sa_time_unix_ms() -> i64
+@extern sa_time_unix_ns() -> i64
+@extern sa_time_sleep_ns(v: u64) -> i32
+@extern sa_time_sleep_ms(v: u64) -> i32
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_parse_iso(&p: ptr, len: u64, &out: ptr) -> i32
+@extern sa_time_get_full_year(ms: i64) -> i64
+@extern sa_time_get_month(ms: i64) -> i64
+@extern sa_time_get_date(ms: i64) -> i64
+@extern sa_time_get_hours(ms: i64) -> i64
+@extern sa_time_get_minutes(ms: i64) -> i64
+@extern sa_time_get_seconds(ms: i64) -> i64
+@extern sa_time_get_milliseconds(ms: i64) -> i64
+@extern sa_time_get_day(ms: i64) -> i64
+@extern sa_time_set_field(ms: i64, field: i64, value: i64) -> i64
+@extern sa_time_format_utc(ms: i64, fmt: i64) -> u64
+@extern sa_time_utc_now(&out: ptr) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, bound: i64) -> i64:
+L_ENTRY:
+    c = slt v, bound
+    return c
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    gp = 0 as ptr
+    dp = 0 as ptr
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    st = call @sa_time_parse_iso(&np, 24, &olen)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_last_error()
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    !h
+    !gp
+    !dp
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ti1 parse alias out in"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ISO = utf8:"2023-11-14T22:13:20.123Z"
+@const ISOD = utf8:"2020-01-01"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_last_error() -> i64
+@extern sa_time_instant_ns() -> i64
+@extern sa_time_cpu_ns() -> i64
+@extern sa_time_unix_s() -> i64
+@extern sa_time_unix_ms() -> i64
+@extern sa_time_unix_ns() -> i64
+@extern sa_time_sleep_ns(v: u64) -> i32
+@extern sa_time_sleep_ms(v: u64) -> i32
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_parse_iso(&p: ptr, len: u64, &out: ptr) -> i32
+@extern sa_time_get_full_year(ms: i64) -> i64
+@extern sa_time_get_month(ms: i64) -> i64
+@extern sa_time_get_date(ms: i64) -> i64
+@extern sa_time_get_hours(ms: i64) -> i64
+@extern sa_time_get_minutes(ms: i64) -> i64
+@extern sa_time_get_seconds(ms: i64) -> i64
+@extern sa_time_get_milliseconds(ms: i64) -> i64
+@extern sa_time_get_day(ms: i64) -> i64
+@extern sa_time_set_field(ms: i64, field: i64, value: i64) -> i64
+@extern sa_time_format_utc(ms: i64, fmt: i64) -> u64
+@extern sa_time_utc_now(&out: ptr) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, bound: i64) -> i64:
+L_ENTRY:
+    c = slt v, bound
+    return c
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    gp = 0 as ptr
+    dp = 0 as ptr
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    v = call @setb(&buf, 0, 50)
+    !v
+    v = call @setb(&buf, 1, 48)
+    !v
+    v = call @setb(&buf, 2, 50)
+    !v
+    v = call @setb(&buf, 3, 51)
+    !v
+    v = call @setb(&buf, 4, 45)
+    !v
+    v = call @setb(&buf, 5, 49)
+    !v
+    v = call @setb(&buf, 6, 49)
+    !v
+    v = call @setb(&buf, 7, 45)
+    !v
+    v = call @setb(&buf, 8, 49)
+    !v
+    v = call @setb(&buf, 9, 52)
+    !v
+    v = call @setb(&buf, 10, 84)
+    !v
+    v = call @setb(&buf, 11, 50)
+    !v
+    v = call @setb(&buf, 12, 50)
+    !v
+    v = call @setb(&buf, 13, 58)
+    !v
+    v = call @setb(&buf, 14, 49)
+    !v
+    v = call @setb(&buf, 15, 51)
+    !v
+    v = call @setb(&buf, 16, 58)
+    !v
+    v = call @setb(&buf, 17, 50)
+    !v
+    v = call @setb(&buf, 18, 48)
+    !v
+    v = call @setb(&buf, 19, 46)
+    !v
+    v = call @setb(&buf, 20, 49)
+    !v
+    v = call @setb(&buf, 21, 50)
+    !v
+    v = call @setb(&buf, 22, 51)
+    !v
+    v = call @setb(&buf, 23, 90)
+    !v
+    st = call @sa_time_parse_iso(&buf, 24, &buf)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 0, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 8, 52)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    !h
+    !gp
+    !dp
+    return 42|}
+    (42, "bad\n", "") (42, "bad\n", "") (42, "bad\n", "");
+  try4_all "ti1 utc now live"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ISO = utf8:"2023-11-14T22:13:20.123Z"
+@const ISOD = utf8:"2020-01-01"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_last_error() -> i64
+@extern sa_time_instant_ns() -> i64
+@extern sa_time_cpu_ns() -> i64
+@extern sa_time_unix_s() -> i64
+@extern sa_time_unix_ms() -> i64
+@extern sa_time_unix_ns() -> i64
+@extern sa_time_sleep_ns(v: u64) -> i32
+@extern sa_time_sleep_ms(v: u64) -> i32
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_parse_iso(&p: ptr, len: u64, &out: ptr) -> i32
+@extern sa_time_get_full_year(ms: i64) -> i64
+@extern sa_time_get_month(ms: i64) -> i64
+@extern sa_time_get_date(ms: i64) -> i64
+@extern sa_time_get_hours(ms: i64) -> i64
+@extern sa_time_get_minutes(ms: i64) -> i64
+@extern sa_time_get_seconds(ms: i64) -> i64
+@extern sa_time_get_milliseconds(ms: i64) -> i64
+@extern sa_time_get_day(ms: i64) -> i64
+@extern sa_time_set_field(ms: i64, field: i64, value: i64) -> i64
+@extern sa_time_format_utc(ms: i64, fmt: i64) -> u64
+@extern sa_time_utc_now(&out: ptr) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, bound: i64) -> i64:
+L_ENTRY:
+    c = slt v, bound
+    return c
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    gp = 0 as ptr
+    dp = 0 as ptr
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    st = call @sa_time_utc_now(&buf)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_last_error()
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    c = call @chkb(&buf, 23, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 26, 65)
+    cnt = add cnt, c
+    !c
+    c = call @chkb(&buf, 31, 65)
+    cnt = add cnt, c
+    !c
+    v = load buf+18 as u8
+    c = call @chklt(v, 13)
+    cnt = add cnt, c
+    !c
+    c = call @chklt(0, v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+19 as u8
+    c = call @chklt(v, 32)
+    cnt = add cnt, c
+    !c
+    c = call @chklt(0, v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+20 as u8
+    c = call @chklt(v, 24)
+    cnt = add cnt, c
+    !c
+    c = call @chklt(-1, v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+21 as u8
+    c = call @chklt(v, 60)
+    cnt = add cnt, c
+    !c
+    c = call @chklt(-1, v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+22 as u8
+    c = call @chklt(v, 60)
+    cnt = add cnt, c
+    !c
+    c = call @chklt(-1, v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+24 as u16
+    c = call @chklt(v, 1000)
+    cnt = add cnt, c
+    !c
+    c = call @chklt(-1, v)
+    cnt = add cnt, c
+    !c
+    !v
+    v = load buf+16 as u16
+    c = call @chklt(v, 2101)
+    cnt = add cnt, c
+    !c
+    c = call @chklt(2019, v)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 19
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    !h
+    !gp
+    !dp
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "ti1 buffer live dead"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ISO = utf8:"2023-11-14T22:13:20.123Z"
+@const ISOD = utf8:"2020-01-01"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_last_error() -> i64
+@extern sa_time_instant_ns() -> i64
+@extern sa_time_cpu_ns() -> i64
+@extern sa_time_unix_s() -> i64
+@extern sa_time_unix_ms() -> i64
+@extern sa_time_unix_ns() -> i64
+@extern sa_time_sleep_ns(v: u64) -> i32
+@extern sa_time_sleep_ms(v: u64) -> i32
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_parse_iso(&p: ptr, len: u64, &out: ptr) -> i32
+@extern sa_time_get_full_year(ms: i64) -> i64
+@extern sa_time_get_month(ms: i64) -> i64
+@extern sa_time_get_date(ms: i64) -> i64
+@extern sa_time_get_hours(ms: i64) -> i64
+@extern sa_time_get_minutes(ms: i64) -> i64
+@extern sa_time_get_seconds(ms: i64) -> i64
+@extern sa_time_get_milliseconds(ms: i64) -> i64
+@extern sa_time_get_day(ms: i64) -> i64
+@extern sa_time_set_field(ms: i64, field: i64, value: i64) -> i64
+@extern sa_time_format_utc(ms: i64, fmt: i64) -> u64
+@extern sa_time_utc_now(&out: ptr) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, bound: i64) -> i64:
+L_ENTRY:
+    c = slt v, bound
+    return c
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    gp = 0 as ptr
+    dp = 0 as ptr
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    h = call @sa_time_iso_from_unix_ms(1700000000123)
+    st = call @sa_time_buffer_len(h)
+    c = call @chk(st, 24)
+    cnt = add cnt, c
+    !c
+    gp = call @sa_time_buffer_data(h)
+    call @sa_print_bytes(&gp, 24)
+    call @sa_print_bytes(&NL, 1)
+    dp = call @sa_time_buffer_data(h)
+    v = eq gp, dp
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_time_buffer_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_last_error()
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_time_buffer_free(h)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_std_last_error()
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    !v
+    st = call @sa_time_buffer_len(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    gp = call @sa_time_buffer_data(h)
+    c = call @chk(gp, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 8
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    !h
+    !gp
+    !dp
+    return 42|}
+    (42, "2023-11-14T22:13:20.123Z\nok\n", "") (42, "2023-11-14T22:13:20.123Z\nok\n", "") (42, "2023-11-14T22:13:20.123Z\nok\n", "");
+  check "ti1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const ISO = utf8:"2023-11-14T22:13:20.123Z"
+@const ISOD = utf8:"2020-01-01"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_last_error() -> i64
+@extern sa_time_instant_ns() -> i64
+@extern sa_time_cpu_ns() -> i64
+@extern sa_time_unix_s() -> i64
+@extern sa_time_unix_ms() -> i64
+@extern sa_time_unix_ns() -> i64
+@extern sa_time_sleep_ns(v: u64) -> i32
+@extern sa_time_sleep_ms(v: u64) -> i32
+@extern sa_time_iso_from_unix_ms(ms: i64) -> u64
+@extern sa_time_parse_iso(&p: ptr, len: u64, &out: ptr) -> i32
+@extern sa_time_get_full_year(ms: i64) -> i64
+@extern sa_time_get_month(ms: i64) -> i64
+@extern sa_time_get_date(ms: i64) -> i64
+@extern sa_time_get_hours(ms: i64) -> i64
+@extern sa_time_get_minutes(ms: i64) -> i64
+@extern sa_time_get_seconds(ms: i64) -> i64
+@extern sa_time_get_milliseconds(ms: i64) -> i64
+@extern sa_time_get_day(ms: i64) -> i64
+@extern sa_time_set_field(ms: i64, field: i64, value: i64) -> i64
+@extern sa_time_format_utc(ms: i64, fmt: i64) -> u64
+@extern sa_time_utc_now(&out: ptr) -> i32
+@extern sa_time_buffer_data(h: u64) -> ptr
+@extern sa_time_buffer_len(h: u64) -> u64
+@extern sa_time_buffer_free(h: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, bound: i64) -> i64:
+L_ENTRY:
+    c = slt v, bound
+    return c
+@chkb(&p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@setb(&p: ptr, idx: i64, val: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    store q+0, val as u8
+    !q
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    gp = 0 as ptr
+    dp = 0 as ptr
+    buf = alloc 4096
+    out = alloc 4096
+    olen = alloc 8
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    big32 = 4294967296
+    i = 0
+    store out+0, 4702111234474983745 as i64
+    store out+8, 4702111234474983745 as i64
+    store out+16, 4702111234474983745 as i64
+    store out+24, 4702111234474983745 as i64
+    store buf+0, 4702111234474983745 as i64
+    store buf+8, 4702111234474983745 as i64
+    store buf+16, 4702111234474983745 as i64
+    store buf+24, 4702111234474983745 as i64
+    store olen+0, 777 as i64
+    st = call @sa_time_parse_iso(&ISO, 24, &olen)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load olen+0 as i64
+    c = call @chk(v, 1700000000123)
+    cnt = add cnt, c
+    !c
+    !v
+    v = call @sa_std_last_error()
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    !v
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !out
+    !olen
+    !np
+    !n1
+    !huge62
+    !h63
+    !over
+    !big32
+    !i
+    !h
+    !gp
+    !dp
+    return 42|} in
+     panb1_count t ".Ltime_pi_panic101:" = 1
+     && panb1_count t "jg .Ltime_pi_panic101" = 1
+     && panb1_count t "shl r13, 1" = 1
+     && panb1_count t "cmp r13, 1073741824" = 1
+     && panb1_count t "jl .Ltime_pi_bad" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
