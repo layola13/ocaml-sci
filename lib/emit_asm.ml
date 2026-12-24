@@ -137528,13 +137528,30 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
                  e (Printf.sprintf "    .quad %s" lbl))
               c.vtable_slots
         | _ ->
+       (* BO stdout differential: a @const blob must be NUL
+          terminated in memory.  The referee SLA codegen emits a
+          trailing NUL inside the utf8 literal so the constant can
+          be treated as a C string (codegen.zig genLiteralValue:
+          "raw ptr CSTR scans terminate at the first zero byte"),
+          while explicit-length slice users exclude the
+          terminator.  Here the terminator lives one byte past
+          the declared blob instead: ptr-typed string literals
+          that escape into struct fields / parameters recover
+          their length by scanning for NUL (__sla_cstr_len), and
+          without this byte the scan runs into the neighbouring
+          constant (demos basic 132 len 15 not 2, rosetta 77
+          str_eq "POST" false).  Explicit-length readers are
+          unaffected: the byte sits past cbytes/crepeat length,
+          exactly like the text literals above. *)
        (match c.crepeat_count with
         | Some n ->
             e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes));
             e (Printf.sprintf "    .fill %d, 1, %d" n
-                 (match c.crepeat_byte with Some b -> b | None -> 0))
+                 (match c.crepeat_byte with Some b -> b | None -> 0));
+            e "    .byte 0"
         | None ->
-            e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes)))))
+            e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes));
+            e "    .byte 0")))
     m.consts;
   end;
   if mode = Object then

@@ -6986,6 +6986,22 @@ let test_object_mode () =
     ^ "    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\nL_N:\n    !all\n"
     ^ "    call @sa_print_bytes(&ERR_MSG, 4)\n    return 1\n"
   in
+  (* BO stdout differential: every non-vtable @const blob is
+     NUL-terminated in memory (one byte past the declared bytes)
+     so ptr CSTR length scans stop at the blob end instead of
+     running into the neighbouring constant; vtable slots are
+     quads and get no terminator. *)
+  (try
+     let m = Compile.load_source ~filename:"<test>" unit_a in
+     ignore (Compile.verify m);
+     let asm = Emit_asm.emit_asm m in
+     report "const blob NUL terminated (BO)"
+       (contains asm "sa_const_OK_MSG:\n    .ascii \"ok\\012\"\n    .byte 0\n"
+        && contains asm "sa_const_ERR_MSG:\n    .ascii \"err\\012\"\n    .byte 0\n"
+        && not (contains asm "sa_const_W_VT:\n    .quad sa_f_worker\n    .byte 0"))
+       "asm const section lacks .byte 0 terminator"
+   with e ->
+     report "const blob NUL terminated (BO)" false (Printexc.to_string e));
   let unit_b =
     "@helper(x: i64) -> i64:\nL_E:\n    r = add x, 2\n    !x\n    return r\n"
   in

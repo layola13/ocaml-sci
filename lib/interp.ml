@@ -737,6 +737,15 @@ let create ~argv ~gas_limit ~stdout_cb ~stderr_cb m =
                out
            | None -> bytes
          in
+         (* BO: mirror the native @const layout (emit_asm appends
+            one NUL past the declared blob) so a CSTR length scan
+            over a ptr-typed constant terminates at the same byte
+            in both backends. *)
+         let bytes =
+           let out = Bytes.make (Bytes.length bytes + 1) '\000' in
+           Bytes.blit bytes 0 out 0 (Bytes.length bytes);
+           out
+         in
          block_put it id bytes
        end;
        Hashtbl.replace it.const_ids c.cname id)
