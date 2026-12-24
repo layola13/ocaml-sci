@@ -182597,6 +182597,1729 @@ L_D:
      && panb1_count t "sa_task_state" = 5
      && panb1_count t "and ecx, 4095" = 4
      && panb1_count t "mov eax, 231" = 1);
+  (* md1 (91936): sa_fs_metadata surface, all 33
+     names (metadata, metadata_json, 37 field
+     getters counting st_ aliases, free) plus
+     std metadata observational.  ASM handles
+     were raw stat pointers: unknown/neg/huge62/
+     bit63/big32 handles dereferenced (SIGSEGV),
+     bit63+live rejected, live+1/-1 read shifted
+     stat silently, free was a no-op (fields
+     stayed live silently), plen was unsigned
+     >4095 err6 (bit63+1 rejected, neg/huge62
+     err6 vs empty-path 3), null path SIGSEGV,
+     embedded NUL truncated to the prefix path.
+     Direction interp (emit_c already aligned):
+     ASM 4096-entry handle table, 1000000-based
+     ids, i63 handle/plen, free invalidates,
+     null path plen>0 err6, embedded NUL err3,
+     plen<=0 empty path err3.  Probe 61 shapes
+     match25/fork36/silent12 -> match61/
+     segment silent0. *)
+  try4_all "md1 fields unknown"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PDOTS = utf8:"./"
+@const PDD = utf8:".."
+@const PROOT = utf8:"/"
+@const PMISS = utf8:"no-such-xyz-md1"
+@const PDOTMISS = utf8:"./no-such-xyz"
+@const PPASS = utf8:"/etc/passwd"
+@const PPASSS = utf8:"/etc/passwd/"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNUL = hex:\x2e\x2f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_metadata(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_json(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_is_file(h: u64) -> i64
+@extern sa_fs_metadata_is_directory(h: u64) -> i64
+@extern sa_fs_metadata_is_symlink(h: u64) -> i64
+@extern sa_fs_metadata_is_block_device(h: u64) -> i64
+@extern sa_fs_metadata_is_char_device(h: u64) -> i64
+@extern sa_fs_metadata_is_fifo(h: u64) -> i64
+@extern sa_fs_metadata_is_socket(h: u64) -> i64
+@extern sa_fs_metadata_len(h: u64) -> i64
+@extern sa_fs_metadata_st_size(h: u64) -> i64
+@extern sa_fs_metadata_mode(h: u64) -> i64
+@extern sa_fs_metadata_st_mode(h: u64) -> i64
+@extern sa_fs_metadata_uid(h: u64) -> i64
+@extern sa_fs_metadata_st_uid(h: u64) -> i64
+@extern sa_fs_metadata_gid(h: u64) -> i64
+@extern sa_fs_metadata_st_gid(h: u64) -> i64
+@extern sa_fs_metadata_ino(h: u64) -> i64
+@extern sa_fs_metadata_st_ino(h: u64) -> i64
+@extern sa_fs_metadata_dev(h: u64) -> i64
+@extern sa_fs_metadata_st_dev(h: u64) -> i64
+@extern sa_fs_metadata_nlink(h: u64) -> i64
+@extern sa_fs_metadata_st_nlink(h: u64) -> i64
+@extern sa_fs_metadata_rdev(h: u64) -> i64
+@extern sa_fs_metadata_st_rdev(h: u64) -> i64
+@extern sa_fs_metadata_blksize(h: u64) -> i64
+@extern sa_fs_metadata_st_blksize(h: u64) -> i64
+@extern sa_fs_metadata_blocks(h: u64) -> i64
+@extern sa_fs_metadata_st_blocks(h: u64) -> i64
+@extern sa_fs_metadata_modified_ms(h: u64) -> i64
+@extern sa_fs_metadata_created_ms(h: u64) -> i64
+@extern sa_fs_metadata_accessed_ms(h: u64) -> i64
+@extern sa_fs_metadata_changed_ms(h: u64) -> i64
+@extern sa_fs_metadata_st_atime(h: u64) -> i64
+@extern sa_fs_metadata_st_atime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_free(h: u64) -> i64
+@extern sa_std_fs_metadata(p: ptr, plen: u64, out: ptr) -> i64
+@extern sa_std_fs_metadata_free(h: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    v = call @sa_fs_metadata_is_file(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_is_directory(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_is_symlink(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_is_block_device(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_is_char_device(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_is_fifo(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_is_socket(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_len(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_st_size(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_mode(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_st_mode(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_uid(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_st_uid(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_gid(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_st_gid(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_ino(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_st_ino(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_dev(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_st_dev(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_nlink(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_st_nlink(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_rdev(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_st_rdev(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_blksize(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_st_blksize(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_blocks(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_st_blocks(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_modified_ms(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_created_ms(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_accessed_ms(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_changed_ms(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_st_atime(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_st_atime_nsec(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_st_mtime(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_st_mtime_nsec(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_st_ctime(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_st_ctime_nsec(999999)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_metadata_free(999999)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 38
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "md1 live bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PDOTS = utf8:"./"
+@const PDD = utf8:".."
+@const PROOT = utf8:"/"
+@const PMISS = utf8:"no-such-xyz-md1"
+@const PDOTMISS = utf8:"./no-such-xyz"
+@const PPASS = utf8:"/etc/passwd"
+@const PPASSS = utf8:"/etc/passwd/"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNUL = hex:\x2e\x2f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_metadata(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_json(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_is_file(h: u64) -> i64
+@extern sa_fs_metadata_is_directory(h: u64) -> i64
+@extern sa_fs_metadata_is_symlink(h: u64) -> i64
+@extern sa_fs_metadata_is_block_device(h: u64) -> i64
+@extern sa_fs_metadata_is_char_device(h: u64) -> i64
+@extern sa_fs_metadata_is_fifo(h: u64) -> i64
+@extern sa_fs_metadata_is_socket(h: u64) -> i64
+@extern sa_fs_metadata_len(h: u64) -> i64
+@extern sa_fs_metadata_st_size(h: u64) -> i64
+@extern sa_fs_metadata_mode(h: u64) -> i64
+@extern sa_fs_metadata_st_mode(h: u64) -> i64
+@extern sa_fs_metadata_uid(h: u64) -> i64
+@extern sa_fs_metadata_st_uid(h: u64) -> i64
+@extern sa_fs_metadata_gid(h: u64) -> i64
+@extern sa_fs_metadata_st_gid(h: u64) -> i64
+@extern sa_fs_metadata_ino(h: u64) -> i64
+@extern sa_fs_metadata_st_ino(h: u64) -> i64
+@extern sa_fs_metadata_dev(h: u64) -> i64
+@extern sa_fs_metadata_st_dev(h: u64) -> i64
+@extern sa_fs_metadata_nlink(h: u64) -> i64
+@extern sa_fs_metadata_st_nlink(h: u64) -> i64
+@extern sa_fs_metadata_rdev(h: u64) -> i64
+@extern sa_fs_metadata_st_rdev(h: u64) -> i64
+@extern sa_fs_metadata_blksize(h: u64) -> i64
+@extern sa_fs_metadata_st_blksize(h: u64) -> i64
+@extern sa_fs_metadata_blocks(h: u64) -> i64
+@extern sa_fs_metadata_st_blocks(h: u64) -> i64
+@extern sa_fs_metadata_modified_ms(h: u64) -> i64
+@extern sa_fs_metadata_created_ms(h: u64) -> i64
+@extern sa_fs_metadata_accessed_ms(h: u64) -> i64
+@extern sa_fs_metadata_changed_ms(h: u64) -> i64
+@extern sa_fs_metadata_st_atime(h: u64) -> i64
+@extern sa_fs_metadata_st_atime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_free(h: u64) -> i64
+@extern sa_std_fs_metadata(p: ptr, plen: u64, out: ptr) -> i64
+@extern sa_std_fs_metadata_free(h: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    r = call @sa_fs_metadata(&PDOT, 1)
+    h = ? r
+    r = 0
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    i = add h63, h
+    v = call @sa_fs_metadata_is_directory(i)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_len(h)
+    h2 = v
+    v = call @sa_fs_metadata_len(i)
+    c = call @chk(v, h2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_metadata_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "md1 live plus1 miss"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PDOTS = utf8:"./"
+@const PDD = utf8:".."
+@const PROOT = utf8:"/"
+@const PMISS = utf8:"no-such-xyz-md1"
+@const PDOTMISS = utf8:"./no-such-xyz"
+@const PPASS = utf8:"/etc/passwd"
+@const PPASSS = utf8:"/etc/passwd/"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNUL = hex:\x2e\x2f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_metadata(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_json(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_is_file(h: u64) -> i64
+@extern sa_fs_metadata_is_directory(h: u64) -> i64
+@extern sa_fs_metadata_is_symlink(h: u64) -> i64
+@extern sa_fs_metadata_is_block_device(h: u64) -> i64
+@extern sa_fs_metadata_is_char_device(h: u64) -> i64
+@extern sa_fs_metadata_is_fifo(h: u64) -> i64
+@extern sa_fs_metadata_is_socket(h: u64) -> i64
+@extern sa_fs_metadata_len(h: u64) -> i64
+@extern sa_fs_metadata_st_size(h: u64) -> i64
+@extern sa_fs_metadata_mode(h: u64) -> i64
+@extern sa_fs_metadata_st_mode(h: u64) -> i64
+@extern sa_fs_metadata_uid(h: u64) -> i64
+@extern sa_fs_metadata_st_uid(h: u64) -> i64
+@extern sa_fs_metadata_gid(h: u64) -> i64
+@extern sa_fs_metadata_st_gid(h: u64) -> i64
+@extern sa_fs_metadata_ino(h: u64) -> i64
+@extern sa_fs_metadata_st_ino(h: u64) -> i64
+@extern sa_fs_metadata_dev(h: u64) -> i64
+@extern sa_fs_metadata_st_dev(h: u64) -> i64
+@extern sa_fs_metadata_nlink(h: u64) -> i64
+@extern sa_fs_metadata_st_nlink(h: u64) -> i64
+@extern sa_fs_metadata_rdev(h: u64) -> i64
+@extern sa_fs_metadata_st_rdev(h: u64) -> i64
+@extern sa_fs_metadata_blksize(h: u64) -> i64
+@extern sa_fs_metadata_st_blksize(h: u64) -> i64
+@extern sa_fs_metadata_blocks(h: u64) -> i64
+@extern sa_fs_metadata_st_blocks(h: u64) -> i64
+@extern sa_fs_metadata_modified_ms(h: u64) -> i64
+@extern sa_fs_metadata_created_ms(h: u64) -> i64
+@extern sa_fs_metadata_accessed_ms(h: u64) -> i64
+@extern sa_fs_metadata_changed_ms(h: u64) -> i64
+@extern sa_fs_metadata_st_atime(h: u64) -> i64
+@extern sa_fs_metadata_st_atime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_free(h: u64) -> i64
+@extern sa_std_fs_metadata(p: ptr, plen: u64, out: ptr) -> i64
+@extern sa_std_fs_metadata_free(h: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    r = call @sa_fs_metadata(&PDOT, 1)
+    h = ? r
+    r = 0
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    i = add h, 1
+    v = call @sa_fs_metadata_is_directory(i)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_len(i)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_is_directory(h)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_metadata_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "md1 free then fields"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PDOTS = utf8:"./"
+@const PDD = utf8:".."
+@const PROOT = utf8:"/"
+@const PMISS = utf8:"no-such-xyz-md1"
+@const PDOTMISS = utf8:"./no-such-xyz"
+@const PPASS = utf8:"/etc/passwd"
+@const PPASSS = utf8:"/etc/passwd/"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNUL = hex:\x2e\x2f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_metadata(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_json(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_is_file(h: u64) -> i64
+@extern sa_fs_metadata_is_directory(h: u64) -> i64
+@extern sa_fs_metadata_is_symlink(h: u64) -> i64
+@extern sa_fs_metadata_is_block_device(h: u64) -> i64
+@extern sa_fs_metadata_is_char_device(h: u64) -> i64
+@extern sa_fs_metadata_is_fifo(h: u64) -> i64
+@extern sa_fs_metadata_is_socket(h: u64) -> i64
+@extern sa_fs_metadata_len(h: u64) -> i64
+@extern sa_fs_metadata_st_size(h: u64) -> i64
+@extern sa_fs_metadata_mode(h: u64) -> i64
+@extern sa_fs_metadata_st_mode(h: u64) -> i64
+@extern sa_fs_metadata_uid(h: u64) -> i64
+@extern sa_fs_metadata_st_uid(h: u64) -> i64
+@extern sa_fs_metadata_gid(h: u64) -> i64
+@extern sa_fs_metadata_st_gid(h: u64) -> i64
+@extern sa_fs_metadata_ino(h: u64) -> i64
+@extern sa_fs_metadata_st_ino(h: u64) -> i64
+@extern sa_fs_metadata_dev(h: u64) -> i64
+@extern sa_fs_metadata_st_dev(h: u64) -> i64
+@extern sa_fs_metadata_nlink(h: u64) -> i64
+@extern sa_fs_metadata_st_nlink(h: u64) -> i64
+@extern sa_fs_metadata_rdev(h: u64) -> i64
+@extern sa_fs_metadata_st_rdev(h: u64) -> i64
+@extern sa_fs_metadata_blksize(h: u64) -> i64
+@extern sa_fs_metadata_st_blksize(h: u64) -> i64
+@extern sa_fs_metadata_blocks(h: u64) -> i64
+@extern sa_fs_metadata_st_blocks(h: u64) -> i64
+@extern sa_fs_metadata_modified_ms(h: u64) -> i64
+@extern sa_fs_metadata_created_ms(h: u64) -> i64
+@extern sa_fs_metadata_accessed_ms(h: u64) -> i64
+@extern sa_fs_metadata_changed_ms(h: u64) -> i64
+@extern sa_fs_metadata_st_atime(h: u64) -> i64
+@extern sa_fs_metadata_st_atime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_free(h: u64) -> i64
+@extern sa_std_fs_metadata(p: ptr, plen: u64, out: ptr) -> i64
+@extern sa_std_fs_metadata_free(h: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    r = call @sa_fs_metadata(&PDOT, 1)
+    h = ? r
+    r = 0
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_metadata_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_is_file(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_is_directory(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_is_symlink(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_is_block_device(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_is_char_device(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_is_fifo(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_is_socket(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_len(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_st_size(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_mode(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_metadata_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 13
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "md1 free bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PDOTS = utf8:"./"
+@const PDD = utf8:".."
+@const PROOT = utf8:"/"
+@const PMISS = utf8:"no-such-xyz-md1"
+@const PDOTMISS = utf8:"./no-such-xyz"
+@const PPASS = utf8:"/etc/passwd"
+@const PPASSS = utf8:"/etc/passwd/"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNUL = hex:\x2e\x2f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_metadata(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_json(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_is_file(h: u64) -> i64
+@extern sa_fs_metadata_is_directory(h: u64) -> i64
+@extern sa_fs_metadata_is_symlink(h: u64) -> i64
+@extern sa_fs_metadata_is_block_device(h: u64) -> i64
+@extern sa_fs_metadata_is_char_device(h: u64) -> i64
+@extern sa_fs_metadata_is_fifo(h: u64) -> i64
+@extern sa_fs_metadata_is_socket(h: u64) -> i64
+@extern sa_fs_metadata_len(h: u64) -> i64
+@extern sa_fs_metadata_st_size(h: u64) -> i64
+@extern sa_fs_metadata_mode(h: u64) -> i64
+@extern sa_fs_metadata_st_mode(h: u64) -> i64
+@extern sa_fs_metadata_uid(h: u64) -> i64
+@extern sa_fs_metadata_st_uid(h: u64) -> i64
+@extern sa_fs_metadata_gid(h: u64) -> i64
+@extern sa_fs_metadata_st_gid(h: u64) -> i64
+@extern sa_fs_metadata_ino(h: u64) -> i64
+@extern sa_fs_metadata_st_ino(h: u64) -> i64
+@extern sa_fs_metadata_dev(h: u64) -> i64
+@extern sa_fs_metadata_st_dev(h: u64) -> i64
+@extern sa_fs_metadata_nlink(h: u64) -> i64
+@extern sa_fs_metadata_st_nlink(h: u64) -> i64
+@extern sa_fs_metadata_rdev(h: u64) -> i64
+@extern sa_fs_metadata_st_rdev(h: u64) -> i64
+@extern sa_fs_metadata_blksize(h: u64) -> i64
+@extern sa_fs_metadata_st_blksize(h: u64) -> i64
+@extern sa_fs_metadata_blocks(h: u64) -> i64
+@extern sa_fs_metadata_st_blocks(h: u64) -> i64
+@extern sa_fs_metadata_modified_ms(h: u64) -> i64
+@extern sa_fs_metadata_created_ms(h: u64) -> i64
+@extern sa_fs_metadata_accessed_ms(h: u64) -> i64
+@extern sa_fs_metadata_changed_ms(h: u64) -> i64
+@extern sa_fs_metadata_st_atime(h: u64) -> i64
+@extern sa_fs_metadata_st_atime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_free(h: u64) -> i64
+@extern sa_std_fs_metadata(p: ptr, plen: u64, out: ptr) -> i64
+@extern sa_std_fs_metadata_free(h: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    r = call @sa_fs_metadata(&PDOT, 1)
+    h = ? r
+    r = 0
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    i = add h63, h
+    st = call @sa_fs_metadata_free(i)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_is_directory(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_metadata_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "md1 plen bit63+1"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PDOTS = utf8:"./"
+@const PDD = utf8:".."
+@const PROOT = utf8:"/"
+@const PMISS = utf8:"no-such-xyz-md1"
+@const PDOTMISS = utf8:"./no-such-xyz"
+@const PPASS = utf8:"/etc/passwd"
+@const PPASSS = utf8:"/etc/passwd/"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNUL = hex:\x2e\x2f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_metadata(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_json(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_is_file(h: u64) -> i64
+@extern sa_fs_metadata_is_directory(h: u64) -> i64
+@extern sa_fs_metadata_is_symlink(h: u64) -> i64
+@extern sa_fs_metadata_is_block_device(h: u64) -> i64
+@extern sa_fs_metadata_is_char_device(h: u64) -> i64
+@extern sa_fs_metadata_is_fifo(h: u64) -> i64
+@extern sa_fs_metadata_is_socket(h: u64) -> i64
+@extern sa_fs_metadata_len(h: u64) -> i64
+@extern sa_fs_metadata_st_size(h: u64) -> i64
+@extern sa_fs_metadata_mode(h: u64) -> i64
+@extern sa_fs_metadata_st_mode(h: u64) -> i64
+@extern sa_fs_metadata_uid(h: u64) -> i64
+@extern sa_fs_metadata_st_uid(h: u64) -> i64
+@extern sa_fs_metadata_gid(h: u64) -> i64
+@extern sa_fs_metadata_st_gid(h: u64) -> i64
+@extern sa_fs_metadata_ino(h: u64) -> i64
+@extern sa_fs_metadata_st_ino(h: u64) -> i64
+@extern sa_fs_metadata_dev(h: u64) -> i64
+@extern sa_fs_metadata_st_dev(h: u64) -> i64
+@extern sa_fs_metadata_nlink(h: u64) -> i64
+@extern sa_fs_metadata_st_nlink(h: u64) -> i64
+@extern sa_fs_metadata_rdev(h: u64) -> i64
+@extern sa_fs_metadata_st_rdev(h: u64) -> i64
+@extern sa_fs_metadata_blksize(h: u64) -> i64
+@extern sa_fs_metadata_st_blksize(h: u64) -> i64
+@extern sa_fs_metadata_blocks(h: u64) -> i64
+@extern sa_fs_metadata_st_blocks(h: u64) -> i64
+@extern sa_fs_metadata_modified_ms(h: u64) -> i64
+@extern sa_fs_metadata_created_ms(h: u64) -> i64
+@extern sa_fs_metadata_accessed_ms(h: u64) -> i64
+@extern sa_fs_metadata_changed_ms(h: u64) -> i64
+@extern sa_fs_metadata_st_atime(h: u64) -> i64
+@extern sa_fs_metadata_st_atime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_free(h: u64) -> i64
+@extern sa_std_fs_metadata(p: ptr, plen: u64, out: ptr) -> i64
+@extern sa_std_fs_metadata_free(h: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    i = add h63, 1
+    r = call @sa_fs_metadata(&PDOT, i)
+    h = ? r
+    r = 0
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_is_directory(h)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_metadata_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "md1 embedded nul"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PDOTS = utf8:"./"
+@const PDD = utf8:".."
+@const PROOT = utf8:"/"
+@const PMISS = utf8:"no-such-xyz-md1"
+@const PDOTMISS = utf8:"./no-such-xyz"
+@const PPASS = utf8:"/etc/passwd"
+@const PPASSS = utf8:"/etc/passwd/"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNUL = hex:\x2e\x2f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_metadata(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_json(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_is_file(h: u64) -> i64
+@extern sa_fs_metadata_is_directory(h: u64) -> i64
+@extern sa_fs_metadata_is_symlink(h: u64) -> i64
+@extern sa_fs_metadata_is_block_device(h: u64) -> i64
+@extern sa_fs_metadata_is_char_device(h: u64) -> i64
+@extern sa_fs_metadata_is_fifo(h: u64) -> i64
+@extern sa_fs_metadata_is_socket(h: u64) -> i64
+@extern sa_fs_metadata_len(h: u64) -> i64
+@extern sa_fs_metadata_st_size(h: u64) -> i64
+@extern sa_fs_metadata_mode(h: u64) -> i64
+@extern sa_fs_metadata_st_mode(h: u64) -> i64
+@extern sa_fs_metadata_uid(h: u64) -> i64
+@extern sa_fs_metadata_st_uid(h: u64) -> i64
+@extern sa_fs_metadata_gid(h: u64) -> i64
+@extern sa_fs_metadata_st_gid(h: u64) -> i64
+@extern sa_fs_metadata_ino(h: u64) -> i64
+@extern sa_fs_metadata_st_ino(h: u64) -> i64
+@extern sa_fs_metadata_dev(h: u64) -> i64
+@extern sa_fs_metadata_st_dev(h: u64) -> i64
+@extern sa_fs_metadata_nlink(h: u64) -> i64
+@extern sa_fs_metadata_st_nlink(h: u64) -> i64
+@extern sa_fs_metadata_rdev(h: u64) -> i64
+@extern sa_fs_metadata_st_rdev(h: u64) -> i64
+@extern sa_fs_metadata_blksize(h: u64) -> i64
+@extern sa_fs_metadata_st_blksize(h: u64) -> i64
+@extern sa_fs_metadata_blocks(h: u64) -> i64
+@extern sa_fs_metadata_st_blocks(h: u64) -> i64
+@extern sa_fs_metadata_modified_ms(h: u64) -> i64
+@extern sa_fs_metadata_created_ms(h: u64) -> i64
+@extern sa_fs_metadata_accessed_ms(h: u64) -> i64
+@extern sa_fs_metadata_changed_ms(h: u64) -> i64
+@extern sa_fs_metadata_st_atime(h: u64) -> i64
+@extern sa_fs_metadata_st_atime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_free(h: u64) -> i64
+@extern sa_std_fs_metadata(p: ptr, plen: u64, out: ptr) -> i64
+@extern sa_std_fs_metadata_free(h: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32!:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    r = call @sa_fs_metadata(&PNUL, 4)
+    h = ? r
+    r = 0
+    !cnt
+    !st
+    !buf
+    !slot
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    return 42|}
+    (3, "", "") (3, "", "") (3, "", "");
+  try4_all "md1 null path plen1"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PDOTS = utf8:"./"
+@const PDD = utf8:".."
+@const PROOT = utf8:"/"
+@const PMISS = utf8:"no-such-xyz-md1"
+@const PDOTMISS = utf8:"./no-such-xyz"
+@const PPASS = utf8:"/etc/passwd"
+@const PPASSS = utf8:"/etc/passwd/"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNUL = hex:\x2e\x2f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_metadata(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_json(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_is_file(h: u64) -> i64
+@extern sa_fs_metadata_is_directory(h: u64) -> i64
+@extern sa_fs_metadata_is_symlink(h: u64) -> i64
+@extern sa_fs_metadata_is_block_device(h: u64) -> i64
+@extern sa_fs_metadata_is_char_device(h: u64) -> i64
+@extern sa_fs_metadata_is_fifo(h: u64) -> i64
+@extern sa_fs_metadata_is_socket(h: u64) -> i64
+@extern sa_fs_metadata_len(h: u64) -> i64
+@extern sa_fs_metadata_st_size(h: u64) -> i64
+@extern sa_fs_metadata_mode(h: u64) -> i64
+@extern sa_fs_metadata_st_mode(h: u64) -> i64
+@extern sa_fs_metadata_uid(h: u64) -> i64
+@extern sa_fs_metadata_st_uid(h: u64) -> i64
+@extern sa_fs_metadata_gid(h: u64) -> i64
+@extern sa_fs_metadata_st_gid(h: u64) -> i64
+@extern sa_fs_metadata_ino(h: u64) -> i64
+@extern sa_fs_metadata_st_ino(h: u64) -> i64
+@extern sa_fs_metadata_dev(h: u64) -> i64
+@extern sa_fs_metadata_st_dev(h: u64) -> i64
+@extern sa_fs_metadata_nlink(h: u64) -> i64
+@extern sa_fs_metadata_st_nlink(h: u64) -> i64
+@extern sa_fs_metadata_rdev(h: u64) -> i64
+@extern sa_fs_metadata_st_rdev(h: u64) -> i64
+@extern sa_fs_metadata_blksize(h: u64) -> i64
+@extern sa_fs_metadata_st_blksize(h: u64) -> i64
+@extern sa_fs_metadata_blocks(h: u64) -> i64
+@extern sa_fs_metadata_st_blocks(h: u64) -> i64
+@extern sa_fs_metadata_modified_ms(h: u64) -> i64
+@extern sa_fs_metadata_created_ms(h: u64) -> i64
+@extern sa_fs_metadata_accessed_ms(h: u64) -> i64
+@extern sa_fs_metadata_changed_ms(h: u64) -> i64
+@extern sa_fs_metadata_st_atime(h: u64) -> i64
+@extern sa_fs_metadata_st_atime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_free(h: u64) -> i64
+@extern sa_std_fs_metadata(p: ptr, plen: u64, out: ptr) -> i64
+@extern sa_std_fs_metadata_free(h: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32!:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    r = call @sa_fs_metadata(np, 1)
+    h = ? r
+    r = 0
+    !cnt
+    !st
+    !buf
+    !slot
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    return 42|}
+    (6, "", "") (6, "", "") (6, "", "");
+  try4_all "md1 std metadata dot"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PDOTS = utf8:"./"
+@const PDD = utf8:".."
+@const PROOT = utf8:"/"
+@const PMISS = utf8:"no-such-xyz-md1"
+@const PDOTMISS = utf8:"./no-such-xyz"
+@const PPASS = utf8:"/etc/passwd"
+@const PPASSS = utf8:"/etc/passwd/"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNUL = hex:\x2e\x2f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_metadata(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_json(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_is_file(h: u64) -> i64
+@extern sa_fs_metadata_is_directory(h: u64) -> i64
+@extern sa_fs_metadata_is_symlink(h: u64) -> i64
+@extern sa_fs_metadata_is_block_device(h: u64) -> i64
+@extern sa_fs_metadata_is_char_device(h: u64) -> i64
+@extern sa_fs_metadata_is_fifo(h: u64) -> i64
+@extern sa_fs_metadata_is_socket(h: u64) -> i64
+@extern sa_fs_metadata_len(h: u64) -> i64
+@extern sa_fs_metadata_st_size(h: u64) -> i64
+@extern sa_fs_metadata_mode(h: u64) -> i64
+@extern sa_fs_metadata_st_mode(h: u64) -> i64
+@extern sa_fs_metadata_uid(h: u64) -> i64
+@extern sa_fs_metadata_st_uid(h: u64) -> i64
+@extern sa_fs_metadata_gid(h: u64) -> i64
+@extern sa_fs_metadata_st_gid(h: u64) -> i64
+@extern sa_fs_metadata_ino(h: u64) -> i64
+@extern sa_fs_metadata_st_ino(h: u64) -> i64
+@extern sa_fs_metadata_dev(h: u64) -> i64
+@extern sa_fs_metadata_st_dev(h: u64) -> i64
+@extern sa_fs_metadata_nlink(h: u64) -> i64
+@extern sa_fs_metadata_st_nlink(h: u64) -> i64
+@extern sa_fs_metadata_rdev(h: u64) -> i64
+@extern sa_fs_metadata_st_rdev(h: u64) -> i64
+@extern sa_fs_metadata_blksize(h: u64) -> i64
+@extern sa_fs_metadata_st_blksize(h: u64) -> i64
+@extern sa_fs_metadata_blocks(h: u64) -> i64
+@extern sa_fs_metadata_st_blocks(h: u64) -> i64
+@extern sa_fs_metadata_modified_ms(h: u64) -> i64
+@extern sa_fs_metadata_created_ms(h: u64) -> i64
+@extern sa_fs_metadata_accessed_ms(h: u64) -> i64
+@extern sa_fs_metadata_changed_ms(h: u64) -> i64
+@extern sa_fs_metadata_st_atime(h: u64) -> i64
+@extern sa_fs_metadata_st_atime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_free(h: u64) -> i64
+@extern sa_std_fs_metadata(p: ptr, plen: u64, out: ptr) -> i64
+@extern sa_std_fs_metadata_free(h: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    st = call @sa_std_fs_metadata(&PDOT, 1, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_is_directory(h)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_fs_metadata_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_is_directory(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "md1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PDOT = utf8:"."
+@const PDOTS = utf8:"./"
+@const PDD = utf8:".."
+@const PROOT = utf8:"/"
+@const PMISS = utf8:"no-such-xyz-md1"
+@const PDOTMISS = utf8:"./no-such-xyz"
+@const PPASS = utf8:"/etc/passwd"
+@const PPASSS = utf8:"/etc/passwd/"
+@const PDEVNULL = utf8:"/dev/null"
+@const PNUL = hex:\x2e\x2f\x00\x78
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_fs_metadata(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_json(p: ptr, plen: u64) -> u64!
+@extern sa_fs_metadata_is_file(h: u64) -> i64
+@extern sa_fs_metadata_is_directory(h: u64) -> i64
+@extern sa_fs_metadata_is_symlink(h: u64) -> i64
+@extern sa_fs_metadata_is_block_device(h: u64) -> i64
+@extern sa_fs_metadata_is_char_device(h: u64) -> i64
+@extern sa_fs_metadata_is_fifo(h: u64) -> i64
+@extern sa_fs_metadata_is_socket(h: u64) -> i64
+@extern sa_fs_metadata_len(h: u64) -> i64
+@extern sa_fs_metadata_st_size(h: u64) -> i64
+@extern sa_fs_metadata_mode(h: u64) -> i64
+@extern sa_fs_metadata_st_mode(h: u64) -> i64
+@extern sa_fs_metadata_uid(h: u64) -> i64
+@extern sa_fs_metadata_st_uid(h: u64) -> i64
+@extern sa_fs_metadata_gid(h: u64) -> i64
+@extern sa_fs_metadata_st_gid(h: u64) -> i64
+@extern sa_fs_metadata_ino(h: u64) -> i64
+@extern sa_fs_metadata_st_ino(h: u64) -> i64
+@extern sa_fs_metadata_dev(h: u64) -> i64
+@extern sa_fs_metadata_st_dev(h: u64) -> i64
+@extern sa_fs_metadata_nlink(h: u64) -> i64
+@extern sa_fs_metadata_st_nlink(h: u64) -> i64
+@extern sa_fs_metadata_rdev(h: u64) -> i64
+@extern sa_fs_metadata_st_rdev(h: u64) -> i64
+@extern sa_fs_metadata_blksize(h: u64) -> i64
+@extern sa_fs_metadata_st_blksize(h: u64) -> i64
+@extern sa_fs_metadata_blocks(h: u64) -> i64
+@extern sa_fs_metadata_st_blocks(h: u64) -> i64
+@extern sa_fs_metadata_modified_ms(h: u64) -> i64
+@extern sa_fs_metadata_created_ms(h: u64) -> i64
+@extern sa_fs_metadata_accessed_ms(h: u64) -> i64
+@extern sa_fs_metadata_changed_ms(h: u64) -> i64
+@extern sa_fs_metadata_st_atime(h: u64) -> i64
+@extern sa_fs_metadata_st_atime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime(h: u64) -> i64
+@extern sa_fs_metadata_st_mtime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime(h: u64) -> i64
+@extern sa_fs_metadata_st_ctime_nsec(h: u64) -> i64
+@extern sa_fs_metadata_free(h: u64) -> i64
+@extern sa_std_fs_metadata(p: ptr, plen: u64, out: ptr) -> i64
+@extern sa_std_fs_metadata_free(h: u64) -> i64
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chknz(v: i64) -> i64:
+L_ENTRY:
+    c = eq v, 0
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chklt(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    buf = alloc 256
+    slot = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    r = call @sa_fs_metadata(&PDOT, 1)
+    h = ? r
+    r = 0
+    c = call @chknz(h)
+    cnt = add cnt, c
+    !c
+    i = add h63, h
+    v = call @sa_fs_metadata_is_directory(i)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_fs_metadata_len(h)
+    h2 = v
+    v = call @sa_fs_metadata_len(i)
+    c = call @chk(v, h2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_fs_metadata_free(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !buf
+    !slot
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    return 42|} in
+     panb1_count t ".Lsa_meta_path_guard:" = 1
+     && panb1_count t "sa_meta_tab" = 3
+     && panb1_count t "sa_meta_next" = 3
+     && panb1_count t "call .Lsa_meta_lookup" = 35);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
