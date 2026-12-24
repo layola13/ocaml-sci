@@ -18756,6 +18756,31 @@ let lower_program (prog : program) : string =
                     [ Printf.sprintf "contract %s fails line %d"
                         (fails_contract_id f.fname) f.fspan.line ]
                 | None -> [])
+         | Impl im ->
+             (* cap unit2: annotated impl methods register
+                under their mangled SA name, matching the
+                emitted @__sla_m_<Type>_<name> signature. *)
+             List.concat_map
+               (fun ((m : func_decl), _has_self) ->
+                  let mangled =
+                    Printf.sprintf "__sla_m_%s_%s" im.itype m.fname
+                  in
+                  (match m.fcaps with
+                   | Some caps ->
+                       List.map
+                         (fun cap ->
+                            Printf.sprintf "contract %s %s line %d"
+                              (cap_contract_id mangled cap)
+                              (cap_kind_name cap) m.fspan.line)
+                         caps
+                   | None -> [])
+                  @ (match m.ffails with
+                     | Some _ ->
+                         [ Printf.sprintf
+                             "contract %s fails line %d"
+                             (fails_contract_id mangled) m.fspan.line ]
+                     | None -> []))
+               im.imethods
          | _ -> [])
       prog.decls;
   build_consts ctx prog;
