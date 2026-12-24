@@ -4099,6 +4099,65 @@ let () =
   check "e2e59: 400-def successive chain x30 byte-equal off"
     !chain59_bench_ok;
 
+  (* layer2b-60: per-item split-stability verdict is
+     memoized by exact text.  A repeated reassemble of the
+     same items must be byte-identical, and memoized
+     rejections (wrong claimed kind, interior line-start
+     [@], empty text) must stay rejections on the second,
+     memo-hit call; a right-kind claim on the same text
+     the wrong-kind claim rejected must still pass. *)
+  let item60 =
+    { sa_kind = Sa_func "a60";
+      sa_text = "@a60() -> i64:\n    return 1\n\n" }
+  in
+  check "e2e60: split_stable hit stays true"
+    (split_stable [ item60 ] && split_stable [ item60 ]);
+  check "e2e60: wrong claimed kind stays rejected"
+    (not
+       (split_stable
+          [ { item60 with sa_kind = Sa_func "other60" } ])
+     && not
+          (split_stable
+             [ { item60 with sa_kind = Sa_const (1, "x") } ])
+     && split_stable [ item60 ]);
+  let reject60 name it =
+    check name
+      (not (split_stable [ it ]) && not (split_stable [ it ]))
+  in
+  reject60 "e2e60: interior line-start @ stays rejected"
+    { sa_kind = Sa_func "a60";
+      sa_text =
+        "@a60() -> i64:\n    return 1\n\n@b60() -> i64:\n\
+        \    return 2\n\n" };
+  reject60 "e2e60: empty text stays rejected"
+    { sa_kind = Sa_preamble; sa_text = "" };
+  let reasm60_first =
+    reassemble_canonical (split_sa_output big_edit_off)
+  in
+  check "e2e60: repeated reassemble byte-identical"
+    (reasm60_first = Some big_edit_off
+     && reassemble_canonical (split_sa_output big_edit_off)
+        = reasm60_first);
+  let chain60_idx = ref 0 in
+  let chain60_bench_ok = ref true in
+  bench43 "compile_prev60_chain400def" (fun () ->
+    let prev, prev_out, cur, cur_off =
+      List.nth chain53_pairs !chain60_idx
+    in
+    incr chain60_idx;
+    match
+      compile_prev_or_whole ~enabled:true ~prev_source:prev
+        ~prev_out ~source:cur ~whole:(fun () -> cur_off)
+    with
+    | out, Spliced ->
+        if out <> cur_off then chain60_bench_ok := false;
+        String.length out
+    | _ ->
+        chain60_bench_ok := false;
+        0);
+  check "e2e60: 400-def successive chain x30 byte-equal off"
+    !chain60_bench_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1

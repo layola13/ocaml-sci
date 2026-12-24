@@ -1521,22 +1521,52 @@ let audit_sa_order out = audit_sa_order_items (split_sa_output out)
    [@] sits at a line start.  Only then may audits run on
    the items instead of re-splitting the whole output;
    anything else keeps the original whole-text audit. *)
+(* Layer 2b step 60: in-process memo for the per-item
+   split-stability verdict below, same shape as the step-59
+   body-item memo.  Profiling the 400-def chain (step 59
+   evidence follow-up): cur-source parse is ~61% of a rep
+   and is new text each round, but [reassemble_canonical]
+   also re-proved split-stability of all 400 items on every
+   splice -- a header classification plus a char-by-char
+   scan of each section -- although successive splices
+   present 399 unchanged sections.  The verdict is a pure
+   function of the exact item text (its classified kind and
+   whether any interior line starts with [@]); the claimed
+   kind is still compared per item, so a wrong-kind claim
+   stays rejected on a memo hit.  Rejections are memoized
+   too; the table clears wholesale past 8192 entries.  A
+   one-shot process or a changed section computes exactly
+   as step 59. *)
+let split_stable_memo : (string, sa_item_kind * bool) Hashtbl.t =
+  Hashtbl.create 1024
+
+let split_stable_single it =
+  let text = it.sa_text in
+  let n = String.length text in
+  if n = 0 then false
+  else
+    let kind, scan_ok =
+      match Hashtbl.find_opt split_stable_memo text with
+      | Some verdict -> verdict
+      | None ->
+          let rec scan i =
+            i + 1 >= n
+            || not (text.[i] = '\n' && text.[i + 1] = '@')
+               && scan (i + 1)
+          in
+          let verdict = (classify_sa_item_text text, scan 0) in
+          if Hashtbl.length split_stable_memo >= 8192 then
+            Hashtbl.clear split_stable_memo;
+          Hashtbl.replace split_stable_memo text verdict;
+          verdict
+    in
+    scan_ok && kind = it.sa_kind
+
 let split_stable items =
   (* allocation-free form of [split_sa_output text = [it]]:
      non-empty, no line-start [@] inside, first line
      classifies to the claimed kind *)
-  let single it =
-    let text = it.sa_text in
-    let n = String.length text in
-    n > 0
-    && classify_sa_item_text text = it.sa_kind
-    &&
-    let rec scan i =
-      i + 1 >= n
-      || not (text.[i] = '\n' && text.[i + 1] = '@') && scan (i + 1)
-    in
-    scan 0
-  in
+  let single = split_stable_single in
   let rec go first = function
     | [] -> true
     | [ it ] ->
