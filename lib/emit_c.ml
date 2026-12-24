@@ -21152,9 +21152,18 @@ static SA_UNUSED void sa_cx_toml_set_err(const char *s, uint64_t n) {
 /* Input snapshot: interpreter bytes_of_ptr reads len <= 0 (as
    int64) as empty; snapshot before clearing out slots or
    mutating so aliased inputs read as the interpreter's. */
+static SA_UNUSED int64_t sa_cx_to_i63(int64_t v) {
+  int64_t r = (int64_t)(((uint64_t)v << 1) >> 1);
+  if (v & (int64_t)0x4000000000000000LL) r |= INT64_MIN;
+  return r;
+}
 static SA_UNUSED char *sa_cx_toml_snapshot(const void *p, int64_t len,
                                            uint64_t *out_len) {
-  if (len > SA_CX_DATA_MAX) sa_panic(101);
+  len = sa_cx_to_i63(len);
+  if (len > SA_CX_DATA_MAX) {
+    *out_len = (uint64_t)-1;
+    return sa_cx_toml_dup("", 0);
+  }
   if (len <= 0) {
     *out_len = 0;
     return sa_cx_toml_dup("", 0);
@@ -21165,16 +21174,17 @@ static SA_UNUSED char *sa_cx_toml_snapshot(const void *p, int64_t len,
                         (uint64_t)len);
 }
 static SA_UNUSED uint64_t sa_cx_toml_parse(void *bytes, uint64_t len_slot) {
-  int64_t len = (int64_t)len_slot;
+  int64_t len = sa_cx_to_i63((int64_t)len_slot);
   sa_cx_toml_set_err("", 0);
   if (len > 0 && !bytes) {
     sa_cx_toml_set_err("toml: invalid argument (null bytes)", 35);
     return 0;
   }
-  if (len < 0 || len > SA_CX_DATA_MAX) {
+  if (len < 0) {
     sa_cx_toml_set_err("toml: invalid argument (null bytes)", 35);
     return 0;
   }
+  if (len > SA_CX_DATA_MAX) return 0;
   uint64_t n;
   char *copy = sa_cx_toml_snapshot(bytes, len, &n);
   char *err = 0;
@@ -21215,7 +21225,7 @@ static SA_UNUSED int32_t sa_cx_toml_last_error(void *out_ptr,
 static SA_UNUSED int32_t sa_cx_toml_kind(uint64_t h, void *path,
                                          uint64_t plen_slot, void *out) {
   if (!out) return 1;
-  int64_t plen = (int64_t)plen_slot;
+  int64_t plen = sa_cx_to_i63((int64_t)plen_slot);
   uint64_t n;
   char *copy = sa_cx_toml_snapshot(path, plen, &n);
   sa_cx_slot32(out, 0);
@@ -21223,6 +21233,7 @@ static SA_UNUSED int32_t sa_cx_toml_kind(uint64_t h, void *path,
   int32_t r;
   if (!d) r = 2;
   else if (plen > 0 && !path) r = 1;
+  else if (n == (uint64_t)-1) r = 1;
   else if (n == 0) {
     sa_cx_slot32(out, 7);
     r = 0;
@@ -21243,7 +21254,7 @@ static SA_UNUSED int32_t sa_cx_toml_get_text(int want, uint64_t h,
                                              void *out_ptr,
                                              void *out_len) {
   if (!out_ptr || !out_len) return 1;
-  int64_t plen = (int64_t)plen_slot;
+  int64_t plen = sa_cx_to_i63((int64_t)plen_slot);
   uint64_t n;
   char *copy = sa_cx_toml_snapshot(path, plen, &n);
   sa_cx_slotptr(out_ptr, 0);
@@ -21252,6 +21263,7 @@ static SA_UNUSED int32_t sa_cx_toml_get_text(int want, uint64_t h,
   int32_t r;
   if (!d) r = 2;
   else if (plen > 0 && !path) r = 1;
+  else if (n == (uint64_t)-1) r = 1;
   else {
     sa_cx_tval *v = sa_cx_tresolve(d->root, copy, n);
     if (!v) r = 3;
@@ -21271,7 +21283,7 @@ static SA_UNUSED int32_t sa_cx_toml_get_scalar(int which, uint64_t h,
                                                uint64_t plen_slot,
                                                void *out) {
   if (!out) return 1;
-  int64_t plen = (int64_t)plen_slot;
+  int64_t plen = sa_cx_to_i63((int64_t)plen_slot);
   uint64_t n;
   char *copy = sa_cx_toml_snapshot(path, plen, &n);
   if (which == 1) sa_cx_slotf64(out, 0.0);
@@ -21281,6 +21293,7 @@ static SA_UNUSED int32_t sa_cx_toml_get_scalar(int which, uint64_t h,
   int32_t r;
   if (!d) r = 2;
   else if (plen > 0 && !path) r = 1;
+  else if (n == (uint64_t)-1) r = 1;
   else if (which == 4 && n == 0) {
     sa_cx_slot64(out, d->root->tk_n);
     r = 0;
@@ -21311,7 +21324,7 @@ static SA_UNUSED int32_t sa_cx_toml_array_get_string(
     uint64_t h, void *path, uint64_t plen_slot, uint64_t idx_slot,
     void *out_ptr, void *out_len) {
   if (!out_ptr || !out_len) return 1;
-  int64_t plen = (int64_t)plen_slot;
+  int64_t plen = sa_cx_to_i63((int64_t)plen_slot);
   int64_t idx = (int64_t)idx_slot;
   uint64_t n;
   char *copy = sa_cx_toml_snapshot(path, plen, &n);
@@ -21321,6 +21334,7 @@ static SA_UNUSED int32_t sa_cx_toml_array_get_string(
   int32_t r;
   if (!d) r = 2;
   else if (plen > 0 && !path) r = 1;
+  else if (n == (uint64_t)-1) r = 1;
   else {
     sa_cx_tval *v = sa_cx_tresolve(d->root, copy, n);
     if (!v) r = 3;
@@ -21340,7 +21354,7 @@ static SA_UNUSED int32_t sa_cx_toml_array_get_i64(
     uint64_t h, void *path, uint64_t plen_slot, uint64_t idx_slot,
     void *out) {
   if (!out) return 1;
-  int64_t plen = (int64_t)plen_slot;
+  int64_t plen = sa_cx_to_i63((int64_t)plen_slot);
   int64_t idx = (int64_t)idx_slot;
   uint64_t n;
   char *copy = sa_cx_toml_snapshot(path, plen, &n);
@@ -21349,6 +21363,7 @@ static SA_UNUSED int32_t sa_cx_toml_array_get_i64(
   int32_t r;
   if (!d) r = 2;
   else if (plen > 0 && !path) r = 1;
+  else if (n == (uint64_t)-1) r = 1;
   else {
     sa_cx_tval *v = sa_cx_tresolve(d->root, copy, n);
     if (!v) r = 3;
@@ -21367,7 +21382,7 @@ static SA_UNUSED int32_t sa_cx_toml_table_key_at(
     uint64_t h, void *path, uint64_t plen_slot, uint64_t idx_slot,
     void *out_ptr, void *out_len) {
   if (!out_ptr || !out_len) return 1;
-  int64_t plen = (int64_t)plen_slot;
+  int64_t plen = sa_cx_to_i63((int64_t)plen_slot);
   int64_t idx = (int64_t)idx_slot;
   uint64_t n;
   char *copy = sa_cx_toml_snapshot(path, plen, &n);
@@ -21377,6 +21392,7 @@ static SA_UNUSED int32_t sa_cx_toml_table_key_at(
   int32_t r;
   if (!d) r = 2;
   else if (plen > 0 && !path) r = 1;
+  else if (n == (uint64_t)-1) r = 1;
   else {
     sa_cx_tval *table = 0;
     sa_cx_tval *resolved = 0;
@@ -21404,13 +21420,18 @@ static SA_UNUSED int32_t sa_cx_toml_set_text(int mode, int kind,
                                              uint64_t vlen_slot) {
   sa_cx_toml_doc *d = sa_cx_toml_find_doc(h);
   if (!d) return 2;
-  int64_t plen = (int64_t)plen_slot;
-  int64_t vlen = (int64_t)vlen_slot;
+  int64_t plen = sa_cx_to_i63((int64_t)plen_slot);
+  int64_t vlen = sa_cx_to_i63((int64_t)vlen_slot);
   if (plen > 0 && !path) return 1;
   if (vlen > 0 && !value) return 1;
   uint64_t n, vn;
   char *pcopy = sa_cx_toml_snapshot(path, plen, &n);
   char *vcopy = sa_cx_toml_snapshot(value, vlen, &vn);
+  if (n == (uint64_t)-1 || vn == (uint64_t)-1) {
+    free(pcopy);
+    free(vcopy);
+    return 1;
+  }
   sa_cx_tval *v = sa_cx_tnew(kind);
   v->ts = vcopy;
   v->ts_len = vn;
@@ -21426,10 +21447,11 @@ static SA_UNUSED int32_t sa_cx_toml_set_scalar(int mode, int which,
                                                int64_t iv, double fv) {
   sa_cx_toml_doc *d = sa_cx_toml_find_doc(h);
   if (!d) return 2;
-  int64_t plen = (int64_t)plen_slot;
+  int64_t plen = sa_cx_to_i63((int64_t)plen_slot);
   if (plen > 0 && !path) return 1;
   uint64_t n;
   char *pcopy = sa_cx_toml_snapshot(path, plen, &n);
+  if (n == (uint64_t)-1) { free(pcopy); return 1; }
   sa_cx_tval *v;
   if (which == 0) {
     v = sa_cx_tnew(2);
@@ -21450,10 +21472,11 @@ static SA_UNUSED int32_t sa_cx_toml_set_table(uint64_t h, void *path,
                                               uint64_t plen_slot) {
   sa_cx_toml_doc *d = sa_cx_toml_find_doc(h);
   if (!d) return 2;
-  int64_t plen = (int64_t)plen_slot;
+  int64_t plen = sa_cx_to_i63((int64_t)plen_slot);
   if (plen > 0 && !path) return 1;
   uint64_t n;
   char *pcopy = sa_cx_toml_snapshot(path, plen, &n);
+  if (n == (uint64_t)-1) { free(pcopy); return 1; }
   sa_cx_tsegs g = {0, 0, 0, 0};
   sa_cx_tsplit_path(pcopy, n, &g);
   int32_t r;
@@ -21489,10 +21512,11 @@ static SA_UNUSED int32_t sa_cx_toml_push_table(uint64_t h, void *path,
                                                uint64_t plen_slot) {
   sa_cx_toml_doc *d = sa_cx_toml_find_doc(h);
   if (!d) return 2;
-  int64_t plen = (int64_t)plen_slot;
+  int64_t plen = sa_cx_to_i63((int64_t)plen_slot);
   if (plen > 0 && !path) return 1;
   uint64_t n;
   char *pcopy = sa_cx_toml_snapshot(path, plen, &n);
+  if (n == (uint64_t)-1) { free(pcopy); return 1; }
   sa_cx_tval *t = sa_cx_ttable(2);
   t->t_header = 1;
   int32_t r = sa_cx_tpush_value(d->root, pcopy, n, t, 1);
@@ -21503,10 +21527,11 @@ static SA_UNUSED int32_t sa_cx_toml_remove(uint64_t h, void *path,
                                            uint64_t plen_slot) {
   sa_cx_toml_doc *d = sa_cx_toml_find_doc(h);
   if (!d) return 2;
-  int64_t plen = (int64_t)plen_slot;
+  int64_t plen = sa_cx_to_i63((int64_t)plen_slot);
   if (plen > 0 && !path) return 1;
   uint64_t n;
   char *pcopy = sa_cx_toml_snapshot(path, plen, &n);
+  if (n == (uint64_t)-1) { free(pcopy); return 1; }
   int32_t r = sa_cx_tremove_at(d->root, pcopy, n);
   free(pcopy);
   return r;
