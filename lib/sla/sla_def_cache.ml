@@ -2495,18 +2495,35 @@ let fallback_reason_name = function
   | Prev_corrupt msg -> "prev_corrupt: " ^ msg
   | Prev_version v -> "prev_version: " ^ v
 
-let splice_source_changed ~prev_out ~name ~source :
+(* Layer 2b step 51: a caller that already parsed [source]
+   for the start-gap proof (compile_prev_or_whole) threads
+   the program -- and the skeleton when it computed one --
+   into the splice instead of parsing the current source a
+   second time.  [pp_skeleton = None] means not computed
+   yet; [Some s] is exactly [skeleton_program pp_prog ~name]
+   for the same [name].  The AST has no mutable fields and
+   lowering never mutates its input decls, so reuse is
+   byte-identical to a fresh parse. *)
+type preparsed = {
+  pp_prog : Sla_ast.program;
+  pp_skeleton : Sla_ast.program option option;
+}
+
+let splice_source_changed_pp ~preparsed ~prev_out ~name ~source :
     (string, fallback_reason) result =
   let frontend_error span msg =
     Printf.sprintf "%d:%d: %s" span.Sla_error.line
       span.Sla_error.col msg
   in
   match
-    (try Ok (Sla_parser.parse_source source)
-     with
-     | Sla_error.Error (span, msg) ->
-         Error (Parse_failed (frontend_error span msg))
-     | Failure msg -> Error (Parse_failed msg))
+    (match preparsed with
+     | Some pp -> Ok pp.pp_prog
+     | None ->
+         (try Ok (Sla_parser.parse_source source)
+          with
+          | Sla_error.Error (span, msg) ->
+              Error (Parse_failed (frontend_error span msg))
+          | Failure msg -> Error (Parse_failed msg)))
   with
   | Error _ as err -> err
   | Ok prog -> (
@@ -2607,7 +2624,12 @@ let splice_source_changed ~prev_out ~name ~source :
           match generic_sibling with
           | Some sibling -> Error (Generic_sibling sibling)
           | None -> (
-              match skeleton_program prog ~name with
+              match
+                (match preparsed with
+                 | Some { pp_skeleton = Some skeleton; _ } ->
+                     skeleton
+                 | _ -> skeleton_program prog ~name)
+              with
               | None -> Error Splice_rejected
               | Some skeleton -> (
                   match
@@ -2656,13 +2678,23 @@ let compile_outcome_name = function
   | Whole_fallback reason ->
       "whole_fallback: " ^ fallback_reason_name reason
 
-let compile_changed_or_whole ~enabled ~prev_out ~name ~source
-    ~whole : string * compile_outcome =
+let splice_source_changed ~prev_out ~name ~source =
+  splice_source_changed_pp ~preparsed:None ~prev_out ~name ~source
+
+let compile_changed_or_whole_pp ~preparsed ~enabled ~prev_out ~name
+    ~source ~whole : string * compile_outcome =
   if not enabled then (whole (), Whole_disabled)
   else
-    match splice_source_changed ~prev_out ~name ~source with
+    match
+      splice_source_changed_pp ~preparsed ~prev_out ~name ~source
+    with
     | Ok out -> (out, Spliced)
     | Error reason -> (whole (), Whole_fallback reason)
+
+let compile_changed_or_whole ~enabled ~prev_out ~name ~source
+    ~whole =
+  compile_changed_or_whole_pp ~preparsed:None ~enabled ~prev_out
+    ~name ~source ~whole
 
 let enabled_of_flag_value = function
   | Some ("1" | "true" | "on") -> true
@@ -2905,6 +2937,11 @@ let sentinel_source =
    let s = sla_defcache_sentinel_macro(1); \
    if s > 0 { return s; } return 0; }"
 
+(* Parsed once: the AST is immutable and lowering does not
+   mutate input decls (step 51), so every proof may share
+   these decls. *)
+let sentinel_prog = lazy (Sla_parser.parse_source sentinel_source)
+
 type allocation_proof =
   | Proof_defer
   | Proof_refuse
@@ -2933,9 +2970,16 @@ let plain_skeleton_ok skeleton =
     | None -> false
   with _ -> false
 
+(* Returns the proof plus, when [source] parsed, the
+   preparsed program/skeleton for the splice to reuse
+   (step 51); a parse failure yields [None] and the splice
+   re-parses to report its own [Parse_failed]. *)
 let allocation_spans_of_source ~name source =
   try
     let prog = Sla_parser.parse_source source in
+    let pp skeleton =
+      Some { pp_prog = prog; pp_skeleton = skeleton }
+    in
     let collides =
       List.exists
         (function
@@ -2944,12 +2988,12 @@ let allocation_spans_of_source ~name source =
           | _ -> false)
         prog.Sla_ast.decls
     in
-    if collides then Proof_refuse
+    if collides then (Proof_refuse, pp None)
     else
       match skeleton_program prog ~name with
-      | None -> Proof_defer
+      | None -> (Proof_defer, pp (Some None))
       | Some skeleton -> (
-          let sentinel = Sla_parser.parse_source sentinel_source in
+          let sentinel = Lazy.force sentinel_prog in
           let prog' =
             { Sla_ast.decls =
                 skeleton.Sla_ast.decls @ sentinel.Sla_ast.decls }
@@ -2981,35 +3025,41 @@ let allocation_spans_of_source ~name source =
           in
           match spans with
           | Some (changed, sentinel_span) ->
-              Proof_spans (changed, sentinel_span)
+              ( Proof_spans (changed, sentinel_span),
+                pp (Some (Some skeleton)) )
           | None ->
-              if plain_skeleton_ok skeleton then Proof_refuse
-              else Proof_defer)
-  with _ -> Proof_defer
+              if plain_skeleton_ok skeleton then
+                (Proof_refuse, pp (Some (Some skeleton)))
+              else (Proof_defer, pp (Some (Some skeleton))))
+  with _ -> (Proof_defer, None)
 
+(* Also returns the current source's preparsed program so
+   the splice need not parse it again (step 51). *)
 let start_gap_unchanged ~prev_source ~source ~name =
-  match
-    ( allocation_spans_of_source ~name prev_source,
-      allocation_spans_of_source ~name source )
-  with
-  | Proof_spans (a_changed, a_sentinel),
-    Proof_spans (b_changed, b_sentinel) ->
-      let min_of = function [] -> None | v :: _ -> Some v in
-      let minima_eq a b =
-        min_of a.span_reg = min_of b.span_reg
-        && min_of a.span_label = min_of b.span_label
-        && min_of a.span_macro = min_of b.span_macro
-      in
-      let sentinel_ok s =
-        min_of s.span_reg <> None
-        && min_of s.span_label <> None
-        && min_of s.span_macro <> None
-      in
-      sentinel_ok a_sentinel && sentinel_ok b_sentinel
-      && minima_eq a_changed b_changed
-      && minima_eq a_sentinel b_sentinel
-  | Proof_refuse, _ | _, Proof_refuse -> false
-  | _ -> true
+  let prev_proof, _ = allocation_spans_of_source ~name prev_source in
+  let cur_proof, cur_pp = allocation_spans_of_source ~name source in
+  let unchanged =
+    match (prev_proof, cur_proof) with
+    | Proof_spans (a_changed, a_sentinel),
+      Proof_spans (b_changed, b_sentinel) ->
+        let min_of = function [] -> None | v :: _ -> Some v in
+        let minima_eq a b =
+          min_of a.span_reg = min_of b.span_reg
+          && min_of a.span_label = min_of b.span_label
+          && min_of a.span_macro = min_of b.span_macro
+        in
+        let sentinel_ok s =
+          min_of s.span_reg <> None
+          && min_of s.span_label <> None
+          && min_of s.span_macro <> None
+        in
+        sentinel_ok a_sentinel && sentinel_ok b_sentinel
+        && minima_eq a_changed b_changed
+        && minima_eq a_sentinel b_sentinel
+    | Proof_refuse, _ | _, Proof_refuse -> false
+    | _ -> true
+  in
+  (unchanged, cur_pp)
 
 let compile_prev_or_whole ~enabled ~prev_source ~prev_out
     ~source ~whole : string * compile_outcome =
@@ -3019,9 +3069,12 @@ let compile_prev_or_whole ~enabled ~prev_source ~prev_out
     match single_changed_def ~prev_source ~source with
     | Error reason -> (whole (), Whole_fallback reason)
     | Ok name ->
-        if start_gap_unchanged ~prev_source ~source ~name then
-          compile_changed_or_whole ~enabled:true ~prev_out ~name
-            ~source ~whole
+        let unchanged, preparsed =
+          start_gap_unchanged ~prev_source ~source ~name
+        in
+        if unchanged then
+          compile_changed_or_whole_pp ~preparsed ~enabled:true
+            ~prev_out ~name ~source ~whole
         else (whole (), Whole_fallback Splice_rejected)
 
 (* Layer 2b step 16: persist the prev pair keyed by file, and

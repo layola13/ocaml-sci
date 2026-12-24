@@ -3542,6 +3542,72 @@ let () =
         String.length (Sla_lower.lower_program skeleton)
     | None -> -1);
 
+  (* layer 2b step 51: compile_prev_or_whole threads the
+     current source's already-parsed program (and skeleton)
+     from the start-gap proof into the splice, and the
+     sentinel parse is a lazy constant: cur parses once.
+     Byte output and fallback reasons unchanged. *)
+  let prev_eq51 prev next =
+    compile_prev_or_whole ~enabled:true ~prev_source:prev
+      ~prev_out:(Sla_frontend.compile_to_sa prev) ~source:next
+      ~whole:(fun () -> Sla_frontend.compile_to_sa next)
+    = (Sla_frontend.compile_to_sa next, Spliced)
+  in
+  check "e2e51: prev ordinary edit splices byte-equal whole"
+    (prev_eq51
+       "fn helper() -> i32 { return 40; } \
+        fn main() -> i32 { return helper() + 1; }"
+       "fn helper() -> i32 { return 40; } \
+        fn main() -> i32 { return helper() + 2; }");
+  check "e2e51: prev macro-call edit splices byte-equal whole"
+    (prev_eq51
+       "macro twice(out: i32, v) { out = v + v; } \
+        fn main() -> i32 { return twice(3); }"
+       "macro twice(out: i32, v) { out = v + v; } \
+        fn main() -> i32 { return twice(4); }");
+  check "e2e51: prev impl-method edit splices byte-equal whole"
+    (prev_eq51 (sib50 "1") (sib50 "2"));
+  (* fallback: unparseable cur still falls back (whole runs),
+     sentinel-name collision still refuses the splice *)
+  let fb51_calls = ref 0 in
+  check "e2e51: prev unparseable cur falls back to whole"
+    (match
+       compile_prev_or_whole ~enabled:true
+         ~prev_source:"fn main() -> i32 { return 1; }"
+         ~prev_out:"prev" ~source:"fn main() -> i32 { return ; }"
+         ~whole:(fun () ->
+            incr fb51_calls;
+            "whole-out")
+     with
+     | "whole-out", Whole_fallback _ -> !fb51_calls = 1
+     | _ -> false);
+  check "e2e51: prev sentinel collision falls back to whole"
+    (compile_prev_or_whole ~enabled:true
+       ~prev_source:
+         "fn sla_defcache_sentinel_fn() -> i32 { return 1; } \
+          fn main() -> i32 { return 1; }"
+       ~prev_out:"prev"
+       ~source:
+         "fn sla_defcache_sentinel_fn() -> i32 { return 1; } \
+          fn main() -> i32 { return 2; }"
+       ~whole:(fun () -> "whole-out")
+     = ("whole-out", Whole_fallback Splice_rejected));
+  let prev51_ok = ref true in
+  bench43 "compile_prev51_400def" (fun () ->
+    match
+      compile_prev_or_whole ~enabled:true ~prev_source:src42
+        ~prev_out:big_off ~source:src42e
+        ~whole:(fun () -> big_edit_off)
+    with
+    | out, Spliced ->
+        if out <> big_edit_off then prev51_ok := false;
+        String.length out
+    | _ ->
+        prev51_ok := false;
+        0);
+  check "e2e51: prev 400-def splice x30 byte-equal edited-off"
+    !prev51_ok;
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
