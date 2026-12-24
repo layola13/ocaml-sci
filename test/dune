@@ -12,3 +12,8 @@
  (name obj_encode_test)
  (modules obj_encode_test)
  (libraries sci))
+
+(executable
+ (name sla_def_cache_test)
+ (modules sla_def_cache_test)
+ (libraries sci sla unix))

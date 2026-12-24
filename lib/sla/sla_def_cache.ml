@@ -1,0 +1,770 @@
+(* Definition-level SLA incremental cache, layer 1 (2026-12-24).
+
+   Mirror of the SA backend definition cache (layola13/ocaml-sci
+   branch bear-defcache-skeleton-20261224 commit e4123d0, spec
+   docs/DEF_CACHE.md units 1-4; bear trial reported successful
+   2026-12-24, user order 2026-12-23 23:10 CST: promote the
+   bear+chouxiaoya incremental cache to SLA after the trial).
+   This layer is the SLA-source analogue of backend unit 1:
+
+   - [split_definitions]: SLA source split into top-level
+     definitions ([fn]/[struct]/[enum]/[const]/[type]/[impl]/
+     [trait]/[macro], [pub]/[extern] forms, [@import]/[@test]/
+     [@overload]/[@no_mangle], plus a [Preamble] pseudo-definition
+     for text before the first definition).  Sections partition
+     the source byte-for-byte: concatenating them in order is the
+     source, exactly.  Comments and blank lines between
+     definitions belong to the preceding section (backend rule).
+   - Per-definition hash: Digest hex of the section.
+   - Reference graph ([extract_edges]): an identifier mention of
+     another top-level name is an edge ([Call] when immediately
+     followed by [(], else [Ref]).  Conservative
+     over-approximations, closure only ever widens:
+     * method names declared inside [impl]/[trait] sections map
+       back to that section ([Method] edge), because a call site
+       [x.m()] never mentions the impl by name;
+     * every definition depends on each [Preamble]/[Import]
+       definition ([Global] edge): imported names are not
+       definitions of this file, so an import/preamble change
+       invalidates the whole unit rather than guessing;
+     * a mention of a duplicated base name edges to every
+       definition carrying that base name (duplicates are
+       disambiguated with a [#n] suffix, backend rule);
+     * generic parameters, field names and locals that happen to
+       spell a top-level name also edge.  Mentions inside line
+       comments, string literals and template-literal text do
+       NOT edge (they cannot be references); template
+       interpolations are scanned as code.
+   - Invalidation closure ([plan]): changed/new definitions plus
+     deleted names as seeds, closed under reverse dependents
+     over the union of stored and current edges (an edge removed
+     by this edit, or pointing at a just-deleted definition,
+     still invalidates its dependents once).
+   - Replaceable storage ([STORE], backend pattern): [Duck_store]
+     is production (vendored [lib/duck_db.ml]; tables
+     [sla_defs(name,hash,section)] + [sla_edges(src,dst,kind)] +
+     [sla_meta(k,v)], named apart from the backend tables so one
+     directory can hold both layers); [File_store] (Marshal
+     whole-state file) is the correctness witness that the
+     interface is not duck-shaped.
+
+   Layer boundary, stated plainly: NO lowering splice yet and the
+   default dump-sa/build path is untouched (nothing calls this
+   module).  A stored section here is SLA source text, not a
+   lowered SA section; reusing it does not yet skip any frontend
+   work.  Next layer: skeleton lowering (imports/types/externs
+   verbatim + closure bodies + signatures of the rest), reused
+   SA sections spliced in source order, byte-identical to
+   whole-module lowering, any doubt falling back to whole-module
+   lowering with the reason on stderr; then the std SLA hot
+   package.  [type]/[trait] are recognised textually even where
+   the current parser subset rejects them, so the partition
+   stays exact if the surface grows. *)
+
+type kind =
+  | Preamble
+  | Import
+  | Func
+  | Extern
+  | Struct
+  | Enum
+  | Const
+  | Type_alias
+  | Impl
+  | Trait
+  | Macro
+  | Test
+  | Other
+
+type def = {
+  name : string;
+  kind : kind;
+  hash : string; (* Digest hex of [section] *)
+  section : string;
+  offset : int; (* byte offset of [section] in the source *)
+}
+
+type edge_kind = Call | Ref | Method | Global
+
+type edge = { src : string; dst : string; ekind : edge_kind }
+
+let kind_name = function
+  | Preamble -> "preamble" | Import -> "import" | Func -> "func"
+  | Extern -> "extern" | Struct -> "struct" | Enum -> "enum"
+  | Const -> "const" | Type_alias -> "type" | Impl -> "impl"
+  | Trait -> "trait" | Macro -> "macro" | Test -> "test"
+  | Other -> "other"
+
+let edge_kind_name = function
+  | Call -> "call" | Ref -> "ref" | Method -> "method"
+  | Global -> "global"
+
+let hash_of section = Digest.to_hex (Digest.string section)
+
+let reassemble defs =
+  let buf = Buffer.create 1024 in
+  List.iter (fun d -> Buffer.add_string buf d.section) defs;
+  Buffer.contents buf
+
+(* ---------- lexical helpers (textual; no parser dependency) ---------- *)
+
+let is_ident_start c =
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
+
+let is_ident_char c =
+  is_ident_start c || (c >= '0' && c <= '9')
+
+let skip_ws_comments s i =
+  let n = String.length s in
+  let i = ref i in
+  let rec loop () =
+    if !i < n then
+      match s.[!i] with
+      | ' ' | '\t' | '\n' | '\r' -> incr i; loop ()
+      | '/' when !i + 1 < n && s.[!i + 1] = '/' ->
+          while !i < n && s.[!i] <> '\n' do incr i done;
+          loop ()
+      | _ -> ()
+  in
+  loop ();
+  !i
+
+let read_ident s i =
+  let n = String.length s in
+  if i >= n || not (is_ident_start s.[i]) then None
+  else begin
+    let j = ref (i + 1) in
+    while !j < n && is_ident_char s.[!j] do incr j done;
+    Some (String.sub s i (!j - i), !j)
+  end
+
+(* [i] at the opening quote; returns index just past the closing
+   quote, or end of input for an unterminated literal. *)
+let skip_string s i =
+  let n = String.length s in
+  let i = ref (i + 1) in
+  let rec loop () =
+    if !i < n then
+      match s.[!i] with
+      | '\\' -> i := min n (!i + 2); loop ()
+      | '"' -> incr i
+      | _ -> incr i; loop ()
+  in
+  loop ();
+  !i
+
+(* Raw inner text of the string literal at [i] (no decoding: the
+   name only has to be stable, not interpreted). *)
+let string_inner s i =
+  let stop = skip_string s i in
+  let closed = stop > i + 1 && s.[stop - 1] = '"' in
+  let upto = if closed then stop - 1 else stop in
+  if upto <= i + 1 then "" else String.sub s (i + 1) (upto - i - 1)
+
+(* Skip a balanced [<...>] generic parameter/argument list at [i]
+   (textual: nested [<>] counted, [->] inside bounds would skew
+   it; a skewed skip only misnames an [impl], never the
+   partition).  Returns [i] unchanged when not at [<]. *)
+let skip_angles s i =
+  let n = String.length s in
+  if i >= n || s.[i] <> '<' then i
+  else begin
+    let depth = ref 0 in
+    let i = ref i in
+    while !i < n && (!depth > 0 || s.[!i] = '<') do
+      (match s.[!i] with
+       | '<' -> incr depth
+       | '>' -> decr depth
+       | _ -> ());
+      incr i
+    done;
+    !i
+  end
+
+(* ---------- definition splitting ---------- *)
+
+(* Parse a declaration header starting at [i] (an identifier start
+   or [@]).  Returns [(name, kind)] when a top-level definition
+   starts there.  Only called at brace/paren/bracket depth 0 with
+   the previous significant token being start-of-input, [;] or
+   [}], so e.g. the [fn] in [type F = fn(i32) -> i32;] is not a
+   false start. *)
+let rec decl_header s i =
+  let n = String.length s in
+  if i < n && s.[i] = '@' then
+    match read_ident s (i + 1) with
+    | None -> None
+    | Some ("import", j) ->
+        let j = skip_ws_comments s j in
+        if j < n && s.[j] = '"' then
+          Some ("@import:" ^ string_inner s j, Import)
+        else Some ("@import", Import)
+    | Some ("test", j) ->
+        let j = skip_ws_comments s j in
+        if j < n && s.[j] = '"' then
+          Some ("@test:" ^ string_inner s j, Test)
+        else Some ("@test", Test)
+    | Some ("overload", j) ->
+        (match read_ident s (skip_ws_comments s j) with
+         | Some (ty, _) -> Some ("impl:" ^ ty, Impl)
+         | None -> Some ("impl:?", Impl))
+    | Some ("no_mangle", j) -> decl_header s (skip_ws_comments s j)
+    | Some (word, _) -> Some ("@" ^ word, Other)
+  else
+    match read_ident s i with
+    | None -> None
+    | Some (word, j) -> decl_after_prefix s word j false
+
+and decl_after_prefix s word j is_extern =
+  let n = String.length s in
+  match word with
+  | "pub" | "async" | "unsafe" ->
+      (match read_ident s (skip_ws_comments s j) with
+       | Some (w, j') -> decl_after_prefix s w j' is_extern
+       | None -> None)
+  | "extern" ->
+      let j = skip_ws_comments s j in
+      let j = if j < n && s.[j] = '"' then skip_string s j else j in
+      let j = skip_ws_comments s j in
+      if j < n && s.[j] = '{' then Some ("extern:block", Extern)
+      else
+        (match read_ident s j with
+         | Some (w, j') -> decl_after_prefix s w j' true
+         | None -> None)
+  | "fn" ->
+      (match read_ident s (skip_ws_comments s j) with
+       | Some (name, _) -> Some (name, if is_extern then Extern else Func)
+       | None -> Some ("fn", if is_extern then Extern else Func))
+  | "struct" | "enum" | "const" | "trait" | "type" | "macro"
+  | "union" | "mod" ->
+      let kind =
+        match word with
+        | "struct" -> Struct | "enum" -> Enum | "const" -> Const
+        | "trait" -> Trait | "type" -> Type_alias
+        | "macro" -> Macro | _ -> Other
+      in
+      (match read_ident s (skip_ws_comments s j) with
+       | Some (name, _) -> Some (name, kind)
+       | None -> Some (word, kind))
+  | "impl" ->
+      let j = skip_angles s (skip_ws_comments s j) in
+      (match read_ident s (skip_ws_comments s j) with
+       | None -> Some ("impl:?", Impl)
+       | Some (first, j) ->
+           let j = skip_angles s (skip_ws_comments s j) in
+           (match read_ident s (skip_ws_comments s j) with
+            | Some ("for", j) ->
+                (match read_ident s (skip_ws_comments s j) with
+                 | Some (ty, _) -> Some ("impl:" ^ ty, Impl)
+                 | None -> Some ("impl:" ^ first, Impl))
+            | _ -> Some ("impl:" ^ first, Impl)))
+  | _ -> None
+
+type frame = Tmpl | Interp of int (* brace depth before [${] *)
+
+(* One textual pass collecting definition starts.  Strings,
+   template-literal text and line comments are skipped for
+   structure (braces inside them do not count); template
+   interpolations are code.  [prev] is the previous significant
+   character (identifiers collapse to ['a'], strings to ['"']). *)
+let definition_starts s =
+  let n = String.length s in
+  let starts = ref [] in
+  let brace = ref 0 and paren = ref 0 and bracket = ref 0 in
+  let stack : frame list ref = ref [] in
+  let prev : char option ref = ref None in
+  let at_top () = !brace = 0 && !paren = 0 && !bracket = 0 in
+  let boundary () =
+    match !prev with None | Some ';' | Some '}' -> true | _ -> false
+  in
+  let i = ref 0 in
+  while !i < n do
+    match !stack with
+    | Tmpl :: _ ->
+        (match s.[!i] with
+         | '\\' -> i := min n (!i + 2)
+         | '`' -> stack := List.tl !stack; prev := Some '`'; incr i
+         | '$' when !i + 1 < n && s.[!i + 1] = '{' ->
+             stack := Interp !brace :: !stack;
+             incr brace;
+             i := !i + 2
+         | _ -> incr i)
+    | _ ->
+        (match s.[!i] with
+         | ' ' | '\t' | '\n' | '\r' -> incr i
+         | '/' when !i + 1 < n && s.[!i + 1] = '/' ->
+             while !i < n && s.[!i] <> '\n' do incr i done
+         | '"' -> i := skip_string s !i; prev := Some '"'
+         | '`' -> stack := Tmpl :: !stack; incr i
+         | '{' -> incr brace; prev := Some '{'; incr i
+         | '}' ->
+             decr brace;
+             (match !stack with
+              | Interp base :: rest when !brace = base ->
+                  stack := rest
+              | _ -> ());
+             prev := Some '}';
+             incr i
+         | '(' -> incr paren; prev := Some '('; incr i
+         | ')' -> decr paren; prev := Some ')'; incr i
+         | '[' -> incr bracket; prev := Some '['; incr i
+         | ']' -> decr bracket; prev := Some ']'; incr i
+         | '@' when at_top () && boundary () ->
+             (match decl_header s !i with
+              | Some (name, kind) ->
+                  starts := (!i, name, kind) :: !starts
+              | None -> ());
+             prev := Some '@';
+             incr i
+         | c when is_ident_start c ->
+             let start = !i in
+             (match read_ident s start with
+              | Some (_, j) -> i := j
+              | None -> incr i);
+             if at_top () && boundary () then
+               (match decl_header s start with
+                | Some (name, kind) ->
+                    starts := (start, name, kind) :: !starts
+                | None -> ());
+             prev := Some 'a'
+         | c -> prev := Some c; incr i)
+  done;
+  List.rev !starts
+
+let split_definitions source =
+  let n = String.length source in
+  let starts = definition_starts source in
+  let bounds =
+    match starts with
+    | [] -> if n = 0 then [] else [ (0, "__preamble__", Preamble) ]
+    | (0, _, _) :: _ -> starts
+    | _ -> (0, "__preamble__", Preamble) :: starts
+  in
+  let seen : (string, int) Hashtbl.t = Hashtbl.create 64 in
+  let rec build = function
+    | [] -> []
+    | [ (off, name, kind) ] -> [ (off, n, name, kind) ]
+    | (off, name, kind) :: ((next, _, _) :: _ as rest) ->
+        (off, next, name, kind) :: build rest
+  in
+  List.map
+    (fun (off, upto, name, kind) ->
+       let section = String.sub source off (upto - off) in
+       let count = try Hashtbl.find seen name with Not_found -> 0 in
+       Hashtbl.replace seen name (count + 1);
+       let name =
+         if count = 0 then name
+         else Printf.sprintf "%s#%d" name (count + 1)
+       in
+       { name; kind; hash = hash_of section; section; offset = off })
+    (build bounds)
+
+(* ---------- reference graph ---------- *)
+
+let base_name name =
+  match String.index_opt name '#' with
+  | Some k -> String.sub name 0 k
+  | None -> name
+
+(* Identifier tokens of a section, code only (comments, string
+   and template text skipped, interpolations scanned), each with
+   whether the next significant character is [(]. *)
+let code_idents s =
+  let n = String.length s in
+  let acc = ref [] in
+  let brace = ref 0 in
+  let stack : frame list ref = ref [] in
+  let i = ref 0 in
+  while !i < n do
+    match !stack with
+    | Tmpl :: _ ->
+        (match s.[!i] with
+         | '\\' -> i := min n (!i + 2)
+         | '`' -> stack := List.tl !stack; incr i
+         | '$' when !i + 1 < n && s.[!i + 1] = '{' ->
+             stack := Interp !brace :: !stack;
+             incr brace;
+             i := !i + 2
+         | _ -> incr i)
+    | _ ->
+        (match s.[!i] with
+         | '/' when !i + 1 < n && s.[!i + 1] = '/' ->
+             while !i < n && s.[!i] <> '\n' do incr i done
+         | '"' -> i := skip_string s !i
+         | '`' -> stack := Tmpl :: !stack; incr i
+         | '{' -> incr brace; incr i
+         | '}' ->
+             decr brace;
+             (match !stack with
+              | Interp base :: rest when !brace = base ->
+                  stack := rest
+              | _ -> ());
+             incr i
+         | c when is_ident_start c ->
+             (match read_ident s !i with
+              | Some (tok, j) ->
+                  let k = skip_ws_comments s j in
+                  acc := (tok, k < n && s.[k] = '(') :: !acc;
+                  i := j
+              | None -> incr i)
+         | _ -> incr i)
+  done;
+  List.rev !acc
+
+(* Method names declared by an [impl]/[trait] section: [fn NAME]
+   occurrences.  Operator overloads ([fn +]) have no name token
+   and are reached through the [impl:T] type mention instead. *)
+let method_names d =
+  let toks = code_idents d.section in
+  let rec go = function
+    | ("fn", _) :: (name, _) :: rest -> name :: go rest
+    | _ :: rest -> go rest
+    | [] -> []
+  in
+  go toks
+
+let extract_edges defs =
+  let by_base : (string, string list) Hashtbl.t = Hashtbl.create 64 in
+  let by_method : (string, string list) Hashtbl.t = Hashtbl.create 64 in
+  let add_to tbl key name =
+    let cur = try Hashtbl.find tbl key with Not_found -> [] in
+    if not (List.mem name cur) then Hashtbl.replace tbl key (name :: cur)
+  in
+  List.iter
+    (fun d ->
+       (match d.kind with
+        | Preamble | Import -> ()
+        | _ -> add_to by_base (base_name d.name) d.name);
+       (match d.kind with
+        | Impl | Trait ->
+            List.iter (fun m -> add_to by_method m d.name)
+              (method_names d)
+        | _ -> ()))
+    defs;
+  let globals =
+    List.filter_map
+      (fun d ->
+         match d.kind with
+         | Preamble | Import -> Some d.name
+         | _ -> None)
+      defs
+  in
+  let edges_of d =
+    let found : (string * edge_kind, unit) Hashtbl.t =
+      Hashtbl.create 16
+    in
+    let add dst ekind =
+      if dst <> d.name then Hashtbl.replace found (dst, ekind) ()
+    in
+    List.iter (fun g -> add g Global) globals;
+    List.iter
+      (fun (tok, is_call) ->
+         (match Hashtbl.find_opt by_base tok with
+          | Some dsts ->
+              List.iter (fun dst -> add dst (if is_call then Call else Ref)) dsts
+          | None -> ());
+         (match Hashtbl.find_opt by_method tok with
+          | Some dsts -> List.iter (fun dst -> add dst Method) dsts
+          | None -> ()))
+      (code_idents d.section);
+    Hashtbl.fold
+      (fun (dst, ekind) () acc -> { src = d.name; dst; ekind } :: acc)
+      found []
+    |> List.sort (fun a b ->
+           compare (a.dst, edge_kind_name a.ekind)
+             (b.dst, edge_kind_name b.ekind))
+  in
+  List.concat_map edges_of defs
+
+(* ---------- invalidation closure ---------- *)
+
+type plan = {
+  defs : def list;
+  edges : edge list; (* current edges *)
+  changed : string list; (* new or hash-different, source order *)
+  deleted : string list; (* stored names no longer present *)
+  closure : string list;
+      (* current definitions to rebuild: [changed] plus reverse
+         dependents over union(stored, current) edges, source
+         order.  Deleted names seed the closure but are not in
+         it (they no longer exist to rebuild). *)
+  reused : string list; (* current definitions outside [closure] *)
+}
+
+let plan ~stored ~stored_edges source =
+  let defs = split_definitions source in
+  let edges = extract_edges defs in
+  let stored_hash : (string, string) Hashtbl.t = Hashtbl.create 64 in
+  List.iter (fun (n, h) -> Hashtbl.replace stored_hash n h) stored;
+  let current : (string, unit) Hashtbl.t = Hashtbl.create 64 in
+  List.iter (fun d -> Hashtbl.replace current d.name ()) defs;
+  let changed =
+    List.filter_map
+      (fun d ->
+         match Hashtbl.find_opt stored_hash d.name with
+         | Some h when h = d.hash -> None
+         | _ -> Some d.name)
+      defs
+  in
+  let deleted =
+    let seen : (string, unit) Hashtbl.t = Hashtbl.create 16 in
+    List.filter_map
+      (fun (n, _) ->
+         if Hashtbl.mem current n || Hashtbl.mem seen n then None
+         else begin
+           Hashtbl.replace seen n ();
+           Some n
+         end)
+      stored
+  in
+  let dependents : (string, string list) Hashtbl.t = Hashtbl.create 64 in
+  List.iter
+    (fun e ->
+       let cur =
+         try Hashtbl.find dependents e.dst with Not_found -> []
+       in
+       if not (List.mem e.src cur) then
+         Hashtbl.replace dependents e.dst (e.src :: cur))
+    (stored_edges @ edges);
+  let visited : (string, unit) Hashtbl.t = Hashtbl.create 64 in
+  let queue = Queue.create () in
+  List.iter
+    (fun n ->
+       if not (Hashtbl.mem visited n) then begin
+         Hashtbl.replace visited n ();
+         Queue.add n queue
+       end)
+    (changed @ deleted);
+  while not (Queue.is_empty queue) do
+    let n = Queue.pop queue in
+    let deps = try Hashtbl.find dependents n with Not_found -> [] in
+    List.iter
+      (fun src ->
+         if not (Hashtbl.mem visited src) then begin
+           Hashtbl.replace visited src ();
+           Queue.add src queue
+         end)
+      deps
+  done;
+  let closure, reused =
+    List.partition (fun d -> Hashtbl.mem visited d.name) defs
+  in
+  { defs; edges; changed; deleted;
+    closure = List.map (fun d -> d.name) closure;
+    reused = List.map (fun d -> d.name) reused }
+
+(* ---------- replaceable storage (backend STORE pattern) ---------- *)
+
+module type STORE = sig
+  type t
+  val name : string
+  val open_store : string -> t
+  (* (name, hash) for every stored definition *)
+  val hashes : t -> (string * string) list
+  (* sections for the requested names that are present *)
+  val fetch : t -> string list -> (string * string) list
+  (* direct reverse dependents of the given names, per stored edges *)
+  val reverse_dependents : t -> string list -> string list
+  (* upsert [defs] and replace their outgoing [edges];
+     drop [deleted] definitions and their outgoing edges.
+     Edges INTO a deleted definition stay: they are what
+     invalidates its dependents on the next plan. *)
+  val store :
+    t -> defs:def list -> edges:edge list -> deleted:string list -> unit
+  val get_meta : t -> string -> string option
+  val set_meta : t -> (string * string) list -> unit
+  val close : t -> unit
+end
+
+let ensure_dir dir =
+  try Unix.mkdir dir 0o755
+  with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+
+module Duck_store : STORE = struct
+  type t = { db : Duck_db.db; path : string; mutable dirty : bool }
+  let name = "duck"
+
+  let die = function Ok x -> x | Error e -> failwith ("duck-db: " ^ e)
+
+  let open_store dir =
+    ensure_dir dir;
+    let path = Filename.concat dir "sla_defcache.duck" in
+    let db =
+      if Sys.file_exists path then die (Duck_db.load path)
+      else Duck_db.open_db ()
+    in
+    let have = Duck_db.table_names db in
+    let ensure_table name cols idx =
+      if not (List.mem name have) then begin
+        die (Duck_db.create_table db name cols);
+        List.iter (fun c -> die (Duck_db.create_index db name c)) idx
+      end
+    in
+    ensure_table "sla_defs" [ "name"; "hash"; "section" ] [ "name" ];
+    ensure_table "sla_edges" [ "src"; "dst"; "kind" ] [ "dst"; "src" ];
+    ensure_table "sla_meta" [ "k"; "v" ] [ "k" ];
+    { db; path; dirty = false }
+
+  let text = function Duck_db.Text s -> s | _ -> ""
+
+  let hashes t =
+    List.map
+      (fun row -> (text (List.nth row 0), text (List.nth row 1)))
+      (die (Duck_db.select_all t.db "sla_defs"))
+
+  let fetch t names =
+    let rows =
+      die (Duck_db.lookup_many_by t.db "sla_defs" "name"
+             (List.map (fun n -> Duck_db.Text n) names))
+    in
+    List.concat_map
+      (List.map (fun row -> (text (List.nth row 0), text (List.nth row 2))))
+      rows
+
+  let reverse_dependents t names =
+    let rows =
+      die (Duck_db.lookup_many_by t.db "sla_edges" "dst"
+             (List.map (fun n -> Duck_db.Text n) names))
+    in
+    List.concat_map (List.map (fun row -> text (List.nth row 0))) rows
+
+  let store t ~defs ~edges ~deleted =
+    let touched = List.map (fun d -> d.name) defs @ deleted in
+    let touched_set : (string, unit) Hashtbl.t = Hashtbl.create 64 in
+    List.iter (fun n -> Hashtbl.replace touched_set n ()) touched;
+    if deleted <> [] then begin
+      let del_set : (string, unit) Hashtbl.t = Hashtbl.create 16 in
+      List.iter (fun n -> Hashtbl.replace del_set n ()) deleted;
+      ignore
+        (die (Duck_db.delete_where t.db "sla_defs" (fun row ->
+                 Hashtbl.mem del_set (text (List.nth row 0)))))
+    end;
+    if touched <> [] then
+      ignore
+        (die (Duck_db.delete_where t.db "sla_edges" (fun row ->
+                 Hashtbl.mem touched_set (text (List.nth row 0)))));
+    if defs <> [] then
+      ignore
+        (die (Duck_db.upsert_changed_rows t.db "sla_defs" "name"
+                (List.map
+                   (fun d ->
+                      [ Duck_db.Text d.name; Duck_db.Text d.hash;
+                        Duck_db.Text d.section ])
+                   defs)));
+    List.iter
+      (fun e ->
+         die (Duck_db.insert t.db "sla_edges"
+                [ Duck_db.Text e.src; Duck_db.Text e.dst;
+                  Duck_db.Text (edge_kind_name e.ekind) ]))
+      edges;
+    t.dirty <- true
+
+  let get_meta t k =
+    match
+      die (Duck_db.lookup_many_by t.db "sla_meta" "k" [ Duck_db.Text k ])
+    with
+    | [ row :: _ ] -> Some (text (List.nth row 1))
+    | _ -> None
+
+  let set_meta t kvs =
+    if kvs <> [] then begin
+      ignore
+        (die (Duck_db.upsert_changed_rows t.db "sla_meta" "k"
+                (List.map
+                   (fun (k, v) -> [ Duck_db.Text k; Duck_db.Text v ])
+                   kvs)));
+      t.dirty <- true
+    end
+
+  (* batched persistence: one save per assemble, at close *)
+  let close t =
+    if t.dirty then begin
+      die (Duck_db.save t.db t.path);
+      t.dirty <- false
+    end
+end
+
+(* Non-duck backend proving the interface is replaceable:
+   whole-state Marshal file.  Deliberately naive (rewrites all
+   state per store); it is a correctness witness, not a
+   performance contender. *)
+module File_store : STORE = struct
+  type state = {
+    defs : (string * string * string) list; (* name, hash, section *)
+    edges : (string * string * string) list;
+    meta : (string * string) list;
+  }
+  type t = { path : string; mutable state : state; mutable dirty : bool }
+  let name = "file"
+
+  let open_store dir =
+    ensure_dir dir;
+    let path = Filename.concat dir "sla_defcache.marshal" in
+    let state =
+      if Sys.file_exists path then begin
+        let ic = open_in_bin path in
+        let s : state = Marshal.from_channel ic in
+        close_in ic;
+        s
+      end
+      else { defs = []; edges = []; meta = [] }
+    in
+    { path; state; dirty = false }
+
+  let hashes t = List.map (fun (n, h, _) -> (n, h)) t.state.defs
+
+  let fetch t names =
+    let want : (string, unit) Hashtbl.t = Hashtbl.create 64 in
+    List.iter (fun n -> Hashtbl.replace want n ()) names;
+    List.filter_map
+      (fun (n, _, s) -> if Hashtbl.mem want n then Some (n, s) else None)
+      t.state.defs
+
+  let reverse_dependents t names =
+    let want : (string, unit) Hashtbl.t = Hashtbl.create 64 in
+    List.iter (fun n -> Hashtbl.replace want n ()) names;
+    List.filter_map
+      (fun (src, dst, _) -> if Hashtbl.mem want dst then Some src else None)
+      t.state.edges
+
+  let store t ~defs ~edges ~deleted =
+    let drop : (string, unit) Hashtbl.t = Hashtbl.create 64 in
+    List.iter (fun d -> Hashtbl.replace drop d.name ()) defs;
+    List.iter (fun n -> Hashtbl.replace drop n ()) deleted;
+    let kept_defs =
+      List.filter (fun (n, _, _) -> not (Hashtbl.mem drop n)) t.state.defs
+    in
+    let kept_edges =
+      List.filter (fun (src, _, _) -> not (Hashtbl.mem drop src)) t.state.edges
+    in
+    t.state <-
+      { t.state with
+        defs =
+          kept_defs
+          @ List.map (fun d -> (d.name, d.hash, d.section)) defs;
+        edges =
+          kept_edges
+          @ List.map (fun e -> (e.src, e.dst, edge_kind_name e.ekind)) edges };
+    t.dirty <- true
+
+  let get_meta t k = List.assoc_opt k t.state.meta
+
+  let set_meta t kvs =
+    let keys = List.map fst kvs in
+    t.state <-
+      { t.state with
+        meta =
+          List.filter (fun (k, _) -> not (List.mem k keys)) t.state.meta
+          @ kvs };
+    t.dirty <- true
+
+  let close t =
+    if t.dirty then begin
+      let tmp = t.path ^ ".tmp" in
+      let oc = open_out_bin tmp in
+      Marshal.to_channel oc t.state [];
+      close_out oc;
+      Unix.rename tmp t.path;
+      t.dirty <- false
+    end
+end

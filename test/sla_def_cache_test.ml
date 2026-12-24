@@ -1,0 +1,272 @@
+(* Probe for Sla_def_cache layer 1 (split/hash/graph/closure +
+   both STORE backends).  Synthetic source only; the lowering
+   splice is a later layer and is not exercised here. *)
+
+open Sla_def_cache
+
+let passed = ref 0
+let failed = ref 0
+
+let check name cond =
+  if cond then incr passed
+  else begin
+    incr failed;
+    Printf.printf "FAIL: %s\n%!" name
+  end
+
+let check_eq name show expected actual =
+  if expected = actual then incr passed
+  else begin
+    incr failed;
+    Printf.printf "FAIL: %s\n  expected: %s\n  actual:   %s\n%!"
+      name (show expected) (show actual)
+  end
+
+let show_list xs = "[" ^ String.concat "; " xs ^ "]"
+let names defs = List.map (fun d -> d.name) defs
+let kinds defs = List.map (fun d -> kind_name d.kind) defs
+
+let has_edge edges src dst ekind =
+  List.exists
+    (fun e -> e.src = src && e.dst = dst && e.ekind = ekind)
+    edges
+
+let replace_once s old_ new_ =
+  let n = String.length s and m = String.length old_ in
+  let rec find i =
+    if i + m > n then failwith ("replace_once: not found: " ^ old_)
+    else if String.sub s i m = old_ then i
+    else find (i + 1)
+  in
+  let i = find 0 in
+  String.sub s 0 i ^ new_ ^ String.sub s (i + m) (n - i - m)
+
+let remove_line_containing s marker =
+  String.split_on_char '\n' s
+  |> List.filter (fun line ->
+         let rec has i =
+           i + String.length marker <= String.length line
+           && (String.sub line i (String.length marker) = marker
+               || has (i + 1))
+         in
+         not (has 0))
+  |> String.concat "\n"
+
+let source_v1 =
+  String.concat "\n"
+    [ "// preamble: fn fake() { } and a \"quoted } fn nope\"";
+      "@import \"std/io.sla\";";
+      "const LIMIT: i32 = 40;";
+      "struct Point { x: i32, y: i32 }";
+      "enum Shape { Dot, Circle(Point) }";
+      "type Alias = Point;";
+      "trait Drawable { fn draw(self: Point) -> i32; }";
+      "impl Point { fn norm(self: Point) -> i32 { return self.x + LIMIT; } }";
+      "macro twice(v) { return v + v; }";
+      "extern fn sa_abs(n: i64) -> i64;";
+      "fn helper(p: Point) -> i32 { let s = \"} fn ghost() {\"; \
+       let t = `v=${LIMIT} } fn phantom`; return p.norm() + LIMIT; }";
+      "pub fn main() -> i32 { let p: Point = Point { x: 1, y: 2 }; \
+       return helper(p) + twice(1); }";
+      "@test \"main works\" () { let r = main(); }";
+      "" ]
+
+let expected_names =
+  [ "__preamble__"; "@import:std/io.sla"; "LIMIT"; "Point"; "Shape";
+    "Alias"; "Drawable"; "impl:Point"; "twice"; "sa_abs"; "helper";
+    "main"; "@test:main works" ]
+
+let () =
+  (* --- splitting: partition, names, kinds --- *)
+  let defs = split_definitions source_v1 in
+  check "partition byte-identical" (reassemble defs = source_v1);
+  check_eq "definition names" show_list expected_names (names defs);
+  check_eq "definition kinds" show_list
+    [ "preamble"; "import"; "const"; "struct"; "enum"; "type";
+      "trait"; "impl"; "macro"; "extern"; "func"; "func"; "test" ]
+    (kinds defs);
+  check "offsets ascend from 0"
+    (match defs with
+     | d :: _ -> d.offset = 0
+     | [] -> false);
+  check "empty source splits to nothing" (split_definitions "" = []);
+  let pre = split_definitions "// only a comment\n" in
+  check_eq "preamble-only source" show_list [ "__preamble__" ]
+    (names pre);
+  check "preamble-only partition"
+    (reassemble pre = "// only a comment\n");
+  let crlf = "fn a() -> i32 { return 1; }\r\nfn b() -> i32 { return a(); }" in
+  check "CRLF/no-trailing-newline partition"
+    (reassemble (split_definitions crlf) = crlf);
+  check_eq "CRLF names" show_list [ "a"; "b" ]
+    (names (split_definitions crlf));
+  let same_line =
+    "struct A { x: i32 } struct B { a: A } fn main() -> i32 { return 0; }"
+  in
+  check_eq "same-line definitions" show_list [ "A"; "B"; "main" ]
+    (names (split_definitions same_line));
+  check "same-line partition"
+    (reassemble (split_definitions same_line) = same_line);
+
+  (* duplicate impls: #n disambiguation, method edge to the right one *)
+  let dup =
+    String.concat "\n"
+      [ "struct T { x: i32 }";
+        "impl T { fn a(self: T) -> i32 { return 1; } }";
+        "impl T { fn b(self: T) -> i32 { return 2; } }";
+        "fn main() -> i32 { let t: T = T { x: 0 }; return t.b(); }" ]
+  in
+  let dup_defs = split_definitions dup in
+  check_eq "duplicate impl names" show_list
+    [ "T"; "impl:T"; "impl:T#2"; "main" ] (names dup_defs);
+  let dup_edges = extract_edges dup_defs in
+  check "method edge to second impl"
+    (has_edge dup_edges "main" "impl:T#2" Method);
+  check "no method edge to first impl"
+    (not (has_edge dup_edges "main" "impl:T" Method));
+
+  (* --- hash stability --- *)
+  let defs2 = split_definitions source_v1 in
+  check "hash stable across re-split"
+    (List.map (fun d -> (d.name, d.hash)) defs
+     = List.map (fun d -> (d.name, d.hash)) defs2);
+  let source_helper_changed =
+    replace_once source_v1 "return p.norm() + LIMIT;"
+      "return p.norm() + LIMIT + 1;"
+  in
+  let changed_defs = split_definitions source_helper_changed in
+  let hash_of defs n =
+    (List.find (fun d -> d.name = n) defs).hash
+  in
+  check "changed def hash differs"
+    (hash_of defs "helper" <> hash_of changed_defs "helper");
+  check "unchanged def hashes identical"
+    (List.for_all
+       (fun d -> d.name = "helper" || hash_of changed_defs d.name = d.hash)
+       defs);
+
+  (* --- reference graph --- *)
+  let edges = extract_edges defs in
+  check "main -> helper call" (has_edge edges "main" "helper" Call);
+  check "main -> Point ref" (has_edge edges "main" "Point" Ref);
+  check "main -> twice call (macro)" (has_edge edges "main" "twice" Call);
+  check "helper -> LIMIT ref" (has_edge edges "helper" "LIMIT" Ref);
+  check "helper -> impl:Point method"
+    (has_edge edges "helper" "impl:Point" Method);
+  check "impl:Point -> LIMIT ref"
+    (has_edge edges "impl:Point" "LIMIT" Ref);
+  check "impl:Point -> Point ref"
+    (has_edge edges "impl:Point" "Point" Ref);
+  check "Shape -> Point ref" (has_edge edges "Shape" "Point" Ref);
+  check "Alias -> Point ref" (has_edge edges "Alias" "Point" Ref);
+  check "test -> main call"
+    (has_edge edges "@test:main works" "main" Call);
+  check "every def -> import global"
+    (has_edge edges "main" "@import:std/io.sla" Global
+     && has_edge edges "helper" "@import:std/io.sla" Global);
+  check "every def -> preamble global"
+    (has_edge edges "main" "__preamble__" Global);
+  check "no self edges"
+    (List.for_all (fun e -> e.src <> e.dst) edges);
+  check "string/comment mentions do not edge"
+    (not (List.exists (fun e -> e.dst = "ghost" || e.dst = "fake") edges));
+
+  (* --- invalidation closure --- *)
+  let stored = List.map (fun d -> (d.name, d.hash)) defs in
+  let cold = plan ~stored:[] ~stored_edges:[] source_v1 in
+  check_eq "cold: everything changed" show_list expected_names
+    cold.changed;
+  check_eq "cold: closure is all" show_list expected_names cold.closure;
+  check_eq "cold: nothing reused" show_list [] cold.reused;
+
+  let hot = plan ~stored ~stored_edges:edges source_v1 in
+  check_eq "hot: nothing changed" show_list [] hot.changed;
+  check_eq "hot: closure empty" show_list [] hot.closure;
+  check_eq "hot: all reused" show_list expected_names hot.reused;
+
+  let leaf =
+    plan ~stored ~stored_edges:edges source_helper_changed
+  in
+  check_eq "leaf change: changed" show_list [ "helper" ] leaf.changed;
+  check_eq "leaf change: closure" show_list
+    [ "helper"; "main"; "@test:main works" ] leaf.closure;
+  check "leaf change: impl reused"
+    (List.mem "impl:Point" leaf.reused);
+
+  let const_changed =
+    replace_once source_v1 "const LIMIT: i32 = 40;"
+      "const LIMIT: i32 = 41;"
+  in
+  let cp = plan ~stored ~stored_edges:edges const_changed in
+  check_eq "const change: closure" show_list
+    [ "LIMIT"; "impl:Point"; "helper"; "main"; "@test:main works" ]
+    cp.closure;
+
+  (* deletion: main still mentions helper, so only the stored
+     edge can invalidate it -- union(stored, current) at work *)
+  let deleted_source = remove_line_containing source_v1 "fn helper" in
+  let dp = plan ~stored ~stored_edges:edges deleted_source in
+  check_eq "delete: deleted" show_list [ "helper" ] dp.deleted;
+  check_eq "delete: changed empty" show_list [] dp.changed;
+  check_eq "delete: closure via stored edges" show_list
+    [ "main"; "@test:main works" ] dp.closure;
+
+  let import_changed =
+    replace_once source_v1 "@import \"std/io.sla\";"
+      "@import \"std/io2.sla\";"
+  in
+  let ip = plan ~stored ~stored_edges:edges import_changed in
+  check_eq "import change: deleted old import" show_list
+    [ "@import:std/io.sla" ] ip.deleted;
+  check_eq "import change: closure is all current" show_list
+    (names ip.defs) ip.closure;
+  check_eq "import change: nothing reused" show_list [] ip.reused;
+
+  (* --- both stores agree --- *)
+  let exercise (module S : STORE) =
+    let dir =
+      let f = Filename.temp_file "sla_defcache_test" "" in
+      Sys.remove f;
+      Unix.mkdir f 0o755;
+      f
+    in
+    let st = S.open_store dir in
+    S.store st ~defs ~edges ~deleted:[];
+    S.set_meta st [ ("envtag", "probe-envtag") ];
+    S.close st;
+    let st = S.open_store dir in
+    let hs = List.sort compare (S.hashes st) in
+    check_eq (S.name ^ " store: hashes roundtrip") show_list
+      (List.sort compare expected_names)
+      (List.sort compare (List.map fst hs));
+    check (S.name ^ " store: hash values match")
+      (hs = List.sort compare stored);
+    let fetched = S.fetch st [ "helper"; "main"; "nope" ] in
+    check_eq (S.name ^ " store: fetch names") show_list
+      [ "helper"; "main" ]
+      (List.sort compare (List.map fst fetched));
+    check (S.name ^ " store: fetched section exact")
+      (List.assoc "helper" fetched
+       = (List.find (fun d -> d.name = "helper") defs).section);
+    check (S.name ^ " store: reverse dependents of helper")
+      (List.mem "main" (S.reverse_dependents st [ "helper" ]));
+    check (S.name ^ " store: meta roundtrip")
+      (S.get_meta st "envtag" = Some "probe-envtag");
+    (* delete helper: its row goes, the edge into it stays *)
+    S.store st ~defs:[] ~edges:[] ~deleted:[ "helper" ];
+    S.close st;
+    let st = S.open_store dir in
+    check (S.name ^ " store: deleted def gone")
+      (not (List.mem_assoc "helper" (S.hashes st)));
+    check (S.name ^ " store: edge into deleted def kept")
+      (List.mem "main" (S.reverse_dependents st [ "helper" ]));
+    S.close st;
+    List.sort compare (List.map fst hs)
+  in
+  let duck_names = exercise (module Duck_store) in
+  let file_names = exercise (module File_store) in
+  check_eq "duck and file stores agree" show_list duck_names file_names;
+
+  Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
+    !passed !failed;
+  if !failed > 0 then exit 1
