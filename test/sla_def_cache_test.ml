@@ -579,6 +579,15 @@ let () =
           | Some (body, _) ->
               String.concat ";" (audit_counter_order body)
           | None -> "partition None");
+       (* layer 2b step 10: splice_changed identity on the
+          last cached body reproduces the whole lowering *)
+       check ("real splice_changed identity " ^ name)
+         (match partition_sa_output out with
+          | None -> false
+          | Some (body, tail) ->
+              let index = List.length body - 1 in
+              splice_changed ~body ~index
+                ~fresh:(List.nth body index) ~tail = Some out);
        (* layer 2b step 8: partition into cached body + tail,
           splice back with the tail phase-reversed, byte-exact *)
        check ("real splice byte-exact " ^ name)
@@ -825,6 +834,50 @@ let () =
     (counter_align_delta
        ~cached:"@b() -> i64:\nL_SLA_IF_7:\n    return 0\n"
        ~fresh:"@b() -> i64:\n    return 0\n"
+     = None);
+
+  (* layer 2b step 10: splice_changed synthetics *)
+  let body3 =
+    [ "@a() -> i64:\n    sla_t1 = 1\n    sla_t2 = sla_t1\n\
+       return sla_t2\n\n";
+      "@b() -> i64:\n    sla_t3 = 2\n    sla_t4 = sla_t3\n\
+       L_SLA_IF_5:\n    return sla_t4\n\n";
+      "@main() -> i64:\n    sla_t5 = 3\n    return sla_t5\n\n" ]
+  in
+  check "splice_changed aligns fresh onto cached slot"
+    (splice_changed ~body:body3 ~index:1
+       ~fresh:"@b() -> i64:\n    sla_t1 = 9\n    sla_t2 = sla_t1\n\
+               L_SLA_IF_1:\n    return sla_t2\n\n"
+       ~tail:[]
+     = Some
+         ("@a() -> i64:\n    sla_t1 = 1\n    sla_t2 = sla_t1\n\
+           return sla_t2\n\n"
+          ^ "@b() -> i64:\n    sla_t3 = 9\n    sla_t4 = sla_t3\n\
+             L_SLA_IF_5:\n    return sla_t4\n\n"
+          ^ "@main() -> i64:\n    sla_t5 = 3\n    return sla_t5\n\n"));
+  check "splice_changed rejects wider fresh span"
+    (splice_changed ~body:body3 ~index:1
+       ~fresh:"@b() -> i64:\n    sla_t1 = 9\n    sla_t2 = sla_t1\n\
+               sla_t3 = sla_t2\nL_SLA_IF_1:\n    return sla_t3\n\n"
+       ~tail:[]
+     = None);
+  check "splice_changed rejects str set mismatch"
+    (splice_changed ~body:body3 ~index:1
+       ~fresh:"@b() -> i64:\n    sla_t1 = &SLA_STR_1\n\
+               sla_t2 = sla_t1\nL_SLA_IF_1:\n    return sla_t2\n\n"
+       ~tail:[]
+     = None);
+  check "splice_changed rejects out of range index"
+    (splice_changed ~body:body3 ~index:3
+       ~fresh:(List.nth body3 1) ~tail:[]
+     = None);
+  check "splice_changed rejects unaudited previous body"
+    (splice_changed
+       ~body:[ "@a() -> i64:\n    sla_t1 = 1\n    return sla_t1\n\n";
+               "@main() -> i64:\n    sla_t9 = 3\n    return sla_t9\n\n" ]
+       ~index:1
+       ~fresh:"@main() -> i64:\n    sla_t1 = 3\n    return sla_t1\n\n"
+       ~tail:[]
      = None);
 
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"

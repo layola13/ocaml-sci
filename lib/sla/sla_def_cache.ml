@@ -1678,6 +1678,43 @@ let counter_align_delta ~cached ~fresh =
       Some { reg; label; str_const = 0; macro_ }
   | _ -> None
 
+(* Layer 2b step 10: splice one freshly lowered changed
+   definition into the cached body, reusing the previous
+   tail.  [fresh] is the skeleton lowering of just the
+   changed definition (its counters start near their bases);
+   [counter_align_delta] aligns it onto the cached section it
+   replaces, [shift_sa_section] renumbers it, and the result
+   must pass [audit_counter_order] against both neighbours
+   (a changed span width breaks the far-side exact reg/macro
+   continuation) before [splice_cached] reassembles it with
+   the previous tail, whose own audit inside [splice_cached]
+   rejects a tail the changed body no longer predicts.
+   The previous body must itself audit clean, the index must
+   be in range, and any doubt is [None]: fall back to a
+   whole lowering, never guess.  This does not prove the
+   fresh section equals the whole lowering's section for the
+   changed definition; that byte-diff is the caller's
+   differential until the skeleton lowering lands. *)
+let splice_changed ~body ~index ~fresh ~tail =
+  if index < 0 || index >= List.length body
+     || audit_counter_order body <> []
+  then None
+  else
+    let cached = List.nth body index in
+    match counter_align_delta ~cached ~fresh with
+    | None -> None
+    | Some delta ->
+        let shifted =
+          shift_sa_section ~from:zero_counters ~into:delta fresh
+        in
+        let body' =
+          List.mapi
+            (fun i section -> if i = index then shifted else section)
+            body
+        in
+        if audit_counter_order body' <> [] then None
+        else splice_cached ~body:body' ~tail
+
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 
 module type STORE = sig
