@@ -58,7 +58,7 @@ jobs:
         with:
           ocaml-compiler: 4.14.1
       - name: Install dune
-        run: opam install -y dune.3.14.0
+        run: opam install -y dune
       - name: Build
         run: opam exec -- dune build -j 4
       - name: Run ${{ matrix.suite }} ${{ matrix.shard }}
