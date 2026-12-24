@@ -159959,6 +159959,1223 @@ L_D:
      && panb1_count t "shl r12, 1" = 4
      && panb1_count t "shl r13, 1" = 13
      && panb1_count t "shl r15, 1" = 12);
+  (* js1 (90161): sa_json core guard, 33 names
+     (DOM parse..stringify + buffer trio; writer/
+     scanner/stream separate subclusters untouched).
+     ASM len/klen/vlen/index unsigned and unwrap/
+     free/buffer dereferenced wild handles (negative
+     len/klen/vlen and negative/bit63 handles
+     SIGSEGV, negative klen missed the empty key);
+     emit_c core len/klen/vlen/index not
+     i63-normalised (huge62/bit63 fork); interp
+     get_bool/i64/f64 crashed uncaught Not_found on
+     empty/unreadable key, fixed to return 3 like
+     ASM/emit_c.  Direction otherwise interp:
+     Int64.to_int i63, negative klen/vlen is the
+     empty key/value, klen 0 or over DATA_MAX is
+     the family bad code.  Probe 140 shapes
+     match91/fork49/silent24 -> match140/fork0/
+     segment silent0. *)
+  try4_all "js1 parse len neg5"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"title\":\"hi\",\"count\":42,\"ratio\":1.5,\"debug\":true,\"tags\":[\"a\",\"bb\"],\"nums\":[7,8],\"server\":{\"host\":\"h\",\"port\":80},\"\":9}"
+@const ARR = utf8:"[7,8]"
+@const BADDOC = utf8:"{bad}"
+@const EMPTY = utf8:""
+@const KTITLE = utf8:"title"
+@const KCOUNT = utf8:"count"
+@const KRATIO = utf8:"ratio"
+@const KDEBUG = utf8:"debug"
+@const KTAGS = utf8:"tags"
+@const KNUMS = utf8:"nums"
+@const KSERVER = utf8:"server"
+@const KMISS = utf8:"missing"
+@const KNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_kind(node: u64) -> i64
+@extern sa_json_object_get(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_array_get(node: u64, index: u64, out: ptr) -> i32
+@extern sa_json_object_key_at(node: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_string(node: u64, key: ptr, key_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_bool(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_bool(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_i64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_i64(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_f64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_f64(node: u64, out: ptr) -> i32
+@extern sa_json_object_set_string(node: u64, key: ptr, key_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_object_set_i64(node: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_object_set_f64(node: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_object_set_bool(node: u64, key: ptr, key_len: u64, value: u32) -> i32
+@extern sa_json_object_set_null(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_object_set_node(node: u64, key: ptr, key_len: u64, child: u64) -> i32
+@extern sa_json_object_remove(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_array_push_string(node: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_array_push_i64(node: u64, value: i64) -> i32
+@extern sa_json_array_push_f64(node: u64, value: f64) -> i32
+@extern sa_json_array_push_bool(node: u64, value: u32) -> i32
+@extern sa_json_array_push_null(node: u64) -> i32
+@extern sa_json_array_push_node(node: u64, child: u64) -> i32
+@extern sa_json_string_ptr(node: u64) -> u64
+@extern sa_json_string_len(node: u64) -> u64
+@extern sa_json_value_count(node: u64, out: ptr) -> i32
+@extern sa_json_free(node: u64) -> i32
+@extern sa_json_stringify(node: u64, out: ptr) -> i32
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    child = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_json_parse(&DOC, n5)
+    c = call @chk(doc, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !child
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "js1 kind neg handle"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"title\":\"hi\",\"count\":42,\"ratio\":1.5,\"debug\":true,\"tags\":[\"a\",\"bb\"],\"nums\":[7,8],\"server\":{\"host\":\"h\",\"port\":80},\"\":9}"
+@const ARR = utf8:"[7,8]"
+@const BADDOC = utf8:"{bad}"
+@const EMPTY = utf8:""
+@const KTITLE = utf8:"title"
+@const KCOUNT = utf8:"count"
+@const KRATIO = utf8:"ratio"
+@const KDEBUG = utf8:"debug"
+@const KTAGS = utf8:"tags"
+@const KNUMS = utf8:"nums"
+@const KSERVER = utf8:"server"
+@const KMISS = utf8:"missing"
+@const KNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_kind(node: u64) -> i64
+@extern sa_json_object_get(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_array_get(node: u64, index: u64, out: ptr) -> i32
+@extern sa_json_object_key_at(node: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_string(node: u64, key: ptr, key_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_bool(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_bool(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_i64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_i64(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_f64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_f64(node: u64, out: ptr) -> i32
+@extern sa_json_object_set_string(node: u64, key: ptr, key_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_object_set_i64(node: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_object_set_f64(node: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_object_set_bool(node: u64, key: ptr, key_len: u64, value: u32) -> i32
+@extern sa_json_object_set_null(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_object_set_node(node: u64, key: ptr, key_len: u64, child: u64) -> i32
+@extern sa_json_object_remove(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_array_push_string(node: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_array_push_i64(node: u64, value: i64) -> i32
+@extern sa_json_array_push_f64(node: u64, value: f64) -> i32
+@extern sa_json_array_push_bool(node: u64, value: u32) -> i32
+@extern sa_json_array_push_null(node: u64) -> i32
+@extern sa_json_array_push_node(node: u64, child: u64) -> i32
+@extern sa_json_string_ptr(node: u64) -> u64
+@extern sa_json_string_len(node: u64) -> u64
+@extern sa_json_value_count(node: u64, out: ptr) -> i32
+@extern sa_json_free(node: u64) -> i32
+@extern sa_json_stringify(node: u64, out: ptr) -> i32
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    child = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_json_kind(n1)
+    c = call @chk(st, 4294967295)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !child
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "js1 obj get klen huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"title\":\"hi\",\"count\":42,\"ratio\":1.5,\"debug\":true,\"tags\":[\"a\",\"bb\"],\"nums\":[7,8],\"server\":{\"host\":\"h\",\"port\":80},\"\":9}"
+@const ARR = utf8:"[7,8]"
+@const BADDOC = utf8:"{bad}"
+@const EMPTY = utf8:""
+@const KTITLE = utf8:"title"
+@const KCOUNT = utf8:"count"
+@const KRATIO = utf8:"ratio"
+@const KDEBUG = utf8:"debug"
+@const KTAGS = utf8:"tags"
+@const KNUMS = utf8:"nums"
+@const KSERVER = utf8:"server"
+@const KMISS = utf8:"missing"
+@const KNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_kind(node: u64) -> i64
+@extern sa_json_object_get(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_array_get(node: u64, index: u64, out: ptr) -> i32
+@extern sa_json_object_key_at(node: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_string(node: u64, key: ptr, key_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_bool(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_bool(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_i64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_i64(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_f64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_f64(node: u64, out: ptr) -> i32
+@extern sa_json_object_set_string(node: u64, key: ptr, key_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_object_set_i64(node: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_object_set_f64(node: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_object_set_bool(node: u64, key: ptr, key_len: u64, value: u32) -> i32
+@extern sa_json_object_set_null(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_object_set_node(node: u64, key: ptr, key_len: u64, child: u64) -> i32
+@extern sa_json_object_remove(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_array_push_string(node: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_array_push_i64(node: u64, value: i64) -> i32
+@extern sa_json_array_push_f64(node: u64, value: f64) -> i32
+@extern sa_json_array_push_bool(node: u64, value: u32) -> i32
+@extern sa_json_array_push_null(node: u64) -> i32
+@extern sa_json_array_push_node(node: u64, child: u64) -> i32
+@extern sa_json_string_ptr(node: u64) -> u64
+@extern sa_json_string_len(node: u64) -> u64
+@extern sa_json_value_count(node: u64, out: ptr) -> i32
+@extern sa_json_free(node: u64) -> i32
+@extern sa_json_stringify(node: u64, out: ptr) -> i32
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    child = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_json_parse(&DOC, 118)
+    st = call @sa_json_object_get(doc, &KCOUNT, huge62, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    child = load slot+0 as i64
+    st = call @sa_json_as_i64(child, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 9)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !child
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "js1 arr get idx bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"title\":\"hi\",\"count\":42,\"ratio\":1.5,\"debug\":true,\"tags\":[\"a\",\"bb\"],\"nums\":[7,8],\"server\":{\"host\":\"h\",\"port\":80},\"\":9}"
+@const ARR = utf8:"[7,8]"
+@const BADDOC = utf8:"{bad}"
+@const EMPTY = utf8:""
+@const KTITLE = utf8:"title"
+@const KCOUNT = utf8:"count"
+@const KRATIO = utf8:"ratio"
+@const KDEBUG = utf8:"debug"
+@const KTAGS = utf8:"tags"
+@const KNUMS = utf8:"nums"
+@const KSERVER = utf8:"server"
+@const KMISS = utf8:"missing"
+@const KNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_kind(node: u64) -> i64
+@extern sa_json_object_get(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_array_get(node: u64, index: u64, out: ptr) -> i32
+@extern sa_json_object_key_at(node: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_string(node: u64, key: ptr, key_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_bool(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_bool(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_i64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_i64(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_f64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_f64(node: u64, out: ptr) -> i32
+@extern sa_json_object_set_string(node: u64, key: ptr, key_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_object_set_i64(node: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_object_set_f64(node: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_object_set_bool(node: u64, key: ptr, key_len: u64, value: u32) -> i32
+@extern sa_json_object_set_null(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_object_set_node(node: u64, key: ptr, key_len: u64, child: u64) -> i32
+@extern sa_json_object_remove(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_array_push_string(node: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_array_push_i64(node: u64, value: i64) -> i32
+@extern sa_json_array_push_f64(node: u64, value: f64) -> i32
+@extern sa_json_array_push_bool(node: u64, value: u32) -> i32
+@extern sa_json_array_push_null(node: u64) -> i32
+@extern sa_json_array_push_node(node: u64, child: u64) -> i32
+@extern sa_json_string_ptr(node: u64) -> u64
+@extern sa_json_string_len(node: u64) -> u64
+@extern sa_json_value_count(node: u64, out: ptr) -> i32
+@extern sa_json_free(node: u64) -> i32
+@extern sa_json_stringify(node: u64, out: ptr) -> i32
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    child = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_json_parse(&DOC, 118)
+    st = call @sa_json_object_get(doc, &KNUMS, 4, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    child = load slot+0 as i64
+    st = call @sa_json_array_get(child, h63, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    child = load slot+0 as i64
+    st = call @sa_json_as_i64(child, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !child
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "js1 get i64 klen bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"title\":\"hi\",\"count\":42,\"ratio\":1.5,\"debug\":true,\"tags\":[\"a\",\"bb\"],\"nums\":[7,8],\"server\":{\"host\":\"h\",\"port\":80},\"\":9}"
+@const ARR = utf8:"[7,8]"
+@const BADDOC = utf8:"{bad}"
+@const EMPTY = utf8:""
+@const KTITLE = utf8:"title"
+@const KCOUNT = utf8:"count"
+@const KRATIO = utf8:"ratio"
+@const KDEBUG = utf8:"debug"
+@const KTAGS = utf8:"tags"
+@const KNUMS = utf8:"nums"
+@const KSERVER = utf8:"server"
+@const KMISS = utf8:"missing"
+@const KNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_kind(node: u64) -> i64
+@extern sa_json_object_get(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_array_get(node: u64, index: u64, out: ptr) -> i32
+@extern sa_json_object_key_at(node: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_string(node: u64, key: ptr, key_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_bool(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_bool(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_i64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_i64(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_f64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_f64(node: u64, out: ptr) -> i32
+@extern sa_json_object_set_string(node: u64, key: ptr, key_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_object_set_i64(node: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_object_set_f64(node: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_object_set_bool(node: u64, key: ptr, key_len: u64, value: u32) -> i32
+@extern sa_json_object_set_null(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_object_set_node(node: u64, key: ptr, key_len: u64, child: u64) -> i32
+@extern sa_json_object_remove(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_array_push_string(node: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_array_push_i64(node: u64, value: i64) -> i32
+@extern sa_json_array_push_f64(node: u64, value: f64) -> i32
+@extern sa_json_array_push_bool(node: u64, value: u32) -> i32
+@extern sa_json_array_push_null(node: u64) -> i32
+@extern sa_json_array_push_node(node: u64, child: u64) -> i32
+@extern sa_json_string_ptr(node: u64) -> u64
+@extern sa_json_string_len(node: u64) -> u64
+@extern sa_json_value_count(node: u64, out: ptr) -> i32
+@extern sa_json_free(node: u64) -> i32
+@extern sa_json_stringify(node: u64, out: ptr) -> i32
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    child = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_json_parse(&DOC, 118)
+    st = call @sa_json_object_get_i64(doc, &KCOUNT, h63, slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !child
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "js1 set string vlen bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"title\":\"hi\",\"count\":42,\"ratio\":1.5,\"debug\":true,\"tags\":[\"a\",\"bb\"],\"nums\":[7,8],\"server\":{\"host\":\"h\",\"port\":80},\"\":9}"
+@const ARR = utf8:"[7,8]"
+@const BADDOC = utf8:"{bad}"
+@const EMPTY = utf8:""
+@const KTITLE = utf8:"title"
+@const KCOUNT = utf8:"count"
+@const KRATIO = utf8:"ratio"
+@const KDEBUG = utf8:"debug"
+@const KTAGS = utf8:"tags"
+@const KNUMS = utf8:"nums"
+@const KSERVER = utf8:"server"
+@const KMISS = utf8:"missing"
+@const KNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_kind(node: u64) -> i64
+@extern sa_json_object_get(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_array_get(node: u64, index: u64, out: ptr) -> i32
+@extern sa_json_object_key_at(node: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_string(node: u64, key: ptr, key_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_bool(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_bool(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_i64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_i64(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_f64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_f64(node: u64, out: ptr) -> i32
+@extern sa_json_object_set_string(node: u64, key: ptr, key_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_object_set_i64(node: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_object_set_f64(node: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_object_set_bool(node: u64, key: ptr, key_len: u64, value: u32) -> i32
+@extern sa_json_object_set_null(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_object_set_node(node: u64, key: ptr, key_len: u64, child: u64) -> i32
+@extern sa_json_object_remove(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_array_push_string(node: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_array_push_i64(node: u64, value: i64) -> i32
+@extern sa_json_array_push_f64(node: u64, value: f64) -> i32
+@extern sa_json_array_push_bool(node: u64, value: u32) -> i32
+@extern sa_json_array_push_null(node: u64) -> i32
+@extern sa_json_array_push_node(node: u64, child: u64) -> i32
+@extern sa_json_string_ptr(node: u64) -> u64
+@extern sa_json_string_len(node: u64) -> u64
+@extern sa_json_value_count(node: u64, out: ptr) -> i32
+@extern sa_json_free(node: u64) -> i32
+@extern sa_json_stringify(node: u64, out: ptr) -> i32
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    child = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_json_parse(&DOC, 118)
+    st = call @sa_json_object_set_string(doc, &KNEW, 6, &VAL, h63)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_object_get_string(doc, &KNEW, 6, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !child
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "js1 set string klen neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"title\":\"hi\",\"count\":42,\"ratio\":1.5,\"debug\":true,\"tags\":[\"a\",\"bb\"],\"nums\":[7,8],\"server\":{\"host\":\"h\",\"port\":80},\"\":9}"
+@const ARR = utf8:"[7,8]"
+@const BADDOC = utf8:"{bad}"
+@const EMPTY = utf8:""
+@const KTITLE = utf8:"title"
+@const KCOUNT = utf8:"count"
+@const KRATIO = utf8:"ratio"
+@const KDEBUG = utf8:"debug"
+@const KTAGS = utf8:"tags"
+@const KNUMS = utf8:"nums"
+@const KSERVER = utf8:"server"
+@const KMISS = utf8:"missing"
+@const KNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_kind(node: u64) -> i64
+@extern sa_json_object_get(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_array_get(node: u64, index: u64, out: ptr) -> i32
+@extern sa_json_object_key_at(node: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_string(node: u64, key: ptr, key_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_bool(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_bool(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_i64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_i64(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_f64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_f64(node: u64, out: ptr) -> i32
+@extern sa_json_object_set_string(node: u64, key: ptr, key_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_object_set_i64(node: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_object_set_f64(node: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_object_set_bool(node: u64, key: ptr, key_len: u64, value: u32) -> i32
+@extern sa_json_object_set_null(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_object_set_node(node: u64, key: ptr, key_len: u64, child: u64) -> i32
+@extern sa_json_object_remove(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_array_push_string(node: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_array_push_i64(node: u64, value: i64) -> i32
+@extern sa_json_array_push_f64(node: u64, value: f64) -> i32
+@extern sa_json_array_push_bool(node: u64, value: u32) -> i32
+@extern sa_json_array_push_null(node: u64) -> i32
+@extern sa_json_array_push_node(node: u64, child: u64) -> i32
+@extern sa_json_string_ptr(node: u64) -> u64
+@extern sa_json_string_len(node: u64) -> u64
+@extern sa_json_value_count(node: u64, out: ptr) -> i32
+@extern sa_json_free(node: u64) -> i32
+@extern sa_json_stringify(node: u64, out: ptr) -> i32
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    child = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_json_parse(&DOC, 118)
+    st = call @sa_json_object_set_string(doc, &KNEW, n1, &VAL, 5)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_object_get_i64(doc, &KCOUNT, n1, slot)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !child
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "js1 remove klen neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"title\":\"hi\",\"count\":42,\"ratio\":1.5,\"debug\":true,\"tags\":[\"a\",\"bb\"],\"nums\":[7,8],\"server\":{\"host\":\"h\",\"port\":80},\"\":9}"
+@const ARR = utf8:"[7,8]"
+@const BADDOC = utf8:"{bad}"
+@const EMPTY = utf8:""
+@const KTITLE = utf8:"title"
+@const KCOUNT = utf8:"count"
+@const KRATIO = utf8:"ratio"
+@const KDEBUG = utf8:"debug"
+@const KTAGS = utf8:"tags"
+@const KNUMS = utf8:"nums"
+@const KSERVER = utf8:"server"
+@const KMISS = utf8:"missing"
+@const KNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_kind(node: u64) -> i64
+@extern sa_json_object_get(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_array_get(node: u64, index: u64, out: ptr) -> i32
+@extern sa_json_object_key_at(node: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_string(node: u64, key: ptr, key_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_bool(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_bool(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_i64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_i64(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_f64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_f64(node: u64, out: ptr) -> i32
+@extern sa_json_object_set_string(node: u64, key: ptr, key_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_object_set_i64(node: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_object_set_f64(node: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_object_set_bool(node: u64, key: ptr, key_len: u64, value: u32) -> i32
+@extern sa_json_object_set_null(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_object_set_node(node: u64, key: ptr, key_len: u64, child: u64) -> i32
+@extern sa_json_object_remove(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_array_push_string(node: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_array_push_i64(node: u64, value: i64) -> i32
+@extern sa_json_array_push_f64(node: u64, value: f64) -> i32
+@extern sa_json_array_push_bool(node: u64, value: u32) -> i32
+@extern sa_json_array_push_null(node: u64) -> i32
+@extern sa_json_array_push_node(node: u64, child: u64) -> i32
+@extern sa_json_string_ptr(node: u64) -> u64
+@extern sa_json_string_len(node: u64) -> u64
+@extern sa_json_value_count(node: u64, out: ptr) -> i32
+@extern sa_json_free(node: u64) -> i32
+@extern sa_json_stringify(node: u64, out: ptr) -> i32
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    child = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_json_parse(&DOC, 118)
+    st = call @sa_json_object_remove(doc, &KCOUNT, n1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_object_get_i64(doc, &KCOUNT, n1, slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !child
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "js1 push string vlen over"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"title\":\"hi\",\"count\":42,\"ratio\":1.5,\"debug\":true,\"tags\":[\"a\",\"bb\"],\"nums\":[7,8],\"server\":{\"host\":\"h\",\"port\":80},\"\":9}"
+@const ARR = utf8:"[7,8]"
+@const BADDOC = utf8:"{bad}"
+@const EMPTY = utf8:""
+@const KTITLE = utf8:"title"
+@const KCOUNT = utf8:"count"
+@const KRATIO = utf8:"ratio"
+@const KDEBUG = utf8:"debug"
+@const KTAGS = utf8:"tags"
+@const KNUMS = utf8:"nums"
+@const KSERVER = utf8:"server"
+@const KMISS = utf8:"missing"
+@const KNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_kind(node: u64) -> i64
+@extern sa_json_object_get(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_array_get(node: u64, index: u64, out: ptr) -> i32
+@extern sa_json_object_key_at(node: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_string(node: u64, key: ptr, key_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_bool(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_bool(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_i64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_i64(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_f64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_f64(node: u64, out: ptr) -> i32
+@extern sa_json_object_set_string(node: u64, key: ptr, key_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_object_set_i64(node: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_object_set_f64(node: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_object_set_bool(node: u64, key: ptr, key_len: u64, value: u32) -> i32
+@extern sa_json_object_set_null(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_object_set_node(node: u64, key: ptr, key_len: u64, child: u64) -> i32
+@extern sa_json_object_remove(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_array_push_string(node: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_array_push_i64(node: u64, value: i64) -> i32
+@extern sa_json_array_push_f64(node: u64, value: f64) -> i32
+@extern sa_json_array_push_bool(node: u64, value: u32) -> i32
+@extern sa_json_array_push_null(node: u64) -> i32
+@extern sa_json_array_push_node(node: u64, child: u64) -> i32
+@extern sa_json_string_ptr(node: u64) -> u64
+@extern sa_json_string_len(node: u64) -> u64
+@extern sa_json_value_count(node: u64, out: ptr) -> i32
+@extern sa_json_free(node: u64) -> i32
+@extern sa_json_stringify(node: u64, out: ptr) -> i32
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    child = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_json_parse(&DOC, 118)
+    st = call @sa_json_object_get(doc, &KTAGS, 4, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    child = load slot+0 as i64
+    st = call @sa_json_array_push_string(child, &VAL, over)
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_value_count(child, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !child
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "js1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const DOC = utf8:"{\"title\":\"hi\",\"count\":42,\"ratio\":1.5,\"debug\":true,\"tags\":[\"a\",\"bb\"],\"nums\":[7,8],\"server\":{\"host\":\"h\",\"port\":80},\"\":9}"
+@const ARR = utf8:"[7,8]"
+@const BADDOC = utf8:"{bad}"
+@const EMPTY = utf8:""
+@const KTITLE = utf8:"title"
+@const KCOUNT = utf8:"count"
+@const KRATIO = utf8:"ratio"
+@const KDEBUG = utf8:"debug"
+@const KTAGS = utf8:"tags"
+@const KNUMS = utf8:"nums"
+@const KSERVER = utf8:"server"
+@const KMISS = utf8:"missing"
+@const KNEW = utf8:"newkey"
+@const VAL = utf8:"hello"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_json_parse(bytes: ptr, len: u64) -> u64
+@extern sa_json_kind(node: u64) -> i64
+@extern sa_json_object_get(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_array_get(node: u64, index: u64, out: ptr) -> i32
+@extern sa_json_object_key_at(node: u64, index: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_string(node: u64, key: ptr, key_len: u64, out_ptr: ptr, out_len: ptr) -> i32
+@extern sa_json_object_get_bool(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_bool(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_i64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_i64(node: u64, out: ptr) -> i32
+@extern sa_json_object_get_f64(node: u64, key: ptr, key_len: u64, out: ptr) -> i32
+@extern sa_json_as_f64(node: u64, out: ptr) -> i32
+@extern sa_json_object_set_string(node: u64, key: ptr, key_len: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_object_set_i64(node: u64, key: ptr, key_len: u64, value: i64) -> i32
+@extern sa_json_object_set_f64(node: u64, key: ptr, key_len: u64, value: f64) -> i32
+@extern sa_json_object_set_bool(node: u64, key: ptr, key_len: u64, value: u32) -> i32
+@extern sa_json_object_set_null(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_object_set_node(node: u64, key: ptr, key_len: u64, child: u64) -> i32
+@extern sa_json_object_remove(node: u64, key: ptr, key_len: u64) -> i32
+@extern sa_json_array_push_string(node: u64, value: ptr, value_len: u64) -> i32
+@extern sa_json_array_push_i64(node: u64, value: i64) -> i32
+@extern sa_json_array_push_f64(node: u64, value: f64) -> i32
+@extern sa_json_array_push_bool(node: u64, value: u32) -> i32
+@extern sa_json_array_push_null(node: u64) -> i32
+@extern sa_json_array_push_node(node: u64, child: u64) -> i32
+@extern sa_json_string_ptr(node: u64) -> u64
+@extern sa_json_string_len(node: u64) -> u64
+@extern sa_json_value_count(node: u64, out: ptr) -> i32
+@extern sa_json_free(node: u64) -> i32
+@extern sa_json_stringify(node: u64, out: ptr) -> i32
+@extern sa_json_buffer_data(buf: u64) -> u64
+@extern sa_json_buffer_len(buf: u64) -> u64
+@extern sa_json_buffer_free(buf: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    doc = 0
+    gp = 0
+    np = 0
+    child = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    slot = alloc 8
+    slot2 = alloc 8
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    doc = call @sa_json_parse(&DOC, 118)
+    v = eq doc, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_json_object_get_i64(doc, &KCOUNT, 5, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 42)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !doc
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    !slot
+    !slot2
+    !child
+    return 42|} in
+     panb1_count t "cmp r13, 1073741824" = 9
+     && panb1_count t "cmp rdx, 1073741824" = 5
+     && panb1_count t "cmp rsi, 1073741824" = 1
+     && panb1_count t "cmp r15, 1073741824" = 1
+     && panb1_count t "shl r13, 1" = 10
+     && panb1_count t "shl rdx, 1" = 5
+     && panb1_count t "shl r12, 1" = 2
+     && panb1_count t "lea rcx, [rip + sa_heap]" = 5);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
