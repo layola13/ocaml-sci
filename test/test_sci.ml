@@ -156500,6 +156500,1137 @@ L_D:
      && panb1_count t ".Ldn_panic101:" = 1
      && panb1_count t ".Latob_pad2:" = 1
      && panb1_count t ".Lbtoa_pos:" = 1);
+  (* rx1 (89858): sa_regex guard, all 22 names.
+     ASM len/idx were unsigned (negative len no-match
+     or SIGSEGV in replace, over-DATA_MAX OOB read,
+     bit63 idx miss), frees did not poison magic
+     (double-free 0, use-after-free live), split
+     limit unsigned (negative = unlimited); emit_c
+     len/idx not i63-normalised (huge62 len fail,
+     bit63 idx miss) vs interp Int64.to_int i63.
+     Probe 86 shapes match64/fork22/silent20 ->
+     match86/fork0/segment silent0. *)
+  try4_all "rx1 compile len huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const PAT = utf8:"([a-z]+)-([0-9]+)"
+@const TEXT = utf8:"xx abc-123 yy"
+@const PAT2 = utf8:"[0-9]+"
+@const TEXT2 = utf8:"a1 b22 c333"
+@const TEXT3 = utf8:"a1b22"
+@const REPL = utf8:"<X>"
+@const TEXT4 = utf8:"a1b22c"
+@const PAT3 = utf8:"hello"
+@const TEXT5 = utf8:"HELLO"
+@const BADP = utf8:"("
+@const ALT = utf8:"(a)|(b)"
+@const ASTAR = utf8:"a*"
+@const BBB = utf8:"bbb"
+@const EMPTY = utf8:""
+@const DOLLAR = utf8:"<$1>"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_regex_compile(p: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_match(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_group_ptr(m: u64, idx: u64) -> ptr
+@extern sa_regex_group_len(m: u64, idx: u64) -> u64
+@extern sa_regex_group_start(m: u64, idx: u64) -> u64
+@extern sa_regex_group_count(re: u64) -> u64
+@extern sa_regex_free(re: u64) -> i32
+@extern sa_regex_match_free(m: u64) -> i32
+@extern sa_regex_match_all(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_match_list_count(l: u64) -> u64
+@extern sa_regex_match_list_at(l: u64, idx: u64) -> u64
+@extern sa_regex_match_list_free(l: u64) -> i32
+@extern sa_regex_replace(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_replace_all(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_buffer_data(b: u64) -> ptr
+@extern sa_regex_buffer_len(b: u64) -> u64
+@extern sa_regex_buffer_free(b: u64) -> i32
+@extern sa_regex_split(re: u64, p: ptr, len: u64, limit: i64) -> u64
+@extern sa_regex_split_count(s: u64) -> u64
+@extern sa_regex_split_ptr(s: u64, idx: u64) -> ptr
+@extern sa_regex_split_len(s: u64, idx: u64) -> u64
+@extern sa_regex_split_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    re = 0
+    m = 0
+    lst = 0
+    buf = 0
+    sp = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    re = call @sa_regex_compile(&PAT, huge62, 1)
+    v = eq re, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_regex_group_count(re)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !re
+    !m
+    !lst
+    !buf
+    !sp
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "rx1 compile len over"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const PAT = utf8:"([a-z]+)-([0-9]+)"
+@const TEXT = utf8:"xx abc-123 yy"
+@const PAT2 = utf8:"[0-9]+"
+@const TEXT2 = utf8:"a1 b22 c333"
+@const TEXT3 = utf8:"a1b22"
+@const REPL = utf8:"<X>"
+@const TEXT4 = utf8:"a1b22c"
+@const PAT3 = utf8:"hello"
+@const TEXT5 = utf8:"HELLO"
+@const BADP = utf8:"("
+@const ALT = utf8:"(a)|(b)"
+@const ASTAR = utf8:"a*"
+@const BBB = utf8:"bbb"
+@const EMPTY = utf8:""
+@const DOLLAR = utf8:"<$1>"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_regex_compile(p: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_match(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_group_ptr(m: u64, idx: u64) -> ptr
+@extern sa_regex_group_len(m: u64, idx: u64) -> u64
+@extern sa_regex_group_start(m: u64, idx: u64) -> u64
+@extern sa_regex_group_count(re: u64) -> u64
+@extern sa_regex_free(re: u64) -> i32
+@extern sa_regex_match_free(m: u64) -> i32
+@extern sa_regex_match_all(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_match_list_count(l: u64) -> u64
+@extern sa_regex_match_list_at(l: u64, idx: u64) -> u64
+@extern sa_regex_match_list_free(l: u64) -> i32
+@extern sa_regex_replace(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_replace_all(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_buffer_data(b: u64) -> ptr
+@extern sa_regex_buffer_len(b: u64) -> u64
+@extern sa_regex_buffer_free(b: u64) -> i32
+@extern sa_regex_split(re: u64, p: ptr, len: u64, limit: i64) -> u64
+@extern sa_regex_split_count(s: u64) -> u64
+@extern sa_regex_split_ptr(s: u64, idx: u64) -> ptr
+@extern sa_regex_split_len(s: u64, idx: u64) -> u64
+@extern sa_regex_split_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    re = 0
+    m = 0
+    lst = 0
+    buf = 0
+    sp = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    re = call @sa_regex_compile(&PAT, over, 1)
+    c = call @chk(re, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !re
+    !m
+    !lst
+    !buf
+    !sp
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "rx1 match len neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const PAT = utf8:"([a-z]+)-([0-9]+)"
+@const TEXT = utf8:"xx abc-123 yy"
+@const PAT2 = utf8:"[0-9]+"
+@const TEXT2 = utf8:"a1 b22 c333"
+@const TEXT3 = utf8:"a1b22"
+@const REPL = utf8:"<X>"
+@const TEXT4 = utf8:"a1b22c"
+@const PAT3 = utf8:"hello"
+@const TEXT5 = utf8:"HELLO"
+@const BADP = utf8:"("
+@const ALT = utf8:"(a)|(b)"
+@const ASTAR = utf8:"a*"
+@const BBB = utf8:"bbb"
+@const EMPTY = utf8:""
+@const DOLLAR = utf8:"<$1>"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_regex_compile(p: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_match(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_group_ptr(m: u64, idx: u64) -> ptr
+@extern sa_regex_group_len(m: u64, idx: u64) -> u64
+@extern sa_regex_group_start(m: u64, idx: u64) -> u64
+@extern sa_regex_group_count(re: u64) -> u64
+@extern sa_regex_free(re: u64) -> i32
+@extern sa_regex_match_free(m: u64) -> i32
+@extern sa_regex_match_all(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_match_list_count(l: u64) -> u64
+@extern sa_regex_match_list_at(l: u64, idx: u64) -> u64
+@extern sa_regex_match_list_free(l: u64) -> i32
+@extern sa_regex_replace(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_replace_all(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_buffer_data(b: u64) -> ptr
+@extern sa_regex_buffer_len(b: u64) -> u64
+@extern sa_regex_buffer_free(b: u64) -> i32
+@extern sa_regex_split(re: u64, p: ptr, len: u64, limit: i64) -> u64
+@extern sa_regex_split_count(s: u64) -> u64
+@extern sa_regex_split_ptr(s: u64, idx: u64) -> ptr
+@extern sa_regex_split_len(s: u64, idx: u64) -> u64
+@extern sa_regex_split_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    re = 0
+    m = 0
+    lst = 0
+    buf = 0
+    sp = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    re = call @sa_regex_compile(&ASTAR, 2, 1)
+    m = call @sa_regex_match(re, &BBB, n1)
+    v = eq m, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_regex_group_len(m, 0)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !re
+    !m
+    !lst
+    !buf
+    !sp
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "rx1 group idx bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const PAT = utf8:"([a-z]+)-([0-9]+)"
+@const TEXT = utf8:"xx abc-123 yy"
+@const PAT2 = utf8:"[0-9]+"
+@const TEXT2 = utf8:"a1 b22 c333"
+@const TEXT3 = utf8:"a1b22"
+@const REPL = utf8:"<X>"
+@const TEXT4 = utf8:"a1b22c"
+@const PAT3 = utf8:"hello"
+@const TEXT5 = utf8:"HELLO"
+@const BADP = utf8:"("
+@const ALT = utf8:"(a)|(b)"
+@const ASTAR = utf8:"a*"
+@const BBB = utf8:"bbb"
+@const EMPTY = utf8:""
+@const DOLLAR = utf8:"<$1>"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_regex_compile(p: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_match(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_group_ptr(m: u64, idx: u64) -> ptr
+@extern sa_regex_group_len(m: u64, idx: u64) -> u64
+@extern sa_regex_group_start(m: u64, idx: u64) -> u64
+@extern sa_regex_group_count(re: u64) -> u64
+@extern sa_regex_free(re: u64) -> i32
+@extern sa_regex_match_free(m: u64) -> i32
+@extern sa_regex_match_all(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_match_list_count(l: u64) -> u64
+@extern sa_regex_match_list_at(l: u64, idx: u64) -> u64
+@extern sa_regex_match_list_free(l: u64) -> i32
+@extern sa_regex_replace(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_replace_all(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_buffer_data(b: u64) -> ptr
+@extern sa_regex_buffer_len(b: u64) -> u64
+@extern sa_regex_buffer_free(b: u64) -> i32
+@extern sa_regex_split(re: u64, p: ptr, len: u64, limit: i64) -> u64
+@extern sa_regex_split_count(s: u64) -> u64
+@extern sa_regex_split_ptr(s: u64, idx: u64) -> ptr
+@extern sa_regex_split_len(s: u64, idx: u64) -> u64
+@extern sa_regex_split_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    re = 0
+    m = 0
+    lst = 0
+    buf = 0
+    sp = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    re = call @sa_regex_compile(&PAT, 17, 1)
+    m = call @sa_regex_match(re, &TEXT, 13)
+    v = call @sa_regex_group_len(m, h63)
+    c = call @chk(v, 7)
+    cnt = add cnt, c
+    !c
+    gp = call @sa_regex_group_ptr(m, h63)
+    v = eq gp, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !re
+    !m
+    !lst
+    !buf
+    !sp
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "rx1 free double"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const PAT = utf8:"([a-z]+)-([0-9]+)"
+@const TEXT = utf8:"xx abc-123 yy"
+@const PAT2 = utf8:"[0-9]+"
+@const TEXT2 = utf8:"a1 b22 c333"
+@const TEXT3 = utf8:"a1b22"
+@const REPL = utf8:"<X>"
+@const TEXT4 = utf8:"a1b22c"
+@const PAT3 = utf8:"hello"
+@const TEXT5 = utf8:"HELLO"
+@const BADP = utf8:"("
+@const ALT = utf8:"(a)|(b)"
+@const ASTAR = utf8:"a*"
+@const BBB = utf8:"bbb"
+@const EMPTY = utf8:""
+@const DOLLAR = utf8:"<$1>"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_regex_compile(p: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_match(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_group_ptr(m: u64, idx: u64) -> ptr
+@extern sa_regex_group_len(m: u64, idx: u64) -> u64
+@extern sa_regex_group_start(m: u64, idx: u64) -> u64
+@extern sa_regex_group_count(re: u64) -> u64
+@extern sa_regex_free(re: u64) -> i32
+@extern sa_regex_match_free(m: u64) -> i32
+@extern sa_regex_match_all(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_match_list_count(l: u64) -> u64
+@extern sa_regex_match_list_at(l: u64, idx: u64) -> u64
+@extern sa_regex_match_list_free(l: u64) -> i32
+@extern sa_regex_replace(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_replace_all(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_buffer_data(b: u64) -> ptr
+@extern sa_regex_buffer_len(b: u64) -> u64
+@extern sa_regex_buffer_free(b: u64) -> i32
+@extern sa_regex_split(re: u64, p: ptr, len: u64, limit: i64) -> u64
+@extern sa_regex_split_count(s: u64) -> u64
+@extern sa_regex_split_ptr(s: u64, idx: u64) -> ptr
+@extern sa_regex_split_len(s: u64, idx: u64) -> u64
+@extern sa_regex_split_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    re = 0
+    m = 0
+    lst = 0
+    buf = 0
+    sp = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    re = call @sa_regex_compile(&PAT, 17, 1)
+    v = call @sa_regex_free(re)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_regex_free(re)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !re
+    !m
+    !lst
+    !buf
+    !sp
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "rx1 match_all len huge62"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const PAT = utf8:"([a-z]+)-([0-9]+)"
+@const TEXT = utf8:"xx abc-123 yy"
+@const PAT2 = utf8:"[0-9]+"
+@const TEXT2 = utf8:"a1 b22 c333"
+@const TEXT3 = utf8:"a1b22"
+@const REPL = utf8:"<X>"
+@const TEXT4 = utf8:"a1b22c"
+@const PAT3 = utf8:"hello"
+@const TEXT5 = utf8:"HELLO"
+@const BADP = utf8:"("
+@const ALT = utf8:"(a)|(b)"
+@const ASTAR = utf8:"a*"
+@const BBB = utf8:"bbb"
+@const EMPTY = utf8:""
+@const DOLLAR = utf8:"<$1>"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_regex_compile(p: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_match(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_group_ptr(m: u64, idx: u64) -> ptr
+@extern sa_regex_group_len(m: u64, idx: u64) -> u64
+@extern sa_regex_group_start(m: u64, idx: u64) -> u64
+@extern sa_regex_group_count(re: u64) -> u64
+@extern sa_regex_free(re: u64) -> i32
+@extern sa_regex_match_free(m: u64) -> i32
+@extern sa_regex_match_all(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_match_list_count(l: u64) -> u64
+@extern sa_regex_match_list_at(l: u64, idx: u64) -> u64
+@extern sa_regex_match_list_free(l: u64) -> i32
+@extern sa_regex_replace(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_replace_all(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_buffer_data(b: u64) -> ptr
+@extern sa_regex_buffer_len(b: u64) -> u64
+@extern sa_regex_buffer_free(b: u64) -> i32
+@extern sa_regex_split(re: u64, p: ptr, len: u64, limit: i64) -> u64
+@extern sa_regex_split_count(s: u64) -> u64
+@extern sa_regex_split_ptr(s: u64, idx: u64) -> ptr
+@extern sa_regex_split_len(s: u64, idx: u64) -> u64
+@extern sa_regex_split_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    re = 0
+    m = 0
+    lst = 0
+    buf = 0
+    sp = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    re = call @sa_regex_compile(&PAT2, 6, 1)
+    lst = call @sa_regex_match_all(re, &TEXT2, huge62)
+    v = eq lst, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_regex_match_list_count(lst)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !re
+    !m
+    !lst
+    !buf
+    !sp
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "rx1 list at oob bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const PAT = utf8:"([a-z]+)-([0-9]+)"
+@const TEXT = utf8:"xx abc-123 yy"
+@const PAT2 = utf8:"[0-9]+"
+@const TEXT2 = utf8:"a1 b22 c333"
+@const TEXT3 = utf8:"a1b22"
+@const REPL = utf8:"<X>"
+@const TEXT4 = utf8:"a1b22c"
+@const PAT3 = utf8:"hello"
+@const TEXT5 = utf8:"HELLO"
+@const BADP = utf8:"("
+@const ALT = utf8:"(a)|(b)"
+@const ASTAR = utf8:"a*"
+@const BBB = utf8:"bbb"
+@const EMPTY = utf8:""
+@const DOLLAR = utf8:"<$1>"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_regex_compile(p: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_match(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_group_ptr(m: u64, idx: u64) -> ptr
+@extern sa_regex_group_len(m: u64, idx: u64) -> u64
+@extern sa_regex_group_start(m: u64, idx: u64) -> u64
+@extern sa_regex_group_count(re: u64) -> u64
+@extern sa_regex_free(re: u64) -> i32
+@extern sa_regex_match_free(m: u64) -> i32
+@extern sa_regex_match_all(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_match_list_count(l: u64) -> u64
+@extern sa_regex_match_list_at(l: u64, idx: u64) -> u64
+@extern sa_regex_match_list_free(l: u64) -> i32
+@extern sa_regex_replace(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_replace_all(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_buffer_data(b: u64) -> ptr
+@extern sa_regex_buffer_len(b: u64) -> u64
+@extern sa_regex_buffer_free(b: u64) -> i32
+@extern sa_regex_split(re: u64, p: ptr, len: u64, limit: i64) -> u64
+@extern sa_regex_split_count(s: u64) -> u64
+@extern sa_regex_split_ptr(s: u64, idx: u64) -> ptr
+@extern sa_regex_split_len(s: u64, idx: u64) -> u64
+@extern sa_regex_split_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    re = 0
+    m = 0
+    lst = 0
+    buf = 0
+    sp = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    re = call @sa_regex_compile(&PAT2, 6, 1)
+    lst = call @sa_regex_match_all(re, &TEXT2, 11)
+    m = call @sa_regex_match_list_at(lst, 3)
+    c = call @chk(m, 0)
+    cnt = add cnt, c
+    !c
+    m = call @sa_regex_match_list_at(lst, n1)
+    c = call @chk(m, 0)
+    cnt = add cnt, c
+    !c
+    m = call @sa_regex_match_list_at(lst, huge62)
+    c = call @chk(m, 0)
+    cnt = add cnt, c
+    !c
+    m = call @sa_regex_match_list_at(lst, h63)
+    v = eq m, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !re
+    !m
+    !lst
+    !buf
+    !sp
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "rx1 replace rlen neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const PAT = utf8:"([a-z]+)-([0-9]+)"
+@const TEXT = utf8:"xx abc-123 yy"
+@const PAT2 = utf8:"[0-9]+"
+@const TEXT2 = utf8:"a1 b22 c333"
+@const TEXT3 = utf8:"a1b22"
+@const REPL = utf8:"<X>"
+@const TEXT4 = utf8:"a1b22c"
+@const PAT3 = utf8:"hello"
+@const TEXT5 = utf8:"HELLO"
+@const BADP = utf8:"("
+@const ALT = utf8:"(a)|(b)"
+@const ASTAR = utf8:"a*"
+@const BBB = utf8:"bbb"
+@const EMPTY = utf8:""
+@const DOLLAR = utf8:"<$1>"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_regex_compile(p: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_match(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_group_ptr(m: u64, idx: u64) -> ptr
+@extern sa_regex_group_len(m: u64, idx: u64) -> u64
+@extern sa_regex_group_start(m: u64, idx: u64) -> u64
+@extern sa_regex_group_count(re: u64) -> u64
+@extern sa_regex_free(re: u64) -> i32
+@extern sa_regex_match_free(m: u64) -> i32
+@extern sa_regex_match_all(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_match_list_count(l: u64) -> u64
+@extern sa_regex_match_list_at(l: u64, idx: u64) -> u64
+@extern sa_regex_match_list_free(l: u64) -> i32
+@extern sa_regex_replace(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_replace_all(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_buffer_data(b: u64) -> ptr
+@extern sa_regex_buffer_len(b: u64) -> u64
+@extern sa_regex_buffer_free(b: u64) -> i32
+@extern sa_regex_split(re: u64, p: ptr, len: u64, limit: i64) -> u64
+@extern sa_regex_split_count(s: u64) -> u64
+@extern sa_regex_split_ptr(s: u64, idx: u64) -> ptr
+@extern sa_regex_split_len(s: u64, idx: u64) -> u64
+@extern sa_regex_split_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    re = 0
+    m = 0
+    lst = 0
+    buf = 0
+    sp = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    re = call @sa_regex_compile(&PAT2, 6, 1)
+    buf = call @sa_regex_replace_all(re, &TEXT3, 5, &REPL, n1)
+    v = eq buf, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    st = call @sa_regex_buffer_len(buf)
+    gp = call @sa_regex_buffer_data(buf)
+    call @sa_print_bytes(&gp, st)
+    call @sa_print_bytes(&NL, 1)
+    done = eq cnt, 1
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !re
+    !m
+    !lst
+    !buf
+    !sp
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    return 42
+|}
+    (42, "ab\nok\n", "") (42, "ab\nok\n", "") (42, "ab\nok\n", "");
+  try4_all "rx1 split limit neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const PAT = utf8:"([a-z]+)-([0-9]+)"
+@const TEXT = utf8:"xx abc-123 yy"
+@const PAT2 = utf8:"[0-9]+"
+@const TEXT2 = utf8:"a1 b22 c333"
+@const TEXT3 = utf8:"a1b22"
+@const REPL = utf8:"<X>"
+@const TEXT4 = utf8:"a1b22c"
+@const PAT3 = utf8:"hello"
+@const TEXT5 = utf8:"HELLO"
+@const BADP = utf8:"("
+@const ALT = utf8:"(a)|(b)"
+@const ASTAR = utf8:"a*"
+@const BBB = utf8:"bbb"
+@const EMPTY = utf8:""
+@const DOLLAR = utf8:"<$1>"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_regex_compile(p: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_match(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_group_ptr(m: u64, idx: u64) -> ptr
+@extern sa_regex_group_len(m: u64, idx: u64) -> u64
+@extern sa_regex_group_start(m: u64, idx: u64) -> u64
+@extern sa_regex_group_count(re: u64) -> u64
+@extern sa_regex_free(re: u64) -> i32
+@extern sa_regex_match_free(m: u64) -> i32
+@extern sa_regex_match_all(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_match_list_count(l: u64) -> u64
+@extern sa_regex_match_list_at(l: u64, idx: u64) -> u64
+@extern sa_regex_match_list_free(l: u64) -> i32
+@extern sa_regex_replace(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_replace_all(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_buffer_data(b: u64) -> ptr
+@extern sa_regex_buffer_len(b: u64) -> u64
+@extern sa_regex_buffer_free(b: u64) -> i32
+@extern sa_regex_split(re: u64, p: ptr, len: u64, limit: i64) -> u64
+@extern sa_regex_split_count(s: u64) -> u64
+@extern sa_regex_split_ptr(s: u64, idx: u64) -> ptr
+@extern sa_regex_split_len(s: u64, idx: u64) -> u64
+@extern sa_regex_split_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    re = 0
+    m = 0
+    lst = 0
+    buf = 0
+    sp = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    re = call @sa_regex_compile(&PAT2, 6, 1)
+    sp = call @sa_regex_split(re, &TEXT4, 6, n1)
+    v = eq sp, 0
+    st = sub 1, v
+    c = call @chk(st, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_regex_split_count(sp)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_regex_split_len(sp, 0)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !re
+    !m
+    !lst
+    !buf
+    !sp
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "rx1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const NL = utf8:"\n"
+@const PAT = utf8:"([a-z]+)-([0-9]+)"
+@const TEXT = utf8:"xx abc-123 yy"
+@const PAT2 = utf8:"[0-9]+"
+@const TEXT2 = utf8:"a1 b22 c333"
+@const TEXT3 = utf8:"a1b22"
+@const REPL = utf8:"<X>"
+@const TEXT4 = utf8:"a1b22c"
+@const PAT3 = utf8:"hello"
+@const TEXT5 = utf8:"HELLO"
+@const BADP = utf8:"("
+@const ALT = utf8:"(a)|(b)"
+@const ASTAR = utf8:"a*"
+@const BBB = utf8:"bbb"
+@const EMPTY = utf8:""
+@const DOLLAR = utf8:"<$1>"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_regex_compile(p: ptr, len: u64, flags: i32) -> u64
+@extern sa_regex_match(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_group_ptr(m: u64, idx: u64) -> ptr
+@extern sa_regex_group_len(m: u64, idx: u64) -> u64
+@extern sa_regex_group_start(m: u64, idx: u64) -> u64
+@extern sa_regex_group_count(re: u64) -> u64
+@extern sa_regex_free(re: u64) -> i32
+@extern sa_regex_match_free(m: u64) -> i32
+@extern sa_regex_match_all(re: u64, p: ptr, len: u64) -> u64
+@extern sa_regex_match_list_count(l: u64) -> u64
+@extern sa_regex_match_list_at(l: u64, idx: u64) -> u64
+@extern sa_regex_match_list_free(l: u64) -> i32
+@extern sa_regex_replace(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_replace_all(re: u64, p: ptr, len: u64, q: ptr, rlen: u64) -> u64
+@extern sa_regex_buffer_data(b: u64) -> ptr
+@extern sa_regex_buffer_len(b: u64) -> u64
+@extern sa_regex_buffer_free(b: u64) -> i32
+@extern sa_regex_split(re: u64, p: ptr, len: u64, limit: i64) -> u64
+@extern sa_regex_split_count(s: u64) -> u64
+@extern sa_regex_split_ptr(s: u64, idx: u64) -> ptr
+@extern sa_regex_split_len(s: u64, idx: u64) -> u64
+@extern sa_regex_split_free(s: u64) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    re = 0
+    m = 0
+    lst = 0
+    buf = 0
+    sp = 0
+    gp = 0
+    np = 0
+    n1 = sub 0, 1
+    n5 = sub 0, 5
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    over = 1073741825
+    unk = 987654321
+    re = call @sa_regex_compile(&PAT, 17, 1)
+    m = call @sa_regex_match(re, &TEXT, 13)
+    done = eq cnt, 0
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !v
+    !h
+    !re
+    !m
+    !lst
+    !buf
+    !sp
+    !gp
+    !np
+    !n1
+    !n5
+    !huge62
+    !h63
+    !over
+    !unk
+    return 42
+|} in
+     panb1_count t ".Lrx1_comp_store:" = 1
+     && panb1_count t ".Lrx1_mat_store:" = 1
+     && panb1_count t ".Lrx1_all_store:" = 1
+     && panb1_count t ".Lrx1_rept_store:" = 1
+     && panb1_count t ".Lrx1_repr_store:" = 1
+     && panb1_count t ".Lrx1_split_store:" = 1
+     && panb1_count t "mov qword ptr [rdi], -1" = 5);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
