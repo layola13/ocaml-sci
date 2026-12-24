@@ -2824,6 +2824,95 @@ let has_import source =
     (fun d -> d.kind = Import)
     (split_definitions source)
 
+(* Layer 2b step 28: [@import] expanded-source caching design.
+   The wired caller excludes imports because the splice needs
+   expanded text and [Sla_import.expand_source] produces an
+   AST, not text: seeded parse with the union type surface of
+   the whole graph, declarations spliced at each import point
+   with each canonical path merged once (diamond/cycle dedup),
+   imported [@test] declarations stripped, [.sai] extern lines
+   and modelled [.sa]/[.sai] surfaces synthesised as
+   declarations with re-distincted spans.  No textual
+   concatenation is known byte-equivalent to that today, so
+   this step wires nothing and only lays the pure groundwork
+   a later step must audit against [expand_source] before any
+   import source may enter the cache:
+
+   - [import_paths]: the literal paths a source names, in
+     source order, duplicates kept (dedup is the expander's
+     canonical-path business, not the manifest's).
+   - [import_eligibility]: only an all-[.sla] import set is
+     even a candidate for textual expansion; [.sai]/[.sal]/
+     [.sa]/extensionless surfaces carry synthesised or
+     modelled declarations and stay refused by name.
+   - [expanded_fingerprint]: order-independent digest of the
+     root source plus every transitive dependency's
+     (path, content) pair.  A persisted pair for an import
+     source is only reusable when this fingerprint matches,
+     so a dependency edit under an unchanged root can never
+     hit the step-17 no-change shortcut or a stale splice.
+     Path is part of the digest: same content reached under
+     a different path is a different expansion (relative
+     imports inside it resolve differently).
+   Next step: textual-expansion equivalence audit for the
+   [.sla]-only subset (diamond dedup, [@test] stripping,
+   surface-union vs concatenation, span/mono-key effects),
+   whole fallback on any doubt; eligibility alone never
+   enables the cache. *)
+let import_paths source =
+  List.filter_map
+    (fun d ->
+       if d.kind <> Import then None
+       else
+         let prefix = "@import:" in
+         let n = String.length d.name and m = String.length prefix in
+         if n > m && String.sub d.name 0 m = prefix then
+           (* duplicate definitions carry a [#n] suffix *)
+           let raw = String.sub d.name m (n - m) in
+           let rn = String.length raw in
+           let rec digits i =
+             i < rn && raw.[i] >= '0' && raw.[i] <= '9'
+             && (i + 1 = rn || digits (i + 1))
+           in
+           let rec find_hash i =
+             if i >= rn then None
+             else if raw.[i] = '#' && i + 1 < rn && digits (i + 1)
+             then Some i
+             else find_hash (i + 1)
+           in
+           Some
+             (match find_hash 0 with
+              | Some i -> String.sub raw 0 i
+              | None -> raw)
+         else Some "")
+    (split_definitions source)
+
+type import_eligibility =
+  | No_import
+  | Sla_only
+  | Refused_imports of string list
+
+let import_eligibility source =
+  match import_paths source with
+  | [] -> No_import
+  | paths ->
+      let refused =
+        List.filter
+          (fun p ->
+             let n = String.length p in
+             not (n > 4 && String.sub p (n - 4) 4 = ".sla"))
+          paths
+      in
+      if refused = [] then Sla_only else Refused_imports refused
+
+let expanded_fingerprint ~root ~deps =
+  let dep_lines =
+    List.map (fun (path, content) -> path ^ "\000" ^ hash_of content) deps
+    |> List.sort String.compare
+  in
+  hash_of
+    (hash_of root ^ "\n" ^ String.concat "\n" dep_lines)
+
 (* ---------- replaceable storage (backend STORE pattern) ---------- *)
 
 module type STORE = sig

@@ -2040,6 +2040,56 @@ let () =
            out = Sla_frontend.compile_to_sa v2
        | _ -> false)) impl_total_ok_cases;
 
+  (* layer 2b step 28: import manifest / eligibility /
+     expanded fingerprint (design groundwork, no wiring). *)
+  check_eq "import_paths source order duplicates kept" show_list
+    [ "a/b.sla"; "c.sai"; "a/b.sla" ]
+    (import_paths
+       "@import \"a/b.sla\"; @import \"c.sai\"; @import \"a/b.sla\"; fn main() -> i32 { return 0; }");
+  check "import_paths empty without imports"
+    (import_paths "fn main() -> i32 { return 0; }" = []);
+  check "eligibility no import"
+    (import_eligibility "fn main() -> i32 { return 0; }" = No_import);
+  check "eligibility sla only"
+    (import_eligibility
+       "@import \"a.sla\"; @import \"d/e.sla\"; fn main() -> i32 { return 0; }"
+     = Sla_only);
+  check "eligibility refuses sai/sa/sal/extensionless by name"
+    (import_eligibility
+       "@import \"a.sla\"; @import \"b.sai\"; @import \"c.sa\"; @import \"d.sal\"; @import \"e\"; fn main() -> i32 { return 0; }"
+     = Refused_imports [ "b.sai"; "c.sa"; "d.sal"; "e" ]);
+  check "eligibility refuses bare .sla name"
+    (import_eligibility "@import \".sla\"; fn main() -> i32 { return 0; }"
+     = Refused_imports [ ".sla" ]);
+  let fp_root = "@import \"a.sla\"; fn main() -> i32 { return 0; }" in
+  let fp_deps = [ ("a.sla", "fn a() -> i32 { return 1; }");
+                  ("b.sla", "fn b() -> i32 { return 2; }") ] in
+  check "fingerprint order independent"
+    (expanded_fingerprint ~root:fp_root ~deps:fp_deps
+     = expanded_fingerprint ~root:fp_root ~deps:(List.rev fp_deps));
+  check "fingerprint dep content sensitive"
+    (expanded_fingerprint ~root:fp_root ~deps:fp_deps
+     <> expanded_fingerprint ~root:fp_root
+          ~deps:[ ("a.sla", "fn a() -> i32 { return 9; }");
+                  ("b.sla", "fn b() -> i32 { return 2; }") ]);
+  check "fingerprint dep path sensitive"
+    (expanded_fingerprint ~root:fp_root ~deps:fp_deps
+     <> expanded_fingerprint ~root:fp_root
+          ~deps:[ ("x/a.sla", "fn a() -> i32 { return 1; }");
+                  ("b.sla", "fn b() -> i32 { return 2; }") ]);
+  check "fingerprint root sensitive"
+    (expanded_fingerprint ~root:fp_root ~deps:fp_deps
+     <> expanded_fingerprint
+          ~root:"@import \"a.sla\"; fn main() -> i32 { return 1; }"
+          ~deps:fp_deps);
+  check "fingerprint added dep sensitive"
+    (expanded_fingerprint ~root:fp_root ~deps:fp_deps
+     <> expanded_fingerprint ~root:fp_root
+          ~deps:(("c.sla", "") :: fp_deps));
+  check "fingerprint empty deps is root only, stable"
+    (expanded_fingerprint ~root:fp_root ~deps:[]
+     = expanded_fingerprint ~root:fp_root ~deps:[]);
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
