@@ -1942,6 +1942,23 @@ let parse_overload_decl st sp =
     | Sla_lexer.Symbol Sla_lexer.R_brace -> advance st
     | _ ->
         let msp = span st in
+        (* cap unit2b: @overload methods may carry
+           @capability/@fails before [fn], same spelling as
+           impl methods; the operator dispatch call is
+           charged like a direct annotated call. *)
+        let (fcaps, ffails) =
+          match kind st with
+          | Sla_lexer.Symbol Sla_lexer.At ->
+              advance st;
+              (match kind st with
+               | Sla_lexer.Ident ("capability" | "fails") ->
+                   parse_contract_attrs st
+               | _ ->
+                   err st
+                     "expected @capability/@fails before an \
+                      @overload method")
+          | _ -> (None, None)
+        in
         expect_kw st "fn";
         let fname =
           match kind st with
@@ -1988,7 +2005,7 @@ let parse_overload_decl st sp =
              body;
              is_extern = false; is_proto = false;
              is_variadic = false; va_name = None;
-             fcaps = None; ffails = None; fspan = msp },
+             fcaps; ffails; fspan = msp },
            has_self)
           :: !methods;
         ignore (accept_sym st Sla_lexer.Semicolon);
