@@ -5913,6 +5913,41 @@ let test_bq_demos () =
        v.push(1); let it = v.iter(); \
        let m = it.map(|x: i32| x + 1); \
        return it.sum() + m.sum(); }"
+    "UseAfterMove";
+  (* CA: join(self) consumes the thread handle place;
+     clone only borrows, so a cloned handle and the original
+     may each join once. *)
+  expect_run "ca clone borrows handle both join once"
+    "@import \"sa_std/thread.sa\"\n\
+     fn worker(x: i32) -> i32 { return x + 4; } \
+     fn main() -> i32 { let h = thread::spawn(|| worker(1)); \
+       let c = h.clone(); \
+       return h.join().unwrap() + c.join().unwrap(); }"
+    10;
+  expect_run "ca plain join once"
+    "@import \"sa_std/thread.sa\"\n\
+     fn worker(x: i32) -> i32 { return x + 4; } \
+     fn main() -> i32 { let h = thread::spawn(|| worker(1)); \
+       return h.join(); }"
+    5;
+  expect_sla_error "ca reject double join unwrap"
+    "@import \"sa_std/thread.sa\"\n\
+     fn worker(x: i32) -> i32 { return x + 4; } \
+     fn main() -> i32 { let h = thread::spawn(|| worker(1)); \
+       return h.join().unwrap() + h.join().unwrap(); }"
+    "UseAfterMove";
+  expect_sla_error "ca reject plain join after join unwrap"
+    "@import \"sa_std/thread.sa\"\n\
+     fn worker(x: i32) -> i32 { return x + 4; } \
+     fn main() -> i32 { let h = thread::spawn(|| worker(1)); \
+       let a: i32 = h.join().unwrap(); return a + h.join(); }"
+    "UseAfterMove";
+  expect_sla_error "ca reject clone after join"
+    "@import \"sa_std/thread.sa\"\n\
+     fn worker(x: i32) -> i32 { return x + 4; } \
+     fn main() -> i32 { let h = thread::spawn(|| worker(1)); \
+       let a: i32 = h.join().unwrap(); \
+       let c = h.clone(); return a + c.join().unwrap(); }"
     "UseAfterMove"
 
 

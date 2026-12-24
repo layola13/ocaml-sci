@@ -14027,7 +14027,10 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
   | Method_call (hrecv, "join", []), "unwrap", [] ->
       (* thread handle join().unwrap(): payload boxed by
          thread::spawn; the Result wrapper is not modelled
-         as a value, only this fused chain. *)
+         as a value, only this fused chain.  CA: join takes
+         [self] by value, so a named handle place is moved
+         and a later read is UseAfterMove (BZ semantics);
+         clone only borrows. *)
       (match static_ty ctx env hrecv with
        | Some (Box_ty (Prim t)) ->
            let (opnd, _ty) = lower_expr ctx env ~expected:None hrecv in
@@ -14038,6 +14041,24 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
            let r = fresh_reg ctx in
            emit ctx
              (r ^ " = load " ^ base ^ "+0 as " ^ prim_name wide);
+           (match hrecv.edesc with
+            | Ident name when List.mem_assoc name env ->
+                (* The moved mark exempts the binding from
+                   scope-exit release, so join itself releases
+                   the handle block once (parameters and [&]
+                   slots are exempt inside release_overwritten:
+                   their block is the caller's to free). *)
+                let (reg, _ty, _pinned) =
+                  lookup_env e.espan env name
+                in
+                release_overwritten ctx name reg (Box_ty (Prim t));
+                mark_place_moved ctx env e.espan name "by join"
+            | Field _ -> (
+                match place_of_expr hrecv with
+                | Some place ->
+                    mark_place_moved ctx env e.espan place "by join"
+                | None -> ())
+            | _ -> ());
            (wrap ctx e.espan (Reg r) t, Prim t)
        | _ -> err e.espan "join().unwrap() needs a thread handle")
   | Method_call (_, "pop", _), "unwrap", _ :: _ ->
@@ -14743,6 +14764,23 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
                 emit ctx
                   (r ^ " = load " ^ base ^ "+0 as "
                    ^ prim_name wide);
+                (* CA: plain join() consumes the handle place
+                   like the fused join().unwrap() above. *)
+                (match recv.edesc with
+                 | Ident name when List.mem_assoc name env ->
+                     let (reg, _ty, _pinned) =
+                       lookup_env e.espan env name
+                     in
+                     release_overwritten ctx name reg
+                       (Box_ty (Prim t));
+                     mark_place_moved ctx env e.espan name "by join"
+                 | Field _ -> (
+                     match place_of_expr recv with
+                     | Some place ->
+                         mark_place_moved ctx env e.espan place
+                           "by join"
+                     | None -> ())
+                 | _ -> ());
                 (wrap ctx e.espan (Reg r) t, Prim t)
             | _ -> err e.espan "join payload must be an integer")
        | _ ->
