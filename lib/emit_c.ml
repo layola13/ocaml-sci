@@ -32967,6 +32967,14 @@ static SA_UNUSED int32_t sa_cx_net_vectored(int64_t h, void *iovs,
     sa_cx_slot64(out, 0);
     return 0;
   }
+  if (cnt < 0) {
+    /* nu3: negcount loop-none total0, null out 6
+       (interp mem_store inside the try), outa
+       untouched; send_to resolves first above */
+    if (!out) return 6;
+    sa_cx_slot64(out, 0);
+    return 0;
+  }
   if (!iovs) return 6;
   if (cnt > SA_CX_DATA_MAX / 16) return 6;
   iovs = sa_cx_stage(iovs, cnt * 16);
@@ -33510,7 +33518,10 @@ static SA_UNUSED int32_t sa_cx_net_udp_vectored(
   int have_peer = 0;
 #endif
   if (cnt == 0) {
-    if (out) sa_cx_slot64(out, 0);
+    /* nu3 (94474): count0 null out loud (interp
+       mem_store outside the try) */
+    sa_cx_guard_store_out(out);
+    sa_cx_slot64(out, 0);
     return 1;
   }
   e = sa_cx_net_fd_find(h, 3);
@@ -33524,6 +33535,13 @@ static SA_UNUSED int32_t sa_cx_net_udp_vectored(
       return 6;
     }
     free(host);
+  }
+  if (cnt < 0) {
+    /* nu3: negcount loop-none total0, null out 6,
+       outa untouched; send_to resolves first */
+    if (!out) return 6;
+    sa_cx_slot64(out, 0);
+    return 0;
   }
   if (!iovs) return 6;
   if (cnt > SA_CX_DATA_MAX / 16) return 6;
@@ -33539,8 +33557,25 @@ static SA_UNUSED int32_t sa_cx_net_udp_vectored(
     blen = sa_cx_fs_i63((int64_t)blen64);
     if (mode == 2) {
       int64_t n;
-      if (blen < 0 || blen > SA_CX_DATA_MAX || (blen > 0 && !buf)
-          || !sa_cx_out_ok(buf, blen)) return 6;
+      if (blen < 0 || blen > SA_CX_DATA_MAX
+          || (buf && !sa_cx_out_ok(buf, blen))) return 6;
+      if (blen > 0 && !buf) {
+        /* nu3: null buf consumes then 6 (interp
+           mem_copy_in raise after recvfrom) */
+#if defined(_WIN32)
+        return 6;
+#else
+        {
+          char tmp[65536];
+          struct sockaddr_storage ss;
+          socklen_t slen = sizeof ss;
+          (void)recvfrom(e->fd, tmp,
+                         (size_t)(blen > 65536 ? 65536 : blen),
+                         0, (struct sockaddr *)&ss, &slen);
+        }
+        return 6;
+#endif
+      }
 #if defined(_WIN32)
       return 6;
 #else
@@ -33572,10 +33607,15 @@ static SA_UNUSED int32_t sa_cx_net_udp_vectored(
       total += blen > 0 ? blen : 0;
     }
   }
-  if (out) sa_cx_slot64(out, (uint64_t)total);
+  /* nu3: null out success 6 (outa unstored), null
+     outa with peer 6 after out stored */
+  if (!out) return 6;
+  sa_cx_slot64(out, (uint64_t)total);
 #if !defined(_WIN32)
-  if (mode == 2 && outa && have_peer)
+  if (mode == 2 && have_peer) {
+    if (!outa) return 6;
     sa_cx_slot64(outa, sa_cx_net_addr_of_sockaddr(&last_ss));
+  }
 #endif
   return 0;
 }
@@ -33610,14 +33650,20 @@ static SA_UNUSED int32_t sa_cx_net_udp_recv_msg(
     free(big);
     if (pn < 0) return 6;
     flags = pn > c ? 8 : 0;
-    if (c < 0 || c > SA_CX_DATA_MAX || !sa_cx_out_ok(buf, c)) return 6;
+    if (c < 0 || c > SA_CX_DATA_MAX
+        || (buf && !sa_cx_out_ok(buf, c))) return 6;
     if (c > 0) {
       struct sockaddr_storage ss2;
       socklen_t slen2 = sizeof ss2;
-      if (!buf) return 6;
-      n = (long)recvfrom(e->fd, buf,
-                         (size_t)(c > 1073741824LL ? 1073741824LL : c),
+      /* nu3: null buf discard rc0 (interp
+         mem_copy_in null no-op) */
+      char *stage = buf ? (char *)buf : (char *)malloc(65536);
+      if (!stage) return 6;
+      n = (long)recvfrom(e->fd, stage,
+                         (size_t)(!buf && c > 65536 ? 65536
+                                  : c > 1073741824LL ? 1073741824LL : c),
                          0, (struct sockaddr *)&ss2, &slen2);
+      if (!buf) free(stage);
       if (n < 0) return 6;
     }
     sa_cx_slot64(out, (uint64_t)n);
@@ -33653,7 +33699,7 @@ static SA_UNUSED int32_t sa_cx_net_udp_recv_multi(
   if (bc < 0 || sl > bc / mm) return 1;
   e = sa_cx_net_fd_find(h, 3);
   if (!e) return 2;
-  if (sl > SA_CX_DATA_MAX || !sa_cx_out_ok(buf, bc)
+  if (sl > SA_CX_DATA_MAX || (buf && !sa_cx_out_ok(buf, bc))
       || !sa_cx_out_ok(lens, mm * 8)
       || (addrs && !sa_cx_out_ok(addrs, mm * 8))) return 6;
 #if defined(_WIN32)
