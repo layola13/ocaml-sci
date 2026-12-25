@@ -33853,13 +33853,22 @@ static SA_UNUSED int32_t sa_cx_net_unix_addr_from(void *p,
                                                   void *out,
                                                   int abstract_name) {
   int64_t len = sa_cx_fs_i63(plen);
-  if (out) sa_cx_slot64(out, 0);
+  /* oa1 (95552): null out loud (interp mem_store
+     first, was silent if(out)); len i63 neg/huge62
+     empty, null ptr positive len 6; 1 MiB cap like
+     sa_cx_fs_path (interp zero-grows to 1 GiB, the
+     over-cap echo divergence stays registered)
+     instead of an unbounded memcpy; stage so slack
+     past a registered block reads zero/shadow */
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   if (len > 0 && !p) return 6;
   if (len < 0) len = 0;
-  if (out)
-    sa_cx_slot64(out, sa_cx_net_uaddr_add(
-        abstract_name ? 2 : (len == 0 ? 0 : 1),
-        p ? (const char *)p : "", (uint64_t)len));
+  if (len > 1048576LL) return 6;
+  if (len > 0) p = sa_cx_stage(p, len);
+  sa_cx_slot64(out, sa_cx_net_uaddr_add(
+      abstract_name ? 2 : (len == 0 ? 0 : 1),
+      p ? (const char *)p : "", (uint64_t)len));
   return 0;
 }
 #if !defined(_WIN32)
@@ -33908,7 +33917,10 @@ static SA_UNUSED uint64_t sa_cx_net_unix_addr_of_sockaddr(
   plen = (uint64_t)slen - off;
   if (plen > sizeof un->sun_path) plen = sizeof un->sun_path;
   if (un->sun_path[0] == 0) {
-    if (plen == 1) return sa_cx_net_uaddr_add(0, "", 0);
+    /* oa1 (95552): empty abstract (plen 1, only the
+       leading NUL) is kind1 len1 like interp
+       ADDR_UNIX "\0" and ASM sa_to_addr, was
+       unnamed kind0 (path_ptr null, reuse hung) */
     return sa_cx_net_uaddr_add(1, un->sun_path, plen);
   }
   len = 0;

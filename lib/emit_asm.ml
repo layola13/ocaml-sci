@@ -46449,7 +46449,11 @@ e ".Lmp_fin_fail1:";
          "sa_std_net_unix_datagram_send_to_addr";
          "sa_std_net_unix_datagram_recv_from";
          "sa_std_net_unix_datagram_peek_from";
-         "sa_std_net_unix_datagram_peer_cred" ]
+         "sa_std_net_unix_datagram_peer_cred";
+         (* oa1 (95552): addr production null out loud
+            reuses .Lnl1_loud_store *)
+         "sa_std_net_unix_addr_from_pathname";
+         "sa_std_net_unix_addr_from_abstract_name" ]
   then begin
     (* nl1 (93133): tcp_listener guard helpers.
        .Lnl1_lst rdi=handle -> rax=fd rdx=blk, miss
@@ -74344,15 +74348,29 @@ end;
          "sa_net_unix_addr_free" ]
   then begin
     (* .Lsa_net_unix_new_addr: rdi=kind rsi=src rdx=len -> rax=blk|0
-       (nx1 95211: 4096 blk, bytes cap 4000, magic at +4080 so the
-       plain addr guard .Lnua_blk can tell addr blks from sock/
-       net_addr blks and free can tombstone) *)
+       (nx1 95211: 4096 blk, magic at +4080 so the plain addr
+       guard .Lnua_blk can tell addr blks from sock/net_addr
+       blks and free can tombstone; oa1 95552: len>4000 gets a
+       variable blk, magic at align16(len+32), full copy, was
+       a 4000-byte copy cap with the full len stored, silent
+       truncation.  Callers bound len to 1 MiB / sockaddr.) *)
     e ".Lsa_net_unix_new_addr:";
     e "    sub rsp, 40";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
     e "    mov [rsp+16], rdx";
+    e "    cmp rdx, 4000";
+    e "    ja .Lnuna_big";
     e "    mov r11, 4096";
+    e "    mov qword ptr [rsp+32], 4080";
+    e "    jmp .Lnuna_alloc";
+    e ".Lnuna_big:";
+    e "    mov rax, rdx";
+    e "    add rax, 32";
+    e "    and rax, -16";
+    e "    mov [rsp+32], rax";
+    e "    lea r11, [rax+16]";
+    e ".Lnuna_alloc:";
     e "    call .Lsa_net_alloc";
     e "    test rax, rax";
     e "    jz .Lnuna_done0";
@@ -74361,10 +74379,6 @@ end;
     e "    mov [rax], rcx";
     e "    mov rcx, [rsp+16]";
     e "    mov [rax+8], rcx";
-    e "    cmp rcx, 4000";
-    e "    jbe .Lnuna_copy";
-    e "    mov ecx, 4000";
-    e ".Lnuna_copy:";
     e "    mov rsi, [rsp+8]";
     e "    mov rax, [rsp+24]";
     e "    lea rdi, [rax+16]";
@@ -74372,7 +74386,8 @@ end;
     e "    rep movsb";
     e "    mov byte ptr [rdi], 0";
     e "    mov rax, [rsp+24]";
-    e "    mov dword ptr [rax+4080], 1145130581";
+    e "    mov rcx, [rsp+32]";
+    e "    mov dword ptr [rax+rcx], 1145130581";
     e "    add rsp, 40";
     e "    ret";
     e ".Lnuna_done0:";
@@ -74913,6 +74928,11 @@ end;
     e "    add rsp, 24";
     e "    ret"
   end;
+  (* oa1 (95552): addr production guard: null out
+     loud (was bare [rdx] SIGSEGV), plen i63
+     neg/huge62 empty (was raw len stored + 4000
+     copy from src, null ptr SIGSEGV), null ptr
+     positive len 6, 1 MiB cap like emit_c/fs_path *)
   List.iter
     (fun (nm, kind) ->
        if declared nm && not (defined nm) then begin
@@ -74921,8 +74941,25 @@ end;
          e "    mov [rsp], rdi";
          e "    mov [rsp+8], rsi";
          e "    mov [rsp+16], rdx";
+         e "    test rdx, rdx";
+         e "    jz .Lnl1_loud_store";
          e "    mov rax, rdx";
          e "    mov qword ptr [rax], 0";
+         e "    mov rax, [rsp+8]";
+         e "    shl rax, 1";
+         e "    sar rax, 1";
+         e "    cmp rax, 0";
+         e (Printf.sprintf "    jg %s" (".Lunaddr_pos_" ^ nm));
+         e "    xor eax, eax";
+         e (".Lunaddr_pos_" ^ nm ^ ":");
+         e "    mov [rsp+8], rax";
+         e "    cmp rax, 1048576";
+         e (Printf.sprintf "    ja %s" (".Lunaddr_" ^ nm));
+         e "    test rax, rax";
+         e (Printf.sprintf "    jz %s" (".Lunaddr_go_" ^ nm));
+         e "    cmp qword ptr [rsp], 0";
+         e (Printf.sprintf "    je %s" (".Lunaddr_" ^ nm));
+         e (".Lunaddr_go_" ^ nm ^ ":");
          e (Printf.sprintf "    mov edi, %d" kind);
          if kind = 1 then begin
            (* nx1 (95211): empty pathname is unnamed kind0,
@@ -75677,10 +75714,30 @@ end;
   e "    sub rcx, rdi";
   e "    cmp rcx, 4096";
   e "    jl .Lnua_blk_miss";
-  e "    cmp dword ptr [rdi+4080], 1145130581";
-  e "    jne .Lnua_blk_miss";
   e "    cmp qword ptr [rdi], 2";
   e "    ja .Lnua_blk_miss";
+  (* oa1 (95552): variable blk magic: len<=4000 at
+     +4080, else align16(len+32); len bounded to
+     1 MiB and magic inside the remaining heap
+     before the read, so forged/cross-class blks
+     still miss without an OOB deref *)
+  e "    mov rax, [rdi+8]";
+  e "    cmp rax, 1048576";
+  e "    ja .Lnua_blk_miss";
+  e "    cmp rax, 4000";
+  e "    ja .Lnua_blk_big";
+  e "    cmp dword ptr [rdi+4080], 1145130581";
+  e "    jne .Lnua_blk_miss";
+  e "    mov rax, rdi";
+  e "    ret";
+  e ".Lnua_blk_big:";
+  e "    add rax, 32";
+  e "    and rax, -16";
+  e "    lea rdx, [rax+16]";
+  e "    cmp rcx, rdx";
+  e "    jl .Lnua_blk_miss";
+  e "    cmp dword ptr [rdi+rax], 1145130581";
+  e "    jne .Lnua_blk_miss";
   e "    mov rax, rdi";
   e "    ret";
   e ".Lnua_blk_miss:";
@@ -75750,7 +75807,17 @@ end;
     e "    call .Lnua_blk";
     e "    test rax, rax";
     e "    jz .Lnufree_bad";
+    (* oa1 (95552): tombstone the variable magic *)
+    e "    mov rcx, [rax+8]";
+    e "    cmp rcx, 4000";
+    e "    ja .Lnufree_big";
     e "    mov dword ptr [rax+4080], 0";
+    e "    jmp .Lnufree_done";
+    e ".Lnufree_big:";
+    e "    add rcx, 32";
+    e "    and rcx, -16";
+    e "    mov dword ptr [rax+rcx], 0";
+    e ".Lnufree_done:";
     e "    xor eax, eax";
     e "    xor edx, edx";
     e "    ret";
