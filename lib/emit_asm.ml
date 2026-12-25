@@ -144,6 +144,10 @@ type fnctx = {
   dynamic : bool;
   object_mode : bool;
   alloc_inline : bool;
+  (* SA_ALLOC_OUTLINE: 0=off (default), 1=all sites outlined,
+     2=hot (loop sites in small functions keep inline),
+     3=loop (all loop sites keep inline) *)
+  alloc_outline : int;
   flush_elide : bool;
   modify_inline : bool;
   (* slot cache: SA register whose current value is known to be in
@@ -2092,7 +2096,7 @@ let move_elide (fsig : func_sig) (insts : instruction array) lo hi =
   done;
   if !changed then Some (!arr, 0, Array.length !arr) else None
 
-let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide ~modify_inline ~alloc_st_mode ~pure_callees m fsig texts buf =
+let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~alloc_st_mode ~pure_callees m fsig texts buf =
   (* range view: no per-function Array.sub copy of m.insts;
      inline expansion / constprop materialise only on change *)
   let (insts, lo, hi, ty_hints) =
@@ -2932,7 +2936,7 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
     end
   end;
   let ctx =
-    { buf; fsig; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; alloc_inline; flush_elide; modify_inline; rax_cache = None; pins; dirty_pins = Hashtbl.create 8; stale_pins = Hashtbl.create 8; reload_hint = Hashtbl.create 4; label_dirty; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
+    { buf; fsig; reg_info; texts; fallible_regs = Hashtbl.create 8; tmp_counter = 0; dynamic = link = Dynamic; object_mode = mode = Object; alloc_inline; alloc_outline; flush_elide; modify_inline; rax_cache = None; pins; dirty_pins = Hashtbl.create 8; stale_pins = Hashtbl.create 8; reload_hint = Hashtbl.create 4; label_dirty; label_prefix = ".L" ^ sanitize fsig.fname ^ "_"; ret_label_str = ".L" ^ sanitize fsig.fname ^ "_ret"; scratch = Bytes.create 24; const_labels = ref None }
   in
   (* same value as fn_label fsig, reusing the sanitized name
      already computed for label_prefix *)
@@ -3071,16 +3075,38 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
             across the call.  Heap data symbols are global in
             runtime mode (sa_ prefix rule) and local in whole
             mode.  SA_NO_ALLOC_INLINE=1 restores the call path. *)
+         (* Alloc outline (size probe 2026-12-25, opt-in
+            SA_ALLOC_OUTLINE): mode 1 outlines every site to the
+            shared dying helper below; mode 2 (hot) keeps the
+            inline fast path only at loop sites inside small
+            functions (<=64 insts, the repeatedly-called helper
+            shape; loop-only retention keeps ~80% of the bytes
+            because generated deepcopy/esc loops hold most
+            sites), mode 3 (loop) keeps every loop site.
+            Default 0: emission unchanged.  The helper
+            preserves exactly the direct-call contract:
+            rdi=size -> rax=payload (never 0; OOM dies 235 via
+            .Lsa_oom_die), pins survive (helper touches only
+            rax/rcx/rdx/rsi/r8-r11/xmm0, never rbx/r12-r15),
+            stack alignment at heap_alloc entry identical on
+            the slow path (sub rsp,8 in the helper). *)
+         let outline_inline_ok =
+           ctx.alloc_outline = 0
+           || ((ctx.alloc_outline = 3
+                || (ctx.alloc_outline = 2 && n_insts <= 64))
+               && Array.length loop_bonus_at <> 0
+               && loop_bonus_at.(!i - lo) > 0)
+         in
          let bump =
            match size with
            | (Imm n | Imm_u n)
-             when ctx.alloc_inline && not ctx.dynamic
+             when ctx.alloc_inline && outline_inline_ok && not ctx.dynamic
                   && n > 0L && n <= 128L ->
                let n = Int64.to_int n in
                let cls = if n <= 32 then 32 else if n <= 64 then 64 else 128 in
                Some (`Fixed (n, cls, if cls = 32 then 0 else if cls = 64 then 1 else 2))
            | Reg _
-             when ctx.alloc_inline && not ctx.dynamic ->
+             when ctx.alloc_inline && outline_inline_ok && not ctx.dynamic ->
                (* dynamic size: runtime check <=128 picks class
                   32/64/128 in r11 with class index in esi (the
                   r11>>5 shortcut only works for 32/64), size
@@ -3312,12 +3338,30 @@ let emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide
           | None -> ());
          (* F4 core allocator: 16B header, [ptr-8]=req size *)
          load_op ctx "rdi" size;
-         if ctx.object_mode && alloc_die_on then begin
+         if (ctx.object_mode && alloc_die_on) || ctx.alloc_outline <> 0 then begin
            (* hark sla-size SA_ALLOC_DIE=1 (--object): the runtime
               wrapper checks for 0 and dies with 235 itself, so the
-              site is one call (same result, same exit path) *)
-           emit ctx (if nozero then "    call sa_heap_alloc_nozero_die"
-                     else "    call sa_heap_alloc_die");
+              site is one call (same result, same exit path).
+              SA_ALLOC_OUTLINE instead calls the lean shared
+              helper (sa_alloc_outline*_die in object mode,
+              .Lsa_alloc_outline*_die in whole mode), dropping
+              the per-site test/jz/jmp/fail block. *)
+           emit ctx
+             (if ctx.alloc_outline <> 0 then
+                (* lean outline helper entries encode arena/nozero
+                   in the entry point, so the site stays one call *)
+                "    call " ^ (if ctx.object_mode then "sa" else ".Lsa")
+                ^ "_alloc_outline"
+                ^ (match size with
+                   | (Imm n | Imm_u n) when n > 0L && n <= 128L ->
+                       string_of_int
+                         (if n <= 32L then 32 else if n <= 64L then 64
+                          else 128)
+                   | _ -> "")
+                ^ (if arena then "_arena" else "")
+                ^ (if nozero then "_nozero" else "") ^ "_die"
+              else if nozero then "    call sa_heap_alloc_nozero_die"
+              else "    call sa_heap_alloc_die");
            emit_fresh ctx "" "alloc_done" l_done ":";
            store_op ctx "rax" dst
          end else begin
@@ -140302,6 +140346,19 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
     | None | Some "0" -> true
     | Some _ -> false
   in
+  (* SA_ALLOC_OUTLINE=1|all outlines every Alloc site to a shared
+     dying helper; =hot keeps loop sites in small functions
+     inline, =loop keeps all loop sites inline.  Opt-in probe
+     (2026-12-25 size census: inline alloc expansion is the
+     largest repeated .text pattern); default off, default
+     emission byte-identical. *)
+  let alloc_outline =
+    match Sys.getenv_opt "SA_ALLOC_OUTLINE" with
+    | Some ("1" | "all") -> 1
+    | Some "hot" -> 2
+    | Some "loop" -> 3
+    | _ -> 0
+  in
   let flush_elide =
     match Sys.getenv_opt "SA_NO_FLUSH_ELIDE" with
     | None | Some "0" -> true
@@ -140356,6 +140413,182 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
   if mode <> Object then begin
     e "sa_text_begin:";
     tui_needed := emit_builtins ~link ~mode m buf;
+    if (alloc_outline <> 0 && mode = Whole) || mode = Runtime then begin
+      (* Lean shared alloc-outline helper (SA_ALLOC_OUTLINE):
+         the inline fast-path body moved here once, so an
+         outlined site is load-size + one call and the runtime
+         cost vs inline is call/ret only -- no register saves,
+         no class recomputation beyond the inline template's.
+         Contract identical to the inline expansion and to
+         .Lsa_heap_alloc: rdi=size -> rax=payload (never 0;
+         OOM dies 235), 16-aligned, zeroed unless nozero entry,
+         header/meta/freelist updates byte-identical, pins
+         survive (only rax/rcx/rdx/rsi/r8-r11/xmm0 touched,
+         rbx/r12-r15 never written).  Entry points encode
+         arena (skip freelist, bump only) and nozero in esi
+         flags.  Size>128, threaded heap (sa_heap_mt<>0), bump
+         exhaustion and any freelist validation mismatch fall
+         back to .Lsa_heap_alloc(_nozero) with no state changed
+         (all validation precedes the unlink; cursor stores
+         only after the bound check), exactly like the inline
+         slow path.  sub rsp,8 on the slow call keeps
+         heap_alloc's entry alignment identical to a direct
+         site call.  Runtime mode always emits it (plus global
+         aliases below) so --object units can outline against
+         any runtime build. *)
+      List.iter
+        (fun (cls, idx) ->
+           List.iter
+             (fun (arena_sfx, nozero_sfx, flags) ->
+                e (Printf.sprintf ".Lsa_alloc_outline%d%s%s_die:"
+                     cls arena_sfx nozero_sfx);
+                e (Printf.sprintf "    mov esi, %d" flags);
+                e (Printf.sprintf "    mov r11d, %d" cls);
+                e (Printf.sprintf "    mov ecx, %d" idx);
+                e "    jmp .Lsa_ao_fixed")
+             [ ("", "", 0); ("", "_nozero", 2); ("_arena", "", 1);
+               ("_arena", "_nozero", 3) ])
+        [ (32, 0); (64, 1); (128, 2) ];
+      e {|.Lsa_alloc_outline_die:
+    xor esi, esi
+    jmp .Lsa_ao_go
+.Lsa_alloc_outline_nozero_die:
+    mov esi, 2
+    jmp .Lsa_ao_go
+.Lsa_alloc_outline_arena_die:
+    mov esi, 1
+    jmp .Lsa_ao_go
+.Lsa_alloc_outline_arena_nozero_die:
+    mov esi, 3
+.Lsa_ao_go:
+    cmp rdi, 128
+    ja .Lsa_ao_slow
+    cmp qword ptr [rip + sa_heap_mt], 0
+    jne .Lsa_ao_slow
+    mov r10, rdi
+    mov r11d, 32
+    xor ecx, ecx
+    cmp r10, 32
+    jbe .Lsa_ao_cls
+    mov r11d, 64
+    mov ecx, 1
+    cmp r10, 64
+    jbe .Lsa_ao_cls
+    mov r11d, 128
+    mov ecx, 2
+    jmp .Lsa_ao_cls
+.Lsa_ao_fixed:
+    cmp qword ptr [rip + sa_heap_mt], 0
+    jne .Lsa_ao_slow
+    mov r10, rdi
+.Lsa_ao_cls:
+    test esi, 1
+    jnz .Lsa_ao_bump
+    lea r8, [rip + sa_heap_freelist]
+    mov rax, qword ptr [r8+rcx*8]
+    test rax, rax
+    jz .Lsa_ao_bump
+    test rax, 15
+    jnz .Lsa_ao_slow
+    lea rdx, [rip + sa_heap]
+    lea r9, [rdx+16]
+    cmp rax, r9
+    jb .Lsa_ao_slow
+    mov r9, qword ptr [rip + sa_heap_cursor]
+    add r9, rdx
+    lea r8, [rax+r11]
+    cmp r8, r9
+    ja .Lsa_ao_slow
+    mov r8, rax
+    sub r8, rdx
+    shr r8, 4
+    lea r9, [rip + sa_heap_meta]
+    lea edx, [rcx+65]
+    cmp byte ptr [r9+r8], dl
+    jne .Lsa_ao_slow
+    mov r8, qword ptr [rax-16]
+    mov r9, r8
+    shr r9, 32
+    cmp r9d, 0xFEEE0001
+    jne .Lsa_ao_slow
+    cmp r8d, r11d
+    jne .Lsa_ao_slow
+    mov rdx, qword ptr [rax]
+    mov r9, rax
+    shr r9, 12
+    xor rdx, r9
+    lea r9, [rip + sa_heap_freelist]
+    mov qword ptr [r9+rcx*8], rdx
+    lea rdx, [rip + sa_heap]
+    mov r8, rax
+    sub r8, rdx
+    shr r8, 4
+    lea r9, [rip + sa_heap_meta]
+    lea edx, [rcx+1]
+    mov byte ptr [r9+r8], dl
+    mov rdx, 0xA110C00100000000
+    or rdx, r11
+    mov qword ptr [rax-16], rdx
+    mov qword ptr [rax-8], r10
+    jmp .Lsa_ao_zero
+.Lsa_ao_bump:
+    mov rdx, qword ptr [rip + sa_heap_cursor]
+    add rdx, 15
+    and rdx, -16
+    lea r9, [rdx+16]
+    add r9, r11
+    cmp r9, SA_HEAP_BYTES
+    ja .Lsa_ao_slow
+    mov qword ptr [rip + sa_heap_cursor], r9
+    lea rax, [rip + sa_heap]
+    lea rax, [rax+rdx+16]
+    mov r8, rdx
+    shr r8, 4
+    lea r9, [rip + sa_heap_meta]
+    lea edx, [rcx+1]
+    mov byte ptr [r9+r8+1], dl
+    mov rdx, 0xA110C00100000000
+    or rdx, r11
+    mov qword ptr [rax-16], rdx
+    mov qword ptr [rax-8], r10
+.Lsa_ao_zero:
+    test esi, 2
+    jnz .Lsa_ao_done
+    xorps xmm0, xmm0
+    movaps [rax], xmm0
+    movaps [rax+16], xmm0
+    cmp r11, 32
+    je .Lsa_ao_done
+    movaps [rax+32], xmm0
+    movaps [rax+48], xmm0
+    cmp r11, 64
+    je .Lsa_ao_done
+    movaps [rax+64], xmm0
+    movaps [rax+80], xmm0
+    movaps [rax+96], xmm0
+    movaps [rax+112], xmm0
+.Lsa_ao_done:
+    ret
+.Lsa_ao_slow:
+    test esi, 2
+    jnz .Lsa_ao_slow_nz
+    sub rsp, 8
+    call .Lsa_heap_alloc
+    add rsp, 8
+    test rax, rax
+    jz .Lsa_alloc_outline_fail
+    ret
+.Lsa_ao_slow_nz:
+    sub rsp, 8
+    call .Lsa_heap_alloc_nozero
+    add rsp, 8
+    test rax, rax
+    jz .Lsa_alloc_outline_fail
+    ret
+.Lsa_alloc_outline_fail:
+    mov edi, 235
+    jmp .Lsa_oom_die|}
+    end;
     if mode = Runtime then begin
       (* heap helpers as true global symbols for unit objects *)
       e "    .text";
@@ -140383,6 +140616,21 @@ let emit_asm ?(link = Static) ?(mode = Whole) m =
            e "    jmp .Lsa_oom_die")
         [ ("sa_heap_alloc_die", ".Lsa_heap_alloc");
           ("sa_heap_alloc_nozero_die", ".Lsa_heap_alloc_nozero") ];
+      List.iter
+        (fun n ->
+           e (Printf.sprintf "    .globl %s" n);
+           e (Printf.sprintf "%s:" n);
+           e (Printf.sprintf "    jmp .L%s" n))
+        ("sa_alloc_outline_die" :: "sa_alloc_outline_nozero_die"
+         :: "sa_alloc_outline_arena_die"
+         :: "sa_alloc_outline_arena_nozero_die"
+         :: List.concat_map
+              (fun cls ->
+                 List.map
+                   (fun sfx ->
+                      Printf.sprintf "sa_alloc_outline%d%s_die" cls sfx)
+                   [ ""; "_nozero"; "_arena"; "_arena_nozero" ])
+              [ 32; 64; 128 ]);
       e {|    .globl sa_memmove_rcx
 sa_memmove_rcx:
     cmp rdi, rsi
@@ -140570,7 +140818,7 @@ sa_memmove_rcx:
              Sys.getenv_opt "SA_RET_VOID" <> Some "0"
              && fsig.fkind = Normal && fsig.return_ty = Sa_types.Void
              && not fsig.return_fallible && fsig.fname <> "main";
-           emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~flush_elide ~modify_inline ~alloc_st_mode ~pure_callees m fsig texts buf;
+           emit_function ~link ~mode ~inline_plan ~constprop ~alloc_inline ~alloc_outline ~flush_elide ~modify_inline ~alloc_st_mode ~pure_callees m fsig texts buf;
            if regalloc then begin
              (* hark sla-size: SA_REGALLOC=1 post-emission pass *)
              let txt = Buffer.sub buf ra_start (Buffer.length buf - ra_start) in

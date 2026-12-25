@@ -22187,6 +22187,34 @@ let test_alloc_bump_inline () =
      in
      report "alloc inline 128 asm" (bcode = 0 && bout = "ok\n")
        (Printf.sprintf "code=%d out=[%s]" bcode bout);
+     (* alloc outline (size probe 2026-12-25): SA_ALLOC_OUTLINE=1
+        replaces every inline expansion with one call to the lean
+        shared helper; semantics (zeroing/freelist/nozero) and the
+        OOM die path unchanged, default emission untouched. *)
+     Unix.putenv "SA_ALLOC_OUTLINE" "1";
+     let oasm = Emit_asm.emit_asm bm in
+     Unix.putenv "SA_ALLOC_OUTLINE" "";
+     report "alloc outline asm text"
+       (Util.contains oasm "call .Lsa_alloc_outline128_die"
+        && Util.contains oasm "call .Lsa_alloc_outline128_nozero_die"
+        && Util.contains oasm ".Lsa_ao_go:"
+        && not (Util.contains oasm "alloc_slow"))
+       "outline helper/call not emitted";
+     let osp = Filename.concat bdir "outline.s" in
+     let oop = Filename.concat bdir "outline.o" in
+     let obp = Filename.concat bdir "outline" in
+     let oc = open_out osp in output_string oc oasm; close_out oc;
+     let ocode = Sys.command
+       (Printf.sprintf "as -o %s %s && ld -o %s %s && timeout 20 %s > %s.out"
+          oop osp obp oop obp obp) in
+     let oout =
+       try let ic = open_in (obp ^ ".out") in
+         let s = really_input_string ic (in_channel_length ic) in
+         close_in ic; s
+       with _ -> ""
+     in
+     report "alloc outline asm" (ocode = 0 && oout = "ok\n")
+       (Printf.sprintf "code=%d out=[%s]" ocode oout);
      (* poisoned freelist (asm only): UAF write overwrites the
         safe-linked fd; the next pop decodes garbage into the
         head, the alloc after must fail inline validation, fall
