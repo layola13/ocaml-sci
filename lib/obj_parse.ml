@@ -824,8 +824,8 @@ let op_bl = Hashtbl.find reg_operand_table "bl"
 let op_sil = Hashtbl.find reg_operand_table "sil"
 let op_dil = Hashtbl.find reg_operand_table "dil"
 
-let hot_reg_operand src lo hi =
-  match pack_slice src lo hi with
+let hot_reg_operand_packed p =
+  match p with
   | 844424938021234 -> op_rax (* rax *)
   | 844424938021746 -> op_rcx (* rcx *)
   | 844424938022002 -> op_rdx (* rdx *)
@@ -857,6 +857,9 @@ let hot_reg_operand src lo hi =
   | 844424937236851 -> op_sil (* sil *)
   | 844424937236836 -> op_dil (* dil *)
   | _ -> no_operand
+
+let hot_reg_operand src lo hi =
+  hot_reg_operand_packed (pack_slice src lo hi)
 
 let is_ws c = c = ' ' || c = '\t' || c = '\r'
 
@@ -1184,18 +1187,45 @@ let rec scan_first_pack src hi i shift acc =
     else (i, if shift <= 48 && shift >= 16 then acc lor ((shift / 8) lsl 48) else 0)
   else (i, if shift <= 48 && shift >= 16 then acc lor ((shift / 8) lsl 48) else 0)
 
-let rec split_ops_slice src hi start k depth n =
+(* cold14: pack the current operand segment while split-scanning
+   it (leading ws not packed, mirroring parse_operand_slice's
+   trim; any trailing/internal ws or length > 6 makes the pack
+   miss every hot register).  A packed hot-register hit is
+   exactly what parse_operand_slice would return for that
+   segment, so it skips the rescan (trim + width dispatch +
+   pack_slice reread); every other segment falls through to
+   parse_operand_slice unchanged.  # / quote still Bail during
+   the scan, before any packed hit is consumed. *)
+let packed_operand src start k shift acc =
+  if shift >= 16 && shift <= 48 then begin
+    let op = hot_reg_operand_packed (acc lor ((shift / 8) lsl 48)) in
+    if op != no_operand then op else parse_operand_slice src start k
+  end else parse_operand_slice src start k
+
+let rec split_ops_slice src hi start k depth n shift acc =
   if n > 8 then raise Bail
-  else if k >= hi then [parse_operand_slice src start hi]
+  else if k >= hi then [packed_operand src start hi shift acc]
   else
-    match String.unsafe_get src k with
+    let c = String.unsafe_get src k in
+    match c with
     | '#' | '"' -> raise Bail
-    | '[' -> split_ops_slice src hi start (k + 1) (depth + 1) n
-    | ']' -> split_ops_slice src hi start (k + 1) (depth - 1) n
     | ',' when depth = 0 ->
-        let op = parse_operand_slice src start k in
-        op :: split_ops_slice src hi (k + 1) (k + 1) depth (n + 1)
-    | _ -> split_ops_slice src hi start (k + 1) depth n
+        let op = packed_operand src start k shift acc in
+        op :: split_ops_slice src hi (k + 1) (k + 1) depth (n + 1) 0 0
+    | (' ' | '\t' | '\r') when shift = 0 ->
+        split_ops_slice src hi start (k + 1) depth n shift acc
+    | '[' ->
+        split_ops_slice src hi start (k + 1) (depth + 1) n
+          (shift + 8)
+          (if shift < 48 then acc lor (Char.code c lsl shift) else acc)
+    | ']' ->
+        split_ops_slice src hi start (k + 1) (depth - 1) n
+          (shift + 8)
+          (if shift < 48 then acc lor (Char.code c lsl shift) else acc)
+    | _ ->
+        split_ops_slice src hi start (k + 1) depth n
+          (shift + 8)
+          (if shift < 48 then acc lor (Char.code c lsl shift) else acc)
 
 let fast_parse_line emit src lo0 hi0 line : bool =
   try
@@ -1235,7 +1265,7 @@ let fast_parse_line emit src lo0 hi0 line : bool =
         let olo = skip_ws_fwd src i hi in
         let ops =
           if olo >= hi then []
-          else split_ops_slice src hi olo olo 0 0
+          else split_ops_slice src hi olo olo 0 0 0 0
         in
         if r > lo then fast_labels_emit emit src hi lo;
         emit (Inst { mnem; prefix = None; ops; line });
