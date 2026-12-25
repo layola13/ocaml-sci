@@ -48682,10 +48682,7 @@ e ".Lmp_fin_fail1:";
        end)
     [ ("sa_net_tcp_stream_set_nodelay", 8, 6, 1);
       ("sa_net_tcp_stream_set_ttl", 16, 0, 2);
-      ("sa_net_udp_set_broadcast", 8, 1, 6);
-      ("sa_net_udp_set_ttl", 16, 0, 2);
-      ("sa_net_udp_set_multicast_loop_v4", 120, 0, 34);
-      ("sa_net_udp_set_multicast_ttl_v4", 128, 0, 33) ];
+      ];
   List.iter
     (fun (nm, off, lvl, opt, which) ->
        if declared nm && not (defined nm) then begin
@@ -48769,14 +48766,25 @@ e ".Lmp_fin_fail1:";
      net_stream_opts; old arms rc2 outside the heap
      range / truncated esi / blk-offset reads), then
      mirror to a live kind2 udp blk + setsockopt.
-     lvl<0 = timeout store, no sockopt. *)
+     lvl<0 = timeout store, no sockopt.  Plain
+     sa_net_udp setters share the keys: mloop4/mttl4
+     any handle, rtime/wtime/bcast/ttl check=1
+     kind2 miss rc2 before the store (interp
+     net_udps mem), so plain->std getter crosses
+     read the side table, not a stale blk offset. *)
   List.iter
-    (fun (nm, off, lvl, opt, which) ->
+    (fun (nm, off, lvl, opt, which, check) ->
        if declared nm && not (defined nm) then begin
          e (nm ^ ":");
          e "    sub rsp, 40";
          e "    mov [rsp], rdi";
          e "    mov [rsp+8], rsi";
+         if check then begin
+           e "    call .Lnu1_udp";
+           e "    cmp rax, 0";
+           e (Printf.sprintf "    jl %s" (".Lnu2_optset_miss_" ^ nm));
+           e "    mov rdi, [rsp]"
+         end;
          e (Printf.sprintf "    mov esi, %d" which);
          e "    mov rdx, [rsp+8]";
          e "    call .Lnl1_opt_set";
@@ -48797,19 +48805,31 @@ e ".Lmp_fin_fail1:";
          e (".Lnu2_optset_done_" ^ nm ^ ":");
          e "    xor eax, eax";
          e "    add rsp, 40";
-         e "    ret"
+         e "    ret";
+         if check then begin
+           e (".Lnu2_optset_miss_" ^ nm ^ ":");
+           e "    mov eax, 2";
+           e "    add rsp, 40";
+           e "    ret"
+         end
        end)
-    [ ("sa_std_net_udp_set_read_timeout", 104, -1, 0, 2);
-      ("sa_std_net_udp_set_write_timeout", 112, -1, 0, 3);
-      ("sa_std_net_udp_set_broadcast", 8, 1, 6, 15);
-      ("sa_std_net_udp_set_ttl", 16, 0, 2, 0);
-      ("sa_std_net_udp_set_recv_buffer_size", 24, 1, 8, 5);
-      ("sa_std_net_udp_set_send_buffer_size", 32, 1, 7, 6);
-      ("sa_std_net_udp_set_multicast_loop_v4", 120, 0, 34, 16);
-      ("sa_std_net_udp_set_multicast_ttl_v4", 128, 0, 33, 17);
-      ("sa_std_net_udp_set_multicast_loop_v6", 136, 41, 35, 18);
-      ("sa_std_net_udp_set_multicast_hops_v6", 144, 41, 36, 19);
-      ("sa_std_net_udp_set_only_v6", 152, 41, 26, 1) ];
+    [ ("sa_std_net_udp_set_read_timeout", 104, -1, 0, 2, false);
+      ("sa_std_net_udp_set_write_timeout", 112, -1, 0, 3, false);
+      ("sa_std_net_udp_set_broadcast", 8, 1, 6, 15, false);
+      ("sa_std_net_udp_set_ttl", 16, 0, 2, 0, false);
+      ("sa_std_net_udp_set_recv_buffer_size", 24, 1, 8, 5, false);
+      ("sa_std_net_udp_set_send_buffer_size", 32, 1, 7, 6, false);
+      ("sa_std_net_udp_set_multicast_loop_v4", 120, 0, 34, 16, false);
+      ("sa_std_net_udp_set_multicast_ttl_v4", 128, 0, 33, 17, false);
+      ("sa_std_net_udp_set_multicast_loop_v6", 136, 41, 35, 18, false);
+      ("sa_std_net_udp_set_multicast_hops_v6", 144, 41, 36, 19, false);
+      ("sa_std_net_udp_set_only_v6", 152, 41, 26, 1, false);
+      ("sa_net_udp_set_read_timeout", 104, -1, 0, 2, true);
+      ("sa_net_udp_set_write_timeout", 112, -1, 0, 3, true);
+      ("sa_net_udp_set_broadcast", 8, 1, 6, 15, true);
+      ("sa_net_udp_set_ttl", 16, 0, 2, 0, true);
+      ("sa_net_udp_set_multicast_loop_v4", 120, 0, 34, 16, false);
+      ("sa_net_udp_set_multicast_ttl_v4", 128, 0, 33, 17, false) ];
   List.iter
     (fun (nm, off) ->
        if declared nm && not (defined nm) then begin
@@ -48983,8 +49003,7 @@ e ".Lmp_fin_fail1:";
        end)
     [ "sa_net_tcp_stream_set_read_timeout";
       "sa_net_tcp_stream_set_write_timeout";
-      "sa_net_udp_set_read_timeout";
-      "sa_net_udp_set_write_timeout" ];
+      ];
   if declared "sa_std_net_tcp_stream_set_linger" && not (defined "sa_std_net_tcp_stream_set_linger") then begin
     e "sa_std_net_tcp_stream_set_linger:";
     e "    sub rsp, 64";
