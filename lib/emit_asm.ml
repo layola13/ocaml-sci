@@ -62294,6 +62294,8 @@ sa_http_server_serve_threaded|}
 # 136 serial_len, 144 pair_ptr, 152 pair_len.
 # helpers preserve rbx/rbp/r12-r15, clobber caller-saved.
 .Lck_alloc:
+    cmp rdi, SA_HEAP_BYTES
+    ja .Lck_alloc_fail
     mov r8, rdi
     mov rcx, [rip + sa_heap_cursor]
     mov rdx, rcx
@@ -62328,6 +62330,8 @@ sa_http_server_serve_threaded|}
     mov r13, rsi
     mov r14d, 1
 .Lck_dup_go:
+    cmp r13, 1048576
+    ja .Lck_dup_toolong
     lea rdi, [r13+1]
     call .Lck_alloc
     test rax, rax
@@ -62350,6 +62354,9 @@ sa_http_server_serve_threaded|}
     jmp .Lck_dup_loop
 .Lck_dup_done:
     mov byte ptr [rax+r13], 0
+    jmp .Lck_dup_ret
+.Lck_dup_toolong:
+    xor eax, eax
 .Lck_dup_ret:
     pop r14
     pop r13
@@ -63516,6 +63523,14 @@ sa_http_server_serve_threaded|}
     sub rsp, 64
     mov r12, rdi
     mov r13, rsi
+    cmp qword ptr [r12+16], 1048576
+    ja .Lck_ser_fail
+    cmp qword ptr [r12+32], 1048576
+    ja .Lck_ser_fail
+    cmp qword ptr [r12+48], 1048576
+    ja .Lck_ser_fail
+    cmp qword ptr [r12+72], 1048576
+    ja .Lck_ser_fail
     mov rdi, [r12+16]
     add rdi, [r12+32]
     add rdi, [r12+48]
@@ -63681,6 +63696,8 @@ sa_cookie_parse_set_cookie:
     mov qword ptr [rip + sa_cookie_err_len], 0
     mov r12, rdi
     mov r13, rsi
+    cmp r13, 1048576
+    ja .Lck_psc_badlen
     test r13, r13
     jz .Lck_psc_pair
     test r12, r12
@@ -63709,6 +63726,7 @@ sa_cookie_parse_set_cookie:
     call .Lck_pair
     test rax, rax
     jnz .Lck_psc_slot
+.Lck_psc_badlen:
     lea rax, [rip + .Lck_err_setcookie]
     mov [rip + sa_cookie_err_ptr], rax
     mov qword ptr [rip + sa_cookie_err_len], 32
@@ -64013,6 +64031,10 @@ sa_cookie_new:
     mov r13, rsi
     mov r14, rdx
     mov r15, rcx
+    cmp r13, 1048576
+    ja .Lck_new_zero
+    cmp r15, 1048576
+    ja .Lck_new_zero
     test r13, r13
     jz .Lck_new_vcheck
     test r12, r12
@@ -64263,6 +64285,8 @@ sa_cookie_set_domain:
     test rax, rax
     jz .Lck_sd_bad
     mov r14, rax
+    cmp r13, 1048576
+    ja .Lck_sd_badarg
     test r13, r13
     jz .Lck_sd_check
     test r12, r12
@@ -64314,6 +64338,8 @@ sa_cookie_set_path:
     test rax, rax
     jz .Lck_sp_bad
     mov r14, rax
+    cmp r13, 1048576
+    ja .Lck_sp_badarg
     test r13, r13
     jz .Lck_sp_badarg
     test r12, r12
@@ -64537,6 +64563,10 @@ sa_cookie_domain_match:
     test r8, r8
     jz .Lck_dme_badarg
     mov dword ptr [r8], 0
+    cmp r13, 1048576
+    ja .Lck_dme_badarg
+    cmp r15, 1048576
+    ja .Lck_dme_badarg
     test r13, r13
     jz .Lck_dme_hcheck
     test r12, r12
@@ -64585,6 +64615,10 @@ sa_cookie_path_match:
     test r8, r8
     jz .Lck_pme_badarg
     mov dword ptr [r8], 0
+    cmp r13, 1048576
+    ja .Lck_pme_badarg
+    cmp r15, 1048576
+    ja .Lck_pme_badarg
     test r13, r13
     jz .Lck_pme_hcheck
     test r12, r12
@@ -64624,6 +64658,8 @@ sa_cookie_header_pair_count:
     test rdx, rdx
     jz .Lck_hc_badarg
     mov qword ptr [rdx], 0
+    cmp r13, 1048576
+    ja .Lck_hc_badarg
     test r13, r13
     jz .Lck_hc_go
     test r12, r12
@@ -64689,6 +64725,8 @@ sa_cookie_header_pair_at:
     mov r12, rdi
     mov r13, rsi
     mov r14, rdx
+    cmp r13, 1048576
+    ja .Lck_ha_zero
     test r13, r13
     jz .Lck_ha_go
     test r12, r12
@@ -65587,6 +65625,10 @@ sa_cookie_jar_store:
     test rax, rax
     jz .Lckj_st_bad2
     mov [rsp+8], rax
+    cmp qword ptr [rsp+24], 1048576
+    ja .Lckj_st_bad1
+    cmp qword ptr [rsp+40], 1048576
+    ja .Lckj_st_bad1
     cmp qword ptr [rsp+24], 0
     je .Lckj_st_sc_check
     cmp qword ptr [rsp+16], 0
@@ -65854,6 +65896,8 @@ sa_cookie_jar_header:
     test rax, rax
     jz .Lckj_hd_bad2
     mov [rsp], rax
+    cmp qword ptr [rsp+16], 1048576
+    ja .Lckj_hd_bad1
     cmp qword ptr [rsp+16], 0
     je .Lckj_hd_split
     cmp qword ptr [rsp+8], 0
@@ -66069,6 +66113,8 @@ sa_cookie_jar_save:
     test rax, rax
     jz .Lckj_sv_bad2
     mov [rsp], rax
+    cmp qword ptr [rsp+16], 1048576
+    ja .Lckj_sv_bad1
     cmp qword ptr [rsp+16], 0
     je .Lckj_sv_bad1
     cmp qword ptr [rsp+8], 0
@@ -66278,6 +66324,8 @@ sa_cookie_jar_load:
     test rax, rax
     jz .Lckj_ld_bad2
     mov [rsp+8], rax
+    cmp qword ptr [rsp+24], 1048576
+    ja .Lckj_ld_bad1
     cmp qword ptr [rsp+24], 0
     je .Lckj_ld_bad1
     cmp qword ptr [rsp+16], 0
@@ -66713,6 +66761,9 @@ sa_cookie_jar_store_response:
     mov [rsp+16], rdx
     mov [rsp+24], rcx
     mov [rsp+32], r8
+    mov rax, 4611686018427387904
+    cmp qword ptr [rsp+8], rax
+    jae .Lb64e_bad1
     cmp qword ptr [rsp+8], 0
     je .Lb64e_noincheck
     cmp qword ptr [rsp], 0
@@ -66879,6 +66930,9 @@ end;
     mov [rsp+16], rdx
     mov [rsp+24], rcx
     mov [rsp+32], r8
+    mov rax, 4611686018427387904
+    cmp qword ptr [rsp+8], rax
+    jae .Lb64d_bad1
     cmp qword ptr [rsp+8], 0
     je .Lb64d_noincheck
     cmp qword ptr [rsp], 0
@@ -125468,6 +125522,10 @@ sa_rsa_jwk_to_spki:
     mov qword ptr [rsp+40], r9
     mov rax, qword ptr [rsp+8208]
     mov qword ptr [rsp+48], rax
+    cmp rsi, 1048576
+    ja .Lrsa_j_bad
+    cmp rcx, 1048576
+    ja .Lrsa_j_bad
     test rsi, rsi
     jz .Lrsa_j_bad
     test rdi, rdi
@@ -125618,6 +125676,8 @@ sa_rsa_spki_to_jwk:
     mov qword ptr [rsp+16], rdx
     mov qword ptr [rsp+24], rcx
     mov qword ptr [rsp+32], r8
+    cmp rsi, 1048576
+    ja .Lrsa_s_bad
     test rsi, rsi
     jz .Lrsa_s_bad
     test rdi, rdi
