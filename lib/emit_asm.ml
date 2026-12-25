@@ -75542,6 +75542,12 @@ end;
     e "    mov rax, -2";
     e "    jmp .Lpsc_cfail";
     e ".Lpsc_execgo:";
+    e "    mov rax, [rsp+112]";
+    e "    cmp byte ptr [rax], 0";
+    e "    jne .Lpsc_progok";
+    e "    mov rax, -2";
+    e "    jmp .Lpsc_cfail";
+    e ".Lpsc_progok:";
     (* close pipe ends >2 (keep xerr write) so the
        exec'd program sees EOF on bidi stdin *)
     List.iter
@@ -75731,6 +75737,8 @@ end;
            e "    cmp qword ptr [rsp+16], 0";
            e (Printf.sprintf "    jne %s" (lp ^ "empty1"));
            e (lp ^ "empty6:");
+           e (Printf.sprintf "    mov rax, [rsp+%d]" (out_base * 8));
+           e "    mov qword ptr [rax], 0";
            e "    mov eax, 6";
            e "    add rsp, 512";
            e "    ret";
@@ -76527,7 +76535,8 @@ end;
          e (Printf.sprintf "    mov rax, [rsp+%d]" (oute_i * 8));
          e "    mov qword ptr [rax], 0";
          e "    lea rax, [rsp+128]";
-         e "    mov [rsp+48], rax";
+         (* pr2: cfg ptr +104; +48 is capture_cwd oute slot *)
+         e "    mov [rsp+104], rax";
          e "    mov rcx, rax";
          List.iter (fun off -> e (Printf.sprintf "    mov qword ptr [rcx+%d], 0" off))
            [16;24;32;40;48;56;64;72;80;88;96;104;112;120;128;136;144;152;168;176];
@@ -76537,14 +76546,14 @@ end;
          e "    mov rax, [rsp+8]";
          e "    mov [rcx+8], rax";
          if has_cwd then begin
-           e "    mov rcx, [rsp+48]";
+           e "    mov rcx, [rsp+104]";
            e "    mov rax, [rsp+16]";
            e "    mov [rcx+16], rax";
            e "    mov rax, [rsp+24]";
            e "    mov [rcx+24], rax";
            e "    mov qword ptr [rcx+176], 1"
          end;
-         e "    mov rdi, [rsp+48]";
+         e "    mov rdi, [rsp+104]";
          e "    call .Lsa_proc_spawn_common";
          e "    test rax, rax";
          e (Printf.sprintf "    jz %s" (lp ^ "err"));
