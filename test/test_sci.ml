@@ -201412,6 +201412,1166 @@ L_D:
     !port
     return 42|} in
      panb1_count t "sa_std_net_tcp_stream_read:" = 1 && panb1_count t "call .Lnt1_str" = 10 && panb1_count t ".Lnt1_str:" = 1 && panb1_count t "sa_std_net_tcp_stream_send_file:" = 1);
+  (* nc1 (93578): sa_std_net tcp_connect family 4
+     names (connect/connect_timeout/
+     connect_timeout_all/connect_timeout_addr);
+     null out loud store, port i63/16-bit wrap,
+     hlen i63 <=0 empty host ::1, null/NUL host 6,
+     tmo0 1, select-EINVAL huge tmo 3, addr blk
+     magic/fam check miss2.  Probe 115 shapes
+     match55/fork60/silent27 -> match115/fork0/
+     segment silent0. *)
+  try4_all "nc1 cn_live_port_p65536"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LHOST = utf8:"localhost"
+@const BADIP = utf8:"bad host name!!"
+@const V6 = utf8:"::1"
+@const NULH = utf8:"127.0.0.1X"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_all(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_addr(ah: u64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_peer_addr(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    ah = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_tcp_listen(&LOOP, 9, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    lh = load slot+0 as i64
+    port = load slot2+0 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    t = add port, 65536
+    st = call @sa_std_net_tcp_connect(&LOOP, 9, t, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !lh
+    !ah
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nc1 cn_host_len0_refused"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LHOST = utf8:"localhost"
+@const BADIP = utf8:"bad host name!!"
+@const V6 = utf8:"::1"
+@const NULH = utf8:"127.0.0.1X"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_all(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_addr(ah: u64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_peer_addr(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    ah = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_tcp_connect(&LOOP, 0, 1, slot)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !lh
+    !ah
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nc1 cn_host_empty_live6"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LHOST = utf8:"localhost"
+@const BADIP = utf8:"bad host name!!"
+@const V6 = utf8:"::1"
+@const NULH = utf8:"127.0.0.1X"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_all(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_addr(ah: u64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_peer_addr(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    ah = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_tcp_listen(&V6, 3, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    lh = load slot+0 as i64
+    port = load slot2+0 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_tcp_connect(&LOOP, 0, port, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !lh
+    !ah
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nc1 cn_host_nulbyte"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LHOST = utf8:"localhost"
+@const BADIP = utf8:"bad host name!!"
+@const V6 = utf8:"::1"
+@const NULH = utf8:"127.0.0.1X"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_all(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_addr(ah: u64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_peer_addr(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    ah = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_tcp_connect(buf, 1, 1, slot)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !lh
+    !ah
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nc1 ct_tmohuge_live"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LHOST = utf8:"localhost"
+@const BADIP = utf8:"bad host name!!"
+@const V6 = utf8:"::1"
+@const NULH = utf8:"127.0.0.1X"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_all(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_addr(ah: u64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_peer_addr(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    ah = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_tcp_listen(&LOOP, 9, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    lh = load slot+0 as i64
+    port = load slot2+0 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_tcp_connect_timeout(&LOOP, 9, port, huge62, slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !lh
+    !ah
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nc1 ct_host_lenhuge"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LHOST = utf8:"localhost"
+@const BADIP = utf8:"bad host name!!"
+@const V6 = utf8:"::1"
+@const NULH = utf8:"127.0.0.1X"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_all(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_addr(ah: u64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_peer_addr(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    ah = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_tcp_connect_timeout(&LOOP, huge62, 1, 5000000000, slot)
+    c = call @chk(st, 3)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !lh
+    !ah
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nc1 ca_nullout_live"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LHOST = utf8:"localhost"
+@const BADIP = utf8:"bad host name!!"
+@const V6 = utf8:"::1"
+@const NULH = utf8:"127.0.0.1X"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_all(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_addr(ah: u64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_peer_addr(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    ah = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_tcp_listen(&LOOP, 9, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    lh = load slot+0 as i64
+    port = load slot2+0 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_tcp_connect_timeout_all(&LOOP, 9, port, 5000000000, np)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !lh
+    !ah
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (1, "", "error[Runtime]: store to non-pointer\n") (1, "", "error[Runtime]: store to non-pointer\n") (1, "", "error[Runtime]: store to non-pointer\n");
+  try4_all "nc1 cd_cross_listener"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LHOST = utf8:"localhost"
+@const BADIP = utf8:"bad host name!!"
+@const V6 = utf8:"::1"
+@const NULH = utf8:"127.0.0.1X"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_all(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_addr(ah: u64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_peer_addr(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    ah = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_tcp_listen(&LOOP, 9, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    lh = load slot+0 as i64
+    port = load slot2+0 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_tcp_connect_timeout_addr(lh, 5000000000, slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !lh
+    !ah
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nc1 cd_alias_bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LHOST = utf8:"localhost"
+@const BADIP = utf8:"bad host name!!"
+@const V6 = utf8:"::1"
+@const NULH = utf8:"127.0.0.1X"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_all(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_addr(ah: u64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_peer_addr(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    ah = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_tcp_listen(&LOOP, 9, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    lh = load slot+0 as i64
+    port = load slot2+0 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_tcp_listener_local_addr(lh, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    ah = load slot+0 as i64
+    store slot+0, 777 as i64
+    t = or ah, h63
+    st = call @sa_std_net_tcp_connect_timeout_addr(t, 5000000000, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 7
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !lh
+    !ah
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "nc1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const LHOST = utf8:"localhost"
+@const BADIP = utf8:"bad host name!!"
+@const V6 = utf8:"::1"
+@const NULH = utf8:"127.0.0.1X"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_all(host: ptr, hlen: u64, port: i64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_connect_timeout_addr(ah: u64, tmo: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_accept(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_stream_peer_addr(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    ah = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_tcp_listen(&V6, 3, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    lh = load slot+0 as i64
+    port = load slot2+0 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_tcp_connect(&LOOP, 0, port, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !lh
+    !ah
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|} in
+     panb1_count t "sa_std_net_tcp_connect:" = 1 && panb1_count t "sa_std_net_tcp_connect_timeout:" = 1 && panb1_count t "sa_std_net_tcp_connect_timeout_all:" = 1 && panb1_count t "sa_std_net_tcp_connect_timeout_addr:" = 1 && panb1_count t ".Lnct_nonzero2:" = 1 && panb1_count t ".Lntcta_bad:" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
