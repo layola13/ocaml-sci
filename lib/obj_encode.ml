@@ -52,73 +52,85 @@ let append_packed p q =
   lor (((p lsr 32) + (q lsr 32)) lsl 32)
 let ( +@ ) = append_packed
 
-(* direct little-endian writes, no intermediate int list;
-   common widths go through Buffer's single-reserve LE writers
-   instead of one add_char (bounds + length update) per byte *)
-let add_imm buf n v =
-  match n with
-  | 1 -> Buffer.add_int8 buf (Int64.to_int v)
-  | 2 -> Buffer.add_int16_le buf (Int64.to_int v)
-  | 4 -> Buffer.add_int32_le buf (Int64.to_int32 v)
-  | 8 -> Buffer.add_int64_le buf v
-  | _ ->
-      for i = 0 to n - 1 do
-        Buffer.add_char buf
-          (Char.chr
-             (Int64.to_int
-                (Int64.logand (Int64.shift_right_logical v (8 * i)) 0xffL)))
-      done
+(* Section storage (AR encode): own growable Bytes + length,
+   written in place.  Buffer.add_subbytes per instruction paid
+   a call + resize check + record-field traffic to copy ~5
+   bytes from scratch; here emit paths ensure capacity with an
+   inline compare and blit/write straight at slen.  sbytes is
+   uninitialised past slen; only [0, slen) is ever read. *)
+type section = {
+  sname : string;
+  mutable sbytes : Bytes.t;
+  mutable slen : int;
+  mutable salign : int; (* bytes *)
+  mutable spresent : bool;
+}
 
-(* chunked fill writes: .zero/.fill/alignment padding used to go
-   one Buffer.add_char (or one add_imm reserve check) per byte or
-   element; large .zero/.fill runs now copy from a prebuilt chunk
-   with add_substring.  Byte-identical to the per-byte loops,
-   including n <= 0 writing nothing. *)
-let zero_chunk = String.make 256 '\x00'
-let nop_chunk = String.make 256 '\x90'
+let sec_ensure sec extra =
+  let cap = Bytes.length sec.sbytes in
+  if sec.slen + extra > cap then begin
+    let new_cap = max (cap * 2) (sec.slen + extra) in
+    let nb = Bytes.create new_cap in
+    Bytes.blit sec.sbytes 0 nb 0 sec.slen;
+    sec.sbytes <- nb
+  end
 
-let add_fill_char buf fill n =
-  let chunk =
-    if fill = '\x00' then zero_chunk
-    else if fill = '\x90' then nop_chunk
-    else String.make 256 fill
-  in
-  let rec loop remaining =
-    if remaining > 0 then begin
-      let take = if remaining < 256 then remaining else 256 in
-      Buffer.add_substring buf chunk 0 take;
-      loop (remaining - take)
-    end
-  in
-  loop n
+let sec_add_string sec str =
+  let n = String.length str in
+  sec_ensure sec n;
+  Bytes.blit_string str 0 sec.sbytes sec.slen n;
+  sec.slen <- sec.slen + n
 
-let add_fill_pattern buf count size value =
-  if count <= 32 then
-    for _ = 1 to count do
-      add_imm buf size (Int64.of_int value)
-    done
-  else begin
+let sec_add_char sec c =
+  sec_ensure sec 1;
+  Bytes.unsafe_set sec.sbytes sec.slen c;
+  sec.slen <- sec.slen + 1
+
+(* direct little-endian writes at slen, no intermediate list *)
+let add_imm sec n v =
+  if n <= 0 then () else begin
+  sec_ensure sec n;
+  let off = sec.slen in
+  (match n with
+   | 1 -> Bytes.set_int8 sec.sbytes off (Int64.to_int v)
+   | 2 -> Bytes.set_int16_le sec.sbytes off (Int64.to_int v)
+   | 4 -> Bytes.set_int32_le sec.sbytes off (Int64.to_int32 v)
+   | 8 -> Bytes.set_int64_le sec.sbytes off v
+   | _ ->
+       for i = 0 to n - 1 do
+         Bytes.set sec.sbytes (off + i)
+           (Char.chr
+              (Int64.to_int
+                 (Int64.logand (Int64.shift_right_logical v (8 * i))
+                    0xffL)))
+       done);
+  sec.slen <- off + n
+  end
+
+(* fill writes: Bytes.fill (memset) instead of chunk copies;
+   n <= 0 writes nothing, as before *)
+let add_fill_char sec fill n =
+  if n > 0 then begin
+    sec_ensure sec n;
+    Bytes.fill sec.sbytes sec.slen n fill;
+    sec.slen <- sec.slen + n
+  end
+
+let add_fill_pattern sec count size value =
+  if count > 0 then begin
+    sec_ensure sec (count * size);
     let v = Int64.of_int value in
-    let repeats = max 1 (256 / size) in
-    let chunk = Bytes.create (repeats * size) in
-    for r = 0 to repeats - 1 do
+    let base = sec.slen in
+    for r = 0 to count - 1 do
       for i = 0 to size - 1 do
-        Bytes.set chunk (r * size + i)
+        Bytes.unsafe_set sec.sbytes (base + r * size + i)
           (Char.chr
              (Int64.to_int
                 (Int64.logand (Int64.shift_right_logical v (8 * i))
                    0xffL)))
       done
     done;
-    let chunk = Bytes.unsafe_to_string chunk in
-    let rec loop remaining =
-      if remaining > 0 then begin
-        let take = if remaining < repeats then remaining else repeats in
-        Buffer.add_substring buf chunk 0 (take * size);
-        loop (remaining - take)
-      end
-    in
-    loop count
+    sec.slen <- base + count * size
   end
 
 let check_imm_width width v =
@@ -146,13 +158,6 @@ let check_imm_sext width v =
 
 (* ---------- state ---------- *)
 
-type section = {
-  sname : string;
-  sbuf : Buffer.t;
-  mutable salign : int; (* bytes *)
-  mutable spresent : bool;
-}
-
 (* relocation against a label name; resolved to a symbol or a
    section symbol + addend once globals/definitions are known *)
 type reloc = {
@@ -175,6 +180,14 @@ type state = {
   mutable sec_order : string list; (* creation order, reversed *)
   mutable cur : string;
   mutable cur_sec : section option; (* cache of sections[cur] *)
+  mutable cur_no_inst : bool;
+    (* cur is .bss/.note.GNU-stack: cached so encode_inst does
+       not string-compare the section name per instruction *)
+  text_hint : int;
+    (* .text buffer presize from source length (0 = default):
+       a corpus unit's .text is ~src/4, and Buffer doubling
+       from 16KiB otherwise copies/allocates ~2x the final
+       section in the major heap per unit *)
   labels : (string, string * int) Hashtbl.t;
   mutable label_order : string list;
   globals : (string, unit) Hashtbl.t;
@@ -222,7 +235,11 @@ let get_section st name =
   | Some s -> s
   | None ->
       ignore (section_props name);
-      let s = { sname = name; sbuf = Buffer.create 16384;
+      let cap =
+        if name = ".text" && st.text_hint > 1024 then st.text_hint
+        else 1024
+      in
+      let s = { sname = name; sbytes = Bytes.create cap; slen = 0;
                 salign = 1; spresent = false } in
       Hashtbl.replace st.sections name s;
       st.sec_order <- name :: st.sec_order;
@@ -236,11 +253,14 @@ let cur_section st =
       st.cur_sec <- Some s;
       s
 
+(* Single-hash insert-if-absent: length growth tells whether
+   the key was new, so no mem+replace double hash per call.
+   Replacing an existing () with () is unobservable. *)
 let reference st name =
-  if not (Hashtbl.mem st.referenced name) then begin
-    Hashtbl.replace st.referenced name ();
+  let n0 = Hashtbl.length st.referenced in
+  Hashtbl.replace st.referenced name ();
+  if Hashtbl.length st.referenced > n0 then
     st.ref_order <- name :: st.ref_order
-  end
 
 let is_local_label name =
   String.length name >= 2 && name.[0] = '.' && name.[1] = 'L'
@@ -457,8 +477,10 @@ let emit_rm st ~legacy ~w ~reg_idx ~opcode ~rm ~imm_n ~imm_v ~force_rex =
   let total = prefix_len + st.rm_len + imm_n in
   ignore (scratch_put_imm scr (pos + st.rm_len) imm_n imm_v);
   let sec = cur_section st in
-  let plan_off = Buffer.length sec.sbuf + prefix_len in
-  Buffer.add_subbytes sec.sbuf scr start total;
+  let plan_off = sec.slen + prefix_len in
+  sec_ensure sec total;
+  Bytes.blit scr start sec.sbytes sec.slen total;
+  sec.slen <- sec.slen + total;
   if st.rm_reloc_off >= 0 then begin
     reference st st.rm_reloc_label;
     st.relocs <-
@@ -469,14 +491,18 @@ let emit_rm st ~legacy ~w ~reg_idx ~opcode ~rm ~imm_n ~imm_v ~force_rex =
 
 let emit_packed st p =
   let sec = cur_section st in
-  let n = scratch_put_packed st.rm_scratch 0 p in
-  Buffer.add_subbytes sec.sbuf st.rm_scratch 0 n
+  let n = p lsr 32 in
+  sec_ensure sec n;
+  ignore (scratch_put_packed sec.sbytes sec.slen p);
+  sec.slen <- sec.slen + n
 
 let emit_packed_imm st p n v =
   let sec = cur_section st in
-  let pos = scratch_put_packed st.rm_scratch 0 p in
-  let pos = scratch_put_imm st.rm_scratch pos n v in
-  Buffer.add_subbytes sec.sbuf st.rm_scratch 0 pos
+  let total = (p lsr 32) + n in
+  sec_ensure sec total;
+  let pos = scratch_put_packed sec.sbytes sec.slen p in
+  ignore (scratch_put_imm sec.sbytes pos n v);
+  sec.slen <- sec.slen + total
 
 (* width prefixes: 66 for 16-bit, REX.W for 64-bit *)
 let width_packed = function 16 -> pack1 0x66 | _ -> 0
@@ -522,11 +548,6 @@ let cc_code_at s off =
 
 (* ---------- instruction encoding ---------- *)
 
-let alu_ext = function
-  | "add" -> 0 | "or" -> 1 | "adc" -> 2 | "sbb" -> 3
-  | "and" -> 4 | "sub" -> 5 | "xor" -> 6 | "cmp" -> 7
-  | _ -> -1
-
 (* r/m, imm group 80/81/83 with /ext *)
 let emit_rm_imm st ~ext ~width ~rm ~v ~legacy_extra =
   let legacy = append_packed legacy_extra (width_packed width) in
@@ -544,8 +565,7 @@ let emit_rm_imm st ~ext ~width ~rm ~v ~legacy_extra =
       ~force_rex:false
   end
 
-let encode_alu st mnem legacy ops =
-  let ext = alu_ext mnem in
+let encode_alu st ext mnem legacy ops =
   let base = ext * 8 in
   match ops with
   | [ (Reg d as rm); Reg s ] ->
@@ -656,7 +676,7 @@ let encode_mov st mnem legacy ops =
            let p =
              append_packed legacy (pack1 (0x48 lor (if idx >= 8 then 1 else 0)))
              +@ pack1 (0xb8 + (idx land 7)) in
-           let off = Buffer.length sec.sbuf + (p lsr 32) in
+           let off = sec.slen + (p lsr 32) in
            emit_packed_imm st p 8 0L;
            st.relocs <-
              { rsec = st.cur; roff = off; rtype = 1; rlabel = label;
@@ -665,7 +685,7 @@ let encode_mov st mnem legacy ops =
            let p =
              legacy +@ (if idx >= 8 then pack1 (0x41) else 0)
              +@ pack1 (0xb8 + (idx land 7)) in
-           let off = Buffer.length sec.sbuf + (p lsr 32) in
+           let off = sec.slen + (p lsr 32) in
            emit_packed_imm st p 4 0L;
            st.relocs <-
              { rsec = st.cur; roff = off; rtype = 10; rlabel = label;
@@ -688,7 +708,7 @@ let encode_branch st mnem ops =
               (String.sub mnem 1 (String.length mnem - 1))
         end else fail "unsupported branch %s" mnem
       in
-      let off = Buffer.length sec.sbuf + (p lsr 32) in
+      let off = sec.slen + (p lsr 32) in
       emit_packed_imm st p 4 0L;
       if not (is_local_label label) then reference st label;
       st.fixups <-
@@ -766,9 +786,15 @@ let encode_inst st mnem prefix ops =
                   (match p with Some s -> s | None -> "") mnem)
     | Some other -> fail "unsupported prefix %s" other
   in
-  if st.cur = ".note.GNU-stack" || st.cur = ".bss" then
+  if st.cur_no_inst then
     fail "instruction in %s section" st.cur;
   match mnem with
+  (* hot arms first (AR encode): corpus order mov >> lea/call/
+     alu/jcc/test/shift; literal alu arms pass ext directly
+     instead of a guard that recomputed alu_ext in encode_alu.
+     Guard arms below are disjoint from every literal above
+     them (jcc vs jmp checked by cc_code), so reordering is
+     semantics-preserving. *)
   | "mov" -> encode_mov st mnem legacy ops
   | "movabs" ->
       (match ops with
@@ -779,7 +805,29 @@ let encode_inst st mnem prefix ops =
               +@ pack1 (0xb8 + (idx land 7))) 8 v
        | [ Reg _; Label _ ] -> encode_mov st mnem legacy ops
        | _ -> fail "unsupported movabs shape")
-  | _ when alu_ext mnem >= 0 -> encode_alu st mnem legacy ops
+  | "lea" ->
+      (match ops with
+       | [ Reg d; (Mem _ as rm) ] when not (is_xmm d) ->
+           emit_rm st ~legacy:(append_packed legacy (width_packed d.rwidth))
+             ~w:(width_w d.rwidth) ~reg_idx:(reg_index d)
+             ~opcode:(pack1 (0x8d)) ~rm ~imm_n:0 ~imm_v:0L
+             ~force_rex:(reg_needs_rex d)
+       | _ -> fail "unsupported lea shape")
+  | "call" | "jmp" ->
+      if legacy <> 0 then fail "prefix on %s" mnem;
+      encode_branch st mnem ops
+  | _ when String.length mnem > 1 && mnem.[0] = 'j'
+           && cc_code_at mnem 1 >= 0 ->
+      if legacy <> 0 then fail "prefix on %s" mnem;
+      encode_branch st mnem ops
+  | "add" -> encode_alu st 0 mnem legacy ops
+  | "or" -> encode_alu st 1 mnem legacy ops
+  | "adc" -> encode_alu st 2 mnem legacy ops
+  | "sbb" -> encode_alu st 3 mnem legacy ops
+  | "and" -> encode_alu st 4 mnem legacy ops
+  | "sub" -> encode_alu st 5 mnem legacy ops
+  | "xor" -> encode_alu st 6 mnem legacy ops
+  | "cmp" -> encode_alu st 7 mnem legacy ops
   | "test" ->
       (match ops with
        | [ (Reg _ | Mem _) as rm; Reg s ] ->
@@ -800,173 +848,6 @@ let encode_inst st mnem prefix ops =
              ~rm ~imm_n:(min 4 (width / 8)) ~imm_v:v
              ~force_rex:false
        | _ -> fail "unsupported test shape")
-  | "xchg" ->
-      (match ops with
-       | [ (Reg _ | Mem _) as rm; Reg s ]
-       | [ Reg s; Mem _ as rm ] ->
-           let width = s.rwidth in
-           if is_xmm s then fail "xchg xmm";
-           (match rm with
-            | Mem m -> check_mem_width m width
-            | Reg d -> if d.rwidth <> width then fail "xchg width mismatch"
-            | _ -> ());
-           emit_rm st ~legacy:(append_packed legacy (width_packed width))
-             ~w:(width_w width) ~reg_idx:(reg_index s)
-             ~opcode:(pack1 (if width = 8 then 0x86 else 0x87))
-             ~rm ~imm_n:0 ~imm_v:0L ~force_rex:(reg_needs_rex s)
-       | _ -> fail "unsupported xchg shape")
-  | "lea" ->
-      (match ops with
-       | [ Reg d; (Mem _ as rm) ] when not (is_xmm d) ->
-           emit_rm st ~legacy:(append_packed legacy (width_packed d.rwidth))
-             ~w:(width_w d.rwidth) ~reg_idx:(reg_index d)
-             ~opcode:(pack1 (0x8d)) ~rm ~imm_n:0 ~imm_v:0L
-             ~force_rex:(reg_needs_rex d)
-       | _ -> fail "unsupported lea shape")
-  | "movzx" | "movsx" ->
-      (match ops with
-       | [ Reg d; (Reg _ | Mem _) as src ] when not (is_xmm d) ->
-           let sw = operand_width src in
-           (* movsx with a 32-bit source is the movsxd encoding
-              (63 /r, REX.W iff dest is 64-bit); GNU as accepts
-              both spellings, e.g. the Unix stat runtime block
-              movsx rax, dword ptr [rax+24].  movzx 32-bit is
-              rejected by as, so it still falls back. *)
-           if mnem = "movsx" && sw = 32 then begin
-             if d.rwidth <> 64 && d.rwidth <> 32 then
-               fail "movsx dest width %d for 32-bit source" d.rwidth;
-             emit_rm st ~legacy ~w:(width_w d.rwidth)
-               ~reg_idx:(reg_index d) ~opcode:(pack1 (0x63)) ~rm:src
-               ~imm_n:0 ~imm_v:0L ~force_rex:false
-           end else begin
-             if sw <> 8 && sw <> 16 then
-               fail "%s source width %d" mnem sw;
-             if d.rwidth <= sw then fail "%s dest not wider than source" mnem;
-             let opcode =
-               match (mnem, sw) with
-               | "movzx", 8 -> 0xb6 | "movzx", _ -> 0xb7
-               | _, 8 -> 0xbe | _, _ -> 0xbf
-             in
-             emit_rm st ~legacy:(append_packed legacy (width_packed d.rwidth))
-               ~w:(width_w d.rwidth) ~reg_idx:(reg_index d)
-               ~opcode:(pack2 (0x0f) (opcode)) ~rm:src ~imm_n:0 ~imm_v:0L
-               ~force_rex:(reg_needs_rex d)
-           end
-       | _ -> fail "unsupported %s shape" mnem)
-  | "movsxd" ->
-      (match ops with
-       | [ Reg d; (Reg _ | Mem _) as src ]
-         when (d.rwidth = 64 || d.rwidth = 32) && operand_width src = 32 ->
-           emit_rm st ~legacy ~w:(width_w d.rwidth)
-             ~reg_idx:(reg_index d) ~opcode:(pack1 (0x63)) ~rm:src ~imm_n:0 ~imm_v:0L
-             ~force_rex:false
-       | _ -> fail "unsupported movsxd shape")
-  | "push" ->
-      (match ops with
-       | [ Reg r ] when r.rwidth = 64 ->
-           let idx = reg_index r in
-           emit_packed st
-             (legacy +@ (if idx >= 8 then pack1 (0x41) else 0)
-              +@ pack1 (0x50 + (idx land 7)))
-       | [ Imm v ] ->
-           if fits_i8 v then
-             emit_packed_imm st (append_packed legacy (pack1 (0x6a))) 1 v
-           else if fits_i32 v then
-             emit_packed_imm st (append_packed legacy (pack1 (0x68))) 4 v
-           else fail "push imm does not fit 32 bits"
-       | [ (Mem m as rm) ] ->
-           check_mem_width m 64;
-           emit_rm st ~legacy ~w:false ~reg_idx:6 ~opcode:(pack1 (0xff))
-             ~rm ~imm_n:0 ~imm_v:0L ~force_rex:false
-       | _ -> fail "unsupported push shape")
-  | "pop" ->
-      (match ops with
-       | [ Reg r ] when r.rwidth = 64 ->
-           let idx = reg_index r in
-           emit_packed st
-             (legacy +@ (if idx >= 8 then pack1 (0x41) else 0)
-              +@ pack1 (0x58 + (idx land 7)))
-       | [ (Mem m as rm) ] ->
-           check_mem_width m 64;
-           emit_rm st ~legacy ~w:false ~reg_idx:0 ~opcode:(pack1 (0x8f))
-             ~rm ~imm_n:0 ~imm_v:0L ~force_rex:false
-       | _ -> fail "unsupported pop shape")
-  | "call" | "jmp" ->
-      if legacy <> 0 then fail "prefix on %s" mnem;
-      encode_branch st mnem ops
-  | _ when String.length mnem > 1 && mnem.[0] = 'j'
-           && cc_code_at mnem 1 >= 0 ->
-      if legacy <> 0 then fail "prefix on %s" mnem;
-      encode_branch st mnem ops
-  | "ret" ->
-      (match ops with
-       | [] -> emit_packed st (append_packed legacy (pack1 (0xc3)))
-       | [ Imm v ] ->
-           check_imm_width 16 v;
-           emit_packed_imm st (append_packed legacy (pack1 (0xc2))) 2 v
-       | _ -> fail "unsupported ret shape")
-  | "leave" -> if ops = [] then emit_packed st (append_packed legacy (pack1 (0xc9)))
-               else fail "leave with operands"
-  | "nop" ->
-      (match ops with
-       | [] -> emit_packed st (append_packed legacy (pack1 (0x90)))
-       | [ (Reg _ | Mem _) as rm ] ->
-           emit_rm st ~legacy ~w:false ~reg_idx:0
-             ~opcode:(pack2 (0x0f) (0x1f)) ~rm ~imm_n:0 ~imm_v:0L ~force_rex:false
-       | _ -> fail "unsupported nop shape")
-  | "pause" ->
-      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
-      emit_packed st (pack2 (0xf3) (0x90))
-  | "mfence" ->
-      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
-      emit_packed st (pack3 (0x0f) (0xae) (0xf0))
-  | "sfence" ->
-      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
-      emit_packed st (pack3 (0x0f) (0xae) (0xf8))
-  | "lfence" ->
-      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
-      emit_packed st (pack3 (0x0f) (0xae) (0xe8))
-  | "rdtsc" ->
-      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
-      emit_packed st (pack2 (0x0f) (0x31))
-  | "syscall" ->
-      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
-      emit_packed st (pack2 (0x0f) (0x05))
-  | "ud2" ->
-      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
-      emit_packed st (pack2 (0x0f) (0x0b))
-  | "cld" ->
-      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
-      emit_packed st (pack1 (0xfc))
-  | "std" ->
-      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
-      emit_packed st (pack1 (0xfd))
-  | "hlt" ->
-      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
-      emit_packed st (pack1 (0xf4))
-  | "int3" ->
-      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
-      emit_packed st (pack1 (0xcc))
-  | "int" ->
-      (match ops with
-       | [ Imm v ] -> check_imm_width 8 v;
-                      emit_packed_imm st (pack1 0xcd) 1 v
-       | _ -> fail "unsupported int shape")
-  | "cqo" ->
-      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
-      emit_packed st (pack2 (0x48) (0x99))
-  | "cdq" | "cltd" ->
-      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
-      emit_packed st (pack1 (0x99))
-  | "cwd" | "cwtd" ->
-      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
-      emit_packed st (pack2 (0x66) (0x99))
-  | "cltq" ->
-      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
-      emit_packed st (pack2 (0x48) (0x98))
-  | "cbtw" ->
-      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
-      emit_packed st (pack2 (0x66) (0x98))
   | "shl" | "shr" | "sar" | "rol" | "ror" | "rcl" | "rcr" ->
       let ext =
         match mnem with
@@ -1029,6 +910,158 @@ let encode_inst st mnem prefix ops =
                ~force_rex:(reg_needs_rex d)
            end
        | _ -> fail "unsupported imul shape")
+  | "movzx" | "movsx" ->
+      (match ops with
+       | [ Reg d; (Reg _ | Mem _) as src ] when not (is_xmm d) ->
+           let sw = operand_width src in
+           (* movsx with a 32-bit source is the movsxd encoding
+              (63 /r, REX.W iff dest is 64-bit); GNU as accepts
+              both spellings, e.g. the Unix stat runtime block
+              movsx rax, dword ptr [rax+24].  movzx 32-bit is
+              rejected by as, so it still falls back. *)
+           if mnem = "movsx" && sw = 32 then begin
+             if d.rwidth <> 64 && d.rwidth <> 32 then
+               fail "movsx dest width %d for 32-bit source" d.rwidth;
+             emit_rm st ~legacy ~w:(width_w d.rwidth)
+               ~reg_idx:(reg_index d) ~opcode:(pack1 (0x63)) ~rm:src
+               ~imm_n:0 ~imm_v:0L ~force_rex:false
+           end else begin
+             if sw <> 8 && sw <> 16 then
+               fail "%s source width %d" mnem sw;
+             if d.rwidth <= sw then fail "%s dest not wider than source" mnem;
+             let opcode =
+               match (mnem, sw) with
+               | "movzx", 8 -> 0xb6 | "movzx", _ -> 0xb7
+               | _, 8 -> 0xbe | _, _ -> 0xbf
+             in
+             emit_rm st ~legacy:(append_packed legacy (width_packed d.rwidth))
+               ~w:(width_w d.rwidth) ~reg_idx:(reg_index d)
+               ~opcode:(pack2 (0x0f) (opcode)) ~rm:src ~imm_n:0 ~imm_v:0L
+               ~force_rex:(reg_needs_rex d)
+           end
+       | _ -> fail "unsupported %s shape" mnem)
+  | "push" ->
+      (match ops with
+       | [ Reg r ] when r.rwidth = 64 ->
+           let idx = reg_index r in
+           emit_packed st
+             (legacy +@ (if idx >= 8 then pack1 (0x41) else 0)
+              +@ pack1 (0x50 + (idx land 7)))
+       | [ Imm v ] ->
+           if fits_i8 v then
+             emit_packed_imm st (append_packed legacy (pack1 (0x6a))) 1 v
+           else if fits_i32 v then
+             emit_packed_imm st (append_packed legacy (pack1 (0x68))) 4 v
+           else fail "push imm does not fit 32 bits"
+       | [ (Mem m as rm) ] ->
+           check_mem_width m 64;
+           emit_rm st ~legacy ~w:false ~reg_idx:6 ~opcode:(pack1 (0xff))
+             ~rm ~imm_n:0 ~imm_v:0L ~force_rex:false
+       | _ -> fail "unsupported push shape")
+  | "pop" ->
+      (match ops with
+       | [ Reg r ] when r.rwidth = 64 ->
+           let idx = reg_index r in
+           emit_packed st
+             (legacy +@ (if idx >= 8 then pack1 (0x41) else 0)
+              +@ pack1 (0x58 + (idx land 7)))
+       | [ (Mem m as rm) ] ->
+           check_mem_width m 64;
+           emit_rm st ~legacy ~w:false ~reg_idx:0 ~opcode:(pack1 (0x8f))
+             ~rm ~imm_n:0 ~imm_v:0L ~force_rex:false
+       | _ -> fail "unsupported pop shape")
+  | "ret" ->
+      (match ops with
+       | [] -> emit_packed st (append_packed legacy (pack1 (0xc3)))
+       | [ Imm v ] ->
+           check_imm_width 16 v;
+           emit_packed_imm st (append_packed legacy (pack1 (0xc2))) 2 v
+       | _ -> fail "unsupported ret shape")
+  | "xchg" ->
+      (match ops with
+       | [ (Reg _ | Mem _) as rm; Reg s ]
+       | [ Reg s; Mem _ as rm ] ->
+           let width = s.rwidth in
+           if is_xmm s then fail "xchg xmm";
+           (match rm with
+            | Mem m -> check_mem_width m width
+            | Reg d -> if d.rwidth <> width then fail "xchg width mismatch"
+            | _ -> ());
+           emit_rm st ~legacy:(append_packed legacy (width_packed width))
+             ~w:(width_w width) ~reg_idx:(reg_index s)
+             ~opcode:(pack1 (if width = 8 then 0x86 else 0x87))
+             ~rm ~imm_n:0 ~imm_v:0L ~force_rex:(reg_needs_rex s)
+       | _ -> fail "unsupported xchg shape")
+  | "movsxd" ->
+      (match ops with
+       | [ Reg d; (Reg _ | Mem _) as src ]
+         when (d.rwidth = 64 || d.rwidth = 32) && operand_width src = 32 ->
+           emit_rm st ~legacy ~w:(width_w d.rwidth)
+             ~reg_idx:(reg_index d) ~opcode:(pack1 (0x63)) ~rm:src ~imm_n:0 ~imm_v:0L
+             ~force_rex:false
+       | _ -> fail "unsupported movsxd shape")
+  | "leave" -> if ops = [] then emit_packed st (append_packed legacy (pack1 (0xc9)))
+               else fail "leave with operands"
+  | "nop" ->
+      (match ops with
+       | [] -> emit_packed st (append_packed legacy (pack1 (0x90)))
+       | [ (Reg _ | Mem _) as rm ] ->
+           emit_rm st ~legacy ~w:false ~reg_idx:0
+             ~opcode:(pack2 (0x0f) (0x1f)) ~rm ~imm_n:0 ~imm_v:0L ~force_rex:false
+       | _ -> fail "unsupported nop shape")
+  | "pause" ->
+      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
+      emit_packed st (pack2 (0xf3) (0x90))
+  | "mfence" ->
+      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
+      emit_packed st (pack3 (0x0f) (0xae) (0xf0))
+  | "sfence" ->
+      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
+      emit_packed st (pack3 (0x0f) (0xae) (0xf8))
+  | "lfence" ->
+      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
+      emit_packed st (pack3 (0x0f) (0xae) (0xe8))
+  | "rdtsc" ->
+      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
+      emit_packed st (pack2 (0x0f) (0x31))
+  | "syscall" ->
+      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
+      emit_packed st (pack2 (0x0f) (0x05))
+  | "ud2" ->
+      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
+      emit_packed st (pack2 (0x0f) (0x0b))
+  | "cld" ->
+      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
+      emit_packed st (pack1 (0xfc))
+  | "std" ->
+      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
+      emit_packed st (pack1 (0xfd))
+  | "hlt" ->
+      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
+      emit_packed st (pack1 (0xf4))
+  | "int3" ->
+      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
+      emit_packed st (pack1 (0xcc))
+  | "int" ->
+      (match ops with
+       | [ Imm v ] -> check_imm_width 8 v;
+                      emit_packed_imm st (pack1 0xcd) 1 v
+       | _ -> fail "unsupported int shape")
+  | "cqo" ->
+      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
+      emit_packed st (pack2 (0x48) (0x99))
+  | "cdq" | "cltd" ->
+      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
+      emit_packed st (pack1 (0x99))
+  | "cwd" | "cwtd" ->
+      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
+      emit_packed st (pack2 (0x66) (0x99))
+  | "cltq" ->
+      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
+      emit_packed st (pack2 (0x48) (0x98))
+  | "cbtw" ->
+      if ops <> [] || legacy <> 0 then fail "%s with operands/prefix" mnem;
+      emit_packed st (pack2 (0x66) (0x98))
   | "mul" | "div" | "idiv" | "neg" | "not" ->
       let ext =
         match mnem with
@@ -1364,6 +1397,7 @@ let encode_directive st = function
   | D_intel_syntax -> ()
   | D_text ->
       st.cur <- ".text";
+      st.cur_no_inst <- false;
       let s = get_section st ".text" in
       s.spresent <- true;
       st.cur_sec <- Some s
@@ -1371,6 +1405,7 @@ let encode_directive st = function
       let s = get_section st name in
       s.spresent <- true;
       st.cur <- name;
+      st.cur_no_inst <- (name = ".bss" || name = ".note.GNU-stack");
       st.cur_sec <- Some s
   | D_globl name -> Hashtbl.replace st.globals name ()
   | D_weak name -> Hashtbl.replace st.weaks name ()
@@ -1388,36 +1423,36 @@ let encode_directive st = function
       sec.spresent <- true;
       let align = 1 lsl n in
       if align > sec.salign then sec.salign <- align;
-      let len = Buffer.length sec.sbuf in
+      let len = sec.slen in
       let pad = (align - (len mod align)) mod align in
       let fill = if st.cur = ".text" then '\x90' else '\x00' in
-      add_fill_char sec.sbuf fill pad
+      add_fill_char sec fill pad
   | D_ascii bytes ->
       if st.cur = ".note.GNU-stack" || st.cur = ".bss" then
         fail ".ascii in %s section" st.cur;
       let sec = cur_section st in
       sec.spresent <- true;
-      Buffer.add_string sec.sbuf bytes
+      sec_add_string sec bytes
   | D_byte v ->
       if st.cur = ".note.GNU-stack" || st.cur = ".bss" then
         fail ".byte in %s section" st.cur;
       let sec = cur_section st in
       sec.spresent <- true;
-      Buffer.add_char sec.sbuf (Char.chr (v land 0xff))
+      sec_add_char sec (Char.chr (v land 0xff))
   | D_quad_imm v ->
       if st.cur = ".note.GNU-stack" || st.cur = ".bss" then
         fail ".quad in %s section" st.cur;
       let sec = cur_section st in
       sec.spresent <- true;
-      add_imm sec.sbuf 8 v
+      add_imm sec 8 v
   | D_quad_label label ->
       if st.cur = ".note.GNU-stack" || st.cur = ".bss" then
         fail ".quad label in %s section" st.cur;
       let sec = cur_section st in
       sec.spresent <- true;
       reference st label;
-      let off = Buffer.length sec.sbuf in
-      add_imm sec.sbuf 8 0L;
+      let off = sec.slen in
+      add_imm sec 8 0L;
       st.relocs <-
         { rsec = st.cur; roff = off; rtype = 1; rlabel = label;
           radd = 0L } :: st.relocs
@@ -1429,21 +1464,21 @@ let encode_directive st = function
       List.iter
         (fun v ->
            check_imm_width (size * 8) v;
-           add_imm sec.sbuf size v)
+           add_imm sec size v)
         vals
   | D_zero n ->
       if st.cur = ".note.GNU-stack" then fail ".zero in .note.GNU-stack";
       let sec = cur_section st in
       sec.spresent <- true;
-      add_fill_char sec.sbuf '\x00' n
+      add_fill_char sec '\x00' n
   | D_align align ->
       let sec = cur_section st in
       sec.spresent <- true;
       if align > sec.salign then sec.salign <- align;
-      let len = Buffer.length sec.sbuf in
+      let len = sec.slen in
       let pad = (align - (len mod align)) mod align in
       let fill = if st.cur = ".text" then '\x90' else '\x00' in
-      add_fill_char sec.sbuf fill pad
+      add_fill_char sec fill pad
   | D_fill (count, size, value) ->
       if st.cur = ".note.GNU-stack" || st.cur = ".bss" then
         fail ".fill in %s section" st.cur;
@@ -1451,15 +1486,23 @@ let encode_directive st = function
         fail "bad .fill %d,%d" count size;
       let sec = cur_section st in
       sec.spresent <- true;
-      add_fill_pattern sec.sbuf count size value
+      add_fill_pattern sec count size value
 
 let encode_item st = function
   | Label_def name ->
       let sec = cur_section st in
       sec.spresent <- true;
-      if Hashtbl.mem st.labels name then fail "duplicate label %s" name;
-      Hashtbl.replace st.labels name (st.cur, Buffer.length sec.sbuf);
-      st.label_order <- name :: st.label_order
+      (* single hash: no length growth = duplicate (the
+         overwritten entry is unobservable, the unit falls
+         back to as on this failure) *)
+      let n0 = Hashtbl.length st.labels in
+      Hashtbl.replace st.labels name (st.cur, sec.slen);
+      if Hashtbl.length st.labels = n0 then
+        fail "duplicate label %s" name;
+      (* .L labels never enter the symbol table; label_order
+         exists only for symbol order, so do not cons them *)
+      if not (is_local_label name) then
+        st.label_order <- name :: st.label_order
   | Directive d -> encode_directive st d
   | Inst { mnem; prefix; ops; line } ->
       (try encode_inst st mnem prefix ops
@@ -1834,7 +1877,7 @@ let build_elf st =
     else if name = ".strtab" then String.length strtab
     else if name = ".shstrtab" then String.length shstrtab
     else if is_rela name then 24 * reloc_count_by_sec (rela_target name)
-    else Buffer.length (get_section st name).sbuf
+    else (get_section st name).slen
   in
   let type_of name =
     if name = ".symtab" then 2
@@ -1873,9 +1916,9 @@ let build_elf st =
     let len = String.length s in
     Bytes.blit_string s 0 out !cur len; cur := !cur + len
   in
-  let add_buffer buf =
-    let len = Buffer.length buf in
-    Buffer.blit buf 0 out !cur len; cur := !cur + len
+  let add_section sec =
+    Bytes.blit sec.sbytes 0 out !cur sec.slen;
+    cur := !cur + sec.slen
   in
   let pad_to align = cur := align_up !cur align in
   (* ELF header, final values *)
@@ -1940,7 +1983,7 @@ let build_elf st =
              go (List.rev !fbucket) !dbucket
        end
        else if type_of name <> 8 (* not NOBITS *) then
-         add_buffer (get_section st name).sbuf)
+         add_section (get_section st name))
     final_names;
   (* apply recorded branch patches in place; sections that did
      not make final_names or are NOBITS had their patch land in
@@ -2058,15 +2101,20 @@ let bucket_of_parse_why why =
              "parse/"
              ^ String.map (fun c -> if c = ' ' then '_' else c) why)
 
-let new_state () =
+let new_state ?(src_len = 0) () =
+  (* presize from source length: labels run ~1 per 350 src
+     bytes and .text ~src/4 on corpus units; growing the
+     label table from 256 rehashes every key per doubling *)
   { sections = Hashtbl.create 8; sec_order = []; cur = ".text";
-    cur_sec = None;
-    labels = Hashtbl.create 256; label_order = [];
+    cur_sec = None; cur_no_inst = false;
+    text_hint = min 8388608 (src_len / 4);
+    labels = Hashtbl.create (max 256 (min 65536 (src_len / 256)));
+    label_order = [];
     globals = Hashtbl.create 64; weaks = Hashtbl.create 64;
     types = Hashtbl.create 64;
     aliases = Hashtbl.create 64; alias_order = [];
     relocs = []; fixups = [];
-    referenced = Hashtbl.create 64; ref_order = [];
+    referenced = Hashtbl.create 256; ref_order = [];
     reject_bucket = None;
     rm_scratch = Bytes.create 32; rm_len = 0;
     rm_rex_b = false; rm_rex_x = false; rm_force_rex = false;
@@ -2120,7 +2168,7 @@ let encode_string_classified (src : string) : (string, reject) result =
      Fallback guarantee: neither stage may escape as an exception
      (a crash would skip the as fallback and the batch summary);
      any surprise is an internal reject, counted separately. *)
-  let st = new_state () in
+  let st = new_state ~src_len:(String.length src) () in
   let parse_result =
     try
       ignore (get_section st ".text");
