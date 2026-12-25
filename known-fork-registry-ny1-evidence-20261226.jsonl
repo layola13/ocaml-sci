@@ -215,3 +215,220 @@
 {"shape": "p215_cred_nullout1", "phase": "before", "match": false, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
 {"shape": "p216_cred_nullout2", "phase": "before", "match": false, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
 {"shape": "p217_cred_nullout3", "phase": "before", "match": false, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [-11, "", ""], "c": [42, "ok\n", ""]}
+{"shape": "p001_li_live_path", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p002_li_empty", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p003_li_nullptr_len0", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p004_li_nullptr_len5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p005_li_neglen", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p006_li_huge62len", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p007_li_len107", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p008_li_len108", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p009_li_len200", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p010_li_nulpath", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p011_li_nullout", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p012_li_twice_same", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p013_cn_miss", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p014_cn_empty", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p015_cn_nullptr_len0", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p016_cn_nullptr_len5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p017_cn_neglen", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p018_cn_huge62len", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p019_cn_len107_miss", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p020_cn_len108", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p021_cn_nulpath", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p022_cn_nullout", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p023_cn_live_path_accept", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p024_la_null", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p025_ca_null", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p026_la_small5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p027_ca_small5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p028_la_neg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p029_ca_neg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p030_la_huge62", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p031_ca_huge62", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p032_la_id1000000", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p033_ca_id1000000", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p034_la_fdalias", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p035_ca_fdalias", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p036_la_unk424242", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p037_ca_unk424242", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p038_la_cross_unixstream", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p039_ca_cross_unixstream", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p040_la_cross_unixlistener", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p041_ca_cross_unixlistener", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p042_la_cross_udp", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p043_ca_cross_udp", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p044_la_cross_netaddr", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p045_ca_cross_netaddr", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p046_la_cross_tcpstream", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p047_ca_cross_tcpstream", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p048_la_live_unn", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p049_la_live_path", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p050_la_after_free", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p051_ca_after_free", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p052_la_alias_bit63", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p053_ca_live_abs", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p054_ca_miss_abs", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p055_la_nullout", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p056_ca_nullout_unk", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p057_ac_null", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p058_aa_null", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p059_ac_small5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p060_aa_small5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p061_ac_neg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p062_aa_neg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p063_ac_huge62", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p064_aa_huge62", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p065_ac_id1000000", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p066_aa_id1000000", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p067_ac_fdalias", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p068_aa_fdalias", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p069_ac_unk424242", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p070_aa_unk424242", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p071_ac_cross_unixstream", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p072_ac_cross_udp", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p073_ac_cross_unixdgram", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p074_ac_cross_netaddr", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p075_ac_cross_unixaddr", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p076_ac_cross_tcpstream", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p077_ac_live", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p078_aa_live", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p079_ac_alias_bit63", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p080_ac_cross_tcplistener_live", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p081_ac_nullout", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p082_aa_nullouta", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p083_aa_nullout", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p084_listener_local_addr_null", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p085_listener_local_addr_small5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p086_listener_local_addr_neg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p087_listener_local_addr_huge62", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p088_listener_local_addr_id1000000", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p089_listener_local_addr_fdalias", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p090_listener_local_addr_unk424242", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p091_listener_local_addr_nullout", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p092_listener_try_clone_null", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p093_listener_try_clone_small5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p094_listener_try_clone_neg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p095_listener_try_clone_huge62", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p096_listener_try_clone_id1000000", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p097_listener_try_clone_fdalias", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p098_listener_try_clone_unk424242", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p099_listener_try_clone_nullout", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p100_stream_local_addr_null", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p101_stream_local_addr_small5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p102_stream_local_addr_neg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p103_stream_local_addr_huge62", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p104_stream_local_addr_id1000000", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p105_stream_local_addr_fdalias", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p106_stream_local_addr_unk424242", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p107_stream_local_addr_nullout", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p108_stream_peer_addr_null", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p109_stream_peer_addr_small5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p110_stream_peer_addr_neg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p111_stream_peer_addr_huge62", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p112_stream_peer_addr_id1000000", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p113_stream_peer_addr_fdalias", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p114_stream_peer_addr_unk424242", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p115_stream_peer_addr_nullout", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p116_stream_try_clone_null", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p117_stream_try_clone_small5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p118_stream_try_clone_neg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p119_stream_try_clone_huge62", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p120_stream_try_clone_id1000000", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p121_stream_try_clone_fdalias", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p122_stream_try_clone_unk424242", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p123_stream_try_clone_nullout", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p124_listener_local_addr_cross_unixstream", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p125_listener_local_addr_cross_udp", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p126_listener_local_addr_cross_unixdgram", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p127_listener_local_addr_cross_netaddr", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p128_listener_local_addr_cross_unixaddr", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p129_listener_try_clone_cross_unixstream", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p130_listener_try_clone_cross_udp", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p131_listener_try_clone_cross_unixdgram", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p132_listener_try_clone_cross_netaddr", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p133_stream_local_addr_cross_unixlistener", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p134_stream_local_addr_cross_udp", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p135_stream_local_addr_cross_unixdgram", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p136_stream_local_addr_cross_netaddr", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p137_stream_local_addr_cross_unixaddr", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p138_stream_peer_addr_cross_unixlistener", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p139_stream_peer_addr_cross_udp", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p140_stream_peer_addr_cross_unixdgram", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p141_stream_peer_addr_cross_netaddr", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p142_stream_try_clone_cross_unixlistener", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p143_stream_try_clone_cross_udp", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p144_stream_try_clone_cross_unixdgram", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p145_stream_try_clone_cross_netaddr", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p146_listener_local_live_path", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p147_listener_local_live_abs_reconnect", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p148_listener_clone_live", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p149_listener_clone_alias", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p150_stream_local_live_pair", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p151_stream_peer_live_pair", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p152_stream_local_live_connect", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p153_stream_clone_live", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p154_stream_clone_alias", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p155_stream_local_cross_tcplistener", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p156_listener_local_cross_tcpstream", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p157_listener_from_raw_fd_neg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p158_listener_from_raw_fd_neg5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p159_listener_from_raw_fd_zero", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p160_listener_from_raw_fd_small5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p161_listener_from_raw_fd_huge62", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p162_listener_from_raw_fd_bit63", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p163_listener_from_raw_fd_big32", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p164_listener_from_raw_fd_invalid999999", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p165_listener_from_raw_fd_bit63p5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p166_listener_from_raw_fd_nullout", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p167_listener_from_raw_fd_neg_nullout", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p168_stream_from_raw_fd_neg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p169_stream_from_raw_fd_neg5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p170_stream_from_raw_fd_zero", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p171_stream_from_raw_fd_small5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p172_stream_from_raw_fd_huge62", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p173_stream_from_raw_fd_bit63", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p174_stream_from_raw_fd_big32", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p175_stream_from_raw_fd_invalid999999", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p176_stream_from_raw_fd_bit63p5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p177_stream_from_raw_fd_nullout", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p178_stream_from_raw_fd_neg_nullout", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p179_listener_raw_invalid_local", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p180_stream_raw_invalid_peer", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p181_stream_raw_invalid_clone", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p182_listener_raw_invalid_clone", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p183_stream_raw_stdio_clone", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p184_pair_live", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p185_pair_nullout1", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p186_pair_nullout2", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p187_pair_same_slot", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p188_pc_unk_default", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p189_pc_unk_roundtrip", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p190_pc_null_roundtrip", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p191_pc_neg_roundtrip", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p192_pc_huge62_roundtrip", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p193_pc_alias_bit63", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p194_pc_live_default", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p195_pc_live_set_get", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p196_pc_clone_default", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p197_pc_val_neg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p198_pc_val_huge62", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p199_pc_cross_listener", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p200_pc_nullout", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p201_mark_null", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p202_mark_small5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p203_mark_neg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p204_mark_huge62", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p205_mark_live_hugeval", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p206_mark_cross_udp", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p207_cred_live", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p208_cred_null", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p209_cred_small5", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p210_cred_neg", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p211_cred_huge62", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p212_cred_cross_unixlistener", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p213_cred_cross_udp", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p214_cred_cross_netaddr", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p215_cred_nullout1", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p216_cred_nullout2", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
+{"shape": "p217_cred_nullout3", "phase": "after", "match": true, "silent": false, "interp": [1, "", "error[Runtime]: store to non-pointer\n"], "asm": [1, "", "error[Runtime]: store to non-pointer\n"], "c": [1, "", "error[Runtime]: store to non-pointer\n"]}
