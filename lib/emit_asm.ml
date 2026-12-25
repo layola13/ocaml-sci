@@ -46694,7 +46694,7 @@ e ".Lmp_fin_fail1:";
     e ".Lnct_nonzero2:";
     e "    mov rax, 2147483648000000000";
     e "    cmp rsi, rax";
-    e "    jl .Lnct_go";
+    e "    jl .Lnct_nonzero";
     e "    mov edx, 3";
     e "    xor eax, eax";
     e "    ret";
