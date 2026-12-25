@@ -202089,11 +202089,9 @@ L_D:
     !port
     return 42|}
     (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
-  try4_all "nc1 ct_refused"
-    {|@const OK = utf8:"ok
-"
-@const BAD = utf8:"bad
-"
+  try4_all "nc1 ct_portneg_badhost"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
 @const LOOP = utf8:"127.0.0.1"
 @const LHOST = utf8:"localhost"
 @const BADIP = utf8:"bad host name!!"
@@ -202154,8 +202152,8 @@ L_E:
     store slot+0, 777 as i64
     store slot2+0, 888 as i64
     store buf+0, 0 as i64
-    st = call @sa_std_net_tcp_connect_timeout(&LOOP, 9, 1, 5000000000, slot)
-    c = call @chk(st, 3)
+    st = call @sa_std_net_tcp_connect_timeout(&BADIP, 15, n1, 5000000000, slot)
+    c = call @chk(st, 6)
     cnt = add cnt, c
     !c
     v = load slot+0 as i64
@@ -202193,10 +202191,7 @@ L_D:
     !p
     !port
     return 42|}
-    (42, "ok
-", "") (42, "ok
-", "") (42, "ok
-", "");
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
   try4_all "nc1 cd_cross_listener"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
