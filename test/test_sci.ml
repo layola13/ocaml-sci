@@ -210700,7 +210700,7 @@ L_D:
     return 42
 |}
     (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
-  try4_all "np1 gw_null_out"
+  try4_all "np1 gw_after_close_kept"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
 @const LOOP = utf8:"127.0.0.1"
@@ -210800,11 +210800,24 @@ L_E:
     !c
     h2 = load slot+0 as i64
     store slot+0, 777 as i64
-    st = call @sa_net_tcp_stream_write_timeout(h, np)
+    st = call @sa_net_tcp_stream_set_write_timeout(h, 16180)
     c = call @chk(st, 0)
     cnt = add cnt, c
     !c
-    done = eq cnt, 4
+    t = call @sa_net_tcp_stream_close(h)
+    c = call @chk(t, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_net_tcp_stream_write_timeout(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 16180)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    done = eq cnt, 7
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
@@ -210835,7 +210848,7 @@ L_D:
     !port
     return 42
 |}
-    (1, "", "error[Runtime]: store to non-pointer\n") (1, "", "error[Runtime]: store to non-pointer\n") (1, "", "error[Runtime]: store to non-pointer\n");
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
   try4_all "np1 nb_cross_udp"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
