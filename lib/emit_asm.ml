@@ -141515,7 +141515,39 @@ sa_mysql_result_warnings:
   end;
   !tui_needed
 
-let emit_asm ?(link = Static) ?(mode = Whole) m =
+let emit_asm ?(link = Static) ?(mode = Whole) ?dce m =
+  (* DCE (lib/dce.ml, sci --dce std|full): explicit ?dce wins,
+     then SA_DCE, then the default -- std in whole-program mode
+     (sci's default; only unreachable sa_std bodies drop, user
+     code always stays), off in object/runtime mode where every
+     definition is cross-unit visible and --gc-sections over
+     SA_FUNCTION_SECTIONS is the link-time DCE. *)
+  let dce_mode =
+    match dce with
+    | Some d -> d
+    | None ->
+        (match Sys.getenv_opt "SA_DCE" with
+         | Some v ->
+             (match Dce.mode_of_string v with
+              | Some d -> d
+              | None ->
+                  raise (Emit_error
+                           (Printf.sprintf
+                              "SA_DCE expects std|full|off (got '%s')" v)))
+         | None -> if mode = Whole then Dce.Std else Dce.Off)
+  in
+  let dce_result =
+    if mode = Whole then Dce.analyze m dce_mode else Dce.empty_result
+  in
+  (match Sys.getenv_opt "SA_DCE_STATS" with
+   | Some v when v <> "" && v <> "0" ->
+       Printf.eprintf
+         "[dce] mode=%s emit_mode=%s live_funcs=%d dead_funcs=%d dead_insts=%d dead_consts=%d\n%!"
+         (Dce.mode_name dce_mode)
+         (match mode with Whole -> "whole" | Object -> "object" | Runtime -> "runtime")
+         dce_result.Dce.live_funcs dce_result.Dce.dead_funcs
+         dce_result.Dce.dead_insts dce_result.Dce.dead_const_count
+   | _ -> ());
   let inline_plan =
     match Sys.getenv_opt "SA_NO_INLINE" with
     | None | Some "0" -> Some (Inline_asm.prepare m)
@@ -141954,10 +141986,16 @@ sa_memmove_rcx:
       m.sigs
   end;
   let bare_aliases = ref 0 in
+  if dce_result.Dce.dead_funcs > 0 || dce_result.Dce.dead_const_count > 0
+  then
+    e (Printf.sprintf "# dce mode=%s dead_funcs=%d dead_consts=%d"
+         (Dce.mode_name dce_mode) dce_result.Dce.dead_funcs
+         dce_result.Dce.dead_const_count);
   if mode <> Runtime then
     List.iter
       (fun fsig ->
          if has_body fsig
+            && not (Hashtbl.mem dce_result.Dce.dead_fids fsig.fid)
             && not (mode = Object && fsig.fkind = Test_func)
          then begin
            (* hark sla-size: SLA copy/release helpers are generated
@@ -142112,6 +142150,7 @@ sa_memmove_rcx:
     texts;
   List.iter
     (fun c ->
+       if not (Hashtbl.mem dce_result.Dce.dead_consts c.cname) then begin
        (* U0 hygiene: function-pointer tables need dynamic relocations
           in PIE mode; .rodata would force TEXTREL.  Static output
           keeps the historical .rodata placement byte-for-byte. *)
@@ -142144,7 +142183,8 @@ sa_memmove_rcx:
             e (Printf.sprintf "    .fill %d, 1, %d" n
                  (match c.crepeat_byte with Some b -> b | None -> 0))
         | None ->
-            e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes)))))
+            e (Printf.sprintf "    .ascii \"%s\"" (escape_ascii c.cbytes))));
+       end)
     m.consts;
   end;
   (* GNU-stack note in every mode: whole-static used to omit it,

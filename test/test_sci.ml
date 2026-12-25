@@ -7332,6 +7332,69 @@ let test_object_mode () =
      report "object mode cross-unit link and run" false
        (Printexc.to_string e))
 
+(* DCE (sci --dce std|full, 2026-12-25): whole mode std drops
+   only unreachable sa_std-origin bodies (user code always
+   stays), full drops every unreachable function plus consts
+   only they referenced; roots are main/@export/@ffi_wrapper/
+   @test/@gpu and vtable slots of live consts.  Object mode
+   never prunes (cross-unit sa_f_ symbols). *)
+let test_dce () =
+  let contains hay needle =
+    let hn = String.length hay and nn = String.length needle in
+    let rec go i =
+      i + nn <= hn && (String.sub hay i nn = needle || go (i + 1))
+    in
+    nn = 0 || go 0
+  in
+  let src =
+    "@extern sa_print_bytes(&msg: ptr, len: u64) -> void\n"
+    ^ "@const OK_MSG = utf8:\"ok\\n\"\n"
+    ^ "@const DEAD_MSG = utf8:\"dead payload\\n\"\n"
+    ^ "@const VT = vtable { call = @dbl }\n"
+    ^ "@dbl(&self: ptr) -> i64:\nL_E:\n"
+    ^ "    v = load self+0 as i64\n    r = add v, v\n"
+    ^ "    !v\n    !self\n    return r\n"
+    ^ "@dead_helper(x: i64) -> i64:\nL_E:\n"
+    ^ "    call @sa_print_bytes(&DEAD_MSG, 10)\n"
+    ^ "    r = add x, 1\n    !x\n    return r\n"
+    ^ "@export kept_export(x: i64) -> i64:\nL_E:\n"
+    ^ "    r = add x, 1\n    !x\n    return r\n"
+    ^ "@main() -> i32:\nL_E:\n"
+    ^ "    vt = &VT\n    fncell = load vt+0 as ptr\n    !vt\n"
+    ^ "    !fncell\n"
+    ^ "    call @sa_print_bytes(&OK_MSG, 3)\n    return 0\n"
+  in
+  let emit ?mode ?dce () =
+    let m = Compile.load_source ~filename:"<test>" src in
+    ignore (Compile.verify m);
+    Emit_asm.emit_asm ?mode ?dce m
+  in
+  (try
+     let off = emit ~dce:Dce.Off () in
+     let std = emit ~dce:Dce.Std () in
+     let full = emit ~dce:Dce.Full () in
+     report "dce off emits dead function and const"
+       (contains off "sa_f_dead_helper:" && contains off "dead payload")
+       "off mode pruned something";
+     report "dce std keeps user dead function"
+       (contains std "sa_f_dead_helper:")
+       "std mode dropped user code";
+     report "dce full drops dead function and its const"
+       (not (contains full "sa_f_dead_helper:")
+        && not (contains full "dead payload")
+        && contains full "# dce mode=full dead_funcs=1 dead_consts=1")
+       "full mode kept dead code";
+     report "dce full keeps vtable slot and @export roots"
+       (contains full "sa_f_dbl:" && contains full "sa_f_kept_export:"
+        && contains full "sa_f_main:")
+       "full mode dropped a root";
+     let obj = emit ~mode:Emit_asm.Object ~dce:Dce.Full () in
+     report "dce object mode never prunes"
+       (contains obj "sa_f_dead_helper:")
+       "object mode pruned a cross-unit-visible symbol"
+   with e ->
+     report "dce" false (Printexc.to_string e))
+
 (* Direct .o U1: Obj_parse ADT + shape classification over the
    object-mode subset.  Every directive/operand form the object
    emitter produces parses; anything outside is a whole-unit
@@ -38392,6 +38455,7 @@ let () =
   test_thr_s2 ();
   test_sigpipe_asm ();
   test_object_mode ();
+  test_dce ();
   test_gc_modify_inline ();
   test_gc_alloc_st_inline ();
   test_obj_parse ();

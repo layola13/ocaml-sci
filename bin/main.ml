@@ -38,6 +38,12 @@ let usage =
   \        [--strip]  release density mode (H18 regalloc+density switches;\n\
   \                   ~4.7x build-asm time, smaller .text; NOT default;\n\
   \                   symbol stripping stays a packaging step)\n\
+  \        [--dce std|full|off]  dead-code elimination (sci --dce):\n\
+  \                   std drops unreachable sa_std bodies only (whole-mode\n\
+  \                   default), full drops every unreachable function and\n\
+  \                   dead const, off emits everything; object/runtime\n\
+  \                   never prune (cross-unit symbols; link --gc-sections\n\
+  \                   is the DCE there).  SA_DCE env sets the same.\n\
   \                                           x86-64 GNU assembler output\n\
   \  build-js <file.sa> [-o out.mjs] [--format esm|cjs]\n\
   \  build-ll <file.sa> [-o out.ll]           LLVM IR text\n\
@@ -177,6 +183,10 @@ let split_options args =
     | x :: rest when String.length x > 7 && String.sub x 0 7 = "--link=" ->
         value_opts := ("link", String.sub x 7 (String.length x - 7)) :: !value_opts;
         go rest
+    | "--dce" :: v :: rest ->
+        flags := ("dce=" ^ v) :: !flags; go rest
+    | x :: rest when String.length x > 6 && String.sub x 0 6 = "--dce=" ->
+        flags := String.sub x 2 (String.length x - 2) :: !flags; go rest
     | "--object" :: rest -> flags := "object" :: !flags; go rest
     | "--emit-obj" :: rest -> flags := "emit-obj" :: !flags; go rest
     | "--runtime" :: rest -> flags := "runtime" :: !flags; go rest
@@ -325,7 +335,22 @@ let do_build_asm_one ?contents ?root_lines opts flags path =
     | (false, true) -> Emit_asm.Runtime
     | (false, false) -> Emit_asm.Whole
   in
-  let src = Emit_asm.emit_asm ~link ~mode m in
+  let dce =
+    match
+      List.find_opt
+        (fun f -> String.length f > 4 && String.sub f 0 4 = "dce=")
+        flags
+    with
+    | None -> None
+    | Some f ->
+        let v = String.sub f 4 (String.length f - 4) in
+        (match Dce.mode_of_string v with
+         | Some d -> Some d
+         | None ->
+             Printf.eprintf "error: --dce expects std|full|off (got '%s')\n%!" v;
+             exit 2)
+  in
+  let src = Emit_asm.emit_asm ~link ~mode ?dce m in
   (* Direct .o U1 (docs/OBJECT_MODE.md): SA_OBJ_STATS=1 parses the
      object-mode .s into the Obj_parse ADT and reports shape
      coverage / whole-unit fallback on stderr.  Observation only:
