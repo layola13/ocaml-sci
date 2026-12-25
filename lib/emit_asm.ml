@@ -74305,13 +74305,16 @@ end;
          "sa_net_unix_addr_abstract_ptr"; "sa_net_unix_addr_abstract_len";
          "sa_net_unix_addr_free" ]
   then begin
-    (* .Lsa_net_unix_new_addr: rdi=kind rsi=src rdx=len -> rax=blk|0 *)
+    (* .Lsa_net_unix_new_addr: rdi=kind rsi=src rdx=len -> rax=blk|0
+       (nx1 95211: 4096 blk, bytes cap 4000, magic at +4080 so the
+       plain addr guard .Lnua_blk can tell addr blks from sock/
+       net_addr blks and free can tombstone) *)
     e ".Lsa_net_unix_new_addr:";
     e "    sub rsp, 40";
     e "    mov [rsp], rdi";
     e "    mov [rsp+8], rsi";
     e "    mov [rsp+16], rdx";
-    e "    mov r11, 256";
+    e "    mov r11, 4096";
     e "    call .Lsa_net_alloc";
     e "    test rax, rax";
     e "    jz .Lnuna_done0";
@@ -74320,9 +74323,9 @@ end;
     e "    mov [rax], rcx";
     e "    mov rcx, [rsp+16]";
     e "    mov [rax+8], rcx";
-    e "    cmp rcx, 200";
+    e "    cmp rcx, 4000";
     e "    jbe .Lnuna_copy";
-    e "    mov ecx, 200";
+    e "    mov ecx, 4000";
     e ".Lnuna_copy:";
     e "    mov rsi, [rsp+8]";
     e "    mov rax, [rsp+24]";
@@ -74331,6 +74334,7 @@ end;
     e "    rep movsb";
     e "    mov byte ptr [rdi], 0";
     e "    mov rax, [rsp+24]";
+    e "    mov dword ptr [rax+4080], 1145130581";
     e "    add rsp, 40";
     e "    ret";
     e ".Lnuna_done0:";
@@ -74762,6 +74766,14 @@ end;
          e "    mov rax, rdx";
          e "    mov qword ptr [rax], 0";
          e (Printf.sprintf "    mov edi, %d" kind);
+         if kind = 1 then begin
+           (* nx1 (95211): empty pathname is unnamed kind0,
+              was kind1 with len0 (interp/emit_c kind0) *)
+           e "    cmp qword ptr [rsp+8], 0";
+           e (Printf.sprintf "    jne %s" (".Lunaddr_k_" ^ nm));
+           e "    xor edi, edi";
+           e (".Lunaddr_k_" ^ nm ^ ":")
+         end;
          e "    mov rsi, [rsp]";
          e "    mov rdx, [rsp+8]";
          e "    call .Lsa_net_unix_new_addr";
@@ -75187,11 +75199,42 @@ end;
        end)
     [ ("sa_std_net_unix_datagram_recv_from", 0);
       ("sa_std_net_unix_datagram_peek_from", 2) ];
+  (* nx1 (95211): plain sa_net_unix_addr 7-name guard.
+     .Lnua_blk rdi=handle -> rax=blk|0: i63 handle must be a
+     heap addr blk (magic+4080, kind 0..2); forged/small/
+     cross-class (sock/net_addr)/freed handles miss instead
+     of the raw [rdi] deref (SIGSEGV / silent kind from a
+     foreign blk).  Miss shapes mirror interp/emit_c:
+     kind0, is_unnamed1, ptr null, len0, free status2.
+     free tombstones the magic. *)
+  e ".Lnua_blk:";
+  e "    shl rdi, 1";
+  e "    sar rdi, 1";
+  e "    lea rax, [rip + sa_heap]";
+  e "    cmp rdi, rax";
+  e "    jl .Lnua_blk_miss";
+  e "    mov rcx, [rip + sa_heap_cursor]";
+  e "    add rcx, rax";
+  e "    cmp rdi, rcx";
+  e "    jge .Lnua_blk_miss";
+  e "    sub rcx, rdi";
+  e "    cmp rcx, 4096";
+  e "    jl .Lnua_blk_miss";
+  e "    cmp dword ptr [rdi+4080], 1145130581";
+  e "    jne .Lnua_blk_miss";
+  e "    cmp qword ptr [rdi], 2";
+  e "    ja .Lnua_blk_miss";
+  e "    mov rax, rdi";
+  e "    ret";
+  e ".Lnua_blk_miss:";
+  e "    xor eax, eax";
+  e "    ret";
   if declared "sa_net_unix_addr_kind" && not (defined "sa_net_unix_addr_kind") then begin
     e "sa_net_unix_addr_kind:";
-    e "    test rdi, rdi";
+    e "    call .Lnua_blk";
+    e "    test rax, rax";
     e "    jz .Lnuak_zero";
-    e "    mov eax, [rdi]";
+    e "    mov rax, [rax]";
     e "    ret";
     e ".Lnuak_zero:";
     e "    xor eax, eax";
@@ -75199,29 +75242,28 @@ end;
   end;
   if declared "sa_net_unix_addr_is_unnamed" && not (defined "sa_net_unix_addr_is_unnamed") then begin
     e "sa_net_unix_addr_is_unnamed:";
-    e "    test rdi, rdi";
+    e "    call .Lnua_blk";
+    e "    test rax, rax";
     e "    jz .Lnuaunn_one";
-    e "    cmp dword ptr [rdi], 0";
-    e "    jne .Lnuak_zero2";
-    e ".Lnuak_one:";
-    e "    mov eax, 1";
-    e "    ret";
-    e ".Lnuak_zero2:";
-    e "    xor eax, eax";
-    e "    ret";
+    e "    cmp qword ptr [rax], 0";
+    e "    jne .Lnuaunn_zero";
     e ".Lnuaunn_one:";
     e "    mov eax, 1";
+    e "    ret";
+    e ".Lnuaunn_zero:";
+    e "    xor eax, eax";
     e "    ret"
   end;
   List.iter
     (fun (nm, kind) ->
        if declared nm && not (defined nm) then begin
          e (nm ^ ":");
-         e "    test rdi, rdi";
+         e "    call .Lnua_blk";
+         e "    test rax, rax";
          e (Printf.sprintf "    jz %s" (".Lnuaptr_" ^ nm));
-         e (Printf.sprintf "    cmp dword ptr [rdi], %d" kind);
+         e (Printf.sprintf "    cmp qword ptr [rax], %d" kind);
          e (Printf.sprintf "    jne %s" (".Lnuaptr_" ^ nm));
-         e "    lea rax, [rdi+16]";
+         e "    lea rax, [rax+16]";
          e "    ret";
          e (".Lnuaptr_" ^ nm ^ ":");
          e "    xor eax, eax";
@@ -75233,11 +75275,12 @@ end;
     (fun (nm, kind) ->
        if declared nm && not (defined nm) then begin
          e (nm ^ ":");
-         e "    test rdi, rdi";
+         e "    call .Lnua_blk";
+         e "    test rax, rax";
          e (Printf.sprintf "    jz %s" (".Lnualen_" ^ nm));
-         e (Printf.sprintf "    cmp dword ptr [rdi], %d" kind);
+         e (Printf.sprintf "    cmp qword ptr [rax], %d" kind);
          e (Printf.sprintf "    jne %s" (".Lnualen_" ^ nm));
-         e "    mov rax, [rdi+8]";
+         e "    mov rax, [rax+8]";
          e "    ret";
          e (".Lnualen_" ^ nm ^ ":");
          e "    xor eax, eax";
@@ -75247,8 +75290,10 @@ end;
       ("sa_net_unix_addr_abstract_len", 2) ];
   if declared "sa_net_unix_addr_free" && not (defined "sa_net_unix_addr_free") then begin
     e "sa_net_unix_addr_free:";
-    e "    test rdi, rdi";
+    e "    call .Lnua_blk";
+    e "    test rax, rax";
     e "    jz .Lnufree_bad";
+    e "    mov dword ptr [rax+4080], 0";
     e "    xor eax, eax";
     e "    xor edx, edx";
     e "    ret";
