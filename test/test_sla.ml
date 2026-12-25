@@ -6231,7 +6231,29 @@ let test_cap_contract () =
      @capability(fs) fn b() -> i32 { \
        return ext_read() + ext_read(); }\n\
      fn main() -> i32 { return 0; }"
-    "used more than once"
+    "used more than once";
+  (* contract metadata lines pass the flattener end to end:
+     registration + assume_cap grant + token call *)
+  expect_run "capability annotated program runs through flattener"
+    "@capability(fs) fn read_it() -> i32 { return 7; }\n\
+     @capability(fs) fn main() -> i32 { return read_it() + 35; }"
+    42;
+  expect_run "fails annotated program runs through flattener"
+    "@capability(fs) @fails(io) fn fetch() -> i32 { \
+       @handle(io); return 5; }\n\
+     @capability(fs) fn main() -> i32 { return fetch() + 37; }"
+    42;
+  expect_run "overload annotated program runs through flattener"
+    "struct Vec2 { x: i32, y: i32 }\n\
+     @overload Vec2 { @capability(fs) @fails(io) \
+       fn +(self: Vec2, other: Vec2) -> Vec2 { @handle(io); \
+       return Vec2 { x: self.x + other.x, \
+       y: self.y + other.y }; } }\n\
+     @capability(fs) fn main() -> i32 { \
+       let a = Vec2 { x: 2, y: 3 }; \
+       let b = Vec2 { x: 5, y: 7 }; let c = a + b; \
+       return c.x + 35; }"
+    42
 
 
 (* BB user-macro semantics: definition / expansion / hygiene
