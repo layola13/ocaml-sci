@@ -41542,7 +41542,10 @@ sa_fs_write_file_base64|}
     cmp eax, 0
     jl .Lb64d_fail
     mov [rsp+64], rax
+    jmp .Lb64d_b2done
 .Lb64d_b2pad:
+    mov qword ptr [rsp+64], 0
+.Lb64d_b2done:
     mov rax, [rsp+72]
     cmp rax, 61
     je .Lb64d_b3pad
@@ -41551,7 +41554,10 @@ sa_fs_write_file_base64|}
     cmp eax, 0
     jl .Lb64d_fail
     mov [rsp+72], rax
+    jmp .Lb64d_b3done
 .Lb64d_b3pad:
+    mov qword ptr [rsp+72], 0
+.Lb64d_b3done:
     mov rax, [rsp+48]
     shl eax, 2
     mov edx, [rsp+56]
@@ -41562,7 +41568,7 @@ sa_fs_write_file_base64|}
     inc qword ptr [rsp+24]
     inc qword ptr [rsp+40]
     cmp qword ptr [rsp+80], 0
-    je .Lb64d_skip2
+    jne .Lb64d_skip2
     mov rax, [rsp+56]
     and eax, 15
     shl eax, 4
@@ -41575,7 +41581,7 @@ sa_fs_write_file_base64|}
     inc qword ptr [rsp+40]
 .Lb64d_skip2:
     cmp qword ptr [rsp+96], 0
-    je .Lb64d_skip3
+    jne .Lb64d_skip3
     mov rax, [rsp+64]
     and eax, 3
     shl eax, 6
