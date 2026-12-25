@@ -33942,7 +33942,9 @@ static SA_UNUSED int32_t sa_cx_net_unix_listen_path(void *p,
   int32_t err;
   char *path;
   int32_t rc;
-  if (out) sa_cx_slot64(out, 0);
+  /* ny1 (95307): null out loud, interp mem_store */
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   path = sa_cx_fs_path(p, plen, &err);
   if (!path) return err;
   rc = sa_cx_net_unix_listen_common(path[0] ? 1 : 0, path,
@@ -33979,7 +33981,8 @@ static SA_UNUSED int32_t sa_cx_net_unix_connect_path(void *p,
   int32_t err;
   char *path;
   int32_t rc;
-  if (out) sa_cx_slot64(out, 0);
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   path = sa_cx_fs_path(p, plen, &err);
   if (!path) return err;
   rc = sa_cx_net_unix_connect_common(path[0] ? 1 : 0, path,
@@ -33990,7 +33993,8 @@ static SA_UNUSED int32_t sa_cx_net_unix_connect_path(void *p,
 static SA_UNUSED int32_t sa_cx_net_unix_listen_addr(int64_t ah,
                                                     void *out) {
   sa_cx_net_uaddr_ent *e;
-  if (out) sa_cx_slot64(out, 0);
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   e = sa_cx_net_uaddr_find(ah);
   if (!e) return 2;
   return sa_cx_net_unix_listen_common(e->kind, e->bytes, e->len,
@@ -33999,7 +34003,8 @@ static SA_UNUSED int32_t sa_cx_net_unix_listen_addr(int64_t ah,
 static SA_UNUSED int32_t sa_cx_net_unix_connect_addr(int64_t ah,
                                                      void *out) {
   sa_cx_net_uaddr_ent *e;
-  if (out) sa_cx_slot64(out, 0);
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   e = sa_cx_net_uaddr_find(ah);
   if (!e) return 2;
   return sa_cx_net_unix_connect_common(e->kind, e->bytes, e->len,
@@ -34007,9 +34012,14 @@ static SA_UNUSED int32_t sa_cx_net_unix_connect_addr(int64_t ah,
 }
 static SA_UNUSED int32_t sa_cx_net_unix_accept(int64_t lh,
                                                void *out,
-                                               void *outa) {
+                                               void *outa,
+                                               int has_outa) {
   sa_cx_net_fd_ent *e;
-  if (out) sa_cx_slot64(out, 0);
+  sa_cx_guard_store_out(out);
+  /* ny1: accept_addr null outa loud, plain accept
+     passes has_outa=0 */
+  if (has_outa) sa_cx_guard_store_out(outa);
+  sa_cx_slot64(out, 0);
   if (outa) sa_cx_slot64(outa, 0);
   e = sa_cx_net_fd_find(lh, 1);
   if (!e) return 2;
@@ -34030,8 +34040,11 @@ static SA_UNUSED int32_t sa_cx_net_unix_accept(int64_t lh,
 }
 static SA_UNUSED int32_t sa_cx_net_unix_pair(void *out1, void *out2,
                                              int dgram) {
-  if (out1) sa_cx_slot64(out1, 0);
-  if (out2) sa_cx_slot64(out2, 0);
+  /* ny1: shared with datagram pair, same loud shape */
+  sa_cx_guard_store_out(out1);
+  sa_cx_guard_store_out(out2);
+  sa_cx_slot64(out1, 0);
+  sa_cx_slot64(out2, 0);
 #if defined(_WIN32)
   (void)dgram;
   return 6;
@@ -34053,7 +34066,8 @@ static SA_UNUSED int32_t sa_cx_net_unix_local_addr(int64_t h,
                                                    int kind,
                                                    void *out) {
   sa_cx_net_fd_ent *e;
-  if (out) sa_cx_slot64(out, 0);
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   e = sa_cx_net_fd_find(h, kind);
   if (!e) return 2;
 #if defined(_WIN32)
@@ -34074,7 +34088,8 @@ static SA_UNUSED int32_t sa_cx_net_unix_peer_addr(int64_t h,
                                                   int kind,
                                                   void *out) {
   sa_cx_net_fd_ent *e;
-  if (out) sa_cx_slot64(out, 0);
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   e = sa_cx_net_fd_find(h, kind);
   if (!e) return 2;
 #if defined(_WIN32)
@@ -34094,6 +34109,9 @@ static SA_UNUSED int32_t sa_cx_net_unix_peer_addr(int64_t h,
 static SA_UNUSED int32_t sa_cx_net_unix_peer_cred(void *op,
                                                   void *ou,
                                                   void *og) {
+  sa_cx_guard_store_out(op);
+  sa_cx_guard_store_out(ou);
+  sa_cx_guard_store_out(og);
 #if defined(_WIN32)
   if (op) sa_cx_slot64(op, (uint64_t)_getpid());
   if (ou) sa_cx_slot64(ou, 0);
@@ -47914,10 +47932,10 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
           Some ([], Printf.sprintf "sa_cx_net_unix_listen_path(%s, %s, %s)"
                 (ptr_p 0) (int_p 1) (ptr_p 2) )
       | "sa_std_net_unix_accept" when n >= 2 ->
-          Some ([], Printf.sprintf "sa_cx_net_unix_accept(%s, %s, 0)"
+          Some ([], Printf.sprintf "sa_cx_net_unix_accept(%s, %s, 0, 0)"
                 (int_p 0) (ptr_p 1) )
       | "sa_std_net_unix_accept_addr" when n >= 3 ->
-          Some ([], Printf.sprintf "sa_cx_net_unix_accept(%s, %s, %s)"
+          Some ([], Printf.sprintf "sa_cx_net_unix_accept(%s, %s, %s, 1)"
                 (int_p 0) (ptr_p 1) (ptr_p 2) )
       | "sa_std_net_unix_connect" when n >= 3 ->
           Some ([], Printf.sprintf "sa_cx_net_unix_connect_path(%s, %s, %s)"
