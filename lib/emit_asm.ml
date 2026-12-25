@@ -118265,6 +118265,8 @@ sa_std_http2_client_request_with_settings:
     e {|.Lh2c_decode_block:
     push rbx
     push r12
+    mov qword ptr [rbp+248], 0
+    mov qword ptr [rbp+256], 0
 .Lh2c_db_loop:
     mov rax, qword ptr [rbp+288]
     cmp rax, qword ptr [rbp+280]
@@ -118291,6 +118293,8 @@ sa_std_http2_client_request_with_settings:
     mov r12, rax
     test rax, rax
     jz .Lh2c_db_lit_name
+    cmp rax, 189
+    ja .Lh2c_db_fail
     mov edi, eax
     call .Lh2c_lookup
     test eax, eax
@@ -118308,6 +118312,9 @@ sa_std_http2_client_request_with_settings:
     jz .Lh2c_db_fail
     mov qword ptr [rbp+336], rax
     mov qword ptr [rbp+344], rdx
+    call .Lh2c_db_guard
+    test eax, eax
+    jnz .Lh2c_db_fail
     call .Lh2c_db_field
     jmp .Lh2c_db_loop
 .Lh2c_db_indexed:
@@ -118316,8 +118323,13 @@ sa_std_http2_client_request_with_settings:
     call .Lh2c_read_int
     cmp rax, 0
     jle .Lh2c_db_fail
+    cmp rax, 189
+    ja .Lh2c_db_fail
     mov edi, eax
     call .Lh2c_lookup
+    test eax, eax
+    jnz .Lh2c_db_fail
+    call .Lh2c_db_guard
     test eax, eax
     jnz .Lh2c_db_fail
     call .Lh2c_db_field
@@ -118330,6 +118342,8 @@ sa_std_http2_client_request_with_settings:
     jl .Lh2c_db_fail
     test rax, rax
     jz .Lh2c_db_inc_name
+    cmp rax, 189
+    ja .Lh2c_db_fail
     mov edi, eax
     call .Lh2c_lookup
     test eax, eax
@@ -118347,6 +118361,9 @@ sa_std_http2_client_request_with_settings:
     jz .Lh2c_db_fail
     mov qword ptr [rbp+336], rax
     mov qword ptr [rbp+344], rdx
+    call .Lh2c_db_guard
+    test eax, eax
+    jnz .Lh2c_db_fail
     call .Lh2c_dyn_insert
     call .Lh2c_db_field
     jmp .Lh2c_db_loop
@@ -118368,6 +118385,22 @@ sa_std_http2_client_request_with_settings:
 .Lh2c_db_out:
     pop r12
     pop rbx
+    ret|};
+    (* HPACK bomb guard mirror: count<=1024, sum(name+value+32)<=65535 *)
+    e {|.Lh2c_db_guard:
+    inc qword ptr [rbp+248]
+    cmp qword ptr [rbp+248], 1024
+    ja .Lh2c_dg_fail
+    mov rax, qword ptr [rbp+328]
+    add rax, qword ptr [rbp+344]
+    add rax, 32
+    add qword ptr [rbp+256], rax
+    cmp qword ptr [rbp+256], 65535
+    ja .Lh2c_dg_fail
+    xor eax, eax
+    ret
+.Lh2c_dg_fail:
+    mov eax, -1
     ret|};
     (* field in name/val slots: status or headers json *)
     e {|.Lh2c_db_field:

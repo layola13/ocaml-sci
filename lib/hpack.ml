@@ -216,17 +216,33 @@ let decode_block d (block : string) : (string * string) list =
     if huff then huff_decode raw else raw
   in
   let fields = ref [] in
+  (* HPACK bomb guard: cap decoded header list at the advertised
+     default SETTINGS maxHeaderListSize (65535, RFC 9113 accounting
+     name+value+32 per field) and 1024 fields; over -> Bad_hpack.
+     A caller-advertised larger setting 6 is not threaded here, so
+     this fails safe (stricter) rather than unbounded. *)
+  let field_count = ref 0 in
+  let list_size = ref 0 in
+  let account (n, v) =
+    incr field_count;
+    if !field_count > 1024 then raise Bad_hpack;
+    list_size := !list_size + String.length n + String.length v + 32;
+    if !list_size > 65535 then raise Bad_hpack
+  in
   while !pos < len do
     let first = byte () in
     if first land 0x80 <> 0 then begin
       let idx = read_int 7 first in
-      fields := lookup d idx :: !fields
+      let e = lookup d idx in
+      account e;
+      fields := e :: !fields
     end
     else if first land 0xC0 = 0x40 then begin
       let idx = read_int 6 first in
       let name = if idx = 0 then read_string () else fst (lookup d idx) in
       let value = read_string () in
       let e = (name, value) in
+      account e;
       insert d e;
       fields := e :: !fields
     end
@@ -241,7 +257,9 @@ let decode_block d (block : string) : (string * string) list =
       let idx = read_int 4 first in
       let name = if idx = 0 then read_string () else fst (lookup d idx) in
       let value = read_string () in
-      fields := (name, value) :: !fields
+      let e = (name, value) in
+      account e;
+      fields := e :: !fields
     end
   done;
   List.rev !fields
