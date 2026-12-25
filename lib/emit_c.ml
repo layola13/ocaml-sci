@@ -33573,7 +33573,7 @@ static SA_UNUSED int32_t sa_cx_net_udp_vectored(
       int64_t n;
       uint64_t sent = 0;
       int64_t rc = sa_cx_net_udp_send_to_na(e, buf, blen, &na,
-                                            &sent);
+                                            &sent, 1);
       if (rc != 0) return 6;
       n = (int64_t)sent;
       total += n;
