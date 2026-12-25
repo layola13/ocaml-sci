@@ -1126,6 +1126,29 @@ let parse_operand_slice src lo0 hi0 : operand =
   let lo = skip_ws_fwd src lo0 hi0 in
   let hi = skip_ws_bwd src lo hi0 in
   if lo >= hi then raise Bail;
+  (* cold16: first-char dispatch for the operand classes that
+     are disjoint from every later test.  '[' cannot carry a
+     width prefix (those are letter-led) and lo is already
+     ws-trimmed, so the width match + skip_ws_fwd + st check
+     were pure overhead per mem operand.  Digit/sign-led
+     slices cannot be width/reg/label forms (all ident-led),
+     so they go straight to the immediate parse instead of
+     pack_slice + slice-table hash miss first.  '.'/'_'/'$'-led
+     slices cannot be registers (letter-led) or width forms,
+     so they skip the hot pack and the slice-table hash scan
+     over the whole label name; a non-ident tail Bails exactly
+     where the old label-then-imm fallthrough Bailed.  Every
+     other first char takes the original path unchanged. *)
+  match src.[lo] with
+  | '[' ->
+      if hi - lo < 2 || src.[hi - 1] <> ']' then raise Bail;
+      parse_mem_slice src (lo + 1) (hi - 1) 0
+  | '0' .. '9' | '-' | '+' ->
+      imm_operand_int (parse_imm_slice_int src lo hi)
+  | '.' | '_' | '$' ->
+      if scan_ident src lo hi = hi then Label (String.sub src lo (hi - lo))
+      else raise Bail
+  | _ ->
   let width, rlo =
     match src.[lo] with
     | 'b' when starts_with_slice src lo hi "byte ptr " -> (8, lo + 9)
