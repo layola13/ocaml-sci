@@ -193107,13 +193107,1641 @@ L_D:
     !fdv
     return 42|} in
      panb1_count t "call .Lfd_blk" = 4
-     && panb1_count t "call .Lpfd_blk" = 6
+     && panb1_count t "call .Lpfd_blk" = 7
      && panb1_count t "call .Lsa_file_lookup" = 7
      && panb1_count t "call .Lsa_file_register" = 4
      && panb1_count t "jz .Lsf_loud_store" = 6
      && panb1_count t ".Lpfd_sigtab:" = 1
      && panb1_count t "sa_std_fd_dup_raw:" = 1
      && panb1_count t "sa_std_pidfd_wait:" = 1);
+  (* pr1 (92642): sa_std_process handle/status
+     23 names guard.  ASM process arms dereferenced
+     forged/small/descriptor handles (SIGSEGV),
+     pre-zeroed wait/try/read slots on miss, close
+     generically closed raw fds (1000001 closed
+     stdout) and never tombstoned, pgid defaulted
+     to pid, negative signals unmapped, read cap
+     unsigned, status continued judged on edi.
+     emit_c null out silently skipped (child/pidfd/
+     read).  Direction interp: heap-range proc blk
+     magic validation, i63 handle/cap/signum, miss
+     2 with slot order preserved, null out loud
+     store (child/pidfd) or err6 (wait/try/read),
+     pgid none -1, close tombstone, OCaml negative
+     signal constants -1..-19 mapped.  Probe 140
+     shapes match40/fork100/silent23 -> match140/
+     fork0/segment silent0. *)
+  try4_all "pr1 child miss forged"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const ECHOP = utf8:"/bin/echo"
+@const HI = utf8:"hi"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_spawn_stream(argv: ptr, alen: u64, outp: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_child_id(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_process_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_kill(h: u64) -> i32
+@extern sa_std_process_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_send_process_group_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_kill_process_group(h: u64) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_into_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_read_stdout(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_read_stderr(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@extern sa_std_process_exit_status_code(raw: i64) -> i64
+@extern sa_std_process_exit_status_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_core_dumped(raw: i64) -> i64
+@extern sa_std_process_exit_status_stopped_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_continued(raw: i64) -> i64
+@extern sa_std_process_id() -> i64
+@extern sa_std_process_parent_id() -> i64
+@extern sa_std_process_user_id() -> i64
+@extern sa_std_process_group_id() -> i64
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    slot4 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    store slot4+0, 777 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_process_child_id(424242, slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !fdv
+    !slot3
+    !slot4
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "pr1 child live bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const ECHOP = utf8:"/bin/echo"
+@const HI = utf8:"hi"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_spawn_stream(argv: ptr, alen: u64, outp: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_child_id(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_process_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_kill(h: u64) -> i32
+@extern sa_std_process_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_send_process_group_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_kill_process_group(h: u64) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_into_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_read_stdout(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_read_stderr(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@extern sa_std_process_exit_status_code(raw: i64) -> i64
+@extern sa_std_process_exit_status_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_core_dumped(raw: i64) -> i64
+@extern sa_std_process_exit_status_stopped_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_continued(raw: i64) -> i64
+@extern sa_std_process_id() -> i64
+@extern sa_std_process_parent_id() -> i64
+@extern sa_std_process_user_id() -> i64
+@extern sa_std_process_group_id() -> i64
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    slot4 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    store slot4+0, 777 as i64
+    store argv+0, &TRUEP as ptr
+    store argv+8, 9 as u64
+    store slot+0, 777 as i64
+    st = call @sa_std_process_spawn(argv, 1, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    i = add h63, h
+    store slot+0, 777 as i64
+    st = call @sa_std_process_child_id(i, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkge(v, 2)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_process_wait(i, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !fdv
+    !slot3
+    !slot4
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "pr1 try sleep notready"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const ECHOP = utf8:"/bin/echo"
+@const HI = utf8:"hi"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_spawn_stream(argv: ptr, alen: u64, outp: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_child_id(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_process_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_kill(h: u64) -> i32
+@extern sa_std_process_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_send_process_group_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_kill_process_group(h: u64) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_into_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_read_stdout(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_read_stderr(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@extern sa_std_process_exit_status_code(raw: i64) -> i64
+@extern sa_std_process_exit_status_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_core_dumped(raw: i64) -> i64
+@extern sa_std_process_exit_status_stopped_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_continued(raw: i64) -> i64
+@extern sa_std_process_id() -> i64
+@extern sa_std_process_parent_id() -> i64
+@extern sa_std_process_user_id() -> i64
+@extern sa_std_process_group_id() -> i64
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    slot4 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    store slot4+0, 777 as i64
+    store argv+0, &SLEEPP as ptr
+    store argv+8, 10 as u64
+    store argv+16, &FIVE as ptr
+    store argv+24, 1 as u64
+    store slot+0, 777 as i64
+    st = call @sa_std_process_spawn(argv, 2, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    st = call @sa_std_process_try_wait(h, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_process_kill(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !fdv
+    !slot3
+    !slot4
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "pr1 send neg sig"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const ECHOP = utf8:"/bin/echo"
+@const HI = utf8:"hi"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_spawn_stream(argv: ptr, alen: u64, outp: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_child_id(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_process_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_kill(h: u64) -> i32
+@extern sa_std_process_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_send_process_group_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_kill_process_group(h: u64) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_into_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_read_stdout(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_read_stderr(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@extern sa_std_process_exit_status_code(raw: i64) -> i64
+@extern sa_std_process_exit_status_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_core_dumped(raw: i64) -> i64
+@extern sa_std_process_exit_status_stopped_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_continued(raw: i64) -> i64
+@extern sa_std_process_id() -> i64
+@extern sa_std_process_parent_id() -> i64
+@extern sa_std_process_user_id() -> i64
+@extern sa_std_process_group_id() -> i64
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    slot4 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    store slot4+0, 777 as i64
+    store argv+0, &SLEEPP as ptr
+    store argv+8, 10 as u64
+    store argv+16, &FIVE as ptr
+    store argv+24, 1 as u64
+    store slot+0, 777 as i64
+    st = call @sa_std_process_spawn(argv, 2, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    st = call @sa_std_process_send_signal(h, n1)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_process_wait_raw(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 6)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !fdv
+    !slot3
+    !slot4
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "pr1 sendpg plain"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const ECHOP = utf8:"/bin/echo"
+@const HI = utf8:"hi"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_spawn_stream(argv: ptr, alen: u64, outp: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_child_id(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_process_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_kill(h: u64) -> i32
+@extern sa_std_process_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_send_process_group_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_kill_process_group(h: u64) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_into_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_read_stdout(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_read_stderr(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@extern sa_std_process_exit_status_code(raw: i64) -> i64
+@extern sa_std_process_exit_status_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_core_dumped(raw: i64) -> i64
+@extern sa_std_process_exit_status_stopped_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_continued(raw: i64) -> i64
+@extern sa_std_process_id() -> i64
+@extern sa_std_process_parent_id() -> i64
+@extern sa_std_process_user_id() -> i64
+@extern sa_std_process_group_id() -> i64
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    slot4 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    store slot4+0, 777 as i64
+    store argv+0, &SLEEPP as ptr
+    store argv+8, 10 as u64
+    store argv+16, &FIVE as ptr
+    store argv+24, 1 as u64
+    store slot+0, 777 as i64
+    st = call @sa_std_process_spawn(argv, 2, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    st = call @sa_std_process_send_process_group_signal(h, 0)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_process_kill(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !fdv
+    !slot3
+    !slot4
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "pr1 read cap neg"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const ECHOP = utf8:"/bin/echo"
+@const HI = utf8:"hi"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_spawn_stream(argv: ptr, alen: u64, outp: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_child_id(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_process_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_kill(h: u64) -> i32
+@extern sa_std_process_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_send_process_group_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_kill_process_group(h: u64) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_into_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_read_stdout(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_read_stderr(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@extern sa_std_process_exit_status_code(raw: i64) -> i64
+@extern sa_std_process_exit_status_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_core_dumped(raw: i64) -> i64
+@extern sa_std_process_exit_status_stopped_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_continued(raw: i64) -> i64
+@extern sa_std_process_id() -> i64
+@extern sa_std_process_parent_id() -> i64
+@extern sa_std_process_user_id() -> i64
+@extern sa_std_process_group_id() -> i64
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    slot4 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    store slot4+0, 777 as i64
+    store argv+0, &ECHOP as ptr
+    store argv+8, 9 as u64
+    store argv+16, &HI as ptr
+    store argv+24, 2 as u64
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    st = call @sa_std_process_spawn_stream(argv, 2, slot, slot2, slot3)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_process_read_stdout(h, buf, n1, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_process_read_stdout(h, buf, 64, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_process_wait(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 6
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !fdv
+    !slot3
+    !slot4
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "pr1 close live tombstone"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const ECHOP = utf8:"/bin/echo"
+@const HI = utf8:"hi"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_spawn_stream(argv: ptr, alen: u64, outp: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_child_id(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_process_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_kill(h: u64) -> i32
+@extern sa_std_process_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_send_process_group_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_kill_process_group(h: u64) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_into_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_read_stdout(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_read_stderr(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@extern sa_std_process_exit_status_code(raw: i64) -> i64
+@extern sa_std_process_exit_status_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_core_dumped(raw: i64) -> i64
+@extern sa_std_process_exit_status_stopped_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_continued(raw: i64) -> i64
+@extern sa_std_process_id() -> i64
+@extern sa_std_process_parent_id() -> i64
+@extern sa_std_process_user_id() -> i64
+@extern sa_std_process_group_id() -> i64
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    slot4 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    store slot4+0, 777 as i64
+    store argv+0, &SLEEPP as ptr
+    store argv+8, 10 as u64
+    store argv+16, &FIVE as ptr
+    store argv+24, 1 as u64
+    store slot+0, 777 as i64
+    st = call @sa_std_process_spawn(argv, 2, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    st = call @sa_std_process_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_process_close(h)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_process_child_id(h, slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !fdv
+    !slot3
+    !slot4
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "pr1 close pidfd handle"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const ECHOP = utf8:"/bin/echo"
+@const HI = utf8:"hi"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_spawn_stream(argv: ptr, alen: u64, outp: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_child_id(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_process_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_kill(h: u64) -> i32
+@extern sa_std_process_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_send_process_group_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_kill_process_group(h: u64) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_into_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_read_stdout(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_read_stderr(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@extern sa_std_process_exit_status_code(raw: i64) -> i64
+@extern sa_std_process_exit_status_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_core_dumped(raw: i64) -> i64
+@extern sa_std_process_exit_status_stopped_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_continued(raw: i64) -> i64
+@extern sa_std_process_id() -> i64
+@extern sa_std_process_parent_id() -> i64
+@extern sa_std_process_user_id() -> i64
+@extern sa_std_process_group_id() -> i64
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    slot4 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    store slot4+0, 777 as i64
+    store argv+0, &TRUEP as ptr
+    store argv+8, 9 as u64
+    store slot+0, 777 as i64
+    st = call @sa_std_process_spawn(argv, 1, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_process_pidfd(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    pf = load slot+0 as i64
+    st = call @sa_std_process_close(pf)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_pidfd_wait(pf, slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_process_wait(h, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 6
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !fdv
+    !slot3
+    !slot4
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "pr1 status continued big32"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const ECHOP = utf8:"/bin/echo"
+@const HI = utf8:"hi"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_spawn_stream(argv: ptr, alen: u64, outp: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_child_id(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_process_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_kill(h: u64) -> i32
+@extern sa_std_process_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_send_process_group_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_kill_process_group(h: u64) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_into_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_read_stdout(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_read_stderr(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@extern sa_std_process_exit_status_code(raw: i64) -> i64
+@extern sa_std_process_exit_status_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_core_dumped(raw: i64) -> i64
+@extern sa_std_process_exit_status_stopped_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_continued(raw: i64) -> i64
+@extern sa_std_process_id() -> i64
+@extern sa_std_process_parent_id() -> i64
+@extern sa_std_process_user_id() -> i64
+@extern sa_std_process_group_id() -> i64
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    slot4 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    store slot4+0, 777 as i64
+    i = add big32, 65535
+    r = call @sa_std_process_exit_status_code(i)
+    c = call @chk(r, 127)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_signal(i)
+    c = call @chk(r, -1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_core_dumped(i)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_stopped_signal(i)
+    c = call @chk(r, -1)
+    cnt = add cnt, c
+    !c
+    r = call @sa_std_process_exit_status_continued(i)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !fdv
+    !slot3
+    !slot4
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "pr1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const PF = utf8:"f5.txt"
+@const TRUEP = utf8:"/bin/true"
+@const SLEEPP = utf8:"/bin/sleep"
+@const ECHOP = utf8:"/bin/echo"
+@const HI = utf8:"hi"
+@const FIVE = utf8:"5"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_fs_open_read(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_fs_file_close(h: u64) -> i32
+@extern sa_std_process_spawn(argv: ptr, alen: u64, out: ptr) -> i32
+@extern sa_std_process_spawn_stream(argv: ptr, alen: u64, outp: ptr, outo: ptr, oute: ptr) -> i32
+@extern sa_std_process_child_id(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait(h: u64, out: ptr) -> i32
+@extern sa_std_process_wait_raw(h: u64, out: ptr) -> i32
+@extern sa_std_process_try_wait(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_try_wait_raw(h: u64, ready: ptr, out: ptr) -> i32
+@extern sa_std_process_kill(h: u64) -> i32
+@extern sa_std_process_send_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_send_process_group_signal(h: u64, sig: i64) -> i32
+@extern sa_std_process_kill_process_group(h: u64) -> i32
+@extern sa_std_process_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_into_pidfd(h: u64, out: ptr) -> i32
+@extern sa_std_process_read_stdout(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_read_stderr(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_process_close(h: u64) -> i32
+@extern sa_std_process_exit_status_code(raw: i64) -> i64
+@extern sa_std_process_exit_status_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_core_dumped(raw: i64) -> i64
+@extern sa_std_process_exit_status_stopped_signal(raw: i64) -> i64
+@extern sa_std_process_exit_status_continued(raw: i64) -> i64
+@extern sa_std_process_id() -> i64
+@extern sa_std_process_parent_id() -> i64
+@extern sa_std_process_user_id() -> i64
+@extern sa_std_process_group_id() -> i64
+@extern sa_std_pidfd_wait(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkge(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = slt v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkle(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = sle v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    r = 0
+    pf = 0
+    fdv = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    slot3 = alloc 64
+    slot4 = alloc 64
+    buf = alloc 64
+    argv = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 777 as i64
+    store slot3+0, 777 as i64
+    store slot4+0, 777 as i64
+    store argv+0, &SLEEPP as ptr
+    store argv+8, 10 as u64
+    store argv+16, &FIVE as ptr
+    store argv+24, 1 as u64
+    store slot+0, 777 as i64
+    st = call @sa_std_process_spawn(argv, 2, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    st = call @sa_std_process_close(h)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    st = call @sa_std_process_close(h)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_process_child_id(h, slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !r
+    !v
+    !buf
+    !argv
+    !pf
+    !fdv
+    !slot3
+    !slot4
+    return 42|} in
+     panb1_count t "call .Lproc_blk" = 14
+     && panb1_count t ".Lproc_blk:" = 1
+     && panb1_count t "call .Lpfd_blk" = 2
+     && panb1_count t "sa_std_process_close:" = 1
+     && panb1_count t "sa_std_process_child_id:" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
