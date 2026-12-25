@@ -205197,7 +205197,7 @@ L_D:
     !p
     !port
     return 42|} in
-     panb1_count t "sa_std_net_udp_set_broadcast:" = 2 && panb1_count t "sa_std_net_udp_broadcast:" = 1 && panb1_count t "sa_std_net_udp_set_ttl:" = 2 && panb1_count t "sa_std_net_udp_ttl:" = 1 && panb1_count t "sa_std_net_udp_set_multicast_if_v4:" = 1 && panb1_count t "sa_std_net_udp_multicast_if_v4:" = 1 && panb1_count t "sa_std_net_udp_set_multicast_if_v6:" = 1 && panb1_count t "sa_std_net_udp_multicast_if_v6:" = 1 && panb1_count t "sa_std_net_udp_take_error:" = 1 && panb1_count t "sa_std_net_udp_join_multicast_v4:" = 1 && panb1_count t ".Lnu2_optset_done_" = 22 && panb1_count t ".Lnu2_te_miss:" = 1 && panb1_count t "call .Lnu1_udp" = 14 && panb1_count t "call .Lnl1_opt_set" = 16 && panb1_count t "call .Lnl1_opt_get" = 16 && panb1_count t "sa_nl1_opts: .skip 786432" = 1);
+     panb1_count t "sa_std_net_udp_set_broadcast:" = 2 && panb1_count t "sa_std_net_udp_broadcast:" = 1 && panb1_count t "sa_std_net_udp_set_ttl:" = 2 && panb1_count t "sa_std_net_udp_ttl:" = 1 && panb1_count t "sa_std_net_udp_set_multicast_if_v4:" = 1 && panb1_count t "sa_std_net_udp_multicast_if_v4:" = 1 && panb1_count t "sa_std_net_udp_set_multicast_if_v6:" = 1 && panb1_count t "sa_std_net_udp_multicast_if_v6:" = 1 && panb1_count t "sa_std_net_udp_take_error:" = 1 && panb1_count t "sa_std_net_udp_join_multicast_v4:" = 1 && panb1_count t ".Lnu2_optset_done_" = 22 && panb1_count t ".Lnu2_te_miss:" = 1 && panb1_count t "call .Lnu1_udp" = 15 && panb1_count t "call .Lnl1_opt_set" = 16 && panb1_count t "call .Lnl1_opt_get" = 16 && panb1_count t "sa_nl1_opts: .skip 786432" = 1);
   (* nu3 (94474): sa_std_net udp remainder 8 names
      (send/recv_from/send_to vectored, recv_msg,
      recv_multi, try_clone, from_raw_fd,
@@ -205336,7 +205336,7 @@ L_D:
     !port
     return 42|}
     (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
-  try4_all "nu3 tc_nullout_unk"
+  try4_all "nu3 tc_cross_listener"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
 @const LOOP = utf8:"127.0.0.1"
@@ -205421,8 +205421,31 @@ L_E:
     store big+0, 0 as i64
     store big+16, 0 as i64
     store big+32, 0 as i64
-    st = call @sa_std_net_udp_try_clone(5, np)
-    done = eq cnt, 0
+    st = call @sa_std_net_tcp_listen(&LOOP, 9, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot2+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    lh = load slot+0 as i64
+    port = load slot2+0 as i64
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_udp_try_clone(lh, slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
@@ -205459,7 +205482,7 @@ L_D:
     !big
     !port
     return 42|}
-    (1, "", "error[Runtime]: store to non-pointer\n") (1, "", "error[Runtime]: store to non-pointer\n") (1, "", "error[Runtime]: store to non-pointer\n");
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
   try4_all "nu3 fr_neg_big32"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
@@ -205719,7 +205742,7 @@ L_D:
     !port
     return 42|}
     (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
-  try4_all "nu3 sv_count0_nullout"
+  try4_all "nu3 sv_unk_hugecount"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
 @const LOOP = utf8:"127.0.0.1"
@@ -205810,8 +205833,15 @@ L_E:
     store iovs+8, 2 as u64
     store iovs+16, buf2 as ptr
     store iovs+24, 3 as u64
-    st = call @sa_std_net_udp_send_vectored(5, iovs, 0, np)
-    done = eq cnt, 0
+    st = call @sa_std_net_udp_send_vectored(5, iovs, huge62, slot)
+    c = call @chk(st, 2)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 2
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
@@ -205848,7 +205878,7 @@ L_D:
     !big
     !port
     return 42|}
-    (1, "", "error[Runtime]: store to non-pointer\n") (1, "", "error[Runtime]: store to non-pointer\n") (1, "", "error[Runtime]: store to non-pointer\n");
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
   try4_all "nu3 sv_negcount_unk"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
