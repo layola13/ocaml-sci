@@ -33219,16 +33219,19 @@ static SA_UNUSED int32_t sa_cx_net_udp_bind(void *hp, int64_t hlen,
   int32_t err;
   char *host;
   sa_cx_net_addr na;
-  if (out) sa_cx_slot64(out, 0);
+  /* nu1 (94200): null out loud store, resolve
+     failure 6, mirroring the interpreter */
+  sa_cx_guard_store_out(out);
+  sa_cx_slot64(out, 0);
   host = sa_cx_net_host(hp, hlen, &err);
-  if (!host) return err;
+  if (!host) return 6;
   if (host[0] == 0 || strcmp(host, "0.0.0.0") == 0) {
     memset(&na, 0, sizeof na);
     na.port = sa_cx_fs_i63(port);
     na.v6 = 0;
   } else if (!sa_cx_net_resolve(host, sa_cx_fs_i63(port), &na)) {
     free(host);
-    return 3;
+    return 6;
   }
   free(host);
 #if defined(_WIN32)
@@ -33248,7 +33251,7 @@ static SA_UNUSED int32_t sa_cx_net_udp_bind(void *hp, int64_t hlen,
       return err;
     }
     h = sa_cx_net_fd_add(fd, 3);
-    if (out) sa_cx_slot64(out, h);
+    sa_cx_slot64(out, h);
     return 0;
   }
 #endif
@@ -33302,23 +33305,27 @@ static SA_UNUSED int32_t sa_cx_net_udp_connect_addr(int64_t h,
   na.scope = ae->scope;
   return sa_cx_net_udp_connect_na(e, &na);
 }
-/* std send (out set) and plain send (out null): plain
-   miss/failure are -2/-6, std 2/6 with the count out */
+/* std send and plain send: plain miss/failure are
+   -2/-6, std 2/6 with the count out; nu1 (94200)
+   std null out success is 6 (interp mem_store in
+   the catch-all), slot untouched on miss/error */
 static SA_UNUSED int64_t sa_cx_net_udp_send(int64_t h, void *buf,
-                                            int64_t len, void *out) {
+                                            int64_t len, void *out,
+                                            int std_) {
   sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
   int64_t l = sa_cx_fs_i63(len);
   long n;
-  if (!e) return out ? 2 : -2;
+  if (!e) return std_ ? 2 : -2;
   if (l < 0 || l > SA_CX_DATA_MAX || (l > 0 && !buf))
-    return out ? 6 : -6;
+    return std_ ? 6 : -6;
   if (l > 0) buf = sa_cx_stage(buf, l);
 #if defined(_WIN32)
-  return out ? 6 : -6;
+  return std_ ? 6 : -6;
 #else
   n = (long)send(e->fd, buf ? buf : (void *)"", (size_t)l, 0);
-  if (n < 0) return out ? 6 : -6;
-  if (out) {
+  if (n < 0) return std_ ? 6 : -6;
+  if (std_) {
+    if (!out) return 6;
     sa_cx_slot64(out, (uint64_t)n);
     return 0;
   }
@@ -33327,15 +33334,15 @@ static SA_UNUSED int64_t sa_cx_net_udp_send(int64_t h, void *buf,
 }
 static SA_UNUSED int64_t sa_cx_net_udp_send_to_na(
     sa_cx_net_fd_ent *e, void *buf, int64_t len,
-    const sa_cx_net_addr *na, void *out) {
+    const sa_cx_net_addr *na, void *out, int std_) {
   int64_t l = sa_cx_fs_i63(len);
   long n;
   if (l < 0 || l > SA_CX_DATA_MAX || (l > 0 && !buf))
-    return out ? 6 : -6;
+    return std_ ? 6 : -6;
   if (l > 0) buf = sa_cx_stage(buf, l);
 #if defined(_WIN32)
   (void)e; (void)na;
-  return out ? 6 : -6;
+  return std_ ? 6 : -6;
 #else
   {
     struct sockaddr_storage ss;
@@ -33344,8 +33351,9 @@ static SA_UNUSED int64_t sa_cx_net_udp_send_to_na(
     n = (long)sendto(e->fd, buf ? buf : (void *)"", (size_t)l, 0,
                      (struct sockaddr *)&ss, slen);
   }
-  if (n < 0) return out ? 6 : -6;
-  if (out) {
+  if (n < 0) return std_ ? 6 : -6;
+  if (std_) {
+    if (!out) return 6;
     sa_cx_slot64(out, (uint64_t)n);
     return 0;
   }
@@ -33356,98 +33364,125 @@ static SA_UNUSED int64_t sa_cx_net_udp_send_to(int64_t h, void *buf,
                                                int64_t len, void *hp,
                                                int64_t hlen,
                                                int64_t port,
-                                               void *out) {
+                                               void *out, int std_) {
   sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
   int32_t err;
   char *host;
   sa_cx_net_addr na;
-  if (!e) return out ? 2 : -2;
+  if (!e) return std_ ? 2 : -2;
   host = sa_cx_net_host(hp, hlen, &err);
-  if (!host) return out ? 6 : -6;
+  if (!host) return std_ ? 6 : -6;
   if (!sa_cx_net_resolve(host, sa_cx_fs_i63(port), &na)) {
     free(host);
-    return out ? 6 : -6;
+    return std_ ? 6 : -6;
   }
   free(host);
-  return sa_cx_net_udp_send_to_na(e, buf, len, &na, out);
+  return sa_cx_net_udp_send_to_na(e, buf, len, &na, out, std_);
 }
 static SA_UNUSED int64_t sa_cx_net_udp_send_to_addr(int64_t h,
                                                     void *buf,
                                                     int64_t len,
                                                     int64_t ah,
-                                                    void *out) {
+                                                    void *out,
+                                                    int std_) {
   sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
   sa_cx_net_addr_ent *ae = sa_cx_net_addr_find(ah);
   sa_cx_net_addr na;
-  if (!e || !ae) return out ? 2 : -2;
+  if (!e || !ae) return std_ ? 2 : -2;
   memset(&na, 0, sizeof na);
   memcpy(na.ip, ae->ip, 16);
   na.port = ae->port;
   na.v6 = ae->v6;
   na.scope = ae->scope;
-  return sa_cx_net_udp_send_to_na(e, buf, len, &na, out);
+  return sa_cx_net_udp_send_to_na(e, buf, len, &na, out, std_);
 }
-/* std recv/peek (out set) and plain recv/peek (out null).
-   Std recv keeps the datagram at cap <= 0 (fs_read_into);
-   every other shape recv()s at cap 0 and fails at cap < 0 */
+/* std recv/peek and plain recv/peek.  Std recv keeps
+   the datagram at cap <= 0 (fs_read_into); peek cap<0
+   and recv_from cap<0 are 6 (Bytes.create).  nu1
+   (94200): staging recv (datagram <= 65507) so cap
+   past DATA_MAX and null buf discard match the
+   interpreter; std null out/outa success is 6,
+   slots untouched on miss/error */
 static SA_UNUSED int64_t sa_cx_net_udp_recv(int64_t h, void *buf,
                                             int64_t cap, void *out,
-                                            int peek) {
+                                            int peek, int std_) {
   sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
   int64_t c = sa_cx_fs_i63(cap);
   long n;
-  if (!e) return out ? 2 : -2;
-  if (out && !peek && c <= 0) {
+  char *stage;
+  if (!e) return std_ ? 2 : -2;
+  if (std_ && !peek && c <= 0) {
+    if (!out) return 6;
     sa_cx_slot64(out, 0);
     return 0;
   }
-  if (c < 0 || c > SA_CX_DATA_MAX || (c > 0 && !buf)
-      || !sa_cx_out_ok(buf, c))
-    return out ? 6 : -6;
+  if (c < 0) return std_ ? 6 : -6;
 #if defined(_WIN32)
-  return out ? 6 : -6;
+  return std_ ? 6 : -6;
 #else
-  n = (long)recv(e->fd, buf ? buf : (void *)"",
-                 (size_t)(c > 1073741824LL ? 1073741824LL : c),
+  stage = (char *)malloc(65536);
+  if (!stage) return std_ ? 6 : -6;
+  n = (long)recv(e->fd, stage,
+                 (size_t)(c > 65536 ? 65536 : c),
                  peek ? MSG_PEEK : 0);
-  if (n < 0) return out ? 6 : -6;
-  if (out) {
+  if (n < 0) { free(stage); return std_ ? 6 : -6; }
+  if (buf && n > 0) {
+    if (!sa_cx_out_ok(buf, n)) {
+      free(stage);
+      return std_ ? 6 : -6;
+    }
+    memcpy(buf, stage, (size_t)n);
+  }
+  free(stage);
+  if (std_) {
+    if (!out) return 6;
     sa_cx_slot64(out, (uint64_t)n);
     return 0;
   }
   return n;
 #endif
 }
-/* std recv_from/peek_from (out set, addr out always
-   written) and plain forms (out null, addr out optional) */
 static SA_UNUSED int64_t sa_cx_net_udp_recv_from(int64_t h, void *buf,
                                                  int64_t cap,
                                                  void *out,
                                                  void *outa,
-                                                 int peek) {
+                                                 int peek,
+                                                 int std_) {
   sa_cx_net_fd_ent *e = sa_cx_net_fd_find(h, 3);
   int64_t c = sa_cx_fs_i63(cap);
   long n;
-  if (!e) return out ? 2 : -2;
-  if (c < 0 || c > SA_CX_DATA_MAX || (c > 0 && !buf)
-      || !sa_cx_out_ok(buf, c))
-    return out ? 6 : -6;
+  char *stage;
+  if (!e) return std_ ? 2 : -2;
+  if (c < 0) return std_ ? 6 : -6;
 #if defined(_WIN32)
-  return out ? 6 : -6;
+  return std_ ? 6 : -6;
 #else
   {
     struct sockaddr_storage ss;
     socklen_t slen = sizeof ss;
-    n = (long)recvfrom(e->fd, buf ? buf : (void *)"",
-                       (size_t)(c > 1073741824LL ? 1073741824LL : c),
+    stage = (char *)malloc(65536);
+    if (!stage) return std_ ? 6 : -6;
+    n = (long)recvfrom(e->fd, stage,
+                       (size_t)(c > 65536 ? 65536 : c),
                        peek ? MSG_PEEK : 0,
                        (struct sockaddr *)&ss, &slen);
-    if (n < 0) return out ? 6 : -6;
+    if (n < 0) { free(stage); return std_ ? 6 : -6; }
+    if (buf && n > 0) {
+      if (!sa_cx_out_ok(buf, n)) {
+        free(stage);
+        return std_ ? 6 : -6;
+      }
+      memcpy(buf, stage, (size_t)n);
+    }
+    free(stage);
+    if (std_) {
+      if (!out) return 6;
+      sa_cx_slot64(out, (uint64_t)n);
+      if (!outa) return 6;
+      sa_cx_slot64(outa, sa_cx_net_addr_of_sockaddr(&ss));
+      return 0;
+    }
     if (outa) sa_cx_slot64(outa, sa_cx_net_addr_of_sockaddr(&ss));
-  }
-  if (out) {
-    sa_cx_slot64(out, (uint64_t)n);
-    return 0;
   }
   return n;
 #endif
@@ -47619,22 +47654,22 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
           Some ([], Printf.sprintf "sa_cx_net_udp_bind(%s, %s, %s, %s)"
                 (ptr_p 0) (int_p 1) (int_p 2) (ptr_p 3) )
       | "sa_std_net_udp_send_to" when n >= 7 ->
-          Some ([], Printf.sprintf "sa_cx_net_udp_send_to(%s, %s, %s, %s, %s, %s, %s)"
+          Some ([], Printf.sprintf "sa_cx_net_udp_send_to(%s, %s, %s, %s, %s, %s, %s, 1)"
                 (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (int_p 4) (int_p 5) (ptr_p 6) )
       | "sa_std_net_udp_send_to_addr" when n >= 5 ->
-          Some ([], Printf.sprintf "sa_cx_net_udp_send_to_addr(%s, %s, %s, %s, %s)"
+          Some ([], Printf.sprintf "sa_cx_net_udp_send_to_addr(%s, %s, %s, %s, %s, 1)"
                 (int_p 0) (ptr_p 1) (int_p 2) (int_p 3) (ptr_p 4) )
       | "sa_std_net_udp_recv_from" when n >= 5 ->
-          Some ([], Printf.sprintf "sa_cx_net_udp_recv_from(%s, %s, %s, %s, %s, 0)"
+          Some ([], Printf.sprintf "sa_cx_net_udp_recv_from(%s, %s, %s, %s, %s, 0, 1)"
                 (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (ptr_p 4) )
       | "sa_std_net_udp_peek_from" when n >= 5 ->
-          Some ([], Printf.sprintf "sa_cx_net_udp_recv_from(%s, %s, %s, %s, %s, 1)"
+          Some ([], Printf.sprintf "sa_cx_net_udp_recv_from(%s, %s, %s, %s, %s, 1, 1)"
                 (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (ptr_p 4) )
       | "sa_std_net_udp_peek" when n >= 4 ->
-          Some ([], Printf.sprintf "sa_cx_net_udp_recv(%s, %s, %s, %s, 1)"
+          Some ([], Printf.sprintf "sa_cx_net_udp_recv(%s, %s, %s, %s, 1, 1)"
                 (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
       | "sa_std_net_udp_recv" when n >= 4 ->
-          Some ([], Printf.sprintf "sa_cx_net_udp_recv(%s, %s, %s, %s, 0)"
+          Some ([], Printf.sprintf "sa_cx_net_udp_recv(%s, %s, %s, %s, 0, 1)"
                 (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
       | "sa_std_net_udp_connect" when n >= 4 ->
           Some ([], Printf.sprintf "sa_cx_net_udp_connect(%s, %s, %s, %s)"
@@ -47643,7 +47678,7 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
           Some ([], Printf.sprintf "sa_cx_net_udp_connect_addr(%s, %s)"
                 (int_p 0) (int_p 1) )
       | "sa_std_net_udp_send" when n >= 4 ->
-          Some ([], Printf.sprintf "sa_cx_net_udp_send(%s, %s, %s, %s)"
+          Some ([], Printf.sprintf "sa_cx_net_udp_send(%s, %s, %s, %s, 1)"
                 (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) )
       | "sa_std_net_udp_local_addr" when n >= 2 ->
           Some ([], Printf.sprintf "sa_cx_net_local_addr(%s, 3, %s)"
@@ -47785,23 +47820,23 @@ static SA_UNUSED int32_t sa_cx_tui_poll_event(uint64_t h,
           Some ([], Printf.sprintf "sa_cx_net_udp_local_plain(%s)"
                 (int_p 0) )
       | "sa_net_udp_send" when n >= 3 ->
-          Some ([], Printf.sprintf "sa_cx_net_udp_send(%s, %s, %s, 0)"
+          Some ([], Printf.sprintf "sa_cx_net_udp_send(%s, %s, %s, 0, 0)"
                 (int_p 0) (ptr_p 1) (int_p 2) )
       | "sa_net_udp_recv" when n >= 3 ->
-          Some ([], Printf.sprintf "sa_cx_net_udp_recv(%s, %s, %s, 0, 0)"
+          Some ([], Printf.sprintf "sa_cx_net_udp_recv(%s, %s, %s, 0, 0, 0)"
                 (int_p 0) (ptr_p 1) (int_p 2) )
       | "sa_net_udp_peek" when n >= 3 ->
-          Some ([], Printf.sprintf "sa_cx_net_udp_recv(%s, %s, %s, 0, 1)"
+          Some ([], Printf.sprintf "sa_cx_net_udp_recv(%s, %s, %s, 0, 1, 0)"
                 (int_p 0) (ptr_p 1) (int_p 2) )
       | "sa_net_udp_send_to" when n >= 6 ->
-          Some ([], Printf.sprintf "sa_cx_net_udp_send_to(%s, %s, %s, %s, %s, %s, 0)"
+          Some ([], Printf.sprintf "sa_cx_net_udp_send_to(%s, %s, %s, %s, %s, %s, 0, 0)"
                 (int_p 0) (ptr_p 1) (int_p 2) (ptr_p 3) (int_p 4) (int_p 5) )
       | "sa_net_udp_recv_from" when n >= 3 ->
-          Some ([], Printf.sprintf "sa_cx_net_udp_recv_from(%s, %s, %s, 0, %s, 0)"
+          Some ([], Printf.sprintf "sa_cx_net_udp_recv_from(%s, %s, %s, 0, %s, 0, 0)"
                 (int_p 0) (ptr_p 1) (int_p 2)
                 (if n >= 4 then ptr_p 3 else "0") )
       | "sa_net_udp_peek_from" when n >= 3 ->
-          Some ([], Printf.sprintf "sa_cx_net_udp_recv_from(%s, %s, %s, 0, %s, 1)"
+          Some ([], Printf.sprintf "sa_cx_net_udp_recv_from(%s, %s, %s, 0, %s, 1, 0)"
                 (int_p 0) (ptr_p 1) (int_p 2)
                 (if n >= 4 then ptr_p 3 else "0") )
       | "sa_net_udp_set_read_timeout" when n >= 2 ->

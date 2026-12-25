@@ -49483,7 +49483,7 @@ e ".Lmp_fin_fail1:";
     e "    mov [rsp+48], rax";
     (* nu1 (94200): kind2 blk miss2 slot untouched,
        hlen i63 <=0/null/>1GiB host 6, port wrap,
-       len i63 <=0 empty datagram, >1GiB/null buf
+       len i63 neg 6, len0 empty datagram, >1GiB/null buf
        len>0 6, io error 6, null out success 6 *)
     e "    call .Lnu1_udp";
     e "    cmp rax, 0";
@@ -49515,7 +49515,8 @@ e ".Lmp_fin_fail1:";
     e "    sar rax, 1";
     e "    mov [rsp+16], rax";
     e "    cmp rax, 0";
-    e "    jle .Lnust_len0";
+    e "    jl .Lnust_err6";
+    e "    je .Lnust_len0";
     e "    cmp rax, 1073741824";
     e "    ja .Lnust_err6";
     e "    cmp qword ptr [rsp+8], 0";
@@ -49581,7 +49582,8 @@ e ".Lmp_fin_fail1:";
     e "    sar rax, 1";
     e "    mov [rsp+16], rax";
     e "    cmp rax, 0";
-    e "    jle .Lnusta_len0";
+    e "    jl .Lnusta_err6";
+    e "    je .Lnusta_len0";
     e "    cmp rax, 1073741824";
     e "    ja .Lnusta_err6";
     e "    cmp qword ptr [rsp+8], 0";
@@ -67310,7 +67312,7 @@ end;
          e "    mov [rsp+24], rcx";
          e "    mov qword ptr [rsp+32], 0";
          (* nu1 (94200): kind2 miss2 slot untouched;
-            send len i63 <=0 empty, >1GiB/null buf
+            send len i63 neg 6, len0 empty, >1GiB/null buf
             len>0 6; recv cap i63 <=0 slot0 kept,
             peek cap neg 6 cap0 recv0; null buf recv/
             peek temp discard; io 6; null out
@@ -67326,6 +67328,7 @@ end;
          e "    cmp rax, 0";
          e (Printf.sprintf "    jg %s" (".Ludpio_pos_" ^ nm));
          if is_send then begin
+           e (Printf.sprintf "    jl %s" (".Ludpio_" ^ nm));
            e "    mov qword ptr [rsp+16], 0";
            e "    lea rax, [rsp+48]";
            e "    mov [rsp+8], rax";
