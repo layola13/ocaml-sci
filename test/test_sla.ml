@@ -7247,7 +7247,33 @@ let test_br_heap () =
          let d: Str = mk(\"x\"); d = a; acc = acc + d.len as i64; \
          i = i + 1; } \
        println(\"{}\", acc); return 0; }"
-    0 "26400000\n"
+    0 "26400000\n";
+  expect_run_stdout "heap4 str temporary churn recycles"
+    "@import \"sa_std/string.sai\"\n@import \"sa_std/fmt.sai\"\n\
+     struct Str { ptr: u64, len: u64 } struct H { s: Str, n: i64 } \
+     enum E { A(Str), B(i64) } \
+     fn mk(s: string) -> Str { let h: u64 = sa_string_from_bytes(STR_PTR(s), STR_LEN(s)); \
+       return Str { ptr: sa_fmt_buffer_data(h) as u64, len: sa_fmt_buffer_len(h) }; } \
+     fn cat(a: Str, b: Str) -> Str { let h: u64 = sa_string_concat(a.ptr as ptr, a.len, b.ptr as ptr, b.len); \
+       return Str { ptr: sa_fmt_buffer_data(h) as u64, len: sa_fmt_buffer_len(h) }; } \
+     fn take(x: Str) -> i64 { return x.len as i64; } \
+     fn mkh() -> H { return H { s: cat(mk(\"payload-\"), mk(\"abcdefghijklmnopqrstuvwxyz0123456789\")), n: 7 }; } \
+     fn mkv() -> Vec<Str> { let v: Vec<Str> = Vec::new(); \
+       v.push(cat(mk(\"payload-\"), mk(\"abcdefghijklmnopqrstuvwxyz0123456789\"))); return v; } \
+     fn retopt() -> Option<Str> { return Some(cat(mk(\"payload-\"), mk(\"abcdefghijklmnopqrstuvwxyz0123456789\"))); } \
+     fn main() -> i32 { let i: i64 = 0; let acc: i64 = 0; \
+       while i < 100000 { \
+         acc = acc + take(cat(mk(\"payload-\"), mk(\"abcdefghijklmnopqrstuvwxyz0123456789\"))); \
+         acc = acc + take(mkh().s); \
+         acc = acc + mkh().s.len as i64; \
+         acc = acc + mkv().len() as i64; \
+         for s in mkv() { acc = acc + s.len as i64; } \
+         let x: i64 = match retopt() { Some(s) => { s.len as i64 }, None => { 0 } }; \
+         acc = acc + x; \
+         let h: H = H { n: 9, ..mkh() }; acc = acc + h.s.len as i64; \
+         i = i + 1; } \
+       println(\"{}\", acc); return 0; }"
+    0 "26500000\n"
 
 let () =
   match Array.to_list Sys.argv with

@@ -216,6 +216,11 @@ type ctx = {
   mutable need_mem_free_extern : bool;
   mutable need_str_free_extern : bool;
   mutable need_str_retain_extern : bool;
+  (* Heap temp batch: fresh temporary roots (field/element
+     of a call/literal/branch result) registered while
+     lowering an expression; the consuming call argument
+     claims and releases them after the call. *)
+  mutable pending_temp_roots : (string * ty) list;
   mutable need_str_eq_helper : bool;
   mutable need_str_cmp_helper : bool;
   (* unit 20 slice B: [len] on a raw ptr is a NUL scan through
@@ -7270,6 +7275,10 @@ and lower_array_lit ctx env ~expected (e : expr) elems : operand * ty =
            let d = addr_of ctx home off in
            copy_aggregate ctx el.espan d src elem;
            if off <> 0 then emit ctx ("!" ^ (d));
+           (* Heap temp batch: fresh element temporary
+              copied+retained into the array; release it. *)
+           if (not coerced) && fresh_value_kind el then
+             release_at ctx src elem;
            if not coerced then
              consume_place_expr ctx env el
                "by the array literal element fill"
@@ -8822,6 +8831,21 @@ and vec_home_alloc ctx =
   vec_store_root_idx ctx home idx;
   home
 
+(* Heap temp batch: a Vec/Map/Set return out-home must not
+   pre-alloc a buffer: a move return overwrites the home
+   words and the initial alloc8 leaked once per call.  A
+   zeroed home is a valid empty collection for the copy
+   return path (vec_copy_into skips a null old buffer). *)
+and vec_out_home_alloc ctx =
+  let home = fresh_reg ctx in
+  emit ctx ((home) ^ " = stack_alloc 32");
+  note_fresh_home home;
+  emit ctx ("store " ^ (home) ^ "+0, 0 as u64");
+  emit ctx ("store " ^ (home) ^ "+8, 0 as u64");
+  emit ctx ("store " ^ (home) ^ "+16, 0 as u64");
+  emit ctx ("store " ^ (home) ^ "+24, 0 as u64");
+  home
+
 and vec_load_field ctx home off tyname =
   let r = fresh_reg ctx in
   emit ctx ((r) ^ " = load " ^ (home) ^ "+" ^ string_of_int (off) ^ " as " ^ (tyname));
@@ -9937,6 +9961,9 @@ and vec_elem_home ctx env (e : expr) : string * ty =
       (match static_ty ctx env target with
        | Some (Vec_ty elem) ->
            let (home, _elem) = lower_vec_value ctx env target in
+           if fresh_value_kind target then
+             ctx.pending_temp_roots <-
+               (home, Vec_ty elem) :: ctx.pending_temp_roots;
            let (ptr, l_miss) = vec_index_addr ctx env home elem idx in
            let l_end = fresh_label ctx "VIDX_END" in
            emit_terminator ctx ("jmp " ^ (l_end));
@@ -9990,6 +10017,10 @@ and lower_vec_index_read ctx env (e : expr) target idx elem
          [genVecIndexRead] panic(32)), unlike fixed arrays. *)
       emit_terminator ctx "panic(32)";
       emit_label ctx l_end;
+      (* Heap temp batch: scalar element of a fresh Vec
+         temporary; release the root after the load. *)
+      if fresh_value_kind target then
+        release_at ctx home (Vec_ty elem);
       (Reg result, Prim t)
   | Struct_ty _ | Enum_ty _ | Vec_ty _ ->
       let (ptr, _elem) = vec_elem_home ctx env e in
@@ -12997,6 +13028,8 @@ and aggregate_home ctx env (e : expr) : string * ty =
            check_view_read ctx e.espan place
        | None -> ());
       let (home, bty) = aggregate_home ctx env base in
+      if fresh_value_kind base then
+        ctx.pending_temp_roots <- (home, bty) :: ctx.pending_temp_roots;
       (match bty with
        | Struct_ty sname ->
            let sl = struct_layout ctx e.espan sname in
@@ -13247,14 +13280,17 @@ and store_value_at ctx env span home off fty (value : expr) =
 and lower_struct_lit ctx env (e : expr) name fields update : operand * ty =
   let sl = struct_layout ctx e.espan name in
   let home = aggregate_alloc ctx sl.sl_size in
-  (match update with
-   | Some base ->
-       let (src, sty) = aggregate_home ctx env base in
-       if sty <> Struct_ty name then
-         err base.espan
-           ("struct update base has type " ^ ((ty_name sty)) ^ ", expected " ^ (name));
-       copy_aggregate ctx e.espan home src (Struct_ty name)
-   | None -> ());
+  let update_base_home =
+    match update with
+    | Some base ->
+        let (src, sty) = aggregate_home ctx env base in
+        if sty <> Struct_ty name then
+          err base.espan
+            ("struct update base has type " ^ ((ty_name sty)) ^ ", expected " ^ (name));
+        copy_aggregate ctx e.espan home src (Struct_ty name);
+        if fresh_value_kind base then Some src else None
+    | None -> None
+  in
   let seen = ref [] in
   List.iter
     (fun (fname, (value : expr)) ->
@@ -13308,14 +13344,44 @@ and lower_struct_lit ctx env (e : expr) name fields update : operand * ty =
                       — v1 borrows are non-escaping)"
                      name fname)
             | _ -> ());
-           (match (update, fty) with
-            | Some _, Rc_ty (kind, elem) ->
-                let old = fresh_reg ctx in
-                emit ctx
-                  (Printf.sprintf "%s = load %s+%d as ptr" old home off);
-                store_value_at ctx env value.espan home off fty value;
-                rc_drop_base ctx kind old elem
-            | _ ->
+           (match update with
+            | Some _ ->
+                (* Heap temp batch: the base copy retained the
+                   overwritten field; snapshot the old value
+                   (copy retains again), store the replacement,
+                   then release the snapshot twice over: once
+                   for the snapshot copy, once for the base
+                   copy it replaces. *)
+                (match fty with
+                 | Struct_ty _ | Enum_ty _ ->
+                     let size = aggregate_size ctx value.espan fty in
+                     let old_home = aggregate_alloc ctx size in
+                     let src_addr = addr_of ctx home off in
+                     copy_bytes ctx old_home src_addr size;
+                     if off <> 0 then emit ctx ("!" ^ src_addr);
+                     store_value_at ctx env value.espan home off
+                       fty value;
+                     release_at ctx old_home fty
+                 | Vec_ty _ ->
+                     let old_home = vec_home_alloc ctx in
+                     let src_addr = addr_of ctx home off in
+                     copy_bytes ctx old_home src_addr 32;
+                     if off <> 0 then emit ctx ("!" ^ src_addr);
+                     store_value_at ctx env value.espan home off
+                       fty value;
+                     release_at ctx old_home fty
+                 | Rc_ty (kind, elem) ->
+                     let old = fresh_reg ctx in
+                     emit ctx
+                       (Printf.sprintf "%s = load %s+%d as ptr"
+                          old home off);
+                     store_value_at ctx env value.espan home off
+                       fty value;
+                     rc_drop_base ctx kind old elem
+                 | _ ->
+                     store_value_at ctx env value.espan home off
+                       fty value)
+            | None ->
                 store_value_at ctx env value.espan home off fty value);
            consume_literal_fill_ident ctx env value
              "by the struct literal field fill")
@@ -13333,6 +13399,11 @@ and lower_struct_lit ctx env (e : expr) name fields update : operand * ty =
                    name fname))
          sl.sl_fields
    | Some _ -> ());
+  (* Heap temp batch: fresh update base copied+retained
+     into the new home; release the base temporary. *)
+  (match update_base_home with
+   | Some src -> release_at ctx src (Struct_ty name)
+   | None -> ());
   (Reg home, Struct_ty name)
 
 and lower_enum_lit ctx env (e : expr) ename vname fields : operand * ty =
@@ -13391,7 +13462,7 @@ and lower_field_read ctx env (e : expr) base fname : operand * ty =
            err e.espan
              ("struct '" ^ (sname) ^ "' has no field '" ^ (fname) ^ "'")
        | Some (_, fty, off) ->
-           let (home, _) = aggregate_home ctx env base in
+           let (home, bty) = aggregate_home ctx env base in
            (match fty with
             | Prim Sa_types.Ptr ->
                 let a = addr_of ctx home off in
@@ -13405,6 +13476,18 @@ and lower_field_read ctx env (e : expr) base fname : operand * ty =
                 let r = fresh_reg ctx in
                 emit ctx
                   ((r) ^ " = load " ^ (home) ^ "+" ^ string_of_int (off) ^ " as " ^ ((prim_name t)));
+                (* Heap temp batch: scalar field of a fresh
+                   temporary root (or an element copy home);
+                   the load copied the value, release now. *)
+                if
+                  fresh_value_kind base
+                  || (match base.edesc with
+                      | Index (target, _) ->
+                          (match static_ty ctx env target with
+                           | Some (Array_ty _) -> true
+                           | _ -> false)
+                      | _ -> false)
+                then release_at ctx home bty;
                 (Reg r, Prim t)
             | Raw_ptr ->
                 let r = fresh_reg ctx in
@@ -13431,6 +13514,20 @@ and lower_field_read ctx env (e : expr) base fname : operand * ty =
                    subset (references cannot be stored)"
             | Array_ty _ | Struct_ty _ | Enum_ty _ | Vec_ty _
             | Map_ty _ | Set_ty _ ->
+                (* Heap temp batch: aggregate field of a fresh
+                   root (or an element copy home); the consumer
+                   copies/retains it and claims the root. *)
+                if
+                  fresh_value_kind base
+                  || (match base.edesc with
+                      | Index (target, _) ->
+                          (match static_ty ctx env target with
+                           | Some (Array_ty _) -> true
+                           | _ -> false)
+                      | _ -> false)
+                then
+                  ctx.pending_temp_roots <-
+                    (home, bty) :: ctx.pending_temp_roots;
                 (Reg (addr_of ctx home off), fty)
             | Closure_ty _ ->
                 err e.espan
@@ -13511,7 +13608,65 @@ and lower_field_read ctx env (e : expr) base fname : operand * ty =
 (* Lower one call argument against its parameter type.  A
    string argument travels as a (ptr, len) pair of SA
    arguments; everything else is a single argument. *)
-and lower_arg ctx env (p : param) arg : string list =
+and lower_arg ctx env (p : param) arg : string list * (string * ty) list =
+  (* Heap temp batch: a fresh temporary aggregate/Vec/Map/
+     array argument home (call/literal/branch result, or a
+     field/element of one) owns its interiors; the callee
+     entry copy retained/duplicated them, so the caller
+     releases the temporary home after the call.  Named
+     places keep caller ownership (scope exit releases). *)
+  let temp_c0 = !fresh_home_ctr in
+  let temp_roots_c0 = List.length ctx.pending_temp_roots in
+  let temp_release : (string * ty) list ref = ref [] in
+  let note_temp home ty =
+    let fresh_root =
+      fresh_value_kind arg
+      || (match arg.edesc with
+          | Field (base, _) -> fresh_value_kind base
+          | Index (target, _) -> fresh_value_kind target
+          | _ -> false)
+    in
+    if fresh_root && not p.pref && not p.pborrow then begin
+      (* Claim temporary roots registered while lowering
+         this argument (field/element roots, struct-fill
+         roots): releasing the whole root frees sibling
+         interiors too.  Roots claimed by nested calls are
+         already removed from the pending list. *)
+      let added = List.length ctx.pending_temp_roots - temp_roots_c0 in
+      if added > 0 then begin
+        let rec take n acc = function
+          | [] -> (List.rev acc, [])
+          | rest when n = 0 -> (List.rev acc, rest)
+          | x :: xs -> take (n - 1) (x :: acc) xs
+        in
+        let (roots, rest) = take added [] ctx.pending_temp_roots in
+        ctx.pending_temp_roots <- rest;
+        temp_release :=
+          List.filter
+            (fun (h, _) ->
+               match Hashtbl.find_opt fresh_home_seq h with
+               | Some n -> n > temp_c0
+               | None -> false)
+            roots
+      end;
+      if
+        !temp_release = []
+        && (match Hashtbl.find_opt fresh_home_seq home with
+            | Some n -> n > temp_c0
+            | None ->
+                (match arg.edesc with
+                 | Field _ | Index _ -> true
+                 | _ -> false))
+      then temp_release := [ (home, ty) ]
+      else if fresh_value_kind arg then
+        (* the argument home itself is a fresh temporary
+           on top of any claimed roots *)
+        (match Hashtbl.find_opt fresh_home_seq home with
+         | Some n when n > temp_c0 ->
+             temp_release := (home, ty) :: !temp_release
+         | _ -> ())
+    end
+  in
   (* Borrow arguments (unit 11): a [^] parameter takes a
      [^place] argument, or a borrow parameter of the current
      function passed onward (already borrow-typed, as in the
@@ -13632,6 +13787,7 @@ and lower_arg ctx env (p : param) arg : string list =
       if Array_ty (aelem, an) <> Array_ty (elem, n) then
         err arg.espan
           ("argument for '" ^ (p.pname) ^ "' has type " ^ ((ty_name (Array_ty (aelem, an)))) ^ ", expected " ^ ((ty_name p.pty)));
+      note_temp home p.pty;
       [ home ]
   | Struct_ty _ | Enum_ty _ ->
       if
@@ -13651,6 +13807,7 @@ and lower_arg ctx env (p : param) arg : string list =
         if ty <> p.pty then
           err arg.espan
             ("argument for '" ^ (p.pname) ^ "' has type " ^ ((ty_name ty)) ^ ", expected " ^ ((ty_name p.pty)));
+        note_temp home ty;
         [ home ]
       end
   | Vec_ty _ ->
@@ -13658,6 +13815,7 @@ and lower_arg ctx env (p : param) arg : string list =
       if Vec_ty selem <> p.pty then
         err arg.espan
           ("argument for '" ^ (p.pname) ^ "' has type " ^ ((ty_name (Vec_ty selem))) ^ ", expected " ^ ((ty_name p.pty)));
+      note_temp home p.pty;
       [ home ]
   | Box_ty elem ->
       (* Box parameter (unit 21 S2a2): the alloc base travels
@@ -13723,6 +13881,7 @@ and lower_arg ctx env (p : param) arg : string list =
       if not (coll_compat p.pty sty) then
         err arg.espan
           ("argument for '" ^ (p.pname) ^ "' has type " ^ ((ty_name sty)) ^ ", expected " ^ ((ty_name p.pty)));
+      note_temp home p.pty;
       [ home ]
   | Closure_ty _ ->
       err arg.espan
@@ -13809,7 +13968,7 @@ and lower_arg ctx env (p : param) arg : string list =
          mark_place_moved ctx env arg.espan place
            ("by the consuming argument for parameter '" ^ (p.pname) ^ "'")
      | None -> ());
-  texts
+  (texts, !temp_release)
 
 (* Shared call lowering for plain functions, methods and
    associated functions.  [f.params] excludes the receiver;
@@ -13848,8 +14007,8 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
     | Some _, _ -> None
     | None, (Struct_ty _ | Enum_ty _) ->
         Some (aggregate_alloc ctx (aggregate_size ctx e.espan f.ret_ty))
-    | None, Vec_ty _ -> Some (vec_home_alloc ctx)
-    | None, (Map_ty _ | Set_ty _) -> Some (vec_home_alloc ctx)
+    | None, Vec_ty _ -> Some (vec_out_home_alloc ctx)
+    | None, (Map_ty _ | Set_ty _) -> Some (vec_out_home_alloc ctx)
     | None, Array_ty (elem, n) -> Some (array_home ctx e.espan elem n)
     | None, (Prim Sa_types.Ptr | Slice_ty _) ->
         (* String and slice returns travel through a
@@ -14054,9 +14213,9 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
                name);
         seen := name :: !seen)
      rc_moved_args);
-  let arg_texts =
-    List.concat (List.map2 (lower_arg ctx env) call_params fixed_args)
-  in
+  let arg_results = List.map2 (lower_arg ctx env) call_params fixed_args in
+  let arg_texts = List.concat (List.map fst arg_results) in
+  let arg_temp_releases = List.concat (List.map snd arg_results) in
   List.iter
     (fun (name, _, _, span, pname) ->
        (* BT: a direct handle argument was already marked
@@ -14281,6 +14440,12 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
        | Rc_ty _ | Box_ty _ -> ()
        | _ -> release_at ctx home ty)
     rc_moved_args;
+  (* Heap temp batch: release fresh temporary argument
+     homes now the callee entry copy owns retained/
+     duplicated interiors.  Extern callees make no entry
+     copy, so their argument homes stay caller-owned. *)
+  if not f.is_extern then
+    List.iter (fun (home, ty) -> release_at ctx home ty) arg_temp_releases;
   call_result
 
 (* Closure parameter annotations in this subset (unit 12):
@@ -15446,6 +15611,16 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
                 (coll_kind_name false kind) mname))
   | Some (Vec_ty elem) ->
       let (home, _elem) = lower_vec_value ctx env recv in
+      (* Heap temp batch: fresh Vec receiver root; the
+         statement drain releases it after the method
+         result is consumed.  Iterator/as_ptr results
+         borrow the buffer, so those keep the root. *)
+      if
+        fresh_value_kind recv
+        && not (List.mem mname [ "iter"; "into_iter"; "as_ptr" ])
+      then
+        ctx.pending_temp_roots <-
+          (home, Vec_ty elem) :: ctx.pending_temp_roots;
       (match (mname, args) with
        | ("push" | "push_back"), [ arg ] ->
            (* Element view origins register collapsed under
@@ -15786,6 +15961,18 @@ and lower_method_call ctx env (e : expr) recv mname args : operand * ty =
               may store [self] through a [&] argument. *)
            let recv_origins = carried_view_origins ctx env recv in
            let result = lower_user_call ctx env e f args (Some home) in
+           (* Heap temp batch: fresh temporary receiver; the
+              callee entry copy retained its interiors.
+              A borrow-origin return views the receiver, so
+              that shape keeps the root. *)
+           (if
+              fresh_value_kind recv
+              && f.ret_borrow_origin <> Some "self"
+            then
+              match static_ty ctx env recv with
+              | Some ((Struct_ty _ | Enum_ty _) as rty) ->
+                  release_at ctx home rty
+              | _ -> ());
            (if recv_origins <> [] then
               List.iter
                 (fun arg ->
@@ -19845,7 +20032,13 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
          in
          List.filter
            (fun (name, (reg, ty, _)) ->
-              reg <> "" && ty_contains_rc ctx [] ty
+              reg <> ""
+              && (ty_contains_rc ctx [] ty
+                  || has_releasable_interior ctx ty
+                  || (match ty with
+                      | Struct_ty _ | Enum_ty _ | Vec_ty _
+                      | Map_ty _ | Set_ty _ | Array_ty _ -> true
+                      | _ -> false))
               && not (Hashtbl.mem ctx.place_moved name))
            (added env')
        in
@@ -19902,10 +20095,13 @@ and lower_match ctx env ~expected (e : expr) scrut arms : operand * ty =
   if all_diverge then ctx.diverged <- true
   else begin
     emit_label ctx l_end;
+    (* Heap temp batch: a fresh scrutinee temporary is
+       released at the join (binders/result copied+retained
+       out of it); place scrutinees stay owned by their
+       binding. *)
     (match scrut.edesc with
      | Ident _ | Field _ | Index _ -> ()
-     | _ ->
-         if ty_contains_rc ctx [] sty then release_at ctx home sty)
+     | _ -> release_at ctx home sty)
   end;
   result_operand result
 
@@ -21092,6 +21288,47 @@ and lower_stmts_gen ctx env stmts keep_views =
     (let () = () in
      lower_stmts_body ctx env stmts)
 
+(* Heap temp batch: drain temporary roots registered while
+   lowering one statement.  Only for statement shapes whose
+   value consumption copies/retains field/element interiors
+   (let/assign/expr-stmt) and whose expression contains no
+   if/match/switch/closure (roots registered inside an arm
+   are defined on that arm's path only; releasing them at
+   the join would name a register with no definition on the
+   other path).  Unclaimed roots stay pending (leak, safe). *)
+and temp_drain_safe (e : expr) : bool =
+  match e.edesc with
+  | Int_lit _ | Float_lit _ | String_lit _ | Bool_lit _ | Ident _
+  | None_ctor -> true
+  | Call (_, args) | Assoc_call (_, _, args) | Array_lit args ->
+      List.for_all temp_drain_safe args
+  | Binary (_, a, b) | Index (a, b) ->
+      temp_drain_safe a && temp_drain_safe b
+  | Unary (_, a) | Field (a, _) | Cast (a, _) | Ref a | Ref_mut a
+  | Borrow a | Deref a | Try a | Some_ctor a | Ok_ctor a | Err_ctor a
+  | Await a | Array_repeat (a, _) -> temp_drain_safe a
+  | Struct_lit (_, fields, update) ->
+      List.for_all (fun (_, v) -> temp_drain_safe v) fields
+      && (match update with None -> true | Some u -> temp_drain_safe u)
+  | Enum_lit (_, _, fields) ->
+      List.for_all (fun (_, v) -> temp_drain_safe v) fields
+  | Method_call (recv, _, args) ->
+      temp_drain_safe recv && List.for_all temp_drain_safe args
+  | _ -> false
+
+and drain_temp_roots ctx since =
+  let added = List.length ctx.pending_temp_roots - since in
+  if added > 0 then begin
+    let rec take n acc = function
+      | [] -> (List.rev acc, [])
+      | rest when n = 0 -> (List.rev acc, rest)
+      | x :: xs -> take (n - 1) (x :: acc) xs
+    in
+    let (roots, rest) = take added [] ctx.pending_temp_roots in
+    ctx.pending_temp_roots <- rest;
+    List.iter (fun (home, ty) -> release_at ctx home ty) roots
+  end
+
 and lower_stmts_body ctx env stmts =
   (* Redeclaration (unit 18): each [lower_stmts] call lowers one
      lexical block, so a second [let] of a name already declared
@@ -21119,7 +21356,15 @@ and lower_stmts_body ctx env stmts =
           | Let (name, _, _) -> name :: declared
           | _ -> declared
         in
+        let roots_since = List.length ctx.pending_temp_roots in
         let (env', diverged) = lower_stmt ctx env s in
+        if not diverged then
+          (match s.sdesc with
+           | Let (_, _, v) | Expr_stmt v ->
+               if temp_drain_safe v then drain_temp_roots ctx roots_since
+           | Place_assign (_, _, v) ->
+               if temp_drain_safe v then drain_temp_roots ctx roots_since
+           | _ -> ());
         if diverged then (env', true) else go env' declared' rest
   in
   go env [] stmts
@@ -22653,6 +22898,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                     out-parameter home"
            in
            let local = owned_local_home ctx env e <> None in
+           let roots_since = List.length ctx.pending_temp_roots in
            let (src, sty, fresh) =
              match str_view_return_home ctx env s.sspan ret e with
              | Some home -> (home, ret, false)
@@ -22664,6 +22910,10 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            copy_or_move_aggregate ctx s.sspan
              (if local then "ret_local" else "ret") out src ret
              (fresh || local);
+           (* Heap temp batch: field/element of a fresh root
+              copied+retained into the out home; release
+              the root before returning. *)
+           if temp_drain_safe e then drain_temp_roots ctx roots_since;
            release_for_return ctx env (Some e);
            emit_terminator ctx "return"
        | Some e, Prim Sa_types.Ptr ->
@@ -22684,6 +22934,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                     out-parameter home"
            in
            let local = owned_local_home ctx env e <> None in
+           let roots_since = List.length ctx.pending_temp_roots in
            let (src, selem, fresh) = lower_vec_value_mv ctx env ~expected:elem e in
            if Vec_ty selem <> Vec_ty elem then
              err s.sspan
@@ -22691,6 +22942,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            copy_or_move_vec ctx s.sspan
              (if local then "ret_local_vec" else "ret_vec") out src elem
              (fresh || local);
+           if temp_drain_safe e then drain_temp_roots ctx roots_since;
            release_for_return ctx env (Some e);
            emit_terminator ctx "return"
        | Some e, Raw_ptr ->
@@ -22807,6 +23059,12 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                               | If_expr _ | Match_expr _) ->
            let (base, _mat) = ptr_reg_of ctx _opnd in
            rc_drop_base ctx kind base elem
+       | (Struct_ty _ | Enum_ty _ | Vec_ty _ | Map_ty _ | Set_ty _
+         | Array_ty _), _
+         when fresh_value_kind e ->
+           (* Heap temp batch: a discarded fresh temporary
+              owns its interiors; release them here. *)
+           release_at ctx (operand_text _opnd) ty
        | _ -> ());
       (* A discarded fallible result is a loud error (unit
          21): the error status may not be dropped silently. *)
@@ -22838,6 +23096,12 @@ and lower_stmt ctx env (s : stmt) : env * bool =
            let (_opnd, _ty) = lower_expr ctx env' ~expected:None t in
            ()
        | None -> ());
+      (* Heap temp batch: block-local bindings die at the
+         block edge (for-in synthetic collection included);
+         a diverged block released on its return/break edge. *)
+      if not ctx.diverged then
+        release_owned_locals ctx (added_bindings env env')
+          ~except:[];
       (env, block_diverges ctx env b)
   | While (cond, body) ->
       let carried = collect_carried env body in
@@ -24476,6 +24740,7 @@ let lower_program (prog : program) : string =
       need_print_extern = false; bt_spawn_entries = [];
       bt_need_thr_join = false; need_mem_free_extern = false;
       need_str_free_extern = false; need_str_retain_extern = false;
+      pending_temp_roots = [];
       need_str_eq_helper = false;
       need_str_cmp_helper = false;
       need_cstr_len_helper = false;
