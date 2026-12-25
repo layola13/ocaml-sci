@@ -109,6 +109,21 @@ let imm_operand v =
   if v >= -256L && v <= 256L then imm_cache.(Int64.to_int v + 256)
   else Imm v
 
+let imm_operand_int v =
+  if v >= -256 && v <= 256 then imm_cache.(v + 256)
+  else Imm (Int64.of_int v)
+
+(* Mem construction shared by generic/fast paths.  Note: an
+   intern cache for base+disp operands was tried on this line
+   and removed: it cut minor allocation ~25% but cost ~30%
+   CPU in A/B (random probes into a 16k-slot table + scattered
+   major-heap records vs sequential minor-heap allocation).
+   Allocation is not the encode bottleneck; do not re-add
+   without a cache-local design. *)
+let mem_operand width base index disp rip_label label =
+  Mem { mwidth = width; mbase = base; mindex = index; mdisp = disp;
+        mrip_label = rip_label; mlabel = label }
+
 (* ---- small string helpers (allocation-light) ---- *)
 
 let trim s =
@@ -266,8 +281,7 @@ let parse_mem ~line ~text width inner =
   (match !rip_label with
    | Some "" -> fallback line text "rip without label in mem operand"
    | _ -> ());
-  Mem { mwidth = width; mbase = !base; mindex = !index; mdisp = !disp;
-        mrip_label = !rip_label; mlabel = !label }
+  mem_operand width !base !index !disp !rip_label !label
 
 let parse_operand ~line ~text s =
   let s = trim s in
@@ -610,12 +624,12 @@ exception Bail
    these run per instruction/operand on the direct-.o path. *)
 let rec slice_hash_go src hi i h =
   if i >= hi then h
-  else slice_hash_go src hi (i + 1) ((h * 33) lxor Char.code src.[i])
+  else slice_hash_go src hi (i + 1) ((h * 33) lxor Char.code (String.unsafe_get src i))
 
 let slice_hash src lo hi = slice_hash_go src hi lo 5381
 
 let rec slice_eq_go src lo s n i =
-  i >= n || (src.[lo + i] = s.[i] && slice_eq_go src lo s n (i + 1))
+  i >= n || (String.unsafe_get src (lo + i) = String.unsafe_get s i && slice_eq_go src lo s n (i + 1))
 
 let slice_eq src lo hi s =
   let n = String.length s in
@@ -661,18 +675,206 @@ let mnem_slice_table =
   make_slice_table
     (Hashtbl.fold (fun name () acc -> (name, name) :: acc) known_mnem [])
 
+
+(* Hot slice dispatch (AR encode): mnemonic/register lookup by
+   slice hash walks every character plus a bucket chain, several
+   times per instruction.  The corpus surface is concentrated
+   (mov alone ~80% of insts; rbp/rax bases dominate mem ops),
+   so pack a short slice into one int (length in bits 48+, bytes
+   LE) and switch on it; misses fall through to the slice tables
+   unchanged, so acceptance is identical.  Packed literals are
+   generated from the names in the trailing comments. *)
+let pack_slice src lo hi =
+  match hi - lo with
+  | 2 ->
+      (2 lsl 48) lor Char.code (String.unsafe_get src lo)
+      lor (Char.code (String.unsafe_get src (lo + 1)) lsl 8)
+  | 3 ->
+      (3 lsl 48) lor Char.code (String.unsafe_get src lo)
+      lor (Char.code (String.unsafe_get src (lo + 1)) lsl 8)
+      lor (Char.code (String.unsafe_get src (lo + 2)) lsl 16)
+  | 4 ->
+      (4 lsl 48) lor Char.code (String.unsafe_get src lo)
+      lor (Char.code (String.unsafe_get src (lo + 1)) lsl 8)
+      lor (Char.code (String.unsafe_get src (lo + 2)) lsl 16)
+      lor (Char.code (String.unsafe_get src (lo + 3)) lsl 24)
+  | 5 ->
+      (5 lsl 48) lor Char.code (String.unsafe_get src lo)
+      lor (Char.code (String.unsafe_get src (lo + 1)) lsl 8)
+      lor (Char.code (String.unsafe_get src (lo + 2)) lsl 16)
+      lor (Char.code (String.unsafe_get src (lo + 3)) lsl 24)
+      lor (Char.code (String.unsafe_get src (lo + 4)) lsl 32)
+  | 6 ->
+      (6 lsl 48) lor Char.code (String.unsafe_get src lo)
+      lor (Char.code (String.unsafe_get src (lo + 1)) lsl 8)
+      lor (Char.code (String.unsafe_get src (lo + 2)) lsl 16)
+      lor (Char.code (String.unsafe_get src (lo + 3)) lsl 24)
+      lor (Char.code (String.unsafe_get src (lo + 4)) lsl 32)
+      lor (Char.code (String.unsafe_get src (lo + 5)) lsl 40)
+  | _ -> 0
+let hot_mnem src lo hi =
+  match pack_slice src lo hi with
+  | 844424937893741 -> "mov"
+  | 844424936514924 -> "lea"
+  | 1125901725884771 -> "call"
+  | 844424936711265 -> "add"
+  | 844424937500003 -> "cmp"
+  | 844424937500010 -> "jmp"
+  | 844424937236595 -> "shl"
+  | 1125901860562292 -> "test"
+  | 1125901726477673 -> "imul"
+  | 1407892334210925 -> "movzx"
+  | 1125901659239792 -> "push"
+  | 844424937500528 -> "pop"
+  | 844424937760114 -> "ret"
+  | 844424936584563 -> "sub"
+  | 844424936713825 -> "and"
+  | 844424937631608 -> "xor"
+  | 1125901810429805 -> "movq"
+  | 1815716239404909 -> "movabs"
+  | _ -> ""
+
+let hot_mnem_packed p =
+  match p with
+  | 844424937893741 -> "mov"
+  | 844424936514924 -> "lea"
+  | 1125901725884771 -> "call"
+  | 844424936711265 -> "add"
+  | 844424937500003 -> "cmp"
+  | 844424937500010 -> "jmp"
+  | 844424937236595 -> "shl"
+  | 1125901860562292 -> "test"
+  | 1125901726477673 -> "imul"
+  | 1407892334210925 -> "movzx"
+  | 1125901659239792 -> "push"
+  | 844424937500528 -> "pop"
+  | 844424937760114 -> "ret"
+  | 844424936584563 -> "sub"
+  | 844424936713825 -> "and"
+  | 844424937631608 -> "xor"
+  | 1125901810429805 -> "movq"
+  | 1815716239404909 -> "movabs"
+  | _ -> ""
+
+let reg_rax = Hashtbl.find reg_table "rax"
+let reg_rcx = Hashtbl.find reg_table "rcx"
+let reg_rdx = Hashtbl.find reg_table "rdx"
+let reg_rbx = Hashtbl.find reg_table "rbx"
+let reg_rsp = Hashtbl.find reg_table "rsp"
+let reg_rbp = Hashtbl.find reg_table "rbp"
+let reg_rsi = Hashtbl.find reg_table "rsi"
+let reg_rdi = Hashtbl.find reg_table "rdi"
+let reg_r8 = Hashtbl.find reg_table "r8"
+let reg_r9 = Hashtbl.find reg_table "r9"
+let reg_r10 = Hashtbl.find reg_table "r10"
+let reg_r11 = Hashtbl.find reg_table "r11"
+let reg_r12 = Hashtbl.find reg_table "r12"
+let reg_r13 = Hashtbl.find reg_table "r13"
+let reg_r14 = Hashtbl.find reg_table "r14"
+let reg_r15 = Hashtbl.find reg_table "r15"
+
+let hot_reg_packed p =
+  match p with
+  | 844424938021234 -> reg_rax (* rax *)
+  | 844424938021746 -> reg_rcx (* rcx *)
+  | 844424938022002 -> reg_rdx (* rdx *)
+  | 844424938021490 -> reg_rbx (* rbx *)
+  | 844424937501554 -> reg_rsp (* rsp *)
+  | 844424937497202 -> reg_rbp (* rbp *)
+  | 844424937042802 -> reg_rsi (* rsi *)
+  | 844424937038962 -> reg_rdi (* rdi *)
+  | 562949953435762 -> reg_r8 (* r8 *)
+  | 562949953436018 -> reg_r9 (* r9 *)
+  | 844424933290354 -> reg_r10 (* r10 *)
+  | 844424933355890 -> reg_r11 (* r11 *)
+  | 844424933421426 -> reg_r12 (* r12 *)
+  | 844424933486962 -> reg_r13 (* r13 *)
+  | 844424933552498 -> reg_r14 (* r14 *)
+  | 844424933618034 -> reg_r15 (* r15 *)
+  | _ -> no_reg
+
+let hot_reg src lo hi = hot_reg_packed (pack_slice src lo hi)
+
+let op_rax = Hashtbl.find reg_operand_table "rax"
+let op_rcx = Hashtbl.find reg_operand_table "rcx"
+let op_rdx = Hashtbl.find reg_operand_table "rdx"
+let op_rbx = Hashtbl.find reg_operand_table "rbx"
+let op_rsp = Hashtbl.find reg_operand_table "rsp"
+let op_rbp = Hashtbl.find reg_operand_table "rbp"
+let op_rsi = Hashtbl.find reg_operand_table "rsi"
+let op_rdi = Hashtbl.find reg_operand_table "rdi"
+let op_r8 = Hashtbl.find reg_operand_table "r8"
+let op_r9 = Hashtbl.find reg_operand_table "r9"
+let op_r10 = Hashtbl.find reg_operand_table "r10"
+let op_r11 = Hashtbl.find reg_operand_table "r11"
+let op_r12 = Hashtbl.find reg_operand_table "r12"
+let op_r13 = Hashtbl.find reg_operand_table "r13"
+let op_r14 = Hashtbl.find reg_operand_table "r14"
+let op_r15 = Hashtbl.find reg_operand_table "r15"
+let op_eax = Hashtbl.find reg_operand_table "eax"
+let op_ecx = Hashtbl.find reg_operand_table "ecx"
+let op_edx = Hashtbl.find reg_operand_table "edx"
+let op_ebx = Hashtbl.find reg_operand_table "ebx"
+let op_esp = Hashtbl.find reg_operand_table "esp"
+let op_ebp = Hashtbl.find reg_operand_table "ebp"
+let op_esi = Hashtbl.find reg_operand_table "esi"
+let op_edi = Hashtbl.find reg_operand_table "edi"
+let op_al = Hashtbl.find reg_operand_table "al"
+let op_cl = Hashtbl.find reg_operand_table "cl"
+let op_dl = Hashtbl.find reg_operand_table "dl"
+let op_bl = Hashtbl.find reg_operand_table "bl"
+let op_sil = Hashtbl.find reg_operand_table "sil"
+let op_dil = Hashtbl.find reg_operand_table "dil"
+
+let hot_reg_operand_packed p =
+  match p with
+  | 844424938021234 -> op_rax (* rax *)
+  | 844424938021746 -> op_rcx (* rcx *)
+  | 844424938022002 -> op_rdx (* rdx *)
+  | 844424938021490 -> op_rbx (* rbx *)
+  | 844424937501554 -> op_rsp (* rsp *)
+  | 844424937497202 -> op_rbp (* rbp *)
+  | 844424937042802 -> op_rsi (* rsi *)
+  | 844424937038962 -> op_rdi (* rdi *)
+  | 562949953435762 -> op_r8 (* r8 *)
+  | 562949953436018 -> op_r9 (* r9 *)
+  | 844424933290354 -> op_r10 (* r10 *)
+  | 844424933355890 -> op_r11 (* r11 *)
+  | 844424933421426 -> op_r12 (* r12 *)
+  | 844424933486962 -> op_r13 (* r13 *)
+  | 844424933552498 -> op_r14 (* r14 *)
+  | 844424933618034 -> op_r15 (* r15 *)
+  | 844424938021221 -> op_eax (* eax *)
+  | 844424938021733 -> op_ecx (* ecx *)
+  | 844424938021989 -> op_edx (* edx *)
+  | 844424938021477 -> op_ebx (* ebx *)
+  | 844424937501541 -> op_esp (* esp *)
+  | 844424937497189 -> op_ebp (* ebp *)
+  | 844424937042789 -> op_esi (* esi *)
+  | 844424937038949 -> op_edi (* edi *)
+  | 562949953449057 -> op_al (* al *)
+  | 562949953449059 -> op_cl (* cl *)
+  | 562949953449060 -> op_dl (* dl *)
+  | 562949953449058 -> op_bl (* bl *)
+  | 844424937236851 -> op_sil (* sil *)
+  | 844424937236836 -> op_dil (* dil *)
+  | _ -> no_operand
+
+let hot_reg_operand src lo hi =
+  hot_reg_operand_packed (pack_slice src lo hi)
+
 let is_ws c = c = ' ' || c = '\t' || c = '\r'
 
 let rec skip_ws_fwd src i hi =
-  if i < hi && is_ws src.[i] then skip_ws_fwd src (i + 1) hi else i
+  if i < hi && is_ws (String.unsafe_get src i) then skip_ws_fwd src (i + 1) hi else i
 
 let rec skip_ws_bwd src lo i =
-  if i > lo && is_ws src.[i - 1] then skip_ws_bwd src lo (i - 1) else i
+  if i > lo && is_ws (String.unsafe_get src (i - 1)) then skip_ws_bwd src lo (i - 1) else i
 
 let rec parse_hex64_go src hi k acc =
   if k >= hi then acc
   else begin
-    let c = src.[k] in
+    let c = String.unsafe_get src k in
     let d =
       if c >= '0' && c <= '9' then Char.code c - 48
       else if c >= 'a' && c <= 'f' then Char.code c - 87
@@ -687,7 +889,7 @@ let rec parse_hex64_go src hi k acc =
 let rec parse_hex_go src hi k acc =
   if k >= hi then Int64.of_int acc
   else begin
-    let c = src.[k] in
+    let c = String.unsafe_get src k in
     let d =
       if c >= '0' && c <= '9' then Char.code c - 48
       else if c >= 'a' && c <= 'f' then Char.code c - 87
@@ -702,7 +904,7 @@ let rec parse_hex_go src hi k acc =
 let rec parse_dec64_go src hi k acc =
   if k >= hi then acc
   else begin
-    let c = src.[k] in
+    let c = String.unsafe_get src k in
     if c < '0' || c > '9' then raise Bail
     else parse_dec64_go src hi (k + 1)
            (Int64.add (Int64.mul acc 10L)
@@ -712,7 +914,7 @@ let rec parse_dec64_go src hi k acc =
 let rec parse_dec_go src hi k acc =
   if k >= hi then Int64.of_int acc
   else begin
-    let c = src.[k] in
+    let c = String.unsafe_get src k in
     if c < '0' || c > '9' then raise Bail
     else if acc > (max_int - 9) / 10 then
       parse_dec64_go src hi k (Int64.of_int acc)
@@ -725,8 +927,8 @@ let rec parse_dec_go src hi k acc =
    [Some] box per immediate was pure waste. *)
 let parse_imm_body src hi i neg =
   if i >= hi then raise Bail
-  else if i + 1 < hi && src.[i] = '0'
-          && (src.[i + 1] = 'x' || src.[i + 1] = 'X') then begin
+  else if i + 1 < hi && String.unsafe_get src i = '0'
+          && (String.unsafe_get src (i + 1) = 'x' || String.unsafe_get src (i + 1) = 'X') then begin
     (* generic path uses Int64.of_string_opt, whose overflow
        behaviour we do not mirror: bail on long hex *)
     if hi - (i + 2) = 0 || hi - (i + 2) > 15 then raise Bail;
@@ -741,38 +943,112 @@ let parse_imm_body src hi i neg =
 
 let parse_imm_slice src lo hi : int64 =
   if lo >= hi then raise Bail
-  else if src.[lo] = '-' then parse_imm_body src hi (lo + 1) true
-  else if src.[lo] = '+' then parse_imm_body src hi (lo + 1) false
+  else if String.unsafe_get src lo = '-' then parse_imm_body src hi (lo + 1) true
+  else if String.unsafe_get src lo = '+' then parse_imm_body src hi (lo + 1) false
   else parse_imm_body src hi lo false
 
+(* Native-int immediate (AR encode): immediates/displacements on
+   the hot path are small, and the int64 form boxed twice per
+   occurrence (parse result + disp accumulation) only to be
+   discarded by the imm/mem caches.  Magnitude is capped well
+   inside int range; anything larger bails to the generic
+   parser, whose int64 modulo-2^64 result is exact, so
+   acceptance and values are unchanged. *)
+let imm_int_cap = 1 lsl 40
+
+let rec parse_dec_int_go src hi k acc =
+  if k >= hi then acc
+  else begin
+    let c = String.unsafe_get src k in
+    if c < '0' || c > '9' then raise Bail
+    else if acc > imm_int_cap / 10 then raise Bail
+    else parse_dec_int_go src hi (k + 1) (acc * 10 + Char.code c - 48)
+  end
+
+let rec parse_hex_int_go src hi k acc =
+  if k >= hi then acc
+  else begin
+    let c = String.unsafe_get src k in
+    let d =
+      if c >= '0' && c <= '9' then Char.code c - 48
+      else if c >= 'a' && c <= 'f' then Char.code c - 87
+      else if c >= 'A' && c <= 'F' then Char.code c - 55
+      else -1
+    in
+    if d < 0 then raise Bail
+    else if acc > imm_int_cap / 16 then raise Bail
+    else parse_hex_int_go src hi (k + 1) (acc * 16 + d)
+  end
+
+let parse_imm_slice_int src lo hi : int =
+  if lo >= hi then raise Bail;
+  let (neg, i) =
+    if String.unsafe_get src lo = '-' then (true, lo + 1)
+    else if String.unsafe_get src lo = '+' then (false, lo + 1)
+    else (false, lo)
+  in
+  if i >= hi then raise Bail;
+  let v =
+    if i + 1 < hi && String.unsafe_get src i = '0'
+       && (String.unsafe_get src (i + 1) = 'x' || String.unsafe_get src (i + 1) = 'X') then begin
+      if hi - (i + 2) = 0 then raise Bail;
+      parse_hex_int_go src hi (i + 2) 0
+    end else parse_dec_int_go src hi i 0
+  in
+  if neg then -v else v
+
 let rec scan_ident src i hi =
-  if i < hi && is_ident src.[i] then scan_ident src (i + 1) hi else i
+  if i < hi && is_ident (String.unsafe_get src i) then scan_ident src (i + 1) hi else i
 
 let rec scan_digits src i hi =
-  if i < hi && src.[i] >= '0' && src.[i] <= '9'
+  if i < hi && String.unsafe_get src i >= '0' && String.unsafe_get src i <= '9'
   then scan_digits src (i + 1) hi else i
 
+(* cold15: mem-term scans fused with their consumers.  The ident
+   scan packs bytes as it goes (packed form identical to
+   pack_slice, 0 outside length 2..6) so the rip test and
+   hot_reg need no reread; the digit scan accumulates the value
+   with parse_dec_int_go's exact cap/Bail behaviour, so a
+   displacement is read once instead of scan_digits +
+   parse_imm_slice_int rescanning it. *)
+let rec scan_ident_pack src hi i shift acc =
+  if i < hi then
+    let c = String.unsafe_get src i in
+    if is_ident c then
+      scan_ident_pack src hi (i + 1) (shift + 8)
+        (if shift < 48 then acc lor (Char.code c lsl shift) else acc)
+    else (i, if shift <= 48 && shift >= 16 then acc lor ((shift / 8) lsl 48) else 0)
+  else (i, if shift <= 48 && shift >= 16 then acc lor ((shift / 8) lsl 48) else 0)
+
+let rec scan_digits_value src hi i acc =
+  if i < hi then
+    let c = String.unsafe_get src i in
+    if c >= '0' && c <= '9' then begin
+      if acc > imm_int_cap / 10 then raise Bail;
+      scan_digits_value src hi (i + 1) (acc * 10 + Char.code c - 48)
+    end else (i, acc)
+  else (i, acc)
+
 let rec skip_sp_slice src hi i =
-  if i < hi && (src.[i] = ' ' || src.[i] = '\t')
+  if i < hi && (String.unsafe_get src i = ' ' || String.unsafe_get src i = '\t')
   then skip_sp_slice src hi (i + 1) else i
 
 let rec scale_value_go src de k acc =
   if k >= de then acc
-  else scale_value_go src de (k + 1) (acc * 10 + Char.code src.[k] - 48)
+  else scale_value_go src de (k + 1) (acc * 10 + Char.code (String.unsafe_get src k) - 48)
 
 let rec parse_mem_terms src hi width i sign first base index disp
     rip_label label =
   if i >= hi then begin
     (match rip_label with Some "" -> raise Bail | _ -> ());
-    Mem { mwidth = width; mbase = base; mindex = index; mdisp = disp;
-          mrip_label = rip_label; mlabel = label }
+    mem_operand width base index (Int64.of_int disp) rip_label label
   end else begin
     let (i, sign) =
       if first then (i, sign)
       else begin
         let i = skip_sp_slice src hi i in
         if i >= hi then raise Bail;
-        match src.[i] with
+        match String.unsafe_get src i with
         | '+' -> (skip_sp_slice src hi (i + 1), 1)
         | '-' -> (skip_sp_slice src hi (i + 1), -1)
         | _ -> raise Bail
@@ -780,7 +1056,7 @@ let rec parse_mem_terms src hi width i sign first base index disp
     in
     if i >= hi then raise Bail;
     if is_ident_start src.[i] then begin
-      let name_hi = scan_ident src i hi in
+      let (name_hi, name_packed) = scan_ident_pack src hi i 0 0 in
       let j = skip_sp_slice src hi name_hi in
       let (scale, j) =
         if j < hi && src.[j] = '*' then begin
@@ -790,12 +1066,16 @@ let rec parse_mem_terms src hi width i sign first base index disp
           (scale_value_go src de ds 0, de)
         end else (1, j)
       in
-      if slice_eq src i name_hi "rip" then begin
+      if name_packed = 844424937498994 (* rip *) then begin
         if scale <> 1 || sign <> 1 then raise Bail;
         parse_mem_terms src hi width j sign false base index disp
           (Some "") label
       end else
-        let r = slice_table_find no_reg reg_slice_table src i name_hi in
+        let r =
+          let hot = hot_reg_packed name_packed in
+          if hot != no_reg then hot
+          else slice_table_find no_reg reg_slice_table src i name_hi
+        in
         if r != no_reg then begin
             if scale = 1 && sign = 1 && base = None then
               parse_mem_terms src hi width j sign false (Some r) index
@@ -819,12 +1099,12 @@ let rec parse_mem_terms src hi width i sign first base index disp
             else raise Bail
         end
     end else begin
-      let de = scan_digits src i hi in
+      let (de, v) = scan_digits_value src hi i 0 in
       if de = i then raise Bail;
-      let v = parse_imm_slice src i de in
+      let disp = if sign = 1 then disp + v else disp - v in
+      if disp > imm_int_cap || disp < -imm_int_cap then raise Bail;
       parse_mem_terms src hi width de sign false base index
-        (if sign = 1 then Int64.add disp v
-         else Int64.sub disp v) rip_label label
+        disp rip_label label
     end
   end
 
@@ -834,9 +1114,9 @@ let parse_mem_slice src lo hi width : operand =
   let i = skip_sp_slice src hi lo in
   if i < hi && src.[i] = '-' then
     parse_mem_terms src hi width (skip_sp_slice src hi (i + 1)) (-1) true
-      None None 0L None None
+      None None 0 None None
   else
-    parse_mem_terms src hi width i 1 true None None 0L None None
+    parse_mem_terms src hi width i 1 true None None 0 None None
 
 let starts_with_slice src lo hi p =
   let n = String.length p in
@@ -846,6 +1126,29 @@ let parse_operand_slice src lo0 hi0 : operand =
   let lo = skip_ws_fwd src lo0 hi0 in
   let hi = skip_ws_bwd src lo hi0 in
   if lo >= hi then raise Bail;
+  (* cold16: first-char dispatch for the operand classes that
+     are disjoint from every later test.  '[' cannot carry a
+     width prefix (those are letter-led) and lo is already
+     ws-trimmed, so the width match + skip_ws_fwd + st check
+     were pure overhead per mem operand.  Digit/sign-led
+     slices cannot be width/reg/label forms (all ident-led),
+     so they go straight to the immediate parse instead of
+     pack_slice + slice-table hash miss first.  '.'/'_'/'$'-led
+     slices cannot be registers (letter-led) or width forms,
+     so they skip the hot pack and the slice-table hash scan
+     over the whole label name; a non-ident tail Bails exactly
+     where the old label-then-imm fallthrough Bailed.  Every
+     other first char takes the original path unchanged. *)
+  match src.[lo] with
+  | '[' ->
+      if hi - lo < 2 || src.[hi - 1] <> ']' then raise Bail;
+      parse_mem_slice src (lo + 1) (hi - 1) 0
+  | '0' .. '9' | '-' | '+' ->
+      imm_operand_int (parse_imm_slice_int src lo hi)
+  | '.' | '_' | '$' ->
+      if scan_ident src lo hi = hi then Label (String.sub src lo (hi - lo))
+      else raise Bail
+  | _ ->
   let width, rlo =
     match src.[lo] with
     | 'b' when starts_with_slice src lo hi "byte ptr " -> (8, lo + 9)
@@ -865,11 +1168,14 @@ let parse_operand_slice src lo0 hi0 : operand =
     st_operands.(Char.code src.[lo + 3] - Char.code '0')
   else
     let op =
-      slice_table_find no_operand reg_operand_slice_table src lo hi in
+      let hot = hot_reg_operand src lo hi in
+      if hot != no_operand then hot
+      else slice_table_find no_operand reg_operand_slice_table src lo hi
+    in
     if op != no_operand then op
     else if is_ident_start src.[lo] && scan_ident src lo hi = hi
     then Label (String.sub src lo (hi - lo))
-    else imm_operand (parse_imm_slice src lo hi)
+    else imm_operand_int (parse_imm_slice_int src lo hi)
 
 (* Callback form: emit only after the whole line parses, so a
    Bail leaves zero side effects for the slow-path reparse.
@@ -906,18 +1212,69 @@ let rec scan_word_go src hi i =
   if i < hi && src.[i] <> ' ' && src.[i] <> '\t'
   then scan_word_go src hi (i + 1) else i
 
-let rec split_ops_slice src hi start k depth n =
+(* cold11: pack mnemonic bytes while scanning the word, so
+   hot_mnem need not reread them via pack_slice.  Packed form
+   identical to pack_slice; words longer than 6 pack to 0. *)
+let rec scan_word_pack src hi i shift acc =
+  if i < hi then
+    let c = String.unsafe_get src i in
+    if c <> ' ' && c <> '\t' then
+      scan_word_pack src hi (i + 1) (shift + 8)
+        (if shift < 48 then acc lor (Char.code c lsl shift) else acc)
+    else (i, if shift <= 48 && shift >= 16 then acc lor ((shift / 8) lsl 48) else 0)
+  else (i, if shift <= 48 && shift >= 16 then acc lor ((shift / 8) lsl 48) else 0)
+
+(* cold13: first-word ident scan fused with mnemonic pack.
+   Caller guarantees ident_start at entry; stops at first
+   non-ident char.  Packed form identical to scan_word_pack. *)
+let rec scan_first_pack src hi i shift acc =
+  if i < hi then
+    let c = String.unsafe_get src i in
+    if is_ident c then
+      scan_first_pack src hi (i + 1) (shift + 8)
+        (if shift < 48 then acc lor (Char.code c lsl shift) else acc)
+    else (i, if shift <= 48 && shift >= 16 then acc lor ((shift / 8) lsl 48) else 0)
+  else (i, if shift <= 48 && shift >= 16 then acc lor ((shift / 8) lsl 48) else 0)
+
+(* cold14: pack the current operand segment while split-scanning
+   it (leading ws not packed, mirroring parse_operand_slice's
+   trim; any trailing/internal ws or length > 6 makes the pack
+   miss every hot register).  A packed hot-register hit is
+   exactly what parse_operand_slice would return for that
+   segment, so it skips the rescan (trim + width dispatch +
+   pack_slice reread); every other segment falls through to
+   parse_operand_slice unchanged.  # / quote still Bail during
+   the scan, before any packed hit is consumed. *)
+let packed_operand src start k shift acc =
+  if shift >= 16 && shift <= 48 then begin
+    let op = hot_reg_operand_packed (acc lor ((shift / 8) lsl 48)) in
+    if op != no_operand then op else parse_operand_slice src start k
+  end else parse_operand_slice src start k
+
+let rec split_ops_slice src hi start k depth n shift acc =
   if n > 8 then raise Bail
-  else if k >= hi then [parse_operand_slice src start hi]
+  else if k >= hi then [packed_operand src start hi shift acc]
   else
-    match src.[k] with
+    let c = String.unsafe_get src k in
+    match c with
     | '#' | '"' -> raise Bail
-    | '[' -> split_ops_slice src hi start (k + 1) (depth + 1) n
-    | ']' -> split_ops_slice src hi start (k + 1) (depth - 1) n
     | ',' when depth = 0 ->
-        let op = parse_operand_slice src start k in
-        op :: split_ops_slice src hi (k + 1) (k + 1) depth (n + 1)
-    | _ -> split_ops_slice src hi start (k + 1) depth n
+        let op = packed_operand src start k shift acc in
+        op :: split_ops_slice src hi (k + 1) (k + 1) depth (n + 1) 0 0
+    | (' ' | '\t' | '\r') when shift = 0 ->
+        split_ops_slice src hi start (k + 1) depth n shift acc
+    | '[' ->
+        split_ops_slice src hi start (k + 1) (depth + 1) n
+          (shift + 8)
+          (if shift < 48 then acc lor (Char.code c lsl shift) else acc)
+    | ']' ->
+        split_ops_slice src hi start (k + 1) (depth - 1) n
+          (shift + 8)
+          (if shift < 48 then acc lor (Char.code c lsl shift) else acc)
+    | _ ->
+        split_ops_slice src hi start (k + 1) depth n
+          (shift + 8)
+          (if shift < 48 then acc lor (Char.code c lsl shift) else acc)
 
 let fast_parse_line emit src lo0 hi0 line : bool =
   try
@@ -925,19 +1282,39 @@ let fast_parse_line emit src lo0 hi0 line : bool =
     let hi = skip_ws_bwd src lo hi0 in
     if lo >= hi then true
     else begin
-      let r = fast_labels_end src hi lo 0 in
+      let fallback () =
+        let r = fast_labels_end src hi lo 0 in
+        if r >= hi then (r, r, 0)
+        else let (i, p) = scan_word_pack src hi r 0 0 in (r, i, p)
+      in
+      let (r, i, packed) =
+        if is_ident_start src.[lo] then begin
+          let (i0, p0) = scan_first_pack src hi lo 0 0 in
+          if i0 >= hi || src.[i0] = ' ' || src.[i0] = '\t' then (lo, i0, p0)
+          else if src.[i0] = ':' then begin
+            let r = fast_labels_end src hi (skip_ws_fwd src (i0 + 1) hi) 1 in
+            if r >= hi then (r, r, 0)
+            else let (i, p) = scan_word_pack src hi r 0 0 in (r, i, p)
+          end
+          else fallback ()
+        end
+        else fallback ()
+      in
       if r >= hi then begin
         fast_labels_emit emit src hi lo; true
       end
       else if src.[r] = '.' then raise Bail
       else begin
-        let i = scan_word_go src hi r in
-        let mnem = slice_table_find "" mnem_slice_table src r i in
+        let mnem =
+          let hot = hot_mnem_packed packed in
+          if hot <> "" then hot
+          else slice_table_find "" mnem_slice_table src r i
+        in
         if mnem = "" then raise Bail;
         let olo = skip_ws_fwd src i hi in
         let ops =
           if olo >= hi then []
-          else split_ops_slice src hi olo olo 0 0
+          else split_ops_slice src hi olo olo 0 0 0 0
         in
         if r > lo then fast_labels_emit emit src hi lo;
         emit (Inst { mnem; prefix = None; ops; line });

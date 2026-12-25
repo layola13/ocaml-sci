@@ -26,8 +26,10 @@
 
 let version = "0.1.0"
 
-let cache_epoch = 13 (* AZ wholink: object-mode weak symbols + emit-runtime;
-   AL merge aligned to the mainline epoch, not reset to 1 *)
+let cache_epoch = 14 (* cold-stack merge: cold4 default inline budget
+   (body<=16/depth2 off/+256) changes emitted asm/.o for the same
+   input+env, orphaning pre-merge cache entries; epoch 13 was AZ
+   wholink object-mode weak symbols + emit-runtime *)
 
 let version_string = "ocaml-sci " ^ version
 
