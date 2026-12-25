@@ -216270,7 +216270,7 @@ L_D:
     return 42
 |}
     (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
-  try4_all "oa1 sa_listener_local_abs_empty"
+  try4_all "oa1 path_len1048576"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
 @const LOOP = utf8:"127.0.0.1"
@@ -216363,7 +216363,8 @@ L_E:
     store slot2+0, 888 as i64
     store slot3+0, 999 as i64
     store big+0, 0 as i64
-    st = call @sa_std_net_unix_addr_from_abstract_name(&ABS1, 0, slot)
+    store hb+1048568, 7016996765293437281 as i64
+    st = call @sa_std_net_unix_addr_from_pathname(hb, 1048576, slot)
     c = call @chk(st, 0)
     cnt = add cnt, c
     !c
@@ -216374,52 +216375,21 @@ L_E:
     store slot+0, 777 as i64
     store slot2+0, 888 as i64
     store slot3+0, 999 as i64
-    st = call @sa_std_net_unix_listen_addr(h, slot)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    lh = load slot+0 as i64
-    c = call @chkne(lh, 0)
-    cnt = add cnt, c
-    !c
-    store slot+0, 777 as i64
-    store slot2+0, 888 as i64
-    store slot3+0, 999 as i64
-    st = call @sa_std_net_unix_listener_local_addr(lh, slot)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    v = load slot+0 as i64
-    c = call @chkne(v, 0)
-    cnt = add cnt, c
-    !c
-    t = load slot+0 as i64
-    store slot+0, 777 as i64
-    store slot2+0, 888 as i64
-    store slot3+0, 999 as i64
-    v = call @sa_net_unix_addr_kind(t)
+    v = call @sa_net_unix_addr_kind(h)
     c = call @chk(v, 1)
     cnt = add cnt, c
     !c
-    v = call @sa_net_unix_addr_path_len(t)
-    c = call @chk(v, 1)
+    v = call @sa_net_unix_addr_path_len(h)
+    c = call @chk(v, 1048576)
     cnt = add cnt, c
     !c
-    v = call @sa_net_unix_addr_abstract_len(t)
-    c = call @chk(v, 0)
-    cnt = add cnt, c
-    !c
-    v = call @sa_net_unix_addr_is_unnamed(t)
-    c = call @chk(v, 0)
-    cnt = add cnt, c
-    !c
-    bp = call @sa_net_unix_addr_path_ptr(t)
-    v = load bp+0 as i64
+    bp = call @sa_net_unix_addr_path_ptr(h)
+    v = load bp+1048568 as i64
     v = and v, 255
-    c = call @chk(v, 0)
+    c = call @chk(v, 97)
     cnt = add cnt, c
     !c
-    done = eq cnt, 11
+    done = eq cnt, 5
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
@@ -216451,7 +216421,7 @@ L_D:
     return 42
 |}
     (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
-  try4_all "oa1 sa_reuse_local_abs_empty"
+  try4_all "oa1 abs_trailing_nul"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
 @const LOOP = utf8:"127.0.0.1"
@@ -216544,7 +216514,7 @@ L_E:
     store slot2+0, 888 as i64
     store slot3+0, 999 as i64
     store big+0, 0 as i64
-    st = call @sa_std_net_unix_addr_from_abstract_name(&ABS1, 0, slot)
+    st = call @sa_std_net_unix_addr_from_abstract_name(&ABST, 5, slot)
     c = call @chk(st, 0)
     cnt = add cnt, c
     !c
@@ -216555,53 +216525,21 @@ L_E:
     store slot+0, 777 as i64
     store slot2+0, 888 as i64
     store slot3+0, 999 as i64
-    st = call @sa_std_net_unix_listen_addr(h, slot)
-    c = call @chk(st, 0)
+    v = call @sa_net_unix_addr_kind(h)
+    c = call @chk(v, 2)
     cnt = add cnt, c
     !c
-    lh = load slot+0 as i64
-    c = call @chkne(lh, 0)
+    v = call @sa_net_unix_addr_abstract_len(h)
+    c = call @chk(v, 5)
     cnt = add cnt, c
     !c
-    store slot+0, 777 as i64
-    store slot2+0, 888 as i64
-    store slot3+0, 999 as i64
-    st = call @sa_std_net_unix_listener_local_addr(lh, slot)
-    c = call @chk(st, 0)
+    bp = call @sa_net_unix_addr_abstract_ptr(h)
+    v = load bp+4 as i64
+    v = and v, 255
+    c = call @chk(v, 0)
     cnt = add cnt, c
     !c
-    t = load slot+0 as i64
-    store slot+0, 777 as i64
-    store slot2+0, 888 as i64
-    store slot3+0, 999 as i64
-    v = call @sa_net_unix_addr_kind(t)
-    c = call @chk(v, 1)
-    cnt = add cnt, c
-    !c
-    v = call @sa_net_unix_addr_path_len(t)
-    c = call @chk(v, 1)
-    cnt = add cnt, c
-    !c
-    st = call @sa_std_net_unix_connect_addr(t, slot)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    v = load slot+0 as i64
-    c = call @chkne(v, 0)
-    cnt = add cnt, c
-    !c
-    store slot+0, 777 as i64
-    store slot2+0, 888 as i64
-    store slot3+0, 999 as i64
-    st = call @sa_std_net_unix_accept(lh, slot)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    v = load slot+0 as i64
-    c = call @chkne(v, 0)
-    cnt = add cnt, c
-    !c
-    done = eq cnt, 11
+    done = eq cnt, 5
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
