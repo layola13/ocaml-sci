@@ -75712,7 +75712,7 @@ end;
   e "    cmp rdi, rcx";
   e "    jge .Lnua_blk_miss";
   e "    sub rcx, rdi";
-  e "    cmp rcx, 4096";
+  e "    cmp rcx, 16";
   e "    jl .Lnua_blk_miss";
   e "    cmp qword ptr [rdi], 2";
   e "    ja .Lnua_blk_miss";
@@ -75720,12 +75720,16 @@ end;
      +4080, else align16(len+32); len bounded to
      1 MiB and magic inside the remaining heap
      before the read, so forged/cross-class blks
-     still miss without an OOB deref *)
+     still miss without an OOB deref.  Remaining
+     is checked against the magic offset, not a
+     flat 4096: a len4001 blk is only 4048. *)
   e "    mov rax, [rdi+8]";
   e "    cmp rax, 1048576";
   e "    ja .Lnua_blk_miss";
   e "    cmp rax, 4000";
   e "    ja .Lnua_blk_big";
+  e "    cmp rcx, 4084";
+  e "    jl .Lnua_blk_miss";
   e "    cmp dword ptr [rdi+4080], 1145130581";
   e "    jne .Lnua_blk_miss";
   e "    mov rax, rdi";
