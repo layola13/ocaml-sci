@@ -33399,9 +33399,9 @@ static SA_UNUSED int64_t sa_cx_net_udp_send_to_addr(int64_t h,
 /* std recv/peek and plain recv/peek.  Std recv keeps
    the datagram at cap <= 0 (fs_read_into); peek cap<0
    and recv_from cap<0 are 6 (Bytes.create).  nu1
-   (94200): staging recv (datagram <= 65507) so cap
-   past DATA_MAX and null buf discard match the
-   interpreter; std null out/outa success is 6,
+   (94200): null buf staging discard matches the
+   interpreter (cap past DATA_MAX / cut2 out_ok
+   sentinel unchanged); std null out/outa success 6,
    slots untouched on miss/error */
 static SA_UNUSED int64_t sa_cx_net_udp_recv(int64_t h, void *buf,
                                             int64_t cap, void *out,
@@ -33416,24 +33416,19 @@ static SA_UNUSED int64_t sa_cx_net_udp_recv(int64_t h, void *buf,
     sa_cx_slot64(out, 0);
     return 0;
   }
-  if (c < 0) return std_ ? 6 : -6;
+  if (c < 0 || c > SA_CX_DATA_MAX
+      || (buf && !sa_cx_out_ok(buf, c)))
+    return std_ ? 6 : -6;
 #if defined(_WIN32)
   return std_ ? 6 : -6;
 #else
-  stage = (char *)malloc(65536);
+  stage = buf ? (char *)buf : (char *)malloc(65536);
   if (!stage) return std_ ? 6 : -6;
   n = (long)recv(e->fd, stage,
-                 (size_t)(c > 65536 ? 65536 : c),
+                 (size_t)(!buf && c > 65536 ? 65536 : c),
                  peek ? MSG_PEEK : 0);
-  if (n < 0) { free(stage); return std_ ? 6 : -6; }
-  if (buf && n > 0) {
-    if (!sa_cx_out_ok(buf, n)) {
-      free(stage);
-      return std_ ? 6 : -6;
-    }
-    memcpy(buf, stage, (size_t)n);
-  }
-  free(stage);
+  if (!buf) free(stage);
+  if (n < 0) return std_ ? 6 : -6;
   if (std_) {
     if (!out) return 6;
     sa_cx_slot64(out, (uint64_t)n);
@@ -33453,28 +33448,23 @@ static SA_UNUSED int64_t sa_cx_net_udp_recv_from(int64_t h, void *buf,
   long n;
   char *stage;
   if (!e) return std_ ? 2 : -2;
-  if (c < 0) return std_ ? 6 : -6;
+  if (c < 0 || c > SA_CX_DATA_MAX
+      || (buf && !sa_cx_out_ok(buf, c)))
+    return std_ ? 6 : -6;
 #if defined(_WIN32)
   return std_ ? 6 : -6;
 #else
   {
     struct sockaddr_storage ss;
     socklen_t slen = sizeof ss;
-    stage = (char *)malloc(65536);
+    stage = buf ? (char *)buf : (char *)malloc(65536);
     if (!stage) return std_ ? 6 : -6;
     n = (long)recvfrom(e->fd, stage,
-                       (size_t)(c > 65536 ? 65536 : c),
+                       (size_t)(!buf && c > 65536 ? 65536 : c),
                        peek ? MSG_PEEK : 0,
                        (struct sockaddr *)&ss, &slen);
-    if (n < 0) { free(stage); return std_ ? 6 : -6; }
-    if (buf && n > 0) {
-      if (!sa_cx_out_ok(buf, n)) {
-        free(stage);
-        return std_ ? 6 : -6;
-      }
-      memcpy(buf, stage, (size_t)n);
-    }
-    free(stage);
+    if (!buf) free(stage);
+    if (n < 0) return std_ ? 6 : -6;
     if (std_) {
       if (!out) return 6;
       sa_cx_slot64(out, (uint64_t)n);

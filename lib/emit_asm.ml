@@ -49673,6 +49673,8 @@ e ".Lmp_fin_fail1:";
          e "    mov [rsp+16], rax";
          e "    cmp rax, 0";
          e (Printf.sprintf "    jl %s" (".Lurx_" ^ nm));
+         e "    cmp rax, 1073741824";
+         e (Printf.sprintf "    ja %s" (".Lurx_" ^ nm));
          e "    cmp qword ptr [rsp+8], 0";
          e (Printf.sprintf "    jne %s" (".Lurx_go_" ^ nm));
          e "    cmp rax, 0";
@@ -67379,6 +67381,8 @@ end;
            e "    cmp qword ptr [rsp+8], 0";
            e (Printf.sprintf "    je %s" (".Ludpio_" ^ nm))
          end else begin
+           e "    cmp rax, 1073741824";
+           e (Printf.sprintf "    ja %s" (".Ludpio_" ^ nm));
            e "    cmp qword ptr [rsp+8], 0";
            e (Printf.sprintf "    jne %s" (".Ludpio_go_" ^ nm));
            e "    xor edi, edi";

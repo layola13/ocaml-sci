@@ -203,7 +203,7 @@
 {"shape": "p093_rv_capneg_queued", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
 {"shape": "p094_rv_caphuge_queued", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
 {"shape": "p095_rv_capbit63_queued", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
-{"shape": "p096_rv_cap2g_queued", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
+{"shape": "p096_rv_cap40_queued", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
 {"shape": "p097_rv_nullbuf_queued", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
 {"shape": "p098_rv_nullout_queued", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}
 {"shape": "p099_rf_capneg_queued", "phase": "after", "match": true, "silent": false, "interp": [42, "ok\n", ""], "asm": [42, "ok\n", ""], "c": [42, "ok\n", ""]}

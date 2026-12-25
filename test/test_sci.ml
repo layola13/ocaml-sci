@@ -203459,7 +203459,7 @@ L_D:
     !port
     return 42|}
     (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
-  try4_all "nu1 rv_cap2g_queued"
+  try4_all "nu1 rv_cap40_queued"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
 @const LOOP = utf8:"127.0.0.1"
@@ -203562,7 +203562,16 @@ L_E:
     cnt = add cnt, c
     !c
     store slot+0, 777 as i64
-    st = call @sa_std_net_udp_recv(h, buf, 2147483648, slot)
+    st = call @sa_std_net_udp_recv(h, buf, 1099511627776, slot)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_net_udp_recv(h, buf, 64, slot)
     c = call @chk(st, 0)
     cnt = add cnt, c
     !c
@@ -203570,7 +203579,7 @@ L_E:
     c = call @chk(v, 4)
     cnt = add cnt, c
     !c
-    done = eq cnt, 9
+    done = eq cnt, 11
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
