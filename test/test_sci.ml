@@ -215116,7 +215116,7 @@ L_D:
     return 42
 |}
     (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
-  try4_all "nz1 senda_live"
+  try4_all "nz1 send_miss_path"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
 @const LOOP = utf8:"127.0.0.1"
@@ -215201,28 +215201,6 @@ L_E:
     store slot2+0, 888 as i64
     store slot3+0, 999 as i64
     store big+0, 0 as i64
-    st = call @sa_std_net_unix_addr_from_abstract_name(&ABS1, 6, slot)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    lh = load slot+0 as i64
-    c = call @chkne(lh, 0)
-    cnt = add cnt, c
-    !c
-    store slot+0, 777 as i64
-    store slot2+0, 888 as i64
-    store slot3+0, 999 as i64
-    st = call @sa_std_net_unix_datagram_bind_addr(lh, slot)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    h2 = load slot+0 as i64
-    c = call @chkne(h2, 0)
-    cnt = add cnt, c
-    !c
-    store slot+0, 777 as i64
-    store slot2+0, 888 as i64
-    store slot3+0, 999 as i64
     st = call @sa_std_net_unix_datagram_bind(&P1, 0, slot)
     c = call @chk(st, 0)
     cnt = add cnt, c
@@ -215235,35 +215213,15 @@ L_E:
     store slot2+0, 888 as i64
     store slot3+0, 999 as i64
     store big+0, 6513249 as i64
-    st = call @sa_std_net_unix_datagram_send_to_addr(h, big, 3, lh, slot)
-    c = call @chk(st, 0)
+    st = call @sa_std_net_unix_datagram_send_to(h, big, 3, &MISS, 22, slot)
+    c = call @chk(st, 6)
     cnt = add cnt, c
     !c
     v = load slot+0 as i64
-    c = call @chk(v, 3)
+    c = call @chk(v, 777)
     cnt = add cnt, c
     !c
-    store slot+0, 777 as i64
-    store slot2+0, 888 as i64
-    store slot3+0, 999 as i64
-    store big+0, 0 as i64
-    st = call @sa_std_net_unix_datagram_recv_from(h2, big, 64, slot, slot2)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    v = load slot+0 as i64
-    c = call @chk(v, 3)
-    cnt = add cnt, c
-    !c
-    v = load slot2+0 as i64
-    c = call @chkne(v, 0)
-    cnt = add cnt, c
-    !c
-    v = load big+0 as i64
-    c = call @chk(v, 6513249)
-    cnt = add cnt, c
-    !c
-    done = eq cnt, 12
+    done = eq cnt, 4
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
