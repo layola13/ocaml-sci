@@ -11178,6 +11178,14 @@ let proc_spawn_common it ~argv ~cwd ~arg0 ~pgid ~setsid ~uid_opt ~gid_opt
             | Some p -> Unix.chroot p; Unix.chdir "/"
             | None -> ());
            (match cwd with Some c -> Unix.chdir c | None -> ());
+           (* pr3 (93038): embedded NUL in argv/arg0
+              is ENOENT like ASM/emit_c, not EINVAL *)
+           (match arg0 with
+            | Some a0 when String.contains a0 '\000' ->
+                raise (Unix.Unix_error (Unix.ENOENT, "exec", ""))
+            | _ -> ());
+           if List.exists (fun a -> String.contains a '\000') argv
+           then raise (Unix.Unix_error (Unix.ENOENT, "exec", ""));
            let prog = List.nth argv 0 in
            let child_argv =
              match arg0 with
