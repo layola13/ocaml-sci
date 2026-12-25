@@ -1943,7 +1943,7 @@ sa_pg_stmt_free sa_pg_bind_null sa_pg_bind_text sa_pg_bind_i64
 sa_pg_bind_f64 sa_pg_bind_bool sa_pg_execute sa_pg_result_rows
 sa_pg_result_cols sa_pg_col_name sa_pg_col_type_oid sa_pg_cell_is_null
 sa_pg_cell_len sa_pg_cell_copy sa_pg_cell_i64 sa_pg_cell_f64 sa_pg_cell_bool
-sa_pg_rows_affected sa_mem_free sa_mem_realloc memcpy memset memmove memcmp
+sa_pg_rows_affected sa_mem_free __sla_str_free sa_mem_realloc memcpy memset memmove memcmp
 strlen sa_math_floor sa_math_ceil sa_math_sqrt malloc free realloc mmap
 munmap mprotect sa_math_sin sa_math_cos sa_math_pow sa_math_random
 sa_math_tan sa_math_asin sa_math_acos sa_math_atan sa_math_atan2
@@ -13770,6 +13770,39 @@ sa_json_scanner_free:
 .Lfmt_buf_free_done:
     xor eax, eax|};
     e "    ret"
+  end;
+  if declared "__sla_str_free" && not (defined "__sla_str_free") then begin
+    (* Heap leak batch 2: free the string descriptor behind a
+       Str {ptr,len} view (ptr = handle+16).  Strict shape
+       validation -- data alignment 8 mod 16, arena range, and
+       [handle]=[handle+8]=[handle+16]=len (sa_string_* layout)
+       -- so view/interior/const Str values and double frees
+       are no-ops and nothing is poisoned on a mismatch. *)
+    e {|__sla_str_free:
+    test rdi, rdi
+    jz .Lsstr_free_done
+    mov rax, rdi
+    and eax, 15
+    cmp eax, 8
+    jne .Lsstr_free_done
+    lea rdi, [rdi-16]
+    lea rcx, [rip + sa_heap]
+    mov rax, rdi
+    sub rax, rcx
+    cmp rax, SA_HEAP_BYTES-16
+    ja .Lsstr_free_done
+    mov rax, [rdi-8]
+    test rax, rax
+    js .Lsstr_free_done
+    cmp qword ptr [rdi], rsi
+    jne .Lsstr_free_done
+    cmp qword ptr [rdi+8], rsi
+    jne .Lsstr_free_done
+    mov qword ptr [rdi+8], -1
+    call .Lsa_heap_free_desc
+.Lsstr_free_done:
+    xor eax, eax
+    ret|}
   end;
   (* shared core needs at least one fmt entry declared *)
   if exists_undef {|sa_mysql_connect sa_pg_connect sa_pg_close sa_pg_server_version sa_pg_txn_status sa_pg_last_sqlstate sa_pg_last_error sa_pg_last_error_detail sa_pg_exec sa_pg_result_rows sa_pg_result_cols sa_pg_col_name sa_pg_col_type_oid sa_pg_cell_is_null sa_pg_cell_len sa_pg_cell_copy sa_pg_cell_i64 sa_pg_cell_bool sa_pg_cell_f64 sa_pg_rows_affected sa_pg_prepare sa_pg_stmt_param_count sa_pg_stmt_free sa_pg_bind_null sa_pg_bind_text sa_pg_bind_i64 sa_pg_bind_bool sa_pg_bind_f64 sa_pg_execute sa_fmt_i64 sa_fmt_u64 sa_fmt_bool
@@ -37710,7 +37743,10 @@ sa_string_to_lower_ascii sa_string_to_upper_ascii sa_string_repeat
 sa_string_pad_start sa_string_pad_end sa_string_replace
 sa_string_code_point_at|}
   then begin
-    (* .Lsa_str_alloc: in r11=len -> rax=handle (fmt descriptor), clobbers rax,rcx,rdx,r8 *)
+    (* .Lsa_str_alloc: in r11=len -> rax=handle (fmt descriptor), clobbers rax,rcx,rdx,r8.
+       Heap leak batch 2: allocation failure is OOM-die (235),
+       like the alloc instruction -- a silent 0 handle turned
+       into empty strings and infinite loops downstream. *)
     e {|.Lsa_str_alloc:
     cmp r11, SA_HEAP_BYTES
     ja .Lsa_str_alloc_fail
@@ -37727,8 +37763,9 @@ sa_string_code_point_at|}
     add rax, 8
     ret
 .Lsa_str_alloc_fail:
-    xor eax, eax
-    ret|};
+    mov edi, 235
+    call .Lsa_oom_die
+    ud2|};
     (* .Lsa_str_finish: in r11=len, r10=src -> rax=handle *)
     e {|.Lsa_str_finish:
     call .Lsa_str_alloc
@@ -38506,10 +38543,86 @@ sa_string_code_point_at|}
     ret|}
   end;
   if declared "sa_string_from_bytes" && not (defined "sa_string_from_bytes") then begin
-    e "sa_string_from_bytes:";
-    e "    mov r10, rdi";
-    e "    mov r11, rsi";
-    e "    jmp .Lsa_str_finish"
+    (* Heap leak batch 2: intern image-resident sources (string
+       literals).  Str-style wrappers construct a fresh descriptor
+       per literal use and discard the handle, leaking descriptor
+       + bytes every time; literal construction sites dominate
+       whole-harness churn.  Sources inside the program image
+       (below sa_heap, within 64 MiB -- rodata consts; stack and
+       heap sources excluded) are cached by (ptr,len) in an
+       8192-entry direct-mapped table and the shared descriptor
+       is returned.  Hits validate cap/len and byte-compare, so
+       a freed or colliding entry re-mints.  Callers must treat
+       the result as immutable/shared (Str convention); the
+       descriptor base word carries a sign-bit intern mark so
+       __sla_str_free never frees a shared literal. *)
+    e {|sa_string_from_bytes:
+    cmp rsi, 4096
+    ja .Lsfb_normal
+    lea rcx, [rip + sa_heap]
+    mov rax, rcx
+    sub rax, rdi
+    cmp rax, 67108864
+    ja .Lsfb_normal
+    test rax, rax
+    jz .Lsfb_normal
+    push rbx
+    push r12
+    push r13
+    mov r12, rdi
+    mov r13, rsi
+    mov rax, rdi
+    xor rax, rsi
+    mov rcx, rax
+    shr rcx, 13
+    xor rax, rcx
+    and eax, 8191
+    lea rbx, [rax+rax*2]
+    shl rbx, 3
+    lea rcx, [rip + sa_str_intern]
+    add rbx, rcx
+    cmp qword ptr [rbx], r12
+    jne .Lsfb_miss
+    cmp qword ptr [rbx+8], r13
+    jne .Lsfb_miss
+    mov rax, [rbx+16]
+    test rax, rax
+    jz .Lsfb_miss
+    cmp qword ptr [rax+8], -1
+    je .Lsfb_miss
+    cmp qword ptr [rax], r13
+    jne .Lsfb_miss
+    lea rdi, [rax+16]
+    mov rsi, r12
+    mov rcx, r13
+    cld
+    repe cmpsb
+    jne .Lsfb_miss
+    mov rax, [rbx+16]
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lsfb_miss:
+    mov r10, r12
+    mov r11, r13
+    call .Lsa_str_finish
+    test rax, rax
+    jz .Lsfb_done
+    mov rcx, -9223372036854775808
+    or qword ptr [rax-8], rcx
+    mov [rbx], r12
+    mov [rbx+8], r13
+    mov [rbx+16], rax
+.Lsfb_done:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lsfb_normal:
+    mov r10, rdi
+    mov r11, rsi
+    jmp .Lsa_str_finish|}
   end;
   if declared "sa_string_concat" && not (defined "sa_string_concat") then begin
     e {|sa_string_concat:
@@ -139075,7 +139188,9 @@ sa_f64_2m53:|};
     .p2align 4
     .globl sa_heap
 sa_heap: .skip SA_HEAP_BYTES
-sa_heap_meta: .skip SA_HEAP_BYTES/16|};
+sa_heap_meta: .skip SA_HEAP_BYTES/16
+    .globl sa_str_intern
+sa_str_intern: .skip 196608|};
   if dynamic then e "sa_kr_state: .skip 64";
   if dynamic then e "sa_quic_state: .skip 1736";
   if dynamic then e "sa_quic_syms: .skip 488";

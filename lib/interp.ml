@@ -19679,6 +19679,10 @@ and call_builtin it name args =
   | "sa_fmt_buffer_free" ->
       buffer_free_value it (need 0);
       VInt 0L
+  | "__sla_str_free" ->
+      (* Heap leak batch 2: native frees the Str descriptor;
+         interp buffers are table-owned, nothing to release. *)
+      VInt 0L
   | "malloc" ->
       let nsize = alloc_size_checked 107 (to_int64 (need 0)) in
       begin

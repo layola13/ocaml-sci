@@ -214,6 +214,7 @@ type ctx = {
      extern declared in the SA head when the program does not
      already declare/define it. *)
   mutable need_mem_free_extern : bool;
+  mutable need_str_free_extern : bool;
   mutable need_str_eq_helper : bool;
   mutable need_str_cmp_helper : bool;
   (* unit 20 slice B: [len] on a raw ptr is a NUL scan through
@@ -508,6 +509,11 @@ let note_fresh_home home =
   Hashtbl.replace fresh_home_seq home !fresh_home_ctr
 (* homes owned by a binding of the current function *)
 let owned_homes : (string, unit) Hashtbl.t = Hashtbl.create 256
+(* Str homes whose descriptor this binding owns (let from a call):
+   only these release the descriptor; alias Str values (copy /
+   field / element / param) never do. *)
+let str_owned_homes : (string, unit) Hashtbl.t = Hashtbl.create 256
+let allow_str_free = ref false
 (* hark sla-size phase 2b: release-glue outlining.  The ASM
    route frees a block only through F4 provenance
    (ocaml-sci lib/release_prov.ml): an alloc root, or a load
@@ -5622,9 +5628,18 @@ and has_releasable_interior ctx ty =
         else
           let sl = struct_layout ctx Sla_error.dummy_span name in
           List.exists
-            (fun (_, fty, _) -> go (name :: seen) fty)
-            sl.sl_fields
-    | Enum_ty _ as ty -> ty_contains_rc ctx seen ty
+               (fun (_, fty, _) -> go (name :: seen) fty)
+               sl.sl_fields
+    | Enum_ty name ->
+        if List.mem name seen then true
+        else
+          let el = enum_layout ctx Sla_error.dummy_span name in
+          List.exists
+            (fun (_, _, fields, _) ->
+               List.exists
+                 (fun (_, fty, _) -> go (name :: seen) fty)
+                 fields)
+            el.el_variants
     | _ -> false
   in
   go [] ty
@@ -5635,7 +5650,16 @@ and has_releasable_interior ctx ty =
 and has_dup_releasable_interior ctx ty =
   let rec go seen = function
     | Rc_ty _ -> true
-    | Enum_ty _ as ty -> ty_contains_rc ctx seen ty
+    | Enum_ty name ->
+        if List.mem name seen then true
+        else
+          let el = enum_layout ctx Sla_error.dummy_span name in
+          List.exists
+            (fun (_, _, fields, _) ->
+               List.exists
+                 (fun (_, fty, _) -> go (name :: seen) fty)
+                 fields)
+            el.el_variants
     | Vec_ty _ | Map_ty _ | Set_ty _ -> true
     | Array_ty (elem, n) -> n > 0 && go seen elem
     | Struct_ty name ->
@@ -5667,7 +5691,7 @@ and release_at ctx addr ty =
   | Box_ty _ | Refcell_ty _ | Rc_ty _ | Struct_ty _ | Array_ty _
   | Vec_ty _ | Map_ty _ | Set_ty _ | Prim Sa_types.Ptr ->
       with_mark ctx "REL" (ty_name ty) (fun () -> release_at_raw ctx addr ty)
-  | Enum_ty _ when ty_contains_rc ctx [] ty ->
+  | Enum_ty _ when has_releasable_interior ctx ty ->
       with_mark ctx "REL" (ty_name ty) (fun () -> release_at_raw ctx addr ty)
   | _ -> ()
 
@@ -5690,20 +5714,32 @@ and release_at_raw ctx addr ty =
       let base = fresh_reg ctx in
       emit ctx (Printf.sprintf "%s = load %s+0 as ptr" base addr);
       rc_drop_base ctx kind base elem
+  | Enum_ty name when List.mem name ctx.release_expanding ->
+      (* Recursive enum (payload Vec<self>/struct cycle):
+         delegate to the generated helper, like structs. *)
+      if not (Hashtbl.mem ctx.release_helpers name) then begin
+        Hashtbl.add ctx.release_helpers name ty;
+        ctx.release_helper_order <-
+          ctx.release_helper_order @ [ name ]
+      end;
+      emit ctx
+        ("call @" ^ ((release_helper_name "__sla_release_" name)) ^ "(" ^ (addr) ^ ")")
   | Enum_ty name ->
-      (* BC: only Rc-containing enums dispatch here (see
-         [release_at]); release the active variant's
-         Rc-containing payload fields.  Other enum payload
-         release policy is unchanged. *)
+      (* Heap leak batch 2: release the active variant's
+         releasable payload fields (String/Vec/Box/struct/
+         Rc/...), not only Rc-containing ones; enum payload
+         String/Vec churn leaked the whole arena.  The
+         validated free + quarantine cover shallow aliases. *)
       let el = enum_layout ctx Sla_error.dummy_span name in
       let active =
         List.filter
           (fun (_, _, fields, _) ->
              List.exists
-               (fun (_, fty, _) -> ty_contains_rc ctx [] fty)
+               (fun (_, fty, _) -> has_releasable_interior ctx fty)
                fields)
           el.el_variants
       in
+      ctx.release_expanding <- name :: ctx.release_expanding;
       (match active with
        | [] -> ()
        | _ ->
@@ -5721,13 +5757,35 @@ and release_at_raw ctx addr ty =
                 emit_label ctx l_rel;
                 List.iter
                   (fun (_, fty, off) ->
-                     if ty_contains_rc ctx [] fty then
+                     if has_releasable_interior ctx fty then
                        release_at ctx (addr_of ctx addr off) fty)
                   fields;
                 emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
                 emit_label ctx l_next)
              active;
-           emit_label ctx l_end)
+           emit_label ctx l_end);
+      ctx.release_expanding <-
+        (match ctx.release_expanding with
+         | _ :: rest -> rest
+         | [] -> [])
+  | Struct_ty "Str"
+    when !allow_str_free
+         && (match (struct_layout ctx Sla_error.dummy_span "Str").sl_fields with
+          | [ ("ptr", _, 0); ("len", Prim Sa_types.U64, 8) ] -> true
+          | _ -> false) ->
+      (* Heap leak batch 2: free the owned string descriptor
+         behind the Str view.  __sla_str_free validates the
+         descriptor shape (alignment, arena range, len/cap
+         words) so view/interior/const Str values are no-ops;
+         alias copies double-free into the validated poison
+         check, and reuse is quarantine-deferred. *)
+      let pv = fresh_reg ctx in
+      emit ctx ((pv) ^ " = load " ^ (addr) ^ "+0 as ptr");
+      let lv = fresh_reg ctx in
+      emit ctx ((lv) ^ " = load " ^ (addr) ^ "+8 as u64");
+      ctx.need_str_free_extern <- true;
+      emit ctx ("call @__sla_str_free(" ^ (pv) ^ ", " ^ (lv) ^ ")");
+      emit ctx ("!" ^ (pv))
   | Struct_ty name ->
       if List.mem name ctx.release_expanding then begin
         (* Recursive type: delegate to the generated helper
@@ -5932,16 +5990,29 @@ and release_dup_at_raw ctx addr ty =
       let base = fresh_reg ctx in
       emit ctx (Printf.sprintf "%s = load %s+0 as ptr" base addr);
       rc_drop_base ctx kind base elem
-  | Enum_ty name when ty_contains_rc ctx [] ty ->
+  | Enum_ty name when List.mem name ctx.reldup_expanding ->
+      if not (Hashtbl.mem ctx.reldup_helpers name) then begin
+        Hashtbl.add ctx.reldup_helpers name ty;
+        ctx.reldup_helper_order <-
+          ctx.reldup_helper_order @ [ name ]
+      end;
+      emit ctx
+        ("call @" ^ ((release_helper_name "__sla_reldup_" name)) ^ "(" ^ (addr) ^ ")")
+  | Enum_ty name when has_dup_releasable_interior ctx ty ->
+      (* Heap leak batch 2: duplicated enum payload interiors
+         (Vec/Map/struct buffers from an entry/element copy)
+         release like struct interiors; alias payloads
+         (String/Str/Box) stay. *)
       let el = enum_layout ctx Sla_error.dummy_span name in
       let active =
         List.filter
           (fun (_, _, fields, _) ->
              List.exists
-               (fun (_, fty, _) -> ty_contains_rc ctx [] fty)
+               (fun (_, fty, _) -> has_dup_releasable_interior ctx fty)
                fields)
           el.el_variants
       in
+      ctx.reldup_expanding <- name :: ctx.reldup_expanding;
       (match active with
        | [] -> ()
        | _ ->
@@ -5959,13 +6030,17 @@ and release_dup_at_raw ctx addr ty =
                 emit_label ctx l_rel;
                 List.iter
                   (fun (_, fty, off) ->
-                     if ty_contains_rc ctx [] fty then
+                     if has_dup_releasable_interior ctx fty then
                        release_dup_at ctx (addr_of ctx addr off) fty)
                   fields;
                 emit_terminator ctx (Printf.sprintf "jmp %s" l_end);
                 emit_label ctx l_next)
              active;
-           emit_label ctx l_end)
+           emit_label ctx l_end);
+      ctx.reldup_expanding <-
+        (match ctx.reldup_expanding with
+         | _ :: rest -> rest
+         | [] -> [])
   | Vec_ty elem ->
       let buf = vec_load_buf ctx addr in
       (* Same seg80 cleanup as [release_at]: skip the loop
@@ -6065,24 +6140,33 @@ and release_owned_locals ctx env ~except =
          else if Hashtbl.mem ctx.ref_params name then ()
          else if Hashtbl.mem ctx.fn_params name then
            (* A by-value aggregate/Vec/enum parameter copied at
-              entry owns its copied Rc interiors; release them
-              (borrow/ref parameters bind the caller home and
-              are not in [owned_homes]). *)
+              entry owns its duplicated interiors (Vec/Map
+              buffers, Rc counts); release exactly those via
+              [release_dup_at] -- alias interiors (String/Str/
+              Box byte copies) belong to the caller and stay.
+              Borrow/ref parameters bind the caller home and
+              are not in [owned_homes].  Heap leak batch 2:
+              previously only Rc-containing aggregates released,
+              leaking every entry-copy Vec/Map buffer. *)
            (match ty with
             | Struct_ty _ | Enum_ty _ | Array_ty _ | Vec_ty _
-              when Hashtbl.mem owned_homes reg
-                   && ty_contains_rc ctx [] ty ->
-                release_at ctx reg ty
+            | Map_ty _ | Set_ty _
+              when Hashtbl.mem owned_homes reg ->
+                release_dup_at ctx reg ty
             | _ -> ())
          else
            match ty with
            | Box_ty elem | Refcell_ty elem ->
                release_box_base ctx reg elem
            | Rc_ty (kind, elem) -> rc_drop_base ctx kind reg elem
+           | Struct_ty "Str" when Hashtbl.mem str_owned_homes reg ->
+               allow_str_free := true;
+               release_at ctx reg ty;
+               allow_str_free := false
            | Struct_ty _ | Array_ty _ | Vec_ty _ | Map_ty _
            | Set_ty _ ->
                release_at ctx reg ty
-           | Enum_ty _ when ty_contains_rc ctx [] ty ->
+           | Enum_ty _ when has_releasable_interior ctx ty ->
                release_at ctx reg ty
            | Prim Sa_types.Ptr ->
                (* S4c string slot over a frame buffer: the slot
@@ -6233,7 +6317,7 @@ and release_overwritten ctx name old_reg ty =
     | Rc_ty (kind, elem) -> rc_drop_base ctx kind old_reg elem
     | Struct_ty _ | Array_ty _ | Vec_ty _ | Map_ty _ | Set_ty _ ->
         release_at ctx old_reg ty
-    | Enum_ty _ when ty_contains_rc ctx [] ty ->
+    | Enum_ty _ when has_releasable_interior ctx ty ->
         release_at ctx old_reg ty
     | _ -> ()
 
@@ -21360,6 +21444,10 @@ and lower_stmt ctx env (s : stmt) : env * bool =
                 (* Fresh home from the literal / call / branch
                    expression: bind it directly. *)
                 Hashtbl.replace owned_homes (operand_text opnd) ();
+                (match (ty, value.edesc) with
+                 | Struct_ty "Str", (Call _ | Method_call _ | Assoc_call _) ->
+                     Hashtbl.replace str_owned_homes (operand_text opnd) ()
+                 | _ -> ());
                 ((name, (operand_text opnd, ty, true)) :: env, false)
             | _ ->
                 (* Copy semantics: a fresh home with the source
@@ -23518,7 +23606,7 @@ let lower_func ctx (f : func_decl) =
     f.params;
   Hashtbl.clear ctx.ref_params;
   Hashtbl.clear ctx.fn_params;
-  Hashtbl.clear owned_homes;
+  Hashtbl.clear owned_homes; Hashtbl.clear str_owned_homes;
   List.iter
     (fun (p : param) -> Hashtbl.replace ctx.fn_params p.pname ())
     f.params;
@@ -24100,7 +24188,7 @@ let lower_test ctx (t : test_decl) =
   Hashtbl.clear ctx.borrow_params;
   Hashtbl.clear ctx.ref_params;
   Hashtbl.clear ctx.fn_params;
-  Hashtbl.clear owned_homes;
+  Hashtbl.clear owned_homes; Hashtbl.clear str_owned_homes;
   Hashtbl.clear ctx.ref_slots;
   Hashtbl.clear ctx.pair_writeback;
   ctx.pending_writebacks <- [];
@@ -24237,7 +24325,7 @@ let lower_program (prog : program) : string =
   Hashtbl.clear relelems_helpers; relelems_helper_order := [];
   Hashtbl.clear move_helpers; move_helper_order := [];
   Hashtbl.clear vcopy_helpers; vcopy_helper_order := [];
-  Hashtbl.clear owned_homes; Hashtbl.clear fresh_home_seq;
+  Hashtbl.clear owned_homes; Hashtbl.clear str_owned_homes; Hashtbl.clear fresh_home_seq;
   fresh_home_ctr := 0; vgrow_used := false;
   let prog = Sla_mono.monomorphize (Sla_async.transform_program prog) in
   let (structs, enums) = build_layouts prog in
@@ -24369,6 +24457,7 @@ let lower_program (prog : program) : string =
     in_return = false; loop_frames = [];
       need_print_extern = false; bt_spawn_entries = [];
       bt_need_thr_join = false; need_mem_free_extern = false;
+      need_str_free_extern = false;
       need_str_eq_helper = false;
       need_str_cmp_helper = false;
       need_cstr_len_helper = false;
@@ -24556,6 +24645,9 @@ let lower_program (prog : program) : string =
              (fun (_, fty, off) ->
                 release_at ctx (addr_of ctx "sla_rel_addr" off) fty)
              sl.sl_fields
+       | Enum_ty _ ->
+           ctx.release_expanding <- [];
+           release_at ctx "sla_rel_addr" ty
        | _ -> release_at ctx "sla_rel_addr" ty);
       ctx.release_expanding <- [];
       if not ctx.diverged then emit_terminator ctx "return";
@@ -24600,6 +24692,9 @@ let lower_program (prog : program) : string =
              (fun (_, fty, off) ->
                 release_dup_at ctx (addr_of ctx "sla_rel_addr" off) fty)
              sl.sl_fields
+       | Enum_ty _ ->
+           ctx.reldup_expanding <- [];
+           release_dup_at ctx "sla_rel_addr" ty
        | _ -> release_dup_at ctx "sla_rel_addr" ty);
       ctx.reldup_expanding <- [];
       if not ctx.diverged then emit_terminator ctx "return";
@@ -24642,6 +24737,10 @@ let lower_program (prog : program) : string =
   then
     Buffer.add_string head
       "@extern sa_mem_free(ptr: ptr) -> void\n\n";
+  if ctx.need_str_free_extern && not (Hashtbl.mem ctx.sigs "__sla_str_free")
+  then
+    Buffer.add_string head
+      "@extern __sla_str_free(ptr: ptr, len: u64) -> void\n\n";
   if ctx.need_fmt_f64 then
     Buffer.add_string head
       "@extern sa_fmt_f64_shortest_into(v: f64, out: ptr, cap: u64, \

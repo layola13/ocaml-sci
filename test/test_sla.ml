@@ -7195,7 +7195,41 @@ let test_br_heap () =
          acc = acc + m.get(format(\"key-49\")).copied().unwrap_or_default() as i64; \
          i = i + 1; } \
        println(\"{}\", acc); return 0; }"
-    0 "9800\n"
+    0 "9800\n";
+  expect_run_stdout "heap2 enum vec payload churn recycles"
+    "enum E { A(Vec<i64>), B(i64) } \
+     fn main() -> i32 { let i: i64 = 0; let acc: i64 = 0; \
+       while i < 50000 { let v: Vec<i64> = Vec::new(); \
+         let j: i64 = 0; \
+         while j < 32 { v.push(j); j = j + 1; } \
+         let e: E = E::A(v); \
+         match e { E::A(w) => { acc = acc + w[31]; }, \
+                   E::B(n) => { acc = acc + n; } } \
+         i = i + 1; } \
+       println(\"{}\", acc); return 0; }"
+    0 "1550000\n";
+  expect_run_stdout "heap2 param vec copy churn recycles"
+    "struct W { v: Vec<i64>, w: Vec<i64> } \
+     fn take(x: W) -> i64 { return x.v[31] + x.w[31]; } \
+     fn main() -> i32 { let i: i64 = 0; let acc: i64 = 0; \
+       while i < 50000 { \
+         let a: Vec<i64> = Vec::new(); let b: Vec<i64> = Vec::new(); \
+         let j: i64 = 0; \
+         while j < 32 { a.push(j); b.push(j); j = j + 1; } \
+         let s: W = W { v: a, w: b }; \
+         acc = acc + take(s); i = i + 1; } \
+       println(\"{}\", acc); return 0; }"
+    0 "3100000\n";
+  expect_run_stdout "heap2 enum string payload churn"
+    "enum E { A(String), B(i64) } \
+     fn main() -> i32 { let i: i64 = 0; let acc: i64 = 0; \
+       while i < 20000 { \
+         let e: E = E::A(format(\"payload-{}-abcdefghijklmnopqrstuvwxyz\", i)); \
+         match e { E::A(s) => { acc = acc + len(s) as i64; }, \
+                   E::B(n) => { acc = acc + n; } } \
+         i = i + 1; } \
+       println(\"{}\", acc); return 0; }"
+    0 "788890\n"
 
 let () =
   match Array.to_list Sys.argv with
