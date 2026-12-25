@@ -202089,7 +202089,7 @@ L_D:
     !port
     return 42|}
     (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
-  try4_all "nc1 cn_refused"
+  try4_all "nc1 ct_refused"
     {|@const OK = utf8:"ok
 "
 @const BAD = utf8:"bad
@@ -202154,8 +202154,8 @@ L_E:
     store slot+0, 777 as i64
     store slot2+0, 888 as i64
     store buf+0, 0 as i64
-    st = call @sa_std_net_tcp_connect(&LOOP, 9, 1, slot)
-    c = call @chk(st, 6)
+    st = call @sa_std_net_tcp_connect_timeout(&LOOP, 9, 1, 5000000000, slot)
+    c = call @chk(st, 3)
     cnt = add cnt, c
     !c
     v = load slot+0 as i64
