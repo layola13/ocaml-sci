@@ -5749,7 +5749,7 @@ sa_thr_cond_signal sa_thr_cond_broadcast sa_unix_fork|}
     syscall|};
     e "    ret"
   end;
-  if (declared "sys_print" || called "sys_print") && not (defined "sys_print") && not (declared "sa_print_bytes") then begin
+  if (declared "sys_print" || called "sys_print") && not (defined "sys_print") then begin
     e {|sys_print:
     mov rdx, rsi
     mov rsi, rdi
