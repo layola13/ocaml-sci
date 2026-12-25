@@ -257,10 +257,10 @@ let cur_section st =
    the key was new, so no mem+replace double hash per call.
    Replacing an existing () with () is unobservable. *)
 let reference st name =
-  let n0 = Hashtbl.length st.referenced in
-  Hashtbl.replace st.referenced name ();
-  if Hashtbl.length st.referenced > n0 then
+  if not (Hashtbl.mem st.referenced name) then begin
+    Hashtbl.replace st.referenced name ();
     st.ref_order <- name :: st.ref_order
+  end
 
 let is_local_label name =
   String.length name >= 2 && name.[0] = '.' && name.[1] = 'L'
@@ -1539,7 +1539,7 @@ let build_elf st =
      re-hash the same names per relocation.  Only the entry
      name is stored, after the walk completes, so a cyclic
      chain still fails on every attempt exactly as before. *)
-  let resolve_memo = Hashtbl.create 256 in
+  let resolve_memo = Hashtbl.create (max 256 (min 262144 (List.length st.fixups))) in
   let resolve_alias _seen name =
     match Hashtbl.find_opt resolve_memo name with
     | Some loc -> loc
@@ -1631,8 +1631,8 @@ let build_elf st =
      exists, so the rela write loop reads an int instead of
      hashing the key per relocation. *)
   let needed_section_syms = ref [] in
-  let reloc_target_memo = Hashtbl.create 256 in
-  let key_cells = Hashtbl.create 256 in
+  let reloc_target_memo = Hashtbl.create (max 256 (min 16384 (List.length st.relocs + List.length !fixup_relocs))) in
+  let key_cells = Hashtbl.create (max 256 (min 16384 (List.length st.relocs + List.length !fixup_relocs))) in
   let cell_of_key key =
     match Hashtbl.find_opt key_cells key with
     | Some cell -> cell
@@ -1753,7 +1753,7 @@ let build_elf st =
      in two filters plus mk_symbol.  Both halves keep source
      order, so symbol indices are unchanged. *)
   let (local_names, global_names, n_local, n_global) =
-    let seen = Hashtbl.create 256 in
+    let seen = Hashtbl.create (max 256 (min 16384 (List.length st.label_order))) in
     let locals = ref [] and globals = ref [] in
     let n_local = ref 0 and n_global = ref 0 in
     let add name =
