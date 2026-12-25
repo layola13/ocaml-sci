@@ -13140,7 +13140,7 @@ sa_json_scanner_free:
     e "    ret"
   end;
   (* shared core needs at least one fmt entry declared *)
-  if exists_undef {|sa_mysql_connect sa_pg_connect sa_fmt_i64 sa_fmt_u64 sa_fmt_bool
+  if exists_undef {|sa_mysql_connect sa_pg_connect sa_pg_close sa_pg_server_version sa_pg_txn_status sa_pg_last_sqlstate sa_pg_last_error sa_pg_last_error_detail sa_pg_exec sa_pg_result_rows sa_pg_result_cols sa_pg_col_name sa_pg_col_type_oid sa_pg_cell_is_null sa_pg_cell_len sa_pg_cell_copy sa_pg_cell_i64 sa_pg_cell_bool sa_pg_cell_f64 sa_pg_rows_affected sa_pg_prepare sa_pg_stmt_param_count sa_pg_stmt_free sa_pg_bind_null sa_pg_bind_text sa_pg_bind_i64 sa_pg_bind_bool sa_pg_bind_f64 sa_pg_execute sa_fmt_i64 sa_fmt_u64 sa_fmt_bool
 sa_fmt_bytes sa_fmt_i64_into sa_fmt_u64_into sa_fmt_bool_into
 sa_fmt_bytes_into sa_fmt_f64 sa_fmt_f64_into sa_fmt_f64_shortest
 sa_fmt_f64_shortest_into fd_open fd_read fd_close signal sqlite3_prepare
@@ -19186,10 +19186,12 @@ sa_term_restore_set_active:
 .Lgv_alloc_raw_fail:
     xor eax, eax
     ret
-sa_mem_copy:
-sa_mem_copy_nonoverlapping:
-    jmp .Lwide_memcpy
-sa_mem_set:
+|};
+      if not (defined "sa_mem_copy") then e "sa_mem_copy:";
+      if not (defined "sa_mem_copy_nonoverlapping") then e "sa_mem_copy_nonoverlapping:";
+      if not (defined "sa_mem_copy") || not (defined "sa_mem_copy_nonoverlapping")
+      then e "    jmp .Lwide_memcpy";
+      if not (defined "sa_mem_set") then e {|sa_mem_set:
     jmp .Lwide_memset|};
   end;
   if declared "sa_growvec_new" && not (defined "sa_growvec_new") then begin
@@ -19257,7 +19259,7 @@ sa_mem_set:
     syscall
     ud2|};
   end;
-  if (declared "sa_growvec_len" || declared "sa_growvec_reserved" || declared "sa_growvec_capacity" || declared "sa_growvec_is_empty" || declared "sa_growvec_data_ptr" || declared "sa_growvec_free") && not (defined "sa_growvec_len") && not (defined "sa_growvec_reserved") && not (defined "sa_growvec_capacity") && not (defined "sa_growvec_is_empty") && not (defined "sa_growvec_data_ptr") && not (defined "sa_growvec_free") then begin
+  if (declared "sa_growvec_len" || declared "sa_growvec_reserved" || declared "sa_growvec_capacity" || declared "sa_growvec_is_empty" || declared "sa_growvec_data_ptr" || declared "sa_growvec_free") then begin
       e {|sa_growvec_len:
     mov rax, [rdi+8]
     ret
@@ -19757,7 +19759,7 @@ sa_time_gmt3:
 sa_time_comma_sp:
     .byte 44,32|};
   end;
-  if (declared "sa_time_instant_ns" || declared "sa_time_cpu_ns" || declared "sa_time_unix_s" || declared "sa_time_unix_ms" || declared "sa_time_unix_ns" || declared "sa_time_sleep_ns" || declared "sa_time_sleep_ms") && not (defined "sa_time_instant_ns") && not (defined "sa_time_unix_s") && not (defined "sa_time_unix_ms") && not (defined "sa_time_unix_ns") && not (defined "sa_time_sleep_ns") && not (defined "sa_time_sleep_ms") then begin
+  if (declared "sa_time_instant_ns" || declared "sa_time_cpu_ns" || declared "sa_time_unix_s" || declared "sa_time_unix_ms" || declared "sa_time_unix_ns" || declared "sa_time_sleep_ns" || declared "sa_time_sleep_ms") then begin
       e {|sa_time_instant_ns:
     sub rsp, 16
     mov edi, 1
@@ -19855,7 +19857,7 @@ sa_time_sleep_ms:
     mov eax, 1
     ret|};
   end;
-  if (declared "sa_time_get_full_year" || declared "sa_time_get_month" || declared "sa_time_get_date" || declared "sa_time_get_hours" || declared "sa_time_get_minutes" || declared "sa_time_get_seconds" || declared "sa_time_get_milliseconds" || declared "sa_time_get_day") && not (defined "sa_time_get_full_year") && not (defined "sa_time_get_month") && not (defined "sa_time_get_date") && not (defined "sa_time_get_hours") && not (defined "sa_time_get_minutes") && not (defined "sa_time_get_seconds") && not (defined "sa_time_get_milliseconds") && not (defined "sa_time_get_day") then begin
+  if (declared "sa_time_get_full_year" || declared "sa_time_get_month" || declared "sa_time_get_date" || declared "sa_time_get_hours" || declared "sa_time_get_minutes" || declared "sa_time_get_seconds" || declared "sa_time_get_milliseconds" || declared "sa_time_get_day") then begin
       e {|sa_time_get_full_year:
     push rbx
     push r12
@@ -21208,7 +21210,7 @@ sa_env_json_key:
 sa_env_json_value:
     .byte 44,34,118,97,108,117,101,34,58|};
   end;
-  if (declared "sa_env_get" || declared "sa_env_has") && not (defined "sa_env_get") && not (defined "sa_env_has") then begin
+  if (declared "sa_env_get" || declared "sa_env_has") then begin
       e {|sa_env_get:
     mov rcx, rsi
     mov rsi, rdi
@@ -21234,7 +21236,7 @@ sa_env_has:
     mov eax, 3
     ret|};
   end;
-  if (declared "sa_env_set_var" || declared "sa_env_remove_var" || declared "sa_unsetenv") && not (defined "sa_env_set_var") && not (defined "sa_env_remove_var") then begin
+  if (declared "sa_env_set_var" || declared "sa_env_remove_var" || declared "sa_unsetenv") then begin
       e {|sa_env_set_var:
     push rbx
     push r12
@@ -21436,7 +21438,7 @@ sa_env_remove_var:
     pop rbx
     ret|};
   end;
-  if (declared "sa_env_current_dir" || declared "sa_env_set_current_dir" || declared "sa_env_temp_dir" || declared "sa_env_current_exe" || declared "sa_env_home_dir" || declared "sa_env_argc") && not (defined "sa_env_current_dir") && not (defined "sa_env_set_current_dir") && not (defined "sa_env_temp_dir") && not (defined "sa_env_current_exe") && not (defined "sa_env_home_dir") && not (defined "sa_env_argc") then begin
+  if (declared "sa_env_current_dir" || declared "sa_env_set_current_dir" || declared "sa_env_temp_dir" || declared "sa_env_current_exe" || declared "sa_env_home_dir" || declared "sa_env_argc") then begin
       e {|sa_env_current_dir:
     push rbx
     push r12
@@ -21641,7 +21643,7 @@ sa_env_argc:
     mov rax, [rip + sa_argc]
     ret|};
   end;
-  if (declared "sa_env_args_json" || declared "sa_env_vars_json") && not (defined "sa_env_args_json") && not (defined "sa_env_vars_json") then begin
+  if (declared "sa_env_args_json" || declared "sa_env_vars_json") then begin
       e {|sa_env_args_json:
     push rbx
     push r12
@@ -22000,7 +22002,7 @@ sa_env_vars_json:
     pop rbx
     ret|};
   end;
-  if (declared "sa_env_split_paths_json" || declared "sa_env_join_paths_json") && not (defined "sa_env_split_paths_json") && not (defined "sa_env_join_paths_json") then begin
+  if (declared "sa_env_split_paths_json" || declared "sa_env_join_paths_json") then begin
       e {|sa_env_split_paths_json:
     push rbx
     push r12
@@ -22318,7 +22320,7 @@ sa_env_join_paths_json:
     pop rbx
     ret|};
   end;
-  if (declared "sa_env_xdg_data_home_dir" || declared "sa_env_xdg_config_home_dir" || declared "sa_env_xdg_state_home_dir" || declared "sa_env_xdg_cache_home_dir" || declared "sa_env_xdg_data_dirs" || declared "sa_env_xdg_config_dirs") && not (defined "sa_env_xdg_data_home_dir") && not (defined "sa_env_xdg_config_home_dir") && not (defined "sa_env_xdg_state_home_dir") && not (defined "sa_env_xdg_cache_home_dir") && not (defined "sa_env_xdg_data_dirs") && not (defined "sa_env_xdg_config_dirs") then begin
+  if (declared "sa_env_xdg_data_home_dir" || declared "sa_env_xdg_config_home_dir" || declared "sa_env_xdg_state_home_dir" || declared "sa_env_xdg_cache_home_dir" || declared "sa_env_xdg_data_dirs" || declared "sa_env_xdg_config_dirs") then begin
       e {|sa_env_xdg_data_home_dir:
     push rbx
     push r12
@@ -22702,7 +22704,7 @@ sa_env_xdg_config_dirs:
     call .Lenv_buf_from
     ret|};
   end;
-  if (declared "sa_env_buffer_data" || declared "sa_env_buffer_len" || declared "sa_env_buffer_free") && not (defined "sa_env_buffer_data") && not (defined "sa_env_buffer_len") && not (defined "sa_env_buffer_free") then begin
+  if (declared "sa_env_buffer_data" || declared "sa_env_buffer_len" || declared "sa_env_buffer_free") then begin
       e {|sa_env_buffer_data:
     test rdi, rdi
     jz .Lenv_bdata_zero
@@ -22836,7 +22838,7 @@ sa_env_buffer_free:
     pop rbx
     ret|};
   end;
-  if (declared "sa_io_stdin" || declared "sa_io_stdout" || declared "sa_io_stderr" || declared "sa_io_flush" || declared "sa_io_close" || declared "sa_io_buffer_data" || declared "sa_io_buffer_len" || declared "sa_io_buffer_free") && not (defined "sa_io_stdin") && not (defined "sa_io_stdout") && not (defined "sa_io_stderr") && not (defined "sa_io_flush") && not (defined "sa_io_close") && not (defined "sa_io_buffer_data") && not (defined "sa_io_buffer_len") && not (defined "sa_io_buffer_free") then begin
+  if (declared "sa_io_stdin" || declared "sa_io_stdout" || declared "sa_io_stderr" || declared "sa_io_flush" || declared "sa_io_close" || declared "sa_io_buffer_data" || declared "sa_io_buffer_len" || declared "sa_io_buffer_free") then begin
       e {|sa_io_stdin:
     mov eax, 1
     ret
@@ -22954,7 +22956,7 @@ sa_io_buffer_free:
     mov eax, 6
     ret|};
   end;
-  if (declared "sa_io_read" || declared "sa_io_read_exact") && not (defined "sa_io_read") && not (defined "sa_io_read_exact") then begin
+  if (declared "sa_io_read" || declared "sa_io_read_exact") then begin
       e {|sa_io_read:
     push rbx
     push r12
@@ -23099,7 +23101,7 @@ sa_io_read_exact:
     pop rbx
     ret|};
   end;
-  if (declared "sa_io_writev_all" || declared "sa_io_writev_pairs") && not (defined "sa_io_writev_all") && not (defined "sa_io_writev_pairs") then begin
+  if (declared "sa_io_writev_all" || declared "sa_io_writev_pairs") then begin
       e {|sa_io_writev_all:
     push rbx
     push r12
@@ -25431,7 +25433,7 @@ sa_h_r_204:
 sa_h_finalchunk:
     .byte 48,13,10,13,10|};
   end;
-  if (declared "sa_std_ws_client_connect" || declared "sa_http_client_sse_post" || declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" || declared "sa_http_client_new" || declared "sa_http_client_free" || declared "sa_http_fetch_bytes" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2") && not (defined "sa_http_client_new") && not (defined "sa_http_client_free") then begin
+  if (declared "sa_std_ws_client_connect" || declared "sa_http_client_sse_post" || declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" || declared "sa_http_client_new" || declared "sa_http_client_free" || declared "sa_http_fetch_bytes" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2") then begin
       e {|sa_http_client_new:
     mov rax, [rip + sa_hc_next]
     inc rax
@@ -25457,7 +25459,7 @@ sa_http_client_free:
     xor eax, eax
     ret|};
   end;
-  if (declared "sa_http_client_new_with_profile" || declared "sa_http_client_new_with_proxy" || declared "sa_http_client_new_with_profile_proxy") && not (defined "sa_http_client_new_with_profile") && not (defined "sa_http_client_new_with_proxy") && not (defined "sa_http_client_new_with_profile_proxy") then begin
+  if (declared "sa_http_client_new_with_profile" || declared "sa_http_client_new_with_proxy" || declared "sa_http_client_new_with_profile_proxy") then begin
       e {|.Lh_profile_ok:
     test rsi, rsi
     jz .Lh_prof_bad
@@ -25804,7 +25806,7 @@ sa_http_client_new_with_profile_proxy:
     pop rbx
     ret|};
   end;
-  if (declared "sa_http_client_sse_post" || declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" || declared "sa_http_client_req_add_header" || declared "sa_http_client_req_set_body" || declared "sa_http_client_req_free" || declared "sa_http_client_req_add_openai_auth" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2") && not (defined "sa_http_client_req_add_header") && not (defined "sa_http_client_req_set_body") && not (defined "sa_http_client_req_free") then begin
+  if (declared "sa_http_client_sse_post" || declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" || declared "sa_http_client_req_add_header" || declared "sa_http_client_req_set_body" || declared "sa_http_client_req_free" || declared "sa_http_client_req_add_openai_auth" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2") then begin
       e {|sa_http_client_req_add_header:
     push rbx
     push r12
@@ -27166,7 +27168,7 @@ sa_http_client_req_free:
     pop rbx
     ret|};
   end;
-  if (declared "sa_http_client_sse_post" || declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" || declared "sa_http_client_resp_status" || declared "sa_http_client_resp_body_ptr" || declared "sa_http_client_resp_body_len" || declared "sa_http_client_resp_free" || declared "sa_http_client_resp_get_header" || declared "sa_http_client_resp_header_count" || declared "sa_http_client_resp_header_at" || declared "sa_http_client_resp_body_slice" || declared "sa_http_client_resp_body_reader" || declared "sa_http_client_resp_read_chunk" || declared "sa_http_client_body_reader_free") && not (defined "sa_http_client_resp_status") && not (defined "sa_http_client_resp_body_ptr") && not (defined "sa_http_client_resp_body_len") && not (defined "sa_http_client_resp_free") && not (defined "sa_http_client_resp_get_header") && not (defined "sa_http_client_resp_header_count") && not (defined "sa_http_client_resp_header_at") && not (defined "sa_http_client_resp_body_slice") && not (defined "sa_http_client_resp_body_reader") && not (defined "sa_http_client_resp_read_chunk") && not (defined "sa_http_client_body_reader_free") then begin
+  if (declared "sa_http_client_sse_post" || declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" || declared "sa_http_client_resp_status" || declared "sa_http_client_resp_body_ptr" || declared "sa_http_client_resp_body_len" || declared "sa_http_client_resp_free" || declared "sa_http_client_resp_get_header" || declared "sa_http_client_resp_header_count" || declared "sa_http_client_resp_header_at" || declared "sa_http_client_resp_body_slice" || declared "sa_http_client_resp_body_reader" || declared "sa_http_client_resp_read_chunk" || declared "sa_http_client_body_reader_free") then begin
       e {|sa_http_client_resp_status:
     mov rcx, rdi
     dec rcx
@@ -29147,7 +29149,7 @@ sa_st_call_mid2:
 sa_st_call_post:
     .ascii "\"}"|};
   end;
-  if (declared "sa_http_client_req_send_async" || declared "sa_http_client_async_poll" || declared "sa_http_client_async_take_response" || declared "sa_http_client_async_free" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2") && not (defined "sa_http_client_req_send_async") && not (defined "sa_http_client_async_poll") && not (defined "sa_http_client_async_take_response") && not (defined "sa_http_client_async_free") then begin
+  if (declared "sa_http_client_req_send_async" || declared "sa_http_client_async_poll" || declared "sa_http_client_async_take_response" || declared "sa_http_client_async_free" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2" || declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2") then begin
       e {|sa_http_client_req_send_async:
     push rbx
     push r12
@@ -29271,7 +29273,7 @@ sa_http_client_async_free:
     mov eax, 2
     ret|};
   end;
-  if (declared "sa_http_client_req_new_joined" || declared "sa_http_client_req_add_openai_auth") && not (defined "sa_http_client_req_new_joined") && not (defined "sa_http_client_req_add_openai_auth") then begin
+  if (declared "sa_http_client_req_new_joined" || declared "sa_http_client_req_add_openai_auth") then begin
       e {|sa_http_client_req_new_joined:
     push rbx
     push r12
@@ -29548,7 +29550,7 @@ sa_h_authz:
 sa_h_xapikey:
     .byte 120,45,97,112,105,45,107,101,121|};
   end;
-  if (declared "sa_std_ws_client_connect" || declared "sa_std_ws_client_send_text" || declared "sa_std_ws_client_send_binary" || declared "sa_std_ws_client_ping" || declared "sa_std_ws_client_recv" || declared "sa_std_ws_client_close" || declared "sa_http_client_websocket_connect" || declared "sa_http_websocket_read" || declared "sa_http_websocket_write" || declared "sa_http_websocket_free" || declared "sa_http_client_websocket_connect_v2" || declared "sa_http_client_websocket_connect_unix_v2" || declared "sa_http_client_req_websocket_connect_v2" || declared "sa_http_client_req_websocket_connect_unix_v2" || declared "sa_http_websocket_poll_v2" || declared "sa_http_websocket_read_v2" || declared "sa_http_websocket_write_v2" || declared "sa_http_websocket_close_v2" || declared "sa_http_websocket_free_v2" || declared "sa_http_server_websocket_upgrade" || declared "sa_http_server_websocket_read" || declared "sa_http_server_websocket_write" || declared "sa_http_server_websocket_free" || declared "sa_http_server_websocket_upgrade_v2" || declared "sa_http_server_websocket_read_v2" || declared "sa_http_server_websocket_write_v2" || declared "sa_http_server_websocket_poll_v2" || declared "sa_http_server_websocket_close_v2" || declared "sa_http_server_websocket_free_v2" || !gate_http_server_v2 || declared "sa_http_server_set_max_body_bytes" || declared "sa_http_server_stop_serving" || declared "sa_http_server_serve_threaded") && not (defined "sa_http_client_websocket_connect") && not (defined "sa_http_websocket_read") && not (defined "sa_http_websocket_write") && not (defined "sa_http_websocket_free") then begin
+  if (declared "sa_std_ws_client_connect" || declared "sa_std_ws_client_send_text" || declared "sa_std_ws_client_send_binary" || declared "sa_std_ws_client_ping" || declared "sa_std_ws_client_recv" || declared "sa_std_ws_client_close" || declared "sa_http_client_websocket_connect" || declared "sa_http_websocket_read" || declared "sa_http_websocket_write" || declared "sa_http_websocket_free" || declared "sa_http_client_websocket_connect_v2" || declared "sa_http_client_websocket_connect_unix_v2" || declared "sa_http_client_req_websocket_connect_v2" || declared "sa_http_client_req_websocket_connect_unix_v2" || declared "sa_http_websocket_poll_v2" || declared "sa_http_websocket_read_v2" || declared "sa_http_websocket_write_v2" || declared "sa_http_websocket_close_v2" || declared "sa_http_websocket_free_v2" || declared "sa_http_server_websocket_upgrade" || declared "sa_http_server_websocket_read" || declared "sa_http_server_websocket_write" || declared "sa_http_server_websocket_free" || declared "sa_http_server_websocket_upgrade_v2" || declared "sa_http_server_websocket_read_v2" || declared "sa_http_server_websocket_write_v2" || declared "sa_http_server_websocket_poll_v2" || declared "sa_http_server_websocket_close_v2" || declared "sa_http_server_websocket_free_v2" || !gate_http_server_v2 || declared "sa_http_server_set_max_body_bytes" || declared "sa_http_server_stop_serving" || declared "sa_http_server_serve_threaded") then begin
       e {|.Lws_b64:
     push rbx
     push r12
@@ -30597,7 +30599,7 @@ sa_sws_101pre:
 sa_sws_101post:
     .ascii "\r\n\r\n"|};
   end;
-  if (declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2") && not (defined "sa_http_client_new_v2") && not (defined "sa_http_client_req_new_v2") then begin
+  if (declared "sa_http_client_new_v2" || declared "sa_http_client_req_new_v2" || declared "sa_http_client_req_add_header_v2" || declared "sa_http_client_req_set_body_v2" || declared "sa_http_client_req_set_timeout_v2" || declared "sa_http_client_req_set_max_response_bytes_v2" || declared "sa_http_client_req_send_v2" || declared "sa_http_client_req_send_async_v2" || declared "sa_http_client_async_poll_v2" || declared "sa_http_client_async_take_response_v2" || declared "sa_http_client_async_cancel_v2" || declared "sa_http_client_async_free_v2") then begin
       e {|sa_http_client_new_v2:
     test rcx, rcx
     jz .Lh_v2_invalid
@@ -31359,7 +31361,7 @@ sa_http_websocket_free_v2:
     pop rbx
     ret|};
   end;
-  if (declared "sa_http_server_new" || declared "sa_http_server_start" || declared "sa_http_server_free" || declared "sa_http_server_new_v2" || declared "sa_http_server_start_v2" || declared "sa_http_server_free_v2" || declared "sa_http_server_accept_v2" || declared "sa_http_server_try_ready_v2" || declared "sa_http_server_hist_reset_v2" || declared "sa_http_server_serve_threaded" || !gate_http_server_v2) && not (defined "sa_http_server_new") && not (defined "sa_http_server_start") && not (defined "sa_http_server_free") then begin
+  if (declared "sa_http_server_new" || declared "sa_http_server_start" || declared "sa_http_server_free" || declared "sa_http_server_new_v2" || declared "sa_http_server_start_v2" || declared "sa_http_server_free_v2" || declared "sa_http_server_accept_v2" || declared "sa_http_server_try_ready_v2" || declared "sa_http_server_hist_reset_v2" || declared "sa_http_server_serve_threaded" || !gate_http_server_v2) then begin
       e {|sa_http_server_new:
     mov rax, [rip + sa_hs_next]
     inc rax
@@ -32003,7 +32005,7 @@ sa_http_server_free:
     pop rbx
     ret|};
   end;
-  if (declared "sa_http_server_req_get_method" || declared "sa_http_server_req_get_path" || declared "sa_http_server_req_get_body" || declared "sa_http_server_req_get_header" || declared "sa_http_server_req_free" || declared "sa_http_server_req_free_v2" || declared "sa_http_server_req_get_target_v2" || declared "sa_http_server_req_get_query_v2" || declared "sa_http_server_resp_new_v2" || declared "sa_http_server_serve_threaded" || !gate_http_server_v2) && not (defined "sa_http_server_req_get_method") && not (defined "sa_http_server_req_get_path") && not (defined "sa_http_server_req_get_body") && not (defined "sa_http_server_req_get_header") && not (defined "sa_http_server_req_free") then begin
+  if (declared "sa_http_server_req_get_method" || declared "sa_http_server_req_get_path" || declared "sa_http_server_req_get_body" || declared "sa_http_server_req_get_header" || declared "sa_http_server_req_free" || declared "sa_http_server_req_free_v2" || declared "sa_http_server_req_get_target_v2" || declared "sa_http_server_req_get_query_v2" || declared "sa_http_server_resp_new_v2" || declared "sa_http_server_serve_threaded" || !gate_http_server_v2) then begin
       e {|sa_http_server_req_get_method:
     push rbx
     push r12
@@ -32239,7 +32241,7 @@ sa_http_server_req_free:
     pop rbx
     ret|};
   end;
-  if (declared "sa_http_server_resp_stream_new" || declared "sa_http_server_resp_new" || declared "sa_http_server_resp_set_content_type" || declared "sa_http_server_resp_stream_write" || declared "sa_http_server_resp_new_v2" || declared "sa_http_server_resp_free_v2" || declared "sa_http_server_resp_stream_new_v2" || declared "sa_http_server_resp_add_header_v2" || declared "sa_http_server_resp_stream_add_header_v2" || declared "sa_http_server_resp_stream_write_v2" || declared "sa_http_server_serve_threaded" || !gate_http_server_v2) && not (defined "sa_http_server_resp_stream_new") && not (defined "sa_http_server_resp_new") && not (defined "sa_http_server_resp_set_content_type") && not (defined "sa_http_server_resp_stream_write") then begin
+  if (declared "sa_http_server_resp_stream_new" || declared "sa_http_server_resp_new" || declared "sa_http_server_resp_set_content_type" || declared "sa_http_server_resp_stream_write" || declared "sa_http_server_resp_new_v2" || declared "sa_http_server_resp_free_v2" || declared "sa_http_server_resp_stream_new_v2" || declared "sa_http_server_resp_add_header_v2" || declared "sa_http_server_resp_stream_add_header_v2" || declared "sa_http_server_resp_stream_write_v2" || declared "sa_http_server_serve_threaded" || !gate_http_server_v2) then begin
       e {|sa_http_server_resp_stream_new:
     push rbx
     push r12
@@ -32442,7 +32444,7 @@ sa_http_server_resp_stream_write:
     pop rbx
     ret|};
   end;
-  if (declared "sa_http_server_resp_stream_flush" || declared "sa_http_server_resp_stream_end" || declared "sa_http_server_resp_stream_abort" || declared "sa_http_server_resp_send" || declared "sa_http_server_resp_stream_free" || declared "sa_http_server_resp_free" || declared "sa_http_server_resp_free_v2" || declared "sa_http_server_resp_send_v2" || declared "sa_http_server_resp_send_head_v2" || declared "sa_http_server_resp_stream_flush_v2" || declared "sa_http_server_resp_stream_end_v2" || declared "sa_http_server_resp_stream_abort_v2" || declared "sa_http_server_resp_stream_free_v2" || declared "sa_http_server_serve_threaded" || !gate_http_server_v2) && not (defined "sa_http_server_resp_stream_flush") && not (defined "sa_http_server_resp_stream_end") && not (defined "sa_http_server_resp_send") && not (defined "sa_http_server_resp_stream_free") && not (defined "sa_http_server_resp_free") then begin
+  if (declared "sa_http_server_resp_stream_flush" || declared "sa_http_server_resp_stream_end" || declared "sa_http_server_resp_stream_abort" || declared "sa_http_server_resp_send" || declared "sa_http_server_resp_stream_free" || declared "sa_http_server_resp_free" || declared "sa_http_server_resp_free_v2" || declared "sa_http_server_resp_send_v2" || declared "sa_http_server_resp_send_head_v2" || declared "sa_http_server_resp_stream_flush_v2" || declared "sa_http_server_resp_stream_end_v2" || declared "sa_http_server_resp_stream_abort_v2" || declared "sa_http_server_resp_stream_free_v2" || declared "sa_http_server_serve_threaded" || !gate_http_server_v2) then begin
       e {|sa_http_server_resp_stream_flush:
     push rbx
     push r12
@@ -36732,7 +36734,7 @@ e ".Lmp_fin_fail1:";
     xor eax, eax|};
     e "    ret"
   end;
-  if declared "sa_mysql_connect" || declared "sa_pg_connect" || declared "sa_pg_bind_f64" || declared "sa_fmt_f64" || declared "sa_fmt_f64_into" ||
+  if declared "sa_mysql_connect" || declared "sa_pg_connect" || declared "sa_pg_bind_f64" || declared "sa_pg_cell_f64" || exists_declared {|sa_pg_connect sa_pg_close sa_pg_server_version sa_pg_txn_status sa_pg_last_sqlstate sa_pg_last_error sa_pg_last_error_detail sa_pg_exec sa_pg_result_rows sa_pg_result_cols sa_pg_col_name sa_pg_col_type_oid sa_pg_cell_is_null sa_pg_cell_len sa_pg_cell_copy sa_pg_cell_i64 sa_pg_cell_bool sa_pg_cell_f64 sa_pg_rows_affected sa_pg_prepare sa_pg_stmt_param_count sa_pg_stmt_free sa_pg_bind_null sa_pg_bind_text sa_pg_bind_i64 sa_pg_bind_bool sa_pg_bind_f64 sa_pg_execute|} || declared "sa_fmt_f64" || declared "sa_fmt_f64_into" ||
      declared "sa_fmt_f64_shortest" || declared "sa_fmt_f64_shortest_into" ||
      declared "sa_http_client_sse_turn" || declared "sa_http_client_sse_turn_ex" ||
      (declared "sa_std_http2_get_packed_settings" || declared "sa_std_http2_client_request" || declared "sa_std_http2_client_request_with_settings") || declared "sa_std_http2_perform_server_handshake" ||
@@ -51993,7 +51995,7 @@ sa_md5 sa_sha1 sa_sha256 sa_sha384 sa_sha512 sa_hmac_sha1 sa_hmac_sha256
 sa_hmac_sha512 sa_hmac_sha1_hex sa_hmac_sha256_hex sa_pbkdf2_hmac_sha256
 sa_hkdf_sha256 sa_ecdsa_p256_verify sa_ecdsa_p256_sign
 sa_ed25519_public_key sa_rsa_oaep_sha256_decrypt sa_ed25519_sign
-sa_ed25519_verify sa_pg_connect sa_mysql_connect
+sa_ed25519_verify sa_pg_connect sa_pg_close sa_pg_server_version sa_pg_txn_status sa_pg_last_sqlstate sa_pg_last_error sa_pg_last_error_detail sa_pg_exec sa_pg_result_rows sa_pg_result_cols sa_pg_col_name sa_pg_col_type_oid sa_pg_cell_is_null sa_pg_cell_len sa_pg_cell_copy sa_pg_cell_i64 sa_pg_cell_bool sa_pg_cell_f64 sa_pg_rows_affected sa_pg_prepare sa_pg_stmt_param_count sa_pg_stmt_free sa_pg_bind_null sa_pg_bind_text sa_pg_bind_i64 sa_pg_bind_bool sa_pg_bind_f64 sa_pg_execute sa_mysql_connect
 sa_std_ws_client_connect sa_std_ws_client_send_text
 sa_std_ws_client_send_binary sa_std_ws_client_ping sa_std_ws_client_recv
 sa_std_ws_client_close sa_std_ws_client_add_ca_file
@@ -60772,7 +60774,7 @@ sa_sha512 sa_hmac_sha1 sa_hmac_sha256 sa_hmac_sha512 sa_hmac_sha1_hex
 sa_hmac_sha256_hex sa_pbkdf2_hmac_sha256 sa_hkdf_sha256
 sa_ecdsa_p256_sign sa_ed25519_public_key sa_ed25519_sign
 sa_ed25519_verify sa_rsa_oaep_sha256_decrypt sa_std_ssh_auth_keyfile
-sa_pg_connect sa_mysql_connect sa_std_ws_client_connect
+sa_pg_connect sa_pg_close sa_pg_server_version sa_pg_txn_status sa_pg_last_sqlstate sa_pg_last_error sa_pg_last_error_detail sa_pg_exec sa_pg_result_rows sa_pg_result_cols sa_pg_col_name sa_pg_col_type_oid sa_pg_cell_is_null sa_pg_cell_len sa_pg_cell_copy sa_pg_cell_i64 sa_pg_cell_bool sa_pg_cell_f64 sa_pg_rows_affected sa_pg_prepare sa_pg_stmt_param_count sa_pg_stmt_free sa_pg_bind_null sa_pg_bind_text sa_pg_bind_i64 sa_pg_bind_bool sa_pg_bind_f64 sa_pg_execute sa_mysql_connect sa_std_ws_client_connect
 sa_std_ws_client_send_text sa_std_ws_client_send_binary
 sa_std_ws_client_ping sa_std_ws_client_recv sa_std_ws_client_close
 sa_std_ws_client_add_ca_file sa_http_client_websocket_connect
@@ -61349,15 +61351,15 @@ sa_http_server_serve_threaded|}
     ret|};
   end;
   if exists_undef {|sa_hmac_sha1 sa_hmac_sha256 sa_hmac_sha512|} then begin
-    e {|sa_hmac_sha1:
+    if not (defined "sa_hmac_sha1") then e {|sa_hmac_sha1:
     xor r9d, r9d
-    jmp .Lhw_hmac
-sa_hmac_sha256:
+    jmp .Lhw_hmac|};
+    if not (defined "sa_hmac_sha256") then e {|sa_hmac_sha256:
     mov r9d, 1
-    jmp .Lhw_hmac
-sa_hmac_sha512:
-    mov r9d, 2
-.Lhw_hmac:
+    jmp .Lhw_hmac|};
+    if not (defined "sa_hmac_sha512") then e {|sa_hmac_sha512:
+    mov r9d, 2|};
+    e {|.Lhw_hmac:
     test r8, r8
     jz .Lhw_bad1
     test rsi, rsi
@@ -61373,16 +61375,16 @@ sa_hmac_sha512:
     jmp .Lsa_hmac_gen|};
   end;
   if exists_undef {|sa_hmac_sha1_hex sa_hmac_sha256_hex|} then begin
-    e {|sa_hmac_sha1_hex:
+    if not (defined "sa_hmac_sha1_hex") then e {|sa_hmac_sha1_hex:
     sub rsp, 128
     mov qword ptr [rsp+96], 0
     mov qword ptr [rsp+104], 40
-    jmp .Lhw_hex
-sa_hmac_sha256_hex:
+    jmp .Lhw_hex|};
+    if not (defined "sa_hmac_sha256_hex") then e {|sa_hmac_sha256_hex:
     sub rsp, 128
     mov qword ptr [rsp+96], 1
-    mov qword ptr [rsp+104], 64
-.Lhw_hex:
+    mov qword ptr [rsp+104], 64|};
+    e {|.Lhw_hex:
     mov [rsp], rdi
     mov [rsp+8], rsi
     mov [rsp+16], rdx
@@ -61716,8 +61718,8 @@ sa_hmac_sha256_hex:
     ret
 .L15a_fail:
     xor eax, eax
-    ret
-sa_deno_random_uuid:
+    ret|};
+    if not (defined "sa_deno_random_uuid") then e {|sa_deno_random_uuid:
     sub rsp, 128
     lea rdi, [rsp+64]
     mov esi, 16
@@ -61786,8 +61788,8 @@ sa_deno_random_uuid:
     xor eax, eax
     add rsp, 128
     ret
-.Luuid_hexdigits: .ascii "0123456789abcdef"
-.Lpem_find_begin:
+.Luuid_hexdigits: .ascii "0123456789abcdef"|};
+    if not (defined "sa_pem_decode") then e {|.Lpem_find_begin:
     xor r8d, r8d
 .Lpfb_scan:
     mov rax, r8
@@ -90078,7 +90080,7 @@ sa_esc_html:
 .Lmf_esc_quot: .ascii "&quot;"
 .Lmf_esc_rsquo: .ascii "&#39;"|};
   end;
-  if (declared "sa_b64dec" || declared "sa_b64dec_simd") && not (defined "sa_b64dec") && not (defined "sa_b64dec_simd") then begin
+  if (declared "sa_b64dec" || declared "sa_b64dec_simd") then begin
     e {|sa_b64dec:
 sa_b64dec_simd:
     push rbx
@@ -128573,6 +128575,8 @@ sa_keyring_available sa_keyring_set sa_keyring_get sa_keyring_remove|}
     pop r12
     pop rbx
     ret
+|};
+    if not (defined "sa_bcrypt_hash") then e {|
 sa_bcrypt_hash:
     push rbx
     push r12
@@ -128650,6 +128654,8 @@ sa_bcrypt_hash:
     pop r12
     pop rbx
     ret
+|};
+    if not (defined "sa_bcrypt_verify") then e {|
 sa_bcrypt_verify:
     push rbx
     push r12
@@ -128756,6 +128762,8 @@ sa_bcrypt_verify:
     pop r12
     pop rbx
     ret
+|};
+    e {|
 .Lbc_alpha: .ascii "./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 .Lbc_magic: .ascii "OrpheanBeholderScryDoubt"
 .Lbc_pi: .long 0x243f6a88, 0x85a308d3, 0x13198a2e, 0x3707344, 0xa4093822, 0x299f31d0, 0x82efa98, 0xec4e6c89
@@ -128890,10 +128898,10 @@ sa_bcrypt_verify:
 .long 0x1c36ae4, 0xd6ebe1f9, 0x90d4f869, 0xa65cdea0, 0x3f09252d, 0xc208e69f, 0xb74e6132, 0xce77e25b
 .long 0x578fdfe3, 0x3ac372e6|};
     if not dynamic then begin
-    e {|sa_keyring_available:
+    if not (defined "sa_keyring_available") then e {|sa_keyring_available:
     xor eax, eax
-    ret
-sa_keyring_set:
+    ret|};
+    if not (defined "sa_keyring_set") then e {|sa_keyring_set:
     test rdx, rdx
     jz .Lkr_bad
     test rcx, rcx
@@ -128904,8 +128912,8 @@ sa_keyring_set:
     ret
 .Lkr_bad:
     mov eax, 1
-    ret
-sa_keyring_get:
+    ret|};
+    if not (defined "sa_keyring_get") then e {|sa_keyring_get:
     test r8, r8
     jz .Lkrg_bad
     mov qword ptr [r8], 0
@@ -128917,8 +128925,8 @@ sa_keyring_get:
     ret
 .Lkrg_bad:
     mov eax, 1
-    ret
-sa_keyring_remove:
+    ret|};
+    if not (defined "sa_keyring_remove") then e {|sa_keyring_remove:
     test rdi, rdi
     jz .Lkrr_bad
     test rsi, rsi
@@ -128991,7 +128999,7 @@ sa_fs_dir_entries_bulk:
     xor eax, eax
     ret|}
   end;
-  if exists_undef {|sa_pg_connect sa_pg_close sa_pg_exec sa_pg_prepare sa_pg_execute|}
+  if exists_undef {|sa_pg_connect sa_pg_close sa_pg_server_version sa_pg_txn_status sa_pg_last_sqlstate sa_pg_last_error sa_pg_last_error_detail sa_pg_exec sa_pg_result_rows sa_pg_result_cols sa_pg_col_name sa_pg_col_type_oid sa_pg_cell_is_null sa_pg_cell_len sa_pg_cell_copy sa_pg_cell_i64 sa_pg_cell_bool sa_pg_cell_f64 sa_pg_rows_affected sa_pg_prepare sa_pg_stmt_param_count sa_pg_stmt_free sa_pg_bind_null sa_pg_bind_text sa_pg_bind_i64 sa_pg_bind_bool sa_pg_bind_f64 sa_pg_execute|}
   then begin
     e {|    # === sa_pg ASM bounded wire v3 client ===
     # conn struct 1024B x4, fields 32/conn, rows 128x16, arena/msg 64K/conn
@@ -133065,7 +133073,7 @@ sa_pg_rows_affected:
     pop r12
     ret|};
   end;
-  if exists_undef {|sa_pg_connect sa_pg_close sa_pg_exec sa_pg_prepare sa_pg_execute|}
+  if exists_undef {|sa_pg_prepare sa_pg_stmt_param_count sa_pg_stmt_free sa_pg_bind_null sa_pg_bind_text sa_pg_bind_i64 sa_pg_bind_bool sa_pg_bind_f64 sa_pg_execute|}
   then begin
     e {|    # .Lpg_stmt_of: rdi handle -> rax stmt or 0
 .Lpg_stmt_of:
