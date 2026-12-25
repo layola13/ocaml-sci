@@ -10,5 +10,11 @@ type type_surface =
 
 val scan_type_surface : Sla_lexer.token list -> type_surface
 
-val parse_source : ?seed:type_surface -> string -> Sla_ast.program
-val parse_program : ?seed:type_surface -> Sla_lexer.token list -> Sla_ast.program
+val parse_source :
+  ?seed:type_surface -> ?seed_complete:bool -> string -> Sla_ast.program
+
+val parse_program :
+  ?seed:type_surface ->
+  ?seed_complete:bool ->
+  Sla_lexer.token list ->
+  Sla_ast.program

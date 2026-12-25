@@ -42,6 +42,18 @@ type plan = {
      get no depth-2 and a small added budget. *)
   recursive : (string, unit) Hashtbl.t;
   stack_bytes : (string, int) Hashtbl.t;
+  (* per-callee splice facts (body label set, inner fallible-call
+     dst set), computed once per distinct callee: splice used to
+     rescan the whole callee body twice per site on top of the
+     renaming walk (76k sites on the cli crate).  Tables are
+     read-only once stored. *)
+  callee_facts :
+    (string, (string, unit) Hashtbl.t * (string, unit) Hashtbl.t)
+    Hashtbl.t;
+  (* est_cost per callee name: site selection evaluated it up to
+     three times per site (plus once per inner call), each paying
+     a func_range binary search and a stack_bytes probe *)
+  cost_cache : (string, int) Hashtbl.t;
 }
 
 type stats = { sites : int; expanded_insts : int }
@@ -64,13 +76,15 @@ let env_int name default lo hi =
    recursive Tarjan).  Returns names in a nontrivial SCC or with a
    self-edge. *)
 let recursive_funcs m =
-  let defined = Hashtbl.create 64 in
+  let cap = max 64 (min 8192 (List.length m.sigs)) in
+  let defined = Hashtbl.create cap in
   List.iter (fun (sg : func_sig) ->
     if has_body sg then Hashtbl.replace defined sg.fname sg) m.sigs;
-  let edges = Hashtbl.create 64 and redges = Hashtbl.create 64 in
+  let edges = Hashtbl.create cap and redges = Hashtbl.create cap in
   let add tbl a b =
-    let l = match Hashtbl.find_opt tbl a with Some l -> l | None -> [] in
-    Hashtbl.replace tbl a (b :: l) in
+    match Hashtbl.find_opt tbl a with
+    | Some l -> l := b :: !l
+    | None -> Hashtbl.replace tbl a (ref [ b ]) in
   Hashtbl.iter (fun name sg ->
     let (lo, hi) = func_range m sg in
     for i = lo to hi - 1 do
@@ -79,7 +93,7 @@ let recursive_funcs m =
           add edges name func; add redges func name
       | _ -> ()
     done) defined;
-  let visited = Hashtbl.create 64 and order = ref [] in
+  let visited = Hashtbl.create cap and order = ref [] in
   Hashtbl.iter (fun start _ ->
     if not (Hashtbl.mem visited start) then begin
       let stack = ref [ (start, false) ] in
@@ -94,11 +108,11 @@ let recursive_funcs m =
               stack := (n, true) :: !stack;
               List.iter (fun c -> stack := (c, false) :: !stack)
                 (match Hashtbl.find_opt edges n with
-                 | Some l -> l | None -> [])
+                 | Some l -> !l | None -> [])
             end
       done
     end) defined;
-  let comp = Hashtbl.create 64 and recursive = Hashtbl.create 16 in
+  let comp = Hashtbl.create cap and recursive = Hashtbl.create 16 in
   List.iter (fun start ->
     if not (Hashtbl.mem comp start) then begin
       let members = ref [] in
@@ -114,20 +128,21 @@ let recursive_funcs m =
                 Hashtbl.replace comp c (); stack := c :: !stack
               end)
               (match Hashtbl.find_opt redges n with
-               | Some l -> l | None -> [])
+               | Some l -> !l | None -> [])
       done;
       match !members with
       | [ single ] ->
           if List.mem single
                (match Hashtbl.find_opt edges single with
-                | Some l -> l | None -> [])
+                | Some l -> !l | None -> [])
           then Hashtbl.replace recursive single ()
       | _ -> List.iter (fun n -> Hashtbl.replace recursive n ()) !members
     end) !order;
   recursive
 
 let prepare m =
-  { m; verdict = Hashtbl.create 64;
+  let cap = max 64 (min 8192 (List.length m.sigs)) in
+  { m; verdict = Hashtbl.create cap;
     counting = (match Sys.getenv_opt "SA_PROFILE" with
                   | None | Some "" -> false | Some _ -> true);
     rejects = Hashtbl.create 32; total_sites = ref 0;
@@ -143,7 +158,9 @@ let prepare m =
                   | Some "0" -> false | _ -> true);
     fallible = (match Sys.getenv_opt "SA_INLINE_FALLIBLE" with
                 | Some "0" -> false | _ -> true);
-    recursive = recursive_funcs m; stack_bytes = Hashtbl.create 64 }
+    recursive = recursive_funcs m; stack_bytes = Hashtbl.create cap;
+    callee_facts = Hashtbl.create cap;
+    cost_cache = Hashtbl.create cap }
 
 let count_reject plan reason =
   if plan.counting then
@@ -482,9 +499,16 @@ let expand_function plan (caller : func_sig) =
   let site_id = ref 0 in
   let push inst = out := inst :: !out in
   let est_cost (g : func_sig) =
-    let (glo, ghi) = func_range m g in
-    (ghi - glo) + List.length g.params + 8
-    + stack_bytes_of plan g / 64
+    match Hashtbl.find_opt plan.cost_cache g.fname with
+    | Some c -> c
+    | None ->
+        let (glo, ghi) = func_range m g in
+        let c =
+          (ghi - glo) + List.length g.params + 8
+          + stack_bytes_of plan g / 64
+        in
+        Hashtbl.replace plan.cost_cache g.fname c;
+        c
   in
   let rec splice ~depth ~chain inst dst callee args has_try =
            incr sites;
@@ -498,19 +522,60 @@ let expand_function plan (caller : func_sig) =
              then fresh_id () else !site_id
            in
            let sid = fresh_id () in
-           let rn r = Printf.sprintf "inl%d\000%s\000%s" sid callee.fname r in
-           let lab l = Printf.sprintf "inl%d_%s" sid l in
+           (* Renames were Printf.sprintf per occurrence (format
+              machinery + a fresh long string per use, cli emit
+              minor 278M words).  Memoise per splice over a
+              prebuilt prefix: one concat per distinct reg/label,
+              every occurrence shares the string object. *)
+           (* keep the historical renamed spelling exactly
+              (callee name included): frame stack-area offsets are
+              assigned in Hashtbl iteration order over renamed
+              dsts, so a shorter name permutes slot layout and
+              breaks asm/.o byte equivalence *)
+           let rn_prefix =
+             "inl" ^ string_of_int sid ^ "\000" ^ callee.fname ^ "\000"
+           in
+           let rn_tbl = Hashtbl.create 16 in
+           let rn r =
+             match Hashtbl.find_opt rn_tbl r with
+             | Some v -> v
+             | None ->
+                 let v = rn_prefix ^ r in
+                 Hashtbl.replace rn_tbl r v; v
+           in
+           let borrow_tbl : (string, string) Hashtbl.t option ref =
+             ref None in
+           let lab_prefix = "inl" ^ string_of_int sid ^ "_" in
+           let lab_tbl = Hashtbl.create 8 in
+           let lab l =
+             match Hashtbl.find_opt lab_tbl l with
+             | Some v -> v
+             | None ->
+                 let v = lab_prefix ^ l in
+                 Hashtbl.replace lab_tbl l v; v
+           in
            (* end label must not collide with a renamed body label
               (body "end:" would rename to the same name) *)
-           let body_labels =
-             let (clo0, chi0) = func_range m callee in
-             let t = Hashtbl.create 16 in
-             for i = clo0 to chi0 - 1 do
-               match m.insts.(i).body with
-               | Label l -> Hashtbl.replace t l ()
-               | _ -> ()
-             done;
-             t
+           let (body_labels, fallible_dsts) =
+             match Hashtbl.find_opt plan.callee_facts callee.fname with
+             | Some facts -> facts
+             | None ->
+                 let (clo0, chi0) = func_range m callee in
+                 let labels = Hashtbl.create 16 in
+                 let fallible = Hashtbl.create 8 in
+                 for i = clo0 to chi0 - 1 do
+                   match m.insts.(i).body with
+                   | Label l -> Hashtbl.replace labels l ()
+                   | Call { dst = Some d; func; _ } ->
+                       (match find_sig m func with
+                        | Some g when g.return_fallible ->
+                            Hashtbl.replace fallible d ()
+                        | _ -> ())
+                   | _ -> ()
+                 done;
+                 let facts = (labels, fallible) in
+                 Hashtbl.replace plan.callee_facts callee.fname facts;
+                 facts
            in
            let fresh_lab base =
              let rec pick k =
@@ -526,17 +591,6 @@ let expand_function plan (caller : func_sig) =
            (* fallible expansion state: inner fallible call dsts
               (original names) whose status slot Return/Try reads,
               in body order like emit's fallible_regs marking *)
-           let (clo0, chi0) = func_range m callee in
-           let fallible_dsts = Hashtbl.create 8 in
-           for i = clo0 to chi0 - 1 do
-             match m.insts.(i).body with
-             | Call { dst = Some d; func; _ } ->
-                 (match find_sig m func with
-                  | Some g when g.return_fallible ->
-                      Hashtbl.replace fallible_dsts d ()
-                  | _ -> ())
-             | _ -> ()
-           done;
            let try_id = ref 0 in
            let status_name r = r ^ "\000status" in
            (* Fresh ret register for fallible F and for
@@ -583,9 +637,26 @@ let expand_function plan (caller : func_sig) =
                | Ptr_add { dst; base; off } ->
                    Some (Ptr_add { dst = rn dst; base = rn base; off = rv off })
                | Borrow { dst; src; mut } ->
-                   (* src naming a @const is not a register *)
+                   (* src naming a @const is not a register;
+                      memoised per splice in lab_tbl's sibling:
+                      rn_tbl cannot hold it (a same-named register
+                      elsewhere must still rename) *)
+                   let borrow_tbl =
+                     match !borrow_tbl with
+                     | Some t -> t
+                     | None ->
+                         let t = Hashtbl.create 4 in
+                         borrow_tbl := Some t; t
+                   in
                    let src' =
-                     if find_const m src <> None then src else rn src
+                     match Hashtbl.find_opt borrow_tbl src with
+                     | Some v -> v
+                     | None ->
+                         let v =
+                           if find_const m src <> None then src
+                           else rn src
+                         in
+                         Hashtbl.replace borrow_tbl src v; v
                    in
                    Some (Borrow { dst = rn dst; src = src'; mut })
                | Move_inst r -> Some (Move_inst (rn r))

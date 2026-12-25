@@ -171,7 +171,36 @@ let test_lexer () =
   check "lex unterminated string invalid"
     (tags "\"abc" = [ "invalid"; "eof" ]);
   check "lex comments skipped"
-    (tags "// note\nfn // x\nmain" = [ "keyword_fn"; "identifier"; "eof" ])
+    (tags "// note\nfn // x\nmain" = [ "keyword_fn"; "identifier"; "eof" ]);
+  (* BS lexer: interned symbol lexemes, keyword dispatch and
+     span tracking must match the historical lexer exactly *)
+  check "lex bs symbol lexemes"
+    (lexemes "+ += -= *= /= %= |= &= - * / % = == != <= >= & && ^ ! | || << >> <=> . ... , ; : :: ( ) { } [ ] < > -> => .. ? ?? ??= ?. @"
+     = [ "+"; "+="; "-="; "*="; "/="; "%="; "|="; "&="; "-"; "*"; "/";
+         "%"; "="; "=="; "!="; "<="; ">="; "&"; "&&"; "^"; "!"; "|";
+         "||"; "<<"; ">>"; "<=>"; "."; "..."; ","; ";"; ":"; "::"; "(";
+         ")"; "{"; "}"; "["; "]"; "<"; ">"; "->"; "=>"; ".."; "?"; "??";
+         "??="; "?."; "@"; "" ]);
+  check "lex bs keyword boundaries"
+    (tags "fn fnx select selector as async_"
+     = [ "keyword_fn"; "identifier"; "keyword_select"; "identifier";
+         "keyword_as"; "identifier"; "eof" ]);
+  check "lex bs spans after comment and string newline"
+    (let toks = Sla_lexer.tokenize "// c\n  ab \"x\ny\" cd" in
+     List.map
+       (fun t -> (t.Sla_lexer.lexeme, t.Sla_lexer.span.Sla_error.line,
+                  t.Sla_lexer.span.Sla_error.col))
+       toks
+     = [ ("ab", 2, 3); ("\"x\ny\"", 2, 6); ("cd", 3, 4); ("", 3, 6) ]);
+  check "lex bs template lexemes"
+    (lexemes "`hi ${x} bye`"
+     = [ "`"; "hi "; "${"; "x"; "}"; " bye"; "`"; "" ]);
+  check "lex bs qq equal equal splits"
+    (tags "a ??== b"
+     = [ "identifier"; "question_question"; "equal_equal"; "identifier";
+         "eof" ]);
+  check "lex bs hex suffix and float tail"
+    (lexemes "0x1Fz9 1.5e3x" = [ "0x1Fz9"; "1.5e3"; "x"; "" ])
 
 (* ------------------------------------------------------------------ *)
 (* Parser + lowering: referee-corpus arithmetic                       *)
@@ -7568,6 +7597,45 @@ let test_optchain () =
        let b: Option<i32> = None; a ??= b ??= 3; return a ?? 0; }"
     "expected ';'"
 
+(* BK cold-build unit: concrete-function grouping in the
+   monomorphizer is hash-table based (was a quadratic
+   association list) and the template-validation context is
+   skipped when a program declares no generics.  Group and
+   member order, redeclaration diagnostics, the unbound
+   type-variable error and unused-template validation must
+   be unchanged. *)
+let test_bk_mono_grouping () =
+  let buf = Buffer.create 8192 in
+  for i = 0 to 199 do
+    Printf.bprintf buf "fn bk_f%d(x: i32) -> i32 { return x + %d; } " i i
+  done;
+  Buffer.add_string buf
+    "fn bk_pick(x: i32) -> i32 { return 1; } \
+     fn bk_pick(x: f64) -> i32 { return 2; } \
+     fn bk_pick(x: i32, y: i32) -> i32 { return x + y; } \
+     fn main() -> i32 { let b: f64 = 2.5; \
+     return bk_f0(0) + bk_f199(0) - 199 + bk_pick(7) + bk_pick(b) \
+       + bk_pick(20, 19); }";
+  expect_run "bk grouping order over many concrete fns"
+    (Buffer.contents buf) 42;
+  expect_sla_error "bk redeclaration identical signature"
+    "fn f(x: i32) -> i32 { return x; } \
+     fn f(x: i32) -> i32 { return x + 1; } \
+     fn main() -> i32 { return f(1); }"
+    "duplicate function `f` is already defined";
+  expect_sla_error "bk redeclaration return type only"
+    "fn f(x: i32) -> i32 { return x; } \
+     fn f(x: i32) -> i64 { return x as i64; } \
+     fn main() -> i32 { return f(1); }"
+    "may not differ by return type only";
+  expect_sla_error "bk unbound type variable without generics"
+    "fn f(x: T) -> i32 { return 0; } \
+     fn main() -> i32 { return 0; }"
+    "type 'T' is not declared in this program";
+  expect_sla_error "bk unused generic template still validated"
+    "struct S<T> { a: Nope } \
+     fn main() -> i32 { return 0; }"
+    "type 'Nope' is not declared in this program"
 
 let () =
   match Array.to_list Sys.argv with
@@ -7608,5 +7676,6 @@ let () =
       test_bl_mangling ();
       test_br_heap ();
       test_optchain ();
+      test_bk_mono_grouping ();
       Printf.printf "\n%d passed; %d failed; %d skipped\n%!" !passed !failed 0;
       if !failed > 0 then exit 1

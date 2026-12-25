@@ -5642,6 +5642,187 @@ let () =
      out = cur_out
      && (match oc with Whole_fallback _ -> true | _ -> false));
 
+  (* AX seed-path parse/verify skip: diff-localized split
+     construction differentially equals the uncached split,
+     shapes it cannot prove return [None] for the full
+     detection, seed-complete parse equals seeded parse,
+     and a successive-edit chain stays byte-equal to whole
+     with the counter verdict primed between rounds. *)
+  let defs_sig defs =
+    List.map
+      (fun d -> (d.name, kind_name d.kind, d.hash, d.section,
+                 d.offset))
+      defs
+  in
+  let ax_split_ok prev cur =
+    match split_definitions_of_edit ~prev_source:prev ~source:cur with
+    | Some _ ->
+        defs_sig (split_definitions cur)
+        = defs_sig (split_definitions_uncached cur)
+    | None -> false
+  in
+  let ax_prev1 =
+    "fn axa() -> i32 { return 1; }\n\
+     fn axb() -> i32 { return 2; }\n\
+     fn axc() -> i32 { return axa() + axb(); }\n"
+  in
+  check "ax: body edit split equals uncached"
+    (ax_split_ok ax_prev1
+       "fn axa() -> i32 { return 1; }\n\
+        fn axb() -> i32 { return 2222; }\n\
+        fn axc() -> i32 { return axa() + axb(); }\n");
+  check "ax: string edit split equals uncached"
+    (ax_split_ok
+       "fn axs() -> string { return \"aaa\"; }\n\
+        fn axt() -> i32 { return 1; }\n"
+       "fn axs() -> string { return \"aaaaaaa } fn fake() {\"; }\n\
+        fn axt() -> i32 { return 1; }\n");
+  check "ax: comment edit split equals uncached"
+    (ax_split_ok
+       "fn axm() -> i32 { return 1; } // tail\n\
+        fn axn() -> i32 { return 2; }\n"
+       "fn axm() -> i32 { return 1; } // } fn fake() { longer\n\
+        fn axn() -> i32 { return 2; }\n");
+  check "ax: added def inside section refused"
+    (split_definitions_of_edit ~prev_source:ax_prev1
+       ~source:
+         "fn axa() -> i32 { return 1; }\n\
+          fn axb() -> i32 { return 2; }\n\
+          fn axnew() -> i32 { return 3; }\n\
+          fn axc() -> i32 { return axa() + axb(); }\n"
+     = None);
+  check "ax: unbalanced edit refused"
+    (split_definitions_of_edit ~prev_source:ax_prev1
+       ~source:
+         "fn axa() -> i32 { return 1; }\n\
+          fn axb() -> i32 { return 2;\n\
+          fn axc() -> i32 { return axa() + axb(); }\n"
+     = None);
+  check "ax: rename at section start refused"
+    (split_definitions_of_edit ~prev_source:ax_prev1
+       ~source:
+         "fn axa() -> i32 { return 1; }\n\
+          fn axbb() -> i32 { return 2; }\n\
+          fn axc() -> i32 { return axa() + axb(); }\n"
+     = None);
+  check "ax: struct edit refused"
+    (split_definitions_of_edit
+       ~prev_source:
+         "struct AxP { x: i32 }\nfn axf() -> i32 { return 1; }\n"
+       ~source:
+         "struct AxP { x: i64 }\nfn axf() -> i32 { return 1; }\n"
+     = None);
+  check "ax: identical refused"
+    (split_definitions_of_edit ~prev_source:ax_prev1
+       ~source:ax_prev1
+     = None);
+  check "ax: single_changed_def still names edited fn"
+    (single_changed_def ~prev_source:ax_prev1
+       ~source:
+         "fn axa() -> i32 { return 1; }\n\
+          fn axb() -> i32 { return 99; }\n\
+          fn axc() -> i32 { return axa() + axb(); }\n"
+     = Ok "axb");
+  let ax_seed =
+    ([ "AxP" ], [ "AxE" ], [],
+     [ ("AxE", "AxV", `Tuple) ])
+  in
+  let ax_section =
+    "fn axg(p: AxP) -> i32 { let e = AxE::AxV(3); \
+     return p.x; }\n"
+  in
+  check "ax: seed-complete parse equals seeded parse"
+    (Marshal.to_string
+       (Sla_parser.parse_source ~seed:ax_seed ax_section) []
+     = Marshal.to_string
+         (Sla_parser.parse_source ~seed:ax_seed
+            ~seed_complete:true ax_section)
+         []);
+  check "ax: generic section still bails after seed-complete"
+    (match
+       (try
+          Some
+            (Sla_parser.parse_source ~seed:ax_seed
+               ~seed_complete:true
+               "fn axh<T>(x: T) -> T { return x; }\n")
+        with _ -> None)
+     with
+     | Some { Sla_ast.decls = [ Sla_ast.Func f ]; _ } ->
+         f.Sla_ast.ftparams <> []
+     | _ -> true);
+  let ax_chain_src edit =
+    let b = Buffer.create 4096 in
+    for i = 0 to 49 do
+      Printf.bprintf b "fn axf%d() -> i32 { return %d; }\n" i
+        (if i = 25 then edit else i)
+    done;
+    Buffer.add_string b
+      "fn main() -> i32 { return axf0() + axf25(); }\n";
+    Buffer.contents b
+  in
+  let ax_whole src =
+    Sla_lower.lower_program (Sla_parser.parse_source src)
+  in
+  let ax_prev = ref (ax_chain_src 25) in
+  let ax_prev_out = ref (ax_whole !ax_prev) in
+  let ax_chain_ok = ref true in
+  let ax_primed = ref false in
+  for edit = 100 to 109 do
+    let cur = ax_chain_src edit in
+    if counter_clean_primed !ax_prev_out then
+      ax_primed := true;
+    let out, oc =
+      compile_prev_or_whole ~enabled:true
+        ~prev_source:!ax_prev ~prev_out:!ax_prev_out
+        ~source:cur ~whole:(fun () -> ax_whole cur)
+    in
+    if out <> ax_whole cur || oc <> Spliced then
+      ax_chain_ok := false;
+    ax_prev := cur;
+    ax_prev_out := out
+  done;
+  check "ax: successive chain spliced byte-equal whole"
+    !ax_chain_ok;
+  check "ax: counter verdict primed between rounds" !ax_primed;
+  check "ax: generic sibling fallback reason unchanged"
+    (let prev =
+       "fn axgen<T>(x: T) -> T { return x; }\n\
+        fn axuse() -> i32 { return 1; }\n"
+     in
+     let cur =
+       "fn axgen<T>(x: T) -> T { return x; }\n\
+        fn axuse() -> i32 { return 2; }\n"
+     in
+     let _, oc =
+       compile_prev_or_whole ~enabled:true ~prev_source:prev
+         ~prev_out:(ax_whole prev) ~source:cur
+         ~whole:(fun () -> ax_whole cur)
+     in
+     oc = Whole_fallback (Generic_sibling "axgen"));
+  let ax_bench label f =
+    let t0 = Unix.gettimeofday () in
+    let acc = ref 0 in
+    for _ = 1 to 30 do
+      acc := !acc + f ()
+    done;
+    Printf.printf
+      "ax timing %s: %.4fs total, %.5fs/rep (acc %d)\n%!" label
+      (Unix.gettimeofday () -. t0)
+      ((Unix.gettimeofday () -. t0) /. 30.0)
+      !acc
+  in
+  let ax_src776 = ax_chain_src 776 in
+  let ax_src777 = ax_chain_src 777 in
+  ax_bench "split_uncached50" (fun () ->
+    List.length (split_definitions_uncached ax_src777));
+  ax_bench "split_of_edit50" (fun () ->
+    match
+      split_definitions_of_edit ~prev_source:ax_src776
+        ~source:ax_src777
+    with
+    | Some n -> String.length n
+    | None -> 0);
+
   Printf.printf "sla_def_cache_test: %d passed, %d failed\n%!"
     !passed !failed;
   if !failed > 0 then exit 1
