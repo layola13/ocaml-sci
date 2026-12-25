@@ -2470,9 +2470,13 @@ let impl_method_of_name name =
    initialisers, which stay verbatim) and drop the rest;
    structs/enums/consts/imports and impls (proto-ised) stay
    verbatim as before.  Guards fall back to the full
-   skeleton, never guess: any macro declaration (expansion
-   can introduce references the AST walk cannot see, and
-   macro/function name collisions must keep erroring),
+   skeleton, never guess: a macro name colliding with a
+   function/method name (step 74: macros themselves no
+   longer block -- [collect_ref_names] walks every macro
+   body, so expansion references are in [refs]; the
+   collision guard keeps the duplicate-name error a
+   whole lowering raises from being masked by dropping
+   the colliding sibling),
    duplicate function/method names or a method mangling
    colliding with a function (dropping must not mask the
    duplicate error), a sibling signature carrying an exotic
@@ -2664,6 +2668,14 @@ let collect_ref_names prog changed_body changed_sig_tys =
       | Sla_ast.Const c ->
           walk_ty c.Sla_ast.cty;
           walk_expr c.Sla_ast.cvalue
+      | Sla_ast.Macro m ->
+          (* Step 74: macro declarations stay verbatim in
+             the skeleton, and an expansion of any of them
+             inside the changed body can only name what
+             its body names (plus generated externs /
+             helpers, never sibling definitions), so every
+             name in every macro body is a reference. *)
+          walk_block m.Sla_ast.mbody
       | _ -> ())
     prog.Sla_ast.decls;
   refs
@@ -2752,6 +2764,7 @@ let skeleton_program (prog : Sla_ast.program) ~name :
        skeleton. *)
     let ref_only =
       let seen = Hashtbl.create 64 in
+      let macro_names = ref [] in
       let dup = ref false in
       let exotic_sig (f : Sla_ast.func_decl) =
         ty_is_exotic f.Sla_ast.ret_ty
@@ -2762,7 +2775,9 @@ let skeleton_program (prog : Sla_ast.program) ~name :
       let blocked =
         List.exists
           (function
-            | Sla_ast.Macro _ -> true
+            | Sla_ast.Macro m ->
+                macro_names := m.Sla_ast.mname :: !macro_names;
+                false
             | Sla_ast.Func f ->
                 if Hashtbl.mem seen f.Sla_ast.fname then dup := true;
                 Hashtbl.replace seen f.Sla_ast.fname ();
@@ -2800,6 +2815,7 @@ let skeleton_program (prog : Sla_ast.program) ~name :
       in
       if
         blocked || !dup
+        || List.exists (fun n -> Hashtbl.mem seen n) !macro_names
         || Hashtbl.length seen <> func_count + method_count
       then None
       else
@@ -2963,8 +2979,7 @@ let splice_skeleton_changed ~prev_out ~name ~fresh_out =
      helper/const/extern registration replays exactly.
    The fresh section's trailing-whitespace separator is
    taken from the cached section it replaces. *)
-let splice_graph_changed ~prev_out ~name ~skeleton
-    ~fresh_section =
+let splice_graph_changed ~items ~name ~skeleton ~fresh_section =
   try
     let fresh =
       match fresh_section with
@@ -2996,7 +3011,9 @@ let splice_graph_changed ~prev_out ~name ~skeleton
     match fresh with
     | None -> None
     | Some fresh ->
-        let items = split_sa_output prev_out in
+        (* Step 74: the caller splits the previous SA once
+           (to decide the route) and hands the items in
+           instead of paying a second whole-output split. *)
         let graph_rank = function
           | Sa_preamble -> 0
           | Sa_const _ -> 1
@@ -3067,32 +3084,30 @@ let splice_graph_changed ~prev_out ~name ~skeleton
                  let shifted_core, _ = rstrip shifted in
                  let _, cached_sep = rstrip cached_section in
                  let replacement = shifted_core ^ cached_sep in
-                 (* neighbour bounds per counter family *)
+                 (* Neighbour bounds per counter family.
+                    Step 74: only the target and its two
+                    neighbours need counter spans; scanning
+                    every function section of a whole SA to
+                    find three spans was O(output) text work
+                    for an O(section) audit. *)
                  let bounds_ok =
-                   let spans =
-                     List.map
-                       (fun (n, text) ->
-                          ( n,
-                            section_counter_span
-                              (if n = name then replacement
-                               else text) ))
-                       func_items
-                   in
-                   let rec find_prev prev = function
+                   let rec find_neighbours prev_text = function
                      | [] -> None
-                     | (n, span) :: rest ->
-                         if n = name then
-                           Some (prev, span, rest)
-                         else find_prev (Some span) rest
+                     | (n, _) :: rest when n = name ->
+                         Some
+                           ( Option.map section_counter_span
+                               prev_text,
+                             section_counter_span replacement,
+                             match rest with
+                             | (_, text) :: _ ->
+                                 Some (section_counter_span text)
+                             | [] -> None )
+                     | (_, text) :: rest ->
+                         find_neighbours (Some text) rest
                    in
-                   match find_prev None spans with
+                   match find_neighbours None func_items with
                    | None -> false
-                   | Some (prev_span, span, rest) ->
-                       let next_span =
-                         match rest with
-                         | (_, s) :: _ -> Some s
-                         | [] -> None
-                       in
+                   | Some (prev_span, span, next_span) ->
                        let fam get =
                          let cur = get span in
                          let prev_max =
@@ -6426,17 +6441,138 @@ let whole_sa_file ~cache_dir ~key ~fingerprint =
    refreshed on every whole-SA mint/splice and evictable
    with the file layer (a missing manifest is an ordinary
    whole re-mint). *)
+(* Step 74: the graph type surface, persisted in manifest
+   format 2 so a splice need not re-tokenize every file of
+   the graph to rebuild it ([graph_surface] was a full
+   tokenize of root + deps on the splice path).  Stored
+   lazily: a whole-SA mint persists [Surface_unknown]
+   (minting must not pay a graph tokenize for a splice
+   that may never come; format 1 manifests load as
+   unknown too), the first splice computes the surface
+   and its refreshed manifest stores [Surface s], later
+   splices reuse it.  A body-only single-fn edit cannot
+   change the surface (the changed section carries no
+   struct/enum and its header is identical, every other
+   file is byte-equal), so a spliced refresh re-persists
+   the loaded surface without recomputing it.  The stored
+   surface is digest-covered with the rest of the body. *)
+type stored_surface =
+  | Surface_unknown
+  | Surface of Sla_parser.type_surface
+
 type graph_manifest = {
   gm_root : string;
   gm_deps : (string * string) list;
+  gm_surface : stored_surface;
 }
 
 let graph_manifest_path ~cache_dir ~key =
   Filename.concat cache_dir
     (hash_of (canonical_key key) ^ ".graphprev")
 
-let graph_manifest_encode ~root ~deps =
+let surface_encode (surface : stored_surface) =
+  let buf = Buffer.create 256 in
+  let str s =
+    Printf.bprintf buf "%d\n" (String.length s);
+    Buffer.add_string buf s
+  in
+  let strs xs =
+    Printf.bprintf buf "%d\n" (List.length xs);
+    List.iter str xs
+  in
+  (match surface with
+   | Surface_unknown -> Buffer.add_string buf "2\n"
+   | Surface (structs, enums, generics, variants) ->
+       Buffer.add_string buf "1\n";
+       strs structs;
+       strs enums;
+       strs generics;
+       Printf.bprintf buf "%d\n" (List.length variants);
+       List.iter
+         (fun (e, v, kind) ->
+            str e;
+            str v;
+            Buffer.add_string buf
+              (match kind with
+               | `Struct -> "s\n"
+               | `Tuple -> "t\n"
+               | `Unit -> "u\n"))
+         variants);
+  Buffer.contents buf
+
+let surface_decode (blob : string) : stored_surface option =
+  let n = String.length blob in
+  let pos = ref 0 in
+  let line () =
+    match String.index_from_opt blob !pos '\n' with
+    | Some nl ->
+        let s = String.sub blob !pos (nl - !pos) in
+        pos := nl + 1;
+        Some s
+    | None -> None
+  in
+  let nat () =
+    match line () with
+    | Some s -> (
+        match int_of_string_opt s with
+        | Some k when k >= 0 -> Some k
+        | _ -> None)
+    | None -> None
+  in
+  let str () =
+    match nat () with
+    | Some len when !pos + len <= n ->
+        let s = String.sub blob !pos len in
+        pos := !pos + len;
+        Some s
+    | _ -> None
+  in
+  let rec strs k acc =
+    if k = 0 then Some (List.rev acc)
+    else
+      match str () with
+      | Some s -> strs (k - 1) (s :: acc)
+      | None -> None
+  in
+  let str_list () =
+    match nat () with Some k -> strs k [] | None -> None
+  in
+  let rec variants k acc =
+    if k = 0 then Some (List.rev acc)
+    else
+      match (str (), str (), line ()) with
+      | Some e, Some v, Some "s" ->
+          variants (k - 1) ((e, v, `Struct) :: acc)
+      | Some e, Some v, Some "t" ->
+          variants (k - 1) ((e, v, `Tuple) :: acc)
+      | Some e, Some v, Some "u" ->
+          variants (k - 1) ((e, v, `Unit) :: acc)
+      | _ -> None
+  in
+  let result =
+    match line () with
+    | Some "2" -> Some Surface_unknown
+    | Some "1" -> (
+        match
+          (str_list (), str_list (), str_list (), nat ())
+        with
+        | Some structs, Some enums, Some generics, Some k -> (
+            match variants k [] with
+            | Some vs ->
+                Some (Surface (structs, enums, generics, vs))
+            | None -> None)
+        | _ -> None)
+    | _ -> None
+  in
+  match result with
+  | Some _ when !pos = n -> result
+  | _ -> None
+
+let graph_manifest_encode ~root ~deps ~surface =
   let buf = Buffer.create 4096 in
+  let blob = surface_encode surface in
+  Printf.bprintf buf "%d\n" (String.length blob);
+  Buffer.add_string buf blob;
   let entry path content =
     Printf.bprintf buf "%d %d\n" (String.length path)
       (String.length content);
@@ -6447,16 +6583,16 @@ let graph_manifest_encode ~root ~deps =
   List.iter (fun (p, c) -> entry p c) deps;
   Buffer.contents buf
 
-let save_graph_manifest ~cache_dir ~key ~root ~deps =
+let save_graph_manifest ~cache_dir ~key ~root ~deps ~surface =
   ensure_dir_p cache_dir;
   let path = graph_manifest_path ~cache_dir ~key in
-  let body = graph_manifest_encode ~root ~deps in
+  let body = graph_manifest_encode ~root ~deps ~surface in
   let tmp =
     Printf.sprintf "%s.tmp.%d" path (Unix.getpid ())
   in
   let oc = open_out_bin tmp in
   (try
-     Printf.fprintf oc "sla-defcache-graphprev 1 %s %s sla=%s\n%d %s\n"
+     Printf.fprintf oc "sla-defcache-graphprev 2 %s %s sla=%s\n%d %s\n"
        Sys.ocaml_version (envtag_sla ()) sla_cache_tag
        (String.length body)
        (Digest.to_hex (Digest.string body));
@@ -6483,11 +6619,16 @@ let load_graph_manifest ~cache_dir ~key : graph_manifest option =
       | None -> None
       | Some nl1 -> (
           let header = String.sub data 0 nl1 in
-          let want =
-            Printf.sprintf "sla-defcache-graphprev 1 %s %s sla=%s"
+          let want v =
+            Printf.sprintf "sla-defcache-graphprev %d %s %s sla=%s" v
               Sys.ocaml_version (envtag_sla ()) sla_cache_tag
           in
-          if header <> want then None
+          let version =
+            if header = want 2 then Some 2
+            else if header = want 1 then Some 1
+            else None
+          in
+          if version = None then None
           else
             match String.index_from_opt data (nl1 + 1) '\n' with
             | None -> None
@@ -6510,6 +6651,42 @@ let load_graph_manifest ~cache_dir ~key : graph_manifest option =
                           <> digest
                         then None
                         else
+                          (* Format 2 prefixes the entries
+                             with the stored surface blob;
+                             format 1 has none. *)
+                          let surface_and_start =
+                            match version with
+                            | Some 1 -> Some (Surface_unknown, 0)
+                            | Some 2 -> (
+                                match
+                                  String.index_opt body '\n'
+                                with
+                                | Some nl -> (
+                                    match
+                                      int_of_string_opt
+                                        (String.sub body 0 nl)
+                                    with
+                                    | Some blen
+                                      when blen >= 0
+                                           && nl + 1 + blen
+                                              <= len -> (
+                                        match
+                                          surface_decode
+                                            (String.sub body
+                                               (nl + 1) blen)
+                                        with
+                                        | Some surface ->
+                                            Some
+                                              ( surface,
+                                                nl + 1 + blen )
+                                        | None -> None)
+                                    | _ -> None)
+                                | None -> None)
+                            | _ -> None
+                          in
+                          (match surface_and_start with
+                           | None -> None
+                           | Some (gm_surface, start) ->
                           let rec entries i acc =
                             if i = len then Some (List.rev acc)
                             else
@@ -6543,11 +6720,14 @@ let load_graph_manifest ~cache_dir ~key : graph_manifest option =
                                       | _ -> None)
                                   | _ -> None)
                           in
-                          (match entries 0 [] with
-                           | Some (("", gm_root) :: gm_deps) ->
-                               touch_file path;
-                               Some { gm_root; gm_deps }
-                           | _ -> None)
+                           (match entries start [] with
+                            | Some (("", gm_root) :: gm_deps) ->
+                                touch_file path;
+                                Some
+                                  { gm_root;
+                                    gm_deps;
+                                    gm_surface }
+                            | _ -> None))
                     | _ -> None)
                 | _ -> None))
     with _ -> None
@@ -6661,8 +6841,12 @@ let graph_surface (gm : graph_manifest) :
     else Some (structs, enums, generics, variants)
   with _ -> None
 
+(* Returns the spliced SA plus the graph surface to
+   re-persist with the refreshed manifest (step 74: the
+   surface is unchanged by a body-only edit, so the
+   refresh must not recompute it). *)
 let try_dep_splice ~cache_dir ~key ~root ~tdeps ~expand_prog :
-    string option =
+    (string * Sla_parser.type_surface option) option =
   let refuse reason =
     (match Sys.getenv_opt "SLA_DEFCACHE_TRACE" with
      | Some ("1" | "true" | "on") ->
@@ -6750,7 +6934,12 @@ let try_dep_splice ~cache_dir ~key ~root ~tdeps ~expand_prog :
                         when cur_fn.Sla_ast.ftparams = []
                              && (not cur_fn.Sla_ast.is_proto)
                              && not cur_fn.Sla_ast.is_extern -> (
-                          match graph_surface gm with
+                          match
+                            (match gm.gm_surface with
+                             | Surface s -> Some s
+                             | Surface_unknown ->
+                                 graph_surface gm)
+                          with
                           | None -> refuse "surface_duplicate"
                           | Some seed -> (
                               (* AX seed-complete: counts
@@ -6796,40 +6985,65 @@ let try_dep_splice ~cache_dir ~key ~root ~tdeps ~expand_prog :
                                   if not unchanged then
                                     refuse "allocation_proof"
                                   else
-                                    (match
-                                       splice_source_changed_pp
-                                         ~preparsed ~prev_out
-                                         ~name ~source:cur_src
-                                     with
-                                     | Ok out -> Some out
-                                     | Error reason -> (
-                                         (* modelled-graph shape:
-                                            in-place replacement
-                                            under graph audits *)
-                                         let skeleton,
-                                             fresh_section =
-                                           match preparsed with
-                                           | Some pp ->
-                                               ( (match
-                                                    pp.pp_skeleton
-                                                  with
-                                                  | Some sk -> sk
-                                                  | None -> None),
-                                                 pp.pp_changed_section )
-                                           | None -> (None, None)
-                                         in
-                                         match
-                                           splice_graph_changed
-                                             ~prev_out ~name
-                                             ~skeleton
-                                             ~fresh_section
-                                         with
-                                         | Some out -> Some out
-                                         | None ->
-                                             refuse
-                                               ("splice_"
-                                                ^ fallback_reason_name
-                                                    reason)))
+                                    let skeleton, fresh_section =
+                                      match preparsed with
+                                      | Some pp ->
+                                          ( (match pp.pp_skeleton with
+                                             | Some sk -> sk
+                                             | None -> None),
+                                            pp.pp_changed_section )
+                                      | None -> (None, None)
+                                    in
+                                    (* Step 74: split the
+                                       previous SA once.  When
+                                       the order audit already
+                                       fails (modelled-graph
+                                       shape: externs in the
+                                       body stream), the
+                                       partition route is
+                                       doomed -- its plan audit
+                                       scans every section
+                                       before refusing -- so go
+                                       straight to the graph
+                                       splice on the shared
+                                       items.  Order-clean
+                                       outputs keep the old
+                                       route order exactly. *)
+                                    let items =
+                                      split_sa_output prev_out
+                                    in
+                                    let graph () =
+                                      splice_graph_changed ~items
+                                        ~name ~skeleton
+                                        ~fresh_section
+                                    in
+                                    if
+                                      audit_sa_order_items items
+                                      <> []
+                                    then
+                                      match graph () with
+                                      | Some out ->
+                                          Some (out, Some seed)
+                                      | None ->
+                                          refuse "splice_graph"
+                                    else
+                                      (match
+                                         splice_source_changed_pp
+                                           ~preparsed ~prev_out
+                                           ~name ~source:cur_src
+                                       with
+                                       | Ok out ->
+                                           Some (out, Some seed)
+                                       | Error reason -> (
+                                           match graph () with
+                                           | Some out ->
+                                               Some
+                                                 (out, Some seed)
+                                           | None ->
+                                               refuse
+                                                 ("splice_"
+                                                  ^ fallback_reason_name
+                                                      reason)))
                               | _ -> refuse "prev_section_parse"))
                       | _ -> refuse "changed_decl_shape"))
                | _ -> refuse "not_single_fn_body_edit")
@@ -6912,7 +7126,11 @@ let compile_import_or_whole_locked ~expand_prog ~cache_dir
                    plus the graph manifest describing it,
                    then prune versions and run the post-mint
                    unified sweep. *)
-                let persist_whole_sa path tdeps out =
+                (* [surface]: [Some s] re-persists a surface
+                   the splice already holds (step 74);
+                   [None] (mint) stores [Surface_unknown] --
+                   the first splice computes and stores it. *)
+                let persist_whole_sa ?surface path tdeps out =
                   let minted =
                     try
                       ensure_dir_p (Filename.dirname path);
@@ -6926,6 +7144,10 @@ let compile_import_or_whole_locked ~expand_prog ~cache_dir
                     (try
                        save_graph_manifest ~cache_dir ~key
                          ~root ~deps:tdeps
+                         ~surface:
+                           (match surface with
+                            | Some s -> Surface s
+                            | None -> Surface_unknown)
                      with _ -> ());
                     ignore
                       (prune_whole_sa_versions ~cache_dir
@@ -6962,9 +7184,10 @@ let compile_import_or_whole_locked ~expand_prog ~cache_dir
                          | None -> None
                        in
                        match spliced with
-                       | Some out ->
+                       | Some (out, surface) ->
                            let minted =
-                             persist_whole_sa path tdeps out
+                             persist_whole_sa ?surface path
+                               tdeps out
                            in
                            (out, Import_whole_sa_spliced minted)
                        | None ->
