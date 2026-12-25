@@ -478,18 +478,18 @@ let () =
     [ ("plain", "fn main() -> i32 { return 0; }", [ "@main" ]);
       ("println string",
        "fn main() -> i32 { println(\"hello world\"); return 0; }",
-       [ "sa_print_bytes"; "\"hello world\"" ]);
+       [ "sa_print_bytes"; "\"hello world\\x00\"" ]);
       ("print i64 negative",
        "fn main() -> i32 { println(\"{}\", -(2 + 3)); return 0; }",
-       [ "__sla_print_i64"; "\"0123456789\""; "\"-\"" ]);
+       [ "__sla_print_i64"; "\"0123456789\\x00\""; "\"-\\x00\"" ]);
       ("print u64 max",
        "fn main() -> i32 { let x: u64 = 18446744073709551615; \
         println(\"{}\", x); return 0; }",
-       [ "__sla_print_u64"; "\"0123456789\"" ]);
+       [ "__sla_print_u64"; "\"0123456789\\x00\"" ]);
       ("print bool",
        "fn main() -> i32 { println(\"{}\", 5 > 3); \
         println(\"{}\", 5 == 3); return 0; }",
-       [ "__sla_print_bool"; "\"true\""; "\"false\"" ]);
+       [ "__sla_print_bool"; "\"true\\x00\""; "\"false\\x00\"" ]);
       ("float format",
        "fn main() -> i32 { println(\"{}\", 1.5); return 0; }",
        [ "sa_fmt_f64_shortest_into" ]);
@@ -498,7 +498,7 @@ let () =
         if !str_eq(format(\"{}\", 0 - 42), \"-42\") { return 1; }; \
         return 0; }",
        [ "__sla_copy_bytes"; "__sla_write_bool"; "__sla_write_i64";
-         "\"true\""; "\"false\"" ]);
+         "\"true\\x00\""; "\"false\\x00\"" ]);
       ("str_eq",
        "fn main() -> i32 { let a = \"same\"; let b = \"same\"; \
         if str_eq(a, b) { return 7; }; return 0; }",
@@ -565,7 +565,7 @@ let () =
         fn main() -> i32 { let o = O { s: \"hi\", n: 1 }; \
         println(\"{}\", o.s); \
         if str_eq(o.s, \"hi\") { return 1; }; return 0; }",
-       [ "__sla_str_eq"; "\"hi\"" ]);
+       [ "__sla_str_eq"; "\"hi\\x00\"" ]);
       ("at-test decl",
        "fn main() -> i32 { println(\"hello world\"); return 0; } \
         @test \"main works\" () { if !str_eq(\"hello world\", \

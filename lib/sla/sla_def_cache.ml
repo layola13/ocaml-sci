@@ -1332,6 +1332,16 @@ let classify_sa_item_text text =
                 | _ -> "")
             | None -> ""
           in
+          (* generated string consts carry a literal [\x00]
+             terminator suffix; the audit compares semantic
+             content against implied consts (digits/true/false),
+             so normalize it away here *)
+          let content =
+            let n = String.length content in
+            if n >= 4 && String.sub content (n - 4) 4 = "\\x00"
+            then String.sub content 0 (n - 4)
+            else content
+          in
           Sa_const (num, content)
       | None -> (
           match after "@" with
@@ -1608,6 +1618,9 @@ let sa_item_rank_pair = function
   | Sa_preamble -> (0, 0)
   | Sa_extern "sa_print_bytes" -> (1, 0)
   | Sa_extern "sa_fmt_f64_shortest_into" -> (1, 1)
+  (* heap release injection emits this generated extern in
+     head position, after print/fmt and before the consts *)
+  | Sa_extern "sa_mem_free" -> (1, 2)
   | Sa_const (k, _) -> (2, k)
   | Sa_head_helper h ->
       let flag_rank = function
