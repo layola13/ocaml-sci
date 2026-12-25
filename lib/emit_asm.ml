@@ -74617,6 +74617,36 @@ end;
     e "    mov edi, 1";
     e "    syscall";
     e "    ud2";
+    (* pr1 (92642): proc blk validator.  rdi=handle
+       -> rax=blk|0.  i63-normalised handle must be a
+       heap-range proc blk (magic at +120, pid in
+       [2,2^31)); pidfd/file/small/forged handles miss
+       instead of dereferencing descriptor memory. *)
+    e ".Lproc_blk:";
+    e "    shl rdi, 1";
+    e "    sar rdi, 1";
+    e "    lea rax, [rip + sa_heap]";
+    e "    cmp rdi, rax";
+    e "    jl .Lproc_blk_miss";
+    e "    mov rcx, [rip + sa_heap_cursor]";
+    e "    add rcx, rax";
+    e "    cmp rdi, rcx";
+    e "    jge .Lproc_blk_miss";
+    e "    sub rcx, rdi";
+    e "    cmp rcx, 128";
+    e "    jl .Lproc_blk_miss";
+    e "    cmp dword ptr [rdi+120], 1128489552";
+    e "    jne .Lproc_blk_miss";
+    e "    mov rax, [rdi]";
+    e "    cmp rax, 2";
+    e "    jl .Lproc_blk_miss";
+    e "    cmp rax, 2147483648";
+    e "    jge .Lproc_blk_miss";
+    e "    mov rax, rdi";
+    e "    ret";
+    e ".Lproc_blk_miss:";
+    e "    xor eax, eax";
+    e "    ret";
     e ".Lsa_proc_alloc_fmt:";
     e "    mov r8, r11";
     e "    mov rcx, [rip + sa_heap_cursor]";
@@ -75148,12 +75178,16 @@ end;
     e "    mov qword ptr [rax+40], -1";
     e "    mov rax, [rsp]";
     e "    cmp qword ptr [rax+56], 0";
-    e "    je .Lpsc_pgdef";
+    e "    je .Lpsc_pgneg";
     e "    mov rax, [rax+48]";
     e "    cmp rax, 0";
     e "    je .Lpsc_pgdef";
     e "    mov rcx, [rsp+136]";
     e "    mov [rcx+48], rax";
+    e "    jmp .Lpsc_pgdone";
+    e ".Lpsc_pgneg:";
+    e "    mov rcx, [rsp+136]";
+    e "    mov qword ptr [rcx+48], -1";
     e "    jmp .Lpsc_pgdone";
     e ".Lpsc_pgdef:";
     e "    mov rcx, [rsp+136]";
@@ -75625,27 +75659,23 @@ end;
     e "    and eax, 255";
     e "    ret"
   end;
+  (* pr1 (92642): process wait/try via validated
+     proc blk only; miss 2 slots untouched, null
+     out/ready is 6 after the wait/try (interp
+     proc_wait_common catch-all), try not-ready
+     stores ready 0 only *)
   List.iter
     (fun (nm, raw_mode, is_try) ->
        if declared nm && not (defined nm) then begin
          let lp = ".Lwait_" ^ nm ^ "_" in
          e (nm ^ ":");
          e "    sub rsp, 64";
-         e "    mov [rsp], rdi";
-         if is_try then begin
-           e "    mov [rsp+8], rsi";
-           e "    mov [rsp+16], rdx";
-           e "    mov rax, rsi";
-           e "    mov dword ptr [rax], 0";
-           e "    mov rax, rdx";
-           e "    mov dword ptr [rax], 0"
-         end else begin
-           e "    mov [rsp+8], rsi";
-           e "    mov rax, rsi";
-           e "    mov dword ptr [rax], 0"
-         end;
-         e "    test rdi, rdi";
+         e "    mov [rsp+8], rsi";
+         if is_try then e "    mov [rsp+16], rdx";
+         e "    call .Lproc_blk";
+         e "    test rax, rax";
          e (Printf.sprintf "    jz %s" (lp ^ "bad2"));
+         e "    mov rdi, rax";
          e (Printf.sprintf "    mov esi, %d" (if is_try then 1 else 0));
          e "    call .Lsa_proc_wait_cached";
          e "    cmp rax, -1";
@@ -75655,30 +75685,49 @@ end;
          e "    mov [rsp+24], rax";
          if is_try then begin
            e "    mov rcx, [rsp+8]";
-           e "    mov dword ptr [rcx], 1"
+           e "    test rcx, rcx";
+           e (Printf.sprintf "    jz %s" (lp ^ "null6"));
+           e "    mov dword ptr [rcx], 1";
+           e "    mov rcx, [rsp+16]";
+           e "    test rcx, rcx";
+           e (Printf.sprintf "    jz %s" (lp ^ "null6"))
+         end else begin
+           e "    mov rcx, [rsp+8]";
+           e "    test rcx, rcx";
+           e (Printf.sprintf "    jz %s" (lp ^ "null6"))
          end;
-         let out_slot = if is_try then 16 else 8 in
          if raw_mode then begin
-           e (Printf.sprintf "    mov rcx, [rsp+%d]" out_slot);
+           e (Printf.sprintf "    mov rcx, [rsp+%d]" (if is_try then 16 else 8));
            e "    mov eax, [rsp+24]";
            e "    mov [rcx], eax"
          end else begin
            e "    mov rax, [rsp+24]";
            e "    call .Lsa_proc_decode_code";
-           e (Printf.sprintf "    mov rcx, [rsp+%d]" out_slot);
+           e (Printf.sprintf "    mov rcx, [rsp+%d]" (if is_try then 16 else 8));
            e "    mov [rcx], eax"
          end;
          e "    xor eax, eax";
          e "    add rsp, 64";
          e "    ret";
          e (lp ^ "notready:");
-         e "    xor eax, eax";
+         if is_try then begin
+           e "    mov rcx, [rsp+8]";
+           e "    test rcx, rcx";
+           e (Printf.sprintf "    jz %s" (lp ^ "null6"));
+           e "    mov dword ptr [rcx], 0";
+           e "    xor eax, eax"
+         end else
+           e "    mov eax, 6";
          e "    add rsp, 64";
          e "    ret";
          e (lp ^ "err:");
          e "    neg rdx";
          e "    mov rax, rdx";
          e "    call .Lsa_proc_map_err";
+         e "    add rsp, 64";
+         e "    ret";
+         e (lp ^ "null6:");
+         e "    mov eax, 6";
          e "    add rsp, 64";
          e "    ret";
          e (lp ^ "bad2:");
@@ -75696,10 +75745,27 @@ end;
          let lp = ".Lkill_" ^ nm ^ "_" in
          e (nm ^ ":");
          e "    sub rsp, 48";
-         e "    mov [rsp], rdi";
-         if kind = 1 || kind = 2 then e "    mov [rsp+8], rsi";
-         e "    test rdi, rdi";
+         if kind = 1 || kind = 2 then begin
+           (* pr1: signum i63 + OCaml Sys negative
+              constants -1..-19 map, like pidfd send *)
+           e "    shl rsi, 1";
+           e "    sar rsi, 1";
+           e "    cmp rsi, -1";
+           e (Printf.sprintf "    jg %s" (lp ^ "sigok"));
+           e "    cmp rsi, -19";
+           e (Printf.sprintf "    jl %s" (lp ^ "sigok"));
+           e "    neg rsi";
+           e "    dec rsi";
+           e "    lea rcx, [rip + .Lpfd_sigtab]";
+           e "    movzx esi, byte ptr [rcx+rsi]";
+           e (lp ^ "sigok:");
+           e "    mov [rsp+8], rsi"
+         end;
+         e "    call .Lproc_blk";
+         e "    test rax, rax";
          e (Printf.sprintf "    jz %s" (lp ^ "bad2"));
+         e "    mov rdi, rax";
+         e "    mov [rsp], rdi";
          (match kind with
           | 0 -> (* kill sync *)
               e "    mov rdi, [rdi]";
@@ -75783,73 +75849,116 @@ end;
       ("sa_std_process_send_process_group_signal", 2);
       ("sa_std_process_kill_process_group", 3) ];
   if declared "sa_std_process_child_id" && not (defined "sa_std_process_child_id") then begin
+    (* pr1: null out loud pre-store (interp), miss
+       stores 0 and returns 2 *)
     e "sa_std_process_child_id:";
-    e "    test rdi, rdi";
+    e "    sub rsp, 24";
+    e "    mov [rsp+8], rsi";
+    e "    test rsi, rsi";
+    e "    jz .Lpfd_loud_store";
+    e "    call .Lproc_blk";
+    e "    test rax, rax";
     e "    jz .Lcid_bad";
-    e "    mov rax, [rdi]";
-    e "    mov [rsi], eax";
+    e "    mov eax, [rax]";
+    e "    mov rcx, [rsp+8]";
+    e "    mov [rcx], eax";
     e "    xor eax, eax";
+    e "    add rsp, 24";
     e "    ret";
     e ".Lcid_bad:";
+    e "    mov rcx, [rsp+8]";
+    e "    mov dword ptr [rcx], 0";
     e "    mov eax, 2";
+    e "    add rsp, 24";
     e "    ret"
   end;
+  (* pr1: read pipe via validated proc blk; miss/no
+     pipe 2 slot untouched, cap i63 (<=0 stores 0,
+     >1GiB is 6), null buf consumes via scratch,
+     null out is 6 after the read, read error 6 *)
   List.iter
     (fun (nm, off) ->
        if declared nm && not (defined nm) then begin
+         let lp = ".Lpread_" ^ nm ^ "_" in
          e (nm ^ ":");
-         e "    sub rsp, 40";
-         e "    mov [rsp], rdi";
-         e "    mov [rsp+8], rsi";
-         e "    mov [rsp+16], rdx";
-         e "    mov [rsp+24], rcx";
-         e "    mov rax, rcx";
-         e "    mov qword ptr [rax], 0";
-         e "    test rdi, rdi";
-         e (Printf.sprintf "    jz %s" (".Lpread_" ^ nm));
-         e (Printf.sprintf "    mov rax, [rdi+%d]" off);
-         e "    cmp rax, -1";
-         e (Printf.sprintf "    je %s" (".Lpread_" ^ nm));
-         e "    mov rdi, rax";
-         e "    mov rsi, [rsp+8]";
-         e "    mov rdx, [rsp+16]";
+         e "    sub rsp, 65600";
+         e "    mov [rsp], rsi";
+         e "    mov [rsp+8], rdx";
+         e "    mov [rsp+16], rcx";
+         e "    call .Lproc_blk";
+         e "    test rax, rax";
+         e (Printf.sprintf "    jz %s" (lp ^ "bad2"));
+         e (Printf.sprintf "    mov rax, [rax+%d]" off);
+         e "    cmp rax, 0";
+         e (Printf.sprintf "    jl %s" (lp ^ "bad2"));
+         e "    mov [rsp+24], rax";
+         e "    mov rdx, [rsp+8]";
+         e "    shl rdx, 1";
+         e "    sar rdx, 1";
+         e "    cmp rdx, 0";
+         e (Printf.sprintf "    jle %s" (lp ^ "zero"));
+         e "    cmp rdx, 1073741824";
+         e (Printf.sprintf "    jg %s" (lp ^ "err6"));
+         e "    mov [rsp+32], rdx";
+         e "    mov rsi, [rsp]";
+         e "    test rsi, rsi";
+         e (Printf.sprintf "    jnz %s" (lp ^ "go"));
+         e "    lea rsi, [rsp+64]";
+         e "    cmp rdx, 65536";
+         e (Printf.sprintf "    jle %s" (lp ^ "go"));
+         e "    mov edx, 65536";
+         e (lp ^ "go:");
+         e "    mov rdi, [rsp+24]";
          e "    mov eax, 0";
          e "    syscall";
          e "    cmp rax, 0";
-         e (Printf.sprintf "    jl %s" (".Lpreaderr_" ^ nm));
-         e "    mov rcx, [rsp+24]";
+         e (Printf.sprintf "    jl %s" (lp ^ "err6"));
+         e "    mov rcx, [rsp+16]";
+         e "    test rcx, rcx";
+         e (Printf.sprintf "    jz %s" (lp ^ "err6"));
          e "    mov [rcx], rax";
          e "    xor eax, eax";
-         e "    add rsp, 40";
+         e "    add rsp, 65600";
          e "    ret";
-         e (".Lpread_" ^ nm ^ ":");
+         e (lp ^ "zero:");
+         e "    mov rcx, [rsp+16]";
+         e "    test rcx, rcx";
+         e (Printf.sprintf "    jz %s" (lp ^ "err6"));
+         e "    mov qword ptr [rcx], 0";
+         e "    xor eax, eax";
+         e "    add rsp, 65600";
+         e "    ret";
+         e (lp ^ "bad2:");
          e "    mov eax, 2";
-         e "    add rsp, 40";
+         e "    add rsp, 65600";
          e "    ret";
-         e (".Lpreaderr_" ^ nm ^ ":");
-         e "    call .Lsa_proc_map_err";
-         e "    add rsp, 40";
+         e (lp ^ "err6:");
+         e "    mov eax, 6";
+         e "    add rsp, 65600";
          e "    ret"
        end)
     [ ("sa_std_process_read_stdout", 24);
       ("sa_std_process_read_stderr", 32) ];
   if declared "sa_std_process_close" && not (defined "sa_std_process_close") then begin
+    (* pr1: close only a validated pidfd blk (close
+       fd, clear magic) or proc blk (close pipe fds
+       and pidfd, clear magic tombstone); file/small/
+       forged handles miss 2, no generic raw-fd close *)
     e "sa_std_process_close:";
-    e "    test rdi, rdi";
-    e "    jz .Lpclose_bad";
-    e "    cmp rdi, 1100000";
-    e "    jb .Lpclose_generic";
-    e "    cmp rdi, 34000000";
-    e "    jae .Lpclose_generic";
-    e "    cmp dword ptr [rdi+120], 1177966160";
-    e "    je .Lpclose_pidfd";
-    e "    cmp qword ptr [rdi+56], 0";
-    e "    jne .Lpclose_ext";
     e "    sub rsp, 24";
     e "    mov [rsp], rdi";
-    e "    cmp qword ptr [rdi+16], 0";
+    e "    call .Lpfd_blk";
+    e "    test rax, rax";
+    e "    jnz .Lpclose_pidfd";
+    e "    mov rdi, [rsp]";
+    e "    call .Lproc_blk";
+    e "    test rax, rax";
+    e "    jz .Lpclose_bad";
+    e "    mov [rsp], rax";
+    e "    mov dword ptr [rax+120], 0";
+    e "    cmp qword ptr [rax+16], 0";
     e "    jl .Lpclose_c1";
-    e "    mov rdi, [rdi+16]";
+    e "    mov rdi, [rax+16]";
     e "    mov eax, 3";
     e "    syscall";
     e ".Lpclose_c1:";
@@ -75871,6 +75980,7 @@ end;
     e "    mov rax, [rax+8]";
     e "    test rax, rax";
     e "    jz .Lpclose_done";
+    e "    mov dword ptr [rax+120], 0";
     e "    mov rdi, [rax]";
     e "    mov eax, 3";
     e "    syscall";
@@ -75879,33 +75989,16 @@ end;
     e "    add rsp, 24";
     e "    ret";
     e ".Lpclose_pidfd:";
-    e "    mov rdi, [rdi]";
+    e "    mov dword ptr [rdi+120], 0";
+    e "    mov rdi, rdx";
     e "    mov eax, 3";
     e "    syscall";
     e "    xor eax, eax";
-    e "    ret";
-    e ".Lpclose_ext:";
-    e "    mov rax, [rdi+8]";
-    e "    test rax, rax";
-    e "    jz .Lpclose_ext_done";
-    e "    mov rdi, [rax]";
-    e "    mov eax, 3";
-    e "    syscall";
-    e ".Lpclose_ext_done:";
-    e "    xor eax, eax";
-    e "    ret";
-    e ".Lpclose_generic:";
-    e "    cmp rdi, 1000000";
-    e "    jb .Lpclose_bad";
-    e "    sub rdi, 1000000";
-    e "    mov eax, 3";
-    e "    syscall";
-    e "    cmp rax, 0";
-    e "    jl .Lpclose_bad";
-    e "    xor eax, eax";
+    e "    add rsp, 24";
     e "    ret";
     e ".Lpclose_bad:";
     e "    mov eax, 2";
+    e "    add rsp, 24";
     e "    ret"
   end;
   (* abort text AB2 (muse 84518; AQ1-AQ8 ruling
@@ -76117,7 +76210,9 @@ end;
               e "    mov rax, -1";
               e "    ret"
           | _ -> (* continued *)
-              e "    cmp edi, 65535";
+              e "    shl rdi, 1";
+              e "    sar rdi, 1";
+              e "    cmp rdi, 65535";
               e "    jne .Lesco_zero";
               e "    mov eax, 1";
               e "    ret";
@@ -76254,17 +76349,21 @@ end;
        end)
     [ ("sa_std_process_exec_capture", false);
       ("sa_std_process_exec_capture_cwd", true) ];
+  (* pr1: pidfd/into via validated proc blk; null
+     out loud pre-store, miss stores 0 returns 2 *)
   List.iter
     (fun (nm, into) ->
        if declared nm && not (defined nm) then begin
          e (nm ^ ":");
          e "    sub rsp, 40";
-         e "    mov [rsp], rdi";
          e "    mov [rsp+8], rsi";
-         e "    mov rax, rsi";
-         e "    mov qword ptr [rax], 0";
-         e "    test rdi, rdi";
+         e "    test rsi, rsi";
+         e "    jz .Lpfd_loud_store";
+         e "    call .Lproc_blk";
+         e "    test rax, rax";
          e (Printf.sprintf "    jz %s" (".Lpidfdget_" ^ nm));
+         e "    mov [rsp], rax";
+         e "    mov rdi, rax";
          e "    call .Lsa_proc_pidfd_of";
          e "    test rax, rax";
          e (Printf.sprintf "    jz %se" (".Lpidfdget_" ^ nm));
@@ -76278,10 +76377,14 @@ end;
          e "    add rsp, 40";
          e "    ret";
          e (".Lpidfdget_" ^ nm ^ "e:");
+         e "    mov rcx, [rsp+8]";
+         e "    mov qword ptr [rcx], 0";
          e "    mov eax, 6";
          e "    add rsp, 40";
          e "    ret";
          e (".Lpidfdget_" ^ nm ^ ":");
+         e "    mov rcx, [rsp+8]";
+         e "    mov qword ptr [rcx], 0";
          e "    mov eax, 2";
          e "    add rsp, 40";
          e "    ret"

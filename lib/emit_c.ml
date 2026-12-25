@@ -37523,10 +37523,12 @@ static SA_UNUSED int32_t sa_cx_proc_try_wait_arm(
 }
 static SA_UNUSED int32_t sa_cx_proc_child_id(int64_t h, void *out) {
   sa_cx_proc_ent *e;
-  if (out) sa_cx_slot32(out, 0);
+  /* pr1 (92642): null out is the interp loud store */
+  if (!out) sa_cx_fs_loud_store();
+  sa_cx_slot32(out, 0);
   e = sa_cx_proc_find(h);
   if (!e) return 2;
-  if (out) sa_cx_slot32(out, (uint32_t)e->pid);
+  sa_cx_slot32(out, (uint32_t)e->pid);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_proc_signal(int64_t h, int64_t sig,
@@ -37575,7 +37577,8 @@ static SA_UNUSED int32_t sa_cx_proc_pidfd(int64_t h, void *out,
                                           int into) {
   sa_cx_proc_ent *e;
   uint64_t pf;
-  if (out) sa_cx_slot64(out, 0);
+  if (!out) sa_cx_fs_loud_store();
+  sa_cx_slot64(out, 0);
   e = sa_cx_proc_find(h);
   if (!e) return 2;
   if (e->pidfd >= 0) {
@@ -37586,7 +37589,7 @@ static SA_UNUSED int32_t sa_cx_proc_pidfd(int64_t h, void *out,
     e->pidfd = (int64_t)pf;
   }
   if (into) e->pidfd = -1;
-  if (out) sa_cx_slot64(out, pf);
+  sa_cx_slot64(out, pf);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_proc_read_pipe(int64_t h, void *buf,
@@ -37601,7 +37604,9 @@ static SA_UNUSED int32_t sa_cx_proc_read_pipe(int64_t h, void *buf,
   if (fd < 0) return 2;
   rc = sa_cx_fs_read_into(fd, buf, cap, &n);
   if (rc != 0) return 6;
-  if (out) sa_cx_slot64(out, (uint64_t)n);
+  /* pr1: null out is 6 after the read (interp catch) */
+  if (!out) return 6;
+  sa_cx_slot64(out, (uint64_t)n);
   return 0;
 }
 static SA_UNUSED int32_t sa_cx_proc_close(int64_t h) {
