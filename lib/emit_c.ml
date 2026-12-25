@@ -37480,7 +37480,7 @@ static SA_UNUSED int32_t sa_cx_proc_wait_common(sa_cx_proc_ent *e,
 #else
   int raw = sa_cx_proc_do_wait(e);
   if (raw < 0) return sa_cx_fs_err();
-  if (!out) sa_cx_fs_loud_store();
+  if (!out) return 6;
   sa_cx_slot32(out, raw_mode ? raw : sa_cx_proc_exit_code(raw));
   return 0;
 #endif
@@ -37494,9 +37494,9 @@ static SA_UNUSED int32_t sa_cx_proc_try_wait_common(
   int raw = 0;
   int r = sa_cx_proc_try_wait(e, &raw);
   if (r < 0) return sa_cx_fs_err();
-  if (!ready) sa_cx_fs_loud_store();
+  if (!ready) return 6;
   sa_cx_slot32(ready, r ? 1 : 0);
-  if (r && !out) sa_cx_fs_loud_store();
+  if (r && !out) return 6;
   if (r)
     sa_cx_slot32(out, raw_mode ? raw : sa_cx_proc_exit_code(raw));
   return 0;
@@ -37558,8 +37558,16 @@ static SA_UNUSED int32_t sa_cx_proc_signal(int64_t h, int64_t sig,
     if (kill(target, 9) != 0) return sa_cx_fs_err();
     return 0;
   }
-  if (kill(target, (int)sa_cx_fs_i63(sig)) != 0)
-    return sa_cx_fs_err();
+  {
+    /* fd1 (92426): interp Unix.kill maps OCaml Sys
+       negative signal constants -1..-19 */
+    static const signed char sa_cx_sigtab[19] = {
+      6,14,8,1,4,2,9,13,3,11,15,10,12,17,18,19,20,21,22 };
+    int64_t s63 = sa_cx_fs_i63(sig);
+    int s = (int)s63;
+    if (s63 >= -19 && s63 <= -1) s = sa_cx_sigtab[-s63 - 1];
+    if (kill(target, s) != 0) return sa_cx_fs_err();
+  }
   return 0;
 #endif
 }
