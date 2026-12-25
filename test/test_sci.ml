@@ -211494,6 +211494,1227 @@ L_D:
     return 42
 |} in
      panb1_count t "sa_net_tcp_stream_set_read_timeout:" = 2 && panb1_count t "sa_net_tcp_stream_set_write_timeout:" = 2 && panb1_count t "sa_net_tcp_stream_read_timeout:" = 1 && panb1_count t "sa_net_tcp_stream_write_timeout:" = 1 && panb1_count t "sa_net_tcp_stream_set_nodelay:" = 2 && panb1_count t "sa_net_tcp_stream_set_ttl:" = 2 && panb1_count t "sa_net_tcp_stream_set_nonblocking:" = 1 && panb1_count t "sa_net_tcp_stream_shutdown:" = 1 && panb1_count t "sa_net_tcp_stream_flush:" = 1 && panb1_count t "sa_net_tcp_stream_close:" = 2 && panb1_count t "sa_net_tcp_listener_close:" = 2 && panb1_count t ".Lnp1_optset_miss_" = 8 && panb1_count t ".Lnp1_cl_miss_" = 4 && panb1_count t ".Lnp1_sh_miss:" = 1 && panb1_count t ".Lnp1_nb_miss:" = 1 && panb1_count t "call .Lnt1_str" = 10 && panb1_count t "call .Lnl1_lst" = 3 && panb1_count t "call .Lnl1_opt_set" = 8 && panb1_count t "call .Lnl1_opt_get" = 6);
+  (* nx1 (95211): plain sa_net_unix_addr 7 names;
+     ASM addr blk magic+tombstone validator miss
+     shapes mirror interp/emit_c (kind0/is_unnamed1/
+     ptr null/len0/free status2), pathname len0
+     unnamed kind0, blk 4096 bytes cap 4000.
+     Probe 101 shapes match38/fork63/silent24 ->
+     match101/fork0/segment silent0. *)
+  try4_all "nx1 kd_cross_netaddr"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/nx1.sock"
+@const ABS1 = utf8:"nx1abs"
+@const ANUL = hex:"\x61\x00\x62"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_is_unnamed(a: u64) -> i64
+@extern sa_net_unix_addr_path_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_abstract_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_abstract_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    pp = 0 as ptr
+    slot = alloc 64
+    slot2 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_to_socket_addr_first(&LOOP, 9, 80, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_net_unix_addr_kind(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !pp
+    !big
+    !port
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nx1 kd_live_unn"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/nx1.sock"
+@const ABS1 = utf8:"nx1abs"
+@const ANUL = hex:"\x61\x00\x62"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_is_unnamed(a: u64) -> i64
+@extern sa_net_unix_addr_path_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_abstract_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_abstract_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    pp = 0 as ptr
+    slot = alloc 64
+    slot2 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_unix_addr_from_pathname(&P1, 0, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_net_unix_addr_kind(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !pp
+    !big
+    !port
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nx1 pp_long300"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/nx1.sock"
+@const ABS1 = utf8:"nx1abs"
+@const ANUL = hex:"\x61\x00\x62"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_is_unnamed(a: u64) -> i64
+@extern sa_net_unix_addr_path_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_abstract_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_abstract_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    pp = 0 as ptr
+    slot = alloc 64
+    slot2 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store big+0, 7016996765293437281 as i64
+    store big+8, 7016996765293437281 as i64
+    store big+16, 7016996765293437281 as i64
+    store big+24, 7016996765293437281 as i64
+    store big+32, 7016996765293437281 as i64
+    store big+40, 7016996765293437281 as i64
+    store big+48, 7016996765293437281 as i64
+    store big+56, 7016996765293437281 as i64
+    store big+64, 7016996765293437281 as i64
+    store big+72, 7016996765293437281 as i64
+    store big+80, 7016996765293437281 as i64
+    store big+88, 7016996765293437281 as i64
+    store big+96, 7016996765293437281 as i64
+    store big+104, 7016996765293437281 as i64
+    store big+112, 7016996765293437281 as i64
+    store big+120, 7016996765293437281 as i64
+    store big+128, 7016996765293437281 as i64
+    store big+136, 7016996765293437281 as i64
+    store big+144, 7016996765293437281 as i64
+    store big+152, 7016996765293437281 as i64
+    store big+160, 7016996765293437281 as i64
+    store big+168, 7016996765293437281 as i64
+    store big+176, 7016996765293437281 as i64
+    store big+184, 7016996765293437281 as i64
+    store big+192, 7016996765293437281 as i64
+    store big+200, 7016996765293437281 as i64
+    store big+208, 7016996765293437281 as i64
+    store big+216, 7016996765293437281 as i64
+    store big+224, 7016996765293437281 as i64
+    store big+232, 7016996765293437281 as i64
+    store big+240, 7016996765293437281 as i64
+    store big+248, 7016996765293437281 as i64
+    store big+256, 7016996765293437281 as i64
+    store big+264, 7016996765293437281 as i64
+    store big+272, 7016996765293437281 as i64
+    store big+280, 7016996765293437281 as i64
+    store big+288, 7016996765293437281 as i64
+    store big+296, 7016996765293437281 as i64
+    st = call @sa_std_net_unix_addr_from_pathname(big, 300, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    pp = call @sa_net_unix_addr_path_ptr(h)
+    c = call @chkne(pp, 0)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 0, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 199, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 200, 97)
+    cnt = add cnt, c
+    !c
+    c = call @chkp(pp, 299, 97)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 7
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !pp
+    !big
+    !port
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nx1 fr_double"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/nx1.sock"
+@const ABS1 = utf8:"nx1abs"
+@const ANUL = hex:"\x61\x00\x62"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_is_unnamed(a: u64) -> i64
+@extern sa_net_unix_addr_path_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_abstract_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_abstract_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32!:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    pp = 0 as ptr
+    slot = alloc 64
+    slot2 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_unix_addr_from_pathname(&P1, 13, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    fr = call @sa_net_unix_addr_free(h)
+    fv = ? fr
+    c = call @chk(fv, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_kind(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !pp
+    !big
+    !port
+    fr = call @sa_net_unix_addr_free(h)
+    fv = ? fr
+    return fv
+|}
+    (2, "ok\n", "") (2, "ok\n", "") (2, "ok\n", "");
+  try4_all "nx1 fr_cross_listener"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/nx1.sock"
+@const ABS1 = utf8:"nx1abs"
+@const ANUL = hex:"\x61\x00\x62"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_is_unnamed(a: u64) -> i64
+@extern sa_net_unix_addr_path_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_abstract_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_abstract_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@main() -> i32!:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    pp = 0 as ptr
+    slot = alloc 64
+    slot2 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_tcp_listen(&LOOP, 9, 0, slot, slot2)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    lh = load slot+0 as i64
+    port = load slot2+0 as i64
+    c = call @chkne(lh, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    done = eq cnt, 2
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !pp
+    !big
+    !port
+    fr = call @sa_net_unix_addr_free(lh)
+    fv = ? fr
+    return fv
+|}
+    (2, "ok\n", "") (2, "ok\n", "") (2, "ok\n", "");
+  try4_all "nx1 kd_alias_bit63"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/nx1.sock"
+@const ABS1 = utf8:"nx1abs"
+@const ANUL = hex:"\x61\x00\x62"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_is_unnamed(a: u64) -> i64
+@extern sa_net_unix_addr_path_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_abstract_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_abstract_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    pp = 0 as ptr
+    slot = alloc 64
+    slot2 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_unix_addr_from_pathname(&P1, 13, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    t = or h, h63
+    v = call @sa_net_unix_addr_kind(t)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !pp
+    !big
+    !port
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nx1 ap_empty_abs"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/nx1.sock"
+@const ABS1 = utf8:"nx1abs"
+@const ANUL = hex:"\x61\x00\x62"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_is_unnamed(a: u64) -> i64
+@extern sa_net_unix_addr_path_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_abstract_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_abstract_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    pp = 0 as ptr
+    slot = alloc 64
+    slot2 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_unix_addr_from_abstract_name(&ABS1, 0, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_net_unix_addr_kind(h)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_abstract_len(h)
+    c = call @chk(v, 0)
+    cnt = add cnt, c
+    !c
+    pp = call @sa_net_unix_addr_abstract_ptr(h)
+    c = call @chkne(pp, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 5
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !pp
+    !big
+    !port
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nx1 iu_after_free"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/nx1.sock"
+@const ABS1 = utf8:"nx1abs"
+@const ANUL = hex:"\x61\x00\x62"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_is_unnamed(a: u64) -> i64
+@extern sa_net_unix_addr_path_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_abstract_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_abstract_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    pp = 0 as ptr
+    slot = alloc 64
+    slot2 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_unix_addr_from_pathname(&P1, 13, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    fr = call @sa_net_unix_addr_free(h)
+    fv = ? fr
+    c = call @chk(fv, 0)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_is_unnamed(h)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !pp
+    !big
+    !port
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nx1 pl_live_nul"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/nx1.sock"
+@const ABS1 = utf8:"nx1abs"
+@const ANUL = hex:"\x61\x00\x62"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_is_unnamed(a: u64) -> i64
+@extern sa_net_unix_addr_path_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_abstract_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_abstract_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    pp = 0 as ptr
+    slot = alloc 64
+    slot2 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_unix_addr_from_pathname(&ANUL, 3, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_net_unix_addr_path_len(h)
+    c = call @chk(v, 3)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !pp
+    !big
+    !port
+    return 42
+|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  check "nx1 asm guard text"
+    (let t = panb1_asm_text {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const P1 = utf8:"/tmp/nx1.sock"
+@const ABS1 = utf8:"nx1abs"
+@const ANUL = hex:"\x61\x00\x62"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_unix_addr_from_pathname(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_std_net_unix_addr_from_abstract_name(p: ptr, plen: u64, out: ptr) -> i32
+@extern sa_net_unix_addr_kind(a: u64) -> i64
+@extern sa_net_unix_addr_is_unnamed(a: u64) -> i64
+@extern sa_net_unix_addr_path_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_path_len(a: u64) -> i64
+@extern sa_net_unix_addr_abstract_ptr(a: u64) -> ptr
+@extern sa_net_unix_addr_abstract_len(a: u64) -> i64
+@extern sa_net_unix_addr_free(a: u64) -> u64!
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_net_udp_bind(host: ptr, hlen: u64, port: i64) -> i64
+@extern sa_std_net_unix_pair(out1: ptr, out2: ptr) -> i32
+@extern sa_std_net_unix_datagram_unbound(out: ptr) -> i32
+@extern sa_std_net_to_socket_addr_first(p: ptr, plen: u64, port: i64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkp(p: ptr, idx: i64, want: i64) -> i64:
+L_ENTRY:
+    q = add p, idx
+    v = load q+0 as u8
+    !q
+    c = call @chk(v, want)
+    !v
+    return c
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    t = 0
+    port = 0
+    pp = 0 as ptr
+    slot = alloc 64
+    slot2 = alloc 64
+    big = alloc 512
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    st = call @sa_std_net_unix_addr_from_pathname(&P1, 13, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
+    c = call @chkne(h, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    st = call @sa_std_net_unix_addr_from_abstract_name(&ABS1, 6, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    c = call @chkne(h2, 0)
+    cnt = add cnt, c
+    !c
+    store slot+0, 777 as i64
+    v = call @sa_net_unix_addr_kind(h)
+    c = call @chk(v, 1)
+    cnt = add cnt, c
+    !c
+    v = call @sa_net_unix_addr_kind(h2)
+    c = call @chk(v, 2)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 6
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !h
+    !h2
+    !lh
+    !t
+    !v
+    !pp
+    !big
+    !port
+    return 42
+|} in
+     panb1_count t ".Lnua_blk:" = 1 && panb1_count t "call .Lnua_blk" = 7 && panb1_count t "1145130581" = 2 && panb1_count t "sa_net_unix_addr_kind:" = 1 && panb1_count t "sa_net_unix_addr_is_unnamed:" = 1 && panb1_count t "sa_net_unix_addr_path_ptr:" = 1 && panb1_count t "sa_net_unix_addr_path_len:" = 1 && panb1_count t "sa_net_unix_addr_abstract_ptr:" = 1 && panb1_count t "sa_net_unix_addr_abstract_len:" = 1 && panb1_count t "sa_net_unix_addr_free:" = 1);
   (* residual18 L4 unsupported: mode/domain/type/whence
      loud-reject on the C end; supported shapes and
      errno-return shapes pass through *)
