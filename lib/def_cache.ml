@@ -1337,6 +1337,7 @@ module Duck_store : STORE = struct
          first so they do not stack on that peak.  Close is
          end-of-batch / end-of-process, and a reused store
          simply refetches. *)
+      let t_gc = Unix.gettimeofday () in
       if estimate > 64 * 1024 * 1024 then begin
         Hashtbl.clear t.frag_cache;
         Hashtbl.clear t.section_cache;
@@ -1346,7 +1347,18 @@ module Duck_store : STORE = struct
         t.meta_cache_bytes := 0;
         Gc.full_major ()
       end;
+      if Sys.getenv_opt "SA_DEFCACHE_PROFILE" <> None then begin
+        let (jf, jb) = Duck_db.journal_stats t.db in
+        Printf.eprintf
+          "[defcache-prof] close-gc %.3fs estimate=%d cap=%d \
+           journal-frames=%d journal-bytes=%d\n%!"
+          (Unix.gettimeofday () -. t_gc) estimate cap jf jb
+      end;
+      let t_save = Unix.gettimeofday () in
       die (Duck_db.save t.db t.path);
+      if Sys.getenv_opt "SA_DEFCACHE_PROFILE" <> None then
+        Printf.eprintf "[defcache-prof] close-save %.3fs\n%!"
+          (Unix.gettimeofday () -. t_save);
       (* restore the amortized thresholds a forced compaction
          may have dropped, in case this store is reused *)
       ignore
@@ -4304,10 +4316,18 @@ let assemble_obj_batch_inner (module S0 : STORE)
                 Gc.space_overhead = 80 }
    with _ -> ());
   let module S = S0 in
+  let prof = Sys.getenv_opt "SA_DEFCACHE_PROFILE" <> None in
+  let t_batch0 = Unix.gettimeofday () in
+  let prof_seg label t_from =
+    if prof then
+      Printf.eprintf "[defcache-prof] parent-%s %.3fs\n%!" label
+        (Unix.gettimeofday () -. t_from)
+  in
   let digest_check =
     Sys.getenv_opt "SA_DEFCACHE_BATCH_DIGEST" = Some "1"
   in
   let state = batch_load_state dir in
+  prof_seg "state-load" t_batch0;
   let store : S.t option ref = ref None in
   let get_store () =
     match !store with
@@ -4594,6 +4614,7 @@ let assemble_obj_batch_inner (module S0 : STORE)
          | None -> todo := (i, j) :: !todo)
       indexed;
     let todo = List.rev !todo in
+    prof_seg "scan" t_batch0;
     let run_serial chunk =
       List.iter
         (fun (i, j) ->
@@ -4605,7 +4626,10 @@ let assemble_obj_batch_inner (module S0 : STORE)
     if parallel <= 1 || List.length todo <= 1 then run_serial todo
     else begin
       (* open before fork: workers share the loaded snapshot *)
+      let t_open = Unix.gettimeofday () in
       ignore (get_store ());
+      prof_seg "store-open" t_open;
+      prof_seg "pre-fork-total" t_batch0;
       let workers = min parallel (List.length todo) in
       let chunks = Array.make workers [] in
       List.iteri
@@ -4656,6 +4680,7 @@ let assemble_obj_batch_inner (module S0 : STORE)
       in
       Array.iter
         (fun (pid, chunk) ->
+           let t_wait = Unix.gettimeofday () in
            let (_, status) = Unix.waitpid [] pid in
            let path =
              Filename.concat dir
@@ -4677,7 +4702,9 @@ let assemble_obj_batch_inner (module S0 : STORE)
              | _ -> None
            in
            (try Sys.remove path with Sys_error _ -> ());
-           match payload with
+           prof_seg "wait+marshal-load" t_wait;
+           let t_replay = Unix.gettimeofday () in
+           (match payload with
            | Some (out, mutations) ->
                let s = get_store () in
                List.iter
@@ -4714,7 +4741,8 @@ let assemble_obj_batch_inner (module S0 : STORE)
                Printf.eprintf
                  "[def-cache-obj-batch] worker %d lost; redoing %d units serially\n%!"
                  pid (List.length chunk);
-               run_serial chunk)
+               run_serial chunk);
+           prof_seg "replay" t_replay)
         children
     end;
     if Sys.getenv_opt "SA_DEFCACHE_PROFILE" <> None then
@@ -4727,7 +4755,9 @@ let assemble_obj_batch_inner (module S0 : STORE)
   in
   Fun.protect
     ~finally:(fun () ->
+      let t_close = Unix.gettimeofday () in
       (match !store with Some s -> S.close s | None -> ());
+      prof_seg "close" t_close;
       print_patch_stats ();
       (* batch durability point: patched .o files were
          renamed without per-file fsync; flush the output
@@ -4735,9 +4765,12 @@ let assemble_obj_batch_inner (module S0 : STORE)
          as skippable.  A batch that only stat-/digest-
          skipped wrote no .o and syncs nothing. *)
       if !wrote_any then begin
+        let t_sync = Unix.gettimeofday () in
         sync_output_dirs
           (List.sort_uniq compare
              (List.map (fun j -> Filename.dirname j.bj_out) jobs));
+        prof_seg "syncfs" t_sync;
+        let t_refresh = Unix.gettimeofday () in
         (* syncfs bumps ctime on some filesystems (observed
            overlayfs: src and .o ctimes move, mtime/ino/size
            do not), which would stale every record captured
@@ -4765,9 +4798,13 @@ let assemble_obj_batch_inner (module S0 : STORE)
                  Some
                    { r with rec_out_ctime = oct }
              | _ -> Some r)
-          state
+          state;
+        prof_seg "ctime-refresh" t_refresh
       end;
-      batch_save_state dir state)
+      let t_save = Unix.gettimeofday () in
+      batch_save_state dir state;
+      prof_seg "save-state" t_save;
+      prof_seg "total" t_batch0)
     run
 
 (* Whole-batch single-writer lock (load -> build -> publish,

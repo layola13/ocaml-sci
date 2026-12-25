@@ -617,6 +617,19 @@ type db = {
   mutable journal : journal_op list;
   mutable journal_bytes : int;
   mutable journal_overflow : bool;
+  (* in-memory journal cap: past it the pending journal is
+     dropped and [save] falls back to a snapshot rewrite.
+     Per-db because an explicit compaction bound above the
+     default cap (def-cache: 64MiB) is the caller opting
+     into a pending journal that large; a fixed 16MiB cap
+     silently overflowed first and rewrote the whole
+     snapshot at every batch close (measured 2026-12-25:
+     ~16.8MB journal per k=100 round, close-save
+     1.4-2.6s).  Raised monotonically by
+     [set_journal_compaction], never lowered, so forcing
+     compaction with thresholds 1/1 cannot overflow a
+     journal already accumulated. *)
+  mutable journal_cap_bytes : int;
   (* phase 35: journal frames already appended past the
      snapshot in the base file, and the auto-compaction
      thresholds [save] checks against the accumulated
@@ -707,12 +720,15 @@ let max_cell_bytes = 16 * 1024 * 1024
    reaches either bound (see [set_journal_compaction]). *)
 let default_compact_max_frames = 1024
 let default_compact_max_bytes = 8 * 1024 * 1024
+let default_journal_cap_bytes = 16 * 1024 * 1024
 let max_name_bytes = 63
 
 let open_db () =
   { tables = []; schema_version = current_schema_version;
     journal = []; journal_bytes = 0;
-    journal_overflow = false; journal_base_frames = 0;
+    journal_overflow = false;
+    journal_cap_bytes = default_journal_cap_bytes;
+    journal_base_frames = 0;
     compact_max_frames = default_compact_max_frames;
     compact_max_bytes = default_compact_max_bytes;
     compact_explicit = false;
@@ -731,10 +747,6 @@ let cells_bytes cells =
   List.fold_left
     (fun acc -> function Text s -> acc + String.length s + 8 | _ -> acc + 9)
     0 cells
-
-(* Cap the in-memory journal: past this, [save] falls back to a
-   snapshot rewrite instead of growing without bound. *)
-let journal_cap_bytes = 16 * 1024 * 1024
 
 (* Phase 23 change feed recording, called from [journal] so it
    sees exactly the live mutations (including ones past the
@@ -816,7 +828,7 @@ let journal db op bytes =
   if not db.journal_overflow then begin
     db.journal <- op :: db.journal;
     db.journal_bytes <- db.journal_bytes + bytes;
-    if db.journal_bytes > journal_cap_bytes then begin
+    if db.journal_bytes > db.journal_cap_bytes then begin
       db.journal <- [];
       db.journal_overflow <- true
     end
@@ -11356,6 +11368,10 @@ let set_journal_compaction db ~max_frames ~max_bytes =
     db.compact_max_frames <- max_frames;
     db.compact_max_bytes <- max_bytes;
     db.compact_explicit <- true;
+    (* an explicit byte bound is also the pending-journal
+       budget: without this the in-memory cap overflowed
+       below it and every save rewrote the snapshot *)
+    db.journal_cap_bytes <- max db.journal_cap_bytes max_bytes;
     Ok ()
   end
 
