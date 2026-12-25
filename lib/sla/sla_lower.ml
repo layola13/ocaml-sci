@@ -2422,6 +2422,25 @@ let rec place_of_expr (e : expr) : string option =
       | _ -> None)
   | _ -> None
 
+(* &mut batch 2 (2026-12-25): the place a borrow expression
+   borrows, including a reborrow through a deref ([&mut *r]
+   borrows [r]'s place, [&mut deref-r .f] borrows [r.f]).
+   [place_of_expr] alone returns [None] for [Deref], which
+   left reborrow chains unregistered: sibling [&mut *r]
+   borrows, shared+mut reborrow mixes, and writes through
+   the parent during a child borrow all slipped through. *)
+and borrow_place_of_expr (e : expr) : string option =
+  match place_of_expr e with
+  | Some _ as p -> p
+  | None -> (
+      match e.edesc with
+      | Deref base -> place_of_expr base
+      | Field ({ edesc = Deref base; _ }, fname) -> (
+          match place_of_expr base with
+          | Some p -> Some (p ^ "." ^ fname)
+          | None -> None)
+      | _ -> None)
+
 and place_root place =
   match String.index_opt place '.' with
   | Some i -> String.sub place 0 i
@@ -5087,9 +5106,27 @@ let check_write_against_borrows ctx span (place : string)
    orthogonal: assignment/rebind is governed by
    check_write_against_borrows, aliasing exclusivity here. *)
 let check_mut_borrow_frozen ctx span (name : string) : unit =
+  (* &mut batch 2: a live exclusive reborrow also freezes
+     its parent borrow binding (and aliases of it), not only
+     the original place: reading [*r] while [s = &mut *r] is
+     live would alias the exclusive child.  The child itself
+     and same-group aliases stay usable; scope exit thaws. *)
+  let name_borrow =
+    List.find_opt (fun (v, _, _, _) -> v = name) ctx.active_borrows
+  in
   List.iter
-    (fun (v, oplace, _g, v_mut) ->
-       if v_mut && v <> name && place_root oplace = name then
+    (fun (v, oplace, g, v_mut) ->
+       if
+         v_mut && v <> name
+         && (place_root oplace = name
+            || (match name_borrow with
+               | Some (_, name_origin, name_g, _) ->
+                   (* group ids grow with registration: only a
+                      borrow registered after [name] (a child or
+                      later sibling) freezes it, never its parent *)
+                   g > name_g && places_overlap oplace name_origin
+               | None -> false))
+       then
          err span
            (Printf.sprintf
               "borrow conflict (error.BorrowConflict: '%s' is                frozen while exclusive borrow '%s' of '%s' is                live — use the borrow, or end its scope first)"
@@ -14274,7 +14311,7 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
              | Ref inner | Ref_mut inner | Borrow inner -> inner
              | _ -> arg
            in
-           place_of_expr inner
+           borrow_place_of_expr inner
          else None)
       (List.combine call_params fixed_args)
   in
@@ -14295,7 +14332,7 @@ and lower_user_call ctx env (e : expr) (f : func_decl) args receiver
              | Ref inner | Ref_mut inner | Borrow inner -> inner
              | _ -> arg
            in
-           match place_of_expr inner with
+           match borrow_place_of_expr inner with
            | Some place ->
                Some
                  ( i + (match receiver with Some _ -> 1 | None -> 0),
@@ -21792,7 +21829,29 @@ and lower_stmt ctx env (s : stmt) : env * bool =
          plain alias of a borrow) and reject it when it
          overlaps a live borrow with a write on either side *)
       let register_new_borrow (place_expr : expr) (is_mut : bool) =
-        match place_of_expr place_expr with
+        (* &mut batch 2: a reborrow [&mut *r] / [&*r] registers
+           against [r]'s origin when [r] is a live borrow or a
+           reference-typed binding (parameter); derefs of other
+           handles (Box/raw ptr) keep the old unregistered
+           behaviour. *)
+        let place_opt =
+          match place_of_expr place_expr with
+          | Some _ as p -> p
+          | None -> (
+              match borrow_place_of_expr place_expr with
+              | Some place
+                when borrow_group_of ctx (place_root place) <> None
+                     || (match
+                           static_ty ctx env
+                             { place_expr with
+                               edesc = Ident (place_root place) }
+                         with
+                        | Some (Ref_ty _ | Mut_ref_ty _) -> true
+                        | _ -> false) ->
+                  Some place
+              | _ -> None)
+        in
+        match place_opt with
         | Some place ->
             let parent_group = borrow_group_of ctx (place_root place) in
             let origin = resolve_borrow_place ctx place in
@@ -22267,7 +22326,7 @@ and lower_stmt ctx env (s : stmt) : env * bool =
          when borrow_group_of ctx name <> None && compound = None ->
            ctx.active_borrows <-
              List.filter (fun (v, _, _, _) -> v <> name) ctx.active_borrows;
-           (match place_of_expr inner with
+           (match borrow_place_of_expr inner with
             | Some p ->
                 let parent_group = borrow_group_of ctx (place_root p) in
                 let origin = resolve_borrow_place ctx p in

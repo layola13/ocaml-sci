@@ -482,7 +482,36 @@ let test_frontend () =
   expect_sla_error "reject frozen original during andmut"
     "fn main() -> i32 { let x = 1; let a = &mut x; let y = x + 1; \
      return *a + y; }"
-    "frozen"
+    "frozen";
+  (* &mut batch 2: reborrow chains register against the parent
+     origin; the parent freezes while an exclusive child is
+     live (lexical scope, block exit thaws). *)
+  expect_run "andmut reborrow chain block scoped"
+    "fn main() -> i32 { let x = 40; let r = &mut x; \
+     { let s = &mut *r; *s = *s + 1; } \
+     { let t = &mut *r; *t = *t + 1; } return *r; }"
+    42;
+  expect_run "andmut shared reborrow reads"
+    "fn main() -> i32 { let x = 41; let r = &mut x; let s = &*r; \
+     return *s + 1; }"
+    42;
+  expect_sla_error "reject double andmut reborrow"
+    "fn main() -> i32 { let x = 40; let r = &mut x; \
+     let s = &mut *r; let t = &mut *r; return *s + *t; }"
+    "BorrowConflict";
+  expect_sla_error "reject shared plus andmut reborrow"
+    "fn main() -> i32 { let x = 40; let r = &mut x; \
+     let s = &*r; let t = &mut *r; return *s + *t; }"
+    "BorrowConflict";
+  expect_sla_error "reject parent read during andmut reborrow"
+    "fn main() -> i32 { let x = 40; let r = &mut x; \
+     let s = &mut *r; *s = *s + 1; return *r; }"
+    "frozen";
+  expect_sla_error "reject call double andmut reborrow arg"
+    "fn g(a: &mut i32, b: &mut i32) { *a = *a + 1; *b = *b + 1; } \
+     fn f(r: &mut i32) -> i32 { g(&mut *r, &mut *r); return *r; } \
+     fn main() -> i32 { let x = 40; return f(&mut x); }"
+    "BorrowConflict"
 
 (* ------------------------------------------------------------------ *)
 (* Unit 4: @import resolution and format println                      *)
