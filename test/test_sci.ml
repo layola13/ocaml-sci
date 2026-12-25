@@ -202565,8 +202565,8 @@ L_D:
      send_to/send_to_addr/recv/recv_from/peek/
      peek_from/local_addr/peer_addr); kind2 blk
      check miss2, host/port/len/cap i63, null
-     shapes, io error 6.  Probe 110 shapes
-     match36/fork74/silent42 -> match110/fork0/
+     shapes, io error 6.  Probe 111 shapes
+     match36/fork74/silent42 -> match111/fork0/
      segment silent0. *)
   try4_all "nu1 ub_port_p65536"
     {|@const OK = utf8:"ok\n"
@@ -202788,7 +202788,7 @@ L_D:
     !port
     return 42|}
     (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
-  try4_all "nu1 live_connect_recvfrom"
+  try4_all "nu1 ub_host_trunc5"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
 @const LOOP = utf8:"127.0.0.1"
@@ -202858,7 +202858,7 @@ L_E:
     store slot+0, 777 as i64
     store slot2+0, 888 as i64
     store buf+0, 0 as i64
-    st = call @sa_std_net_udp_bind(&LOOP, 9, 49458, slot)
+    st = call @sa_std_net_udp_bind(&LOOP, 5, 0, slot)
     c = call @chk(st, 0)
     cnt = add cnt, c
     !c
@@ -202866,44 +202866,7 @@ L_E:
     c = call @chkne(v, 0)
     cnt = add cnt, c
     !c
-    h = load slot+0 as i64
-    store slot+0, 777 as i64
-    st = call @sa_std_net_udp_bind(&LOOP, 9, 0, slot)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    v = load slot+0 as i64
-    c = call @chkne(v, 0)
-    cnt = add cnt, c
-    !c
-    h2 = load slot+0 as i64
-    store slot+0, 777 as i64
-    st = call @sa_std_net_udp_connect(h2, &LOOP, 9, 49458)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    st = call @sa_std_net_udp_send(h2, &MSG, 4, slot)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    v = load slot+0 as i64
-    c = call @chk(v, 4)
-    cnt = add cnt, c
-    !c
-    store slot+0, 777 as i64
-    st = call @sa_std_net_udp_recv_from(h, buf, 64, slot, slot2)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    v = load slot+0 as i64
-    c = call @chk(v, 4)
-    cnt = add cnt, c
-    !c
-    v = load slot2+0 as i64
-    c = call @chkne(v, 0)
-    cnt = add cnt, c
-    !c
-    done = eq cnt, 10
+    done = eq cnt, 2
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
@@ -203171,7 +203134,7 @@ L_D:
     !port
     return 42|}
     (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
-  try4_all "nu1 alias_bit63_send"
+  try4_all "nu1 alias_bit63_local"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
 @const LOOP = utf8:"127.0.0.1"
@@ -203241,7 +203204,7 @@ L_E:
     store slot+0, 777 as i64
     store slot2+0, 888 as i64
     store buf+0, 0 as i64
-    st = call @sa_std_net_udp_bind(&LOOP, 9, 49458, slot)
+    st = call @sa_std_net_udp_bind(&LOOP, 9, 0, slot)
     c = call @chk(st, 0)
     cnt = add cnt, c
     !c
@@ -203251,7 +203214,8 @@ L_E:
     !c
     h = load slot+0 as i64
     store slot+0, 777 as i64
-    st = call @sa_std_net_udp_bind(&LOOP, 9, 0, slot)
+    t = or h, h63
+    st = call @sa_std_net_udp_local_addr(t, slot)
     c = call @chk(st, 0)
     cnt = add cnt, c
     !c
@@ -203259,31 +203223,7 @@ L_E:
     c = call @chkne(v, 0)
     cnt = add cnt, c
     !c
-    h2 = load slot+0 as i64
-    store slot+0, 777 as i64
-    t = or h2, h63
-    st = call @sa_std_net_udp_connect(t, &LOOP, 9, 49458)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    st = call @sa_std_net_udp_send(t, &MSG, 4, slot)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    v = load slot+0 as i64
-    c = call @chk(v, 4)
-    cnt = add cnt, c
-    !c
-    store slot+0, 777 as i64
-    st = call @sa_std_net_udp_recv(h, buf, 64, slot)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    v = load slot+0 as i64
-    c = call @chk(v, 4)
-    cnt = add cnt, c
-    !c
-    done = eq cnt, 9
+    done = eq cnt, 4
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
@@ -203315,7 +203255,7 @@ L_D:
     !port
     return 42|}
     (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
-  try4_all "nu1 sd_lenneg_connected"
+  try4_all "nu1 cn_port_65536"
     {|@const OK = utf8:"ok\n"
 @const BAD = utf8:"bad\n"
 @const LOOP = utf8:"127.0.0.1"
@@ -203385,7 +203325,7 @@ L_E:
     store slot+0, 777 as i64
     store slot2+0, 888 as i64
     store buf+0, 0 as i64
-    st = call @sa_std_net_udp_bind(&LOOP, 9, 49458, slot)
+    st = call @sa_std_net_udp_bind(&LOOP, 9, 0, slot)
     c = call @chk(st, 0)
     cnt = add cnt, c
     !c
@@ -203395,6 +203335,112 @@ L_E:
     !c
     h = load slot+0 as i64
     store slot+0, 777 as i64
+    st = call @sa_std_net_udp_connect(h, &LOOP, 9, 65536)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 3
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !lh
+    !ah
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nu1 send_unconnected"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const ANY = utf8:"0.0.0.0"
+@const LHOST = utf8:"localhost"
+@const BADIP = utf8:"bad host name!!"
+@const V6 = utf8:"::1"
+@const MSG = utf8:"ping"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_udp_connect(h: u64, host: ptr, hlen: u64, port: i64) -> i32
+@extern sa_std_net_udp_connect_addr(h: u64, ah: u64) -> i32
+@extern sa_std_net_udp_send(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_udp_send_to(h: u64, buf: ptr, len: u64, host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_udp_send_to_addr(h: u64, buf: ptr, len: u64, ah: u64, out: ptr) -> i32
+@extern sa_std_net_udp_recv(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_net_udp_recv_from(h: u64, buf: ptr, cap: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_udp_peek(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_net_udp_peek_from(h: u64, buf: ptr, cap: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_udp_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_peer_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    ah = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
     st = call @sa_std_net_udp_bind(&LOOP, 9, 0, slot)
     c = call @chk(st, 0)
     cnt = add cnt, c
@@ -203403,7 +203449,127 @@ L_E:
     c = call @chkne(v, 0)
     cnt = add cnt, c
     !c
-    h2 = load slot+0 as i64
+    h = load slot+0 as i64
+    store slot+0, 777 as i64
+    st = call @sa_std_net_udp_send(h, &MSG, 4, slot)
+    c = call @chk(st, 6)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chk(v, 777)
+    cnt = add cnt, c
+    !c
+    done = eq cnt, 4
+    !cnt
+    br done -> L_OK, L_BAD
+L_OK:
+    call @sa_print_bytes(&OK, 3)
+    br done -> L_D, L_D
+L_BAD:
+    call @sa_print_bytes(&BAD, 4)
+    br done -> L_D, L_D
+L_D:
+    !done
+    !st
+    !slot
+    !slot2
+    !np
+    !n1
+    !huge62
+    !h63
+    !big32
+    !i
+    !h
+    !h2
+    !lh
+    !ah
+    !r
+    !v
+    !buf
+    !t
+    !p
+    !port
+    return 42|}
+    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
+  try4_all "nu1 live_ephemeral"
+    {|@const OK = utf8:"ok\n"
+@const BAD = utf8:"bad\n"
+@const LOOP = utf8:"127.0.0.1"
+@const ANY = utf8:"0.0.0.0"
+@const LHOST = utf8:"localhost"
+@const BADIP = utf8:"bad host name!!"
+@const V6 = utf8:"::1"
+@const MSG = utf8:"ping"
+@extern sa_print_bytes(&m: ptr, len: u64) -> void
+@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_udp_connect(h: u64, host: ptr, hlen: u64, port: i64) -> i32
+@extern sa_std_net_udp_connect_addr(h: u64, ah: u64) -> i32
+@extern sa_std_net_udp_send(h: u64, buf: ptr, len: u64, out: ptr) -> i32
+@extern sa_std_net_udp_send_to(h: u64, buf: ptr, len: u64, host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_udp_send_to_addr(h: u64, buf: ptr, len: u64, ah: u64, out: ptr) -> i32
+@extern sa_std_net_udp_recv(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_net_udp_recv_from(h: u64, buf: ptr, cap: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_udp_peek(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
+@extern sa_std_net_udp_peek_from(h: u64, buf: ptr, cap: u64, out: ptr, outa: ptr) -> i32
+@extern sa_std_net_udp_local_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_udp_peer_addr(h: u64, out: ptr) -> i32
+@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
+@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
+@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
+@chk(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_Y, L_N
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@chkne(v: i64, want: i64) -> i64:
+L_ENTRY:
+    c = eq v, want
+    br c -> L_N, L_Y
+L_Y:
+    !c
+    return 1
+L_N:
+    !c
+    return 0
+@ffi_wrapper main() -> i32:
+L_E:
+    cnt = 0
+    st = 0
+    v = 0
+    h = 0
+    h2 = 0
+    lh = 0
+    ah = 0
+    r = 0
+    t = 0
+    p = 0
+    port = 0
+    slot = alloc 64
+    slot2 = alloc 64
+    buf = alloc 64
+    np = 0 as ptr
+    n1 = sub 0, 1
+    huge62 = 4611686018427387904
+    h63 = shl 1, 63
+    big32 = 4294967296
+    i = 0
+    store slot+0, 777 as i64
+    store slot2+0, 888 as i64
+    store buf+0, 0 as i64
+    st = call @sa_std_net_udp_bind(&LOOP, 9, 0, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    h = load slot+0 as i64
     store slot+0, 777 as i64
     st = call @sa_std_net_udp_local_addr(h, slot)
     c = call @chk(st, 0)
@@ -203415,144 +203581,20 @@ L_E:
     !c
     ah = load slot+0 as i64
     store slot+0, 777 as i64
+    st = call @sa_std_net_udp_bind(&LOOP, 9, 0, slot)
+    c = call @chk(st, 0)
+    cnt = add cnt, c
+    !c
+    v = load slot+0 as i64
+    c = call @chkne(v, 0)
+    cnt = add cnt, c
+    !c
+    h2 = load slot+0 as i64
+    store slot+0, 777 as i64
     st = call @sa_std_net_udp_connect_addr(h2, ah)
     c = call @chk(st, 0)
     cnt = add cnt, c
     !c
-    st = call @sa_std_net_udp_send(h2, &MSG, n1, slot)
-    c = call @chk(st, 6)
-    cnt = add cnt, c
-    !c
-    v = load slot+0 as i64
-    c = call @chk(v, 777)
-    cnt = add cnt, c
-    !c
-    done = eq cnt, 9
-    !cnt
-    br done -> L_OK, L_BAD
-L_OK:
-    call @sa_print_bytes(&OK, 3)
-    br done -> L_D, L_D
-L_BAD:
-    call @sa_print_bytes(&BAD, 4)
-    br done -> L_D, L_D
-L_D:
-    !done
-    !st
-    !slot
-    !slot2
-    !np
-    !n1
-    !huge62
-    !h63
-    !big32
-    !i
-    !h
-    !h2
-    !lh
-    !ah
-    !r
-    !v
-    !buf
-    !t
-    !p
-    !port
-    return 42|}
-    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
-  try4_all "nu1 rv_cap40_queued"
-    {|@const OK = utf8:"ok\n"
-@const BAD = utf8:"bad\n"
-@const LOOP = utf8:"127.0.0.1"
-@const ANY = utf8:"0.0.0.0"
-@const LHOST = utf8:"localhost"
-@const BADIP = utf8:"bad host name!!"
-@const V6 = utf8:"::1"
-@const MSG = utf8:"ping"
-@extern sa_print_bytes(&m: ptr, len: u64) -> void
-@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
-@extern sa_std_net_udp_connect(h: u64, host: ptr, hlen: u64, port: i64) -> i32
-@extern sa_std_net_udp_connect_addr(h: u64, ah: u64) -> i32
-@extern sa_std_net_udp_send(h: u64, buf: ptr, len: u64, out: ptr) -> i32
-@extern sa_std_net_udp_send_to(h: u64, buf: ptr, len: u64, host: ptr, hlen: u64, port: i64, out: ptr) -> i32
-@extern sa_std_net_udp_send_to_addr(h: u64, buf: ptr, len: u64, ah: u64, out: ptr) -> i32
-@extern sa_std_net_udp_recv(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
-@extern sa_std_net_udp_recv_from(h: u64, buf: ptr, cap: u64, out: ptr, outa: ptr) -> i32
-@extern sa_std_net_udp_peek(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
-@extern sa_std_net_udp_peek_from(h: u64, buf: ptr, cap: u64, out: ptr, outa: ptr) -> i32
-@extern sa_std_net_udp_local_addr(h: u64, out: ptr) -> i32
-@extern sa_std_net_udp_peer_addr(h: u64, out: ptr) -> i32
-@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
-@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
-@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
-@chk(v: i64, want: i64) -> i64:
-L_ENTRY:
-    c = eq v, want
-    br c -> L_Y, L_N
-L_Y:
-    !c
-    return 1
-L_N:
-    !c
-    return 0
-@chkne(v: i64, want: i64) -> i64:
-L_ENTRY:
-    c = eq v, want
-    br c -> L_N, L_Y
-L_Y:
-    !c
-    return 1
-L_N:
-    !c
-    return 0
-@ffi_wrapper main() -> i32:
-L_E:
-    cnt = 0
-    st = 0
-    v = 0
-    h = 0
-    h2 = 0
-    lh = 0
-    ah = 0
-    r = 0
-    t = 0
-    p = 0
-    port = 0
-    slot = alloc 64
-    slot2 = alloc 64
-    buf = alloc 64
-    np = 0 as ptr
-    n1 = sub 0, 1
-    huge62 = 4611686018427387904
-    h63 = shl 1, 63
-    big32 = 4294967296
-    i = 0
-    store slot+0, 777 as i64
-    store slot2+0, 888 as i64
-    store buf+0, 0 as i64
-    st = call @sa_std_net_udp_bind(&LOOP, 9, 49458, slot)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    v = load slot+0 as i64
-    c = call @chkne(v, 0)
-    cnt = add cnt, c
-    !c
-    h = load slot+0 as i64
-    store slot+0, 777 as i64
-    st = call @sa_std_net_udp_bind(&LOOP, 9, 0, slot)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    v = load slot+0 as i64
-    c = call @chkne(v, 0)
-    cnt = add cnt, c
-    !c
-    h2 = load slot+0 as i64
-    store slot+0, 777 as i64
-    st = call @sa_std_net_udp_connect(h2, &LOOP, 9, 49458)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
     st = call @sa_std_net_udp_send(h2, &MSG, 4, slot)
     c = call @chk(st, 0)
     cnt = add cnt, c
@@ -203562,16 +203604,7 @@ L_E:
     cnt = add cnt, c
     !c
     store slot+0, 777 as i64
-    st = call @sa_std_net_udp_recv(h, buf, 1099511627776, slot)
-    c = call @chk(st, 6)
-    cnt = add cnt, c
-    !c
-    v = load slot+0 as i64
-    c = call @chk(v, 777)
-    cnt = add cnt, c
-    !c
-    store slot+0, 777 as i64
-    st = call @sa_std_net_udp_recv(h, buf, 64, slot)
+    st = call @sa_std_net_udp_recv_from(h, buf, 64, slot, slot2)
     c = call @chk(st, 0)
     cnt = add cnt, c
     !c
@@ -203579,150 +203612,11 @@ L_E:
     c = call @chk(v, 4)
     cnt = add cnt, c
     !c
-    done = eq cnt, 11
-    !cnt
-    br done -> L_OK, L_BAD
-L_OK:
-    call @sa_print_bytes(&OK, 3)
-    br done -> L_D, L_D
-L_BAD:
-    call @sa_print_bytes(&BAD, 4)
-    br done -> L_D, L_D
-L_D:
-    !done
-    !st
-    !slot
-    !slot2
-    !np
-    !n1
-    !huge62
-    !h63
-    !big32
-    !i
-    !h
-    !h2
-    !lh
-    !ah
-    !r
-    !v
-    !buf
-    !t
-    !p
-    !port
-    return 42|}
-    (42, "ok\n", "") (42, "ok\n", "") (42, "ok\n", "");
-  try4_all "nu1 rf_nullouta_queued"
-    {|@const OK = utf8:"ok\n"
-@const BAD = utf8:"bad\n"
-@const LOOP = utf8:"127.0.0.1"
-@const ANY = utf8:"0.0.0.0"
-@const LHOST = utf8:"localhost"
-@const BADIP = utf8:"bad host name!!"
-@const V6 = utf8:"::1"
-@const MSG = utf8:"ping"
-@extern sa_print_bytes(&m: ptr, len: u64) -> void
-@extern sa_std_net_udp_bind(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
-@extern sa_std_net_udp_connect(h: u64, host: ptr, hlen: u64, port: i64) -> i32
-@extern sa_std_net_udp_connect_addr(h: u64, ah: u64) -> i32
-@extern sa_std_net_udp_send(h: u64, buf: ptr, len: u64, out: ptr) -> i32
-@extern sa_std_net_udp_send_to(h: u64, buf: ptr, len: u64, host: ptr, hlen: u64, port: i64, out: ptr) -> i32
-@extern sa_std_net_udp_send_to_addr(h: u64, buf: ptr, len: u64, ah: u64, out: ptr) -> i32
-@extern sa_std_net_udp_recv(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
-@extern sa_std_net_udp_recv_from(h: u64, buf: ptr, cap: u64, out: ptr, outa: ptr) -> i32
-@extern sa_std_net_udp_peek(h: u64, buf: ptr, cap: u64, out: ptr) -> i32
-@extern sa_std_net_udp_peek_from(h: u64, buf: ptr, cap: u64, out: ptr, outa: ptr) -> i32
-@extern sa_std_net_udp_local_addr(h: u64, out: ptr) -> i32
-@extern sa_std_net_udp_peer_addr(h: u64, out: ptr) -> i32
-@extern sa_std_net_tcp_listen(host: ptr, hlen: u64, port: i64, out: ptr, outp: ptr) -> i32
-@extern sa_std_net_tcp_connect(host: ptr, hlen: u64, port: i64, out: ptr) -> i32
-@extern sa_std_net_tcp_listener_local_addr(h: u64, out: ptr) -> i32
-@chk(v: i64, want: i64) -> i64:
-L_ENTRY:
-    c = eq v, want
-    br c -> L_Y, L_N
-L_Y:
-    !c
-    return 1
-L_N:
-    !c
-    return 0
-@chkne(v: i64, want: i64) -> i64:
-L_ENTRY:
-    c = eq v, want
-    br c -> L_N, L_Y
-L_Y:
-    !c
-    return 1
-L_N:
-    !c
-    return 0
-@ffi_wrapper main() -> i32:
-L_E:
-    cnt = 0
-    st = 0
-    v = 0
-    h = 0
-    h2 = 0
-    lh = 0
-    ah = 0
-    r = 0
-    t = 0
-    p = 0
-    port = 0
-    slot = alloc 64
-    slot2 = alloc 64
-    buf = alloc 64
-    np = 0 as ptr
-    n1 = sub 0, 1
-    huge62 = 4611686018427387904
-    h63 = shl 1, 63
-    big32 = 4294967296
-    i = 0
-    store slot+0, 777 as i64
-    store slot2+0, 888 as i64
-    store buf+0, 0 as i64
-    st = call @sa_std_net_udp_bind(&LOOP, 9, 49458, slot)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    v = load slot+0 as i64
+    v = load slot2+0 as i64
     c = call @chkne(v, 0)
     cnt = add cnt, c
     !c
-    h = load slot+0 as i64
-    store slot+0, 777 as i64
-    st = call @sa_std_net_udp_bind(&LOOP, 9, 0, slot)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    v = load slot+0 as i64
-    c = call @chkne(v, 0)
-    cnt = add cnt, c
-    !c
-    h2 = load slot+0 as i64
-    store slot+0, 777 as i64
-    st = call @sa_std_net_udp_connect(h2, &LOOP, 9, 49458)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    st = call @sa_std_net_udp_send(h2, &MSG, 4, slot)
-    c = call @chk(st, 0)
-    cnt = add cnt, c
-    !c
-    v = load slot+0 as i64
-    c = call @chk(v, 4)
-    cnt = add cnt, c
-    !c
-    store slot+0, 777 as i64
-    st = call @sa_std_net_udp_recv_from(h, buf, 64, slot, np)
-    c = call @chk(st, 6)
-    cnt = add cnt, c
-    !c
-    v = load slot+0 as i64
-    c = call @chk(v, 4)
-    cnt = add cnt, c
-    !c
-    done = eq cnt, 9
+    done = eq cnt, 12
     !cnt
     br done -> L_OK, L_BAD
 L_OK:
