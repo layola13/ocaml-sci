@@ -98154,9 +98154,10 @@ L_N:
      core_proc_abort exit 134.  Spawn targets are
      deterministic (/bin/true, /bin/false, /bin/echo,
      /bin/cat, /bin/sh -c, /bin/sleep 5 killed); bidi
-     stdin is the interpreter quirk (child stdin is the
-     pipe write end, parent write handle is closed, cat
-     exits 1); groups/chroot pins admit the EPERM arm. *)
+     stdin is a true pipe (pr2 92760: child dups the
+     read end, parent keeps the write handle, cat
+     echoes and exits 0); groups/chroot pins admit
+     the EPERM arm. *)
   run_case "core_proc_spawn" (prelude ^ {|@const ERR_MSG = utf8:"err\n"
 @const TRUE = utf8:"/bin/true"
 @const FALSE = utf8:"/bin/false"
@@ -98608,7 +98609,11 @@ L_E:
     cnt = add cnt, c
     !c
     r = call @sa_fs_file_write(inh, &ABC, 3)
-    c = call @chk(r, 6)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_file_close(inh)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
     r = call @sa_std_process_read_stdout(h, buf, 64, slot4)
@@ -98616,7 +98621,7 @@ L_E:
     cnt = add cnt, c
     !c
     v = load slot4+0 as u64
-    c = call @chk(v, 0)
+    c = call @chk(v, 3)
     cnt = add cnt, c
     !c
     r = call @sa_std_process_wait(h, slot4)
@@ -98624,14 +98629,10 @@ L_E:
     cnt = add cnt, c
     !c
     v = load slot4+0 as i32
-    c = call @chk(v, 1)
+    c = call @chk(v, 0)
     cnt = add cnt, c
     !c
     r = call @sa_std_process_close(h)
-    c = call @chk(r, 0)
-    cnt = add cnt, c
-    !c
-    r = call @sa_fs_file_close(inh)
     c = call @chk(r, 0)
     cnt = add cnt, c
     !c
@@ -98658,7 +98659,11 @@ L_E:
     cnt = add cnt, c
     !c
     r = call @sa_fs_file_write(inh, &ABC, 3)
-    c = call @chk(r, 6)
+    c = call @chk(r, 0)
+    cnt = add cnt, c
+    !c
+    r = call @sa_fs_file_close(inh)
+    c = call @chk(r, 0)
     cnt = add cnt, c
     !c
     r = call @sa_std_process_read_stdout(h, buf, 64, slot4)
@@ -98666,7 +98671,7 @@ L_E:
     cnt = add cnt, c
     !c
     v = load slot4+0 as u64
-    c = call @chk(v, 0)
+    c = call @chk(v, 3)
     cnt = add cnt, c
     !c
     r = call @sa_std_process_wait(h, slot4)
@@ -98674,14 +98679,10 @@ L_E:
     cnt = add cnt, c
     !c
     v = load slot4+0 as i32
-    c = call @chk(v, 1)
+    c = call @chk(v, 0)
     cnt = add cnt, c
     !c
     r = call @sa_std_process_close(h)
-    c = call @chk(r, 0)
-    cnt = add cnt, c
-    !c
-    r = call @sa_fs_file_close(inh)
     c = call @chk(r, 0)
     cnt = add cnt, c
     !c
