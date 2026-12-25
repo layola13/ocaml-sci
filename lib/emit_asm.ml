@@ -46343,6 +46343,10 @@ e ".Lmp_fin_fail1:";
          "sa_net_udp_connect"; "sa_net_udp_send"; "sa_net_udp_recv";
          "sa_net_udp_peek"; "sa_net_udp_send_to"; "sa_net_udp_recv_from";
          "sa_net_udp_peek_from"; "sa_net_udp_close";
+         "sa_net_udp_join_multicast_v4";
+         "sa_net_udp_leave_multicast_v4";
+         "sa_net_udp_join_multicast_v6";
+         "sa_net_udp_leave_multicast_v6";
          "sa_std_net_tcp_stream_set_read_timeout";
          "sa_std_net_tcp_stream_set_write_timeout";
          "sa_std_net_tcp_stream_read_timeout";
@@ -68238,20 +68242,28 @@ end;
     e "    add rsp, 512";
     e "    ret"
   end;
+  (* nu4 (94632): plain udp close kind2 blk check
+     .Lnu1_udp (forged/small/fdalias/listener/stream
+     miss2, old .Lsa_net_fd raw-fd heuristic closed
+     stdio/any fd); live tombstones the blk magic
+     so later std/plain ops miss2 (interp removes
+     the handle), close syscall error ignored rc0
+     (interp try-close, from_raw invalid fd). *)
   if declared "sa_net_udp_close" && not (defined "sa_net_udp_close") then begin
     e "sa_net_udp_close:";
     e "    sub rsp, 24";
-    e "    call .Lsa_net_fd";
+    e "    call .Lnu1_udp";
+    e "    cmp rax, 0";
+    e "    jl .Lnu4cl_miss";
+    e "    mov dword ptr [rdx+160], 0";
     e "    mov rdi, rax";
     e "    mov eax, 3";
     e "    syscall";
-    e "    cmp rax, 0";
-    e "    jl .Lnbucl_map";
     e "    xor eax, eax";
     e "    add rsp, 24";
     e "    ret";
-    e ".Lnbucl_map:";
-    e "    call .Lsa_net_map_err";
+    e ".Lnu4cl_miss:";
+    e "    mov eax, 2";
     e "    add rsp, 24";
     e "    ret"
   end;
@@ -68295,8 +68307,27 @@ end;
     [ "sa_std_net_udp_join_multicast_v4";
       "sa_std_net_udp_leave_multicast_v4";
       "sa_std_net_udp_join_multicast_v6";
-      "sa_std_net_udp_leave_multicast_v6";
-      "sa_net_udp_join_multicast_v4";
+      "sa_std_net_udp_leave_multicast_v6" ];
+  (* nu4 (94632): plain join/leave check the live
+     kind2 udp blk (interp net_udps mem, extra args
+     ignored), miss2; std join/leave stay rc0. *)
+  List.iter
+    (fun nm ->
+       if declared nm && not (defined nm) then begin
+         e (nm ^ ":");
+         e "    sub rsp, 24";
+         e "    call .Lnu1_udp";
+         e "    cmp rax, 0";
+         e (Printf.sprintf "    jl %s" (".Lnu4jn_miss_" ^ nm));
+         e "    xor eax, eax";
+         e "    add rsp, 24";
+         e "    ret";
+         e (".Lnu4jn_miss_" ^ nm ^ ":");
+         e "    mov eax, 2";
+         e "    add rsp, 24";
+         e "    ret"
+       end)
+    [ "sa_net_udp_join_multicast_v4";
       "sa_net_udp_leave_multicast_v4";
       "sa_net_udp_join_multicast_v6";
       "sa_net_udp_leave_multicast_v6" ];
